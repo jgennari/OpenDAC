@@ -1,8 +1,19 @@
 # EchoLab v0.0.1 · first boot experiment
 
-**Offline candidate only.** The goal is one recognizable screen from a standalone Rust program. No storage, audio, charging, controls, USB or shutdown service runs in this build. A player running it could become unresponsive.
+**First USB-powered hardware boot confirmed on 2026-12-16.** The goal is one recognizable screen from a standalone Rust program. No storage, audio, charging, controls, USB or shutdown service runs in this build. A player running it could become unresponsive.
 
 ![Simulated diagnostic screen](hello.png)
+
+## First hardware result
+
+On HW 1.0.0 with stock SW 1.6.0, the owner confirmed “EchoLab / Hello Joey” after two USB Loader resets with USB still connected. The first reset returned to Loader. The second left Loader and the screen appeared. Build `8064723` used the corrected one-module layout, 6,784 RX bytes and GPIO0 software I²C. EchoLab did not drive GPIO2. This demonstrates a visible frame under those conditions. Battery-only cold boot, panel timing, Loader reentry and stock restoration remain unverified.
+
+Both original slots matched the backup before installation. Full 11 MiB readbacks before reboot gave these SHA-256 values.
+
+| Slot | Contents | Digest |
+| --- | --- | --- |
+| Primary | EchoLab | `b62998b6781de96948a2876b11245c464d1f7796a2c711ea035b42f1d74dbac4` |
+| Secondary | Original, untouched | `20e597ab1d62c50039f6977c7a7ee7aa4e1e2f7a576cba181810cbffbfbf3a45` |
 
 ## Reproduce on the host
 
@@ -40,4 +51,4 @@ The installed loader identity, actual memory and clock state, and behavior after
 
 The [bus driver](panel-bus.md) assumes a powered, reset-ready panel and external pull-ups. It leaves GPIO2 untouched, including the ambiguous wheel/reset pin and potential power controls. The chosen page mapping is the stock fallback. The actual profile, timing and acknowledgement behavior remain unmeasured. Even a successful transfer could produce a blank display.
 
-Prioritize a passive boot trace of the display bus and power state, then compare the observed transactions with the verifier. Healthy USB Loader access and verified application backups do not establish restore after a failed boot. Keep this file off the device.
+Prioritize a passive boot trace of the display bus and power state, then compare the observed transactions with the verifier. Healthy USB Loader access and verified application backups do not establish restore after a failed boot. The diagnostic has no normal exit. Verify recovery before further experiments.

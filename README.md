@@ -48,11 +48,11 @@ The [1.6.0 board map](docs/board-map.md) traces GPIO2.15 to both the rotation sa
 
 ## First boot experiment
 
-[EchoLab v0.0.1](docs/hello.md) draws one diagnostic screen. The offline verifier executes the linked Cortex-M3 program, reconstructs the OLED traffic and checks the application slot against the executable. The Mac music player and test instruments are separate from this experiment.
+[EchoLab v0.0.1](docs/hello.md) displayed “Hello Joey” on a USB-powered HW 1.0.0 Nano on 2026-12-16. The offline verifier executes the linked Cortex-M3 program, reconstructs the OLED traffic and checks the application slot against the executable. The Mac music player and test instruments are separate from this experiment.
 
 ## Recovery status
 
-Experimental installation remains on hold. See the [recovery evidence and read-only stock image checker](docs/recovery.md) for the known 1.6.0 and 3.0.0 files and the unresolved loader questions.
+The secondary slot retained stock firmware. Recovery from the diagnostic remains unverified. See the [recovery evidence and read-only stock image checker](docs/recovery.md) for the known 1.6.0 and 3.0.0 files and the unresolved loader questions.
 
 ## Development
 

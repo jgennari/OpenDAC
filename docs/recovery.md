@@ -1,10 +1,10 @@
 # Echo Nano boot and recovery evidence · 2026-12-16
 
-**Go for host-only development. Experimental installation remains on hold.** The owner confirmed a FiiO SNOWSKY Echo Nano with **HW 1.0.0 and SW 1.6.0**. Loader identity and any prior service history remain unknown. The recovery case that blocks installation is a structurally valid application that crashes immediately after handoff, before ordinary USB storage or the menu becomes usable.
+**[First diagnostic boot confirmed](hello.md#first-hardware-result). Stock restore remains unverified.** The owner confirmed a FiiO SNOWSKY Echo Nano with **HW 1.0.0 and SW 1.6.0**. Loader identity and any prior service history remain unknown. The recovery case that blocks installation is a structurally valid application that crashes immediately after handoff, before ordinary USB storage or the menu becomes usable.
 
 ## Bench observation on the owner’s unit
 
-HW 1.0.0 / SW 1.6.0, macOS. Both FAT32 volumes were ejected. The owner reported a dark screen after reconnecting from power-off with Previous held. The Mac saw a transition from mass storage `071b:3203` to `2207:262d`, bcdUSB `0x0201`, interface `ff/06/05`. The [Nano community Loader tool](https://github.com/renatolousan/echo-nano-gapless/blob/main/tools/echoloader.py) returned chip ID C262 and 983,040 sectors. Two sequential reset requests were needed. The first returned to Loader, the second restored normal USB storage with both volumes mounted. No flash write commands were issued.
+HW 1.0.0 / SW 1.6.0, macOS. Both FAT32 volumes were ejected. The owner reported a dark screen after reconnecting from power-off with Previous held. The Mac saw a transition from mass storage `071b:3203` to `2207:262d`, bcdUSB `0x0201`, interface `ff/06/05`. The [Nano community Loader tool](https://github.com/renatolousan/echo-nano-gapless/blob/main/tools/echoloader.py) returned chip ID C262 and 983,040 sectors. Two sequential reset requests were needed. The first returned to Loader, the second restored normal USB storage with both volumes mounted. No flash write commands were issued during that initial rehearsal.
 
 Both 11 MiB application slots (LBA 0 and 26624) were read twice in blocks and verified identical. Their SHA-256 is `20e597ab1d62c50039f6977c7a7ee7aa4e1e2f7a576cba181810cbffbfbf3a45`. Backups stay outside Git. These cover application slots only. They are not retail update files or a full flash backup.
 
