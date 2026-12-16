@@ -1,6 +1,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod signal;
 pub mod ui;
 
 pub const SAMPLE_RATE: u32 = 48_000;
@@ -20,16 +21,28 @@ impl Tone {
     /// Render consecutive blocks without resetting phase.
     pub fn render(&mut self, samples: &mut [i16]) {
         for sample in samples {
-            let p = (self.phase * 1024 + SAMPLE_RATE / 2) / SAMPLE_RATE;
-            let x = (p % 256) as usize;
-            *sample = match p / 256 {
-                0 | 4 => QUARTER[x],
-                1 => QUARTER[256 - x],
-                2 => -QUARTER[x],
-                _ => -QUARTER[256 - x],
-            };
-            self.phase = (self.phase + self.hz) % SAMPLE_RATE;
+            *sample = self.next_sample();
         }
+    }
+
+    fn next_sample(&mut self) -> i16 {
+        sine_point((self.advance() * 1024 + SAMPLE_RATE / 2) / SAMPLE_RATE)
+    }
+
+    fn advance(&mut self) -> u32 {
+        let phase = self.phase;
+        self.phase = (phase + self.hz) % SAMPLE_RATE;
+        phase
+    }
+}
+
+fn sine_point(index: u32) -> i16 {
+    let x = (index % 256) as usize;
+    match index / 256 {
+        0 | 4 => QUARTER[x],
+        1 => QUARTER[256 - x],
+        2 => -QUARTER[x],
+        _ => -QUARTER[256 - x],
     }
 }
 

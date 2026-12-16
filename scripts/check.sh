@@ -2,6 +2,7 @@
 # Run from any directory. Keep host dependencies out of both embedded builds.
 set -eu
 cd "$(dirname "$0")/.."
+python3 -B -m unittest discover -s board/recovery -v
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace

@@ -2,6 +2,8 @@
 
 mod display;
 
+use crate::signal::Signal;
+
 pub use display::Framebuffer;
 
 const MIN_HZ: u32 = 20;
@@ -35,16 +37,32 @@ pub enum Event {
 enum Tool {
     Tone,
     Notes,
+    Waveform,
+    Noise,
+    Sweep,
+    Stereo,
     Screen,
 }
 
 impl Tool {
-    const ALL: [Self; 3] = [Self::Tone, Self::Notes, Self::Screen];
+    const ALL: [Self; 7] = [
+        Self::Tone,
+        Self::Notes,
+        Self::Waveform,
+        Self::Noise,
+        Self::Sweep,
+        Self::Stereo,
+        Self::Screen,
+    ];
 
     fn title(self) -> &'static [u8] {
         match self {
             Self::Tone => b"SINE TONE",
             Self::Notes => b"NOTE TO HZ",
+            Self::Waveform => b"WAVEFORM",
+            Self::Noise => b"NOISE",
+            Self::Sweep => b"SWEEP",
+            Self::Stereo => b"STEREO CHECK",
             Self::Screen => b"SCREEN TIMEOUT",
         }
     }
@@ -54,9 +72,31 @@ impl Tool {
 enum Page {
     Home,
     Tool(Tool),
+    TuneWave,
 }
 
-/// The current screen, selected tone and pending WAV export request.
+// Keep each label next to the signal that Play captures.
+type Choice = (&'static [u8], fn(u32) -> Signal);
+const WAVES: &[Choice] = &[
+    (b"SQUARE", Signal::Square),
+    (b"TRIANGLE", Signal::Triangle),
+    (b"SAW", Signal::Saw),
+    (b"SINE", Signal::Sine),
+];
+const NOISE: &[Choice] = &[
+    (b"WHITE", |_| Signal::White),
+    (b"PINK", |_| Signal::Pink),
+    (b"BROWN", |_| Signal::Brown),
+];
+const SWEEPS: &[Choice] = &[(b"LINEAR", |_| Signal::Linear), (b"LOG", |_| Signal::Log)];
+const STEREO: &[Choice] = &[
+    (b"LEFT", |_| Signal::Left),
+    (b"RIGHT", |_| Signal::Right),
+    (b"IN PHASE", |_| Signal::InPhase),
+    (b"INVERT R", |_| Signal::AntiPhase),
+];
+
+/// The current screen, selected signal and pending WAV export request.
 pub struct Ui {
     page: Page,
     home_index: usize,
@@ -66,7 +106,8 @@ pub struct Ui {
     timeout_index: usize,
     idle_ms: u32,
     asleep: bool,
-    pending_export: Option<u32>,
+    choices: [usize; Tool::ALL.len()],
+    pending_export: Option<Signal>,
     feedback: Option<bool>,
     feedback_ms: u32,
 }
@@ -82,6 +123,7 @@ impl Default for Ui {
             timeout_index: 0,
             idle_ms: 0,
             asleep: false,
+            choices: [0; Tool::ALL.len()],
             pending_export: None,
             feedback: None,
             feedback_ms: 0,
@@ -93,6 +135,50 @@ impl Ui {
     /// The selected sine tone frequency, in whole Hz.
     pub fn hz(&self) -> u32 {
         self.hz
+    }
+
+    fn tool(&self) -> Tool {
+        Tool::ALL[self.home_index]
+    }
+
+    fn options(&self) -> &'static [Choice] {
+        match self.tool() {
+            Tool::Waveform => WAVES,
+            Tool::Noise => NOISE,
+            Tool::Sweep => SWEEPS,
+            Tool::Stereo => STEREO,
+            _ => &[],
+        }
+    }
+
+    fn choice(&self) -> Option<Choice> {
+        self.options().get(self.choices[self.home_index]).copied()
+    }
+
+    fn signal(&self) -> Signal {
+        self.choice()
+            .map_or(Signal::Sine(self.hz), |(_, make)| make(self.hz))
+    }
+
+    fn change_choice(&mut self, steps: i32) {
+        let len = self.options().len();
+        let index = &mut self.choices[self.home_index];
+        *index = offset_index(*index, steps, len);
+    }
+
+    fn preset(&mut self, forward: bool) {
+        if matches!(self.tool(), Tool::Noise | Tool::Sweep | Tool::Stereo) {
+            self.change_choice(if forward { 1 } else { -1 });
+            return;
+        }
+        let next = if forward {
+            PRESETS.iter().find(|&&hz| hz > self.hz)
+        } else {
+            PRESETS.iter().rev().find(|&&hz| hz < self.hz)
+        };
+        if let Some(&hz) = next {
+            self.set_hz(hz);
+        }
     }
 
     /// Apply one input. The first input after a timeout wakes the screen.
@@ -110,21 +196,19 @@ impl Ui {
         match event {
             Event::Rotate(detents) => self.rotate(detents),
             Event::Select => self.select(),
-            Event::Back => self.page = Page::Home,
+            Event::Back => {
+                self.page = if self.page == Page::TuneWave {
+                    Page::Tool(Tool::Waveform)
+                } else {
+                    Page::Home
+                }
+            }
             Event::Play => {
-                self.pending_export = Some(self.hz);
+                self.pending_export = Some(self.signal());
                 self.feedback = None;
             }
-            Event::Previous => {
-                if let Some(&hz) = PRESETS.iter().rev().find(|&&hz| hz < self.hz) {
-                    self.set_hz(hz);
-                }
-            }
-            Event::Next => {
-                if let Some(&hz) = PRESETS.iter().find(|&&hz| hz > self.hz) {
-                    self.set_hz(hz);
-                }
-            }
+            Event::Previous => self.preset(false),
+            Event::Next => self.preset(true),
         }
     }
 
@@ -134,9 +218,12 @@ impl Ui {
                 self.home_index = (self.home_index as i64 + i64::from(detents))
                     .rem_euclid(Tool::ALL.len() as i64) as usize;
             }
-            Page::Tool(Tool::Tone) => {
+            Page::Tool(Tool::Tone) | Page::TuneWave => {
                 let hz = i64::from(self.hz) + i64::from(detents) * i64::from(self.tone_step());
                 self.set_hz(hz.clamp(i64::from(MIN_HZ), i64::from(MAX_HZ)) as u32);
+            }
+            Page::Tool(Tool::Noise | Tool::Sweep | Tool::Stereo | Tool::Waveform) => {
+                self.change_choice(detents)
             }
             Page::Tool(Tool::Notes) => {
                 self.note_index = offset_index(self.note_index, detents, NOTES.len());
@@ -156,9 +243,12 @@ impl Ui {
                 }
                 self.page = Page::Tool(tool);
             }
-            Page::Tool(Tool::Tone) => self.coarse = !self.coarse,
+            Page::Tool(Tool::Tone) | Page::TuneWave => self.coarse = !self.coarse,
             Page::Tool(Tool::Notes) => self.hz = NOTES[self.note_index],
-            Page::Tool(Tool::Screen) => self.page = Page::Home,
+            Page::Tool(Tool::Waveform) => self.page = Page::TuneWave,
+            Page::Tool(Tool::Screen | Tool::Noise | Tool::Sweep | Tool::Stereo) => {
+                self.page = Page::Home
+            }
         }
     }
 
@@ -198,9 +288,8 @@ impl Ui {
         }
     }
 
-    /// Take the latest unconsumed Play request. The caller writes a two-second WAV
-    /// at the returned frequency and reports the outcome via [Self::export_result].
-    pub fn take_export(&mut self) -> Option<u32> {
+    /// Take the latest unconsumed Play request. Report the outcome via [Self::export_result].
+    pub fn take_export(&mut self) -> Option<Signal> {
         self.pending_export.take()
     }
 

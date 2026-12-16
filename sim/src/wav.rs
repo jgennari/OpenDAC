@@ -1,32 +1,59 @@
-use echolab::{SAMPLE_RATE, Tone};
+use echolab::{
+    SAMPLE_RATE,
+    signal::{Generator, Signal},
+};
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-const SAMPLES: u32 = 2 * SAMPLE_RATE;
-
-fn render(out: &mut impl Write, hz: u32) -> io::Result<()> {
-    let mut tone = Tone::new(hz).ok_or(io::ErrorKind::InvalidInput)?;
+fn render(out: &mut impl Write, signal: Signal) -> io::Result<()> {
+    let mut generator = Generator::new(signal).ok_or(io::ErrorKind::InvalidInput)?;
+    let channels = signal.channels();
+    let align = channels * 2;
+    let data_len = signal.frames() * u32::from(align);
     out.write_all(b"RIFF")?;
-    out.write_all(&(36 + SAMPLES * 2).to_le_bytes())?;
+    out.write_all(&(36 + data_len).to_le_bytes())?;
     out.write_all(b"WAVEfmt ")?;
     out.write_all(&16u32.to_le_bytes())?;
     out.write_all(&1u16.to_le_bytes())?; // PCM
-    out.write_all(&1u16.to_le_bytes())?; // mono
+    out.write_all(&channels.to_le_bytes())?;
     out.write_all(&SAMPLE_RATE.to_le_bytes())?;
-    out.write_all(&(SAMPLE_RATE * 2).to_le_bytes())?;
-    out.write_all(&2u16.to_le_bytes())?;
+    out.write_all(&(SAMPLE_RATE * u32::from(align)).to_le_bytes())?;
+    out.write_all(&align.to_le_bytes())?;
     out.write_all(&16u16.to_le_bytes())?;
     out.write_all(b"data")?;
-    out.write_all(&(SAMPLES * 2).to_le_bytes())?;
-    let mut block = [0; 480];
-    for _ in 0..SAMPLES / block.len() as u32 {
-        tone.render(&mut block);
-        for sample in block {
-            out.write_all(&sample.to_le_bytes())?;
+    out.write_all(&data_len.to_le_bytes())?;
+    let mut block = [[0; 2]; 480];
+    let mut remaining = signal.frames() as usize;
+    while remaining > 0 {
+        let n = remaining.min(block.len());
+        generator.render(&mut block[..n]);
+        for frame in &block[..n] {
+            for sample in &frame[..usize::from(channels)] {
+                out.write_all(&sample.to_le_bytes())?;
+            }
         }
+        remaining -= n;
     }
     out.flush()
+}
+
+fn name(signal: Signal) -> String {
+    match signal {
+        Signal::Sine(hz) => format!("{hz}Hz"),
+        Signal::Square(hz) => format!("square-{hz}Hz"),
+        Signal::Triangle(hz) => format!("triangle-{hz}Hz"),
+        Signal::Saw(hz) => format!("saw-{hz}Hz"),
+        Signal::White => "white".into(),
+        Signal::Pink => "pink".into(),
+        Signal::Brown => "brown".into(),
+        Signal::Linear => "linear-sweep".into(),
+        Signal::Log => "log-sweep".into(),
+        Signal::Left => "left".into(),
+        Signal::Right => "right".into(),
+        Signal::InPhase => "in-phase".into(),
+        Signal::AntiPhase => "invert-right".into(),
+    }
 }
 
 fn in_bundle(exe: &Path) -> bool {
@@ -49,13 +76,14 @@ fn export_directory() -> io::Result<PathBuf> {
 }
 
 /// Use exclusive creation so repeated presses never overwrite an earlier take.
-pub fn export(hz: u32) -> io::Result<PathBuf> {
+pub fn export(signal: Signal) -> io::Result<PathBuf> {
     let dir = export_directory()?;
+    let stem = name(signal);
     for take in 1..=9999 {
-        let path = dir.join(format!("echolab-{hz}Hz-{take:02}.wav"));
+        let path = dir.join(format!("echolab-{stem}-{take:02}.wav"));
         match File::create_new(&path) {
             Ok(file) => {
-                if let Err(e) = render(&mut BufWriter::new(file), hz) {
+                if let Err(e) = render(&mut BufWriter::new(file), signal) {
                     let _ = std::fs::remove_file(path);
                     return Err(e);
                 }
@@ -85,17 +113,17 @@ mod tests {
     #[test]
     fn pcm_matches_oscillator_across_blocks() {
         let mut bytes = vec![];
-        render(&mut bytes, 441).unwrap();
+        render(&mut bytes, Signal::Sine(441)).unwrap();
         assert_eq!(bytes.len(), 192044);
         assert_eq!(&bytes[..4], b"RIFF");
         assert_eq!(&bytes[24..28], &48000u32.to_le_bytes());
         assert_eq!(&bytes[40..44], &192000u32.to_le_bytes());
         let mut reference = vec![0; 96000];
-        Tone::new(441).unwrap().render(&mut reference);
+        echolab::Tone::new(441).unwrap().render(&mut reference);
         assert!(
-            bytes[44..]
+            bytes[44 + 960..bytes.len() - 960]
                 .chunks_exact(2)
-                .zip(reference)
+                .zip(&reference[480..])
                 .all(|(pair, s)| pair == s.to_le_bytes())
         );
     }

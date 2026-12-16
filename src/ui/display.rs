@@ -1,4 +1,5 @@
 use super::{NOTES, Page, TIMEOUTS, Tool, Ui};
+use crate::signal::Signal;
 
 const WIDTH: usize = 128;
 const HEIGHT: usize = 32;
@@ -85,32 +86,41 @@ pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
         return;
     }
 
-    if let Page::Tool(tool) = ui.page {
-        let title: &[u8] = match tool {
-            Tool::Notes => b"NOTES",
-            Tool::Screen => b"TIMEOUT",
-            Tool::Tone => tool.title(),
-        };
-        header(frame, title);
-        if tool != Tool::Tone {
+    let tool = ui.tool();
+    match ui.page {
+        Page::Home => home(frame, ui),
+        Page::Tool(Tool::Notes | Tool::Screen) => {
+            if tool == Tool::Notes {
+                header(frame, b"NOTES");
+                notes(frame, ui);
+            } else {
+                header(frame, b"TIMEOUT");
+                timeout(frame, ui);
+            }
             active_tone(frame, ui.hz, true);
         }
-        match tool {
-            Tool::Tone => tone(frame, ui),
-            Tool::Notes => notes(frame, ui),
-            Tool::Screen => timeout(frame, ui),
+        Page::Tool(Tool::Tone) | Page::TuneWave => {
+            header(frame, ui.choice().map_or(tool.title(), |(name, _)| name));
+            tone(frame, ui);
         }
-    } else {
-        home(frame, ui.home_index);
-        active_tone(frame, ui.hz, false);
+        Page::Tool(_) => {
+            header(frame, tool.title());
+            details(frame, ui);
+            let (name, _) = ui.choice().unwrap();
+            frame.text(MARGIN, 10, name, 2, true);
+            footer(
+                frame,
+                if tool == Tool::Waveform {
+                    b"CLICK TUNE"
+                } else {
+                    b"CLICK DONE"
+                },
+            );
+        }
     }
 
     if let Some(success) = ui.feedback {
-        let message: &[u8] = if success {
-            b"2S WAV SAVED"
-        } else {
-            b"WAV FAILED"
-        };
+        let message: &[u8] = if success { b"WAV SAVED" } else { b"WAV FAILED" };
         frame.fill(0, FOOTER_Y - 1, WIDTH, HEIGHT - FOOTER_Y + 1, true);
         let x = (WIDTH - text_width(message, 1)) / 2;
         frame.text(x, FOOTER_Y, message, 1, false);
@@ -133,13 +143,23 @@ fn active_tone(frame: &mut Framebuffer, hz: u32, with_label: bool) {
     frame.right_text(0, b"Hz");
 }
 
-fn home(frame: &mut Framebuffer, index: usize) {
+fn details(frame: &mut Framebuffer, ui: &Ui) {
+    match ui.tool() {
+        Tool::Noise => frame.right_text(0, b"2 SEC"),
+        Tool::Sweep => frame.right_text(0, b"20 TO 20K 10S"),
+        Tool::Stereo => frame.right_text(0, b"1K 2S"),
+        _ => active_tone(frame, ui.hz, false),
+    }
+}
+
+fn home(frame: &mut Framebuffer, ui: &Ui) {
+    let index = ui.home_index;
     header(frame, b"ECHOLAB");
     for position in 0..Tool::ALL.len() {
-        let x = 47 + position * 9;
-        frame.fill(x, 2, 7, 3, true);
+        let x = 47 + position * 4;
+        frame.fill(x, 2, 3, 3, true);
         if position != index {
-            frame.fill(x + 1, 3, 5, 1, false);
+            frame.fill(x, 2, 3, 2, false);
         }
     }
 
@@ -153,12 +173,27 @@ fn home(frame: &mut Framebuffer, index: usize) {
             frame.icon(3, 13, 14, &NOTE);
             b"CHROMATIC TUNING"
         }
+        Tool::Waveform | Tool::Noise | Tool::Sweep | Tool::Stereo => {
+            frame.icon(2, 13, 16, signal_icon(ui.signal()));
+            ui.choice().unwrap().0
+        }
         Tool::Screen => {
             frame.icon(3, 13, 14, &SCREEN);
             b"OLED SETTINGS"
         }
     };
 
+    match tool {
+        Tool::Noise | Tool::Sweep | Tool::Stereo => frame.right_text(
+            0,
+            if tool == Tool::Sweep {
+                b"10 SEC"
+            } else {
+                b"2 SEC"
+            },
+        ),
+        _ => active_tone(frame, ui.hz, false),
+    }
     frame.text(25, 13, tool.title(), 1, true);
     frame.text(25, 24, subtitle, 1, true);
     frame.icon(RIGHT - 4, 14, 4, &CHEVRON);
@@ -175,7 +210,7 @@ fn tone(frame: &mut Framebuffer, ui: &Ui) {
     let digits = decimal(ui.hz, &mut buffer);
     let end = frame.text(MARGIN, 10, digits, 2, true);
     frame.text(end + 2, 16, b"Hz", 1, true);
-    frame.icon(RIGHT - 17, 11, 16, &WAVE);
+    frame.icon(RIGHT - 17, 11, 16, signal_icon(ui.signal()));
     footer(frame, b"CLICK STEP");
 }
 
@@ -253,6 +288,27 @@ fn text_width(label: &[u8], scale: usize) -> usize {
 
 const CHEVRON: [u16; 7] = [8, 4, 2, 1, 2, 4, 8];
 const PLAY: [u16; 7] = [8, 12, 14, 15, 14, 12, 8];
+
+fn signal_icon(signal: Signal) -> &'static [u16] {
+    match signal {
+        Signal::Square(_) => &[
+            0, 0x7f00, 0x4100, 0x4100, 0x4100, 0xc103, 0x0102, 0x0102, 0x0102, 0x01fe,
+        ],
+        Signal::Triangle(_) => &[
+            0, 0x0800, 0x1400, 0x2200, 0x4100, 0x8080, 0x0041, 0x0022, 0x0014, 0x0008,
+        ],
+        Signal::Saw(_) => &[
+            0, 0x0003, 0x000d, 0x0031, 0x00c1, 0x0101, 0x0601, 0x1801, 0x6001, 0x8001,
+        ],
+        Signal::White | Signal::Pink | Signal::Brown => &[
+            0, 0x1000, 0x1040, 0x1444, 0x5554, 0xffff, 0x2aa8, 0x0a88, 0x0280, 0x0200,
+        ],
+        Signal::Left | Signal::Right | Signal::InPhase | Signal::AntiPhase => &[
+            0, 0x4078, 0x4044, 0x4044, 0x4078, 0x4050, 0x4048, 0x7c44, 0, 0xffff,
+        ],
+        _ => &WAVE,
+    }
+}
 
 const WAVE: [u16; 11] = [
     0b0000_1100_0000_0000,

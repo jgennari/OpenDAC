@@ -29,8 +29,8 @@ impl Instrument {
             self.steps = self.steps.wrapping_add(n);
         }
         self.ui.input(event);
-        if let Some(hz) = self.ui.take_export() {
-            let result = wav::export(hz);
+        if let Some(signal) = self.ui.take_export() {
+            let result = wav::export(signal);
             self.ui.export_result(result.is_ok());
             match result {
                 Ok(path) => println!("Saved {}", path.display()),

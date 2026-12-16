@@ -199,7 +199,7 @@ impl Canvas {
             ("ENTER", 56., "Select", 135.),
             ("ESC", 40., "Back", 108.),
             ("[  /  ]", 46., "Presets", 138.),
-            ("SPACE", 58., "Save 2s WAV", 0.),
+            ("SPACE", 58., "Save WAV", 0.),
         ] {
             self.rect([x, 413., w, 23.], 5., 0xf6f7f8, 0xe2e5e7);
             self.label(font, key, (x + 9., 429.), 11., 0.2, 0x393f44);

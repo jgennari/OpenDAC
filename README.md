@@ -27,12 +27,18 @@ Turn the wheel to navigate, press to select and hold to go back. See the [simula
 
 | Location | Responsibility |
 |---|---|
-| [src](src) | Shared `no_std` navigation, 128 × 32 monochrome display and sine generator |
+| [src](src) | Shared `no_std` navigation, 128 × 32 monochrome display and signal generators |
 | [sim](sim) | Desktop controls, screen rendering and WAV export |
 | [board](board/README.md) | RK NanoD register definitions, linker assumptions and offline startup verification |
 | [Research](docs/standalone.md) | Nano firmware comparison, hardware evidence and recovery questions |
 
-The oscillator renders signed 16-bit mono samples at 48 kHz, with a peak of −20 dBFS and a frequency range of 20 Hz to 20 kHz. The build generates the quarter-wave lookup table on the host. Rendering uses integer math and no heap.
+Choose Waveform, Noise, Sweep or Stereo Check with the wheel. The orange button saves the selected signal as a WAV. See [audio measurements and limits](docs/audio.md) for levels, duration and channel routing.
+
+The original sine oscillator renders signed 16-bit mono samples at 48 kHz, with a peak of −20 dBFS and a frequency range of 20 Hz to 20 kHz. The build generates the quarter-wave lookup table on the host. Rendering uses integer math and no heap.
+
+## Recovery status
+
+Experimental installation remains on hold. See the [recovery evidence and read-only stock image checker](docs/recovery.md) for the known 1.6.0 and 3.0.0 files and the unresolved loader questions.
 
 ## Development
 
