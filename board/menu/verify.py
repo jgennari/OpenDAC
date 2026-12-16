@@ -170,9 +170,10 @@ def inputs(panel, startup, adc):
     yield from gesture(70, 10)
     yield from [POWER | 0xC000] * 1376
     yield from wait_frame(12)
-    yield from gesture(120, 12)
-    yield from gesture(120, 13)
-    yield from gesture(210, 14)
+    yield from gesture(121, 12)
+    yield from gesture(121, 13)
+    adc.raw = 1023
+    yield from click(PLAY | 0xC000, 14, rest_phase)
     yield from [POWER | 0xC000] * 1376
     yield from wait_frame(16)
     yield from click(PLAY | 0xC000, 16, rest_phase)
@@ -182,8 +183,8 @@ def inputs(panel, startup, adc):
 class Converter:
     """Delay completion, then delay stopped status by one more poll."""
 
-    def __init__(self, stuck, probe=False):
-        self.limit = 8192 if probe else 512
+    def __init__(self, stuck):
+        self.limit = 8192
         self.busy_at_retry = False
         self.ready_at = 3
         self.stuck = stuck
@@ -220,7 +221,7 @@ class Converter:
         if address == CONTROL:
             check(self.phase == "poll" and self.polls < self.limit, "unexpected ADC poll")
             self.polls += 1
-            if self.limit > 512 and self.polls == 1024 and (self.stuck or self.ready_at > 1024):
+            if self.polls == 1024 and (self.stuck or self.ready_at > 1024):
                 self.phase = "check_idle"
                 return 0x29
             if self.stuck or self.polls < self.ready_at:
@@ -328,15 +329,14 @@ def emulate(image, expected, nack=None, startup=RELEASED, rocker=False, stuck=Fa
     cpu.mem_map(IMAGE, (len(code) + PAGE - 1) // PAGE * PAGE, UC_PROT_READ | UC_PROT_EXEC)
     cpu.mem_write(IMAGE, code)
     cpu.mem_map(TOP - PAGE, PAGE, UC_PROT_READ | UC_PROT_WRITE)
-    adc = Converter(stuck, bool(probe)) if rocker else None
+    adc = Converter(stuck) if rocker else None
     for address in (DATA, MUX, GPIO2, VTOR) + ((ADC, CRU) if adc else ()):
         cpu.mem_map(address & -PAGE, PAGE, UC_PROT_READ | UC_PROT_WRITE)
     io = MenuRegisters(nack, startup, adc)
+    if adc and not stuck:
+        adc.ready_at = 1100 if retry else 600
+        adc.busy_at_retry = busy
     if probe:
-        # Exercise a first conversion that exceeds the original bench limit.
-        if not stuck:
-            adc.ready_at = 1100 if retry else 600
-            adc.busy_at_retry = busy
         io.inputs = probe_inputs(io.panel, adc, probe)
     cpu.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, io.access,
                  begin=IMAGE + len(code), end=0xFFFFFFFF)
@@ -385,7 +385,7 @@ def main():
         image = inspect(ELFFile(file))
     print(f"Cortex-M3 RX {len(image[0])} bytes, SP {TOP:#010x}, Reset {image[1]:#010x}")
     if args.probe:
-        good = [(1018, RELEASED), (0, RELEASED), (137, RELEASED), (245, PLAY),
+        good = [(1018, RELEASED), (0, RELEASED), (121, RELEASED), (1023, PLAY),
                 (1023, 0xc002)]
         for stuck, readings in [(False, good),
                                 (False, [(1023, RELEASED), (None, RELEASED), (None, PLAY)]),
@@ -398,7 +398,7 @@ def main():
         emulate(image, [b"\x78"], nack=1, rocker=True, probe=good)
         return
     packets = references(args.host, EVENTS + (ROCKER_EVENTS if args.rocker else []))
-    emulate(image, packets, rocker=args.rocker)
+    emulate(image, packets, rocker=args.rocker, retry=args.rocker)
     if args.rocker:
         emulate(image, packets[:BOOT + len(EVENTS) * FLUSH], rocker=True, stuck=True)
     emulate(image, [b"\x78"], nack=1, rocker=args.rocker)

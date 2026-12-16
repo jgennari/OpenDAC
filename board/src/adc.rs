@@ -9,7 +9,6 @@ enum Level {
     Released,
     Next,
     Previous,
-    Play,
 }
 
 fn level(count: u16) -> Level {
@@ -17,7 +16,7 @@ fn level(count: u16) -> Level {
     match count {
         0..=69 => Level::Next,
         70..=183 => Level::Previous,
-        200..=319 => Level::Play,
+        // Physical Play is GPIO2.1. Ignore the stock analog alias.
         1020..=1023 => Level::Released,
         _ => Level::Unknown,
     }
@@ -57,7 +56,6 @@ impl Ladder {
             return match old {
                 Level::Next => Some(Event::Next),
                 Level::Previous => Some(Event::Previous),
-                Level::Play => Some(Event::Play),
                 _ => None,
             };
         }
@@ -89,7 +87,6 @@ mod tests {
             let expected = match count {
                 0..70 => Some(Event::Next),
                 70..184 => Some(Event::Previous),
-                200..320 => Some(Event::Play),
                 _ => None,
             };
             assert_eq!(settle(&mut keys, 1023), expected, "{count}");
@@ -120,10 +117,12 @@ mod tests {
         for count in [1023, 0, 184, 1023, 69, 70, 1023, 200, 1019, 1023, 210] {
             assert_eq!(settle(&mut keys, count), None);
         }
+        assert_eq!(settle(&mut keys, 1023), None);
+        assert_eq!(settle(&mut keys, 121), None);
         keys.inhibit();
-        assert_eq!(settle(&mut keys, 210), None);
+        assert_eq!(settle(&mut keys, 121), None);
         assert_eq!(settle(&mut keys, 1020), None);
-        assert_eq!(settle(&mut keys, 210), None);
-        assert_eq!(settle(&mut keys, 1020), Some(Event::Play));
+        assert_eq!(settle(&mut keys, 121), None);
+        assert_eq!(settle(&mut keys, 1020), Some(Event::Previous));
     }
 }

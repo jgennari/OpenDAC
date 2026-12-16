@@ -154,7 +154,6 @@ mod target {
             }
         }
 
-        #[cfg(feature = "probe")]
         #[inline(never)]
         fn retry_if_idle(ctrl: u8) {
             // SAFETY: same exclusive ownership as sample, channel still powered.
@@ -169,9 +168,6 @@ mod target {
             // SAFETY: aligned SARADC registers after setup. TRM §§17.4–17.6.
             unsafe {
                 CONTROL.write_volatile(0x29);
-                #[cfg(not(feature = "probe"))]
-                let result = wait_for_sample(512);
-                #[cfg(feature = "probe")]
                 let result = wait_for_sample(1024).or_else(|ctrl| {
                     // Only issue SOC on an idle, powered channel.
                     retry_if_idle(ctrl);

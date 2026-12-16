@@ -2,7 +2,7 @@
 
 The `rocker` feature adds channel 1 to the [bench-tested wheel menu](menu.md). It retains the rotated display, two edges per detent, wheel click, hold for Back, and GPIO2.1 Play. The default menu has no ADC accesses. No audio, storage, USB or power management starts.
 
-**Hardware 1.0.0 bench result.** With rocker image `7acc66403fc85d04ba093828f947a92a6bab871dc8904044c9701c06ea1fd066`, wheel navigation and Back worked. Play worked on Music. Neither rocker end moved the selection, even with a long press and release. The bands below are hypotheses for this hardware. Play alone cannot distinguish its two candidate sources.
+**Hardware 1.0.0 bench result.** With rocker image `7acc66403fc85d04ba093828f947a92a6bab871dc8904044c9701c06ea1fd066`, wheel navigation and Back worked. Play worked on Music. Neither rocker end moved the selection, even with a long press and release. The later raw test identified each control independently.
 
 ## Raw input test
 
@@ -10,19 +10,21 @@ Run `PYTHON=target/board-venv/bin/python ./scripts/probe.sh` for offline verific
 
 TIMEOUT shows the last ADC control byte in decimal. After a latched timeout, GPIO updates continue and ADC polling stops until reboot. The first hardware probe (`23fca7a2f24a533bcd9103cba9a86fbc2359b7939a2294345b133537cfa16f71`) can miss a timeout between refreshes. The follow-up verifier also exercises a timeout after a successful reading.
 
-The first probe showed **TIMEOUT CTRL 41** on hardware. GPIO2 read `3F4B` at rest and changed during wheel movement. Neither held rocker end changed the displayed GPIO2 bits. Physical Play took GPIO2.1 from 1 to 0. Decimal 41 is `0x29` (channel 1, power and interrupt enable, completion clear). This rules out decoding that sample. It cannot distinguish a short polling window from a clock or start issue. The second probe (`faef08fe0a1c46897d9864c181c3876502bbbf3be95c4172a1bedac65a2c2f88`) allowed 8192 polls with the same control writes and also showed TIMEOUT CTRL 41. Emulation checks completion after 600 polls, later failure and permanent timeout. The rocker menu keeps its original limit.
+The first probe showed **TIMEOUT CTRL 41** on hardware. GPIO2 read `3F4B` at rest and changed during wheel movement. Neither held rocker end changed the displayed GPIO2 bits. Physical Play took GPIO2.1 from 1 to 0. Decimal 41 is `0x29` (channel 1, power and interrupt enable, completion clear). This rules out decoding that sample. It cannot distinguish a short polling window from a clock or start issue. The second probe (`faef08fe0a1c46897d9864c181c3876502bbbf3be95c4172a1bedac65a2c2f88`) allowed 8192 polls with the same control writes and also showed TIMEOUT CTRL 41. Emulation checks completion after 600 polls, later failure and permanent timeout.
 
 The third probe keeps the same 8192-poll budget. After 1024 unsuccessful polls it checks for CTRL `0x29` and idle STAS before writing `0x39` once to request conversion explicitly. It then waits up to 7168 more polls. The emulator checks both idle retry and busy continuation. A displayed 57 (`0x39`) would mean SOC was still asserted at timeout. A displayed 41 alone cannot establish whether SOC was issued.
 
+**Measured on the third probe** (`a6a11213acbf460e2452269fdcf06991e09be33e9262302ca4176022001e670e`), wheel left and buttons up. ADC1 read 1023 at rest, 121 holding left and 0 holding right. Play left ADC1 unchanged. GPIO2 read `FF4B` at rest. These samples confirm the mapping on this unit. Band edges still come from stock. The rocker menu now shares the third probe’s conversion sequence and uses only GPIO2.1 for Play.
+
 ## Menu test
 
-**Visible check for Play.** With the wheel left and buttons up, start on Sine Tone. Use the wheel to highlight Music. Release Play there and look for **MUSIC / NO LIBRARY**. Hold the wheel for Back. Either candidate Play source opens that view. On a tone page, Play can leave the same pixels on screen because the playback request has no audio backend. The first input on a sleeping screen only wakes it.
+**Visible check for Play.** With the wheel left and buttons up, start on Sine Tone. Use the wheel to highlight Music. Release Play there and look for **MUSIC / NO LIBRARY**. Hold the wheel for Back. On a tone page, Play can leave the same pixels on screen because the playback request has no audio backend. The first input on a sleeping screen only wakes it.
 
 | Channel 1 count | Stock main mask | Diagnostic action on release |
 |---|---|---|
 | 0–69 | `08` | Next, expected right end (Loader), down on Home |
 | 70–183 | `04` | Previous, expected left end, up on Home |
-| 200–319 | `40` | Play, same logical key as GPIO2.1 low |
+| 200–319 | `40` | Ignored, stock analog alias |
 | 1020–1023 | zero, reset minimum | Full release |
 | Remaining counts | Other keys, gaps or partial release | No action |
 
@@ -32,11 +34,11 @@ The third probe keeps the same 8192-poll budget. After 1024 unsuccessful polls i
 
 I checked the installed 1.6.0 slot described in [recovery](recovery.md), SHA-256 `20e597ab1d62c50039f6977c7a7ee7aa4e1e2f7a576cba181810cbffbfbf3a45`. Module offsets below are hexadecimal. The [board map](board-map.md) explains the retail version and the two display profiles.
 
-- M0+15e38–15ede checks GPIO2.5, GPIO2.1, then a fresh channel 1 sample. GPIO2.1 low and counts 200–319 both yield `40`. M6+990–9ec associates short release with OK. Calling this Play is a diagnostic assignment. The probe confirmed the physical Play switch pulls GPIO2.1 low. A duplicate analog path remains unverified.
+- M0+15e38–15ede checks GPIO2.5, GPIO2.1, then a fresh channel 1 sample. GPIO2.1 low and counts 200–319 both yield `40`. M6+990–9ec associates short release with OK. Calling this Play is a diagnostic assignment. The probe confirmed the physical Play switch pulls GPIO2.1 low. Play did not change ADC1 during the bench test.
 - In the tested orientation, a down detent follows A,B = 00 → 01 → 11 or 11 → 10 → 00. M0+13206–1328c samples GPIO2.14 and .15 and increments the +2 counter on the A edge ending at A=B. M0+1328e–132d6 selects wheel bit `8000` for profile 1, `4000` for profile 0. The conditional wheel translation at M0+f6–136 maps these to short releases `40000008` and `40000004` respectively. The literals are at M0+3f8 and +3f4.
 - M0+1397e–13982 and +13a00 route profile 0 to the `04`/`08` swap at +13aa0, while profile 1 keeps the ADC mask. Thus raw mask `08` agrees with the tested down detent in both mappings. The owner observed the **right** end moving down in stock and entering Loader, and the left moving up. This connects the stock translation to the observed order indirectly. No voltage measurement or Loader threshold establishes which end actually produces each count.
 
-The [decoder](../board/src/adc.rs) requires three consecutive matching samples at least a nominal 5 ms apart for arming, press and release. A held Loader key cannot act until a stable full release and a new press. A stable gap or different key during a press cancels it. There is no autorepeat. Stock uses a running minimum and retains prior masks in gaps. Here the full-release threshold follows its minimum reset, and the stricter stable-band rule rejects ambiguous gestures. A low GPIO2.1 cancels and inhibits the ladder until the pin rises and idle is confirmed again. This prevents overlapping Play paths from issuing two requests, but a permanently low pin would suppress all analog controls.
+The [decoder](../board/src/adc.rs) requires three consecutive matching samples at least a nominal 5 ms apart for arming, press and release. A held Loader key cannot act until a stable full release and a new press. A stable gap or different key during a press cancels it. There is no autorepeat. Stock uses a running minimum and retains prior masks in gaps. Here the full-release threshold follows its minimum reset, and the stricter stable-band rule rejects ambiguous gestures. A low GPIO2.1 cancels and inhibits the ladder until the pin rises and idle is confirmed again. This gives Play priority over a simultaneous rocker press, but a permanently low pin would suppress all analog controls.
 
 ## Additional register accesses
 
@@ -57,7 +59,7 @@ For single samples, the diagnostic uses the TRM power-up start instead of the st
 
 1. Write zero to CTRL `400d0008` at setup and after each conversion. From this powered-down state write `29` for channel 1, peripheral interrupt enable and power up. The core never unmasks interrupts.
 2. Require CTRL bit 6 set **and** STAS `400d0004` bit 0 clear. Idle alone can precede conversion start. Read only DATA `400d0000` bits 9–0 once.
-3. Stop after at most 512 CTRL polls in the rocker menu or 8192 in the follow-up probe. Clear CTRL even on failure. On timeout discard the conversion and cease ADC access until reboot. Wheel and GPIO Play continue. This bound assumes the bus completes each access. It cannot recover from a bus fault, or prove the conversion timing on silicon.
+3. Stop after at most 8192 CTRL polls including the idle retry described above. Clear CTRL even on failure. On timeout discard the conversion and cease ADC access until reboot. Wheel and GPIO Play continue. This bound assumes the bus completes each access. It cannot recover from a bus fault, or prove the conversion timing on silicon.
 
 ## Reproduce offline
 
@@ -78,7 +80,7 @@ target/board-venv/bin/python -B board/menu/verify.py --rocker \
   target/rocker/thumbv7m-none-eabi/release/menu target/rocker/release/menu
 ```
 
-The linked diagnostic used 11,048 bytes including vectors. Unicorn compared 18 OLED frames (315 transactions) with native rendering. The synthetic trace checks a held Loader key, rejected pulses, gaps, conflicting bands, wheel reversal during redraw, preset steps, overlapping keys and visible Music entry through each Play source. It delays completion and stopped status separately, injects upper DATA bits and checks write order and power-down. A missing completion produces one timeout and seven matching frames using the remaining controls. Two NACK traces check bus release and the fault loop. SysTick advances by 400 µs per read in the model. Real timing still depends on the [menu clock assumption](menu.md#timing-and-display).
+The linked diagnostic used 11,128 bytes including vectors. Unicorn compared 18 OLED frames (315 transactions) with native rendering. The synthetic trace checks a held Loader key, rejected pulses, gaps, conflicting bands, wheel reversal during redraw, preset steps, overlapping keys and visible Music entry through GPIO Play. It delays completion and stopped status separately, injects upper DATA bits and checks write order and power-down. A missing completion produces one timeout and seven matching frames using the remaining controls. Two NACK traces check bus release and the fault loop. SysTick advances by 400 µs per read in the model. Real timing still depends on the [menu clock assumption](menu.md#timing-and-display).
 
 To repeat the local disassembly with the private backup pointer and Capstone already available, run
 
