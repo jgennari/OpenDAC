@@ -1,8 +1,18 @@
 # Silent rocker and Play diagnostic
 
-The `rocker` feature adds channel 1 to the [bench-tested wheel menu](menu.md). It retains the rotated display, two edges per detent, wheel click, hold for Back, and GPIO2.1 Play. The default menu has no ADC accesses. This candidate has only run under emulation. No audio, storage, USB or power management starts.
+The `rocker` feature adds channel 1 to the [bench-tested wheel menu](menu.md). It retains the rotated display, two edges per detent, wheel click, hold for Back, and GPIO2.1 Play. The default menu has no ADC accesses. No audio, storage, USB or power management starts.
 
-**Visible check for Play.** With the wheel left and buttons up, start on Sine Tone. Two left rocker taps should wrap through Screen Timeout to Music. Release Play there and look for **MUSIC / NO LIBRARY**. Hold the wheel for Back. Either candidate Play source opens that view. On a tone page, Play can leave the same pixels on screen because the playback request has no audio backend. The first input on a sleeping screen only wakes it.
+**Hardware 1.0.0 bench result.** With rocker image `7acc66403fc85d04ba093828f947a92a6bab871dc8904044c9701c06ea1fd066`, wheel navigation and Back worked. Play worked on Music. Neither rocker end moved the selection, even with a long press and release. The bands below are hypotheses for this hardware. Play alone cannot distinguish its two candidate sources.
+
+## Raw input test
+
+Run `PYTHON=target/board-venv/bin/python ./scripts/probe.sh` for offline verification. The separate `probe` image shares ADC setup with `rocker` and bypasses the menu, key decoder and Play interlock. With wheel left and buttons up, record readings at rest, then hold each end and Play separately for two seconds. ADC1 is a decimal count, GPIO2 shows the low 16 bits in hex and PLAY shows the electrical level of bit 1. A zero means low. The display samples a snapshot every nominal 150 ms and can miss short taps.
+
+TIMEOUT shows the last ADC control byte in decimal. After a latched timeout, GPIO updates continue and ADC polling stops until reboot. The first hardware probe (`23fca7a2f24a533bcd9103cba9a86fbc2359b7939a2294345b133537cfa16f71`) can miss a timeout between refreshes. The follow-up verifier also exercises a timeout after a successful reading.
+
+## Menu test
+
+**Visible check for Play.** With the wheel left and buttons up, start on Sine Tone. Use the wheel to highlight Music. Release Play there and look for **MUSIC / NO LIBRARY**. Hold the wheel for Back. Either candidate Play source opens that view. On a tone page, Play can leave the same pixels on screen because the playback request has no audio backend. The first input on a sleeping screen only wakes it.
 
 | Channel 1 count | Stock main mask | Diagnostic action on release |
 |---|---|---|

@@ -9,3 +9,4 @@ echolab = { path = ".." }
 
 [features]
 rocker = []
+probe = ["rocker"]

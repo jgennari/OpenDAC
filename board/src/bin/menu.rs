@@ -1,28 +1,50 @@
 #![cfg_attr(target_os = "none", no_std)]
 #![cfg_attr(target_os = "none", no_main)]
 
-use echolab::ui::{Framebuffer, Ui};
+use echolab::ui::Framebuffer;
+#[cfg(any(target_os = "none", not(feature = "probe")))]
+use echolab::ui::Ui;
 
 #[cfg(not(target_os = "none"))]
 fn main() {
-    use echolab::ui::Event;
-    let mut ui = Ui::default();
-    for arg in std::env::args().skip(1) {
-        ui.input(match arg.as_str() {
-            "right" => Event::Rotate(1),
-            "left" => Event::Rotate(-1),
-            "select" => Event::Select,
-            "back" => Event::Back,
-            "play" => Event::Play,
-            #[cfg(feature = "rocker")]
-            "next" => ui.rocker_event(Event::Next),
-            #[cfg(feature = "rocker")]
-            "previous" => ui.rocker_event(Event::Previous),
-            _ => panic!("unknown event: {arg}"),
-        });
+    #[cfg(feature = "probe")]
+    {
+        let mut args = std::env::args().skip(1);
+        let raw = args.next().unwrap();
+        let sample = match raw.strip_prefix("err") {
+            Some(ctrl) => Err(ctrl.parse().unwrap()),
+            None => Ok(raw.parse().unwrap()),
+        };
+        let mut frame = Framebuffer::default();
+        frame.input_probe(sample, args.next().unwrap().parse().unwrap());
+        print_frame(frame);
     }
-    let mut frame = Framebuffer::default();
-    ui.render(&mut frame);
+    #[cfg(not(feature = "probe"))]
+    {
+        use echolab::ui::Event;
+        let mut ui = Ui::default();
+        for arg in std::env::args().skip(1) {
+            ui.input(match arg.as_str() {
+                "right" => Event::Rotate(1),
+                "left" => Event::Rotate(-1),
+                "select" => Event::Select,
+                "back" => Event::Back,
+                "play" => Event::Play,
+                #[cfg(feature = "rocker")]
+                "next" => ui.rocker_event(Event::Next),
+                #[cfg(feature = "rocker")]
+                "previous" => ui.rocker_event(Event::Previous),
+                _ => panic!("unknown event: {arg}"),
+            });
+        }
+        let mut frame = Framebuffer::default();
+        ui.render(&mut frame);
+        print_frame(frame);
+    }
+}
+
+#[cfg(not(target_os = "none"))]
+fn print_frame(frame: Framebuffer) {
     for page in 0..4 {
         for x in 0..128 {
             let byte = (0..8).fold(0u8, |value, bit| {
@@ -117,15 +139,17 @@ mod target {
             }
         }
 
-        pub fn sample() -> Option<u16> {
+        pub fn sample() -> Result<u16, u8> {
             // SAFETY: aligned SARADC registers after setup. TRM §§17.4–17.6.
             // Power-up starts one conversion. Idle alone can precede SOC.
             unsafe {
                 CONTROL.write_volatile((1 << 5) | (1 << 3) | 1);
-                let mut result = None;
+                let mut result = Err(0);
                 for _ in 0..512 {
-                    if CONTROL.read_volatile() & (1 << 6) != 0 && STATUS.read_volatile() & 1 == 0 {
-                        result = Some((DATA.read_volatile() & 0x3ff) as u16);
+                    let ctrl = CONTROL.read_volatile();
+                    result = Err(ctrl as u8);
+                    if ctrl & (1 << 6) != 0 && STATUS.read_volatile() & 1 == 0 {
+                        result = Ok((DATA.read_volatile() & 0x3ff) as u16);
                         break;
                     }
                 }
@@ -171,12 +195,22 @@ mod target {
         ladder: Ladder,
         #[cfg(feature = "rocker")]
         next_sample: u64,
+        #[cfg(feature = "probe")]
+        reading: Option<(Result<u16, u8>, u16)>,
+        #[cfg(feature = "probe")]
+        next_frame: u64,
         dirty: bool,
         low_writes: u8,
     }
 
     impl Menu {
         fn render(&self, frame: &mut Framebuffer) {
+            #[cfg(feature = "probe")]
+            if let Some((sample, pins)) = self.reading {
+                frame.input_probe(sample, pins);
+                frame.rotate_180();
+                return;
+            }
             self.ui.render(frame);
             frame.rotate_180();
         }
@@ -194,6 +228,27 @@ mod target {
             self.remainder = cycles % CYCLES_PER_US;
             let us = cycles / CYCLES_PER_US;
             self.now_us += u64::from(us);
+            #[cfg(feature = "probe")]
+            if cfg!(feature = "probe") {
+                if self.now_us >= self.next_sample {
+                    // Bypass both the Play interlock and the decoder. A timeout
+                    // still disables all further ADC access until reboot.
+                    let raw = match self.reading {
+                        Some((Err(ctrl), _)) => Err(ctrl),
+                        _ => sar::sample(),
+                    };
+                    self.next_sample = self.now_us + 5_000;
+                    let reading = (raw, pins as u16);
+                    // Latch a first timeout even between display refreshes.
+                    let failed = raw.is_err() && matches!(self.reading, Some((Ok(_), _)));
+                    if failed || self.reading.is_none() || self.now_us >= self.next_frame {
+                        self.dirty |= self.reading.is_some() && self.reading != Some(reading);
+                        self.reading = Some(reading);
+                        self.next_frame = self.now_us + 150_000;
+                    }
+                }
+                return;
+            }
             self.sub_ms_us += us;
             let elapsed = self.sub_ms_us / 1000;
             self.sub_ms_us %= 1000;
@@ -226,7 +281,7 @@ mod target {
             if self.now_us < self.next_sample {
                 return;
             }
-            let Some(raw) = sar::sample() else {
+            let Ok(raw) = sar::sample() else {
                 // Fail silent until next boot. Never manufacture a release.
                 self.next_sample = u64::MAX;
                 return;

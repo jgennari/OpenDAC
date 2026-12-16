@@ -38,6 +38,31 @@ impl Framebuffer {
         frame
     }
 
+    /// Raw ADC1 count or last control byte on timeout, plus GPIO2 levels.
+    pub fn input_probe(&mut self, sample: Result<u16, u8>, pins: u16) {
+        self.bytes.fill(0);
+        let mut buf = [0; 5];
+        match sample {
+            Ok(value) => {
+                self.text(2, 0, b"ADC1", 2, true);
+                self.text(64, 0, decimal(value.into(), &mut buf), 2, true);
+            }
+            Err(control) => {
+                self.text(2, 0, b"TIMEOUT", 2, true);
+                self.text(2, 16, b"CTRL", 1, true);
+                self.text(32, 16, decimal(control.into(), &mut buf), 1, true);
+            }
+        }
+        let mut hex = [0; 4];
+        for (i, c) in hex.iter_mut().enumerate() {
+            *c = b"0123456789ABCDEF"[usize::from((pins >> (12 - i * 4)) & 15)];
+        }
+        self.text(2, 25, b"GPIO2", 1, true);
+        self.text(37, 25, &hex, 1, true);
+        self.text(74, 25, b"PLAY", 1, true);
+        self.text(106, 25, if pins & 2 == 0 { b"0" } else { b"1" }, 1, true);
+    }
+
     /// Rotate the packed pixels in place for a panel mounted upside down.
     pub fn rotate_180(&mut self) {
         self.bytes.reverse();

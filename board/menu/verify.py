@@ -277,7 +277,36 @@ class MenuRegisters(Registers):
         super().access(cpu, kind, address, size, value, data)
 
 
-def emulate(image, expected, nack=None, startup=RELEASED, rocker=False, stuck=False):
+def probe_inputs(panel, adc, readings):
+    for i, (raw, pins) in enumerate(readings):
+        if raw is None:
+            adc.stuck = True
+        else:
+            adc.raw = raw
+        target = BOOT + i * FLUSH
+        for _ in range(2400):
+            if len(panel.packets) == target:
+                break
+            yield pins
+        else:
+            raise ValueError(f"missing probe frame {i}")
+    yield from [pins] * 500
+
+
+def probe_packets(host, readings, stuck):
+    packets = []
+    for raw, pins in readings:
+        result = subprocess.check_output(
+            [host, "err41" if stuck or raw is None else str(raw), str(pins)], text=True)
+        frame = bytes.fromhex(result)
+        check(len(frame) == 512 and any(frame), "invalid probe reference")
+        mounted = bytes(int(f"{b:08b}"[::-1], 2) for b in reversed(frame))
+        batch = expected_packets(mounted)
+        packets.extend(batch[-FLUSH:] if packets else batch)
+    return packets
+
+
+def emulate(image, expected, nack=None, startup=RELEASED, rocker=False, stuck=False, probe=None):
     code, reset, _, fault = image
     cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
     cpu.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M3)
@@ -288,6 +317,8 @@ def emulate(image, expected, nack=None, startup=RELEASED, rocker=False, stuck=Fa
     for address in (DATA, MUX, GPIO2, VTOR) + ((ADC, CRU) if adc else ()):
         cpu.mem_map(address & -PAGE, PAGE, UC_PROT_READ | UC_PROT_WRITE)
     io = MenuRegisters(nack, startup, adc)
+    if probe:
+        io.inputs = probe_inputs(io.panel, adc, probe)
     cpu.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, io.access,
                  begin=IMAGE + len(code), end=0xFFFFFFFF)
     cpu.reg_write(UC_ARM_REG_SP, TOP)
@@ -312,6 +343,7 @@ def emulate(image, expected, nack=None, startup=RELEASED, rocker=False, stuck=Fa
         check(packet == wanted, f"transaction {i} differs from host reference")
     check(io.panel.acks_read == sum(map(len, expected)), "incorrect ACK sample count")
     if adc:
+        stuck = stuck or bool(probe and probe[-1][0] is None)
         check(adc.phase == ("disabled" if stuck else "off"), "ADC not shut down")
         if not nack:
             check(adc.conversions > 0, "missing ADC activity")
@@ -325,6 +357,7 @@ def emulate(image, expected, nack=None, startup=RELEASED, rocker=False, stuck=Fa
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--probe", action="store_true")
     parser.add_argument("--rocker", action="store_true", help="require channel 1 ADC input")
     parser.add_argument("elf", type=Path)
     parser.add_argument("host", type=Path, help="native menu reference executable")
@@ -332,6 +365,16 @@ def main():
     with args.elf.open("rb") as file:
         image = inspect(ELFFile(file))
     print(f"Cortex-M3 RX {len(image[0])} bytes, SP {TOP:#010x}, Reset {image[1]:#010x}")
+    if args.probe:
+        good = [(1018, RELEASED), (0, RELEASED), (137, RELEASED), (245, PLAY),
+                (1023, 0xc002)]
+        for stuck, readings in [(False, good),
+                                (False, [(1023, RELEASED), (None, RELEASED), (None, PLAY)]),
+                                (True, [(0, RELEASED), (0, PLAY)])]:
+            expected = probe_packets(args.host, readings, stuck)
+            emulate(image, expected, rocker=True, stuck=stuck, probe=readings)
+        emulate(image, [b"\x78"], nack=1, rocker=True, probe=good)
+        return
     packets = references(args.host, EVENTS + (ROCKER_EVENTS if args.rocker else []))
     emulate(image, packets, rocker=args.rocker)
     if args.rocker:

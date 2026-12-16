@@ -6,3 +6,5 @@ cargo clippy --locked --release --target thumbv7m-none-eabi \
     -p echolab -p echolab-board --lib --bins -- -D warnings
 cargo clippy --locked --release --target thumbv7m-none-eabi \
     -p echolab-board --bin menu --features rocker -- -D warnings
+cargo clippy --locked --release --target thumbv7m-none-eabi \
+    -p echolab-board --bin menu --features probe -- -D warnings
