@@ -36,6 +36,7 @@ jobs:
           PYTHON=target/ci-venv/bin/python ./scripts/menu.sh
           PYTHON=target/ci-venv/bin/python ./scripts/rocker.sh
           PYTHON=target/ci-venv/bin/python ./scripts/probe.sh
+          PYTHON=target/ci-venv/bin/python ./scripts/pcm.sh
           target/ci-venv/bin/python -B -m unittest discover -s board/image -v
   simulator:
     runs-on: macos-15

@@ -4,6 +4,14 @@
 
 **Music adds an independent storage milestone.** A read-only card reader and streaming PCM WAV player can be developed against synthetic media now. The [desktop player](music.md) decodes entire tracks and depends on host services. Even one second of stereo 16-bit PCM at 48 kHz takes 192,000 bytes. The [split SRAM domains](standalone.md) and unknown loader reservations rule out using the desktop memory budget. The shared UI and [signal generator](audio.md) are reusable.
 
+## Silent 1 kHz refill benchmark
+
+Run `PYTHON=target/board-venv/bin/python ./scripts/pcm.sh` to build and check the [PCM diagnostic](../board/src/bin/hello/pcm.rs) offline. The separate `pcm` image uses the Hello startup, wheel-left OLED orientation and SysTick. It generates four 480-frame stereo PCM16 buffers in RAM at a nominal 48 kHz, including the attack and an explicit stop fade on block four. It leaves the result on screen. It has no audio peripheral, DMA, card, charging or shutdown driver.
+
+- **HASH** should read `D37C3869`. Starting at `811C9DC5`, XOR each successive left and right sample as an unsigned 16-bit word, then multiply by 16777619 modulo 2³². The native and emulated builds must agree.
+- **MAX** reports the largest observed core-cycle count around one fill, including timer overhead and excluding the hash and display. The timer stops after each fill. OVERFLOW invalidates the measurement. At a verified core frequency of F Hz the budget for 10 ms is F/100 cycles. The core frequency at Loader handoff remains unmeasured.
+- The verifier supplies synthetic counts with a peak of 321000 to test maximum selection. This number is not a performance estimate. It checks OLED traffic and rejects unexpected peripheral accesses. A successful bench result only covers PCM generation for this workload. Real-time delivery also depends on DMA, clocks and concurrent work.
+
 ## Evidence and reproduction
 
 Static Thumb inspection only. No firmware execution, device access or flashing. Both local 11 MiB application backups hashed to the [recorded slot digest](recovery.md) `20e597ab1d62c50039f6977c7a7ee7aa4e1e2f7a576cba181810cbffbfbf3a45`. I compared the following complete code ranges against the hash-checked retail NANOV160.IMG. All three matched. The full slot differs from the retail payload, including the headers. No card contents or private dumps are needed to reproduce these observations.

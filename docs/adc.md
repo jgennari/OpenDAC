@@ -18,7 +18,7 @@ The third probe keeps the same 8192-poll budget. After 1024 unsuccessful polls i
 
 ## Corrected menu on hardware
 
-The silent rocker build at `ec8eb1b` passed on HW 1.0.0 under USB power. On Home, right advanced from Sine Tone to Note to Hz and left returned to Sine Tone. In the tone editor the same pair changed 440 Hz to 1,000 Hz and back. Holding the wheel returned home. These are on-screen settings only.
+The silent rocker build at `ec8eb1b` passed on HW 1.0.0 under USB power. On Home, right advanced from Sine Tone to Note to Hz and left returned to Sine Tone. In the tone editor the same pair changed 440 Hz to 1,000 Hz and back. Holding the wheel returned home. Rapid alternating navigation also passed the owner’s manual check. These are on-screen settings only.
 
 Full readback matched the primary image SHA-256 `57ac92d2163a6150bf1500f4c49a6fe65a77e65c6d9b518113fe0608bff85a26` and the untouched secondary [stock backup](recovery.md).
 

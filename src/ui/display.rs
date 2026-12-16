@@ -38,6 +38,28 @@ impl Framebuffer {
         frame
     }
 
+    /// Silent benchmark result, with a checksum over all four stereo blocks.
+    pub fn pcm_bench(cycles: Option<u32>, hash: u32) -> Self {
+        let mut frame = Self::default();
+        frame.text(2, 0, b"PCM 1KHZ   480 FRAMES", 1, true);
+        frame.text(2, 12, b"MAX", 1, true);
+        let mut buf = [0; 10];
+        let value = match cycles {
+            Some(n) => decimal(n, &mut buf),
+            None => b"OVERFLOW",
+        };
+        frame.text(26, 12, value, 1, true);
+        frame.right_text(12, b"CYCLES");
+        let mut hex = [0; 8];
+        for (i, c) in hex.iter_mut().enumerate() {
+            *c = b"0123456789ABCDEF"[((hash >> (28 - i * 4)) & 15) as usize];
+        }
+        frame.text(2, 24, b"HASH", 1, true);
+        frame.text(32, 24, &hex, 1, true);
+        frame.right_text(24, b"SILENT");
+        frame
+    }
+
     /// Raw ADC1 count or last control byte on timeout, plus GPIO2 levels.
     pub fn input_probe(&mut self, sample: Result<u16, u8>, pins: u16) {
         self.bytes.fill(0);

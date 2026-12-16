@@ -8,5 +8,6 @@ publish = false
 echolab = { path = ".." }
 
 [features]
+pcm = []
 rocker = []
 probe = ["rocker"]

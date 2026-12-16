@@ -174,7 +174,30 @@ def expected_packets(frame):
     return packets
 
 
-def emulate(code, reset, idle, fault, frame, ack):
+class PcmRegisters(Registers):
+    """Synthetic cycle counts verify timing order and peak selection only."""
+
+    def __init__(self, ack):
+        super().__init__(ack)
+        self.timer = []
+        ctrl, load, val = 0xe000e010, 0xe000e014, 0xe000e018
+        for ticks in (100000, 321000, 95000, 200000):
+            self.timer.extend([(ctrl, 0), (load, 0xffffff), (val, 0), (ctrl, 5),
+                               (ctrl, 0), (ctrl, None, 0), (val, None, 0x1000000 - ticks)])
+
+    def access(self, cpu, kind, address, size, value, user):
+        if self.timer and VTOR in self.values:
+            item = self.timer.pop(0)
+            check(size == 4 and cpu.reg_read(UC_ARM_REG_PRIMASK) == 1 and
+                  item[:2] == (address, None if kind == UC_MEM_READ else value),
+                  f"bad timer access {address:#x}")
+            if kind == UC_MEM_READ:
+                cpu.mem_write(address, struct.pack("<I", item[2]))
+            return
+        super().access(cpu, kind, address, size, value, user)
+
+
+def emulate(code, reset, idle, fault, frame, ack, pcm=False):
     cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
     cpu.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M3)
     cpu.mem_map(IMAGE, (len(code) + PAGE - 1) // PAGE * PAGE, UC_PROT_READ | UC_PROT_EXEC)
@@ -182,7 +205,7 @@ def emulate(code, reset, idle, fault, frame, ack):
     cpu.mem_map(TOP - PAGE, PAGE, UC_PROT_READ | UC_PROT_WRITE)
     for address in (DATA, MUX, VTOR):
         cpu.mem_map(address & -PAGE, PAGE, UC_PROT_READ | UC_PROT_WRITE)
-    io = Registers(ack)
+    io = PcmRegisters(ack) if pcm else Registers(ack)
     cpu.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, io.access,
                  begin=IMAGE + len(code), end=0xFFFFFFFF)
     cpu.reg_write(UC_ARM_REG_SP, TOP)
@@ -216,6 +239,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("elf", type=Path)
     parser.add_argument("expected", type=bytes.fromhex, help="host hello frame in hex")
+    parser.add_argument("--pcm", action="store_true")
     parser.add_argument("--trace", action="store_true", help="print each MMIO store in order")
     args = parser.parse_args()
     check(len(args.expected) == 512, "need a 512-byte host frame")
@@ -223,7 +247,7 @@ def main():
         image = inspect(ELFFile(file))
     print(f"Cortex-M3 RX {len(image[0])} bytes, SP {TOP:#010x}, Reset {image[1]:#010x}")
     for ack in (True, False):
-        writes = emulate(*image, args.expected, ack)
+        writes = emulate(*image, args.expected, ack, args.pcm)
         if args.trace:
             for address, value in writes:
                 print(f"{address:#010x} <- {value:#010x}")

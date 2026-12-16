@@ -1,10 +1,21 @@
 #![cfg_attr(target_os = "none", no_std)]
 #![cfg_attr(target_os = "none", no_main)]
 
+#[cfg(feature = "pcm")]
+#[path = "hello/pcm.rs"]
+mod pcm;
+
+fn screen() -> echolab::ui::Framebuffer {
+    #[cfg(feature = "pcm")]
+    return pcm::frame();
+    #[cfg(not(feature = "pcm"))]
+    echolab::ui::Framebuffer::hello()
+}
+
 // Host reference, packed in OLED page order independently of the transport.
 #[cfg(not(target_os = "none"))]
 fn main() {
-    let frame = echolab::ui::Framebuffer::hello();
+    let frame = screen();
     for page in 0..4 {
         for x in 0..128 {
             let byte = (0..8).fold(0u8, |value, bit| {
@@ -92,7 +103,7 @@ mod target {
     }
 
     extern "C" fn run() -> bool {
-        show_with(&mut Mmio, &echolab::ui::Framebuffer::hello())
+        show_with(&mut Mmio, &super::screen())
     }
 
     #[panic_handler]
