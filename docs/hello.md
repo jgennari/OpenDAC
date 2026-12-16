@@ -6,7 +6,7 @@
 
 ## First hardware result
 
-On HW 1.0.0 with stock SW 1.6.0, the owner confirmed “EchoLab / Hello Joey” after two USB Loader resets with USB still connected. The first reset returned to Loader. The second left Loader and the screen appeared. Build `8064723` used the corrected one-module layout, 6,784 RX bytes and GPIO0 software I²C. EchoLab did not drive GPIO2. This demonstrates a visible frame under those conditions. Battery-only cold boot, panel timing, Loader reentry and stock restoration remain unverified.
+On HW 1.0.0 with stock SW 1.6.0, the owner confirmed “EchoLab / Hello Joey” after two USB Loader resets with USB still connected. The first reset returned to Loader. The second left Loader and the screen appeared. Build `8064723` used the corrected one-module layout, 6,784 RX bytes and GPIO0 software I²C. EchoLab did not drive GPIO2. This demonstrates a visible frame under those conditions. [Loader reentry and stock restoration](recovery.md#recovery-after-hello) succeeded. Battery-only Hello startup and panel timing remain unverified.
 
 Both original slots matched the backup before installation. Full 11 MiB readbacks before reboot gave these SHA-256 values.
 
@@ -51,4 +51,4 @@ The installed loader identity, actual memory and clock state, and behavior after
 
 The [bus driver](panel-bus.md) assumes a powered, reset-ready panel and external pull-ups. It leaves GPIO2 untouched, including the ambiguous wheel/reset pin and potential power controls. The chosen page mapping is the stock fallback. The actual profile, timing and acknowledgement behavior remain unmeasured. Even a successful transfer could produce a blank display.
 
-Prioritize a passive boot trace of the display bus and power state, then compare the observed transactions with the verifier. Healthy USB Loader access and verified application backups do not establish restore after a failed boot. The diagnostic has no normal exit. Verify recovery before further experiments.
+Prioritize a passive boot trace of the display bus and power state, then compare the observed transactions with the verifier. Healthy USB Loader access and verified application backups do not establish restore after a failed boot. The diagnostic has no normal exit. See the [observed recovery](recovery.md#recovery-after-hello) for the limits of this test.

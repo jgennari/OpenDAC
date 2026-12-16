@@ -1,6 +1,6 @@
 # Echo Nano offline startup proof
 
-For the standalone OLED experiment see [Hello](../docs/hello.md). The older `offline` binary described here remains a separate smoke test.
+For hardware work see [Hello](../docs/hello.md) and the [silent menu](../docs/menu.md). The older `offline` binary described here remains a separate smoke test.
 
 This experiment runs a Rust entry point in a Cortex-M3 CPU emulator. Keep the ELF on the host. There is no device I/O, updater, boot image, vendor code, allocator or peripheral initialization.
 

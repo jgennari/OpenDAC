@@ -31,6 +31,7 @@ jobs:
       - name: Emulate OLED startup and check the local slot format
         run: |
           PYTHON=target/ci-venv/bin/python ./scripts/hello.sh
+          PYTHON=target/ci-venv/bin/python ./scripts/menu.sh
           target/ci-venv/bin/python -B -m unittest discover -s board/image -v
   simulator:
     runs-on: macos-latest

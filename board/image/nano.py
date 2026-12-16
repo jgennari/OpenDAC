@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["pyelftools==0.32"]
 # ///
-"""Offline Echo Nano hello slot experiment. Only creates new target/*.candidate files."""
+"""Offline Echo Nano diagnostic slot experiment. Only creates new target/*.candidate files."""
 
 import argparse
 from hashlib import sha256
@@ -86,12 +86,13 @@ def elf_rx(raw):
     return rx
 
 
-def header(end):
+def header(end, profile="hello"):
+    require(profile in ("hello", "menu"), "unknown profile")
     h = bytearray(TABLE)
     # Fixed BCD 2000-01-01, independent of the build clock and any installed date.
     struct.pack_into("<HH", h, 0, 0x2000, 0x0101)
     struct.pack_into("<I8s", h, 0xC, 0x76543210, b"Rockchip")
-    struct.pack_into("<32s", h, 0x30, b"EchoLab hello")
+    struct.pack_into("<32s", h, 0x30, b"EchoLab " + profile.encode("ascii"))
     struct.pack_into("<I", h, 0x50, 4)
     for offset in (0x54, 0x5C, 0x64):
         PAIR.pack_into(h, offset, TABLE, 0)
@@ -102,11 +103,11 @@ def header(end):
     return h, mirror
 
 
-def pack(rx):
+def pack(rx, profile="hello"):
     vectors(rx)
     slot = bytearray(SLOT)
     end = (CODE + len(rx) + 3) & ~3
-    h, mirror = header(end)
+    h, mirror = header(end, profile)
     slot[:TABLE] = slot[mirror:mirror + TABLE] = h
     PAIR.pack_into(slot, TABLE, BASE, 1)
     # NandBoot2 takes VTOR from the data destination even when data length is zero.
@@ -144,15 +145,15 @@ def layout(slot, expected_count):
     return startup, mirror
 
 
-def unpack(slot):
+def unpack(slot, profile="hello"):
     rx, _ = layout(slot, 1)
     # Also reject alternate source pointers, hidden resources, padding and RAM writes.
-    require(pack(rx) == slot, "noncanonical hello slot")
+    require(pack(rx, profile) == slot, f"noncanonical {profile} slot")
     return rx
 
 
-def verify(slot, raw):
-    rx = unpack(slot)
+def verify(slot, raw, profile="hello"):
+    rx = unpack(slot, profile)
     require(rx == elf_rx(raw), "RX differs from ELF")
     return rx
 
@@ -197,6 +198,8 @@ def main():
     check = commands.add_parser("verify")
     check.add_argument("slot", type=Path)
     check.add_argument("elf", type=Path)
+    for cmd in (create, extract, check):
+        cmd.add_argument("--profile", choices=("hello", "menu"), default="hello")
     commands.add_parser("reference")
     args = parser.parse_args()
     try:
@@ -207,17 +210,17 @@ def main():
             return 0
         if args.action == "pack":
             rx = elf_rx(read(args.elf, 32 << 20))
-            slot = pack(rx)
-            require(unpack(slot) == rx, "round trip failed")
+            slot = pack(rx, args.profile)
+            require(unpack(slot, args.profile) == rx, "round trip failed")
             emit(args.output, slot)
         else:
             slot = read(args.slot, SLOT)
             if args.action == "unpack":
-                rx = unpack(slot)
+                rx = unpack(slot, args.profile)
                 emit(args.output, rx)
             else:
-                rx = verify(slot, read(args.elf, 32 << 20))
-        print(f"hello RX={len(rx)} base={BASE:#010x} SP={SP:#010x} reset={vectors(rx):#010x} "
+                rx = verify(slot, read(args.elf, 32 << 20), args.profile)
+        print(f"{args.profile} RX={len(rx)} base={BASE:#010x} SP={SP:#010x} reset={vectors(rx):#010x} "
               f"rx_sha256={sha256(rx).hexdigest()}")
     except (OSError, ValueError, ELFError, struct.error) as error:
         parser.exit(1, f"Rejected: {error}\n")

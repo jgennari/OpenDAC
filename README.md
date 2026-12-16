@@ -4,7 +4,7 @@ Rust audio tools and firmware experiments for the FiiO Snowsky Echo Nano.
 
 Our target is the Echo Nano with hardware 1.0.0 and software 1.6.0, confirmed on the player’s About screen.
 
-The desktop simulator and the standalone Cortex-M3 startup share one Rust library. The startup has run only in an emulator. **No file in this repository is ready to flash.**
+The desktop simulator and the standalone Cortex-M3 startup share one Rust library. The Nano ran the standalone Hello screen and returned to stock USB storage after restoration. The [interactive menu](docs/menu.md) has passed emulation. Hardware music playback and test signals are still in development.
 
 ![EchoLab simulator showing the logarithmic sweep tool](docs/simulator.png)
 
@@ -52,7 +52,7 @@ The [1.6.0 board map](docs/board-map.md) traces GPIO2.15 to both the rotation sa
 
 ## Recovery status
 
-The secondary slot retained stock firmware. Recovery from the diagnostic remains unverified. See the [recovery evidence and read-only stock image checker](docs/recovery.md) for the known 1.6.0 and 3.0.0 files and the unresolved loader questions.
+After the Hello test, the primary slot was restored from backup and both slots matched stock. The secondary slot was never written. See the [recovery evidence and read-only stock image checker](docs/recovery.md) for the known 1.6.0 and 3.0.0 files and the unresolved loader questions.
 
 ## Development
 

@@ -114,6 +114,11 @@ pub fn show_with<R: Registers>(io: &mut R, frame: &Framebuffer) -> bool {
         .is_ok()
 }
 
+/// Refresh after a successful show_with, retaining the same bus and panel state.
+pub fn refresh_with<R: Registers>(io: &mut R, frame: &Framebuffer) -> bool {
+    StockProfile::Pages0To3.flush(&mut Bus(io), frame).is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     extern crate std;

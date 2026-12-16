@@ -1,6 +1,6 @@
 # Echo Nano boot and recovery evidence · 2026-12-16
 
-**[First diagnostic boot confirmed](hello.md#first-hardware-result). Stock restore remains unverified.** The owner confirmed a FiiO SNOWSKY Echo Nano with **HW 1.0.0 and SW 1.6.0**. Loader identity and any prior service history remain unknown. The recovery case that blocks installation is a structurally valid application that crashes immediately after handoff, before ordinary USB storage or the menu becomes usable.
+**[First diagnostic boot confirmed](hello.md#first-hardware-result). The original application was restored and USB storage returned.** The owner confirmed a FiiO SNOWSKY Echo Nano with **HW 1.0.0 and SW 1.6.0**. Loader identity and any prior service history remain unknown. The recovery case that blocks installation is a structurally valid application that crashes immediately after handoff, before ordinary USB storage or the menu becomes usable.
 
 ## Bench observation on the owner’s unit
 
@@ -10,7 +10,11 @@ Both 11 MiB application slots (LBA 0 and 26624) were read twice in blocks and ve
 
 The installed build is dated 2026-08-03. Comparing each slot with the first 11 MiB of the [official 1.6.0 image](standalone.md#direct-comparison-of-nano-releases) dated 2026-08-04 shows 277 changed bytes. Two are the dates in the mirrored headers and 275 are in the code region of module 27 (zero-based). The retail file also has a four-byte trailer. Preserve separate fingerprints. The functional impact of the changes is unknown.
 
-This establishes Loader communication and return to storage on one healthy unit. Recovery from a broken application, loader version and successful restoration remain unverified.
+## Recovery after Hello
+
+On 2026-12-16 the Nano reappeared as `2207:262d` after the Hello test. The requested sequence combined Previous with [FiiO’s ten-second forced restart](https://www.fiio.com/newsinfo/1132454.html) while connected. The Mac recorded enumeration, not button timing. Chip C262 and 983,040 sectors matched. The full primary slot matched Hello and the secondary matched the original backup. Only the primary slot was restored from the original local backup. Its header block was committed last.
+
+Before restarting, both 11 MiB readbacks matched the original digest above. The first reset returned to Loader. After a second reset the Mac mounted both the 262.1 MB ECHO NANO volume and 127.9 GB card. The owner confirmed the stock menu, then powered off and back on using the battery and confirmed 1.6.0 in About. No retail update was involved. This demonstrates one recovery from a running application without USB or normal shutdown. It does not prove automatic fallback, survival of a damaged loader or recovery from arbitrary early crashes.
 
 ## Recovery evidence
 

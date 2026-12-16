@@ -66,13 +66,14 @@ def main():
     parser.add_argument("package", type=Path)
     parser.add_argument("slot", type=Path)
     parser.add_argument("elf", type=Path)
+    parser.add_argument("--profile", choices=("hello", "menu"), default="hello")
     args = parser.parse_args()
     raw = reference(nano.read(args.package, 23102747))
     for seed in (0, 0xffffffbf):
         early_gpio(raw, seed)
     print("Loader entry sets GPIO2.6 high and preserves .4 and .15 in both initial states")
     slot = nano.read(args.slot, nano.SLOT)
-    rx = nano.verify(slot, nano.read(args.elf, 32 << 20))
+    rx = nano.verify(slot, nano.read(args.elf, 32 << 20), args.profile)
     vtor = loader_check.replay(raw, slot, rx, nano.vectors(rx))
     require(vtor == nano.BASE, "wrong candidate vector table")
 

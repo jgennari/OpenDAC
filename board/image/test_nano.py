@@ -55,6 +55,17 @@ class SlotTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "noncanonical"):
             nano.unpack(old)
 
+    def test_menu_identity(self):
+        menu = nano.pack(self.rx, "menu")
+        self.assertEqual(menu[48:60], b"EchoLab menu")
+        self.assertEqual(nano.unpack(menu, "menu"), self.rx)
+        with self.assertRaises(ValueError):
+            nano.unpack(menu)
+        with self.assertRaises(ValueError):
+            nano.unpack(self.slot, "menu")
+        with self.assertRaises(ValueError):
+            nano.pack(self.rx, "invalid")
+
     def test_max_rx(self):
         rx = self.rx.ljust(16384, b"\0")
         slot = nano.pack(rx)

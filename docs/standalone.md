@@ -1,6 +1,6 @@
 # Standalone EchoLab feasibility · 2026-12-16
 
-**Decision** — Pursue an independent Rust application on the existing Nano loader. Treat a flashable build as an open research question. Keep the device on its current firmware while investigating. The owner confirmed hardware 1.0.0 and software 1.6.0 from the About screen. We later [read both application slots](recovery.md) and identified differences from the downloadable release.
+**Decision** — Pursue an independent Rust application on the existing Nano loader. [Hello](hello.md) demonstrated a standalone application boot on this unit. The owner confirmed hardware 1.0.0 and software 1.6.0 from the About screen. We later [read both application slots](recovery.md) and identified differences from the downloadable release.
 
 ## Direct comparison of Nano releases
 
