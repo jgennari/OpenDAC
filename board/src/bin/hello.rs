@@ -1,18 +1,47 @@
 #![cfg_attr(target_os = "none", no_std)]
 #![cfg_attr(target_os = "none", no_main)]
 
-#[cfg(feature = "ack")]
+#[cfg(all(feature = "ack", not(feature = "txproof")))]
 #[path = "hello/ack.rs"]
 mod ack;
 
-#[cfg(all(feature = "snapshot", not(feature = "ack")))]
+#[cfg(all(feature = "snapshot", not(any(feature = "ack", feature = "txproof"))))]
 #[path = "hello/snapshot.rs"]
 mod snapshot;
 
-#[cfg(all(feature = "pcm", not(any(feature = "snapshot", feature = "ack"))))]
+#[cfg(all(
+    feature = "pcm",
+    not(any(feature = "snapshot", feature = "ack", feature = "txproof"))
+))]
 #[path = "hello/pcm.rs"]
 mod pcm;
 
+#[cfg(all(feature = "txproof", target_os = "none"))]
+#[path = "hello/txproof.rs"]
+mod txproof;
+
+#[cfg(feature = "txproof")]
+fn screen() -> echolab::ui::Framebuffer {
+    #[cfg(target_os = "none")]
+    let (status, ticks) = txproof::run();
+    #[cfg(not(target_os = "none"))]
+    let (status, ticks) = {
+        let mut args = std::env::args().skip(1);
+        let status = args.next().map(|s| s.parse().unwrap()).unwrap_or(0);
+        let ticks = args.next().map(|s| s.parse().unwrap()).unwrap_or(512_000);
+        (status, ticks)
+    };
+    let frame = echolab::ui::Framebuffer::tx_proof(status, ticks);
+    #[cfg(target_os = "none")]
+    let frame = {
+        let mut mounted = frame;
+        mounted.rotate_180();
+        mounted
+    };
+    frame
+}
+
+#[cfg(not(feature = "txproof"))]
 fn screen() -> echolab::ui::Framebuffer {
     #[cfg(feature = "ack")]
     return ack::frame();

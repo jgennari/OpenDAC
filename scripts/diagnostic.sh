@@ -2,10 +2,10 @@
 # Build, emulate and verify a local candidate without contacting any USB device.
 set -eu
 cd "$(dirname "$0")/.."
-profile=${1:?expected hello, menu, rocker, probe, pcm, snapshot, ack, wake, dacid, dacstate, dacmute or loadtone}
+profile=${1:?expected hello, menu, rocker, probe, pcm, snapshot, ack, wake, dacid, dacstate, dacmute, loadtone or txproof}
 shift
 case "$profile" in
-    hello|menu|rocker|probe|pcm|snapshot|ack|wake|dacid|dacstate|dacmute|loadtone) ;;
+    hello|menu|rocker|probe|pcm|snapshot|ack|wake|dacid|dacstate|dacmute|loadtone|txproof) ;;
     *) exit 2 ;;
 esac
 export PYTHONDONTWRITEBYTECODE=1
@@ -18,16 +18,17 @@ if [ "$#" -eq 1 ]; then
     "$PYTHON" board/recovery/factory.py "$1"
 fi
 target=${CARGO_TARGET_DIR:-target}
-if [ "$profile" = pcm ] || [ "$profile" = snapshot ] || [ "$profile" = ack ] || [ "$profile" = wake ] || [ "$profile" = dacid ] || [ "$profile" = dacstate ] || [ "$profile" = dacmute ] || [ "$profile" = loadtone ]; then
-    ./board/hello/check.sh "--$profile"
-    elf="$target/$profile/thumbv7m-none-eabi/release/hello"
-elif [ "$profile" = rocker ] || [ "$profile" = probe ]; then
-    ./board/menu/check.sh "--$profile"
-    elf="$target/$profile/thumbv7m-none-eabi/release/menu"
-else
-    "./board/$profile/check.sh"
-    elf="$target/thumbv7m-none-eabi/release/$profile"
-fi
+case "$profile" in
+    pcm|snapshot|ack|wake|dacid|dacstate|dacmute|loadtone|txproof)
+        ./board/hello/check.sh "--$profile"
+        elf="$target/$profile/thumbv7m-none-eabi/release/hello" ;;
+    rocker|probe)
+        ./board/menu/check.sh "--$profile"
+        elf="$target/$profile/thumbv7m-none-eabi/release/menu" ;;
+    *)
+        "./board/$profile/check.sh"
+        elf="$target/thumbv7m-none-eabi/release/$profile" ;;
+esac
 mkdir -p target
 # Keep previous builds for comparison. Always revalidate a cached candidate.
 digest=$("$PYTHON" - "$elf" <<'PY'

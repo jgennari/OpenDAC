@@ -138,6 +138,39 @@ impl Framebuffer {
         frame
     }
 
+    /// Internal TX timing. No external clock or audio is measured here.
+    pub fn tx_proof(status: u8, ticks: u32) -> Self {
+        let mut frame = Self::default();
+        frame.text(2, 0, b"I2S1 TX", 1, true);
+        frame.right_text(0, b"INTERNAL");
+        let mut buf = [0; 10];
+        let label: &[u8] = match status {
+            0 => decimal(ticks, &mut buf),
+            1 => b"CLOCK",
+            2 => b"PIN MUX",
+            3 => b"BUSY",
+            4 => b"CONFIG",
+            5 => b"STALL",
+            6 => b"UNDERRUN",
+            7 => b"RATE",
+            8 => b"RESTORE",
+            _ => b"UNKNOWN",
+        };
+        frame.text(2, 9, label, 2, true);
+        frame.text(
+            2,
+            25,
+            if status == 0 {
+                b"CYCLES / 512 FRAMES"
+            } else {
+                b"TX CHECK FAILED"
+            },
+            1,
+            true,
+        );
+        frame
+    }
+
     /// Four rows of four hexadecimal words, read left to right.
     pub fn register_snapshot(words: [u16; 16]) -> Self {
         let mut frame = Self::default();

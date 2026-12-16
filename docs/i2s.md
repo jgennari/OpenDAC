@@ -69,3 +69,20 @@ Call `start`, prime with `refill(|pcm| pipeline.fill(pcm))`, then call `service`
 cargo test --offline --locked -p echolab-board --lib i2s
 cargo check --offline --locked -p echolab-board --lib --target thumbv7m-none-eabi
 ```
+
+## Internal transmit test
+
+The jack detector reported [the same status with and without headphones](audio-bus.md#one-shot-load-tone). The separate `txproof` diagnostic tests the RKNanoD transmit path independently of the CS43131 load measurement engine. Run `PYTHON=target/board-venv/bin/python ./scripts/txproof.sh` offline with the board verifier dependencies installed.
+
+The diagnostic checks the [Loader clock snapshot](audio-hardware.md#usb-handoff-on-hw-100), checks both possible I²S1 pin routes, and requires an idle controller. It leaves the audio pins disconnected and sends no DAC commands. It uses the existing 48 MHz SoC clock with a 32/125 fractional divider. With a further division by 4 and two 32-bit words per frame this predicts 48,000 stereo frames/s. This divider choice differs from the stock codec PLL path.
+
+The CPU fills the FIFO with 16 frames of zeros, then supplies 480 frames of a 1 kHz sine followed by 16 zero frames. Both channels receive the same signed samples. The transfer uses polling with bounded waits. SysTick measures from transmit start to observed FIFO empty. At 48 MHz, 512 frames should take about 512,000 cycles. FIFO empty can precede the final bit leaving the shift register.
+
+| Display | Interpretation |
+| --- | --- |
+| Cycle count | FIFO drained within 5% of the predicted interval. This tests relative timing only. |
+| CLOCK / PIN MUX / BUSY | Unexpected boot clocks, routed pins or existing controller activity. |
+| CONFIG / STALL / UNDERRUN | Setup failed, FIFO progress failed or the transmitter ran out of samples. |
+| RATE / RESTORE | Timing outside the acceptance window or cleanup failed. |
+
+Even a successful run leaves external clock accuracy, serial framing at the pins, DAC reception and headphone sound untested. Leave the headphone jack empty for this test.
