@@ -75,12 +75,15 @@ class RxRegisters(WakeRegisters):
                 if register == 0x020000 and isinstance(value, tuple):
                     check(value in ((0xFE,), (0xF6,), (0xB6,)), "unsafe codec power write")
             self.codec = IdCodec(self, values, None, None, selectors)
-            if status in (0, 26) or fault in ("mux", "busy"):
-                irq_reads = [i for i, reg in enumerate(selectors) if reg == 0x0F0001]
-                first = irq_reads[-3] if status in (0, 26) else irq_reads[-1] + 1
+            # Two IRQ2 reads precede TX. After the two active reads, one
+            # more IRQ2 read samples the unrouted state.
+            irq_reads = [i for i, reg in enumerate(selectors) if reg == 0x0F0001]
+            sampled = len(irq_reads) == 5
+            if sampled or fault in ("mux", "busy"):
+                first = irq_reads[2] if sampled else irq_reads[1] + 1
                 self.sample_start = len(waveform(values[:first], None, None, selectors)) - 1
-                if status in (0, 26):
-                    end = irq_reads[-1]
+                if sampled:
+                    end = irq_reads[4]
                     self.sample_end = len(waveform(values[:end], None, None, selectors)) - 1
 
     def block(self, cpu, address, size, user):
@@ -285,8 +288,8 @@ class RxRegisters(WakeRegisters):
                   and self.clear_count == 2 and self.txui_clears == 2,
                   "TX stop, FIFO clear, or TXUI cleanup incomplete")
             check(self.service_calls and self.refilled, "TX was not serviced")
-        if self.status == 0:
-            check(self.started, "successful receive diagnostic never started routed TX")
+        if self.sample_end is not None:
+            check(self.started, "receive sample never started routed TX")
 
 
 def verify(image, host):
