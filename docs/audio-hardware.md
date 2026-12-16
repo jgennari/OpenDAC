@@ -14,7 +14,7 @@ Run `PYTHON=target/board-venv/bin/python ./scripts/pcm.sh` to build and check th
 - **MAX** reports the largest observed core-cycle count around one fill, including timer overhead and excluding the hash and display. The timer stops after each fill. OVERFLOW invalidates the measurement. At a verified core frequency of F Hz the budget for 10 ms is F/100 cycles. The core frequency at Loader handoff remains unmeasured.
 - The verifier supplies synthetic counts with a peak of 321000 to test maximum selection. This number is not a performance estimate. It checks OLED traffic and rejects unexpected peripheral accesses. A successful bench result only covers PCM generation for this workload. Real-time delivery also depends on DMA, clocks and concurrent work.
 
-**HW 1.0.0 bench result, 2026-12-16.** On USB power, the primary image `4909a1a7d31112a0e5e050428d3f5641f973372adbc656c71a264efb67ea01bc` displayed MAX 74,014 and HASH `D37C3869`. Both slots matched their expected images on readback. With the [assumed 96 MHz clock](menu.md#timing-and-display), that is 0.771 ms, or 7.71% of the 10 ms refill period. This is the maximum of four fills on one run. It excludes output, mixing, UI and storage.
+**HW 1.0.0 bench result, 2026-12-16.** On USB power, the primary image `4909a1a7d31112a0e5e050428d3f5641f973372adbc656c71a264efb67ea01bc` displayed MAX 74,014 and HASH `D37C3869`. Both slots matched their expected images on readback. Assuming the same nominal 48 MHz as the subsequent USB handoff snapshot, that is 1.542 ms, or 15.42% of the 10 ms refill period. This is the maximum of four fills on one run. It excludes output, mixing, UI and storage.
 
 ## Loader clock and pin snapshot
 
@@ -28,6 +28,21 @@ Run `PYTHON=target/board-venv/bin/python ./scripts/snapshot.sh` for the offline 
 | 4 | GPIO2 latch | GPIO2 direction | GPIO2 pad levels | SOFTRST1 |
 
 Use the RKNanoD TRM §§3.7 and 4 with the [bus trace](audio-bus.md) and [GPIO sequence](audio-sequence.md). The register values describe the configured clock path at this boot. They cannot measure oscillator accuracy, determine the electrical function of a net or prove codec power.
+
+### USB handoff on HW 1.0.0
+
+The owner photographed this screen on 2026-12-16 after the snapshot image (`2f68c1d1758b53e990f3c7ecf2bd9bec0c1e29d404c333f59a7837fb8d376bb8`) and stock secondary passed full readback.
+
+```text
+4020 9501 0000 0001
+0001 0330 0100 0000
+0000 0000 0000 0000
+0040 0040 FF4B 0000
+```
+
+- APLL reports lock and integer mode. With a nominal 24 MHz reference, REFDIV 1, FBDIV 32 and both post-dividers 4, the output is 24 × 32 / 1 / 4 / 4 = 48 MHz. MODE selects normal operation and CLKSEL0 selects PLL with system divider 1. CLKSEL1 divides by two for a nominal 24 MHz APB. This supersedes the 96 MHz estimate for this handoff. The menu and PCM images select the processor clock for SysTick.
+- CLKGATE8 bit 4 and SOFTRST1 bit 11 are clear. I²C1 is ungated and out of controller reset, but the mux has not selected its C route. GPIO2.12 and .13 are inputs reading high. GPIO2.2 is an input reading low. Only GPIO2.6 in the low half is an output, latched high. GPIO1.4 mux is GPIO, with direction and level unknown. These readings do not establish the state of the DAC reset or external mute.
+- If this APB clock is retained, the [stock divider calculation](audio-bus.md#pinmux-and-clocks) gives 375 kHz for a requested 400 kHz bus. This is a prediction for a future transfer. No DAC transaction occurred.
 
 ## Evidence and reproduction
 

@@ -129,7 +129,7 @@ def inputs(panel, startup, adc):
     rest_phase = RIGHT[-1]
     yield from wait_frame(4)
 
-    # 1375 intervals of 400 us span multiple 24-bit wraps. The first sample
+    # 1375 intervals of 400 us span at least one 24-bit wrap. The first sample
     # starts the hold, so Back should begin a redraw on sample 1376.
     yield from [POWER | 0xC000] * 1375
     quiet(BOOT + 4 * FLUSH, "Back before 550 ms")
@@ -272,11 +272,11 @@ class MenuRegisters(Registers):
                 return
             check(kind == UC_MEM_READ, f"unexpected write to {address:#x}")
             if address == CURRENT:
-                # Synthetic 96 MHz, one 400 us interval per timer read.
+                # Synthetic 48 MHz, one 400 us interval per timer read.
                 check(not self.sampling, "missing GPIO2 sample")
                 self.sampling = True
                 self.ticks += 1
-                value = (-38400 * self.ticks) & MASK
+                value = (-19200 * self.ticks) & MASK
             else:
                 check(self.sampling, "GPIO2 read without timestamp")
                 self.sampling = False

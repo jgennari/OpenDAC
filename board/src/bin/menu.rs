@@ -116,7 +116,7 @@ mod target {
     const LOAD: *mut u32 = 0xe000_e014usize as *mut u32;
     const VAL: *mut u32 = 0xe000_e018usize as *mut u32;
     const MASK: u32 = 0xff_ffff;
-    const CYCLES_PER_US: u32 = 96; // Assumed handoff clock, not measured.
+    const CYCLES_PER_US: u32 = 48; // HW 1.0.0 USB handoff. See docs/audio-hardware.md.
 
     #[cfg(feature = "rocker")]
     mod sar {
