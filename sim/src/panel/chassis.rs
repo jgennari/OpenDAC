@@ -1,7 +1,7 @@
 use super::*;
 
 impl Canvas {
-    pub(super) fn chassis(&mut self, font: &Font) {
+    pub(super) fn chassis(&mut self) {
         let outline = polygon(&[
             (0., 3.),
             (1.05, 0.24),
@@ -94,7 +94,6 @@ impl Canvas {
             ],
         );
         self.grain();
-        self.engrave(font);
     }
 
     fn housing(&mut self) {
@@ -213,9 +212,14 @@ impl Canvas {
         }
     }
 
-    fn engrave(&mut self, font: &Font) {
+    pub(super) fn engrave(&mut self, font: &Font) {
         // Recessed strokes catch light only along the lower edge.
         for (d, ink) in [(0.085, 0x777b88), (0., 0x363946)] {
+            let d = if self.orientation == Orientation::WheelLeft {
+                -d
+            } else {
+                d
+            };
             self.label(
                 font,
                 "ECHO NANO",

@@ -77,7 +77,11 @@ impl Canvas {
         let s = self.scale as usize;
         let stride = self.image.width() as usize * 4;
         let radius = 96 * s;
-        let center = (CENTER.0 as usize - usize::from(pressed) * 3) * s;
+        let center = self
+            .orientation
+            .point((CENTER.0 - if pressed { 3. } else { 0. }, CENTER.1))
+            .0 as usize
+            * s;
         let top = CENTER.1 as usize * s - radius;
         let data = self.image.data_mut();
         let turn = steps.rem_euclid(60) as f32 / 60.;
@@ -88,7 +92,7 @@ impl Canvas {
             let mut ridge = 0.;
             for i in 0..8 {
                 let v = y + ((i as f32 + 0.5) / 8. - 0.5) / radius as f32;
-                let phase = ((v.asin() / TAU + turn) * 163.).rem_euclid(1.);
+                let phase = ((v.asin() / TAU - turn) * 163.).rem_euclid(1.);
                 ridge += ((1. - (phase - 0.29).abs() * 5.).max(0.) * 0.36
                     - (1. - (phase - 0.76).abs() * 3.4).max(0.) * 0.26)
                     / 8.;

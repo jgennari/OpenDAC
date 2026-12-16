@@ -27,23 +27,49 @@ pub enum Control {
     Wheel,
 }
 
-pub fn hit(x: f32, y: f32) -> Option<Control> {
-    let [sx, sy, w, h] = SAVE;
-    if (sx..sx + w).contains(&x) && (sy..sy + h).contains(&y) {
-        return Some(Control::Export);
-    }
-    if (x - CENTER.0).abs() < 48. && (y - CENTER.1).abs() < 102. {
-        return Some(Control::Wheel);
-    }
-    if (TOP - 32. ..TOP + 14.).contains(&y) {
-        return match (x - LEFT) / MM {
-            41.0..50.0 => Some(Control::Previous),
-            50.0..59.0 => Some(Control::Next),
-            60.0..68.5 => Some(Control::Play),
-            _ => None,
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Orientation {
+    #[default]
+    WheelLeft,
+    WheelRight,
+}
+
+impl Orientation {
+    pub fn toggle(&mut self) {
+        *self = match self {
+            Self::WheelLeft => Self::WheelRight,
+            Self::WheelRight => Self::WheelLeft,
         };
     }
-    None
+
+    // A half turn about the chassis center is its own inverse. Desktop
+    // coordinates are outside this transform, including the export button.
+    fn point(self, (x, y): (f32, f32)) -> (f32, f32) {
+        match self {
+            Self::WheelLeft => (WIDTH as f32 - x, 2. * CENTER.1 - y),
+            Self::WheelRight => (x, y),
+        }
+    }
+
+    pub fn hit(self, x: f32, y: f32) -> Option<Control> {
+        let [sx, sy, w, h] = SAVE;
+        if (sx..sx + w).contains(&x) && (sy..sy + h).contains(&y) {
+            return Some(Control::Export);
+        }
+        let (x, y) = self.point((x, y));
+        if (x - CENTER.0).abs() < 48. && (y - CENTER.1).abs() < 102. {
+            return Some(Control::Wheel);
+        }
+        if (TOP - 32. ..TOP + 14.).contains(&y) {
+            return match (x - LEFT) / MM {
+                41.0..50.0 => Some(Control::Previous),
+                50.0..59.0 => Some(Control::Next),
+                60.0..68.5 => Some(Control::Play),
+                _ => None,
+            };
+        }
+        None
+    }
 }
 
 fn color(rgb: u32) -> Color {
@@ -77,11 +103,24 @@ fn polygon(points: &[(f32, f32)]) -> Path {
 struct Canvas {
     image: Pixmap,
     scale: u32,
+    orientation: Orientation,
+    transform: Transform,
 }
 impl Canvas {
-    fn transform(&self) -> Transform {
-        let s = self.scale as f32;
-        Transform::from_row(MM * s, 0., 0., MM * s, LEFT * s, TOP * s)
+    fn new(scale: u32, orientation: Orientation) -> Self {
+        let s = scale as f32;
+        let (x, y) = orientation.point((LEFT, TOP));
+        let pitch = if orientation == Orientation::WheelLeft {
+            -MM * s
+        } else {
+            MM * s
+        };
+        Self {
+            image: Pixmap::new(WIDTH * scale, HEIGHT * scale).unwrap(),
+            scale,
+            orientation,
+            transform: Transform::from_row(pitch, 0., 0., pitch, x * s, y * s),
+        }
     }
     fn fill(&mut self, path: &Path, shader: Shader, transform: Transform) {
         self.image.fill_path(
@@ -96,7 +135,7 @@ impl Canvas {
         );
     }
     fn solid(&mut self, path: &Path, rgb: u32) {
-        self.fill(path, Shader::SolidColor(color(rgb)), self.transform());
+        self.fill(path, Shader::SolidColor(color(rgb)), self.transform);
     }
     fn gradient(&mut self, path: &Path, horizontal: bool, stops: &[(f32, u32)]) {
         let b = path.bounds();
@@ -117,7 +156,7 @@ impl Canvas {
             Transform::identity(),
         )
         .unwrap();
-        self.fill(path, shader, self.transform());
+        self.fill(path, shader, self.transform);
     }
     fn rect(&mut self, bounds: [f32; 4], r: f32, top: u32, bottom: u32) {
         self.gradient(&rounded(bounds, r), false, &[(0., top), (1., bottom)]);
@@ -136,7 +175,7 @@ impl Canvas {
                 line_cap: LineCap::Round,
                 ..Default::default()
             },
-            self.transform(),
+            self.transform,
             None,
         );
     }
@@ -144,11 +183,8 @@ impl Canvas {
 
 pub struct Panel(Canvas, Font);
 impl Panel {
-    pub fn new(scale: u32) -> Self {
-        let mut canvas = Canvas {
-            image: Pixmap::new(WIDTH * scale, HEIGHT * scale).unwrap(),
-            scale,
-        };
+    pub fn new(scale: u32, orientation: Orientation) -> Self {
+        let mut canvas = Canvas::new(scale, orientation);
         let font = [
             "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
             "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
@@ -158,9 +194,20 @@ impl Panel {
         .find_map(|path| Font::from_bytes(std::fs::read(path).ok()?, Default::default()).ok())
         .expect("Install Arial, Liberation Sans or DejaVu Sans");
         canvas.desktop(&font);
-        canvas.chassis(&font);
+        // The extrusion and glass are vertically symmetric. Light their
+        // upper facets from above in either pose, then rotate the markings
+        // and moving parts with the hardware.
+        let hardware = canvas.transform;
+        canvas.transform.sy = MM * scale as f32;
+        canvas.transform.ty = TOP * scale as f32;
+        canvas.chassis();
         canvas.glass();
+        canvas.transform = hardware;
+        canvas.engrave(&font);
         Self(canvas, font)
+    }
+    pub fn orientation(&self) -> Orientation {
+        self.0.orientation
     }
     pub fn draw(
         &self,
@@ -172,7 +219,7 @@ impl Panel {
     ) -> Pixmap {
         let mut c = Canvas {
             image: self.0.image.clone(),
-            scale: self.0.scale,
+            ..self.0
         };
         c.oled(frame);
         c.wheel(steps, pressed == Some(Control::Wheel));
@@ -188,6 +235,7 @@ mod tests {
 
     #[test]
     fn expanded_targets_leave_the_glass_and_button_gap_inactive() {
+        let hit = |x, y| Orientation::WheelRight.hit(x, y);
         assert_eq!(hit(608., 36.), Some(Control::Previous));
         assert_eq!(hit(704., 75.), Some(Control::Next));
         assert_eq!(hit(770., 55.), None);
@@ -199,19 +247,41 @@ mod tests {
 
     #[test]
     fn turning_moves_the_knurl_without_moving_the_shoulders() {
-        let mut canvas = Canvas {
-            image: Pixmap::new(WIDTH, HEIGHT).unwrap(),
-            scale: 1,
-        };
-        canvas.wheel(0, false);
-        let rest = canvas.image.clone();
-        canvas.wheel(-1, false);
-        assert_ne!(rest.data(), canvas.image.data());
-        for y in 106..298 {
-            let shoulder = y * WIDTH as usize + CENTER.0 as usize + 29;
-            assert_eq!(rest.pixels()[shoulder], canvas.image.pixels()[shoulder]);
+        for orientation in [Orientation::WheelLeft, Orientation::WheelRight] {
+            let mut canvas = Canvas::new(1, orientation);
+            canvas.wheel(0, false);
+            let rest = canvas.image.clone();
+            canvas.wheel(-1, false);
+            assert_ne!(rest.data(), canvas.image.data());
+            for y in 106..298 {
+                let shoulder = y * WIDTH as usize + orientation.point(CENTER).0 as usize + 29;
+                assert_eq!(rest.pixels()[shoulder], canvas.image.pixels()[shoulder]);
+            }
+            canvas.wheel(60, false);
+            assert_eq!(rest.data(), canvas.image.data());
         }
-        canvas.wheel(60, false);
-        assert_eq!(rest.data(), canvas.image.data());
+    }
+
+    #[test]
+    fn each_button_retracts_toward_the_body() {
+        for orientation in [Orientation::WheelLeft, Orientation::WheelRight] {
+            let mut rest = Canvas::new(1, orientation);
+            rest.buttons(None);
+            for (key, x) in [
+                (Control::Previous, 608.),
+                (Control::Next, 704.),
+                (Control::Play, 827.),
+            ] {
+                let mut down = Canvas::new(1, orientation);
+                down.buttons(Some(key));
+                let index = |y| {
+                    let (x, y) = orientation.point((x, y));
+                    y as usize * WIDTH as usize + x as usize
+                };
+                assert_eq!(rest.image.pixels()[index(49.)].alpha(), 255);
+                assert_eq!(down.image.pixels()[index(49.)].alpha(), 0);
+                assert_eq!(down.image.pixels()[index(60.)].alpha(), 255);
+            }
+        }
     }
 }

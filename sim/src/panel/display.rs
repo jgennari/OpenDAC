@@ -38,11 +38,15 @@ impl Canvas {
     pub(super) fn oled(&mut self, frame: &Framebuffer) {
         let s = self.scale as usize;
         let pitch = PITCH * s;
+        let left = match self.orientation {
+            Orientation::WheelLeft => WIDTH as usize - X - COLUMNS * PITCH,
+            Orientation::WheelRight => X,
+        };
         let stride = self.image.width() as usize * 4;
         let data = self.image.data_mut();
         for y in 0..ROWS {
             for x in 0..COLUMNS {
-                let start = (Y * s + y * pitch) * stride + (X * s + x * pitch) * 4;
+                let start = (Y * s + y * pitch) * stride + (left * s + x * pitch) * 4;
                 let lit = frame.pixel(x, y);
                 let glow = !lit
                     && (frame.pixel(x.wrapping_sub(1), y)
@@ -84,21 +88,23 @@ mod tests {
         let mut frame = Framebuffer::default();
         Ui::default().render(&mut frame);
         for scale in [1, 2, 3] {
-            let mut canvas = Canvas {
-                image: Pixmap::new(WIDTH * scale, HEIGHT * scale).unwrap(),
-                scale,
-            };
-            canvas.oled(&frame);
-            let s = scale as usize;
-            let stride = canvas.image.width() as usize;
-            for y in 0..ROWS * PITCH * s {
-                for x in 0..COLUMNS * PITCH * s {
-                    let pixel = canvas.image.pixels()[(Y * s + y) * stride + X * s + x];
-                    assert_eq!(
-                        pixel.red() > 128,
-                        frame.pixel(x / (PITCH * s), y / (PITCH * s))
-                    );
-                    assert_eq!(pixel.alpha(), 255);
+            for (orientation, left) in [
+                (Orientation::WheelLeft, 330),
+                (Orientation::WheelRight, 534),
+            ] {
+                let mut canvas = Canvas::new(scale, orientation);
+                canvas.oled(&frame);
+                let s = scale as usize;
+                let stride = canvas.image.width() as usize;
+                for y in 0..ROWS * PITCH * s {
+                    for x in 0..COLUMNS * PITCH * s {
+                        let pixel = canvas.image.pixels()[(Y * s + y) * stride + left * s + x];
+                        assert_eq!(
+                            pixel.red() > 128,
+                            frame.pixel(x / (PITCH * s), y / (PITCH * s))
+                        );
+                        assert_eq!(pixel.alpha(), 255);
+                    }
                 }
             }
         }

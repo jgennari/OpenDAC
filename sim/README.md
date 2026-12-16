@@ -4,13 +4,15 @@ Run from the repository root on macOS with `cargo run --locked -p echolab-sim`. 
 
 The simulator opens on **Sine Tone** at 440 Hz. It starts silent. Set the Mac output volume low before playing. Click the wheel to enter, press Next for 1 kHz, then press Space to start a continuous tone. Turn the wheel to retune it. Press Space again to stop. Press W to save the selected signal.
 
+The player starts with the wheel on the left and buttons below. Press **R** to switch to the wheel on the right and buttons above. The OLED and desktop shortcuts stay upright. Rotation preserves playback, selection and sleep state. Drag down to advance and up to go back through a list in either orientation.
+
 | Action | Mouse or trackpad | Keyboard |
 |---|---|---|
 | Turn | Scroll over the wheel or drag it vertically | Up / Left for previous, Down / Right for next |
 | Select | Click the wheel | Return |
 | Back | Hold the wheel for 550 ms | Hold Return, press Esc or press Backspace |
-| Previous / next | Left / right end of the top rocker | `[` / `]` |
-| Play / Pause or Stop on macOS | Short top button near the wheel | Space |
+| Previous / next | Rocker end farther from / closer to the wheel | `[` / `]` |
+| Play / Pause or Stop on macOS | Short button near the wheel | Space |
 | Save WAV | Save WAV below the player | W |
 
 ## Music
@@ -62,12 +64,13 @@ The window and headless modes use the same allocation-free [UI](../src/ui/mod.rs
 ```sh
 cargo test --locked -p echolab -p echolab-sim
 cargo run --locked -p echolab-sim -- --snapshot /tmp/echolab-home.png
+cargo run --locked -p echolab-sim -- --snapshot /tmp/echolab-wheel-right.png rotate
 cargo run --locked -p echolab-sim -- --oled /tmp/tone.png select next
 cargo run --locked -p echolab-sim -- --oled /tmp/blank.png -1 select 1 wait=15000
 cargo run --locked -p echolab-sim -- --oled /tmp/awake.png -1 select 1 wait=15000 select
 ```
 
-Each command starts fresh. Actions run left to right. Signed integers turn the wheel by that many detents. Other actions are `select`, `back`, `prev`, `next`, `wait=MS` and `export`. Use `export` to write a WAV. For test signals, the old headless `play` command remains a silent alias for `export` for existing scripts. The last two examples show blanking and wake-only input.
+Each command starts fresh. Actions run left to right. Each `rotate` toggles the case orientation for `--snapshot` and leaves `--oled` unchanged. Signed integers turn the wheel by that many detents. Other actions are `select`, `back`, `prev`, `next`, `wait=MS` and `export`. Use `export` to write a WAV. For test signals, the old headless `play` command remains a silent alias for `export` for existing scripts. The last two examples show blanking and wake-only input.
 
 To export pink noise, a log sweep or a stereo polarity check, run these commands from the repository root.
 

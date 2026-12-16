@@ -10,7 +10,7 @@ use viewport::Viewport;
 use echolab::ui::{Event, Framebuffer, Transport, Ui};
 use input::{Press, Source};
 use library::{Library, MusicOutput, Preview};
-use panel::{Control, HEIGHT, Panel, WIDTH};
+use panel::{Control, HEIGHT, Orientation, Panel, WIDTH};
 use playback::{DesktopSound, Player, Silent, Sound, State};
 use softbuffer::{Context, Surface};
 use std::path::PathBuf;
@@ -152,7 +152,7 @@ impl Desktop {
         let context = Context::new(window.clone()).unwrap();
         let surface = Surface::new(&context, window.clone()).unwrap();
         let scale = window.scale_factor().round() as u32;
-        let panel = Panel::new(scale);
+        let panel = Panel::new(scale, Orientation::default());
         Self {
             window,
             surface,
@@ -174,7 +174,7 @@ impl Desktop {
         let view = Viewport::new(size.width, size.height);
         let scale = view.scale();
         if scale != self.scale {
-            self.panel = Panel::new(scale);
+            self.panel = Panel::new(scale, self.panel.orientation());
             self.scale = scale;
         }
         let image = self.panel.draw(
@@ -195,8 +195,17 @@ impl Desktop {
         buf.present().unwrap();
     }
     fn hovered(&self) -> Option<Control> {
-        panel::hit(self.cursor.0, self.cursor.1)
+        self.panel
+            .orientation()
+            .hit(self.cursor.0, self.cursor.1)
             .filter(|key| *key != Control::Export || !self.instrument.ui.music_selected())
+    }
+    fn update_cursor(&self) {
+        self.window.set_cursor(match self.hovered() {
+            Some(Control::Wheel) => CursorIcon::Grab,
+            Some(_) => CursorIcon::Pointer,
+            None => CursorIcon::Default,
+        });
     }
     fn dispatch(&mut self, event: Event) {
         self.instrument.input(event);
@@ -236,6 +245,15 @@ impl Desktop {
             return;
         }
         match key {
+            KeyR if down && !repeat && !self.modified => {
+                let mut orientation = self.panel.orientation();
+                orientation.toggle();
+                self.pressed = None;
+                self.scroll = 0.;
+                self.panel = Panel::new(self.scale, orientation);
+                self.update_cursor();
+                self.window.request_redraw();
+            }
             ArrowUp | ArrowLeft if down => self.dispatch(Event::Rotate(-1)),
             ArrowDown | ArrowRight if down => self.dispatch(Event::Rotate(1)),
             Escape | Backspace if down && !repeat => self.dispatch(Event::Back),
@@ -329,11 +347,7 @@ impl ApplicationHandler for App {
             WindowEvent::CursorMoved { position, .. } => {
                 let size = d.window.inner_size();
                 d.cursor = Viewport::new(size.width, size.height).logical(position.x, position.y);
-                d.window.set_cursor(match d.hovered() {
-                    Some(Control::Wheel) => CursorIcon::Grab,
-                    Some(_) => CursorIcon::Pointer,
-                    None => CursorIcon::Default,
-                });
+                d.update_cursor();
                 if let Some(e) = d.pressed.as_mut().and_then(|p| p.drag(d.cursor)) {
                     d.dispatch(e);
                 }
@@ -346,7 +360,7 @@ impl ApplicationHandler for App {
                 d.button(Source::Mouse, d.hovered(), state);
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
-                if panel::hit(d.cursor.0, d.cursor.1) != Some(Control::Wheel) {
+                if d.hovered() != Some(Control::Wheel) {
                     d.scroll = 0.;
                     return;
                 }
@@ -393,16 +407,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(EventLoop::new()?.run_app(&mut App(None, folder))?);
     };
     if mode != "--snapshot" && mode != "--oled" {
-        return Err("usage: echolab-sim [--music FOLDER] [--snapshot|--oled PATH.png [select|back|prev|next|export|play|SIGNED_STEPS|wait=MS]...]".into());
+        return Err("usage: echolab-sim [--music FOLDER] [--snapshot|--oled PATH.png [select|back|prev|next|export|play|rotate|SIGNED_STEPS|wait=MS]...]".into());
     }
     let path = args.next().ok_or("missing output PNG path")?;
     let mut instrument = Instrument::<Silent>::default();
     if let Some(folder) = folder {
         instrument.load_music(folder);
     }
+    let mut orientation = Orientation::default();
     for action in args {
         instrument.input(match action.to_str().ok_or("invalid action")? {
             "play" if instrument.ui.music_selected() => Event::Play,
+            "rotate" => {
+                orientation.toggle();
+                continue;
+            }
             "select" => Event::Select,
             "back" => Event::Back,
             "prev" => Event::Previous,
@@ -417,7 +436,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let frame = instrument.frame();
     let image = if mode == "--snapshot" {
-        Panel::new(2).draw(
+        Panel::new(2, orientation).draw(
             &frame,
             instrument.state(),
             instrument.steps,
@@ -552,19 +571,24 @@ mod tests {
 
     #[test]
     fn mouse_controls_are_distinct() {
-        for (pos, event) in [
-            ((827., 55.), Event::Play),
-            ((998., 412.), Event::Export),
-            ((608., 55.), Event::Previous),
-            ((704., 55.), Event::Next),
-            (panel::CENTER, Event::Select),
+        for (left, right, event) in [
+            ((293., 349.), (827., 55.), Event::Play),
+            ((998., 412.), (998., 412.), Event::Export),
+            ((512., 349.), (608., 55.), Event::Previous),
+            ((416., 349.), (704., 55.), Event::Next),
+            ((113., 202.), panel::CENTER, Event::Select),
         ] {
-            let key = panel::hit(pos.0, pos.1).unwrap();
-            let now = Instant::now();
-            assert_eq!(
-                Press::new(key, Source::Mouse, pos, now).release(now),
-                Some(event)
-            );
+            for (orientation, pos) in [
+                (Orientation::default(), left),
+                (Orientation::WheelRight, right),
+            ] {
+                let key = orientation.hit(pos.0, pos.1).unwrap();
+                let now = Instant::now();
+                assert_eq!(
+                    Press::new(key, Source::Mouse, pos, now).release(now),
+                    Some(event)
+                );
+            }
         }
     }
 }

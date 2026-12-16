@@ -36,7 +36,7 @@ impl Press {
         }
         // Capture continues beyond the frame. Only vertical travel turns the cylinder.
         let old_y = std::mem::replace(&mut self.previous_y, pos.1);
-        let detents = (old_y - pos.1) / 8.;
+        let detents = (pos.1 - old_y) / 8.;
         let event = accumulate(&mut self.remainder, detents);
         self.consumed |= event.is_some();
         event
@@ -74,7 +74,7 @@ pub fn accumulate(remainder: &mut f32, delta: f32) -> Option<Event> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::panel::CENTER;
+    use crate::panel::{CENTER, Orientation};
     #[test]
     fn hold_suppresses_select_even_with_late_timer() {
         let t = Instant::now();
@@ -89,16 +89,21 @@ mod tests {
     #[test]
     fn vertical_drag_anywhere_on_wheel_consumes_click_and_hold() {
         let t = Instant::now();
-        let (x, y) = CENTER;
-        for start in [y - 82., y, y + 82.] {
-            let mut p = Press::new(Control::Wheel, Source::Mouse, (x, start), t);
-            assert_eq!(p.drag((x + 80., start)), None);
-            assert_eq!(p.drag((x, start - 5.)), None);
-            assert_eq!(p.drag((x, start - 24.)), Some(Event::Rotate(3)));
-            assert_eq!(p.drag((x, start - 16.)), Some(Event::Rotate(-1)));
-            assert_eq!(p.deadline(), None);
-            assert_eq!(p.hold(t + HOLD), None);
-            assert_eq!(p.release(t + HOLD), None);
+        for (orientation, (x, y)) in [
+            (Orientation::WheelLeft, (113., 202.)),
+            (Orientation::WheelRight, CENTER),
+        ] {
+            for start in [y - 82., y, y + 82.] {
+                let control = orientation.hit(x, start).unwrap();
+                let mut p = Press::new(control, Source::Mouse, (x, start), t);
+                assert_eq!(p.drag((x + 80., start)), None);
+                assert_eq!(p.drag((x, start - 5.)), None);
+                assert_eq!(p.drag((x, start - 24.)), Some(Event::Rotate(-3)));
+                assert_eq!(p.drag((x, start - 16.)), Some(Event::Rotate(1)));
+                assert_eq!(p.deadline(), None);
+                assert_eq!(p.hold(t + HOLD), None);
+                assert_eq!(p.release(t + HOLD), None);
+            }
         }
     }
     #[test]

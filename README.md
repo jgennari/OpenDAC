@@ -8,6 +8,8 @@ The desktop simulator and offline Cortex-M3 build share one Rust library. The em
 
 ![EchoLab simulator showing the logarithmic sweep tool](docs/simulator.png)
 
+The simulator starts with the wheel on the left and the buttons below the display, matching the owner’s boot orientation. Press **R** to rotate the case while keeping the OLED upright.
+
 ## Try the simulator on macOS
 
 Build a local app, then launch it from Finder or the terminal. The app saves WAVs in `~/Music/EchoLab`.
@@ -34,7 +36,7 @@ Drag a folder of WAV, FLAC or MP3 files onto the window to open [Music](docs/mus
 | [board](board/README.md) | RK NanoD register definitions, linker assumptions and offline startup verification |
 | [Research](docs/standalone.md) | Nano firmware comparison, hardware evidence and recovery questions |
 
-Choose Waveform, Noise, Sweep or Stereo Check with the wheel. Start with low volume. The short top button or Space starts and stops playback. Press W to save a WAV without playing it. See [audio measurements and limits](docs/audio.md) for levels, duration and channel routing.
+Choose Waveform, Noise, Sweep or Stereo Check with the wheel. Start with low volume. The short button near the wheel or Space starts and stops playback. Press W to save a WAV without playing it. See [audio measurements and limits](docs/audio.md) for levels, duration and channel routing.
 
 The original sine oscillator renders signed 16-bit mono samples at 48 kHz, with a peak of −20 dBFS and a frequency range of 20 Hz to 20 kHz. The build generates the quarter-wave lookup table on the host. Rendering uses integer math and no heap.
 

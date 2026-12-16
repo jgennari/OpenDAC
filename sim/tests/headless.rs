@@ -19,6 +19,7 @@ fn headless_export_and_legacy_play_are_equivalent() {
     };
 
     let home = run(&[]);
+    assert_eq!(home.data(), run(&["rotate"]).data());
     assert_ne!(home.data(), run(&["3", "select", "1"]).data());
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
 

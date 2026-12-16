@@ -32,6 +32,11 @@ impl Canvas {
                 let (dx, dy) = if vertical { (-v, u) } else { (u, v) };
                 let x = (at.0 * s).round() as i32 + dx;
                 let y = (at.1 * s).round() as i32 + dy;
+                let (x, y) = if vertical && self.orientation == Orientation::WheelLeft {
+                    (width - 1 - x, (2. * CENTER.1 * s) as i32 - 1 - y)
+                } else {
+                    (x, y)
+                };
                 let j = ((y * width + x) * 4) as usize;
                 let a = u32::from(alpha);
                 for (dst, src) in pixels[j..j + 3].iter_mut().zip([r, g, b]) {
@@ -55,7 +60,7 @@ impl Canvas {
             for (col, p) in scan.chunks_exact_mut(4).enumerate() {
                 let x = col as f32 / s;
                 let dx = ((x - 562.).abs() - 477.).max(0.);
-                let foot = ((x - 550.).abs() - 460.).max(0.);
+                let foot = ((self.orientation.point((x, y)).0 - 550.).abs() - 460.).max(0.);
                 let v = ambient
                     - soft * (-dx * dx / 780.).exp()
                     - contact * (-foot * foot / 440.).exp();
@@ -63,11 +68,12 @@ impl Canvas {
             }
         }
         for (x, key, w, action) in [
-            (222., "Up / Down", 84., "Turn"),
-            (374., "Enter", 53., "Select"),
-            (516., "Esc", 40., "Back"),
-            (622., "[  /  ]", 47., "Prev/Next"),
-            (774., "Space", 60., ""),
+            (190., "Up / Down", 84., "Turn"),
+            (332., "Enter", 53., "Select"),
+            (454., "Esc", 40., "Back"),
+            (550., "[  /  ]", 47., "Prev/Next"),
+            (690., "R", 30., "Rotate"),
+            (782., "Space", 60., ""),
         ] {
             self.desktop_shape(&rounded([x, 400., w, 25.], 6.), 0xc6c8cd);
             self.desktop_shape(&rounded([x, 400., w, 23.5], 6.), 0xf4f5f6);
@@ -87,7 +93,7 @@ impl Canvas {
         self.label(
             font,
             if music { "Play / Pause" } else { "Play / Stop" },
-            (843., 416.),
+            (851., 416.),
             13.,
             0x535661,
             false,

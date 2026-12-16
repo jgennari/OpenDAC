@@ -15,7 +15,7 @@ Both open the folder on the OLED **silently**. Without a folder, EchoLab starts 
 | Browse entries | Scroll over the wheel or drag it vertically | Arrow keys |
 | Open a folder or inspect a track | Click the wheel | Return |
 | Play the highlighted track, pause or resume | Press Play | Space |
-| Previous or next | Press either end of the top rocker | `[` or `]` |
+| Previous or next | Press either end of the rocker | `[` or `]` |
 | Back | Hold the wheel for 550 ms | Esc, Backspace or hold Return |
 
 The library shows one entry at a time, its position and either **FOLDER** or a format. Click a track to see **READY**. On that screen, clicking the wheel also plays, pauses or resumes. **PAUSED** retains the playback position. The wheel stays on the current track until you go Back.
