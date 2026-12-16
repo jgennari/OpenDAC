@@ -5,10 +5,14 @@
 
 pub mod adc;
 pub mod audio;
+pub mod audio_power;
+pub mod clocks;
 pub mod codec;
 pub mod controls;
+pub mod display_power;
 pub mod fat;
 pub mod i2s;
+pub mod idle;
 pub mod library;
 pub mod oled;
 pub mod panel_bus;

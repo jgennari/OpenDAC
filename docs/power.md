@@ -2,6 +2,28 @@
 
 [Power](../board/src/power.rs) is an allocation-free, offline policy for a future player. **It stops at quiescence.** No register access, power cut, reset, watchdog service, charger control or changes to the [menu binary](menu.md). Display intentions do not establish actual panel current. No battery life or sleep measurements are available.
 
+## Power sprint
+
+The [combined test](../board/tests/power_cycle.rs) exercises the sequence below with a synthetic clock, mock codec and mock DMA. The silent hardware diagnostic still polls. No clock change or interrupt wait is enabled on the Nano.
+
+| Decision | Current policy | Evidence needed on the player |
+|---|---|---|
+| [CPU wait](idle.md) | Service the earliest deadline. Keep the [400 µs polling fallback](controls.md#polling-budget-under-load) until capture is proven. | Verify wake latency, edge retention, a monotonic timebase and watchdog margins. |
+| [OLED](display-power.md) | Leave the display lit by default. Suppress duplicate frames and retry failed transfers. | Compare panel current at each brightness and verify wake ordering. |
+| [Audio](audio-power.md) | Prime with silence, mute before draining and bound the wait for completion. | Measure mute, gain and output transients on a test load. |
+| [Clock changes](clocks.md) | Keep clocks stable during active transfers. Require qualified changes in both directions. | Verify clock readback, service timing and recovery under load. |
+| [Battery comparison](power-bench.md) | Compare matched trials on the same player. Keep synthetic examples separate. | Confirm battery monitoring, shutdown and equivalent output first. |
+
+Reproduce from the workspace root with no player connected.
+
+```sh
+cargo test --locked -p echolab-board
+cargo test --locked -p echolab-board --test wheel_power -- --nocapture
+python3 -B -m unittest discover -s scripts -p test_power_bench.py -v
+```
+
+For a first hardware comparison, keep the same lit OLED frame and workload on both builds and change only the idle strategy. Check that detents, hold timing and recovery still work. Then isolate display and playback changes in separate trials. A lower modeled poll count alone establishes no battery gain.
+
 ## Event loop contract
 
 For example, `Power::new(now_us, 10_000, 300_000)` dims after 10 seconds without input and begins shutdown after five idle minutes on battery. These are example policy choices. Zero disables either timer independently. The shared UI still owns blanking (off by default, or 15/30/60 seconds).

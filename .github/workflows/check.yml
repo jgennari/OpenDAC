@@ -19,6 +19,7 @@ jobs:
       - name: Verify shared code and recovery model
         run: |
           python3 -B -m unittest discover -s board/recovery -v
+          python3 -B -m unittest discover -s scripts -p test_power_bench.py -v
           cargo test --locked -p echolab -p echolab-board
           ./scripts/lint-board.sh
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7

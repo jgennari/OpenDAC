@@ -29,6 +29,12 @@ pub enum Error {
     },
 }
 
+/// Synthetic successful replies for a 48 kHz mock setup, in wire order.
+pub const MOCK_REPLIES_48K: [u8; 26] = [
+    0x43, 0x13, 0x10, 0xfe, 0xff, 0xff, 0xaf, 4, 1, 0, 8, 0, 31, 0, 63, 0, 12, 10, 0, 0, 7, 15, 7,
+    15, 2, 0xfe,
+];
+
 /// Scripted single-use bus. The transcript includes a failing transfer.
 /// Supply the read bytes in order and optionally fail one zero-based transfer.
 pub struct MockBus<'a> {
@@ -153,11 +159,7 @@ mod tests {
     use super::*;
     use Transfer::*;
 
-    // Independent fixture in wire order, including both writes per channel.
-    const REPLIES: [u8; 26] = [
-        0x43, 0x13, 0x10, 0xfe, 0xff, 0xff, 0xaf, 4, 1, 0, 8, 0, 31, 0, 63, 0, 12, 10, 0, 0, 7, 15,
-        7, 15, 2, 0xfe,
-    ];
+    use super::MOCK_REPLIES_48K as REPLIES;
 
     #[test]
     fn ordered_transfers_while_powered_down() {

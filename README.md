@@ -59,7 +59,7 @@ Our test player is an **Echo Nano HW 1.0.0** originally running **SW 1.6.0**. A 
 | Wheel navigation | Scroll, click and hold | One row per detent, click to enter, hold to return |
 | Tone editor | Live playback and WAV export | Frequency adjustment verified on screen |
 | Music and test signals | Playable | Audio output and card access still under development |
-| Power | Simulated screen timeout | Battery life and shutdown unverified |
+| Power | Simulated screen timeout | [Power policy tested offline](docs/power.md#power-sprint), battery life and shutdown unverified |
 
 > [!WARNING]
 > **Experimental firmware.** The board builds have no normal shutdown or USB storage service. We [restored the original firmware](docs/recovery.md) and verified both copies after our tests. Recovery from an arbitrary failed boot is still unproven. Keep experimental images off your daily player.

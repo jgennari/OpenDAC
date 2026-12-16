@@ -36,3 +36,19 @@ With wheel left and buttons above, the stock list moved up with the left end and
 Use **Wake::Poll** until capture is proven. It caps the interval at 400 µs even while blanked. **Wake::Edges** removes periodic input wakes only if all transitions can wake or be buffered, including during display transfers and sleep entry. An unchanging press then needs just a debounce alarm at 10 ms and a hold alarm at 550 ms. A release requires another 10 ms confirmation. Compare captured transitions, emitted counts, wake latency and idle current under identical workloads before enabling this mode. No power savings have been measured.
 
 Run `cargo test --offline --locked -p echolab-board --lib controls` for synthetic traces, deadline checks and shared UI navigation.
+
+## Polling budget under load
+
+The [timing regression](../board/tests/wheel_power.rs) drives the calibrated two-edge decoder for 12 detents in one direction, then 12 back. It compares every emitted step with the expected sequence. A final index alone would hide errors that cancel each other. Each case sweeps the first transition over one full polling period in 1 µs increments.
+
+| Synthetic input | 400 µs polling | 1 ms polling |
+|---|---:|---:|
+| 3,333 µs between edges | 0/400 mismatches | 0/1,000 mismatches |
+| 800 µs between edges | 0/400 mismatches | 1,000/1,000 mismatches |
+| 3,333 µs between edges, one 6 ms service gap at 20 ms | 400/400 mismatches | 1,000/1,000 mismatches |
+
+The slower input approximates the [NaniteCFW estimate](https://github.com/maaraneasi/nanitecfw/blob/e16fe09008f05988db6a93b28335959c00c35bbf/patches/power_idle.patch#L11-L14). The faster input and gap are stress cases. These counts describe fixed synthetic schedules, not measured wheel speeds or failure probabilities. Changing a periodic sampler from 400 µs to 1 ms would remove 1,500 scheduled polls per second. Actual wakeups depend on other deadlines.
+
+Keep the 400 µs fallback. Before reducing it, capture the shortest edge spacing during fast scrolling and the longest interval between samples during OLED transfers, SD access and audio refill. If the latter can exceed the former, preserve edges during those operations or shorten their blocking sections.
+
+Run the sweep with `cargo test --locked -p echolab-board --test wheel_power -- --nocapture`.
