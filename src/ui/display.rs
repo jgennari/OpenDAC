@@ -38,6 +38,27 @@ impl Framebuffer {
         frame
     }
 
+    /// Show the actual bytes even if the chip differs from our expectation.
+    pub fn dac_id(bytes: [u8; 3]) -> Self {
+        let mut frame = Self::default();
+        frame.text(2, 0, b"DAC ID", 1, true);
+        frame.right_text(0, b"0X33");
+        for (i, byte) in bytes.into_iter().enumerate() {
+            let digits = [byte >> 4, byte & 15].map(|n| b"0123456789ABCDEF"[n as usize]);
+            frame.text(10 + 42 * i, 9, &digits, 2, true);
+        }
+        let matched = bytes[0] == 0x43 && bytes[1] == 0x13 && bytes[2] >> 4 == 1;
+        frame.text(
+            2,
+            25,
+            if matched { b"CS43131" } else { b"OTHER ID" },
+            1,
+            true,
+        );
+        frame.right_text(25, b"SILENT");
+        frame
+    }
+
     /// One address attempt. An ACK alone does not identify the codec.
     pub fn ack_status(status: u8) -> Self {
         let mut frame = Self::default();

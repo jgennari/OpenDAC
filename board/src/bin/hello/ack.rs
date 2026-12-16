@@ -5,17 +5,31 @@ use echolab::ui::Framebuffer;
 #[path = "ack/wake.rs"]
 mod wake;
 
+#[cfg(all(feature = "dacid", target_os = "none"))]
+#[path = "ack/id.rs"]
+mod id;
+
 pub fn frame() -> Framebuffer {
     #[cfg(all(target_os = "none", not(feature = "wake")))]
-    let status = target::probe();
+    let frame = Framebuffer::ack_status(target::probe());
     #[cfg(all(target_os = "none", feature = "wake"))]
-    let status = wake::run();
+    let frame = match wake::run() {
+        #[cfg(feature = "dacid")]
+        Ok(bytes) => Framebuffer::dac_id(bytes),
+        #[cfg(not(feature = "dacid"))]
+        Ok(_) => Framebuffer::ack_status(0),
+        Err(status) => Framebuffer::ack_status(status),
+    };
     #[cfg(not(target_os = "none"))]
-    let status = std::env::args().nth(1).map_or(0, |arg| {
-        arg.parse::<u8>().expect("expected a numeric ACK status")
-    });
-
-    let frame = Framebuffer::ack_status(status);
+    let frame = {
+        let mut args = std::env::args().skip(1).map(|s| s.parse::<u8>().unwrap());
+        let status = args.next().unwrap_or(0);
+        if cfg!(feature = "dacid") && status == 0 {
+            Framebuffer::dac_id([0x43, 0x13, 0x10].map(|default| args.next().unwrap_or(default)))
+        } else {
+            Framebuffer::ack_status(status)
+        }
+    };
     #[cfg(target_os = "none")]
     let frame = {
         let mut mounted = frame;
@@ -35,25 +49,26 @@ mod target {
     pub(super) const LATCH: u32 = GPIO2_BASE + GPIO_SWPORT_DR_OFFSET;
     pub(super) const DIRECTION: u32 = GPIO2_BASE + GPIO_SWPORT_DDR_OFFSET;
     pub(super) const PADS: u32 = GPIO2_BASE + GPIO_EXT_PORT_OFFSET;
-    const SCL: u32 = 1 << 13;
-    const SDA: u32 = 1 << 12;
-    const LINES: u32 = SCL | SDA;
-    const WRITE_ADDRESS: u8 = 0x33 << 1;
+    pub(super) const SCL: u32 = 1 << 13;
+    pub(super) const SDA: u32 = 1 << 12;
+    pub(super) const LINES: u32 = SCL | SDA;
+    pub(super) const WRITE_ADDRESS: u8 = 0x33 << 1;
 
+    #[cfg(not(feature = "dacid"))]
     const ACK: u8 = 0;
-    const NACK: u8 = 1;
+    pub(super) const NACK: u8 = 1;
     const PRECONDITION: u8 = 2;
     const IDLE_LOW: u8 = 3;
     const CLOCK_TIMEOUT: u8 = 4;
-    const RELEASE_FAULT: u8 = 5;
-    const CONTENTION: u8 = 6;
+    pub(super) const RELEASE_FAULT: u8 = 5;
+    pub(super) const CONTENTION: u8 = 6;
 
     pub(super) fn read(address: u32) -> u32 {
         // SAFETY: callers pass aligned, readable RK NanoD GPIO or mux registers.
         unsafe { (address as *const u32).read_volatile() }
     }
 
-    fn drive_low(lines: u32) {
+    pub(super) fn drive_low(lines: u32) {
         let direction = (read(DIRECTION) & !LINES) | (lines & LINES);
         // SAFETY: DIRECTION is a mapped, writable word. The probe checked that
         // the two output latches are zero. The hello entry masks interrupts.
@@ -74,7 +89,7 @@ mod target {
         }
     }
 
-    fn raise_clock(sda_low: u32) -> Result<(), u8> {
+    pub(super) fn raise_clock(sda_low: u32) -> Result<(), u8> {
         drive_low(SCL | sda_low);
         delay();
         drive_low(sda_low);
@@ -88,6 +103,7 @@ mod target {
         Err(CLOCK_TIMEOUT)
     }
 
+    #[cfg(not(feature = "dacid"))]
     fn transfer() -> Result<u8, u8> {
         // START, then hold SCL low before changing SDA for the first bit.
         drive_low(SDA);
@@ -137,6 +153,7 @@ mod target {
         Ok(())
     }
 
+    #[cfg(not(feature = "dacid"))]
     pub(super) fn probe() -> u8 {
         if let Err(status) = check_bus() {
             return status;

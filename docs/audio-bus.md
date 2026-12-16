@@ -56,6 +56,14 @@ The address statuses above also apply. PIN GUARD means the starting conditions f
 
 Run `PYTHON=target/board-venv/bin/python ./scripts/wake.sh` for offline verification.
 
+**Hardware result, 2026-12-16.** The owner observed **ACK** on HW 1.0.0 with the output jack empty and primary image `2975c376b8527b88b1c9734f80570f2235c4fac00dc427a827c23ad48ce1696d`. The stock backup passed readback. This contrasts with the initial NACK. GPIO1.4 was held low, GPIO2.2 was driven high and the attempt occurred later in boot. Their individual effects remain unisolated. The ACK screen also implies the cleanup checks passed.
+
+## Three-byte identification
+
+The [ID diagnostic](../board/src/bin/hello/ack/id.rs) repeats the brief pin test and substitutes three reads for the single address attempt. For each index 0, 1 and 2, send `66 01 00 index 01` then STOP. Start a new transaction with `67`, read one byte and send master NACK followed by STOP. The four bytes after the write address are a 24-bit register pointer and a control byte. No register payload follows. Each START requires idle pads and every transmitted byte must be acknowledged. A failure discards partial results. The physical jack must stay disconnected.
+
+The [CS43131 datasheet](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf#page=113), §§4.13 and 7.1, gives a 20-bit identification field. The display shows all three raw bytes and checks `43 13 1x` with the reserved nibble ignored. Run `PYTHON=target/board-venv/bin/python ./scripts/dacid.sh` for the offline check. This GPIO path does not rely on the stock I²C controller or its interrupt handler.
+
 ## ID-only probe boundary
 
 - **Compare three independently completed reads.** Use selectors `01 00 00 01`, `01 00 01 01` and `01 00 02 01` for registers `0x010000–0x010002`. The existing mock expects `43`, `13`, and `10` masked by `f0`, equivalent to the 20-bit ID `0x43131`. The two older IMG names under `target/ref` include `HIFIDAC43131`. The installed 1.6.0 [register usage](codec.md#what-the-registers-establish) independently supports that identification. [Mock ID check](../board/src/codec.rs#L146).

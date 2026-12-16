@@ -40,6 +40,7 @@ jobs:
           PYTHON=target/ci-venv/bin/python ./scripts/snapshot.sh
           PYTHON=target/ci-venv/bin/python ./scripts/ack.sh
           PYTHON=target/ci-venv/bin/python ./scripts/wake.sh
+          PYTHON=target/ci-venv/bin/python ./scripts/dacid.sh
           target/ci-venv/bin/python -B -m unittest discover -s board/image -v
   simulator:
     runs-on: macos-15

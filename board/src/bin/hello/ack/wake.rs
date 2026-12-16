@@ -1,6 +1,6 @@
 //! One short, guarded reproduction of the first stock pin transition.
 //! The electrical roles of these two pins remain unconfirmed.
-use super::target::{DIRECTION, LATCH, PADS, check_bus, delay, probe, read};
+use super::target::{DIRECTION, LATCH, PADS, check_bus, delay, read};
 use echolab_board::registers::{GPIO_EXT_PORT_OFFSET, GPIO_SWPORT_DDR_OFFSET, GPIO1_BASE};
 
 const DIR1: u32 = GPIO1_BASE + GPIO_SWPORT_DDR_OFFSET;
@@ -22,26 +22,24 @@ fn settle(n: usize) {
     }
 }
 
-pub(super) fn run() -> u8 {
-    if let Err(code) = check_bus() {
-        return code;
-    }
+pub(super) fn run() -> Result<[u8; 3], u8> {
+    check_bus()?;
     // Never open a gated bank, change a mux, or take over an output.
     let gate = read(0x4018_00a4) & (1 << 5);
     let mux1 = read(0x5001_0020) & 0x0300;
     let mux2 = read(0x5001_0040) & 0x0030;
     if gate | mux1 | mux2 != 0 {
-        return 7;
+        return Err(7);
     }
     let pin1 = (read(GPIO1_BASE) | read(DIR1) | read(PAD1)) & HOLD_LOW;
     let pin2 = (read(LATCH) | read(DIRECTION) | read(PADS)) & TEST;
     if pin1 | pin2 != 0 {
-        return 7;
+        return Err(7);
     }
     update(DIR1, HOLD_LOW, true);
     update(DIRECTION, TEST, true);
     settle(400);
-    let mut status = 8;
+    let mut status = Err(8);
     let directions = (read(DIR1) & HOLD_LOW) | (read(DIRECTION) & TEST);
     let levels = (read(PAD1) & HOLD_LOW) | (read(PADS) & TEST);
     if directions == (HOLD_LOW | TEST) && levels == 0 {
@@ -49,7 +47,17 @@ pub(super) fn run() -> u8 {
         settle(4096);
         let levels = (read(PADS) & TEST) | (read(PAD1) & HOLD_LOW);
         if levels == TEST {
-            status = probe();
+            #[cfg(feature = "dacid")]
+            {
+                status = super::id::read_id();
+            }
+            #[cfg(not(feature = "dacid"))]
+            {
+                status = match super::target::probe() {
+                    0 => Ok([0; 3]),
+                    code => Err(code),
+                };
+            }
         }
     }
     // All paths after claiming the pins converge here, including bus faults.
@@ -59,7 +67,7 @@ pub(super) fn run() -> u8 {
     update(DIR1, HOLD_LOW, false);
     let restored = ((read(LATCH) | read(DIRECTION)) & TEST) | (read(DIR1) & HOLD_LOW);
     if restored != 0 {
-        return 9;
+        return Err(9);
     }
     status
 }
