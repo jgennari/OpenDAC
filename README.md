@@ -57,12 +57,13 @@ Our test player is an **Echo Nano HW 1.0.0** originally running **SW 1.6.0**. A 
 |---|---|---|
 | Menu and 128 × 32 display | Interactive | Verified on USB power |
 | Wheel navigation | Scroll, click and hold | One row per detent, click to enter, hold to return |
+| [Rocker](docs/adc.md#corrected-menu-on-hardware) | `[` and `]` | Left moves up, right moves down. Both step through presets. |
 | Tone editor | Live playback and WAV export | Frequency adjustment verified on screen |
 | Music and test signals | Playable | Audio output and card access still under development |
 | Power | Simulated screen timeout | [Power policy tested offline](docs/power.md#power-sprint), battery life and shutdown unverified |
 
 > [!WARNING]
-> **Experimental firmware.** The board builds have no normal shutdown or USB storage service. We [restored the original firmware](docs/recovery.md) and verified both copies after our tests. Recovery from an arbitrary failed boot is still unproven. Keep experimental images off your daily player.
+> **Experimental firmware.** The board builds have no normal shutdown or USB storage service. We [restored the original firmware](docs/recovery.md) and verified both copies after the first menu tests. Recovery from an arbitrary failed boot is still unproven. Keep experimental images off your daily player.
 
 ## Build and test
 
@@ -79,7 +80,7 @@ rustup target add thumbv7m-none-eabi
 
 The [menu verifier](docs/menu.md#reproduce-offline) turns a virtual wheel while the CPU is drawing. It decodes the resulting OLED traffic and compares every frame with the desktop renderer. For the hardware investigation, start with the [board map](docs/board-map.md), [loader replay](docs/loader-compat.md) and [audio path](docs/audio-hardware.md).
 
-The [playback test](board/README.md#from-the-menu-to-the-audio-buffer) follows a fragmented WAV from a simulated SD card to the stereo output buffers. The [next bench test](docs/adc.md) checks the rocker and Play button with audio disabled.
+The [playback test](board/README.md#from-the-menu-to-the-audio-buffer) follows a fragmented WAV from a simulated SD card to the stereo output buffers. The [input tests](docs/adc.md) cover the rocker and Play button with audio disabled.
 
 GitHub Actions uses Rust 1.96.0. Each successful Mac build keeps a simulator ZIP and SHA-256 checksum for 14 days. Pushing a tag such as `v0.1.0` publishes those files as a GitHub Release once both jobs pass. Firmware images stay out of the downloads.
 

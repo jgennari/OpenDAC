@@ -18,7 +18,7 @@ Before restarting, both 11 MiB readbacks matched the original digest above. The 
 
 ## Recovery after the interactive menu
 
-The owner reached Loader again from both [menu builds](menu.md#bench-calibration). With wheel left and buttons up, the physical key used for Loader was the **right end of the rocker**, farther from the wheel. On the restored 1.6.0 stock list, the owner confirmed this same end moved the highlight **down** and the left end moved it **up**. For this orientation use the right end for Loader regardless of the Previous label used in earlier reports. The silent menu does not read the rocker ADC.
+The owner reached Loader again from both [menu builds](menu.md#bench-calibration). With wheel left and buttons up, the physical key used for Loader was the **right end of the rocker**, farther from the wheel. On the restored 1.6.0 stock list, the owner confirmed this same end moved the highlight **down** and the left end moved it **up**. For this orientation use the right end for Loader regardless of the Previous label used in earlier reports. The baseline menu omits the ADC. The [rocker build](adc.md#corrected-menu-on-hardware) reads it after boot.
 
 Before restoring, the primary slot matched the calibrated menu and the secondary matched the original backup. After writing only the primary slot, both full 11 MiB readbacks matched the original SHA-256. The first USB reset returned to Loader and the second brought back both stock USB volumes. Both were ejected without forcing unmount.
 

@@ -16,6 +16,12 @@ The third probe keeps the same 8192-poll budget. After 1024 unsuccessful polls i
 
 **Measured on the third probe** (`a6a11213acbf460e2452269fdcf06991e09be33e9262302ca4176022001e670e`), wheel left and buttons up. ADC1 read 1023 at rest, 121 holding left and 0 holding right. Play left ADC1 unchanged. GPIO2 read `FF4B` at rest. These samples confirm the mapping on this unit. Band edges still come from stock. The rocker menu now shares the third probe’s conversion sequence and uses only GPIO2.1 for Play.
 
+## Corrected menu on hardware
+
+The silent rocker build at `ec8eb1b` passed on HW 1.0.0 under USB power. On Home, right advanced from Sine Tone to Note to Hz and left returned to Sine Tone. In the tone editor the same pair changed 440 Hz to 1,000 Hz and back. Holding the wheel returned home. These are on-screen settings only.
+
+Full readback matched the primary image SHA-256 `57ac92d2163a6150bf1500f4c49a6fe65a77e65c6d9b518113fe0608bff85a26` and the untouched secondary [stock backup](recovery.md).
+
 ## Menu test
 
 **Visible check for Play.** With the wheel left and buttons up, start on Sine Tone. Use the wheel to highlight Music. Release Play there and look for **MUSIC / NO LIBRARY**. Hold the wheel for Back. On a tone page, Play can leave the same pixels on screen because the playback request has no audio backend. The first input on a sleeping screen only wakes it.

@@ -18,7 +18,7 @@ The [NaniteCFW power patch for 3.0.0](https://github.com/maaraneasi/nanitecfw/bl
 
 ## Rocker bench check
 
-With wheel left and buttons above, the stock list moved up with the left end and down with the right. The right end also triggered Loader during forced restart. The [simulator](../sim/README.md) follows the observed list order and assumes screen-relative navigation on rotation. The [opt-in rocker diagnostic](adc.md) samples the ADC under emulation. Physical rocker and Play input still need a bench check.
+With wheel left and buttons above, the stock list moved up with the left end and down with the right. The right end also triggered Loader during forced restart. The [simulator](../sim/README.md) follows the observed list order and assumes screen-relative navigation on rotation. The [rocker diagnostic](adc.md#corrected-menu-on-hardware) passed list navigation and preset selection on hardware. ADC1 measured 1023 idle, 121 left and 0 right. Play pulled GPIO2.1 low and left ADC1 unchanged.
 
 ## EchoLab behavior
 

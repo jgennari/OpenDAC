@@ -1,6 +1,6 @@
 # Silent menu candidate
 
-The [menu binary](../board/src/bin/menu.rs) boots directly into the shared EchoLab home screen. The first interactive build ran on the same Nano as [hello](hello.md). The menu has no audio, storage, USB, ADC, charging, power control or normal exit. It polls even when the screen goes dark. Recovery after a failed boot remains unverified.
+The [menu binary](../board/src/bin/menu.rs) boots directly into the shared EchoLab home screen. The first interactive build ran on the same Nano as [hello](hello.md). The baseline menu has no audio, storage, USB, ADC, charging, power control or normal exit. The [rocker build](adc.md#corrected-menu-on-hardware) adds ADC input. It polls even when the screen goes dark. Recovery after a failed boot remains unverified.
 
 ## Bench calibration
 
