@@ -86,3 +86,11 @@ The CPU fills the FIFO with 16 frames of zeros, then supplies 480 frames of a 1 
 | RATE / RESTORE | Timing outside the acceptance window or cleanup failed. |
 
 Even a successful run leaves external clock accuracy, serial framing at the pins, DAC reception and headphone sound untested. Leave the headphone jack empty for this test.
+
+### HW 1.0.0 result
+
+On 2026-12-16 the owner reported **512,593 cycles** from `48bbd04` on USB power. This is 593 cycles (0.116%) above the 512,000-cycle prediction, within the 5% window. The numeric screen requires that the diagnostic finish without detecting an underrun and verify clock restoration. The measured interval includes software overhead and FIFO polling. The core and transmitter use the same clock source, so the difference is not a measurement of sample-rate error. The audio pins were disconnected.
+
+The primary readback matched SHA-256 `7db73dadf7c1e1078e56f1beb73579c86602a7b2a3bf84c06e32a0cae4dd2360`. The secondary matched the stock 1.6.0 backup.
+
+For the first routed test, keep manual mute asserted and the headphone stage powered down. Check the [CS43131 ASP receiver flags](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf#page=135) for missing, early or late frame clocks during transmission. A full 32-word FIFO covers only about 333 µs at 48 kHz stereo. The existing software I²C register read takes longer than that. Keep TX serviced during status reads and distinguish intentional clock stops from errors during the burst. A clean status alone cannot validate sample values.
