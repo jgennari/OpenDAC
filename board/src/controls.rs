@@ -29,6 +29,7 @@ impl Inputs {
 struct Encoder {
     last: Option<u8>,
     steps: i8,
+    half_step: bool,
 }
 
 impl Encoder {
@@ -43,8 +44,9 @@ impl Encoder {
             // A skipped state has ambiguous direction. Forget partial travel.
             _ => self.steps = 0,
         }
-        if self.steps.abs() == 4 {
-            let event = Event::Rotate(i32::from(self.steps / 4));
+        let edges = if self.half_step { 2 } else { 4 };
+        if self.steps.abs() == edges {
+            let event = Event::Rotate(i32::from(self.steps.signum()));
             self.steps = 0;
             return Some(event);
         }
@@ -99,6 +101,13 @@ pub struct Controls {
 }
 
 impl Controls {
+    /// Decode two quadrature edges per detent instead of the default four.
+    pub fn two_edges_per_detent() -> Self {
+        let mut controls = Self::default();
+        controls.encoder.half_step = true;
+        controls
+    }
+
     /// Call on each capture and timer expiry. Deliver simultaneous events in order.
     pub fn sample(&mut self, now_us: u64, input: Inputs, mut emit: impl FnMut(Event)) {
         let turn = self.encoder.turn(input.a, input.b);
@@ -205,6 +214,20 @@ mod tests {
                     if i == 4 { &[Rotate(1)] } else { &[] },
                 );
             }
+        }
+    }
+
+    #[test]
+    fn two_edges_per_detent_in_both_directions_with_bounce_and_skips() {
+        let mut c = Controls::two_edges_per_detent();
+        let trace = [0, 2, 0, 2, 3, 1, 0, 1, 3, 2, 0, 2, 1, 0, 2];
+        for (i, bits) in trace.into_iter().enumerate() {
+            let expected: &[Event] = match i {
+                4 | 6 | 14 => &[Rotate(1)],
+                8 | 10 => &[Rotate(-1)],
+                _ => &[],
+            };
+            check(&mut c, i as u64, UP.with_gpio2(bits << 14), expected);
         }
     }
 

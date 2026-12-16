@@ -38,6 +38,14 @@ impl Framebuffer {
         frame
     }
 
+    /// Rotate the packed pixels in place for a panel mounted upside down.
+    pub fn rotate_180(&mut self) {
+        self.bytes.reverse();
+        for byte in &mut self.bytes {
+            *byte = byte.reverse_bits();
+        }
+    }
+
     /// Read a pixel from the top-left origin. Coordinates outside the display are dark.
     pub fn pixel(&self, x: usize, y: usize) -> bool {
         x < WIDTH && y < HEIGHT && self.bytes[y * STRIDE + x / 8] & (0x80 >> (x % 8)) != 0
@@ -513,4 +521,21 @@ fn glyph(character: u8) -> [u8; 7] {
         b'#' => [10, 10, 31, 10, 31, 10, 10],
         _ => [0; 7],
     }
+}
+
+#[test]
+fn rotation_maps_every_pixel_to_its_opposite_and_back() {
+    let original = Framebuffer::hello();
+    let mut frame = original.clone();
+    frame.rotate_180();
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            assert_eq!(
+                frame.pixel(x, y),
+                original.pixel(WIDTH - 1 - x, HEIGHT - 1 - y)
+            );
+        }
+    }
+    frame.rotate_180();
+    assert_eq!(frame, original);
 }

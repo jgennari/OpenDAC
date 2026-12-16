@@ -35,8 +35,9 @@ CTRL, LOAD, CURRENT = 0xE000E010, 0xE000E014, 0xE000E018
 MASK = 0xFFFFFF
 SETUP = [(CTRL, 0), (LOAD, MASK), (CURRENT, 0), (CTRL, 5)]
 RELEASED, POWER, PLAY = 0x02, 0x22, 0x00
-RIGHT = [0x8002, 0xC002, 0x4002, RELEASED]
-LEFT = [0x4002, 0xC002, 0x8002, RELEASED]
+# A physical detent ends halfway through the quadrature cycle.
+RIGHT = [0x8002, 0xC002]
+LEFT = [0x8002, RELEASED]
 EVENTS = ["right", "left", "select", "right", "back", "play"]
 BOOT = 43  # 27 setup commands and four pages of four transactions each
 FLUSH = 16
@@ -50,7 +51,9 @@ def references(host):
         frame = bytes.fromhex(result)
         check(len(frame) == 512 and any(frame), f"invalid host frame {i}")
         frames.append(frame)
-        batch = expected_packets(frame)
+        # Wheel-left mounting reverses both page/column order and bits in each byte.
+        mounted = bytes(int(f"{b:08b}"[::-1], 2) for b in reversed(frame))
+        batch = expected_packets(mounted)
         packets.extend(batch if i == 0 else batch[-FLUSH:])
     check(frames[0] == frames[2] and len(set(frames[:5])) == 4,
           "expected distinct Home, Notes highlight and two tone editor frames")
@@ -62,12 +65,14 @@ def inputs(panel, startup):
     # instruction counts and how frequently the bus polls during transfers.
     packets = panel.packets
 
+    rest_phase = RELEASED
+
     def wait_for(target):
         # Bound a missed event even if the main loop keeps reading GPIO2.
         for _ in range(2048):
             if len(packets) >= target:
                 return
-            yield RELEASED
+            yield rest_phase
         raise ValueError(f"timed out waiting for packet {target}")
 
     def wait_frame(redraws):
@@ -83,41 +88,44 @@ def inputs(panel, startup):
     yield from [RELEASED] * 32
     quiet(BOOT, "unexpected redraw after startup release")
     yield from RIGHT
+    rest_phase = RIGHT[-1]
     yield from wait_for(BOOT + 1)
     # Reverse during the first redraw. Both complete frames must still arrive.
     yield from LEFT
+    rest_phase = LEFT[-1]
     check(len(packets) < BOOT + FLUSH, "insufficient input polling during redraw")
     yield from wait_frame(2)
 
-    def click(key, redraws):
+    def click(key, redraws, rest=RELEASED):
         # A 9.6 ms glitch must not select. Then press and debounce the release.
         yield from [key] * 24
-        yield from [RELEASED] * 32
+        yield from [rest] * 32
         yield from [key] * 32
-        yield from [RELEASED] * 25
+        yield from [rest] * 25
         quiet(BOOT + redraws * FLUSH, "action before debounced release")
-        yield RELEASED
+        yield rest
         check(panel.bits is not None or len(packets) > BOOT + redraws * FLUSH,
               "no action at 10 ms release")
         yield from wait_frame(redraws + 1)
 
     yield from click(POWER, 2)
     yield from RIGHT
+    rest_phase = RIGHT[-1]
     yield from wait_frame(4)
 
     # 1375 intervals of 400 us span multiple 24-bit wraps. The first sample
     # starts the hold, so Back should begin a redraw on sample 1376.
-    yield from [POWER] * 1375
+    yield from [POWER | 0xC000] * 1375
     quiet(BOOT + 4 * FLUSH, "Back before 550 ms")
-    yield POWER
+    yield POWER | 0xC000
     check(panel.bits is not None or len(packets) > BOOT + 4 * FLUSH, "no Back at 550 ms")
     yield from wait_frame(5)
-    yield from [RELEASED] * 64
+    yield from [RIGHT[-1]] * 64
     quiet(BOOT + 5 * FLUSH, "extra action on hold release")
 
     # Play requests a redraw even if the displayed pixels stay the same.
-    yield from click(PLAY, 5)
-    yield from [RELEASED] * 64
+    yield from click(PLAY | 0xC000, 5, RIGHT[-1])
+    yield from [RIGHT[-1]] * 64
 
 
 class MenuRegisters(Registers):

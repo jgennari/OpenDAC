@@ -126,6 +126,11 @@ mod target {
     }
 
     impl Menu {
+        fn render(&self, frame: &mut Framebuffer) {
+            self.ui.render(frame);
+            frame.rotate_180();
+        }
+
         fn poll(&mut self) {
             // SAFETY: aligned SysTick current value and GPIO2 external port reads.
             let (counter, pins) = unsafe {
@@ -192,7 +197,10 @@ mod target {
     }
 
     extern "C" fn run() -> bool {
-        let mut menu = Menu::default();
+        let mut menu = Menu {
+            controls: Controls::two_edges_per_detent(),
+            ..Menu::default()
+        };
         let mut frame = Framebuffer::default();
         // SAFETY: Cortex-M3 SysTick, privileged entry with interrupts masked.
         // Free-running core clock, no exception. Start at zero.
@@ -203,7 +211,7 @@ mod target {
             CTRL.write_volatile(5);
         }
         menu.poll();
-        menu.ui.render(&mut frame);
+        menu.render(&mut frame);
         if !show_with(&mut menu, &frame) {
             return false;
         }
@@ -211,7 +219,7 @@ mod target {
             menu.poll();
             if menu.dirty {
                 menu.dirty = false;
-                menu.ui.render(&mut frame);
+                menu.render(&mut frame);
                 if !refresh_with(&mut menu, &frame) {
                     return false;
                 }

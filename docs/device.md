@@ -10,7 +10,7 @@ Render the device in a **perfectly orthographic, straight-on, horizontal orienta
 
 - OLED display facing directly toward the viewer.
 - Red rotary wheel on the right.
-- Physical buttons protruding above the top edge.
+- Physical buttons protruding below the bottom edge. The measurements below use this wheel-right view. At startup rotate the body 180° so the wheel is on the left and the buttons are above the display. Keep the text upright.
 - SNOWSKY emblem and ECHO NANO branding on the left.
 - No perspective distortion, camera rotation or isometric projection.
 - No visible rear panel, headphone jack, USB port or microSD slot.
@@ -96,8 +96,8 @@ All dimensions are in millimeters.
 | OLED active area | 39.3 | 8.7 | 22.4 | 5.6 |
 | Right wheel assembly | 74 | 0 | 10 | 23 |
 | Exposed red wheel | 77 | 3.5 | 5.5 | 16 |
-| Navigation rocker | 42 | -1.5 | 16 | 1.5 |
-| Play/pause button | 61 | -1.5 | 6.5 | 1.5 |
+| Navigation rocker | 42 | 23 | 16 | 1.5 |
+| Play/pause button | 61 | 23 | 6.5 | 1.5 |
 
 \*The model wordmark is rotated vertically in this landscape orientation, consistent with the physical device.
 
@@ -172,9 +172,9 @@ The wheel must have visible cylindrical curvature. Avoid rendering it as a flat 
 
 The physical wheel supports volume adjustment, power and display wake functionality. [fiio.com](https://fiio.com/ECHONANO?utm_source=chatgpt.com)
 
-### 8. Top-edge buttons
+### 8. Bottom-edge buttons
 
-Two physical button assemblies protrude slightly from the upper edge of the chassis.
+Two physical button assemblies protrude slightly from the lower edge of the chassis in this wheel-right view.
 
 **Navigation rocker**
 

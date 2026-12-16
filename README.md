@@ -4,11 +4,11 @@ Rust audio tools and firmware experiments for the FiiO Snowsky Echo Nano.
 
 Our target is the Echo Nano with hardware 1.0.0 and software 1.6.0, confirmed on the player’s About screen.
 
-The desktop simulator and the standalone Cortex-M3 startup share one Rust library. The Nano ran the standalone Hello screen and returned to stock USB storage after restoration. The [interactive menu](docs/menu.md) has passed emulation. Hardware music playback and test signals are still in development.
+The desktop simulator and the standalone Cortex-M3 startup share one Rust library. The Nano ran the standalone Hello screen and returned to stock USB storage after restoration. The [interactive menu](docs/menu.md) ran on hardware with wheel selection, pitch adjustment and hold to return. Hardware music playback and test signals are still in development.
 
 ![EchoLab simulator showing the logarithmic sweep tool](docs/simulator.png)
 
-The simulator starts with the wheel on the left and the buttons below the display, matching the owner’s boot orientation. Press **R** to rotate the case while keeping the OLED upright.
+The simulator starts with the wheel on the left and the buttons above the display, matching the owner’s boot orientation. Press **R** to rotate the case while keeping the OLED upright.
 
 ## Try the simulator on macOS
 

@@ -5,10 +5,10 @@
 
 pub mod audio;
 pub mod controls;
-pub mod wav;
 pub mod oled;
 pub mod panel_bus;
 pub mod registers;
+pub mod wav;
 
 /// Half-open byte ranges from the [RKNanoD TRM, table 12-1](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf#page=261).
 /// The chip map does not imply that the loader makes any bank available.

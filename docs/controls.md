@@ -18,7 +18,7 @@ The [NaniteCFW power patch for 3.0.0](https://github.com/maaraneasi/nanitecfw/bl
 
 ## EchoLab behavior
 
-- Supply normalized buttons (`true` means down) and use `Inputs::with_gpio2` with one coherent snapshot. The first sample seeds A/B. For now, a net cycle `00 → 01 → 11 → 10 → 00` yields `Rotate(1)`, reverse yields `Rotate(-1)`. Reversals unwind partial travel. A two-bit jump discards it. Validate direction, count per detent and fastest edge spacing against captures before relying on this mapping.
+- Supply normalized buttons (`true` means down) and use `Inputs::with_gpio2` with one coherent snapshot. The first sample seeds A/B. The [hardware menu](menu.md) counts two edges per detent. In the default four-edge model a net cycle `00 → 01 → 11 → 10 → 00` yields `Rotate(1)`, reverse yields `Rotate(-1)`. Reversals unwind partial travel. A two-bit jump discards it. Validate direction, count per detent and fastest edge spacing against captures before relying on this mapping.
 - Each button requires 10 ms stable on both edges, an initial tuning choice. A wheel release before 550 ms selects. At 550 ms Back fires once, matching the [simulator](../sim/src/input.rs). Timing starts at the first sample of the confirmed press. Pending release pauses the hold decision so release debounce cannot turn a short click into Back. A completed detent during a press consumes the click and hold.
 - Previous, Next and Play fire once on confirmed release. Simultaneous events arrive in rotation, wheel, Previous, Next, Play order. Forward each to `Ui::input`. The UI consumes the first event after blanking to wake. Retain decoder state through sleep so releasing a waking hold cannot also select.
 

@@ -1,6 +1,12 @@
 # Silent menu candidate
 
-The [menu binary](../board/src/bin/menu.rs) boots directly into the shared EchoLab home screen. This is an **offline-tested experiment**. Only [hello](hello.md) has a confirmed hardware result. The menu has no audio, storage, USB, ADC, charging, power control or normal exit. It polls even when the screen goes dark. Recovery after a failed boot remains unverified.
+The [menu binary](../board/src/bin/menu.rs) boots directly into the shared EchoLab home screen. The first interactive build ran on the same Nano as [hello](hello.md). The menu has no audio, storage, USB, ADC, charging, power control or normal exit. It polls even when the screen goes dark. Recovery after a failed boot remains unverified.
+
+## Bench calibration
+
+The primary slot at commit `b08aa22` matched SHA-256 `219ace0e1a672410c647c76652e006db7e3ac93704b6e0550287ec344d1e7f95`. The secondary slot matched the 1.6 backup. With wheel right and buttons down, the owner saw the entire menu upright. Rolling down moved backward. A brief wheel press entered the tone editor, rotation adjusted frequency, and holding returned home. One row took two detents.
+
+The revised build rotates the framebuffer 180° before every transfer, leaving the OLED configuration alone. With the wheel on the left and buttons up, the same physical wheel rotation now moves the exposed edge the opposite way, so the decoder keeps its sign. The menu uses two edges per detent. The host verifier rotates its expected pixels separately and reverses the wheel during a transfer.
 
 ## Inputs
 
@@ -8,7 +14,7 @@ The candidate reads one GPIO2 external port snapshot per poll. It relies on inhe
 
 | GPIO2 | Assumed meaning | Effect |
 | --- | --- | --- |
-| .14 and .15 | Wheel A and B | One full 00 → 01 → 11 → 10 → 00 cycle advances one step. Reverse moves back. |
+| .14 and .15 | Wheel A and B | Each pair of successive edges in 00 → 01 → 11 → 10 → 00 advances one step. Reverse moves back. |
 | .5 high | Top Power press | Short release selects. Holding for a nominal 550 ms goes back once. Rotation during a press consumes the click. |
 | .1 low | Possible side Play key | Release sends Play. This can wake a blank screen. Playback requests have no audio backend. |
 
