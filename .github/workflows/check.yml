@@ -38,6 +38,7 @@ jobs:
           PYTHON=target/ci-venv/bin/python ./scripts/probe.sh
           PYTHON=target/ci-venv/bin/python ./scripts/pcm.sh
           PYTHON=target/ci-venv/bin/python ./scripts/snapshot.sh
+          PYTHON=target/ci-venv/bin/python ./scripts/ack.sh
           target/ci-venv/bin/python -B -m unittest discover -s board/image -v
   simulator:
     runs-on: macos-15

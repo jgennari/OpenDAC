@@ -267,6 +267,7 @@ def main():
     parser.add_argument("elf", type=Path)
     parser.add_argument("expected", type=bytes.fromhex, help="host hello frame in hex")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--ack", type=Path, help="native address probe renderer")
     mode.add_argument("--pcm", action="store_true")
     mode.add_argument("--snapshot", action="store_true")
     parser.add_argument("--trace", action="store_true", help="print each MMIO store in order")
@@ -275,6 +276,10 @@ def main():
     with args.elf.open("rb") as file:
         image = inspect(ELFFile(file))
     print(f"Cortex-M3 RX {len(image[0])} bytes, SP {TOP:#010x}, Reset {image[1]:#010x}")
+    if args.ack:
+        from ack_verify import verify
+        verify(image, args.ack)
+        return
     for ack in (True, False):
         writes = emulate(*image, args.expected, ack, args.pcm, args.snapshot)
         if args.trace:

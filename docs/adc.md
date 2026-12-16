@@ -28,6 +28,8 @@ On `c8e6e73` the owner reported responsive navigation but neither rocker end wor
 
 The revised menu retains the 48 MHz wheel and hold timing and restores 480,000 cycles between rocker scans. A timeout cancels any pending gesture and requires a fresh stable release. The menu waits 50 ms before another attempt. A good conversion resets the failure count. After three consecutive timeouts it stops ADC access until reboot and overlays `ADC!` on the next visible redraw. Turn the wheel once to check the top right if the rocker stops responding.
 
+On the next USB bench run the owner confirmed responsive navigation and working rocker input with `cd2749f` (primary SHA-256 `c4335d36d81d555844c8449cdf4a013e95e1672e4b7e506f85e02766a51ca0b1`). Sampling and retry behavior changed together, so this test does not isolate the cause.
+
 ## Menu test
 
 **Visible check for Play.** With the wheel left and buttons up, start on Sine Tone. Use the wheel to highlight Music. Release Play there and look for **MUSIC / NO LIBRARY**. Hold the wheel for Back. On a tone page, Play can leave the same pixels on screen because the playback request has no audio backend. The first input on a sleeping screen only wakes it.

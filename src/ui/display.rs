@@ -38,6 +38,26 @@ impl Framebuffer {
         frame
     }
 
+    /// One address attempt. An ACK alone does not identify the codec.
+    pub fn ack_status(status: u8) -> Self {
+        let mut frame = Self::default();
+        let label: &[u8] = match status {
+            0 => b"ACK",
+            1 => b"NACK",
+            2 => b"PIN STATE",
+            3 => b"BUS LOW",
+            4 => b"SCL TIME",
+            5 => b"RELEASE",
+            6 => b"CONFLICT",
+            _ => b"UNKNOWN",
+        };
+        frame.text(2, 0, b"I2C  0X33", 1, true);
+        frame.right_text(0, b"SILENT");
+        frame.text(2, 9, label, 2, true);
+        frame.text(2, 25, b"ADDRESS ONLY", 1, true);
+        frame
+    }
+
     /// Four rows of four hexadecimal words, read left to right.
     pub fn register_snapshot(words: [u16; 16]) -> Self {
         let mut frame = Self::default();

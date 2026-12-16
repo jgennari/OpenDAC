@@ -24,6 +24,24 @@ All code offsets are hexadecimal and relative to M0. At +155fc–15604, the read
 
 Stock uses IRQ 30 (vector `0x2e`, installed at +1c764, handler +645e). The handler snapshots and clears pending bits via +601a. The start, transfer, STOP and slave NACK events are in `IPD` bits 4, 2/3, 5 and 6 respectively. +155d6 discards both transfer return codes and returns the destination byte, which can be stale. Its guard can skip the transaction after two counted write failures. The direct reads in stock startup are status/power accesses to `0x0f0000`, `0x0f0001` and `0x020000`. [Stock startup trace](codec.md#startup-in-call-order).
 
+## One address attempt with the codec left as found
+
+The [handoff snapshot](audio-hardware.md#usb-handoff-on-hw-100) showed GPIO2.13 and GPIO2.12 as inputs, their output latches low and both pads high. The separate `ack` diagnostic checks these conditions again before doing anything on the bus. With headphones disconnected, its purpose is to find out whether any device already responds at the expected address. It leaves GPIO1.4, GPIO2.2, I²C1, muxes, clocks, reset and playback registers untouched.
+
+The [driver](../board/src/bin/hello/ack.rs) uses GPIO direction changes to pull low or release. It attempts START, `66` (7-bit address `33`, write direction), one acknowledgement clock and STOP. There is no register selector or payload. On a clock timeout or contention it releases both directions without further signaling. This is an active bus test, with no guarantee that an attached device ignores an address-only transfer. The pad voltages and rise times have not been measured.
+
+| Screen | Interpretation |
+|---|---|
+| ACK | SDA sampled low on clock nine. This does not identify the responder. |
+| NACK | SDA sampled high. Power, reset, address, pull-ups and timing remain possible explanations. |
+| PIN STATE | Mux, direction or latch differed from the required state. No START. |
+| BUS LOW | The bus was not idle. No START. |
+| SCL TIME | Clock did not rise within the polling bound. |
+| RELEASE | Lines or directions did not return to the released state. |
+| CONFLICT | SDA was low while sending a one. |
+
+Run `PYTHON=target/board-venv/bin/python ./scripts/ack.sh` for offline checks. The [verifier](../board/hello/ack_verify.py) models the bus separately from the OLED. The OLED’s own acknowledgement is independent of the reported result. Any subsequent ID read requires a separate diagnostic.
+
 ## ID-only probe boundary
 
 - **Compare three independently completed reads.** Use selectors `01 00 00 01`, `01 00 01 01` and `01 00 02 01` for registers `0x010000–0x010002`. The existing mock expects `43`, `13`, and `10` masked by `f0`, equivalent to the 20-bit ID `0x43131`. The two older IMG names under `target/ref` include `HIFIDAC43131`. The installed 1.6.0 [register usage](codec.md#what-the-registers-establish) independently supports that identification. [Mock ID check](../board/src/codec.rs#L146).

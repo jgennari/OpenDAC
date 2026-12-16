@@ -8,6 +8,7 @@ publish = false
 echolab = { path = ".." }
 
 [features]
+ack = []
 pcm = []
 snapshot = []
 rocker = []

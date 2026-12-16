@@ -1,0 +1,138 @@
+//! Address-only GPIO probe for the DAC control bus.
+use echolab::ui::Framebuffer;
+
+pub fn frame() -> Framebuffer {
+    #[cfg(target_os = "none")]
+    let status = target::probe();
+    #[cfg(not(target_os = "none"))]
+    let status = std::env::args().nth(1).map_or(0, |arg| {
+        arg.parse::<u8>().expect("expected a numeric ACK status")
+    });
+
+    let frame = Framebuffer::ack_status(status);
+    #[cfg(target_os = "none")]
+    let frame = {
+        let mut mounted = frame;
+        mounted.rotate_180();
+        mounted
+    };
+    frame
+}
+
+#[cfg(target_os = "none")]
+mod target {
+    use echolab_board::registers::{
+        GPIO_EXT_PORT_OFFSET, GPIO_SWPORT_DDR_OFFSET, GPIO_SWPORT_DR_OFFSET, GPIO2_BASE,
+    };
+
+    const MUX: u32 = 0x5001_0044;
+    const LATCH: u32 = GPIO2_BASE + GPIO_SWPORT_DR_OFFSET;
+    const DIRECTION: u32 = GPIO2_BASE + GPIO_SWPORT_DDR_OFFSET;
+    const PADS: u32 = GPIO2_BASE + GPIO_EXT_PORT_OFFSET;
+    const SCL: u32 = 1 << 13;
+    const SDA: u32 = 1 << 12;
+    const LINES: u32 = SCL | SDA;
+    const WRITE_ADDRESS: u8 = 0x33 << 1;
+
+    const ACK: u8 = 0;
+    const NACK: u8 = 1;
+    const PRECONDITION: u8 = 2;
+    const IDLE_LOW: u8 = 3;
+    const CLOCK_TIMEOUT: u8 = 4;
+    const RELEASE_FAULT: u8 = 5;
+    const CONTENTION: u8 = 6;
+
+    fn read(address: u32) -> u32 {
+        // SAFETY: callers pass aligned, readable RK NanoD GPIO or mux registers.
+        unsafe { (address as *const u32).read_volatile() }
+    }
+
+    fn drive_low(lines: u32) {
+        let direction = (read(DIRECTION) & !LINES) | (lines & LINES);
+        // SAFETY: DIRECTION is a mapped, writable word. The probe checked that
+        // the two output latches are zero. The hello entry masks interrupts.
+        unsafe { (DIRECTION as *mut u32).write_volatile(direction) };
+    }
+
+    fn delay() {
+        // SAFETY: fixed NOPs leave registers and memory unchanged. At the nominal
+        // 48 MHz handoff this gives at least 5.33 us for standard-mode timing.
+        unsafe {
+            core::arch::asm!(
+                ".rept 256",
+                "nop",
+                ".endr",
+                options(nostack, preserves_flags)
+            );
+        }
+    }
+
+    fn raise_clock(sda_low: u32) -> Result<(), u8> {
+        drive_low(SCL | sda_low);
+        delay();
+        drive_low(sda_low);
+        for _ in 0..1024 {
+            if read(PADS) & SCL != 0 {
+                delay();
+                return Ok(());
+            }
+            delay();
+        }
+        Err(CLOCK_TIMEOUT)
+    }
+
+    fn transfer() -> Result<u8, u8> {
+        // START, then hold SCL low before changing SDA for the first bit.
+        drive_low(SDA);
+        delay();
+        drive_low(LINES);
+
+        for bit in (0..8).rev() {
+            let sda_low = if WRITE_ADDRESS & (1 << bit) == 0 {
+                SDA
+            } else {
+                0
+            };
+            raise_clock(sda_low)?;
+            if sda_low == 0 && read(PADS) & SDA == 0 {
+                return Err(CONTENTION);
+            }
+            drive_low(SCL | sda_low);
+        }
+
+        // Release SDA for the ninth clock and sample the slave response.
+        raise_clock(0)?;
+        let status = if read(PADS) & SDA == 0 { ACK } else { NACK };
+        drive_low(SCL);
+
+        // STOP. Pull SDA low while SCL is low, then release SDA with SCL high.
+        raise_clock(SDA)?;
+        drive_low(0);
+        delay();
+        if read(PADS) & LINES != LINES || read(DIRECTION) & LINES != 0 {
+            return Err(RELEASE_FAULT);
+        }
+        Ok(status)
+    }
+
+    pub(super) fn probe() -> u8 {
+        if read(MUX) & 0x0f00 != 0 || (read(DIRECTION) | read(LATCH)) & LINES != 0 {
+            return PRECONDITION;
+        }
+        if read(PADS) & LINES != LINES {
+            return IDLE_LOW;
+        }
+        delay();
+        if read(PADS) & LINES != LINES {
+            return IDLE_LOW;
+        }
+
+        match transfer() {
+            Ok(status) => status,
+            Err(status) => {
+                drive_low(0);
+                status
+            }
+        }
+    }
+}
