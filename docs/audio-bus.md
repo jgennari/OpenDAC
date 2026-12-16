@@ -91,6 +91,8 @@ The separate `dacmute` diagnostic performs one guarded configuration write per q
 
 These values describe the interval before GPIO2.2 is lowered. They cannot prove retained mute, analog silence or output isolation. A reboot can repeat the test while the image remains installed.
 
+**Hardware result, 2026-12-16.** On USB-powered HW 1.0.0 the owner confirmed CTL `AB`. The numeric screen in `fa841b8` requires the complete transition from `FE 78 78 A8` to `FE 78 78 AB`. This confirms both manual mute bits were set while power and levels read back unchanged. The first three bytes are inferred from the firmware check. Primary SHA-256 was `e6fb01d517e5f46c777473fdce8380ea079bdfa00b253637a4e88a34afe21dcd`. The secondary matched the stock backup.
+
 ## ID-only probe boundary
 
 - **Compare three independently completed reads.** Use selectors `01 00 00 01`, `01 00 01 01` and `01 00 02 01` for registers `0x010000–0x010002`. The existing mock expects `43`, `13`, and `10` masked by `f0`, equivalent to the 20-bit ID `0x43131`. The two older IMG names under `target/ref` include `HIFIDAC43131`. The installed 1.6.0 [register usage](codec.md#what-the-registers-establish) independently supports that identification. [Mock ID check](../board/src/codec.rs#L146).
