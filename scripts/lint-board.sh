@@ -26,3 +26,5 @@ cargo clippy --locked --release --target thumbv7m-none-eabi \
     -p echolab-board --bin hello --features loadtone -- -D warnings
 cargo clippy --locked --release --target thumbv7m-none-eabi \
     -p echolab-board --bin hello --features txproof -- -D warnings
+cargo clippy --locked --release --target thumbv7m-none-eabi \
+    -p echolab-board --bin hello --features rxproof -- -D warnings

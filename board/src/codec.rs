@@ -53,7 +53,8 @@ const MUTE: &[(u32, u8)] = &[(0x090001, 0xff), (0x090002, 0xff), (0x090003, 0xac
 
 // M0+3eba..3f33. ASP is a clock input. Channel enables are separate
 // from PDN_ASP, which stays asserted for this entire experiment.
-const FORMAT: &[(u32, u8)] = &[
+/// 32-bit stereo ASP settings shared with the muted receiver probe.
+pub const FORMAT: &[(u32, u8)] = &[
     (0x01000c, 4),
     (0x040010, 1),
     (0x040011, 0),

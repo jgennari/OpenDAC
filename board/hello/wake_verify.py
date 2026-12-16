@@ -196,7 +196,7 @@ class WakeRegisters(Registers):
             self.write(address, value)
 
 
-def emulate(image, frame, io):
+def emulate(image, frame, io, *, instruction_budget=8_000_000):
     program, reset, idle, _ = image
     cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
     cpu.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M3)
@@ -210,7 +210,7 @@ def emulate(image, frame, io):
     cpu.hook_add(UC_HOOK_BLOCK, io.block, begin=IMAGE, end=IMAGE + len(program) - 1)
     cpu.reg_write(UC_ARM_REG_SP, TOP)
     try:
-        cpu.emu_start(reset, idle - 1, count=8_000_000)
+        cpu.emu_start(reset, idle - 1, count=instruction_budget)
         check(cpu.reg_read(UC_ARM_REG_PC) == idle - 1, "idle loop not reached")
         cpu.emu_start(idle, 0, count=4)
         check(cpu.reg_read(UC_ARM_REG_PC) == idle - 1, "idle loop did not hold")

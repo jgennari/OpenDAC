@@ -61,8 +61,17 @@ impl Framebuffer {
 
     /// Raw CS43131 register bytes in bus order. Avoid inferring analog silence.
     pub fn dac_state(bytes: [u8; 4]) -> Self {
+        Self::hex_columns([b"PWR", b"B  ", b"A  ", b"CTL"], bytes)
+    }
+
+    /// Sticky ASP events before, at start, during and after TX.
+    pub fn rx_status(bytes: [u8; 4]) -> Self {
+        Self::hex_columns([b"PRE", b"ON ", b"RUN", b"END"], bytes)
+    }
+
+    fn hex_columns(labels: [&[u8; 3]; 4], bytes: [u8; 4]) -> Self {
         let mut frame = Self::default();
-        for (i, label) in [b"PWR", b"B  ", b"A  ", b"CTL"].into_iter().enumerate() {
+        for (i, label) in labels.into_iter().enumerate() {
             let x = 3 + i * 32;
             frame.text(x, 2, label, 1, true);
             let digits = [bytes[i] >> 4, bytes[i] & 15].map(|n| b"0123456789ABCDEF"[n as usize]);
@@ -129,6 +138,18 @@ impl Framebuffer {
             19 => b"AC FAIL",
             20 => b"LOAD OFF",
             21 => b"PWR CHANGE",
+            22 => b"ASP GUARD",
+            23 => b"ASP FORMAT",
+            24 => b"MUTE CHECK",
+            25 => b"ASP POWER",
+            26 => b"ASP OFF",
+            30 => b"TX CLOCK",
+            31 => b"TX PINS",
+            32 => b"TX BUSY",
+            33 => b"TX CONFIG",
+            34 => b"TX STALL",
+            35 => b"TX EMPTY",
+            36 => b"TX RESTORE",
             _ => b"UNKNOWN",
         };
         frame.text(2, 0, b"I2C  0X33", 1, true);

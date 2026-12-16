@@ -45,6 +45,7 @@ jobs:
           PYTHON=target/ci-venv/bin/python ./scripts/dacmute.sh
           PYTHON=target/ci-venv/bin/python ./scripts/loadtone.sh
           PYTHON=target/ci-venv/bin/python ./scripts/txproof.sh
+          PYTHON=target/ci-venv/bin/python ./scripts/rxproof.sh
           target/ci-venv/bin/python -B -m unittest discover -s board/image -v
   simulator:
     runs-on: macos-15

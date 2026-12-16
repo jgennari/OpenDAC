@@ -94,3 +94,18 @@ On 2026-12-16 the owner reported **512,593 cycles** from `48bbd04` on USB power.
 The primary readback matched SHA-256 `7db73dadf7c1e1078e56f1beb73579c86602a7b2a3bf84c06e32a0cae4dd2360`. The secondary matched the stock 1.6.0 backup.
 
 For the first routed test, keep manual mute asserted and the headphone stage powered down. Check the [CS43131 ASP receiver flags](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf#page=135) for missing, early or late frame clocks during transmission. A full 32-word FIFO covers only about 333 µs at 48 kHz stereo. The existing software I²C register read takes longer than that. Keep TX serviced during status reads and distinguish intentional clock stops from errors during the burst. A clean status alone cannot validate sample values.
+
+### Muted receiver diagnostic
+
+Run `PYTHON=target/board-venv/bin/python ./scripts/rxproof.sh` for the offline check.
+On hardware, leave the jack empty. The probe verifies manual mute, keeps PDN_HP
+asserted, and routes BCLK, LRCK and zero data while the DAC uses its crystal.
+It leaves the separate MCLK pin alone and services the FIFO during I²C reads.
+
+Record all four hexadecimal bytes from clear-on-read interrupt status 2.
+PRE precedes transmission, ON includes startup, RUN covers the next active
+interval and END follows shutdown. In the [CS43131 register map](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf#page=135),
+`08` indicates missing LRCK, `10` early, `20` late, `40` a frame timing error
+and `80` overflow. A missing-clock flag before and after with a clear RUN
+supports clock reception. Four zeros are inconclusive. Record any error
+label verbatim. This probe cannot establish sample correctness or analog output.

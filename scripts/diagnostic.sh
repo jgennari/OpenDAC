@@ -2,10 +2,10 @@
 # Build, emulate and verify a local candidate without contacting any USB device.
 set -eu
 cd "$(dirname "$0")/.."
-profile=${1:?expected hello, menu, rocker, probe, pcm, snapshot, ack, wake, dacid, dacstate, dacmute, loadtone or txproof}
+profile=${1:?expected hello, menu, rocker, probe, pcm, snapshot, ack, wake, dacid, dacstate, dacmute, loadtone, txproof or rxproof}
 shift
 case "$profile" in
-    hello|menu|rocker|probe|pcm|snapshot|ack|wake|dacid|dacstate|dacmute|loadtone|txproof) ;;
+    hello|menu|rocker|probe|pcm|snapshot|ack|wake|dacid|dacstate|dacmute|loadtone|txproof|rxproof) ;;
     *) exit 2 ;;
 esac
 export PYTHONDONTWRITEBYTECODE=1
@@ -19,7 +19,7 @@ if [ "$#" -eq 1 ]; then
 fi
 target=${CARGO_TARGET_DIR:-target}
 case "$profile" in
-    pcm|snapshot|ack|wake|dacid|dacstate|dacmute|loadtone|txproof)
+    pcm|snapshot|ack|wake|dacid|dacstate|dacmute|loadtone|txproof|rxproof)
         ./board/hello/check.sh "--$profile"
         elf="$target/$profile/thumbv7m-none-eabi/release/hello" ;;
     rocker|probe)

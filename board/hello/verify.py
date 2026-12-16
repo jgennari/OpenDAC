@@ -267,6 +267,7 @@ def main():
     parser.add_argument("elf", type=Path)
     parser.add_argument("expected", type=bytes.fromhex, help="host hello frame in hex")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--rxproof", type=Path, help="native ASP status renderer")
     mode.add_argument("--txproof", type=Path, help="native I2S TX renderer")
     mode.add_argument("--loadtone", type=Path, help="native load renderer")
     mode.add_argument("--dacmute", type=Path, help="native manual mute renderer")
@@ -282,6 +283,10 @@ def main():
     with args.elf.open("rb") as file:
         image = inspect(ELFFile(file))
     print(f"Cortex-M3 RX {len(image[0])} bytes, SP {TOP:#010x}, Reset {image[1]:#010x}")
+    if args.rxproof:
+        from rx_verify import verify
+        verify(image, args.rxproof)
+        return
     if args.txproof:
         from tx_verify import verify
         verify(image, args.txproof)

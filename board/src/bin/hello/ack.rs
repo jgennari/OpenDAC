@@ -5,6 +5,10 @@ use echolab::ui::Framebuffer;
 #[path = "ack/wake.rs"]
 mod wake;
 
+#[cfg(all(feature = "rxproof", target_os = "none"))]
+#[path = "ack/route.rs"]
+mod route;
+
 #[cfg(all(feature = "dacid", target_os = "none"))]
 #[path = "ack/id.rs"]
 mod id;
@@ -17,9 +21,14 @@ pub fn frame() -> Framebuffer {
     let frame = Framebuffer::ack_status(target::probe());
     #[cfg(all(target_os = "none", feature = "wake"))]
     let frame = match wake::run() {
-        #[cfg(feature = "loadtone")]
+        #[cfg(feature = "rxproof")]
+        Ok(bytes) => Framebuffer::rx_status(bytes),
+        #[cfg(all(feature = "loadtone", not(feature = "rxproof")))]
         Ok(bytes) => Framebuffer::load_result(bytes),
-        #[cfg(all(feature = "dacstate", not(feature = "loadtone")))]
+        #[cfg(all(
+            feature = "dacstate",
+            not(any(feature = "loadtone", feature = "rxproof"))
+        ))]
         Ok(bytes) => Framebuffer::dac_state(bytes),
         #[cfg(all(feature = "dacid", not(feature = "dacstate")))]
         Ok(bytes) => Framebuffer::dac_id(bytes),
@@ -31,7 +40,9 @@ pub fn frame() -> Framebuffer {
     let frame = {
         let mut args = std::env::args().skip(1).map(|s| s.parse::<u8>().unwrap());
         let status = args.next().unwrap_or(0);
-        if cfg!(feature = "loadtone") && status == 0 {
+        if cfg!(feature = "rxproof") && status == 0 {
+            Framebuffer::rx_status([0; 4].map(|_| args.next().unwrap_or(0)))
+        } else if cfg!(feature = "loadtone") && status == 0 {
             Framebuffer::load_result([0; 4].map(|_| args.next().unwrap_or(0)))
         } else if cfg!(feature = "dacstate") && status == 0 {
             let mut bytes = args.skip(3);

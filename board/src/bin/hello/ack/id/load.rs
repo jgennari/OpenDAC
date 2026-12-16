@@ -3,9 +3,9 @@
 use super::{WRITE_ADDRESS, delay, register, transaction, write_byte};
 
 fn put(page: u8, index: u8, value: u8) -> Result<(), u8> {
-    transaction(|| {
+    transaction::<false, _>(|| {
         for byte in [WRITE_ADDRESS, page, 0, index, 1, value] {
-            write_byte(byte)?;
+            write_byte::<false>(byte)?;
         }
         Ok(())
     })

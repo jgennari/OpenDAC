@@ -1,0 +1,251 @@
+//! Routed zero samples on I²S1A during the codec status read.
+#![cfg(target_os = "none")]
+
+use echolab_board::registers::{GPIO_SWPORT_DDR_OFFSET, GPIO1_BASE};
+
+const CRU: usize = 0x4018_0000;
+const CLKSEL3: usize = CRU + 0x20;
+const FRACDIV1: usize = CRU + 0x54;
+const CLKGATE1: usize = CRU + 0x84;
+const CLOCK_SELECT_MASK: u32 = 0x937f;
+const CLOCK_GATE_MASK: u32 = 0xf;
+
+const GPIO0A: usize = 0x5001_0000;
+const GPIO1A: usize = 0x5001_0020;
+const IOMUX_CON: usize = 0x5001_00bc;
+const GPIO1_DDR: usize = (GPIO1_BASE + GPIO_SWPORT_DDR_OFFSET) as usize;
+const TX_PAD_MASK: u32 = 0x00fc;
+const TX_PAD_FUNCTIONS: u32 = 0x0054;
+
+const I2S1: usize = 0x4003_0000;
+const TXCR: usize = I2S1;
+const CKR: usize = I2S1 + 0x08;
+const FIFOLR: usize = I2S1 + 0x0c;
+const DMACR: usize = I2S1 + 0x10;
+const INTCR: usize = I2S1 + 0x14;
+const INTSR: usize = I2S1 + 0x18;
+const XFER: usize = I2S1 + 0x1c;
+const CLR: usize = I2S1 + 0x20;
+const TXDR: usize = I2S1 + 0x24;
+
+const FIFO_WORDS: u32 = 32;
+const TX_LEVEL: u32 = 0x3f;
+const FIFO_LEVELS: u32 = (0x3f << 24) | TX_LEVEL;
+const DMA_ENABLES: u32 = (1 << 24) | (1 << 8);
+const IRQ_ENABLES: u32 = (3 << 16) | 3;
+const TX_UNDERRUN: u32 = 1 << 1;
+const CLEAR_TX_UNDERRUN: u32 = 1 << 2;
+const POLLS: u32 = 20_000;
+
+const CLOCK: u8 = 30;
+const MUX: u8 = 31;
+const BUSY: u8 = 32;
+const CONFIG: u8 = 33;
+const STALL: u8 = 34;
+const UNDERRUN: u8 = 35;
+const RESTORE: u8 = 36;
+
+fn read(address: usize) -> u32 {
+    // SAFETY: callers use aligned MMIO registers. I²S1 reads follow the
+    // loader clock guard, and Hello runs privileged with interrupts masked.
+    unsafe { (address as *const u32).read_volatile() }
+}
+
+fn write(address: usize, value: u32) {
+    // SAFETY: callers use aligned, writable MMIO registers with documented masks.
+    unsafe { (address as *mut u32).write_volatile(value) }
+}
+
+fn masked_write(address: usize, mask: u32, value: u32) {
+    write(address, (mask << 16) | (value & mask));
+}
+
+fn clock_guard() -> bool {
+    let mismatch = u32::from(read(CRU) as u16 ^ 0x4020)
+        | u32::from(read(CRU + 4) as u16 ^ 0x9501)
+        | (read(CRU + 8) ^ 1)
+        | u32::from(read(CRU + 0x10) as u16 ^ 1)
+        | u32::from(read(CRU + 0x14) as u16 ^ 0x0330)
+        | u32::from(read(CRU + 0x18) as u16 ^ 0x0100)
+        | u32::from(read(CRU + 0xa0) as u16)
+        | u32::from(read(CRU + 0xc4) as u16)
+        | (read(CRU + 0xc0) & (1 << 4));
+    mismatch == 0
+}
+
+fn mux_guard() -> bool {
+    let gpio1a = read(GPIO1A);
+    let gpio0a = read(GPIO0A);
+    let route = read(IOMUX_CON);
+    let direction = read(GPIO1_DDR);
+
+    gpio1a & 0xff == 0
+        && (gpio1a >> 8) & 3 != 1
+        && (0..5).all(|pin| (gpio0a >> (pin * 2)) & 3 != 2)
+        && route & (1 << 13) == 0
+        && direction & 0xf == 0
+}
+
+fn idle() -> bool {
+    let busy = (read(XFER) & 7)
+        | (read(CLR) & 3)
+        | (read(FIFOLR) & FIFO_LEVELS)
+        | (read(DMACR) & DMA_ENABLES)
+        | (read(INTCR) & IRQ_ENABLES);
+    busy == 0
+}
+
+struct Clocks {
+    select: u32,
+    fraction: u32,
+    gates: u32,
+}
+
+impl Clocks {
+    fn read() -> Self {
+        Self {
+            select: read(CLKSEL3) & CLOCK_SELECT_MASK,
+            fraction: read(FRACDIV1),
+            gates: read(CLKGATE1) & CLOCK_GATE_MASK,
+        }
+    }
+
+    fn matches(&self) -> bool {
+        let observed = Self::read();
+        (observed.select ^ self.select)
+            | (observed.fraction ^ self.fraction)
+            | (observed.gates ^ self.gates)
+            == 0
+    }
+}
+
+fn level() -> u32 {
+    read(FIFOLR) & TX_LEVEL
+}
+
+fn clear_tx() -> bool {
+    write(CLR, 1);
+    let cleared = (0..POLLS).any(|_| read(CLR) & 3 == 0 && level() == 0);
+    write(INTCR, CLEAR_TX_UNDERRUN);
+    let underrun = read(INTSR) & TX_UNDERRUN != 0;
+    cleared && !underrun
+}
+
+fn zero_pair() {
+    write(TXDR, 0);
+    write(TXDR, 0);
+}
+
+fn active_level() -> Result<u32, u8> {
+    let underrun = read(INTSR) & TX_UNDERRUN != 0;
+    let words = level();
+    if underrun || words == 0 {
+        Err(UNDERRUN)
+    } else if words > FIFO_WORDS {
+        Err(STALL)
+    } else {
+        Ok(words)
+    }
+}
+
+/// Call at every I²C delay in the active sample window and propagate errors.
+pub(super) fn service() -> Result<(), u8> {
+    let room = FIFO_WORDS - active_level()?;
+    for _ in 0..(room / 2).min(4) {
+        zero_pair();
+    }
+    Ok(())
+}
+
+fn configure_tx() -> bool {
+    write(CKR, 0x0003_3f3f);
+    write(TXCR, 0x401f);
+    let mismatch = (read(CKR) ^ 0x0003_3f3f) | (read(TXCR) ^ 0x401f);
+    if mismatch != 0 || !clear_tx() {
+        return false;
+    }
+    for _ in 0..FIFO_WORDS / 2 {
+        zero_pair();
+    }
+    (0..POLLS).any(|_| level() == FIFO_WORDS)
+}
+
+fn start_tx() -> Result<(), u8> {
+    write(XFER, 1);
+    for _ in 0..POLLS {
+        if read(XFER) & 7 == 1 && active_level()? < FIFO_WORDS {
+            return Ok(());
+        }
+    }
+    Err(STALL)
+}
+
+fn run_sample(sample: impl FnOnce() -> Result<[u8; 4], u8>) -> Result<[u8; 4], u8> {
+    let configured = configure_tx();
+    let mut result = Err(CONFIG);
+    if configured {
+        masked_write(GPIO1A, TX_PAD_MASK, TX_PAD_FUNCTIONS);
+        if read(GPIO1A) & TX_PAD_MASK == TX_PAD_FUNCTIONS {
+            result = start_tx().and_then(|()| sample());
+        }
+    }
+
+    write(XFER, 0);
+    let mut pads_restored = true;
+    if configured {
+        // The mux guard established GPIO function zero on all three pads.
+        masked_write(GPIO1A, TX_PAD_MASK, 0);
+        pads_restored = read(GPIO1A) & TX_PAD_MASK == 0;
+    }
+
+    let stopped = (0..POLLS).any(|_| read(XFER) & 7 == 0);
+    if !stopped {
+        return Err(RESTORE);
+    }
+    // Check for a fault since the last I²C delay before clearing the evidence.
+    let result = result.and_then(|bytes| active_level().map(|_| bytes));
+    let cleared = clear_tx();
+    if pads_restored && cleared {
+        result
+    } else {
+        Err(RESTORE)
+    }
+}
+
+/// Run the codec status sample with LRCK, SCLK and zero data on I²S1A.
+pub(super) fn with_tx(sample: impl FnOnce() -> Result<[u8; 4], u8>) -> Result<[u8; 4], u8> {
+    if !clock_guard() {
+        return Err(CLOCK);
+    }
+    if !mux_guard() {
+        return Err(MUX);
+    }
+    if !idle() {
+        return Err(BUSY);
+    }
+
+    let saved = Clocks::read();
+    // 48 MHz × 32 / 125 = 12.288 MHz internally. Gate the MCLK pad branch.
+    let operating = Clocks {
+        select: 0x0100,
+        fraction: 0x0020_007d,
+        gates: 4,
+    };
+    masked_write(CLKGATE1, CLOCK_GATE_MASK, operating.gates);
+    write(FRACDIV1, operating.fraction);
+    masked_write(CLKSEL3, CLOCK_SELECT_MASK, operating.select);
+
+    let result = if operating.matches() {
+        run_sample(sample)
+    } else {
+        Err(CONFIG)
+    };
+    masked_write(CLKSEL3, CLOCK_SELECT_MASK, saved.select);
+    write(FRACDIV1, saved.fraction);
+    masked_write(CLKGATE1, CLOCK_GATE_MASK, saved.gates);
+    if saved.matches() {
+        result
+    } else {
+        Err(RESTORE)
+    }
+}
