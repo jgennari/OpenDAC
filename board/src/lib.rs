@@ -3,7 +3,9 @@
 
 //! Pure models for the Echo Nano offline startup experiment.
 
+pub mod audio;
 pub mod controls;
+pub mod wav;
 pub mod oled;
 pub mod panel_bus;
 pub mod registers;
