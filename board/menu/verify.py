@@ -182,7 +182,9 @@ def inputs(panel, startup, adc):
 class Converter:
     """Delay completion, then delay stopped status by one more poll."""
 
-    def __init__(self, stuck):
+    def __init__(self, stuck, probe=False):
+        self.limit = 8192 if probe else 512
+        self.ready_at = 3
         self.stuck = stuck
         self.raw = 0
         self.last = -13
@@ -200,24 +202,25 @@ class Converter:
             else:
                 check(value == 0, "ADC left powered")
                 if self.stuck:
-                    check(self.phase == "poll" and self.polls == 512, "bad ADC timeout")
+                    check(self.phase == "poll" and self.polls == self.limit, "bad ADC timeout")
                     self.phase = "disabled"
                 else:
                     check(self.phase == "read", "stopped before reading ADC")
                     self.phase = "off"
                 self.conversions += 1
+                self.ready_at = 3
             return
         check(tick == self.last, "conversion left pending")
         if address == CONTROL:
-            check(self.phase == "poll" and self.polls < 512, "unexpected ADC poll")
+            check(self.phase == "poll" and self.polls < self.limit, "unexpected ADC poll")
             self.polls += 1
-            if self.stuck or self.polls < 3:
+            if self.stuck or self.polls < self.ready_at:
                 return 0x29
             self.phase = "status"
             return 0x69
         if address == STATUS:
             check(self.phase == "status", "status without completion")
-            busy = self.polls == 3
+            busy = self.polls == self.ready_at
             self.phase = "poll" if busy else "ready"
             return int(busy)
         check(address == ADC and self.phase == "ready", "stale or repeated ADC data read")
@@ -313,11 +316,14 @@ def emulate(image, expected, nack=None, startup=RELEASED, rocker=False, stuck=Fa
     cpu.mem_map(IMAGE, (len(code) + PAGE - 1) // PAGE * PAGE, UC_PROT_READ | UC_PROT_EXEC)
     cpu.mem_write(IMAGE, code)
     cpu.mem_map(TOP - PAGE, PAGE, UC_PROT_READ | UC_PROT_WRITE)
-    adc = Converter(stuck) if rocker else None
+    adc = Converter(stuck, bool(probe)) if rocker else None
     for address in (DATA, MUX, GPIO2, VTOR) + ((ADC, CRU) if adc else ()):
         cpu.mem_map(address & -PAGE, PAGE, UC_PROT_READ | UC_PROT_WRITE)
     io = MenuRegisters(nack, startup, adc)
     if probe:
+        # Exercise a first conversion that exceeds the original bench limit.
+        if not stuck:
+            adc.ready_at = 600
         io.inputs = probe_inputs(io.panel, adc, probe)
     cpu.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, io.access,
                  begin=IMAGE + len(code), end=0xFFFFFFFF)

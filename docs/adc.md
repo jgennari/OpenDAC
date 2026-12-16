@@ -10,6 +10,8 @@ Run `PYTHON=target/board-venv/bin/python ./scripts/probe.sh` for offline verific
 
 TIMEOUT shows the last ADC control byte in decimal. After a latched timeout, GPIO updates continue and ADC polling stops until reboot. The first hardware probe (`23fca7a2f24a533bcd9103cba9a86fbc2359b7939a2294345b133537cfa16f71`) can miss a timeout between refreshes. The follow-up verifier also exercises a timeout after a successful reading.
 
+The first probe showed **TIMEOUT CTRL 41** on hardware. Decimal 41 is `0x29` (channel 1, power and interrupt enable, completion clear). This rules out decoding that sample. It cannot distinguish a short polling window from a clock or start issue. The next probe allows 8192 polls with the same control writes. Emulation checks completion after 600 polls, later failure and permanent timeout. The rocker menu keeps its original limit.
+
 ## Menu test
 
 **Visible check for Play.** With the wheel left and buttons up, start on Sine Tone. Use the wheel to highlight Music. Release Play there and look for **MUSIC / NO LIBRARY**. Hold the wheel for Back. Either candidate Play source opens that view. On a tone page, Play can leave the same pixels on screen because the playback request has no audio backend. The first input on a sleeping screen only wakes it.
@@ -53,7 +55,7 @@ For single samples, the diagnostic uses the TRM power-up start instead of the st
 
 1. Write zero to CTRL `400d0008` at setup and after each conversion. From this powered-down state write `29` for channel 1, peripheral interrupt enable and power up. The core never unmasks interrupts.
 2. Require CTRL bit 6 set **and** STAS `400d0004` bit 0 clear. Idle alone can precede conversion start. Read only DATA `400d0000` bits 9–0 once.
-3. Stop after at most 512 CTRL polls. Clear CTRL even on failure. On timeout discard the conversion and cease ADC access until reboot. Wheel and GPIO Play continue. This bound assumes the bus completes each access. It cannot recover from a bus fault, or prove the conversion timing on silicon.
+3. Stop after at most 512 CTRL polls in the rocker menu or 8192 in the follow-up probe. Clear CTRL even on failure. On timeout discard the conversion and cease ADC access until reboot. Wheel and GPIO Play continue. This bound assumes the bus completes each access. It cannot recover from a bus fault, or prove the conversion timing on silicon.
 
 ## Reproduce offline
 

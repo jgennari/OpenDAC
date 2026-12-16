@@ -145,7 +145,9 @@ mod target {
             unsafe {
                 CONTROL.write_volatile((1 << 5) | (1 << 3) | 1);
                 let mut result = Err(0);
-                for _ in 0..512 {
+                // The first on-device probe timed out at 512 polls.
+                let limit = if cfg!(feature = "probe") { 8192 } else { 512 };
+                for _ in 0..limit {
                     let ctrl = CONTROL.read_volatile();
                     result = Err(ctrl as u8);
                     if ctrl & (1 << 6) != 0 && STATUS.read_volatile() & 1 == 0 {
