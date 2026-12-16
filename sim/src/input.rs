@@ -66,6 +66,7 @@ impl Press {
         self.hold(now).or(Some(match self.control {
             Control::Wheel => Event::Select,
             Control::Play => Event::Play,
+            Control::Export => Event::Export,
             Control::Previous => Event::Previous,
             Control::Next => Event::Next,
         }))

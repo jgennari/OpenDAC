@@ -1,8 +1,19 @@
 # EchoLab test signals
 
-The [simulator](../sim/README.md) saves a WAV only when you press Play on an awake screen. It never starts audio playback. Start external playback at low volume. The digital level does not establish an acoustic listening level.
+The [simulator](../sim/README.md) starts silent. **Set the Mac output volume low before pressing Play.** Digital levels do not establish an acoustic listening level. The owner confirmed Echo Nano HW 1.0.0 and SW 1.6.0 on the [About screen](standalone.md). These measurements describe generated PCM only. No Nano audio hardware was used.
 
-## Format and levels
+## Preview and export
+
+- **Space or orange Play / Stop** starts or stops the selected signal on macOS. Tones and waveforms continue while you tune. Noise and Stereo Check last two seconds. Sweeps last ten. Navigation, screen timeout and focus loss stop playback. The first input after blanking only wakes the display.
+- **W or Save WAV** exports a fresh, finite take at the current settings. Headless `export` and its compatibility alias `play` only write files.
+
+The [macOS AudioQueue callback](../sim/src/queue.rs) fills three reusable stereo buffers of 480 frames each. The [stream renderer](../sim/src/stream.rs) uses the shared generator and reads the latest requested pitch once per block. The callback uses fixed storage, with no heap allocation, locks, logging or file I/O in the renderer. Playback divides each sample by four, limiting peaks to 819 counts (about −32 dBFS). macOS controls output routing, conversion and latency. The simulator leaves system volume unchanged.
+
+Starts, stops and pitch changes use 10 ms fades. A pitch change crossfades the current oscillator into a fresh one. For sustained playback, an integer-Hz waveform repeats exactly after one second, so the renderer overlaps a new generator in phase at each second boundary. A stop drains the queued fade, with a 120 ms shutdown limit if output stalls.
+
+Run `cargo test --offline --locked -p echolab-sim` to exercise a mock output, live pitch changes and finite playback against the shared generator. Tests and snapshot commands never open audio output.
+
+## Exported WAV format and levels
 
 All files use 48 kHz signed 16-bit little-endian PCM. Mono files contain one sample per frame. Stereo Check interleaves left then right. Each take starts and ends at zero with 10 ms linear fades (480 frames each). Absolute sample values stay at or below 3,277, about −20 dBFS peak.
 

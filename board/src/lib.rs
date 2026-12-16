@@ -3,6 +3,8 @@
 
 //! Pure models for the Echo Nano offline startup experiment.
 
+pub mod controls;
+pub mod oled;
 pub mod registers;
 
 /// Half-open byte ranges from the [RKNanoD TRM, table 12-1](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf#page=261).

@@ -29,6 +29,7 @@ pub enum Event {
     Select,
     Back,
     Play,
+    Export,
     Previous,
     Next,
 }
@@ -96,7 +97,7 @@ const STEREO: &[Choice] = &[
     (b"INVERT R", |_| Signal::AntiPhase),
 ];
 
-/// The current screen, selected signal and pending WAV export request.
+/// The current screen, selected signal and pending playback and WAV requests.
 pub struct Ui {
     page: Page,
     home_index: usize,
@@ -107,6 +108,7 @@ pub struct Ui {
     idle_ms: u32,
     asleep: bool,
     choices: [usize; Tool::ALL.len()],
+    pending_play: Option<Signal>,
     pending_export: Option<Signal>,
     feedback: Option<bool>,
     feedback_ms: u32,
@@ -124,6 +126,7 @@ impl Default for Ui {
             idle_ms: 0,
             asleep: false,
             choices: [0; Tool::ALL.len()],
+            pending_play: None,
             pending_export: None,
             feedback: None,
             feedback_ms: 0,
@@ -135,6 +138,25 @@ impl Ui {
     /// The selected sine tone frequency, in whole Hz.
     pub fn hz(&self) -> u32 {
         self.hz
+    }
+
+    /// Inputs that keep the current oscillator selected while adjusting pitch or step.
+    pub fn tunes_in_place(&self, event: Event) -> bool {
+        match event {
+            Event::Rotate(_) => matches!(self.page, Page::Tool(Tool::Tone) | Page::TuneWave),
+            Event::Select => matches!(
+                self.page,
+                Page::Tool(Tool::Tone | Tool::Notes) | Page::TuneWave
+            ),
+            Event::Previous | Event::Next => {
+                !matches!(self.tool(), Tool::Noise | Tool::Sweep | Tool::Stereo)
+            }
+            _ => false,
+        }
+    }
+
+    pub fn asleep(&self) -> bool {
+        self.asleep
     }
 
     fn tool(&self) -> Tool {
@@ -204,6 +226,10 @@ impl Ui {
                 }
             }
             Event::Play => {
+                self.pending_play = Some(self.signal());
+                self.feedback = None;
+            }
+            Event::Export => {
                 self.pending_export = Some(self.signal());
                 self.feedback = None;
             }
@@ -288,7 +314,12 @@ impl Ui {
         }
     }
 
-    /// Take the latest unconsumed Play request. Report the outcome via [Self::export_result].
+    /// Take the latest playback request. The host controls output and stopping.
+    pub fn take_play(&mut self) -> Option<Signal> {
+        self.pending_play.take()
+    }
+
+    /// Take the latest unconsumed Export request. Report the outcome via [Self::export_result].
     pub fn take_export(&mut self) -> Option<Signal> {
         self.pending_export.take()
     }

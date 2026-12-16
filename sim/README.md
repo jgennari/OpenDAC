@@ -2,7 +2,7 @@
 
 Run from the repository root on macOS with `cargo run --locked -p echolab-sim`. See the [project guide](../README.md) for the Finder app.
 
-The simulator opens on **Sine Tone** at 440 Hz. Click the wheel to enter, press Next for 1 kHz, then press Play to save a two-second WAV. Nothing plays automatically.
+The simulator opens on **Sine Tone** at 440 Hz. It starts silent. Set the Mac output volume low before playing. Click the wheel to enter, press Next for 1 kHz, then press Space to start a continuous tone. Turn the wheel to retune it. Press Space again to stop. Press W to save the selected signal.
 
 | Action | Mouse or trackpad | Keyboard |
 |---|---|---|
@@ -10,12 +10,13 @@ The simulator opens on **Sine Tone** at 440 Hz. Click the wheel to enter, press 
 | Select | Click the wheel | Return |
 | Back | Hold the wheel for 550 ms | Hold Return, press Esc or press Backspace |
 | Previous / next preset or fixed signal | Left / right transport button | `[` / `]` |
-| Save WAV | Orange Play button | Space |
+| Play / Stop on macOS | Orange transport button | Space |
+| Save WAV | Save WAV above the display | W |
 
 ## Tools
 
 - **Sine Tone** starts with 1 Hz steps. Click to switch between 1 Hz and 100 Hz. The range is 20 Hz to 20 kHz.
-- **Note to Hz** previews equal-tempered pitches from A0 to C8, rounded to whole Hz. Click to apply a note. The header shows the active frequency that Play will export.
+- **Note to Hz** previews equal-tempered pitches from A0 to C8, rounded to whole Hz. Click to apply a note. The header shows the active frequency used for playback and export.
 - **Waveform** lets you turn through square, triangle, saw and sine. Click to tune with the same frequency and step controls as Sine Tone. Back returns to shape selection.
 - **Noise** offers white, pink and brown.
 - **Sweep** runs from 20 Hz to 20 kHz in ten seconds. Choose linear or logarithmic.
@@ -24,9 +25,20 @@ The simulator opens on **Sine Tone** at 440 Hz. Click the wheel to enter, press 
 
 On Noise, Sweep and Stereo Check, turn or use Previous / Next to choose a signal. Click to return home. On all other tools Previous / Next changes the shared frequency preset. Back keeps the selected tool highlighted. Settings last for the current session.
 
+## Playback on macOS
+
+Play and Save WAV work from any awake screen. Home uses the highlighted tool’s current selection. Notes and Timeout use the active sine tone. On Notes, click to apply a pitch before previewing it.
+
+The panel shows **STOPPED**, **PLAYING** or **AUDIO ERROR**. During playback the orange triangle becomes a stop square. Changing a value never starts audio. Navigating to another screen, changing signal type, screen timeout, focus loss and closing the window all stop playback.
+
+- **Tones and waveforms** continue until stopped. Enter Sine Tone or the tuning page of Waveform before pressing Play. Turn to change frequency live, click to change step size or use Previous / Next for presets.
+- **Noise and Stereo Check** run once for two seconds. **Sweep** runs once for ten seconds. Press Play again to repeat.
+
+Playback streams at one quarter of the export amplitude. It creates no file. Export always saves a complete take at the original level, even during playback. Export captures the current settings for two seconds, or ten seconds for a sweep. See [signal levels and limits](../docs/audio.md). On other desktop systems playback is unavailable and export still works.
+
 ## WAV files
 
-Play works from any awake screen. On Home, Play saves the highlighted tool’s current selection. Notes and Timeout export the active sine tone. Files contain 48 kHz signed 16-bit PCM with short fades. Stereo Check writes two channels. All other tools write mono. Sweeps last ten seconds and other signals last two. See [signal levels and limits](../docs/audio.md). The OLED reports success or failure. The terminal prints the path or the error.
+Click **Save WAV** or press **W**. Files contain 48 kHz signed 16-bit PCM with short fades. Stereo Check writes two channels. All other tools write mono. The OLED reports success or failure. The terminal prints the path or the error.
 
 - The macOS app creates `~/Music/EchoLab` on the first export when its executable is in `.app/Contents/MacOS`.
 - Cargo and standalone CLI runs save in the current working directory.
@@ -35,7 +47,7 @@ Takes are numbered, for example `echolab-440Hz-01.wav`. Existing takes are prese
 
 ## Headless verification
 
-The window and headless modes use the same allocation-free [UI](../src/ui/mod.rs) and packed 512-byte framebuffer. Use `--snapshot` for the full panel at 2× scale or `--oled` for an exact 128 × 32 black-and-white PNG. Neither opens a window.
+The window and headless modes use the same allocation-free [UI](../src/ui/mod.rs) and packed 512-byte framebuffer. Use `--snapshot` for the full panel at 2× scale or `--oled` for an exact 128 × 32 black-and-white PNG. Neither opens a window or audio output.
 
 ```sh
 cargo test --locked -p echolab -p echolab-sim
@@ -45,14 +57,14 @@ cargo run --locked -p echolab-sim -- --oled /tmp/blank.png -1 select 1 wait=1500
 cargo run --locked -p echolab-sim -- --oled /tmp/awake.png -1 select 1 wait=15000 select
 ```
 
-Each command starts fresh. Actions run left to right. Signed integers turn the wheel by that many detents. Other actions are `select`, `back`, `prev`, `next`, `wait=MS` and `play`. Only `play` writes a WAV. The last two examples show blanking and wake-only input.
+Each command starts fresh. Actions run left to right. Signed integers turn the wheel by that many detents. Other actions are `select`, `back`, `prev`, `next`, `wait=MS` and `export`. Use `export` to write a WAV. The old headless `play` command remains a silent alias for `export` for existing scripts. The last two examples show blanking and wake-only input.
 
 To export pink noise, a log sweep or a stereo polarity check, run these commands from the repository root.
 
 ```sh
-cargo run --locked -p echolab-sim -- --oled /tmp/pink.png 3 select 1 play
-cargo run --locked -p echolab-sim -- --oled /tmp/log.png 4 select 1 play
-cargo run --locked -p echolab-sim -- --oled /tmp/polarity.png 5 select 3 play
+cargo run --locked -p echolab-sim -- --oled /tmp/pink.png 3 select 1 export
+cargo run --locked -p echolab-sim -- --oled /tmp/log.png 4 select 1 export
+cargo run --locked -p echolab-sim -- --oled /tmp/polarity.png 5 select 3 export
 ```
 
-The panel is a desktop design. The simulator does not access hardware or verify device wiring, display timing or audio output.
+The panel is a desktop design. The simulator does not connect to the Nano or verify its wiring, display timing or audio output.

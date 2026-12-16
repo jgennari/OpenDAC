@@ -254,8 +254,8 @@ fn timeout(frame: &mut Framebuffer, ui: &Ui) {
 
 fn footer(frame: &mut Framebuffer, hint: &[u8]) {
     frame.text(MARGIN, FOOTER_Y, hint, 1, true);
-    frame.icon(RIGHT - 23, FOOTER_Y, 4, &PLAY);
-    frame.right_text(FOOTER_Y, b"WAV");
+    frame.icon(RIGHT - 30, FOOTER_Y, 4, &PLAY);
+    frame.right_text(FOOTER_Y, b"PLAY");
 }
 
 fn decimal(mut value: u32, buffer: &mut [u8; 5]) -> &[u8] {

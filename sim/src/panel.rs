@@ -1,5 +1,6 @@
 //! Paint the static case once per display scale. Only the indicator, pressed
 //! controls and the 1-bit display change when turning the wheel.
+use super::playback::State;
 use echolab::ui::Framebuffer;
 use fontdue::Font;
 use std::f32::consts::TAU;
@@ -15,12 +16,16 @@ const ORANGE: u32 = 0xf3622b;
 pub enum Control {
     Previous,
     Play,
+    Export,
     Next,
     Wheel,
 }
 const KEYS: [Control; 3] = [Control::Previous, Control::Play, Control::Next];
 
 pub fn hit(x: f32, y: f32) -> Option<Control> {
+    if (397.0..509.).contains(&x) && (58.0..90.).contains(&y) {
+        return Some(Control::Export);
+    }
     if (x - CENTER.0).hypot(y - CENTER.1) <= 94. {
         return Some(Control::Wheel);
     }
@@ -177,7 +182,7 @@ impl Canvas {
             self.line((x, 74. - h / 2.), (x, 74. + h / 2.), 3., ORANGE);
         }
         self.label(font, "EchoLab", (117., 82.), 23., -0.85, INK);
-        self.label(font, "AUDIO TOOLS", (412., 80.), 11., 1.7, 0x646968);
+
         // Recessed smoke glass and dark display well.
         self.rect([82., 103., 428., 144.], 16., 0x949793, 0xffffff);
         self.rect([84., 105., 424., 140.], 14., 0x0a0c0c, 0x4c5152);
@@ -187,19 +192,20 @@ impl Canvas {
             self.key(i, k, false);
         }
         self.label(font, "PRESET", (129., 354.), 10., 1.6, 0x555958);
-        self.label(font, "SAVE WAV", (262., 354.), 10., 1.6, 0x555958);
+        self.label(font, "PLAY / STOP", (255., 354.), 10., 1.6, 0x555958);
         self.label(font, "PRESET", (417., 354.), 10., 1.6, 0x555958);
         self.wheel();
         self.label(font, "PUSH SELECT", (546., 354.), 10., 1.2, 0x555958);
         self.disc(641., 350., 1.7, ORANGE, ORANGE);
         self.label(font, "HOLD BACK", (663., 354.), 10., 1.2, 0x555958);
-        let mut x = 82.;
+        let mut x = 46.;
         for (key, w, action, advance) in [
-            ("UP / DN", 60., "Turn", 126.),
-            ("ENTER", 56., "Select", 135.),
-            ("ESC", 40., "Back", 108.),
-            ("[  /  ]", 46., "Presets", 138.),
-            ("SPACE", 58., "Save WAV", 0.),
+            ("UP / DN", 60., "Turn", 119.),
+            ("ENTER", 56., "Select", 123.),
+            ("ESC", 40., "Back", 100.),
+            ("[  /  ]", 46., "Presets", 124.),
+            ("SPACE", 58., "Play / Stop", 157.),
+            ("W", 28., "Save WAV", 0.),
         ] {
             self.rect([x, 413., w, 23.], 5., 0xf6f7f8, 0xe2e5e7);
             self.label(font, key, (x + 9., 429.), 11., 0.2, 0x393f44);
@@ -285,7 +291,7 @@ fn polar(a: f32, r: f32) -> (f32, f32) {
     (CENTER.0 + a.sin() * r, CENTER.1 - a.cos() * r)
 }
 
-pub struct Panel(Canvas);
+pub struct Panel(Canvas, Font);
 impl Panel {
     pub fn new(scale: u32) -> Self {
         let mut canvas = Canvas {
@@ -301,9 +307,15 @@ impl Panel {
         .find_map(|path| Font::from_bytes(std::fs::read(path).ok()?, Default::default()).ok())
         .expect("Install Arial, Liberation Sans or DejaVu Sans");
         canvas.case(&font);
-        Self(canvas)
+        Self(canvas, font)
     }
-    pub fn draw(&self, frame: &Framebuffer, steps: i32, pressed: Option<Control>) -> Pixmap {
+    pub fn draw(
+        &self,
+        frame: &Framebuffer,
+        state: State,
+        steps: i32,
+        pressed: Option<Control>,
+    ) -> Pixmap {
         let mut c = Canvas {
             image: self.0.image.clone(),
             scale: self.0.scale,
@@ -311,6 +323,25 @@ impl Panel {
         if let Some(i) = KEYS.iter().position(|k| Some(*k) == pressed) {
             c.key(i, KEYS[i], true);
         }
+        if state == State::Playing {
+            c.rect([230., 275., 132., 50.], 9., 0xff8955, 0xf35b20);
+            c.rect([287., 291., 18., 18.], 2., 0x34241a, 0x34241a);
+        }
+        let (status, led) = match state {
+            State::Stopped => ("STOPPED", 0x878d8b),
+            State::Playing => ("PLAYING", 0x008254),
+            State::Failed => ("AUDIO ERROR", 0xba3819),
+        };
+        c.disc(249., 74., 4., led, led);
+        c.label(&self.1, status, (262., 78.), 12., 1., INK);
+        let y = if pressed == Some(Control::Export) {
+            61.
+        } else {
+            58.
+        };
+        c.rect([397., 58., 112., 33.], 8., 0x949a99, 0x777e7c);
+        c.rect([398., y, 110., 29.], 7., 0xffffff, 0xd9dedc);
+        c.label(&self.1, "SAVE WAV", (416., y + 19.), 12., 1.2, INK);
         if pressed == Some(Control::Wheel) {
             c.disc(CENTER.0, CENTER.1, 10., ORANGE, ORANGE);
         }

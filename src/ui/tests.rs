@@ -54,11 +54,11 @@ fn note_preview_applies_to_the_same_tone_on_click() {
     ui.input(Rotate(1));
     assert_eq!(NOTES[ui.note_index], 466);
     ui.input(Play);
-    assert_eq!(ui.take_export(), Some(Signal::Sine(440)));
+    assert_eq!(ui.take_play(), Some(Signal::Sine(440)));
     ui.input(Select);
     assert_eq!(ui.hz(), 466);
     ui.input(Play);
-    assert_eq!(ui.take_export(), Some(Signal::Sine(466)));
+    assert_eq!(ui.take_play(), Some(Signal::Sine(466)));
 
     ui.input(Rotate(i32::MIN));
     assert_eq!(NOTES[ui.note_index], 28);
@@ -117,8 +117,8 @@ fn play_captures_frequency_on_every_awake_page() {
         let captured = ui.hz();
         ui.input(Play);
         ui.input(Next);
-        assert_eq!(ui.take_export(), Some(Signal::Sine(captured)));
-        assert_eq!(ui.take_export(), None);
+        assert_eq!(ui.take_play(), Some(Signal::Sine(captured)));
+        assert_eq!(ui.take_play(), None);
     }
 }
 
@@ -172,9 +172,9 @@ fn timeout_blanks_the_frame_and_first_button_only_wakes_it() {
     ui.input(Play);
     ui.render(&mut frame);
     assert_eq!(frame, home);
-    assert_eq!(ui.take_export(), None);
+    assert_eq!(ui.take_play(), None);
     ui.input(Play);
-    assert_eq!(ui.take_export(), Some(Signal::Sine(440)));
+    assert_eq!(ui.take_play(), Some(Signal::Sine(440)));
 
     ui.input(Select);
     ui.input(Rotate(-1));
@@ -231,7 +231,7 @@ fn presets_change_every_tunable_page() {
 }
 
 #[test]
-fn signal_choices_are_visible_remembered_and_only_export_on_play() {
+fn signal_choices_are_visible_remembered_and_captured_on_play() {
     use Signal::*;
     for (steps, signals) in [
         (2, &[Square(440), Triangle(440), Saw(440), Sine(440)][..]),
@@ -248,21 +248,21 @@ fn signal_choices_are_visible_remembered_and_only_export_on_play() {
             let previous = frame.clone();
             ui.render(&mut frame);
             assert_ne!(frame, previous);
-            assert_eq!(ui.take_export(), None);
+            assert_eq!(ui.take_play(), None);
             ui.input(Play);
             ui.input(Rotate(1));
-            assert_eq!(ui.take_export(), Some(signal));
+            assert_eq!(ui.take_play(), Some(signal));
         }
         ui.input(Back);
         ui.input(Play);
-        assert_eq!(ui.take_export().as_ref(), signals.last());
+        assert_eq!(ui.take_play().as_ref(), signals.last());
         ui.input(Rotate(-steps));
         ui.input(Play);
-        assert_eq!(ui.take_export(), Some(Sine(440)));
+        assert_eq!(ui.take_play(), Some(Sine(440)));
         ui.input(Rotate(steps));
         ui.input(Select);
         ui.input(Play);
-        assert_eq!(ui.take_export().as_ref(), signals.last());
+        assert_eq!(ui.take_play().as_ref(), signals.last());
     }
 }
 
@@ -282,14 +282,35 @@ fn wave_tuning_shares_tone_controls_and_back_returns_to_shapes() {
     ] {
         ui.input(event);
     }
-    assert_eq!(ui.take_export(), Some(Signal::Triangle(1200)));
+    assert_eq!(ui.take_play(), Some(Signal::Triangle(1200)));
     ui.input(Rotate(1));
     ui.input(Play);
-    assert_eq!(ui.take_export(), Some(Signal::Saw(1200)));
+    assert_eq!(ui.take_play(), Some(Signal::Saw(1200)));
     ui.input(Back);
     ui.input(Rotate(1));
     ui.input(Next);
     ui.input(Play);
-    assert_eq!(ui.take_export(), Some(Signal::Pink));
+    assert_eq!(ui.take_play(), Some(Signal::Pink));
     assert_eq!(ui.hz(), 1200);
+}
+
+#[test]
+fn playback_and_export_are_independent_and_wake_only_when_asleep() {
+    let mut ui = Ui::default();
+    ui.input(Play);
+    assert_eq!(ui.take_export(), None);
+    assert_eq!(ui.take_play(), Some(Signal::Sine(440)));
+    ui.input(Export);
+    ui.input(Next);
+    assert_eq!(ui.take_play(), None);
+    assert_eq!(ui.take_export(), Some(Signal::Sine(440)));
+    for event in [Rotate(-1), Select, Rotate(1), Select] {
+        ui.input(event);
+    }
+    for event in [Play, Export] {
+        ui.tick(15_000);
+        ui.input(event);
+        assert_eq!(ui.take_play(), None);
+        assert_eq!(ui.take_export(), None);
+    }
 }

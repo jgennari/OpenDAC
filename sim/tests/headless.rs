@@ -1,7 +1,7 @@
 use std::{fs, process::Command};
 
 #[test]
-fn headless_tools_render_and_save_only_on_play() {
+fn headless_export_and_legacy_play_are_equivalent() {
     let dir = std::env::temp_dir().join(format!("echolab-test-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let run = |actions: &[&str]| {
@@ -28,7 +28,7 @@ fn headless_tools_render_and_save_only_on_play() {
         ("4", "1", "log-sweep", 1, 10),
         ("5", "3", "invert-right", 2, 2),
     ] {
-        run(&[tool, "select", steps, "play"]);
+        run(&[tool, "select", steps, "export"]);
         let wav = fs::read(dir.join(format!("echolab-{stem}-01.wav"))).unwrap();
         let align = channels * 2;
         let rate = u32::from(align) * 48_000;

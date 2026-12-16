@@ -3,7 +3,32 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
-  verify:
+  embedded:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare Rust host and Cortex-M3 target
+        run: |
+          rustup default stable
+          rustup component add rustfmt clippy
+          rustup target add thumbv7m-none-eabi
+      - name: Verify shared code and recovery model
+        run: |
+          python3 -B -m unittest discover -s board/recovery -v
+          cargo test --locked -p echolab -p echolab-board
+          cargo clippy --locked -p echolab -p echolab-board --target thumbv7m-none-eabi --lib -- -D warnings
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compare host and emulated Cortex-M3 output
+        run: |
+          python -m venv target/ci-venv
+          target/ci-venv/bin/python -m pip install pyelftools==0.32 unicorn==2.1.4
+          PYTHON=target/ci-venv/bin/python ./board/check.sh
+  simulator:
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -17,13 +42,5 @@ jobs:
           rustup target add thumbv7m-none-eabi
       - name: Verify simulator and embedded crates
         run: ./scripts/check.sh
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Compare host and emulated Cortex-M3 output
-        run: |
-          python -m venv target/ci-venv
-          target/ci-venv/bin/python -m pip install pyelftools==0.32 unicorn==2.1.4
-          PYTHON=target/ci-venv/bin/python ./board/check.sh
       - name: Package and smoke-test the Mac app
         run: ./scripts/mac-app.sh

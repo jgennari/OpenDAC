@@ -2,9 +2,11 @@
 
 Rust audio tools and firmware experiments for the FiiO Snowsky Echo Nano.
 
+Our target is the Echo Nano with hardware 1.0.0 and software 1.6.0, confirmed on the player’s About screen.
+
 The desktop simulator and offline Cortex-M3 build share one Rust library. The embedded build runs in an emulator only. **No file in this repository is ready to flash.**
 
-![EchoLab simulator showing the 440 Hz sine tool](docs/simulator.png)
+![EchoLab simulator showing the logarithmic sweep tool](docs/simulator.png)
 
 ## Try the simulator on macOS
 
@@ -28,13 +30,19 @@ Turn the wheel to navigate, press to select and hold to go back. See the [simula
 | Location | Responsibility |
 |---|---|
 | [src](src) | Shared `no_std` navigation, 128 × 32 monochrome display and signal generators |
-| [sim](sim) | Desktop controls, screen rendering and WAV export |
+| [sim](sim) | Desktop controls, screen rendering, audio playback and WAV export |
 | [board](board/README.md) | RK NanoD register definitions, linker assumptions and offline startup verification |
 | [Research](docs/standalone.md) | Nano firmware comparison, hardware evidence and recovery questions |
 
-Choose Waveform, Noise, Sweep or Stereo Check with the wheel. The orange button saves the selected signal as a WAV. See [audio measurements and limits](docs/audio.md) for levels, duration and channel routing.
+Choose Waveform, Noise, Sweep or Stereo Check with the wheel. Start with low volume. The orange button or Space starts and stops playback. Press W to save a WAV without playing it. See [audio measurements and limits](docs/audio.md) for levels, duration and channel routing.
 
 The original sine oscillator renders signed 16-bit mono samples at 48 kHz, with a peak of −20 dBFS and a frequency range of 20 Hz to 20 kHz. The build generates the quarter-wave lookup table on the host. Rendering uses integer math and no heap.
+
+## What runs offline
+
+The [wheel and button decoder](docs/controls.md) converts simulated pin samples into menu events. The [OLED driver](docs/oled.md) sends those screens to a test transport for both page mappings found in 1.6.0. Run `cargo test -p echolab-board --test navigation` to check that scrolling, selecting and holding Back restores the same pixels.
+
+GPIO2.15 appears in both the rotation sampler and a possible display reset sequence. Keep physical pin control disabled until the overlap is understood. The power button wiring and display profile also remain open. Battery savings have not been measured.
 
 ## Recovery status
 

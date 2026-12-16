@@ -1,11 +1,13 @@
 #![forbid(unsafe_code)]
 mod input;
 mod panel;
+mod playback;
 mod wav;
 
 use echolab::ui::{Event, Framebuffer, Ui};
 use input::{Press, Source};
 use panel::{Control, HEIGHT, Panel, WIDTH};
+use playback::{DesktopSound, Player, Silent, Sound, State};
 use softbuffer::{Context, Surface};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -18,17 +20,38 @@ use winit::{
     window::{CursorIcon, Window, WindowId},
 };
 
-#[derive(Default)]
-struct Instrument {
+struct Instrument<S: Sound> {
+    player: Player<S>,
     ui: Ui,
     steps: i32,
 }
-impl Instrument {
+impl<S: Sound> Default for Instrument<S> {
+    fn default() -> Self {
+        Self {
+            player: Player::Stopped,
+            ui: Ui::default(),
+            steps: 0,
+        }
+    }
+}
+
+impl<S: Sound> Instrument<S> {
     fn input(&mut self, event: Event) {
         if let Event::Rotate(n) = event {
             self.steps = self.steps.wrapping_add(n);
         }
+        let tuning = self.ui.tunes_in_place(event);
         self.ui.input(event);
+        if tuning {
+            if let Player::Playing(sound) = &self.player {
+                sound.retune(self.ui.hz());
+            }
+        } else if !matches!(event, Event::Play | Event::Export | Event::Rotate(0)) {
+            self.player.stop();
+        }
+        if let Some(signal) = self.ui.take_play() {
+            self.player.toggle(signal);
+        }
         if let Some(signal) = self.ui.take_export() {
             let result = wav::export(signal);
             self.ui.export_result(result.is_ok());
@@ -53,7 +76,8 @@ struct Desktop {
     cursor: (f32, f32),
     pressed: Option<Press>,
     scroll: f32,
-    instrument: Instrument,
+    modified: bool,
+    instrument: Instrument<DesktopSound>,
     last_tick: Instant,
 }
 impl Desktop {
@@ -75,6 +99,7 @@ impl Desktop {
             cursor: (0., 0.),
             pressed: None,
             scroll: 0.,
+            modified: false,
             instrument: Instrument::default(),
             last_tick: Instant::now(),
         }
@@ -91,6 +116,7 @@ impl Desktop {
         }
         let image = self.panel.draw(
             &self.instrument.frame(),
+            self.instrument.player.state(),
             self.instrument.steps,
             self.pressed.as_ref().map(|p| p.control),
         );
@@ -115,6 +141,14 @@ impl Desktop {
     }
     fn button(&mut self, source: Source, key: Option<Control>, state: ElementState) {
         match state {
+            // Stop on press, so a release after the take ends cannot restart it.
+            ElementState::Pressed
+                if key == Some(Control::Play)
+                    && self.instrument.player.state() == State::Playing =>
+            {
+                self.pressed = None;
+                self.instrument.player.stop();
+            }
             ElementState::Pressed if self.pressed.is_none() => {
                 self.pressed = key.map(|k| Press::new(k, source, self.cursor, Instant::now()));
             }
@@ -136,12 +170,16 @@ impl Desktop {
     fn key(&mut self, key: KeyCode, state: ElementState, repeat: bool) {
         use KeyCode::*;
         let down = state == ElementState::Pressed;
+        if down && self.modified && matches!(key, KeyW | Space) {
+            return;
+        }
         match key {
             ArrowUp | ArrowLeft if down => self.dispatch(Event::Rotate(-1)),
             ArrowDown | ArrowRight if down => self.dispatch(Event::Rotate(1)),
             Escape | Backspace if down && !repeat => self.dispatch(Event::Back),
             Enter | NumpadEnter => self.button(Source::Key(key), Some(Control::Wheel), state),
-            Space => self.button(Source::Key(key), Some(Control::Play), state),
+            KeyW if !repeat => self.button(Source::Key(key), Some(Control::Export), state),
+            Space if !repeat => self.button(Source::Key(key), Some(Control::Play), state),
             BracketLeft => self.button(Source::Key(key), Some(Control::Previous), state),
             BracketRight => self.button(Source::Key(key), Some(Control::Next), state),
             _ => (),
@@ -150,6 +188,9 @@ impl Desktop {
     fn tick(&mut self, now: Instant) {
         let elapsed = now.duration_since(self.last_tick).as_millis() as u64;
         self.last_tick += Duration::from_millis(elapsed);
+        if self.instrument.player.finished() {
+            self.window.request_redraw();
+        }
         let ui = &mut self.instrument.ui;
         if ui
             .next_change_ms()
@@ -158,6 +199,9 @@ impl Desktop {
             self.window.request_redraw();
         }
         ui.tick(elapsed.min(u64::from(u32::MAX)) as u32);
+        if ui.asleep() {
+            self.instrument.player.stop();
+        }
         if let Some(event) = self.pressed.as_mut().and_then(|p| p.hold(now)) {
             self.dispatch(event);
         }
@@ -169,8 +213,11 @@ impl Desktop {
             .next_change_ms()
             .map(|ms| self.last_tick + Duration::from_millis(u64::from(ms)));
         let button = self.pressed.as_ref().and_then(Press::deadline);
+        let audio = (self.instrument.player.state() == State::Playing)
+            .then(|| self.last_tick + Duration::from_millis(40));
         screen
             .into_iter()
+            .chain(audio)
             .chain(button)
             .min()
             .map_or(ControlFlow::Wait, ControlFlow::WaitUntil)
@@ -183,6 +230,11 @@ impl ApplicationHandler for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         self.0.get_or_insert_with(|| Desktop::new(el));
     }
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        if let Some(d) = &mut self.0 {
+            d.instrument.player.stop();
+        }
+    }
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         if let Some(d) = &mut self.0 {
             d.tick(Instant::now());
@@ -193,12 +245,17 @@ impl ApplicationHandler for App {
         let Some(d) = &mut self.0 else { return };
         d.tick(Instant::now());
         match event {
-            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::CloseRequested => {
+                d.instrument.player.stop();
+                el.exit();
+            }
             WindowEvent::RedrawRequested => d.draw(),
             WindowEvent::Resized(_) => d.window.request_redraw(),
             WindowEvent::Focused(false) => {
+                d.instrument.player.stop();
                 d.pressed = None;
                 d.scroll = 0.;
+                d.modified = false;
                 d.window.request_redraw();
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -234,6 +291,10 @@ impl ApplicationHandler for App {
                     d.dispatch(e);
                 }
             }
+            WindowEvent::ModifiersChanged(modifiers) => {
+                let state = modifiers.state();
+                d.modified = state.super_key() || state.control_key() || state.alt_key();
+            }
             WindowEvent::KeyboardInput {
                 event,
                 is_synthetic: false,
@@ -254,17 +315,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(EventLoop::new()?.run_app(&mut App::default())?);
     };
     if mode != "--snapshot" && mode != "--oled" {
-        return Err("usage: echolab-sim [--snapshot|--oled PATH.png [select|back|prev|next|play|SIGNED_STEPS|wait=MS]...]".into());
+        return Err("usage: echolab-sim [--snapshot|--oled PATH.png [select|back|prev|next|export|play|SIGNED_STEPS|wait=MS]...]".into());
     }
     let path = args.next().ok_or("missing output PNG path")?;
-    let mut instrument = Instrument::default();
+    let mut instrument = Instrument::<Silent>::default();
     for action in args {
         instrument.input(match action.as_str() {
             "select" => Event::Select,
             "back" => Event::Back,
             "prev" => Event::Previous,
             "next" => Event::Next,
-            "play" => Event::Play,
+            "export" | "play" => Event::Export,
             a if a.starts_with("wait=") => {
                 instrument.ui.tick(a[5..].parse()?);
                 continue;
@@ -274,7 +335,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let frame = instrument.frame();
     let image = if mode == "--snapshot" {
-        Panel::new(2).draw(&frame, instrument.steps, None)
+        Panel::new(2).draw(&frame, State::Stopped, instrument.steps, None)
     } else {
         let mut img = tiny_skia::Pixmap::new(128, 32).unwrap();
         for (i, p) in img.data_mut().chunks_exact_mut(4).enumerate() {
@@ -289,4 +350,127 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     image.save_png(path)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use echolab::signal::Signal;
+    use std::cell::Cell;
+
+    struct MockSound {
+        signal: Signal,
+        active: Rc<Cell<bool>>,
+        pitch: Cell<u32>,
+    }
+    impl Sound for MockSound {
+        fn start(signal: Signal) -> Result<Self, String> {
+            Ok(Self {
+                signal,
+                active: Rc::new(Cell::new(true)),
+                pitch: Cell::new(440),
+            })
+        }
+        fn retune(&self, hz: u32) {
+            self.pitch.set(hz);
+        }
+        fn playing(&self) -> Result<bool, String> {
+            Ok(self.active.get())
+        }
+        fn stop(&self) {
+            self.active.set(false);
+        }
+    }
+
+    #[test]
+    fn only_explicit_play_starts_a_take_and_stop_does_not_restart() {
+        use Event::*;
+        let mut sim = Instrument::<MockSound>::default();
+        assert_eq!(sim.player.state(), State::Stopped);
+        for input in [Rotate(5), Select, Next] {
+            sim.input(input);
+            assert_eq!(sim.player.state(), State::Stopped);
+        }
+        for stop in [Play, Back, Rotate(-1)] {
+            sim.input(Play);
+            let Player::Playing(sound) = &sim.player else {
+                panic!("no sound")
+            };
+            assert_eq!(sound.signal, Signal::Right);
+            let active = sound.active.clone();
+            assert!(!sim.player.finished());
+            sim.input(stop);
+            assert!(!active.get());
+            assert_eq!(sim.player.state(), State::Stopped);
+        }
+    }
+
+    #[test]
+    fn live_tuning_keeps_the_original_stream_until_navigation() {
+        use Event::*;
+        for page in [vec![Select], vec![Rotate(2), Select, Select]] {
+            let mut sim = Instrument::<MockSound>::default();
+            for event in page {
+                sim.input(event);
+            }
+            sim.input(Play);
+            let Player::Playing(sound) = &sim.player else {
+                panic!("no sound")
+            };
+            let initial = sound.active.clone();
+            for (event, expected) in [
+                (Rotate(1), 441),
+                (Select, 441),
+                (Rotate(1), 541),
+                (Next, 1000),
+            ] {
+                sim.input(event);
+                let Player::Playing(sound) = &sim.player else {
+                    panic!("stopped")
+                };
+                assert!(Rc::ptr_eq(&initial, &sound.active));
+                assert_eq!(sound.pitch.get(), expected);
+            }
+            sim.input(Back);
+            assert!(!initial.get());
+        }
+    }
+
+    #[test]
+    fn wake_only_completion_and_missing_output() {
+        use Event::*;
+        let mut sim = Instrument::<MockSound>::default();
+        for event in [Rotate(-1), Select, Rotate(1), Select] {
+            sim.input(event);
+        }
+        sim.ui.tick(15_000);
+        sim.input(Play);
+        assert_eq!(sim.player.state(), State::Stopped);
+        sim.input(Play);
+        let Player::Playing(sound) = &sim.player else {
+            panic!("no sound")
+        };
+        sound.active.set(false);
+        assert!(sim.player.finished());
+        assert_eq!(sim.player.state(), State::Stopped);
+        assert!(!sim.player.finished());
+
+        let mut silent = Instrument::<Silent>::default();
+        silent.input(Play);
+        assert_eq!(silent.player.state(), State::Failed);
+        silent.input(Back);
+        assert_eq!(silent.player.state(), State::Stopped);
+    }
+
+    #[test]
+    fn mouse_controls_are_distinct() {
+        for (pos, event) in [((296., 300.), Event::Play), ((450., 74.), Event::Export)] {
+            let key = panel::hit(pos.0, pos.1).unwrap();
+            let now = Instant::now();
+            assert_eq!(
+                Press::new(key, Source::Mouse, pos, now).release(now),
+                Some(event)
+            );
+        }
+    }
 }

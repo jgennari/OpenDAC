@@ -1,30 +1,47 @@
 # Echo Nano boot and recovery evidence · 2026-12-16
 
-**Go for host-only development. No-go for experimental installation on the owner's Nano.** The owner estimates 1.6.0. Hardware revision, installed software and loader are unconfirmed. Keep the player unchanged. The failure to plan for is a structurally valid application that crashes immediately after control transfers, before ordinary USB storage or the menu becomes usable.
+**Go for host-only development. Experimental installation remains on hold.** The owner confirmed a FiiO SNOWSKY Echo Nano with **HW 1.0.0 and SW 1.6.0**. Loader identity and any prior service history remain unknown. The recovery case that blocks installation is a structurally valid application that crashes immediately after handoff, before ordinary USB storage or the menu becomes usable.
 
-## What has actually worked
+## Recovery evidence
 
 | Evidence | Implication for this unit |
 | --- | --- |
-| [FiiO Nano release instructions and 1.6.0 notes](https://forum.fiio.com/note/showNoteContent.do?id=202605161533005115232) describe a retail IMG staged on internal storage, SD removed, followed by safe eject and restart. The 1.6.0 change concerns power-on sequencing. The [Nano FAQ](https://www.fiio.com/newsinfo/1132454.html) describes a forced reboot for freezes. | Staging requires storage access. Neither source establishes which stage runs the updater, how to reach it after an early crash, or whether it accepts a reinstall or downgrade. A reboot can simply repeat the failure. |
-| [NaniteCFW recovery](https://github.com/maaraneasi/nanitecfw/tree/e16fe09008f05988db6a93b28335959c00c35bbf#recovery) describes returning to stock code via the regular updater with a later build date. | An original retail file may be refused. The project describes a modified container and assumes the normal update path still works. The exact 1.6.0 version policy is unknown. |
-| [Nano HW 1.0.0, SW 1.7.0 incident](https://github.com/pkronstrom/echo-nano-audiobooks/blob/main/docs/recovery-lessons-2026-10-14.md) documents a boot loop. Mass storage initially worked, yet after staging a restore both application regions still held the failed build. USB Loader access eventually allowed both regions to be restored and read back. The owner confirmed the normal menu. | Strong evidence for recovery without a working application on **one Nano**. The exact successful entry sequence during failure was uncertain. The restore used redated stock code and another update appeared on restart. The final menu alone cannot identify the installed bytes. |
-| [Nano 2.0.0 project](https://github.com/renatolousan/echo-nano-gapless#readme) reports USB Loader access and two identical 11 MiB stock regions on a player whose ordinary updater refused official files. | Corroborates a separate path. Updater refusal differs from a crash before application startup. Neither two copies nor USB ID `2207:262d` establishes automatic rollback, immutable ROM access or loader identity. |
+| FiiO's 1.6.0 release notes describe a power-on sequencing change. FiiO documents a retail update staged on internal storage and a forced reboot for freezes. [Nano release thread](https://forum.fiio.com/note/showNoteContent.do?id=202605161533005115232), [Nano FAQ](https://www.fiio.com/newsinfo/1132454.html) | The retail process needs storage access for staging. The FAQ gives no application-independent service procedure. Reinstall, downgrade and updater behavior after an early crash remain unknown. |
+| The same forum user, `romiq`, reported HW 1.0.0 / SW 1.6.0 on August 31 and a failed retail update to 1.7.0 on September 2. An update screen appeared briefly, the staged IMG disappeared and the player still booted into 1.6.0. [FiiO forum, replies 27–28](https://forum.fiio.com/phoneNote/showNoteContent.do?id=202605161533005115232) | This is an exact HW/SW match for an update failure with a usable player. It shows that the update screen and file removal alone cannot confirm installation. The cause and loader identity were unreported. |
+| On HW 1.0.0 / SW 1.7.0, a failed application boot-looped. Ordinary storage initially worked, but both application regions still held the failed build after stock was staged. The operator eventually accessed USB Loader, restored both regions and verified the bytes by readback. The owner reached the normal menu. [October 14 incident record](https://github.com/pkronstrom/echo-nano-audiobooks/blob/main/docs/recovery-lessons-2026-10-14.md) | Closest documented boot-loop recovery. The successful entry timing was uncertain, the restore used redated 1.7.0 stock code, and another update appeared on restart. This leaves the final installed bytes and applicability to 1.6.0 unresolved. |
+| A community mirror lists a Nano service package labeled HW 1.0 / SW 1.4.0 and attributes the material to FiiO Support. The factory-loader audit found a service branch before application load and identified the package loader's version string as 4.15. [Mirror manifest](https://github.com/BlackVllad/ECHO-Firmware-Tool#firmware-files-reference), [factory-loader audit](https://github.com/pkronstrom/echo-nano-audiobooks/blob/main/docs/factory-loader-analysis.md) | The package's provenance, compatibility with the owner's unit and effect on its loader and storage remain unverified. The boot order supplies a hypothesis for offline testing. |
+| The 2.0.0 gapless project reports a working USB Loader path on a player whose ordinary updater refused official files. Community reports after interrupted 3.0.0 updates describe both a verified repair and a case with no USB enumeration. [2.0.0 project](https://github.com/renatolousan/echo-nano-gapless#readme), [3.0.0 repair report](https://www.reddit.com/r/FiiO/comments/1yj84c6/echo_nano_completely_dead_after_official_v300/), [no-enumeration report](https://www.reddit.com/r/snowsky/comments/1ylbufq/help_pls_snowsky_echo_nano_completely_bricked/) | These are different firmware or failure conditions. USB ID `2207:262d` alone cannot identify the loader stage or establish a usable transport. Two copies can both contain a bad application. |
+| NaniteCFW describes returning to stock code through the regular updater with a later build date. [NaniteCFW recovery notes](https://github.com/maaraneasi/nanitecfw/tree/e16fe09008f05988db6a93b28335959c00c35bbf#recovery) | The report assumes a reachable updater and uses a modified container. Acceptance of the untouched 1.6.0 retail IMG as a reinstall or downgrade remains unverified. |
 
-## Boot model to test offline
+## Offline boot model
 
-The [factory loader audit](https://github.com/pkronstrom/echo-nano-audiobooks/blob/main/docs/factory-loader-analysis.md) reports a USB upgrade decision before application launch in a [community-hosted 1.4.0 factory package](https://github.com/BlackVllad/ECHO-Firmware-Tool#firmware-files-reference). Its service provenance and equivalence to the owner's loader remain unverified. The audit describes matching two 512-byte headers, loading startup code and data, and clearing BSS. A failed load may lead to a second attempt. A successful transfer followed by a crash may never return to that decision. No verified fallback was found for an unavailable loader.
+The audited loader checks two 512-byte headers, loads startup code and data, and clears BSS. A failed load can return control to the loader and lead to an attempt from a configured second region. The routine spins when every configured load returns a failure. The audit leaves open what happens when an application takes control and crashes. [Factory-loader audit](https://github.com/pkronstrom/echo-nano-audiobooks/blob/main/docs/factory-loader-analysis.md#application-validation-is-not-a-crash-watchdog)
+
+[The host model](../board/recovery/boot_model.py) records the last reached stage and stopping reason for a single synthetic boot. Loader reachability, the service decision, secondary-region configuration and application outcomes are inputs. The identical-copy scenario supplies the same early crash outcome for both regions. The modeled outcomes describe the audited boot ordering. Applicability to the owner's loader remains open.
+
+| Scenario | Last reached stage | What the model establishes |
+| --- | --- | --- |
+| Primary load rejected, configured secondary starts | Secondary startup | Rejection before handoff can reach the secondary load in the same boot. |
+| Primary load rejected, secondary configuration unknown | Primary load | The retry remains unresolved. |
+| Both configured loads rejected | Loader loop | The loader runs out of configured load attempts before handoff. Subsequent reset or recovery remains unknown. |
+| Valid application crashes after handoff, both copies contain it | Primary handoff | The trace stops at the crash. Watchdog, reset state and any later retry remain unknown. |
+| Service selected with the same crashing copies | Loader service branch | The decision precedes either load. Enumeration, usable command transport and restoration require separate evidence. |
+| Loader unavailable | Boot start | No earlier-stage recovery transition is established. |
 
 The [board emulator](../board/README.md#synthetic-handoff) supplies a stack and Thumb entry to one core. The [retail measurements](standalone.md#direct-comparison-of-nano-releases) support testing that hypothesis. They leave open which core starts, vector routing, live RAM, peripheral state, watchdog behavior and when loader memory becomes reusable. In particular, the audited factory loader relocates to `0x0304a000` with initial SP `0x03090000`. Check the entire live loader footprint and stack against the ELF before trusting any board allocation.
 
-For a future host model, separate rejection before transfer, a crash after transfer with both copies identical, and an independent service decision before either load. Record the last reachable stage for each case. Keep unknown reset and retry transitions explicit. A passing emulator marker establishes only the modeled execution.
-
 ## Offline verification
 
-From the repository root, use Python 3.11+ with the standard library. Supply one already extracted local IMG on the host. Keep firmware outside the workspace and off the player.
+From the repository root, run the model and tests with Python 3.11+ and the standard library. Both use synthetic inputs.
 
 ```sh
+python3 -B board/recovery/boot_model.py
 python3 -B -m unittest discover -s board/recovery -v
+```
+
+For stock file identification, supply an already extracted local IMG stored outside the workspace.
+
+```sh
 python3 -B board/recovery/stock.py /path/to/NANOV160.IMG
 ```
 
@@ -37,6 +54,6 @@ Both archive members were checked in memory against [the reader](../board/recove
 
 ## Evidence needed to revisit the decision
 
-1. **Minimal owner information.** Use existing notes or a cropped About photo showing exact model, HW revision if displayed and full SW version. Include any known prior custom or service installation. Leave unknown fields unknown. No serial, device dump, connection or mode change is needed.
-2. **Check records only.** Seek FiiO documentation matching that revision and software lineage for application-independent entry and safe exit, compatible restore media and its provenance, version restrictions, affected storage and data loss. Distinguish application restoration from loader replacement. Stop at any mismatch. No such 1.6.0 recovery demonstration was located in the sources above.
-3. **Require evidence of actual recovery.** Look for a repeatable service record or matching spare-unit demonstration with the application already unable to start, ordinary storage unavailable, and no pending retail update. Require independent entry, identified loader and media, preservation of the loader, verification of restored contents, and repeated cold boots to the expected stock version. A healthy-unit enumeration alone leaves this gate open. Do not induce a failure on the owner's device. If the evidence remains incomplete, continue offline only.
+1. Identify the loader shipped with the HW 1.0.0 / SW 1.6.0 lineage from FiiO records or a matching test unit. Establish the repeatable entry and exit conditions when the application fails before ordinary USB storage, and verify usable service transport after enumeration. Determine what remains reachable if the loader itself fails.
+2. Establish the provenance and compatibility of restore media for that lineage, including same-version and downgrade rules. Document which regions the process changes, whether it preserves the installed loader and what user data it affects. The retail IMG fingerprint identifies a file. Service compatibility requires separate evidence.
+3. Obtain a repeatable recovery record from a matching unit with a valid application that fails immediately after handoff, ordinary storage unavailable and no pending retail update. The record must verify restored application contents and loader preservation, then show repeated cold boots into the expected stock version. No public record located in this review met those conditions for HW 1.0.0 / SW 1.6.0.
