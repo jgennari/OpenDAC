@@ -1,6 +1,6 @@
 # Echo Nano audio and music feasibility · HW 1.0.0 / installed SW 1.6.0
 
-**A generated 48 kHz tone is the smallest credible hardware audio milestone. Audible output is still blocked.** Stock provides concrete evidence for I²C1 control, I²S1 transmission and DMA. We still lack verified board power, reset, mute, gain and shutdown behavior. A software volume of zero cannot establish analog silence. Keep [Hello](hello.md) unchanged and audio disabled. [Recovery after a valid application crashes](recovery.md) also remains unresolved.
+**The Nano generated the expected 1 kHz PCM in RAM. Audible output is still blocked.** Stock provides concrete evidence for I²C1 control, I²S1 transmission and DMA. We still lack verified board power, reset, mute, gain and shutdown behavior. A software volume of zero cannot establish analog silence. Keep [Hello](hello.md) unchanged and audio disabled. [Recovery after a valid application crashes](recovery.md) also remains unresolved.
 
 **Music adds an independent storage milestone.** A read-only card reader and streaming PCM WAV player can be developed against synthetic media now. The [desktop player](music.md) decodes entire tracks and depends on host services. Even one second of stereo 16-bit PCM at 48 kHz takes 192,000 bytes. The [split SRAM domains](standalone.md) and unknown loader reservations rule out using the desktop memory budget. The shared UI and [signal generator](audio.md) are reusable.
 
@@ -13,6 +13,21 @@ Run `PYTHON=target/board-venv/bin/python ./scripts/pcm.sh` to build and check th
 - **HASH** should read `D37C3869`. Starting at `811C9DC5`, XOR each successive left and right sample as an unsigned 16-bit word, then multiply by 16777619 modulo 2³². The native and emulated builds must agree.
 - **MAX** reports the largest observed core-cycle count around one fill, including timer overhead and excluding the hash and display. The timer stops after each fill. OVERFLOW invalidates the measurement. At a verified core frequency of F Hz the budget for 10 ms is F/100 cycles. The core frequency at Loader handoff remains unmeasured.
 - The verifier supplies synthetic counts with a peak of 321000 to test maximum selection. This number is not a performance estimate. It checks OLED traffic and rejects unexpected peripheral accesses. A successful bench result only covers PCM generation for this workload. Real-time delivery also depends on DMA, clocks and concurrent work.
+
+**HW 1.0.0 bench result, 2026-12-16.** On USB power, the primary image `4909a1a7d31112a0e5e050428d3f5641f973372adbc656c71a264efb67ea01bc` displayed MAX 74,014 and HASH `D37C3869`. Both slots matched their expected images on readback. With the [assumed 96 MHz clock](menu.md#timing-and-display), that is 0.771 ms, or 7.71% of the 10 ms refill period. This is the maximum of four fills on one run. It excludes output, mixing, UI and storage.
+
+## Loader clock and pin snapshot
+
+Run `PYTHON=target/board-venv/bin/python ./scripts/snapshot.sh` for the offline check. The [snapshot image](../board/src/bin/hello/snapshot.rs) reads 15 configuration and GPIO words once before the Hello OLED setup. It does not change clocks, reset lines or audio pins, access the I²C controller, or send a codec command. Installation still replaces the primary application. Read each row from left to right in the wheel-left orientation. Values are low 16 bits unless specified.
+
+| Row | First | Second | Third | Fourth |
+|---|---|---|---|---|
+| 1 | APLL_CON0 | APLL_CON1 | APLL_CON2 high | APLL_CON2 low |
+| 2 | MODE | CLKSEL0 | CLKSEL1 | CLKGATE8 |
+| 3 | GPIO1A mux | GPIO2A mux | GPIO2B mux | IOMUX_CON |
+| 4 | GPIO2 latch | GPIO2 direction | GPIO2 pad levels | SOFTRST1 |
+
+Use the RKNanoD TRM §§3.7 and 4 with the [bus trace](audio-bus.md) and [GPIO sequence](audio-sequence.md). The register values describe the configured clock path at this boot. They cannot measure oscillator accuracy, determine the electrical function of a net or prove codec power.
 
 ## Evidence and reproduction
 

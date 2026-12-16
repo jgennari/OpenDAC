@@ -2,9 +2,9 @@
 set -eu
 cd "$(dirname "$0")/../.."
 features=
-if [ "${1:-}" = --pcm ]; then
-    features=pcm
-    export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/pcm"
+if [ "${1:-}" = --pcm ] || [ "${1:-}" = --snapshot ]; then
+    features=${1#--}
+    export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/$features"
     export CARGO_PROFILE_RELEASE_OPT_LEVEL=s CARGO_PROFILE_RELEASE_LTO=true
 fi
 expected=$(cargo run --locked --quiet --release -p echolab-board --bin hello --features "$features")

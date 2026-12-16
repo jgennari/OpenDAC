@@ -9,5 +9,6 @@ echolab = { path = ".." }
 
 [features]
 pcm = []
+snapshot = []
 rocker = []
 probe = ["rocker"]

@@ -197,7 +197,29 @@ class PcmRegisters(Registers):
         super().access(cpu, kind, address, size, value, user)
 
 
-def emulate(code, reset, idle, fault, frame, ack, pcm=False):
+class SnapshotRegisters(Registers):
+    def __init__(self, ack):
+        super().__init__(ack)
+        self.reads = [
+            (0x40180000, 0x4064), (0x40180004, 0x1442), (0x40180008, 0x01234567),
+            (0x40180010, 0x11), (0x40180014, 0x331), (0x40180018, 0x100),
+            (0x401800a0, 0x10), (0x50010020, 0xabc1), (0x50010040, 0xabc2),
+            (0x50010044, 0xabc3), (0x500100bc, 0xabc4), (0x50030000, 0x40),
+            (0x50030004, 0x60), (0x50030050, 0xff4b), (0x401800c4, 0x800),
+        ]
+
+    def access(self, cpu, kind, address, size, value, user):
+        if self.reads and VTOR in self.values:
+            expected, word = self.reads.pop(0)
+            check(kind == UC_MEM_READ and size == 4 and address == expected
+                  and cpu.reg_read(UC_ARM_REG_PRIMASK) == 1,
+                  f"unexpected snapshot access {address:#x}")
+            cpu.mem_write(address, struct.pack("<I", word))
+            return
+        super().access(cpu, kind, address, size, value, user)
+
+
+def emulate(code, reset, idle, fault, frame, ack, pcm=False, snapshot=False):
     cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
     cpu.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M3)
     cpu.mem_map(IMAGE, (len(code) + PAGE - 1) // PAGE * PAGE, UC_PROT_READ | UC_PROT_EXEC)
@@ -205,7 +227,12 @@ def emulate(code, reset, idle, fault, frame, ack, pcm=False):
     cpu.mem_map(TOP - PAGE, PAGE, UC_PROT_READ | UC_PROT_WRITE)
     for address in (DATA, MUX, VTOR):
         cpu.mem_map(address & -PAGE, PAGE, UC_PROT_READ | UC_PROT_WRITE)
-    io = PcmRegisters(ack) if pcm else Registers(ack)
+    if snapshot:
+        for base in (0x40180000, 0x50030000):
+            cpu.mem_map(base, PAGE, UC_PROT_READ)
+        io = SnapshotRegisters(ack)
+    else:
+        io = PcmRegisters(ack) if pcm else Registers(ack)
     cpu.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, io.access,
                  begin=IMAGE + len(code), end=0xFFFFFFFF)
     cpu.reg_write(UC_ARM_REG_SP, TOP)
@@ -239,7 +266,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("elf", type=Path)
     parser.add_argument("expected", type=bytes.fromhex, help="host hello frame in hex")
-    parser.add_argument("--pcm", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--pcm", action="store_true")
+    mode.add_argument("--snapshot", action="store_true")
     parser.add_argument("--trace", action="store_true", help="print each MMIO store in order")
     args = parser.parse_args()
     check(len(args.expected) == 512, "need a 512-byte host frame")
@@ -247,7 +276,7 @@ def main():
         image = inspect(ELFFile(file))
     print(f"Cortex-M3 RX {len(image[0])} bytes, SP {TOP:#010x}, Reset {image[1]:#010x}")
     for ack in (True, False):
-        writes = emulate(*image, args.expected, ack, args.pcm)
+        writes = emulate(*image, args.expected, ack, args.pcm, args.snapshot)
         if args.trace:
             for address, value in writes:
                 print(f"{address:#010x} <- {value:#010x}")

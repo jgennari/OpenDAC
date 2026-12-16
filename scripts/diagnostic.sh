@@ -2,10 +2,10 @@
 # Build, emulate and verify a local candidate without contacting any USB device.
 set -eu
 cd "$(dirname "$0")/.."
-profile=${1:?expected hello, menu, rocker, probe or pcm}
+profile=${1:?expected hello, menu, rocker, probe, pcm or snapshot}
 shift
 case "$profile" in
-    hello|menu|rocker|probe|pcm) ;;
+    hello|menu|rocker|probe|pcm|snapshot) ;;
     *) exit 2 ;;
 esac
 export PYTHONDONTWRITEBYTECODE=1
@@ -18,9 +18,9 @@ if [ "$#" -eq 1 ]; then
     "$PYTHON" board/recovery/factory.py "$1"
 fi
 target=${CARGO_TARGET_DIR:-target}
-if [ "$profile" = pcm ]; then
-    ./board/hello/check.sh --pcm
-    elf="$target/pcm/thumbv7m-none-eabi/release/hello"
+if [ "$profile" = pcm ] || [ "$profile" = snapshot ]; then
+    ./board/hello/check.sh "--$profile"
+    elf="$target/$profile/thumbv7m-none-eabi/release/hello"
 elif [ "$profile" = rocker ] || [ "$profile" = probe ]; then
     ./board/menu/check.sh "--$profile"
     elf="$target/$profile/thumbv7m-none-eabi/release/menu"

@@ -1,14 +1,20 @@
 #![cfg_attr(target_os = "none", no_std)]
 #![cfg_attr(target_os = "none", no_main)]
 
-#[cfg(feature = "pcm")]
+#[cfg(feature = "snapshot")]
+#[path = "hello/snapshot.rs"]
+mod snapshot;
+
+#[cfg(all(feature = "pcm", not(feature = "snapshot")))]
 #[path = "hello/pcm.rs"]
 mod pcm;
 
 fn screen() -> echolab::ui::Framebuffer {
-    #[cfg(feature = "pcm")]
+    #[cfg(feature = "snapshot")]
+    return snapshot::frame();
+    #[cfg(all(feature = "pcm", not(feature = "snapshot")))]
     return pcm::frame();
-    #[cfg(not(feature = "pcm"))]
+    #[cfg(not(any(feature = "pcm", feature = "snapshot")))]
     echolab::ui::Framebuffer::hello()
 }
 

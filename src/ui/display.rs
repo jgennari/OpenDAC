@@ -38,6 +38,19 @@ impl Framebuffer {
         frame
     }
 
+    /// Four rows of four hexadecimal words, read left to right.
+    pub fn register_snapshot(words: [u16; 16]) -> Self {
+        let mut frame = Self::default();
+        for (i, word) in words.iter().enumerate() {
+            let mut digits = [0; 4];
+            for (j, digit) in digits.iter_mut().enumerate() {
+                *digit = b"0123456789ABCDEF"[usize::from((word >> (12 - 4 * j)) & 15)];
+            }
+            frame.text(4 + i % 4 * 32, i / 4 * 8, &digits, 1, true);
+        }
+        frame
+    }
+
     /// Silent benchmark result, with a checksum over all four stereo blocks.
     pub fn pcm_bench(cycles: Option<u32>, hash: u32) -> Self {
         let mut frame = Self::default();

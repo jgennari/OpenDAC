@@ -10,3 +10,5 @@ cargo clippy --locked --release --target thumbv7m-none-eabi \
     -p echolab-board --bin menu --features probe -- -D warnings
 cargo clippy --locked --release --target thumbv7m-none-eabi \
     -p echolab-board --bin hello --features pcm -- -D warnings
+cargo clippy --locked --release --target thumbv7m-none-eabi \
+    -p echolab-board --bin hello --features snapshot -- -D warnings
