@@ -1,6 +1,6 @@
 # Echo Nano DAC control bus · HW 1.0 / stock SW 1.6.0
 
-Stock selects **I²C1C on GPIO2.13/SCL and GPIO2.12/SDA**, at **7-bit address `0x33`**. The firmware and register map point to a **CS43131**. Expected ID bytes are `43 13 1x`. The local references contain no returned ID, measured SCL rate, or verified reset-ready state at EchoLab entry. An ID-only hardware probe remains blocked on that starting state and the electrical checks below.
+Stock selects **I²C1C on GPIO2.13/SCL and GPIO2.12/SDA**, at **7-bit address `0x33`**. EchoLab [read the CS43131 ID](#three-byte-identification) over these pins using software I²C after the brief GPIO sequence. The SCL rate, electrical roles of the control pins and analog output state remain unverified.
 
 ## Pinmux and clocks
 
@@ -63,6 +63,10 @@ Run `PYTHON=target/board-venv/bin/python ./scripts/wake.sh` for offline verifica
 The [ID diagnostic](../board/src/bin/hello/ack/id.rs) repeats the brief pin test and substitutes three reads for the single address attempt. For each index 0, 1 and 2, send `66 01 00 index 01` then STOP. Start a new transaction with `67`, read one byte and send master NACK followed by STOP. The four bytes after the write address are a 24-bit register pointer and a control byte. No register payload follows. Each START requires idle pads and every transmitted byte must be acknowledged. A failure discards partial results. The physical jack must stay disconnected.
 
 The [CS43131 datasheet](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf#page=113), §§4.13 and 7.1, gives a 20-bit identification field. The display shows all three raw bytes and checks `43 13 1x` with the reserved nibble ignored. Run `PYTHON=target/board-venv/bin/python ./scripts/dacid.sh` for the offline check. This GPIO path does not rely on the stock I²C controller or its interrupt handler.
+
+**Hardware result, 2026-12-16.** The owner reported `43 13 10` and `CS43131` on the USB-powered HW 1.0.0 Nano. The three reads identify the device at `0x33` as `0x43131`. The primary image (`9e98e68`, SHA-256 `05b593d22eec7b4a36a52ea998c416a1f1049cd93ff75347e25982ef42a67d0f`) and unchanged stock secondary passed readback. This test sent no configuration data and did not exercise playback.
+
+Next, compare the power register (`0x020000`) with the [offline driver's](../board/src/codec.rs) all-down assumption of `FE` and capture the initial channel levels and mute control (`0x090001–0x090003`) using selector reads only. Treat any unexpected power state as a reason to stop before configuration. Register values alone cannot establish board-level output isolation.
 
 ## ID-only probe boundary
 

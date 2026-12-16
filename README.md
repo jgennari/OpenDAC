@@ -59,7 +59,7 @@ Our test player is an **Echo Nano HW 1.0.0** originally running **SW 1.6.0**. A 
 | Wheel navigation | Scroll, click and hold | One row per detent, click to enter, hold to return |
 | [Rocker](docs/adc.md#corrected-menu-on-hardware) | `[` and `]` | Left moves up, right moves down. Both step through presets. |
 | Tone editor | Live playback and WAV export | Frequency adjustment verified on screen |
-| Music and test signals | Playable | Audio output and card access still under development |
+| Music and test signals | Playable | [CS43131 identified on hardware](docs/audio-bus.md#three-byte-identification). Audio output and card access still under development. |
 | Power | Simulated screen timeout | [Power policy tested offline](docs/power.md#power-sprint), battery life and shutdown unverified |
 
 > [!WARNING]
