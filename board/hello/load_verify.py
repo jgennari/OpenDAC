@@ -67,7 +67,10 @@ def load_cases():
         ("jack config", 14, jack_check + ((0x0D0000, 4),) + stopped, (), {}, None),
         ("unstable", 0xE6, ready + ((0x0D0001, 0x20), (0x0D0001, 0x40)) + stopped, (), {}, None),
         ("both bits", 0xEB, ready + ((0x0D0001, 0x40), (0x0D0001, 0x60)) + stopped, (), {}, None),
-        ("no jack", 0xC0, configured + ((0x0D0001, 0),) + ready[len(configured)+1:]
+        ("HW 1.0.0 JACK 20 20 20", 0xD5, configured + ((0x0D0001, 0x20),)
+         + ready[len(configured)+1:] + ((0x0D0001, 0x20), (0x0D0001, 0x20))
+         + stopped, (), {}, None),
+        ("neither jack bit", 0xC0, configured + ((0x0D0001, 0),) + ready[len(configured)+1:]
          + ((0x0D0001, 0), (0x0D0001, 0)) + stopped, (), {}, None),
         ("clock settles", 0, configured + ((0x0D0001, 0),) + measured[len(configured)+1:]
          + stop_active, result, {}, None),
