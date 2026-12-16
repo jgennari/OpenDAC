@@ -8,6 +8,8 @@ The primary slot at commit `b08aa22` matched SHA-256 `219ace0e1a672410c647c76652
 
 The revised build rotates the framebuffer 180° before every transfer, leaving the OLED configuration alone. With the wheel on the left and buttons up, the same physical wheel rotation now moves the exposed edge the opposite way, so the decoder keeps its sign. The menu uses two edges per detent. The host verifier rotates its expected pixels separately and reverses the wheel during a transfer.
 
+On 2026-12-16 the revised primary slot at `addc5e9` matched SHA-256 `67af01ec765579d3c8ce39eb536007ceb3dcf96328ea92165f9b2189288db011` and the secondary still matched stock. The owner confirmed upright text with wheel left and buttons up. One detent down moved from Sine Tone to Note to Hz and one up returned. Click entered the editor, turning adjusted the displayed frequency and a hold returned home. The device was USB-powered throughout. This test covered slow detents and reversal, leaving fast rotation, timeout behavior and battery operation to measure separately.
+
 ## Inputs
 
 The candidate reads one GPIO2 external port snapshot per poll. It relies on inherited pin mux, direction and pulls. It never writes GPIO2, including the possible display reset on .15 and the possible power latch on .6. See the [1.6.0 board map](board-map.md) for the evidence and the [controls model](controls.md) for gesture handling.
@@ -15,10 +17,10 @@ The candidate reads one GPIO2 external port snapshot per poll. It relies on inhe
 | GPIO2 | Assumed meaning | Effect |
 | --- | --- | --- |
 | .14 and .15 | Wheel A and B | Each pair of successive edges in 00 → 01 → 11 → 10 → 00 advances one step. Reverse moves back. |
-| .5 high | Top Power press | Short release selects. Holding for a nominal 550 ms goes back once. Rotation during a press consumes the click. |
+| .5 high | Wheel press | Short release selects. Holding for a nominal 550 ms goes back once. Rotation during a press consumes the click. |
 | .1 low | Possible side Play key | Release sends Play. This can wake a blank screen. Playback requests have no audio backend. |
 
-Logical gestures are EchoLab choices. Physical key identity, wheel direction and steps per detent still need confirmation. A logical Back cannot override a hardware power hold. Each key must first appear released continuously for a nominal 10 ms, so a boot press cannot select on release. The decoder then debounces both edges for 10 ms. The wheel works independently of this startup gate.
+Logical gestures are EchoLab choices. The side Play assignment and the precise hold threshold still need confirmation. A logical Back cannot override a hardware power hold. Each key must first appear released continuously for a nominal 10 ms, so a boot press cannot select on release. The decoder then debounces both edges for 10 ms. The wheel works independently of this startup gate.
 
 ## Timing and display
 

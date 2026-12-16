@@ -4,7 +4,7 @@ Rust audio tools and firmware experiments for the FiiO Snowsky Echo Nano.
 
 Our target is the Echo Nano with hardware 1.0.0 and software 1.6.0, confirmed on the player’s About screen.
 
-The desktop simulator and the standalone Cortex-M3 startup share one Rust library. The Nano ran the standalone Hello screen and returned to stock USB storage after restoration. The [interactive menu](docs/menu.md) ran on hardware with wheel selection, pitch adjustment and hold to return. Hardware music playback and test signals are still in development.
+The desktop simulator and the standalone Cortex-M3 startup share one Rust library. The Nano ran the standalone Hello screen and returned to stock USB storage after restoration. The [interactive menu](docs/menu.md) ran on hardware with one row per detent, wheel click to select, pitch adjustment and hold to return. Hardware music playback and test signals are still in development.
 
 ![EchoLab simulator showing the logarithmic sweep tool](docs/simulator.png)
 
@@ -42,6 +42,8 @@ The original sine oscillator renders signed 16-bit mono samples at 48 kHz, with 
 
 ## What runs offline
 
+The [embedded audio tests](docs/audio-hardware.md#embedded-software-checks) feed generated signals and fragmented WAV data into a mock stereo output. Hardware storage and analog output remain untested.
+
 The [wheel and button decoder](docs/controls.md) converts simulated pin samples into menu events. The [OLED driver](docs/oled.md) sends those screens to a test transport for both page mappings found in 1.6.0. Run `cargo test -p echolab-board --test navigation` to check that scrolling, selecting and holding Back restores the same pixels.
 
 The [1.6.0 board map](docs/board-map.md) traces GPIO2.15 to both the rotation sampler and a display startup pulse. Keep physical pin control disabled until the overlap is understood. The power button wiring and display profile also remain open. Battery savings have not been measured.
@@ -52,7 +54,7 @@ The [1.6.0 board map](docs/board-map.md) traces GPIO2.15 to both the rotation sa
 
 ## Recovery status
 
-After the Hello test, the primary slot was restored from backup and both slots matched stock. The secondary slot was never written. See the [recovery evidence and read-only stock image checker](docs/recovery.md) for the known 1.6.0 and 3.0.0 files and the unresolved loader questions.
+After the Hello and interactive menu tests, the primary slot was restored from backup and both slots matched stock. The secondary slot was never written. See the [recovery evidence and read-only stock image checker](docs/recovery.md) for the known 1.6.0 and 3.0.0 files and the unresolved loader questions.
 
 ## Development
 

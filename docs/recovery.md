@@ -16,6 +16,12 @@ On 2026-12-16 the Nano reappeared as `2207:262d` after the Hello test. The reque
 
 Before restarting, both 11 MiB readbacks matched the original digest above. The first reset returned to Loader. After a second reset the Mac mounted both the 262.1 MB ECHO NANO volume and 127.9 GB card. The owner confirmed the stock menu, then powered off and back on using the battery and confirmed 1.6.0 in About. No retail update was involved. This demonstrates one recovery from a running application without USB or normal shutdown. It does not prove automatic fallback, survival of a damaged loader or recovery from arbitrary early crashes.
 
+## Recovery after the interactive menu
+
+The owner reached Loader again from both [menu builds](menu.md#bench-calibration). With wheel left and buttons up, the physical key used for Loader was the **right end of the rocker**, farther from the wheel. Use this physical description when coordinating the test. The silent menu does not read the rocker ADC.
+
+Before restoring, the primary slot matched the calibrated menu and the secondary matched the original backup. After writing only the primary slot, both full 11 MiB readbacks matched the original SHA-256. The first USB reset returned to Loader and the second brought back both stock USB volumes. Both were ejected without forcing unmount.
+
 ## Recovery evidence
 
 | Evidence | Implication for this unit |
