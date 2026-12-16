@@ -414,3 +414,16 @@ fn music_oled_distinguishes_entries_and_status_and_honors_sleep() {
     ui.input(Play);
     assert_eq!(ui.transport(), Some(Transport::Finished));
 }
+
+#[test]
+fn rocker_navigates_home_without_retuning() {
+    let mut ui = Ui::default();
+    assert_eq!(ui.rocker_event(Next), Rotate(1));
+    ui.input(ui.rocker_event(Next));
+    assert_eq!(ui.tool(), Tool::Notes);
+    ui.input(ui.rocker_event(Previous));
+    assert_eq!(ui.tool(), Tool::Tone);
+    assert_eq!(ui.hz(), 440);
+    ui.input(Select);
+    assert_eq!(ui.rocker_event(Next), Next);
+}

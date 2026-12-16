@@ -16,6 +16,10 @@ The [NaniteCFW power patch for 3.0.0](https://github.com/maaraneasi/nanitecfw/bl
 
 **Click remains unresolved.** [FiiO’s quick-start guide, PDF pp. 2–3](https://fiio-instruction.fiio.net/%E5%BF%AB%E9%80%9F%E5%85%A5%E9%97%A8/2026/ECHO%20NANO.pdf#page=2) labels the top press as Power, the ring as Volume and the side Play/Pause key as confirmation and long-press return. It specifies a three-second power hold. The [FAQ](https://www.fiio.com/newsinfo/1132454.html) also describes a ten-second forced restart. Neither source establishes an independent wheel switch. Leave button pins, polarity, possible ADC thresholds and power handling unassigned until traced. A logical Back cannot cancel a hardware power hold. A future adapter should ignore a startup press until stable release.
 
+## Rocker bench check
+
+With wheel left and buttons above, the stock list moved up with the left end and down with the right. The right end also triggered Loader during forced restart. The [simulator](../sim/README.md) follows the observed list order and assumes screen-relative navigation on rotation. The hardware menu has no ADC driver yet, so rocker input there remains untested.
+
 ## EchoLab behavior
 
 - Supply normalized buttons (`true` means down) and use `Inputs::with_gpio2` with one coherent snapshot. The first sample seeds A/B. The [hardware menu](menu.md) counts two edges per detent. In the default four-edge model a net cycle `00 → 01 → 11 → 10 → 00` yields `Rotate(1)`, reverse yields `Rotate(-1)`. Reversals unwind partial travel. A two-bit jump discards it. Validate direction, count per detent and fastest edge spacing against captures before relying on this mapping.

@@ -53,6 +53,14 @@ impl Orientation {
         }
     }
 
+    // Chassis-local order. Keep Previous on the viewer's left after rotation.
+    fn rocker(self) -> [Control; 2] {
+        match self {
+            Self::WheelLeft => [Control::Next, Control::Previous],
+            Self::WheelRight => [Control::Previous, Control::Next],
+        }
+    }
+
     pub fn hit(self, x: f32, y: f32) -> Option<Control> {
         let [sx, sy, w, h] = SAVE;
         if (sx..sx + w).contains(&x) && (sy..sy + h).contains(&y) {
@@ -64,8 +72,8 @@ impl Orientation {
         }
         if (BOTTOM - 14. ..BOTTOM + 32.).contains(&y) {
             return match (x - LEFT) / MM {
-                41.0..50.0 => Some(Control::Previous),
-                50.0..59.0 => Some(Control::Next),
+                41.0..50.0 => Some(self.rocker()[0]),
+                50.0..59.0 => Some(self.rocker()[1]),
                 60.0..68.5 => Some(Control::Play),
                 _ => None,
             };
@@ -248,8 +256,8 @@ mod tests {
                 let (x, y) = orientation.point((x, y));
                 orientation.hit(x, y)
             };
-            assert_eq!(hit(608., 368.), Some(Control::Previous));
-            assert_eq!(hit(704., 329.), Some(Control::Next));
+            assert_eq!(hit(608., 368.), Some(orientation.rocker()[0]));
+            assert_eq!(hit(704., 329.), Some(orientation.rocker()[1]));
             assert_eq!(hit(770., 349.), None);
             assert_eq!(hit(827., 334.), Some(Control::Play));
             for x in [608., 704., 827.] {
@@ -284,8 +292,8 @@ mod tests {
             let mut rest = Canvas::new(1, orientation);
             rest.buttons(None);
             for (key, x) in [
-                (Control::Previous, 608.),
-                (Control::Next, 704.),
+                (orientation.rocker()[0], 608.),
+                (orientation.rocker()[1], 704.),
                 (Control::Play, 827.),
             ] {
                 let mut down = Canvas::new(1, orientation);

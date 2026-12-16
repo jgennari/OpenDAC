@@ -97,6 +97,7 @@ impl<S: Sound, M: MusicOutput> Instrument<S, M> {
         if let Event::Rotate(n) = event {
             self.steps = self.steps.wrapping_add(n);
         }
+        let event = self.ui.rocker_event(event);
         let tuning = self.ui.tunes_in_place(event);
         self.ui.input(event);
         if tuning {
@@ -583,8 +584,8 @@ mod tests {
         for (left, right, event) in [
             ((293., 55.), (827., 349.), Event::Play),
             ((998., 412.), (998., 412.), Event::Export),
-            ((512., 55.), (608., 349.), Event::Previous),
-            ((416., 55.), (704., 349.), Event::Next),
+            ((416., 55.), (608., 349.), Event::Previous),
+            ((512., 55.), (704., 349.), Event::Next),
             ((113., 202.), panel::CENTER, Event::Select),
         ] {
             for (orientation, pos) in [

@@ -3,9 +3,10 @@ use std::f32::consts::TAU;
 
 impl Canvas {
     pub(super) fn buttons(&mut self, pressed: Option<Control>) {
+        let [first, second] = self.orientation.rocker();
         let travel = |key| if pressed == Some(key) { 0.65 } else { 0. };
         for (x, w, l, r) in [
-            (42., 16., travel(Control::Previous), travel(Control::Next)),
+            (42., 16., travel(first), travel(second)),
             (61., 6.5, travel(Control::Play), travel(Control::Play)),
         ] {
             let profile = |inset: f32| {
@@ -53,12 +54,16 @@ impl Canvas {
             }
         }
         for (x, key, sign) in [
-            (46., Control::Previous, -1.),
-            (54., Control::Next, 1.),
+            (46., first, -1.),
+            (54., second, 1.),
             (64.25, Control::Play, 1.),
         ] {
             // Keep the symbols readable as their physical positions rotate.
-            let sign = sign * self.transform.sx.signum();
+            let sign = if key == Control::Play {
+                self.transform.sx.signum()
+            } else {
+                sign
+            };
             let y = CASE_HEIGHT + 0.75 - travel(key) * 0.7;
             for (d, ink) in [(0.07, 0x686971), (0., 0x111217)] {
                 let d = d * self.transform.sy.signum();

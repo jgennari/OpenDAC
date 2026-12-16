@@ -142,6 +142,16 @@ impl Default for Ui {
 }
 
 impl Ui {
+    /// Translate a physical rocker press on the home list into navigation.
+    /// Direct preset and track commands remain available to other callers.
+    pub fn rocker_event(&self, event: Event) -> Event {
+        match (self.page, event) {
+            (Page::Home, Event::Previous) => Event::Rotate(-1),
+            (Page::Home, Event::Next) => Event::Rotate(1),
+            _ => event,
+        }
+    }
+
     /// The selected sine tone frequency, in whole Hz.
     pub fn hz(&self) -> u32 {
         self.hz

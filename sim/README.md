@@ -4,14 +4,14 @@ Run from the repository root on macOS with `cargo run --locked -p echolab-sim`. 
 
 The simulator opens on **Sine Tone** at 440 Hz. It starts silent. Set the Mac output volume low before playing. Click the wheel to enter, press Next for 1 kHz, then press Space to start a continuous tone. Turn the wheel to retune it. Press Space again to stop. Press W to save the selected signal.
 
-The player starts with the wheel on the left and buttons above. Press **R** to switch to the wheel on the right and buttons below. From left to right, the buttons are Play/Pause, Next and Previous with the wheel on the left, or Previous, Next and Play/Pause with the wheel on the right. The OLED and desktop shortcuts stay upright. Rotation preserves playback, selection and sleep state. Drag down to advance and up to go back through a list in either orientation.
+The player starts with the wheel on the left and buttons above. Press **R** to switch to the wheel on the right and buttons below. From left to right, the buttons are Play/Pause, Previous and Next with the wheel on the left, or Previous, Next and Play/Pause with the wheel on the right. The OLED and desktop shortcuts stay upright. Rotation preserves playback, selection and sleep state. Drag down to advance and up to go back through a list in either orientation.
 
 | Action | Mouse or trackpad | Keyboard |
 |---|---|---|
 | Turn | Scroll over the wheel or drag it vertically | Up / Left for previous, Down / Right for next |
 | Select | Click the wheel | Return |
 | Back | Hold the wheel for 550 ms | Hold Return, press Esc or press Backspace |
-| Previous / next | Rocker end farther from / closer to the wheel | `[` / `]` |
+| Previous / next | Left / right end of the rocker | `[` / `]` |
 | Play / Pause or Stop on macOS | Short button near the wheel | Space |
 | Save WAV | Save WAV below the player | W |
 
@@ -35,7 +35,7 @@ Turn to browse, click to open a folder or inspect a track, then use Space to pla
 - **Stereo Check** offers left only, right only, both in phase and right inverted. All use a 1 kHz sine.
 - **Screen Timeout** defaults to Always On. Turn to choose 15, 30 or 60 seconds. Click to return. The first input after blanking only wakes the display.
 
-On Noise, Sweep and Stereo Check, turn or use Previous / Next to choose a signal. Click to return home. On all other tools Previous / Next changes the shared frequency preset. Back keeps the selected tool highlighted. Settings last for the current session.
+On the home list, left moves up and right moves down. On Noise, Sweep and Stereo Check, turn or use Previous / Next to choose a signal. Click to return home. On all other tools Previous / Next changes the shared frequency preset. Back keeps the selected tool highlighted. Settings last for the current session.
 
 ## Playback on macOS
 
