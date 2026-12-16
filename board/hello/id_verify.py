@@ -175,6 +175,8 @@ def verify(image, host, state=False):
     if state:
         normal += (0xFE, 0x00, 0xFF, 0x81)
         cases = [
+            (0, "HW 1.0.0 wake snapshot", (0x43, 0x13, 0x10, 0xFE, 0x78, 0x78, 0xA8),
+             None, None, {}),
             (0, "state", normal, None, None, {}),
             (0, "state with unexpected power", (0x43, 0x13, 0x10, 0x15, 0xA5, 0x5A, 0x3C),
              None, None, initial),

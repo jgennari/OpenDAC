@@ -79,6 +79,10 @@ Run `PYTHON=target/board-venv/bin/python ./scripts/dacstate.sh` offline. The sep
 
 Compare PWR with the [offline driver's](../board/src/codec.rs) all-down assumption of `FE`. The screen reports all four bytes even for unexpected power values. A failed transfer replaces the entire snapshot with a status message. Investigate unexpected power before configuration. Register values alone cannot establish board-level output isolation or physical left/right routing.
 
+**Hardware result, 2026-12-16.** On USB-powered HW 1.0.0 the owner observed `FE 78 78 A8` in PWR, B, A, CTL order. Primary `e6c4390` (SHA-256 `e7b9c36ea837bfd45f7e00f966c0175b623ffed6cd123a84deac76588d5f8359`) and the untouched stock secondary passed readback. All four bytes match the documented defaults. The [power register](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf#page=115) has all seven power-down bits set, including headphone output. Both [PCM levels](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf#page=128) are −60 dB. [Control](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf#page=129) enables soft ramp and independent automatic mute with both manual mute bits clear. This is one snapshot during the wake sequence. It cannot establish whether the pin controls reset or power.
+
+The next proposed test requires a fresh matching ID and baseline, then sets only the two manual mute bits (`A8` to `AB`) and checks all four registers again. Leave power, levels and audio clocks unchanged. This would be the first configuration write. Readback would test the control port only.
+
 ## ID-only probe boundary
 
 - **Compare three independently completed reads.** Use selectors `01 00 00 01`, `01 00 01 01` and `01 00 02 01` for registers `0x010000–0x010002`. The existing mock expects `43`, `13`, and `10` masked by `f0`, equivalent to the 20-bit ID `0x43131`. The two older IMG names under `target/ref` include `HIFIDAC43131`. The installed 1.6.0 [register usage](codec.md#what-the-registers-establish) independently supports that identification. [Mock ID check](../board/src/codec.rs#L146).
