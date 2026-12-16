@@ -11,6 +11,7 @@ echolab = { path = ".." }
 ack = []
 wake = ["ack"]
 dacid = ["wake"]
+dacstate = ["dacid"]
 pcm = []
 snapshot = []
 rocker = []

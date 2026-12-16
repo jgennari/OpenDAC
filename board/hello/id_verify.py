@@ -1,4 +1,4 @@
-"""Verify the DAC ID transactions, wake cleanup, and OLED report in Unicorn."""
+"""Verify DAC ID and state transactions, wake cleanup, and OLED reports in Unicorn."""
 
 from dataclasses import dataclass, field
 import struct
@@ -12,6 +12,8 @@ from wake_verify import (
 LINES = SCL | SDA
 DELAY = 256
 CLOCK_POLLS = 1024
+ID_SELECTORS = (0x010000, 0x010001, 0x010002)
+STATE_SELECTORS = ID_SELECTORS + (0x020000, 0x090001, 0x090002, 0x090003)
 
 
 @dataclass
@@ -26,13 +28,14 @@ class Edge:
     release_checked: bool = False
 
 
-def waveform(data, nack, fault):
+def waveform(data, nack, fault, selectors=ID_SELECTORS):
     """Encode the expected open-drain edges and the codec response at each clock."""
     edges = [Edge(0)]
     ack_index = 0
     for selector, byte in enumerate(data):
+        register = selectors[selector]
         transactions = (
-            ((0x66, 0x01, 0x00, selector, 0x01), ()),
+            ((0x66, register >> 16, (register >> 8) & 0xFF, register & 0xFF, 0x01), ()),
             ((0x67,), tuple((byte >> shift) & 1 for shift in range(7, -1, -1)) + (1,)),
         )
         for part, (sent, received) in enumerate(transactions):
@@ -87,9 +90,9 @@ def waveform(data, nack, fault):
 
 
 class IdCodec:
-    def __init__(self, io, data, nack, fault):
+    def __init__(self, io, data, nack, fault, selectors=ID_SELECTORS):
         self.io = io
-        self.edges = waveform(data, nack, fault)
+        self.edges = waveform(data, nack, fault, selectors)
         self.index = 0
         self.since = None
         self.prechecks = set()
@@ -154,7 +157,7 @@ class IdCodec:
         self.since = now
 
     def finish(self):
-        check(self.index == len(self.edges) - 1, "incomplete codec ID waveform")
+        check(self.index == len(self.edges) - 1, "incomplete codec read waveform")
         self.validate_edge()
         edge = self.edges[self.index]
         if edge.idle_fault:
@@ -164,15 +167,27 @@ class IdCodec:
               "codec directions did not restore to their initial values")
 
 
-def verify(image, host):
+def verify(image, host, state=False):
     normal = (0x43, 0x13, 0x1B)
     wrong = (0xA5, 0x5A, 0xCF)
-    cases = [
-        (0, "ID", normal, None, None, {}),
-        (0, "unexpected ID including reserved bits", wrong, None, None,
-         {CODEC_DIR: 0x5BA54AA1, CODEC_DATA: 0xA7558A51, MUTE_DIR: 0xA5A5}),
-    ]
-    for index in range(18):
+    initial = {CODEC_DIR: 0x5BA54AA1, CODEC_DATA: 0xA7558A51, MUTE_DIR: 0xA5A5}
+    selectors = STATE_SELECTORS if state else ID_SELECTORS
+    if state:
+        normal += (0xFE, 0x00, 0xFF, 0x81)
+        cases = [
+            (0, "state", normal, None, None, {}),
+            (0, "state with unexpected power", (0x43, 0x13, 0x10, 0x15, 0xA5, 0x5A, 0x3C),
+             None, None, initial),
+            (10, "unexpected first ID byte", (0x42, 0x13, 0x1B), None, None, {}),
+            (10, "unexpected second ID byte", (0x43, 0x12, 0x1B), None, None, {}),
+            (10, "unexpected ID high nibble", (0x43, 0x13, 0x0B), None, None, {}),
+        ]
+    else:
+        cases = [
+            (0, "ID", normal, None, None, {}),
+            (0, "unexpected ID including reserved bits", wrong, None, None, initial),
+        ]
+    for index in range(6 * len(selectors)):
         cases.append((1, f"NACK on transmitted byte {index + 1}", normal, index, None, {}))
     for code, name, selector, part in (
         (3, "idle SDA", 0, 0),
@@ -184,9 +199,16 @@ def verify(image, host):
     ):
         cases.append((code, name, normal, None, (name, selector, part), {}))
 
-    cases.append((9, "wake cleanup fault after timeout", normal, None, ("timeout", 2, 1), {}))
+    last = len(selectors) - 1
+    if state:
+        cases.extend([
+            (4, "timeout on final read", normal, None, ("timeout", last, 1), {}),
+            (5, "release fault on final read", normal, None, ("release", last, 1), {}),
+        ])
+    cases.append((9, "wake cleanup fault after timeout", normal, None, ("timeout", last, 1), {}))
 
     frames = {}
+    label = "DAC state" if state else "DAC ID"
     reverse_bits = bytes(int(f"{byte:08b}"[::-1], 2) for byte in range(256))
     for status, name, data, nack, fault, initial in cases:
         try:
@@ -196,8 +218,8 @@ def verify(image, host):
                 check(len(frame) == 512, "need a 512-byte host frame")
                 frames[args] = frame[::-1].translate(reverse_bits)
             io = WakeRegisters(initial, probe=0, cleanup_fault=CODEC_DATA if status == 9 else None)
-            io.codec = IdCodec(io, data, nack, fault)
+            io.codec = IdCodec(io, data, nack, fault, selectors)
             emulate(image, frames[args], io)
         except (subprocess.CalledProcessError, ValueError) as error:
             raise ValueError(f"{name} ({status}): {error}") from error
-        print(f"DAC ID {name} ({status}): GPIO sequence and 512 OLED frame bytes verified")
+        print(f"{label} {name} ({status}): GPIO sequence and 512 OLED frame bytes verified")

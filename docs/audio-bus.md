@@ -66,7 +66,18 @@ The [CS43131 datasheet](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf#page
 
 **Hardware result, 2026-12-16.** The owner reported `43 13 10` and `CS43131` on the USB-powered HW 1.0.0 Nano. The three reads identify the device at `0x33` as `0x43131`. The primary image (`9e98e68`, SHA-256 `05b593d22eec7b4a36a52ea998c416a1f1049cd93ff75347e25982ef42a67d0f`) and unchanged stock secondary passed readback. This test sent no configuration data and did not exercise playback.
 
-Next, compare the power register (`0x020000`) with the [offline driver's](../board/src/codec.rs) all-down assumption of `FE` and capture the initial channel levels and mute control (`0x090001–0x090003`) using selector reads only. Treat any unexpected power state as a reason to stop before configuration. Register values alone cannot establish board-level output isolation.
+## Power and mute snapshot
+
+Run `PYTHON=target/board-venv/bin/python ./scripts/dacstate.sh` offline. The separate `dacstate` build uses the same guarded wake and cleanup with the jack empty. It checks all three ID bytes before reading four more registers. A mismatched ID displays OTHER ID and skips those reads. Every access uses a selector and a single-byte read. No configuration payload, audio stream or output-enable command is sent. More reads extend the time GPIO2.2 is high.
+
+| OLED column | Register | Raw value to capture |
+| --- | --- | --- |
+| PWR | `0x020000` | Power control |
+| B | `0x090001` | PCM channel B level |
+| A | `0x090002` | PCM channel A level |
+| CTL | `0x090003` | PCM mute and ramp controls |
+
+Compare PWR with the [offline driver's](../board/src/codec.rs) all-down assumption of `FE`. The screen reports all four bytes even for unexpected power values. A failed transfer replaces the entire snapshot with a status message. Investigate unexpected power before configuration. Register values alone cannot establish board-level output isolation or physical left/right routing.
 
 ## ID-only probe boundary
 

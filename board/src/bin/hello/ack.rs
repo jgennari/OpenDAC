@@ -1,4 +1,4 @@
-//! Address-only GPIO probe for the DAC control bus.
+//! GPIO diagnostics for the DAC control bus.
 use echolab::ui::Framebuffer;
 
 #[cfg(all(feature = "wake", target_os = "none"))]
@@ -9,12 +9,17 @@ mod wake;
 #[path = "ack/id.rs"]
 mod id;
 
+#[cfg(all(target_os = "none", feature = "wake"))]
+type Reading = [u8; if cfg!(feature = "dacstate") { 4 } else { 3 }];
+
 pub fn frame() -> Framebuffer {
     #[cfg(all(target_os = "none", not(feature = "wake")))]
     let frame = Framebuffer::ack_status(target::probe());
     #[cfg(all(target_os = "none", feature = "wake"))]
     let frame = match wake::run() {
-        #[cfg(feature = "dacid")]
+        #[cfg(feature = "dacstate")]
+        Ok(bytes) => Framebuffer::dac_state(bytes),
+        #[cfg(all(feature = "dacid", not(feature = "dacstate")))]
         Ok(bytes) => Framebuffer::dac_id(bytes),
         #[cfg(not(feature = "dacid"))]
         Ok(_) => Framebuffer::ack_status(0),
@@ -24,7 +29,10 @@ pub fn frame() -> Framebuffer {
     let frame = {
         let mut args = std::env::args().skip(1).map(|s| s.parse::<u8>().unwrap());
         let status = args.next().unwrap_or(0);
-        if cfg!(feature = "dacid") && status == 0 {
+        if cfg!(feature = "dacstate") && status == 0 {
+            let mut bytes = args.skip(3);
+            Framebuffer::dac_state([0xfe, 0, 0, 0].map(|default| bytes.next().unwrap_or(default)))
+        } else if cfg!(feature = "dacid") && status == 0 {
             Framebuffer::dac_id([0x43, 0x13, 0x10].map(|default| args.next().unwrap_or(default)))
         } else {
             Framebuffer::ack_status(status)

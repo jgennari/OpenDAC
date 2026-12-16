@@ -22,7 +22,7 @@ fn settle(n: usize) {
     }
 }
 
-pub(super) fn run() -> Result<[u8; 3], u8> {
+pub(super) fn run() -> Result<super::Reading, u8> {
     check_bus()?;
     // Never open a gated bank, change a mux, or take over an output.
     let gate = read(0x4018_00a4) & (1 << 5);
@@ -49,7 +49,7 @@ pub(super) fn run() -> Result<[u8; 3], u8> {
         if levels == TEST {
             #[cfg(feature = "dacid")]
             {
-                status = super::id::read_id();
+                status = super::id::read_registers();
             }
             #[cfg(not(feature = "dacid"))]
             {

@@ -1,4 +1,4 @@
-//! Read the three DAC ID registers over the open-drain control bus.
+//! Read fixed DAC registers over the open-drain control bus.
 use super::target::{
     CONTENTION, DIRECTION, LINES, NACK, PADS, RELEASE_FAULT, SCL, SDA, WRITE_ADDRESS, check_bus,
     delay, drive_low, raise_clock, read,
@@ -41,7 +41,9 @@ fn stop() -> Result<(), u8> {
     raise_clock(SDA)?;
     drive_low(0);
     delay();
-    if read(PADS) & LINES != LINES || read(DIRECTION) & LINES != 0 {
+    let pads = read(PADS);
+    let direction = read(DIRECTION);
+    if pads & LINES != LINES || direction & LINES != 0 {
         return Err(RELEASE_FAULT);
     }
     Ok(())
@@ -63,19 +65,34 @@ fn transaction<T>(transfer: impl FnOnce() -> Result<T, u8>) -> Result<T, u8> {
     result
 }
 
-pub(super) fn read_id() -> Result<[u8; 3], u8> {
-    let mut id = [0; 3];
-    for (index, byte) in id.iter_mut().enumerate() {
-        transaction(|| {
-            for value in [WRITE_ADDRESS, 0x01, 0x00, index as u8, 0x01] {
-                write_byte(value)?;
-            }
-            Ok(())
-        })?;
-        *byte = transaction(|| {
-            write_byte(WRITE_ADDRESS | 1)?;
-            read_byte()
-        })?;
+fn register(page: u8, index: u8) -> Result<u8, u8> {
+    transaction(|| {
+        for value in [WRITE_ADDRESS, page, 0, index, 1] {
+            write_byte(value)?;
+        }
+        Ok(())
+    })?;
+    transaction(|| {
+        write_byte(WRITE_ADDRESS | 1)?;
+        read_byte()
+    })
+}
+
+pub(super) fn read_registers() -> Result<super::Reading, u8> {
+    let id = [register(1, 0)?, register(1, 1)?, register(1, 2)?];
+    #[cfg(not(feature = "dacstate"))]
+    return Ok(id);
+    #[cfg(feature = "dacstate")]
+    {
+        if id[0] != 0x43 || id[1] != 0x13 || id[2] >> 4 != 1 {
+            return Err(10);
+        }
+        // Power, PCM B, PCM A, PCM mute control. No configuration payload.
+        Ok([
+            register(2, 0)?,
+            register(9, 1)?,
+            register(9, 2)?,
+            register(9, 3)?,
+        ])
     }
-    Ok(id)
 }

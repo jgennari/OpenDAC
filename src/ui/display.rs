@@ -59,6 +59,18 @@ impl Framebuffer {
         frame
     }
 
+    /// Raw CS43131 register bytes in bus order. Avoid inferring analog silence.
+    pub fn dac_state(bytes: [u8; 4]) -> Self {
+        let mut frame = Self::default();
+        for (i, label) in [b"PWR", b"B  ", b"A  ", b"CTL"].into_iter().enumerate() {
+            let x = 3 + i * 32;
+            frame.text(x, 2, label, 1, true);
+            let digits = [bytes[i] >> 4, bytes[i] & 15].map(|n| b"0123456789ABCDEF"[n as usize]);
+            frame.text(x, 14, &digits, 2, true);
+        }
+        frame
+    }
+
     /// One address attempt. An ACK alone does not identify the codec.
     pub fn ack_status(status: u8) -> Self {
         let mut frame = Self::default();
@@ -73,12 +85,13 @@ impl Framebuffer {
             7 => b"PIN GUARD",
             8 => b"PIN LEVEL",
             9 => b"RESTORE",
+            10 => b"OTHER ID",
             _ => b"UNKNOWN",
         };
         frame.text(2, 0, b"I2C  0X33", 1, true);
         frame.right_text(0, b"SILENT");
         frame.text(2, 9, label, 2, true);
-        frame.text(2, 25, b"ADDRESS ONLY", 1, true);
+        frame.text(2, 25, b"DAC PROBE", 1, true);
         frame
     }
 
