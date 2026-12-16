@@ -22,6 +22,7 @@ SLOT = 0xB00000
 FACTORY = "20e597ab1d62c50039f6977c7a7ee7aa4e1e2f7a576cba181810cbffbfbf3a45"
 BASE = 0x03050000
 SP = 0x03004000
+PROFILES = ("hello", "menu", "rocker")
 LIMIT = 0x4000
 TABLE = 0x200
 CODE = 0x400
@@ -36,7 +37,7 @@ def require(ok, reason):
 
 
 def vectors(rx):
-    require(VECTORS.size + 2 <= len(rx) <= LIMIT and len(rx) % 2 == 0, "invalid hello size")
+    require(VECTORS.size + 2 <= len(rx) <= LIMIT and len(rx) % 2 == 0, "invalid diagnostic size")
     sp, reset, *handlers = VECTORS.unpack_from(rx)
     require(sp == SP, "unexpected initial SP")
     for index, pointer in enumerate([reset, *handlers], 1):
@@ -87,7 +88,7 @@ def elf_rx(raw):
 
 
 def header(end, profile="hello"):
-    require(profile in ("hello", "menu"), "unknown profile")
+    require(profile in PROFILES, "unknown profile")
     h = bytearray(TABLE)
     # Fixed BCD 2000-01-01, independent of the build clock and any installed date.
     struct.pack_into("<HH", h, 0, 0x2000, 0x0101)
@@ -199,7 +200,7 @@ def main():
     check.add_argument("slot", type=Path)
     check.add_argument("elf", type=Path)
     for cmd in (create, extract, check):
-        cmd.add_argument("--profile", choices=("hello", "menu"), default="hello")
+        cmd.add_argument("--profile", choices=PROFILES, default="hello")
     commands.add_parser("reference")
     args = parser.parse_args()
     try:

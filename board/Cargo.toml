@@ -6,3 +6,6 @@ publish = false
 
 [dependencies]
 echolab = { path = ".." }
+
+[features]
+rocker = []

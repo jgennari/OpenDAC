@@ -20,7 +20,9 @@ IMAGE_SIZE = 16384
 MARKER = 0x03000000
 STACK = 0x03003000
 PAGE = 4096
-TOP = STACK + PAGE
+AUDIO_BYTES = 9600
+CARD_IMAGE_SIZE = 96 * 1024
+CARD_STACK_SIZE = 32 * 1024
 
 
 def check(condition, message):
@@ -28,7 +30,8 @@ def check(condition, message):
         raise SystemExit(f"verification failed: {message}")
 
 
-def inspect(elf):
+def inspect(elf, card=False):
+    limit = CARD_IMAGE_SIZE if card else IMAGE_SIZE
     check(elf.elfclass == 32 and elf.little_endian and elf["e_machine"] == "EM_ARM"
           and elf["e_type"] == "ET_EXEC", "expected little-endian ARM ELF32 executable")
     attributes = elf.get_section_by_name(".ARM.attributes")
@@ -46,13 +49,18 @@ def inspect(elf):
     check(len(loads) == 2, "expected exactly two load segments")
     result, image = loads
     check(result["p_vaddr"] == result["p_paddr"] == MARKER and result["p_flags"] == 6
-          and result["p_memsz"] == 4 and result["p_filesz"] == 0, "result must be one RW NOBITS word")
+          and result["p_memsz"] == (4 + AUDIO_BYTES if card else 4)
+          and result["p_filesz"] == 0, "wrong RW NOBITS size")
+    if card:
+        scratch = elf.get_section_by_name(".scratch")
+        check(scratch and scratch["sh_addr"] == MARKER + 4 and scratch["sh_size"] == AUDIO_BYTES
+              and scratch["sh_type"] == "SHT_NOBITS", "wrong audio workspace")
     check(image["p_vaddr"] == image["p_paddr"] == IMAGE and image["p_flags"] == 5
-          and 8 < image["p_memsz"] == image["p_filesz"] <= IMAGE_SIZE, "invalid RX image")
+          and 8 < image["p_memsz"] == image["p_filesz"] <= limit, "invalid RX image")
     code = image.data()
     check(len(code) == image["p_filesz"], "truncated image")
     sp, reset = struct.unpack_from("<II", code)
-    check(sp == TOP and sp % 8 == 0, "unexpected initial stack pointer")
+    check(sp == STACK + (CARD_STACK_SIZE if card else PAGE) and sp % 8 == 0, "unexpected initial stack pointer")
     symbols = elf.get_section_by_name(".symtab")
     text = elf.get_section_by_name(".text")
     check(symbols is not None and text is not None, "need unstripped .text and .symtab")
@@ -71,40 +79,46 @@ def inspect(elf):
     return code, sp, reset, function("idle") - 1
 
 
-def emulate(code, sp, reset, idle, expected):
+def emulate(code, sp, reset, idle, expected, card=False):
     cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
     cpu.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M3)
-    cpu.mem_map(IMAGE, IMAGE_SIZE, UC_PROT_READ | UC_PROT_EXEC)
+    cpu.mem_map(IMAGE, CARD_IMAGE_SIZE if card else IMAGE_SIZE, UC_PROT_READ | UC_PROT_EXEC)
     cpu.mem_write(IMAGE, code)
-    cpu.mem_map(STACK, PAGE, UC_PROT_READ | UC_PROT_WRITE)
-    cpu.mem_map(MARKER, PAGE, UC_PROT_READ | UC_PROT_WRITE)
-    cpu.mem_write(MARKER, b"\xa5" * 4)
+    cpu.mem_map(STACK, sp - STACK, UC_PROT_READ | UC_PROT_WRITE)
+    writable = PAGE * 3 if card else PAGE
+    cpu.mem_map(MARKER, writable, UC_PROT_READ | UC_PROT_WRITE)
+    cpu.mem_write(MARKER, b"\xa5" * writable)
     cpu.reg_write(UC_ARM_REG_SP, sp)
     writes = []
+    cpu.mem_write(STACK, b"\xa5" * (sp - STACK))
 
     def watch_write(uc, access, address, size, value, data):
-        if STACK <= address and address + size <= TOP:
-            return
         writes.append((address, size, value))
         if len(writes) > 1 or address != MARKER or size != 4:
             uc.emu_stop()
 
-    cpu.hook_add(UC_HOOK_MEM_WRITE, watch_write)
+    # The only writable mappings are the stack and this result region.
+    # Allow scratch writes but reject stores in the unused tail of the last page.
+    cpu.hook_add(UC_HOOK_MEM_WRITE, watch_write, begin=MARKER, end=MARKER + 3)
+    used = 4 + (AUDIO_BYTES if card else 0)
+    cpu.hook_add(UC_HOOK_MEM_WRITE, watch_write, begin=MARKER + used, end=MARKER + writable - 1)
     try:
-        cpu.emu_start(reset, idle, count=500_000)
+        cpu.emu_start(reset, idle, count=20_000_000 if card else 500_000)
     except UcError as error:
         raise SystemExit(f"emulation failed at {cpu.reg_read(UC_ARM_REG_PC):#x}: {error}") from error
     check(writes == [(MARKER, 4, expected)], f"unexpected non-stack writes {writes}")
     check(cpu.reg_read(UC_ARM_REG_PC) == idle, "did not reach idle within instruction budget")
     check(cpu.mem_read(MARKER, 4) == struct.pack("<I", expected), "marker readback mismatch")
+    touched = len(cpu.mem_read(STACK, sp - STACK).lstrip(b"\xa5"))
     print(f"Cortex-M3 OK: RX {len(code)} bytes, SP {sp:#010x}, Reset {reset:#010x}, "
-          f"[{MARKER:#010x}] = {expected:#010x}, reached idle")
+          f"[{MARKER:#010x}] = {expected:#010x}, observed stack use >= {touched} bytes, reached idle")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("elf", type=Path)
     parser.add_argument("expected", type=lambda value: int(value, 0), help="host marker")
+    parser.add_argument("--card", action="store_true", help="use the larger simulated card memory map")
     args = parser.parse_args()
     with args.elf.open("rb") as file:
-        emulate(*inspect(ELFFile(file)), args.expected)
+        emulate(*inspect(ELFFile(file), args.card), args.expected, args.card)

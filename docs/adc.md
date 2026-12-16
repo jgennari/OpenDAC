@@ -1,0 +1,86 @@
+# Silent rocker and Play diagnostic
+
+The `rocker` feature adds channel 1 to the [bench-tested wheel menu](menu.md). It retains the rotated display, two edges per detent, wheel click, hold for Back, and GPIO2.1 Play. The default menu has no ADC accesses. This candidate has only run under emulation. No audio, storage, USB or power management starts.
+
+**Visible check for Play.** With the wheel left and buttons up, start on Sine Tone. Two left rocker taps should wrap through Screen Timeout to Music. Release Play there and look for **MUSIC / NO LIBRARY**. Hold the wheel for Back. Either candidate Play source opens that view. On a tone page, Play can leave the same pixels on screen because the playback request has no audio backend. The first input on a sleeping screen only wakes it.
+
+| Channel 1 count | Stock main mask | Diagnostic action on release |
+|---|---|---|
+| 0–69 | `08` | Next, expected right end (Loader), down on Home |
+| 70–183 | `04` | Previous, expected left end, up on Home |
+| 200–319 | `40` | Play, same logical key as GPIO2.1 low |
+| 1020–1023 | zero, reset minimum | Full release |
+| Remaining counts | Other keys, gaps or partial release | No action |
+
+[Ui::rocker_event](../src/ui/mod.rs) translates Next and Previous on Home and preserves contextual actions elsewhere. For example, in Sine Tone the right end should move from 440 to 1,000 Hz and the left end back to 440 Hz. A single wheel step changes the fine setting by 1 Hz.
+
+## Why these bands
+
+I checked the installed 1.6.0 slot described in [recovery](recovery.md), SHA-256 `20e597ab1d62c50039f6977c7a7ee7aa4e1e2f7a576cba181810cbffbfbf3a45`. Module offsets below are hexadecimal. The [board map](board-map.md) explains the retail version and the two display profiles.
+
+- M0+15e38–15ede checks GPIO2.5, GPIO2.1, then a fresh channel 1 sample. GPIO2.1 low and counts 200–319 both yield `40`. M6+990–9ec associates short release with OK. Calling this Play is a diagnostic assignment. The physical switch and possible duplicate electrical paths remain unresolved.
+- In the tested orientation, a down detent follows A,B = 00 → 01 → 11 or 11 → 10 → 00. M0+13206–1328c samples GPIO2.14 and .15 and increments the +2 counter on the A edge ending at A=B. M0+1328e–132d6 selects wheel bit `8000` for profile 1, `4000` for profile 0. The conditional wheel translation at M0+f6–136 maps these to short releases `40000008` and `40000004` respectively. The literals are at M0+3f8 and +3f4.
+- M0+1397e–13982 and +13a00 route profile 0 to the `04`/`08` swap at +13aa0, while profile 1 keeps the ADC mask. Thus raw mask `08` agrees with the tested down detent in both mappings. The owner observed the **right** end moving down in stock and entering Loader, and the left moving up. This connects the stock translation to the observed order indirectly. No voltage measurement or Loader threshold establishes which end actually produces each count.
+
+The [decoder](../board/src/adc.rs) requires three consecutive matching samples at least a nominal 5 ms apart for arming, press and release. A held Loader key cannot act until a stable full release and a new press. A stable gap or different key during a press cancels it. There is no autorepeat. Stock uses a running minimum and retains prior masks in gaps. Here the full-release threshold follows its minimum reset, and the stricter stable-band rule rejects ambiguous gestures. A low GPIO2.1 cancels and inhibits the ladder until the pin rises and idle is confirmed again. This prevents overlapping Play paths from issuing two requests, but a permanently low pin would suppress all analog controls.
+
+## Additional register accesses
+
+The [target adapter](../board/src/bin/menu.rs) uses aligned volatile words with PRIMASK set throughout. No new GPIO writes, pin mux changes, reset pulses or NVIC setup. The existing GPIO0 display bus remains the only GPIO output. See the RKNanoD TRM [clock registers](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf#page=32) (pp. 32–33, 37, 47), [reference](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf#page=99) and [§§17.3–17.6](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf#page=312).
+
+M1+e14 calls M1+a30 before the stock battery routine at +e18. The diagnostic reproduces the following masked setup writes from +a4e–a74. The high half selects the low bits to modify.
+
+| Address | Words in order | Evidence |
+|---|---|---|
+| `4018002c` | `00ff0017` | M0+488a divides 24 MHz by the requested 1 MHz, then subtracts one. CLKSEL6 divider 23. |
+| `500100cc` | `000e0006`, `00700050`, `00010001` | M0+5100, +50f2, +510e set trim 3, VBG 5, REF_PD 1. |
+| `40180080` | `04000000` | M0+4cac gate ID 0x0a clears GATE0 bit 10 for the SAR clock. |
+| `401800a4` | `00080000` | Same helper with ID 0x93 clears GATE9 bit 3 for peripheral access. |
+
+The TRM labels REF_PD=1 as reference power-down. That polarity looks surprising, but installed stock explicitly passes 1 here and again before enabling the clocks on resume (M0+152dc–152fe). Its suspend path passes 0 at +1526a. The diagnostic preserves the observed initialization values. The actual reference source and resulting levels need measurement. Clock gates and reference settings stay configured after a conversion or timeout.
+
+For single samples, the diagnostic uses the TRM power-up start instead of the stock queue and ISR. M1+b6–be writes the initial channel OR `28` to CTRL, with channel 1 from M1+a48–a4c. Stock also uses explicit SOC bit 4 on an already powered ADC (M0+15386–1539e). M0+153dc–153f6 reads DATA and clears completion bit 6. M1+34–44 checks STAS bit 0 before reading DATA on the battery path.
+
+1. Write zero to CTRL `400d0008` at setup and after each conversion. From this powered-down state write `29` for channel 1, peripheral interrupt enable and power up. The core never unmasks interrupts.
+2. Require CTRL bit 6 set **and** STAS `400d0004` bit 0 clear. Idle alone can precede conversion start. Read only DATA `400d0000` bits 9–0 once.
+3. Stop after at most 512 CTRL polls. Clear CTRL even on failure. On timeout discard the conversion and cease ADC access until reboot. Wheel and GPIO Play continue. This bound assumes the bus completes each access. It cannot recover from a bus fault, or prove the conversion timing on silicon.
+
+## Reproduce offline
+
+Use the [board environment](../board/README.md) from the repository root. The first command builds, emulates, packs and checks a local candidate. The second runs the baseline for comparison.
+
+```sh
+PYTHON=target/board-venv/bin/python ./scripts/rocker.sh
+PYTHON=target/board-venv/bin/python ./board/menu/check.sh
+cargo test --offline --locked -p echolab-board --lib --features rocker
+cargo clippy --offline --locked -p echolab-board --lib --bin menu --tests --features rocker -- -D warnings
+cargo clippy --offline --locked -p echolab-board --lib --bin menu --features rocker --target thumbv7m-none-eabi -- -D warnings
+```
+
+For ELF verification alone use `PYTHON=target/board-venv/bin/python ./board/menu/check.sh --rocker`. It builds both executables with `--features rocker`, release LTO and optimization level `s` under `target/rocker`. Use these settings to stay within 16 KiB. To repeat the [verifier](../board/menu/verify.py) directly after the build, run
+
+```sh
+target/board-venv/bin/python -B board/menu/verify.py --rocker \
+  target/rocker/thumbv7m-none-eabi/release/menu target/rocker/release/menu
+```
+
+The linked diagnostic used 11,048 bytes including vectors. Unicorn compared 18 OLED frames (315 transactions) with native rendering. The synthetic trace checks a held Loader key, rejected pulses, gaps, conflicting bands, wheel reversal during redraw, preset steps, overlapping keys and visible Music entry through each Play source. It delays completion and stopped status separately, injects upper DATA bits and checks write order and power-down. A missing completion produces one timeout and seven matching frames using the remaining controls. Two NACK traces check bus release and the fault loop. SysTick advances by 400 µs per read in the model. Real timing still depends on the [menu clock assumption](menu.md#timing-and-display).
+
+To repeat the local disassembly with the private backup pointer and Capstone already available, run
+
+```sh
+PYTHONPATH=target/ref:board/research target/board-venv/bin/python -B - <<'PY'
+from hashlib import sha256
+from pathlib import Path
+from board_map import disassemble, report
+slot = Path(Path("target/usb/backup-path").read_text().strip()) / "slot-0.bin"
+image = slot.read_bytes()
+assert sha256(image).hexdigest() == "20e597ab1d62c50039f6977c7a7ee7aa4e1e2f7a576cba181810cbffbfbf3a45"
+report(image)
+for span in """1:e02:e1c 1:a30:a84 0:488a:48aa 0:4cac:4cdc 0:50f2:5118
+0:15250:15270 0:152dc:15300 1:18:46 1:b6:c4 0:15386:153a2 0:153dc:153fa
+0:15e38:15ee0 6:990:9f0 0:13206:132d8 0:f6:138 0:1397a:13984
+0:13a00:13a02 0:13aa0:13abe""".split():
+    disassemble(image, span)
+PY
+```

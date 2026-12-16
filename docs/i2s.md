@@ -1,0 +1,71 @@
+# I²S1 TX · offline model and stock 1.6.0 evidence
+
+**480 stereo frames occupy 960 DMA transfers and 3,840 bytes.** At 48 kHz this covers 10 ms. Stock's direct-block path fits that count. The [model](../board/src/i2s.rs) uses this interval by design. Stock can use other lengths and rates.
+
+`Tx::new(dma, &mut buffers)` borrows caller-owned storage for two slot blocks and one PCM block. The [card proof](../board/README.md#from-the-menu-to-the-audio-buffer) places these 9,600 bytes in a separate emulator RAM region.
+
+## Reproduce locally
+
+Static Thumb analysis of slot 0, using the [recorded digest](recovery.md) and local RKNanoD TRM text. The following uses the module parser directly because the retail image checker expects a different container. Offsets below are hex relative to each module's code base. M0 starts at file 0xf8c, VA 0x03050000. M33 starts at file 0x77d5c, VA 0x03080440.
+
+```sh
+PYTHONPATH=target/ref:board/research target/board-venv/bin/python -B - <<'PY'
+from pathlib import Path
+import hashlib, struct, board_map as m
+slot = Path(Path("target/usb/backup-path").read_text().strip()) / "slot-0.bin"
+s = slot.read_bytes()
+assert hashlib.sha256(s).hexdigest() == "20e597ab1d62c50039f6977c7a7ee7aa4e1e2f7a576cba181810cbffbfbf3a45"
+_, _, _, load, ram, *_ = m.module(s, 0)
+off = m.file_offset(s, load) + 0x03005b2c - ram
+print(hex(off), [hex(x) for x in struct.unpack_from("<3I", s, off)])
+for span in """
+33:1106:1134 33:116a:1248 0:194e8:19520 0:198be:19952
+0:1c2c4:1c39a 0:9b62:9ce4 0:67ce:684c
+0:1c4a8:1c506 0:194a6:194e8 33:1cf4:1d60
+0:9b50:9b62 0:6880:68b4 0:4d1c:4d44
+""".split():
+    m.disassemble(s, span)
+PY
+rg -n 'BLOCK_TS|DEST_PER|HS_SEL_DST|i2s1_srst_sel|I2Sx_(DMACR|XFER|TXDR)' target/ref/trm.txt
+```
+
+## Count and destination
+
+- M33+1106–1130 obtains buffer and length through 0x0300d7f4 and 0x0300d804 (state 0x0300d7e8 offsets +0xc and +0x1c). For width 16, M0+194fc–1951a doubles the count, walks that many halfwords backward, puts each in bits 31–16 of a separate word, zeros bits 15–0 and saves the doubled count. M33+11be–11d0 configures I²S with a stream rate. See [audio hardware](audio-hardware.md) for the explicit 48 kHz path and slot width.
+- M33+1202–121c passes preferred channel 5, buffer, 0x40030024, count, configuration 0x03005b2c and Thumb callback 0x030694a7 to M0+1c2c4. M0+1990e–1993a also doubles a count before conditional submission. The separate shift loop at +198d8 is not the halfword expansion above.
+- M0 initialized data starts at file 0x2b670 for RAM 0x03004000. At file 0x2d19c the first three words are 0x00909124, 0x00000840 and 0x00001007. M0+9b8e–9bb4 sets CTL bit 0 for a callback, unmasks transfer completion and saves the callback. +9bc8–9bde installs source, destination and the two CFG words in a channel window of stride 0x58 at DMAC1 0x60000000.
+- TRM chapter 8, CTL low and CFG low/high, gives width fields 2/2, incrementing source, fixed destination, TT_FC 1 consistent with DMA-controlled memory to peripheral, hardware destination handshake and DEST_PER 2. Table 2-2 maps request 2 to I²S1 TX. Chapter 13's detailed TXDR offset +0x24 agrees with stock despite the summary discrepancy. CTL high BLOCK_TS[11:0] counts source beats. The stock stride computation at +9c06–9c18 independently gives four bytes per source beat.
+
+## Direct block versus linked list
+
+M0+1c2f0–1c330 checks CHENREG and can fall back to channels 0–4. +1c332–1c38a limits the rounded-up block count to 18 and passes a workspace at 0x0300bda0 + channel × 432. The error return is −1. This describes normal bounded lengths, without assuming stock checks integer overflow.
+
+For counts up to 0xff8 (4,088), +9cb6–9cc2 installs CTL low, the unscaled count in CTL high and a null LLP. For longer transfers +9be8–9cb0 builds a finite list. Each entry has a **24-byte stride**.
+
+| Offset | Observed content |
+|---|---|
+| +0 | Source base + index × 4,088 × 4 for this configuration |
+| +4 | Fixed TXDR destination |
+| +8 | Next entry, zero on the last |
+| +0xc | CTL low with both LLP enable bits set |
+| +0x10 | 4,088 transfers, patched to the remaining count on the last |
+| +0x14 | No store observed in this builder |
+
+The channel LLP points to entry zero. +9cc4–9cdc enables the controller and channel. M33+1244 subsequently calls M0+67ce(1,4), which sets transmit DMA enable and starts TX via XFER bit 0. No list or physical address is needed in the model.
+
+## Completion and stop
+
+M0+1c4a8 reads StatusTfr (+0x2e8), acknowledges the snapshot via ClearTfr (+0x338), clears each selected callback slot at 0x0300bd88 before calling it, then checks again. At +194a6, state +0x10 equal to one clears +0x14 and returns. Otherwise a nonzero halfword at +8 suppresses rearming. The remaining path resubmits from the shared fields and sets +0x10. This is conditional software rearming. DMA completion alone says nothing about the last sample leaving the FIFO.
+
+M33+1cf4–1d5e calls the level routine M0+15794 with zero, sets state +8 to four and polls M0+9b50(5), which tests CHENREG bit 5. The loop allows up to 200 calls to +19238(1) with unknown elapsed time. Both timeout and idle lead to +6880(1,4) clearing XFER.TXS, then +4d1c(4,1) asserting I²S1 reset (CRU_SOFTRST0_CON bit 4), then clearing state +0x10 and +0x14. The stop poll uses channel 5 even though allocation allows fallback. This path does not establish cancellation of another channel, FIFO drain, error recovery or analog mute.
+
+## Model contract
+
+Call `start`, prime with `refill(|pcm| pipeline.fill(pcm))`, then call `service` to submit and poll. Two expanded buffers total 7,680 bytes including the outstanding block. Refill also uses 1,920 bytes of PCM scratch. Keep these off the 4 KiB menu stack. A full queue refuses work before advancing the producer. A short fill pads with zeros. An empty queue submits a whole zero block and reports underflow. This is a software policy, independent of the silicon underrun interrupt.
+
+`stop` suppresses rearming and waits only for the outstanding mock block. Submit any desired [PCM fade](../board/src/audio.rs) before stopping. Each service call polls at most once. The caller can use `abort` on a stall. Submission or completion errors halt the mock and latch a fault until explicit abort. The mock owns one outstanding operation and assumes immediate cancellation on halt. No real timeout, IRQ, clock, analog output or recovery behavior is implied. The [hardware gates](audio-hardware.md#practical-acceptance-tests) remain open.
+
+```sh
+cargo test --offline --locked -p echolab-board --lib i2s
+cargo check --offline --locked -p echolab-board --lib --target thumbv7m-none-eabi
+```

@@ -14,6 +14,10 @@ fn main() {
             "select" => Event::Select,
             "back" => Event::Back,
             "play" => Event::Play,
+            #[cfg(feature = "rocker")]
+            "next" => ui.rocker_event(Event::Next),
+            #[cfg(feature = "rocker")]
+            "previous" => ui.rocker_event(Event::Previous),
             _ => panic!("unknown event: {arg}"),
         });
     }
@@ -33,6 +37,8 @@ fn main() {
 #[cfg(target_os = "none")]
 mod target {
     use super::*;
+    #[cfg(feature = "rocker")]
+    use echolab_board::adc::Ladder;
     use echolab_board::controls::{Controls, Inputs};
     use echolab_board::panel_bus::{Registers, refresh_with, show_with};
     use echolab_board::registers::{GPIO_EXT_PORT_OFFSET, GPIO2_BASE};
@@ -90,6 +96,46 @@ mod target {
     const MASK: u32 = 0xff_ffff;
     const CYCLES_PER_US: u32 = 96; // Assumed handoff clock, not measured.
 
+    #[cfg(feature = "rocker")]
+    mod sar {
+        const CONTROL: *mut u32 = 0x400d_0008usize as *mut u32;
+        const STATUS: *const u32 = 0x400d_0004usize as *const u32;
+        const DATA: *const u32 = 0x400d_0000usize as *const u32;
+
+        pub fn setup() {
+            // SAFETY: aligned masked writes from installed M1+a4e..a74.
+            // Exclusive converter ownership, PRIMASK stays set. See docs/adc.md.
+            unsafe {
+                (0x4018_002cusize as *mut u32).write_volatile(0x00ff_0017);
+                let reference = 0x5001_00ccusize as *mut u32;
+                reference.write_volatile(0x000e_0006);
+                reference.write_volatile(0x0070_0050);
+                reference.write_volatile(0x0001_0001);
+                (0x4018_0080usize as *mut u32).write_volatile(1 << 26);
+                (0x4018_00a4usize as *mut u32).write_volatile(1 << 19);
+                CONTROL.write_volatile(0);
+            }
+        }
+
+        pub fn sample() -> Option<u16> {
+            // SAFETY: aligned SARADC registers after setup. TRM §§17.4–17.6.
+            // Power-up starts one conversion. Idle alone can precede SOC.
+            unsafe {
+                CONTROL.write_volatile((1 << 5) | (1 << 3) | 1);
+                let mut result = None;
+                for _ in 0..512 {
+                    if CONTROL.read_volatile() & (1 << 6) != 0 && STATUS.read_volatile() & 1 == 0 {
+                        result = Some((DATA.read_volatile() & 0x3ff) as u16);
+                        break;
+                    }
+                }
+                // Clear completion, disable interrupt source and power down.
+                CONTROL.write_volatile(0);
+                result
+            }
+        }
+    }
+
     // Ignore a key held at entry. An absent or stuck key must not mask its peer.
     #[derive(Default)]
     struct StartupKey {
@@ -121,6 +167,10 @@ mod target {
         sub_ms_us: u32,
         power: StartupKey,
         play: StartupKey,
+        #[cfg(feature = "rocker")]
+        ladder: Ladder,
+        #[cfg(feature = "rocker")]
+        next_sample: u64,
         dirty: bool,
         low_writes: u8,
     }
@@ -163,6 +213,29 @@ mod target {
                 self.ui.input(event);
                 self.dirty = true;
             });
+            #[cfg(feature = "rocker")]
+            self.poll_ladder(pins);
+        }
+
+        #[cfg(feature = "rocker")]
+        fn poll_ladder(&mut self, pins: u32) {
+            if pins & (1 << 1) == 0 {
+                self.ladder.inhibit();
+                return;
+            }
+            if self.now_us < self.next_sample {
+                return;
+            }
+            let Some(raw) = sar::sample() else {
+                // Fail silent until next boot. Never manufacture a release.
+                self.next_sample = u64::MAX;
+                return;
+            };
+            self.next_sample = self.now_us + 5_000;
+            if let Some(event) = self.ladder.sample(raw) {
+                self.ui.input(self.ui.rocker_event(event));
+                self.dirty = true;
+            }
         }
     }
 
@@ -210,6 +283,8 @@ mod target {
             VAL.write_volatile(0);
             CTRL.write_volatile(5);
         }
+        #[cfg(feature = "rocker")]
+        sar::setup();
         menu.poll();
         menu.render(&mut frame);
         if !show_with(&mut menu, &frame) {

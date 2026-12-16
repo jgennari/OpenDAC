@@ -66,7 +66,7 @@ def main():
     parser.add_argument("package", type=Path)
     parser.add_argument("slot", type=Path)
     parser.add_argument("elf", type=Path)
-    parser.add_argument("--profile", choices=("hello", "menu"), default="hello")
+    parser.add_argument("--profile", choices=nano.PROFILES, default="hello")
     args = parser.parse_args()
     raw = reference(nano.read(args.package, 23102747))
     for seed in (0, 0xffffffbf):

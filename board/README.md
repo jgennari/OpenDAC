@@ -31,6 +31,14 @@ uv run --python 3.12 --no-python-downloads board/verify.py \
   target/thumbv7m-none-eabi/release/offline "$expected"
 ```
 
+## From the menu to the audio buffer
+
+The second half of `./board/check.sh` runs [card](src/bin/card.rs) on the host and under Unicorn. The same UI opens a fragmented stereo WAV on a sparse simulated [SD card](../docs/sd.md). The [FAT32 reader](../docs/fat.md) and [music browser](../docs/board-library.md) feed the [I²S model](../docs/i2s.md). The mock DMA sink checks every stereo pair across playback, pause and end padding. A second run removes the card during refill and checks that partial data is discarded. Both runs contribute to a single result word.
+
+The test uses a separate synthetic 96 KiB code window, 32 KiB stack and 9,600 bytes of audio scratch space. With Rust 1.96 the emulator observed at least 8,860 bytes of stack use after moving the audio buffers off the stack. This exceeds the menu's 4 KiB budget. The measurement is a lower bound for this fixture. Never package this ELF for the player.
+
+Next steps include assigning real memory, validating card access and DMA timing, checking [codec mute and gain](../docs/codec.md) under load and testing [power handling](../docs/power.md). The [rocker diagnostic](../docs/adc.md) stays silent and separate.
+
 ## Evidence and scope
 
 - [FiiO's specifications](https://www.fiio.com/ECHONANO_parameters) identify RK NanoD. The [Rockchip TRM, Fig. 1-1](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf#page=16) documents the two cores. Rust lists Cortex-M3 under [thumbv7m-none-eabi](https://doc.rust-lang.org/rustc/platform-support/thumbv7m-none-eabi.html).
@@ -38,7 +46,7 @@ uv run --python 3.12 --no-python-downloads board/verify.py \
 - [TRM §19.3](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf#page=321) supplies three GPIO bases and data, direction and external input offsets in [registers.rs](src/registers.rs). The decoder accepts captured input bits only. Output readback descriptions differ in §§19.3.4 and 19.4.1. No pin assignment or electrical behavior is inferred.
 - The [offline comparison of Nano 1.6.0 and 3.0.0](../docs/standalone.md#direct-comparison-of-nano-releases) records module 0 at `0x03050000` and first word `0x03004000` in both releases. Interpreting those words as a vector prefix is a hypothesis. The ELF uses its own reset address.
 
-## Synthetic handoff
+## Synthetic handoff for the offline startup test
 
 [offline.ld](offline.ld) allocates only the following windows. All ends are exclusive. None is known to be free on a player.
 

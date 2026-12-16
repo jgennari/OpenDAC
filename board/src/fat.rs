@@ -1,0 +1,951 @@
+//! Read-only FAT32 on 512-byte media. See docs/fat.md for the supported subset.
+
+use crate::wav::ReadAt;
+use core::fmt;
+
+/// A stable, read-only view of one medium. Report removal or replacement as
+/// an error, even when the replacement card has the same capacity.
+pub trait BlockDevice {
+    type Error;
+    fn sectors(&self) -> u64;
+    fn read_sector(&mut self, lba: u64, out: &mut [u8; 512]) -> Result<(), Self::Error>;
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error<E> {
+    Device(E),
+    InvalidPartition,
+    InvalidBootSector,
+    OutOfBounds,
+    InvalidCluster,
+    Cycle,
+    ChainLength,
+    DirectoryTooLarge,
+    InvalidName,
+    NotFound,
+    NotDirectory,
+    IsDirectory,
+}
+
+type Sector = [u8; 512];
+const LAST_DATA: u32 = 0x0fff_ffef;
+
+fn word(bytes: &[u8], i: usize) -> u16 {
+    u16::from_le_bytes([bytes[i], bytes[i + 1]])
+}
+
+fn dword(bytes: &[u8], i: usize) -> u32 {
+    u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]])
+}
+
+fn read<D: BlockDevice>(disk: &mut D, lba: u64, buf: &mut Sector) -> Result<(), Error<D::Error>> {
+    if lba >= disk.sectors() {
+        return Err(Error::OutOfBounds);
+    }
+    disk.read_sector(lba, buf).map_err(Error::Device)
+}
+
+struct Layout {
+    fat: u64,
+    data: u64,
+    sectors_per_cluster: u32,
+    clusters: u32,
+    root: u32,
+}
+
+impl Layout {
+    // All on-disk sector offsets and lengths are at most 32 bits. Widen
+    // before arithmetic, including partition end and the size of both FATs.
+    fn parse<E>(b: &Sector, start: u64, capacity: u64) -> Result<Self, Error<E>> {
+        let spc = u32::from(b[13]);
+        let reserved = u64::from(word(b, 14));
+        let copies = u64::from(b[16]);
+        let total = u64::from(dword(b, 32));
+        let fat_size = u64::from(dword(b, 36));
+        let flags = word(b, 40);
+        let active = if flags & 0x80 == 0 {
+            0
+        } else {
+            u64::from(flags & 15)
+        };
+        if word(b, 510) != 0xaa55
+            || word(b, 11) != 512
+            || !spc.is_power_of_two()
+            || reserved == 0
+            || !(1..=2).contains(&copies)
+            || active >= copies
+            || word(b, 17) != 0 // FAT12/16 root entry count
+            || word(b, 19) != 0 // 16-bit total sectors
+            || word(b, 22) != 0 // FAT12/16 FAT size
+            // Only version 0 of FAT32 is supported.
+            || word(b, 42) != 0
+        {
+            return Err(Error::InvalidBootSector);
+        }
+        let overhead = reserved + copies * fat_size;
+        if total > capacity || overhead >= total {
+            return Err(Error::OutOfBounds);
+        }
+        let clusters = ((total - overhead) / u64::from(spc)) as u32;
+        // The first two FAT entries are reserved. Never let a data cluster
+        // number collide with reserved, bad or end-of-chain values.
+        if !(65525..LAST_DATA).contains(&clusters) || fat_size * 128 < u64::from(clusters) + 2 {
+            return Err(Error::InvalidBootSector);
+        }
+        let layout = Self {
+            fat: start + reserved + active * fat_size,
+            data: start + overhead,
+            sectors_per_cluster: spc,
+            clusters,
+            root: dword(b, 44),
+        };
+        layout.check(layout.root)?;
+        Ok(layout)
+    }
+
+    fn check<E>(&self, cluster: u32) -> Result<(), Error<E>> {
+        if !(2..=self.clusters + 1).contains(&cluster) {
+            return Err(Error::InvalidCluster);
+        }
+        Ok(())
+    }
+
+    fn lba<E>(&self, cluster: u32, sector: u32) -> Result<u64, Error<E>> {
+        self.check(cluster)?;
+        if sector >= self.sectors_per_cluster {
+            return Err(Error::OutOfBounds);
+        }
+        // Only complete clusters counted by parse() are addressable.
+        Ok(self.data
+            + u64::from(cluster - 2) * u64::from(self.sectors_per_cluster)
+            + u64::from(sector))
+    }
+}
+
+/// A mounted volume holds one FAT sector. Drop it before changing media.
+pub struct Fat32<'a, D> {
+    disk: &'a mut D,
+    layout: Layout,
+    cached: Option<u64>,
+    table: Sector,
+}
+
+impl<'a, D: BlockDevice> Fat32<'a, D> {
+    /// Use a sector-zero BPB or the first primary FAT32 partition (0B/0C).
+    pub fn mount(disk: &'a mut D) -> Result<Self, Error<D::Error>> {
+        let mut b = [0; 512];
+        read(disk, 0, &mut b)?;
+        if word(&b, 510) != 0xaa55 {
+            return Err(Error::InvalidBootSector);
+        }
+        let candidate = Layout::parse(&b, 0, disk.sectors());
+        let layout = if let Some(p) = b[446..510].chunks_exact(16).find(|p| {
+            // Boot code on a superfloppy can contain a partition type
+            // byte by accident. Only a plausible partition is ambiguous.
+            matches!(p[4], 0x0b | 0x0c)
+                && (candidate.is_err()
+                    || (matches!(p[0], 0 | 0x80) && dword(p, 8) != 0 && dword(p, 12) != 0))
+        }) {
+            let start = u64::from(dword(p, 8));
+            let len = u64::from(dword(p, 12));
+            // Refuse ambiguous media instead of bypassing a partition bound.
+            if candidate.is_ok() || !matches!(p[0], 0 | 0x80) || start == 0 || len == 0 {
+                return Err(Error::InvalidPartition);
+            }
+            if start + len > disk.sectors() {
+                return Err(Error::OutOfBounds);
+            }
+            read(disk, start, &mut b)?;
+            Layout::parse(&b, start, len)?
+        } else {
+            candidate?
+        };
+        Ok(Self {
+            disk,
+            layout,
+            cached: None,
+            table: b,
+        })
+    }
+
+    fn next(&mut self, cluster: u32) -> Result<Option<u32>, Error<D::Error>> {
+        self.layout.check(cluster)?;
+        let lba = self.layout.fat + u64::from(cluster / 128);
+        if self.cached != Some(lba) {
+            // A failed transfer can overwrite any part of the old cache.
+            self.cached = None;
+            read(self.disk, lba, &mut self.table)?;
+            self.cached = Some(lba);
+        }
+        let value = dword(&self.table, (cluster % 128) as usize * 4) & 0x0fff_ffff;
+        if value >= 0x0fff_fff8 {
+            return Ok(None);
+        }
+        self.layout.check(value)?;
+        Ok(Some(value))
+    }
+
+    // Brent's cycle check needs one saved cluster and one FAT lookup per
+    // link. Also bound work by the object size, even for acyclic garbage.
+    fn validate(&mut self, first: u32, expected: Option<u32>) -> Result<u32, Error<D::Error>> {
+        let limit = expected.unwrap_or(65536 / (16 * self.layout.sectors_per_cluster));
+        if limit > self.layout.clusters {
+            return Err(Error::ChainLength);
+        }
+        let mut current = first;
+        let mut anchor = first;
+        for count in 1..=limit {
+            if count.is_power_of_two() {
+                anchor = current;
+            }
+            let Some(next) = self.next(current)? else {
+                return if expected.is_some_and(|n| n != count) {
+                    Err(Error::ChainLength)
+                } else {
+                    Ok(count)
+                };
+            };
+            if next == anchor || next == first {
+                return Err(Error::Cycle);
+            }
+            current = next;
+        }
+        Err(if expected.is_some() {
+            Error::ChainLength
+        } else {
+            Error::DirectoryTooLarge
+        })
+    }
+
+    fn directory(&mut self, cluster: u32) -> Result<Directory<'_, 'a, D>, Error<D::Error>> {
+        let clusters_left = self.validate(cluster, None)?;
+        Ok(Directory {
+            volume: self,
+            cluster,
+            clusters_left,
+            sector: 0,
+            index: 512,
+            buf: [0; 512],
+            done: false,
+        })
+    }
+
+    fn lookup(&mut self, parent: u32, component: &str) -> Result<Entry, Error<D::Error>> {
+        let name = ShortName::parse(component).ok_or(Error::InvalidName)?;
+        let mut dir = self.directory(parent)?;
+        while let Some(entry) = dir.next_entry()? {
+            if entry.name == name {
+                return Ok(entry);
+            }
+        }
+        Err(Error::NotFound)
+    }
+
+    fn resolve_dir(&mut self, path: &str) -> Result<u32, Error<D::Error>> {
+        let mut parent = self.layout.root;
+        if !path.is_empty() {
+            for component in path.split('/') {
+                let entry = self.lookup(parent, component)?;
+                if !entry.is_dir() {
+                    return Err(Error::NotDirectory);
+                }
+                parent = entry.first;
+            }
+        }
+        Ok(parent)
+    }
+
+    /// List the root ("" or "/") or a slash-separated 8.3 directory path.
+    pub fn read_dir(&mut self, path: &str) -> Result<Directory<'_, 'a, D>, Error<D::Error>> {
+        let cluster = self.resolve_dir(path.strip_prefix('/').unwrap_or(path))?;
+        self.directory(cluster)
+    }
+
+    /// Open a root-relative file after checking its entire chain.
+    pub fn open(&mut self, path: &str) -> Result<File<'_, 'a, D>, Error<D::Error>> {
+        let path = path.strip_prefix('/').unwrap_or(path);
+        let (parent, name) = match path.rsplit_once('/') {
+            Some(("", _)) => return Err(Error::InvalidName),
+            Some((dir, name)) => (self.resolve_dir(dir)?, name),
+            None => (self.layout.root, path),
+        };
+        let entry = self.lookup(parent, name)?;
+        if entry.is_dir() {
+            return Err(Error::IsDirectory);
+        }
+        if entry.size == 0 {
+            if entry.first != 0 {
+                return Err(Error::ChainLength);
+            }
+        } else {
+            let expected = entry.size.div_ceil(self.layout.sectors_per_cluster * 512);
+            self.validate(entry.first, Some(expected))?;
+        }
+        Ok(File {
+            volume: self,
+            entry,
+            cluster: entry.first,
+            ordinal: 0,
+        })
+    }
+}
+
+/// Canonical uppercase ASCII, space padded on disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShortName([u8; 11]);
+
+impl ShortName {
+    fn valid(c: u8) -> bool {
+        c.is_ascii_graphic() && !b"\"*+,./:;<=>?[\\]|".contains(&c)
+    }
+
+    fn parse(name: &str) -> Option<Self> {
+        let (base, ext) = match name.split_once('.') {
+            Some((_, "")) => return None,
+            Some(parts) => parts,
+            None => (name, ""),
+        };
+        if base.is_empty()
+            || base.len() > 8
+            || ext.len() > 3
+            || !base.bytes().chain(ext.bytes()).all(Self::valid)
+        {
+            return None;
+        }
+        let mut raw = [b' '; 11];
+        raw[..base.len()].copy_from_slice(base.as_bytes());
+        raw[8..8 + ext.len()].copy_from_slice(ext.as_bytes());
+        raw.make_ascii_uppercase();
+        Some(Self(raw))
+    }
+
+    fn from_disk(bytes: &[u8]) -> Option<Self> {
+        let mut raw: [u8; 11] = bytes.try_into().ok()?;
+        for part in [&raw[..8], &raw[8..]] {
+            let n = part.iter().position(|&c| c == b' ').unwrap_or(part.len());
+            if !part[..n].iter().copied().all(Self::valid) || part[n..].iter().any(|&c| c != b' ') {
+                return None;
+            }
+        }
+        raw.make_ascii_uppercase();
+        (raw[0] != b' ').then_some(Self(raw))
+    }
+
+    pub fn as_bytes(&self) -> &[u8; 11] {
+        &self.0
+    }
+}
+
+impl fmt::Display for ShortName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let raw = core::str::from_utf8(&self.0).map_err(|_| fmt::Error)?;
+        f.write_str(raw[..8].trim_end())?;
+        let ext = raw[8..].trim_end();
+        if !ext.is_empty() {
+            f.write_str(".")?;
+            f.write_str(ext)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub name: ShortName,
+    pub size: u32,
+    pub attributes: u8,
+    first: u32,
+}
+
+impl Entry {
+    pub fn is_dir(&self) -> bool {
+        self.attributes & 0x10 != 0
+    }
+}
+
+/// Streaming directory cursor, in disk order. Drop before opening a file.
+pub struct Directory<'v, 'a, D> {
+    volume: &'v mut Fat32<'a, D>,
+    cluster: u32,
+    clusters_left: u32,
+    sector: u32,
+    index: usize,
+    buf: Sector,
+    done: bool,
+}
+
+impl<D: BlockDevice> Directory<'_, '_, D> {
+    /// Skip deleted slots, dot entries, volume labels, LFN records and
+    /// names outside the supported ASCII subset. A failed sector read does
+    /// not advance the cursor. Only retry if the device remains valid.
+    pub fn next_entry(&mut self) -> Result<Option<Entry>, Error<D::Error>> {
+        while !self.done {
+            if self.index == 512 {
+                if self.sector == self.volume.layout.sectors_per_cluster {
+                    // Keep the scan bounded even if a broken device changes
+                    // its FAT after validation.
+                    if self.clusters_left == 1 {
+                        self.done = true;
+                        break;
+                    }
+                    self.cluster = self.volume.next(self.cluster)?.ok_or(Error::ChainLength)?;
+                    self.clusters_left -= 1;
+                    self.sector = 0;
+                }
+                let lba = self.volume.layout.lba(self.cluster, self.sector)?;
+                read(self.volume.disk, lba, &mut self.buf)?;
+                self.sector += 1;
+                self.index = 0;
+            }
+            let slot = &self.buf[self.index..self.index + 32];
+            self.index += 32;
+            if slot[0] == 0 {
+                self.done = true;
+                break;
+            }
+            if slot[0] == 0xe5 || slot[11] & 0xc8 != 0 {
+                continue;
+            }
+            if let Some(name) = ShortName::from_disk(&slot[..11]) {
+                return Ok(Some(Entry {
+                    name,
+                    attributes: slot[11],
+                    first: (u32::from(word(slot, 20)) << 16) | u32::from(word(slot, 26)),
+                    size: dword(slot, 28),
+                }));
+            }
+        }
+        Ok(None)
+    }
+}
+
+/// A validated chain with a forward cursor. Backward seeks restart at the head.
+pub struct File<'v, 'a, D> {
+    volume: &'v mut Fat32<'a, D>,
+    entry: Entry,
+    cluster: u32,
+    ordinal: u32,
+}
+
+impl<D: BlockDevice> ReadAt for File<'_, '_, D> {
+    type Error = Error<D::Error>;
+
+    fn byte_len(&self) -> u64 {
+        u64::from(self.entry.size)
+    }
+
+    fn read_at(&mut self, offset: u64, dst: &mut [u8]) -> Result<usize, Self::Error> {
+        let count = self.byte_len().saturating_sub(offset).min(dst.len() as u64) as usize;
+        let spc = self.volume.layout.sectors_per_cluster;
+        let mut buf = [0; 512];
+        let mut copied = 0;
+        while copied < count {
+            // offset + copied is strictly below the 32-bit directory size.
+            let pos = (offset + copied as u64) as u32;
+            let sector = pos / 512;
+            let target = sector / spc;
+            if target < self.ordinal {
+                self.cluster = self.entry.first;
+                self.ordinal = 0;
+            }
+            while self.ordinal < target {
+                self.cluster = self.volume.next(self.cluster)?.ok_or(Error::ChainLength)?;
+                self.ordinal += 1;
+            }
+            let lba = self.volume.layout.lba(self.cluster, sector % spc)?;
+            read(self.volume.disk, lba, &mut buf)?;
+            let from = (pos % 512) as usize;
+            let n = (512 - from).min(count - copied);
+            dst[copied..copied + n].copy_from_slice(&buf[from..from + n]);
+            copied += n;
+        }
+        Ok(count)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wav::{self, WavReader};
+
+    const START: u64 = 2048;
+    const FAT_SIZE: u32 = 550;
+    const OVERHEAD: u32 = 32 + 2 * FAT_SIZE;
+    const TOTAL: u32 = OVERHEAD + 70000 * 2 + 1; // One unusable trailing sector.
+    const ROOT: u32 = 5;
+    const FILE: u32 = 65538;
+    const EOC: u32 = 0x0fff_fff8;
+
+    fn put16(b: &mut [u8], i: usize, x: u16) {
+        b[i..i + 2].copy_from_slice(&x.to_le_bytes());
+    }
+
+    fn put32(b: &mut [u8], i: usize, x: u32) {
+        b[i..i + 4].copy_from_slice(&x.to_le_bytes());
+    }
+
+    // Sparse, stack-only disk. Accessing even one unspecified sector fails
+    // the test, including reads of the inactive FAT or adjacent file slack.
+    struct Disk {
+        start: u64,
+        capacity: u64,
+        blocks: [(u64, Sector); 20],
+        fail: Option<u64>,
+        reads: usize,
+    }
+
+    impl BlockDevice for Disk {
+        type Error = u64;
+        fn sectors(&self) -> u64 {
+            self.capacity
+        }
+        fn read_sector(&mut self, lba: u64, out: &mut Sector) -> Result<(), Self::Error> {
+            assert!(lba < self.capacity);
+            self.reads += 1;
+            if self.fail == Some(lba) {
+                self.fail = None;
+                out.fill(0);
+                return Err(lba);
+            }
+            *out = self
+                .blocks
+                .iter()
+                .find(|b| b.0 == lba)
+                .unwrap_or_else(|| panic!("unexpected read at {lba}"))
+                .1;
+            Ok(())
+        }
+    }
+
+    impl Disk {
+        fn block(&mut self, lba: u64) -> &mut Sector {
+            let block = self
+                .blocks
+                .iter_mut()
+                .find(|b| b.0 == lba || b.0 == u64::MAX)
+                .unwrap();
+            block.0 = lba;
+            &mut block.1
+        }
+
+        fn fat(&self, cluster: u32) -> u64 {
+            self.start + 32 + u64::from(FAT_SIZE + cluster / 128)
+        }
+
+        fn link(&mut self, cluster: u32, next: u32) {
+            put32(
+                self.block(self.fat(cluster)),
+                (cluster % 128) as usize * 4,
+                next,
+            );
+        }
+
+        fn data(&self, cluster: u32) -> u64 {
+            self.start + u64::from(OVERHEAD + (cluster - 2) * 2)
+        }
+
+        fn slot(
+            &mut self,
+            cluster: u32,
+            index: usize,
+            name: &[u8; 11],
+            attr: u8,
+            first: u32,
+            size: u32,
+        ) {
+            let sector = self.block(self.data(cluster));
+            let b = &mut sector[index * 32..][..32];
+            b[..11].copy_from_slice(name);
+            b[11] = attr;
+            put16(b, 20, (first >> 16) as u16);
+            put16(b, 26, first as u16);
+            put32(b, 28, size);
+        }
+
+        fn new(start: u64) -> Self {
+            let mut d = Self {
+                start,
+                capacity: start + u64::from(TOTAL),
+                blocks: [(u64::MAX, [0; 512]); 20],
+                fail: None,
+                reads: 0,
+            };
+            if start != 0 {
+                let m = d.block(0);
+                put16(m, 510, 0xaa55);
+                m[450] = 0x83;
+                m[462] = 0x80;
+                m[466] = 0x0c;
+                put32(m, 470, start as u32);
+                put32(m, 474, TOTAL);
+            }
+            let b = d.block(start);
+            b[..3].copy_from_slice(&[0xeb, 0x58, 0x90]);
+            put16(b, 11, 512);
+            b[13] = 2;
+            put16(b, 14, 32);
+            b[16] = 2;
+            put32(b, 32, TOTAL);
+            put32(b, 36, FAT_SIZE);
+            put16(b, 40, 0x81);
+            put32(b, 44, ROOT);
+            put16(b, 510, 0xaa55);
+            d.link(ROOT, 0xf000_0083); // Upper four bits are ignored.
+            d.link(131, EOC);
+            d.link(3, u32::MAX);
+            d.link(FILE, 4);
+            d.link(4, 137);
+            d.link(137, EOC);
+            for i in 0..2 {
+                d.block(d.data(ROOT) + i).fill(0xe5);
+            }
+            d.slot(ROOT, 0, b"LABEL      ", 8, 0, 0);
+            d.slot(ROOT, 1, b"LONGNAMEEXT", 15, 0, 0);
+            d.slot(ROOT, 2, b".          ", 16, ROOT, 0);
+            d.slot(ROOT, 3, b"..         ", 16, 0, 0);
+            d.slot(ROOT, 4, b"BAD NAMEWAV", 0, 0, 0);
+            d.slot(ROOT, 5, b"EMPTY      ", 0, 0, 0);
+            d.slot(131, 0, b"MUSIC      ", 16, 3, 0);
+            d.slot(131, 2, b"GHOST   WAV", 0, 0, 0); // After end marker.
+            d.slot(3, 0, b"TRACK~1 WAV", 0x21, FILE, 2444);
+            d
+        }
+
+        fn audio(&mut self) {
+            let mut wav = [0u8; 2444];
+            wav[..4].copy_from_slice(b"RIFF");
+            put32(&mut wav, 4, 2436);
+            wav[8..16].copy_from_slice(b"WAVEfmt ");
+            put32(&mut wav, 16, 16);
+            put16(&mut wav, 20, 1);
+            put16(&mut wav, 22, 2);
+            put32(&mut wav, 24, 48000);
+            put32(&mut wav, 28, 192000);
+            put16(&mut wav, 32, 4);
+            put16(&mut wav, 34, 16);
+            wav[36..40].copy_from_slice(b"data");
+            put32(&mut wav, 40, 2400);
+            for i in 0..600 {
+                put16(&mut wav, 44 + 4 * i, i as u16);
+                put16(&mut wav, 46 + 4 * i, !(i as u16));
+            }
+            for (i, chunk) in wav.chunks(512).enumerate() {
+                let lba = self.data([FILE, 4, 137][i / 2]) + (i % 2) as u64;
+                self.block(lba)[..chunk.len()].copy_from_slice(chunk);
+            }
+        }
+    }
+
+    const TRACK: &str = "/Music/Track~1.wav";
+
+    #[test]
+    fn lists_fragmented_root_and_nested_aliases() {
+        for start in [0, START] {
+            let mut disk = Disk::new(start);
+            let mut fs = Fat32::mount(&mut disk).unwrap();
+            let mut dir = fs.read_dir("/").unwrap();
+            let empty = dir.next_entry().unwrap().unwrap();
+            assert!(!empty.is_dir());
+            assert_eq!(empty.name.as_bytes(), b"EMPTY      ");
+            let music = dir.next_entry().unwrap().unwrap();
+            assert_eq!(music.name.as_bytes(), b"MUSIC      ");
+            assert!(music.is_dir());
+            assert_eq!(dir.next_entry(), Ok(None));
+            assert_eq!(dir.next_entry(), Ok(None));
+            let mut dir = fs.read_dir("music").unwrap();
+            let song = dir.next_entry().unwrap().unwrap();
+            assert_eq!(song.name.as_bytes(), b"TRACK~1 WAV");
+            assert_eq!(song.size, 2444);
+            assert_eq!(song.attributes, 0x21);
+            assert_eq!(dir.next_entry(), Ok(None));
+            assert_eq!(fs.open("ghost.wav").err(), Some(Error::NotFound));
+            assert_eq!(fs.open("music").err(), Some(Error::IsDirectory));
+            assert_eq!(fs.read_dir("empty").err(), Some(Error::NotDirectory));
+            let mut f = fs.open("empty").unwrap();
+            assert_eq!(f.byte_len(), 0);
+            assert_eq!(f.read_at(0, &mut [0]), Ok(0));
+        }
+    }
+
+    #[test]
+    fn rejects_ambiguous_or_invalid_paths() {
+        let mut disk = Disk::new(0);
+        let mut fs = Fat32::mount(&mut disk).unwrap();
+        for name in [
+            "",
+            "/",
+            ".",
+            "..",
+            "//empty",
+            "music/",
+            "music//a",
+            "a.b.c",
+            "a.",
+            ".a",
+            "a bc",
+            "x?",
+            "a\\b",
+            "é",
+            "123456789",
+            "a.1234",
+        ] {
+            assert_eq!(fs.open(name).err(), Some(Error::InvalidName), "{name}");
+        }
+    }
+
+    #[test]
+    fn random_reads_cross_boundaries_and_leave_the_tail_alone() {
+        let mut disk = Disk::new(START);
+        disk.audio();
+        let mut fs = Fat32::mount(&mut disk).unwrap();
+        let mut file = fs.open(TRACK).unwrap();
+        let mut buf = [0x55; 12];
+        assert_eq!(file.read_at(2440, &mut buf), Ok(4));
+        assert_eq!(&buf[4..], &[0x55; 8]);
+        assert_eq!(word(&buf, 0), 599);
+        assert_eq!(file.read_at(1023, &mut buf), Ok(12));
+        assert_eq!(word(&buf, 1), 245);
+        assert_eq!(file.read_at(510, &mut buf), Ok(12));
+        assert_eq!(word(&buf, 2), 117);
+        assert_eq!(file.read_at(0, &mut buf), Ok(12));
+        assert_eq!(&buf[..4], b"RIFF");
+        assert_eq!(file.read_at(2444, &mut buf), Ok(0));
+        assert_eq!(file.read_at(u64::MAX, &mut buf), Ok(0));
+        assert_eq!(file.read_at(500, &mut []), Ok(0));
+    }
+
+    #[test]
+    fn wav_through_fragmented_file_retries_after_io_failure() {
+        let mut disk = Disk::new(0);
+        disk.audio();
+        let failed = disk.data(4);
+        disk.fail = Some(failed);
+        let mut fs = Fat32::mount(&mut disk).unwrap();
+        let mut file = fs.open(TRACK).unwrap();
+        let mut reader = WavReader::open(&mut file).unwrap();
+        let mut frames = [[0; 2]; 600];
+        assert_eq!(
+            reader.read_frames(&mut frames),
+            Err(wav::Error::Source(Error::Device(failed)))
+        );
+        assert_eq!(reader.remaining_frames(), 600);
+        assert_eq!(reader.read_frames(&mut frames), Ok(600));
+        for (i, &frame) in frames.iter().enumerate() {
+            assert_eq!(frame, [i as i16, !(i as i16)]);
+        }
+        assert_eq!(reader.read_frames(&mut frames), Ok(0));
+    }
+
+    #[test]
+    fn malformed_partition_or_boot_stops_before_data() {
+        for (i, value) in [(510, 0), (462, 1), (466, 0), (470 + 1, 0), (474 + 3, 0xff)] {
+            let mut d = Disk::new(START);
+            d.block(0)[i] = value;
+            assert!(Fat32::mount(&mut d).is_err());
+            assert_eq!(d.reads, 1);
+        }
+        let mut d = Disk::new(START);
+        put32(d.block(0), 474, TOTAL - 1);
+        assert_eq!(Fat32::mount(&mut d).err(), Some(Error::OutOfBounds));
+        for (i, value) in [
+            (12, 4),
+            (13, 0),
+            (13, 3),
+            (13, 4),
+            (14, 0),
+            (16, 0),
+            (16, 3),
+            (17, 1),
+            (19, 1),
+            (22, 1),
+            (35, 255),
+            (37, 0),
+            (40, 0x82),
+            (42, 1),
+            (44, 1),
+            (47, 0x10),
+            (511, 0),
+        ] {
+            let mut d = Disk::new(START);
+            d.block(START)[i] = value;
+            assert!(Fat32::mount(&mut d).is_err(), "offset {i}");
+            assert_eq!(d.reads, 2);
+        }
+        let mut d = Disk::new(0);
+        d.capacity = 0;
+        assert_eq!(Fat32::mount(&mut d).err(), Some(Error::OutOfBounds));
+        assert_eq!(d.reads, 0);
+    }
+
+    #[test]
+    fn high_partition_lbas_and_last_complete_cluster() {
+        let start = u64::from(u32::MAX - 10);
+        let mut d = Disk::new(start);
+        d.block(0)[466] = 0x0b;
+        d.slot(3, 0, b"TRACK~1 WAV", 0, 70001, 1024);
+        d.link(70001, EOC);
+        d.block(d.data(70001) + 1)[511] = 42;
+        let mut fs = Fat32::mount(&mut d).unwrap();
+        let mut file = fs.open(TRACK).unwrap();
+        let mut byte = [0];
+        assert_eq!(file.read_at(1023, &mut byte), Ok(1));
+        assert_eq!(byte, [42]);
+    }
+
+    #[test]
+    fn invalid_links_and_lengths_fail_before_reading_audio() {
+        for bad in [0, 1, 70002, 0x0fff_fff0, 0x0fff_fff6, 0x0fff_fff7] {
+            let mut d = Disk::new(0);
+            d.link(4, bad);
+            let mut fs = Fat32::mount(&mut d).unwrap();
+            assert_eq!(fs.open(TRACK).err(), Some(Error::InvalidCluster));
+        }
+        for (first, size) in [(FILE, 0), (FILE, 1024), (FILE, 3073), (FILE, u32::MAX)] {
+            let mut d = Disk::new(0);
+            d.slot(3, 0, b"TRACK~1 WAV", 0, first, size);
+            let mut fs = Fat32::mount(&mut d).unwrap();
+            assert_eq!(fs.open(TRACK).err(), Some(Error::ChainLength));
+        }
+        let mut d = Disk::new(0);
+        d.slot(3, 0, b"TRACK~1 WAV", 0, 0, 1);
+        let mut fs = Fat32::mount(&mut d).unwrap();
+        assert_eq!(fs.open(TRACK).err(), Some(Error::InvalidCluster));
+    }
+
+    #[test]
+    fn cycles_never_yield_duplicate_audio_or_entries() {
+        for link in [FILE, 4, 137] {
+            let mut d = Disk::new(0);
+            d.link(137, link);
+            let mut fs = Fat32::mount(&mut d).unwrap();
+            assert!(matches!(
+                fs.open(TRACK).err(),
+                Some(Error::Cycle | Error::ChainLength)
+            ));
+        }
+        let mut d = Disk::new(0);
+        d.link(131, 6);
+        d.link(6, 7);
+        d.link(7, 8);
+        d.link(8, 6);
+        let mut fs = Fat32::mount(&mut d).unwrap();
+        assert_eq!(fs.read_dir("").err(), Some(Error::Cycle));
+        assert!(d.reads < 12);
+    }
+
+    #[test]
+    fn failed_fat_transfer_invalidates_cache_and_directory_can_retry() {
+        let mut d = Disk::new(0);
+        d.fail = Some(d.fat(131));
+        let mut fs = Fat32::mount(&mut d).unwrap();
+        assert!(matches!(fs.read_dir("").err(), Some(Error::Device(_))));
+        let failed = fs.disk.data(131);
+        fs.disk.fail = Some(failed);
+        let mut dir = fs.read_dir("").unwrap();
+        assert!(dir.next_entry().unwrap().is_some());
+        assert_eq!(dir.next_entry(), Err(Error::Device(failed)));
+        assert!(dir.next_entry().unwrap().unwrap().is_dir());
+    }
+
+    #[test]
+    fn full_directory_ends_at_eoc_and_oversized_directory_is_rejected() {
+        let mut d = Disk::new(0);
+        d.block(d.data(131)).fill(0xe5);
+        d.block(d.data(131) + 1).fill(0xe5);
+        let mut fs = Fat32::mount(&mut d).unwrap();
+        let mut dir = fs.read_dir("").unwrap();
+        assert!(dir.next_entry().unwrap().is_some());
+        assert_eq!(dir.next_entry(), Ok(None));
+
+        // A 64 KiB cluster holds 2048 slots, so 32 clusters fill the limit.
+        d.capacity = u64::from(OVERHEAD + 70000 * 128);
+        let b = d.block(0);
+        b[13] = 128;
+        put32(b, 32, OVERHEAD + 70000 * 128);
+        for c in ROOT..ROOT + 32 {
+            d.link(c, c + 1);
+        }
+        let mut fs = Fat32::mount(&mut d).unwrap();
+        assert_eq!(fs.read_dir("").err(), Some(Error::DirectoryTooLarge));
+    }
+
+    #[test]
+    fn minimal_fat32_geometry_and_ambiguous_sector_zero() {
+        let mut d = Disk::new(0);
+        let b = d.block(0);
+        b[13] = 1;
+        b[16] = 1;
+        put16(b, 40, 0);
+        put32(b, 36, 512);
+        put32(b, 32, 32 + 512 + 65525);
+        b[450] = 0x0b;
+        assert!(Fat32::mount(&mut d).is_ok());
+        put32(d.block(0), 454, 12);
+        put32(d.block(0), 458, 90000);
+        assert_eq!(Fat32::mount(&mut d).err(), Some(Error::InvalidPartition));
+        d.block(0)[450] = 0;
+        put32(d.block(0), 32, 32 + 512 + 65524);
+        assert_eq!(Fat32::mount(&mut d).err(), Some(Error::InvalidBootSector));
+        put32(d.block(0), 32, 32 + 512 + 65535);
+        // The FAT needs two extra entries, even though 65535 < 512 * 128.
+        assert_eq!(Fat32::mount(&mut d).err(), Some(Error::InvalidBootSector));
+    }
+
+    #[test]
+    fn maximum_file_size_with_one_fat_and_large_clusters() {
+        // Generate the FAT on demand. Cluster 2 is the root, followed by a
+        // 65536-cluster file with exactly one byte of slack at its end.
+        struct LargeDisk(usize);
+        const DATA: u64 = 32 + 513;
+        impl BlockDevice for LargeDisk {
+            type Error = ();
+            fn sectors(&self) -> u64 {
+                DATA + 65537 * 128
+            }
+            fn read_sector(&mut self, lba: u64, b: &mut Sector) -> Result<(), ()> {
+                self.0 += 1;
+                b.fill(0);
+                match lba {
+                    0 => {
+                        put16(b, 510, 0xaa55);
+                        put16(b, 11, 512);
+                        b[13] = 128;
+                        put16(b, 14, 32);
+                        b[16] = 1;
+                        put32(b, 32, self.sectors() as u32);
+                        put32(b, 36, 513);
+                        put32(b, 44, 2);
+                    }
+                    32..DATA => {
+                        for i in 0..128 {
+                            let c = (lba as u32 - 32) * 128 + i;
+                            put32(
+                                b,
+                                i as usize * 4,
+                                if c == 2 || c == 65538 { EOC } else { c + 1 },
+                            );
+                        }
+                    }
+                    DATA => {
+                        b[..11].copy_from_slice(b"LARGE   BIN");
+                        put16(b, 26, 3);
+                        put32(b, 28, u32::MAX);
+                    }
+                    _ => {
+                        assert_eq!(lba, self.sectors() - 1);
+                        b[510] = 99;
+                    }
+                }
+                Ok(())
+            }
+        }
+        let mut disk = LargeDisk(0);
+        let mut fs = Fat32::mount(&mut disk).unwrap();
+        let mut file = fs.open("large.bin").unwrap();
+        let mut tail = [1; 2];
+        assert_eq!(file.read_at(u64::from(u32::MAX) - 1, &mut tail), Ok(1));
+        assert_eq!(tail, [99, 1]);
+        // Two walks of the FAT, plus boot, root and final data sector.
+        assert_eq!(disk.0, 2 * 513 + 3);
+    }
+}

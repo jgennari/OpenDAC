@@ -66,6 +66,16 @@ class SlotTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             nano.pack(self.rx, "invalid")
 
+    def test_rocker_is_distinct_from_bench_menu(self):
+        slot = nano.pack(self.rx, "rocker")
+        self.assertEqual(slot[48:62], b"EchoLab rocker")
+        self.assertEqual(nano.unpack(slot, "rocker"), self.rx)
+        for name in ("menu", "hello"):
+            with self.assertRaises(ValueError):
+                nano.unpack(slot, name)
+            with self.assertRaises(ValueError):
+                nano.unpack(nano.pack(self.rx, name), "rocker")
+
     def test_max_rx(self):
         rx = self.rx.ljust(16384, b"\0")
         slot = nano.pack(rx)

@@ -15,6 +15,18 @@ pub trait ReadAt {
     fn read_at(&mut self, offset: u64, dst: &mut [u8]) -> Result<usize, Self::Error>;
 }
 
+impl<R: ReadAt + ?Sized> ReadAt for &mut R {
+    type Error = R::Error;
+
+    fn byte_len(&self) -> u64 {
+        (**self).byte_len()
+    }
+
+    fn read_at(&mut self, offset: u64, dst: &mut [u8]) -> Result<usize, Self::Error> {
+        (**self).read_at(offset, dst)
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error<E> {
     Source(E),
@@ -45,22 +57,22 @@ const FRAME_BYTES: u32 = 4;
 const MAX_CHUNKS: usize = 128;
 
 #[derive(Debug)]
-pub struct WavReader<'a, R> {
-    source: &'a mut R,
+pub struct WavReader<R> {
+    source: R,
     offset: u64,
     remaining: u32,
 }
 
-impl<'a, R: ReadAt> WavReader<'a, R> {
+impl<R: ReadAt> WavReader<R> {
     /// Scan up to 128 chunks, skipping unknown payloads and their pad bytes.
     /// Accept one PCM fmt chunk and one whole-frame data chunk.
-    pub fn open(source: &'a mut R) -> Result<Self, Error<R::Error>> {
+    pub fn open(mut source: R) -> Result<Self, Error<R::Error>> {
         let len = source.byte_len();
         if len < 12 {
             return Err(Error::Truncated);
         }
         let mut header = [0; 12];
-        read_exact(source, 0, &mut header)?;
+        read_exact(&mut source, 0, &mut header)?;
         if &header[..4] != b"RIFF" || &header[8..] != b"WAVE" {
             return Err(Error::InvalidRiff);
         }
@@ -82,7 +94,7 @@ impl<'a, R: ReadAt> WavReader<'a, R> {
                 return Err(Error::InvalidRiff);
             }
             let mut chunk = [0; 8];
-            read_exact(source, pos, &mut chunk)?;
+            read_exact(&mut source, pos, &mut chunk)?;
             let size = u32::from_le_bytes(chunk[4..].try_into().unwrap());
             let start = pos + 8;
             pos = start + u64::from(size) + u64::from(size & 1);
@@ -95,7 +107,7 @@ impl<'a, R: ReadAt> WavReader<'a, R> {
                         return Err(Error::UnsupportedFormat);
                     }
                     let mut fmt = [0; 18];
-                    read_exact(source, start, &mut fmt[..size as usize])?;
+                    read_exact(&mut source, start, &mut fmt[..size as usize])?;
                     if fmt[..4] != [1, 0, 2, 0]
                         || fmt[4..8] != SAMPLE_RATE.to_le_bytes()
                         || fmt[8..12] != (SAMPLE_RATE * FRAME_BYTES).to_le_bytes()
@@ -140,9 +152,9 @@ impl<'a, R: ReadAt> WavReader<'a, R> {
         let mut buf = [0; 512];
         for frames in dst[..count].chunks_mut(buf.len() / FRAME_BYTES as usize) {
             let bytes = &mut buf[..frames.len() * FRAME_BYTES as usize];
-            read_exact(self.source, offset, bytes)?;
+            read_exact(&mut self.source, offset, bytes)?;
             offset += bytes.len() as u64;
-            for (frame, b) in frames.iter_mut().zip(bytes.chunks_exact(4)) {
+            for (frame, b) in frames.iter_mut().zip(bytes.as_chunks::<4>().0) {
                 *frame = [
                     i16::from_le_bytes([b[0], b[1]]),
                     i16::from_le_bytes([b[2], b[3]]),

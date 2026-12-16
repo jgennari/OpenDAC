@@ -14,11 +14,11 @@ I checked the [FiiO 1.6.0 archive](https://fiio-firmware.oss-us-west-1.aliyuncs.
 
 The [NaniteCFW power patch for 3.0.0](https://github.com/maaraneasi/nanitecfw/blob/e16fe09008f05988db6a93b28335959c00c35bbf/patches/power_idle.patch) supplied the lead. Its handler address differs and its proposed 1 ms polling interval has not been validated here.
 
-**Click remains unresolved.** [FiiO’s quick-start guide, PDF pp. 2–3](https://fiio-instruction.fiio.net/%E5%BF%AB%E9%80%9F%E5%85%A5%E9%97%A8/2026/ECHO%20NANO.pdf#page=2) labels the top press as Power, the ring as Volume and the side Play/Pause key as confirmation and long-press return. It specifies a three-second power hold. The [FAQ](https://www.fiio.com/newsinfo/1132454.html) also describes a ten-second forced restart. Neither source establishes an independent wheel switch. Leave button pins, polarity, possible ADC thresholds and power handling unassigned until traced. A logical Back cannot cancel a hardware power hold. A future adapter should ignore a startup press until stable release.
+**Wheel click and hold passed the [menu bench test](menu.md#bench-calibration).** [FiiO’s quick-start guide, PDF pp. 2–3](https://fiio-instruction.fiio.net/%E5%BF%AB%E9%80%9F%E5%85%A5%E9%97%A8/2026/ECHO%20NANO.pdf#page=2) labels the top press as Power, the ring as Volume and the side Play/Pause key as confirmation and long-press return. It specifies a three-second power hold. The [FAQ](https://www.fiio.com/newsinfo/1132454.html) also describes a ten-second forced restart. Neither source establishes an independent wheel switch. A logical Back cannot cancel a hardware power hold. A future adapter should ignore a startup press until stable release.
 
 ## Rocker bench check
 
-With wheel left and buttons above, the stock list moved up with the left end and down with the right. The right end also triggered Loader during forced restart. The [simulator](../sim/README.md) follows the observed list order and assumes screen-relative navigation on rotation. The hardware menu has no ADC driver yet, so rocker input there remains untested.
+With wheel left and buttons above, the stock list moved up with the left end and down with the right. The right end also triggered Loader during forced restart. The [simulator](../sim/README.md) follows the observed list order and assumes screen-relative navigation on rotation. The [opt-in rocker diagnostic](adc.md) samples the ADC under emulation. Physical rocker and Play input still need a bench check.
 
 ## EchoLab behavior
 

@@ -3,11 +3,18 @@
 
 //! Pure models for the Echo Nano offline startup experiment.
 
+pub mod adc;
 pub mod audio;
+pub mod codec;
 pub mod controls;
+pub mod fat;
+pub mod i2s;
+pub mod library;
 pub mod oled;
 pub mod panel_bus;
+pub mod power;
 pub mod registers;
+pub mod sd;
 pub mod wav;
 
 /// Half-open byte ranges from the [RKNanoD TRM, table 12-1](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf#page=261).

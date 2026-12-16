@@ -1,0 +1,663 @@
+//! Native SD memory, one 512-byte read at a time. See docs/sd.md.
+//! The host boundary has no register access or media write operation.
+
+use crate::fat::BlockDevice;
+use core::task::Poll;
+
+const IF_COND: u32 = 0x1aa;
+const VOLTAGE: u32 = 0x00ff_8000;
+const HIGH_CAPACITY: u32 = 1 << 30;
+const POWER_UP: u32 = 1 << 31;
+const APP_CMD: u32 = 1 << 5;
+
+/// Closed set of requests. Addresses in Read are sector numbers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Command {
+    Idle,
+    InterfaceCondition,
+    App,
+    OperatingCondition,
+    AllSendCid,
+    SendRca,
+    SendCsd(u16),
+    Select(u16),
+    Status(u16),
+    Read(u32),
+}
+
+impl Command {
+    /// Controller CMD register image for the modeled hold-register configuration.
+    /// Bit 16 in stock's internal CMD7 descriptor is a software busy flag.
+    pub const fn word(self) -> u32 {
+        const START_HOLD: u32 = 0xa000_0000;
+        const WAIT: u32 = 1 << 13;
+        const SHORT: u32 = WAIT | (1 << 6);
+        const CRC: u32 = SHORT | (1 << 8);
+        const LONG: u32 = CRC | (1 << 7);
+        START_HOLD
+            | match self {
+                Self::Idle => (1 << 15) | (1 << 8),
+                Self::InterfaceCondition => CRC | 8,
+                Self::App => CRC | 55,
+                Self::OperatingCondition => SHORT | 41,
+                Self::AllSendCid => LONG | 2,
+                Self::SendRca => CRC | 3,
+                Self::SendCsd(_) => LONG | 9,
+                Self::Select(_) => CRC | 7,
+                Self::Status(_) => CRC | 13,
+                Self::Read(_) => CRC | (1 << 9) | 17,
+            }
+    }
+
+    pub const fn argument(self) -> u32 {
+        match self {
+            Self::InterfaceCondition => IF_COND,
+            Self::OperatingCondition => HIGH_CAPACITY | VOLTAGE,
+            Self::SendCsd(rca) | Self::Select(rca) | Self::Status(rca) => (rca as u32) << 16,
+            Self::Read(lba) => lba,
+            _ => 0,
+        }
+    }
+
+    /// BLKSIZ and BYTCNT for requests with a data phase.
+    pub const fn read_bytes(self) -> Option<u16> {
+        match self {
+            Self::Read(_) => Some(512),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Response {
+    NoResponse,
+    Short(u32),
+    /// RESP0 through RESP3, least significant word first.
+    Long([u32; 4]),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Data {
+    Word(u32),
+    /// Transfer over, FIFO drained and final error flags checked.
+    Complete,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Phase {
+    Idle,
+    Response,
+    PowerUp,
+    Data,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    Removed,
+    Invalidated,
+    Timeout(Phase),
+    /// Controller errors, including response and data CRC failures.
+    Controller(u32),
+    BadResponse(Command),
+    CardStatus(u32),
+    UnsupportedCard,
+    InvalidCsd,
+    OutOfRange,
+    BadLength,
+}
+
+/// Each method must return promptly. Report controller faults even if completion
+/// is also signaled. No poll may wait internally for a future event.
+pub trait Host {
+    /// False on absence or any latched media change since setup.
+    fn present(&mut self) -> bool;
+    /// Check command availability and DAT0 busy (including after CMD7).
+    fn poll_idle(&mut self) -> Result<Poll<()>, Error>;
+    /// Begin one request with fresh status and an empty receive FIFO.
+    fn start(&mut self, command: Command) -> Result<(), Error>;
+    /// Wait for command acceptance and command done, including for CMD0.
+    fn poll_response(&mut self) -> Result<Poll<Response>, Error>;
+    /// Drain even the tail below the receive watermark before reporting Complete.
+    fn poll_data(&mut self) -> Result<Poll<Data>, Error>;
+    /// Discard local transaction state on failure. No further card commands.
+    fn abort(&mut self);
+}
+
+/// Iteration budgets, independent of any timer or assumed CPU speed.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// Per idle wait, response, data word or final completion.
+    pub polls: u32,
+    /// Maximum number of CMD55 / ACMD41 pairs.
+    pub attempts: u16,
+}
+
+/// Only published after selection and transfer-state verification. After a
+/// transport failure, drop the card and prepare the host again before opening.
+pub struct Card<'a, H> {
+    host: &'a mut H,
+    sectors: u64,
+    polls: u32,
+}
+
+impl<'a, H: Host> Card<'a, H> {
+    /// Requires a prepared native one-bit host at identification speed.
+    pub fn init(host: &'a mut H, limits: Limits) -> Result<Self, Error> {
+        let mut card = Self {
+            host,
+            sectors: 0,
+            polls: limits.polls,
+        };
+        match card.identify(limits.attempts) {
+            Ok(sectors) => {
+                card.sectors = sectors;
+                Ok(card)
+            }
+            Err(error) => {
+                card.host.abort();
+                Err(error)
+            }
+        }
+    }
+
+    fn ensure_present(&mut self) -> Result<(), Error> {
+        if self.host.present() {
+            Ok(())
+        } else {
+            Err(Error::Removed)
+        }
+    }
+
+    fn wait<T>(
+        &mut self,
+        phase: Phase,
+        poll: fn(&mut H) -> Result<Poll<T>, Error>,
+    ) -> Result<T, Error> {
+        for _ in 0..self.polls {
+            self.ensure_present()?;
+            let result = poll(self.host);
+            self.ensure_present()?;
+            if let Poll::Ready(value) = result? {
+                return Ok(value);
+            }
+        }
+        Err(Error::Timeout(phase))
+    }
+
+    fn command(&mut self, cmd: Command) -> Result<Response, Error> {
+        self.wait(Phase::Idle, H::poll_idle)?;
+        self.host.start(cmd)?;
+        self.wait(Phase::Response, H::poll_response)
+    }
+
+    fn short(&mut self, cmd: Command) -> Result<u32, Error> {
+        match self.command(cmd)? {
+            Response::Short(value) => Ok(value),
+            _ => Err(Error::BadResponse(cmd)),
+        }
+    }
+
+    fn r1(&mut self, cmd: Command) -> Result<u32, Error> {
+        let status = self.short(cmd)?;
+        // Bits 31:19 include CARD_IS_LOCKED. Also reject CSD overwrite,
+        // WP erase skip, erase reset, switch error and AKE sequence error.
+        if status & 0xfff9_a088 != 0 {
+            return Err(Error::CardStatus(status));
+        }
+        Ok(status)
+    }
+
+    fn power_up(&mut self, attempts: u16) -> Result<(), Error> {
+        for _ in 0..attempts {
+            if self.r1(Command::App)? & APP_CMD == 0 {
+                return Err(Error::BadResponse(Command::App));
+            }
+            let ocr = self.short(Command::OperatingCondition)?;
+            if ocr & POWER_UP != 0 {
+                // No byte addressing or 1.8 V switch in this profile.
+                if ocr & HIGH_CAPACITY == 0 || ocr & VOLTAGE == 0 || ocr & (1 << 24) != 0 {
+                    return Err(Error::UnsupportedCard);
+                }
+                return Ok(());
+            }
+        }
+        Err(Error::Timeout(Phase::PowerUp))
+    }
+
+    fn identify(&mut self, attempts: u16) -> Result<u64, Error> {
+        if self.command(Command::Idle)? != Response::NoResponse {
+            return Err(Error::BadResponse(Command::Idle));
+        }
+        if self.short(Command::InterfaceCondition)? & 0xfff != IF_COND {
+            return Err(Error::BadResponse(Command::InterfaceCondition));
+        }
+        self.power_up(attempts)?;
+        match self.command(Command::AllSendCid)? {
+            Response::Long(cid) if cid != [0; 4] && cid != [u32::MAX; 4] => {}
+            _ => return Err(Error::BadResponse(Command::AllSendCid)),
+        }
+        let r6 = self.short(Command::SendRca)?;
+        let rca = (r6 >> 16) as u16;
+        if rca == 0 || r6 & 0xe000 != 0 {
+            return Err(Error::BadResponse(Command::SendRca));
+        }
+        let Response::Long(csd) = self.command(Command::SendCsd(rca))? else {
+            return Err(Error::BadResponse(Command::SendCsd(rca)));
+        };
+        let sectors = capacity(csd)?;
+        self.r1(Command::Select(rca))?;
+        // The idle wait before CMD13 covers CMD7's R1b busy period.
+        let status = self.r1(Command::Status(rca))?;
+        let transfer_state = (status >> 9) & 0xf == 4;
+        let ready_for_data = status & (1 << 8) != 0;
+        if !transfer_state || !ready_for_data {
+            return Err(Error::CardStatus(status));
+        }
+        Ok(sectors)
+    }
+
+    fn receive(&mut self, lba: u32, out: &mut [u8; 512]) -> Result<(), Error> {
+        self.r1(Command::Read(lba))?;
+        let mut sector = [0; 512];
+        for bytes in sector.chunks_exact_mut(4) {
+            let Data::Word(word) = self.wait(Phase::Data, H::poll_data)? else {
+                return Err(Error::BadLength);
+            };
+            bytes.copy_from_slice(&word.to_le_bytes());
+        }
+        if self.wait(Phase::Data, H::poll_data)? != Data::Complete {
+            return Err(Error::BadLength);
+        }
+        *out = sector;
+        Ok(())
+    }
+}
+
+fn capacity([_, resp1, resp2, resp3]: [u32; 4]) -> Result<u64, Error> {
+    // CSD v2, READ_BL_LEN = 9. C_SIZE spans bits 69:48.
+    if resp3 >> 30 != 1 || (resp2 >> 16) & 0xf != 9 {
+        return Err(Error::InvalidCsd);
+    }
+    let size = ((resp2 & 0x3f) << 16) | (resp1 >> 16);
+    let sectors = (u64::from(size) + 1) << 10;
+    // Reject a claimed high-capacity card at or below 2 GiB.
+    if sectors <= 1 << 22 {
+        return Err(Error::InvalidCsd);
+    }
+    Ok(sectors)
+}
+
+impl<H: Host> BlockDevice for Card<'_, H> {
+    type Error = Error;
+
+    fn sectors(&self) -> u64 {
+        self.sectors
+    }
+
+    /// Leaves out unchanged on every error. Only a caller range error permits reuse.
+    fn read_sector(&mut self, lba: u64, out: &mut [u8; 512]) -> Result<(), Error> {
+        if self.sectors == 0 {
+            return Err(Error::Invalidated);
+        }
+        if lba >= self.sectors {
+            return Err(Error::OutOfRange);
+        }
+        // CSD v2 represents at most 2^32 sectors.
+        let lba = u32::try_from(lba).map_err(|_| Error::OutOfRange)?;
+        if let Err(error) = self.receive(lba, out) {
+            self.sectors = 0;
+            self.host.abort();
+            return Err(error);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Command::*;
+    use Response::*;
+
+    const LIMITS: Limits = Limits {
+        polls: 3,
+        attempts: 2,
+    };
+    const READY: u32 = 0xc0ff_8000;
+    const RCA: u16 = 0xabcd;
+    const CSD: [u32; 4] = [0x1234, 0x2345_7654, 0x5b59_0001, 0x400e_0032];
+    const COUNT: u64 = 0x12346 * 1024;
+
+    struct Mock {
+        script: [(Command, Response); 10],
+        started: usize,
+        reads: usize,
+        last_lba: u32,
+        status: u32,
+        response_error: Option<u32>,
+        busy: u32,
+        pending: u32,
+        words: usize,
+        length: usize,
+        stall: Option<usize>,
+        fault: Option<usize>,
+        removed: bool,
+        remove_on_response: Option<usize>,
+        remove_on_data: Option<usize>,
+        aborts: usize,
+    }
+
+    impl Default for Mock {
+        fn default() -> Self {
+            Self {
+                script: [
+                    (Idle, NoResponse),
+                    (InterfaceCondition, Short(0x1aa)),
+                    (App, Short(0x20)),
+                    (OperatingCondition, Short(0x00ff_8000)),
+                    (App, Short(0x20)),
+                    (OperatingCondition, Short(READY)),
+                    (AllSendCid, Long([1, 2, 3, 4])),
+                    (SendRca, Short(0xabcd_0500)),
+                    (SendCsd(RCA), Long(CSD)),
+                    (Select(RCA), Short(0x700)),
+                ],
+                started: 0,
+                reads: 0,
+                last_lba: 0,
+                status: 0x900,
+                response_error: None,
+                busy: 0,
+                pending: 0,
+                words: 0,
+                length: 128,
+                stall: None,
+                fault: None,
+                removed: false,
+                remove_on_response: None,
+                remove_on_data: None,
+                aborts: 0,
+            }
+        }
+    }
+
+    impl Host for Mock {
+        fn present(&mut self) -> bool {
+            !self.removed
+        }
+
+        fn poll_idle(&mut self) -> Result<Poll<()>, Error> {
+            if self.busy > 0 {
+                self.busy -= 1;
+                return Ok(Poll::Pending);
+            }
+            Ok(Poll::Ready(()))
+        }
+
+        fn start(&mut self, cmd: Command) -> Result<(), Error> {
+            assert!(!self.removed);
+            assert_eq!(self.busy, 0);
+            if self.started < self.script.len() {
+                assert_eq!(cmd, self.script[self.started].0);
+            } else if self.started == self.script.len() {
+                assert_eq!(cmd, Status(RCA));
+            } else {
+                let Read(lba) = cmd else {
+                    panic!("unexpected {cmd:?}")
+                };
+                self.last_lba = lba;
+                self.reads += 1;
+                self.words = 0;
+            }
+            self.started += 1;
+            Ok(())
+        }
+
+        fn poll_response(&mut self) -> Result<Poll<Response>, Error> {
+            if let Some(flags) = self.response_error {
+                return Err(Error::Controller(flags));
+            }
+            if self.pending > 0 {
+                self.pending -= 1;
+                return Ok(Poll::Pending);
+            }
+            if self.remove_on_response == Some(self.started) {
+                self.removed = true;
+            }
+            if self.started == self.script.len() {
+                self.busy = 2;
+            }
+            Ok(Poll::Ready(
+                self.script
+                    .get(self.started - 1)
+                    .map_or(Short(self.status), |pair| pair.1),
+            ))
+        }
+
+        fn poll_data(&mut self) -> Result<Poll<Data>, Error> {
+            assert_ne!(self.reads, 0);
+            if self.stall == Some(self.words) {
+                return Ok(Poll::Pending);
+            }
+            if self.fault == Some(self.words) {
+                return Err(Error::Controller(1 << 7));
+            }
+            if self.remove_on_data == Some(self.words) {
+                self.removed = true;
+            }
+            if self.words == self.length {
+                return Ok(Poll::Ready(Data::Complete));
+            }
+            let word = 0x0302_0100 + ((self.words as u32 % 64) * 0x0404_0404);
+            self.words += 1;
+            Ok(Poll::Ready(Data::Word(word)))
+        }
+
+        fn abort(&mut self) {
+            self.aborts += 1;
+        }
+    }
+
+    #[test]
+    fn modeled_controller_requests() {
+        for (cmd, word, arg) in [
+            (Idle, 0x8100, 0),
+            (InterfaceCondition, 0x2148, 0x1aa),
+            (App, 0x2177, 0),
+            (OperatingCondition, 0x2069, 0x40ff_8000),
+            (AllSendCid, 0x21c2, 0),
+            (SendRca, 0x2143, 0),
+            (SendCsd(RCA), 0x21c9, 0xabcd_0000),
+            (Select(RCA), 0x2147, 0xabcd_0000),
+            (Status(RCA), 0x214d, 0xabcd_0000),
+            (Read(123), 0x2351, 123),
+        ] {
+            assert_eq!(cmd.word(), 0xa000_0000 | word);
+            assert_eq!(cmd.argument(), arg);
+            assert_eq!(cmd.read_bytes(), (word == 0x2351).then_some(512));
+        }
+    }
+
+    #[test]
+    fn reads_sector_addresses_and_fifo_bytes() {
+        let mut host = Mock {
+            busy: 2,
+            pending: 2,
+            ..Mock::default()
+        };
+        let mut card = Card::init(&mut host, LIMITS).unwrap();
+        assert_eq!(card.sectors(), COUNT);
+        let mut out = [0xaa; 512];
+        for lba in [COUNT, 1 << 32, u64::MAX] {
+            assert_eq!(card.read_sector(lba, &mut out), Err(Error::OutOfRange));
+        }
+        assert_eq!(out, [0xaa; 512]);
+        assert_eq!(card.host.reads, 0);
+        for lba in [0, 1, COUNT - 1] {
+            card.read_sector(lba, &mut out).unwrap();
+            assert_eq!(u64::from(card.host.last_lba), lba);
+            for (i, byte) in out.iter().enumerate() {
+                assert_eq!(*byte, i as u8);
+            }
+        }
+        assert_eq!(card.host.reads, 3);
+        assert_eq!(card.host.aborts, 0);
+    }
+
+    #[test]
+    fn capacity_uses_all_22_bits_without_wrapping_the_count() {
+        let mut host = Mock::default();
+        host.script[8].1 = Long([0, 0xffff_0000, 0x0009_003f, 0x4000_0000]);
+        let mut card = Card::init(&mut host, LIMITS).unwrap();
+        assert_eq!(card.sectors(), 1 << 32);
+        card.read_sector((1 << 32) - 1, &mut [0; 512]).unwrap();
+        assert_eq!(card.host.last_lba, u32::MAX);
+        assert_eq!(
+            card.read_sector(1 << 32, &mut [0; 512]),
+            Err(Error::OutOfRange)
+        );
+        assert_eq!(
+            capacity([0, 0x3fff_0000, 0x0009_0000, 0x4000_0000]),
+            Ok(1 << 24)
+        );
+    }
+
+    #[test]
+    fn identification_stops_at_invalid_reply() {
+        for (index, reply, error) in [
+            (0, Short(0), Error::BadResponse(Idle)),
+            (1, Short(0x2aa), Error::BadResponse(InterfaceCondition)),
+            (1, Short(0x1ab), Error::BadResponse(InterfaceCondition)),
+            (2, Short(0), Error::BadResponse(App)),
+            (2, Short(0x0040_0020), Error::CardStatus(0x0040_0020)),
+            (5, Short(0x80ff_8000), Error::UnsupportedCard),
+            (5, Short(0xc000_0000), Error::UnsupportedCard),
+            (5, Short(0xc1ff_8000), Error::UnsupportedCard),
+            (5, Short(0), Error::Timeout(Phase::PowerUp)),
+            (6, Long([0; 4]), Error::BadResponse(AllSendCid)),
+            (7, Short(0), Error::BadResponse(SendRca)),
+            (7, Short(0xabcd_2000), Error::BadResponse(SendRca)),
+            (8, Short(0), Error::BadResponse(SendCsd(RCA))),
+            (8, Long([0, 0, 0x90000, 0]), Error::InvalidCsd),
+            (8, Long([0, 0, 0x90001, 0x8000_0000]), Error::InvalidCsd),
+            (8, Long([0, 0, 0x80001, 0x4000_0000]), Error::InvalidCsd),
+            (
+                8,
+                Long([0, 0x0fff_0000, 0x90000, 0x4000_0000]),
+                Error::InvalidCsd,
+            ),
+            (9, Short(1 << 25), Error::CardStatus(1 << 25)),
+        ] {
+            let mut host = Mock::default();
+            host.script[index].1 = reply;
+            assert_eq!(Card::init(&mut host, LIMITS).err(), Some(error));
+            assert_eq!(host.started, index + 1);
+            assert_eq!(host.aborts, 1);
+        }
+    }
+
+    #[test]
+    fn selection_requires_ready_transfer_state() {
+        for status in [0x700, 0x800] {
+            let mut host = Mock {
+                status,
+                ..Mock::default()
+            };
+            assert_eq!(
+                Card::init(&mut host, LIMITS).err(),
+                Some(Error::CardStatus(status))
+            );
+        }
+    }
+
+    #[test]
+    fn init_waits_are_bounded_and_removal_wins_over_completion() {
+        for (mut host, phase, commands) in [
+            (
+                Mock {
+                    busy: 3,
+                    ..Mock::default()
+                },
+                Phase::Idle,
+                0,
+            ),
+            (
+                Mock {
+                    pending: 3,
+                    ..Mock::default()
+                },
+                Phase::Response,
+                1,
+            ),
+        ] {
+            assert_eq!(
+                Card::init(&mut host, LIMITS).err(),
+                Some(Error::Timeout(phase))
+            );
+            assert_eq!(host.started, commands);
+            assert_eq!(host.aborts, 1);
+        }
+        for n in 0..=11 {
+            let mut host = Mock {
+                removed: n == 0,
+                remove_on_response: Some(n),
+                ..Mock::default()
+            };
+            assert_eq!(Card::init(&mut host, LIMITS).err(), Some(Error::Removed));
+            assert_eq!(host.started, n);
+            assert_eq!(host.aborts, 1);
+        }
+    }
+
+    #[test]
+    fn zero_budgets_and_single_power_up_attempt() {
+        for (polls, attempts, phase, started) in [
+            (0, 2, Phase::Idle, 0),
+            (3, 0, Phase::PowerUp, 2),
+            (3, 1, Phase::PowerUp, 4),
+            (2, 2, Phase::Idle, 10), // CMD7 is still busy
+        ] {
+            let mut host = Mock::default();
+            let limits = Limits { polls, attempts };
+            assert_eq!(
+                Card::init(&mut host, limits).err(),
+                Some(Error::Timeout(phase))
+            );
+            assert_eq!(host.started, started);
+            assert_eq!(host.aborts, 1);
+        }
+    }
+
+    fn failed_read(setup: impl FnOnce(&mut Mock), error: Error) {
+        let mut host = Mock::default();
+        let mut card = Card::init(&mut host, LIMITS).unwrap();
+        setup(card.host);
+        let mut out = [0x5a; 512];
+        assert_eq!(card.read_sector(17, &mut out), Err(error));
+        assert_eq!(out, [0x5a; 512]);
+        assert_eq!(card.sectors(), 0);
+        let requests = card.host.started;
+        card.host.removed = false;
+        assert_eq!(card.read_sector(0, &mut out), Err(Error::Invalidated));
+        assert_eq!(card.host.started, requests);
+        assert_eq!(card.host.aborts, 1);
+    }
+
+    #[test]
+    fn incomplete_or_failed_transfers_never_publish_partial_data() {
+        for n in [0, 67, 128] {
+            failed_read(|h| h.stall = Some(n), Error::Timeout(Phase::Data));
+            failed_read(|h| h.fault = Some(n), Error::Controller(0x80));
+            failed_read(|h| h.remove_on_data = Some(n), Error::Removed);
+        }
+        for n in [0, 127, 129] {
+            failed_read(|h| h.length = n, Error::BadLength);
+        }
+        failed_read(|h| h.status = 1 << 31, Error::CardStatus(1 << 31));
+        failed_read(|h| h.response_error = Some(0x40), Error::Controller(0x40));
+        failed_read(|h| h.remove_on_response = Some(12), Error::Removed);
+        failed_read(|h| h.removed = true, Error::Removed);
+        failed_read(|h| h.busy = 3, Error::Timeout(Phase::Idle));
+        failed_read(|h| h.pending = 3, Error::Timeout(Phase::Response));
+    }
+}

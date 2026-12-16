@@ -2,10 +2,10 @@
 # Build, emulate and verify a local candidate without contacting any USB device.
 set -eu
 cd "$(dirname "$0")/.."
-profile=$1
+profile=${1:?expected hello, menu or rocker}
 shift
 case "$profile" in
-    hello|menu) ;;
+    hello|menu|rocker) ;;
     *) exit 2 ;;
 esac
 export PYTHONDONTWRITEBYTECODE=1
@@ -17,8 +17,14 @@ fi
 if [ "$#" -eq 1 ]; then
     "$PYTHON" board/recovery/factory.py "$1"
 fi
-"./board/$profile/check.sh"
-elf="${CARGO_TARGET_DIR:-target}/thumbv7m-none-eabi/release/$profile"
+target=${CARGO_TARGET_DIR:-target}
+if [ "$profile" = rocker ]; then
+    ./board/menu/check.sh --rocker
+    elf="$target/rocker/thumbv7m-none-eabi/release/menu"
+else
+    "./board/$profile/check.sh"
+    elf="$target/thumbv7m-none-eabi/release/$profile"
+fi
 mkdir -p target
 # Keep previous builds for comparison. Always revalidate a cached candidate.
 digest=$("$PYTHON" - "$elf" <<'PY'
