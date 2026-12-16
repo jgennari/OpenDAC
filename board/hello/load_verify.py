@@ -23,13 +23,17 @@ def load_cases():
         (0x0D0000, 4), (0x0F0010, 0xFF), (0x0F0013, 0xFF),
     )
     jack_check = baseline + ((0x0D0000, (0xC0,)),)
-    start_xtal = jack_check + (
+    configured = jack_check + ((0x0D0000, 0xC0),)
+    start_xtal = configured + (
         (0x0D0001, 0x40), (0x0F0000, 0), (0x0F0010, (0xE7,)),
         (0x020052, (2,)), (0x020000, (0xF6,)),
     )
-    init_engine = start_xtal + (
+    ready = start_xtal + (
         (0x0F0000, 0), (0x0F0000, 0x10),
         (0x010006, (4,)), (0x010006, 4), (0x020000, 0xF6),
+    )
+    init_engine = ready + (
+        (0x0D0001, 0x40), (0x0D0001, 0x40),
         (0x0F0003, 0), (0x0F0013, (0,)),
         (0x0E0000, (0,)), (0x0E0000, (0x80,)),
     )
@@ -60,13 +64,21 @@ def load_cases():
 
     return (
         ("success", 0, measured + stop_active, result, {}, None),
-        ("no jack", 14, jack_check + ((0x0D0001, 0x20),) + stopped, (), {}, None),
+        ("jack config", 14, jack_check + ((0x0D0000, 4),) + stopped, (), {}, None),
+        ("unstable", 0xE6, ready + ((0x0D0001, 0x20), (0x0D0001, 0x40)) + stopped, (), {}, None),
+        ("both bits", 0xEB, ready + ((0x0D0001, 0x40), (0x0D0001, 0x60)) + stopped, (), {}, None),
+        ("no jack", 0xC0, configured + ((0x0D0001, 0),) + ready[len(configured)+1:]
+         + ((0x0D0001, 0), (0x0D0001, 0)) + stopped, (), {}, None),
+        ("clock settles", 0, configured + ((0x0D0001, 0),) + measured[len(configured)+1:]
+         + stop_active, result, {}, None),
         ("XTAL error", 15, start_xtal + ((0x0F0000, 0x18),) + stopped, (), {}, None),
         ("load engine init error", 16, init_engine + ((0x0F0003, 0x11),) + stop_active, (), {}, None),
         ("DC error", 17, start_dc + ((0x0F0003, 0x14),) + stop_active, (), {}, None),
         ("DC load out of range", 18,
          start_dc + ((0x0F0003, 4), (0x0E000D, 63), (0x0E000E, 0)) + stop_active, (), {}, None),
-        ("jack removed before AC trigger", 14,
+        ("power changed", 21,
+         prepare_ac + ((0x0D0001, 0x40), (0x020000, 0xFE)) + stop_active, (), {}, None),
+        ("jack removed before AC trigger", 0x91,
          prepare_ac + ((0x0D0001, 0x20),) + stop_active, (), {}, None),
         ("AC error", 19, start_ac + ((0x0F0003, 0x18),) + stop_active, (), {}, None),
         ("cleanup power readback", 20,

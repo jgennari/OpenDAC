@@ -24,6 +24,12 @@ fn wait_load(bit: u8, limit: u16, fault: u8) -> Result<(), u8> {
     Err(fault)
 }
 
+// Pack the two documented HP status bits per sample into an error code.
+// The display reconstructs the masked register values in chronological order.
+fn jack() -> Result<u8, u8> {
+    Ok((register(13, 1)? & 0x60) >> 5)
+}
+
 fn stimulus() -> Result<[u8; 4], u8> {
     register(15, 3)?;
     put(15, 19, 0)?;
@@ -40,8 +46,12 @@ fn stimulus() -> Result<[u8; 4], u8> {
     }
     put(14, 3, 0xa8)?;
     put(14, 4, 0)?;
-    if register(13, 1)? & 0x60 != 0x40 || register(2, 0)? != 0xf6 {
-        return Err(14);
+    let late = jack()?;
+    if late != 2 {
+        return Err(0x90 | late);
+    }
+    if register(2, 0)? != 0xf6 {
+        return Err(21);
     }
     put(14, 0, 0x82)?;
     wait_load(8, 128, 19)?;
@@ -56,9 +66,10 @@ fn start(active: &mut bool) -> Result<[u8; 4], u8> {
     for _ in 0..2048 {
         delay();
     }
-    if register(13, 1)? & 0x60 != 0x40 {
+    if register(13, 0)? != 0xc0 {
         return Err(14);
     }
+    let early = jack()?;
     register(15, 0)?;
     put(15, 16, 0xe7)?;
     put(2, 82, 2)?;
@@ -72,6 +83,15 @@ fn start(active: &mut bool) -> Result<[u8; 4], u8> {
             put(1, 6, 4)?;
             if register(1, 6)? != 4 || register(2, 0)? != 0xf6 {
                 return Err(15);
+            }
+            // Detection must be stable after switching from RCO to XTAL.
+            let first = jack()?;
+            for _ in 0..2048 {
+                delay();
+            }
+            let second = jack()?;
+            if first != 2 || second != 2 {
+                return Err(0xc0 | (early << 4) | (first << 2) | second);
             }
             *active = true;
             return stimulus();

@@ -83,9 +83,29 @@ impl Framebuffer {
         frame
     }
 
-    /// One address attempt. An ACK alone does not identify the codec.
+    /// Diagnostic status after the wake pins have been released.
     pub fn ack_status(status: u8) -> Self {
         let mut frame = Self::default();
+        if status >= 0xc0 || (0x90..=0x93).contains(&status) {
+            let late = status < 0xc0;
+            frame.text(
+                2,
+                0,
+                if late {
+                    b"JACK AFTER DC"
+                } else {
+                    b"JACK  RCO / XTAL X2"
+                },
+                1,
+                true,
+            );
+            for i in 0..if late { 1 } else { 3 } {
+                let shift = if late { 0 } else { 4 - 2 * i };
+                let high = ((status >> shift) & 3) * 2;
+                frame.text(5 + i * 42, 12, &[b'0' + high, b'0'], 2, true);
+            }
+            return frame;
+        }
         let label: &[u8] = match status {
             0 => b"ACK",
             1 => b"NACK",
@@ -101,17 +121,18 @@ impl Framebuffer {
             11 => b"BASELINE",
             12 => b"READBACK",
             13 => b"LOAD GUARD",
-            14 => b"NO JACK",
+            14 => b"JACK CFG",
             15 => b"XTAL FAIL",
             16 => b"LOAD START",
             17 => b"DC FAIL",
             18 => b"DC RANGE",
             19 => b"AC FAIL",
             20 => b"LOAD OFF",
+            21 => b"PWR CHANGE",
             _ => b"UNKNOWN",
         };
         frame.text(2, 0, b"I2C  0X33", 1, true);
-        frame.right_text(0, b"SILENT");
+        frame.right_text(0, b"STATUS");
         frame.text(2, 9, label, 2, true);
         frame.text(2, 25, b"DAC PROBE", 1, true);
         frame
