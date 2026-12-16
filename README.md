@@ -1,74 +1,80 @@
 # EchoLab
 
-Rust audio tools and firmware experiments for the FiiO Snowsky Echo Nano.
+**A pocket audio lab for the FiiO SNOWSKY Echo Nano, written in Rust.**
 
-Our target is the Echo Nano with hardware 1.0.0 and software 1.6.0, confirmed on the player’s About screen.
+[![EchoLab running on macOS with the Nano’s red wheel on the left and the logarithmic sweep selected](docs/simulator.png)](sim/README.md)
 
-The desktop simulator and the standalone Cortex-M3 startup share one Rust library. The Nano ran the standalone Hello screen and returned to stock USB storage after restoration. The [interactive menu](docs/menu.md) ran on hardware with one row per detent, wheel click to select, pitch adjustment and hold to return. Hardware music playback and test signals are still in development.
+[Try the simulator](#try-it-on-a-mac) · [Explore the signals](docs/audio.md) · [See the hardware results](#on-the-nano) · [Build and test](#build-and-test)
 
-![EchoLab simulator showing the logarithmic sweep tool](docs/simulator.png)
+EchoLab started with a small frustration. The Nano has a lovely click wheel, but clicking it mostly turns the player on and off. What if a click opened the highlighted tool, a hold took you back, and the screen stayed on while you worked?
 
-The simulator starts with the wheel on the left and the buttons above the display, matching the owner’s boot orientation. Press **R** to rotate the case while keeping the OLED upright.
+That interaction now runs on a real Nano. The same Rust code draws the display on a Mac, where you can already play music, tune a tone by ear, or export a sweep for a test rig.
 
-## Try the simulator on macOS
+## Try it on a Mac
 
-Build a local app, then launch it from Finder or the terminal. The app saves WAVs in `~/Music/EchoLab`.
+With [Rust and Cargo](https://rustup.rs/) installed, run this from the repository root. No player is required.
+
+```sh
+cargo run --locked -p echolab-sim
+```
+
+**Try a 1 kHz tone.** Start with the Mac volume low. Click the red wheel to open **Sine Tone**, press `]` to jump from 440 Hz to 1 kHz, then press **Space**. Scroll over the wheel to retune. Press **Space** again to stop, or **W** to save a WAV.
+
+| ![A4 at 440 Hz](docs/screens/pitch.png) | ![Triangle waveform](docs/screens/wave.png) | ![Pink noise](docs/screens/noise.png) | ![Right channel inverted](docs/screens/stereo.png) |
+|:---:|:---:|:---:|:---:|
+| Note to Hz | Waveform | Noise | Stereo Check |
+
+- **Generate a signal.** Choose sine, square, triangle or saw. Compare white, pink and brown noise. Sweep from 20 Hz to 20 kHz in ten seconds, linearly or logarithmically.
+- **Check your speakers.** Send a tone to one side at a time, then compare both channels in phase with the right channel inverted.
+- **Play an album.** Drop a folder of WAV, FLAC or MP3 files onto the window. Turn to browse, click to select, hold to go back. **Space** plays or pauses.
+- **Make it yours.** Press **R** to rotate the case. Leave the display on or set a 15, 30 or 60 second timeout.
+
+<details>
+<summary>Build a Finder app or open a music folder from the terminal</summary>
 
 ```sh
 ./scripts/mac-app.sh
 open target/release/EchoLab.app
 ```
 
-For development, run directly from Cargo to save WAVs in the current directory.
+The app saves WAVs in `~/Music/EchoLab`. Cargo runs save in the current directory.
 
 ```sh
-cargo run --locked -p echolab-sim
+cargo run --locked -p echolab-sim -- --music "$HOME/Music"
 ```
 
-Drag a folder of WAV, FLAC or MP3 files onto the window to open [Music](docs/music.md). Scroll over the red wheel to navigate, click to select and hold to go back. Space plays or pauses a track. See the [simulator guide](sim/README.md) for keyboard controls and WAV export.
+See the [controls guide](sim/README.md), [music format limits](docs/music.md) and [signal measurements](docs/audio.md). Exported signals have a higher digital level than the live preview.
 
-## How the pieces fit
+</details>
 
-| Location | Responsibility |
-|---|---|
-| [src](src) | Shared `no_std` navigation, 128 × 32 monochrome display and signal generators |
-| [sim](sim) | [Device rendering](docs/device.md), music library, Mac playback and WAV export |
-| [board](board/README.md) | RK NanoD register definitions, linker assumptions and offline startup verification |
-| [Research](docs/standalone.md) | Nano firmware comparison, hardware evidence and recovery questions |
+## On the Nano
 
-Choose Waveform, Noise, Sweep or Stereo Check with the wheel. Start with low volume. The short button near the wheel or Space starts and stops playback. Press W to save a WAV without playing it. See [audio measurements and limits](docs/audio.md) for levels, duration and channel routing.
+Our test player is an **Echo Nano HW 1.0.0** originally running **SW 1.6.0**. A standalone Cortex-M3 program drew [Hello, Joey](docs/hello.md) on its OLED. The next build ran the interactive menu. The first try was upside down and took two clicks to move one row. The [calibrated build](docs/menu.md#bench-calibration) passed the same test with the wheel on the left and buttons up.
 
-The original sine oscillator renders signed 16-bit mono samples at 48 kHz, with a peak of −20 dBFS and a frequency range of 20 Hz to 20 kHz. The build generates the quarter-wave lookup table on the host. Rendering uses integer math and no heap.
+| Feature | Mac simulator | Nano hardware |
+|---|---|---|
+| Menu and 128 × 32 display | Interactive | Verified on USB power |
+| Wheel navigation | Scroll, click and hold | One row per detent, click to enter, hold to return |
+| Tone editor | Live playback and WAV export | Frequency adjustment verified on screen |
+| Music and test signals | Playable | Audio output and card access still under development |
+| Power | Simulated screen timeout | Battery life and shutdown unverified |
 
-## What runs offline
+> [!WARNING]
+> **Experimental firmware.** The board builds have no normal shutdown or USB storage service. We [restored the original firmware](docs/recovery.md) and verified both copies after our tests. Recovery from an arbitrary failed boot is still unproven. Keep experimental images off your daily player.
 
-The [embedded audio tests](docs/audio-hardware.md#embedded-software-checks) feed generated signals and fragmented WAV data into a mock stereo output. Hardware storage and analog output remain untested.
+## Build and test
 
-The [wheel and button decoder](docs/controls.md) converts simulated pin samples into menu events. The [OLED driver](docs/oled.md) sends those screens to a test transport for both page mappings found in 1.6.0. Run `cargo test -p echolab-board --test navigation` to check that scrolling, selecting and holding Back restores the same pixels.
-
-The [1.6.0 board map](docs/board-map.md) traces GPIO2.15 to both the rotation sampler and a display startup pulse. Keep physical pin control disabled until the overlap is understood. The power button wiring and display profile also remain open. Battery savings have not been measured.
-
-## First boot experiment
-
-[EchoLab v0.0.1](docs/hello.md) displayed “Hello Joey” on a USB-powered HW 1.0.0 Nano on 2026-12-16. The offline verifier executes the linked Cortex-M3 program, reconstructs the OLED traffic and checks the application slot against the executable. The Mac music player and test instruments are separate from this experiment.
-
-## Recovery status
-
-After the Hello and interactive menu tests, the primary slot was restored from backup and both slots matched stock. The secondary slot was never written. See the [recovery evidence and read-only stock image checker](docs/recovery.md) for the known 1.6.0 and 3.0.0 files and the unresolved loader questions.
-
-## Development
+The [shared core](src) draws a frame in 512 bytes and generates 48 kHz PCM without a heap. The [Mac app](sim) supplies the case, audio output and file browser. The [board code](board/README.md) supplies startup, input sampling and the OLED bus.
 
 ```sh
+# Shared library tests on the host
+cargo test --locked -p echolab
+
+# Full checks on macOS
 rustup target add thumbv7m-none-eabi
 ./scripts/check.sh
 ```
 
-See [board verification](board/README.md) to compare a native run with a Cortex-M3 emulator using Python and Unicorn.
+The [menu verifier](docs/menu.md#reproduce-offline) turns a virtual wheel while the CPU is drawing. It decodes the resulting OLED traffic and compares every frame with the desktop renderer. For the hardware investigation, start with the [board map](docs/board-map.md), [loader replay](docs/loader-compat.md) and [audio path](docs/audio-hardware.md).
 
-Generate a five-second 1 kHz reference WAV on a computer with FFmpeg installed.
-
-```sh
-cargo run --example tone | ffmpeg -f s16le -ar 48000 -ac 1 -i - tone.wav
-```
-
-Start with low playback volume. Digital amplitude alone does not determine listening level.
+Run `./scripts/readme.sh` to reproduce the simulator capture and OLED screens above.
