@@ -4,7 +4,7 @@ Run from the repository root on macOS with `cargo run --locked -p echolab-sim`. 
 
 The simulator opens on **Sine Tone** at 440 Hz. It starts silent. Set the Mac output volume low before playing. Click the wheel to enter, press Next for 1 kHz, then press Space to start a continuous tone. Turn the wheel to retune it. Press Space again to stop. Press W to save the selected signal.
 
-The player starts with the wheel on the left and buttons below. Press **R** to switch to the wheel on the right and buttons above. The OLED and desktop shortcuts stay upright. Rotation preserves playback, selection and sleep state. Drag down to advance and up to go back through a list in either orientation.
+The player starts with the wheel on the left and buttons above. Press **R** to switch to the wheel on the right and buttons below. From left to right, the buttons are Play/Pause, Next and Previous with the wheel on the left, or Previous, Next and Play/Pause with the wheel on the right. The OLED and desktop shortcuts stay upright. Rotation preserves playback, selection and sleep state. Drag down to advance and up to go back through a list in either orientation.
 
 | Action | Mouse or trackpad | Keyboard |
 |---|---|---|

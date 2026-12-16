@@ -12,13 +12,13 @@ impl Canvas {
                 let mut p = PathBuilder::new();
                 let a = x + inset;
                 let b = x + w - inset;
-                let y = -1.5 + inset;
-                p.move_to(a, 0.);
-                p.line_to(a, y + l + 0.45);
-                p.quad_to(a, y + l, a + 0.6, y + l);
-                p.line_to(b - 0.6, y + r);
-                p.quad_to(b, y + r, b, y + r + 0.45);
-                p.line_to(b, 0.);
+                let y = CASE_HEIGHT + 1.5 - inset;
+                p.move_to(a, CASE_HEIGHT);
+                p.line_to(a, y - l - 0.45);
+                p.quad_to(a, y - l, a + 0.6, y - l);
+                p.line_to(b - 0.6, y - r);
+                p.quad_to(b, y - r, b, y - r - 0.45);
+                p.line_to(b, CASE_HEIGHT);
                 p.close();
                 p.finish().unwrap()
             };
@@ -37,9 +37,19 @@ impl Canvas {
                     (1., 0x0c0d10),
                 ],
             );
-            self.line((x - 0.13, 0.), (x + w + 0.13, 0.), 0.21, 0x0c0d10);
+            self.line(
+                (x - 0.13, CASE_HEIGHT),
+                (x + w + 0.13, CASE_HEIGHT),
+                0.21,
+                0x0c0d10,
+            );
             if l + r > 0. {
-                self.line((x, 0.14), (x + w, 0.14), 0.12, 0x35363a);
+                self.line(
+                    (x, CASE_HEIGHT - 0.14),
+                    (x + w, CASE_HEIGHT - 0.14),
+                    0.12,
+                    0x35363a,
+                );
             }
         }
         for (x, key, sign) in [
@@ -47,8 +57,11 @@ impl Canvas {
             (54., Control::Next, 1.),
             (64.25, Control::Play, 1.),
         ] {
-            let y = -0.75 + travel(key) * 0.7;
+            // Keep the symbols readable as their physical positions rotate.
+            let sign = sign * self.transform.sx.signum();
+            let y = CASE_HEIGHT + 0.75 - travel(key) * 0.7;
             for (d, ink) in [(0.07, 0x686971), (0., 0x111217)] {
+                let d = d * self.transform.sy.signum();
                 let a = x - 0.35 * sign;
                 let b = x + 0.24 * sign;
                 self.solid(
@@ -63,8 +76,8 @@ impl Canvas {
                 );
                 if key == Control::Play {
                     self.line(
-                        (b + 0.39, y - 0.27 + d),
-                        (b + 0.39, y + 0.27 + d),
+                        (b + 0.39 * sign, y - 0.27 + d),
+                        (b + 0.39 * sign, y + 0.27 + d),
                         0.115,
                         ink,
                     );

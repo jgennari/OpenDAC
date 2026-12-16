@@ -15,7 +15,9 @@ pub const HEIGHT: u32 = 460;
 const MM: f32 = 12.;
 const LEFT: f32 = 56.;
 const TOP: f32 = 64.;
-pub const CENTER: (f32, f32) = (LEFT + 79.25 * MM, TOP + 11.5 * MM);
+const CASE_HEIGHT: f32 = 23.;
+const BOTTOM: f32 = TOP + CASE_HEIGHT * MM;
+pub const CENTER: (f32, f32) = (LEFT + 79.25 * MM, (TOP + BOTTOM) / 2.);
 const SAVE: [f32; 4] = [932., 394., 132., 36.];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -60,7 +62,7 @@ impl Orientation {
         if (x - CENTER.0).abs() < 48. && (y - CENTER.1).abs() < 102. {
             return Some(Control::Wheel);
         }
-        if (TOP - 32. ..TOP + 14.).contains(&y) {
+        if (BOTTOM - 14. ..BOTTOM + 32.).contains(&y) {
             return match (x - LEFT) / MM {
                 41.0..50.0 => Some(Control::Previous),
                 50.0..59.0 => Some(Control::Next),
@@ -144,6 +146,12 @@ impl Canvas {
             Point::from_xy(b.right(), b.top())
         } else {
             Point::from_xy(b.left(), b.bottom())
+        };
+        // Vertical lighting stays overhead when the hardware turns.
+        let (start, end) = if !horizontal && self.transform.sy < 0. {
+            (end, start)
+        } else {
+            (start, end)
         };
         let shader = LinearGradient::new(
             start,
@@ -235,14 +243,22 @@ mod tests {
 
     #[test]
     fn expanded_targets_leave_the_glass_and_button_gap_inactive() {
-        let hit = |x, y| Orientation::WheelRight.hit(x, y);
-        assert_eq!(hit(608., 36.), Some(Control::Previous));
-        assert_eq!(hit(704., 75.), Some(Control::Next));
-        assert_eq!(hit(770., 55.), None);
-        assert_eq!(hit(827., 70.), Some(Control::Play));
-        assert_eq!(hit(CENTER.0, CENTER.1 - 95.), Some(Control::Wheel));
-        assert_eq!(hit(662., 202.), None);
-        assert_eq!(hit(998., 360.), None);
+        for orientation in [Orientation::WheelLeft, Orientation::WheelRight] {
+            let hit = |x, y| {
+                let (x, y) = orientation.point((x, y));
+                orientation.hit(x, y)
+            };
+            assert_eq!(hit(608., 368.), Some(Control::Previous));
+            assert_eq!(hit(704., 329.), Some(Control::Next));
+            assert_eq!(hit(770., 349.), None);
+            assert_eq!(hit(827., 334.), Some(Control::Play));
+            for x in [608., 704., 827.] {
+                assert_eq!(hit(x, 55.), None);
+                assert_eq!(hit(x, CENTER.1), None);
+            }
+            assert_eq!(hit(CENTER.0, CENTER.1 - 95.), Some(Control::Wheel));
+            assert_eq!(hit(998., 360.), None);
+        }
     }
 
     #[test]
@@ -278,9 +294,9 @@ mod tests {
                     let (x, y) = orientation.point((x, y));
                     y as usize * WIDTH as usize + x as usize
                 };
-                assert_eq!(rest.image.pixels()[index(49.)].alpha(), 255);
-                assert_eq!(down.image.pixels()[index(49.)].alpha(), 0);
-                assert_eq!(down.image.pixels()[index(60.)].alpha(), 255);
+                assert_eq!(rest.image.pixels()[index(355.)].alpha(), 255);
+                assert_eq!(down.image.pixels()[index(355.)].alpha(), 0);
+                assert_eq!(down.image.pixels()[index(344.)].alpha(), 255);
             }
         }
     }

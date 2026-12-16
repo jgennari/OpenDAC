@@ -581,10 +581,10 @@ mod tests {
     #[test]
     fn mouse_controls_are_distinct() {
         for (left, right, event) in [
-            ((293., 349.), (827., 55.), Event::Play),
+            ((293., 55.), (827., 349.), Event::Play),
             ((998., 412.), (998., 412.), Event::Export),
-            ((512., 349.), (608., 55.), Event::Previous),
-            ((416., 349.), (704., 55.), Event::Next),
+            ((512., 55.), (608., 349.), Event::Previous),
+            ((416., 55.), (704., 349.), Event::Next),
             ((113., 202.), panel::CENTER, Event::Select),
         ] {
             for (orientation, pos) in [
