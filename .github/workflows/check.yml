@@ -1,5 +1,7 @@
 name: EchoLab checks
-on: [push, pull_request]
+on: [push, pull_request, workflow_dispatch]
+env:
+  RUSTUP_TOOLCHAIN: '1.96.0'
 permissions:
   contents: read
 jobs:
@@ -7,20 +9,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Prepare Rust host and Cortex-M3 target
         run: |
-          rustup default stable
-          rustup component add rustfmt clippy
-          rustup target add thumbv7m-none-eabi
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy --target thumbv7m-none-eabi
+          rustc --version
       - name: Verify shared code and recovery model
         run: |
           python3 -B -m unittest discover -s board/recovery -v
           cargo test --locked -p echolab -p echolab-board
           cargo clippy --locked -p echolab -p echolab-board --target thumbv7m-none-eabi --lib -- -D warnings
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Compare host and emulated Cortex-M3 output
@@ -32,20 +33,51 @@ jobs:
         run: |
           PYTHON=target/ci-venv/bin/python ./scripts/hello.sh
           PYTHON=target/ci-venv/bin/python ./scripts/menu.sh
+          PYTHON=target/ci-venv/bin/python ./scripts/rocker.sh
           target/ci-venv/bin/python -B -m unittest discover -s board/image -v
   simulator:
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Prepare Rust host and Cortex-M3 target
         run: |
-          rustup default stable
-          rustup component add rustfmt clippy
-          rustup target add thumbv7m-none-eabi
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy --target thumbv7m-none-eabi
+          rustc --version
       - name: Verify simulator and embedded crates
         run: ./scripts/check.sh
       - name: Package and smoke-test the Mac app
         run: ./scripts/mac-app.sh
+      - name: Archive signed app and checksum
+        run: ./scripts/archive-app.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: EchoLab-macOS
+          path: |
+            target/dist/EchoLab-macOS-*.zip
+            target/dist/EchoLab-macOS-*.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [embedded, simulator]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: EchoLab-macOS
+      - name: Verify and publish simulator
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 0
+          sha256sum -c EchoLab-macOS-*.zip.sha256
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "EchoLab $GITHUB_REF_NAME" --generate-notes \
+            --notes "Mac simulator only. Ad-hoc signed, without Apple notarization. No device firmware is included." \
+            EchoLab-macOS-*.zip EchoLab-macOS-*.zip.sha256

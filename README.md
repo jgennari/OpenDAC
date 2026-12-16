@@ -12,6 +12,8 @@ That interaction now runs on a real Nano. The same Rust code draws the display o
 
 ## Try it on a Mac
 
+Download **EchoLab-macOS** from a [passing build](https://github.com/jgennari/EchoLab/actions/workflows/check.yml) or check [Releases](https://github.com/jgennari/EchoLab/releases) for tagged builds. The app is ad-hoc signed. macOS may block downloaded copies because they lack Apple notarization.
+
 With [Rust and Cargo](https://rustup.rs/) installed, run this from the repository root. No player is required.
 
 ```sh
@@ -76,5 +78,9 @@ rustup target add thumbv7m-none-eabi
 ```
 
 The [menu verifier](docs/menu.md#reproduce-offline) turns a virtual wheel while the CPU is drawing. It decodes the resulting OLED traffic and compares every frame with the desktop renderer. For the hardware investigation, start with the [board map](docs/board-map.md), [loader replay](docs/loader-compat.md) and [audio path](docs/audio-hardware.md).
+
+The [playback test](board/README.md#from-the-menu-to-the-audio-buffer) follows a fragmented WAV from a simulated SD card to the stereo output buffers. The [next bench test](docs/adc.md) checks the rocker and Play button with audio disabled.
+
+GitHub Actions uses Rust 1.96.0. Each successful Mac build keeps a simulator ZIP and SHA-256 checksum for 14 days. Pushing a tag such as `v0.1.0` publishes those files as a GitHub Release once both jobs pass. Firmware images stay out of the downloads.
 
 Run `./scripts/readme.sh` to reproduce the simulator capture and OLED screens above.
