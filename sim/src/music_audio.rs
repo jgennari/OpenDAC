@@ -4,9 +4,7 @@ use std::path::Path;
 #[derive(Debug)]
 pub struct MusicAudio {
     #[cfg(target_os = "macos")]
-    player: objc2::rc::Retained<objc2_avf_audio::AVAudioPlayer>,
-    #[cfg(target_os = "macos")]
-    paused: bool,
+    playback: mac::Playback<objc2::rc::Retained<objc2_avf_audio::AVAudioPlayer>>,
     #[cfg(not(target_os = "macos"))]
     _unavailable: (),
 }
@@ -33,7 +31,10 @@ impl MusicAudio {
 #[cfg(target_os = "macos")]
 mod mac {
     use super::{MusicAudio, Path};
-    use objc2::{AnyThread, rc::autoreleasepool};
+    use objc2::{
+        AnyThread,
+        rc::{Retained, autoreleasepool},
+    };
     use objc2_avf_audio::AVAudioPlayer;
     use objc2_foundation::NSData;
     use std::{
@@ -53,46 +54,101 @@ mod mac {
     const MAX_PCM_BYTES: usize = 128 * 1024 * 1024;
     const HEADER_BYTES: usize = 44;
 
+    fn native_player(wav: Vec<u8>) -> Result<Retained<AVAudioPlayer>, String> {
+        let data = NSData::from_vec(wav);
+        // The data contains a complete PCM WAV. AVAudioPlayer retains it.
+        unsafe { AVAudioPlayer::initWithData_error(AVAudioPlayer::alloc(), &data) }
+            .map_err(|err| err.localizedDescription().to_string())
+    }
+
     impl MusicAudio {
         pub fn open(path: &Path) -> Result<Self, String> {
             let wav = load(path)?;
             autoreleasepool(|_| {
-                let data = NSData::from_vec(wav);
-                // The data contains a complete PCM WAV. AVAudioPlayer retains it.
-                let player =
-                    unsafe { AVAudioPlayer::initWithData_error(AVAudioPlayer::alloc(), &data) }
-                        .map_err(|err| {
-                            format!("Cannot open music playback: {}", err.localizedDescription())
-                        })?;
-                let audio = Self {
-                    player,
-                    paused: false,
-                };
-                // Keep the simulator's quarter-level playback gain local to this player.
-                // The retained player is used on the same thread as its owner.
-                unsafe { audio.player.setVolume(0.25) };
-                if unsafe { audio.player.play() } {
-                    Ok(audio)
-                } else {
-                    Err("Cannot start music playback".into())
-                }
+                let playback = Playback::start(|| native_player(wav))?;
+                Ok(Self { playback })
             })
         }
 
         /// Returns false when playback has already ended.
         pub fn pause(&mut self) -> Result<bool, String> {
-            if self.running()? {
-                // The player owns its current playback position.
-                unsafe { self.player.pause() };
-                self.paused = true;
-            }
-            Ok(self.paused)
+            Ok(self.playback.pause())
         }
 
         pub fn resume(&mut self) -> Result<(), String> {
+            self.playback.resume()
+        }
+
+        /// Returns whether audio is playing. A paused or completed track returns false.
+        pub fn running(&self) -> Result<bool, String> {
+            Ok(self.playback.running())
+        }
+    }
+
+    pub(super) trait Player {
+        fn set_volume(&mut self, volume: f32);
+        fn play(&mut self) -> bool;
+        fn pause(&mut self);
+        fn is_playing(&self) -> bool;
+        fn stop(&mut self);
+    }
+
+    // The retained native player is used on the same thread as its owner.
+    impl Player for Retained<AVAudioPlayer> {
+        fn set_volume(&mut self, volume: f32) {
+            unsafe { self.setVolume(volume) };
+        }
+
+        fn play(&mut self) -> bool {
+            unsafe { AVAudioPlayer::play(self) }
+        }
+
+        fn pause(&mut self) {
+            unsafe { AVAudioPlayer::pause(self) };
+        }
+
+        fn is_playing(&self) -> bool {
+            unsafe { self.isPlaying() }
+        }
+
+        fn stop(&mut self) {
+            unsafe { AVAudioPlayer::stop(self) };
+        }
+    }
+
+    #[derive(Debug)]
+    pub(super) struct Playback<P: Player> {
+        player: P,
+        paused: bool,
+    }
+
+    impl<P: Player> Playback<P> {
+        fn start(init: impl FnOnce() -> Result<P, String>) -> Result<Self, String> {
+            let mut playback = Self {
+                player: init().map_err(|err| format!("Cannot open music playback: {err}"))?,
+                paused: false,
+            };
+            playback.player.set_volume(0.25);
+            if playback.player.play() {
+                Ok(playback)
+            } else {
+                Err("Cannot start music playback".into())
+            }
+        }
+
+        fn pause(&mut self) -> bool {
+            if self.running() {
+                // The player owns its current playback position.
+                self.player.pause();
+                self.paused = true;
+            }
+            self.paused
+        }
+
+        fn resume(&mut self) -> Result<(), String> {
             if self.paused {
                 // play() resumes the retained player's paused position.
-                if !unsafe { self.player.play() } {
+                if !self.player.play() {
                     return Err("Cannot resume music playback".into());
                 }
                 self.paused = false;
@@ -100,17 +156,15 @@ mod mac {
             Ok(())
         }
 
-        /// Returns whether audio is playing. A paused or completed track returns false.
-        pub fn running(&self) -> Result<bool, String> {
-            // isPlaying is valid throughout the retained player's lifetime.
-            Ok(!self.paused && unsafe { self.player.isPlaying() })
+        fn running(&self) -> bool {
+            !self.paused && self.player.is_playing()
         }
     }
 
-    impl Drop for MusicAudio {
+    impl<P: Player> Drop for Playback<P> {
         fn drop(&mut self) {
             // Stop before the retained player and its backing data are released.
-            unsafe { self.player.stop() };
+            self.player.stop();
         }
     }
 
@@ -263,7 +317,130 @@ mod mac {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use std::io::Write;
+        use std::{cell::RefCell, io::Write, rc::Rc};
+
+        #[derive(Debug, PartialEq)]
+        enum Call {
+            Volume(f32),
+            Play,
+            Pause,
+            Stop,
+        }
+
+        #[derive(Debug, Default)]
+        struct FakePlayer {
+            calls: Rc<RefCell<Vec<Call>>>,
+            playing: bool,
+            reject_play: bool,
+        }
+
+        impl Player for FakePlayer {
+            fn set_volume(&mut self, volume: f32) {
+                self.calls.borrow_mut().push(Call::Volume(volume));
+            }
+
+            fn play(&mut self) -> bool {
+                self.calls.borrow_mut().push(Call::Play);
+                self.playing = !self.reject_play;
+                self.playing
+            }
+
+            fn pause(&mut self) {
+                self.calls.borrow_mut().push(Call::Pause);
+                self.playing = false;
+            }
+
+            fn is_playing(&self) -> bool {
+                self.playing
+            }
+
+            fn stop(&mut self) {
+                self.calls.borrow_mut().push(Call::Stop);
+                self.playing = false;
+            }
+        }
+
+        #[test]
+        fn playback_pauses_resumes_and_observes_natural_completion() {
+            let player = FakePlayer::default();
+            let calls = Rc::clone(&player.calls);
+            let mut playback = Playback::start(|| Ok(player)).unwrap();
+            assert!(playback.running());
+            assert!(playback.pause());
+            assert!(!playback.running());
+            assert!(playback.pause());
+            playback.resume().unwrap();
+            assert!(playback.running());
+            playback.resume().unwrap();
+
+            playback.player.playing = false;
+            assert!(!playback.running());
+            assert!(!playback.pause());
+            playback.resume().unwrap();
+            assert!(!playback.running());
+
+            drop(playback);
+            assert_eq!(
+                *calls.borrow(),
+                [
+                    Call::Volume(0.25),
+                    Call::Play,
+                    Call::Pause,
+                    Call::Play,
+                    Call::Stop
+                ]
+            );
+        }
+
+        #[test]
+        fn player_initialization_error_is_preserved() {
+            let error = Playback::<FakePlayer>::start(|| Err("invalid data".into())).unwrap_err();
+            assert_eq!(error, "Cannot open music playback: invalid data");
+        }
+
+        #[test]
+        fn failed_start_stops_the_initialized_player() {
+            let player = FakePlayer {
+                reject_play: true,
+                ..Default::default()
+            };
+            let calls = Rc::clone(&player.calls);
+            assert_eq!(
+                Playback::start(|| Ok(player)).unwrap_err(),
+                "Cannot start music playback"
+            );
+            assert_eq!(
+                *calls.borrow(),
+                [Call::Volume(0.25), Call::Play, Call::Stop]
+            );
+        }
+
+        #[test]
+        fn failed_resume_leaves_playback_paused_for_retry() {
+            let mut playback = Playback::start(|| Ok(FakePlayer::default())).unwrap();
+            assert!(playback.pause());
+            playback.player.reject_play = true;
+            assert_eq!(
+                playback.resume().unwrap_err(),
+                "Cannot resume music playback"
+            );
+            assert!(!playback.running());
+            assert!(playback.pause());
+
+            playback.player.reject_play = false;
+            playback.resume().unwrap();
+            assert!(playback.running());
+            assert_eq!(
+                *playback.player.calls.borrow(),
+                [
+                    Call::Volume(0.25),
+                    Call::Play,
+                    Call::Pause,
+                    Call::Play,
+                    Call::Play
+                ]
+            );
+        }
 
         fn stereo_wav() -> Vec<u8> {
             let mut wav = b"RIFF\x2c\0\0\0WAVEfmt \x10\0\0\0\x01\0\x02\0".to_vec();
@@ -282,6 +459,30 @@ mod mac {
             let mut frame = [0; 417];
             frame[..4].copy_from_slice(&[0xff, 0xfb, 0x90, 0x00]);
             frame.repeat(4)
+        }
+
+        #[test]
+        fn native_player_accepts_decoded_stereo_without_starting_output() {
+            // 100 ms at 48 kHz, long enough for the native decoder to report duration.
+            let mut wav = stereo_wav();
+            let bytes = 4800u32 * 4;
+            wav.resize(HEADER_BYTES + bytes as usize, 0);
+            wav[4..8].copy_from_slice(&(36 + bytes).to_le_bytes());
+            wav[40..44].copy_from_slice(&bytes.to_le_bytes());
+            let decoded = decode(wav, MAX_PCM_BYTES).unwrap();
+            autoreleasepool(|_| {
+                let mut player = native_player(decoded).unwrap();
+                assert!(!player.is_playing());
+                player.set_volume(0.25);
+                // SAFETY: the retained player is queried on its creation thread.
+                unsafe {
+                    assert_eq!(player.numberOfChannels(), 2);
+                    assert!((player.duration() - 0.1).abs() < 1.0 / 48_000.0);
+                    assert_eq!(player.volume(), 0.25);
+                }
+                player.stop();
+                assert!(!player.is_playing());
+            });
         }
 
         #[test]

@@ -188,6 +188,74 @@ mod tests {
     use echolab::ui::Event::*;
     use std::fs;
 
+    #[derive(PartialEq)]
+    enum Output {
+        Healthy,
+        FailPause,
+        FailResume,
+        FailPoll,
+    }
+
+    impl MusicOutput for Output {
+        fn open(_: &Path) -> Result<Self, String> {
+            Ok(Self::Healthy)
+        }
+
+        fn pause(&mut self) -> Result<bool, String> {
+            (*self != Self::FailPause)
+                .then_some(true)
+                .ok_or("pause".into())
+        }
+
+        fn resume(&mut self) -> Result<(), String> {
+            (*self != Self::FailResume)
+                .then_some(())
+                .ok_or("resume".into())
+        }
+
+        fn running(&self) -> Result<bool, String> {
+            (*self != Self::FailPoll)
+                .then_some(true)
+                .ok_or("poll".into())
+        }
+    }
+
+    #[test]
+    fn output_failure_closes_track_and_allows_explicit_retry() {
+        for failure in [Output::FailPause, Output::FailResume, Output::FailPoll] {
+            let mut sim = Instrument::<Silent, Output>::default();
+            sim.library.entries.push("song.wav".into());
+            sim.ui.open_music(Directory::Loaded {
+                folders: 0,
+                tracks: 1,
+            });
+            sim.input(Play);
+            assert_eq!(sim.state(), State::Playing);
+            assert!(!sim.finished());
+            if failure == Output::FailResume {
+                sim.input(Play);
+                assert_eq!(sim.state(), State::Paused);
+            }
+            let polling = failure == Output::FailPoll;
+            *sim.music.as_mut().unwrap() = failure;
+            if polling {
+                assert!(sim.finished());
+            } else {
+                sim.input(Play);
+            }
+            assert_eq!(sim.ui.transport(), Some(Transport::Failed));
+            assert_eq!(sim.state(), State::Failed);
+            assert!(sim.music.is_none());
+            assert!(!sim.finished());
+            sim.input(Play);
+            assert_eq!(sim.state(), State::Playing);
+            assert!(sim.music == Some(Output::Healthy));
+            sim.stop();
+            assert_eq!(sim.ui.transport(), Some(Transport::Ready));
+            assert!(sim.music.is_none());
+        }
+    }
+
     #[test]
     fn browse_nested_directories_and_preview_transport_without_audio() {
         let root = std::env::temp_dir().join(format!("echolab-library-{}", std::process::id()));

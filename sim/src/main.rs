@@ -18,7 +18,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 use winit::{
     application::ApplicationHandler,
-    dpi::LogicalSize,
+    dpi::{LogicalSize, PhysicalSize},
     event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{KeyCode, PhysicalKey},
@@ -135,12 +135,7 @@ struct Desktop {
     surface: Surface<Rc<Window>, Rc<Window>>,
     panel: Panel,
     scale: u32,
-    cursor: (f32, f32),
-    pressed: Option<Press>,
-    scroll: f32,
-    modified: bool,
-    instrument: Instrument<DesktopSound, echolab_sim::MusicAudio>,
-    last_tick: Instant,
+    input: DesktopInput<DesktopSound, echolab_sim::MusicAudio>,
 }
 impl Desktop {
     fn new(el: &ActiveEventLoop) -> Self {
@@ -159,12 +154,7 @@ impl Desktop {
             surface,
             scale,
             panel,
-            cursor: (0., 0.),
-            pressed: None,
-            scroll: 0.,
-            modified: false,
-            instrument: Instrument::default(),
-            last_tick: Instant::now(),
+            input: DesktopInput::new(Instant::now()),
         }
     }
     fn draw(&mut self) {
@@ -174,16 +164,16 @@ impl Desktop {
         }
         let view = Viewport::new(size.width, size.height);
         let scale = view.scale();
-        if scale != self.scale {
-            self.panel = Panel::new(scale, self.panel.orientation());
+        if scale != self.scale || self.panel.orientation() != self.input.orientation {
+            self.panel = Panel::new(scale, self.input.orientation);
             self.scale = scale;
         }
         let image = self.panel.draw(
-            &self.instrument.frame(),
-            self.instrument.state(),
-            self.instrument.steps,
-            self.pressed.as_ref().map(|p| p.control),
-            self.instrument.ui.music_selected(),
+            &self.input.instrument.frame(),
+            self.input.instrument.state(),
+            self.input.instrument.steps,
+            self.input.pressed.as_ref().map(|p| p.control),
+            self.input.instrument.ui.music_selected(),
         );
         self.surface
             .resize(
@@ -195,24 +185,57 @@ impl Desktop {
         view.paint(&image, &mut buf);
         buf.present().unwrap();
     }
+}
+
+#[derive(Default)]
+struct WindowResponse {
+    redraw: bool,
+    cursor: Option<CursorIcon>,
+    draw: bool,
+    exit: bool,
+}
+
+struct DesktopInput<S: Sound, M: MusicOutput = Preview> {
+    orientation: Orientation,
+    cursor: (f32, f32),
+    pressed: Option<Press>,
+    scroll: f32,
+    modified: bool,
+    instrument: Instrument<S, M>,
+    last_tick: Instant,
+}
+
+impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
+    fn new(now: Instant) -> Self {
+        Self {
+            orientation: Orientation::default(),
+            cursor: (0., 0.),
+            pressed: None,
+            scroll: 0.,
+            modified: false,
+            instrument: Instrument::default(),
+            last_tick: now,
+        }
+    }
     fn hovered(&self) -> Option<Control> {
-        self.panel
-            .orientation()
+        self.orientation
             .hit(self.cursor.0, self.cursor.1)
             .filter(|key| *key != Control::Export || !self.instrument.ui.music_selected())
     }
-    fn update_cursor(&self) {
-        self.window.set_cursor(match self.hovered() {
+    fn cursor_icon(&self) -> CursorIcon {
+        match self.hovered() {
             Some(Control::Wheel) => CursorIcon::Grab,
             Some(_) => CursorIcon::Pointer,
             None => CursorIcon::Default,
-        });
+        }
     }
-    fn dispatch(&mut self, event: Event) {
-        self.instrument.input(event);
-        self.window.request_redraw();
-    }
-    fn button(&mut self, source: Source, key: Option<Control>, state: ElementState) {
+    fn button(
+        &mut self,
+        source: Source,
+        key: Option<Control>,
+        state: ElementState,
+        now: Instant,
+    ) -> bool {
         match state {
             // Stop or pause on press so a late release cannot restart playback.
             ElementState::Pressed
@@ -222,68 +245,91 @@ impl Desktop {
                 self.instrument.input(Event::Play);
             }
             ElementState::Pressed if self.pressed.is_none() => {
-                self.pressed = key.map(|k| Press::new(k, source, self.cursor, Instant::now()));
+                self.pressed = key.map(|k| Press::new(k, source, self.cursor, now));
             }
             ElementState::Released if self.pressed.as_ref().is_some_and(|p| p.source == source) => {
                 let p = self.pressed.take().unwrap();
                 if source == Source::Mouse && p.control != Control::Wheel && key != Some(p.control)
                 {
-                    self.window.request_redraw();
-                    return;
+                    return true;
                 }
-                if let Some(event) = p.release(Instant::now()) {
-                    self.dispatch(event);
+                if let Some(event) = p.release(now) {
+                    self.instrument.input(event);
                 }
             }
-            _ => return,
+            _ => return false,
         }
-        self.window.request_redraw();
+        true
     }
-    fn key(&mut self, key: KeyCode, state: ElementState, repeat: bool) {
+    fn key(
+        &mut self,
+        physical_key: PhysicalKey,
+        state: ElementState,
+        repeat: bool,
+        is_synthetic: bool,
+        now: Instant,
+        response: &mut WindowResponse,
+    ) {
+        let PhysicalKey::Code(key) = physical_key else {
+            return;
+        };
+        if is_synthetic {
+            return;
+        }
         use KeyCode::*;
         let down = state == ElementState::Pressed;
         if down && self.modified && matches!(key, KeyW | Space) {
             return;
         }
-        match key {
+        let event = match key {
             KeyR if down && !repeat && !self.modified => {
-                let mut orientation = self.panel.orientation();
-                orientation.toggle();
+                self.orientation.toggle();
                 self.pressed = None;
                 self.scroll = 0.;
-                self.panel = Panel::new(self.scale, orientation);
-                self.update_cursor();
-                self.window.request_redraw();
+                response.cursor = Some(self.cursor_icon());
+                response.redraw = true;
+                return;
             }
-            ArrowUp | ArrowLeft if down => self.dispatch(Event::Rotate(-1)),
-            ArrowDown | ArrowRight if down => self.dispatch(Event::Rotate(1)),
-            Escape | Backspace if down && !repeat => self.dispatch(Event::Back),
-            Enter | NumpadEnter => self.button(Source::Key(key), Some(Control::Wheel), state),
-            KeyW if !repeat => self.button(Source::Key(key), Some(Control::Export), state),
-            Space if !repeat => self.button(Source::Key(key), Some(Control::Play), state),
-            BracketLeft => self.button(Source::Key(key), Some(Control::Previous), state),
-            BracketRight => self.button(Source::Key(key), Some(Control::Next), state),
-            _ => (),
-        }
+            ArrowUp | ArrowLeft if down => Event::Rotate(-1),
+            ArrowDown | ArrowRight if down => Event::Rotate(1),
+            Escape | Backspace if down && !repeat => Event::Back,
+            _ => {
+                if repeat {
+                    return;
+                }
+                let control = match key {
+                    Enter | NumpadEnter => Control::Wheel,
+                    KeyW => Control::Export,
+                    Space => Control::Play,
+                    BracketLeft => Control::Previous,
+                    BracketRight => Control::Next,
+                    _ => return,
+                };
+                response.redraw |= self.button(Source::Key(key), Some(control), state, now);
+                return;
+            }
+        };
+        self.instrument.input(event);
+        response.redraw = true;
     }
-    fn tick(&mut self, now: Instant) {
+    fn tick(&mut self, now: Instant) -> bool {
         let elapsed = now.duration_since(self.last_tick).as_millis() as u64;
         self.last_tick += Duration::from_millis(elapsed);
-        if self.instrument.finished() {
-            self.window.request_redraw();
-        }
+        let mut redraw = self.instrument.finished();
         let ui = &mut self.instrument.ui;
         if ui
             .next_change_ms()
             .is_some_and(|ms| elapsed >= u64::from(ms))
         {
-            self.window.request_redraw();
+            redraw = true;
         }
         self.instrument
             .tick(elapsed.min(u64::from(u32::MAX)) as u32);
         if let Some(event) = self.pressed.as_mut().and_then(|p| p.hold(now)) {
-            self.dispatch(event);
+            self.instrument.input(event);
+            redraw = true;
         }
+        redraw
     }
     fn wait(&self) -> ControlFlow {
         let screen = self
@@ -301,6 +347,92 @@ impl Desktop {
             .min()
             .map_or(ControlFlow::Wait, ControlFlow::WaitUntil)
     }
+    fn window_event(
+        &mut self,
+        event: WindowEvent,
+        now: Instant,
+        window_size: impl FnOnce() -> PhysicalSize<u32>,
+        scale_factor: impl FnOnce() -> f64,
+    ) -> WindowResponse {
+        let mut response = WindowResponse {
+            redraw: self.tick(now),
+            ..WindowResponse::default()
+        };
+        match event {
+            WindowEvent::CloseRequested => {
+                self.instrument.stop();
+                response.exit = true;
+            }
+            WindowEvent::DroppedFile(folder) => {
+                self.pressed = None;
+                self.instrument.load_music(folder);
+                response.redraw = true;
+            }
+            WindowEvent::RedrawRequested => response.draw = true,
+            WindowEvent::Resized(_) => response.redraw = true,
+            WindowEvent::Focused(false) => {
+                self.instrument.stop();
+                self.pressed = None;
+                self.scroll = 0.;
+                self.modified = false;
+                response.redraw = true;
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                let size = window_size();
+                self.cursor =
+                    Viewport::new(size.width, size.height).logical(position.x, position.y);
+                response.cursor = Some(self.cursor_icon());
+                if let Some(e) = self.pressed.as_mut().and_then(|p| p.drag(self.cursor)) {
+                    self.instrument.input(e);
+                    response.redraw = true;
+                }
+            }
+            WindowEvent::MouseInput {
+                button: MouseButton::Left,
+                state,
+                ..
+            } => {
+                response.redraw |= self.button(Source::Mouse, self.hovered(), state, now);
+            }
+            WindowEvent::MouseWheel { delta, phase, .. } => {
+                if self.hovered() != Some(Control::Wheel) {
+                    self.scroll = 0.;
+                    return response;
+                }
+                if phase == TouchPhase::Started {
+                    self.scroll = 0.;
+                }
+                let steps = match delta {
+                    MouseScrollDelta::PixelDelta(p) => -p.to_logical::<f32>(scale_factor()).y / 32.,
+                    MouseScrollDelta::LineDelta(_, y) => -y,
+                };
+                if let Some(e) = input::accumulate(&mut self.scroll, steps) {
+                    self.instrument.input(e);
+                    response.redraw = true;
+                }
+            }
+            WindowEvent::ModifiersChanged(modifiers) => {
+                let state = modifiers.state();
+                self.modified = state.super_key() || state.control_key() || state.alt_key();
+            }
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } => {
+                self.key(
+                    event.physical_key,
+                    event.state,
+                    event.repeat,
+                    is_synthetic,
+                    now,
+                    &mut response,
+                );
+            }
+            _ => (),
+        }
+        response
+    }
 }
 
 #[derive(Default)]
@@ -309,89 +441,41 @@ impl ApplicationHandler for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         let d = self.0.get_or_insert_with(|| Desktop::new(el));
         if let Some(folder) = self.1.take() {
-            d.instrument.load_music(folder);
+            d.input.instrument.load_music(folder);
         }
     }
     fn exiting(&mut self, _: &ActiveEventLoop) {
         if let Some(d) = &mut self.0 {
-            d.instrument.stop();
+            d.input.instrument.stop();
         }
     }
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         if let Some(d) = &mut self.0 {
-            d.tick(Instant::now());
-            el.set_control_flow(d.wait());
+            if d.input.tick(Instant::now()) {
+                d.window.request_redraw();
+            }
+            el.set_control_flow(d.input.wait());
         }
     }
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         let Some(d) = &mut self.0 else { return };
-        d.tick(Instant::now());
-        match event {
-            WindowEvent::CloseRequested => {
-                d.instrument.stop();
-                el.exit();
-            }
-            WindowEvent::DroppedFile(folder) => {
-                d.pressed = None;
-                d.instrument.load_music(folder);
-                d.window.request_redraw();
-            }
-            WindowEvent::RedrawRequested => d.draw(),
-            WindowEvent::Resized(_) => d.window.request_redraw(),
-            WindowEvent::Focused(false) => {
-                d.instrument.stop();
-                d.pressed = None;
-                d.scroll = 0.;
-                d.modified = false;
-                d.window.request_redraw();
-            }
-            WindowEvent::CursorMoved { position, .. } => {
-                let size = d.window.inner_size();
-                d.cursor = Viewport::new(size.width, size.height).logical(position.x, position.y);
-                d.update_cursor();
-                if let Some(e) = d.pressed.as_mut().and_then(|p| p.drag(d.cursor)) {
-                    d.dispatch(e);
-                }
-            }
-            WindowEvent::MouseInput {
-                button: MouseButton::Left,
-                state,
-                ..
-            } => {
-                d.button(Source::Mouse, d.hovered(), state);
-            }
-            WindowEvent::MouseWheel { delta, phase, .. } => {
-                if d.hovered() != Some(Control::Wheel) {
-                    d.scroll = 0.;
-                    return;
-                }
-                if phase == TouchPhase::Started {
-                    d.scroll = 0.;
-                }
-                let steps = match delta {
-                    MouseScrollDelta::PixelDelta(p) => {
-                        -p.to_logical::<f32>(d.window.scale_factor()).y / 32.
-                    }
-                    MouseScrollDelta::LineDelta(_, y) => -y,
-                };
-                if let Some(e) = input::accumulate(&mut d.scroll, steps) {
-                    d.dispatch(e);
-                }
-            }
-            WindowEvent::ModifiersChanged(modifiers) => {
-                let state = modifiers.state();
-                d.modified = state.super_key() || state.control_key() || state.alt_key();
-            }
-            WindowEvent::KeyboardInput {
-                event,
-                is_synthetic: false,
-                ..
-            } => {
-                if let PhysicalKey::Code(code) = event.physical_key {
-                    d.key(code, event.state, event.repeat);
-                }
-            }
-            _ => (),
+        let response = d.input.window_event(
+            event,
+            Instant::now(),
+            || d.window.inner_size(),
+            || d.window.scale_factor(),
+        );
+        if response.redraw {
+            d.window.request_redraw();
+        }
+        if let Some(cursor) = response.cursor {
+            d.window.set_cursor(cursor);
+        }
+        if response.draw {
+            d.draw();
+        }
+        if response.exit {
+            el.exit();
         }
     }
 }
@@ -470,135 +554,4 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use echolab::signal::Signal;
-    use std::cell::Cell;
-
-    struct MockSound {
-        signal: Signal,
-        active: Rc<Cell<bool>>,
-        pitch: Cell<u32>,
-    }
-    impl Sound for MockSound {
-        fn start(signal: Signal) -> Result<Self, String> {
-            Ok(Self {
-                signal,
-                active: Rc::new(Cell::new(true)),
-                pitch: Cell::new(440),
-            })
-        }
-        fn retune(&self, hz: u32) {
-            self.pitch.set(hz);
-        }
-        fn playing(&self) -> Result<bool, String> {
-            Ok(self.active.get())
-        }
-        fn stop(&self) {
-            self.active.set(false);
-        }
-    }
-
-    #[test]
-    fn only_explicit_play_starts_a_take_and_stop_does_not_restart() {
-        use Event::*;
-        let mut sim = Instrument::<MockSound>::default();
-        assert_eq!(sim.player.state(), State::Stopped);
-        for input in [Rotate(5), Select, Next] {
-            sim.input(input);
-            assert_eq!(sim.player.state(), State::Stopped);
-        }
-        for stop in [Play, Back, Rotate(-1)] {
-            sim.input(Play);
-            let Player::Playing(sound) = &sim.player else {
-                panic!("no sound")
-            };
-            assert_eq!(sound.signal, Signal::Right);
-            let active = sound.active.clone();
-            assert!(!sim.player.finished());
-            sim.input(stop);
-            assert!(!active.get());
-            assert_eq!(sim.player.state(), State::Stopped);
-        }
-    }
-
-    #[test]
-    fn live_tuning_keeps_the_original_stream_until_navigation() {
-        use Event::*;
-        for page in [vec![Select], vec![Rotate(2), Select, Select]] {
-            let mut sim = Instrument::<MockSound>::default();
-            for event in page {
-                sim.input(event);
-            }
-            sim.input(Play);
-            let Player::Playing(sound) = &sim.player else {
-                panic!("no sound")
-            };
-            let initial = sound.active.clone();
-            for (event, expected) in [
-                (Rotate(1), 441),
-                (Select, 441),
-                (Rotate(1), 541),
-                (Next, 1000),
-            ] {
-                sim.input(event);
-                let Player::Playing(sound) = &sim.player else {
-                    panic!("stopped")
-                };
-                assert!(Rc::ptr_eq(&initial, &sound.active));
-                assert_eq!(sound.pitch.get(), expected);
-            }
-            sim.input(Back);
-            assert!(!initial.get());
-        }
-    }
-
-    #[test]
-    fn wake_only_completion_and_missing_output() {
-        use Event::*;
-        let mut sim = Instrument::<MockSound>::default();
-        for event in [Rotate(-1), Select, Rotate(1), Select] {
-            sim.input(event);
-        }
-        sim.ui.tick(15_000);
-        sim.input(Play);
-        assert_eq!(sim.player.state(), State::Stopped);
-        sim.input(Play);
-        let Player::Playing(sound) = &sim.player else {
-            panic!("no sound")
-        };
-        sound.active.set(false);
-        assert!(sim.player.finished());
-        assert_eq!(sim.player.state(), State::Stopped);
-        assert!(!sim.player.finished());
-
-        let mut silent = Instrument::<Silent>::default();
-        silent.input(Play);
-        assert_eq!(silent.player.state(), State::Failed);
-        silent.input(Back);
-        assert_eq!(silent.player.state(), State::Stopped);
-    }
-
-    #[test]
-    fn mouse_controls_are_distinct() {
-        for (left, right, event) in [
-            ((293., 55.), (827., 349.), Event::Play),
-            ((998., 412.), (998., 412.), Event::Export),
-            ((416., 55.), (608., 349.), Event::Previous),
-            ((512., 55.), (704., 349.), Event::Next),
-            ((113., 202.), panel::CENTER, Event::Select),
-        ] {
-            for (orientation, pos) in [
-                (Orientation::default(), left),
-                (Orientation::WheelRight, right),
-            ] {
-                let key = orientation.hit(pos.0, pos.1).unwrap();
-                let now = Instant::now();
-                assert_eq!(
-                    Press::new(key, Source::Mouse, pos, now).release(now),
-                    Some(event)
-                );
-            }
-        }
-    }
-}
+mod tests;

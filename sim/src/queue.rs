@@ -13,6 +13,7 @@ use std::{
 };
 
 type Queue = *mut c_void;
+type Callback = unsafe extern "C" fn(*mut c_void, Queue, *mut Buffer);
 #[repr(C)]
 struct Format {
     sample_rate: f64,
@@ -34,11 +35,18 @@ struct Buffer {
     size: u32,
 }
 
+#[cfg(test)]
+use tests::backend::{
+    AudioQueueAllocateBuffer, AudioQueueDispose, AudioQueueEnqueueBuffer, AudioQueueGetProperty,
+    AudioQueueNewOutput, AudioQueueStart, AudioQueueStop,
+};
+
+#[cfg(not(test))]
 #[link(name = "AudioToolbox", kind = "framework")]
 unsafe extern "C" {
     fn AudioQueueNewOutput(
         format: *const Format,
-        callback: unsafe extern "C" fn(*mut c_void, Queue, *mut Buffer),
+        callback: Callback,
         user: *mut c_void,
         run_loop: *const c_void,
         mode: *const c_void,
@@ -115,7 +123,7 @@ impl Drop for Context {
 }
 
 unsafe extern "C" fn fill(user: *mut c_void, queue: Queue, buffer: *mut Buffer) {
-    // SAFETY: open retains the context until AudioQueueDispose returns. The
+    // SAFETY: open retains the context until disposal succeeds. The
     // queue supplies one writable buffer previously allocated with BYTES.
     let ctx = unsafe { &*user.cast::<Context>() };
     let mut block = [[0; 2]; FRAMES];
@@ -233,32 +241,10 @@ impl Drop for DesktopSound {
         // callbacks before releasing their context and the queue buffers.
         if unsafe { AudioQueueDispose(self.queue, 1) } != 0 {
             // If disposal fails, late callbacks must still find a live context.
-            std::mem::forget(self.ctx.clone());
+            let _ = Arc::into_raw(self.ctx.clone());
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn callback_reads_latest_pitch_and_drains_once_without_opening_a_queue() {
-        let ctx = Context::new(Stream::new(Signal::Sine(441)).unwrap());
-        let mut block = [[0; 2]; FRAMES];
-        assert_eq!(ctx.render(&mut block), Some(true));
-        assert_eq!(block[0], [0; 2]);
-        ctx.hz.store(500, Ordering::Relaxed);
-        ctx.hz.store(1000, Ordering::Relaxed);
-        assert_eq!(ctx.render(&mut block), Some(true)); // crossfade
-        assert_eq!(ctx.render(&mut block), Some(true));
-        assert_eq!(block[12], [819; 2]);
-        assert_eq!(block[..48], block[48..96]);
-        ctx.stop.store(true, Ordering::Relaxed);
-        assert_eq!(ctx.render(&mut block), Some(false));
-        assert!(block[12][0] > block[FRAMES - 36][0]);
-        assert_eq!(block[FRAMES - 1], [0; 2]);
-        assert_eq!(ctx.render(&mut block), None);
-        assert_eq!(ctx.error.load(Ordering::Relaxed), 0);
-    }
-}
+mod tests;
