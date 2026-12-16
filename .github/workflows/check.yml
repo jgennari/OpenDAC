@@ -1,0 +1,29 @@
+name: EchoLab checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare Rust host and Cortex-M3 target
+        run: |
+          rustup default stable
+          rustup component add rustfmt clippy
+          rustup target add thumbv7m-none-eabi
+      - name: Verify simulator and embedded crates
+        run: ./scripts/check.sh
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compare host and emulated Cortex-M3 output
+        run: |
+          python -m venv target/ci-venv
+          target/ci-venv/bin/python -m pip install pyelftools==0.32 unicorn==2.1.4
+          PYTHON=target/ci-venv/bin/python ./board/check.sh
+      - name: Package and smoke-test the Mac app
+        run: ./scripts/mac-app.sh

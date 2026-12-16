@@ -1,6 +1,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod ui;
+
 pub const SAMPLE_RATE: u32 = 48_000;
 static QUARTER: [i16; 257] = include!(concat!(env!("OUT_DIR"), "/sine.rs"));
 

@@ -1,0 +1,349 @@
+use super::{NOTES, Page, TIMEOUTS, Tool, Ui};
+
+const WIDTH: usize = 128;
+const HEIGHT: usize = 32;
+const STRIDE: usize = WIDTH / 8;
+const FOOTER_Y: usize = 25;
+const MARGIN: usize = 2;
+const RIGHT: usize = WIDTH - MARGIN;
+
+/// A packed 128 × 32 monochrome framebuffer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Framebuffer {
+    bytes: [u8; STRIDE * HEIGHT],
+}
+
+impl Default for Framebuffer {
+    fn default() -> Self {
+        Self {
+            bytes: [0; STRIDE * HEIGHT],
+        }
+    }
+}
+
+impl Framebuffer {
+    /// Read a pixel from the top-left origin. Coordinates outside the display are dark.
+    pub fn pixel(&self, x: usize, y: usize) -> bool {
+        x < WIDTH && y < HEIGHT && self.bytes[y * STRIDE + x / 8] & (0x80 >> (x % 8)) != 0
+    }
+
+    fn set(&mut self, x: usize, y: usize, lit: bool) {
+        if x >= WIDTH || y >= HEIGHT {
+            return;
+        }
+        let byte = &mut self.bytes[y * STRIDE + x / 8];
+        let mask = 0x80 >> (x % 8);
+        if lit {
+            *byte |= mask;
+        } else {
+            *byte &= !mask;
+        }
+    }
+
+    fn fill(&mut self, x: usize, y: usize, width: usize, height: usize, lit: bool) {
+        for row in y..y + height {
+            for column in x..x + width {
+                self.set(column, row, lit);
+            }
+        }
+    }
+
+    fn text(&mut self, mut x: usize, y: usize, label: &[u8], scale: usize, lit: bool) -> usize {
+        for &character in label {
+            if character != b' ' {
+                for (row, bits) in glyph(character).into_iter().enumerate() {
+                    for column in 0..5 {
+                        if bits & (0x10 >> column) != 0 {
+                            self.fill(x + column * scale, y + row * scale, scale, scale, lit);
+                        }
+                    }
+                }
+            }
+            x += advance(character, scale);
+        }
+        x
+    }
+
+    fn right_text(&mut self, y: usize, label: &[u8]) {
+        self.text(RIGHT - text_width(label, 1), y, label, 1, true);
+    }
+
+    fn icon(&mut self, x: usize, y: usize, width: usize, rows: &[u16]) {
+        for (row, &bits) in rows.iter().enumerate() {
+            for column in 0..width {
+                if bits & (1 << (width - 1 - column)) != 0 {
+                    self.set(x + column, y + row, true);
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
+    frame.bytes.fill(0);
+    if ui.asleep {
+        return;
+    }
+
+    if let Page::Tool(tool) = ui.page {
+        let title: &[u8] = match tool {
+            Tool::Notes => b"NOTES",
+            Tool::Screen => b"TIMEOUT",
+            Tool::Tone => tool.title(),
+        };
+        header(frame, title);
+        if tool != Tool::Tone {
+            active_tone(frame, ui.hz, true);
+        }
+        match tool {
+            Tool::Tone => tone(frame, ui),
+            Tool::Notes => notes(frame, ui),
+            Tool::Screen => timeout(frame, ui),
+        }
+    } else {
+        home(frame, ui.home_index);
+        active_tone(frame, ui.hz, false);
+    }
+
+    if let Some(success) = ui.feedback {
+        let message: &[u8] = if success {
+            b"2S WAV SAVED"
+        } else {
+            b"WAV FAILED"
+        };
+        frame.fill(0, FOOTER_Y - 1, WIDTH, HEIGHT - FOOTER_Y + 1, true);
+        let x = (WIDTH - text_width(message, 1)) / 2;
+        frame.text(x, FOOTER_Y, message, 1, false);
+    }
+}
+
+fn header(frame: &mut Framebuffer, title: &[u8]) {
+    frame.text(MARGIN, 0, title, 1, true);
+    frame.bytes[8 * STRIDE..9 * STRIDE].fill(0xff);
+}
+
+fn active_tone(frame: &mut Framebuffer, hz: u32, with_label: bool) {
+    let mut buffer = [0; 5];
+    let digits = decimal(hz, &mut buffer);
+    let x = RIGHT - text_width(digits, 1) - 16;
+    if with_label {
+        frame.text(x - 28, 0, b"TONE", 1, true);
+    }
+    frame.text(x, 0, digits, 1, true);
+    frame.right_text(0, b"Hz");
+}
+
+fn home(frame: &mut Framebuffer, index: usize) {
+    header(frame, b"ECHOLAB");
+    for position in 0..Tool::ALL.len() {
+        let x = 47 + position * 9;
+        frame.fill(x, 2, 7, 3, true);
+        if position != index {
+            frame.fill(x + 1, 3, 5, 1, false);
+        }
+    }
+
+    let tool = Tool::ALL[index];
+    let subtitle: &[u8] = match tool {
+        Tool::Tone => {
+            frame.icon(2, 13, 16, &WAVE);
+            b"ADJUST FREQUENCY"
+        }
+        Tool::Notes => {
+            frame.icon(3, 13, 14, &NOTE);
+            b"CHROMATIC TUNING"
+        }
+        Tool::Screen => {
+            frame.icon(3, 13, 14, &SCREEN);
+            b"OLED SETTINGS"
+        }
+    };
+
+    frame.text(25, 13, tool.title(), 1, true);
+    frame.text(25, 24, subtitle, 1, true);
+    frame.icon(RIGHT - 4, 14, 4, &CHEVRON);
+}
+
+fn tone(frame: &mut Framebuffer, ui: &Ui) {
+    let step_label: &[u8] = if ui.coarse {
+        b"STEP 100 Hz"
+    } else {
+        b"STEP 1 Hz"
+    };
+    frame.right_text(0, step_label);
+    let mut buffer = [0; 5];
+    let digits = decimal(ui.hz, &mut buffer);
+    let end = frame.text(MARGIN, 10, digits, 2, true);
+    frame.text(end + 2, 16, b"Hz", 1, true);
+    frame.icon(RIGHT - 17, 11, 16, &WAVE);
+    footer(frame, b"CLICK STEP");
+}
+
+fn notes(frame: &mut Framebuffer, ui: &Ui) {
+    const NAMES: [[u8; 2]; 12] = [
+        *b"C ", *b"C#", *b"D ", *b"D#", *b"E ", *b"F ", *b"F#", *b"G ", *b"G#", *b"A ", *b"A#",
+        *b"B ",
+    ];
+    let midi = ui.note_index + 21;
+    let [letter, accidental] = NAMES[midi % 12];
+    let octave = b'0' + (midi / 12 - 1) as u8;
+    let name = [letter, accidental, octave];
+    let natural = [letter, octave];
+    let label: &[u8] = if accidental == b'#' { &name } else { &natural };
+
+    let mut buffer = [0; 5];
+    frame.text(MARGIN, 10, label, 2, true);
+    let hz = NOTES[ui.note_index];
+    let digits = decimal(hz, &mut buffer);
+    let x = RIGHT - text_width(digits, 2) - 16;
+    frame.text(x, 10, digits, 2, true);
+    frame.right_text(16, b"Hz");
+    if hz == ui.hz {
+        footer(frame, b"TONE SET");
+    } else {
+        footer(frame, b"CLICK SET");
+    }
+}
+
+fn timeout(frame: &mut Framebuffer, ui: &Ui) {
+    let seconds = TIMEOUTS[ui.timeout_index] / 1_000;
+    if seconds == 0 {
+        frame.text(MARGIN, 10, b"ALWAYS ON", 2, true);
+    } else {
+        let mut buffer = [0; 5];
+        let end = frame.text(MARGIN, 10, decimal(seconds, &mut buffer), 2, true);
+        frame.text(end + 2, 16, b"SEC", 1, true);
+    }
+    footer(frame, b"CLICK DONE");
+}
+
+fn footer(frame: &mut Framebuffer, hint: &[u8]) {
+    frame.text(MARGIN, FOOTER_Y, hint, 1, true);
+    frame.icon(RIGHT - 23, FOOTER_Y, 4, &PLAY);
+    frame.right_text(FOOTER_Y, b"WAV");
+}
+
+fn decimal(mut value: u32, buffer: &mut [u8; 5]) -> &[u8] {
+    let mut start = buffer.len() - 1;
+    buffer[start] = b'0' + (value % 10) as u8;
+    value /= 10;
+    while value > 0 {
+        start -= 1;
+        buffer[start] = b'0' + (value % 10) as u8;
+        value /= 10;
+    }
+    &buffer[start..]
+}
+
+fn advance(character: u8, scale: usize) -> usize {
+    if character == b' ' {
+        4 * scale
+    } else {
+        6 * scale
+    }
+}
+
+fn text_width(label: &[u8], scale: usize) -> usize {
+    label
+        .iter()
+        .map(|&character| advance(character, scale))
+        .sum::<usize>()
+        .saturating_sub(scale)
+}
+
+const CHEVRON: [u16; 7] = [8, 4, 2, 1, 2, 4, 8];
+const PLAY: [u16; 7] = [8, 12, 14, 15, 14, 12, 8];
+
+const WAVE: [u16; 11] = [
+    0b0000_1100_0000_0000,
+    0b0011_0011_0000_0000,
+    0b0010_0001_0000_0000,
+    0b0100_0000_1000_0000,
+    0b0100_0000_1000_0000,
+    0b1000_0000_1000_0001,
+    0b0000_0000_0100_0010,
+    0b0000_0000_0100_0010,
+    0b0000_0000_0010_0100,
+    0b0000_0000_0011_1100,
+    0b0000_0000_0000_0000,
+];
+
+const NOTE: [u16; 15] = [
+    0b00000011000000,
+    0b00000011100000,
+    0b00000010110000,
+    0b00000010011000,
+    0b00000010001100,
+    0b00000010000100,
+    0b00000010000100,
+    0b00000010001000,
+    0b00000010000000,
+    0b00111110000000,
+    0b01111110000000,
+    0b11111110000000,
+    0b11111100000000,
+    0b01111000000000,
+    0b00110000000000,
+];
+
+const SCREEN: [u16; 15] = [
+    0b00000000000000,
+    0b00000000000000,
+    0b01111111111110,
+    0b11000000000011,
+    0b10000000000001,
+    0b10010101010001,
+    0b10000000000001,
+    0b10010010100001,
+    0b10000000000001,
+    0b11000000000011,
+    0b01111111111110,
+    0b00000000000000,
+    0b00000111100000,
+    0b00011111111000,
+    0b00000000000000,
+];
+
+// Five pixels per row, most significant pixel at the left.
+fn glyph(character: u8) -> [u8; 7] {
+    match character {
+        b'0' => [14, 17, 17, 17, 17, 17, 14],
+        b'1' => [4, 12, 4, 4, 4, 4, 14],
+        b'2' => [14, 17, 1, 2, 4, 8, 31],
+        b'3' => [30, 1, 1, 14, 1, 1, 30],
+        b'4' => [2, 6, 10, 18, 31, 2, 2],
+        b'5' => [31, 16, 16, 30, 1, 1, 30],
+        b'6' => [14, 16, 16, 30, 17, 17, 14],
+        b'7' => [31, 1, 2, 4, 8, 8, 8],
+        b'8' => [14, 17, 17, 14, 17, 17, 14],
+        b'9' => [14, 17, 17, 15, 1, 1, 14],
+        b'A' => [14, 17, 17, 31, 17, 17, 17],
+        b'B' => [30, 17, 17, 30, 17, 17, 30],
+        b'C' => [14, 17, 16, 16, 16, 17, 14],
+        b'D' => [30, 17, 17, 17, 17, 17, 30],
+        b'E' => [31, 16, 16, 30, 16, 16, 31],
+        b'F' => [31, 16, 16, 30, 16, 16, 16],
+        b'G' => [14, 17, 16, 23, 17, 17, 15],
+        b'H' => [17, 17, 17, 31, 17, 17, 17],
+        b'I' => [14, 4, 4, 4, 4, 4, 14],
+        b'J' => [7, 2, 2, 2, 2, 18, 12],
+        b'K' => [17, 18, 20, 24, 20, 18, 17],
+        b'L' => [16, 16, 16, 16, 16, 16, 31],
+        b'M' => [17, 27, 21, 21, 17, 17, 17],
+        b'N' => [17, 25, 21, 19, 17, 17, 17],
+        b'O' => [14, 17, 17, 17, 17, 17, 14],
+        b'P' => [30, 17, 17, 30, 16, 16, 16],
+        b'Q' => [14, 17, 17, 17, 21, 18, 13],
+        b'R' => [30, 17, 17, 30, 20, 18, 17],
+        b'S' => [15, 16, 16, 14, 1, 1, 30],
+        b'T' => [31, 4, 4, 4, 4, 4, 4],
+        b'U' => [17, 17, 17, 17, 17, 17, 14],
+        b'V' => [17, 17, 17, 17, 17, 10, 4],
+        b'W' => [17, 17, 17, 21, 21, 21, 10],
+        b'Y' => [17, 17, 10, 4, 4, 4, 4],
+        b'Z' => [31, 1, 2, 4, 8, 16, 31],
+        b'z' => [0, 0, 31, 2, 4, 8, 31],
+        b'#' => [10, 10, 31, 10, 31, 10, 10],
+        _ => [0; 7],
+    }
+}

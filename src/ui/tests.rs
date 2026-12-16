@@ -1,0 +1,231 @@
+use super::*;
+use Event::*;
+
+#[test]
+fn home_wraps_and_back_preserves_the_focused_tool() {
+    let mut ui = Ui::default();
+    ui.input(Rotate(-1));
+    ui.input(Select);
+    assert_eq!(ui.page, Page::Tool(Tool::Screen));
+    ui.input(Back);
+    assert_eq!(ui.page, Page::Home);
+
+    ui.input(Rotate(1));
+    ui.input(Select);
+    assert_eq!(ui.page, Page::Tool(Tool::Tone));
+    ui.input(Back);
+    ui.input(Select);
+    assert_eq!(ui.page, Page::Tool(Tool::Tone));
+
+    ui.input(Back);
+    ui.input(Rotate(i32::MAX));
+    ui.input(Select);
+    assert_eq!(ui.page, Page::Tool(Tool::Notes));
+}
+
+#[test]
+fn tone_step_toggles_and_rotation_clamps_without_overflow() {
+    let mut ui = Ui::default();
+    ui.input(Select);
+    ui.input(Rotate(2));
+    assert_eq!(ui.hz(), 442);
+    ui.input(Select);
+    ui.input(Rotate(2));
+    assert_eq!(ui.hz(), 642);
+    ui.input(Rotate(i32::MAX));
+    assert_eq!(ui.hz(), 20_000);
+    ui.input(Rotate(i32::MIN));
+    assert_eq!(ui.hz(), 20);
+
+    ui.input(Back);
+    ui.input(Select);
+    ui.input(Rotate(1));
+    assert_eq!(ui.hz(), 120);
+    ui.input(Select);
+    ui.input(Rotate(-1));
+    assert_eq!(ui.hz(), 119);
+}
+
+#[test]
+fn note_preview_applies_to_the_same_tone_on_click() {
+    let mut ui = Ui::default();
+    ui.input(Rotate(1));
+    ui.input(Select);
+    ui.input(Rotate(1));
+    assert_eq!(NOTES[ui.note_index], 466);
+    ui.input(Play);
+    assert_eq!(ui.take_export(), Some(440));
+    ui.input(Select);
+    assert_eq!(ui.hz(), 466);
+    ui.input(Play);
+    assert_eq!(ui.take_export(), Some(466));
+
+    ui.input(Rotate(i32::MIN));
+    assert_eq!(NOTES[ui.note_index], 28);
+    ui.input(Back);
+    ui.input(Select);
+    assert_eq!(NOTES[ui.note_index], 466);
+    ui.input(Rotate(i32::MAX));
+    ui.input(Select);
+    assert_eq!(ui.hz(), 4_186);
+
+    ui.input(Back);
+    ui.input(Rotate(-1));
+    ui.input(Select);
+    ui.input(Rotate(1));
+    assert_eq!(ui.hz(), 4_187);
+}
+
+#[test]
+fn presets_follow_the_selected_frequency_without_wrapping() {
+    let mut ui = Ui::default();
+    ui.input(Select);
+    ui.input(Rotate(1));
+    ui.input(Previous);
+    assert_eq!(ui.hz(), 440);
+    ui.input(Next);
+    assert_eq!(ui.hz(), 1_000);
+    ui.input(Rotate(i32::MAX));
+    ui.input(Next);
+    assert_eq!(ui.hz(), 20_000);
+    ui.input(Rotate(i32::MIN));
+    ui.input(Previous);
+    assert_eq!(ui.hz(), 20);
+
+    ui.input(Next);
+    ui.input(Back);
+    ui.input(Rotate(1));
+    ui.input(Select);
+    ui.input(Next);
+    assert_eq!(ui.hz(), 100);
+    assert_eq!(NOTES[ui.note_index], 98);
+}
+
+#[test]
+fn play_captures_frequency_on_every_awake_page() {
+    let mut ui = Ui::default();
+    for event in [
+        None,
+        Some(Select),
+        Some(Back),
+        Some(Rotate(-1)),
+        Some(Select),
+    ] {
+        if let Some(event) = event {
+            ui.input(event);
+        }
+        let captured = ui.hz();
+        ui.input(Play);
+        ui.input(Next);
+        assert_eq!(ui.take_export(), Some(captured));
+        assert_eq!(ui.take_export(), None);
+    }
+}
+
+#[test]
+fn export_results_are_distinct_and_expire() {
+    let mut ui = Ui::default();
+    let mut frame = Framebuffer::default();
+    ui.render(&mut frame);
+    let home = frame.clone();
+
+    ui.export_result(true);
+    ui.render(&mut frame);
+    assert_ne!(frame, home);
+    let saved = frame.clone();
+
+    ui.export_result(false);
+    ui.render(&mut frame);
+    assert_ne!(frame, saved);
+    assert_ne!(frame, home);
+    ui.tick(EXPORT_FEEDBACK_MS - 1);
+    ui.render(&mut frame);
+    assert_ne!(frame, home);
+    ui.tick(1);
+    ui.render(&mut frame);
+    assert_eq!(frame, home);
+}
+
+#[test]
+fn timeout_blanks_the_frame_and_first_button_only_wakes_it() {
+    let mut ui = Ui::default();
+    let mut frame = Framebuffer::default();
+    ui.tick(u32::MAX);
+    ui.render(&mut frame);
+    assert_ne!(frame, Framebuffer::default());
+
+    ui.input(Rotate(-1));
+    ui.input(Select);
+    ui.input(Rotate(1));
+    ui.input(Select);
+    assert_eq!(ui.page, Page::Home);
+    ui.tick(14_999);
+    ui.render(&mut frame);
+    let home = frame.clone();
+    assert_ne!(home, Framebuffer::default());
+    ui.input(Rotate(0));
+    ui.tick(1);
+    ui.render(&mut frame);
+    assert_eq!(frame, Framebuffer::default());
+    ui.export_result(false);
+
+    ui.input(Play);
+    ui.render(&mut frame);
+    assert_eq!(frame, home);
+    assert_eq!(ui.take_export(), None);
+    ui.input(Play);
+    assert_eq!(ui.take_export(), Some(440));
+
+    ui.input(Select);
+    ui.input(Rotate(-1));
+    ui.input(Back);
+    ui.tick(u32::MAX);
+    ui.render(&mut frame);
+    assert_eq!(frame, home);
+}
+
+#[test]
+fn framebuffer_is_packed_and_coordinates_are_clipped() {
+    assert_eq!(core::mem::size_of::<Framebuffer>(), 512);
+    let mut frame = Framebuffer::default();
+    Ui::default().render(&mut frame);
+    assert!(frame.pixel(2, 0));
+    assert!(frame.pixel(127, 8));
+    assert!(!frame.pixel(128, 8));
+    assert!(!frame.pixel(0, 32));
+    assert!(!frame.pixel(usize::MAX, usize::MAX));
+}
+
+#[test]
+fn timers_sleep_until_the_next_visible_change() {
+    let mut ui = Ui::default();
+    assert_eq!(ui.next_change_ms(), None);
+    for e in [Rotate(-1), Select, Rotate(1), Select] {
+        ui.input(e);
+    }
+    ui.export_result(true);
+    assert_eq!(ui.next_change_ms(), Some(EXPORT_FEEDBACK_MS));
+    ui.tick(EXPORT_FEEDBACK_MS);
+    assert_eq!(ui.next_change_ms(), Some(15_000 - EXPORT_FEEDBACK_MS));
+    ui.tick(15_000);
+    assert_eq!(ui.next_change_ms(), None);
+    ui.input(Next);
+    assert_eq!(ui.next_change_ms(), Some(15_000));
+}
+
+#[test]
+fn presets_change_every_visible_page() {
+    for tool in 0..3 {
+        let mut ui = Ui::default();
+        ui.input(Rotate(tool));
+        let mut before = Framebuffer::default();
+        let mut after = Framebuffer::default();
+        for action in [Rotate(0), Select] {
+            ui.input(action);
+            ui.render(&mut before);
+            ui.input(Next);
+            ui.render(&mut after);
+            assert_ne!(before, after);
+        }
+    }
+}
