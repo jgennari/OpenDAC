@@ -23,7 +23,12 @@ fn main() {
     {
         use echolab::ui::Event;
         let mut ui = Ui::default();
+        let mut fault = false;
         for arg in std::env::args().skip(1) {
+            if arg == "adc-fault" {
+                fault = true;
+                continue;
+            }
             ui.input(match arg.as_str() {
                 "right" => Event::Rotate(1),
                 "left" => Event::Rotate(-1),
@@ -39,6 +44,9 @@ fn main() {
         }
         let mut frame = Framebuffer::default();
         ui.render(&mut frame);
+        if fault {
+            frame.rocker_fault();
+        }
         print_frame(frame);
     }
 }
@@ -215,6 +223,8 @@ mod target {
         ladder: Ladder,
         #[cfg(feature = "rocker")]
         next_sample: u64,
+        #[cfg(feature = "rocker")]
+        adc_failures: u8,
         #[cfg(feature = "probe")]
         reading: Option<(Result<u16, u8>, u16)>,
         #[cfg(feature = "probe")]
@@ -232,6 +242,10 @@ mod target {
                 return;
             }
             self.ui.render(frame);
+            #[cfg(feature = "rocker")]
+            if self.adc_failures >= 3 && !self.ui.asleep() {
+                frame.rocker_fault();
+            }
             frame.rotate_180();
         }
 
@@ -302,11 +316,20 @@ mod target {
                 return;
             }
             let Ok(raw) = sar::sample() else {
-                // Fail silent until next boot. Never manufacture a release.
-                self.next_sample = u64::MAX;
+                // A missing sample invalidates any pending press. Require a
+                // new stable idle period before accepting another gesture.
+                self.ladder.inhibit();
+                self.adc_failures += 1;
+                self.next_sample = if self.adc_failures >= 3 {
+                    u64::MAX
+                } else {
+                    self.now_us + 50_000
+                };
                 return;
             };
-            self.next_sample = self.now_us + 5_000;
+            // Match the original working menu's 480,000-cycle scan spacing.
+            self.adc_failures = 0;
+            self.next_sample = self.now_us + 10_000;
             if let Some(event) = self.ladder.sample(raw) {
                 self.ui.input(self.ui.rocker_event(event));
                 self.dirty = true;

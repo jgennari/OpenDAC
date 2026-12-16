@@ -52,11 +52,12 @@ BOOT = 43  # 27 setup commands and four pages of four transactions each
 FLUSH = 16
 
 
-def references(host, events):
+def references(host, events, fault=False):
     packets = []
     frames = []
     for i in range(len(events) + 1):
-        result = subprocess.check_output([host, *events[:i]], text=True)
+        flags = ["adc-fault"] if fault and i else []
+        result = subprocess.check_output([host, *flags, *events[:i]], text=True)
         frame = bytes.fromhex(result)
         check(len(frame) == 512 and any(frame), f"invalid host frame {i}")
         frames.append(frame)
@@ -64,7 +65,7 @@ def references(host, events):
         mounted = bytes(int(f"{b:08b}"[::-1], 2) for b in reversed(frame))
         batch = expected_packets(mounted)
         packets.extend(batch if i == 0 else batch[-FLUSH:])
-    check(frames[0] == frames[2] and len(set(frames[:5])) == 4,
+    check((frames[0] != frames[2]) == fault and len(set(frames[:5])) == 4 + int(fault),
           "expected distinct Home, Notes highlight and two tone editor frames")
     if "next" in events:
         check(frames[-1] == frames[-3] != frames[-2] == frames[-4],
@@ -145,7 +146,7 @@ def inputs(panel, startup, adc):
     yield from click(PLAY | 0xC000, 5, RIGHT[-1])
     if adc:
         adc.raw = 1023
-    yield from [RIGHT[-1]] * 64
+    yield from [RIGHT[-1]] * 100
 
     if not adc or adc.stuck:
         return
@@ -158,8 +159,8 @@ def inputs(panel, startup, adc):
         yield from wait_frame(before + 1)
 
     # A short pulse, a sustained gap and a cross-band change all cancel.
-    for raw, ticks in [(12, 20), (1023, 52), (184, 64), (1023, 52),
-                       (20, 52), (100, 52), (1023, 52)]:
+    for raw, ticks in [(12, 20), (1023, 100), (184, 100), (1023, 100),
+                       (20, 100), (100, 100), (1023, 100)]:
         adc.raw = raw
         yield from [rest_phase] * ticks
     quiet(BOOT + 6 * FLUSH, "spurious ladder action")
@@ -183,13 +184,17 @@ def inputs(panel, startup, adc):
 class Converter:
     """Delay completion, then delay stopped status by one more poll."""
 
-    def __init__(self, stuck):
+    def __init__(self, stuck, probe, transient):
+        self.spacing = 13 if probe else 25
+        self.max_failures = 1 if probe else 3
+        self.failures = 0
+        self.transient = transient
         self.limit = 8192
         self.busy_at_retry = False
         self.ready_at = 3
         self.stuck = stuck
         self.raw = 0
-        self.last = -13
+        self.last = -25
         self.phase = "off"
         self.conversions = 0
 
@@ -202,7 +207,9 @@ class Converter:
                 self.ready_at = 1027
                 return
             if self.phase == "off":
-                check(value == 0x29 and tick - self.last >= 13, "bad start or scan interval")
+                check(value == 0x29 and tick - self.last >= (125 if self.failures else self.spacing), "bad start or scan interval")
+                if self.transient:
+                    self.stuck = self.conversions in (0, 1, 4, 5)
                 self.last = tick
                 self.polls = 0
                 self.phase = "poll"
@@ -210,8 +217,10 @@ class Converter:
                 check(value == 0, "ADC left powered")
                 if self.stuck:
                     check(self.phase == "poll" and self.polls == self.limit, f"bad ADC timeout {self.phase} {self.polls}")
-                    self.phase = "disabled"
+                    self.failures += 1
+                    self.phase = "disabled" if self.failures >= self.max_failures else "off"
                 else:
+                    self.failures = 0
                     check(self.phase == "read", "stopped before reading ADC")
                     self.phase = "off"
                 self.conversions += 1
@@ -322,14 +331,14 @@ def probe_packets(host, readings, stuck):
     return packets
 
 
-def emulate(image, expected, nack=None, startup=RELEASED, rocker=False, stuck=False, probe=None, retry=False, busy=False):
+def emulate(image, expected, nack=None, startup=RELEASED, rocker=False, stuck=False, probe=None, retry=False, busy=False, transient=False):
     code, reset, _, fault = image
     cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
     cpu.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M3)
     cpu.mem_map(IMAGE, (len(code) + PAGE - 1) // PAGE * PAGE, UC_PROT_READ | UC_PROT_EXEC)
     cpu.mem_write(IMAGE, code)
     cpu.mem_map(TOP - PAGE, PAGE, UC_PROT_READ | UC_PROT_WRITE)
-    adc = Converter(stuck) if rocker else None
+    adc = Converter(stuck, bool(probe), transient) if rocker else None
     for address in (DATA, MUX, GPIO2, VTOR) + ((ADC, CRU) if adc else ()):
         cpu.mem_map(address & -PAGE, PAGE, UC_PROT_READ | UC_PROT_WRITE)
     io = MenuRegisters(nack, startup, adc)
@@ -400,7 +409,8 @@ def main():
     packets = references(args.host, EVENTS + (ROCKER_EVENTS if args.rocker else []))
     emulate(image, packets, rocker=args.rocker, retry=args.rocker)
     if args.rocker:
-        emulate(image, packets[:BOOT + len(EVENTS) * FLUSH], rocker=True, stuck=True)
+        emulate(image, packets, rocker=True, transient=True)
+        emulate(image, references(args.host, EVENTS, fault=True), rocker=True, stuck=True)
     emulate(image, [b"\x78"], nack=1, rocker=args.rocker)
     # Both keys held at entry must be ignored. Reject a pixel byte on the
     # first wheel redraw, after three page commands.

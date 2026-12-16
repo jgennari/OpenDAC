@@ -22,6 +22,12 @@ The silent rocker build at `ec8eb1b` passed on HW 1.0.0 under USB power. On Home
 
 Full readback matched the primary image SHA-256 `57ac92d2163a6150bf1500f4c49a6fe65a77e65c6d9b518113fe0608bff85a26` and the untouched secondary [stock backup](recovery.md).
 
+## Timing regression
+
+On `c8e6e73` the owner reported responsive navigation but neither rocker end worked. Correcting the SysTick scale from 96 to 48 cycles per microsecond also changed the nominal rocker interval from 480,000 to 240,000 cycles. A single conversion timeout could previously disable the rocker for the rest of the boot. The failed build had no timeout indicator, so the cause remains unconfirmed.
+
+The revised menu retains the 48 MHz wheel and hold timing and restores 480,000 cycles between rocker scans. A timeout cancels any pending gesture and requires a fresh stable release. The menu waits 50 ms before another attempt. A good conversion resets the failure count. After three consecutive timeouts it stops ADC access until reboot and overlays `ADC!` on the next visible redraw. Turn the wheel once to check the top right if the rocker stops responding.
+
 ## Menu test
 
 **Visible check for Play.** With the wheel left and buttons up, start on Sine Tone. Use the wheel to highlight Music. Release Play there and look for **MUSIC / NO LIBRARY**. Hold the wheel for Back. On a tone page, Play can leave the same pixels on screen because the playback request has no audio backend. The first input on a sleeping screen only wakes it.
@@ -44,7 +50,7 @@ I checked the installed 1.6.0 slot described in [recovery](recovery.md), SHA-256
 - In the tested orientation, a down detent follows A,B = 00 → 01 → 11 or 11 → 10 → 00. M0+13206–1328c samples GPIO2.14 and .15 and increments the +2 counter on the A edge ending at A=B. M0+1328e–132d6 selects wheel bit `8000` for profile 1, `4000` for profile 0. The conditional wheel translation at M0+f6–136 maps these to short releases `40000008` and `40000004` respectively. The literals are at M0+3f8 and +3f4.
 - M0+1397e–13982 and +13a00 route profile 0 to the `04`/`08` swap at +13aa0, while profile 1 keeps the ADC mask. Thus raw mask `08` agrees with the tested down detent in both mappings. The owner observed the **right** end moving down in stock and entering Loader, and the left moving up. This connects the stock translation to the observed order indirectly. No voltage measurement or Loader threshold establishes which end actually produces each count.
 
-The [decoder](../board/src/adc.rs) requires three consecutive matching samples at least a nominal 5 ms apart for arming, press and release. A held Loader key cannot act until a stable full release and a new press. A stable gap or different key during a press cancels it. There is no autorepeat. Stock uses a running minimum and retains prior masks in gaps. Here the full-release threshold follows its minimum reset, and the stricter stable-band rule rejects ambiguous gestures. A low GPIO2.1 cancels and inhibits the ladder until the pin rises and idle is confirmed again. This gives Play priority over a simultaneous rocker press, but a permanently low pin would suppress all analog controls.
+The [decoder](../board/src/adc.rs) requires three consecutive matching samples at least a nominal 10 ms apart for arming, press and release. A held Loader key cannot act until a stable full release and a new press. A stable gap or different key during a press cancels it. There is no autorepeat. Stock uses a running minimum and retains prior masks in gaps. Here the full-release threshold follows its minimum reset, and the stricter stable-band rule rejects ambiguous gestures. A low GPIO2.1 cancels and inhibits the ladder until the pin rises and idle is confirmed again. This gives Play priority over a simultaneous rocker press, but a permanently low pin would suppress all analog controls.
 
 ## Additional register accesses
 
@@ -65,7 +71,7 @@ For single samples, the diagnostic uses the TRM power-up start instead of the st
 
 1. Write zero to CTRL `400d0008` at setup and after each conversion. From this powered-down state write `29` for channel 1, peripheral interrupt enable and power up. The core never unmasks interrupts.
 2. Require CTRL bit 6 set **and** STAS `400d0004` bit 0 clear. Idle alone can precede conversion start. Read only DATA `400d0000` bits 9–0 once.
-3. Stop after at most 8192 CTRL polls including the idle retry described above. Clear CTRL even on failure. On timeout discard the conversion and cease ADC access until reboot. Wheel and GPIO Play continue. This bound assumes the bus completes each access. It cannot recover from a bus fault, or prove the conversion timing on silicon.
+3. Stop after at most 8192 CTRL polls including the idle retry described above. Clear CTRL even on failure. On timeout discard the conversion. The raw probe stops immediately and the menu follows the bounded retry policy above. Wheel and GPIO Play continue. This bound assumes the bus completes each access. It cannot recover from a bus fault, or prove the conversion timing on silicon.
 
 ## Reproduce offline
 
@@ -86,7 +92,7 @@ target/board-venv/bin/python -B board/menu/verify.py --rocker \
   target/rocker/thumbv7m-none-eabi/release/menu target/rocker/release/menu
 ```
 
-The linked diagnostic used 11,128 bytes including vectors. Unicorn compared 18 OLED frames (315 transactions) with native rendering. The synthetic trace checks a held Loader key, rejected pulses, gaps, conflicting bands, wheel reversal during redraw, preset steps, overlapping keys and visible Music entry through GPIO Play. It delays completion and stopped status separately, injects upper DATA bits and checks write order and power-down. A missing completion produces one timeout and seven matching frames using the remaining controls. Two NACK traces check bus release and the fault loop. SysTick advances by 400 µs per read in the model. Real timing still depends on the [menu clock assumption](menu.md#timing-and-display).
+The linked diagnostic used 11,304 bytes including vectors. Unicorn compared 18 OLED frames (315 transactions) with native rendering. The synthetic trace checks a held Loader key, rejected pulses, gaps, conflicting bands, wheel reversal during redraw, preset steps, overlapping keys and visible Music entry through GPIO Play. It delays completion and stopped status separately, injects upper DATA bits and checks write order and power-down. Two pairs of transient timeouts still produce all 18 expected frames. A permanently stuck converter produces three timeouts and seven matching frames including the failure overlay after the first wheel turn. Two NACK traces check bus release and the fault loop. SysTick advances by 400 µs per read in the model. Real timing still depends on the [menu clock assumption](menu.md#timing-and-display).
 
 To repeat the local disassembly with the private backup pointer and Capstone already available, run
 

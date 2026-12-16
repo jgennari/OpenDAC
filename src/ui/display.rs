@@ -73,6 +73,12 @@ impl Framebuffer {
         frame
     }
 
+    /// Overlay a latched rocker failure on the next visible menu redraw.
+    pub fn rocker_fault(&mut self) {
+        self.fill(104, 0, 24, 8, false);
+        self.text(104, 0, b"ADC!", 1, true);
+    }
+
     /// Raw ADC1 count or last control byte on timeout, plus GPIO2 levels.
     pub fn input_probe(&mut self, sample: Result<u16, u8>, pins: u16) {
         self.bytes.fill(0);
@@ -585,6 +591,7 @@ fn glyph(character: u8) -> [u8; 7] {
         b'-' => [0, 0, 0, 31, 0, 0, 0],
         b'.' => [0, 0, 0, 0, 0, 12, 12],
         b',' => [0, 0, 0, 0, 6, 4, 8],
+        b'!' => [4, 4, 4, 4, 4, 0, 4],
         b'?' => [14, 17, 1, 2, 4, 0, 4],
         b'Y' => [17, 17, 10, 4, 4, 4, 4],
         b'Z' => [31, 1, 2, 4, 8, 16, 31],
