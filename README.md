@@ -33,3 +33,5 @@ It produces a Rust library only. No firmware image or device integration exists 
 - Add muted startup, ramps, sweeps, colored noise, channel and polarity tests.
 - Prototype wheel click to select and hold to return, with predictable list history and a separate power gesture.
 - Measure runtime with configurable OLED dimming and always-on display.
+
+See the [standalone firmware feasibility study](docs/standalone.md) for Nano-specific evidence, recovery questions and the proposed bring-up sequence.
