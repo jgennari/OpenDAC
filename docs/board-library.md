@@ -46,7 +46,7 @@ Only 48 kHz stereo PCM16 WAV is supported. Opening validates the FAT chain and W
 
 `read_frames` writes left/right pairs and returns the valid frame count. It clears unused frames, including the whole block during pause or after stop. On a read error it clears even an already decoded prefix, sets `Failed` and returns the error. The last successful block sets `Finished` even if it exactly fills the destination. Release the stream on failure or completion. A zero count alone can also mean pause or an empty destination.
 
-The browser reserves 768 bytes for names, 117 bytes for the path and 18 bytes for parent positions, plus counters and alignment. A host test checks that the library fits in 1 KiB. Budget separately for the mounted FAT cache, UI, stream, caller buffers and stack. During decoding the WAV and FAT readers can each have a 512-byte scratch buffer live. These sizes do not establish a hardware stack or throughput guarantee.
+The browser reserves 768 bytes for names, 117 bytes for the path and 18 bytes for parent positions, plus counters and alignment. A host test checks that the library fits in 1 KiB. Budget separately for the mounted FAT cache, UI, stream, caller buffers and stack. Use `Library::EMPTY` and `open_root` to reuse caller-owned storage across mounts. The WAV reader needs a 512-byte temporary buffer. FAT file reads reuse the mounted volume’s sector cache. These sizes do not establish a hardware stack or throughput guarantee.
 
 ## Offline checks
 

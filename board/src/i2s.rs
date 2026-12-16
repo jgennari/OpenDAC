@@ -84,12 +84,22 @@ impl<'a, D: MockDma> Tx<'a, D> {
 
     /// Accept one interval. Backpressure never advances the PCM producer.
     pub fn refill(&mut self, produce: impl FnOnce(&mut [Frame]) -> usize) -> bool {
+        let Ok(queued) = self.try_refill(|pcm| Ok::<_, core::convert::Infallible>(produce(pcm)));
+        queued
+    }
+
+    /// A failed read leaves the queue unchanged. The next service call can
+    /// drain earlier blocks or submit silence without exposing partial PCM.
+    pub fn try_refill<E>(
+        &mut self,
+        produce: impl FnOnce(&mut [Frame]) -> Result<usize, E>,
+    ) -> Result<bool, E> {
         if self.state != State::Running || self.occupied == self.buffers.blocks.len() {
-            return false;
+            return Ok(false);
         }
         let pcm = &mut self.buffers.pcm;
         pcm.fill([0; 2]);
-        let count = produce(pcm).min(BUFFER_FRAMES);
+        let count = produce(pcm)?.min(BUFFER_FRAMES);
         let tail = (self.head + self.occupied) % self.buffers.blocks.len();
         let (active, padding) = self.buffers.blocks[tail].split_at_mut(count);
         for (slots, &frame) in active.iter_mut().zip(pcm.iter()) {
@@ -97,7 +107,7 @@ impl<'a, D: MockDma> Tx<'a, D> {
         }
         padding.fill([0; 2]);
         self.occupied += 1;
-        true
+        Ok(true)
     }
 
     /// Suppress rearming. Only the current transfer may finish. Continue
@@ -207,6 +217,29 @@ mod tests {
             self.active = false;
             self.ready = false;
         }
+    }
+
+    #[test]
+    fn failed_refill_keeps_queued_audio_and_discards_partial_samples() {
+        let mut buffers = Buffers::EMPTY;
+        let mut tx = Tx::new(Probe::default(), &mut buffers);
+        assert!(tx.start());
+        assert!(tx.refill(|pcm| {
+            pcm[0] = [1, 2];
+            1
+        }));
+        assert_eq!(
+            tx.try_refill(|pcm| {
+                pcm.fill([123; 2]);
+                Err("removed")
+            }),
+            Err("removed")
+        );
+        assert_eq!(tx.service(), Ok(Progress::Submitted));
+        assert_eq!(tx.dma.last.unwrap()[0], [0x10000, 0x20000]);
+        tx.dma.ready = true;
+        assert_eq!(tx.service(), Ok(Progress::Underflow));
+        assert_eq!(tx.dma.last.unwrap(), [[0; 2]; BUFFER_FRAMES]);
     }
 
     #[test]

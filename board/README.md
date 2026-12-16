@@ -35,7 +35,17 @@ uv run --python 3.12 --no-python-downloads board/verify.py \
 
 The second half of `./board/check.sh` runs [card](src/bin/card.rs) on the host and under Unicorn. The same UI opens a fragmented stereo WAV on a sparse simulated [SD card](../docs/sd.md). The [FAT32 reader](../docs/fat.md) and [music browser](../docs/board-library.md) feed the [I²S model](../docs/i2s.md). The mock DMA sink checks every stereo pair across playback, pause and end padding. A second run removes the card during refill and checks that partial data is discarded. Both runs contribute to a single result word.
 
-The test uses a separate synthetic 96 KiB code window, 32 KiB stack and 9,600 bytes of audio scratch space. With Rust 1.96 the emulator observed at least 8,860 bytes of stack use after moving the audio buffers off the stack. This exceeds the menu's 4 KiB budget. The measurement is a lower bound for this fixture. Never package this ELF for the player.
+The playback fixture now runs with the menu's 4 KiB stack. `board/check.sh` builds the Thumb version with size optimization and link-time optimization. The following measurements use Rust 1.96.0 and the same host and Thumb result word, `0x00059c12`.
+
+| Resource | Earlier playback fixture | Compact fixture |
+|---|---:|---:|
+| Executable image | 58,440 bytes | 24,056 bytes |
+| Observed stack use, lower bound | 8,860 bytes | 3,360 bytes |
+| Fixed workspace | 9,600 bytes | 11,028 bytes |
+
+The workspace holds 9,600 bytes of audio buffers, a 916-byte browser and a 512-byte mock SD FIFO. The emulator fills this region with nonzero bytes before startup. The fixture reuses the workspace for the second run. The FAT reader shares a single sector between metadata and file reads.
+
+CI rejects compact images larger than 32 KiB and reserves 512 bytes of the stack by checking the stack pointer at basic block boundaries and scanning dirty bytes after execution. These checks cover the exercised paths. They cannot establish worst-case stack use with interrupts, real peripherals or other cards. The linker allows a 64 KiB code window for profiling unoptimized layouts. **Keep this ELF off the player.** It still exceeds the 16 KiB diagnostic image budget.
 
 Next steps include assigning real memory, validating card access and DMA timing, checking [codec mute and gain](../docs/codec.md) under load and testing [power handling](../docs/power.md). The [rocker diagnostic](../docs/adc.md) stays silent and separate.
 

@@ -53,22 +53,36 @@ pub struct Library {
 }
 
 impl Library {
+    pub const EMPTY: Self = Self {
+        names: [Name([0; 12]); MAX_ENTRIES],
+        len: 0,
+        path: [0; 13 * (MAX_DEPTH + 1)],
+        end: 0,
+        parents: [(0, 0); MAX_DEPTH + 1],
+        depth: 0,
+    };
+
     /// Open the root silently. A failed mount must be handled by the caller.
     pub fn open<D: BlockDevice>(
         volume: &mut Fat32<'_, D>,
         ui: &mut Ui,
     ) -> Result<Self, Error<D::Error>> {
-        let mut library = Self {
-            names: [Name([0; 12]); MAX_ENTRIES],
-            len: 0,
-            path: [0; 13 * (MAX_DEPTH + 1)],
-            end: 0,
-            parents: [(0, 0); MAX_DEPTH + 1],
-            depth: 0,
-        };
-        ui.open_music(Directory::Missing);
-        library.load(volume, ui, 0)?;
+        let mut library = Self::EMPTY;
+        library.open_root(volume, ui)?;
         Ok(library)
+    }
+
+    /// Reuse caller-owned browser memory, including on media change. Only
+    /// populated entries, path components and parent indices may be read.
+    pub fn open_root<D: BlockDevice>(
+        &mut self,
+        volume: &mut Fat32<'_, D>,
+        ui: &mut Ui,
+    ) -> Result<(), Error<D::Error>> {
+        self.depth = 0;
+        self.end = 0;
+        ui.open_music(Directory::Missing);
+        self.load(volume, ui, 0)
     }
 
     pub fn title(&self, ui: &Ui) -> &str {
@@ -253,8 +267,7 @@ mod tests {
     // Sparse superfloppy. Root is cluster 2, folder 3, stereo file 4 -> 5.
     struct Disk {
         sectors: [[u8; 512]; 5],
-        tail_reads: usize,
-        fail_second: bool,
+
         extra: usize,
     }
 
@@ -281,12 +294,7 @@ mod tests {
             wave[..44].copy_from_slice(b"RIFF\x2c\x02\0\0WAVEfmt \x10\0\0\0\x01\0\x02\0\x80\xbb\0\0\0\xee\x02\0\x04\0\x10\0data\x08\x02\0\0");
             wave[44..52].copy_from_slice(&[1, 0, 2, 0, 3, 0, 4, 0]);
             tail[48..52].copy_from_slice(&[5, 0, 6, 0]);
-            Self {
-                sectors,
-                tail_reads: 0,
-                fail_second: false,
-                extra: 0,
-            }
+            Self { sectors, extra: 0 }
         }
     }
 
@@ -296,12 +304,6 @@ mod tests {
             66038
         }
         fn read_sector(&mut self, lba: u64, out: &mut [u8; 512]) -> Result<(), ()> {
-            if lba == 516 {
-                self.tail_reads += 1;
-                if self.fail_second && self.tail_reads == 2 {
-                    return Err(());
-                }
-            }
             out.fill(0);
             match lba {
                 0 => {
@@ -313,7 +315,7 @@ mod tests {
                 }
                 1 => *out = self.sectors[0],
                 513..=516 if self.extra == 0 => *out = self.sectors[(lba - 512) as usize],
-                513..=517 => {
+                513..=517 if self.extra != 0 => {
                     for (i, dst) in out.chunks_exact_mut(32).enumerate() {
                         let n = (lba - 513) as usize * 16 + i;
                         if n >= self.extra {
@@ -444,17 +446,23 @@ mod tests {
     #[test]
     fn failed_second_chunk_erases_decoded_prefix() {
         let mut disk = Disk::new();
-        // First 512 bytes of PCM end in sector 516. Fail its second read.
-        disk.fail_second = true;
+        // Extend A.WAV into a missing third sector. The first 128 frames
+        // decode successfully before the next request reaches LBA 517.
+        let [fat, root, _, wave, _] = &mut disk.sectors;
+        fat[20..24].copy_from_slice(&6u32.to_le_bytes());
+        fat[24..28].fill(255);
+        slot(&mut root[128..], b"A       WAV", 4, 1068);
+        wave[4..8].copy_from_slice(&1060u32.to_le_bytes());
+        wave[40..44].copy_from_slice(&1024u32.to_le_bytes());
         let mut volume = Fat32::mount(&mut disk).unwrap();
         let mut ui = Ui::default();
         let mut lib = Library::open(&mut volume, &mut ui).unwrap();
         ui.input(Rotate(2));
         ui.input(Play);
         let mut stream = lib.handle(&mut volume, &mut ui).unwrap().unwrap();
-        let mut frames = [[-1; 2]; 130];
+        let mut frames = [[-1; 2]; 256];
         assert!(stream.read_frames(&mut ui, &mut frames).is_err());
-        assert_eq!(frames, [[0; 2]; 130]);
+        assert_eq!(frames, [[0; 2]; 256]);
         assert_eq!(ui.transport(), Some(Transport::Failed));
     }
 }

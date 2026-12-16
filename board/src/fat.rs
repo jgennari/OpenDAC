@@ -122,12 +122,12 @@ impl Layout {
     }
 }
 
-/// A mounted volume holds one FAT sector. Drop it before changing media.
+/// A mounted volume caches one sector. Drop it before changing media.
 pub struct Fat32<'a, D> {
     disk: &'a mut D,
     layout: Layout,
     cached: Option<u64>,
-    table: Sector,
+    sector: Sector,
 }
 
 impl<'a, D: BlockDevice> Fat32<'a, D> {
@@ -164,20 +164,26 @@ impl<'a, D: BlockDevice> Fat32<'a, D> {
             disk,
             layout,
             cached: None,
-            table: b,
+            sector: b,
         })
+    }
+
+    // A directory or file exclusively borrows the volume. Chain traversal
+    // can evict its data sector only after the caller has consumed it.
+    fn load_sector(&mut self, lba: u64) -> Result<&Sector, Error<D::Error>> {
+        if self.cached != Some(lba) {
+            // A failed transfer can overwrite any part of the old cache.
+            self.cached = None;
+            read(self.disk, lba, &mut self.sector)?;
+            self.cached = Some(lba);
+        }
+        Ok(&self.sector)
     }
 
     fn next(&mut self, cluster: u32) -> Result<Option<u32>, Error<D::Error>> {
         self.layout.check(cluster)?;
         let lba = self.layout.fat + u64::from(cluster / 128);
-        if self.cached != Some(lba) {
-            // A failed transfer can overwrite any part of the old cache.
-            self.cached = None;
-            read(self.disk, lba, &mut self.table)?;
-            self.cached = Some(lba);
-        }
-        let value = dword(&self.table, (cluster % 128) as usize * 4) & 0x0fff_ffff;
+        let value = dword(self.load_sector(lba)?, (cluster % 128) as usize * 4) & 0x0fff_ffff;
         if value >= 0x0fff_fff8 {
             return Ok(None);
         }
@@ -225,7 +231,6 @@ impl<'a, D: BlockDevice> Fat32<'a, D> {
             clusters_left,
             sector: 0,
             index: 512,
-            buf: [0; 512],
             done: false,
         })
     }
@@ -370,7 +375,6 @@ pub struct Directory<'v, 'a, D> {
     clusters_left: u32,
     sector: u32,
     index: usize,
-    buf: Sector,
     done: bool,
 }
 
@@ -393,11 +397,11 @@ impl<D: BlockDevice> Directory<'_, '_, D> {
                     self.sector = 0;
                 }
                 let lba = self.volume.layout.lba(self.cluster, self.sector)?;
-                read(self.volume.disk, lba, &mut self.buf)?;
+                self.volume.load_sector(lba)?;
                 self.sector += 1;
                 self.index = 0;
             }
-            let slot = &self.buf[self.index..self.index + 32];
+            let slot = &self.volume.sector[self.index..self.index + 32];
             self.index += 32;
             if slot[0] == 0 {
                 self.done = true;
@@ -437,7 +441,6 @@ impl<D: BlockDevice> ReadAt for File<'_, '_, D> {
     fn read_at(&mut self, offset: u64, dst: &mut [u8]) -> Result<usize, Self::Error> {
         let count = self.byte_len().saturating_sub(offset).min(dst.len() as u64) as usize;
         let spc = self.volume.layout.sectors_per_cluster;
-        let mut buf = [0; 512];
         let mut copied = 0;
         while copied < count {
             // offset + copied is strictly below the 32-bit directory size.
@@ -453,7 +456,7 @@ impl<D: BlockDevice> ReadAt for File<'_, '_, D> {
                 self.ordinal += 1;
             }
             let lba = self.volume.layout.lba(self.cluster, sector % spc)?;
-            read(self.volume.disk, lba, &mut buf)?;
+            let buf = self.volume.load_sector(lba)?;
             let from = (pos % 512) as usize;
             let n = (512 - from).min(count - copied);
             dst[copied..copied + n].copy_from_slice(&buf[from..from + n]);
@@ -715,6 +718,25 @@ mod tests {
     }
 
     #[test]
+    fn adjacent_reads_share_a_sector_and_failed_eviction_invalidates_it() {
+        let mut disk = Disk::new(0);
+        disk.audio();
+        let mut fs = Fat32::mount(&mut disk).unwrap();
+        let mut file = fs.open(TRACK).unwrap();
+        let before = file.volume.disk.reads;
+        let mut header = [0; 4];
+        file.read_at(0, &mut header).unwrap();
+        file.read_at(8, &mut header).unwrap();
+        assert_eq!(&header, b"WAVE");
+        assert_eq!(file.volume.disk.reads, before + 1);
+        file.volume.disk.fail = Some(file.volume.cached.unwrap() + 1);
+        assert!(file.read_at(512, &mut header).is_err());
+        file.read_at(0, &mut header).unwrap();
+        assert_eq!(&header, b"RIFF");
+        assert_eq!(file.volume.disk.reads, before + 3);
+    }
+
+    #[test]
     fn wav_through_fragmented_file_retries_after_io_failure() {
         let mut disk = Disk::new(0);
         disk.audio();
@@ -945,7 +967,7 @@ mod tests {
         let mut tail = [1; 2];
         assert_eq!(file.read_at(u64::from(u32::MAX) - 1, &mut tail), Ok(1));
         assert_eq!(tail, [99, 1]);
-        // Two walks of the FAT, plus boot, root and final data sector.
-        assert_eq!(disk.0, 2 * 513 + 3);
+        // Two file FAT walks plus boot, root FAT, root data and final data.
+        assert_eq!(disk.0, 2 * 513 + 4);
     }
 }

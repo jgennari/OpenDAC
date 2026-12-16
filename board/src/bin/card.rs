@@ -29,8 +29,8 @@ const FRAMES: usize = 1401;
 
 // A 4 GiB card, one MBR partition and two non-contiguous 4 KiB clusters.
 // Every unanticipated read fails, including a linear read past the first cluster.
-fn sector(lba: u32) -> [u8; 512] {
-    let mut b = [0; 512];
+fn sector(lba: u32, b: &mut [u8; 512]) {
+    b.fill(0);
     let size = (FRAMES * 4 + 44) as u32;
     let total = (1u32 << 23) - PARTITION;
     match lba {
@@ -89,19 +89,18 @@ fn sector(lba: u32) -> [u8; 512] {
             }
         }
     }
-    b
 }
 
-#[derive(Default)]
-struct Socket {
+struct Socket<'a> {
     command: Option<Command>,
-    fifo: Option<([u8; 512], usize)>,
+    fifo: &'a mut [u8; 512],
+    offset: Option<usize>,
     remove_at_fragment: bool,
     removed: bool,
     aborted: bool,
 }
 
-impl Host for Socket {
+impl Host for Socket<'_> {
     fn present(&mut self) -> bool {
         !self.removed
     }
@@ -110,7 +109,7 @@ impl Host for Socket {
     }
     fn start(&mut self, cmd: Command) -> Result<(), Error> {
         assert!(self.command.replace(cmd).is_none());
-        assert!(self.fifo.is_none());
+        assert!(self.offset.is_none());
         Ok(())
     }
     fn poll_response(&mut self) -> Result<Poll<Response>, Error> {
@@ -127,16 +126,18 @@ impl Host for Socket {
             Select(1) | Status(1) => Short(0x900),
             Read(lba) => {
                 self.removed = self.remove_at_fragment && lba == FRAGMENT;
-                self.fifo = Some((sector(lba), 0));
+                sector(lba, self.fifo);
+                self.offset = Some(0);
                 Short(0x900)
             }
             other => panic!("unexpected command {other:?}"),
         }))
     }
     fn poll_data(&mut self) -> Result<Poll<Data>, Error> {
-        let (data, offset) = self.fifo.as_mut().unwrap();
+        let offset = self.offset.as_mut().unwrap();
+        let data = &self.fifo;
         if *offset == data.len() {
-            self.fifo = None;
+            self.offset = None;
             return Ok(Poll::Ready(Data::Complete));
         }
         let word = u32::from_le_bytes(data[*offset..*offset + 4].try_into().unwrap());
@@ -145,7 +146,7 @@ impl Host for Socket {
     }
     fn abort(&mut self) {
         self.aborted = true;
-        self.fifo = None;
+        self.offset = None;
     }
 }
 
@@ -193,10 +194,43 @@ impl MockDma for &mut Wire {
     }
 }
 
-fn playback(socket: &mut Socket, buffers: &mut Buffers) -> u32 {
-    let remove = socket.remove_at_fragment;
+#[inline(never)]
+fn check_display(ui: &Ui, title: &str) {
+    let mut screen = Framebuffer::default();
+    ui.render_with_title(&mut screen, title);
+    assert!((0..128).any(|x| (0..32).any(|y| screen.pixel(x, y))));
+}
+
+struct Workspace {
+    buffers: Buffers,
+    library: Library,
+    fifo: [u8; 512],
+}
+
+impl Workspace {
+    const EMPTY: Self = Self {
+        buffers: Buffers::EMPTY,
+        library: Library::EMPTY,
+        fifo: [0; 512],
+    };
+}
+
+fn playback(workspace: &mut Workspace, remove: bool) -> u32 {
+    let Workspace {
+        buffers,
+        library,
+        fifo,
+    } = workspace;
+    let mut socket = Socket {
+        command: None,
+        fifo,
+        offset: None,
+        remove_at_fragment: remove,
+        removed: false,
+        aborted: false,
+    };
     let mut card = Card::init(
-        socket,
+        &mut socket,
         Limits {
             polls: 4,
             attempts: 2,
@@ -205,11 +239,9 @@ fn playback(socket: &mut Socket, buffers: &mut Buffers) -> u32 {
     .unwrap();
     let mut volume = Fat32::mount(&mut card).unwrap();
     let mut ui = Ui::default();
-    let mut library = Library::open(&mut volume, &mut ui).unwrap();
-    let mut screen = Framebuffer::default();
+    library.open_root(&mut volume, &mut ui).unwrap();
     assert_eq!(library.title(&ui), "PHASE.WAV");
-    ui.render_with_title(&mut screen, library.title(&ui));
-    assert_ne!(screen, Framebuffer::default());
+    check_display(&ui, library.title(&ui));
     ui.input(Event::Play);
     let mut stream = library.handle(&mut volume, &mut ui).unwrap().unwrap();
     let mut wire = Wire {
@@ -224,19 +256,25 @@ fn playback(socket: &mut Socket, buffers: &mut Buffers) -> u32 {
             ui.input(Event::Play);
             assert!(stream.handle(&mut ui));
             assert_eq!(ui.transport(), Some(Transport::Paused));
-            let mut silence = [[123; 2]; BUFFER_FRAMES];
-            assert_eq!(stream.read_frames(&mut ui, &mut silence).unwrap(), 0);
-            assert_eq!(silence, [[0; 2]; BUFFER_FRAMES]);
-            assert!(output.refill(|pcm| stream.read_frames(&mut ui, pcm).unwrap()));
+            assert!(output.refill(|pcm| {
+                pcm.fill([123; 2]);
+                assert_eq!(stream.read_frames(&mut ui, pcm).unwrap(), 0);
+                assert!(pcm.iter().all(|&pair| pair == [0; 2]));
+                0
+            }));
             assert_eq!(output.service().unwrap(), Progress::Submitted);
             ui.input(Event::Play);
             assert!(stream.handle(&mut ui));
             assert_eq!(ui.transport(), Some(Transport::Playing));
         }
         if remove && block == 2 {
-            let mut partial = [[123; 2]; BUFFER_FRAMES];
-            assert!(stream.read_frames(&mut ui, &mut partial).is_err());
-            assert_eq!(partial, [[0; 2]; BUFFER_FRAMES]);
+            let result = output.try_refill(|pcm| {
+                pcm.fill([123; 2]);
+                let read = stream.read_frames(&mut ui, pcm);
+                assert!(pcm.iter().all(|&pair| pair == [0; 2]));
+                read
+            });
+            assert!(result.is_err());
             assert_eq!(ui.transport(), Some(Transport::Failed));
             assert_eq!(output.service().unwrap(), Progress::Underflow);
             break;
@@ -248,6 +286,8 @@ fn playback(socket: &mut Socket, buffers: &mut Buffers) -> u32 {
     assert_eq!(output.service().unwrap(), Progress::Idle);
     assert_eq!(output.state(), State::Stopped);
     assert!(wire.halted);
+    assert_eq!(socket.aborted, remove);
+    assert_eq!(socket.removed, remove);
     assert_eq!(wire.submitted, 4);
     assert_eq!(
         ui.transport(),
@@ -262,45 +302,32 @@ fn playback(socket: &mut Socket, buffers: &mut Buffers) -> u32 {
 
 #[cfg(target_os = "none")]
 #[unsafe(link_section = ".scratch")]
-static mut AUDIO: Buffers = Buffers::EMPTY;
+static mut WORKSPACE: Workspace = Workspace::EMPTY;
 
 fn marker() -> u32 {
     #[cfg(not(target_os = "none"))]
-    let mut storage = Buffers::EMPTY;
+    let mut storage = Workspace::EMPTY;
     #[cfg(not(target_os = "none"))]
-    let buffers = &mut storage;
+    let workspace = &mut storage;
     // SAFETY: the emulator enters Reset exactly once, with no concurrency.
-    // Both buffers contain only integer arrays, valid for every bit pattern.
+    // Workspace fields contain only integer types, valid for every bit pattern.
     // Their initial values are never consumed, even with a dirty RAM image.
     #[cfg(target_os = "none")]
-    let buffers = unsafe { &mut *(&raw mut AUDIO) };
-    let mut normal = Socket::default();
-    let mut removal = Socket {
-        remove_at_fragment: true,
-        ..Socket::default()
-    };
-    let good = playback(&mut normal, buffers);
-    let failed = playback(&mut removal, buffers);
-    assert!(!normal.aborted && removal.removed && removal.aborted);
+    let workspace = unsafe { &mut *(&raw mut WORKSPACE) };
+    let good = playback(workspace, false);
+    let failed = playback(workspace, true);
     assert_ne!(good, failed);
     good ^ failed.rotate_left(7)
 }
 
 #[test]
 fn menu_to_fragmented_wav_through_sd_and_fat() {
-    let mut socket = Socket::default();
-    let mut buffers = Buffers::EMPTY;
-    playback(&mut socket, &mut buffers);
-    assert!(!socket.aborted);
+    let mut workspace = Workspace::EMPTY;
+    playback(&mut workspace, false);
 }
 
 #[test]
 fn removal_during_refill_discards_partial_audio() {
-    let mut socket = Socket {
-        remove_at_fragment: true,
-        ..Socket::default()
-    };
-    let mut buffers = Buffers::EMPTY;
-    playback(&mut socket, &mut buffers);
-    assert!(socket.removed && socket.aborted);
+    let mut workspace = Workspace::EMPTY;
+    playback(&mut workspace, true);
 }

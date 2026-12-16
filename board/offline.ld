@@ -1,9 +1,9 @@
 /* Synthetic loader contract for the emulator only. No reset alias or IRQs. */
 ENTRY(Reset)
 MEMORY {
-    RESULT (rw) : ORIGIN = 0x03000000, LENGTH = DEFINED(CARD_PROOF) ? 9604 : 4
-    STACK  (rw) : ORIGIN = 0x03003000, LENGTH = DEFINED(CARD_PROOF) ? 32K : 4K
-    IMAGE  (rx) : ORIGIN = 0x03050000, LENGTH = DEFINED(CARD_PROOF) ? 96K : 16K
+    RESULT (rw) : ORIGIN = 0x03000000, LENGTH = DEFINED(CARD_PROOF) ? 11032 : 4
+    STACK  (rw) : ORIGIN = 0x03003000, LENGTH = 4K
+    IMAGE  (rx) : ORIGIN = 0x03050000, LENGTH = DEFINED(CARD_PROOF) ? 64K : 16K
 }
 PHDRS {
     image PT_LOAD FLAGS(5);
@@ -21,7 +21,7 @@ SECTIONS {
     .marker (NOLOAD) : { KEEP(*(.marker)) } > RESULT :result
     ASSERT(SIZEOF(.marker) == 4, "expected one result word")
     .scratch (NOLOAD) : { KEEP(*(.scratch)) } > RESULT :result
-    ASSERT(SIZEOF(.scratch) == (DEFINED(CARD_PROOF) ? 9600 : 0), "unexpected scratch allocation")
+    ASSERT(SIZEOF(.scratch) == (DEFINED(CARD_PROOF) ? 11028 : 0), "unexpected scratch allocation")
     /* No runtime to copy initialized data or clear static storage. */
     .data : { *(.data .data.*) } > RESULT :result
     .bss (NOLOAD) : { *(.bss .bss.* COMMON) } > RESULT :result
