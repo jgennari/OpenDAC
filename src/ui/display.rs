@@ -71,6 +71,18 @@ impl Framebuffer {
         frame
     }
 
+    /// Raw load registers, high byte first within each pair.
+    pub fn load_result([dl, dh, al, ah]: [u8; 4]) -> Self {
+        let mut frame = Self::default();
+        frame.text(2, 0, b"LOAD A", 1, true);
+        frame.right_text(0, b"DC   AC");
+        for (x, byte) in [(2, dh), (26, dl), (70, ah), (94, al)] {
+            let digits = [byte >> 4, byte & 15].map(|n| b"0123456789ABCDEF"[n as usize]);
+            frame.text(x, 12, &digits, 2, true);
+        }
+        frame
+    }
+
     /// One address attempt. An ACK alone does not identify the codec.
     pub fn ack_status(status: u8) -> Self {
         let mut frame = Self::default();
@@ -88,6 +100,14 @@ impl Framebuffer {
             10 => b"OTHER ID",
             11 => b"BASELINE",
             12 => b"READBACK",
+            13 => b"LOAD GUARD",
+            14 => b"NO JACK",
+            15 => b"XTAL FAIL",
+            16 => b"LOAD START",
+            17 => b"DC FAIL",
+            18 => b"DC RANGE",
+            19 => b"AC FAIL",
+            20 => b"LOAD OFF",
             _ => b"UNKNOWN",
         };
         frame.text(2, 0, b"I2C  0X33", 1, true);

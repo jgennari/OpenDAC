@@ -112,3 +112,13 @@ With the [board map setup](board-map.md#reproduce-offline) and local retail 1.6.
   0:1c97c:1ca1c 0:1cabc:1cac0 0:1cbc8:1cc0e 0:60d4:6198 \
   0:1cc28:1ccbc 0:6198:62b6 0:1cdbc:1ce08 0:1c86a:1c892
 ```
+
+## One-shot load tone
+
+**This diagnostic can produce sound on every boot.** Keep spare passive wired headphones on the desk away from ears. PCM mute and volume do not establish the level of the measurement stimulus. The board wiring and transient levels are unverified. Remove the load before subsequent resets.
+
+The [loadtone build](../board/src/bin/hello/ack/id/load.rs) uses [CS43131 §4.5.2](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf#page=40) and [example 5-20](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf#page=104). It checks the mute transcript, alternate input, initial clock selection and masks, then enables jack detection. It requests the stock crystal bias and waits for readiness before selecting direct XTAL with an assumed 22.5792 MHz clock. Normal playback stays powered down.
+
+The chip measures DC on A first. Only a result in the diagnostic's 8–600 Ω window with plug and power checks passing permits one AC trigger at nominal 998 Hz (168 × 5.94 Hz, about ten cycles). LOAD A shows two hexadecimal words, DC then AC. NO JACK means the detection input did not confirm a plug. Stock disables this detector, so its wiring is uncertain. XTAL FAIL indicates a clock check failure. LOAD OFF means shutdown could not be verified. Bus faults may prevent cleanup. The diagnostic requests measurement shutdown, returns to the internal oscillator, checks power and releases the wake pins. It does not exercise I²S, PCM streaming or normal headphone amplification.
+
+Run `PYTHON=target/board-venv/bin/python ./scripts/loadtone.sh` offline for the bus and display tests.

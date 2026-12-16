@@ -1,4 +1,7 @@
 //! Fixed DAC transactions over the open-drain control bus.
+#[cfg(feature = "loadtone")]
+#[path = "id/load.rs"]
+mod load;
 use super::target::{
     CONTENTION, DIRECTION, LINES, NACK, PADS, RELEASE_FAULT, SCL, SDA, WRITE_ADDRESS, check_bus,
     delay, drive_low, raise_clock, read,
@@ -126,5 +129,8 @@ fn mute_once(state: [u8; 4]) -> Result<[u8; 4], u8> {
     if after != [BASELINE[0], BASELINE[1], BASELINE[2], MUTED] {
         return Err(12);
     }
+    #[cfg(feature = "loadtone")]
+    return load::run();
+    #[cfg(not(feature = "loadtone"))]
     Ok(after)
 }

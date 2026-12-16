@@ -38,6 +38,8 @@ def waveform(data, nack, fault, selectors=ID_SELECTORS):
         request = (0x66, register >> 16, (register >> 8) & 0xFF, register & 0xFF, 0x01)
         if byte is None:
             transactions = ((*request, 0xAB), ()),  # DAC mute write
+        elif isinstance(byte, tuple):
+            transactions = ((*request, *byte), ()),
         else:
             transactions = (
                 (request, ()),
