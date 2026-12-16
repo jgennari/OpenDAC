@@ -1,6 +1,6 @@
 # Echo Nano hello application slot
 
-**Offline experiment for HW 1.0.0 / SW 1.6.0.** [nano.py](../board/image/nano.py) builds one 11 MiB RKnanoFW application slot from the EchoLab hello ELF and synthetic metadata. The packer starts with zeros and reads only the ELF. No vendor modules, resources, loader, update wrapper or retail CRC trailer are included. Loader acceptance, execution on hardware and recovery after a crash remain unverified. See [recovery evidence](recovery.md).
+**Offline experiment for HW 1.0.0 / SW 1.6.0.** [nano.py](../board/image/nano.py) builds one 11 MiB RKnanoFW application slot from the EchoLab hello ELF and synthetic metadata. The packer starts with zeros and reads only the ELF. No vendor modules, resources, loader, update wrapper or retail CRC trailer are included. The [offline loader replay](loader-compat.md) reaches Reset with the corrected slot. Installed loader acceptance, execution on hardware and recovery after a crash remain unverified. See [recovery evidence](recovery.md).
 
 ## Run from the repository root
 
@@ -24,9 +24,9 @@ Outputs must be new files directly under this checkout's `target/` with suffix `
 
 ## Read-only installed reference
 
-On the bench workspace, run `target/board-venv/bin/python -B board/image/nano.py reference`. This separate command reads `target/usb/backup-path` and only `slot-0.bin` in that directory. It requires the [recorded whole-slot SHA-256](recovery.md#bench-observation-on-the-owners-unit) before decoding. It checks both magic strings, the mirror, the table, all nonempty module code and data source ranges, and the module 0 prefix. It emits a summary only. No reference is needed to build, extract, verify or run tests.
+On the bench workspace, run `target/board-venv/bin/python -B board/image/nano.py reference`. This separate command reads `target/usb/backup-path` and only `slot-0.bin` in that directory. It requires the [recorded whole-slot SHA-256](recovery.md#bench-observation-on-the-owners-unit) before decoding. It checks both magic strings, the mirror, the table, all nonempty module code and data source ranges, and the module 0 prefix. It emits a summary only. No backup is needed to build, extract, verify or run tests. The optional loader test uses a separate local NandBoot2 fixture.
 
-The installed slot has 91 entries. The last occupied module source ends at file offset `0x1522fc`, exactly `0x200 + 0x1520fc` from the header pair at `0x6c`. Module 0 starts at file offset `0xf8c`, spans 157,412 code bytes and begins with `0x03004000`, `0x030661a7`. Its data destination is `0x03004000`. The header repeats at `0xa58000` and the remaining slot bytes are zero. These measurements agree with the [community table description](https://github.com/maaraneasi/nanitecfw/blob/e16fe09008f05988db6a93b28335959c00c35bbf/tools/rknano_fw.py) for the fields used here.
+The installed slot has 91 entries. The last occupied module source ends at file offset `0x1522fc`, exactly `0x200 + 0x1520fc` from the header pair at `0x6c`. Module 0 starts at file offset `0xf8c`, spans 157,412 code bytes and begins with `0x03004000`, `0x030661a7`. Its data destination is `0x03004000`. The replay starts via its data vectors, with Thumb pointer `0x03058941`. The header repeats at `0xa58000` and the remaining slot bytes are zero. These measurements agree with the [community table description](https://github.com/maaraneasi/nanitecfw/blob/e16fe09008f05988db6a93b28335959c00c35bbf/tools/rknano_fw.py) for the fields used here.
 
 ## Candidate layout
 
@@ -42,9 +42,10 @@ All numbers are little-endian. Offsets in the left column are file offsets in he
 | 1f4, 1f8 | Mirror offset rounded up from `end` to 16 KiB, then `RKnanoFW` |
 | 200 | Base `0x03050000`, count 1 |
 | 208 | Code source `0x03050200`, destination `0x03050000`, length `N` |
-| 214 | Empty data source `base + end - 0x200`, destination `0x03004000`, length 0 |
+| 214 | Empty data source `base + end - 0x200`, destination `0x03050000` for loader VTOR, length 0 |
 | 220 | Empty BSS at `0x03004000`, length 0 |
+| 228–267 | Two zero-filled descriptors consumed by the sampled loader despite count 1 |
 | 400 | RX bytes, including vectors. Source conversion is `file = 0x200 + source - base` |
 | Mirror | Exact copy of the first 512 bytes, followed by zeros to `0xb00000` |
 
-The [factory 4.15 loader audit](https://github.com/pkronstrom/echo-nano-audiobooks/blob/main/docs/factory-loader-analysis.md#application-validation-is-not-a-crash-watchdog) reports signature and full mirrored-header checks, startup code/data loading and BSS clearing at routine `0x0304d34c`. It studied a different factory package. The installed loader identity is unknown. The observed header constants, a sector-aligned code start, 16 KiB mirror alignment, one module and zero-length data/BSS are modeling choices. The audit does not establish minimum counts, empty-section semantics, required metadata, resource dependencies, additional integrity checks or the exact handoff contract for this unit. RAM ownership, watchdog, core state and GPIO behavior also remain open. A successful host check establishes only the byte layout and its relationship to the local ELF.
+The [loader replay](loader-compat.md) explains why the empty data destination matters. Earlier candidates pointed at the stack top, where no vectors were loaded. Regenerate them with `scripts/hello.sh`, which includes the packer in its cache key. The CLI rejects the older layout. Header constants and alignment remain conservative encoding choices. The sampled loader ran with one module, no resources and empty data/BSS. Hardware compatibility remains unverified.

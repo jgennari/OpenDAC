@@ -39,11 +39,21 @@ class SlotTests(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<II", self.slot, 108), (512, 0x604))
         self.assertEqual(struct.unpack_from("<10I", self.slot, 512), (
             0x03050000, 1, 0x03050200, 0x03050000, 1026,
-            0x03050604, 0x03004000, 0, 0x03004000, 0,
+            0x03050604, 0x03050000, 0, 0x03004000, 0,
         ))
         self.assertEqual(self.slot[1024:2050], self.rx)
         for gap in (self.slot[552:1024], self.slot[2050:0x4000], self.slot[0x4200:]):
             self.assertEqual(gap, bytes(len(gap)))
+
+    def test_loader_vectors_and_unused_descriptors(self):
+        # The loader reads three entries regardless of the advertised count.
+        self.assertEqual(self.slot[0x228:0x268], bytes(64))
+        vtor, = struct.unpack_from("<I", self.slot, 0x218)
+        self.assertEqual(vtor, nano.BASE)
+        old = bytearray(self.slot)
+        struct.pack_into("<I", old, 0x218, nano.SP)
+        with self.assertRaisesRegex(ValueError, "noncanonical"):
+            nano.unpack(old)
 
     def test_max_rx(self):
         rx = self.rx.ljust(16384, b"\0")
@@ -93,6 +103,31 @@ class SlotTests(unittest.TestCase):
                 with self.subTest(path=path), self.assertRaises(ValueError):
                     nano.emit(path, self.rx)
             op.assert_not_called()
+
+
+RAW = next((nano.TARGET / "ref").glob("NANO_*1.4.0*.img.raw"), None)
+
+
+@unittest.skipUnless(RAW, "optional local NandBoot2 fixture missing")
+class LoaderTests(unittest.TestCase):
+    def test_real_loader(self):
+        from loader_check import replay
+
+        raw = nano.read(RAW, 18432)
+        rx = synthetic()
+        slot = nano.pack(rx)
+        reset = nano.vectors(rx)
+        self.assertEqual(replay(raw, slot, rx, reset), nano.BASE)
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            replay(raw[:-1], slot, rx, reset)
+        old = bytearray(slot)
+        struct.pack_into("<I", old, 0x218, nano.SP)
+        with self.assertRaisesRegex(ValueError, "SP=0x00000000 LR=0x00000000"):
+            replay(raw, bytes(old), rx, reset)
+        for offset in (0x1F8, 0x4000 + 511):
+            damaged = bytearray(slot)
+            damaged[offset] ^= 1
+            replay(raw, bytes(damaged), rx, reset, rejected=True)
 
 
 @unittest.skipUnless(HELLO.is_file(), "build the thumbv7m release hello ELF first")

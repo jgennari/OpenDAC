@@ -4,7 +4,7 @@
 
 The [OLED driver](oled.md) sends the stock **Pages0To3** fallback with **Level2** contrast (`0x25`), including internal charge pump and display enable commands. Level2 is an experiment choice. The [saved profile](board-map.md#which-oled-profile) and brightness on the player are unknown. The other profile uses different scan directions and pages 2–5. A successful transfer can still leave the glass blank, shifted or reversed.
 
-There is no GPIO2 access, ID probe, reset pulse, board power sequencing, audio setup or pull configuration. Stock wake at M4+266–31c uses the same nonzero-profile commands without the startup pulse. This gives no assurance that the panel is ready at loader handoff. See the [recovery limits](recovery.md).
+There is no GPIO2 access, ID probe, reset pulse, board power sequencing, audio setup or pull configuration. The [cold-start and wake trace](panel-startup.md) shows why. The wheel interrupt can change GPIO2.15 to input during the startup pulse. Wake raises GPIO2.4 and changes a shared register before sending the same nonzero-profile commands. Neither sequence establishes readiness at loader handoff. See the [recovery limits](recovery.md).
 
 ## Installed evidence
 
@@ -34,4 +34,4 @@ cargo test --offline --locked -p echolab-board --lib panel_bus
 cargo check --offline --locked -p echolab-board --lib --target thumbv7m-none-eabi
 ```
 
-The mock decodes direction changes, checks START, ninth-clock release and STOP, compares all 4,096 pixels and rejects unexpected register accesses or changes to unrelated bits. It also tests busy lines and NACKs at address, control, command and data positions. These are register simulations only.
+The mock decodes direction changes, checks START, ninth-clock release and STOP, compares all 4,096 pixels and rejects unexpected register accesses or changes to unrelated bits. It checks all 27 configuration writes, busy lines, NACKs at each of the 81 configuration byte positions and two page-data failures. These are register simulations only.

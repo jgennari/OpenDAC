@@ -97,8 +97,13 @@ impl<R: Registers> Transport for Bus<'_, R> {
 }
 
 /// Configure the stock fallback at mid brightness and send one frame.
-/// Requires pull-ups and exclusive use of the bus. False means a line
-/// check or acknowledgement failed. Success cannot confirm visible pixels.
+/// The caller must already have a powered, reset-ready panel in page mode,
+/// pull-ups and exclusive use of the bus. The stock cold-start pulse shares
+/// GPIO2.15 with the wheel. Leave all GPIO2 state alone, even on failure.
+/// See docs/panel-startup.md.
+///
+/// False means a line check or acknowledgement failed. Success cannot
+/// confirm visible pixels.
 pub fn show_with<R: Registers>(io: &mut R, frame: &Framebuffer) -> bool {
     let mut bus = Bus(io);
     bus.prepare();
@@ -233,10 +238,15 @@ mod tests {
         assert_eq!(io.dir & LINES, 0);
         assert_eq!(io.acknowledgements, 637);
         assert_eq!(io.packets.len(), 43);
-        assert_eq!(io.packets[0], [0x78, 0, 0xae]);
-        assert_eq!(io.packets[6], [0x78, 0, 0x25]);
-        assert_eq!(io.packets[7], [0x78, 0, 0xa1]);
-        assert_eq!(io.packets[26], [0x78, 0, 0xaf]);
+        // M4+744 and M4+266, nonzero profile with brightness index 2.
+        // No cold-start ID probe precedes the first display-off command.
+        let commands = [
+            0xae, 0x00, 0x10, 0x40, 0xb0, 0x81, 0x25, 0xa1, 0xa6, 0x23, 0x07, 0xa8, 0x1f, 0xc8,
+            0xd3, 0x10, 0xd5, 0x80, 0xd9, 0xf1, 0xda, 0x02, 0xdb, 0x30, 0x8d, 0x14, 0xaf,
+        ];
+        for (packet, command) in io.packets[..27].iter().zip(commands) {
+            assert_eq!(packet, &[0x78, 0, command]);
+        }
         for (page, writes) in io.packets[27..].chunks_exact(4).enumerate() {
             assert_eq!(writes[0], [0x78, 0, 0x10]);
             assert_eq!(writes[1], [0x78, 0, 0]);
@@ -253,11 +263,16 @@ mod tests {
 
     #[test]
     fn nack_stops_immediately_and_releases_lines() {
-        for index in [1, 2, 3, 100, 637] {
+        // Reject every byte through pump and display enable (8D, 14, AF),
+        // then sample failures during the first and last page transfers.
+        for index in (1..=27 * 3).chain([100, 637]) {
             let mut io = Mock::new();
             io.nack_at = Some(index);
             assert!(!show_with(&mut io, &Framebuffer::default()));
             assert_eq!(io.acknowledgements, index);
+            if index <= 27 * 3 {
+                assert_eq!(io.packets.len(), index.div_ceil(3));
+            }
             assert!(!io.active);
             assert_eq!(io.dir & LINES, 0);
         }

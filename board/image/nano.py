@@ -109,8 +109,9 @@ def pack(rx):
     h, mirror = header(end)
     slot[:TABLE] = slot[mirror:mirror + TABLE] = h
     PAIR.pack_into(slot, TABLE, BASE, 1)
+    # NandBoot2 takes VTOR from the data destination even when data length is zero.
     MODULE.pack_into(slot, TABLE + 8, BASE + CODE - TABLE, BASE, len(rx),
-                     BASE + end - TABLE, SP, 0, SP, 0)
+                     BASE + end - TABLE, BASE, 0, SP, 0)
     slot[CODE:CODE + len(rx)] = rx
     return bytes(slot)
 

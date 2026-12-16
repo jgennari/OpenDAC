@@ -24,9 +24,19 @@ To check the bench backups before building, pass the directory containing both o
 2. The [startup experiment](startup.md) uses a [verifier](../board/hello/verify.py) executes the Thumb instructions, observes GPIO changes and decodes the serial traffic. With acknowledgement it checks the configuration and all 512 pixel bytes. When the address is rejected the code releases the lines and enters its fault loop.
 3. The [slot tool](image.md) and [its implementation](../board/image/nano.py) packages only the linked application in an experimental 11 MiB layout. The script reopens the file, checks its structure and compares its executable bytes with the ELF. The same build reuses a matching local candidate. The candidate contains no factory payload and stays in the ignored target directory.
 
+## Replay the reference loader
+
+For an optional offline check with a local [factory package](https://github.com/BlackVllad/ECHO-Firmware-Tool/tree/main/Firmware), set `HELLO_FACTORY` to the path of either [pinned package](loader-compat.md). The 1.5 file is labeled NANO but filed under Echo Mini. The two packages have identical 33,941-byte BOOT sections starting at offset 102. The [reference check](../board/hello/reference.py) verifies the entire file digest and reads the stage in memory using the [Rockchip BOOT format](https://github.com/Rockbox/rockbox/blob/master/utils/rknanoutils/rkboottool/rkboottool.c). It replays the on-disk candidate through the application load routine. No package or loader bytes go into the candidate.
+
+```sh
+HELLO_FACTORY="/path/to/factory.img" PYTHON=target/board-venv/bin/python ./scripts/hello.sh
+```
+
+The old candidate could load every byte and still fetch invalid vectors. **Discard builds from before the vector destination fix.** The corrected one-module layout reaches Reset in the reference loader. See the [replay results and limitations](loader-compat.md). The earlier standalone verifier begins at Reset and checks the subsequent application behavior independently.
+
 ## What still needs evidence
 
-The verifier supplies the initial processor state. It does not run the factory loader. The [published factory-loader analysis](https://github.com/pkronstrom/echo-nano-audiobooks/blob/main/docs/factory-loader-analysis.md) concerns a different service package. Validate whether the installed loader accepts a single-module layout, whether it supplies the assumed RAM and clocks, and what happens after a stalled application.
+The installed loader identity, actual memory and clock state, and behavior after a stalled application remain unknown. The reference loader entry at `0x0304a8ce` selects GPIO2.6 as an output and drives it high. Replaying through `0x0304a8e8` with both low and high initial values for .4 and .15 leaves those bits unchanged. This covers only that prefix. The [installed application trace](panel-startup.md) shows further changes during display startup.
 
 The [bus driver](panel-bus.md) assumes a powered, reset-ready panel and external pull-ups. It leaves GPIO2 untouched, including the ambiguous wheel/reset pin and potential power controls. The chosen page mapping is the stock fallback. The actual profile, timing and acknowledgement behavior remain unmeasured. Even a successful transfer could produce a blank display.
 

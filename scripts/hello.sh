@@ -29,5 +29,8 @@ if [ ! -e "$slot" ]; then
     "$PYTHON" board/image/nano.py pack "$elf" -o "$slot"
 fi
 "$PYTHON" board/image/nano.py verify "$slot" "$elf"
+if [ -n "${HELLO_FACTORY:-}" ]; then
+    "$PYTHON" board/hello/reference.py "$HELLO_FACTORY" "$slot" "$elf"
+fi
 echo "Offline slot verified against ELF at $slot"
 echo "Not a retail update. No USB access or installation performed."
