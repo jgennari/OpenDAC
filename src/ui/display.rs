@@ -86,6 +86,8 @@ impl Framebuffer {
             8 => b"PIN LEVEL",
             9 => b"RESTORE",
             10 => b"OTHER ID",
+            11 => b"BASELINE",
+            12 => b"READBACK",
             _ => b"UNKNOWN",
         };
         frame.text(2, 0, b"I2C  0X33", 1, true);

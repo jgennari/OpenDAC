@@ -81,7 +81,15 @@ Compare PWR with the [offline driver's](../board/src/codec.rs) all-down assumpti
 
 **Hardware result, 2026-12-16.** On USB-powered HW 1.0.0 the owner observed `FE 78 78 A8` in PWR, B, A, CTL order. Primary `e6c4390` (SHA-256 `e7b9c36ea837bfd45f7e00f966c0175b623ffed6cd123a84deac76588d5f8359`) and the untouched stock secondary passed readback. All four bytes match the documented defaults. The [power register](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf#page=115) has all seven power-down bits set, including headphone output. Both [PCM levels](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf#page=128) are −60 dB. [Control](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf#page=129) enables soft ramp and independent automatic mute with both manual mute bits clear. This is one snapshot during the wake sequence. It cannot establish whether the pin controls reset or power.
 
-The next proposed test requires a fresh matching ID and baseline, then sets only the two manual mute bits (`A8` to `AB`) and checks all four registers again. Leave power, levels and audio clocks unchanged. This would be the first configuration write. Readback would test the control port only.
+## Manual mute write and readback
+
+The separate `dacmute` diagnostic performs one guarded configuration write per qualifying boot. Keep the headphone jack empty throughout. Run `PYTHON=target/board-venv/bin/python ./scripts/dacmute.sh` to emulate it offline.
+
+1. Repeat the guarded wake and require the CS43131 ID, ignoring only the reserved nibble. Require the complete `FE 78 78 A8` snapshot. OTHER ID and BASELINE stop before configuration.
+2. Send `S 66 09 00 03 01 AB P` once. The [8-bit control port write](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf#page=60) sets both manual mute bits in register `0x090003`. The diagnostic sends no power, level, clock or playback configuration.
+3. Read the four registers again. Require `FE 78 78 AB` for the numeric screen. READBACK means a completed read differed. A transfer fault can leave the write outcome unknown. There is no retry or compensating unmute. The same pin cleanup runs before display.
+
+These values describe the interval before GPIO2.2 is lowered. They cannot prove retained mute, analog silence or output isolation. A reboot can repeat the test while the image remains installed.
 
 ## ID-only probe boundary
 

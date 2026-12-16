@@ -1,4 +1,4 @@
-"""Verify DAC ID and state transactions, wake cleanup, and OLED reports in Unicorn."""
+"""Verify DAC ID, state, and mute transactions, wake cleanup, and OLED reports in Unicorn."""
 
 from dataclasses import dataclass, field
 import struct
@@ -14,6 +14,7 @@ DELAY = 256
 CLOCK_POLLS = 1024
 ID_SELECTORS = (0x010000, 0x010001, 0x010002)
 STATE_SELECTORS = ID_SELECTORS + (0x020000, 0x090001, 0x090002, 0x090003)
+MUTE_SELECTORS = STATE_SELECTORS + (0x090003,) + STATE_SELECTORS[len(ID_SELECTORS):]
 
 
 @dataclass
@@ -34,10 +35,14 @@ def waveform(data, nack, fault, selectors=ID_SELECTORS):
     ack_index = 0
     for selector, byte in enumerate(data):
         register = selectors[selector]
-        transactions = (
-            ((0x66, register >> 16, (register >> 8) & 0xFF, register & 0xFF, 0x01), ()),
-            ((0x67,), tuple((byte >> shift) & 1 for shift in range(7, -1, -1)) + (1,)),
-        )
+        request = (0x66, register >> 16, (register >> 8) & 0xFF, register & 0xFF, 0x01)
+        if byte is None:
+            transactions = ((*request, 0xAB), ()),  # DAC mute write
+        else:
+            transactions = (
+                (request, ()),
+                ((0x67,), tuple((byte >> shift) & 1 for shift in range(7, -1, -1)) + (1,)),
+            )
         for part, (sent, received) in enumerate(transactions):
             idle = edges[-1]
             if fault in (("idle SDA", selector, part), ("idle SCL", selector, part)):
@@ -209,12 +214,49 @@ def verify(image, host, state=False):
         ])
     cases.append((9, "wake cleanup fault after timeout", normal, None, ("timeout", last, 1), {}))
 
-    frames = {}
     label = "DAC state" if state else "DAC ID"
+    verify_cases(image, host, label, cases, selectors)
+
+
+def verify_mute(image, host):
+    dac_id = (0x43, 0x13, 0x10)
+    before = (0xFE, 0x78, 0x78, 0xA8)
+    after = (0xFE, 0x78, 0x78, 0xAB)
+    write_index = len(STATE_SELECTORS)
+    normal = dac_id + before + (None,) + after
+    cases = [
+        (0, "mute", normal, None, None, {}),
+        (0, "mute with reserved ID bits set", (0x43, 0x13, 0x1F) + normal[3:], None, None, {}),
+    ]
+    for status, name, offset, values in (
+        (10, "ID", 0, dac_id),
+        (11, "state before mute", len(dac_id), before),
+        (12, "state after mute", write_index + 1, after),
+    ):
+        for index, value in enumerate(values, start=offset):
+            mismatch = value ^ (0x10 if status == 10 and index == 2 else 1)
+            data = normal[:index] + (mismatch,) + normal[index + 1:offset + len(values)]
+            cases.append((status, f"unexpected {name} byte {index - offset + 1}", data, None, None, {}))
+
+    for index in range(6 * len(MUTE_SELECTORS)):
+        cases.append((1, f"NACK on transmitted byte {index + 1}", normal, index, None, {}))
+    for location, selector, part in (
+        ("on pre-mute read", write_index - 1, 1),
+        ("on mute write", write_index, 0),
+        ("on final read", len(MUTE_SELECTORS) - 1, 1),
+    ):
+        for status, fault in ((4, "timeout"), (5, "release")):
+            cases.append((status, f"{fault} {location}", normal, None, (fault, selector, part), {}))
+
+    verify_cases(image, host, "DAC mute", cases, MUTE_SELECTORS, dac_id + after)
+
+
+def verify_cases(image, host, label, cases, selectors, success_data=None):
+    frames = {}
     reverse_bits = bytes(int(f"{byte:08b}"[::-1], 2) for byte in range(256))
     for status, name, data, nack, fault, initial in cases:
         try:
-            args = (status,) if status else (status, *data)
+            args = (status,) if status else (status, *(data if success_data is None else success_data))
             if args not in frames:
                 frame = bytes.fromhex(subprocess.check_output([host, *map(str, args)], text=True))
                 check(len(frame) == 512, "need a 512-byte host frame")

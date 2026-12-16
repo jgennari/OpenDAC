@@ -20,3 +20,5 @@ cargo clippy --locked --release --target thumbv7m-none-eabi \
     -p echolab-board --bin hello --features dacid -- -D warnings
 cargo clippy --locked --release --target thumbv7m-none-eabi \
     -p echolab-board --bin hello --features dacstate -- -D warnings
+cargo clippy --locked --release --target thumbv7m-none-eabi \
+    -p echolab-board --bin hello --features dacmute -- -D warnings

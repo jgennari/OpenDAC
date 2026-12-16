@@ -267,6 +267,7 @@ def main():
     parser.add_argument("elf", type=Path)
     parser.add_argument("expected", type=bytes.fromhex, help="host hello frame in hex")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dacmute", type=Path, help="native manual mute renderer")
     mode.add_argument("--dacstate", type=Path, help="native DAC state renderer")
     mode.add_argument("--dacid", type=Path, help="native ID renderer")
     mode.add_argument("--wake", type=Path, help="native pin test renderer")
@@ -279,6 +280,10 @@ def main():
     with args.elf.open("rb") as file:
         image = inspect(ELFFile(file))
     print(f"Cortex-M3 RX {len(image[0])} bytes, SP {TOP:#010x}, Reset {image[1]:#010x}")
+    if args.dacmute:
+        from id_verify import verify_mute
+        verify_mute(image, args.dacmute)
+        return
     if args.dacstate:
         from id_verify import verify
         verify(image, args.dacstate, state=True)

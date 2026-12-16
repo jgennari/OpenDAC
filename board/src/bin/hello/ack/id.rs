@@ -1,4 +1,4 @@
-//! Read fixed DAC registers over the open-drain control bus.
+//! Fixed DAC transactions over the open-drain control bus.
 use super::target::{
     CONTENTION, DIRECTION, LINES, NACK, PADS, RELEASE_FAULT, SCL, SDA, WRITE_ADDRESS, check_bus,
     delay, drive_low, raise_clock, read,
@@ -87,12 +87,44 @@ pub(super) fn read_registers() -> Result<super::Reading, u8> {
         if id[0] != 0x43 || id[1] != 0x13 || id[2] >> 4 != 1 {
             return Err(10);
         }
-        // Power, PCM B, PCM A, PCM mute control. No configuration payload.
-        Ok([
-            register(2, 0)?,
-            register(9, 1)?,
-            register(9, 2)?,
-            register(9, 3)?,
-        ])
+        let state = read_state()?;
+        #[cfg(not(feature = "dacmute"))]
+        return Ok(state);
+        #[cfg(feature = "dacmute")]
+        mute_once(state)
     }
+}
+
+#[cfg(feature = "dacstate")]
+fn read_state() -> Result<[u8; 4], u8> {
+    // Power, PCM B, PCM A, PCM mute control.
+    Ok([
+        register(2, 0)?,
+        register(9, 1)?,
+        register(9, 2)?,
+        register(9, 3)?,
+    ])
+}
+
+#[cfg(feature = "dacmute")]
+fn mute_once(state: [u8; 4]) -> Result<[u8; 4], u8> {
+    const BASELINE: [u8; 4] = [0xfe, 0x78, 0x78, 0xa8];
+    const MUTED: u8 = BASELINE[3] | 0x03;
+    if state != BASELINE {
+        return Err(11);
+    }
+
+    // CS43131 §7.5.5. Only PCM_MUTE_A and PCM_MUTE_B change.
+    // Never retry or attempt an unmute, even on ambiguous completion.
+    transaction(|| {
+        for byte in [WRITE_ADDRESS, 0x09, 0, 3, 1, MUTED] {
+            write_byte(byte)?;
+        }
+        Ok(())
+    })?;
+    let after = read_state()?;
+    if after != [BASELINE[0], BASELINE[1], BASELINE[2], MUTED] {
+        return Err(12);
+    }
+    Ok(after)
 }
