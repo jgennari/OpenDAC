@@ -20,7 +20,7 @@ fn home_wraps_and_back_preserves_the_focused_tool() {
     ui.input(Back);
     ui.input(Rotate(i32::MAX));
     ui.input(Select);
-    assert_eq!(ui.page, Page::Tool(Tool::Notes));
+    assert_eq!(ui.page, Page::Tool(Tool::Screen));
 }
 
 #[test]
@@ -313,4 +313,104 @@ fn playback_and_export_are_independent_and_wake_only_when_asleep() {
         assert_eq!(ui.take_play(), None);
         assert_eq!(ui.take_export(), None);
     }
+}
+
+#[test]
+fn music_navigation_and_transport_are_separate_from_the_instruments() {
+    use MusicCommand as Cmd;
+    let mut ui = Ui::default();
+    ui.input(Rotate(6));
+    assert!(ui.music_selected());
+    ui.input(Export);
+    ui.input(Select);
+    ui.input(Play);
+    assert_eq!(ui.take_music(), None);
+    assert_eq!(ui.take_play(), None);
+    assert_eq!(ui.take_export(), None);
+
+    ui.set_directory(
+        Directory::Loaded {
+            folders: 2,
+            tracks: 2,
+        },
+        false,
+        0,
+    );
+    ui.input(Rotate(1));
+    ui.input(Select);
+    assert_eq!(ui.take_music(), Some(Cmd::Enter(1)));
+    ui.set_directory(Directory::Unreadable, true, 0);
+    ui.input(Back);
+    assert_eq!(ui.take_music(), Some(Cmd::Up));
+    ui.set_directory(
+        Directory::Loaded {
+            folders: 2,
+            tracks: 2,
+        },
+        false,
+        1,
+    );
+    ui.input(Rotate(i32::MAX));
+    assert_eq!(ui.music_index(), 3);
+    ui.input(Select);
+    assert_eq!(ui.transport(), Some(Transport::Ready));
+    assert_eq!(ui.take_music(), None);
+
+    for (event, command) in [
+        (Play, Some(Cmd::Start(3))),
+        (Next, Some(Cmd::Start(2))),
+        (Previous, Some(Cmd::Start(3))),
+        (Previous, Some(Cmd::Start(2))),
+        (Select, Some(Cmd::Pause)),
+        (Play, Some(Cmd::Resume)),
+        (Play, Some(Cmd::Pause)),
+        (Next, Some(Cmd::Stop)),
+        (Back, Some(Cmd::Stop)),
+        (Back, None),
+    ] {
+        ui.input(event);
+        assert_eq!(ui.take_music(), command);
+        assert_eq!(ui.take_play(), None);
+    }
+    assert_eq!(ui.page, Page::Home);
+    assert_eq!(ui.music_index(), 3);
+    ui.input(Rotate(-6));
+    ui.input(Play);
+    assert_eq!(ui.take_play(), Some(Signal::Sine(440)));
+}
+
+#[test]
+fn music_oled_distinguishes_entries_and_status_and_honors_sleep() {
+    let mut ui = Ui::default();
+    for event in [Rotate(-1), Select, Rotate(1), Select] {
+        ui.input(event);
+    }
+    ui.open_music(Directory::Loaded {
+        folders: 0,
+        tracks: 2,
+    });
+    let mut frame = Framebuffer::default();
+    ui.render_with_title(&mut frame, "X-ray.wav");
+    let first = frame.clone();
+    ui.input(Next);
+    ui.render_with_title(&mut frame, "雪 very long music title.MP3");
+    assert_ne!(first, frame);
+    ui.input(Play);
+    let mut last = frame.clone();
+    for state in [
+        Transport::Playing,
+        Transport::Paused,
+        Transport::Failed,
+        Transport::Finished,
+    ] {
+        ui.music_status(state);
+        ui.render_with_title(&mut frame, "雪 very long music title.MP3");
+        assert_ne!(last, frame);
+        last = frame.clone();
+    }
+    ui.tick(15_000);
+    ui.render_with_title(&mut frame, "X-ray.wav");
+    assert_eq!(frame, Framebuffer::default());
+    ui.input(Play);
+    assert_eq!(ui.transport(), Some(Transport::Finished));
 }

@@ -1,6 +1,8 @@
 //! State and rendering for the 128 × 32 EchoLab OLED.
 
 mod display;
+mod music;
+pub use music::{Directory, MusicCommand, Transport};
 
 use crate::signal::Signal;
 
@@ -42,17 +44,19 @@ enum Tool {
     Noise,
     Sweep,
     Stereo,
+    Music,
     Screen,
 }
 
 impl Tool {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Tone,
         Self::Notes,
         Self::Waveform,
         Self::Noise,
         Self::Sweep,
         Self::Stereo,
+        Self::Music,
         Self::Screen,
     ];
 
@@ -64,6 +68,7 @@ impl Tool {
             Self::Noise => b"NOISE",
             Self::Sweep => b"SWEEP",
             Self::Stereo => b"STEREO CHECK",
+            Self::Music => b"MUSIC",
             Self::Screen => b"SCREEN TIMEOUT",
         }
     }
@@ -99,6 +104,7 @@ const STEREO: &[Choice] = &[
 
 /// The current screen, selected signal and pending playback and WAV requests.
 pub struct Ui {
+    music: music::Music,
     page: Page,
     home_index: usize,
     hz: u32,
@@ -117,6 +123,7 @@ pub struct Ui {
 impl Default for Ui {
     fn default() -> Self {
         Self {
+            music: music::Music::default(),
             page: Page::Home,
             home_index: 0,
             hz: 440,
@@ -148,9 +155,10 @@ impl Ui {
                 self.page,
                 Page::Tool(Tool::Tone | Tool::Notes) | Page::TuneWave
             ),
-            Event::Previous | Event::Next => {
-                !matches!(self.tool(), Tool::Noise | Tool::Sweep | Tool::Stereo)
-            }
+            Event::Previous | Event::Next => !matches!(
+                self.tool(),
+                Tool::Music | Tool::Noise | Tool::Sweep | Tool::Stereo
+            ),
             _ => false,
         }
     }
@@ -215,6 +223,11 @@ impl Ui {
             return;
         }
 
+        if self.music_selected() && !(self.page == Page::Home && matches!(event, Event::Rotate(_)))
+        {
+            return self.music_input(event);
+        }
+
         match event {
             Event::Rotate(detents) => self.rotate(detents),
             Event::Select => self.select(),
@@ -254,6 +267,7 @@ impl Ui {
             Page::Tool(Tool::Notes) => {
                 self.note_index = offset_index(self.note_index, detents, NOTES.len());
             }
+            Page::Tool(Tool::Music) => unreachable!(),
             Page::Tool(Tool::Screen) => {
                 self.timeout_index = offset_index(self.timeout_index, detents, TIMEOUTS.len());
             }
@@ -272,6 +286,7 @@ impl Ui {
             Page::Tool(Tool::Tone) | Page::TuneWave => self.coarse = !self.coarse,
             Page::Tool(Tool::Notes) => self.hz = NOTES[self.note_index],
             Page::Tool(Tool::Waveform) => self.page = Page::TuneWave,
+            Page::Tool(Tool::Music) => unreachable!(),
             Page::Tool(Tool::Screen | Tool::Noise | Tool::Sweep | Tool::Stereo) => {
                 self.page = Page::Home
             }
@@ -335,6 +350,15 @@ impl Ui {
     /// Draw the current screen, clearing all pixels when the OLED is asleep.
     pub fn render(&self, frame: &mut Framebuffer) {
         display::render(self, frame);
+    }
+
+    /// Supply the current library entry name, including its extension.
+    pub fn render_with_title(&self, frame: &mut Framebuffer, name: &str) {
+        if self.page == Page::Tool(Tool::Music) && !self.asleep {
+            display::music(frame, self, name);
+        } else {
+            self.render(frame);
+        }
     }
 }
 

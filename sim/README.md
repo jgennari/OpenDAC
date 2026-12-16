@@ -6,12 +6,22 @@ The simulator opens on **Sine Tone** at 440 Hz. It starts silent. Set the Mac ou
 
 | Action | Mouse or trackpad | Keyboard |
 |---|---|---|
-| Turn | Scroll, drag around the rim, or drag the center vertically | Up / Left for previous, Down / Right for next |
+| Turn | Scroll over the wheel or drag it vertically | Up / Left for previous, Down / Right for next |
 | Select | Click the wheel | Return |
 | Back | Hold the wheel for 550 ms | Hold Return, press Esc or press Backspace |
-| Previous / next preset or fixed signal | Left / right transport button | `[` / `]` |
-| Play / Stop on macOS | Orange transport button | Space |
-| Save WAV | Save WAV above the display | W |
+| Previous / next | Left / right end of the top rocker | `[` / `]` |
+| Play / Pause or Stop on macOS | Short top button near the wheel | Space |
+| Save WAV | Save WAV below the player | W |
+
+## Music
+
+Drop a folder from Finder onto the simulator or pass it on launch.
+
+```sh
+cargo run --locked -p echolab-sim -- --music "$HOME/Music"
+```
+
+Turn to browse, click to open a folder or inspect a track, then use Space to play or pause. Hold the wheel to go back. See [Music](../docs/music.md) for format support and limits. Save WAV applies only to test signals.
 
 ## Tools
 
@@ -27,9 +37,9 @@ On Noise, Sweep and Stereo Check, turn or use Previous / Next to choose a signal
 
 ## Playback on macOS
 
-Play and Save WAV work from any awake screen. Home uses the highlighted tool’s current selection. Notes and Timeout use the active sine tone. On Notes, click to apply a pitch before previewing it.
+The following controls apply to test signals. Home uses the highlighted tool’s current selection. Notes and Timeout use the active sine tone. On Notes, click to apply a pitch before previewing it.
 
-The panel shows **STOPPED**, **PLAYING** or **AUDIO ERROR**. During playback the orange triangle becomes a stop square. Changing a value never starts audio. Navigating to another screen, changing signal type, screen timeout, focus loss and closing the window all stop playback.
+The status indicator sits below the device. Changing a value never starts audio. Navigating to another screen, changing signal type, screen timeout, focus loss and closing the window all stop playback.
 
 - **Tones and waveforms** continue until stopped. Enter Sine Tone or the tuning page of Waveform before pressing Play. Turn to change frequency live, click to change step size or use Previous / Next for presets.
 - **Noise and Stereo Check** run once for two seconds. **Sweep** runs once for ten seconds. Press Play again to repeat.
@@ -57,7 +67,7 @@ cargo run --locked -p echolab-sim -- --oled /tmp/blank.png -1 select 1 wait=1500
 cargo run --locked -p echolab-sim -- --oled /tmp/awake.png -1 select 1 wait=15000 select
 ```
 
-Each command starts fresh. Actions run left to right. Signed integers turn the wheel by that many detents. Other actions are `select`, `back`, `prev`, `next`, `wait=MS` and `export`. Use `export` to write a WAV. The old headless `play` command remains a silent alias for `export` for existing scripts. The last two examples show blanking and wake-only input.
+Each command starts fresh. Actions run left to right. Signed integers turn the wheel by that many detents. Other actions are `select`, `back`, `prev`, `next`, `wait=MS` and `export`. Use `export` to write a WAV. For test signals, the old headless `play` command remains a silent alias for `export` for existing scripts. The last two examples show blanking and wake-only input.
 
 To export pink noise, a log sweep or a stereo polarity check, run these commands from the repository root.
 
@@ -67,4 +77,4 @@ cargo run --locked -p echolab-sim -- --oled /tmp/log.png 4 select 1 export
 cargo run --locked -p echolab-sim -- --oled /tmp/polarity.png 5 select 3 export
 ```
 
-The panel is a desktop design. The simulator does not connect to the Nano or verify its wiring, display timing or audio output.
+The [physical design](../docs/device.md) uses an 84 × 23 mm chassis at 12 logical pixels per millimeter. Resize the window to scale the scene. The screen uses the shared framebuffer and nearest-neighbor sampling. The simulator does not connect to the Nano or verify its wiring, display timing or audio output.

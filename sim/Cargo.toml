@@ -10,3 +10,10 @@ fontdue = "0.9"
 softbuffer = { version = "0.4", default-features = false, features = ["x11", "x11-dlopen"] }
 tiny-skia = "0.11"
 winit = { version = "0.30", default-features = false, features = ["x11", "rwh_06"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+objc2 = "0.6"
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["AVAudioPlayer", "std"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSData", "NSError", "NSString", "block2", "std"] }
+symphonia = { version = "0.6", default-features = false, features = ["flac", "id3v2", "mp3", "pcm", "wav"] }

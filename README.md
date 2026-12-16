@@ -23,18 +23,18 @@ For development, run directly from Cargo to save WAVs in the current directory.
 cargo run --locked -p echolab-sim
 ```
 
-Turn the wheel to navigate, press to select and hold to go back. See the [simulator guide](sim/README.md) for keyboard controls and WAV export.
+Drag a folder of WAV, FLAC or MP3 files onto the window to open [Music](docs/music.md). Scroll over the red wheel to navigate, click to select and hold to go back. Space plays or pauses a track. See the [simulator guide](sim/README.md) for keyboard controls and WAV export.
 
 ## How the pieces fit
 
 | Location | Responsibility |
 |---|---|
 | [src](src) | Shared `no_std` navigation, 128 × 32 monochrome display and signal generators |
-| [sim](sim) | Desktop controls, screen rendering, audio playback and WAV export |
+| [sim](sim) | [Device rendering](docs/device.md), music library, Mac playback and WAV export |
 | [board](board/README.md) | RK NanoD register definitions, linker assumptions and offline startup verification |
 | [Research](docs/standalone.md) | Nano firmware comparison, hardware evidence and recovery questions |
 
-Choose Waveform, Noise, Sweep or Stereo Check with the wheel. Start with low volume. The orange button or Space starts and stops playback. Press W to save a WAV without playing it. See [audio measurements and limits](docs/audio.md) for levels, duration and channel routing.
+Choose Waveform, Noise, Sweep or Stereo Check with the wheel. Start with low volume. The short top button or Space starts and stops playback. Press W to save a WAV without playing it. See [audio measurements and limits](docs/audio.md) for levels, duration and channel routing.
 
 The original sine oscillator renders signed 16-bit mono samples at 48 kHz, with a peak of −20 dBFS and a frequency range of 20 Hz to 20 kHz. The build generates the quarter-wave lookup table on the host. Rendering uses integer math and no heap.
 
@@ -42,7 +42,7 @@ The original sine oscillator renders signed 16-bit mono samples at 48 kHz, with 
 
 The [wheel and button decoder](docs/controls.md) converts simulated pin samples into menu events. The [OLED driver](docs/oled.md) sends those screens to a test transport for both page mappings found in 1.6.0. Run `cargo test -p echolab-board --test navigation` to check that scrolling, selecting and holding Back restores the same pixels.
 
-GPIO2.15 appears in both the rotation sampler and a possible display reset sequence. Keep physical pin control disabled until the overlap is understood. The power button wiring and display profile also remain open. Battery savings have not been measured.
+The [1.6.0 board map](docs/board-map.md) traces GPIO2.15 to both the rotation sampler and a display startup pulse. Keep physical pin control disabled until the overlap is understood. The power button wiring and display profile also remain open. Battery savings have not been measured.
 
 ## Recovery status
 

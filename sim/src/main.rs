@@ -1,14 +1,19 @@
 #![forbid(unsafe_code)]
 mod input;
+mod library;
 mod panel;
 mod playback;
+mod viewport;
 mod wav;
+use viewport::Viewport;
 
-use echolab::ui::{Event, Framebuffer, Ui};
+use echolab::ui::{Event, Framebuffer, Transport, Ui};
 use input::{Press, Source};
+use library::{Library, MusicOutput, Preview};
 use panel::{Control, HEIGHT, Panel, WIDTH};
 use playback::{DesktopSound, Player, Silent, Sound, State};
 use softbuffer::{Context, Surface};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use winit::{
@@ -20,14 +25,18 @@ use winit::{
     window::{CursorIcon, Window, WindowId},
 };
 
-struct Instrument<S: Sound> {
+struct Instrument<S: Sound, M: MusicOutput = Preview> {
+    library: Library,
+    music: Option<M>,
     player: Player<S>,
     ui: Ui,
     steps: i32,
 }
-impl<S: Sound> Default for Instrument<S> {
+impl<S: Sound, M: MusicOutput> Default for Instrument<S, M> {
     fn default() -> Self {
         Self {
+            library: Library::default(),
+            music: None,
             player: Player::Stopped,
             ui: Ui::default(),
             steps: 0,
@@ -35,7 +44,55 @@ impl<S: Sound> Default for Instrument<S> {
     }
 }
 
-impl<S: Sound> Instrument<S> {
+impl<S: Sound, M: MusicOutput> Instrument<S, M> {
+    fn load_music(&mut self, folder: PathBuf) {
+        self.stop();
+        self.library.load(folder, &mut self.ui);
+    }
+
+    fn stop(&mut self) {
+        self.player.stop();
+        if self.music.take().is_some() {
+            self.ui.music_status(Transport::Ready);
+        }
+    }
+
+    fn state(&self) -> State {
+        match self.ui.transport() {
+            Some(Transport::Playing) => State::Playing,
+            Some(Transport::Paused) => State::Paused,
+            Some(Transport::Failed) => State::Failed,
+            _ => self.player.state(),
+        }
+    }
+
+    fn tick(&mut self, elapsed_ms: u32) {
+        self.ui.tick(elapsed_ms);
+        if self.ui.asleep() {
+            self.stop();
+        }
+    }
+
+    fn finished(&mut self) -> bool {
+        if self.ui.transport() != Some(Transport::Playing) {
+            return self.player.finished();
+        }
+        let Some(audio) = &self.music else {
+            return false;
+        };
+        let status = match audio.running() {
+            Ok(true) => return false,
+            Ok(false) => Transport::Finished,
+            Err(e) => {
+                eprintln!("Music output failed: {e}");
+                Transport::Failed
+            }
+        };
+        self.music = None;
+        self.ui.music_status(status);
+        true
+    }
+
     fn input(&mut self, event: Event) {
         if let Event::Rotate(n) = event {
             self.steps = self.steps.wrapping_add(n);
@@ -48,6 +105,9 @@ impl<S: Sound> Instrument<S> {
             }
         } else if !matches!(event, Event::Play | Event::Export | Event::Rotate(0)) {
             self.player.stop();
+        }
+        if let Some(command) = self.ui.take_music() {
+            self.library.execute(command, &mut self.music, &mut self.ui);
         }
         if let Some(signal) = self.ui.take_play() {
             self.player.toggle(signal);
@@ -63,7 +123,8 @@ impl<S: Sound> Instrument<S> {
     }
     fn frame(&self) -> Framebuffer {
         let mut frame = Framebuffer::default();
-        self.ui.render(&mut frame);
+        self.ui
+            .render_with_title(&mut frame, &self.library.name(self.ui.music_index()));
         frame
     }
 }
@@ -77,7 +138,7 @@ struct Desktop {
     pressed: Option<Press>,
     scroll: f32,
     modified: bool,
-    instrument: Instrument<DesktopSound>,
+    instrument: Instrument<DesktopSound, echolab_sim::MusicAudio>,
     last_tick: Instant,
 }
 impl Desktop {
@@ -85,7 +146,8 @@ impl Desktop {
         let attrs = Window::default_attributes()
             .with_title("EchoLab — Desktop Simulator")
             .with_inner_size(LogicalSize::new(WIDTH, HEIGHT))
-            .with_resizable(false);
+            .with_min_inner_size(LogicalSize::new(WIDTH / 2, HEIGHT / 2))
+            .with_resizable(true);
         let window = Rc::new(el.create_window(attrs).unwrap());
         let context = Context::new(window.clone()).unwrap();
         let surface = Surface::new(&context, window.clone()).unwrap();
@@ -109,16 +171,18 @@ impl Desktop {
         if size.width == 0 || size.height == 0 {
             return;
         }
-        let scale = (size.width / WIDTH).max(1);
+        let view = Viewport::new(size.width, size.height);
+        let scale = view.scale();
         if scale != self.scale {
             self.panel = Panel::new(scale);
             self.scale = scale;
         }
         let image = self.panel.draw(
             &self.instrument.frame(),
-            self.instrument.player.state(),
+            self.instrument.state(),
             self.instrument.steps,
             self.pressed.as_ref().map(|p| p.control),
+            self.instrument.ui.music_selected(),
         );
         self.surface
             .resize(
@@ -127,13 +191,12 @@ impl Desktop {
             )
             .unwrap();
         let mut buf = self.surface.buffer_mut().unwrap();
-        if buf.len() != image.pixels().len() {
-            return;
-        }
-        for (target, pixel) in buf.iter_mut().zip(image.pixels()) {
-            *target = u32::from_be_bytes([0, pixel.red(), pixel.green(), pixel.blue()]);
-        }
+        view.paint(&image, &mut buf);
         buf.present().unwrap();
+    }
+    fn hovered(&self) -> Option<Control> {
+        panel::hit(self.cursor.0, self.cursor.1)
+            .filter(|key| *key != Control::Export || !self.instrument.ui.music_selected())
     }
     fn dispatch(&mut self, event: Event) {
         self.instrument.input(event);
@@ -141,13 +204,12 @@ impl Desktop {
     }
     fn button(&mut self, source: Source, key: Option<Control>, state: ElementState) {
         match state {
-            // Stop on press, so a release after the take ends cannot restart it.
+            // Stop or pause on press so a late release cannot restart playback.
             ElementState::Pressed
-                if key == Some(Control::Play)
-                    && self.instrument.player.state() == State::Playing =>
+                if key == Some(Control::Play) && self.instrument.state() == State::Playing =>
             {
                 self.pressed = None;
-                self.instrument.player.stop();
+                self.instrument.input(Event::Play);
             }
             ElementState::Pressed if self.pressed.is_none() => {
                 self.pressed = key.map(|k| Press::new(k, source, self.cursor, Instant::now()));
@@ -188,7 +250,7 @@ impl Desktop {
     fn tick(&mut self, now: Instant) {
         let elapsed = now.duration_since(self.last_tick).as_millis() as u64;
         self.last_tick += Duration::from_millis(elapsed);
-        if self.instrument.player.finished() {
+        if self.instrument.finished() {
             self.window.request_redraw();
         }
         let ui = &mut self.instrument.ui;
@@ -198,10 +260,8 @@ impl Desktop {
         {
             self.window.request_redraw();
         }
-        ui.tick(elapsed.min(u64::from(u32::MAX)) as u32);
-        if ui.asleep() {
-            self.instrument.player.stop();
-        }
+        self.instrument
+            .tick(elapsed.min(u64::from(u32::MAX)) as u32);
         if let Some(event) = self.pressed.as_mut().and_then(|p| p.hold(now)) {
             self.dispatch(event);
         }
@@ -213,7 +273,7 @@ impl Desktop {
             .next_change_ms()
             .map(|ms| self.last_tick + Duration::from_millis(u64::from(ms)));
         let button = self.pressed.as_ref().and_then(Press::deadline);
-        let audio = (self.instrument.player.state() == State::Playing)
+        let audio = (self.instrument.state() == State::Playing)
             .then(|| self.last_tick + Duration::from_millis(40));
         screen
             .into_iter()
@@ -225,14 +285,17 @@ impl Desktop {
 }
 
 #[derive(Default)]
-struct App(Option<Desktop>);
+struct App(Option<Desktop>, Option<PathBuf>);
 impl ApplicationHandler for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
-        self.0.get_or_insert_with(|| Desktop::new(el));
+        let d = self.0.get_or_insert_with(|| Desktop::new(el));
+        if let Some(folder) = self.1.take() {
+            d.instrument.load_music(folder);
+        }
     }
     fn exiting(&mut self, _: &ActiveEventLoop) {
         if let Some(d) = &mut self.0 {
-            d.instrument.player.stop();
+            d.instrument.stop();
         }
     }
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
@@ -246,22 +309,27 @@ impl ApplicationHandler for App {
         d.tick(Instant::now());
         match event {
             WindowEvent::CloseRequested => {
-                d.instrument.player.stop();
+                d.instrument.stop();
                 el.exit();
+            }
+            WindowEvent::DroppedFile(folder) => {
+                d.pressed = None;
+                d.instrument.load_music(folder);
+                d.window.request_redraw();
             }
             WindowEvent::RedrawRequested => d.draw(),
             WindowEvent::Resized(_) => d.window.request_redraw(),
             WindowEvent::Focused(false) => {
-                d.instrument.player.stop();
+                d.instrument.stop();
                 d.pressed = None;
                 d.scroll = 0.;
                 d.modified = false;
                 d.window.request_redraw();
             }
             WindowEvent::CursorMoved { position, .. } => {
-                d.cursor = position.to_logical::<f32>(d.window.scale_factor()).into();
-                let (x, y) = d.cursor;
-                d.window.set_cursor(match panel::hit(x, y) {
+                let size = d.window.inner_size();
+                d.cursor = Viewport::new(size.width, size.height).logical(position.x, position.y);
+                d.window.set_cursor(match d.hovered() {
                     Some(Control::Wheel) => CursorIcon::Grab,
                     Some(_) => CursorIcon::Pointer,
                     None => CursorIcon::Default,
@@ -275,9 +343,13 @@ impl ApplicationHandler for App {
                 state,
                 ..
             } => {
-                d.button(Source::Mouse, panel::hit(d.cursor.0, d.cursor.1), state);
+                d.button(Source::Mouse, d.hovered(), state);
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
+                if panel::hit(d.cursor.0, d.cursor.1) != Some(Control::Wheel) {
+                    d.scroll = 0.;
+                    return;
+                }
                 if phase == TouchPhase::Started {
                     d.scroll = 0.;
                 }
@@ -310,24 +382,34 @@ impl ApplicationHandler for App {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args_os().skip(1).peekable();
+    let folder = if args.peek().is_some_and(|a| a == "--music") {
+        args.next();
+        Some(PathBuf::from(args.next().ok_or("missing music folder")?))
+    } else {
+        None
+    };
     let Some(mode) = args.next() else {
-        return Ok(EventLoop::new()?.run_app(&mut App::default())?);
+        return Ok(EventLoop::new()?.run_app(&mut App(None, folder))?);
     };
     if mode != "--snapshot" && mode != "--oled" {
-        return Err("usage: echolab-sim [--snapshot|--oled PATH.png [select|back|prev|next|export|play|SIGNED_STEPS|wait=MS]...]".into());
+        return Err("usage: echolab-sim [--music FOLDER] [--snapshot|--oled PATH.png [select|back|prev|next|export|play|SIGNED_STEPS|wait=MS]...]".into());
     }
     let path = args.next().ok_or("missing output PNG path")?;
     let mut instrument = Instrument::<Silent>::default();
+    if let Some(folder) = folder {
+        instrument.load_music(folder);
+    }
     for action in args {
-        instrument.input(match action.as_str() {
+        instrument.input(match action.to_str().ok_or("invalid action")? {
+            "play" if instrument.ui.music_selected() => Event::Play,
             "select" => Event::Select,
             "back" => Event::Back,
             "prev" => Event::Previous,
             "next" => Event::Next,
             "export" | "play" => Event::Export,
             a if a.starts_with("wait=") => {
-                instrument.ui.tick(a[5..].parse()?);
+                instrument.tick(a[5..].parse()?);
                 continue;
             }
             n => Event::Rotate(n.parse()?),
@@ -335,7 +417,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let frame = instrument.frame();
     let image = if mode == "--snapshot" {
-        Panel::new(2).draw(&frame, State::Stopped, instrument.steps, None)
+        Panel::new(2).draw(
+            &frame,
+            instrument.state(),
+            instrument.steps,
+            None,
+            instrument.ui.music_selected(),
+        )
     } else {
         let mut img = tiny_skia::Pixmap::new(128, 32).unwrap();
         for (i, p) in img.data_mut().chunks_exact_mut(4).enumerate() {
@@ -464,7 +552,13 @@ mod tests {
 
     #[test]
     fn mouse_controls_are_distinct() {
-        for (pos, event) in [((296., 300.), Event::Play), ((450., 74.), Event::Export)] {
+        for (pos, event) in [
+            ((827., 55.), Event::Play),
+            ((998., 412.), Event::Export),
+            ((608., 55.), Event::Previous),
+            ((704., 55.), Event::Next),
+            (panel::CENTER, Event::Select),
+        ] {
             let key = panel::hit(pos.0, pos.1).unwrap();
             let now = Instant::now();
             assert_eq!(

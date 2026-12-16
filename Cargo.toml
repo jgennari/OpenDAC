@@ -9,3 +9,8 @@ edition = "2024"
 members = ["sim", "board"]
 resolver = "3"
 default-members = ["."]
+
+# Keep the shared menu renderer within the offline 16 KiB Cortex-M3 image.
+# The desktop decoder and platform audio backend keep normal release settings.
+[profile.release.package.echolab]
+opt-level = "s"

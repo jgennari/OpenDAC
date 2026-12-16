@@ -1,5 +1,6 @@
-//! The only native interface is the macOS output queue. No shared or board
-//! code depends on this crate.
+//! Desktop audio interfaces for the simulator.
+mod music_audio;
+pub use music_audio::MusicAudio;
 #[cfg(target_os = "macos")]
 mod queue;
 #[cfg(target_os = "macos")]

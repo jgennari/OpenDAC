@@ -1,6 +1,5 @@
-use super::panel::{CENTER, Control};
+use super::panel::Control;
 use echolab::ui::Event;
-use std::f32::consts::{PI, TAU};
 use std::time::{Duration, Instant};
 use winit::keyboard::KeyCode;
 
@@ -17,8 +16,7 @@ pub struct Press {
     pub control: Control,
     start: Instant,
     consumed: bool,
-    previous: (f32, f32),
-    angular: bool,
+    previous_y: f32,
     remainder: f32,
 }
 impl Press {
@@ -28,8 +26,7 @@ impl Press {
             source,
             start,
             consumed: false,
-            previous: pos,
-            angular: (pos.0 - CENTER.0).hypot(pos.1 - CENTER.1) > 45.,
+            previous_y: pos.1,
             remainder: 0.,
         }
     }
@@ -37,14 +34,9 @@ impl Press {
         if self.source != Source::Mouse || self.control != Control::Wheel {
             return None;
         }
-        let old = std::mem::replace(&mut self.previous, pos);
-        let detents = if self.angular {
-            let angle = |(x, y): (f32, f32)| (y - CENTER.1).atan2(x - CENTER.0);
-            let delta = (angle(pos) - angle(old) + PI).rem_euclid(TAU) - PI;
-            delta * 60. / TAU
-        } else {
-            (old.1 - pos.1) / 8.
-        };
+        // Capture continues beyond the frame. Only vertical travel turns the cylinder.
+        let old_y = std::mem::replace(&mut self.previous_y, pos.1);
+        let detents = (old_y - pos.1) / 8.;
         let event = accumulate(&mut self.remainder, detents);
         self.consumed |= event.is_some();
         event
@@ -82,6 +74,7 @@ pub fn accumulate(remainder: &mut f32, delta: f32) -> Option<Event> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::panel::CENTER;
     #[test]
     fn hold_suppresses_select_even_with_late_timer() {
         let t = Instant::now();
@@ -94,19 +87,32 @@ mod tests {
         assert_eq!(wheel().release(t), Some(Event::Select));
     }
     #[test]
-    fn rim_drag_crosses_angle_wrap_without_selecting() {
+    fn vertical_drag_anywhere_on_wheel_consumes_click_and_hold() {
         let t = Instant::now();
-        let mut p = Press::new(
-            Control::Wheel,
-            Source::Mouse,
-            (CENTER.0 - 80., CENTER.1 + 5.),
-            t,
-        );
-        assert_eq!(
-            p.drag((CENTER.0 - 80., CENTER.1 - 5.)),
-            Some(Event::Rotate(1))
-        );
-        assert_eq!(p.release(t), None);
+        let (x, y) = CENTER;
+        for start in [y - 82., y, y + 82.] {
+            let mut p = Press::new(Control::Wheel, Source::Mouse, (x, start), t);
+            assert_eq!(p.drag((x + 80., start)), None);
+            assert_eq!(p.drag((x, start - 5.)), None);
+            assert_eq!(p.drag((x, start - 24.)), Some(Event::Rotate(3)));
+            assert_eq!(p.drag((x, start - 16.)), Some(Event::Rotate(-1)));
+            assert_eq!(p.deadline(), None);
+            assert_eq!(p.hold(t + HOLD), None);
+            assert_eq!(p.release(t + HOLD), None);
+        }
+    }
+    #[test]
+    fn minor_motion_keeps_click_and_only_mouse_wheel_can_drag() {
+        let t = Instant::now();
+        let mut wheel = Press::new(Control::Wheel, Source::Mouse, CENTER, t);
+        assert_eq!(wheel.drag((CENTER.0, CENTER.1 + 2.)), None);
+        assert_eq!(wheel.release(t), Some(Event::Select));
+        for (control, source) in [
+            (Control::Wheel, Source::Key(KeyCode::Enter)),
+            (Control::Previous, Source::Mouse),
+        ] {
+            assert_eq!(Press::new(control, source, CENTER, t).drag((0., 0.)), None);
+        }
     }
     #[test]
     fn partial_steps_accumulate() {

@@ -5,6 +5,7 @@ use echolab::signal::Signal;
 pub enum State {
     Stopped,
     Playing,
+    Paused,
     Failed,
 }
 

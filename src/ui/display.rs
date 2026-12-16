@@ -1,4 +1,4 @@
-use super::{NOTES, Page, TIMEOUTS, Tool, Ui};
+use super::{Directory, NOTES, Page, TIMEOUTS, Tool, Transport, Ui};
 use crate::signal::Signal;
 
 const WIDTH: usize = 128;
@@ -103,6 +103,10 @@ pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
             header(frame, ui.choice().map_or(tool.title(), |(name, _)| name));
             tone(frame, ui);
         }
+        Page::Tool(Tool::Music) => {
+            header(frame, b"MUSIC");
+            frame.text(MARGIN, 12, b"NO LIBRARY", 1, true);
+        }
         Page::Tool(_) => {
             header(frame, tool.title());
             details(frame, ui);
@@ -177,6 +181,10 @@ fn home(frame: &mut Framebuffer, ui: &Ui) {
             frame.icon(2, 13, 16, signal_icon(ui.signal()));
             ui.choice().unwrap().0
         }
+        Tool::Music => {
+            frame.icon(3, 13, 14, &NOTE);
+            b"BROWSE FOLDERS"
+        }
         Tool::Screen => {
             frame.icon(3, 13, 14, &SCREEN);
             b"OLED SETTINGS"
@@ -184,6 +192,7 @@ fn home(frame: &mut Framebuffer, ui: &Ui) {
     };
 
     match tool {
+        Tool::Music => (),
         Tool::Noise | Tool::Sweep | Tool::Stereo => frame.right_text(
             0,
             if tool == Tool::Sweep {
@@ -197,6 +206,87 @@ fn home(frame: &mut Framebuffer, ui: &Ui) {
     frame.text(25, 13, tool.title(), 1, true);
     frame.text(25, 24, subtitle, 1, true);
     frame.icon(RIGHT - 4, 14, 4, &CHEVRON);
+}
+
+pub(super) fn music(frame: &mut Framebuffer, ui: &Ui, name: &str) {
+    frame.bytes.fill(0);
+    let m = &ui.music;
+    let title: &[u8] = match m.now {
+        None => b"LIBRARY",
+        Some(Transport::Ready) => b"READY",
+        Some(Transport::Playing) => b"NOW PLAYING",
+        Some(Transport::Paused) => b"PAUSED",
+        Some(Transport::Finished) => b"FINISHED",
+        Some(Transport::Failed) => b"AUDIO ERROR",
+    };
+    header(frame, title);
+    if m.directory.len() == 0 {
+        let message: &[u8] = match m.directory {
+            Directory::Missing => b"NO LIBRARY",
+            Directory::Unreadable => b"CANNOT OPEN",
+            Directory::TooLarge => b"FOLDER TOO LARGE",
+            Directory::Loaded { .. } => b"EMPTY FOLDER",
+        };
+        frame.text(MARGIN, 12, message, 1, true);
+        frame.text(
+            MARGIN,
+            FOOTER_Y,
+            if m.nested {
+                b"HOLD TO GO BACK"
+            } else {
+                b"DROP MUSIC FOLDER"
+            },
+            1,
+            true,
+        );
+        return;
+    }
+    let folders = m.directory.folders();
+    let skip = if m.now.is_some() { folders } else { 0 };
+    let mut buffer = [0; 6];
+    let total = decimal((m.directory.len() - skip) as u32, &mut buffer);
+    let x = RIGHT - text_width(total, 1);
+    frame.text(x, 0, total, 1, true);
+    frame.text(x - 6, 0, b"/", 1, true);
+    let current = decimal((m.index + 1 - skip) as u32, &mut buffer);
+    frame.text(x - 7 - text_width(current, 1), 0, current, 1, true);
+
+    let folder = m.index < folders;
+    let (stem, ext) = if folder {
+        (name, "FOLDER")
+    } else {
+        name.rsplit_once('.').unwrap_or((name, "TRACK"))
+    };
+    label(frame, MARGIN, 12, stem, 20);
+    label(frame, MARGIN, FOOTER_Y, ext, 6);
+    frame.right_text(
+        FOOTER_Y,
+        match m.now {
+            None if folder => b"CLICK OPEN",
+            None => b"CLICK VIEW",
+            Some(Transport::Playing) => b"CLICK PAUSE",
+            Some(Transport::Paused) => b"CLICK RESUME",
+            Some(Transport::Failed) => b"CLICK RETRY",
+            _ => b"CLICK PLAY",
+        },
+    );
+}
+
+fn label(frame: &mut Framebuffer, x: usize, y: usize, text: &str, limit: usize) {
+    let mut chars = text.chars();
+    let mut bytes = [b' '; 20];
+    for byte in bytes.iter_mut().take(limit) {
+        let Some(c) = chars.next() else { break };
+        *byte = match c.to_ascii_uppercase() {
+            c @ ('A'..='Z' | '0'..='9' | ' ' | '-' | '.' | '#') => c as u8,
+            '_' => b' ',
+            _ => b'?',
+        };
+    }
+    if chars.next().is_some() {
+        bytes[limit - 3..limit].fill(b'.');
+    }
+    frame.text(x, y, &bytes[..limit], 1, true);
 }
 
 fn tone(frame: &mut Framebuffer, ui: &Ui) {
@@ -258,7 +348,7 @@ fn footer(frame: &mut Framebuffer, hint: &[u8]) {
     frame.right_text(FOOTER_Y, b"PLAY");
 }
 
-fn decimal(mut value: u32, buffer: &mut [u8; 5]) -> &[u8] {
+fn decimal(mut value: u32, buffer: &mut [u8]) -> &[u8] {
     let mut start = buffer.len() - 1;
     buffer[start] = b'0' + (value % 10) as u8;
     value /= 10;
@@ -396,6 +486,11 @@ fn glyph(character: u8) -> [u8; 7] {
         b'U' => [17, 17, 17, 17, 17, 17, 14],
         b'V' => [17, 17, 17, 17, 17, 10, 4],
         b'W' => [17, 17, 17, 21, 21, 21, 10],
+        b'X' => [17, 17, 10, 4, 10, 17, 17],
+        b'/' => [1, 1, 2, 4, 8, 16, 16],
+        b'-' => [0, 0, 0, 31, 0, 0, 0],
+        b'.' => [0, 0, 0, 0, 0, 12, 12],
+        b'?' => [14, 17, 1, 2, 4, 0, 4],
         b'Y' => [17, 17, 10, 4, 4, 4, 4],
         b'Z' => [31, 1, 2, 4, 8, 16, 31],
         b'z' => [0, 0, 31, 2, 4, 8, 31],
