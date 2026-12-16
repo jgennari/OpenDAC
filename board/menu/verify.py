@@ -184,6 +184,7 @@ class Converter:
 
     def __init__(self, stuck, probe=False):
         self.limit = 8192 if probe else 512
+        self.busy_at_retry = False
         self.ready_at = 3
         self.stuck = stuck
         self.raw = 0
@@ -194,6 +195,11 @@ class Converter:
     def access(self, kind, address, value, tick):
         if kind != UC_MEM_READ:
             check(address == CONTROL, "write outside ADC control")
+            if self.phase == "retry":
+                check(value == 0x39, "expected explicit channel 1 start")
+                self.phase = "poll"
+                self.ready_at = 1027
+                return
             if self.phase == "off":
                 check(value == 0x29 and tick - self.last >= 13, "bad start or scan interval")
                 self.last = tick
@@ -202,7 +208,7 @@ class Converter:
             else:
                 check(value == 0, "ADC left powered")
                 if self.stuck:
-                    check(self.phase == "poll" and self.polls == self.limit, "bad ADC timeout")
+                    check(self.phase == "poll" and self.polls == self.limit, f"bad ADC timeout {self.phase} {self.polls}")
                     self.phase = "disabled"
                 else:
                     check(self.phase == "read", "stopped before reading ADC")
@@ -214,11 +220,17 @@ class Converter:
         if address == CONTROL:
             check(self.phase == "poll" and self.polls < self.limit, "unexpected ADC poll")
             self.polls += 1
+            if self.limit > 512 and self.polls == 1024 and (self.stuck or self.ready_at > 1024):
+                self.phase = "check_idle"
+                return 0x29
             if self.stuck or self.polls < self.ready_at:
                 return 0x29
             self.phase = "status"
             return 0x69
         if address == STATUS:
+            if self.phase == "check_idle":
+                self.phase = "poll" if self.busy_at_retry else "retry"
+                return int(self.busy_at_retry)
             check(self.phase == "status", "status without completion")
             busy = self.polls == self.ready_at
             self.phase = "poll" if busy else "ready"
@@ -309,7 +321,7 @@ def probe_packets(host, readings, stuck):
     return packets
 
 
-def emulate(image, expected, nack=None, startup=RELEASED, rocker=False, stuck=False, probe=None):
+def emulate(image, expected, nack=None, startup=RELEASED, rocker=False, stuck=False, probe=None, retry=False, busy=False):
     code, reset, _, fault = image
     cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
     cpu.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M3)
@@ -323,7 +335,8 @@ def emulate(image, expected, nack=None, startup=RELEASED, rocker=False, stuck=Fa
     if probe:
         # Exercise a first conversion that exceeds the original bench limit.
         if not stuck:
-            adc.ready_at = 600
+            adc.ready_at = 1100 if retry else 600
+            adc.busy_at_retry = busy
         io.inputs = probe_inputs(io.panel, adc, probe)
     cpu.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, io.access,
                  begin=IMAGE + len(code), end=0xFFFFFFFF)
@@ -379,6 +392,9 @@ def main():
                                 (True, [(0, RELEASED), (0, PLAY)])]:
             expected = probe_packets(args.host, readings, stuck)
             emulate(image, expected, rocker=True, stuck=stuck, probe=readings)
+        for busy in (True, False):
+            emulate(image, probe_packets(args.host, good, False), rocker=True,
+                    probe=good, retry=True, busy=busy)
         emulate(image, [b"\x78"], nack=1, rocker=True, probe=good)
         return
     packets = references(args.host, EVENTS + (ROCKER_EVENTS if args.rocker else []))

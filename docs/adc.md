@@ -10,7 +10,9 @@ Run `PYTHON=target/board-venv/bin/python ./scripts/probe.sh` for offline verific
 
 TIMEOUT shows the last ADC control byte in decimal. After a latched timeout, GPIO updates continue and ADC polling stops until reboot. The first hardware probe (`23fca7a2f24a533bcd9103cba9a86fbc2359b7939a2294345b133537cfa16f71`) can miss a timeout between refreshes. The follow-up verifier also exercises a timeout after a successful reading.
 
-The first probe showed **TIMEOUT CTRL 41** on hardware. Decimal 41 is `0x29` (channel 1, power and interrupt enable, completion clear). This rules out decoding that sample. It cannot distinguish a short polling window from a clock or start issue. The next probe allows 8192 polls with the same control writes. Emulation checks completion after 600 polls, later failure and permanent timeout. The rocker menu keeps its original limit.
+The first probe showed **TIMEOUT CTRL 41** on hardware. GPIO2 read `3F4B` at rest and changed during wheel movement. Neither held rocker end changed the displayed GPIO2 bits. Physical Play took GPIO2.1 from 1 to 0. Decimal 41 is `0x29` (channel 1, power and interrupt enable, completion clear). This rules out decoding that sample. It cannot distinguish a short polling window from a clock or start issue. The second probe (`faef08fe0a1c46897d9864c181c3876502bbbf3be95c4172a1bedac65a2c2f88`) allowed 8192 polls with the same control writes and also showed TIMEOUT CTRL 41. Emulation checks completion after 600 polls, later failure and permanent timeout. The rocker menu keeps its original limit.
+
+The third probe keeps the same 8192-poll budget. After 1024 unsuccessful polls it checks for CTRL `0x29` and idle STAS before writing `0x39` once to request conversion explicitly. It then waits up to 7168 more polls. The emulator checks both idle retry and busy continuation. A displayed 57 (`0x39`) would mean SOC was still asserted at timeout. A displayed 41 alone cannot establish whether SOC was issued.
 
 ## Menu test
 
@@ -30,7 +32,7 @@ The first probe showed **TIMEOUT CTRL 41** on hardware. Decimal 41 is `0x29` (ch
 
 I checked the installed 1.6.0 slot described in [recovery](recovery.md), SHA-256 `20e597ab1d62c50039f6977c7a7ee7aa4e1e2f7a576cba181810cbffbfbf3a45`. Module offsets below are hexadecimal. The [board map](board-map.md) explains the retail version and the two display profiles.
 
-- M0+15e38–15ede checks GPIO2.5, GPIO2.1, then a fresh channel 1 sample. GPIO2.1 low and counts 200–319 both yield `40`. M6+990–9ec associates short release with OK. Calling this Play is a diagnostic assignment. The physical switch and possible duplicate electrical paths remain unresolved.
+- M0+15e38–15ede checks GPIO2.5, GPIO2.1, then a fresh channel 1 sample. GPIO2.1 low and counts 200–319 both yield `40`. M6+990–9ec associates short release with OK. Calling this Play is a diagnostic assignment. The probe confirmed the physical Play switch pulls GPIO2.1 low. A duplicate analog path remains unverified.
 - In the tested orientation, a down detent follows A,B = 00 → 01 → 11 or 11 → 10 → 00. M0+13206–1328c samples GPIO2.14 and .15 and increments the +2 counter on the A edge ending at A=B. M0+1328e–132d6 selects wheel bit `8000` for profile 1, `4000` for profile 0. The conditional wheel translation at M0+f6–136 maps these to short releases `40000008` and `40000004` respectively. The literals are at M0+3f8 and +3f4.
 - M0+1397e–13982 and +13a00 route profile 0 to the `04`/`08` swap at +13aa0, while profile 1 keeps the ADC mask. Thus raw mask `08` agrees with the tested down detent in both mappings. The owner observed the **right** end moving down in stock and entering Loader, and the left moving up. This connects the stock translation to the observed order indirectly. No voltage measurement or Loader threshold establishes which end actually produces each count.
 

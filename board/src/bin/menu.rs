@@ -139,22 +139,44 @@ mod target {
             }
         }
 
-        pub fn sample() -> Result<u16, u8> {
-            // SAFETY: aligned SARADC registers after setup. TRM §§17.4–17.6.
-            // Power-up starts one conversion. Idle alone can precede SOC.
+        #[inline(never)]
+        fn wait_for_sample(limit: usize) -> Result<u16, u8> {
+            // SAFETY: called only with the ADC powered and owned by this module.
             unsafe {
-                CONTROL.write_volatile((1 << 5) | (1 << 3) | 1);
-                let mut result = Err(0);
-                // The first on-device probe timed out at 512 polls.
-                let limit = if cfg!(feature = "probe") { 8192 } else { 512 };
+                let mut ctrl = 0;
                 for _ in 0..limit {
-                    let ctrl = CONTROL.read_volatile();
-                    result = Err(ctrl as u8);
+                    ctrl = CONTROL.read_volatile();
                     if ctrl & (1 << 6) != 0 && STATUS.read_volatile() & 1 == 0 {
-                        result = Ok((DATA.read_volatile() & 0x3ff) as u16);
-                        break;
+                        return Ok((DATA.read_volatile() & 0x3ff) as u16);
                     }
                 }
+                Err(ctrl as u8)
+            }
+        }
+
+        #[cfg(feature = "probe")]
+        #[inline(never)]
+        fn retry_if_idle(ctrl: u8) {
+            // SAFETY: same exclusive ownership as sample, channel still powered.
+            unsafe {
+                if ctrl == 0x29 && STATUS.read_volatile() & 1 == 0 {
+                    CONTROL.write_volatile(0x39);
+                }
+            }
+        }
+
+        pub fn sample() -> Result<u16, u8> {
+            // SAFETY: aligned SARADC registers after setup. TRM §§17.4–17.6.
+            unsafe {
+                CONTROL.write_volatile(0x29);
+                #[cfg(not(feature = "probe"))]
+                let result = wait_for_sample(512);
+                #[cfg(feature = "probe")]
+                let result = wait_for_sample(1024).or_else(|ctrl| {
+                    // Only issue SOC on an idle, powered channel.
+                    retry_if_idle(ctrl);
+                    wait_for_sample(7168)
+                });
                 // Clear completion, disable interrupt source and power down.
                 CONTROL.write_volatile(0);
                 result
