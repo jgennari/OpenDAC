@@ -1,0 +1,45 @@
+# Echo Nano DAC control bus · HW 1.0 / stock SW 1.6.0
+
+Stock selects **I²C1C on GPIO2.13/SCL and GPIO2.12/SDA**, at **7-bit address `0x33`**. The firmware and register map point to a **CS43131**. Expected ID bytes are `43 13 1x`. The local references contain no returned ID, measured SCL rate, or verified reset-ready state at EchoLab entry. An ID-only hardware probe remains blocked on that starting state and the electrical checks below.
+
+## Pinmux and clocks
+
+All code offsets are hexadecimal and relative to M0. At +155fc–15604, the read helper calls +1c56c with selector 5, write address byte `0x66` and rate argument 400. The +1c582 jump table (byte 5 is `0x47`) sends selector 5 to +1c610. The controller index is 1, and the table at `0x03073788` contains `0x40040000, 0x40050000, 0x40060000`.
+
+| Function | Register and stock evidence |
+|---|---|
+| Route I²C1C | `GRF_IOMUX_CON` at `0x500100bc`, bits [3:2] = 2. +1c612 calls +4f12(2), whose +4f3a–4f46 reads the word and ORs `0x000c0008`. That reaches route C from the reset field 0 and preserves C if already selected. An inherited route B (field 1) would become the reserved field 3. A field-only write of `0x000c0008` explicitly selects C. |
+| Select pads | `GRF_GPIO2B_IOMUX` at `0x50010044`. +1c616–1c626 calls +4df8 for GPIO2.13/B5 then GPIO2.12/B4, both function 3. The masked writes are `0x0c000c00` for SCL [11:10] and `0x03000300` for SDA [9:8]. These pads also have UART0A and JTAG alternatives. This setup path writes no pull configuration. |
+| Open APB gate | +1c6a6–1c6aa calls +4cac(`0x84`, 1). This writes `0x00100000` to `CRU_CLKGATE8_CON` at `0x401800a0`, clearing bit 4 to enable `pclk_i2c1`. TRM Fig. 3-4 shows it fed by `pclk_logic_pre`. |
+| Pulse I²C1 reset | +1c6ae–1c6c0 uses +4d1c with index `0x1b`, yielding `0x08000800` then `0x08000000` at `CRU_SOFTRST1_CON` (`0x401800c4`, bit 11), with +19238(1) between them. This resets the SoC controller. |
+| Close | +1c86a–1c892 selects function 0 and sets both pads to input. +1c916–1c926 reasserts the controller reset and gates PCLK. +1c96c–1c97a tears down vector `0x2e`. The pads can appear as GPIO inputs between codec accesses. |
+
++1c6fe calls +4c94, which loads the cached APB frequency in Hz from `[0x03007cc0 + 0x2c]`. +460a–4638 shows the cache update alongside a masked write to `CRU_CLKSEL1_CON` (`0x40180018`, bits [9:8] select ÷1/2/4/8). It derives the cache from the stock system clock value at +0x18 of the same RAM structure. The transfer path does not set the parent clock or APB divider. It computes `n = max(0, ceil(floor(PCLK_Hz / 1000) / (8 * 400)) - 2)` and writes `I2C_CLKDIV` at `0x40050004` with low half `floor(n/2)` and high half `ceil(n/2)` (+1c702–1c740). TRM §22.3.2 gives `SCL = PCLK / (8 * (DIVL + DIVH + 2))`. For example, 24 MHz PCLK would produce `0x00030003` and 375 kHz. The actual stock and loader-handoff PCLK remain unverified. This is the I²C control clock. The separate [I²S path and codec clock configuration](codec.md#what-the-registers-establish) supply playback timing.
+
+## One-byte stock read
+
+1. **Send the register selector and STOP.** +155d6–15614 builds `[reg >> 16, reg >> 8, reg, 01]` as four truncated bytes and passes them to +1c97c. +1c9ba requests START (`CON |= 0x09`). +1ca08 → +636c → +60d4 uses TX-only mode (`CON = 1`), packs `66 reg_hi reg_mid reg_lo 01` into the TX FIFO (low byte first), and writes `MTXCNT = 5`. After successful TX, +1cbc8–1cbd8 requests **STOP** (`CON = 0x11`), waits for completion, then writes `CON = 0` at +1cbf8. The selector contains no codec data byte.
+2. **Start a separate receive operation.** +15622 invokes +1cc28 with count 1. +1cc50 requests a fresh START, and +1cc92 changes `66` to `67`. +1cc9c → +63e2 → +6198 sets `CON[2:1] = 01` and writes `MRXADDR = 0x01000067` (one valid address byte, +61e0–61f8). The caller's stack argument 3 skips `MRXRADDR` at +61fa–621c, leaving its reset value zero after the controller reset. +623a–6244 sets the final-byte NACK bit and writes `MRXCNT = 1`. +6266–6294 polls RX completion and copies the low byte of `RXDATA0`. +1cdbc–1cdcc requests STOP again, then the success path disables the controller at +1cdea.
+3. **Distinguish the two START boundaries.** TRM §22.3.2 describes mode 01 as an address-write phase followed by an internal repeated START and an address-read phase. If that behavior applies with zero valid register bytes, the expected second frame is `S 66 Sr 67 <data> N P` (slave ACKs omitted). The exact second-frame waveform with empty `MRXRADDR` remains unobserved. The prior STOP after the selector is explicit in code.
+
+Stock uses IRQ 30 (vector `0x2e`, installed at +1c764, handler +645e). The handler snapshots and clears pending bits via +601a. The start, transfer, STOP and slave NACK events are in `IPD` bits 4, 2/3, 5 and 6 respectively. +155d6 discards both transfer return codes and returns the destination byte, which can be stale. Its guard can skip the transaction after two counted write failures. The direct reads in stock startup are status/power accesses to `0x0f0000`, `0x0f0001` and `0x020000`. [Stock startup trace](codec.md#startup-in-call-order).
+
+## ID-only probe boundary
+
+- **Compare three independently completed reads.** Use selectors `01 00 00 01`, `01 00 01 01` and `01 00 02 01` for registers `0x010000–0x010002`. The existing mock expects `43`, `13`, and `10` masked by `f0`, equivalent to the 20-bit ID `0x43131`. The two older IMG names under `target/ref` include `HIFIDAC43131`. The installed 1.6.0 [register usage](codec.md#what-the-registers-establish) independently supports that identification. [Mock ID check](../board/src/codec.rs#L146).
+- **Establish codec readiness without starting audio.** The stock overlays drive GPIO1.4 low and GPIO2.2 high before +4162. The latter attempts `0x0b0000 = 0x1f` at +4174, delays and drives GPIO1.4 high at +4198 before continuing into audio configuration. The GPIO net assignments, polarities, rails and settle times remain unknown. The CS43131 timing summarized in the existing docs requires rails before RESET release, at least 1 ms RESET low and at least 1.5 ms after release before I²C. The first attempted stock write cannot establish an ACK or identify either GPIO. Establish the electrical idle state, pull-ups and voltage domain, board mute or output isolation, and codec control-port readiness in the intended boot path. [Power evidence](codec.md#what-the-registers-establish).
+- **Require a bounded, exclusive controller path.** EchoLab's menu masks interrupts. A probe there needs verified ownership and direct pending-bit polling with a monotonic deadline, or a separately qualified IRQ/vector path. Require idle lines before START and explicit START, TX/RX and STOP completion, handle slave NACK separately from the master's deliberate final NACK, and accept RX data only after verified completion. Define cleanup and recovery for NACK, timeout and stuck lines, including release of both pads. Confirm boot handoff, APB rate and masked mux state before touching the bus. Keep the scope to selector writes and ID reads, with codec configuration and I²S/DMA outside the probe. [Menu entry](../board/src/bin/menu.rs#L87), [recovery limits](recovery.md).
+
+## Offline evidence
+
+Disassembled the saved 1.6.0 application slot after checking SHA-256 `20e597ab1d62c50039f6977c7a7ee7aa4e1e2f7a576cba181810cbffbfbf3a45`. M0 is at file offset `0xf8c`, length `0x266e4`, execution base `0x03050000`. Its code SHA-256 is `8a134e0975efbf21759a0dfbf6e6d44fbb4cb6d5f1aad4729adc73ee354ee63e`. See the [installed reference](image.md#read-only-installed-reference) and [retail comparison](audio-hardware.md#evidence-and-reproduction). Register names and behavior come from the local `target/ref/trm.txt` (RKNanoD TRM 1.0, chapters 2–4 and 22).
+
+With the [board map setup](board-map.md#reproduce-offline) and local retail 1.6.0 IMG, review the path using these ranges.
+
+```sh
+"$work/venv/bin/python" -B board/research/board_map.py "$IMG" \
+  0:155d6:1563c 0:1c610:1c62c 0:4f12:4f52 0:4df8:4e28 \
+  0:1c6a6:1c6c2 0:4cac:4d44 0:1c6e4:1c746 0:460a:463e \
+  0:1c97c:1ca1c 0:1cabc:1cac0 0:1cbc8:1cc0e 0:60d4:6198 \
+  0:1cc28:1ccbc 0:6198:62b6 0:1cdbc:1ce08 0:1c86a:1c892
+```

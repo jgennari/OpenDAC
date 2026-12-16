@@ -4,6 +4,8 @@
 
 **Music adds an independent storage milestone.** A read-only card reader and streaming PCM WAV player can be developed against synthetic media now. The [desktop player](music.md) decodes entire tracks and depends on host services. Even one second of stereo 16-bit PCM at 48 kHz takes 192,000 bytes. The [split SRAM domains](standalone.md) and unknown loader reservations rule out using the desktop memory budget. The shared UI and [signal generator](audio.md) are reusable.
 
+The [control bus trace](audio-bus.md) identifies GPIO2.13 and GPIO2.12 as SCL and SDA for address `0x33`. The [startup and shutdown trace](audio-sequence.md) places a GPIO2.2 transition before the first DAC write attempt and GPIO1.4 after it. Both [raw input observations](adc.md) (`3F4B` and `FF4B`) showed bits 13 and 12 high and bit 2 low while the diagnostic was running. These snapshots are consistent with idle lines. They cannot establish the pull-up source, reset state, or codec readiness.
+
 ## Silent 1 kHz refill benchmark
 
 Run `PYTHON=target/board-venv/bin/python ./scripts/pcm.sh` to build and check the [PCM diagnostic](../board/src/bin/hello/pcm.rs) offline. The separate `pcm` image uses the Hello startup, wheel-left OLED orientation and SysTick. It generates four 480-frame stereo PCM16 buffers in RAM at a nominal 48 kHz, including the attack and an explicit stop fade on block four. It leaves the result on screen. It has no audio peripheral, DMA, card, charging or shutdown driver.
