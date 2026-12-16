@@ -248,6 +248,29 @@ fn noise_has_the_expected_spectral_slopes() {
 }
 
 #[test]
+fn integer_hz_oscillators_repeat_at_the_live_playback_splice() {
+    let second = SAMPLE_RATE as usize;
+    // Compare only full-gain regions so the take's fades do not affect phase.
+    let steady = 480..second - 480;
+    for shape in [Signal::Sine, Signal::Square, Signal::Triangle, Signal::Saw] {
+        for hz in [20, 997, 19_999, 20_000] {
+            let signal = shape(hz);
+            let frames = render(signal);
+            let first = &frames[steady.clone()];
+            let next = &frames[second + steady.start..second + steady.end];
+            assert!(first == next, "{signal:?} changed across the splice");
+            assert!(
+                first
+                    .iter()
+                    .flatten()
+                    .all(|sample| sample.unsigned_abs() <= 3277),
+                "{signal:?} exceeded the output peak"
+            );
+        }
+    }
+}
+
+#[test]
 fn sampled_waves_stay_centered_even_at_three_samples_per_cycle() {
     for shape in [Signal::Saw, Signal::Square, Signal::Triangle] {
         for hz in [997, 1000, 16000, 20000] {

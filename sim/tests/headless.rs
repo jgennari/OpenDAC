@@ -66,3 +66,31 @@ fn headless_export_and_legacy_play_are_equivalent() {
     );
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn snapshot_starts_wheel_left_and_rotation_moves_the_red_wheel() {
+    let dir = std::env::temp_dir().join(format!("echolab-panel-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    for rotated in [false, true] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_echolab-sim"));
+        cmd.current_dir(&dir)
+            .args(["--snapshot", "panel.png", "4", "select", "1"]);
+        if rotated {
+            cmd.arg("rotate");
+        }
+        let output = cmd.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let panel = tiny_skia::Pixmap::load_png(dir.join("panel.png")).unwrap();
+        assert_eq!((panel.width(), panel.height()), (2240, 920));
+        // Allow small font and antialiasing differences across platforms.
+        let mut red = [0; 2];
+        for (i, pixel) in panel.pixels().iter().enumerate() {
+            if pixel.red() > 140 && pixel.green() < 95 && pixel.blue() < 95 {
+                red[usize::from(i % 2240 >= 1120)] += 1;
+            }
+        }
+        let side = usize::from(rotated);
+        assert!(red[side] > 3000 && red[side] > 3 * red[1 - side], "{red:?}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

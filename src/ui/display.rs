@@ -242,8 +242,8 @@ pub(super) fn music(frame: &mut Framebuffer, ui: &Ui, name: &str) {
         Some(Transport::Finished) => b"FINISHED",
         Some(Transport::Failed) => b"AUDIO ERROR",
     };
-    header(frame, title);
     if m.directory.len() == 0 {
+        header(frame, title);
         let message: &[u8] = match m.directory {
             Directory::Missing => b"NO LIBRARY",
             Directory::Unreadable => b"CANNOT OPEN",
@@ -266,13 +266,24 @@ pub(super) fn music(frame: &mut Framebuffer, ui: &Ui, name: &str) {
     }
     let folders = m.directory.folders();
     let skip = if m.now.is_some() { folders } else { 0 };
-    let mut buffer = [0; 6];
-    let total = decimal((m.directory.len() - skip) as u32, &mut buffer);
+    let (mut total_buffer, mut current_buffer) = ([0; 6], [0; 6]);
+    let total = decimal((m.directory.len() - skip) as u32, &mut total_buffer);
+    let current = decimal((m.index + 1 - skip) as u32, &mut current_buffer);
     let x = RIGHT - text_width(total, 1);
+    let current_x = x - 7 - text_width(current, 1);
+    let title: &[u8] = if MARGIN + text_width(title, 1) >= current_x {
+        match m.now {
+            Some(Transport::Playing) => b"PLAYING",
+            Some(Transport::Failed) => b"ERROR",
+            _ => title,
+        }
+    } else {
+        title
+    };
+    header(frame, title);
     frame.text(x, 0, total, 1, true);
     frame.text(x - 6, 0, b"/", 1, true);
-    let current = decimal((m.index + 1 - skip) as u32, &mut buffer);
-    frame.text(x - 7 - text_width(current, 1), 0, current, 1, true);
+    frame.text(current_x, 0, current, 1, true);
 
     let folder = m.index < folders;
     let (stem, ext) = if folder {
@@ -520,6 +531,42 @@ fn glyph(character: u8) -> [u8; 7] {
         b'z' => [0, 0, 31, 2, 4, 8, 31],
         b'#' => [10, 10, 31, 10, 31, 10, 10],
         _ => [0; 7],
+    }
+}
+
+#[test]
+fn music_status_and_large_track_counter_have_separate_pixels() {
+    use super::{Event, MusicCommand};
+
+    let mut ui = Ui::default();
+    ui.open_music(Directory::Loaded {
+        folders: u16::MAX,
+        tracks: u16::MAX,
+    });
+    ui.input(Event::Rotate(i32::MAX));
+    ui.input(Event::Play);
+    assert_eq!(
+        ui.take_music(),
+        Some(MusicCommand::Start(2 * usize::from(u16::MAX) - 1))
+    );
+
+    for (status, title) in [
+        (Transport::Playing, &b"PLAYING"[..]),
+        (Transport::Failed, &b"ERROR"[..]),
+        (Transport::Paused, &b"PAUSED"[..]),
+    ] {
+        ui.music_status(status);
+        let mut actual = Framebuffer::default();
+        ui.render_with_title(&mut actual, "track.wav");
+
+        let mut expected = Framebuffer::default();
+        header(&mut expected, title);
+        expected.right_text(0, b"65535/65535");
+        assert_eq!(
+            actual.bytes[..8 * STRIDE],
+            expected.bytes[..8 * STRIDE],
+            "{status:?}"
+        );
     }
 }
 

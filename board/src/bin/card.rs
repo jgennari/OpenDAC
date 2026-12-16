@@ -313,7 +313,10 @@ fn marker() -> u32 {
     // Workspace fields contain only integer types, valid for every bit pattern.
     // Their initial values are never consumed, even with a dirty RAM image.
     #[cfg(target_os = "none")]
-    let workspace = unsafe { &mut *(&raw mut WORKSPACE) };
+    let workspace = {
+        let ptr = &raw mut WORKSPACE;
+        unsafe { &mut *ptr }
+    };
     let good = playback(workspace, false);
     let failed = playback(workspace, true);
     assert_ne!(good, failed);

@@ -17,7 +17,7 @@ impl MusicAudio {
         Err("Music playback is available only on macOS".into())
     }
 
-    pub fn pause(&mut self) -> Result<(), String> {
+    pub fn pause(&mut self) -> Result<bool, String> {
         Err("Music playback is available only on macOS".into())
     }
 
@@ -79,13 +79,14 @@ mod mac {
             })
         }
 
-        pub fn pause(&mut self) -> Result<(), String> {
+        /// Returns false when playback has already ended.
+        pub fn pause(&mut self) -> Result<bool, String> {
             if self.running()? {
                 // The player owns its current playback position.
                 unsafe { self.player.pause() };
                 self.paused = true;
             }
-            Ok(())
+            Ok(self.paused)
         }
 
         pub fn resume(&mut self) -> Result<(), String> {

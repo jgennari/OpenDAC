@@ -416,6 +416,31 @@ fn music_oled_distinguishes_entries_and_status_and_honors_sleep() {
 }
 
 #[test]
+fn first_music_rocker_press_after_sleep_only_wakes_the_browser() {
+    let mut ui = Ui::default();
+    for event in [Rotate(-1), Select, Rotate(1), Select] {
+        ui.input(event);
+    }
+    ui.open_music(Directory::Loaded {
+        folders: 1,
+        tracks: 2,
+    });
+    ui.tick(15_000);
+
+    ui.input(ui.rocker_event(Next));
+    assert!(!ui.asleep());
+    assert_eq!(ui.music_index(), 0);
+    assert_eq!(ui.take_music(), None);
+
+    ui.input(ui.rocker_event(Next));
+    assert_eq!(ui.music_index(), 1);
+    ui.input(Play);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Start(1)));
+    ui.input(ui.rocker_event(Previous));
+    assert_eq!(ui.take_music(), Some(MusicCommand::Start(2)));
+}
+
+#[test]
 fn rocker_navigates_home_without_retuning() {
     let mut ui = Ui::default();
     assert_eq!(ui.rocker_event(Next), Rotate(1));

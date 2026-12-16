@@ -1,10 +1,14 @@
 """Synthetic slot tests and integration checks when the local hello ELF exists."""
 
+from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
+import stat
 import struct
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -124,6 +128,32 @@ class SlotTests(unittest.TestCase):
                 with self.subTest(path=path), self.assertRaises(ValueError):
                     nano.emit(path, self.rx)
             op.assert_not_called()
+
+    def test_bounded_read_rejects_oversize_after_fstat(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "input"
+            path.write_bytes(b"abc")
+            self.assertEqual(nano.read(path, 3), b"abc")
+            with self.assertRaisesRegex(ValueError, "bounded regular file"):
+                nano.read(path, 2)
+            stale_stat = SimpleNamespace(st_mode=stat.S_IFREG, st_size=2)
+            with patch.object(nano.os, "fstat", return_value=stale_stat):
+                with self.assertRaisesRegex(ValueError, "bounded regular file"):
+                    nano.read(path, 2)
+
+
+class LoaderInputTests(unittest.TestCase):
+    def test_bad_loader_or_slot_is_rejected_before_emulator_creation(self):
+        import loader_check
+
+        raw = b"synthetic loader"
+        with patch.object(loader_check, "RAW_HASH", sha256(raw).hexdigest()), \
+                patch.object(loader_check, "Uc") as emulator:
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                loader_check.replay(raw[:-1], bytes(nano.SLOT), b"", 0)
+            with self.assertRaisesRegex(ValueError, "wrong slot size"):
+                loader_check.replay(raw, b"", b"", 0)
+            emulator.assert_not_called()
 
 
 RAW = next((nano.TARGET / "ref").glob("NANO_*1.4.0*.img.raw"), None)

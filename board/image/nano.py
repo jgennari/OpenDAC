@@ -168,10 +168,13 @@ def reference(slot):
 
 
 def read(path, limit):
-    info = path.stat()
-    require(stat.S_ISREG(info.st_mode) and info.st_size <= limit, "expected bounded regular file")
-    with path.open("rb") as stream:
-        return stream.read(limit + 1)
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_size <= limit, "expected bounded regular file")
+        data = stream.read(limit + 1)
+        require(len(data) <= limit, "expected bounded regular file")
+        return data
 
 
 def emit(path, content):

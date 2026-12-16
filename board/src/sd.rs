@@ -168,6 +168,11 @@ impl<'a, H: Host> Card<'a, H> {
         }
     }
 
+    fn invalidate(&mut self) {
+        self.sectors = 0;
+        self.host.abort();
+    }
+
     fn wait<T>(
         &mut self,
         phase: Phase,
@@ -294,6 +299,13 @@ impl<H: Host> BlockDevice for Card<'_, H> {
         self.sectors
     }
 
+    fn check_media(&mut self) -> Result<(), Error> {
+        if self.sectors == 0 {
+            return Err(Error::Invalidated);
+        }
+        self.ensure_present().inspect_err(|_| self.invalidate())
+    }
+
     /// Leaves out unchanged on every error. Only a caller range error permits reuse.
     fn read_sector(&mut self, lba: u64, out: &mut [u8; 512]) -> Result<(), Error> {
         if self.sectors == 0 {
@@ -305,8 +317,7 @@ impl<H: Host> BlockDevice for Card<'_, H> {
         // CSD v2 represents at most 2^32 sectors.
         let lba = u32::try_from(lba).map_err(|_| Error::OutOfRange)?;
         if let Err(error) = self.receive(lba, out) {
-            self.sectors = 0;
-            self.host.abort();
+            self.invalidate();
             return Err(error);
         }
         Ok(())
@@ -640,6 +651,21 @@ mod tests {
         card.host.removed = false;
         assert_eq!(card.read_sector(0, &mut out), Err(Error::Invalidated));
         assert_eq!(card.host.started, requests);
+        assert_eq!(card.host.aborts, 1);
+    }
+
+    #[test]
+    fn media_check_latches_removal_without_issuing_a_command() {
+        let mut host = Mock::default();
+        let mut card = Card::init(&mut host, LIMITS).unwrap();
+        let commands = card.host.started;
+        assert_eq!(card.check_media(), Ok(()));
+        card.host.removed = true;
+        assert_eq!(card.check_media(), Err(Error::Removed));
+        assert_eq!(card.sectors(), 0);
+        card.host.removed = false;
+        assert_eq!(card.check_media(), Err(Error::Invalidated));
+        assert_eq!(card.host.started, commands);
         assert_eq!(card.host.aborts, 1);
     }
 

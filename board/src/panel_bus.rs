@@ -68,8 +68,10 @@ impl<R: Registers> Bus<'_, R> {
     fn stop(&mut self) -> Result<(), ()> {
         self.drive_low(SDA, true);
         self.drive_low(SCL, false);
+        let clock_high = self.0.read(INPUT) & SCL != 0;
         self.drive_low(SDA, false);
-        self.idle()
+        let idle = self.idle();
+        if clock_high { idle } else { Err(()) }
     }
 
     fn idle(&mut self) -> Result<(), ()> {
@@ -139,6 +141,7 @@ mod tests {
         acknowledgements: usize,
         nack_at: Option<usize>,
         stuck_low: u32,
+        hold_stop_clock: bool,
     }
 
     impl Mock {
@@ -154,6 +157,7 @@ mod tests {
                 acknowledgements: 0,
                 nack_at: None,
                 stuck_low: 0,
+                hold_stop_clock: false,
             }
         }
 
@@ -196,6 +200,9 @@ mod tests {
                 0x4016_0050 => {
                     assert!(self.muxed);
                     let mut levels = !self.dir & !self.stuck_low;
+                    if self.hold_stop_clock && self.clocks == 10 && self.dir & LINES == SDA {
+                        levels &= !SCL;
+                    }
                     if self.active
                         && self.clocks != 0
                         && self.clocks.is_multiple_of(9)
@@ -281,6 +288,18 @@ mod tests {
             assert!(!io.active);
             assert_eq!(io.dir & LINES, 0);
         }
+    }
+
+    #[test]
+    fn stop_requires_clock_high_before_releasing_data() {
+        let mut io = Mock::new();
+        io.hold_stop_clock = true;
+        let mut bus = Bus(&mut io);
+        bus.prepare();
+        assert_eq!(bus.write(0x3c, &[]), Err(()));
+        assert_eq!(bus.idle(), Ok(()));
+        assert_eq!(io.packets, [Vec::from([0x78])]);
+        assert_eq!(io.dir & LINES, 0);
     }
 
     #[test]

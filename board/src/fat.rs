@@ -8,6 +8,11 @@ use core::fmt;
 pub trait BlockDevice {
     type Error;
     fn sectors(&self) -> u64;
+    /// Check for media change before serving cached bytes. Fixed media can
+    /// use the default. Removable devices should check their change latch.
+    fn check_media(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
     fn read_sector(&mut self, lba: u64, out: &mut [u8; 512]) -> Result<(), Self::Error>;
 }
 
@@ -171,7 +176,12 @@ impl<'a, D: BlockDevice> Fat32<'a, D> {
     // A directory or file exclusively borrows the volume. Chain traversal
     // can evict its data sector only after the caller has consumed it.
     fn load_sector(&mut self, lba: u64) -> Result<&Sector, Error<D::Error>> {
-        if self.cached != Some(lba) {
+        if self.cached == Some(lba) {
+            if let Err(error) = self.disk.check_media() {
+                self.cached = None;
+                return Err(Error::Device(error));
+            }
+        } else {
             // A failed transfer can overwrite any part of the old cache.
             self.cached = None;
             read(self.disk, lba, &mut self.sector)?;
@@ -383,6 +393,10 @@ impl<D: BlockDevice> Directory<'_, '_, D> {
     /// names outside the supported ASCII subset. A failed sector read does
     /// not advance the cursor. Only retry if the device remains valid.
     pub fn next_entry(&mut self) -> Result<Option<Entry>, Error<D::Error>> {
+        if !self.done && self.index < 512 {
+            let lba = self.volume.layout.lba(self.cluster, self.sector - 1)?;
+            self.volume.load_sector(lba)?;
+        }
         while !self.done {
             if self.index == 512 {
                 if self.sector == self.volume.layout.sectors_per_cluster {
@@ -494,6 +508,7 @@ mod tests {
         capacity: u64,
         blocks: [(u64, Sector); 20],
         fail: Option<u64>,
+        removed: bool,
         reads: usize,
     }
 
@@ -502,9 +517,13 @@ mod tests {
         fn sectors(&self) -> u64 {
             self.capacity
         }
+        fn check_media(&mut self) -> Result<(), Self::Error> {
+            if self.removed { Err(u64::MAX) } else { Ok(()) }
+        }
         fn read_sector(&mut self, lba: u64, out: &mut Sector) -> Result<(), Self::Error> {
             assert!(lba < self.capacity);
             self.reads += 1;
+            self.check_media()?;
             if self.fail == Some(lba) {
                 self.fail = None;
                 out.fill(0);
@@ -571,6 +590,7 @@ mod tests {
                 capacity: start + u64::from(TOTAL),
                 blocks: [(u64::MAX, [0; 512]); 20],
                 fail: None,
+                removed: false,
                 reads: 0,
             };
             if start != 0 {
@@ -734,6 +754,37 @@ mod tests {
         file.read_at(0, &mut header).unwrap();
         assert_eq!(&header, b"RIFF");
         assert_eq!(file.volume.disk.reads, before + 3);
+    }
+
+    #[test]
+    fn cached_file_read_rejects_removed_media() {
+        let mut disk = Disk::new(0);
+        disk.audio();
+        let mut fs = Fat32::mount(&mut disk).unwrap();
+        let mut file = fs.open(TRACK).unwrap();
+        let mut header = [0; 4];
+        assert_eq!(file.read_at(0, &mut header), Ok(4));
+        assert_eq!(&header, b"RIFF");
+        let reads = file.volume.disk.reads;
+        file.volume.disk.removed = true;
+        assert_eq!(file.read_at(8, &mut header), Err(Error::Device(u64::MAX)));
+        assert_eq!(&header, b"RIFF");
+        assert_eq!(file.volume.disk.reads, reads);
+        assert_eq!(file.volume.cached, None);
+    }
+
+    #[test]
+    fn cached_directory_read_rejects_removed_media() {
+        let mut disk = Disk::new(0);
+        disk.slot(3, 1, b"OTHER   WAV", 0, FILE, 2444);
+        let mut fs = Fat32::mount(&mut disk).unwrap();
+        let mut dir = fs.read_dir("music").unwrap();
+        assert!(dir.next_entry().unwrap().is_some());
+        let reads = dir.volume.disk.reads;
+        dir.volume.disk.removed = true;
+        assert_eq!(dir.next_entry(), Err(Error::Device(u64::MAX)));
+        assert_eq!(dir.volume.disk.reads, reads);
+        assert_eq!(dir.volume.cached, None);
     }
 
     #[test]

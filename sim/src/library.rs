@@ -84,8 +84,15 @@ impl Library {
             }
             Up => {
                 if let Some(index) = self.parents.pop() {
+                    let child = self.folder.clone();
                     self.folder.pop();
-                    ui.set_directory(self.scan(), !self.parents.is_empty(), index);
+                    let directory = self.scan();
+                    let index = self
+                        .entries
+                        .iter()
+                        .position(|path| *path == child)
+                        .unwrap_or(index);
+                    ui.set_directory(directory, !self.parents.is_empty(), index);
                 }
                 return;
             }
@@ -97,16 +104,20 @@ impl Library {
                 *audio = None;
                 return;
             }
-            Pause | Resume => audio
+            Pause => audio
                 .as_mut()
                 .ok_or_else(|| "Track is closed".to_owned())
-                .and_then(|output| {
-                    if command == Pause {
-                        output.pause()
-                    } else {
-                        output.resume()
+                .and_then(M::pause)
+                .map(|paused| {
+                    if !paused {
+                        *audio = None;
+                        ui.music_status(Transport::Finished);
                     }
                 }),
+            Resume => audio
+                .as_mut()
+                .ok_or_else(|| "Track is closed".to_owned())
+                .and_then(M::resume),
         };
         if let Err(error) = result {
             eprintln!("Cannot play {}: {error}", self.name(ui.music_index()));
@@ -126,7 +137,7 @@ fn supported(path: &Path) -> bool {
 
 pub trait MusicOutput: Sized {
     fn open(path: &Path) -> Result<Self, String>;
-    fn pause(&mut self) -> Result<(), String>;
+    fn pause(&mut self) -> Result<bool, String>;
     fn resume(&mut self) -> Result<(), String>;
     fn running(&self) -> Result<bool, String>;
 }
@@ -135,7 +146,7 @@ impl MusicOutput for echolab_sim::MusicAudio {
     fn open(path: &Path) -> Result<Self, String> {
         Self::open(path)
     }
-    fn pause(&mut self) -> Result<(), String> {
+    fn pause(&mut self) -> Result<bool, String> {
         self.pause()
     }
     fn resume(&mut self) -> Result<(), String> {
@@ -153,14 +164,13 @@ pub struct Preview {
 
 impl MusicOutput for Preview {
     fn open(path: &Path) -> Result<Self, String> {
-        if !path.is_file() {
+        if !path.symlink_metadata().is_ok_and(|info| info.is_file()) {
             return Err("Track unavailable".into());
         }
         Ok(Self { active: true })
     }
-    fn pause(&mut self) -> Result<(), String> {
-        self.active = false;
-        Ok(())
+    fn pause(&mut self) -> Result<bool, String> {
+        Ok(std::mem::replace(&mut self.active, false))
     }
     fn resume(&mut self) -> Result<(), String> {
         self.active = true;
@@ -217,6 +227,12 @@ mod tests {
         sim.music.as_mut().unwrap().active = false;
         assert!(sim.finished());
         assert_eq!(sim.ui.transport(), Some(Transport::Finished));
+        sim.input(Play);
+        sim.music.as_mut().unwrap().active = false;
+        // The track can end after the last poll but before the pause request.
+        sim.input(Play);
+        assert_eq!(sim.ui.transport(), Some(Transport::Finished));
+        assert!(sim.music.is_none());
         fs::remove_file(album.join("B.mp3")).unwrap();
         sim.input(Play);
         assert_eq!(sim.state(), State::Failed);
@@ -253,5 +269,39 @@ mod tests {
         assert!(sim.library.entries.is_empty());
         assert_eq!(sim.state(), State::Stopped);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn returning_to_a_changed_parent_selects_the_folder_just_left() {
+        let root = std::env::temp_dir().join(format!("echolab-rescan-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(root.join("B")).unwrap();
+        let mut sim = Instrument::<Silent>::default();
+        sim.load_music(root.clone());
+        sim.input(Select);
+        fs::create_dir(root.join("A")).unwrap();
+        sim.input(Back);
+        let selected = sim.library.name(sim.ui.music_index()).into_owned();
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(selected, "B");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn preview_rejects_tracks_replaced_by_symlinks() {
+        let root = std::env::temp_dir().join(format!("echolab-replace-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let track = root.join("track.wav");
+        let target = root.join("other.txt");
+        fs::write(&track, []).unwrap();
+        fs::write(&target, []).unwrap();
+        let mut sim = Instrument::<Silent>::default();
+        sim.load_music(root.clone());
+        fs::remove_file(&track).unwrap();
+        std::os::unix::fs::symlink(&target, &track).unwrap();
+        sim.input(Play);
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(sim.ui.transport(), Some(Transport::Failed));
+        assert!(sim.music.is_none());
     }
 }

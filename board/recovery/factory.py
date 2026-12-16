@@ -25,9 +25,9 @@ def compare(factory: bytes, retail: bytes) -> None:
     release, _ = stock.identify(retail)
     if release.version != "1.6.0":
         raise ValueError("expected retail 1.6.0")
-    base, = struct.unpack_from("<I", factory, stock.HEADER)
+    base, = struct.unpack_from("<I", retail, stock.HEADER)
     module = stock.HEADER + 8 + 27 * stock.ENTRY.size
-    load, _, size, *_ = stock.ENTRY.unpack_from(factory, module)
+    load, _, size, *_ = stock.ENTRY.unpack_from(retail, module)
     start = stock.HEADER + load - base
     end = start + size
     # Compare every byte outside the two date fields and module 27 as well.

@@ -91,40 +91,47 @@ def emulate(code, sp, reset, idle, expected, card=False):
     cpu.reg_write(UC_ARM_REG_SP, sp)
     writes = []
     cpu.mem_write(STACK, b"\xa5" * (sp - STACK))
-
     lowest = sp
+    stack_floor = STACK + MIN_HEADROOM
+    stack_violation = False
 
     def watch_stack(uc, address, size, data):
         nonlocal lowest
         current = uc.reg_read(UC_ARM_REG_SP)
         lowest = min(lowest, current)
-        if current < STACK + MIN_HEADROOM or current > sp:
+        if current < stack_floor or current > sp:
             uc.emu_stop()
 
     cpu.hook_add(UC_HOOK_BLOCK, watch_stack)
 
+    def watch_stack_write(uc, access, address, size, value, data):
+        nonlocal stack_violation
+        stack_violation = True
+        uc.emu_stop()
+
+    used = 4 + (WORKSPACE_BYTES if card else 0)
+
     def watch_write(uc, access, address, size, value, data):
+        if MARKER + 4 <= address and address + size <= MARKER + used:
+            return
         writes.append((address, size, value))
         if len(writes) > 1 or address != MARKER or size != 4:
             uc.emu_stop()
 
-    # The only writable mappings are the stack and this result region.
-    # Allow scratch writes but reject stores in the unused tail of the last page.
-    cpu.hook_add(UC_HOOK_MEM_WRITE, watch_write, begin=MARKER, end=MARKER + 3)
-    used = 4 + (WORKSPACE_BYTES if card else 0)
-    cpu.hook_add(UC_HOOK_MEM_WRITE, watch_write, begin=MARKER + used, end=MARKER + writable - 1)
+    cpu.hook_add(UC_HOOK_MEM_WRITE, watch_stack_write, begin=STACK, end=stack_floor - 1)
+    cpu.hook_add(UC_HOOK_MEM_WRITE, watch_write, begin=MARKER, end=MARKER + writable - 1)
     try:
         cpu.emu_start(reset, idle, count=20_000_000 if card else 500_000)
     except UcError as error:
         raise SystemExit(f"emulation failed at {cpu.reg_read(UC_ARM_REG_PC):#x}: {error}") from error
-    check(STACK + MIN_HEADROOM <= cpu.reg_read(UC_ARM_REG_SP) <= sp,
+    check(stack_floor <= cpu.reg_read(UC_ARM_REG_SP) <= sp,
           "SP outside stack budget at basic block entry")
+    touched = len(cpu.mem_read(STACK, sp - STACK).lstrip(b"\xa5"))
+    observed = max(touched, sp - lowest)
+    check(not stack_violation and observed <= sp - stack_floor, "stack writes exceed budget")
     check(writes == [(MARKER, 4, expected)], f"unexpected non-stack writes {writes}")
     check(cpu.reg_read(UC_ARM_REG_PC) == idle, "did not reach idle within instruction budget")
     check(cpu.mem_read(MARKER, 4) == struct.pack("<I", expected), "marker readback mismatch")
-    touched = len(cpu.mem_read(STACK, sp - STACK).lstrip(b"\xa5"))
-    observed = max(touched, sp - lowest)
-    check(observed <= PAGE - MIN_HEADROOM, "stack writes exceed budget")
     print(f"Cortex-M3 OK: RX {len(code)} bytes, SP {sp:#010x}, Reset {reset:#010x}, "
           f"[{MARKER:#010x}] = {expected:#010x}, observed stack use >= {observed} bytes, reached idle")
 

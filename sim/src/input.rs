@@ -11,11 +11,18 @@ pub enum Source {
     Key(KeyCode),
 }
 
+#[derive(PartialEq, Eq)]
+enum Gesture {
+    Pending,
+    Turned,
+    Held,
+}
+
 pub struct Press {
     pub source: Source,
     pub control: Control,
     start: Instant,
-    consumed: bool,
+    gesture: Gesture,
     previous_y: f32,
     remainder: f32,
 }
@@ -25,34 +32,40 @@ impl Press {
             control,
             source,
             start,
-            consumed: false,
+            gesture: Gesture::Pending,
             previous_y: pos.1,
             remainder: 0.,
         }
     }
     pub fn drag(&mut self, pos: (f32, f32)) -> Option<Event> {
-        if self.source != Source::Mouse || self.control != Control::Wheel {
+        if self.source != Source::Mouse
+            || self.control != Control::Wheel
+            || self.gesture == Gesture::Held
+        {
             return None;
         }
         // Capture continues beyond the frame. Only vertical travel turns the cylinder.
         let old_y = std::mem::replace(&mut self.previous_y, pos.1);
         let detents = (pos.1 - old_y) / 8.;
         let event = accumulate(&mut self.remainder, detents);
-        self.consumed |= event.is_some();
+        if event.is_some() {
+            self.gesture = Gesture::Turned;
+        }
         event
     }
     pub fn deadline(&self) -> Option<Instant> {
-        (self.control == Control::Wheel && !self.consumed).then(|| self.start + HOLD)
+        (self.control == Control::Wheel && self.gesture == Gesture::Pending)
+            .then(|| self.start + HOLD)
     }
     pub fn hold(&mut self, now: Instant) -> Option<Event> {
         if self.deadline().is_some_and(|deadline| now >= deadline) {
-            self.consumed = true;
+            self.gesture = Gesture::Held;
             return Some(Event::Back);
         }
         None
     }
     pub fn release(mut self, now: Instant) -> Option<Event> {
-        if self.consumed {
+        if self.gesture != Gesture::Pending {
             return None;
         }
         self.hold(now).or(Some(match self.control {
@@ -81,6 +94,7 @@ mod tests {
         let wheel = || Press::new(Control::Wheel, Source::Mouse, CENTER, t);
         let mut p = wheel();
         assert_eq!(p.hold(t + HOLD), Some(Event::Back));
+        assert_eq!(p.drag((CENTER.0, CENTER.1 + 24.)), None);
         assert_eq!(p.hold(t + HOLD), None);
         assert_eq!(p.release(t + HOLD), None);
         assert_eq!(wheel().release(t + HOLD), Some(Event::Back));
