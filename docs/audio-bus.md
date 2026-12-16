@@ -42,6 +42,20 @@ The [driver](../board/src/bin/hello/ack.rs) uses GPIO direction changes to pull 
 
 Run `PYTHON=target/board-venv/bin/python ./scripts/ack.sh` for offline checks. The [verifier](../board/hello/ack_verify.py) models the bus separately from the OLED. The OLED’s own acknowledgement is independent of the reported result. Any subsequent ID read requires a separate diagnostic.
 
+**Hardware result, 2026-12-16.** On the USB-powered HW 1.0.0 Nano, the owner observed **NACK** with primary image `86094b6a6326e8bc8def752ce9ab0961f8f6ebb7ee7ea035d594041d733dd078`. The stock secondary and diagnostic both passed readback. This result means the initial guards passed, SDA was high on the ninth clock and the bus released. It does not rule out a device at this address when powered and out of reset. Stock uses the same write address after changing two GPIO states.
+
+## Brief GPIO2.2 test
+
+The separate [wake diagnostic](../board/src/bin/hello/ack/wake.rs) tests whether the address response changes during the [first stock pin sequence](audio-sequence.md#sequence-in-stock). Only use on the bench with the output jack empty. It actively changes pins with unconfirmed electrical functions. No codec register payload, audio stream or headphone enable command is sent. This does not guarantee analog silence.
+
+1. Check the same bus conditions as the original address probe. Require the GPIO1 clock on, GPIO muxes selected, both control pins inputs with low latches and low sampled levels.
+2. Hold GPIO1.4 low and drive GPIO2.2 low. Check both directions and levels after a nominal 2.13 ms delay. Raise GPIO2.2 and allow a nominal 21.85 ms before checking levels and trying one address cycle. Delays use 256 NOPs per iteration at the nominal 48 MHz plus loop overhead.
+3. After any normal return from the attempt, lower GPIO2.2, wait a nominal 2.13 ms and return both pins to input before drawing. Check the latch and direction bits. The cleanup assumes CPU and MMIO progress. An unexpected fault or loss of power can interrupt it.
+
+The address statuses above also apply. PIN GUARD means the starting conditions failed before changing the control pins. PIN LEVEL means the expected direction or level check failed. RESTORE means cleanup readback failed. Stop testing and keep the jack disconnected on a cleanup failure. An ACK would associate a response with this sequence without establishing the exact pin functions or part identity.
+
+Run `PYTHON=target/board-venv/bin/python ./scripts/wake.sh` for offline verification.
+
 ## ID-only probe boundary
 
 - **Compare three independently completed reads.** Use selectors `01 00 00 01`, `01 00 01 01` and `01 00 02 01` for registers `0x010000–0x010002`. The existing mock expects `43`, `13`, and `10` masked by `f0`, equivalent to the 20-bit ID `0x43131`. The two older IMG names under `target/ref` include `HIFIDAC43131`. The installed 1.6.0 [register usage](codec.md#what-the-registers-establish) independently supports that identification. [Mock ID check](../board/src/codec.rs#L146).

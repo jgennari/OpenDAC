@@ -49,6 +49,9 @@ impl Framebuffer {
             4 => b"SCL TIME",
             5 => b"RELEASE",
             6 => b"CONFLICT",
+            7 => b"PIN GUARD",
+            8 => b"PIN LEVEL",
+            9 => b"RESTORE",
             _ => b"UNKNOWN",
         };
         frame.text(2, 0, b"I2C  0X33", 1, true);

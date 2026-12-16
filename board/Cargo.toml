@@ -9,6 +9,7 @@ echolab = { path = ".." }
 
 [features]
 ack = []
+wake = ["ack"]
 pcm = []
 snapshot = []
 rocker = []

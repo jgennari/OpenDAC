@@ -1,9 +1,15 @@
 //! Address-only GPIO probe for the DAC control bus.
 use echolab::ui::Framebuffer;
 
+#[cfg(all(feature = "wake", target_os = "none"))]
+#[path = "ack/wake.rs"]
+mod wake;
+
 pub fn frame() -> Framebuffer {
-    #[cfg(target_os = "none")]
+    #[cfg(all(target_os = "none", not(feature = "wake")))]
     let status = target::probe();
+    #[cfg(all(target_os = "none", feature = "wake"))]
+    let status = wake::run();
     #[cfg(not(target_os = "none"))]
     let status = std::env::args().nth(1).map_or(0, |arg| {
         arg.parse::<u8>().expect("expected a numeric ACK status")
@@ -26,9 +32,9 @@ mod target {
     };
 
     const MUX: u32 = 0x5001_0044;
-    const LATCH: u32 = GPIO2_BASE + GPIO_SWPORT_DR_OFFSET;
-    const DIRECTION: u32 = GPIO2_BASE + GPIO_SWPORT_DDR_OFFSET;
-    const PADS: u32 = GPIO2_BASE + GPIO_EXT_PORT_OFFSET;
+    pub(super) const LATCH: u32 = GPIO2_BASE + GPIO_SWPORT_DR_OFFSET;
+    pub(super) const DIRECTION: u32 = GPIO2_BASE + GPIO_SWPORT_DDR_OFFSET;
+    pub(super) const PADS: u32 = GPIO2_BASE + GPIO_EXT_PORT_OFFSET;
     const SCL: u32 = 1 << 13;
     const SDA: u32 = 1 << 12;
     const LINES: u32 = SCL | SDA;
@@ -42,7 +48,7 @@ mod target {
     const RELEASE_FAULT: u8 = 5;
     const CONTENTION: u8 = 6;
 
-    fn read(address: u32) -> u32 {
+    pub(super) fn read(address: u32) -> u32 {
         // SAFETY: callers pass aligned, readable RK NanoD GPIO or mux registers.
         unsafe { (address as *const u32).read_volatile() }
     }
@@ -54,7 +60,8 @@ mod target {
         unsafe { (DIRECTION as *mut u32).write_volatile(direction) };
     }
 
-    fn delay() {
+    #[cfg_attr(feature = "wake", inline(never))]
+    pub(super) fn delay() {
         // SAFETY: fixed NOPs leave registers and memory unchanged. At the nominal
         // 48 MHz handoff this gives at least 5.33 us for standard-mode timing.
         unsafe {
@@ -115,18 +122,25 @@ mod target {
         Ok(status)
     }
 
-    pub(super) fn probe() -> u8 {
+    pub(super) fn check_bus() -> Result<(), u8> {
         if read(MUX) & 0x0f00 != 0 || (read(DIRECTION) | read(LATCH)) & LINES != 0 {
-            return PRECONDITION;
+            return Err(PRECONDITION);
         }
         if read(PADS) & LINES != LINES {
-            return IDLE_LOW;
+            return Err(IDLE_LOW);
         }
         delay();
         if read(PADS) & LINES != LINES {
-            return IDLE_LOW;
+            return Err(IDLE_LOW);
         }
 
+        Ok(())
+    }
+
+    pub(super) fn probe() -> u8 {
+        if let Err(status) = check_bus() {
+            return status;
+        }
         match transfer() {
             Ok(status) => status,
             Err(status) => {

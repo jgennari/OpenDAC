@@ -267,6 +267,7 @@ def main():
     parser.add_argument("elf", type=Path)
     parser.add_argument("expected", type=bytes.fromhex, help="host hello frame in hex")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--wake", type=Path, help="native pin test renderer")
     mode.add_argument("--ack", type=Path, help="native address probe renderer")
     mode.add_argument("--pcm", action="store_true")
     mode.add_argument("--snapshot", action="store_true")
@@ -276,6 +277,10 @@ def main():
     with args.elf.open("rb") as file:
         image = inspect(ELFFile(file))
     print(f"Cortex-M3 RX {len(image[0])} bytes, SP {TOP:#010x}, Reset {image[1]:#010x}")
+    if args.wake:
+        from wake_verify import verify
+        verify(image, args.wake)
+        return
     if args.ack:
         from ack_verify import verify
         verify(image, args.ack)
