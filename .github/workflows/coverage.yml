@@ -1,0 +1,39 @@
+name: EchoLab coverage
+on: workflow_dispatch
+permissions:
+  contents: read
+env:
+  RUSTUP_TOOLCHAIN: '1.96.0'
+jobs:
+  coverage:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - name: Prepare coverage tools
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component llvm-tools-preview --target thumbv7m-none-eabi
+          cargo install --locked cargo-llvm-cov --version 0.9.4
+          python -m venv target/coverage-venv
+          target/coverage-venv/bin/python -m pip install coverage==7.18.0 pyelftools==0.32 unicorn==2.1.4
+      - name: Measure host Rust and Python unit suites
+        run: |
+          set -o pipefail
+          PYTHON=target/coverage-venv/bin/python ./scripts/coverage.sh | tee target/coverage-report.txt
+          echo '### Rust and Python coverage' >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~text' >> "$GITHUB_STEP_SUMMARY"
+          awk '/^Host Rust lines/ {n=11} /^Name .*Stmts/ {table=1} n>0 || table {print; n--}' target/coverage-report.txt >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: EchoLab-coverage
+          path: |
+            target/coverage/host.lcov
+            target/coverage-report.txt
+          if-no-files-found: error
+          retention-days: 14

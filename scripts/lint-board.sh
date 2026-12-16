@@ -1,0 +1,8 @@
+#!/bin/sh
+# Host linting misses target_os = "none" and the optional ADC diagnostic.
+set -eu
+cd "$(dirname "$0")/.."
+cargo clippy --locked --release --target thumbv7m-none-eabi \
+    -p echolab -p echolab-board --lib --bins -- -D warnings
+cargo clippy --locked --release --target thumbv7m-none-eabi \
+    -p echolab-board --bin menu --features rocker -- -D warnings

@@ -84,3 +84,5 @@ The [playback test](board/README.md#from-the-menu-to-the-audio-buffer) follows a
 GitHub Actions uses Rust 1.96.0. Each successful Mac build keeps a simulator ZIP and SHA-256 checksum for 14 days. Pushing a tag such as `v0.1.0` publishes those files as a GitHub Release once both jobs pass. Firmware images stay out of the downloads.
 
 Run `./scripts/readme.sh` to reproduce the simulator capture and OLED screens above.
+
+See [engineering checks and coverage](docs/quality.md) for the measured gaps, local commands and on-demand GitHub report.
