@@ -4,7 +4,7 @@ Rust audio tools and firmware experiments for the FiiO Snowsky Echo Nano.
 
 Our target is the Echo Nano with hardware 1.0.0 and software 1.6.0, confirmed on the player’s About screen.
 
-The desktop simulator and offline Cortex-M3 build share one Rust library. The embedded build runs in an emulator only. **No file in this repository is ready to flash.**
+The desktop simulator and the standalone Cortex-M3 startup share one Rust library. The startup has run only in an emulator. **No file in this repository is ready to flash.**
 
 ![EchoLab simulator showing the logarithmic sweep tool](docs/simulator.png)
 
@@ -45,6 +45,10 @@ The original sine oscillator renders signed 16-bit mono samples at 48 kHz, with 
 The [wheel and button decoder](docs/controls.md) converts simulated pin samples into menu events. The [OLED driver](docs/oled.md) sends those screens to a test transport for both page mappings found in 1.6.0. Run `cargo test -p echolab-board --test navigation` to check that scrolling, selecting and holding Back restores the same pixels.
 
 The [1.6.0 board map](docs/board-map.md) traces GPIO2.15 to both the rotation sampler and a display startup pulse. Keep physical pin control disabled until the overlap is understood. The power button wiring and display profile also remain open. Battery savings have not been measured.
+
+## First boot experiment
+
+[EchoLab v0.0.1](docs/hello.md) draws one diagnostic screen. The offline verifier executes the linked Cortex-M3 program, reconstructs the OLED traffic and checks the application slot against the executable. The Mac music player and test instruments are separate from this experiment.
 
 ## Recovery status
 

@@ -1,0 +1,156 @@
+"""Synthetic slot tests and integration checks when the local hello ELF exists."""
+
+from io import BytesIO
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+from elftools.elf.elffile import ELFFile
+
+import nano
+
+
+HELLO = nano.TARGET / "thumbv7m-none-eabi/release/hello"
+
+
+def synthetic():
+    words = [0x03004000] + [0x03050401] * 255
+    for index in (7, 8, 9, 10, 13):
+        words[index] = 0
+    return struct.pack("<256I", *words) + b"\xfe\xe7"
+
+
+class SlotTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.rx = synthetic()
+        cls.slot = nano.pack(cls.rx)
+
+    def test_round_trip_and_layout(self):
+        self.assertEqual(nano.unpack(self.slot), self.rx)
+        self.assertEqual(len(self.slot), 11 * 1024 * 1024)
+        self.assertEqual(self.slot[504:512], b"RKnanoFW")
+        self.assertEqual(struct.unpack_from("<I", self.slot, 500), (0x4000,))
+        self.assertEqual(self.slot[:512], self.slot[0x4000:0x4200])
+        self.assertEqual(struct.unpack_from("<II", self.slot, 108), (512, 0x604))
+        self.assertEqual(struct.unpack_from("<10I", self.slot, 512), (
+            0x03050000, 1, 0x03050200, 0x03050000, 1026,
+            0x03050604, 0x03004000, 0, 0x03004000, 0,
+        ))
+        self.assertEqual(self.slot[1024:2050], self.rx)
+        for gap in (self.slot[552:1024], self.slot[2050:0x4000], self.slot[0x4200:]):
+            self.assertEqual(gap, bytes(len(gap)))
+
+    def test_max_rx(self):
+        rx = self.rx.ljust(16384, b"\0")
+        slot = nano.pack(rx)
+        self.assertEqual(struct.unpack_from("<I", slot, 500), (0x8000,))
+        self.assertEqual(nano.unpack(slot), rx)
+        with self.assertRaises(ValueError):
+            nano.pack(rx + b"\0")
+
+    def test_invalid_slot(self):
+        for offset in (
+            0x10, 0x1F8, 0x1F4, 0x4000, 0x6C, 0x70,
+            0x200, 0x204, 0x208, 0x20C, 0x210, 0x214, 0x218, 0x21C, 0x220, 0x224,
+            0x400, 0x404, 0x408, 0x41C, 0x900, -1,
+        ):
+            with self.subTest(offset=offset), self.assertRaises(ValueError):
+                damaged = bytearray(self.slot)
+                damaged[offset] ^= 1
+                nano.unpack(damaged)
+        for bad in (self.slot[:-1], self.slot + bytes(4)):
+            with self.assertRaises(ValueError):
+                nano.unpack(bad)
+
+    def test_consistent_but_invalid_headers(self):
+        for offset, value in ((0x10, 0), (0x70, 0xFFFFFFFF), (0x70, 39), (0xCC, 512)):
+            with self.subTest(offset=offset), self.assertRaises(ValueError):
+                damaged = bytearray(self.slot)
+                struct.pack_into("<I", damaged, offset, value)
+                damaged[0x4000:0x4200] = damaged[:512]
+                nano.unpack(damaged)
+
+    def test_bad_reset(self):
+        for reset in (0x03050009, 0x03050400, 0x03050403, 0xFFFFFFFF):
+            with self.subTest(reset=reset), self.assertRaises(ValueError):
+                rx = bytearray(self.rx)
+                struct.pack_into("<I", rx, 4, reset)
+                nano.pack(rx)
+
+    def test_reference_is_pinned(self):
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            nano.reference(self.slot)
+
+    def test_output_boundary(self):
+        with patch.object(nano.os, "open") as op:
+            for path in (Path("other.candidate"), nano.TARGET / "hello.img",
+                         nano.TARGET / "sub/file.candidate", nano.TARGET / "../out.candidate"):
+                with self.subTest(path=path), self.assertRaises(ValueError):
+                    nano.emit(path, self.rx)
+            op.assert_not_called()
+
+
+@unittest.skipUnless(HELLO.is_file(), "build the thumbv7m release hello ELF first")
+class HelloTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.raw = HELLO.read_bytes()
+        elf = ELFFile(BytesIO(cls.raw))
+        cls.ph = next(elf["e_phoff"] + i * elf["e_phentsize"]
+                      for i, s in enumerate(elf.iter_segments()) if s["p_type"] == "PT_LOAD")
+
+    def test_real_elf(self):
+        rx = nano.elf_rx(self.raw)
+        offset, address, physical, size = struct.unpack_from("<4I", self.raw, self.ph + 4)
+        self.assertEqual((address, physical), (0x03050000, 0x03050000))
+        slot = nano.pack(rx)
+        self.assertEqual(nano.unpack(slot), self.raw[offset:offset + size])
+        self.assertEqual(nano.pack(nano.unpack(slot)), slot)
+        self.assertEqual(nano.verify(slot, self.raw), rx)
+        damaged = bytearray(slot)
+        damaged[0x400 + size - 1] ^= 1
+        with self.assertRaisesRegex(ValueError, "RX differs"):
+            nano.verify(damaged, self.raw)
+
+    def test_invalid_elf(self):
+        for offset in (16, 18, 24, self.ph, self.ph + 8, self.ph + 12,
+                       self.ph + 16, self.ph + 20, self.ph + 24):
+            with self.subTest(offset=offset), self.assertRaises(ValueError):
+                broken = bytearray(self.raw)
+                broken[offset] ^= 1
+                nano.elf_rx(broken)
+
+    def test_cli(self):
+        root = nano.TARGET.parent
+        name = f"hello-{uuid4().hex[:16]}"
+        slot = Path("target") / f"{name}.candidate"
+        rx = Path("target") / f"{name}.rx.candidate"
+
+        def run(*args, expected=0):
+            result = subprocess.run(
+                [sys.executable, "-B", "board/image/nano.py", *args],
+                cwd=root, capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, expected, result.stderr)
+            return result
+
+        run("pack", HELLO, "-o", slot)
+        self.addCleanup((root / slot).unlink)
+        self.assertIn("rx_sha256=", run("verify", slot, HELLO).stdout)
+        run("pack", HELLO, "-o", slot, expected=1)
+        run("unpack", slot, "-o", rx)
+        self.addCleanup((root / rx).unlink)
+        self.assertEqual((root / rx).read_bytes(), nano.elf_rx(self.raw))
+        with (root / slot).open("r+b") as stream:
+            stream.seek(-1, 2)
+            stream.write(b"\x01")
+        self.assertIn("Rejected", run("verify", slot, HELLO, expected=1).stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

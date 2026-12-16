@@ -407,7 +407,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(EventLoop::new()?.run_app(&mut App(None, folder))?);
     };
     if mode != "--snapshot" && mode != "--oled" {
-        return Err("usage: echolab-sim [--music FOLDER] [--snapshot|--oled PATH.png [select|back|prev|next|export|play|rotate|SIGNED_STEPS|wait=MS]...]".into());
+        return Err("usage: echolab-sim [--music FOLDER] [--snapshot|--oled PATH.png [select|back|prev|next|export|play|rotate|hello|SIGNED_STEPS|wait=MS]...]".into());
     }
     let path = args.next().ok_or("missing output PNG path")?;
     let mut instrument = Instrument::<Silent>::default();
@@ -415,9 +415,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         instrument.load_music(folder);
     }
     let mut orientation = Orientation::default();
+    let mut hello = false;
     for action in args {
         instrument.input(match action.to_str().ok_or("invalid action")? {
             "play" if instrument.ui.music_selected() => Event::Play,
+            "hello" => {
+                hello = true;
+                continue;
+            }
             "rotate" => {
                 orientation.toggle();
                 continue;
@@ -434,7 +439,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             n => Event::Rotate(n.parse()?),
         });
     }
-    let frame = instrument.frame();
+    let frame = if hello {
+        Framebuffer::hello()
+    } else {
+        instrument.frame()
+    };
     let image = if mode == "--snapshot" {
         Panel::new(2, orientation).draw(
             &frame,

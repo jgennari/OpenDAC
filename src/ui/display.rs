@@ -23,6 +23,21 @@ impl Default for Framebuffer {
 }
 
 impl Framebuffer {
+    /// Diagnostic screen shared by the standalone startup and desktop preview.
+    pub fn hello() -> Self {
+        let mut frame = Self::default();
+        frame.text(23, 2, b"ECHOLAB", 2, true);
+        for (i, half) in [1, 3, 6, 4, 2].into_iter().enumerate() {
+            for x in [2 + i * 4, 124 - i * 4] {
+                frame.fill(x, 9 - half, 2, half * 2, true);
+            }
+        }
+        frame.fill(2, 19, 124, 1, true);
+        frame.text(2, 23, b"HELLO, JOEY.", 1, true);
+        frame.right_text(23, b"V0.0.1");
+        frame
+    }
+
     /// Read a pixel from the top-left origin. Coordinates outside the display are dark.
     pub fn pixel(&self, x: usize, y: usize) -> bool {
         x < WIDTH && y < HEIGHT && self.bytes[y * STRIDE + x / 8] & (0x80 >> (x % 8)) != 0
@@ -490,6 +505,7 @@ fn glyph(character: u8) -> [u8; 7] {
         b'/' => [1, 1, 2, 4, 8, 16, 16],
         b'-' => [0, 0, 0, 31, 0, 0, 0],
         b'.' => [0, 0, 0, 0, 0, 12, 12],
+        b',' => [0, 0, 0, 0, 6, 4, 8],
         b'?' => [14, 17, 1, 2, 4, 0, 4],
         b'Y' => [17, 17, 10, 4, 4, 4, 4],
         b'Z' => [31, 1, 2, 4, 8, 16, 31],

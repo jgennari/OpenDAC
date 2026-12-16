@@ -1,0 +1,276 @@
+//! GPIO0 software I²C for a prepowered, reset-ready panel. See docs/panel-bus.md.
+
+use crate::oled::{Brightness, StockProfile, Transport};
+use crate::registers::{
+    GPIO_EXT_PORT_OFFSET, GPIO_SWPORT_DDR_OFFSET, GPIO_SWPORT_DR_OFFSET, GPIO0_BASE,
+};
+use echolab::ui::Framebuffer;
+
+/// Ordered 32-bit register accesses. The caller must exclude competing GPIO0 writers.
+pub trait Registers {
+    fn read(&mut self, address: u32) -> u32;
+    fn write(&mut self, address: u32, value: u32);
+}
+
+const MUX: u32 = 0x5001_000c;
+const DATA: u32 = GPIO0_BASE + GPIO_SWPORT_DR_OFFSET;
+const DIR: u32 = GPIO0_BASE + GPIO_SWPORT_DDR_OFFSET;
+const INPUT: u32 = GPIO0_BASE + GPIO_EXT_PORT_OFFSET;
+const SDA: u32 = 1 << 24;
+const SCL: u32 = 1 << 25;
+const LINES: u32 = SDA | SCL;
+
+// M0+182fa calls M4+2 with 1. Reuse the iteration count as uncalibrated
+// spacing on every edge, including time for released lines to rise.
+fn delay() {
+    for i in 0..22 {
+        core::hint::black_box(i);
+    }
+}
+
+struct Bus<'a, R>(&'a mut R);
+
+impl<R: Registers> Bus<'_, R> {
+    fn prepare(&mut self) {
+        // Make both pads inputs before preloading low and selecting GPIO.
+        self.drive_low(LINES, false);
+        let data = self.0.read(DATA);
+        self.0.write(DATA, data & !LINES);
+        self.0.write(MUX, 0x000f_0000);
+        delay();
+    }
+
+    // Open drain by direction. No output ever sources a high level.
+    fn drive_low(&mut self, mask: u32, low: bool) {
+        let dir = self.0.read(DIR);
+        self.0
+            .write(DIR, if low { dir | mask } else { dir & !mask });
+        delay();
+    }
+
+    fn byte(&mut self, byte: u8) -> Result<(), ()> {
+        for bit in (0..8).rev() {
+            self.drive_low(SDA, byte & (1 << bit) == 0);
+            self.drive_low(SCL, false);
+            let clock_high = self.0.read(INPUT) & SCL != 0;
+            self.drive_low(SCL, true);
+            if !clock_high {
+                return Err(());
+            }
+        }
+        self.drive_low(SDA, false);
+        self.drive_low(SCL, false);
+        let ack = self.0.read(INPUT) & LINES == SCL;
+        self.drive_low(SCL, true);
+        if ack { Ok(()) } else { Err(()) }
+    }
+
+    fn stop(&mut self) -> Result<(), ()> {
+        self.drive_low(SDA, true);
+        self.drive_low(SCL, false);
+        self.drive_low(SDA, false);
+        self.idle()
+    }
+
+    fn idle(&mut self) -> Result<(), ()> {
+        if self.0.read(INPUT) & LINES == LINES {
+            Ok(())
+        } else {
+            Err(())
+        }
+    }
+}
+
+impl<R: Registers> Transport for Bus<'_, R> {
+    type Error = ();
+
+    fn write(&mut self, address: u8, bytes: &[u8]) -> Result<(), ()> {
+        self.idle()?;
+        self.drive_low(SDA, true);
+        self.drive_low(SCL, true);
+        let result = core::iter::once(address << 1)
+            .chain(bytes.iter().copied())
+            .try_for_each(|byte| self.byte(byte));
+        // Attempt STOP and release both pads even after a failed byte.
+        result.and(self.stop())
+    }
+}
+
+/// Configure the stock fallback at mid brightness and send one frame.
+/// Requires pull-ups and exclusive use of the bus. False means a line
+/// check or acknowledgement failed. Success cannot confirm visible pixels.
+pub fn show_with<R: Registers>(io: &mut R, frame: &Framebuffer) -> bool {
+    let mut bus = Bus(io);
+    bus.prepare();
+    let profile = StockProfile::Pages0To3;
+    profile
+        .configure_after_reset(&mut bus, Brightness::Level2)
+        .and_then(|()| profile.flush(&mut bus, frame))
+        .is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+
+    use super::*;
+    use std::vec::Vec;
+
+    // Decode the master's edges from direction changes. A peer pulls SDA
+    // down only on each ninth clock, unless that byte is set to NACK.
+    struct Mock {
+        dir: u32,
+        data: u32,
+        muxed: bool,
+        active: bool,
+        clocks: usize,
+        byte: u8,
+        packets: Vec<Vec<u8>>,
+        acknowledgements: usize,
+        nack_at: Option<usize>,
+        stuck_low: u32,
+    }
+
+    impl Mock {
+        fn new() -> Self {
+            Self {
+                dir: 0xa755_aa55,
+                data: 0x5baa_55aa,
+                muxed: false,
+                active: false,
+                clocks: 0,
+                byte: 0,
+                packets: Vec::new(),
+                acknowledgements: 0,
+                nack_at: None,
+                stuck_low: 0,
+            }
+        }
+
+        fn edge(&mut self, next: u32) {
+            let changed = self.dir ^ next;
+            assert_eq!(changed.count_ones(), 1);
+            let sda = next & SDA == 0;
+            let scl = next & SCL == 0;
+            if scl && changed == SDA {
+                if sda {
+                    // STOP has its own rising clock after the last ACK.
+                    assert!(self.active);
+                    assert_eq!(self.clocks % 9, 1);
+                    self.active = false;
+                } else {
+                    assert!(!self.active);
+                    self.packets.push(Vec::new());
+                    self.active = true;
+                    self.clocks = 0;
+                }
+            } else if scl {
+                assert!(self.active);
+                self.clocks += 1;
+                if self.clocks.is_multiple_of(9) {
+                    assert!(sda, "master must release SDA for ACK");
+                    self.packets.last_mut().unwrap().push(self.byte);
+                    self.acknowledgements += 1;
+                } else {
+                    self.byte = (self.byte << 1) | u8::from(sda);
+                }
+            }
+        }
+    }
+
+    impl Registers for Mock {
+        fn read(&mut self, address: u32) -> u32 {
+            match address {
+                0x4016_0000 => self.data,
+                0x4016_0004 => self.dir,
+                0x4016_0050 => {
+                    assert!(self.muxed);
+                    let mut levels = !self.dir & !self.stuck_low;
+                    if self.active
+                        && self.clocks != 0
+                        && self.clocks.is_multiple_of(9)
+                        && self.nack_at != Some(self.acknowledgements)
+                    {
+                        levels &= !SDA;
+                    }
+                    levels
+                }
+                _ => panic!("unexpected read {address:#x}"),
+            }
+        }
+
+        fn write(&mut self, address: u32, value: u32) {
+            match address {
+                0x4016_0000 => {
+                    assert_eq!(self.dir & LINES, 0);
+                    assert_eq!(value, self.data & !LINES);
+                    self.data = value;
+                }
+                0x4016_0004 => {
+                    assert_eq!((value ^ self.dir) & !LINES, 0);
+                    if self.muxed && value != self.dir {
+                        self.edge(value);
+                    }
+                    self.dir = value;
+                }
+                0x5001_000c => {
+                    assert!(!self.muxed);
+                    assert_eq!(value, 0x000f_0000);
+                    assert_eq!((self.dir | self.data) & 0x0300_0000, 0);
+                    self.muxed = true;
+                }
+                _ => panic!("unexpected write {address:#x}"),
+            }
+        }
+    }
+
+    #[test]
+    fn decodes_configuration_and_all_four_pages() {
+        let mut io = Mock::new();
+        let frame = Framebuffer::hello();
+        assert!(show_with(&mut io, &frame));
+        assert!(!io.active);
+        assert_eq!(io.dir & LINES, 0);
+        assert_eq!(io.acknowledgements, 637);
+        assert_eq!(io.packets.len(), 43);
+        assert_eq!(io.packets[0], [0x78, 0, 0xae]);
+        assert_eq!(io.packets[6], [0x78, 0, 0x25]);
+        assert_eq!(io.packets[7], [0x78, 0, 0xa1]);
+        assert_eq!(io.packets[26], [0x78, 0, 0xaf]);
+        for (page, writes) in io.packets[27..].chunks_exact(4).enumerate() {
+            assert_eq!(writes[0], [0x78, 0, 0x10]);
+            assert_eq!(writes[1], [0x78, 0, 0]);
+            assert_eq!(writes[2], [0x78, 0, 0xb0 + page as u8]);
+            assert_eq!(writes[3].len(), 130);
+            assert_eq!(writes[3][..2], [0x78, 0x40]);
+            for (x, byte) in writes[3][2..].iter().enumerate() {
+                for bit in 0..8 {
+                    assert_eq!(byte & (1 << bit) != 0, frame.pixel(x, page * 8 + bit));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nack_stops_immediately_and_releases_lines() {
+        for index in [1, 2, 3, 100, 637] {
+            let mut io = Mock::new();
+            io.nack_at = Some(index);
+            assert!(!show_with(&mut io, &Framebuffer::default()));
+            assert_eq!(io.acknowledgements, index);
+            assert!(!io.active);
+            assert_eq!(io.dir & LINES, 0);
+        }
+    }
+
+    #[test]
+    fn busy_bus_has_no_start() {
+        for line in [SCL, SDA] {
+            let mut io = Mock::new();
+            io.stuck_low = line;
+            assert!(!show_with(&mut io, &Framebuffer::default()));
+            assert!(io.packets.is_empty());
+            assert_eq!(io.dir & LINES, 0);
+        }
+    }
+}

@@ -28,6 +28,10 @@ jobs:
           python -m venv target/ci-venv
           target/ci-venv/bin/python -m pip install pyelftools==0.32 unicorn==2.1.4
           PYTHON=target/ci-venv/bin/python ./board/check.sh
+      - name: Emulate OLED startup and check the local slot format
+        run: |
+          PYTHON=target/ci-venv/bin/python ./scripts/hello.sh
+          target/ci-venv/bin/python -B -m unittest discover -s board/image -v
   simulator:
     runs-on: macos-latest
     timeout-minutes: 20

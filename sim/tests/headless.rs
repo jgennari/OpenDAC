@@ -20,6 +20,13 @@ fn headless_export_and_legacy_play_are_equivalent() {
 
     let home = run(&[]);
     assert_eq!(home.data(), run(&["rotate"]).data());
+    let hello = run(&["hello"]);
+    assert_ne!(home.data(), hello.data());
+    assert_eq!(hello.data(), run(&["rotate", "hello"]).data());
+    let expected = echolab::ui::Framebuffer::hello();
+    for (i, pixel) in hello.pixels().iter().enumerate() {
+        assert_eq!(pixel.red() == 255, expected.pixel(i % 128, i / 128));
+    }
     assert_ne!(home.data(), run(&["3", "select", "1"]).data());
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
 
