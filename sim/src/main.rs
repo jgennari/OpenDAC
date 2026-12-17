@@ -15,7 +15,7 @@ use viewport::Viewport;
 use echolab::signal::{BENCH_DURATION_MS, Signal};
 use echolab::ui::{Event, Framebuffer, Transport, Ui};
 use input::{Press, Source};
-use library::{Library, MusicOutput, Preview};
+use library::{DesktopOutput, Library, MusicOutput, Preview};
 use panel::{Control, HEIGHT, Loader, Orientation, Panel, Target, TargetHit, WIDTH, target_hit};
 use playback::{DesktopSound, Player, Silent, Sound, State};
 use softbuffer::{Context, Surface};
@@ -135,6 +135,7 @@ struct BenchPlayback {
 
 struct Instrument<S: Sound, M: MusicOutput = Preview> {
     library: Library,
+    standalone: bool,
     music: Option<M>,
     player: Player<S>,
     ui: Ui,
@@ -145,6 +146,7 @@ impl<S: Sound, M: MusicOutput> Default for Instrument<S, M> {
     fn default() -> Self {
         Self {
             library: Library::default(),
+            standalone: false,
             music: None,
             player: Player::Stopped,
             ui: Ui::default(),
@@ -155,9 +157,18 @@ impl<S: Sound, M: MusicOutput> Default for Instrument<S, M> {
 }
 
 impl<S: Sound, M: MusicOutput> Instrument<S, M> {
+    fn standalone(&mut self) {
+        self.ui = Ui::standalone();
+        self.standalone = true;
+    }
+
     fn load_music(&mut self, folder: PathBuf) {
         self.stop();
+        if !self.standalone {
+            self.standalone();
+        }
         self.library.load(folder, &mut self.ui);
+        self.drain_music();
     }
 
     fn stop_signal(&mut self) {
@@ -168,12 +179,19 @@ impl<S: Sound, M: MusicOutput> Instrument<S, M> {
 
     fn stop(&mut self) {
         self.stop_signal();
-        if self.music.take().is_some() {
+        if matches!(
+            self.ui.transport(),
+            Some(Transport::Playing | Transport::Paused)
+        ) {
             self.ui.music_status(Transport::Ready);
         }
+        self.music = None;
     }
 
     fn state(&self) -> State {
+        if !self.ui.music_selected() && self.player.state() != State::Stopped {
+            return self.player.state();
+        }
         match self.ui.transport() {
             Some(Transport::Playing) => State::Playing,
             Some(Transport::Paused) => State::Paused,
@@ -216,14 +234,15 @@ impl<S: Sound, M: MusicOutput> Instrument<S, M> {
     }
 
     fn finished(&mut self) -> bool {
-        if self.ui.transport() != Some(Transport::Playing) {
+        let Some(audio) = &mut self.music else {
             return self.player.finished();
-        }
-        let Some(audio) = &self.music else {
-            return false;
         };
-        let status = match audio.running() {
-            Ok(true) => return false,
+        let playing = self.ui.transport() == Some(Transport::Playing);
+        let status = match audio
+            .service()
+            .and_then(|()| if playing { audio.running() } else { Ok(true) })
+        {
+            Ok(true) => return self.player.finished(),
             Ok(false) => Transport::Finished,
             Err(e) => {
                 eprintln!("Music output failed: {e}");
@@ -232,7 +251,34 @@ impl<S: Sound, M: MusicOutput> Instrument<S, M> {
         };
         self.music = None;
         self.ui.music_status(status);
+        self.drain_music();
         true
+    }
+
+    fn drain_music(&mut self) {
+        while let Some(command) = self.ui.take_music() {
+            self.library.execute(command, &mut self.music, &mut self.ui);
+        }
+        while let Some(command) = self.ui.take_library() {
+            self.library.navigate(command, &mut self.ui);
+        }
+        if let Some(audio) = &mut self.music {
+            audio.set_volume(self.ui.music_volume());
+        }
+    }
+
+    fn poll_library(&mut self) -> bool {
+        let changed = self.library.poll(&mut self.ui);
+        self.drain_music();
+        changed
+    }
+
+    fn settle_library(&mut self) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while self.library.scan_pending() && Instant::now() < deadline {
+            self.poll_library();
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     #[cfg(test)]
@@ -246,6 +292,7 @@ impl<S: Sound, M: MusicOutput> Instrument<S, M> {
         }
         let event = self.ui.rocker_event(event);
         let tuning = self.ui.tunes_in_place(event);
+        self.library.before_input(event, &self.ui);
         self.ui.input(event);
         if tuning {
             if let Player::Playing(sound) = &self.player {
@@ -254,10 +301,10 @@ impl<S: Sound, M: MusicOutput> Instrument<S, M> {
         } else if !matches!(event, Event::Play | Event::Export | Event::Rotate(0)) {
             self.stop_signal();
         }
-        if let Some(command) = self.ui.take_music() {
-            self.library.execute(command, &mut self.music, &mut self.ui);
-        }
+        self.drain_music();
         if let Some(signal) = self.ui.take_play() {
+            self.music = None;
+            self.ui.music_status(Transport::Ready);
             self.player.toggle(signal);
             self.bench_playback = (signal == Signal::BenchTest
                 && self.player.state() == State::Playing)
@@ -286,7 +333,7 @@ impl<S: Sound, M: MusicOutput> Instrument<S, M> {
     fn frame(&self) -> Framebuffer {
         let mut frame = Framebuffer::default();
         self.ui
-            .render_with_title(&mut frame, &self.library.name(self.ui.music_index()));
+            .render_with_title(&mut frame, &self.library.title(&self.ui));
         frame
     }
 }
@@ -301,7 +348,7 @@ struct Desktop {
     surface: Surface<Rc<Window>, Rc<Window>>,
     panel: Panel,
     scale: u32,
-    input: DesktopInput<DesktopSound, echolab_sim::MusicAudio>,
+    input: DesktopInput<DesktopSound, DesktopOutput>,
 }
 impl Desktop {
     fn new(el: &ActiveEventLoop) -> Self {
@@ -377,7 +424,12 @@ impl Desktop {
     fn redraw(&mut self) {
         self.image = None;
         let title = self.input.live.as_ref().map_or_else(
-            || "EchoLab".to_owned(),
+            || {
+                self.input.instrument.library.host_status().map_or_else(
+                    || "EchoLab".to_owned(),
+                    |status| format!("EchoLab — {status}"),
+                )
+            },
             |live| format!("EchoLab — {}", live.status),
         );
         if self.window.title() != title {
@@ -678,7 +730,8 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
                 .is_some_and(|ms| elapsed >= u64::from(ms));
             self.instrument
                 .tick(elapsed.min(u64::from(u32::MAX)) as u32);
-            self.instrument.refresh_playback(now) || changed
+            let scanned = self.instrument.poll_library();
+            self.instrument.refresh_playback(now) || changed || scanned
         };
         if let Some(event) = self.pressed.as_mut().and_then(|p| p.hold(now)) {
             self.dispatch(event, now);
@@ -697,10 +750,16 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
             .ui
             .next_change_ms()
             .map(|ms| self.last_tick + Duration::from_millis(u64::from(ms)));
-        let audio = (self.instrument.state() == State::Playing)
+        let audio = (self.instrument.state() == State::Playing || self.instrument.music.is_some())
             .then(|| self.last_tick + Duration::from_millis(40));
+        let scan = self
+            .instrument
+            .library
+            .poll_interval_ms()
+            .map(|ms| self.last_tick + Duration::from_millis(ms));
         screen
             .into_iter()
+            .chain(scan)
             .chain(audio)
             .chain(button)
             .min()
@@ -814,10 +873,17 @@ struct App {
     desktop: Option<Desktop>,
     folder: Option<PathBuf>,
     start_live: bool,
+    diagnostics: bool,
 }
 impl ApplicationHandler for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
-        let d = self.desktop.get_or_insert_with(|| Desktop::new(el));
+        let d = self.desktop.get_or_insert_with(|| {
+            let mut desktop = Desktop::new(el);
+            if !self.diagnostics {
+                desktop.input.instrument.standalone();
+            }
+            desktop
+        });
         if std::mem::take(&mut self.start_live) {
             d.input
                 .enter_live(Box::new(live::Live::new()), Instant::now());
@@ -904,6 +970,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
+    let diagnostics = args.peek().is_some_and(|a| a == "--diagnostics");
+    if diagnostics {
+        args.next();
+    }
     let mode = args.next();
     if mode.as_deref().is_some_and(|mode| mode == "--bench") {
         if folder.is_some() {
@@ -953,16 +1023,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             desktop: None,
             folder,
             start_live,
+            diagnostics,
         })?);
     }
     let mode = mode.unwrap();
     if mode != "--snapshot" && mode != "--oled" {
-        return Err(format!("usage: echolab-sim --bench [ARGS] | --live | {LIVE_COMMANDS} | echolab-sim [--music FOLDER] [--snapshot|--oled PATH.png [select|back|prev|next|export|play|rotate|hello|SIGNED_STEPS|wait=MS]...]").into());
+        return Err(format!("usage: echolab-sim --bench [ARGS] | --live | {LIVE_COMMANDS} | echolab-sim [--music FOLDER] [--diagnostics] [--snapshot|--oled PATH.png [select|back|prev|next|export|play|rotate|hello|SIGNED_STEPS|wait=MS]...]").into());
     }
     let path = args.next().ok_or("missing output PNG path")?;
     let mut instrument = Instrument::<Silent>::default();
+    if !diagnostics {
+        instrument.standalone();
+    }
     if let Some(folder) = folder {
         instrument.load_music(folder);
+        instrument.settle_library();
     }
     let mut orientation = Orientation::default();
     let mut hello = false;
@@ -990,6 +1065,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         instrument.input_at(event, Instant::now());
         instrument.export_pending();
+        instrument.settle_library();
     }
     let frame = if hello {
         Framebuffer::hello()

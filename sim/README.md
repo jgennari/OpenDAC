@@ -2,7 +2,9 @@
 
 Run from the repository root on macOS with `cargo run --locked -p echolab-sim`. See the [project guide](../README.md) for the Finder app.
 
-The simulator opens on **Sine Tone** at 440 Hz. It starts silent. Set the Mac output volume low before playing. Click the wheel to enter, press Next for 1 kHz, then press Space to start a continuous tone. Turn the wheel to retune it. Press Space again to stop.
+The simulator opens silently in **Music → Library**, with **Folders** selected. At the library root, hold the wheel or press **Esc** to go Home with **Music** highlighted. Click **Music** from Home to return to the browser.
+
+For a tone, turn three steps forward from **Music** on Home and click **Sine Tone**. Set the Mac output volume low. Press Next for 1 kHz, then press Space to start the continuous tone. Turn the wheel to retune it and press Space again to stop. To start with **Sine Tone** highlighted on Home, run `cargo run --locked -p echolab-sim -- --diagnostics`.
 
 The player starts with the wheel on the left and buttons above. Press **R** to switch to the wheel on the right and buttons below. From left to right, the buttons are Play/Pause, Previous and Next with the wheel on the left, or Previous, Next and Play/Pause with the wheel on the right. The OLED and desktop shortcuts stay upright. Rotation preserves playback, selection and sleep state. Drag down to advance and up to go back through a list in either orientation.
 
@@ -16,7 +18,7 @@ The player starts with the wheel on the left and buttons above. Press **R** to s
 
 ## Bench Test
 
-Turn to **Bench Test**, click the wheel, then press **Space** or Play. Follow the current signal and progress on the OLED. The test stops automatically after 30 seconds. Press Play again to stop early.
+From the library root, go Back to Home. Turn one step forward from **Music** to **Bench Test**, click the wheel, then press **Space** or Play. Follow the current signal and progress on the OLED. The test stops automatically after 30 seconds. Press Play again to stop early.
 
 | Elapsed time | Signal |
 |---|---|
@@ -78,7 +80,7 @@ Drop a folder from Finder onto the simulator or pass it on launch.
 cargo run --locked -p echolab-sim -- --music "$HOME/Music"
 ```
 
-Turn to browse, click to open a folder or inspect a track, then use Space to play or pause. Hold the wheel to go back. See [Music](../docs/music.md) for format support and limits.
+Choose **Folders**, **Artists**, **Albums** or **All Tracks**. Turn to move the highlight and click to open a group or play a track. In Now Playing, turn to change volume, click to browse while the track plays, or hold to stop and return to the track. Space pauses or resumes in Now Playing and brings the active session back from the browser. See [Music](../docs/music.md) for format support and limits.
 
 ## Tools
 
@@ -110,21 +112,30 @@ The window and headless modes use the same allocation-free [UI](../src/ui/mod.rs
 
 ```sh
 cargo test --locked -p echolab -p echolab-sim
-cargo run --locked -p echolab-sim -- --snapshot /tmp/echolab-home.png
+cargo run --locked -p echolab-sim -- --snapshot /tmp/echolab-library.png
 cargo run --locked -p echolab-sim -- --snapshot /tmp/echolab-wheel-right.png rotate
-cargo run --locked -p echolab-sim -- --oled /tmp/tone.png select next
-cargo run --locked -p echolab-sim -- --oled /tmp/blank.png -1 select 1 wait=15000
-cargo run --locked -p echolab-sim -- --oled /tmp/awake.png -1 select 1 wait=15000 select
+cargo run --locked -p echolab-sim -- --oled /tmp/tone.png back 3 select next
+cargo run --locked -p echolab-sim -- --oled /tmp/bench.png back 1 select
+cargo run --locked -p echolab-sim -- --diagnostics --oled /tmp/blank.png -1 select 1 wait=15000
+cargo run --locked -p echolab-sim -- --diagnostics --oled /tmp/awake.png -1 select 1 wait=15000 select
 ```
 
-Each command starts fresh. Actions run left to right. Each `rotate` toggles the case orientation for `--snapshot` and leaves `--oled` unchanged. Signed integers turn the wheel by that many detents. Other actions are `select`, `back`, `prev`, `next`, `wait=MS` and `export`. Use `export` to write a WAV. For test signals, the old headless `play` command remains a silent alias for `export` for existing scripts. The last two examples show blanking and wake-only input.
+Each command starts fresh. Actions run left to right. Each `rotate` toggles the case orientation for `--snapshot` and leaves `--oled` unchanged. Signed integers turn the wheel by that many detents. Use `select`, `back`, `prev` and `next` to navigate. Use `wait=MS` to advance the UI timer and `hello` to render the Hello framebuffer. The last two examples use the diagnostic startup to show blanking and wake-only input.
+
+For a folder containing tracks and no subfolders, set `album` to its path and preview a paused track. Music `play` simulates transport without decoding or playing audio.
+
+```sh
+cargo run --locked -p echolab-sim -- --music "$album" --oled /tmp/paused.png select play play
+```
+
+Use `export` to write a signal WAV. For test signals, headless `play` remains a silent alias for `export`.
 
 To export pink noise, a log sweep or a stereo polarity check, run these commands from the repository root.
 
 ```sh
-cargo run --locked -p echolab-sim -- --oled /tmp/pink.png 3 select 1 export
-cargo run --locked -p echolab-sim -- --oled /tmp/log.png 4 select 1 export
-cargo run --locked -p echolab-sim -- --oled /tmp/polarity.png 5 select 3 export
+cargo run --locked -p echolab-sim -- --diagnostics --oled /tmp/pink.png 3 select 1 export
+cargo run --locked -p echolab-sim -- --diagnostics --oled /tmp/log.png 4 select 1 export
+cargo run --locked -p echolab-sim -- --diagnostics --oled /tmp/polarity.png 5 select 3 export
 ```
 
 The [physical design](../docs/device.md) uses an 84 × 23 mm chassis at 12 logical pixels per millimeter. Resize the window to scale the scene. The screen uses the shared framebuffer and nearest-neighbor sampling.

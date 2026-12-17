@@ -3,6 +3,11 @@
 use crate::wav::ReadAt;
 use core::fmt;
 
+mod long_name;
+mod stream;
+
+pub use stream::{BoundFile, FileCursor, FileStep};
+
 /// A stable, read-only view of one medium. Report removal or replacement as
 /// an error, even when the replacement card has the same capacity.
 pub trait BlockDevice {
@@ -33,6 +38,8 @@ pub enum Error<E> {
 }
 
 type Sector = [u8; 512];
+const MAX_DIRECTORY_SLOTS: u32 = 65536;
+const DISPLAY_NAME_BYTES: usize = 96;
 const LAST_DATA: u32 = 0x0fff_ffef;
 
 fn word(bytes: &[u8], i: usize) -> u16 {
@@ -173,14 +180,17 @@ impl<'a, D: BlockDevice> Fat32<'a, D> {
         })
     }
 
-    // A directory or file exclusively borrows the volume. Chain traversal
-    // can evict its data sector only after the caller has consumed it.
+    fn check_media(&mut self) -> Result<(), Error<D::Error>> {
+        self.disk.check_media().map_err(|error| {
+            self.cached = None;
+            Error::Device(error)
+        })
+    }
+
+    // Borrow the sector until the caller has consumed the requested bytes.
     fn load_sector(&mut self, lba: u64) -> Result<&Sector, Error<D::Error>> {
         if self.cached == Some(lba) {
-            if let Err(error) = self.disk.check_media() {
-                self.cached = None;
-                return Err(Error::Device(error));
-            }
+            self.check_media()?;
         } else {
             // A failed transfer can overwrite any part of the old cache.
             self.cached = None;
@@ -204,7 +214,8 @@ impl<'a, D: BlockDevice> Fat32<'a, D> {
     // Brent's cycle check needs one saved cluster and one FAT lookup per
     // link. Also bound work by the object size, even for acyclic garbage.
     fn validate(&mut self, first: u32, expected: Option<u32>) -> Result<u32, Error<D::Error>> {
-        let limit = expected.unwrap_or(65536 / (16 * self.layout.sectors_per_cluster));
+        let limit =
+            expected.unwrap_or(MAX_DIRECTORY_SLOTS / (16 * self.layout.sectors_per_cluster));
         if limit > self.layout.clusters {
             return Err(Error::ChainLength);
         }
@@ -234,15 +245,91 @@ impl<'a, D: BlockDevice> Fat32<'a, D> {
     }
 
     fn directory(&mut self, cluster: u32) -> Result<Directory<'_, 'a, D>, Error<D::Error>> {
-        let clusters_left = self.validate(cluster, None)?;
+        self.validate(cluster, None)?;
         Ok(Directory {
             volume: self,
-            cluster,
-            clusters_left,
-            sector: 0,
-            index: 512,
-            done: false,
+            cursor: DirectoryCursor::new(cluster, false),
         })
+    }
+
+    /// Start listing the root without reading or validating its FAT chain.
+    pub fn root_cursor(&self) -> DirectoryCursor {
+        DirectoryCursor::new(self.layout.root, true)
+    }
+
+    /// Start listing a directory selected from this mount, without reading its chain.
+    pub fn directory_cursor(&self, entry: Entry) -> Result<DirectoryCursor, Error<D::Error>> {
+        if !entry.is_dir() {
+            return Err(Error::NotDirectory);
+        }
+        self.layout.check(entry.first)?;
+        Ok(DirectoryCursor::new(entry.first, true))
+    }
+
+    /// Process up to one sector of directory slots or one FAT link.
+    pub fn poll_dir(
+        &mut self,
+        cursor: &mut DirectoryCursor,
+    ) -> Result<DirectoryStep, Error<D::Error>> {
+        self.check_media()?;
+        cursor.name_len = 0;
+        if cursor.done {
+            return Ok(DirectoryStep::End);
+        }
+        if cursor.sector == self.layout.sectors_per_cluster {
+            // An eager compatibility iterator has already validated its
+            // chain. For detached cursors, move the hare two links for each
+            // cluster advance so no repeated cluster can publish entries.
+            if let Some(hare) = cursor.hare
+                && cursor.hare_links < 2
+            {
+                cursor.hare = match self.next(hare) {
+                    Err(error @ Error::Device(_)) => return Err(error),
+                    // The primary cursor checks every link it actually
+                    // follows. A bad link ahead might be beyond an end slot.
+                    Err(_) => None,
+                    Ok(next) => next,
+                };
+                cursor.hare_links += 1;
+                return Ok(DirectoryStep::Pending);
+            }
+            let Some(next) = self.next(cursor.cluster)? else {
+                cursor.done = true;
+                return Ok(DirectoryStep::End);
+            };
+            if cursor.hare == Some(next) {
+                return Err(Error::Cycle);
+            }
+            if cursor.slots == MAX_DIRECTORY_SLOTS {
+                return Err(Error::DirectoryTooLarge);
+            }
+            cursor.hare_links = 0;
+            cursor.cluster = next;
+            cursor.sector = 0;
+            return Ok(DirectoryStep::Pending);
+        }
+        let lba = self.layout.lba(cursor.cluster, cursor.sector)?;
+        let data = self.load_sector(lba)?;
+        loop {
+            let slot = &data[cursor.index..][..32];
+            cursor.index += 32;
+            cursor.slots += 1;
+            if cursor.index == 512 {
+                cursor.index = 0;
+                cursor.sector += 1;
+            }
+            let entry = cursor.consume(slot);
+            if cursor.done {
+                return Ok(DirectoryStep::End);
+            }
+            if let Some(entry) = entry {
+                return Ok(DirectoryStep::Entry(entry));
+            }
+            if cursor.index == 0 {
+                break;
+            }
+        }
+        Ok(DirectoryStep::Pending)
     }
 
     fn lookup(&mut self, parent: u32, component: &str) -> Result<Entry, Error<D::Error>> {
@@ -370,70 +457,127 @@ pub struct Entry {
     pub size: u32,
     pub attributes: u8,
     first: u32,
+    display_len: u8,
+    display_name: [u8; DISPLAY_NAME_BYTES],
 }
 
 impl Entry {
     pub fn is_dir(&self) -> bool {
         self.attributes & 0x10 != 0
     }
+
+    /// A validated long name, clipped to 96 UTF-8 bytes at a character boundary.
+    pub fn long_name(&self) -> Option<&str> {
+        (self.display_len != 0).then(|| {
+            core::str::from_utf8(&self.display_name[..usize::from(self.display_len)]).unwrap()
+        })
+    }
 }
 
-/// Streaming directory cursor, in disk order. Drop before opening a file.
-pub struct Directory<'v, 'a, D> {
-    volume: &'v mut Fat32<'a, D>,
+impl fmt::Display for Entry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.long_name() {
+            Some(name) => f.write_str(name),
+            None => self.name.fmt(f),
+        }
+    }
+}
+
+/// One scheduler step. `Pending` can mean an unread sector or a skipped batch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DirectoryStep {
+    Entry(Entry),
+    Pending,
+    End,
+}
+
+/// A disk-order cursor. Retain it across pages and discard it on remount.
+pub struct DirectoryCursor {
     cluster: u32,
-    clusters_left: u32,
+    hare: Option<u32>,
+    hare_links: u8,
+    slots: u32,
     sector: u32,
     index: usize,
     done: bool,
+    long: long_name::LongName,
+    name: [u8; long_name::MAX_UTF8_BYTES],
+    name_len: usize,
 }
 
-impl<D: BlockDevice> Directory<'_, '_, D> {
-    /// Skip deleted slots, dot entries, volume labels, LFN records and
-    /// names outside the supported ASCII subset. A failed sector read does
-    /// not advance the cursor. Only retry if the device remains valid.
-    pub fn next_entry(&mut self) -> Result<Option<Entry>, Error<D::Error>> {
-        if !self.done && self.index < 512 {
-            let lba = self.volume.layout.lba(self.cluster, self.sector - 1)?;
-            self.volume.load_sector(lba)?;
+impl DirectoryCursor {
+    fn new(first: u32, check_chain: bool) -> Self {
+        Self {
+            cluster: first,
+            hare: check_chain.then_some(first),
+            hare_links: 0,
+            slots: 0,
+            sector: 0,
+            index: 0,
+            done: false,
+            long: long_name::LongName::new(),
+            name: [0; long_name::MAX_UTF8_BYTES],
+            name_len: 0,
         }
-        while !self.done {
-            if self.index == 512 {
-                if self.sector == self.volume.layout.sectors_per_cluster {
-                    // Keep the scan bounded even if a broken device changes
-                    // its FAT after validation.
-                    if self.clusters_left == 1 {
-                        self.done = true;
-                        break;
-                    }
-                    self.cluster = self.volume.next(self.cluster)?.ok_or(Error::ChainLength)?;
-                    self.clusters_left -= 1;
-                    self.sector = 0;
-                }
-                let lba = self.volume.layout.lba(self.cluster, self.sector)?;
-                self.volume.load_sector(lba)?;
-                self.sector += 1;
-                self.index = 0;
+    }
+
+    /// Complete validated long name of the entry returned by the last poll.
+    pub fn long_name(&self) -> Option<&str> {
+        (self.name_len != 0).then(|| core::str::from_utf8(&self.name[..self.name_len]).unwrap())
+    }
+
+    fn consume(&mut self, slot: &[u8]) -> Option<Entry> {
+        if slot[0] == 0 {
+            self.done = true;
+        } else if slot[0] != 0xe5 {
+            if slot[11] == 0x0f {
+                self.long.push(slot);
+                return None;
             }
-            let slot = &self.volume.sector[self.index..self.index + 32];
-            self.index += 32;
-            if slot[0] == 0 {
-                self.done = true;
-                break;
-            }
-            if slot[0] == 0xe5 || slot[11] & 0xc8 != 0 {
-                continue;
-            }
-            if let Some(name) = ShortName::from_disk(&slot[..11]) {
-                return Ok(Some(Entry {
+            if slot[11] & 0xc8 == 0
+                && let Some(name) = ShortName::from_disk(&slot[..11])
+            {
+                self.name_len = self.long.finish(&slot[..11], &mut self.name);
+                let mut display_name = [0; DISPLAY_NAME_BYTES];
+                let display_len = self.long_name().map_or(0, |name| {
+                    let len = name.floor_char_boundary(DISPLAY_NAME_BYTES);
+                    display_name[..len].copy_from_slice(&name.as_bytes()[..len]);
+                    len as u8
+                });
+                return Some(Entry {
                     name,
                     attributes: slot[11],
                     first: (u32::from(word(slot, 20)) << 16) | u32::from(word(slot, 26)),
                     size: dword(slot, 28),
-                }));
+                    display_len,
+                    display_name,
+                });
             }
         }
-        Ok(None)
+        self.long.clear();
+        None
+    }
+}
+
+/// Compatibility iterator. Opening it eagerly checks the directory chain.
+pub struct Directory<'v, 'a, D> {
+    volume: &'v mut Fat32<'a, D>,
+    cursor: DirectoryCursor,
+}
+
+impl<D: BlockDevice> Directory<'_, '_, D> {
+    pub fn next_entry(&mut self) -> Result<Option<Entry>, Error<D::Error>> {
+        loop {
+            match self.volume.poll_dir(&mut self.cursor)? {
+                DirectoryStep::Entry(entry) => return Ok(Some(entry)),
+                DirectoryStep::Pending => {}
+                DirectoryStep::End => return Ok(None),
+            }
+        }
+    }
+
+    pub fn long_name(&self) -> Option<&str> {
+        self.cursor.long_name()
     }
 }
 
@@ -660,6 +804,98 @@ mod tests {
     }
 
     const TRACK: &str = "/Music/Track~1.wav";
+
+    fn lfn_slots(name: &str, alias: &[u8; 11]) -> [[u8; 32]; 20] {
+        let mut units = [0xffff; 260];
+        let len = name.encode_utf16().count();
+        for (dst, src) in units.iter_mut().zip(name.encode_utf16()) {
+            *dst = src;
+        }
+        units[len] = 0;
+        let count = len.div_ceil(13);
+        let mut slots = [[0; 32]; 20];
+        for (index, slot) in slots[..count].iter_mut().enumerate() {
+            let order = count - index;
+            slot[0] = order as u8 | if index == 0 { 0x40 } else { 0 };
+            slot[11] = 0x0f;
+            slot[13] = long_name::checksum(alias);
+            let offsets = (1..11).chain(14..26).chain(28..32).step_by(2);
+            for (unit, offset) in units[(order - 1) * 13..][..13].iter().zip(offsets) {
+                put16(slot, offset, *unit);
+            }
+        }
+        slots
+    }
+
+    #[test]
+    fn long_name_survives_fragmented_directory_boundary_and_failed_transfer() {
+        const NAME: &str = "abcdefghijkl🎶 Live.WAV";
+        let alias = b"LIVE~1  WAV";
+        let slots = lfn_slots(NAME, alias);
+        let mut disk = Disk::new(0);
+        let tail = disk.data(ROOT) + 1;
+        let head = disk.data(131);
+        disk.block(disk.data(ROOT)).fill(0xe5);
+        disk.block(tail).fill(0xe5);
+        disk.block(tail)[15 * 32..].copy_from_slice(&slots[0]);
+        disk.block(head).fill(0);
+        disk.block(head)[..32].copy_from_slice(&slots[1]);
+        disk.slot(131, 1, alias, 0x20, FILE, 2444);
+        disk.fail = Some(head);
+        let mut fs = Fat32::mount(&mut disk).unwrap();
+        let mut cursor = fs.root_cursor();
+        for _ in 0..5 {
+            assert_eq!(fs.poll_dir(&mut cursor), Ok(DirectoryStep::Pending));
+        }
+        assert_eq!(fs.poll_dir(&mut cursor), Err(Error::Device(head)));
+        let DirectoryStep::Entry(entry) = fs.poll_dir(&mut cursor).unwrap() else {
+            panic!("missing long-name entry");
+        };
+        assert_eq!(entry.long_name(), Some(NAME));
+        assert_eq!(cursor.long_name(), Some(NAME));
+        assert_eq!(fs.poll_dir(&mut cursor), Ok(DirectoryStep::End));
+        assert_eq!(cursor.long_name(), None);
+    }
+
+    #[test]
+    fn long_name_limits_and_bad_records_fall_back_to_alias() {
+        let name = "界".repeat(255);
+        let alias = b"LONG~1  WAV";
+        let slots = lfn_slots(&name, alias);
+        let mut disk = Disk::new(0);
+        let head = disk.data(ROOT);
+        for (i, slot) in slots.iter().enumerate() {
+            let sector = disk.block(head + (i / 16) as u64);
+            sector[(i % 16) * 32..][..32].copy_from_slice(slot);
+        }
+        let slot = &mut disk.block(head + 1)[4 * 32..][..32];
+        slot[..11].copy_from_slice(alias);
+        slot[11] = 0x20;
+        let mut fs = Fat32::mount(&mut disk).unwrap();
+        let mut cursor = fs.root_cursor();
+        assert_eq!(fs.poll_dir(&mut cursor), Ok(DirectoryStep::Pending));
+        let DirectoryStep::Entry(entry) = fs.poll_dir(&mut cursor).unwrap() else {
+            panic!("missing max-length entry");
+        };
+        assert_eq!(cursor.long_name(), Some(name.as_str()));
+        assert_eq!(entry.long_name(), Some(&name[..96]));
+
+        let mut short = [0; 32];
+        short[..11].copy_from_slice(alias);
+        short[11] = 0x20;
+        for (offset, value) in [(0, 0x42), (12, 1), (13, 0), (26, 2), (1, 0xff)] {
+            let mut malformed = lfn_slots("Album.wav", alias)[0];
+            malformed[offset] = value;
+            if offset == 1 {
+                malformed[2] = 0xff;
+            }
+            let mut cursor = DirectoryCursor::new(ROOT, true);
+            assert!(cursor.consume(&malformed).is_none());
+            let entry = cursor.consume(&short).unwrap();
+            assert_eq!(entry.name.as_bytes(), alias);
+            assert_eq!(entry.long_name(), None);
+        }
+    }
 
     #[test]
     fn lists_fragmented_root_and_nested_aliases() {

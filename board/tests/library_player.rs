@@ -1,0 +1,679 @@
+use std::{cell::Cell, collections::BTreeMap, time::Instant};
+
+use echolab::ui::{Directory, Event, Transport, Ui};
+use echolab_board::{
+    audio::{BUFFER_FRAMES, SlotBuffer},
+    fat::{BlockDevice, Fat32},
+    i2s::{Buffers, MockDma, Progress, Tx},
+    library::{Background, INDEX_TRACKS, PAGE_ENTRIES, Player, Refill, Service},
+};
+
+const DATA: u64 = 513;
+const FAT: u64 = 1;
+const FIRST_WAVE: u32 = 127;
+const WAVE_STRIDE: u32 = 310;
+const WAV_FRAMES: usize = 480 * 310;
+
+struct Disk<'a> {
+    sectors: BTreeMap<u64, [u8; 512]>,
+    reads: &'a Cell<u32>,
+    removed: &'a Cell<bool>,
+    fault: Option<u64>,
+}
+
+impl<'a> Disk<'a> {
+    fn new(reads: &'a Cell<u32>, removed: &'a Cell<bool>) -> Self {
+        let mut disk = Self {
+            sectors: BTreeMap::new(),
+            reads,
+            removed,
+            fault: None,
+        };
+        let total = disk.sectors() as u32;
+        let boot = disk.sector(0);
+        boot[11..17].copy_from_slice(&[0, 2, 1, 1, 0, 1]);
+        boot[32..36].copy_from_slice(&total.to_le_bytes());
+        boot[36..40].copy_from_slice(&512u32.to_le_bytes());
+        boot[44] = 2;
+        boot[510..].copy_from_slice(&[85, 170]);
+        disk.link(2, 0x0fff_ffff);
+        disk
+    }
+
+    fn sector(&mut self, lba: u64) -> &mut [u8; 512] {
+        self.sectors.entry(lba).or_insert([0; 512])
+    }
+
+    fn link(&mut self, cluster: u32, next: u32) {
+        let i = (cluster % 128 * 4) as usize;
+        self.sector(FAT + u64::from(cluster / 128))[i..i + 4].copy_from_slice(&next.to_le_bytes());
+    }
+
+    fn dir_entry(
+        &mut self,
+        directory: u32,
+        index: usize,
+        name: &[u8; 11],
+        cluster: u32,
+        size: u32,
+    ) {
+        let slot = &mut self.sector(data(directory + (index / 16) as u32))[index % 16 * 32..][..32];
+        slot[..11].copy_from_slice(name);
+        slot[11] = if size == 0 { 16 } else { 32 };
+        slot[26..28].copy_from_slice(&(cluster as u16).to_le_bytes());
+        slot[28..32].copy_from_slice(&size.to_le_bytes());
+    }
+
+    fn root(&mut self, extras: usize, frames: usize) {
+        let size = self.wave(FIRST_WAVE, frames, "Song", "Solo", "Compilation", 2);
+        self.dir_entry(2, 0, b"ONE     WAV", FIRST_WAVE, size);
+        for i in 1..=extras {
+            let name = format!("F{i:07}WAV");
+            self.dir_entry(2, i, name.as_bytes().try_into().unwrap(), FIRST_WAVE, size);
+        }
+        let end = 2 + (extras / 16) as u32;
+        for c in 2..end {
+            self.link(c, c + 1);
+        }
+        self.link(end, 0x0fff_ffff);
+    }
+
+    fn wave(
+        &mut self,
+        first: u32,
+        frames: usize,
+        title: &str,
+        artist: &str,
+        album_artist: &str,
+        track: u16,
+    ) -> u32 {
+        let mut wave = b"RIFF____WAVE".to_vec();
+        chunk(
+            &mut wave,
+            b"fmt ",
+            b"\x01\0\x02\0\x80\xbb\0\0\0\xee\x02\0\x04\0\x10\0",
+        );
+        let pcm = [0x00, 0x40, 0x00, 0xc0].repeat(frames);
+        chunk(&mut wave, b"data", &pcm);
+        let mut info = b"INFO".to_vec();
+        for (id, value) in [
+            (b"INAM", title.as_bytes()),
+            (b"IART", artist.as_bytes()),
+            (b"IPRD", b"Same Album"),
+            (b"IAAR", album_artist.as_bytes()),
+            (b"ITRK", track.to_string().as_bytes()),
+        ] {
+            chunk(&mut info, id, value);
+        }
+        chunk(&mut wave, b"LIST", &info);
+        let size = wave.len() as u32;
+        wave[4..8].copy_from_slice(&(size - 8).to_le_bytes());
+        let sectors = wave.len().div_ceil(512);
+        for (i, bytes) in wave.chunks(512).enumerate() {
+            let cluster = file_cluster(first, i);
+            self.link(
+                cluster,
+                if i + 1 == sectors {
+                    0x0fff_ffff
+                } else {
+                    file_cluster(first, i + 1)
+                },
+            );
+            self.sector(data(cluster))[..bytes.len()].copy_from_slice(bytes);
+        }
+        size
+    }
+}
+
+fn chunk(wave: &mut Vec<u8>, id: &[u8; 4], value: &[u8]) {
+    wave.extend(id);
+    wave.extend((value.len() as u32).to_le_bytes());
+    wave.extend(value);
+    if !value.len().is_multiple_of(2) {
+        wave.push(0);
+    }
+}
+
+fn file_cluster(first: u32, i: usize) -> u32 {
+    match i {
+        0 => first,
+        _ => first + WAVE_STRIDE + 3 * i as u32,
+    }
+}
+
+fn data(cluster: u32) -> u64 {
+    DATA + u64::from(cluster - 2)
+}
+
+impl BlockDevice for Disk<'_> {
+    type Error = ();
+    fn sectors(&self) -> u64 {
+        66038
+    }
+    fn check_media(&mut self) -> Result<(), Self::Error> {
+        if self.removed.get() { Err(()) } else { Ok(()) }
+    }
+    fn read_sector(&mut self, lba: u64, out: &mut [u8; 512]) -> Result<(), ()> {
+        self.check_media()?;
+        self.reads.set(self.reads.get() + 1);
+        if self.fault == Some(lba) {
+            return Err(());
+        }
+        *out = self.sectors.get(&lba).copied().unwrap_or([0; 512]);
+        Ok(())
+    }
+}
+
+fn input(
+    player: &mut Player,
+    volume: &mut Fat32<'_, Disk<'_>>,
+    ui: &mut Ui,
+    event: Event,
+) -> Service {
+    player.input(Some(volume), ui, event).unwrap()
+}
+
+fn until(
+    player: &mut Player,
+    volume: &mut Fat32<'_, Disk<'_>>,
+    ui: &mut Ui,
+    reads: &Cell<u32>,
+    complete: impl Fn(&Player) -> bool,
+) {
+    for _ in 0..8000 {
+        if complete(player) {
+            return;
+        }
+        let before = reads.get();
+        let work = player.poll_background(volume, ui).unwrap();
+        assert!(reads.get() - before <= 1);
+        assert_ne!(work, Background::Idle);
+    }
+    panic!("scheduler exceeded fixture budget");
+}
+
+fn prime(
+    player: &mut Player,
+    volume: &mut Fat32<'_, Disk<'_>>,
+    ui: &mut Ui,
+    reads: &Cell<u32>,
+) -> u32 {
+    let mut max_reads = 0;
+    for _ in 0..8 {
+        let before = reads.get();
+        let ready = player.poll_start(volume, ui).unwrap();
+        assert!(reads.get() - before <= 1);
+        max_reads += reads.get() - before;
+        if ready {
+            return max_reads;
+        }
+    }
+    panic!("startup exhausted");
+}
+
+#[test]
+fn startup_cost_is_independent_of_unrelated_entries_and_stop_does_no_io() {
+    let mut costs = Vec::new();
+    for extras in [0, 92] {
+        let (reads, removed) = (Cell::new(0), Cell::new(false));
+        let mut disk = Disk::new(&reads, &removed);
+        disk.root(extras, WAV_FRAMES);
+        let mut player = Player::EMPTY;
+        let mut ui = Ui::standalone();
+        let start = Instant::now();
+        let mut volume = Fat32::mount(&mut disk).unwrap();
+        assert_eq!(player.mount(&volume, &mut ui), Service::Flush);
+        assert_eq!(reads.get(), 1);
+        assert_eq!(
+            input(&mut player, &mut volume, &mut ui, Event::Select),
+            Service::Idle
+        );
+        assert_eq!(player.title(&ui), "");
+        assert_eq!(reads.get(), 1);
+        assert_eq!(
+            player.poll_background(&mut volume, &mut ui).unwrap(),
+            Background::Browser
+        );
+        assert_eq!(player.title(&ui), "ONE.WAV");
+        assert_eq!(reads.get(), 2);
+        let selectable = start.elapsed();
+        let play = Instant::now();
+        let before_play = reads.get();
+        assert_eq!(
+            input(&mut player, &mut volume, &mut ui, Event::Play),
+            Service::Flush
+        );
+        assert_eq!(player.index_progress().tracks, 0);
+        assert_eq!(prime(&mut player, &mut volume, &mut ui, &reads), 2);
+        let mut frames = [[0; 2]; BUFFER_FRAMES];
+        assert_eq!(
+            player.refill(&mut volume, &mut ui, &mut frames).unwrap(),
+            Refill::Frames {
+                count: BUFFER_FRAMES,
+                last: false
+            }
+        );
+        assert!(frames[0][0] > 0 && frames[0][0] < frames[479][0]);
+        assert_eq!(frames[479], [2457, -2457]);
+        let first_pcm = play.elapsed();
+        let first_pcm_reads = reads.get() - before_play;
+        let before_stop = reads.get();
+        let stop = Instant::now();
+        assert_eq!(
+            input(&mut player, &mut volume, &mut ui, Event::Back),
+            Service::Flush
+        );
+        assert_eq!(reads.get(), before_stop);
+        eprintln!(
+            "extras={extras}, selectable={selectable:?}, first_pcm={first_pcm:?} ({first_pcm_reads} reads), stop={:?}",
+            stop.elapsed()
+        );
+        let repeat = Instant::now();
+        input(&mut player, &mut volume, &mut ui, Event::Back);
+        input(&mut player, &mut volume, &mut ui, Event::Select);
+        assert_eq!(player.title(&ui), "ONE.WAV");
+        assert_eq!(reads.get(), before_stop);
+        eprintln!("repeat entry {:?}, zero reads", repeat.elapsed());
+        costs.push(reads.get());
+    }
+    assert_eq!(costs[0], costs[1]);
+}
+
+#[test]
+fn pages_beyond_64_and_folders_survive_catalog_capacity() {
+    let (reads, removed) = (Cell::new(0), Cell::new(false));
+    let mut disk = Disk::new(&reads, &removed);
+    disk.root(78, 2);
+    let mut volume = Fat32::mount(&mut disk).unwrap();
+    let mut player = Player::EMPTY;
+    let mut ui = Ui::standalone();
+    player.mount(&volume, &mut ui);
+    input(&mut player, &mut volume, &mut ui, Event::Select);
+    for page in 0..10u16 {
+        // When the catalog has used the shared cursor, the folder resumes
+        // by replaying the earlier slots cooperatively.
+        for _ in 0..(usize::from(page + 1) * PAGE_ENTRIES * 2 + 4) {
+            let before = reads.get();
+            player.poll_background(&mut volume, &mut ui).unwrap();
+            assert!(reads.get() - before <= 1);
+        }
+        assert_eq!(player.folder_page(), Some(page));
+        if page != 0 {
+            assert_eq!(
+                player.title(&ui),
+                format!("F{:07}.WAV", usize::from(page) * PAGE_ENTRIES)
+            );
+        }
+        if page < 9 {
+            input(&mut player, &mut volume, &mut ui, Event::Rotate(99));
+            input(&mut player, &mut volume, &mut ui, Event::Next);
+        }
+    }
+    let start = Instant::now();
+    let before = reads.get();
+    until(&mut player, &mut volume, &mut ui, &reads, |p| {
+        p.index_progress().full
+    });
+    assert_eq!(player.index_progress().tracks, INDEX_TRACKS);
+    eprintln!(
+        "capacity reached in {:?}, {} sector reads after page traversal",
+        start.elapsed(),
+        reads.get() - before
+    );
+    input(&mut player, &mut volume, &mut ui, Event::Previous);
+    assert_eq!(player.folder_page(), Some(8));
+    for _ in 0..150 {
+        player.poll_background(&mut volume, &mut ui).unwrap();
+    }
+    assert_eq!(player.title(&ui), "F0000064.WAV");
+    input(&mut player, &mut volume, &mut ui, Event::Select);
+    prime(&mut player, &mut volume, &mut ui, &reads);
+    let mut frame = [[0; 2]];
+    assert_eq!(
+        player.refill(&mut volume, &mut ui, &mut frame).unwrap(),
+        Refill::Frames {
+            count: 1,
+            last: false
+        }
+    );
+}
+
+#[test]
+fn metadata_order_alias_browsing_pause_skip_and_automatic_advance() {
+    let (reads, removed) = (Cell::new(0), Cell::new(false));
+    let mut disk = Disk::new(&reads, &removed);
+    let second = disk.wave(91, 480, "Duplicate", "Solo A", "Compilation", 2);
+    let first = disk.wave(92, 480, "Duplicate", "Solo B", "Compilation", 1);
+    let unrelated = disk.wave(93, 480, "Elsewhere", "Solo C", "Different Artist", 1);
+    disk.dir_entry(2, 0, b"TWO     WAV", 91, second);
+    disk.dir_entry(2, 1, b"OTHER      ", 50, 0);
+    disk.dir_entry(2, 2, b"ONE     WAV", 92, first);
+    disk.dir_entry(50, 0, b"THREE   WAV", 93, unrelated);
+    disk.link(50, 0x0fff_ffff);
+    let mut volume = Fat32::mount(&mut disk).unwrap();
+    let mut player = Player::EMPTY;
+    let mut ui = Ui::standalone();
+    player.mount(&volume, &mut ui);
+    let scan = Instant::now();
+    until(&mut player, &mut volume, &mut ui, &reads, |p| {
+        p.index_progress().complete
+    });
+    assert_eq!(player.index_progress().tracks, 3);
+    eprintln!(
+        "complete three-track scan in {:?}, {} reads including mount",
+        scan.elapsed(),
+        reads.get()
+    );
+
+    input(&mut player, &mut volume, &mut ui, Event::Rotate(1));
+    input(&mut player, &mut volume, &mut ui, Event::Select);
+    assert_eq!(player.title(&ui), "Compilation");
+    input(&mut player, &mut volume, &mut ui, Event::Select);
+    assert_eq!(player.title(&ui), "Same Album");
+    assert_eq!(player.subtitle(&ui), "Compilation");
+    input(&mut player, &mut volume, &mut ui, Event::Select);
+    assert_eq!(player.title(&ui), "Duplicate");
+    input(&mut player, &mut volume, &mut ui, Event::Select);
+    prime(&mut player, &mut volume, &mut ui, &reads);
+    input(&mut player, &mut volume, &mut ui, Event::Play);
+    assert_eq!(ui.transport(), Some(Transport::Paused));
+    let mut frames = [[-1; 2]; BUFFER_FRAMES];
+    let before = reads.get();
+    assert_eq!(
+        player.refill(&mut volume, &mut ui, &mut frames).unwrap(),
+        Refill::Pending
+    );
+    assert_eq!(frames, [[0; 2]; BUFFER_FRAMES]);
+    assert_eq!(
+        player.poll_background(&mut volume, &mut ui).unwrap(),
+        Background::Idle
+    );
+    assert_eq!(before, reads.get());
+
+    assert_eq!(
+        input(&mut player, &mut volume, &mut ui, Event::Next),
+        Service::Flush
+    );
+    assert_eq!(ui.music_playing_index(), Some(1));
+    assert_eq!(ui.transport(), Some(Transport::Paused));
+    assert_eq!(
+        input(&mut player, &mut volume, &mut ui, Event::Previous),
+        Service::Flush
+    );
+    assert_eq!(ui.music_playing_index(), Some(0));
+    input(&mut player, &mut volume, &mut ui, Event::Play);
+    prime(&mut player, &mut volume, &mut ui, &reads);
+    assert_eq!(
+        player.refill(&mut volume, &mut ui, &mut frames).unwrap(),
+        Refill::Frames {
+            count: 480,
+            last: true
+        }
+    );
+    assert_eq!(ui.music_playing_index(), Some(0));
+    player.finish(&mut ui);
+    assert_eq!(
+        player.service(Some(&mut volume), &mut ui).unwrap(),
+        Service::Idle
+    );
+    assert_eq!(ui.music_playing_index(), Some(1));
+    prime(&mut player, &mut volume, &mut ui, &reads);
+    assert_eq!(
+        player.refill(&mut volume, &mut ui, &mut frames).unwrap(),
+        Refill::Frames {
+            count: 480,
+            last: true
+        }
+    );
+    assert_eq!(frames[0], [2457, -2457]);
+    player.finish(&mut ui);
+    assert_eq!(
+        player.service(Some(&mut volume), &mut ui).unwrap(),
+        Service::Flush
+    );
+    assert_eq!(ui.transport(), None);
+    assert_eq!(ui.music_index(), 1);
+
+    // The catalog file cursor has reached EOF. Starting that same track
+    // again must rewind to the header without a directory lookup.
+    let before = reads.get();
+    assert_eq!(
+        input(&mut player, &mut volume, &mut ui, Event::Select),
+        Service::Flush
+    );
+    assert_eq!(reads.get(), before);
+    prime(&mut player, &mut volume, &mut ui, &reads);
+    assert_eq!(
+        player.refill(&mut volume, &mut ui, &mut frames).unwrap(),
+        Refill::Frames {
+            count: 480,
+            last: true
+        }
+    );
+    assert_eq!(frames[479], [2457, -2457]);
+}
+
+#[derive(Default)]
+struct Wire {
+    active: bool,
+    blocks: usize,
+}
+
+impl MockDma for &mut Wire {
+    type Error = std::convert::Infallible;
+
+    fn submit(&mut self, slots: &SlotBuffer, words: usize) -> Result<(), Self::Error> {
+        assert!(!self.active);
+        assert_eq!(words, 2 * BUFFER_FRAMES);
+        if self.blocks == 0 {
+            assert!(slots[0][0] < slots[479][0]);
+        } else {
+            assert_eq!(slots[0], [2457u32 << 16, (-2457i32 as u32) << 16]);
+        }
+        self.active = true;
+        self.blocks += 1;
+        Ok(())
+    }
+
+    fn complete(&mut self) -> Result<bool, Self::Error> {
+        assert!(self.active);
+        self.active = false;
+        Ok(true)
+    }
+
+    fn halt(&mut self) {
+        self.active = false;
+    }
+}
+
+#[test]
+fn sustained_fragmented_stream_with_objective_four_buffers() {
+    let (reads, removed) = (Cell::new(0), Cell::new(false));
+    let mut disk = Disk::new(&reads, &removed);
+    disk.root(1, WAV_FRAMES);
+    let mut volume = Fat32::mount(&mut disk).unwrap();
+    let mut player = Player::EMPTY;
+    let mut ui = Ui::standalone();
+    player.mount(&volume, &mut ui);
+    input(&mut player, &mut volume, &mut ui, Event::Select);
+    player.poll_background(&mut volume, &mut ui).unwrap();
+    input(&mut player, &mut volume, &mut ui, Event::Select);
+    prime(&mut player, &mut volume, &mut ui, &reads);
+
+    let mut buffers = Buffers::EMPTY;
+    let mut wire = Wire::default();
+    let mut tx = Tx::new(&mut wire, &mut buffers);
+    assert!(tx.start());
+    let mut max_refill_time = std::time::Duration::default();
+    let mut max_refill_reads = 0;
+    for block in 0..310 {
+        let start = Instant::now();
+        let before = reads.get();
+        assert!(
+            tx.try_refill(|pcm| {
+                let result = player.refill(&mut volume, &mut ui, pcm)?;
+                assert_eq!(
+                    result,
+                    Refill::Frames {
+                        count: BUFFER_FRAMES,
+                        last: block == 309
+                    }
+                );
+                Ok::<_, echolab_board::library::Error<()>>(BUFFER_FRAMES)
+            })
+            .unwrap()
+        );
+        max_refill_time = max_refill_time.max(start.elapsed());
+        max_refill_reads = max_refill_reads.max(reads.get() - before);
+        assert_eq!(
+            player.poll_background(&mut volume, &mut ui).unwrap(),
+            Background::Idle
+        );
+        assert_eq!(tx.service().unwrap(), Progress::Submitted);
+    }
+    tx.stop();
+    assert_eq!(tx.service().unwrap(), Progress::Idle);
+    assert_eq!(wire.blocks, 310);
+    player.finish(&mut ui);
+    assert_eq!(
+        player.service(Some(&mut volume), &mut ui).unwrap(),
+        Service::Flush
+    );
+    assert!(max_refill_reads <= 20);
+    let player_bytes = size_of::<Player>();
+    assert!(player_bytes <= 18 * 1024, "{player_bytes} bytes");
+    eprintln!(
+        "310 blocks, no underflows, max refill {max_refill_reads} reads or {max_refill_time:?} on host, player {player_bytes} B plus {} B for objective 4 buffers",
+        size_of::<Buffers>()
+    );
+}
+
+#[test]
+fn fault_discards_partial_pcm_and_remount_discards_cached_entries() {
+    let (reads, removed) = (Cell::new(0), Cell::new(false));
+    let mut disk = Disk::new(&reads, &removed);
+    disk.root(0, WAV_FRAMES);
+    disk.fault = Some(data(file_cluster(FIRST_WAVE, 1)));
+    let mut player = Player::EMPTY;
+    let mut ui = Ui::standalone();
+    {
+        let mut volume = Fat32::mount(&mut disk).unwrap();
+        player.mount(&volume, &mut ui);
+        input(&mut player, &mut volume, &mut ui, Event::Select);
+        player.poll_background(&mut volume, &mut ui).unwrap();
+        input(&mut player, &mut volume, &mut ui, Event::Play);
+        prime(&mut player, &mut volume, &mut ui, &reads);
+        let mut frames = [[-1; 2]; 120];
+        assert!(player.refill(&mut volume, &mut ui, &mut frames).is_err());
+        assert_eq!(frames, [[0; 2]; 120]);
+        assert_eq!(ui.transport(), None);
+        assert_eq!(player.title(&ui), "");
+        assert_eq!(
+            player.service(Some(&mut volume), &mut ui).unwrap(),
+            Service::Flush
+        );
+    }
+    assert_eq!(
+        player
+            .input::<Disk<'_>>(None, &mut ui, Event::Play)
+            .unwrap(),
+        Service::Remount
+    );
+    let mut replacement = Disk::new(&reads, &removed);
+    let size = replacement.wave(80, 2, "New", "", "", 1);
+    replacement.dir_entry(2, 0, b"NEW     WAV", 80, size);
+    let mut volume = Fat32::mount(&mut replacement).unwrap();
+    player.mount(&volume, &mut ui);
+    input(&mut player, &mut volume, &mut ui, Event::Select);
+    player.poll_background(&mut volume, &mut ui).unwrap();
+    assert_eq!(player.title(&ui), "NEW.WAV");
+    removed.set(true);
+    assert!(player.poll_background(&mut volume, &mut ui).is_err());
+    assert_eq!(player.removed(&mut ui, Directory::Missing), Service::Flush);
+    assert_eq!(player.title(&ui), "");
+}
+
+#[test]
+fn cached_folder_cursor_identity_and_volume_survive_browsing() {
+    let (reads, removed) = (Cell::new(0), Cell::new(false));
+    let mut disk = Disk::new(&reads, &removed);
+    disk.root(0, 4 * BUFFER_FRAMES);
+    disk.dir_entry(2, 1, b"ALBUM      ", 50, 0);
+    disk.link(50, 0x0fff_ffff);
+    let mut volume = Fat32::mount(&mut disk).unwrap();
+    let mut player = Player::EMPTY;
+    let mut ui = Ui::standalone();
+    player.mount(&volume, &mut ui);
+    input(&mut player, &mut volume, &mut ui, Event::Select);
+    player.poll_background(&mut volume, &mut ui).unwrap();
+    assert_eq!(player.title(&ui), "ONE.WAV");
+    player.poll_background(&mut volume, &mut ui).unwrap();
+    assert_eq!(player.title(&ui), "ONE.WAV");
+    assert_eq!(ui.music_index(), 1);
+    input(&mut player, &mut volume, &mut ui, Event::Select);
+    prime(&mut player, &mut volume, &mut ui, &reads);
+    let mut frames = [[0; 2]; BUFFER_FRAMES];
+    player.refill(&mut volume, &mut ui, &mut frames).unwrap();
+    input(&mut player, &mut volume, &mut ui, Event::Select);
+    input(&mut player, &mut volume, &mut ui, Event::Rotate(-1));
+    assert_eq!(player.title(&ui), "ALBUM");
+    assert_eq!(ui.music_volume(), 15);
+    input(&mut player, &mut volume, &mut ui, Event::Play);
+    assert!(ui.music_now_playing());
+    input(&mut player, &mut volume, &mut ui, Event::Rotate(1000));
+    assert_eq!(ui.music_volume(), 100);
+    player.refill(&mut volume, &mut ui, &mut frames).unwrap();
+    assert!(frames[0][0] > 2457 && frames[0][0] < 2600);
+    assert_eq!(frames[479], [16384, -16384]);
+    input(&mut player, &mut volume, &mut ui, Event::Rotate(-1000));
+    assert_eq!(ui.music_volume(), 0);
+    player.refill(&mut volume, &mut ui, &mut frames).unwrap();
+    assert!(frames[0][0] > 16_200 && frames[0][0] < 16_384);
+    assert_eq!(frames[479], [0, 0]);
+    input(&mut player, &mut volume, &mut ui, Event::Back);
+    assert_eq!(player.title(&ui), "ONE.WAV");
+    assert_eq!(ui.music_index(), 1);
+}
+
+#[test]
+fn deep_requested_folder_and_catalog_resume_without_rereading_audio() {
+    let (reads, removed) = (Cell::new(0), Cell::new(false));
+    let mut disk = Disk::new(&reads, &removed);
+    let size = disk.wave(90, 2, "Deep", "Artist", "Artist", 1);
+    disk.dir_entry(2, 0, b"FOLDER     ", 50, 0);
+    for depth in 0..8u32 {
+        let parent = 50 + depth;
+        disk.link(parent, 0x0fff_ffff);
+        if depth == 7 {
+            disk.dir_entry(parent, 0, b"DEEP    WAV", 90, size);
+        } else {
+            disk.dir_entry(parent, 0, b"FOLDER     ", parent + 1, 0);
+        }
+    }
+    let mut volume = Fat32::mount(&mut disk).unwrap();
+    let mut player = Player::EMPTY;
+    let mut ui = Ui::standalone();
+    let start = Instant::now();
+    player.mount(&volume, &mut ui);
+    for _ in 0..9 {
+        input(&mut player, &mut volume, &mut ui, Event::Select);
+        player.poll_background(&mut volume, &mut ui).unwrap();
+    }
+    assert_eq!(player.title(&ui), "DEEP.WAV");
+    assert_eq!(reads.get(), 10);
+    eprintln!(
+        "eight-deep folder selectable in {:?}, {} reads including mount",
+        start.elapsed(),
+        reads.get()
+    );
+    until(&mut player, &mut volume, &mut ui, &reads, |p| {
+        p.index_progress().complete
+    });
+    assert_eq!(player.index_progress().folders, 9);
+    assert_eq!(player.index_progress().tracks, 1);
+    for _ in 0..8 {
+        input(&mut player, &mut volume, &mut ui, Event::Back);
+        player.poll_background(&mut volume, &mut ui).unwrap();
+    }
+    assert_eq!(player.title(&ui), "FOLDER");
+}

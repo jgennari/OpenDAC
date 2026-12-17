@@ -473,7 +473,13 @@ fn dropping_a_folder_stops_signal_and_focus_loss_releases_paused_music() {
     assert!(!active.get());
     assert!(input.pressed.is_none());
     assert!(input.instrument.ui.music_selected());
-    assert_eq!(input.instrument.library.name(0), "sample.wav");
+    input.instrument.settle_library();
+    input.instrument.input(Event::Select);
+    input.instrument.settle_library();
+    assert_eq!(
+        input.instrument.library.title(&input.instrument.ui),
+        "sample.wav"
+    );
     for state in [State::Playing, State::Paused] {
         key(
             &mut input,

@@ -357,6 +357,7 @@ pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
         }
         #[cfg(any(feature = "bench-test", test))]
         Page::Tool(Tool::Bench) => bench(frame, ui),
+        Page::Tool(Tool::Music) if ui.music.standalone.is_some() => music(frame, ui, ""),
         Page::Tool(Tool::Music) => {
             header(frame, b"MUSIC");
             frame.text(MARGIN, 12, b"NO LIBRARY", 1, true);
@@ -503,6 +504,10 @@ fn home(frame: &mut Framebuffer, ui: &Ui) {
 pub(super) fn music(frame: &mut Framebuffer, ui: &Ui, name: &str) {
     frame.bytes.fill(0);
     let m = &ui.music;
+    if let Some(browser) = &m.standalone {
+        standalone_music(frame, ui, browser, name);
+        return;
+    }
     let title: &[u8] = match m.now {
         None => b"LIBRARY",
         Some(Transport::Ready) => b"READY",
@@ -573,6 +578,88 @@ pub(super) fn music(frame: &mut Framebuffer, ui: &Ui, name: &str) {
             _ => b"CLICK PLAY",
         },
     );
+}
+
+fn standalone_music(frame: &mut Framebuffer, ui: &Ui, browser: &super::music::Browser, name: &str) {
+    let music = &ui.music;
+    if browser.now_playing {
+        let title: &[u8] = match music.now {
+            Some(Transport::Playing) => b"NOW PLAYING",
+            Some(Transport::Paused) => b"PAUSED",
+            Some(Transport::Failed) => b"AUDIO ERROR",
+            _ => b"READY",
+        };
+        header(frame, title);
+        frame.right_text(0, b"VOL");
+        let (stem, _) = standalone_track_label(name);
+        label(frame, MARGIN, 12, stem, 20);
+        if browser.volume_ms != 0 {
+            let mut buffer = [0; 3];
+            let x = frame.text(MARGIN, FOOTER_Y, b"VOL ", 1, true);
+            let x = frame.text(
+                x,
+                FOOTER_Y,
+                decimal(u32::from(ui.music_volume()), &mut buffer),
+                1,
+                true,
+            );
+            frame.text(x, FOOTER_Y, b"%", 1, true);
+        } else {
+            frame.text(MARGIN, FOOTER_Y, b"CLICK BROWSE", 1, true);
+        }
+        frame.right_text(FOOTER_Y, b"HOLD STOP");
+        return;
+    }
+    header(frame, b"LIBRARY");
+    frame.right_text(0, b"SCROLL");
+    let card_message = |directory| -> &[u8] {
+        match directory {
+            Directory::Missing => b"NO CARD",
+            Directory::Unreadable => b"CANNOT READ",
+            Directory::TooLarge => b"TOO LARGE",
+            Directory::Loaded { .. } => b"CARD READY",
+        }
+    };
+    if browser.root {
+        let option = super::LibraryView::ALL
+            .get(browser.root_index)
+            .map_or(&b"RETRY"[..], |view| view.label());
+        frame.text(MARGIN, 12, option, 1, true);
+        if matches!(browser.card, Directory::Loaded { .. }) {
+            frame.text(MARGIN, FOOTER_Y, card_message(browser.card), 1, true);
+        } else {
+            frame.right_text(12, card_message(browser.card));
+            frame.text(MARGIN, FOOTER_Y, b"PLAY RETRY", 1, true);
+        }
+    } else if music.directory.len() == 0 {
+        let message = match music.directory {
+            Directory::Loaded { .. } => &b"EMPTY LIST"[..],
+            directory => card_message(directory),
+        };
+        frame.text(MARGIN, 12, message, 1, true);
+        frame.text(MARGIN, FOOTER_Y, b"CLICK RETRY", 1, true);
+    } else {
+        let folder = music.index < music.directory.folders();
+        let (stem, ext) = if folder {
+            (name, "GROUP")
+        } else {
+            standalone_track_label(name)
+        };
+        label(frame, MARGIN, 12, stem, 20);
+        label(frame, MARGIN, FOOTER_Y, ext, 6);
+    }
+    frame.right_text(FOOTER_Y, b"HOLD BACK");
+}
+
+fn standalone_track_label(name: &str) -> (&str, &str) {
+    name.rsplit_once('.')
+        .filter(|&(stem, ext)| {
+            !stem.is_empty()
+                && ["wav", "flac", "mp3"]
+                    .iter()
+                    .any(|format| ext.eq_ignore_ascii_case(format))
+        })
+        .unwrap_or((name, "TRACK"))
 }
 
 fn label(frame: &mut Framebuffer, x: usize, y: usize, text: &str, limit: usize) {
@@ -816,6 +903,7 @@ const fn glyph_rows(character: u8) -> [u8; 7] {
         b'Y' => [17, 17, 10, 4, 4, 4, 4],
         b'Z' => [31, 1, 2, 4, 8, 16, 31],
         b'z' => [0, 0, 31, 2, 4, 8, 31],
+        b'%' => [25, 26, 2, 4, 8, 11, 19],
         b'#' => [10, 10, 31, 10, 31, 10, 10],
         _ => [0; 7],
     }
@@ -872,4 +960,16 @@ fn rotation_maps_every_pixel_to_its_opposite_and_back() {
     }
     frame.rotate_180();
     assert_eq!(frame, original);
+}
+
+#[test]
+fn standalone_track_labels_preserve_dots_in_metadata_titles() {
+    assert_eq!(
+        standalone_track_label("Mr. Blue Sky"),
+        ("Mr. Blue Sky", "TRACK")
+    );
+    assert_eq!(
+        standalone_track_label("Mr. Blue Sky.WaV"),
+        ("Mr. Blue Sky", "WaV")
+    );
 }

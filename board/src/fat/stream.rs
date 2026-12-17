@@ -1,0 +1,148 @@
+//! Detached, bounded file access for the browser scheduler.
+
+use super::{BlockDevice, Entry, Error, Fat32, ReadAt};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileStep {
+    /// Advanced chain traversal. Poll again with the same offset.
+    Pending,
+    /// Copied a prefix within one sector. Zero indicates EOF or an empty buffer.
+    Read(usize),
+}
+
+/// A file position tied to the mount that supplied its entry.
+pub struct FileCursor {
+    first: u32,
+    size: u32,
+    expected: u32,
+    cluster: u32,
+    ordinal: u32,
+    // The hare runs twice as far as the read position until it proves the
+    // full chain. Floyd detects any cycle before a repeated cluster is read.
+    hare: Option<u32>,
+    hare_ordinal: u32,
+}
+
+impl FileCursor {
+    pub fn byte_len(&self) -> u64 {
+        u64::from(self.size)
+    }
+}
+
+/// Temporary synchronous ReadAt adapter. Each call can walk multiple links
+/// to reach its offset. Use poll_file for a strict sector budget.
+pub struct BoundFile<'v, 'a, 'c, D> {
+    volume: &'v mut Fat32<'a, D>,
+    cursor: &'c mut FileCursor,
+}
+
+impl<'a, D: BlockDevice> Fat32<'a, D> {
+    /// Prepare a selected file without lookup or an exhaustive chain walk.
+    pub fn file_cursor(&self, entry: Entry) -> Result<FileCursor, Error<D::Error>> {
+        if entry.is_dir() {
+            return Err(Error::IsDirectory);
+        }
+        let expected = entry.size.div_ceil(self.layout.sectors_per_cluster * 512);
+        if expected == 0 {
+            if entry.first != 0 {
+                return Err(Error::ChainLength);
+            }
+        } else {
+            if expected > self.layout.clusters {
+                return Err(Error::ChainLength);
+            }
+            self.layout.check(entry.first)?;
+        }
+        Ok(FileCursor {
+            first: entry.first,
+            size: entry.size,
+            expected,
+            cluster: entry.first,
+            ordinal: 0,
+            hare: (expected != 0).then_some(entry.first),
+            hare_ordinal: 0,
+        })
+    }
+
+    pub fn bind_file<'v, 'c>(&'v mut self, cursor: &'c mut FileCursor) -> BoundFile<'v, 'a, 'c, D> {
+        BoundFile {
+            volume: self,
+            cursor,
+        }
+    }
+
+    /// Read within one sector or advance one FAT link. A failed transfer
+    /// leaves that link or sector available to retry on the same medium.
+    pub fn poll_file(
+        &mut self,
+        cursor: &mut FileCursor,
+        offset: u64,
+        dst: &mut [u8],
+    ) -> Result<FileStep, Error<D::Error>> {
+        self.check_media()?;
+        if dst.is_empty() || offset >= cursor.byte_len() {
+            return Ok(FileStep::Read(0));
+        }
+        let spc = self.layout.sectors_per_cluster;
+        let sector = offset as u32 / 512;
+        let target = sector / spc;
+        if target < cursor.ordinal {
+            cursor.cluster = cursor.first;
+            cursor.ordinal = 0;
+            if cursor.hare.is_some() {
+                cursor.hare = Some(cursor.first);
+                cursor.hare_ordinal = 0;
+            }
+        }
+
+        let advance = cursor.ordinal < target;
+        let required = if advance { 2 * (cursor.ordinal + 1) } else { 1 };
+        if let Some(hare) = cursor.hare
+            && cursor.hare_ordinal < required
+        {
+            let next = self.next(hare)?;
+            let ordinal = cursor.hare_ordinal + 1;
+            if next.is_none() != (ordinal == cursor.expected) {
+                return Err(Error::ChainLength);
+            }
+            cursor.hare = next;
+            cursor.hare_ordinal = ordinal;
+            return Ok(FileStep::Pending);
+        }
+        if advance {
+            let next = self.next(cursor.cluster)?.ok_or(Error::ChainLength)?;
+            if cursor.hare == Some(next) {
+                return Err(Error::Cycle);
+            }
+            cursor.cluster = next;
+            cursor.ordinal += 1;
+            return Ok(FileStep::Pending);
+        }
+
+        let lba = self.layout.lba(cursor.cluster, sector % spc)?;
+        let data = self.load_sector(lba)?;
+        let start = offset as usize % 512;
+        let count = dst
+            .len()
+            .min(512 - start)
+            .min((cursor.byte_len() - offset) as usize);
+        dst[..count].copy_from_slice(&data[start..start + count]);
+        Ok(FileStep::Read(count))
+    }
+}
+
+impl<D: BlockDevice> ReadAt for BoundFile<'_, '_, '_, D> {
+    type Error = Error<D::Error>;
+
+    fn byte_len(&self) -> u64 {
+        self.cursor.byte_len()
+    }
+
+    fn read_at(&mut self, offset: u64, dst: &mut [u8]) -> Result<usize, Self::Error> {
+        loop {
+            if let FileStep::Read(n) = self.volume.poll_file(self.cursor, offset, dst)? {
+                return Ok(n);
+            }
+        }
+    }
+}

@@ -1,6 +1,6 @@
 //! Desktop audio interfaces for the simulator.
 mod music_audio;
-pub use music_audio::MusicAudio;
+pub use music_audio::{MusicAudio, PreparedMusic};
 #[cfg(target_os = "macos")]
 mod queue;
 #[cfg(target_os = "macos")]

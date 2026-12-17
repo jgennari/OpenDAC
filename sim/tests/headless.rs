@@ -38,7 +38,7 @@ fn headless_export_and_legacy_play_are_equivalent() {
     let run = |actions: &[&str]| {
         let output = Command::new(env!("CARGO_BIN_EXE_echolab-sim"))
             .current_dir(&dir)
-            .args(["--oled", "frame.png"])
+            .args(["--diagnostics", "--oled", "frame.png"])
             .args(actions)
             .output()
             .unwrap();
@@ -104,8 +104,14 @@ fn snapshot_starts_wheel_left_and_rotation_moves_the_red_wheel() {
     fs::create_dir(&dir).unwrap();
     for rotated in [false, true] {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_echolab-sim"));
-        cmd.current_dir(&dir)
-            .args(["--snapshot", "panel.png", "4", "select", "1"]);
+        cmd.current_dir(&dir).args([
+            "--diagnostics",
+            "--snapshot",
+            "panel.png",
+            "4",
+            "select",
+            "1",
+        ]);
         if rotated {
             cmd.arg("rotate");
         }
@@ -167,4 +173,35 @@ fn bench_simulates_powered_plans_and_reports_teardown_faults() {
     let (ok, output) = simulate(&format!("{spec};ms=25"), &["--shutdown-timeout"]);
     assert!(!ok, "{output}");
     assert!(!output.contains(r#""run_id":9"#));
+}
+
+#[test]
+fn headless_boots_into_music_and_browsing_returns_to_the_active_track() {
+    let dir = std::env::temp_dir().join(format!("echolab-headless-music-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("A.wav"), []).unwrap();
+    fs::write(dir.join("B.wav"), []).unwrap();
+    let run = |media: bool, actions: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_echolab-sim"));
+        cmd.current_dir(&dir);
+        if media {
+            cmd.args(["--music", "."]);
+        }
+        let output = cmd
+            .args(["--oled", "frame.png"])
+            .args(actions)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        fs::read(dir.join("frame.png")).unwrap()
+    };
+    let startup = run(false, &[]);
+    assert_ne!(startup, run(false, &["back"]));
+    assert_eq!(startup, run(false, &["back", "select"]));
+    assert_ne!(startup, run(true, &[]));
+    let playing = run(true, &["select", "play"]);
+    assert_ne!(playing, run(true, &["select", "play", "select"]));
+    assert_eq!(playing, run(true, &["select", "play", "select", "play"]));
+    assert_ne!(playing, run(true, &["select", "play", "1"]));
+    fs::remove_dir_all(dir).unwrap();
 }

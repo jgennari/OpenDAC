@@ -68,7 +68,7 @@ Keep the original 3A–3F labels for traceability. The remaining work below buil
 
 ### 5. Make Music the default experience — offline components available
 
-The [simulator](docs/music.md) browses filenames. The [board library](docs/board-library.md) can read WAV from a modeled volume. This phase owns the whole journey from power-on to the next album. Start 5A and the scan benchmarks offline during objective 4. Use its measured refill margins, Stop latency and electrical limits for Nano integration.
+**Offline progress.** The [simulator](docs/music.md) now boots into Music. The [board player](docs/board-library.md#standalone-player) exercises browsing, metadata and WAV playback on modeled media. See [integration tests and scan measurements](docs/phase5.md) and the [memory budget](docs/player-budget.md). The installed Phase 4 bench keeps its diagnostic boot path. Standalone SD and output integration, timing and electrical qualification on the Nano remain open.
 
 #### 5A. Boot and controls
 

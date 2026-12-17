@@ -20,16 +20,18 @@ With [Rust and Cargo](https://rustup.rs/) installed, run this from the repositor
 cargo run --locked -p echolab-sim
 ```
 
-**Try a 1 kHz tone.** Start with the Mac volume low. Click the red wheel to open **Sine Tone**, press `]` to jump from 440 Hz to 1 kHz, then press **Space**. Scroll over the wheel to retune. Press **Space** again to stop.
+The simulator starts silently in **Music → Library**, with **Folders** selected. Drop a music folder onto the window, or hold the wheel or press **Esc** at the library root to return to Home with **Music** highlighted.
+
+**Try a 1 kHz tone.** From Home, turn three steps forward from **Music** to **Sine Tone** and click the wheel. Set the Mac volume low, press `]` to jump from 440 Hz to 1 kHz, then press **Space**. Scroll over the wheel to retune. Press **Space** again to stop.
 
 | ![A4 at 440 Hz](docs/screens/pitch.png) | ![Triangle waveform](docs/screens/wave.png) | ![Pink noise](docs/screens/noise.png) | ![Right channel inverted](docs/screens/stereo.png) |
 |:---:|:---:|:---:|:---:|
 | Note to Hz | Waveform | Noise | Stereo Check |
 
 - **Generate a signal.** Choose sine, square, triangle or saw. Compare white, pink and brown noise. Sweep from 20 Hz to 20 kHz in ten seconds, linearly or logarithmically.
-- **Run Bench Test.** Select it with the wheel and press **Space**. The OLED tracks the current signal and progress through a 30-second sequence. Press **Space** again to stop early.
+- **Run Bench Test.** From Home, turn one step forward from **Music** to **Bench Test**, click the wheel, and press **Space**. The OLED tracks the current signal and progress through a 30-second sequence. Press **Space** again to stop early.
 - **Check your speakers.** Send a tone to one side at a time, then compare both channels in phase with the right channel inverted.
-- **Play an album.** Drop a folder of WAV, FLAC or MP3 files onto the window. Turn to browse, click to select, hold to go back. **Space** plays or pauses.
+- **Play an album.** Drop a folder of WAV, FLAC or MP3 files onto the window. Open **Folders** to browse by filename or **Albums** to browse by tags. Click a track to play. In Now Playing, turn the wheel for volume, click to browse, or press **Space** to pause or resume.
 - **Make it yours.** Press **R** to rotate the case. Leave the display on or set a 15, 30 or 60 second timeout.
 
 <details>
@@ -104,6 +106,6 @@ The [playback test](board/README.md#from-the-menu-to-the-audio-buffer) follows a
 
 GitHub Actions uses Rust 1.96.0. Each successful Mac build keeps a simulator ZIP and SHA-256 checksum for 14 days. Pushing a tag such as `v0.1.0` publishes those files as a GitHub Release once both jobs pass. Firmware images stay out of the downloads.
 
-Run `./scripts/readme.sh` to reproduce the simulator capture and OLED screens above.
+The captures above use the original diagnostic menu order. Use `--diagnostics` before `--snapshot` or `--oled` when running the legacy action sequences from `scripts/readme.sh`.
 
 See [engineering checks and coverage](docs/quality.md) for the measured gaps, local commands and on-demand GitHub report.

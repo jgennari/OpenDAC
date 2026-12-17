@@ -56,6 +56,143 @@ fn read_exact<R: ReadAt>(
 const FRAME_BYTES: u32 = 4;
 const MAX_CHUNKS: usize = 128;
 
+fn pcm_format(fmt: &[u8; 18]) -> bool {
+    fmt[..4] == [1, 0, 2, 0]
+        && fmt[4..8] == SAMPLE_RATE.to_le_bytes()
+        && fmt[8..12] == (SAMPLE_RATE * FRAME_BYTES).to_le_bytes()
+        && fmt[12..] == [4, 0, 16, 0, 0, 0]
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct PcmRange {
+    pub offset: u64,
+    pub frames: u32,
+}
+
+#[derive(Clone, Copy)]
+enum HeaderKind {
+    Riff,
+    Chunk,
+    Format(u8),
+}
+
+/// Foreground playback only needs the leading format and data chunks. This
+/// scanner yields after each source call and leaves trailing tags to indexing.
+pub(crate) struct Header {
+    kind: HeaderKind,
+    offset: u64,
+    next: u64,
+    end: u64,
+    bytes: [u8; 18],
+    filled: usize,
+    chunks: usize,
+    format: bool,
+}
+
+impl Header {
+    const MAX_HEADER_OFFSET: u64 = 64 * 1024;
+
+    pub const fn new() -> Self {
+        Self {
+            kind: HeaderKind::Riff,
+            offset: 0,
+            next: 0,
+            end: 0,
+            bytes: [0; 18],
+            filled: 0,
+            chunks: 0,
+            format: false,
+        }
+    }
+
+    pub fn poll<E>(
+        &mut self,
+        file_len: u64,
+        read: impl FnOnce(u64, &mut [u8]) -> Result<Option<usize>, E>,
+    ) -> Result<Option<PcmRange>, Error<E>> {
+        let size = match self.kind {
+            HeaderKind::Riff => 12,
+            HeaderKind::Chunk => 8,
+            HeaderKind::Format(n) => usize::from(n),
+        };
+        let pos = self.offset + self.filled as u64;
+        if self.offset > Self::MAX_HEADER_OFFSET
+            || (matches!(self.kind, HeaderKind::Chunk) && self.chunks == MAX_CHUNKS)
+        {
+            return Err(Error::TooManyChunks);
+        }
+        if self.offset + size as u64 > file_len {
+            return Err(Error::Truncated);
+        }
+        if matches!(self.kind, HeaderKind::Chunk) && self.offset + 8 > self.end {
+            return Err(Error::InvalidRiff);
+        }
+        let Some(n) = read(pos, &mut self.bytes[self.filled..size]).map_err(Error::Source)? else {
+            return Ok(None);
+        };
+        if n == 0 {
+            return Err(Error::Truncated);
+        }
+        if n > size - self.filled {
+            return Err(Error::InvalidReadCount);
+        }
+        self.filled += n;
+        if self.filled < size {
+            return Ok(None);
+        }
+        let bytes = self.bytes;
+        self.bytes = [0; 18];
+        self.filled = 0;
+        match self.kind {
+            HeaderKind::Riff => {
+                if &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+                    return Err(Error::InvalidRiff);
+                }
+                self.end = 8 + u64::from(u32::from_le_bytes(bytes[4..8].try_into().unwrap()));
+                if self.end > file_len {
+                    return Err(Error::Truncated);
+                }
+                self.offset = 12;
+                self.kind = HeaderKind::Chunk;
+            }
+            HeaderKind::Chunk => {
+                let size = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+                let start = self.offset + 8;
+                let end = start + u64::from(size) + u64::from(size & 1);
+                if end > self.end {
+                    return Err(Error::InvalidRiff);
+                }
+                match &bytes[..4] {
+                    b"fmt " if !self.format && matches!(size, 16 | 18) => {
+                        self.kind = HeaderKind::Format(size as u8);
+                        self.offset = start;
+                        self.next = end;
+                    }
+                    b"fmt " if !self.format => return Err(Error::UnsupportedFormat),
+                    b"data" if self.format && size.is_multiple_of(FRAME_BYTES) => {
+                        return Ok(Some(PcmRange {
+                            offset: start,
+                            frames: size / FRAME_BYTES,
+                        }));
+                    }
+                    b"fmt " | b"data" => return Err(Error::InvalidRiff),
+                    _ => self.offset = end,
+                }
+                self.chunks += 1;
+            }
+            HeaderKind::Format(_) => {
+                if !pcm_format(&bytes) {
+                    return Err(Error::UnsupportedFormat);
+                }
+                self.format = true;
+                self.offset = self.next;
+                self.kind = HeaderKind::Chunk;
+            }
+        }
+        Ok(None)
+    }
+}
+
 #[derive(Debug)]
 pub struct WavReader<R> {
     source: R,
@@ -108,11 +245,7 @@ impl<R: ReadAt> WavReader<R> {
                     }
                     let mut fmt = [0; 18];
                     read_exact(&mut source, start, &mut fmt[..size as usize])?;
-                    if fmt[..4] != [1, 0, 2, 0]
-                        || fmt[4..8] != SAMPLE_RATE.to_le_bytes()
-                        || fmt[8..12] != (SAMPLE_RATE * FRAME_BYTES).to_le_bytes()
-                        || fmt[12..] != [4, 0, 16, 0, 0, 0]
-                    {
+                    if !pcm_format(&fmt) {
                         return Err(Error::UnsupportedFormat);
                     }
                     have_format = true;
@@ -136,6 +269,21 @@ impl<R: ReadAt> WavReader<R> {
             offset,
             remaining,
         })
+    }
+
+    pub(crate) fn from_range(source: R, range: PcmRange) -> Self {
+        Self {
+            source,
+            offset: range.offset,
+            remaining: range.frames,
+        }
+    }
+
+    pub(crate) fn range(&self) -> PcmRange {
+        PcmRange {
+            offset: self.offset,
+            frames: self.remaining,
+        }
     }
 
     pub fn remaining_frames(&self) -> u32 {

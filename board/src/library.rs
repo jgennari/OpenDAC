@@ -466,3 +466,9 @@ mod tests {
         assert_eq!(ui.transport(), Some(Transport::Failed));
     }
 }
+
+mod player;
+pub use player::{
+    Background, INDEX_TEXT_BYTES, INDEX_TRACKS, IndexProgress, PAGE_ENTRIES, Player, Refill,
+    Service,
+};

@@ -3,6 +3,7 @@
 
 pub mod bench;
 pub mod live;
+pub mod metadata;
 pub mod signal;
 pub mod ui;
 

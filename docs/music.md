@@ -1,49 +1,43 @@
 # Music on the desktop simulator
 
-Drag a folder from Finder onto the open simulator window. Alternatively, run this from the repository root.
+EchoLab opens silently in **Music → Library**, with **Folders** selected. Drag a folder onto the simulator or supply one at launch. Back takes you to Home, where Music reopens the browser at the last selection. The optional `--diagnostics` flag starts at the original Sine Tone menu. The Live and Bench commands retain their entry points.
 
 ```sh
-cargo run --locked -p echolab-sim -- --music "$HOME/Music"
+cargo run --offline --locked -p echolab-sim -- --music "$HOME/Music"
 ```
 
-Both open the folder on the OLED **silently**. Without a folder, EchoLab starts on Sine Tone. Turn six steps forward or two back to **Music** and click the wheel. Drop a folder to replace or refresh the current library. The selection lasts for this session.
+| Screen | Turn the wheel | Click or hold the wheel | Play and rocker |
+|---|---|---|---|
+| Library or folder | Move the highlight | Click to open a group or play a track. Hold to return to the parent cursor. | Play opens the active session or starts the highlighted track. The rocker pages through entries. |
+| Now Playing | Adjust music volume | Click to browse while the track plays. Hold to stop and return to the track. | Play pauses or resumes. The rocker skips within the captured list. |
 
-## Controls
+Use arrow keys for the wheel, Return to click, Esc or Backspace to go Back, Space for Play, and brackets for the rocker. Clicking the playing track from any view brings up Now Playing. Clicking a different track replaces playback. Natural completion advances to the next track and stops at the end of the captured list. The captured order stays fixed as results arrive.
 
-| Action | On the device panel | Keyboard |
-|---|---|---|
-| Browse entries | Scroll over the wheel or drag it vertically | Arrow keys |
-| Open a folder or inspect a track | Click the wheel | Return |
-| Play the highlighted track, pause or resume | Press Play | Space |
-| Previous or next | Press either end of the rocker | `[` or `]` |
-| Back | Hold the wheel for 550 ms | Esc, Backspace or hold Return |
+Music starts at 15% linear gain. The knob changes the target in one-percentage-point steps with a brief OLED value. The native player ramps to that target in 40 ms when starting, resuming, or changing gain. Focus loss and Screen Timeout release music output. The target carries over across tracks, focus changes and screen wake.
 
-The library shows one entry at a time, its position and either **FOLDER** or a format. Click a track to see **READY**. On that screen, clicking the wheel also plays, pauses or resumes. **PAUSED** retains the playback position. The wheel stays on the current track until you go Back.
+## Scanning and formats
 
-In the browser, Previous and Next step through the list. On the track screen they wrap through tracks in the current folder, skipping subfolders. Switching while playing starts the new track. Switching while paused leaves the new track ready and silent. When a track ends, **FINISHED** stays on screen until you replay it or navigate away.
+- Folders publishes sorted batches of up to 32 inspected entries. It lists folders first and keeps the highlighted path as entries arrive. A directory can contain up to 4,096 inspected entries. Larger folders expose the bounded first results. Hidden entries and symlinks are skipped. A root monitor detects disappearance and remount, cancels stale work, and releases playback.
+- The background index publishes partial Artists, Albums and All Tracks lists. **Artists** uses the effective album artist, and albums group by title and album artist. Tracks within an album sort by disc, track number, then title. Duplicate titles carry relative path labels, subject to OLED truncation.
+- The index recognizes bounded WAV RIFF INFO tags. Missing, unreadable or malformed tags and FLAC/MP3 use filename, Unknown Artist and Unknown Album fallbacks. The in-memory index covers up to 2,048 tracks, 65,535 bytes of interned text and 32,768 inspected entries, whichever limit arrives first. Folders remains usable when the metadata index reaches capacity. Folder and indexing progress is shown in the desktop window title. Drop the folder again to refresh its index after editing files in place.
+- On macOS, Symphonia decodes WAV, FLAC or MP3 into complete PCM on a worker before AVAudioPlayer starts. Source files are capped at 64 MiB and decoded PCM at 128 MiB. Playback supports mono and stereo input from 8–192 kHz. Stop or track replacement cancels preparation and discards its result. Filesystem reads already in progress may finish before cancellation is observed. Native player creation runs on the event thread. Other desktop systems support browsing and silent previews.
 
-Back from a track stops playback and returns to its entry. Back from a subfolder restores the parent cursor. Back at the root returns home. Replacing the folder, losing window focus, closing the window or reaching Screen Timeout stops playback and discards the paused position. Timeout defaults to Always On. After blanking, the first input only wakes the display.
+## Offline validation
 
-## Files and limits
-
-- EchoLab reads one directory at a time, with folders first, then regular WAV, FLAC and MP3 files sorted by name without regard to case. It skips hidden dot entries and symbolic links inside the folder. The scan limit is 4,096 entries per directory, including skipped entries. Choose a smaller subfolder if the OLED says **FOLDER TOO LARGE**.
-- The OLED uses the filename, without tags or cover art. It abbreviates long names, uppercases Latin letters and uses `?` for unsupported characters. Paths on disk stay unchanged.
-- On macOS, Symphonia decodes the complete track into 16-bit PCM before AVAudioPlayer starts. Opening a large track can delay input. Limits are 64 MiB per source file and 128 MiB of decoded PCM, mono or stereo at 8–192 kHz. Playback uses a player volume of 0.25. Set the Mac volume low before pressing Play.
-- A missing, corrupt, unsupported or oversized track can show **AUDIO ERROR**. Click to retry or choose another track. The terminal gives details. Other desktop systems support browsing with playback unavailable.
-
-## Silent checks
-
-For a folder containing two supported tracks and no subfolders, these commands show the browser, the second track paused and the first track after wrapping forward.
+These commands open a mounted folder's browser and render a paused track. Headless Music previews check file availability and simulate transport without opening audio output.
 
 ```sh
-cargo run --locked -p echolab-sim -- --music "$album" --oled /tmp/library.png
-cargo run --locked -p echolab-sim -- --music "$album" --snapshot /tmp/paused.png play next play
-cargo run --locked -p echolab-sim -- --music "$album" --oled /tmp/wrapped.png play next next
-cargo test --locked -p echolab -p echolab-sim
+cargo run --offline --locked -p echolab-sim -- --music "$album" --oled /tmp/library.png select
+cargo run --offline --locked -p echolab-sim -- --music "$album" --oled /tmp/paused.png select play play
+cargo test --offline --locked -p echolab -p echolab-sim --lib --bins --test headless
+cargo test --offline --locked -p echolab-sim --bin echolab-sim offline_scan_timing -- --ignored --nocapture
 ```
 
-Set `album` to the folder path first. Headless Music uses the real directory listing and a simulated transport. It checks file presence and never decodes or opens an audio device. Outside Music, headless `play` keeps its legacy WAV export behavior. macOS library tests decode generated WAV, FLAC and MP3 fixtures in memory.
+One macOS debug run used 24 and 1,800 root WAV-name fixtures, plus 35 tracks in a chain of nested folders. The files deliberately use empty payloads for scan and transport timing.
 
-## Hardware scope
+| Root tracks | Browser setup | First selectable track | Silent Play command | Full scan | Worst scan poll and input | Silent Stop | First result on re-entry |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 24 | 0.25 ms | 12.15 ms | 0.07 ms | 28.06 ms | 0.57 ms | 0.01 ms | 7.95 ms |
+| 1,800 | 0.03 ms | 9.64 ms | 0.04 ms | 821.57 ms | 13.46 ms | 1.12 ms | 8.13 ms |
 
-The shared `no_std` UI owns the wheel navigation, transport requests and OLED layout. A host supplies folder counts, the current filename through `render_with_title`, and playback results. The desktop owns filesystem access, decoding and output. A future board port needs storage, a decoder sized for available memory and an audio driver. The offline board build has no music library or hardware playback.
+These timings cover the host browser, scan workers, and silent transport commands. File fragmentation, peak RAM, time to first PCM, native output latency, underruns, and identical-media stock comparison remain unmeasured. The simulator leaves Nano streaming and hardware verification to the board integration.

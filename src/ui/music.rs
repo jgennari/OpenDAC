@@ -56,6 +56,7 @@ pub(super) struct Music {
     pub now: Option<Transport>,
     pub nested: bool,
     pending: Option<MusicCommand>,
+    pub standalone: Option<Browser>,
 }
 
 impl Ui {
@@ -66,11 +67,15 @@ impl Ui {
         self.feedback = None;
         self.home_index = Tool::Music as usize;
         self.page = Page::Tool(Tool::Music);
+        self.music = Music::default();
         self.set_directory(directory, false, 0);
     }
 
     /// Supply the result of Enter or Up, including errors and the restored cursor.
     pub fn set_directory(&mut self, directory: Directory, nested: bool, index: usize) {
+        if let Some(browser) = &self.music.standalone {
+            return self.set_music_directory(directory, nested, index, browser.list);
+        }
         self.music = Music {
             directory,
             nested,
@@ -87,13 +92,16 @@ impl Ui {
         self.music.index
     }
 
-    /// None while browsing. The host reports completion or failure with music_status.
+    /// The playback session, including while browsing in standalone mode.
     pub fn transport(&self) -> Option<Transport> {
         self.music.now
     }
 
     pub fn music_status(&mut self, status: Transport) {
-        if self.music.now.is_some() {
+        if let Some(mut browser) = self.music.standalone.take() {
+            browser.report_status(&mut self.music, status);
+            self.music.standalone = Some(browser);
+        } else if self.music.now.is_some() {
             self.music.now = Some(status);
         }
     }
@@ -111,6 +119,12 @@ impl Ui {
             if matches!(event, Select | Play) {
                 self.page = Page::Tool(Tool::Music);
                 self.feedback = None;
+            }
+            return;
+        }
+        if self.music.standalone.is_some() {
+            if self.music.standalone_input(event) {
+                self.page = Page::Home;
             }
             return;
         }
@@ -164,5 +178,365 @@ impl Ui {
             }
             _ => (),
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LibraryView {
+    #[default]
+    Folders,
+    Artists,
+    Albums,
+    AllTracks,
+}
+
+impl LibraryView {
+    pub(super) const ALL: [Self; 4] = [Self::Folders, Self::Artists, Self::Albums, Self::AllTracks];
+
+    pub(super) fn label(self) -> &'static [u8] {
+        match self {
+            Self::Folders => b"FOLDERS",
+            Self::Artists => b"ARTISTS",
+            Self::Albums => b"ALBUMS",
+            Self::AllTracks => b"ALL TRACKS",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LibraryCommand {
+    Open(LibraryView),
+    Retry,
+    Restore(u32, usize),
+}
+
+const PAGE_SIZE: i32 = 5;
+const VOLUME_FEEDBACK_MS: u32 = 1_200;
+
+#[derive(Clone, Copy)]
+struct Queue {
+    root_index: usize,
+    list: u32,
+    directory: Directory,
+    index: usize,
+    needs_start: bool,
+}
+
+pub(super) struct Browser {
+    pub root: bool,
+    pub root_index: usize,
+    pub card: Directory,
+    queue: Option<Queue>,
+    pub now_playing: bool,
+    pub volume_ms: u32,
+    volume: u8,
+    list: u32,
+    active_index: Option<usize>,
+    start_from_browser: bool,
+    pending: Option<LibraryCommand>,
+}
+
+impl Default for Browser {
+    fn default() -> Self {
+        Self {
+            root: true,
+            root_index: 0,
+            card: Directory::Missing,
+            queue: None,
+            now_playing: false,
+            volume_ms: 0,
+            volume: 15,
+            list: 0,
+            active_index: None,
+            start_from_browser: false,
+            pending: None,
+        }
+    }
+}
+
+impl Ui {
+    /// Boot silently into the standalone library, with Folders highlighted.
+    pub fn standalone() -> Self {
+        let mut ui = Self::default();
+        ui.music.standalone = Some(Browser::default());
+        ui.home_index = Tool::Music as usize;
+        ui.page = Page::Tool(Tool::Music);
+        ui
+    }
+
+    pub fn take_library(&mut self) -> Option<LibraryCommand> {
+        self.music.standalone.as_mut()?.pending.take()
+    }
+
+    /// Update the mount status. Losing a usable card invalidates its listings and queue.
+    pub fn set_card_status(&mut self, directory: Directory) {
+        let Some(browser) = &mut self.music.standalone else {
+            return;
+        };
+        if !matches!(directory, Directory::Loaded { .. }) {
+            if browser.queue.take().is_some() {
+                self.music.pending = Some(MusicCommand::Stop);
+            } else if self.music.pending != Some(MusicCommand::Stop) {
+                self.music.pending = None;
+            }
+            self.music.now = None;
+            self.music.directory = directory;
+            self.music.index = 0;
+            self.music.nested = false;
+            browser.root = true;
+            browser.now_playing = false;
+            browser.active_index = None;
+            browser.pending = None;
+        }
+        browser.card = directory;
+        if matches!(directory, Directory::Loaded { .. }) {
+            browser.root_index = browser.root_index.min(LibraryView::ALL.len() - 1);
+        }
+    }
+
+    /// Publish a listing and cursor. Use a stable ID for each list and its playback order.
+    pub fn set_music_directory(
+        &mut self,
+        directory: Directory,
+        nested: bool,
+        index: usize,
+        list: u32,
+    ) {
+        let Some(browser) = &mut self.music.standalone else {
+            self.set_directory(directory, nested, index);
+            return;
+        };
+        browser.root = false;
+        browser.list = list;
+        browser.active_index = browser
+            .queue
+            .filter(|queue| queue.list == list)
+            .map(|q| q.index);
+        self.music.directory = directory;
+        self.music.nested = nested;
+        self.music.index = index.min(directory.len().saturating_sub(1));
+    }
+
+    /// Override the active track's position in the visible listing, including aliases.
+    pub fn set_music_active_index(&mut self, index: Option<usize>) {
+        if let Some(browser) = &mut self.music.standalone {
+            browser.active_index = index.filter(|&i| {
+                (self.music.directory.folders()..self.music.directory.len()).contains(&i)
+                    && browser.queue.is_some()
+            });
+        }
+    }
+
+    /// True for a Start that selects a new list from the browser.
+    pub fn music_start_from_browser(&self) -> bool {
+        self.music
+            .standalone
+            .as_ref()
+            .is_none_or(|b| b.start_from_browser)
+    }
+
+    /// Track position in the list captured at playback start.
+    pub fn music_playing_index(&self) -> Option<usize> {
+        match &self.music.standalone {
+            Some(browser) => browser.queue.map(|q| q.index),
+            None => self.music.now.map(|_| self.music.index),
+        }
+    }
+
+    pub fn music_now_playing(&self) -> bool {
+        self.page == Page::Tool(Tool::Music)
+            && self
+                .music
+                .standalone
+                .as_ref()
+                .map_or(self.music.now.is_some(), |b| b.now_playing)
+    }
+
+    /// Linear music gain target in percent. The output backend ramps to this value.
+    pub fn music_volume(&self) -> u8 {
+        self.music.standalone.as_ref().map_or(100, |b| b.volume)
+    }
+}
+
+impl Browser {
+    fn start_queue_track(&mut self, pending: &mut Option<MusicCommand>) {
+        let queue = self.queue.as_mut().unwrap();
+        queue.needs_start = false;
+        *pending = Some(MusicCommand::Start(queue.index));
+    }
+
+    fn step(&mut self, music: &mut Music, index: usize) {
+        let queue = self.queue.as_mut().unwrap();
+        queue.index = index;
+        self.active_index = (!self.root && self.list == queue.list).then_some(index);
+        self.start_from_browser = false;
+        if music.now == Some(Transport::Paused) {
+            queue.needs_start = true;
+            music.pending = Some(MusicCommand::Stop);
+        } else {
+            self.start_queue_track(&mut music.pending);
+            music.now = Some(Transport::Playing);
+        }
+    }
+
+    fn stop(&mut self, music: &mut Music) {
+        let queue = self.queue.take().unwrap();
+        music.pending = Some(MusicCommand::Stop);
+        music.now = None;
+        self.now_playing = false;
+        let active_index = self.active_index.take();
+        self.root_index = queue.root_index;
+        if !self.root
+            && self.list == queue.list
+            && let Some(index) = active_index
+        {
+            music.index = index;
+        } else {
+            self.pending = Some(LibraryCommand::Restore(queue.list, queue.index));
+        }
+    }
+
+    fn report_status(&mut self, music: &mut Music, status: Transport) {
+        let Some(queue) = self.queue else {
+            return;
+        };
+        if status != Transport::Finished {
+            music.now = Some(status);
+            return;
+        }
+        if queue.needs_start || !matches!(music.now, Some(Transport::Playing | Transport::Paused)) {
+            return;
+        }
+        let next = queue.index + 1;
+        if next < queue.directory.len() {
+            self.step(music, next);
+        } else if self.now_playing {
+            self.stop(music);
+        } else {
+            music.pending = Some(MusicCommand::Stop);
+            music.now = None;
+            self.queue = None;
+            self.active_index = None;
+        }
+    }
+
+    fn now_input(&mut self, music: &mut Music, event: Event) {
+        let queue = self.queue.unwrap();
+        match event {
+            Event::Rotate(detents) => {
+                let volume = (i32::from(self.volume).saturating_add(detents)).clamp(0, 100);
+                self.volume = volume as u8;
+                self.volume_ms = VOLUME_FEEDBACK_MS;
+            }
+            Event::Select => self.now_playing = false,
+            Event::Back => self.stop(music),
+            Event::Play => match music.now {
+                Some(Transport::Playing) => {
+                    music.pending = Some(MusicCommand::Pause);
+                    music.now = Some(Transport::Paused);
+                }
+                Some(Transport::Paused) if !queue.needs_start => {
+                    music.pending = Some(MusicCommand::Resume);
+                    music.now = Some(Transport::Playing);
+                }
+                _ => {
+                    self.start_from_browser = false;
+                    self.start_queue_track(&mut music.pending);
+                    music.now = Some(Transport::Playing);
+                }
+            },
+            Event::Previous | Event::Next => {
+                let first = queue.directory.folders();
+                let len = queue.directory.len();
+                let index = match event {
+                    Event::Next if queue.index + 1 == len => first,
+                    Event::Previous if queue.index == first => len - 1,
+                    Event::Next => queue.index + 1,
+                    _ => queue.index - 1,
+                };
+                if index != queue.index {
+                    self.step(music, index);
+                }
+            }
+            Event::Export => (),
+        }
+    }
+
+    fn root_input(&mut self, event: Event) -> bool {
+        let has_card = matches!(self.card, Directory::Loaded { .. });
+        let len = LibraryView::ALL.len() + usize::from(!has_card);
+        match event {
+            Event::Back => return true,
+            Event::Rotate(n) => self.root_index = offset_index(self.root_index, n, len),
+            Event::Previous => self.root_index = offset_index(self.root_index, -PAGE_SIZE, len),
+            Event::Next => self.root_index = offset_index(self.root_index, PAGE_SIZE, len),
+            Event::Play | Event::Select if !has_card => {
+                self.pending = Some(LibraryCommand::Retry);
+            }
+            Event::Select => {
+                self.pending = Some(
+                    LibraryView::ALL
+                        .get(self.root_index)
+                        .copied()
+                        .map_or(LibraryCommand::Retry, LibraryCommand::Open),
+                );
+            }
+            _ => (),
+        }
+        false
+    }
+
+    fn list_input(&mut self, music: &mut Music, event: Event) {
+        let len = music.directory.len();
+        match event {
+            Event::Back if music.nested => music.pending = Some(MusicCommand::Up),
+            Event::Back => self.root = true,
+            Event::Select | Event::Play if len == 0 => {
+                self.pending = Some(LibraryCommand::Retry);
+            }
+            _ if len == 0 => (),
+            Event::Rotate(n) => music.index = offset_index(music.index, n, len),
+            Event::Previous => music.index = offset_index(music.index, -PAGE_SIZE, len),
+            Event::Next => music.index = offset_index(music.index, PAGE_SIZE, len),
+            Event::Select if music.index < music.directory.folders() => {
+                music.pending = Some(MusicCommand::Enter(music.index));
+            }
+            Event::Select | Event::Play if music.index >= music.directory.folders() => {
+                self.now_playing = true;
+                if self.queue.is_some() && self.active_index == Some(music.index) {
+                    return;
+                }
+                self.queue = Some(Queue {
+                    root_index: self.root_index,
+                    list: self.list,
+                    directory: music.directory,
+                    index: music.index,
+                    needs_start: false,
+                });
+                self.active_index = Some(music.index);
+                self.start_from_browser = true;
+                self.start_queue_track(&mut music.pending);
+                music.now = Some(Transport::Playing);
+            }
+            _ => (),
+        }
+    }
+}
+
+impl Music {
+    fn standalone_input(&mut self, event: Event) -> bool {
+        let mut browser = self.standalone.take().unwrap();
+        let mut home = false;
+        if browser.now_playing {
+            browser.now_input(self, event);
+        } else if event == Event::Play && browser.queue.is_some() {
+            browser.now_playing = true;
+        } else if browser.root {
+            home = browser.root_input(event);
+        } else {
+            browser.list_input(self, event);
+        }
+        self.standalone = Some(browser);
+        home
     }
 }

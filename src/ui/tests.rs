@@ -520,3 +520,234 @@ fn bench_progress_keeps_the_screen_awake_until_completion_or_stop() {
     ui.set_bench_elapsed(20_000);
     assert_eq!(ui.bench_elapsed, None);
 }
+
+const STANDALONE_LIST: Directory = Directory::Loaded {
+    folders: 1,
+    tracks: 12,
+};
+
+fn standalone_folder() -> Ui {
+    let mut ui = Ui::standalone();
+    ui.set_card_status(STANDALONE_LIST);
+    ui.input(Select);
+    assert_eq!(
+        ui.take_library(),
+        Some(LibraryCommand::Open(LibraryView::Folders))
+    );
+    ui.set_music_directory(STANDALONE_LIST, false, 1, 10);
+    ui
+}
+
+#[test]
+fn standalone_boots_silently_and_live_navigation_preserves_library_cursor() {
+    use crate::live::{Command, request, serve};
+
+    let mut ui = Ui::standalone();
+    let mut frame = Framebuffer::default();
+    ui.render(&mut frame);
+    assert_ne!(frame, Framebuffer::default());
+    assert_eq!(ui.page, Page::Tool(Tool::Music));
+    assert_eq!(ui.take_music(), None);
+    assert_eq!(ui.take_play(), None);
+    assert_eq!(ui.take_library(), None);
+
+    let mut send = |ui: &mut Ui, event| {
+        ui.render(&mut frame);
+        let (_, decoded) = serve(&request(4, Command::Input(event)), &frame, 0, 0);
+        ui.input(decoded.unwrap());
+    };
+    send(&mut ui, Play);
+    assert_eq!(ui.take_library(), Some(LibraryCommand::Retry));
+    send(&mut ui, Rotate(4));
+    send(&mut ui, Select);
+    assert_eq!(ui.take_library(), Some(LibraryCommand::Retry));
+    ui.set_card_status(STANDALONE_LIST);
+    send(&mut ui, Select);
+    assert_eq!(
+        ui.take_library(),
+        Some(LibraryCommand::Open(LibraryView::AllTracks))
+    );
+    send(&mut ui, Back);
+    assert_eq!(ui.page, Page::Home);
+    assert!(ui.music_selected());
+    send(&mut ui, Select);
+    send(&mut ui, Rotate(-2));
+    send(&mut ui, Select);
+    assert_eq!(
+        ui.take_library(),
+        Some(LibraryCommand::Open(LibraryView::Artists))
+    );
+    send(&mut ui, Rotate(1));
+    send(&mut ui, Select);
+    assert_eq!(
+        ui.take_library(),
+        Some(LibraryCommand::Open(LibraryView::Albums))
+    );
+}
+
+#[test]
+fn standalone_folder_pages_and_up_uses_host_restored_cursor() {
+    let mut ui = standalone_folder();
+    ui.input(Previous);
+    assert_eq!(ui.music_index(), 0);
+    ui.input(Select);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Enter(0)));
+    ui.set_music_directory(Directory::Unreadable, true, 0, 20);
+    ui.input(Select);
+    assert_eq!(ui.take_library(), Some(LibraryCommand::Retry));
+    ui.input(Back);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Up));
+    ui.set_music_directory(STANDALONE_LIST, false, 0, 10);
+    ui.input(Next);
+    assert_eq!(ui.music_index(), 5);
+    ui.input(Next);
+    assert_eq!(ui.music_index(), 10);
+    ui.input(Next);
+    assert_eq!(ui.music_index(), 12);
+    ui.input(Back);
+    ui.input(Back);
+    assert_eq!(ui.page, Page::Home);
+}
+
+#[test]
+fn standalone_browses_and_advances_against_the_captured_queue() {
+    let mut ui = standalone_folder();
+    ui.input(Play);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Start(1)));
+    assert!(ui.music_start_from_browser());
+
+    ui.input(Select);
+    ui.input(Previous);
+    ui.input(Select);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Enter(0)));
+    ui.set_music_directory(STANDALONE_LIST, true, 4, 20);
+    assert_eq!(ui.transport(), Some(Transport::Playing));
+    assert_eq!(ui.music_playing_index(), Some(1));
+    assert_eq!(ui.music_index(), 4);
+    assert!(!ui.music_now_playing());
+
+    ui.music_status(Transport::Finished);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Start(2)));
+    assert!(!ui.music_start_from_browser());
+    assert_eq!(ui.music_index(), 4);
+    ui.set_music_active_index(Some(4));
+    ui.input(Select);
+    assert!(ui.music_now_playing());
+    assert_eq!(ui.take_music(), None);
+    ui.input(Back);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Stop));
+    assert_eq!(ui.take_library(), Some(LibraryCommand::Restore(10, 2)));
+    ui.set_music_directory(STANDALONE_LIST, false, 2, 10);
+    assert_eq!(ui.music_index(), 2);
+}
+
+#[test]
+fn standalone_paused_volume_clamps_and_wake_and_track_changes_preserve_gain() {
+    let mut ui = standalone_folder();
+    ui.timeout_index = 1;
+    assert_eq!(ui.music_volume(), 15);
+    ui.input(Select);
+    ui.take_music();
+    ui.input(Play);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Pause));
+    ui.input(Rotate(i32::MIN));
+    assert_eq!(ui.music_volume(), 0);
+    assert_eq!(ui.next_change_ms(), Some(1_200));
+    let mut frame = Framebuffer::default();
+    ui.render_with_title(&mut frame, "Track.wav");
+    let readout = frame.clone();
+    ui.tick(1_200);
+    ui.render_with_title(&mut frame, "Track.wav");
+    assert_ne!(readout, frame);
+    ui.input(Rotate(i32::MAX));
+    assert_eq!(ui.music_volume(), 100);
+    ui.tick(15_000);
+    ui.input(Rotate(-15));
+    assert!(!ui.asleep());
+    assert_eq!(ui.music_volume(), 100);
+
+    ui.input(Next);
+    assert_eq!(ui.transport(), Some(Transport::Paused));
+    assert_eq!(ui.take_music(), Some(MusicCommand::Stop));
+    ui.input(Select);
+    ui.input(Rotate(4));
+    assert_eq!(ui.music_volume(), 100);
+    ui.input(Play);
+    assert!(ui.music_now_playing());
+    assert_eq!(ui.take_music(), None);
+    ui.input(Rotate(-25));
+    ui.input(Play);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Start(2)));
+    assert_eq!(ui.music_volume(), 75);
+
+    ui.input(Select);
+    ui.input(Select);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Start(5)));
+    assert!(ui.music_start_from_browser());
+    assert_eq!(ui.music_volume(), 75);
+    assert_eq!(ui.take_play(), None);
+}
+
+#[test]
+fn standalone_natural_end_stops_and_card_removal_clears_playback() {
+    let mut ui = standalone_folder();
+    ui.input(Rotate(i32::MAX));
+    ui.input(Select);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Start(12)));
+    ui.music_status(Transport::Finished);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Stop));
+    assert_eq!(ui.transport(), None);
+    assert_eq!(ui.music_index(), 12);
+    assert!(!ui.music_now_playing());
+    ui.music_status(Transport::Finished);
+    assert_eq!(ui.take_music(), None);
+
+    ui.input(Play);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Start(12)));
+    ui.set_card_status(Directory::Missing);
+    ui.set_card_status(Directory::Missing);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Stop));
+    assert_eq!(ui.music_playing_index(), None);
+    ui.input(Play);
+    assert_eq!(ui.take_library(), Some(LibraryCommand::Retry));
+}
+
+#[test]
+fn standalone_eof_during_pause_keeps_the_next_track_paused() {
+    let mut ui = standalone_folder();
+    ui.input(Select);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Start(1)));
+    ui.input(Play);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Pause));
+    ui.music_status(Transport::Finished);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Stop));
+    assert_eq!(ui.music_playing_index(), Some(2));
+    assert_eq!(ui.transport(), Some(Transport::Paused));
+    ui.input(Play);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Start(2)));
+}
+
+#[test]
+fn standalone_select_retries_missing_card_from_the_initial_highlight() {
+    let mut ui = Ui::standalone();
+    ui.input(Select);
+    assert_eq!(ui.take_library(), Some(LibraryCommand::Retry));
+    ui.set_card_status(STANDALONE_LIST);
+    ui.input(Select);
+    assert_eq!(
+        ui.take_library(),
+        Some(LibraryCommand::Open(LibraryView::Folders))
+    );
+}
+
+#[test]
+fn standalone_stop_uses_the_current_track_position_in_the_visible_list() {
+    let mut ui = standalone_folder();
+    ui.input(Play);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Start(1)));
+    ui.set_music_active_index(Some(3));
+    ui.input(Back);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Stop));
+    assert_eq!(ui.take_library(), None);
+    assert_eq!(ui.music_index(), 3);
+}

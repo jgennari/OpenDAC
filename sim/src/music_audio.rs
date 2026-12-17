@@ -1,4 +1,10 @@
-use std::path::Path;
+use std::{path::Path, sync::atomic::AtomicBool};
+
+/// Bounded PCM prepared away from the desktop UI thread.
+pub struct PreparedMusic {
+    #[cfg(target_os = "macos")]
+    wav: Vec<u8>,
+}
 
 /// A single music track. Opening a track starts playback on macOS.
 #[derive(Debug)]
@@ -28,9 +34,25 @@ impl MusicAudio {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
+impl PreparedMusic {
+    pub fn read(_: &Path, _: &AtomicBool) -> Result<Self, String> {
+        Err("Music playback is available only on macOS".into())
+    }
+
+    pub fn start(self, _: f32) -> Result<MusicAudio, String> {
+        Err("Music playback is available only on macOS".into())
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+impl MusicAudio {
+    pub fn set_volume(&mut self, _: f32) {}
+}
+
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::{MusicAudio, Path};
+    use super::{AtomicBool, MusicAudio, Path, PreparedMusic};
     use objc2::{
         AnyThread,
         rc::{Retained, autoreleasepool},
@@ -41,6 +63,7 @@ mod mac {
         fs::OpenOptions,
         io::{Cursor, Read},
         os::unix::fs::OpenOptionsExt,
+        sync::atomic::Ordering::Relaxed,
     };
     use symphonia::core::{
         codecs::audio::{AudioDecoderOptions, well_known::CODEC_ID_MP3},
@@ -61,13 +84,27 @@ mod mac {
             .map_err(|err| err.localizedDescription().to_string())
     }
 
+    impl PreparedMusic {
+        pub fn read(path: &Path, cancelled: &AtomicBool) -> Result<Self, String> {
+            let wav = read_and_decode(path, cancelled)?;
+            Ok(Self { wav })
+        }
+
+        pub fn start(self, gain: f32) -> Result<MusicAudio, String> {
+            autoreleasepool(|_| {
+                let playback = Playback::start_at(|| native_player(self.wav), gain)?;
+                Ok(MusicAudio { playback })
+            })
+        }
+    }
+
     impl MusicAudio {
         pub fn open(path: &Path) -> Result<Self, String> {
-            let wav = load(path)?;
-            autoreleasepool(|_| {
-                let playback = Playback::start(|| native_player(wav))?;
-                Ok(Self { playback })
-            })
+            PreparedMusic::read(path, &AtomicBool::new(false))?.start(0.25)
+        }
+
+        pub fn set_volume(&mut self, gain: f32) {
+            self.playback.set_volume(gain);
         }
 
         /// Returns false when playback has already ended.
@@ -87,6 +124,7 @@ mod mac {
 
     pub(super) trait Player {
         fn set_volume(&mut self, volume: f32);
+        fn ramp_volume(&mut self, volume: f32);
         fn play(&mut self) -> bool;
         fn pause(&mut self);
         fn is_playing(&self) -> bool;
@@ -97,6 +135,10 @@ mod mac {
     impl Player for Retained<AVAudioPlayer> {
         fn set_volume(&mut self, volume: f32) {
             unsafe { self.setVolume(volume) };
+        }
+
+        fn ramp_volume(&mut self, volume: f32) {
+            unsafe { self.setVolume_fadeDuration(volume, 0.04) };
         }
 
         fn play(&mut self) -> bool {
@@ -120,19 +162,37 @@ mod mac {
     pub(super) struct Playback<P: Player> {
         player: P,
         paused: bool,
+        volume: f32,
     }
 
     impl<P: Player> Playback<P> {
+        #[cfg(test)]
         fn start(init: impl FnOnce() -> Result<P, String>) -> Result<Self, String> {
+            Self::start_at(init, 0.25)
+        }
+
+        fn start_at(init: impl FnOnce() -> Result<P, String>, gain: f32) -> Result<Self, String> {
             let mut playback = Self {
                 player: init().map_err(|err| format!("Cannot open music playback: {err}"))?,
                 paused: false,
+                volume: gain.clamp(0.0, 1.0),
             };
-            playback.player.set_volume(0.25);
+            playback.player.set_volume(0.0);
             if playback.player.play() {
+                playback.player.ramp_volume(playback.volume);
                 Ok(playback)
             } else {
                 Err("Cannot start music playback".into())
+            }
+        }
+
+        fn set_volume(&mut self, gain: f32) {
+            let gain = gain.clamp(0.0, 1.0);
+            if gain != self.volume {
+                self.volume = gain;
+                if !self.paused {
+                    self.player.ramp_volume(gain);
+                }
             }
         }
 
@@ -148,9 +208,11 @@ mod mac {
         fn resume(&mut self) -> Result<(), String> {
             if self.paused {
                 // play() resumes the retained player's paused position.
+                self.player.set_volume(0.0);
                 if !self.player.play() {
                     return Err("Cannot resume music playback".into());
                 }
+                self.player.ramp_volume(self.volume);
                 self.paused = false;
             }
             Ok(())
@@ -168,7 +230,15 @@ mod mac {
         }
     }
 
+    #[cfg(test)]
     fn load(path: &Path) -> Result<Vec<u8>, String> {
+        read_and_decode(path, &AtomicBool::new(false))
+    }
+
+    fn read_and_decode(path: &Path, cancelled: &AtomicBool) -> Result<Vec<u8>, String> {
+        if cancelled.load(Relaxed) {
+            return Err("Music preparation cancelled".into());
+        }
         let info = path
             .metadata()
             .map_err(|err| format!("Cannot inspect music file: {err}"))?;
@@ -198,8 +268,13 @@ mod mac {
             .try_reserve_exact(info.len() as usize)
             .map_err(|err| format!("Cannot allocate music input: {err}"))?;
         source.resize(info.len() as usize, 0);
-        file.read_exact(&mut source)
-            .map_err(|err| format!("Cannot read music file: {err}"))?;
+        for chunk in source.chunks_mut(64 * 1024) {
+            if cancelled.load(Relaxed) {
+                return Err("Music preparation cancelled".into());
+            }
+            file.read_exact(chunk)
+                .map_err(|err| format!("Cannot read music file: {err}"))?;
+        }
         if file
             .read(&mut [0])
             .map_err(|err| format!("Cannot read music file: {err}"))?
@@ -207,10 +282,19 @@ mod mac {
         {
             return Err("Music file grew while it was being read".into());
         }
-        decode(source, MAX_PCM_BYTES)
+        decode_inner(source, MAX_PCM_BYTES, cancelled)
     }
 
+    #[cfg(test)]
     fn decode(source: Vec<u8>, pcm_limit: usize) -> Result<Vec<u8>, String> {
+        decode_inner(source, pcm_limit, &AtomicBool::new(false))
+    }
+
+    fn decode_inner(
+        source: Vec<u8>,
+        pcm_limit: usize,
+        cancelled: &AtomicBool,
+    ) -> Result<Vec<u8>, String> {
         if let [b'R', b'I', b'F', b'F', a, b, c, d, ..] = source.as_slice() {
             let riff_bytes = u32::from_le_bytes([*a, *b, *c, *d]);
             if riff_bytes != u32::MAX && u64::from(riff_bytes) + 8 > source.len() as u64 {
@@ -260,6 +344,9 @@ mod mac {
             .next_packet()
             .map_err(|err| format!("Cannot read music packet: {err}"))?
         {
+            if cancelled.load(Relaxed) {
+                return Err("Music preparation cancelled".into());
+            }
             if packet.track_id != track_id {
                 continue;
             }
@@ -322,6 +409,7 @@ mod mac {
         #[derive(Debug, PartialEq)]
         enum Call {
             Volume(f32),
+            Ramp(f32),
             Play,
             Pause,
             Stop,
@@ -337,6 +425,10 @@ mod mac {
         impl Player for FakePlayer {
             fn set_volume(&mut self, volume: f32) {
                 self.calls.borrow_mut().push(Call::Volume(volume));
+            }
+
+            fn ramp_volume(&mut self, volume: f32) {
+                self.calls.borrow_mut().push(Call::Ramp(volume));
             }
 
             fn play(&mut self) -> bool {
@@ -383,10 +475,13 @@ mod mac {
             assert_eq!(
                 *calls.borrow(),
                 [
-                    Call::Volume(0.25),
+                    Call::Volume(0.0),
                     Call::Play,
+                    Call::Ramp(0.25),
                     Call::Pause,
+                    Call::Volume(0.0),
                     Call::Play,
+                    Call::Ramp(0.25),
                     Call::Stop
                 ]
             );
@@ -409,10 +504,7 @@ mod mac {
                 Playback::start(|| Ok(player)).unwrap_err(),
                 "Cannot start music playback"
             );
-            assert_eq!(
-                *calls.borrow(),
-                [Call::Volume(0.25), Call::Play, Call::Stop]
-            );
+            assert_eq!(*calls.borrow(), [Call::Volume(0.0), Call::Play, Call::Stop]);
         }
 
         #[test]
@@ -433,11 +525,15 @@ mod mac {
             assert_eq!(
                 *playback.player.calls.borrow(),
                 [
-                    Call::Volume(0.25),
+                    Call::Volume(0.0),
                     Call::Play,
+                    Call::Ramp(0.25),
                     Call::Pause,
+                    Call::Volume(0.0),
                     Call::Play,
-                    Call::Play
+                    Call::Volume(0.0),
+                    Call::Play,
+                    Call::Ramp(0.25)
                 ]
             );
         }

@@ -2,7 +2,7 @@
 
 mod display;
 mod music;
-pub use music::{Directory, MusicCommand, Transport};
+pub use music::{Directory, LibraryCommand, LibraryView, MusicCommand, Transport};
 
 #[cfg(any(feature = "bench-test", test))]
 use crate::signal::BENCH_DURATION_MS;
@@ -388,7 +388,10 @@ impl Ui {
         let blank =
             (timeout > 0 && !self.bench_running()).then(|| timeout.saturating_sub(self.idle_ms));
         let feedback = self.feedback.map(|_| self.feedback_ms);
-        blank.into_iter().chain(feedback).min()
+        let volume = self.music.standalone.as_ref().and_then(|browser| {
+            (self.music_now_playing() && browser.volume_ms != 0).then_some(browser.volume_ms)
+        });
+        blank.into_iter().chain(feedback).chain(volume).min()
     }
 
     /// Advance the inactivity and export feedback timers.
@@ -399,6 +402,9 @@ impl Ui {
             self.asleep = self.idle_ms >= timeout;
         }
 
+        if let Some(browser) = &mut self.music.standalone {
+            browser.volume_ms = browser.volume_ms.saturating_sub(elapsed_ms);
+        }
         self.feedback_ms = self.feedback_ms.saturating_sub(elapsed_ms);
         if self.feedback_ms == 0 || self.asleep {
             self.feedback = None;
