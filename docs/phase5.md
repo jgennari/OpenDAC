@@ -9,6 +9,20 @@ All trials use the native 64 KiB Home menu. The damaged OLED remains deferred. T
 - SDMMC0 identified 249,737,216 sectors. The Mac reported FAT32 and 249,737,152 sectors for the partition. LBA 0 FNV-1a was `24a3177f` across mounts. Live showed Music, Gracie Abrams, Gregory Alan Isakov, Hozier, Taylor Swift and a second artist page. The Mac directory listing confirmed the folder names. 670 FLAC and 133 MP3 tracks are outside the current decoder. Removal returned to No Card, Retry while absent stayed there, and Retry after reinsertion mounted without a reboot. The owner copied ECHO01.WAV and ECHO02.WAV, both visible on the Nano. The first implementation also displayed AppleDouble sidecars, now filtered.
 - The largest successful sector interval observed over these mounts was 6,934 µs using the menu’s 48 cycles/µs SysTick calibration. A typical PCM sector holds only 2,667 µs at the target rate. The stack paint indicated 2,784/4,096 bytes used during browsing. These observations do not bound all cards or workloads.
 
+## WAV on the Nano
+
+The first integrated stream parsed 2,880,000 frames but faulted during startup. The next build split rocker ADC conversion across foreground ticks and kept the pre-unmute check to GPIO. The installed primary for that run was `e9f8d4d7…` (commit `5fa85bd`). Both full readbacks in `target/deploy/slots-azvc_uiu` matched. Loader, Home checksum `c491b213`, RX64 and DAC identity passed.
+
+- Measured from the Mac over Live, entering Music to Card Ready took 246 ms. Opening Folders to seeing Music took 192 ms. From opening Folders through moving to ECHO01 took 369 ms including both framebuffer transfers. Input acknowledgments took 7.77–10.53 ms in this sequence. These elapsed times include host waits and are distinct from internal initialization time or local button response.
+- Digital output advanced from ECHO01 (60 s) to ECHO02 (15 s) without a new input. ECHO02 reached 720,000 of 720,000 frames and timed shutdown. Minimum observed TX fill was 13 words and worst refill 3,162 µs on that pass. No media, codec or FIFO fault was reported. A subsequent run held the counter at 589,143 frames during pause, showed volume 14%, resumed and skipped to ECHO02. The stack paint showed 2,960/4,096 bytes. Intermittent HID SET_REPORT timeouts interrupted some observations even as PCM progressed.
+- **Scope observation.** The owner reported that ECHO01 looked correct with the scope attached. The source was 1 kHz left and 500 Hz right at 8,192-count peaks. This is qualitative confirmation only. No measured voltage, DC offset, transient envelope, loaded test or independent supply capture was supplied. Keep the jack on the scope and defer listening qualification.
+
+## Current firmware limits
+
+The 8,192-byte PCM ring holds 42.67 ms at 192,000 bytes/s. A separate 512-byte staging buffer prevents partial sector publication. Folder and tag scanning stop while the playback queue owns the current page. Click to browse and turn to highlight another entry on that page. Play returns to Now Playing. Switching directories during playback and continuous playback across pages are still open.
+
+Artists, Albums and All Tracks use the current eight-entry folder page, including any folder slots. A page change evicts its tags. The parser consumes only complete INFO lists within the first 512 bytes. Later tags use filename and unknown group fallbacks. Text labels retain up to 31 UTF-8 bytes. Long group suffixes use a 32-bit hash with possible collisions. This bounded view does not provide a card-wide catalog. The firmware never persists metadata to the card.
+
 ## Live observations
 
 Version 1, opcode 17, all-zero payload, returns 0x91 with SD01 at bytes 4–7. Little-endian words at 8–43 are GPIO0 level and direction, GRF +4, +0x20, +0x24 and CRU +0x30, +0x84, +0x98, +0xc4. Words at 44–63 are mount stage, card sectors (low word), worst read µs, LBA 0 FNV-1a and stack watermark in bytes. Stage 4 indicates the last successful mount. During errors the third word gives a failure code and the fourth may hold the last command. Use the current mirror to determine presence. Unavailable during active TX.
@@ -20,7 +34,7 @@ Opcode 18 returns 0x92 with PCM1 and eight little-endian words starting at byte 
 
 The standalone UI and simulator open silently to Music, with Folders highlighted. The board player model uses the same UI for folder browsing, album and artist navigation, track selection, and playback controls. Folder traversal can reveal the first track before indexing completes. The captured list determines playback order when the browser moves or the index changes. See [simulator Music](music.md), [board player integration](board-library.md#standalone-player), and [WAV INFO and limits](music-index.md).
 
-## Offline verification
+## Earlier offline verification
 
 - `cargo test --workspace --offline --locked` passed in the merged workspace with 401 tests and 2 ignored hardware round-trip tests. The headless OLED smoke command also produced a 128 × 32 PNG. Host coverage includes the headless Music flow, playback with modeled output, controls and cursor restoration, bounded tag parsing, FAT cycles, and card replacement.
 - Formatting, strict workspace Clippy with all targets and all profiles in `scripts/lint-board.sh` passed after integration. The fixed-size queue snapshot has a local exception for `large_enum_variant` because the board has no heap.
@@ -33,10 +47,10 @@ The standalone UI and simulator open silently to Music, with Folders highlighted
 | Phase 4 Live Bench, 32 KiB, `z` profile | 30,068 bytes | 2,700 bytes |
 | Phase 4 Live Bench64, `z` profile | 30,472 bytes before the proof page | 30,968 bytes before the 4 KiB proof page |
 
-The 64 KiB build also contains the separate 4 KiB proof page. These are offline linker and size checks. Python Unicorn and pyelftools were unavailable for runtime emulation. See the earlier [Phase 4 offline Bench evidence](bench.md#phase-4-offline-evidence) and [firmware size history](firmware-size.md#64-kib-hardware-trial).
+The 64 KiB build also contains the separate 4 KiB proof page. These are offline linker and size checks. Unicorn and pyelftools were unavailable in that earlier run. See the earlier [Phase 4 offline Bench evidence](bench.md#phase-4-offline-evidence) and [firmware size history](firmware-size.md#64-kib-hardware-trial).
 
 ## Remaining gates
 
-- Fit the standalone image and peak RAM with SD, PCM buffers, Live, display, and measured stack use. The [Thumb player budget](player-budget.md#cortex-m3-memory-and-library-capacity-5c) records the current object-storage and placement constraints.
-- On the Nano, measure cold browse and first PCM, stop and refill latency, and underruns under OLED and Live load. Demonstrate pause, resume, skip, automatic advance, corrupt-input recovery, and card removal and reinsertion. Use the [read-only SD interface](sd.md), [FAT scheduler and bounds](fat.md#scheduling-a-browser), and [Phase 4 buffered qualification](stream.md#phase-4-buffered-qualification).
+- Extend indexing beyond one page while maintaining room for audio and Live. The [Thumb player budget](player-budget.md#cortex-m3-memory-and-library-capacity-5c) records the current object-storage and placement constraints.
+- On the Nano, measure cold browse and first PCM, stop and refill latency, and underruns under OLED and Live load. Test corrupt-input recovery, removal during playback and reinsertion. Use the [read-only SD interface](sd.md), [FAT scheduler and bounds](fat.md#scheduling-a-browser), and [Phase 4 buffered qualification](stream.md#phase-4-buffered-qualification).
 - The board candidate targets 48 kHz stereo PCM16 WAV. FLAC and MP3 are desktop formats. See the [codec budget and decision](player-budget.md#offline-codec-comparison-5d) and the [Phase 5 completion criteria](../ROADMAP.md#5-integrate-music-into-home--physical-fat32-browsing-verified).

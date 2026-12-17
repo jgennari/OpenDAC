@@ -73,7 +73,7 @@ cargo run --locked -p echolab-sim -- --live-loader
 
 ## On the Nano
 
-The 64 KiB firmware boots into **Home** with **Music** highlighted. Open **Music → Folders** to browse a read-only FAT32 SDHC/SDXC card. Select **Retry** or press Play on the missing-card screen after insertion. Use [Live](#live-device-on-macos) for the display while the OLED is broken. The seven signal tools use direct Play. Screen Timeout is silent.
+The 64 KiB firmware boots into **Home** with **Music** highlighted. Open **Music → Folders** to browse a read-only FAT32 SDHC/SDXC card. Select **Retry** or press Play on the missing-card screen after insertion. Use [Live](#live-device-on-macos) for the display while the OLED is broken. For 48 kHz stereo PCM16 WAV, click a file to play. In Now Playing, turn for volume, press Play to pause or resume, use the rocker to skip, click to browse the current page or hold to stop. [Scope results and playback limits](docs/phase5.md#wav-on-the-nano) apply. The seven signal tools use direct Play. Screen Timeout is silent.
 
 Our test player is an **Echo Nano HW 1.0.0** originally running **SW 1.6.0**. A standalone Cortex-M3 program drew [Hello, Joey](docs/hello.md) on its OLED. The next build ran the interactive menu. The first try was upside down and took two clicks to move one row. The [calibrated build](docs/menu.md#bench-calibration) passed the same test with the wheel on the left and buttons up.
 
