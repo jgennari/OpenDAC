@@ -128,6 +128,18 @@ impl Compact {
         Some(self.entries[slot].file.entry())
     }
 
+    /// Resolve a stable track slot independently of the current list.
+    pub fn entry_for_slot(&self, slot: u8) -> Option<Entry> {
+        (slot != 0 && slot <= self.len).then(|| self.record(slot).file.entry())
+    }
+
+    pub fn title_for_slot(&self, slot: u8) -> &str {
+        if slot == 0 || slot > self.len {
+            return "";
+        }
+        core::str::from_utf8(self.label(self.record(slot).title)).unwrap_or("")
+    }
+
     pub fn selection(&self, index: usize) -> Option<u8> {
         self.row(index)
     }
