@@ -1,6 +1,8 @@
 # Read-only FAT32 for the board
 
-[board/src/fat.rs](../board/src/fat.rs) mounts one volume over a mutable borrow of a `BlockDevice`. The device reports a count of 512-byte logical sectors and fills one sector per successful read. There is no write operation, allocator, global state or unsafe code. The same interface serves the SD model and synthetic disks.
+[board/src/fat.rs](../board/src/fat.rs) mounts one volume over a `BlockDevice`. The device reports a count of 512-byte logical sectors and fills one sector per successful read. There is no write operation, allocator, global state or unsafe code. The same interface serves the SD model and synthetic disks.
+
+Firmware can store `OwnedFat32<D>` next to its directory and file cursors. `OwnedFat32::mount(device)` moves the device into the volume, and `volume.into_device()` returns it after unmounting. Use `OwnedFat32::try_mount(device)` to recover the device with the error on a failed mount. A recovered device may need reinitialization after a transport error. `Fat32<'a, D>` aliases `OwnedFat32<&'a mut D>` and retains the existing borrowed mount API.
 
 ## Reading a track
 
@@ -37,7 +39,7 @@ Mount checks the sector signature and looks for a FAT32 boot sector at LBA zero 
 
 The version-zero FAT32 BIOS parameter block must describe 512-byte sectors, power-of-two clusters of 1 through 128 sectors, reserved space and one or two FATs. The volume must fit inside its container. All FAT copies precede the data region. Mirrored volumes use the first copy, otherwise the active index must exist. Each FAT must cover two reserved entries and every complete data cluster. The data region needs at least 65,525 clusters and its last cluster number must be at most `0x0FFFFFEF`. Partial trailing clusters are inaccessible. Sector arithmetic uses 64-bit offsets, including the partition end.
 
-Each link uses the low 28 bits of the FAT entry. Values from `0x0FFFFFF8` through `0x0FFFFFFF` end a chain. Free, reserved, bad and out-of-range links fail. Directory scans are limited to 65,536 physical slots including skipped records. A resumable scan checks for cycles as links are traversed. A corrupt chain can publish entries before reporting an error, including repeated entries if the cycle does not involve the head. Discard the affected results on a structural error. The compatibility iterator checks the whole chain before publishing any entries.
+Each link uses the low 28 bits of the FAT entry. Values from `0x0FFFFFF8` through `0x0FFFFFFF` end a chain. Free, reserved, bad and out-of-range links fail. Directory scans are limited to 65,536 physical slots including skipped records. The resumable cursor advances a second cursor two links per cluster transition to detect cycles, including cycles that begin after the head, before publishing entries from a repeated cluster. It can publish a valid prefix before reporting corruption. Discard the affected results on a structural error. A zero end slot stops the listing. The compatibility iterator checks the whole chain before publishing any entries.
 
 Nonempty files require exactly enough clusters to cover the 32-bit byte size. Empty files require a zero first cluster. The detached file cursor checks the first link before returning data, then advances a fast cursor ahead of the read position until it verifies the expected end. Floyd's cycle check prevents returning bytes from a repeated cluster. Structural errors later in the chain can still occur after valid prefix bytes have been returned. A caller that stops reading early may leave later links unchecked. The eager file open verifies all links up front and rejects truncation, overlong chains and cycles before exposing data.
 
@@ -45,7 +47,7 @@ These checks are local to the accessed objects. Cross-link detection, duplicate 
 
 ## Streaming and errors
 
-The medium and contents must stay fixed for the mount lifetime. `BlockDevice` must report removal or replacement. Device errors propagate as `fat::Error::Device`, wrapped in `wav::Error::Source` during decoding. Retry only when the device still guarantees the same valid medium. Drop entries, cursors, cached pages and the mount after a media change. Mount the reinitialized card and start new cursors.
+The medium and contents must stay fixed for the mount lifetime. `BlockDevice` must report removal or replacement, including replacement with another card of the same capacity. Call `fs.check_media()` when displaying cached pages without polling either cursor. Device errors propagate as `fat::Error::Device`, wrapped in `wav::Error::Source` during decoding. Retry only when the device still guarantees the same valid medium. Entries and detached cursors carry no mount identity, so the caller must discard them together with cached pages and the mount after a media change. Mount the reinitialized card and start new cursors.
 
 The volume shares one 512-byte sector cache across directory slots, file data and FAT links. A failed transfer invalidates it. Forward file reads resume from the current cluster. Backward seeks to earlier clusters restart at the head. Scanning and streaming can coexist through the detached APIs, though each physical sector read can still block for the device's full latency. The fast cursor adds FAT reads during sequential playback, particularly when fragmentation defeats the sector cache. The application must measure the refill margin before scheduling background reads during playback.
 
@@ -67,13 +69,13 @@ The optimized host test in [board/tests/fat_phase5.rs](../board/tests/fat_phase5
 
 | Operation | 16 entries | 4,096 entries |
 |---|---:|---:|
-| Cold mount to first selectable entry | 3.0 µs, 2 reads | 8.8 µs, 2 reads |
-| Cold mount to end of directory | 8.3 µs, 3 reads | 1.60 ms, 513 reads |
-| Selected entry to first decoded PCM frame | 0.71 µs, 2 reads | 0.83 µs, 2 reads |
-| Cold mounted volume to first frame using eager path open | 3.48 ms, 16,387 reads | 3.62 ms, 16,642 reads |
+| Cold mount to first selectable entry | 30.1 µs, 2 reads | 18.2 µs, 2 reads |
+| Cold mount to end of directory | 0.32 ms, 3 reads | 7.58 ms, 768 reads |
+| Selected entry to first decoded PCM frame | 1.83 µs, 2 reads | 2.08 µs, 2 reads |
+| Cold mounted volume to first frame using eager path open | 14.11 ms, 16,387 reads | 13.63 ms, 16,642 reads |
 
-The first 16 entries fit in one sector. Starting playback from the first selected entry takes two reads in both libraries, one FAT sector and one data sector. This test starts the selected file while the enumeration cursor is still on the first entry. Sequential polling of one byte in each of the 16,384 fragmented file sectors took 7.38 ms and 49,086 reads, including FAT lookahead. The test checks the one-read budget per poll under both sequential and interleaved access.
+The first 16 entries fit in one sector. Starting playback from the first selected entry takes two reads in both libraries, one FAT sector and one data sector. This test starts the selected file while the enumeration cursor is still on the first entry. Sequential polling of one byte in each of the 16,384 fragmented file sectors took 11.47 ms and 49,086 reads, including FAT lookahead. The test checks the one-read budget per poll under both sequential and interleaved access.
 
-On the benchmark host, `Entry` is 120 bytes, `DirectoryCursor` is 1,336 bytes and `FileCursor` is 32 bytes. These sizes cover the individual types. A browser retaining cursors for nested folders, cached pages and an index must budget those copies separately.
+On the benchmark host, `Entry` is 120 bytes, `DirectoryCursor` is 1,328 bytes and `FileCursor` is 32 bytes. These sizes cover the individual types. A browser retaining cursors for nested folders, cached pages and an index must budget those copies separately.
 
 The benchmark measures a directory and first decoded PCM in the host model. Nested lookup and removal have functional tests. Nano cold boot, repeat entry, changed-card and deep-library timings, worst input and Stop latency, SD transfer time, underruns, peak RAM and comparison with stock still require target measurements.

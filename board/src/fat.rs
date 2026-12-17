@@ -6,7 +6,7 @@ use core::fmt;
 mod long_name;
 mod stream;
 
-pub use stream::{BoundFile, FileCursor, FileStep};
+pub use stream::{BoundFile, FileCursor, FileStep, OwnedBoundFile};
 
 /// A stable, read-only view of one medium. Report removal or replacement as
 /// an error, even when the replacement card has the same capacity.
@@ -19,6 +19,22 @@ pub trait BlockDevice {
         Ok(())
     }
     fn read_sector(&mut self, lba: u64, out: &mut [u8; 512]) -> Result<(), Self::Error>;
+}
+
+impl<D: BlockDevice + ?Sized> BlockDevice for &mut D {
+    type Error = D::Error;
+
+    fn sectors(&self) -> u64 {
+        (**self).sectors()
+    }
+
+    fn check_media(&mut self) -> Result<(), Self::Error> {
+        (**self).check_media()
+    }
+
+    fn read_sector(&mut self, lba: u64, out: &mut [u8; 512]) -> Result<(), Self::Error> {
+        (**self).read_sector(lba, out)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -134,24 +150,58 @@ impl Layout {
     }
 }
 
-/// A mounted volume caches one sector. Drop it before changing media.
-pub struct Fat32<'a, D> {
-    disk: &'a mut D,
+/// Compatibility name for a FAT32 volume mounted over a borrowed device.
+pub type Fat32<'a, D> = OwnedFat32<&'a mut D>;
+
+/// A mounted volume holding its device and one cached sector.
+pub struct OwnedFat32<D> {
+    disk: D,
     layout: Layout,
     cached: Option<u64>,
     sector: Sector,
 }
 
-impl<'a, D: BlockDevice> Fat32<'a, D> {
+impl<D: BlockDevice> OwnedFat32<D> {
     /// Use a sector-zero BPB or the first primary FAT32 partition (0B/0C).
-    pub fn mount(disk: &'a mut D) -> Result<Self, Error<D::Error>> {
+    pub fn mount(mut disk: D) -> Result<Self, Error<D::Error>> {
         let mut b = [0; 512];
-        read(disk, 0, &mut b)?;
-        if word(&b, 510) != 0xaa55 {
+        let layout = Self::read_layout(&mut disk, &mut b)?;
+        Ok(Self {
+            disk,
+            layout,
+            cached: None,
+            sector: b,
+        })
+    }
+
+    /// Recover the block device when a mount attempt fails.
+    pub fn try_mount(mut disk: D) -> Result<Self, (Error<D::Error>, D)> {
+        let mut b = [0; 512];
+        let layout = match Self::read_layout(&mut disk, &mut b) {
+            Ok(layout) => layout,
+            Err(error) => return Err((error, disk)),
+        };
+        Ok(Self {
+            disk,
+            layout,
+            cached: None,
+            sector: b,
+        })
+    }
+
+    /// Unmount and return the block device. Discard all entries and cursors.
+    pub fn into_device(self) -> D {
+        self.disk
+    }
+
+    fn read_layout(disk: &mut D, b: &mut Sector) -> Result<Layout, Error<D::Error>> {
+        disk.check_media().map_err(Error::Device)?;
+        read(disk, 0, b)?;
+        if word(b, 510) != 0xaa55 {
             return Err(Error::InvalidBootSector);
         }
-        let candidate = Layout::parse(&b, 0, disk.sectors());
-        let layout = if let Some(p) = b[446..510].chunks_exact(16).find(|p| {
+        let candidate = Layout::parse(b, 0, disk.sectors());
+        if let Some(p) = b[446..510].chunks_exact(16).find(|p| {
             // Boot code on a superfloppy can contain a partition type
             // byte by accident. Only a plausible partition is ambiguous.
             matches!(p[4], 0x0b | 0x0c)
@@ -167,20 +217,15 @@ impl<'a, D: BlockDevice> Fat32<'a, D> {
             if start + len > disk.sectors() {
                 return Err(Error::OutOfBounds);
             }
-            read(disk, start, &mut b)?;
-            Layout::parse(&b, start, len)?
+            read(disk, start, b)?;
+            Layout::parse(b, start, len)
         } else {
-            candidate?
-        };
-        Ok(Self {
-            disk,
-            layout,
-            cached: None,
-            sector: b,
-        })
+            candidate
+        }
     }
 
-    fn check_media(&mut self) -> Result<(), Error<D::Error>> {
+    /// Check the device even when the application only presents cached pages.
+    pub fn check_media(&mut self) -> Result<(), Error<D::Error>> {
         self.disk.check_media().map_err(|error| {
             self.cached = None;
             Error::Device(error)
@@ -194,7 +239,7 @@ impl<'a, D: BlockDevice> Fat32<'a, D> {
         } else {
             // A failed transfer can overwrite any part of the old cache.
             self.cached = None;
-            read(self.disk, lba, &mut self.sector)?;
+            read(&mut self.disk, lba, &mut self.sector)?;
             self.cached = Some(lba);
         }
         Ok(&self.sector)
@@ -244,9 +289,9 @@ impl<'a, D: BlockDevice> Fat32<'a, D> {
         })
     }
 
-    fn directory(&mut self, cluster: u32) -> Result<Directory<'_, 'a, D>, Error<D::Error>> {
+    fn directory(&mut self, cluster: u32) -> Result<OwnedDirectory<'_, D>, Error<D::Error>> {
         self.validate(cluster, None)?;
-        Ok(Directory {
+        Ok(OwnedDirectory {
             volume: self,
             cursor: DirectoryCursor::new(cluster, false),
         })
@@ -358,13 +403,13 @@ impl<'a, D: BlockDevice> Fat32<'a, D> {
     }
 
     /// List the root ("" or "/") or a slash-separated 8.3 directory path.
-    pub fn read_dir(&mut self, path: &str) -> Result<Directory<'_, 'a, D>, Error<D::Error>> {
+    pub fn read_dir(&mut self, path: &str) -> Result<OwnedDirectory<'_, D>, Error<D::Error>> {
         let cluster = self.resolve_dir(path.strip_prefix('/').unwrap_or(path))?;
         self.directory(cluster)
     }
 
     /// Open a root-relative file after checking its entire chain.
-    pub fn open(&mut self, path: &str) -> Result<File<'_, 'a, D>, Error<D::Error>> {
+    pub fn open(&mut self, path: &str) -> Result<OwnedFile<'_, D>, Error<D::Error>> {
         let path = path.strip_prefix('/').unwrap_or(path);
         let (parent, name) = match path.rsplit_once('/') {
             Some(("", _)) => return Err(Error::InvalidName),
@@ -383,7 +428,7 @@ impl<'a, D: BlockDevice> Fat32<'a, D> {
             let expected = entry.size.div_ceil(self.layout.sectors_per_cluster * 512);
             self.validate(entry.first, Some(expected))?;
         }
-        Ok(File {
+        Ok(OwnedFile {
             volume: self,
             entry,
             cluster: entry.first,
@@ -559,13 +604,15 @@ impl DirectoryCursor {
     }
 }
 
-/// Compatibility iterator. Opening it eagerly checks the directory chain.
-pub struct Directory<'v, 'a, D> {
-    volume: &'v mut Fat32<'a, D>,
+pub type Directory<'v, 'a, D> = OwnedDirectory<'v, &'a mut D>;
+
+/// Synchronous iterator borrowing a volume. Opening it eagerly checks the directory chain.
+pub struct OwnedDirectory<'v, D> {
+    volume: &'v mut OwnedFat32<D>,
     cursor: DirectoryCursor,
 }
 
-impl<D: BlockDevice> Directory<'_, '_, D> {
+impl<D: BlockDevice> OwnedDirectory<'_, D> {
     pub fn next_entry(&mut self) -> Result<Option<Entry>, Error<D::Error>> {
         loop {
             match self.volume.poll_dir(&mut self.cursor)? {
@@ -581,15 +628,17 @@ impl<D: BlockDevice> Directory<'_, '_, D> {
     }
 }
 
-/// A validated chain with a forward cursor. Backward seeks restart at the head.
-pub struct File<'v, 'a, D> {
-    volume: &'v mut Fat32<'a, D>,
+pub type File<'v, 'a, D> = OwnedFile<'v, &'a mut D>;
+
+/// A validated chain borrowing a volume. Backward seeks restart at the head.
+pub struct OwnedFile<'v, D> {
+    volume: &'v mut OwnedFat32<D>,
     entry: Entry,
     cluster: u32,
     ordinal: u32,
 }
 
-impl<D: BlockDevice> ReadAt for File<'_, '_, D> {
+impl<D: BlockDevice> ReadAt for OwnedFile<'_, D> {
     type Error = Error<D::Error>;
 
     fn byte_len(&self) -> u64 {
@@ -804,6 +853,72 @@ mod tests {
     }
 
     const TRACK: &str = "/Music/Track~1.wav";
+
+    #[test]
+    fn owned_mount_moves_with_independent_directory_and_file_positions() {
+        let mut disk = Disk::new(START);
+        disk.audio();
+        let mut fs = OwnedFat32::mount(disk).unwrap();
+        let mut directory = fs.root_cursor();
+        assert!(matches!(
+            fs.poll_dir(&mut directory),
+            Ok(DirectoryStep::Entry(entry)) if entry.name == ShortName::parse("EMPTY").unwrap()
+        ));
+        let entry = fs.lookup(3, "TRACK~1.WAV").unwrap();
+        let mut file = fs.file_cursor(entry).unwrap();
+
+        // Storing the volume in firmware state moves the device with it.
+        let mut slot = Some(fs);
+        let fs = slot.as_mut().unwrap();
+        let mut first_frame = [0; 4];
+        let mut playlist = None;
+        let mut first_read = false;
+        for _ in 0..12 {
+            let reads = fs.disk.reads;
+            if playlist.is_none() {
+                match fs.poll_dir(&mut directory).unwrap() {
+                    DirectoryStep::Entry(entry) => playlist = Some(entry.name),
+                    DirectoryStep::Pending => {}
+                    DirectoryStep::End => panic!("missing MUSIC directory"),
+                }
+            }
+            assert!(fs.disk.reads - reads <= 1);
+            let reads = fs.disk.reads;
+            if !first_read {
+                first_read = match fs.poll_file(&mut file, 44, &mut first_frame).unwrap() {
+                    FileStep::Pending => false,
+                    FileStep::Read(4) => true,
+                    other => panic!("unexpected file step {other:?}"),
+                };
+            }
+            assert!(fs.disk.reads - reads <= 1);
+            if playlist.is_some() && first_read {
+                break;
+            }
+        }
+        assert_eq!(playlist, ShortName::parse("MUSIC"));
+        assert!(first_read);
+        assert_eq!(first_frame, [0, 0, 255, 255]);
+
+        fs.disk.removed = true;
+        assert_eq!(fs.check_media(), Err(Error::Device(u64::MAX)));
+        assert_eq!(
+            fs.poll_file(&mut file, 44, &mut first_frame),
+            Err(Error::Device(u64::MAX))
+        );
+        assert_eq!(fs.poll_dir(&mut directory), Err(Error::Device(u64::MAX)));
+        assert!(slot.take().unwrap().into_device().removed);
+    }
+
+    #[test]
+    fn failed_owned_mount_can_return_the_device() {
+        let mut disk = Disk::new(0);
+        disk.fail = Some(0);
+        let Err((Error::Device(0), disk)) = OwnedFat32::try_mount(disk) else {
+            panic!("expected the transient read error and retained device");
+        };
+        assert!(OwnedFat32::mount(disk).is_ok());
+    }
 
     fn lfn_slots(name: &str, alias: &[u8; 11]) -> [[u8; 32]; 20] {
         let mut units = [0xffff; 260];

@@ -1,6 +1,6 @@
 //! Detached, bounded file access for the browser scheduler.
 
-use super::{BlockDevice, Entry, Error, Fat32, ReadAt};
+use super::{BlockDevice, Entry, Error, OwnedFat32, ReadAt};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileStep {
@@ -29,14 +29,16 @@ impl FileCursor {
     }
 }
 
+pub type BoundFile<'v, 'a, 'c, D> = OwnedBoundFile<'v, 'c, &'a mut D>;
+
 /// Temporary synchronous ReadAt adapter. Each call can walk multiple links
 /// to reach its offset. Use poll_file for a strict sector budget.
-pub struct BoundFile<'v, 'a, 'c, D> {
-    volume: &'v mut Fat32<'a, D>,
+pub struct OwnedBoundFile<'v, 'c, D> {
+    volume: &'v mut OwnedFat32<D>,
     cursor: &'c mut FileCursor,
 }
 
-impl<'a, D: BlockDevice> Fat32<'a, D> {
+impl<D: BlockDevice> OwnedFat32<D> {
     /// Prepare a selected file without lookup or an exhaustive chain walk.
     pub fn file_cursor(&self, entry: Entry) -> Result<FileCursor, Error<D::Error>> {
         if entry.is_dir() {
@@ -64,8 +66,11 @@ impl<'a, D: BlockDevice> Fat32<'a, D> {
         })
     }
 
-    pub fn bind_file<'v, 'c>(&'v mut self, cursor: &'c mut FileCursor) -> BoundFile<'v, 'a, 'c, D> {
-        BoundFile {
+    pub fn bind_file<'v, 'c>(
+        &'v mut self,
+        cursor: &'c mut FileCursor,
+    ) -> OwnedBoundFile<'v, 'c, D> {
+        OwnedBoundFile {
             volume: self,
             cursor,
         }
@@ -131,7 +136,7 @@ impl<'a, D: BlockDevice> Fat32<'a, D> {
     }
 }
 
-impl<D: BlockDevice> ReadAt for BoundFile<'_, '_, '_, D> {
+impl<D: BlockDevice> ReadAt for OwnedBoundFile<'_, '_, D> {
     type Error = Error<D::Error>;
 
     fn byte_len(&self) -> u64 {
