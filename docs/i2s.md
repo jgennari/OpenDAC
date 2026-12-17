@@ -144,3 +144,16 @@ Expect `00 00 00 00` as in the matched zero-data test. The offline model
 checks FIFO writes against a computed sine. The hardware screen can expose
 transmitter faults and DAC frame errors but cannot verify the data pin,
 analog waveform or output level.
+
+### HW 1.0.0 muted PCM result
+
+On 2026-12-16 the owner reported `00 00 00 00` (PRE, ON, RUN, END)
+for `6eec930`. The primary readback matched SHA-256
+`a3921dd64ddf25ca46752bb1d1dd4495a9272a474d3b0b0fef20ee9f85e1629e`.
+The secondary matched stock 1.6.0. The diagnostic completed without a
+detected TX underrun or DAC framing flag. The earlier `00 50 50 50` control
+shows that the receiver responds to the deliberate timing mismatch.
+
+The next analog check should measure startup and shutdown with mute held
+before attempting a tone. The [jack observations](audio-bus.md#one-shot-load-tone)
+cannot establish load presence. Keep the load-test guard intact.
