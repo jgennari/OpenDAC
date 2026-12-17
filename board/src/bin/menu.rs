@@ -54,6 +54,13 @@ mod media;
 ))]
 #[path = "menu/pcm.rs"]
 mod pcm;
+#[cfg(all(
+    target_os = "none",
+    feature = "live-menu",
+    not(feature = "legacy-menu")
+))]
+#[path = "menu/queue.rs"]
+mod queue;
 
 #[cfg(all(
     target_os = "none",
@@ -812,7 +819,9 @@ mod target {
                 if !stopping
                     && (self.loader_at_us.is_some()
                         || t.stop
-                        || !t.slot.refill(&t.ui, &mut self.usb))
+                        || !t
+                            .slot
+                            .refill(&mut t.ui, &mut self.usb, &mut self.menu.dirty))
                 {
                     stopping = true;
                     pcm.borrow_mut().drain();

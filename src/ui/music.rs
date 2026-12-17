@@ -514,7 +514,7 @@ impl Browser {
         let has_card = matches!(self.card, Directory::Loaded { .. });
         let len = LibraryView::ALL.len() + usize::from(!has_card);
         match event {
-            Event::Back => return true,
+            Event::Back => return self.queue.is_none(),
             Event::Rotate(n) => self.root_index = offset_index(self.root_index, n, len),
             Event::Previous => self.root_index = offset_index(self.root_index, -PAGE_SIZE, len),
             Event::Next => self.root_index = offset_index(self.root_index, PAGE_SIZE, len),
@@ -540,7 +540,9 @@ impl Browser {
             Event::Back if music.nested => music.pending = Some(MusicCommand::Up),
             Event::Back => self.root = true,
             Event::Select | Event::Play if len == 0 => {
-                self.pending = Some(LibraryCommand::Retry);
+                if self.queue.is_none() {
+                    self.pending = Some(LibraryCommand::Retry);
+                }
             }
             _ if len == 0 => (),
             Event::Rotate(n) => music.index = offset_index(music.index, n, len),

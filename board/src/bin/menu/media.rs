@@ -40,11 +40,14 @@ use echolab_board::{
     sd::{self, Controller, OwnedCard, Registers},
 };
 
-use super::pcm::{CAP, Pcm, Shared};
+use super::{
+    pcm::{CAP, Pcm, Shared},
+    queue::Queue,
+};
 use core::cell::RefCell;
 use echolab::ui::MusicCommand;
 use echolab_board::{
-    fat::{FileCursor, FileStep},
+    fat::{Entry, FileCursor, FileStep},
     wav::{Header, PcmRange},
 };
 struct Bus {
@@ -128,6 +131,7 @@ struct Track {
 }
 struct Media {
     track: Option<Track>,
+    queue: Queue,
     stage: [u8; 512],
     pcm: Shared,
     volume: Option<Volume>,
@@ -163,32 +167,44 @@ impl Slot {
     }
 
     pub fn title(&self, ui: &Ui) -> &str {
-        self.media.as_ref().map_or("", |m| m.player.title(ui))
+        self.media.as_ref().map_or("", |m| {
+            if ui.music_now_playing()
+                && let Some(i) = ui.music_playing_index()
+            {
+                m.queue.title(&m.player, i)
+            } else {
+                m.player.title(ui)
+            }
+        })
     }
     pub fn input(&mut self, ui: &mut Ui, event: Event, now: u64) -> bool {
         if ui.music_open()
             && let Some(m) = self.media.as_mut()
         {
-            if !ui.music_now_playing()
-                && ui.music_playing_index().is_some()
-                && matches!(event, Event::Back | Event::Previous | Event::Next)
-            {
-                ui.input(Event::Play);
-                return true;
+            let playing = ui.music_playing_index();
+            let was_now_playing = ui.music_now_playing();
+            if event == Event::Select && !was_now_playing {
+                let i = ui.music_index();
+                let same = playing.zip(m.player.entry(i)).is_some_and(|(p, entry)| {
+                    m.queue.key(&m.player, p) == (entry.first_cluster(), entry.size)
+                });
+                ui.set_music_active_index(same.then_some(i));
             }
-            if ui.music_playing_index().is_some()
-                && !ui.music_now_playing()
-                && event == Event::Select
-                && m.player.entry(ui.music_index()).is_some_and(|e| e.is_dir())
-            {
-                ui.input(Event::Play);
-                return true;
-            }
-            if m.player.input(ui, event) == Service::Remount {
-                self.due = Some(now + 20000);
-            }
-            if matches!(m.player.request, Some(MusicCommand::Start(_))) {
-                self.start_at = now + 20000;
+            match m.player.input(ui, event) {
+                Service::Remount => self.due = Some(now + 20000),
+                Service::Flush => {
+                    if matches!(m.player.request, Some(MusicCommand::Start(_))) {
+                        if ui.music_start_from_browser() {
+                            m.queue.capture(&mut m.player);
+                        }
+                        self.start_at = now + 20000;
+                    } else if ui.music_playing_index().is_none()
+                        && let Some(i) = playing
+                    {
+                        m.queue.restore(&mut m.player, ui, i);
+                    }
+                }
+                Service::Idle => {}
             }
             return true;
         }
@@ -230,6 +246,8 @@ impl Slot {
                 state.write(RefCell::new(Pcm::new(&mut *ring)));
                 (&raw mut (*ptr).pcm).write(&*state);
                 (&raw mut (*ptr).track).write(None);
+                // Queue holds only integers and a false/true flag.
+                (&raw mut (*ptr).queue).write_bytes(0, 1);
                 (&raw mut (*ptr).stage).write_bytes(0, 1);
                 (&raw mut (*ptr).volume).write(None);
                 // Field writes avoid a 4 KiB stack temporary or a 4 KiB RX literal.
@@ -241,8 +259,21 @@ impl Slot {
                 macro_rules! fields {
                     ($name:ident,$($field:ident),+)=>{let _=|$name{$($field:_),+}:$name|{};};
                 }
-                fields!(Media, track, stage, pcm, volume, player);
-                fields!(Folders, page, work, visible, request, metadata, scan, index);
+                fields!(Media, track, queue, stage, pcm, volume, player);
+                fields!(
+                    Folders,
+                    origin,
+                    origin_depth,
+                    catalog_origin,
+                    restore_first,
+                    page,
+                    work,
+                    visible,
+                    request,
+                    metadata,
+                    scan,
+                    index
+                );
                 fields!(
                     Folder,
                     path,
@@ -278,6 +309,11 @@ impl Slot {
                 (&raw mut (*page).status).write(Directory::Missing);
                 (&raw mut (*player).work.owner).write(DirectoryOwner::Idle);
                 (&raw mut (*player).work.cursor).write(None);
+                // Folder breadcrumbs contain only integers.
+                (&raw mut (*player).origin).write_bytes(0, 1);
+                (&raw mut (*player).origin_depth).write(0);
+                (&raw mut (*player).catalog_origin).write(None);
+                (&raw mut (*player).restore_first).write(0);
                 (&raw mut (*player).visible).write(false);
                 (&raw mut (*player).request).write(None);
                 (&raw mut (*player).metadata).write(false);
@@ -380,10 +416,10 @@ impl Slot {
                 MusicCommand::Start(i) => {
                     self.stats = [0; 8];
                     m.pcm.borrow_mut().reset(ui.music_volume());
-                    m.track = m
-                        .player
-                        .entry(i)
-                        .and_then(|entry| v.file_cursor(entry).ok())
+                    let (first, size) = m.queue.key(&m.player, i);
+                    m.track = v
+                        .file_cursor(Entry::from_file(first, size))
+                        .ok()
                         .map(|file| Track {
                             file,
                             header: Header::new(),
@@ -407,7 +443,7 @@ impl Slot {
             return false;
         }
         if ui.music_playing_index().is_some() {
-            return false;
+            return m.player.poll_browse(v, ui);
         }
         self.scan(ui)
     }
@@ -496,7 +532,7 @@ impl Slot {
         Some(m.pcm)
     }
     #[inline(never)]
-    pub fn refill(&mut self, ui: &Ui, usb: &mut super::usb::Usb) -> bool {
+    pub fn refill(&mut self, ui: &mut Ui, usb: &mut super::usb::Usb, dirty: &mut bool) -> bool {
         let Some(m) = self.media.as_mut() else {
             return false;
         };
@@ -521,7 +557,11 @@ impl Slot {
         } else {
             CAP - 512
         };
-        if m.pcm.borrow().len <= limit && !m.pcm.borrow().end {
+        let (len, end, paused) = {
+            let p = m.pcm.borrow();
+            (p.len, p.end, p.paused)
+        };
+        if len <= limit && !end {
             let start = ticks();
             // Loan the one EP0 state machine to the polling adapter.
             // Restore it before dispatch or error handling, including removal.
@@ -533,6 +573,12 @@ impl Slot {
                 return false;
             }
             self.stats[4] = self.stats[4].max((start.wrapping_sub(ticks()) & 0xffffff) / 48);
+        } else if !usb.control_pending() && (len > CAP - 512 || paused) {
+            // A directory step costs at most one sector read or FAT link. Use
+            // the same PCM/EP0 polling service as refill and keep a full reserve.
+            core::mem::swap(usb, &mut m.pcm.borrow_mut().usb);
+            *dirty |= m.player.poll_browse(v, ui);
+            core::mem::swap(usb, &mut m.pcm.borrow_mut().usb);
         }
         true
     }
@@ -546,8 +592,18 @@ impl Slot {
                 m.player.request,
                 Some(MusicCommand::Start(_) | MusicCommand::Stop)
             ) {
+                let restore = ui
+                    .music_now_playing()
+                    .then(|| ui.music_playing_index())
+                    .flatten();
                 ui.music_status(Transport::Finished);
                 m.player.request = ui.take_music();
+                if ui.music_playing_index().is_none()
+                    && let Some(i) = restore
+                {
+                    ui.take_library();
+                    m.queue.restore(&mut m.player, ui, i);
+                }
             }
         }
     }

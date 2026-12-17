@@ -1,0 +1,70 @@
+//! Playback order survives changes to the visible folder or catalog view.
+use echolab_board::library::{Folders, PAGE_ENTRIES};
+
+#[derive(Clone, Copy)]
+struct FolderTrack {
+    first: u32,
+    size: u32,
+    title: [u8; 24],
+    len: u8,
+}
+
+pub(super) struct Queue {
+    // All-zero is a valid empty queue. Slot zero is reserved by the catalog.
+    catalog: bool,
+    slots: [u8; 32],
+    page: [FolderTrack; PAGE_ENTRIES],
+}
+
+impl Queue {
+    #[inline(never)]
+    pub fn capture(&mut self, player: &mut Folders) {
+        player.snapshot_origin();
+        self.catalog = player.metadata;
+        if self.catalog {
+            for (i, slot) in self.slots.iter_mut().enumerate() {
+                *slot = player.index.selection(i).unwrap_or(0);
+            }
+        } else {
+            for i in player.page.folders..player.page.len {
+                let entry = player.page.entries[i].unwrap();
+                let row = &mut self.page[i];
+                row.first = entry.first_cluster();
+                row.size = entry.size;
+                let title = player.folder_title(i);
+                let len = title.floor_char_boundary(row.title.len());
+                row.title[..len].copy_from_slice(&title.as_bytes()[..len]);
+                row.len = len as u8;
+            }
+        }
+    }
+
+    pub fn title<'a>(&'a self, player: &'a Folders, i: usize) -> &'a str {
+        if self.catalog {
+            player.index.title_for_slot(self.slots[i])
+        } else {
+            let row = &self.page[i];
+            core::str::from_utf8(&row.title[..usize::from(row.len)]).unwrap_or("")
+        }
+    }
+
+    pub fn key(&self, player: &Folders, i: usize) -> (u32, u32) {
+        if self.catalog {
+            player
+                .index
+                .entry_for_slot(self.slots[i])
+                .map_or((0, 0), |entry| (entry.first_cluster(), entry.size))
+        } else {
+            let row = &self.page[i];
+            (row.first, row.size)
+        }
+    }
+
+    pub fn restore(&self, player: &mut Folders, ui: &mut echolab::ui::Ui, i: usize) {
+        if self.catalog {
+            player.restore_catalog(ui, self.slots[i]);
+        } else {
+            player.restore_folder(ui, self.page[i].first);
+        }
+    }
+}

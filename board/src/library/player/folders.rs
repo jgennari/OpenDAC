@@ -2,7 +2,39 @@
 use super::*;
 use echolab::ui::Event;
 
+#[derive(Clone, Copy)]
+pub struct FolderPlaceSnapshot {
+    cluster: u32,
+    page: u16,
+    row: u8,
+}
+
+impl From<FolderPlace> for FolderPlaceSnapshot {
+    fn from(place: FolderPlace) -> Self {
+        Self {
+            cluster: place.dir.map_or(0, Entry::first_cluster),
+            page: place.page,
+            row: place.selected as u8,
+        }
+    }
+}
+
+impl From<FolderPlaceSnapshot> for FolderPlace {
+    fn from(place: FolderPlaceSnapshot) -> Self {
+        Self {
+            dir: (place.cluster != 0).then(|| Entry::from_directory(place.cluster)),
+            page: place.page,
+            selected: usize::from(place.row),
+            ..Self::ROOT
+        }
+    }
+}
+
 pub struct Folders {
+    pub origin: [FolderPlaceSnapshot; MAX_DEPTH + 1],
+    pub origin_depth: usize,
+    pub catalog_origin: Option<CatalogView>,
+    pub restore_first: u32,
     pub index: Compact,
     pub metadata: bool,
     pub scan: CatalogScan,
@@ -13,6 +45,14 @@ pub struct Folders {
 }
 impl Folders {
     pub const EMPTY: Self = Self {
+        origin: [FolderPlaceSnapshot {
+            cluster: 0,
+            page: 0,
+            row: 0,
+        }; MAX_DEPTH + 1],
+        origin_depth: 0,
+        catalog_origin: None,
+        restore_first: 0,
         index: Compact::EMPTY,
         metadata: false,
         scan: CatalogScan::EMPTY,
@@ -24,6 +64,7 @@ impl Folders {
 
     pub fn reset(&mut self, ui: &mut Ui, status: Directory) {
         self.visible = false;
+        self.restore_first = 0;
         self.request = None;
         self.metadata = false;
         self.page.path.place = FolderPlace::ROOT;
@@ -33,6 +74,67 @@ impl Folders {
         self.index.clear();
         ui.set_card_status(status);
     }
+    pub fn folder_title(&self, index: usize) -> &str {
+        self.page.title(index)
+    }
+
+    pub fn snapshot_origin(&mut self) {
+        if self.metadata {
+            self.catalog_origin = Some(self.index.view_state());
+        } else {
+            let path = &self.page.path;
+            self.origin_depth = path.depth;
+            for i in 0..path.depth {
+                self.origin[i] = path.parents[i].into();
+            }
+            self.origin[path.depth] = path.place.into();
+        }
+    }
+
+    pub fn restore_catalog(&mut self, ui: &mut Ui, slot: u8) {
+        if let Some(view) = self.catalog_origin {
+            self.visible = true;
+            self.metadata = true;
+            self.index.restore_view(view);
+            self.show_index(ui, self.index.position(slot).unwrap_or(0));
+        }
+    }
+
+    pub fn restore_folder(&mut self, ui: &mut Ui, first: u32) {
+        self.visible = true;
+        self.metadata = false;
+        let current = FolderPlaceSnapshot::from(self.page.path.place);
+        let restored = self.origin[self.origin_depth];
+        if current.cluster != restored.cluster
+            || current.page != restored.page
+            || self.page.depth_limit
+        {
+            let path = &mut self.page.path;
+            path.depth = self.origin_depth;
+            for i in 0..path.depth {
+                path.parents[i] = self.origin[i].into();
+            }
+            path.place = restored.into();
+            self.rewind();
+        }
+        self.restore_first = first;
+        self.select_restored();
+        self.publish(ui);
+    }
+
+    fn select_restored(&mut self) {
+        if self.restore_first != 0
+            && let Some(i) = (self.page.folders..self.page.len).find(|&i| {
+                self.page
+                    .source(i)
+                    .is_some_and(|entry| entry.first_cluster() == self.restore_first)
+            })
+        {
+            self.page.path.place.selected = i;
+            self.restore_first = 0;
+        }
+    }
+
     fn rewind(&mut self) {
         self.work.owner = DirectoryOwner::Idle;
         self.page.clear_page();
@@ -90,6 +192,7 @@ impl Folders {
         if !awake {
             return Service::Idle;
         }
+        self.restore_first = 0;
         let f = &mut self.page;
         if self.visible && browsing && !ui.music_now_playing() {
             if self.metadata {
@@ -168,7 +271,10 @@ impl Folders {
                 self.rewind();
                 self.publish(ui);
             }
-            Some(cmd) => self.request = Some(cmd),
+            Some(cmd @ (MusicCommand::Start(_) | MusicCommand::Stop)) => {
+                self.request = Some(cmd);
+                return Service::Flush;
+            }
             _ => {}
         }
         Service::Idle
@@ -196,6 +302,21 @@ impl Folders {
         Ok(false)
     }
     #[inline(never)]
+    pub fn poll_browse<D: BlockDevice>(&mut self, volume: &mut OwnedFat32<D>, ui: &mut Ui) -> bool {
+        if !self.visible || self.metadata || ui.music_now_playing() {
+            return false;
+        }
+        match self.read_page(volume, ui, self.page.len, self.page.folders) {
+            Ok(dirty) => dirty,
+            Err(_) => {
+                self.page.status = Directory::Unreadable;
+                self.publish(ui);
+                true
+            }
+        }
+    }
+
+    #[inline(never)]
     fn read_page<D: BlockDevice>(
         &mut self,
         volume: &mut OwnedFat32<D>,
@@ -211,6 +332,7 @@ impl Folders {
         if *selected < old && *selected >= folders && self.page.folders > folders {
             *selected += 1;
         }
+        self.select_restored();
         self.publish(ui);
         Ok(true)
     }
