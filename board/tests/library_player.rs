@@ -677,3 +677,77 @@ fn deep_requested_folder_and_catalog_resume_without_rereading_audio() {
     }
     assert_eq!(player.title(&ui), "FOLDER");
 }
+
+#[test]
+fn production_catalog_resumes_after_folder_priority_and_reuses_nested_tracks() {
+    use echolab_board::library::Folders;
+
+    let (reads, removed) = (Cell::new(0), Cell::new(false));
+    let mut disk = Disk::new(&reads, &removed);
+    for i in 0..9 {
+        let name = format!("DIR{i}       ");
+        disk.dir_entry(2, i, name.as_bytes().try_into().unwrap(), 3 + i as u32, 0);
+        disk.link(3 + i as u32, 0x0fff_ffff);
+    }
+    disk.dir_entry(11, 0, b"SUB        ", 12, 0);
+    disk.link(12, 0x0fff_ffff);
+    let size = disk.wave(FIRST_WAVE, 1, "Nested", "Performer", "Artist", 1);
+    disk.dir_entry(12, 0, b"DEEP    WAV", FIRST_WAVE, size);
+    let mut volume = Fat32::mount(&mut disk).unwrap();
+    let mut stage = [0; 512];
+    let mut poll = |player: &mut Folders, ui: &mut Ui| {
+        let before = reads.get();
+        player.poll(&mut volume, ui, &mut stage).unwrap();
+        assert!(reads.get() - before <= 1);
+    };
+    let mut player = Folders::EMPTY;
+    let mut ui = Ui::standalone();
+    player.reset(
+        &mut ui,
+        Directory::Loaded {
+            folders: 0,
+            tracks: 0,
+        },
+    );
+    for _ in 0..4 {
+        poll(&mut player, &mut ui);
+    }
+    let running = player.progress();
+    assert!(running.folders > 1 && !running.complete);
+    player.input(&mut ui, Event::Select);
+    for _ in 0..PAGE_ENTRIES {
+        poll(&mut player, &mut ui);
+        assert_eq!(player.progress(), running);
+    }
+    assert_eq!(player.title(&ui), "DIR0");
+    player.input(&mut ui, Event::Back);
+    player.input(&mut ui, Event::Rotate(1));
+    player.input(&mut ui, Event::Select);
+    for _ in 0..100 {
+        poll(&mut player, &mut ui);
+        if player.progress().complete {
+            break;
+        }
+    }
+    assert!(player.progress().complete);
+    assert_eq!(
+        (player.progress().folders, player.progress().tracks),
+        (11, 1)
+    );
+    assert_eq!(player.title(&ui), "Artist");
+    player.input(&mut ui, Event::Select);
+    assert_eq!(player.title(&ui), "Same Album");
+    player.input(&mut ui, Event::Select);
+    assert_eq!(player.title(&ui), "Nested");
+    let entry = player.entry(0).unwrap();
+    assert_eq!((entry.first_cluster(), entry.size), (FIRST_WAVE, size));
+    for _ in 0..3 {
+        player.input(&mut ui, Event::Back);
+    }
+    player.input(&mut ui, Event::Rotate(2));
+    player.input(&mut ui, Event::Select);
+    assert_eq!(player.title(&ui), "Nested");
+    player.reset(&mut ui, Directory::Missing);
+    assert_eq!(player.progress(), Default::default());
+    assert_eq!(player.title(&ui), "");
+}
