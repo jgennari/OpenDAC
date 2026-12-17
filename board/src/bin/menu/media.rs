@@ -480,7 +480,7 @@ impl Slot {
         Some(m.pcm)
     }
     #[inline(never)]
-    pub fn refill(&mut self, ui: &Ui) -> bool {
+    pub fn refill(&mut self, ui: &Ui, usb_pending: bool) -> bool {
         let Some(m) = self.media.as_mut() else {
             return false;
         };
@@ -498,7 +498,10 @@ impl Slot {
             self.stats[3] = 1;
             return false;
         }
-        if m.pcm.borrow().len <= CAP - 512 && !m.pcm.borrow().end {
+        // Leave an in-flight EP0 handshake uninterrupted. A disconnected
+        // or stalled host cannot starve the queue: resume at 21 ms reserve.
+        let limit = if usb_pending { CAP / 2 } else { CAP - 512 };
+        if m.pcm.borrow().len <= limit && !m.pcm.borrow().end {
             let start = ticks();
             if m.fill().is_err() {
                 self.stats[3] = 2;

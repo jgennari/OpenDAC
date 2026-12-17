@@ -204,6 +204,14 @@ impl Usb {
         self.configured
     }
 
+    /// A new SETUP can wait in the RX FIFO during an SD block. Once a
+    /// control transfer starts, prioritize its handshake before another read.
+    #[cfg(feature = "live-menu")]
+    pub fn control_pending(&self) -> bool {
+        self.running
+            && (self.phase != Phase::Setup || self.setup.is_some() || read(GINTSTS) & RX_READY != 0)
+    }
+
     pub fn poll(&mut self, mut serve: impl FnMut(&[u8; 64]) -> [u8; 64]) {
         if !self.running {
             return;

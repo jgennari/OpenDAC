@@ -809,7 +809,11 @@ mod target {
                     self.revision = self.revision.wrapping_add(1);
                     self.menu.dirty = false;
                 }
-                if !stopping && (self.loader_at_us.is_some() || t.stop || !t.slot.refill(&t.ui)) {
+                if !stopping
+                    && (self.loader_at_us.is_some()
+                        || t.stop
+                        || !t.slot.refill(&t.ui, self.usb.control_pending()))
+                {
                     stopping = true;
                     pcm.borrow_mut().drain();
                 }
@@ -1268,6 +1272,8 @@ mod target {
         #[cfg(feature = "live-menu")]
         dev.menu.render(&mut dev.frame);
         update_panel(&mut dev, true);
+        #[cfg(feature = "live-menu")]
+        let mut media_deadline = 0;
         loop {
             dev.menu.poll();
             dev.poll_usb();
@@ -1278,10 +1284,15 @@ mod target {
                 let t = &mut dev.menu.tools;
                 if dev.loader_at_us.is_some() {
                     t.slot.close(&mut t.ui, echolab::ui::Directory::Missing);
-                } else if dev.proof.passed() {
+                } else if dev.proof.passed()
+                    && (!dev.usb.control_pending() || dev.menu.now_us >= media_deadline)
+                {
+                    // Avoid blocking EP0 partway through a handshake during
+                    // mount or prefill. Bound the delay even on USB disconnect.
                     dev.menu.dirty |= t.slot.poll(&mut t.ui, dev.menu.now_us);
+                    dev.run_music();
+                    media_deadline = dev.menu.now_us + 3000;
                 }
-                dev.run_music();
                 dev.run_tool();
             }
             #[cfg(all(feature = "live-sustain", not(feature = "live-amp")))]
