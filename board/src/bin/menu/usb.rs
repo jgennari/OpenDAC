@@ -110,8 +110,8 @@ pub struct Usb {
 }
 
 impl Usb {
-    pub fn new() -> Self {
-        let mut device = Self {
+    pub const fn idle() -> Self {
+        Self {
             running: false,
             dedicated_fifos: false,
             configured: false,
@@ -121,7 +121,10 @@ impl Usb {
             setup: None,
             request: [0; REPORT_LEN],
             reply: [0; REPORT_LEN],
-        };
+        }
+    }
+    pub fn new() -> Self {
+        let mut device = Self::idle();
 
         masked(CRU + 0x80, 1 << 7, 0); // clk_usbphy
         masked(CRU + 0x94, (1 << 5) | (1 << 3), 0); // clk24m and pclk_grf
@@ -247,7 +250,10 @@ impl Usb {
                 self.in_complete();
                 break;
             }
-            self.receive(&mut serve);
+            if self.receive() {
+                self.reply = serve(&self.request);
+                self.status_in();
+            }
         }
     }
 
@@ -291,7 +297,26 @@ impl Usb {
         write(DOEPCTL0, EP_ENABLE | CLEAR_NAK); // EP0 MPS encoding 0 = 64 bytes
     }
 
-    fn receive(&mut self, serve: &mut impl FnMut(&Report) -> Report) {
+    /// During SD polling the filesystem owns the UI. Progress only
+    /// transport phases. Leave a completed report in place for poll()
+    /// to dispatch exactly once after the sector returns.
+    #[cfg(feature = "live-menu")]
+    pub fn progress(&mut self) {
+        if !self.running || self.phase == Phase::ReportReceived {
+            return;
+        }
+        let status = read(GINTSTS);
+        if status & (BUS_RESET | ENUM_DONE) != 0 {
+            return;
+        }
+        if status & RX_READY != 0 {
+            // Only ReportReceived on entry can yield true.
+            self.receive();
+        } else {
+            self.in_complete();
+        }
+    }
+    fn receive(&mut self) -> bool {
         let status = read(GRXSTSP);
         let endpoint = status & 0xf;
         let count = ((status >> 4) & 0x7ff) as usize;
@@ -319,13 +344,10 @@ impl Usb {
             (0, RX_OUT_DONE, 0) => {
                 write(DOEPINT0, TRANSFER_DONE | OUT_STATUS_PHASE);
                 if self.setup.is_some() {
-                    return;
+                    return false;
                 }
                 match self.phase {
-                    Phase::ReportReceived => {
-                        self.reply = serve(&self.request);
-                        self.status_in();
-                    }
+                    Phase::ReportReceived => return true,
                     Phase::BadReport => self.stall(),
                     Phase::StatusOut => self.arm_setup(),
                     _ => {}
@@ -343,6 +365,7 @@ impl Usb {
                 }
             }
         }
+        false
     }
 
     fn handle_setup(&mut self, setup: [u8; 8]) {

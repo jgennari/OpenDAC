@@ -70,7 +70,11 @@ impl Registers for Bus {
     fn now_us(&mut self) -> u32 {
         self.polls = self.polls.wrapping_add(1);
         if self.polls & 3 == 0 {
-            self.pcm.borrow_mut().pump();
+            let mut pcm = self.pcm.borrow_mut();
+            pcm.pump();
+            if self.polls & 15 == 0 {
+                pcm.usb.progress();
+            }
         }
         let value = self.read32(0xe000_e018);
         self.ticks += self.last.wrapping_sub(value) & 0xffffff;
@@ -480,7 +484,7 @@ impl Slot {
         Some(m.pcm)
     }
     #[inline(never)]
-    pub fn refill(&mut self, ui: &Ui, usb_pending: bool) -> bool {
+    pub fn refill(&mut self, ui: &Ui, usb: &mut super::usb::Usb) -> bool {
         let Some(m) = self.media.as_mut() else {
             return false;
         };
@@ -500,10 +504,19 @@ impl Slot {
         }
         // Leave an in-flight EP0 handshake uninterrupted. A disconnected
         // or stalled host cannot starve the queue: resume at 21 ms reserve.
-        let limit = if usb_pending { CAP / 2 } else { CAP - 512 };
+        let limit = if usb.control_pending() {
+            CAP / 2
+        } else {
+            CAP - 512
+        };
         if m.pcm.borrow().len <= limit && !m.pcm.borrow().end {
             let start = ticks();
-            if m.fill().is_err() {
+            // Loan the one EP0 state machine to the polling adapter.
+            // Restore it before dispatch or error handling, including removal.
+            core::mem::swap(usb, &mut m.pcm.borrow_mut().usb);
+            let result = m.fill();
+            core::mem::swap(usb, &mut m.pcm.borrow_mut().usb);
+            if result.is_err() {
                 self.stats[3] = 2;
                 return false;
             }

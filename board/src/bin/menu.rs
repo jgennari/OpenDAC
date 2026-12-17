@@ -812,7 +812,7 @@ mod target {
                 if !stopping
                     && (self.loader_at_us.is_some()
                         || t.stop
-                        || !t.slot.refill(&t.ui, self.usb.control_pending()))
+                        || !t.slot.refill(&t.ui, &mut self.usb))
                 {
                     stopping = true;
                     pcm.borrow_mut().drain();

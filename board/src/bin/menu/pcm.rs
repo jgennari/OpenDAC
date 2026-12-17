@@ -6,6 +6,7 @@ use echolab_board::stream::music::Gain;
 pub type Shared = &'static RefCell<Pcm>;
 pub const CAP: usize = 8192;
 pub struct Pcm {
+    pub usb: super::usb::Usb,
     data: &'static mut [u8; CAP],
     head: usize,
     pub len: usize,
@@ -24,6 +25,7 @@ pub struct Pcm {
 impl Pcm {
     pub fn new(data: &'static mut [u8; CAP]) -> Self {
         Self {
+            usb: super::usb::Usb::idle(),
             data,
             head: 0,
             len: 0,
