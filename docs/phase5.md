@@ -79,6 +79,30 @@ Primary `459ed3e0…` (firmware commit `9d45ea1`) passed Loader, both full readb
 
 The physical stack watermark was 3,184 bytes and longest reported sector interval was 2,979 µs. An idle control run read 80 coherent Home frames in 19.9 seconds without errors. A full mirror took 225 ms median and 411 ms maximum. This is a host round trip over 16 pages and two status requests. It does not measure local input feedback. Playback stress with the updated EP0 ordering needs a scope run.
 
+### Queue and USB ordering build on HW 1.0.0
+
+Firmware source `446fc6c`, primary `48613d60…`. The readbacks in `target/deploy/slots-bdcilfkm` matched the previous primary and stock secondary before installation, then the new primary and unchanged stock secondary afterward. During reset, the deployment client rejected a USB identity observation. Once the device was fully enumerated, the original port 0x01100000 had a new, unique EchoLab Live instance. The deployment client's device, Home checksum, DAC and RX64 checks passed on recheck. No further flash write was needed. See local `health-rechecked.json`.
+
+| Physical result via Live | Measurement |
+|---|---:|
+| Music selection to Card Ready | 308 ms |
+| Folders to first visible directory | 177 ms |
+| Folders to ECHO01 highlighted | 333 ms |
+| Last incomplete catalog observation | 1,335 ms |
+| First complete catalog observation | 1,592 ms |
+| Repeat Music entry | 155 ms |
+| Repeat Home to folder page | 308 ms |
+| Largest observed sector interval after browsing | 3,096 µs |
+| Stack watermark after browsing | 3,152 / 4,096 bytes |
+
+The catalog again counted 14 directories and two WAVs without exhaustion. The device showed nested artist folders, restored Music on Back and found both WAVs through Artists → EchoLab → Scope. Folders restored the prior ECHO01 highlight after visiting Albums and All Tracks. These measurements include HID polling. Neither the initial uptime nor the mirror transfer duration measures cold boot to interaction.
+
+The queue records up to eight entries from a folder page or 32 stable catalog slots, plus the origin needed for Stop. The browser can service directory reads during playback while the queue has a full reserve. Background catalog scans remain paused. Folder order is limited to the captured page and Now Playing keeps a 24-byte UTF-8 title prefix for these rows. The linked image uses 59,468 bytes before the retained page and 15,988 bytes of scratch including the PCM ring. No mutable statics are linked.
+
+**Offline evidence.** The deployment replay queued SET_REPORT after both USB status directions, opened a second folder while the original track continued, verified 1,945 PCM frames, and restored the original folder on Stop. The peak emulated stack was 3,544 bytes. The legacy source, buffer, matrix and edit checks use their own diagnostic builds. The workspace passed 370 tests with two ignored hardware round trips.
+
+**Physical checks outstanding.** Reconfirm the scope setup before running the new firmware with audio. Start in root Folders with ECHO01 highlighted. Run `scripts/scope_browse.py --scope-only` to test the independent queue, `scripts/scope_check.py --scope-only --continuous` for repeated Live frames through automatic advance, and `scripts/scope_removal.py --scope-only --operator-timeout 45` with the owner ready to remove and reinsert the card. Restore the starting highlight between runs. The earlier scope observation and the three earlier USB timeouts belong to the preceding firmware.
+
 ## Live observations
 
 Version 1, opcode 17, all-zero payload, returns 0x91 with SD01 at bytes 4–7. Little-endian words at 8–43 are GPIO0 level and direction, GRF +4, +0x20, +0x24 and CRU +0x30, +0x84, +0x98, +0xc4. Words at 44–63 are mount stage, card sectors (low word), worst read µs, LBA 0 FNV-1a and stack watermark in bytes. Stage 4 indicates the last successful mount. During errors the third word gives a failure code and the fourth may hold the last command. Use the current mirror to determine presence. Unavailable during active TX.
