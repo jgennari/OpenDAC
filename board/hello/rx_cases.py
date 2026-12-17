@@ -26,6 +26,7 @@ def cases():
            + checked(0x020000, 254) + (put(0x0F0010, 255), (0x090003, 171)))
     for name, flags in [('clock contrast', (8, 0, 0, 8)), ('clock lost', (8, 8, 8, 8)),
                         ('framing error', (8, 0x50, 0x60, 8)),
+                        ('hardware early clock', (0, 0x50, 0x50, 0x50)),
                         ('early clock', (0, 0x50, 0, 0)), ('no flags', (0, 0, 0, 0))]:
         ops = enabled[:-1] + tuple((0x0F0001, byte) for byte in flags) + off
         yield name, 0, ops, flags, None

@@ -120,3 +120,17 @@ Look for `10` (typically with `40`, giving `50`) in ON or RUN with PRE clear.
 explains why the first early event can latch once and leave RUN clear.
 Four zeros remain inconclusive. Record any error label verbatim.
 This test cannot establish sample correctness or analog output.
+
+### HW 1.0.0 early-frame result
+
+The owner reported `00 50 50 50` for `db9d639` (PRE, ON, RUN, END).
+Compared with the matched probe, the appearance of both ASP_EARLY and
+ASP_ERROR after TX starts is strong evidence that the DAC sees the bit and
+frame clocks. The receiver expected a longer frame, so this was intentional.
+The RUN read occurs before TX stops. END can therefore include an event
+from the final active frames. The result cannot distinguish that from
+status persisting after shutdown. It does not establish the absolute
+sample rate, data-line integrity, or sound at the jack.
+
+Restore the normal 64-clock receiver format for the next test. Keep the
+headphone stage powered down and manual mute asserted while testing PCM.
