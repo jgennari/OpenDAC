@@ -74,7 +74,7 @@ def main():
     print("Loader entry sets GPIO2.6 high and preserves .4 and .15 in both initial states")
     slot = nano.read(args.slot, nano.SLOT)
     rx = nano.verify(slot, nano.read(args.elf, 32 << 20), args.profile)
-    vtor = loader_check.replay(raw, slot, rx, nano.vectors(rx))
+    vtor = loader_check.replay(raw, slot, rx, nano.vectors(rx, args.profile))
     require(vtor == nano.BASE, "wrong candidate vector table")
 
 

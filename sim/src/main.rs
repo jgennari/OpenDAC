@@ -1,16 +1,22 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+mod bench_cli;
+mod bench_loopback;
 mod input;
 mod library;
+mod live;
+#[cfg(target_os = "macos")]
+mod macos_window;
 mod panel;
 mod playback;
 mod viewport;
 mod wav;
 use viewport::Viewport;
 
+use echolab::signal::{BENCH_DURATION_MS, Signal};
 use echolab::ui::{Event, Framebuffer, Transport, Ui};
 use input::{Press, Source};
 use library::{Library, MusicOutput, Preview};
-use panel::{Control, HEIGHT, Orientation, Panel, WIDTH};
+use panel::{Control, HEIGHT, Loader, Orientation, Panel, Target, TargetHit, WIDTH, target_hit};
 use playback::{DesktopSound, Player, Silent, Sound, State};
 use softbuffer::{Context, Surface};
 use std::path::PathBuf;
@@ -25,12 +31,115 @@ use winit::{
     window::{CursorIcon, Window, WindowId},
 };
 
+const DEVICE_POLL_INTERVAL: Duration = Duration::from_millis(500);
+const LIVE_POLL_INTERVAL: Duration = Duration::from_millis(32);
+
+trait LiveTransport {
+    fn send(&mut self, event: Event);
+    fn request_loader(&mut self) -> bool;
+    fn poll(&mut self) -> Option<Framebuffer>;
+    fn status(&self) -> &str;
+    fn connected(&self) -> bool;
+}
+
+impl LiveTransport for live::Live {
+    fn send(&mut self, event: Event) {
+        self.send(event);
+    }
+    fn request_loader(&mut self) -> bool {
+        live::Live::request_loader(self)
+    }
+    fn poll(&mut self) -> Option<Framebuffer> {
+        self.poll()
+    }
+    fn status(&self) -> &str {
+        self.status()
+    }
+    fn connected(&self) -> bool {
+        self.connected()
+    }
+}
+
+struct LiveSession {
+    transport: Box<dyn LiveTransport>,
+    frame: Framebuffer,
+    status: String,
+    connected: bool,
+    loader: Loader,
+    next_poll: Instant,
+    steps: i32,
+}
+
+impl LiveSession {
+    fn new(transport: Box<dyn LiveTransport>, now: Instant) -> Self {
+        Self {
+            status: transport.status().to_owned(),
+            connected: transport.connected(),
+            loader: Loader::Ready,
+            transport,
+            frame: Framebuffer::default(),
+            next_poll: now,
+            steps: 0,
+        }
+    }
+
+    fn poll(&mut self, now: Instant) -> bool {
+        if now < self.next_poll {
+            return false;
+        }
+        self.next_poll = now + LIVE_POLL_INTERVAL;
+        let frame = self.transport.poll();
+        let connected = self.transport.connected();
+        let mut changed = self.connected != connected;
+        self.connected = connected;
+        let status = self.transport.status();
+        if self.status != status {
+            self.status = status.to_owned();
+            changed = true;
+        }
+        if !connected {
+            self.loader = Loader::Ready;
+            self.frame = Framebuffer::default();
+            self.steps = 0;
+        } else if let Some(frame) = frame {
+            changed |= self.frame != frame;
+            self.frame = frame;
+        }
+        changed
+    }
+
+    fn loader_click(&mut self, control: Control) {
+        if !self.connected || !self.transport.connected() {
+            self.loader = Loader::Ready;
+            return;
+        }
+        self.loader = match (self.loader, control) {
+            (Loader::Ready | Loader::QueueFailed, Control::BootLoader) => Loader::Confirming,
+            (Loader::Confirming, Control::CancelLoader) => Loader::Ready,
+            (Loader::Confirming, Control::BootLoader) => {
+                if self.transport.request_loader() {
+                    Loader::Requested
+                } else {
+                    Loader::QueueFailed
+                }
+            }
+            (loader, _) => loader,
+        };
+    }
+}
+
+struct BenchPlayback {
+    started: Instant,
+    elapsed_ms: u32,
+}
+
 struct Instrument<S: Sound, M: MusicOutput = Preview> {
     library: Library,
     music: Option<M>,
     player: Player<S>,
     ui: Ui,
     steps: i32,
+    bench_playback: Option<BenchPlayback>,
 }
 impl<S: Sound, M: MusicOutput> Default for Instrument<S, M> {
     fn default() -> Self {
@@ -40,6 +149,7 @@ impl<S: Sound, M: MusicOutput> Default for Instrument<S, M> {
             player: Player::Stopped,
             ui: Ui::default(),
             steps: 0,
+            bench_playback: None,
         }
     }
 }
@@ -50,8 +160,14 @@ impl<S: Sound, M: MusicOutput> Instrument<S, M> {
         self.library.load(folder, &mut self.ui);
     }
 
-    fn stop(&mut self) {
+    fn stop_signal(&mut self) {
         self.player.stop();
+        self.bench_playback = None;
+        self.ui.clear_bench_elapsed();
+    }
+
+    fn stop(&mut self) {
+        self.stop_signal();
         if self.music.take().is_some() {
             self.ui.music_status(Transport::Ready);
         }
@@ -71,6 +187,32 @@ impl<S: Sound, M: MusicOutput> Instrument<S, M> {
         if self.ui.asleep() {
             self.stop();
         }
+    }
+
+    fn refresh_playback(&mut self, now: Instant) -> bool {
+        let finished = self.finished();
+        let Some(bench) = &mut self.bench_playback else {
+            return finished;
+        };
+        if finished {
+            self.bench_playback = None;
+            if self.player.state() == State::Stopped {
+                self.ui.set_bench_elapsed(BENCH_DURATION_MS);
+            } else {
+                self.ui.clear_bench_elapsed();
+            }
+            return true;
+        }
+
+        // Keep the OLED running until the output queue confirms completion.
+        let elapsed_ms = now.saturating_duration_since(bench.started).as_millis();
+        let elapsed_ms = elapsed_ms.min(u128::from(BENCH_DURATION_MS - 1)) as u32;
+        if elapsed_ms / 100 == bench.elapsed_ms / 100 {
+            return false;
+        }
+        bench.elapsed_ms = elapsed_ms;
+        self.ui.set_bench_elapsed(elapsed_ms);
+        true
     }
 
     fn finished(&mut self) -> bool {
@@ -93,7 +235,12 @@ impl<S: Sound, M: MusicOutput> Instrument<S, M> {
         true
     }
 
+    #[cfg(test)]
     fn input(&mut self, event: Event) {
+        self.input_at(event, Instant::now());
+    }
+
+    fn input_at(&mut self, event: Event, now: Instant) {
         if let Event::Rotate(n) = event {
             self.steps = self.steps.wrapping_add(n);
         }
@@ -105,14 +252,28 @@ impl<S: Sound, M: MusicOutput> Instrument<S, M> {
                 sound.retune(self.ui.hz());
             }
         } else if !matches!(event, Event::Play | Event::Export | Event::Rotate(0)) {
-            self.player.stop();
+            self.stop_signal();
         }
         if let Some(command) = self.ui.take_music() {
             self.library.execute(command, &mut self.music, &mut self.ui);
         }
         if let Some(signal) = self.ui.take_play() {
             self.player.toggle(signal);
+            self.bench_playback = (signal == Signal::BenchTest
+                && self.player.state() == State::Playing)
+                .then_some(BenchPlayback {
+                    started: now,
+                    elapsed_ms: 0,
+                });
+            if self.bench_playback.is_some() {
+                self.ui.set_bench_elapsed(0);
+            } else {
+                self.ui.clear_bench_elapsed();
+            }
         }
+    }
+
+    fn export_pending(&mut self) {
         if let Some(signal) = self.ui.take_export() {
             let result = wav::export(signal);
             self.ui.export_result(result.is_ok());
@@ -132,6 +293,11 @@ impl<S: Sound, M: MusicOutput> Instrument<S, M> {
 
 struct Desktop {
     window: Rc<Window>,
+    image: Option<tiny_skia::Pixmap>,
+    #[cfg(target_os = "macos")]
+    resize: macos_window::Resize,
+    #[cfg(target_os = "macos")]
+    _aspect_delegate: objc2::rc::Retained<macos_window::AspectDelegate>,
     surface: Surface<Rc<Window>, Rc<Window>>,
     panel: Panel,
     scale: u32,
@@ -140,16 +306,25 @@ struct Desktop {
 impl Desktop {
     fn new(el: &ActiveEventLoop) -> Self {
         let attrs = Window::default_attributes()
-            .with_title("EchoLab — Desktop Simulator")
+            .with_title("EchoLab")
             .with_inner_size(LogicalSize::new(WIDTH, HEIGHT))
             .with_min_inner_size(LogicalSize::new(WIDTH / 2, HEIGHT / 2))
             .with_resizable(true);
         let window = Rc::new(el.create_window(attrs).unwrap());
+        #[cfg(target_os = "macos")]
+        let aspect_delegate = macos_window::install(&window);
         let context = Context::new(window.clone()).unwrap();
         let surface = Surface::new(&context, window.clone()).unwrap();
-        let scale = window.scale_factor().round() as u32;
+        // Keep a stable backing resolution across a resize. Rebuilding the
+        // chassis and rasterizing fonts at each scale boundary stalls live drags.
+        let scale = (window.scale_factor().round() as u32).clamp(2, 3);
         let panel = Panel::new(scale, Orientation::default());
         Self {
+            image: None,
+            #[cfg(target_os = "macos")]
+            resize: macos_window::Resize::new(window.inner_size()),
+            #[cfg(target_os = "macos")]
+            _aspect_delegate: aspect_delegate,
             window,
             surface,
             scale,
@@ -163,18 +338,32 @@ impl Desktop {
             return;
         }
         let view = Viewport::new(size.width, size.height);
-        let scale = view.scale();
-        if scale != self.scale || self.panel.orientation() != self.input.orientation {
-            self.panel = Panel::new(scale, self.input.orientation);
-            self.scale = scale;
+        if self.panel.orientation() != self.input.orientation {
+            self.panel = Panel::new(self.scale, self.input.orientation);
+            self.image = None;
         }
-        let image = self.panel.draw(
-            &self.input.instrument.frame(),
-            self.input.instrument.state(),
-            self.input.instrument.steps,
-            self.input.pressed.as_ref().map(|p| p.control),
-            self.input.instrument.ui.music_selected(),
-        );
+        let image = self.image.get_or_insert_with(|| {
+            let pressed = self.input.pressed.as_ref().map(|p| p.control);
+            let image = if let Some(live) = &self.input.live {
+                self.panel.draw_live(
+                    &live.frame,
+                    live.steps,
+                    pressed,
+                    live.connected,
+                    live.loader,
+                )
+            } else {
+                let instrument = &self.input.instrument;
+                self.panel.draw(
+                    &instrument.frame(),
+                    instrument.state(),
+                    instrument.steps,
+                    pressed,
+                    instrument.ui.music_selected(),
+                )
+            };
+            self.panel.draw_target(image, self.input.target())
+        });
         self.surface
             .resize(
                 size.width.try_into().unwrap(),
@@ -182,8 +371,19 @@ impl Desktop {
             )
             .unwrap();
         let mut buf = self.surface.buffer_mut().unwrap();
-        view.paint(&image, &mut buf);
+        view.paint(image, &mut buf);
         buf.present().unwrap();
+    }
+    fn redraw(&mut self) {
+        self.image = None;
+        let title = self.input.live.as_ref().map_or_else(
+            || "EchoLab".to_owned(),
+            |live| format!("EchoLab — {}", live.status),
+        );
+        if self.window.title() != title {
+            self.window.set_title(&title);
+        }
+        self.window.request_redraw();
     }
 }
 
@@ -193,6 +393,7 @@ struct WindowResponse {
     cursor: Option<CursorIcon>,
     draw: bool,
     exit: bool,
+    open_live: bool,
 }
 
 struct DesktopInput<S: Sound, M: MusicOutput = Preview> {
@@ -202,7 +403,12 @@ struct DesktopInput<S: Sound, M: MusicOutput = Preview> {
     scroll: f32,
     modified: bool,
     instrument: Instrument<S, M>,
+    live: Option<LiveSession>,
     last_tick: Instant,
+    device_available: bool,
+    next_device_poll: Instant,
+    target_open: bool,
+    target_pressed: Option<TargetHit>,
 }
 
 impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
@@ -214,15 +420,137 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
             scroll: 0.,
             modified: false,
             instrument: Instrument::default(),
+            live: None,
             last_tick: now,
+            device_available: false,
+            next_device_poll: now,
+            target_open: false,
+            target_pressed: None,
+        }
+    }
+    fn enter_live(&mut self, transport: Box<dyn LiveTransport>, now: Instant) {
+        self.instrument.stop();
+        self.live = Some(LiveSession::new(transport, now));
+        self.target_open = false;
+        self.cancel_gesture();
+    }
+    fn target(&self) -> Target {
+        Target {
+            live: self.live.is_some(),
+            available: self
+                .live
+                .as_ref()
+                .map_or(self.device_available, |live| live.connected),
+            open: self.target_open,
+        }
+    }
+
+    fn poll_device(&mut self, now: Instant, available: impl FnOnce() -> bool) -> bool {
+        if self.live.is_some() || now < self.next_device_poll {
+            return false;
+        }
+        self.next_device_poll = now + DEVICE_POLL_INTERVAL;
+        let previous = std::mem::replace(&mut self.device_available, available());
+        if !self.device_available && self.target_pressed == Some(TargetHit::Nano) {
+            self.target_pressed = None;
+        }
+        previous != self.device_available
+    }
+
+    fn target_button(
+        &mut self,
+        state: ElementState,
+        now: Instant,
+        response: &mut WindowResponse,
+    ) -> bool {
+        let hit = target_hit(self.cursor, self.target());
+        match state {
+            ElementState::Pressed if self.pressed.is_none() && hit.is_some() => {
+                self.target_pressed = hit;
+            }
+            ElementState::Pressed if self.target_open => {
+                self.target_open = false;
+                self.cancel_gesture();
+            }
+            ElementState::Released if self.target_pressed.is_some() => {
+                let pressed = self.target_pressed.take();
+                if let Some(hit) = hit.filter(|&hit| Some(hit) == pressed) {
+                    let was_open = self.target_open;
+                    self.target_open = false;
+                    match hit {
+                        TargetHit::Toggle => {
+                            self.cancel_loader();
+                            self.cancel_gesture();
+                            self.target_open = !was_open;
+                        }
+                        TargetHit::Simulator if self.live.take().is_some() => {
+                            self.last_tick = now;
+                            self.next_device_poll = now;
+                            self.cancel_gesture();
+                        }
+                        TargetHit::Nano if self.device_available && self.live.is_none() => {
+                            response.open_live = true;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => return false,
+        }
+        response.redraw = true;
+        response.cursor = Some(self.cursor_icon());
+        true
+    }
+
+    fn cancel_gesture(&mut self) {
+        self.pressed = None;
+        self.target_pressed = None;
+        self.scroll = 0.;
+    }
+    fn cancel_loader(&mut self) -> bool {
+        if let Some(live) = &mut self.live
+            && live.loader == Loader::Confirming
+        {
+            live.loader = Loader::Ready;
+            self.cancel_gesture();
+            return true;
+        }
+        false
+    }
+    fn controls_available(&self) -> bool {
+        self.live.as_ref().is_none_or(|live| live.connected)
+    }
+    fn dispatch(&mut self, event: Event, now: Instant) {
+        if let Some(live) = &mut self.live {
+            if !live.connected || event == Event::Export {
+                return;
+            }
+            if let Event::Rotate(steps) = event {
+                live.steps = live.steps.wrapping_add(steps);
+            }
+            live.transport.send(event);
+        } else {
+            self.instrument.input_at(event, now);
         }
     }
     fn hovered(&self) -> Option<Control> {
+        if self.target_open || target_hit(self.cursor, self.target()).is_some() {
+            return None;
+        }
+        if let Some(live) = &self.live
+            && live.connected
+            && let Some(control) = live.loader.hit(self.cursor)
+        {
+            return Some(control);
+        }
         self.orientation
             .hit(self.cursor.0, self.cursor.1)
-            .filter(|key| *key != Control::Export || !self.instrument.ui.music_selected())
+            .filter(|_| self.controls_available())
     }
     fn cursor_icon(&self) -> CursorIcon {
+        if target_hit(self.cursor, self.target()).is_some() {
+            return CursorIcon::Pointer;
+        }
         match self.hovered() {
             Some(Control::Wheel) => CursorIcon::Grab,
             Some(_) => CursorIcon::Pointer,
@@ -239,13 +567,17 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
         match state {
             // Stop or pause on press so a late release cannot restart playback.
             ElementState::Pressed
-                if key == Some(Control::Play) && self.instrument.state() == State::Playing =>
+                if self.live.is_none()
+                    && key == Some(Control::Play)
+                    && self.instrument.state() == State::Playing =>
             {
                 self.pressed = None;
-                self.instrument.input(Event::Play);
+                self.dispatch(Event::Play, now);
             }
             ElementState::Pressed if self.pressed.is_none() => {
-                self.pressed = key.map(|k| Press::new(k, source, self.cursor, now));
+                self.pressed = key
+                    .filter(|_| self.controls_available())
+                    .map(|control| Press::new(control, source, self.cursor, now));
             }
             ElementState::Released if self.pressed.as_ref().is_some_and(|p| p.source == source) => {
                 let p = self.pressed.take().unwrap();
@@ -253,8 +585,12 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
                 {
                     return true;
                 }
-                if let Some(event) = p.release(now) {
-                    self.instrument.input(event);
+                if matches!(p.control, Control::BootLoader | Control::CancelLoader) {
+                    if let Some(live) = &mut self.live {
+                        live.loader_click(p.control);
+                    }
+                } else if let Some(event) = p.release(now) {
+                    self.dispatch(event, now);
                 }
             }
             _ => return false,
@@ -278,14 +614,27 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
         }
         use KeyCode::*;
         let down = state == ElementState::Pressed;
-        if down && self.modified && matches!(key, KeyW | Space) {
+        if self.target_open {
+            if key == Escape && down && !repeat {
+                self.target_open = false;
+                self.cancel_gesture();
+                response.redraw = true;
+                response.cursor = Some(self.cursor_icon());
+            }
+            return;
+        }
+        if down && self.modified && key == Space {
             return;
         }
         let event = match key {
             KeyR if down && !repeat && !self.modified => {
                 self.orientation.toggle();
-                self.pressed = None;
-                self.scroll = 0.;
+                self.cancel_gesture();
+                response.cursor = Some(self.cursor_icon());
+                response.redraw = true;
+                return;
+            }
+            Escape if down && !repeat && self.cancel_loader() => {
                 response.cursor = Some(self.cursor_icon());
                 response.redraw = true;
                 return;
@@ -299,7 +648,6 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
                 }
                 let control = match key {
                     Enter | NumpadEnter => Control::Wheel,
-                    KeyW => Control::Export,
                     Space => Control::Play,
                     BracketLeft => Control::Previous,
                     BracketRight => Control::Next,
@@ -309,35 +657,46 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
                 return;
             }
         };
-        self.instrument.input(event);
+        self.dispatch(event, now);
         response.redraw = true;
     }
     fn tick(&mut self, now: Instant) -> bool {
-        let elapsed = now.duration_since(self.last_tick).as_millis() as u64;
-        self.last_tick += Duration::from_millis(elapsed);
-        let mut redraw = self.instrument.finished();
-        let ui = &mut self.instrument.ui;
-        if ui
-            .next_change_ms()
-            .is_some_and(|ms| elapsed >= u64::from(ms))
-        {
-            redraw = true;
-        }
-        self.instrument
-            .tick(elapsed.min(u64::from(u32::MAX)) as u32);
+        let mut redraw = if let Some(live) = &mut self.live {
+            let was_connected = live.connected;
+            let changed = live.poll(now);
+            if was_connected != live.connected {
+                self.cancel_gesture();
+            }
+            changed
+        } else {
+            let elapsed = now.duration_since(self.last_tick).as_millis() as u64;
+            self.last_tick += Duration::from_millis(elapsed);
+            let changed = self
+                .instrument
+                .ui
+                .next_change_ms()
+                .is_some_and(|ms| elapsed >= u64::from(ms));
+            self.instrument
+                .tick(elapsed.min(u64::from(u32::MAX)) as u32);
+            self.instrument.refresh_playback(now) || changed
+        };
         if let Some(event) = self.pressed.as_mut().and_then(|p| p.hold(now)) {
-            self.instrument.input(event);
+            self.dispatch(event, now);
             redraw = true;
         }
         redraw
     }
     fn wait(&self) -> ControlFlow {
+        let button = self.pressed.as_ref().and_then(Press::deadline);
+        if let Some(live) = &self.live {
+            let deadline = button.into_iter().fold(live.next_poll, Instant::min);
+            return ControlFlow::WaitUntil(deadline);
+        }
         let screen = self
             .instrument
             .ui
             .next_change_ms()
             .map(|ms| self.last_tick + Duration::from_millis(u64::from(ms)));
-        let button = self.pressed.as_ref().and_then(Press::deadline);
         let audio = (self.instrument.state() == State::Playing)
             .then(|| self.last_tick + Duration::from_millis(40));
         screen
@@ -358,22 +717,30 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
             redraw: self.tick(now),
             ..WindowResponse::default()
         };
+        if response.redraw && self.live.is_some() {
+            response.cursor = Some(self.cursor_icon());
+        }
         match event {
             WindowEvent::CloseRequested => {
-                self.instrument.stop();
+                if self.live.is_none() {
+                    self.instrument.stop();
+                }
                 response.exit = true;
             }
-            WindowEvent::DroppedFile(folder) => {
-                self.pressed = None;
+            WindowEvent::DroppedFile(folder) if self.live.is_none() => {
+                self.target_open = false;
+                self.cancel_gesture();
                 self.instrument.load_music(folder);
                 response.redraw = true;
             }
             WindowEvent::RedrawRequested => response.draw = true,
-            WindowEvent::Resized(_) => response.redraw = true,
             WindowEvent::Focused(false) => {
-                self.instrument.stop();
-                self.pressed = None;
-                self.scroll = 0.;
+                if self.live.is_none() {
+                    self.instrument.stop();
+                }
+                self.cancel_gesture();
+                self.cancel_loader();
+                self.target_open = false;
                 self.modified = false;
                 response.redraw = true;
             }
@@ -383,16 +750,24 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
                     Viewport::new(size.width, size.height).logical(position.x, position.y);
                 response.cursor = Some(self.cursor_icon());
                 if let Some(e) = self.pressed.as_mut().and_then(|p| p.drag(self.cursor)) {
-                    self.instrument.input(e);
+                    self.dispatch(e, now);
                     response.redraw = true;
                 }
+            }
+            WindowEvent::CursorLeft { .. } => {
+                self.cursor = (-1., -1.);
             }
             WindowEvent::MouseInput {
                 button: MouseButton::Left,
                 state,
                 ..
             } => {
-                response.redraw |= self.button(Source::Mouse, self.hovered(), state, now);
+                if !self.target_button(state, now, &mut response)
+                    && self.button(Source::Mouse, self.hovered(), state, now)
+                {
+                    response.redraw = true;
+                    response.cursor = Some(self.cursor_icon());
+                }
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
                 if self.hovered() != Some(Control::Wheel) {
@@ -407,7 +782,7 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
                     MouseScrollDelta::LineDelta(_, y) => -y,
                 };
                 if let Some(e) = input::accumulate(&mut self.scroll, steps) {
-                    self.instrument.input(e);
+                    self.dispatch(e, now);
                     response.redraw = true;
                 }
             }
@@ -435,40 +810,81 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
     }
 }
 
-#[derive(Default)]
-struct App(Option<Desktop>, Option<PathBuf>);
+struct App {
+    desktop: Option<Desktop>,
+    folder: Option<PathBuf>,
+    start_live: bool,
+}
 impl ApplicationHandler for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
-        let d = self.0.get_or_insert_with(|| Desktop::new(el));
-        if let Some(folder) = self.1.take() {
+        let d = self.desktop.get_or_insert_with(|| Desktop::new(el));
+        if std::mem::take(&mut self.start_live) {
+            d.input
+                .enter_live(Box::new(live::Live::new()), Instant::now());
+        }
+        if let Some(folder) = self.folder.take() {
             d.input.instrument.load_music(folder);
         }
+        d.redraw();
     }
     fn exiting(&mut self, _: &ActiveEventLoop) {
-        if let Some(d) = &mut self.0 {
+        if let Some(d) = &mut self.desktop
+            && d.input.live.take().is_none()
+        {
             d.input.instrument.stop();
         }
     }
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
-        if let Some(d) = &mut self.0 {
-            if d.input.tick(Instant::now()) {
-                d.window.request_redraw();
+        if let Some(d) = &mut self.desktop {
+            let now = Instant::now();
+            let device_changed = d.input.poll_device(now, live::device_available);
+            if d.input.tick(now) || device_changed {
+                d.redraw();
+                d.window.set_cursor(d.input.cursor_icon());
             }
-            el.set_control_flow(d.input.wait());
+            let mut wait = d.input.wait();
+            let mut wake_by = |time: Instant| {
+                wait = match wait {
+                    ControlFlow::WaitUntil(deadline) => ControlFlow::WaitUntil(deadline.min(time)),
+                    ControlFlow::Wait => ControlFlow::WaitUntil(time),
+                    ControlFlow::Poll => ControlFlow::Poll,
+                };
+            };
+            if d.input.live.is_none() {
+                wake_by(d.input.next_device_poll);
+            }
+            #[cfg(target_os = "macos")]
+            if let Some(deadline) = d.resize.settle(&d.window, now) {
+                wake_by(deadline);
+            }
+            el.set_control_flow(wait);
         }
     }
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
-        let Some(d) = &mut self.0 else { return };
+        let Some(d) = &mut self.desktop else { return };
+        if matches!(event, WindowEvent::Resized(_)) {
+            #[cfg(target_os = "macos")]
+            d.resize.changed(Instant::now());
+            // A new viewport can present the same pixels until a control changes.
+            d.window.request_redraw();
+        }
+        let now = Instant::now();
+        let device_changed = d.input.poll_device(now, live::device_available);
         let response = d.input.window_event(
             event,
-            Instant::now(),
+            now,
             || d.window.inner_size(),
             || d.window.scale_factor(),
         );
-        if response.redraw {
-            d.window.request_redraw();
+        if response.open_live {
+            d.input.enter_live(Box::new(live::Live::new()), now);
         }
-        if let Some(cursor) = response.cursor {
+        if response.redraw || device_changed {
+            d.redraw();
+        }
+        if device_changed || response.open_live {
+            d.window.set_cursor(d.input.cursor_icon());
+        } else if let Some(cursor) = response.cursor {
             d.window.set_cursor(cursor);
         }
         if response.draw {
@@ -488,11 +904,59 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
-    let Some(mode) = args.next() else {
-        return Ok(EventLoop::new()?.run_app(&mut App(None, folder))?);
-    };
+    let mode = args.next();
+    if mode.as_deref().is_some_and(|mode| mode == "--bench") {
+        if folder.is_some() {
+            return Err("--bench cannot be combined with --music".into());
+        }
+        let args = args
+            .map(|arg| {
+                arg.into_string()
+                    .map_err(|_| "invalid UTF-8 in bench argument")
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        return Ok(bench_cli::run(&args)?);
+    }
+    const LIVE_COMMANDS: &str = "--live-log | --live-loader | --live-health | --live-wake | --live-size | --live-muted-test | --live-muted-stop | --live-rail-once | --live-rail-status | --live-amp-once | --live-amp-status | --live-tone-once | --live-tone-status";
+    if let Some(
+        mode @ ("--live-log" | "--live-loader" | "--live-health" | "--live-wake" | "--live-size"
+        | "--live-muted-test" | "--live-muted-stop" | "--live-rail-once"
+        | "--live-rail-status" | "--live-amp-once" | "--live-amp-status"
+        | "--live-tone-once" | "--live-tone-status"),
+    ) = mode.as_deref().and_then(|mode| mode.to_str())
+    {
+        if folder.is_some() || args.peek().is_some() {
+            return Err(format!("usage: echolab-sim {LIVE_COMMANDS}").into());
+        }
+        return match mode {
+            "--live-health" => live::health(),
+            "--live-wake" => live::wake(),
+            "--live-size" => live::size(),
+            "--live-muted-test" => live::muted_check(false),
+            "--live-muted-stop" => live::muted_check(true),
+            "--live-rail-once" => live::hardware_test(live::HardwareTest::Rail, true),
+            "--live-rail-status" => live::hardware_test(live::HardwareTest::Rail, false),
+            "--live-amp-once" => live::hardware_test(live::HardwareTest::Amp, true),
+            "--live-amp-status" => live::hardware_test(live::HardwareTest::Amp, false),
+            "--live-tone-once" => live::hardware_test(live::HardwareTest::Tone, true),
+            "--live-tone-status" => live::hardware_test(live::HardwareTest::Tone, false),
+            _ => Ok(live::diagnostics(mode == "--live-loader")?),
+        };
+    }
+    let start_live = mode.as_deref().is_some_and(|mode| mode == "--live");
+    if start_live && (folder.is_some() || args.peek().is_some()) {
+        return Err("usage: echolab-sim --live".into());
+    }
+    if mode.is_none() || start_live {
+        return Ok(EventLoop::new()?.run_app(&mut App {
+            desktop: None,
+            folder,
+            start_live,
+        })?);
+    }
+    let mode = mode.unwrap();
     if mode != "--snapshot" && mode != "--oled" {
-        return Err("usage: echolab-sim [--music FOLDER] [--snapshot|--oled PATH.png [select|back|prev|next|export|play|rotate|hello|SIGNED_STEPS|wait=MS]...]".into());
+        return Err(format!("usage: echolab-sim --bench [ARGS] | --live | {LIVE_COMMANDS} | echolab-sim [--music FOLDER] [--snapshot|--oled PATH.png [select|back|prev|next|export|play|rotate|hello|SIGNED_STEPS|wait=MS]...]").into());
     }
     let path = args.next().ok_or("missing output PNG path")?;
     let mut instrument = Instrument::<Silent>::default();
@@ -502,7 +966,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut orientation = Orientation::default();
     let mut hello = false;
     for action in args {
-        instrument.input(match action.to_str().ok_or("invalid action")? {
+        let event = match action.to_str().ok_or("invalid action")? {
             "play" if instrument.ui.music_selected() => Event::Play,
             "hello" => {
                 hello = true;
@@ -522,7 +986,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 continue;
             }
             n => Event::Rotate(n.parse()?),
-        });
+        };
+        instrument.input_at(event, Instant::now());
+        instrument.export_pending();
     }
     let frame = if hello {
         Framebuffer::hello()
@@ -530,13 +996,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         instrument.frame()
     };
     let image = if mode == "--snapshot" {
-        Panel::new(2, orientation).draw(
+        let panel = Panel::new(2, orientation);
+        let image = panel.draw(
             &frame,
             instrument.state(),
             instrument.steps,
             None,
             instrument.ui.music_selected(),
-        )
+        );
+        panel.draw_target(image, Target::default())
     } else {
         let mut img = tiny_skia::Pixmap::new(128, 32).unwrap();
         for (i, p) in img.data_mut().chunks_exact_mut(4).enumerate() {
@@ -555,3 +1023,417 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod live_mode_tests {
+    use super::*;
+    use std::cell::RefCell;
+    use winit::dpi::PhysicalPosition;
+    use winit::event::DeviceId;
+    use winit::keyboard::KeyCode::*;
+
+    #[derive(Default)]
+    struct Device {
+        connected: bool,
+        frame: Option<Framebuffer>,
+        inputs: Vec<Event>,
+        loader_requests: usize,
+        accept_loader: bool,
+    }
+
+    impl LiveTransport for Rc<RefCell<Device>> {
+        fn send(&mut self, event: Event) {
+            self.borrow_mut().inputs.push(event);
+        }
+        fn request_loader(&mut self) -> bool {
+            let mut device = self.borrow_mut();
+            device.loader_requests += 1;
+            device.accept_loader
+        }
+        fn poll(&mut self) -> Option<Framebuffer> {
+            self.borrow_mut().frame.take()
+        }
+        fn status(&self) -> &str {
+            if self.connected() {
+                "Connected"
+            } else {
+                "Disconnected"
+            }
+        }
+        fn connected(&self) -> bool {
+            self.borrow().connected
+        }
+    }
+
+    fn key(input: &mut DesktopInput<Silent>, now: Instant, key: KeyCode, state: ElementState) {
+        input.key(
+            PhysicalKey::Code(key),
+            state,
+            false,
+            false,
+            now,
+            &mut WindowResponse::default(),
+        );
+    }
+
+    fn route(input: &mut DesktopInput<Silent>, now: Instant, event: WindowEvent) -> WindowResponse {
+        input.window_event(event, now, || PhysicalSize::new(WIDTH, HEIGHT), || 1.)
+    }
+
+    const SELECTOR: (f64, f64) = (130., 39.);
+    const SIMULATOR: (f64, f64) = (130., 84.);
+    const NANO: (f64, f64) = (130., 124.);
+    const BOOT: (f64, f64) = (998., 32.);
+    const CONFIRM: (f64, f64) = (848., 32.);
+
+    fn move_mouse(input: &mut DesktopInput<Silent>, now: Instant, (x, y): (f64, f64)) {
+        route(
+            input,
+            now,
+            WindowEvent::CursorMoved {
+                device_id: DeviceId::dummy(),
+                position: PhysicalPosition::new(x, y),
+            },
+        );
+    }
+
+    fn mouse(
+        input: &mut DesktopInput<Silent>,
+        now: Instant,
+        state: ElementState,
+    ) -> WindowResponse {
+        route(
+            input,
+            now,
+            WindowEvent::MouseInput {
+                device_id: DeviceId::dummy(),
+                button: MouseButton::Left,
+                state,
+            },
+        )
+    }
+
+    fn click(input: &mut DesktopInput<Silent>, now: Instant, point: (f64, f64)) -> WindowResponse {
+        move_mouse(input, now, point);
+        mouse(input, now, ElementState::Pressed);
+        mouse(input, now, ElementState::Released)
+    }
+
+    #[test]
+    fn usb_presence_only_enables_explicit_nano_selection() {
+        use ElementState::{Pressed, Released};
+        let now = Instant::now();
+        let mut input = DesktopInput::<Silent>::new(now);
+        assert_eq!(input.target(), Target::default());
+        assert!(!input.poll_device(now, || false));
+        click(&mut input, now, SELECTOR);
+        assert!(input.target().open);
+        move_mouse(&mut input, now, NANO);
+        assert_eq!(input.cursor_icon(), CursorIcon::Default);
+        assert!(!click(&mut input, now, NANO).open_live);
+        assert!(input.live.is_none());
+
+        let plugged = now + DEVICE_POLL_INTERVAL;
+        assert!(
+            !input.poll_device(plugged - Duration::from_millis(1), || panic!(
+                "polled too soon"
+            ))
+        );
+        assert!(input.poll_device(plugged, || true));
+        assert!(input.target().available);
+        assert!(!click(&mut input, plugged, NANO).open_live);
+        assert!(input.live.is_none());
+
+        click(&mut input, plugged, SELECTOR);
+        move_mouse(&mut input, plugged, NANO);
+        assert!(!mouse(&mut input, plugged, Pressed).open_live);
+        move_mouse(&mut input, plugged, SIMULATOR);
+        assert!(!mouse(&mut input, plugged, Released).open_live);
+        assert!(input.target().open);
+
+        move_mouse(&mut input, plugged, NANO);
+        mouse(&mut input, plugged, Pressed);
+        let unplugged = plugged + DEVICE_POLL_INTERVAL;
+        assert!(input.poll_device(unplugged, || false));
+        assert!(!mouse(&mut input, unplugged, Released).open_live);
+        assert!(input.live.is_none());
+
+        let restored = unplugged + DEVICE_POLL_INTERVAL;
+        assert!(input.poll_device(restored, || true));
+        assert!(click(&mut input, restored, NANO).open_live);
+        assert!(!input.target().open);
+
+        let device = Rc::new(RefCell::new(Device::default()));
+        input.enter_live(Box::new(device.clone()), restored);
+        assert!(input.target().live);
+        assert!(!input.target().available);
+        assert!(
+            !input.poll_device(restored + DEVICE_POLL_INTERVAL, || panic!(
+                "active live session"
+            ))
+        );
+        device.borrow_mut().connected = true;
+        let connected = restored + LIVE_POLL_INTERVAL;
+        assert!(input.tick(connected));
+        assert!(input.target().available);
+        device.borrow_mut().connected = false;
+        let disconnected = connected + LIVE_POLL_INTERVAL;
+        assert!(input.tick(disconnected));
+        assert!(input.target().live);
+        assert!(!input.target().available);
+        click(&mut input, disconnected, SELECTOR);
+        click(&mut input, disconnected, SIMULATOR);
+        assert!(!input.target().live);
+    }
+
+    #[test]
+    fn target_menu_dismissal_consumes_input_without_activating_controls() {
+        use ElementState::{Pressed, Released};
+        let now = Instant::now();
+        let mut input = DesktopInput::<Silent>::new(now);
+        click(&mut input, now, SELECTOR);
+        key(&mut input, now, ArrowRight, Pressed);
+        click(&mut input, now, (293., 111.));
+        assert!(!input.target().open);
+        assert_eq!(input.instrument.steps, 0);
+        assert_eq!(input.instrument.state(), State::Stopped);
+
+        for dismiss in [Escape, KeyB, KeyL, KeyW] {
+            click(&mut input, now, SELECTOR);
+            key(&mut input, now, dismiss, Pressed);
+            key(&mut input, now, dismiss, Released);
+            assert_eq!(input.target().open, dismiss != Escape);
+            route(&mut input, now, WindowEvent::Focused(false));
+            assert!(!input.target().open);
+        }
+    }
+
+    #[test]
+    fn loader_requires_a_separate_confirmation_click_and_queues_once() {
+        use ElementState::{Pressed, Released};
+        let now = Instant::now();
+        let mut input = DesktopInput::<Silent>::new(now);
+        move_mouse(&mut input, now, BOOT);
+        assert_eq!(input.hovered(), None);
+        let device = Rc::new(RefCell::new(Device {
+            connected: true,
+            accept_loader: true,
+            ..Device::default()
+        }));
+        input.enter_live(Box::new(device.clone()), now);
+        assert_eq!(input.cursor_icon(), CursorIcon::Pointer);
+        mouse(&mut input, now, Pressed);
+        move_mouse(&mut input, now, CONFIRM);
+        mouse(&mut input, now, Released);
+        assert_eq!(input.live.as_ref().unwrap().loader, Loader::Ready);
+        click(&mut input, now, BOOT);
+        assert_eq!(input.live.as_ref().unwrap().loader, Loader::Confirming);
+        mouse(&mut input, now, Released);
+        assert_eq!(device.borrow().loader_requests, 0);
+        click(&mut input, now, BOOT);
+        assert_eq!(input.live.as_ref().unwrap().loader, Loader::Ready);
+        click(&mut input, now, BOOT);
+        click(&mut input, now, CONFIRM);
+        assert_eq!(input.live.as_ref().unwrap().loader, Loader::Requested);
+        assert_eq!(input.cursor_icon(), CursorIcon::Default);
+        for point in [CONFIRM, BOOT, CONFIRM] {
+            click(&mut input, now, point);
+        }
+        assert_eq!(device.borrow().loader_requests, 1);
+        assert!(device.borrow().inputs.is_empty());
+    }
+
+    #[test]
+    fn loader_confirmation_cancels_on_escape_focus_loss_and_disconnect() {
+        use ElementState::{Pressed, Released};
+        let now = Instant::now();
+        let mut input = DesktopInput::<Silent>::new(now);
+        let device = Rc::new(RefCell::new(Device {
+            connected: true,
+            accept_loader: true,
+            ..Device::default()
+        }));
+        input.enter_live(Box::new(device.clone()), now);
+        click(&mut input, now, BOOT);
+        key(&mut input, now, Escape, Pressed);
+        click(&mut input, now, CONFIRM);
+        assert_eq!(input.live.as_ref().unwrap().loader, Loader::Ready);
+        click(&mut input, now, BOOT);
+        route(&mut input, now, WindowEvent::Focused(false));
+        click(&mut input, now, CONFIRM);
+        assert_eq!(input.live.as_ref().unwrap().loader, Loader::Ready);
+        click(&mut input, now, BOOT);
+        move_mouse(&mut input, now, CONFIRM);
+        mouse(&mut input, now, Pressed);
+        device.borrow_mut().connected = false;
+        mouse(&mut input, now, Released); // Before the next scheduled poll.
+        assert_eq!(input.live.as_ref().unwrap().loader, Loader::Ready);
+        assert!(input.tick(now + LIVE_POLL_INTERVAL));
+        click(&mut input, now + LIVE_POLL_INTERVAL, BOOT);
+        assert_eq!(input.cursor_icon(), CursorIcon::Default);
+        device.borrow_mut().connected = true;
+        let reconnected = now + 2 * LIVE_POLL_INTERVAL;
+        assert!(input.tick(reconnected));
+        click(&mut input, reconnected, CONFIRM);
+        assert_eq!(input.live.as_ref().unwrap().loader, Loader::Ready);
+        click(&mut input, reconnected, BOOT);
+        move_mouse(&mut input, reconnected, CONFIRM);
+        mouse(&mut input, reconnected, Pressed);
+        device.borrow_mut().connected = false;
+        assert!(input.tick(reconnected + LIVE_POLL_INTERVAL));
+        assert_eq!(input.live.as_ref().unwrap().loader, Loader::Ready);
+        assert!(input.pressed.is_none());
+        device.borrow_mut().connected = true;
+        let reconnected = reconnected + 2 * LIVE_POLL_INTERVAL;
+        assert!(input.tick(reconnected));
+        mouse(&mut input, reconnected, Released);
+        assert_eq!(device.borrow().loader_requests, 0);
+        assert!(device.borrow().inputs.is_empty());
+    }
+
+    #[test]
+    fn rejected_loader_request_requires_fresh_confirmation() {
+        let now = Instant::now();
+        let mut input = DesktopInput::<Silent>::new(now);
+        let device = Rc::new(RefCell::new(Device {
+            connected: true,
+            ..Device::default()
+        }));
+        input.enter_live(Box::new(device.clone()), now);
+        click(&mut input, now, BOOT);
+        click(&mut input, now, CONFIRM);
+        assert_eq!(input.live.as_ref().unwrap().loader, Loader::QueueFailed);
+        click(&mut input, now, CONFIRM);
+        click(&mut input, now, BOOT);
+        assert_eq!(device.borrow().loader_requests, 1);
+        device.borrow_mut().accept_loader = true;
+        click(&mut input, now, CONFIRM);
+        assert_eq!(input.live.as_ref().unwrap().loader, Loader::Requested);
+        assert_eq!(device.borrow().loader_requests, 2);
+    }
+
+    #[test]
+    fn live_keyboard_mouse_and_hold_route_to_the_device() {
+        use ElementState::{Pressed, Released};
+        let now = Instant::now();
+        let mut input = DesktopInput::<Silent>::new(now);
+        let local_frame = input.instrument.frame();
+        let device = Rc::new(RefCell::new(Device {
+            connected: true,
+            frame: Some(Framebuffer::hello()),
+            ..Device::default()
+        }));
+        input.enter_live(Box::new(device.clone()), now);
+        assert!(input.tick(now));
+        assert_eq!(input.live.as_ref().unwrap().frame, Framebuffer::hello());
+        assert_eq!(
+            input.wait(),
+            ControlFlow::WaitUntil(now + LIVE_POLL_INTERVAL)
+        );
+
+        key(&mut input, now, ArrowRight, Pressed);
+        for button in [Enter, Space, BracketLeft, BracketRight, KeyW] {
+            key(&mut input, now, button, Pressed);
+            key(&mut input, now, button, Released);
+        }
+        let device_id = DeviceId::dummy();
+        route(
+            &mut input,
+            now,
+            WindowEvent::CursorMoved {
+                device_id,
+                position: PhysicalPosition::new(113., 258.),
+            },
+        );
+        route(
+            &mut input,
+            now,
+            WindowEvent::MouseWheel {
+                device_id,
+                delta: MouseScrollDelta::LineDelta(0., 2.),
+                phase: TouchPhase::Moved,
+            },
+        );
+        route(
+            &mut input,
+            now,
+            WindowEvent::MouseInput {
+                device_id,
+                state: Pressed,
+                button: MouseButton::Left,
+            },
+        );
+        assert!(input.tick(now + input::HOLD));
+        route(
+            &mut input,
+            now + input::HOLD,
+            WindowEvent::MouseInput {
+                device_id,
+                state: Released,
+                button: MouseButton::Left,
+            },
+        );
+        route(
+            &mut input,
+            now + input::HOLD,
+            WindowEvent::DroppedFile(PathBuf::from("music")),
+        );
+        route(&mut input, now + input::HOLD, WindowEvent::Focused(false));
+
+        assert_eq!(
+            device.borrow().inputs,
+            [
+                Event::Rotate(1),
+                Event::Select,
+                Event::Play,
+                Event::Previous,
+                Event::Next,
+                Event::Rotate(-2),
+                Event::Back,
+            ]
+        );
+        assert_eq!(input.instrument.frame(), local_frame);
+        assert_eq!(input.instrument.steps, 0);
+        assert_eq!(input.instrument.state(), State::Stopped);
+        assert_eq!(input.last_tick, now);
+
+        key(&mut input, now + input::HOLD, KeyL, Pressed);
+        assert!(input.live.is_some());
+        click(&mut input, now + input::HOLD, SELECTOR);
+        click(&mut input, now + input::HOLD, SIMULATOR);
+        assert!(input.live.is_none());
+        assert_eq!(input.last_tick, now + input::HOLD);
+        key(&mut input, now + input::HOLD, ArrowRight, Pressed);
+        assert_eq!(input.instrument.steps, 1);
+        assert_eq!(device.borrow().inputs.len(), 7);
+    }
+
+    #[test]
+    fn disconnect_clears_the_mirror_and_cancels_pending_input() {
+        let now = Instant::now();
+        let mut input = DesktopInput::<Silent>::new(now);
+        let device = Rc::new(RefCell::new(Device {
+            connected: true,
+            frame: Some(Framebuffer::hello()),
+            ..Device::default()
+        }));
+        input.enter_live(Box::new(device.clone()), now);
+        assert!(input.tick(now));
+        key(&mut input, now, Enter, ElementState::Pressed);
+        device.borrow_mut().connected = false;
+        assert!(input.tick(now + LIVE_POLL_INTERVAL));
+        let live = input.live.as_ref().unwrap();
+        assert_eq!(live.frame, Framebuffer::default());
+        assert_eq!(live.status, "Disconnected");
+        assert!(input.pressed.is_none());
+        key(&mut input, now, ArrowRight, ElementState::Pressed);
+
+        device.borrow_mut().connected = true;
+        assert!(input.tick(now + 2 * LIVE_POLL_INTERVAL));
+        key(&mut input, now, Enter, ElementState::Released);
+        assert!(device.borrow().inputs.is_empty());
+        device.borrow_mut().frame = Some(Framebuffer::hello());
+        assert!(input.tick(now + 3 * LIVE_POLL_INTERVAL));
+        assert_eq!(input.live.as_ref().unwrap().frame, Framebuffer::hello());
+    }
+}

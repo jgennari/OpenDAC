@@ -9,24 +9,55 @@ mod chassis;
 mod controls;
 mod desktop;
 mod display;
+mod target;
+pub use target::{Target, TargetHit, target_hit};
 
 pub const WIDTH: u32 = 1120;
-pub const HEIGHT: u32 = 460;
+pub const HEIGHT: u32 = 516;
+const BAR_HEIGHT: f32 = 78.;
+const HEADER_Y: f32 = BAR_HEIGHT / 2.;
+const FOOTER_Y: f32 = HEIGHT as f32 - HEADER_Y;
+const BUTTON_Y: f32 = HEADER_Y - 17.;
 const MM: f32 = 12.;
 const LEFT: f32 = 56.;
-const TOP: f32 = 64.;
+const TOP: f32 = (HEIGHT as f32 - CASE_HEIGHT * MM) / 2.;
 const CASE_HEIGHT: f32 = 23.;
 const BOTTOM: f32 = TOP + CASE_HEIGHT * MM;
 pub const CENTER: (f32, f32) = (LEFT + 79.25 * MM, (TOP + BOTTOM) / 2.);
-const SAVE: [f32; 4] = [932., 394., 132., 36.];
+const BOOT_LOADER: [f32; 4] = [932., BUTTON_Y, 132., 34.];
+const CONFIRM_LOADER: [f32; 4] = [776., BUTTON_Y, 144., 34.];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Control {
     Previous,
     Play,
-    Export,
     Next,
     Wheel,
+    BootLoader,
+    CancelLoader,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Loader {
+    #[default]
+    Ready,
+    Confirming,
+    Requested,
+    QueueFailed,
+}
+
+impl Loader {
+    pub fn hit(self, (x, y): (f32, f32)) -> Option<Control> {
+        let inside = |[left, top, width, height]: [f32; 4]| {
+            (left..left + width).contains(&x) && (top..top + height).contains(&y)
+        };
+        match self {
+            Self::Ready | Self::QueueFailed if inside(BOOT_LOADER) => Some(Control::BootLoader),
+            Self::Confirming if inside(CONFIRM_LOADER) => Some(Control::BootLoader),
+            Self::Confirming if inside(BOOT_LOADER) => Some(Control::CancelLoader),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -45,7 +76,7 @@ impl Orientation {
     }
 
     // A half turn about the chassis center is its own inverse. Desktop
-    // coordinates are outside this transform, including the export button.
+    // coordinates are outside this transform.
     fn point(self, (x, y): (f32, f32)) -> (f32, f32) {
         match self {
             Self::WheelLeft => (WIDTH as f32 - x, 2. * CENTER.1 - y),
@@ -62,10 +93,6 @@ impl Orientation {
     }
 
     pub fn hit(self, x: f32, y: f32) -> Option<Control> {
-        let [sx, sy, w, h] = SAVE;
-        if (sx..sx + w).contains(&x) && (sy..sy + h).contains(&y) {
-            return Some(Control::Export);
-        }
         let (x, y) = self.point((x, y));
         if (x - CENTER.0).abs() < 48. && (y - CENTER.1).abs() < 102. {
             return Some(Control::Wheel);
@@ -209,7 +236,7 @@ impl Panel {
         .into_iter()
         .find_map(|path| Font::from_bytes(std::fs::read(path).ok()?, Default::default()).ok())
         .expect("Install Arial, Liberation Sans or DejaVu Sans");
-        canvas.desktop(&font);
+        canvas.desktop();
         // The extrusion and glass are vertically symmetric. Light their
         // upper facets from above in either pose, then rotate the markings
         // and moving parts with the hardware.
@@ -233,6 +260,35 @@ impl Panel {
         pressed: Option<Control>,
         music: bool,
     ) -> Pixmap {
+        let mut c = self.draw_controls(frame, steps, pressed);
+        c.shortcuts(&self.1, if music { "Play / Pause" } else { "Play / Stop" });
+        c.status(&self.1, state, music);
+        c.image
+    }
+    pub fn draw_live(
+        &self,
+        frame: &Framebuffer,
+        steps: i32,
+        pressed: Option<Control>,
+        connected: bool,
+        loader: Loader,
+    ) -> Pixmap {
+        let mut c = self.draw_controls(frame, steps, pressed);
+        c.shortcuts(&self.1, "Play / Pause");
+        c.label(
+            &self.1,
+            "Drag or scroll the wheel",
+            (56., FOOTER_Y + 5.),
+            13.,
+            0x535e69,
+            false,
+        );
+        if connected {
+            c.loader(&self.1, loader, pressed);
+        }
+        c.image
+    }
+    fn draw_controls(&self, frame: &Framebuffer, steps: i32, pressed: Option<Control>) -> Canvas {
         let mut c = Canvas {
             image: self.0.image.clone(),
             ..self.0
@@ -240,8 +296,7 @@ impl Panel {
         c.oled(frame);
         c.wheel(steps, pressed == Some(Control::Wheel));
         c.buttons(pressed);
-        c.status(&self.1, state, pressed == Some(Control::Export), music);
-        c.image
+        c
     }
 }
 
@@ -250,22 +305,53 @@ mod tests {
     use super::*;
 
     #[test]
+    fn loader_buttons_draw_in_their_desktop_hit_targets() {
+        for orientation in [Orientation::WheelLeft, Orientation::WheelRight] {
+            let panel = Panel::new(1, orientation);
+            let draw = |connected, loader| {
+                panel.draw_live(&Framebuffer::default(), 0, None, connected, loader)
+            };
+            let offline = draw(false, Loader::Ready);
+            let ready = draw(true, Loader::Ready);
+            let confirming = draw(true, Loader::Confirming);
+            let requested = draw(true, Loader::Requested);
+            let failed = draw(true, Loader::QueueFailed);
+            let boot = (998, 32);
+            let confirm = (848, 32);
+            let click = |loader: Loader, (x, y)| loader.hit((x as f32, y as f32));
+            assert_eq!(click(Loader::Ready, boot), Some(Control::BootLoader));
+            assert_eq!(
+                click(Loader::Confirming, confirm),
+                Some(Control::BootLoader)
+            );
+            assert_eq!(click(Loader::Confirming, boot), Some(Control::CancelLoader));
+            assert_eq!(click(Loader::Requested, boot), None);
+            let pixel = |image: &Pixmap, (x, y)| image.pixel(x, y);
+            assert_ne!(pixel(&ready, boot), pixel(&offline, boot));
+            assert_eq!(pixel(&requested, boot), pixel(&offline, boot));
+            assert_eq!(pixel(&confirming, boot), pixel(&ready, boot));
+            assert_ne!(pixel(&confirming, confirm), pixel(&ready, confirm));
+            assert_ne!(failed.data(), ready.data());
+        }
+    }
+
+    #[test]
     fn expanded_targets_leave_the_glass_and_button_gap_inactive() {
         for orientation in [Orientation::WheelLeft, Orientation::WheelRight] {
             let hit = |x, y| {
                 let (x, y) = orientation.point((x, y));
                 orientation.hit(x, y)
             };
-            assert_eq!(hit(608., 368.), Some(orientation.rocker()[0]));
-            assert_eq!(hit(704., 329.), Some(orientation.rocker()[1]));
-            assert_eq!(hit(770., 349.), None);
-            assert_eq!(hit(827., 334.), Some(Control::Play));
+            assert_eq!(hit(608., BOTTOM + 28.), Some(orientation.rocker()[0]));
+            assert_eq!(hit(704., BOTTOM - 11.), Some(orientation.rocker()[1]));
+            assert_eq!(hit(770., BOTTOM + 9.), None);
+            assert_eq!(hit(827., BOTTOM - 6.), Some(Control::Play));
             for x in [608., 704., 827.] {
-                assert_eq!(hit(x, 55.), None);
+                assert_eq!(hit(x, TOP - 9.), None);
                 assert_eq!(hit(x, CENTER.1), None);
             }
             assert_eq!(hit(CENTER.0, CENTER.1 - 95.), Some(Control::Wheel));
-            assert_eq!(hit(998., 360.), None);
+            assert_eq!(hit(998., BOTTOM + 20.), None);
         }
     }
 
@@ -277,7 +363,7 @@ mod tests {
             let rest = canvas.image.clone();
             canvas.wheel(-1, false);
             assert_ne!(rest.data(), canvas.image.data());
-            for y in 106..298 {
+            for y in CENTER.1 as usize - 96..CENTER.1 as usize + 96 {
                 let shoulder = y * WIDTH as usize + orientation.point(CENTER).0 as usize + 29;
                 assert_eq!(rest.pixels()[shoulder], canvas.image.pixels()[shoulder]);
             }
@@ -302,9 +388,9 @@ mod tests {
                     let (x, y) = orientation.point((x, y));
                     y as usize * WIDTH as usize + x as usize
                 };
-                assert_eq!(rest.image.pixels()[index(355.)].alpha(), 255);
-                assert_eq!(down.image.pixels()[index(355.)].alpha(), 0);
-                assert_eq!(down.image.pixels()[index(344.)].alpha(), 255);
+                assert_eq!(rest.image.pixels()[index(BOTTOM + 15.)].alpha(), 255);
+                assert_eq!(down.image.pixels()[index(BOTTOM + 15.)].alpha(), 0);
+                assert_eq!(down.image.pixels()[index(BOTTOM + 4.)].alpha(), 255);
             }
         }
     }

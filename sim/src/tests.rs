@@ -214,24 +214,11 @@ fn desktop_mouse_hits_distinct_controls_in_both_orientations() {
     let now = Instant::now();
     let mut input = DesktopInput::<MockSound>::new(now);
     for controls in [
-        [
-            (293., 55.),
-            (998., 412.),
-            (416., 55.),
-            (512., 55.),
-            (113., 202.),
-        ],
-        [
-            (827., 349.),
-            (998., 412.),
-            (608., 349.),
-            (704., 349.),
-            (1007., 202.),
-        ],
+        [(293., 111.), (416., 111.), (512., 111.), (113., 258.)],
+        [(827., 405.), (608., 405.), (704., 405.), (1007., 258.)],
     ] {
         for ((x, y), expected) in controls.into_iter().zip([
             Control::Play,
-            Control::Export,
             Control::Previous,
             Control::Next,
             Control::Wheel,
@@ -249,7 +236,7 @@ fn desktop_mouse_hits_distinct_controls_in_both_orientations() {
             assert!(!route(&mut input, now, mouse(MouseButton::Right, Pressed)).redraw);
             assert!(route(&mut input, now, mouse(MouseButton::Left, Pressed)).redraw);
             assert_eq!(input.pressed.as_ref().map(|p| p.control), Some(expected));
-            // Cancel the press before it can trigger export.
+            // Cancel the press before it can invoke the control.
             route(&mut input, now, WindowEvent::Focused(false));
         }
         key(&mut input, now, KeyCode::KeyR, Pressed, false);
@@ -262,7 +249,7 @@ fn desktop_mouse_drag_captures_outside_wheel_and_scroll_resets() {
     use TouchPhase::*;
     let now = Instant::now();
     let mut input = DesktopInput::<MockSound>::new(now);
-    route(&mut input, now, cursor(113., 202.));
+    route(&mut input, now, cursor(113., 258.));
     let line = |y, phase| scroll(MouseScrollDelta::LineDelta(0., y), phase);
     let pixel = |y| {
         scroll(
@@ -275,13 +262,13 @@ fn desktop_mouse_drag_captures_outside_wheel_and_scroll_resets() {
     assert!(route(&mut input, now, pixel(32.)).redraw);
     assert_eq!(input.instrument.steps, -1);
     route(&mut input, now, line(-0.75, Moved));
-    route(&mut input, now, cursor(500., 202.));
+    route(&mut input, now, cursor(500., 258.));
     assert!(!route(&mut input, now, line(-2., Moved)).redraw);
-    route(&mut input, now, cursor(113., 202.));
+    route(&mut input, now, cursor(113., 258.));
     assert!(!route(&mut input, now, line(-0.75, Moved)).redraw);
     let before_drag = input.instrument.frame();
     route(&mut input, now, mouse(MouseButton::Left, Pressed));
-    let dragged = route(&mut input, now, cursor(500., 218.));
+    let dragged = route(&mut input, now, cursor(500., 274.));
     assert_eq!(dragged.cursor, Some(CursorIcon::Default));
     assert!(dragged.redraw);
     assert_eq!(input.instrument.steps, 1);
@@ -302,13 +289,13 @@ fn desktop_mouse_play_release_requires_matching_control_and_stops_on_press() {
     let now = Instant::now();
     let mut input = DesktopInput::<MockSound>::new(now);
     let left = |state| mouse(MouseButton::Left, state);
-    route(&mut input, now, cursor(293., 55.));
+    route(&mut input, now, cursor(293., 111.));
     route(&mut input, now, left(Pressed));
     assert_eq!(input.instrument.state(), State::Stopped);
-    route(&mut input, now, cursor(512., 55.));
+    route(&mut input, now, cursor(512., 111.));
     route(&mut input, now, left(Released));
     assert_eq!(input.instrument.state(), State::Stopped);
-    route(&mut input, now, cursor(293., 55.));
+    route(&mut input, now, cursor(293., 111.));
     route(&mut input, now, left(Pressed));
     key(&mut input, now, KeyCode::Space, Released, false);
     assert_eq!(input.instrument.state(), State::Stopped);
@@ -345,7 +332,7 @@ fn desktop_hold_fires_once_and_rotation_cancels_until_a_fresh_press() {
     assert_eq!(input.instrument.frame(), home);
 
     key(&mut input, deadline, Enter, Pressed, false);
-    route(&mut input, deadline, cursor(113., 202.));
+    route(&mut input, deadline, cursor(113., 258.));
     route(
         &mut input,
         deadline,
@@ -387,7 +374,7 @@ fn desktop_focus_loss_clears_held_input_and_stops_playback() {
         panic!("no sound")
     };
     let active = sound.active.clone();
-    route(&mut input, now, cursor(113., 202.));
+    route(&mut input, now, cursor(113., 258.));
     route(
         &mut input,
         now,
@@ -508,4 +495,45 @@ fn dropping_a_folder_stops_signal_and_focus_loss_releases_paused_music() {
     assert!(input.instrument.music.is_none());
     assert_eq!(input.instrument.ui.transport(), Some(Transport::Ready));
     fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn bench_playback_updates_the_oled_through_completion_and_resets_on_stop() {
+    let now = Instant::now();
+    let mut input = DesktopInput::<MockSound>::new(now);
+    for event in [Event::Rotate(7), Event::Select] {
+        input.instrument.input_at(event, now);
+    }
+    let ready = input.instrument.frame();
+    input.dispatch(Event::Play, now);
+    let Player::Playing(sound) = &input.instrument.player else {
+        panic!("Bench Test did not start");
+    };
+    assert_eq!(sound.signal, Signal::BenchTest);
+    let active = sound.active.clone();
+    let started = input.instrument.frame();
+    assert_ne!(started, ready);
+    assert!(!input.tick(now + Duration::from_millis(99)));
+
+    let running = now + Duration::from_secs(7);
+    assert!(input.tick(running));
+    let progress = input.instrument.frame();
+    assert_ne!(progress, started);
+    assert!(!input.tick(running + Duration::from_millis(1)));
+
+    let done = now + Duration::from_millis(u64::from(BENCH_DURATION_MS));
+    assert!(input.tick(done));
+    let draining = input.instrument.frame();
+    active.set(false);
+    assert!(input.tick(done));
+    let complete = input.instrument.frame();
+    assert_ne!(complete, draining);
+    assert_ne!(complete, ready);
+    assert!(!input.tick(done));
+
+    input.dispatch(Event::Play, done);
+    assert_eq!(input.instrument.frame(), started);
+    input.dispatch(Event::Play, done);
+    assert_eq!(input.instrument.frame(), ready);
+    assert_eq!(input.instrument.state(), State::Stopped);
 }

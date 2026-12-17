@@ -316,11 +316,11 @@ mod tests {
         assert_eq!(sim.library.name(sim.ui.music_index()), "My album");
         sim.input(Back);
         for event in [
-            Rotate(1),
+            Rotate(2), // Music → Bench Test → Screen Timeout.
             Select,
             Rotate(1),
             Select,
-            Rotate(-1),
+            Rotate(-2),
             Select,
             Select,
             Play,

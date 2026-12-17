@@ -71,9 +71,9 @@ impl Press {
         self.hold(now).or(Some(match self.control {
             Control::Wheel => Event::Select,
             Control::Play => Event::Play,
-            Control::Export => Event::Export,
             Control::Previous => Event::Previous,
             Control::Next => Event::Next,
+            Control::BootLoader | Control::CancelLoader => return None,
         }))
     }
 }
@@ -104,7 +104,7 @@ mod tests {
     fn vertical_drag_anywhere_on_wheel_consumes_click_and_hold() {
         let t = Instant::now();
         for (orientation, (x, y)) in [
-            (Orientation::WheelLeft, (113., 202.)),
+            (Orientation::WheelLeft, (113., CENTER.1)),
             (Orientation::WheelRight, CENTER),
         ] {
             for start in [y - 82., y, y + 82.] {

@@ -1,6 +1,37 @@
 use std::{fs, process::Command};
 
 #[test]
+fn live_health_rejects_extra_arguments_before_opening_hid() {
+    for args in [
+        &["--live-health", "extra"][..],
+        &["--music", "music", "--live-health"][..],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_echolab-sim"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("usage: echolab-sim"));
+    }
+}
+
+#[test]
+fn live_tone_commands_reject_extra_arguments_before_opening_hid() {
+    for mode in ["--live-tone-once", "--live-tone-status"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_echolab-sim"))
+            .args([mode, "extra"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("usage: echolab-sim --live-log |"));
+        assert!(stderr.contains("--live-tone-once | --live-tone-status"));
+    }
+}
+
+#[test]
 fn headless_export_and_legacy_play_are_equivalent() {
     let dir = std::env::temp_dir().join(format!("echolab-test-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
@@ -81,7 +112,13 @@ fn snapshot_starts_wheel_left_and_rotation_moves_the_red_wheel() {
         let output = cmd.output().unwrap();
         assert!(output.status.success(), "{output:?}");
         let panel = tiny_skia::Pixmap::load_png(dir.join("panel.png")).unwrap();
-        assert_eq!((panel.width(), panel.height()), (2240, 920));
+        assert_eq!((panel.width(), panel.height()), (2240, 1032));
+        // The closed target selector stays in the same place in both orientations.
+        let selector = panel.pixel(440, 78).unwrap();
+        assert_eq!(
+            (selector.red(), selector.green(), selector.blue()),
+            (255, 255, 255)
+        );
         // Allow small font and antialiasing differences across platforms.
         let mut red = [0; 2];
         for (i, pixel) in panel.pixels().iter().enumerate() {
@@ -93,4 +130,41 @@ fn snapshot_starts_wheel_left_and_rotation_moves_the_red_wheel() {
         assert!(red[side] > 3000 && red[side] > 3 * red[1 - side], "{red:?}");
     }
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn bench_simulates_powered_plans_and_reports_teardown_faults() {
+    let simulate = |spec: &str, flags: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_echolab-sim"))
+            .args(["--bench", "simulate", spec])
+            .args(flags)
+            .output()
+            .unwrap();
+        (
+            output.status.success(),
+            String::from_utf8(output.stdout).unwrap(),
+        )
+    };
+    let (ok, output) = simulate("ms=25;ms=50", &[]);
+    assert!(ok, "{output}");
+    assert_eq!(output.matches(r#""state":"muted""#).count(), 2);
+    assert!(output.contains(r#""status":{"state":"complete","frames":2400"#));
+
+    let (ok, output) = simulate("ms=25;ms=50", &["--shutdown-timeout"]);
+    assert!(!ok, "{output}");
+    assert_eq!(output.matches(r#""state":"muted""#).count(), 2);
+    assert!(output.contains(r#""status":{"state":"fault","frames":2400,"fault":51,"cleanup":26"#));
+
+    let spec = ["ms=25"; 8].join(";");
+    let (ok, output) = simulate(&spec, &[]);
+    assert!(ok, "{output}");
+    assert_eq!(output.matches(r#""state":"muted""#).count(), 7);
+    assert!(output.contains(r#""status":{"state":"complete","frames":1200"#));
+
+    let (ok, output) = simulate(&format!("{spec};ms=25"), &[]);
+    assert!(ok, "{output}");
+    assert!(output.contains(r#""run_id":9"#));
+    let (ok, output) = simulate(&format!("{spec};ms=25"), &["--shutdown-timeout"]);
+    assert!(!ok, "{output}");
+    assert!(!output.contains(r#""run_id":9"#));
 }

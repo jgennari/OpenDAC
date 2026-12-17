@@ -31,10 +31,6 @@ impl Viewport {
         )
     }
 
-    pub fn scale(&self) -> u32 {
-        (self.width as u32).div_ceil(WIDTH).clamp(1, 3)
-    }
-
     pub fn paint(&self, image: &tiny_skia::Pixmap, out: &mut [u32]) {
         let rgb = |p: &tiny_skia::PremultipliedColorU8| {
             u32::from_be_bytes([0, p.red(), p.green(), p.blue()])
@@ -48,13 +44,27 @@ impl Viewport {
             }
             return;
         }
-        out.fill(rgb(&src[0]));
-        for y in 0..self.height {
-            let offset = (self.top + y) * self.stride + self.left;
+        // The horizontal sampling map is identical on every scan line.
+        let columns: Vec<_> = (0..self.width)
+            .map(|x| (2 * x + 1) * w / (2 * self.width))
+            .collect();
+        let (top, rest) = out.split_at_mut(self.top * self.stride);
+        let (scene, bottom) = rest.split_at_mut(self.height * self.stride);
+        for (y, output_row) in scene.chunks_exact_mut(self.stride).enumerate() {
+            let (left, rest) = output_row.split_at_mut(self.left);
+            let (pixels, right) = rest.split_at_mut(self.width);
             let row = (2 * y + 1) * h / (2 * self.height) * w;
-            for (x, pixel) in out[offset..offset + self.width].iter_mut().enumerate() {
-                *pixel = rgb(&src[row + (2 * x + 1) * w / (2 * self.width)]);
+            for (pixel, &column) in pixels.iter_mut().zip(&columns) {
+                *pixel = rgb(&src[row + column]);
             }
+            left.fill(pixels[0]);
+            right.fill(pixels[self.width - 1]);
+        }
+        for row in top.chunks_exact_mut(self.stride) {
+            row.copy_from_slice(&scene[..self.stride]);
+        }
+        for row in bottom.chunks_exact_mut(self.stride) {
+            row.copy_from_slice(&scene[scene.len() - self.stride..]);
         }
     }
 }
@@ -83,5 +93,24 @@ mod tests {
             assert_eq!(out[(h / 2 * w + w / 2) as usize], 0xffffff);
             assert_eq!(out[0], 0);
         }
+    }
+
+    #[test]
+    fn margins_extend_the_nearest_rendered_edges() {
+        let mut image = tiny_skia::Pixmap::new(2, 2).unwrap();
+        for (pixel, red) in image.pixels_mut().iter_mut().zip(1..=4) {
+            *pixel = tiny_skia::PremultipliedColorU8::from_rgba(red, 0, 0, 255).unwrap();
+        }
+        let [a, b, c, d] = [0x010000, 0x020000, 0x030000, 0x040000];
+
+        let mut wide = [0; 16];
+        Viewport::new(8, 2).paint(&image, &mut wide);
+        assert_eq!(wide, [a, a, a, a, b, b, b, b, c, c, c, c, d, d, d, d]);
+
+        let mut tall = [0; 25];
+        Viewport::new(5, 5).paint(&image, &mut tall);
+        let top = [a, a, b, b, b];
+        let bottom = [c, c, d, d, d];
+        assert_eq!(tall.as_slice(), [top, top, bottom, bottom, bottom].concat());
     }
 }

@@ -1,5 +1,9 @@
-//! Offline CS43131 control model. See docs/codec.md for the stock sequence.
-//! No bus trait, pin access, clock switching or headphone power-up.
+//! CS43131 control transactions and offline setup model. See docs/codec.md.
+
+pub mod gain;
+pub mod receiver;
+pub mod shutdown;
+pub mod startup;
 
 /// Seven-bit address. Stock passes the shifted write byte 0x66.
 pub const ADDRESS: u8 = 0x33;
@@ -84,6 +88,11 @@ fn selector(register: u32) -> [u8; 4] {
     [high, mid, low, 1]
 }
 
+fn write_packet(register: u32, value: u8) -> [u8; 5] {
+    let [high, mid, low, control] = selector(register);
+    [high, mid, low, control, value]
+}
+
 impl<'a> MockBus<'a> {
     pub const fn new(replies: &'a [u8], fail_at: Option<usize>) -> Self {
         Self {
@@ -128,8 +137,7 @@ impl<'a> MockBus<'a> {
 
     fn program(&mut self, group: &[(u32, u8)]) -> Result<(), Error> {
         for &(register, value) in group {
-            let [high, mid, low, control] = selector(register);
-            self.transfer(Transfer::Write([high, mid, low, control, value]))?;
+            self.transfer(Transfer::Write(write_packet(register, value)))?;
         }
         for &(register, value) in group {
             self.expect(register, value, 0xff)?;

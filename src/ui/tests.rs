@@ -18,7 +18,8 @@ fn home_wraps_and_back_preserves_the_focused_tool() {
     assert_eq!(ui.page, Page::Tool(Tool::Tone));
 
     ui.input(Back);
-    ui.input(Rotate(i32::MAX));
+    let steps = i32::MAX - i32::MAX % Tool::ALL.len() as i32 - 1;
+    ui.input(Rotate(steps));
     ui.input(Select);
     assert_eq!(ui.page, Page::Tool(Tool::Screen));
 }
@@ -451,4 +452,71 @@ fn rocker_navigates_home_without_retuning() {
     assert_eq!(ui.hz(), 440);
     ui.input(Select);
     assert_eq!(ui.rocker_event(Next), Next);
+}
+
+#[test]
+fn bench_play_opens_the_tool_and_reports_stage_progress_and_completion() {
+    let mut ui = Ui::default();
+    ui.input(Rotate(7));
+    assert_eq!(ui.tool(), Tool::Bench);
+    ui.input(Select);
+    assert_eq!(ui.take_play(), None);
+
+    let mut frame = Framebuffer::default();
+    ui.render(&mut frame);
+    let ready = frame.clone();
+    ui.input(Play);
+    assert_eq!(ui.take_play(), Some(Signal::BenchTest));
+    ui.set_bench_elapsed(0);
+    ui.render(&mut frame);
+    let left = frame.clone();
+    assert_ne!(left, ready);
+    ui.set_bench_elapsed(750);
+    ui.render(&mut frame);
+    assert_ne!(frame, left);
+    assert!(frame.pixel(3, 28));
+    ui.set_bench_elapsed(1000);
+    ui.render(&mut frame);
+    assert_ne!(frame, left);
+    ui.set_bench_elapsed(u32::MAX);
+    ui.render(&mut frame);
+    assert!(frame.pixel(61, 28));
+
+    // Play remains a toggle request for the host, even when the test is active.
+    ui.set_bench_elapsed(20_000);
+    ui.input(Play);
+    assert_eq!(ui.take_play(), Some(Signal::BenchTest));
+    ui.render(&mut frame);
+    assert_eq!(frame, ready);
+    ui.input(Back);
+    ui.input(Play);
+    assert_eq!(ui.page, Page::Tool(Tool::Bench));
+    assert_eq!(ui.take_play(), Some(Signal::BenchTest));
+}
+
+#[test]
+fn bench_progress_keeps_the_screen_awake_until_completion_or_stop() {
+    let mut ui = Ui::default();
+    for event in [Rotate(-1), Select, Rotate(1), Select, Rotate(-1), Play] {
+        ui.input(event);
+    }
+    assert_eq!(ui.take_play(), Some(Signal::BenchTest));
+    ui.set_bench_elapsed(0);
+    ui.tick(20_000);
+    assert!(!ui.asleep());
+    assert_eq!(ui.next_change_ms(), None);
+    ui.set_bench_elapsed(BENCH_DURATION_MS);
+    assert_eq!(ui.next_change_ms(), Some(15_000));
+    ui.tick(15_000);
+    assert!(ui.asleep());
+
+    ui.input(Play);
+    assert_eq!(ui.take_play(), None);
+    ui.input(Play);
+    ui.set_bench_elapsed(15_000);
+    ui.clear_bench_elapsed();
+    assert_eq!(ui.next_change_ms(), Some(15_000));
+    ui.input(Back);
+    ui.set_bench_elapsed(20_000);
+    assert_eq!(ui.bench_elapsed, None);
 }

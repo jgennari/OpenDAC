@@ -1,6 +1,14 @@
 # Echo Nano 1.6.0 DAC control
 
-**Keep hardware audio disabled.** At centered balance, stock startup requests 0 dB on both PCM channels, leaves the manual mute bits clear and eventually requests headphone power. The [Rust driver](../board/src/codec.rs) accepts only scripted replies on an in-memory bus. It can model the digital format with all power-down bits set. It has no hardware backend, output-enable operation or menu entry.
+**Bench update, 2026-12-17.** Five owner-authorized, unloaded exceptions reached muted headphone power-up. [Shutdown verification failed](rail-bench.md#fifth-physical-amplifier-run). No tone was attempted. The normal policy below remains in force.
+
+**Keep hardware audio disabled.** At centered balance, stock startup requests 0 dB on both PCM channels, leaves the manual mute bits clear and eventually requests headphone power. The [Rust codec module](../board/src/codec.rs) models digital setup with all power-down bits set and implements a shutdown sequence over a caller-provided control bus. Neither path is wired into board firmware.
+
+## Muted analog preparation
+
+The [Live gain check](deploy.md#muted-stereo-volume-check) exercises both PCM volume registers while the headphone stage stays down. It uses the diagnostic GPIO bus and the shared [bench attenuation](../board/src/codec/gain.rs). The separate [startup executor](../board/src/codec/startup.rs) requires prior external supply verification, running clocks, output isolation, a muted PCM path and low analog gain. It keeps both channels muted. No driver currently establishes those external conditions on the Nano. See [analog evidence](analog-evidence.md).
+
+The [cycle test](../board/tests/codec_cycle.rs) runs gain staging, headphone startup and shutdown against a single simulated register bank. It checks that missing supply evidence blocks startup even after successful gain readback. Run it with `cargo test --offline --locked -p echolab-board --test codec_cycle`.
 
 ## Reproduce offline
 
@@ -66,14 +74,31 @@ Register interpretations below use the [Cirrus Logic CS43131 datasheet, DS1155F2
 
 The tests independently specify all 73 transfers, inject failure at each index and truncate or corrupt each of 26 replies. Any fault ends the attempt with its trace intact. Retrying requires a fresh mock. A real design would also need independently verified muting during bus loss, external supply sequencing, clock validation, shutdown and [recovery](recovery.md).
 
+## Muted PCM shutdown over the control bus
+
+`codec::shutdown::Shutdown::new(io)` accepts an `Io` implementation for verified output isolation, I²C writes and single-byte reads, and calibrated minimum waits. `run()` is single-use. The caller supplies exclusive access to the CS43131, including read-to-clear status, confirms independent output isolation that survives a bus or codec fault, and keeps supplies and PCM clocks valid throughout the attempt. The entry state requires HP and ASP powered and DSD powered down. [Rail policy](rails-policy.md)
+
+The executor sends the four-byte register selector and one-byte receive as separate transfers to seven-bit address `0x33`. It applies the vendor pop-free writes, sets and verifies both PCM mute bits, and waits at least 150 ms. It then unmasks PDN_DONE, discards the first status sample and requires PDN_DONE clear on the second. After the acknowledged and verified PDN_HP write and an 8 ms minimum guard, it accepts a fresh PDN_DONE in up to 101 samples with 1 ms minimum spacing. After the event it verifies headphone power-down again, asserts and verifies PDN_ASP, and restores the saved interrupt mask. [CS43131 datasheet, §§4.3.4 and 5.8.1](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf)
+
+`State::PcmDown` confirms HP and ASP power-down and mask restoration. PCM mute and the vendor pop-free settings stay applied. External supplies, Class H and high-voltage mode, reset and board GPIOs remain under the [rail policy](rails-policy.md). The executor leaves status writes out of the sequence. The stock USB capture found PDN_DONE clear at both sampled points and yielded no valid elapsed time. [USB capture](usb-capture.md#timing-and-pdn_done)
+
+An isolation, bus, wait, readback or clock fault, stale PDN_DONE or exhaustion of the poll latches `State::Fault` and ends the attempt immediately. The last operation may already have partially taken effect. The poll cap bounds operations. A wall-clock upper bound depends on the caller bounding each transfer and wait. The tests use scripted transfers and waits, with success on the first and last samples and failure injection at every operation of the delayed-success path.
+
+```sh
+cargo test --offline --locked -p echolab-board --lib codec::
+```
+
 ## Stock scope reference and amplifier prerequisites
 
-On HW 1.0.0 with stock 1.6.0 at maximum volume, the owner measured about
-600 mV peak-to-peak on the TRS tip relative to the sleeve with the scope
-and probe both at 1×. The stereo 48 kHz reference WAV alternates silence
-and a 1 kHz sine at −12 dBFS. The initial 66.6 mV reading used mismatched
-probe scaling. The corrected amplitude corresponds to about 212 mV RMS
-for a sine. This high-impedance observation does not measure loaded power,
+On HW 1.0.0 with stock 1.6.0, the owner reproduced the 1 kHz tone
+with the OLED disconnected. The stereo 48 kHz reference WAV alternates
+silence and a −12 dBFS sine. With the scope and probe both at 1×, the
+TRS tip relative to sleeve measured about 600 mV peak-to-peak, rising
+to about 1.4 V after increasing volume. The volume setting was not
+visible. Assuming the latter reading was peak-to-peak, that is about
+495 mV RMS or 1.97 V RMS extrapolated to full scale at the same gain.
+An earlier 66.6 mV reading used mismatched probe scaling.
+This high-impedance observation does not measure loaded power,
 the other channel, startup transients or the internal supply voltages.
 
 The stock write B0000=1F and subsequent GPIO1.4 transition are consistent
@@ -92,3 +117,15 @@ stock startup and shutdown with [CS43131 §4.3.4](https://jp.cirrus.com/docs/ds/
   EXT_VCPFILT and HV_EN. Zero volts alone cannot establish high impedance.
 
 See the [stock rail analysis](stock-rails.md) for the clock model, GPIO call sites and conditional shutdown order.
+
+## Patched PCM output on hardware
+
+A second diagnostic image based on 1.6.0 generated PCM inside the two
+stock playback buffer routines, using stock DAC initialization and
+amplifier power sequencing. The primary slot readback matched the
+diagnostic image and the secondary slot matched stock. With the OLED
+disconnected, the owner observed square-wave output at the headphone
+jack. The scope displayed about 49 mV peak-to-peak. About seven cycles
+span 20 ms on the grid, which suggests the 128-frame generator rather
+than the 64-frame generator. The source track and exact frequency are
+unconfirmed. The stock power sequence was still in use.

@@ -1,6 +1,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod bench;
+pub mod live;
 pub mod signal;
 pub mod ui;
 

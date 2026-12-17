@@ -145,7 +145,7 @@ mod tests {
     #[test]
     fn finite_previews_match_shared_renderer_then_stay_silent() {
         for signal in [
-            White, Pink, Brown, Linear, Log, Left, Right, InPhase, AntiPhase,
+            White, Pink, Brown, Linear, Log, Left, Right, InPhase, AntiPhase, BenchTest,
         ] {
             let mut stream = Stream::new(signal).unwrap();
             let mut original = Generator::new(signal).unwrap();
@@ -163,5 +163,24 @@ mod tests {
             assert!(!stream.render(&mut out, 0, false));
             assert_eq!(out, [[0; 2]; FRAMES]);
         }
+    }
+
+    #[test]
+    fn bench_stops_with_a_fade_and_stays_silent() {
+        let mut stream = Stream::new(BenchTest).unwrap();
+        let mut reference = Stream::new(BenchTest).unwrap();
+        let mut out = [[0; 2]; FRAMES];
+        let mut uncut = out;
+        for _ in 0..3 {
+            assert!(stream.render(&mut out, 440, false));
+            assert!(reference.render(&mut uncut, 440, false));
+        }
+        assert!(!stream.render(&mut out, 1000, true));
+        assert!(reference.render(&mut uncut, 440, false));
+        assert_eq!(out[12][0], scale(uncut[12][0], FRAMES - 13, FRAMES - 1));
+        assert_ne!(out[12][0], 0);
+        assert_eq!(out[FRAMES - 1], [0; 2]);
+        assert!(!stream.render(&mut out, 440, false));
+        assert_eq!(out, [[0; 2]; FRAMES]);
     }
 }

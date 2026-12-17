@@ -1,0 +1,60 @@
+"""Verify and publish the locally built live-stream menu and its slot image."""
+
+from hashlib import sha256
+from pathlib import Path
+import argparse
+import fcntl
+import os
+import struct
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "board/image"))
+import nano
+from elftools.common.exceptions import ELFError
+
+
+def package(elf, profile="menu"):
+    backup = Path(nano.read(nano.TARGET / "usb/backup-path", 4096).decode().strip())
+    nano.require(backup.is_absolute(), "expected absolute backup directory")
+    print(nano.reference(nano.read(backup / "slot-0.bin", nano.SLOT)))
+
+    raw = nano.read(elf, 32 << 20)
+    slot = nano.pack(nano.elf_rx(raw, profile), profile)
+    rx = nano.verify(slot, raw, profile)
+    product = "EchoLab Live".encode("utf-16le")
+    nano.require(bytes([len(product) + 2, 3]) + product in rx,
+                 "missing EchoLab Live USB product descriptor")
+
+    deploy = nano.TARGET / "deploy"
+    deploy.mkdir(exist_ok=True)
+    files = ((profile + ".elf", raw), (profile + ".candidate", slot))
+    with tempfile.TemporaryDirectory(prefix=".live-package-", dir=deploy) as directory:
+        staged = Path(directory)
+        for name, data in files:
+            (staged / name).write_bytes(data)
+        # Serialize publication by concurrent packaging runs.
+        fd = os.open(deploy, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            for name, _ in files:
+                (staged / name).replace(deploy / name)
+            for name, data in files:
+                path = deploy / name
+                digest = sha256(path.read_bytes()).hexdigest()
+                nano.require(digest == sha256(data).hexdigest(), f"{path}: SHA-256 mismatch")
+                print(f"{path.relative_to(ROOT)} bytes={len(data)} sha256={digest}")
+        finally:
+            os.close(fd)
+
+
+if __name__ == "__main__":
+    try:
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("elf", type=Path)
+        parser.add_argument("--profile", choices=("menu", "menu64"), default="menu")
+        args = parser.parse_args()
+        package(args.elf, args.profile)
+    except (OSError, ValueError, ELFError, struct.error) as error:
+        raise SystemExit(f"Live packaging failed: {error}") from None

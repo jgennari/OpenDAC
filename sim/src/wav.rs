@@ -53,6 +53,7 @@ fn name(signal: Signal) -> String {
         Signal::Right => "right".into(),
         Signal::InPhase => "in-phase".into(),
         Signal::AntiPhase => "invert-right".into(),
+        Signal::BenchTest => "bench-test".into(),
     }
 }
 
@@ -108,6 +109,20 @@ mod tests {
         assert!(!in_bundle(Path::new(
             "/tmp/Test.app/target/debug/echolab-sim"
         )));
+    }
+
+    #[test]
+    fn bench_wav_has_exact_stereo_duration() {
+        let signal = Signal::BenchTest;
+        let mut bytes = vec![];
+        render(&mut bytes, signal).unwrap();
+        let data_len = 30u32 * 48_000 * 4;
+        assert_eq!(name(signal), "bench-test");
+        assert_eq!(bytes.len(), data_len as usize + 44);
+        assert_eq!(&bytes[22..24], &2u16.to_le_bytes());
+        assert_eq!(&bytes[40..44], &data_len.to_le_bytes());
+        assert_eq!(&bytes[44..48], &[0; 4]);
+        assert_eq!(&bytes[bytes.len() - 4..], &[0; 4]);
     }
 
     #[test]

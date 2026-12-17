@@ -21,6 +21,10 @@ M33's initialized record at `0x0302315c` points to M33+234a at +8 and to M33+2f8
 
 In M33 teardown, the halfword at `0x0300d85c` must be nonzero. A zero init byte at `0x0300d0cc` permits the four-write helper M0+3e5e. That helper attempts `0x020000 = 0x10`, writes `0xff` to status `0x0f0000`, and attempts `0x020000 = 0x40`, which clears PDN_HP if accepted. The status write supplies no PDN_DONE observation. M33+2fa2 also dispatches event `0xf1` with argument 1 through +20b4 → +2144 → +1cf4. With stream state zero this attempts digital level mute and can poll for TX stop before resetting I²S. M0+9b50(5) polls DMA channel enable bit 5 at `0x600003a0` (TRM §6). There is a fast path without polling delays. M33+2fb6 retests the init byte before lowering GPIO2.2. The callback has no explicit GPIO1.4 disable or verified external-rail shutdown sequence. [Codec power bits](codec.md#what-the-registers-establish) · [CS43131 datasheet §5.8.1](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf)
 
+### Observed USB teardown on HW 1.0.0
+
+The [first-drop trace](usb-capture.md#observed-player-to-usb-transition) recorded the M33+2fd4 GPIO2.2 fall before the M0+19b0c GPIO1.4 fall. The DAC power helper had started before both. The second USB list walk explains the earlier all-low sample. This confirms the active callback branch on that transition only. A zero stock write-error counter cannot replace a fresh PDN_DONE observation. Do not infer rail voltages or reset polarity from the pad levels.
+
 ## Delay implementations
 
 Both routines read the same cached system-core clock in Hz at `0x03007cd8`. M0+4534 selects a core source at `0x40180014` bit 3, sets bits 2:0 for the divider and stores source Hz divided by the actual selected divisor at +4576. M0+460a uses that cache to derive PCLK. The earlier 48 MHz loader handoff is a separate clock observation. [RKNanoD TRM §3.4](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf) · [Loader clock snapshot](audio-hardware.md#usb-handoff-on-hw-100)
@@ -35,6 +39,8 @@ These are instruction counts and conditional timing models. The cached and execu
 ## Recommendation
 
 Keep headphone power disabled pending board-level identification of GPIO1.4, GPIO2.2, RESET and both VCP_FILT rails. The most discriminating future observation is a stock startup and shutdown capture on those nets alongside I²C. Determine whether the first `0x0b0000 = 0x1f` transaction is acknowledged while GPIO1.4 is low, whether GPIO1.4 rising brings up both bipolar rails, and whether GPIO2.2 falling removes DAC power or asserts reset. For any later implementation, use the datasheet's VP/RESET order, acknowledged mode write and ≥8 ms guard before external rail enable, and verify both rail thresholds before headphone power. On exit verify PDN_DONE and the ≥8 ms guard before removing the external supplies, then confirm high impedance before clearing EXT_VCPFILT and HV_EN. [Amplifier prerequisites](codec.md#stock-scope-reference-and-amplifier-prerequisites)
+
+See [stock audio instrumentation](stock-trace.md) for executable startup and teardown checks with simulated controller results.
 
 ## Reproduce offline
 

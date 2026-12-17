@@ -4,11 +4,11 @@
 
 [![EchoLab running on macOS with the Nano’s red wheel on the left and the logarithmic sweep selected](docs/simulator.png)](sim/README.md)
 
-[Try the simulator](#try-it-on-a-mac) · [Explore the signals](docs/audio.md) · [See the hardware results](#on-the-nano) · [Build and test](#build-and-test)
+[Firmware roadmap](ROADMAP.md) · [Signal Bench](docs/bench.md) · [Try the simulator](#try-it-on-a-mac) · [Explore the signals](docs/audio.md) · [See the hardware results](#on-the-nano) · [Build and test](#build-and-test)
 
 EchoLab started with a small frustration. The Nano has a lovely click wheel, but clicking it mostly turns the player on and off. What if a click opened the highlighted tool, a hold took you back, and the screen stayed on while you worked?
 
-That interaction now runs on a real Nano. The same Rust code draws the display on a Mac, where you can already play music, tune a tone by ear, or export a sweep for a test rig.
+That interaction now runs on a real Nano. The same Rust code draws the display on a Mac, where you can already play music, tune a tone by ear, or run a 30-second Bench Test.
 
 ## Try it on a Mac
 
@@ -20,13 +20,14 @@ With [Rust and Cargo](https://rustup.rs/) installed, run this from the repositor
 cargo run --locked -p echolab-sim
 ```
 
-**Try a 1 kHz tone.** Start with the Mac volume low. Click the red wheel to open **Sine Tone**, press `]` to jump from 440 Hz to 1 kHz, then press **Space**. Scroll over the wheel to retune. Press **Space** again to stop, or **W** to save a WAV.
+**Try a 1 kHz tone.** Start with the Mac volume low. Click the red wheel to open **Sine Tone**, press `]` to jump from 440 Hz to 1 kHz, then press **Space**. Scroll over the wheel to retune. Press **Space** again to stop.
 
 | ![A4 at 440 Hz](docs/screens/pitch.png) | ![Triangle waveform](docs/screens/wave.png) | ![Pink noise](docs/screens/noise.png) | ![Right channel inverted](docs/screens/stereo.png) |
 |:---:|:---:|:---:|:---:|
 | Note to Hz | Waveform | Noise | Stereo Check |
 
 - **Generate a signal.** Choose sine, square, triangle or saw. Compare white, pink and brown noise. Sweep from 20 Hz to 20 kHz in ten seconds, linearly or logarithmically.
+- **Run Bench Test.** Select it with the wheel and press **Space**. The OLED tracks the current signal and progress through a 30-second sequence. Press **Space** again to stop early.
 - **Check your speakers.** Send a tone to one side at a time, then compare both channels in phase with the right channel inverted.
 - **Play an album.** Drop a folder of WAV, FLAC or MP3 files onto the window. Turn to browse, click to select, hold to go back. **Space** plays or pauses.
 - **Make it yours.** Press **R** to rotate the case. Leave the display on or set a 15, 30 or 60 second timeout.
@@ -39,15 +40,34 @@ cargo run --locked -p echolab-sim
 open target/release/EchoLab.app
 ```
 
-The app saves WAVs in `~/Music/EchoLab`. Cargo runs save in the current directory.
-
 ```sh
 cargo run --locked -p echolab-sim -- --music "$HOME/Music"
 ```
 
-See the [controls guide](sim/README.md), [music format limits](docs/music.md) and [signal measurements](docs/audio.md). Exported signals have a higher digital level than the live preview.
+See the [controls guide](sim/README.md), [music format limits](docs/music.md) and [signal measurements](docs/audio.md). [Headless WAV exports](sim/README.md#headless-verification) have a higher digital level than the live preview.
 
 </details>
+
+## Live Device on macOS
+
+Connect a bench Nano running the EchoLab menu firmware with a USB data cable. Choose **EchoLab Nano** from the **Simulator** menu in the upper left to mirror the Nano’s 128 × 32 framebuffer and control it with the panel or keyboard. Choose **Simulator** to return to the simulator. The mirror also works headless, with the Nano’s OLED disconnected. The ordinary board menu is silent. The [dedicated scope bench](docs/bench.md#local-controls-and-live) can start a bounded burst with Select then Play. Keep headphones disconnected.
+
+Live Device uses the shared USB test ID `1209:0001` for private bench use. [pid.codes test PID](https://pid.codes/1209/0001/)
+
+```sh
+cargo run --locked -p echolab-sim -- --live
+```
+
+To reboot the connected Nano over USB, click **Boot to Loader** and then **Confirm Loader**. This works with the OLED disconnected and leaves both firmware slots unchanged. The window waits for EchoLab Live to return.
+
+Close the Live Device window before using either standalone command.
+
+```sh
+cargo run --locked -p echolab-sim -- --live-log
+cargo run --locked -p echolab-sim -- --live-loader
+```
+
+`--live-log` streams device diagnostics until interrupted. `--live-loader` explicitly requests an experimental reboot into Rockchip USB Loader. A HID acknowledgement confirms receipt. Verify Loader enumeration separately. Both commands require a connected Nano running the menu firmware. The simulator, PNG snapshots and offline checks run without a Nano. [Firmware build and bench notes](docs/menu.md#build-and-use-live-device) · [Loader return experiment](docs/usb-loader-return.md)
 
 ## On the Nano
 
@@ -58,8 +78,8 @@ Our test player is an **Echo Nano HW 1.0.0** originally running **SW 1.6.0**. A 
 | Menu and 128 × 32 display | Interactive | Verified on USB power |
 | Wheel navigation | Scroll, click and hold | One row per detent, click to enter, hold to return |
 | [Rocker](docs/adc.md#corrected-menu-on-hardware) | `[` and `]` | Left moves up, right moves down. Both step through presets. |
-| Tone editor | Live playback and WAV export | Frequency adjustment verified on screen |
-| Music and test signals | Playable | [Internal I²S timing](docs/i2s.md#hw-100-result) and [DAC mute control](docs/audio-bus.md#manual-mute-write-and-readback) verified. Headphone playback and card access still under development. |
+| Tone editor | Live playback and tuning | Frequency adjustment verified on screen |
+| Music and test signals | Playable | [Muted 100 ms sine test](docs/menu.md#hw-100-stream-result) passed twice on the Nano. Headphone playback and card access remain under development. |
 | Power | Simulated screen timeout | [Power policy tested offline](docs/power.md#power-sprint), battery life and shutdown unverified |
 
 > [!WARNING]
@@ -78,7 +98,7 @@ rustup target add thumbv7m-none-eabi
 ./scripts/check.sh
 ```
 
-The [menu verifier](docs/menu.md#reproduce-offline) turns a virtual wheel while the CPU is drawing. It decodes the resulting OLED traffic and compares every frame with the desktop renderer. For the hardware investigation, start with the [board map](docs/board-map.md), [loader replay](docs/loader-compat.md) and [audio path](docs/audio-hardware.md).
+The [legacy menu verifier](docs/menu.md#reproduce-offline) turns a virtual wheel while the CPU is drawing. It decodes the resulting OLED traffic and compares every frame with the desktop renderer. For the hardware investigation, start with the [board map](docs/board-map.md), [loader replay](docs/loader-compat.md) and [audio path](docs/audio-hardware.md).
 
 The [playback test](board/README.md#from-the-menu-to-the-audio-buffer) follows a fragmented WAV from a simulated SD card to the stereo output buffers. The [input tests](docs/adc.md) cover the rocker and Play button with audio disabled.
 

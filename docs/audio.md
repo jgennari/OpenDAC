@@ -5,7 +5,8 @@ The [simulator](../sim/README.md) starts silent. **Set the Mac output volume low
 ## Preview and export
 
 - **Space or the short button near the wheel** starts or stops the selected signal on macOS. Tones and waveforms continue while you tune. Noise and Stereo Check last two seconds. Sweeps last ten. Navigation, screen timeout and focus loss stop playback. The first input after blanking only wakes the display.
-- **W or Save WAV** exports a fresh, finite take at the current settings. Headless `export` and its compatibility alias `play` only write files.
+- **Bench Test** plays a 30-second sequence with a stage readout and progress on the OLED.
+- [Headless export](../sim/README.md#headless-verification) writes a fresh, finite take at the current settings. Its compatibility alias `play` also only writes files for test signals.
 
 The [macOS AudioQueue callback](../sim/src/queue.rs) fills three reusable stereo buffers of 480 frames each. The [stream renderer](../sim/src/stream.rs) uses the shared generator and reads the latest requested pitch once per block. The callback uses fixed storage, with no heap allocation, locks, logging or file I/O in the renderer. Playback divides each sample by four, limiting peaks to 819 counts (about −32 dBFS). macOS controls output routing, conversion and latency. The simulator leaves system volume unchanged.
 
@@ -15,7 +16,7 @@ Run `cargo test --offline --locked -p echolab-sim` to exercise a mock output, li
 
 ## Exported WAV format and levels
 
-All files use 48 kHz signed 16-bit little-endian PCM. Mono files contain one sample per frame. Stereo Check interleaves left then right. Each take starts and ends at zero with 10 ms linear fades (480 frames each). Absolute sample values stay at or below 3,277, about −20 dBFS peak.
+All files use 48 kHz signed 16-bit little-endian PCM. Mono files contain one sample per frame. Stereo Check and Bench Test interleave left then right. Each take starts and ends at zero with 10 ms linear fades (480 frames each). Absolute sample values stay at or below 3,277, about −20 dBFS peak.
 
 These are measured levels for complete takes including fades, using 32,768 as the full-scale reference for both peak and RMS. Oscillator measurements use 1 kHz. Levels can vary with frequency, especially near the top of the range. Stereo levels refer to each active channel.
 

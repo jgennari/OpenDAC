@@ -17,8 +17,10 @@ pub mod library;
 pub mod oled;
 pub mod panel_bus;
 pub mod power;
+pub mod rails;
 pub mod registers;
 pub mod sd;
+pub mod stream;
 pub mod wav;
 
 /// Half-open byte ranges from the [RKNanoD TRM, table 12-1](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf#page=261).

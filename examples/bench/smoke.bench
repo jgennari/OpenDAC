@@ -1,0 +1,2 @@
+gap=50: wave=sine ms=300 + route=left ms=250 + route=right ms=250 +
+wave=pink attenuation=30 ms=300 + wave=linear attenuation=24 ms=400

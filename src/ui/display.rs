@@ -1,5 +1,7 @@
 use super::{Directory, NOTES, Page, TIMEOUTS, Tool, Transport, Ui};
 use crate::signal::Signal;
+#[cfg(any(feature = "bench-test", test))]
+use crate::signal::{BENCH_DURATION_MS, bench_stage_label};
 
 const WIDTH: usize = 128;
 const HEIGHT: usize = 32;
@@ -271,7 +273,7 @@ impl Framebuffer {
         x < WIDTH && y < HEIGHT && self.bytes[y * STRIDE + x / 8] & (0x80 >> (x % 8)) != 0
     }
 
-    fn set(&mut self, x: usize, y: usize, lit: bool) {
+    pub(crate) fn set(&mut self, x: usize, y: usize, lit: bool) {
         if x >= WIDTH || y >= HEIGHT {
             return;
         }
@@ -292,7 +294,14 @@ impl Framebuffer {
         }
     }
 
-    fn text(&mut self, mut x: usize, y: usize, label: &[u8], scale: usize, lit: bool) -> usize {
+    pub(crate) fn text(
+        &mut self,
+        mut x: usize,
+        y: usize,
+        label: &[u8],
+        scale: usize,
+        lit: bool,
+    ) -> usize {
         for &character in label {
             if character != b' ' {
                 for (row, bits) in glyph(character).into_iter().enumerate() {
@@ -346,6 +355,8 @@ pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
             header(frame, ui.choice().map_or(tool.title(), |(name, _)| name));
             tone(frame, ui);
         }
+        #[cfg(any(feature = "bench-test", test))]
+        Page::Tool(Tool::Bench) => bench(frame, ui),
         Page::Tool(Tool::Music) => {
             header(frame, b"MUSIC");
             frame.text(MARGIN, 12, b"NO LIBRARY", 1, true);
@@ -372,6 +383,37 @@ pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
         let x = (WIDTH - text_width(message, 1)) / 2;
         frame.text(x, FOOTER_Y, message, 1, false);
     }
+}
+
+#[cfg(any(feature = "bench-test", test))]
+fn bench(frame: &mut Framebuffer, ui: &Ui) {
+    header(frame, b"BENCH TEST");
+    let Some(elapsed) = ui.bench_elapsed else {
+        frame.right_text(0, b"30 SEC");
+        frame.text(MARGIN, 10, b"READY", 2, true);
+        footer(frame, b"BACK");
+        return;
+    };
+
+    let mut buffer = [0; 2];
+    let seconds = decimal(elapsed / 1000, &mut buffer);
+    let x = RIGHT - text_width(b"/30S", 1) - 1 - text_width(seconds, 1);
+    frame.text(x, 0, seconds, 1, true);
+    frame.right_text(0, b"/30S");
+    let action: &[u8] = if let Some(label) = bench_stage_label(elapsed) {
+        frame.text(MARGIN, 10, label, 2, true);
+        b"STOP"
+    } else {
+        frame.text(MARGIN, 10, b"COMPLETE", 2, true);
+        b"REPLAY"
+    };
+    frame.icon(RIGHT - text_width(action, 1) - 7, FOOTER_Y, 4, &PLAY);
+    frame.right_text(FOOTER_Y, action);
+    let width = 61;
+    frame.fill(MARGIN, 26, width, 5, true);
+    frame.fill(MARGIN + 1, 27, width - 2, 3, false);
+    let progress = elapsed as usize * (width - 2) / BENCH_DURATION_MS as usize;
+    frame.fill(MARGIN + 1, 27, progress, 3, true);
 }
 
 fn header(frame: &mut Framebuffer, title: &[u8]) {
@@ -424,6 +466,11 @@ fn home(frame: &mut Framebuffer, ui: &Ui) {
             frame.icon(2, 13, 16, signal_icon(ui.signal()));
             ui.choice().unwrap().0
         }
+        #[cfg(any(feature = "bench-test", test))]
+        Tool::Bench => {
+            frame.icon(2, 13, 16, &WAVE);
+            b"30 SEC SIGNAL TEST"
+        }
         Tool::Music => {
             frame.icon(3, 13, 14, &NOTE);
             b"BROWSE FOLDERS"
@@ -435,6 +482,8 @@ fn home(frame: &mut Framebuffer, ui: &Ui) {
     };
 
     match tool {
+        #[cfg(any(feature = "bench-test", test))]
+        Tool::Bench => (),
         Tool::Music => (),
         Tool::Noise | Tool::Sweep | Tool::Stereo => frame.right_text(
             0,
@@ -705,7 +754,23 @@ const SCREEN: [u16; 15] = [
 ];
 
 // Five pixels per row, most significant pixel at the left.
+// Keep one compact table in the RX image, shared by all OLED views.
 fn glyph(character: u8) -> [u8; 7] {
+    const FONT: [[u8; 7]; 96] = {
+        let mut rows = [[0; 7]; 96];
+        let mut i = 0;
+        while i < rows.len() {
+            rows[i] = glyph_rows(i as u8 + 32);
+            i += 1;
+        }
+        rows
+    };
+    FONT.get(character.wrapping_sub(32) as usize)
+        .copied()
+        .unwrap_or_default()
+}
+
+const fn glyph_rows(character: u8) -> [u8; 7] {
     match character {
         b'0' => [14, 17, 17, 17, 17, 17, 14],
         b'1' => [4, 12, 4, 4, 4, 4, 14],
@@ -741,6 +806,7 @@ fn glyph(character: u8) -> [u8; 7] {
         b'V' => [17, 17, 17, 17, 17, 10, 4],
         b'W' => [17, 17, 17, 21, 21, 21, 10],
         b'X' => [17, 17, 10, 4, 10, 17, 17],
+        b'>' => [16, 8, 4, 2, 4, 8, 16],
         b'/' => [1, 1, 2, 4, 8, 16, 16],
         b'-' => [0, 0, 0, 31, 0, 0, 0],
         b'.' => [0, 0, 0, 0, 0, 12, 12],

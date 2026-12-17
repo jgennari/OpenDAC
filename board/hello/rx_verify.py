@@ -33,6 +33,8 @@ BURST_WORDS = [
 
 
 class RxRegisters(WakeRegisters):
+    require_final_tx_health_check = True
+
     def __init__(self, status, transactions, fault):
         initial = {GPIO1A: 0xA400, MUTE_DIR: 0xA5A0}
         if not transactions and status == 7:
@@ -233,7 +235,8 @@ class RxRegisters(WakeRegisters):
         elif address == CLEAR:
             check(value == 1 and not self.tx[XFER] & 7, "clear must target stopped TX only")
             if self.stopped:
-                check(GPIO1A in self.restore_reads and self.stopped_fifo_checked,
+                check(GPIO1A in self.restore_reads and
+                      (self.stopped_fifo_checked or not self.require_final_tx_health_check),
                       "TX cleanup preceded pad restore or final health check")
             self.clear_count += 1
             self.clear_polls = 0
@@ -305,18 +308,21 @@ class RxRegisters(WakeRegisters):
                   and self.clear_count == 2 and self.txui_clears == 2,
                   "TX stop, FIFO clear, or TXUI cleanup incomplete")
             check(self.service_calls and self.refilled, "TX was not serviced")
-            # The first nonzero word is the left sample of frame n=1.
-            first = next((i for i, word in enumerate(self.tx_words) if word), 0)
-            start = first - 2
-            end = start + len(BURST_WORDS)
-            check(start >= self.prefill and start % 2 == len(self.tx_words) % 2 == 0,
-                  "TX burst lacks a stereo-aligned silent prefill")
-            check(self.tx_words[start:end] == BURST_WORDS,
-                  "TX burst differs from the expected 480 stereo sine frames")
-            check(len(self.tx_words) - end >= 32 and not any(self.tx_words[end:]),
-                  "TX burst lacks sixteen trailing silent frames or contains extra samples")
+            self.verify_burst()
         if self.sample_end is not None:
             check(self.started, "receive sample never started routed TX")
+
+    def verify_burst(self):
+        # The first nonzero word is the left sample of frame n=1.
+        first = next((i for i, word in enumerate(self.tx_words) if word), 0)
+        start = first - 2
+        end = start + len(BURST_WORDS)
+        check(start >= self.prefill and start % 2 == len(self.tx_words) % 2 == 0,
+              "TX burst lacks a stereo-aligned silent prefill")
+        check(self.tx_words[start:end] == BURST_WORDS,
+              "TX burst differs from the expected 480 stereo sine frames")
+        check(len(self.tx_words) - end >= 32 and not any(self.tx_words[end:]),
+              "TX burst lacks sixteen trailing silent frames or contains extra samples")
 
 
 def verify(image, host):

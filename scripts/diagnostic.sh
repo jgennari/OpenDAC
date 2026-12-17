@@ -25,6 +25,10 @@ case "$profile" in
     rocker|probe)
         ./board/menu/check.sh "--$profile"
         elf="$target/$profile/thumbv7m-none-eabi/release/menu" ;;
+    menu)
+        ./board/menu/check.sh --legacy
+        ./board/menu/check.sh
+        elf="$target/thumbv7m-none-eabi/release/menu" ;;
     *)
         "./board/$profile/check.sh"
         elf="$target/thumbv7m-none-eabi/release/$profile" ;;

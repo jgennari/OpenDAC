@@ -22,8 +22,13 @@ SLOT = 0xB00000
 FACTORY = "20e597ab1d62c50039f6977c7a7ee7aa4e1e2f7a576cba181810cbffbfbf3a45"
 BASE = 0x03050000
 SP = 0x03004000
-PROFILES = ("hello", "menu", "rocker", "probe", "pcm", "snapshot", "ack", "wake", "dacid", "dacstate", "dacmute", "loadtone", "txproof", "rxproof")
+PROFILES = (
+    "hello", "menu", "menu64", "rocker", "probe", "pcm", "snapshot", "ack", "wake",
+    "dacid", "dacstate", "dacmute", "loadtone", "txproof", "rxproof",
+)
 LIMIT = 0x4000
+MENU_LIMIT = 0x8000
+MENU64_LIMIT = 0x10000
 TABLE = 0x200
 CODE = 0x400
 PAIR = struct.Struct("<II")
@@ -36,8 +41,14 @@ def require(ok, reason):
         raise ValueError(reason)
 
 
-def vectors(rx):
-    require(VECTORS.size + 2 <= len(rx) <= LIMIT and len(rx) % 2 == 0, "invalid diagnostic size")
+def image_limit(profile):
+    require(profile in PROFILES, "unknown profile")
+    return {"menu": MENU_LIMIT, "menu64": MENU64_LIMIT}.get(profile, LIMIT)
+
+
+def vectors(rx, profile="hello"):
+    require(VECTORS.size + 2 <= len(rx) <= image_limit(profile) and len(rx) % 2 == 0,
+            "invalid diagnostic size")
     sp, reset, *handlers = VECTORS.unpack_from(rx)
     require(sp == SP, "unexpected initial SP")
     for index, pointer in enumerate([reset, *handlers], 1):
@@ -49,7 +60,7 @@ def vectors(rx):
     return reset
 
 
-def elf_rx(raw):
+def elf_rx(raw, profile="hello"):
     elf = ELFFile(BytesIO(raw))
     require(elf.elfclass == 32 and elf.little_endian and elf["e_machine"] == "EM_ARM"
             and elf["e_type"] == "ET_EXEC", "expected ARM ELF32 little-endian executable")
@@ -59,10 +70,10 @@ def elf_rx(raw):
     require(segment["p_flags"] == 5 and segment["p_paddr"] == segment["p_vaddr"] == BASE,
             "expected RX at 0x03050000")
     size = segment["p_filesz"]
-    require(size == segment["p_memsz"] <= LIMIT, "unexpected RX size or BSS")
+    require(size == segment["p_memsz"] <= image_limit(profile), "unexpected RX size or BSS")
     rx = segment.data()
     require(len(rx) == size, "truncated RX")
-    require(vectors(rx) == elf["e_entry"], "ELF entry disagrees with reset")
+    require(vectors(rx, profile) == elf["e_entry"], "ELF entry disagrees with reset")
     for section in elf.iter_sections():
         if section["sh_flags"] & 2 and section["sh_size"]:  # SHF_ALLOC
             require(not section["sh_flags"] & 1 and section["sh_type"] != "SHT_NOBITS"
@@ -105,7 +116,7 @@ def header(end, profile="hello"):
 
 
 def pack(rx, profile="hello"):
-    vectors(rx)
+    vectors(rx, profile)
     slot = bytearray(SLOT)
     end = (CODE + len(rx) + 3) & ~3
     h, mirror = header(end, profile)
@@ -155,7 +166,7 @@ def unpack(slot, profile="hello"):
 
 def verify(slot, raw, profile="hello"):
     rx = unpack(slot, profile)
-    require(rx == elf_rx(raw), "RX differs from ELF")
+    require(rx == elf_rx(raw, profile), "RX differs from ELF")
     return rx
 
 
@@ -213,7 +224,7 @@ def main():
             print(reference(read(Path(backup) / "slot-0.bin", SLOT)))
             return 0
         if args.action == "pack":
-            rx = elf_rx(read(args.elf, 32 << 20))
+            rx = elf_rx(read(args.elf, 32 << 20), args.profile)
             slot = pack(rx, args.profile)
             require(unpack(slot, args.profile) == rx, "round trip failed")
             emit(args.output, slot)
@@ -224,7 +235,7 @@ def main():
                 emit(args.output, rx)
             else:
                 rx = verify(slot, read(args.elf, 32 << 20), args.profile)
-        print(f"{args.profile} RX={len(rx)} base={BASE:#010x} SP={SP:#010x} reset={vectors(rx):#010x} "
+        print(f"{args.profile} RX={len(rx)} base={BASE:#010x} SP={SP:#010x} reset={vectors(rx, args.profile):#010x} "
               f"rx_sha256={sha256(rx).hexdigest()}")
     except (OSError, ValueError, ELFError, struct.error) as error:
         parser.exit(1, f"Rejected: {error}\n")

@@ -20,7 +20,9 @@ jobs:
         run: |
           python3 -B -m unittest discover -s board/recovery -v
           python3 -B -m unittest discover -s scripts -p test_power_bench.py -v
+          python3 -B -m unittest discover -s scripts -p test_measure_tone.py -v
           cargo test --locked -p echolab -p echolab-board
+          cargo test --locked -p echolab-board --example codec_trace
           ./scripts/lint-board.sh
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
@@ -34,6 +36,19 @@ jobs:
         run: |
           PYTHON=target/ci-venv/bin/python ./scripts/hello.sh
           PYTHON=target/ci-venv/bin/python ./scripts/menu.sh
+          PYTHON=target/ci-venv/bin/python ./scripts/live-verify.sh
+          PYTHON=target/ci-venv/bin/python ./scripts/live-rx-verify.sh
+          PYTHON=target/ci-venv/bin/python ./scripts/live-rx-verify.sh --stream
+          PYTHON=target/ci-venv/bin/python ./scripts/live-rx-verify.sh --gain
+          PYTHON=target/ci-venv/bin/python ./scripts/live-rx-verify.sh --stage
+          PYTHON=target/ci-venv/bin/python ./scripts/live-rx-verify.sh --rail
+          PYTHON=target/ci-venv/bin/python ./scripts/live-rx-verify.sh --amp
+          cargo fetch --locked
+          PYTHON=target/ci-venv/bin/python ./scripts/live-rx-verify.sh --bench
+          PYTHON=target/ci-venv/bin/python ./scripts/live-size.sh
+          PYTHON=target/ci-venv/bin/python ./scripts/live-size.sh --bench
+          PYTHON=target/ci-venv/bin/python ./scripts/live-size.sh --buffer
+          PYTHON=target/ci-venv/bin/python ./scripts/live-size.sh --matrix
           PYTHON=target/ci-venv/bin/python ./scripts/rocker.sh
           PYTHON=target/ci-venv/bin/python ./scripts/probe.sh
           PYTHON=target/ci-venv/bin/python ./scripts/pcm.sh

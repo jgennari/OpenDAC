@@ -90,6 +90,41 @@ class SlotTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             nano.pack(rx + b"\0")
 
+    def test_live_menu_has_its_own_rx_limit(self):
+        rx = self.rx.ljust(nano.MENU_LIMIT, b"\0")
+        slot = nano.pack(rx, "menu")
+        self.assertEqual(nano.unpack(slot, "menu"), rx)
+        with self.assertRaises(ValueError):
+            nano.pack(rx + b"\0\0", "menu")
+        for profile in nano.PROFILES:
+            if profile not in ("menu", "menu64"):
+                with self.subTest(profile=profile), self.assertRaises(ValueError):
+                    nano.pack(rx, profile)
+
+    def test_menu64_round_trip_and_mirror_at_limit(self):
+        rx = self.rx.ljust(65536, b"\xa5")
+        slot = nano.pack(rx, "menu64")
+        self.assertEqual(nano.unpack(slot, "menu64"), rx)
+        self.assertEqual(nano.layout(slot, 1), (rx, 0x14000))
+        self.assertEqual(slot[:0x200], slot[0x14000:0x14200])
+        self.assertEqual(nano.MODULE.unpack_from(slot, 0x208), (
+            0x03050200, 0x03050000, 65536, 0x03060200, 0x03050000, 0, 0x03004000, 0,
+        ))
+        damaged = bytearray(slot)
+        damaged[0x141FF] ^= 1
+        with self.assertRaisesRegex(ValueError, "mirror mismatch"):
+            nano.unpack(damaged, "menu64")
+
+    def test_menu64_bounds(self):
+        rx = self.rx.ljust(nano.MENU_LIMIT + 2, b"\0")
+        slot = nano.pack(rx, "menu64")
+        self.assertEqual(nano.unpack(slot, "menu64"), rx)
+        with self.assertRaisesRegex(ValueError, "invalid diagnostic size"):
+            nano.unpack(slot, "menu")
+        for size in (65535, 65538):
+            with self.subTest(size=size), self.assertRaisesRegex(ValueError, "invalid diagnostic size"):
+                nano.pack(rx.ljust(size, b"\0"), "menu64")
+
     def test_invalid_slot(self):
         for offset in (
             0x10, 0x1F8, 0x1F4, 0x4000, 0x6C, 0x70,
@@ -181,6 +216,16 @@ class LoaderTests(unittest.TestCase):
             damaged = bytearray(slot)
             damaged[offset] ^= 1
             replay(raw, bytes(damaged), rx, reset, rejected=True)
+
+    def test_real_loader_menu64(self):
+        from loader_check import replay
+
+        raw = nano.read(RAW, 18432)
+        for size in (nano.MENU_LIMIT + 2, nano.MENU64_LIMIT):
+            with self.subTest(size=size):
+                rx = synthetic().ljust(size, b"\xa5")
+                slot = nano.pack(rx, "menu64")
+                self.assertEqual(replay(raw, slot, rx, nano.vectors(rx, "menu64")), nano.BASE)
 
 
 @unittest.skipUnless(HELLO.is_file(), "build the thumbv7m release hello ELF first")

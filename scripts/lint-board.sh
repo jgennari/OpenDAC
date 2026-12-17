@@ -5,9 +5,13 @@ cd "$(dirname "$0")/.."
 cargo clippy --locked --release --target thumbv7m-none-eabi \
     -p echolab -p echolab-board --lib --bins -- -D warnings
 cargo clippy --locked --release --target thumbv7m-none-eabi \
-    -p echolab-board --bin menu --features rocker -- -D warnings
+    -p echolab-board --bin menu --no-default-features --features rocker,legacy-menu -- -D warnings
 cargo clippy --locked --release --target thumbv7m-none-eabi \
     -p echolab-board --bin menu --features probe -- -D warnings
+for feature in live-rx live-stream live-bench live-64 live-bench64 live-buffer64 live-matrix64; do
+    cargo clippy --locked --release --target thumbv7m-none-eabi \
+        -p echolab-board --bin menu --features "$feature" -- -D warnings
+done
 cargo clippy --locked --release --target thumbv7m-none-eabi \
     -p echolab-board --bin hello --features pcm -- -D warnings
 cargo clippy --locked --release --target thumbv7m-none-eabi \

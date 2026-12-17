@@ -1,0 +1,135 @@
+"""Offline tests using the local bench transport against memory only."""
+from contextlib import redirect_stdout
+from hashlib import sha256
+import io
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import MagicMock, patch
+
+import deploy as d
+
+
+class Flash:
+    def __init__(self, stock, old):
+        self.old = bytearray(old)
+        self.stock = stock
+        self.writes = []
+        self.disconnect = False
+
+    def read(self, lba, count):
+        assert 0 < count <= 16
+        if lba >= 26624:
+            offset = (lba - 26624) * 512
+            return self.stock[offset:offset + count * 512]
+        if self.writes and self.disconnect:
+            raise OSError("detached")
+        return bytes(self.old[lba * 512:(lba + count) * 512])
+
+    def write(self, lba, data):
+        start = lba * 512
+        assert 0 < len(data) <= 8192 and start + len(data) <= len(self.old)
+        self.writes.append(lba)
+        self.old[start:start + len(data)] = data
+
+
+class Deployment(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.b = d.bench()
+        cls.stock = b'\0' * 504 + b'RKnanoFW' + bytes(cls.b.SLOT_BYTES - 512)
+        cls.old = cls.stock[:8192] + b'o' + cls.stock[8193:]
+        cls.new = cls.stock[:8192] + b'n' + cls.stock[8193:]
+        cls.allowed = {sha256(cls.old).hexdigest()}
+
+    def setUp(self):
+        self.flash = Flash(self.stock, self.old)
+
+    def swap(self, new):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            d.swap(self.b, self.flash, 983040, Path(tmp), self.stock, new, self.allowed)
+
+    def test_only_changed_primary_chunks_and_header_last(self):
+        self.swap(self.new)
+        self.assertEqual(self.flash.writes, [0, 16, 0])
+        self.assertEqual(self.flash.old, self.new)
+
+    def test_identical_no_write(self):
+        self.swap(self.old)
+        self.assertFalse(self.flash.writes)
+
+    def test_refuse_unknown_slots(self):
+        for side in ("stock", "old"):
+            self.flash = Flash(self.stock, self.old)
+            setattr(self.flash, side, self.new)
+            with self.assertRaises(ValueError):
+                self.swap(self.new)
+            self.assertFalse(self.flash.writes)
+
+    def test_disconnected_stops_without_retry(self):
+        self.flash.disconnect = True
+        with self.assertRaises(OSError):
+            self.swap(self.new)
+        self.assertEqual(self.flash.writes, [0])
+
+    def test_bench_install_only_boots_and_checks_health(self):
+        for mode in ("install-rail", "install-amp", "install-tone", "install-bench",
+                     "install-64", "install-bench64"):
+            with self.subTest(mode=mode):
+                self.check_bench_install(mode)
+
+    def check_bench_install(self, mode):
+        live, loader = ("live", 1, 2), ("loader", 1, 3)
+        bench = MagicMock()
+        bench.connect.return_value = (MagicMock(), 983040)
+        with (tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()),
+              patch.object(d, "OUT", Path(tmp)), patch.object(d, "current", return_value=live),
+              patch.object(d, "require_device"), patch.object(d, "health", return_value={}),
+              patch.object(d, "transition", side_effect=[loader, live]),
+              patch.object(d, "swap"), patch.object(d, "reset"),
+              patch("usb.util.dispose_resources"), patch.object(d, "run") as run,
+              patch.object(d, "check_startup", return_value={}) as startup,
+              patch.object(d, "check_size", return_value={}) as size,
+              patch.object(d, "exercise_sustain") as exercise):
+            d.deploy(bench, mode, self.stock, self.new)
+            run.assert_called_once_with(d.SIM, "--live-loader", timeout=10)
+            startup.assert_called_once_with(bench_screen=mode in ("install-bench", "install-bench64"))
+            self.assertEqual(size.call_count, int(mode.endswith("64")))
+            exercise.assert_not_called()
+
+    @patch("deploy.run")
+    def test_large_image_requires_all_three_proofs(self, run):
+        proof = dict(checksum=0x8db6112e, code=0x2d144975, ram=0x1d843dc5)
+        run.return_value.stdout = d.json.dumps(proof)
+        self.assertEqual(d.check_size(), proof)
+        for key in proof:
+            run.return_value.stdout = d.json.dumps({**proof, key: 0})
+            with self.assertRaises(RuntimeError):
+                d.check_size()
+
+    def test_bench_screen_and_rx_proof_are_not_interchangeable(self):
+        for dedicated, checksum in ((True, d.BENCH_READY), (False, 0x29C66F8A)):
+            info = dict(dac_id=[67, 19, 16], checksum=checksum, flags=0)
+            with patch.object(d, "health", return_value=info):
+                self.assertEqual(d.check_startup(bench_screen=dedicated), info)
+                with self.assertRaises(RuntimeError):
+                    d.check_startup(bench_screen=not dedicated)
+                info["flags"] = 2
+                with self.assertRaises(RuntimeError):
+                    d.check_startup(bench_screen=dedicated)
+
+    @patch("deploy.time.sleep")
+    def test_transition(self, sleep):
+        first = ("live", 1, 2)
+        next_device = ("loader", 1, 3)
+        with patch("deploy.current", side_effect=[first, None, next_device, next_device]):
+            self.assertEqual(d.transition(first, {"loader"}), next_device)
+        with patch("deploy.current", return_value=("loader", 2, 3)):
+            with self.assertRaises(ValueError):
+                d.transition(first, {"loader"})
+        with self.assertRaises(TimeoutError):
+            d.transition(first, {"loader"}, timeout=0)
+
+
+if __name__ == "__main__":
+    unittest.main()

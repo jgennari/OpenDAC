@@ -1,0 +1,16 @@
+# CS43131 external rail policy
+
+[`echolab_board::rails`](../board/src/rails.rs) runs offline against a caller-supplied action executor. Its operations describe codec transactions, verified board controls and elapsed waits. The board firmware has no executor for this policy.
+
+Every attempt requires electrical evidence identifying GPIO2.2, GPIO1.4, the physical RESET net, the supply controls and their polarities, both VCP_FILT measurement points, and an independent output isolation path that survives codec and bus faults. The executor must confirm physical levels and fresh measurements. The stock trace and successful I²C ID reads leave those interlocks open. [Stock rail evidence](stock-rails.md) · [Codec trace](codec.md)
+
+- **Startup** isolates the output, verifies the core supplies are off and both external sources are high impedance, and holds RESET low. It brings up VP first, then VA/VCP/VL/VD, waits at least 1 ms before RESET release, and waits at least 1.5 ms before I²C. It confirms the codec ID and powered-down state, mutes both PCM channels, and sets EXT_VCPFILT and HV_EN. After ACK, readback and an 8 ms guard, it rechecks high impedance and enables the external supplies. Both rails must reach the ±3.0 V operating window (±5%), which also passes the ±2.6 V startup thresholds. Startup ends with PDN_HP asserted and output isolation engaged. [DS1155F2 §§3, 4.3.4 and 5.2](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf)
+- **Live PCM shutdown** is a separate entry for an already running, exclusively controlled PCM session. It isolates the output, applies the vendor pop-free settings, mutes both PCM channels for at least 150 ms, and unmasks PDN_DONE. It reads the sticky status to discard any old event and requires a clear baseline before asserting PDN_HP. After the acknowledged write and 8 ms guard, it waits for fresh PDN_DONE before powering down ASP and removing the external supplies. A shutdown from muted startup verifies PDN_HP is already asserted and repeats the guarded write. That path has no new power-down edge to wait for. [DS1155F2 §§4.3.4, 4.12 and 5.8.1](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf)
+- **Final shutdown** waits for both external sources to present high impedance (>1 kΩ positive, >10 kΩ negative) before clearing EXT_VCPFILT and HV_EN. PCM mute stays set through reset. RESET is asserted before the non-VP supplies are removed, and VP goes down last. [DS1155F2 §§4.3.4, 5.2 and 5.8.1](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf)
+
+Each poll allows 101 samples separated by 1 ms minimum waits. The sample limit is local policy, and the executor must bound the duration of its actions. Missing evidence, failed actions or readbacks, unsafe voltages, stale status, XTAL/PLL errors during PDN_DONE checks and poll timeouts latch a terminal fault. An action may already have partially taken effect. The policy issues no further commands after a fault, because cutting power or asserting reset without verified state could violate the rail order. Output isolation is established first and remains engaged once confirmed. Recovery requires independently establishing a valid physical starting state.
+
+```sh
+cargo test --offline --locked -p echolab-board --lib rails::
+cargo check --offline --locked -p echolab-board --lib --target thumbv7m-none-eabi
+```

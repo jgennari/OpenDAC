@@ -4,6 +4,8 @@ mod display;
 mod music;
 pub use music::{Directory, MusicCommand, Transport};
 
+#[cfg(any(feature = "bench-test", test))]
+use crate::signal::BENCH_DURATION_MS;
 use crate::signal::Signal;
 
 pub use display::Framebuffer;
@@ -15,7 +17,7 @@ const TIMEOUTS: [u32; 4] = [0, 15_000, 30_000, 60_000];
 const EXPORT_FEEDBACK_MS: u32 = 1_800;
 
 // Equal temperament, A4 = 440 Hz. MIDI notes 21–108 (A0–C8), rounded to whole Hz.
-const NOTES: [u32; 88] = [
+pub(crate) const NOTES: [u32; 88] = [
     28, 29, 31, 33, 35, 37, 39, 41, 44, 46, 49, 52, 55, 58, 62, 65, 69, 73, 78, 82, 87, 92, 98,
     104, 110, 117, 123, 131, 139, 147, 156, 165, 175, 185, 196, 208, 220, 233, 247, 262, 277, 294,
     311, 330, 349, 370, 392, 415, 440, 466, 494, 523, 554, 587, 622, 659, 698, 740, 784, 831, 880,
@@ -31,6 +33,7 @@ pub enum Event {
     Select,
     Back,
     Play,
+    /// Headless WAV export and legacy wire input.
     Export,
     Previous,
     Next,
@@ -45,11 +48,13 @@ enum Tool {
     Sweep,
     Stereo,
     Music,
+    #[cfg(any(feature = "bench-test", test))]
+    Bench,
     Screen,
 }
 
 impl Tool {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 8 + cfg!(any(feature = "bench-test", test)) as usize] = [
         Self::Tone,
         Self::Notes,
         Self::Waveform,
@@ -57,6 +62,8 @@ impl Tool {
         Self::Sweep,
         Self::Stereo,
         Self::Music,
+        #[cfg(any(feature = "bench-test", test))]
+        Self::Bench,
         Self::Screen,
     ];
 
@@ -69,6 +76,8 @@ impl Tool {
             Self::Sweep => b"SWEEP",
             Self::Stereo => b"STEREO CHECK",
             Self::Music => b"MUSIC",
+            #[cfg(any(feature = "bench-test", test))]
+            Self::Bench => b"BENCH TEST",
             Self::Screen => b"SCREEN TIMEOUT",
         }
     }
@@ -115,6 +124,8 @@ pub struct Ui {
     asleep: bool,
     choices: [usize; Tool::ALL.len()],
     pending_play: Option<Signal>,
+    #[cfg(any(feature = "bench-test", test))]
+    bench_elapsed: Option<u32>,
     pending_export: Option<Signal>,
     feedback: Option<bool>,
     feedback_ms: u32,
@@ -134,6 +145,8 @@ impl Default for Ui {
             asleep: false,
             choices: [0; Tool::ALL.len()],
             pending_play: None,
+            #[cfg(any(feature = "bench-test", test))]
+            bench_elapsed: None,
             pending_export: None,
             feedback: None,
             feedback_ms: 0,
@@ -165,6 +178,8 @@ impl Ui {
                 self.page,
                 Page::Tool(Tool::Tone | Tool::Notes) | Page::TuneWave
             ),
+            #[cfg(any(feature = "bench-test", test))]
+            Event::Previous | Event::Next if self.tool() == Tool::Bench => false,
             Event::Previous | Event::Next => !matches!(
                 self.tool(),
                 Tool::Music | Tool::Noise | Tool::Sweep | Tool::Stereo
@@ -196,6 +211,10 @@ impl Ui {
     }
 
     fn signal(&self) -> Signal {
+        #[cfg(any(feature = "bench-test", test))]
+        if self.tool() == Tool::Bench {
+            return Signal::BenchTest;
+        }
         self.choice()
             .map_or(Signal::Sine(self.hz), |(_, make)| make(self.hz))
     }
@@ -207,6 +226,10 @@ impl Ui {
     }
 
     fn preset(&mut self, forward: bool) {
+        #[cfg(any(feature = "bench-test", test))]
+        if self.tool() == Tool::Bench {
+            return;
+        }
         if matches!(self.tool(), Tool::Noise | Tool::Sweep | Tool::Stereo) {
             self.change_choice(if forward { 1 } else { -1 });
             return;
@@ -238,6 +261,11 @@ impl Ui {
             return self.music_input(event);
         }
 
+        #[cfg(any(feature = "bench-test", test))]
+        if self.page == Page::Tool(Tool::Bench) && event != Event::Export {
+            self.clear_bench_elapsed();
+        }
+
         match event {
             Event::Rotate(detents) => self.rotate(detents),
             Event::Select => self.select(),
@@ -249,7 +277,12 @@ impl Ui {
                 }
             }
             Event::Play => {
-                self.pending_play = Some(self.signal());
+                let signal = self.signal();
+                #[cfg(any(feature = "bench-test", test))]
+                if signal == Signal::BenchTest {
+                    self.page = Page::Tool(Tool::Bench);
+                }
+                self.pending_play = Some(signal);
                 self.feedback = None;
             }
             Event::Export => {
@@ -277,6 +310,8 @@ impl Ui {
             Page::Tool(Tool::Notes) => {
                 self.note_index = offset_index(self.note_index, detents, NOTES.len());
             }
+            #[cfg(any(feature = "bench-test", test))]
+            Page::Tool(Tool::Bench) => (),
             Page::Tool(Tool::Music) => unreachable!(),
             Page::Tool(Tool::Screen) => {
                 self.timeout_index = offset_index(self.timeout_index, detents, TIMEOUTS.len());
@@ -297,6 +332,8 @@ impl Ui {
             Page::Tool(Tool::Notes) => self.hz = NOTES[self.note_index],
             Page::Tool(Tool::Waveform) => self.page = Page::TuneWave,
             Page::Tool(Tool::Music) => unreachable!(),
+            #[cfg(any(feature = "bench-test", test))]
+            Page::Tool(Tool::Bench) => self.page = Page::Home,
             Page::Tool(Tool::Screen | Tool::Noise | Tool::Sweep | Tool::Stereo) => {
                 self.page = Page::Home
             }
@@ -314,13 +351,42 @@ impl Ui {
         }
     }
 
+    #[cfg(any(feature = "bench-test", test))]
+    /// Update the focused Bench Test page from the host's playback clock.
+    /// Report zero when output starts and 30,000 ms when it finishes naturally.
+    pub fn set_bench_elapsed(&mut self, elapsed_ms: u32) {
+        if self.page == Page::Tool(Tool::Bench) {
+            if self.bench_running() || self.bench_elapsed.is_none() {
+                self.idle_ms = 0;
+                self.asleep = false;
+            }
+            self.bench_elapsed = Some(elapsed_ms.min(BENCH_DURATION_MS));
+        }
+    }
+
+    #[cfg(any(feature = "bench-test", test))]
+    /// Return the Bench Test page to ready after cancellation or output failure.
+    pub fn clear_bench_elapsed(&mut self) {
+        self.bench_elapsed = None;
+    }
+
+    fn bench_running(&self) -> bool {
+        #[cfg(any(feature = "bench-test", test))]
+        {
+            self.bench_elapsed.is_some_and(|ms| ms < BENCH_DURATION_MS)
+        }
+        #[cfg(not(any(feature = "bench-test", test)))]
+        false
+    }
+
     /// Time until the next visible change, or None when waiting for input.
     pub fn next_change_ms(&self) -> Option<u32> {
         if self.asleep {
             return None;
         }
         let timeout = TIMEOUTS[self.timeout_index];
-        let blank = (timeout > 0).then(|| timeout.saturating_sub(self.idle_ms));
+        let blank =
+            (timeout > 0 && !self.bench_running()).then(|| timeout.saturating_sub(self.idle_ms));
         let feedback = self.feedback.map(|_| self.feedback_ms);
         blank.into_iter().chain(feedback).min()
     }
@@ -328,7 +394,7 @@ impl Ui {
     /// Advance the inactivity and export feedback timers.
     pub fn tick(&mut self, elapsed_ms: u32) {
         let timeout = TIMEOUTS[self.timeout_index];
-        if timeout != 0 {
+        if timeout != 0 && !self.bench_running() {
             self.idle_ms = self.idle_ms.saturating_add(elapsed_ms);
             self.asleep = self.idle_ms >= timeout;
         }
@@ -372,11 +438,11 @@ impl Ui {
     }
 }
 
-fn offset_index(index: usize, detents: i32, len: usize) -> usize {
+pub(crate) fn offset_index(index: usize, detents: i32, len: usize) -> usize {
     (index as i64 + i64::from(detents)).clamp(0, (len - 1) as i64) as usize
 }
 
-fn nearest_note(hz: u32) -> usize {
+pub(crate) fn nearest_note(hz: u32) -> usize {
     let above = NOTES.partition_point(|&note| note < hz);
     if above == 0 {
         return 0;

@@ -2,6 +2,13 @@
 
 use crate::{SAMPLE_RATE, Tone, sine_point};
 
+#[cfg(any(feature = "bench-test", test))]
+mod bench;
+#[cfg(any(feature = "bench-test", test))]
+pub use bench::{BENCH_DURATION_MS, bench_stage_label};
+#[cfg(any(feature = "bench-test", test))]
+use bench::{BENCH_FRAMES, STAGES};
+
 const PEAK: i32 = 3277;
 const FADE_FRAMES: u32 = SAMPLE_RATE / 100;
 const CHECK_HZ: u32 = 1000;
@@ -26,12 +33,16 @@ pub enum Signal {
     Right,
     InPhase,
     AntiPhase,
+    #[cfg(any(feature = "bench-test", test))]
+    BenchTest,
 }
 
 impl Signal {
     /// Duration in frames at 48 kHz.
     pub fn frames(self) -> u32 {
         match self {
+            #[cfg(any(feature = "bench-test", test))]
+            Self::BenchTest => BENCH_FRAMES,
             Self::Linear | Self::Log => 10 * SAMPLE_RATE,
             _ => 2 * SAMPLE_RATE,
         }
@@ -40,6 +51,8 @@ impl Signal {
     /// Number of source channels. The generator duplicates mono into stereo.
     pub fn channels(self) -> u16 {
         match self {
+            #[cfg(any(feature = "bench-test", test))]
+            Self::BenchTest => 2,
             Self::Left | Self::Right | Self::InPhase | Self::AntiPhase => 2,
             _ => 1,
         }
@@ -50,6 +63,8 @@ impl Signal {
 /// and uses the same noise seed, independent of render block size.
 pub struct Generator {
     signal: Signal,
+    #[cfg(any(feature = "bench-test", test))]
+    bench_stage: Option<usize>,
     frame: u32,
     sweep_phase: u32,
     tone: Tone,
@@ -63,12 +78,29 @@ pub struct Generator {
 impl Generator {
     /// Returns `None` for oscillator frequencies outside 20–20,000 Hz.
     pub fn new(signal: Signal) -> Option<Self> {
+        #[cfg(any(feature = "bench-test", test))]
+        if signal == Signal::BenchTest {
+            return Some(Self::start_stage(0));
+        }
+        Self::new_signal(signal)
+    }
+
+    #[cfg(any(feature = "bench-test", test))]
+    fn start_stage(index: usize) -> Self {
+        let mut generator = Self::new_signal(STAGES[index].signal).unwrap();
+        generator.bench_stage = Some(index);
+        generator
+    }
+
+    fn new_signal(signal: Signal) -> Option<Self> {
         let hz = match signal {
             Signal::Sine(hz) | Signal::Square(hz) | Signal::Triangle(hz) | Signal::Saw(hz) => hz,
             _ => CHECK_HZ,
         };
         let mut generator = Self {
             signal,
+            #[cfg(any(feature = "bench-test", test))]
+            bench_stage: None,
             frame: 0,
             sweep_phase: 0,
             tone: Tone::new(hz)?,
@@ -91,10 +123,42 @@ impl Generator {
     /// Fills stereo frames, applying a 10 ms fade at each end and zero-padding
     /// any part of the buffer beyond the signal.
     pub fn render(&mut self, out: &mut [[i16; 2]]) {
-        let total = self.signal.frames();
-        let count = out.len().min((total - self.frame) as usize);
+        #[cfg(any(feature = "bench-test", test))]
+        if let Some(index) = self.bench_stage {
+            self.render_bench(out, index);
+            return;
+        }
+        let count = out.len().min((self.signal.frames() - self.frame) as usize);
         let (active, tail) = out.split_at_mut(count);
-        for frame in active {
+        self.render_segment(active, self.signal.frames());
+        tail.fill([0, 0]);
+    }
+
+    #[cfg(any(feature = "bench-test", test))]
+    fn render_bench(&mut self, out: &mut [[i16; 2]], mut index: usize) {
+        let mut remaining = out;
+        while !remaining.is_empty() {
+            let Some(stage) = STAGES.get(index) else {
+                remaining.fill([0, 0]);
+                break;
+            };
+            let count = remaining.len().min((stage.frames - self.frame) as usize);
+            let (active, tail) = remaining.split_at_mut(count);
+            self.render_segment(active, stage.frames);
+            remaining = tail;
+            if self.frame == stage.frames {
+                index += 1;
+                if index < STAGES.len() {
+                    *self = Self::start_stage(index);
+                } else {
+                    self.bench_stage = Some(index);
+                }
+            }
+        }
+    }
+
+    fn render_segment(&mut self, out: &mut [[i16; 2]], total: u32) {
+        for frame in out {
             let last = total - 1;
             let sample = self.sample(last);
             let gain = self.frame.min(last - self.frame).min(FADE_FRAMES);
@@ -107,7 +171,6 @@ impl Generator {
             };
             self.frame += 1;
         }
-        tail.fill([0, 0]);
     }
 
     fn sample(&mut self, last: u32) -> i32 {

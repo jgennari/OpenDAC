@@ -16,19 +16,97 @@ mod id;
 #[cfg(all(target_os = "none", feature = "wake"))]
 type Reading = [u8; if cfg!(feature = "dacstate") { 4 } else { 3 }];
 
+#[cfg(all(target_os = "none", feature = "live-sustain"))]
+#[cfg(not(feature = "live-buffer64"))]
+type Poll<'a> = Option<&'a mut dyn FnMut(u32) -> bool>;
+
+#[cfg(all(target_os = "none", feature = "rxproof"))]
+fn rx_frame(result: Result<Reading, u8>) -> Framebuffer {
+    match result {
+        Ok(bytes) => Framebuffer::rx_status(bytes),
+        Err(status) => Framebuffer::ack_status(status),
+    }
+}
+
+#[cfg(all(target_os = "none", feature = "live-buffer64"))]
+#[path = "ack/buffered.rs"]
+pub mod buffered;
+#[cfg(all(target_os = "none", feature = "live-buffer64"))]
+type Poll<'a> = Option<&'a mut dyn buffered::Feed>;
+
+#[cfg(all(target_os = "none", feature = "live-rx"))]
+#[allow(dead_code)] // The live menu is the only caller.
+pub fn rxproof() -> (Framebuffer, Option<[u8; 3]>) {
+    let mut dac_id = None;
+    let frame = rx_frame(wake::run_with_id(
+        &mut dac_id,
+        #[cfg(feature = "live-sustain")]
+        None,
+    ));
+    (frame, dac_id)
+}
+
+/// Queue up to three seconds of muted PCM. Report queued audio frames, including
+/// the fade, and treat a true reply as a request to fade early. The callback
+/// must return promptly enough to keep the 16-frame transmitter FIFO fed.
+#[cfg(all(
+    target_os = "none",
+    feature = "live-sustain",
+    not(feature = "live-amp")
+))]
+#[allow(dead_code)] // The live menu is the only caller.
+pub fn sustained(
+    #[cfg(not(feature = "live-buffer64"))] poll: &mut dyn FnMut(u32) -> bool,
+    #[cfg(feature = "live-buffer64")] poll: &mut buffered::Run<'_>,
+    #[cfg(feature = "live-observe")] observation: &mut [u8; 6],
+) -> Result<[u8; 4], u8> {
+    wake::run_inner(
+        &mut None,
+        Some(poll),
+        #[cfg(feature = "live-observe")]
+        Some(observation),
+    )
+}
+
+#[cfg(all(target_os = "none", feature = "live-rail"))]
+#[allow(dead_code)] // The live menu is the only caller.
+#[cfg_attr(feature = "live-bench", inline(never))]
+pub fn rail(
+    #[cfg(feature = "live-bench")] bench: Option<&mut BenchPlayback<'_>>,
+    #[cfg(feature = "live-amp")] observed: &mut u8,
+    #[cfg(feature = "live-amp")] recovery: &mut AmpRecovery,
+) -> Result<(), u8> {
+    wake::run_rail(
+        #[cfg(feature = "live-bench")]
+        bench,
+        #[cfg(feature = "live-amp")]
+        observed,
+        #[cfg(feature = "live-amp")]
+        recovery,
+    )
+}
+
+#[cfg(all(target_os = "none", feature = "live-bench"))]
+pub struct BenchPlayback<'a> {
+    pub timed: bool,
+    pub renderer: echolab::bench::render::Renderer,
+    pub poll: &'a mut dyn FnMut(&mut echolab::bench::render::Renderer, bool) -> bool,
+}
+
+/// Recovery extension at bytes 7 through 17 of a live AMP reply.
+#[cfg(all(target_os = "none", feature = "live-amp"))]
+pub type AmpRecovery = [u8; 11];
+
 pub fn frame() -> Framebuffer {
     #[cfg(all(target_os = "none", not(feature = "wake")))]
     let frame = Framebuffer::ack_status(target::probe());
-    #[cfg(all(target_os = "none", feature = "wake"))]
+    #[cfg(all(target_os = "none", feature = "rxproof"))]
+    let frame = rx_frame(wake::run());
+    #[cfg(all(target_os = "none", feature = "wake", not(feature = "rxproof")))]
     let frame = match wake::run() {
-        #[cfg(feature = "rxproof")]
-        Ok(bytes) => Framebuffer::rx_status(bytes),
-        #[cfg(all(feature = "loadtone", not(feature = "rxproof")))]
+        #[cfg(feature = "loadtone")]
         Ok(bytes) => Framebuffer::load_result(bytes),
-        #[cfg(all(
-            feature = "dacstate",
-            not(any(feature = "loadtone", feature = "rxproof"))
-        ))]
+        #[cfg(all(feature = "dacstate", not(feature = "loadtone")))]
         Ok(bytes) => Framebuffer::dac_state(bytes),
         #[cfg(all(feature = "dacid", not(feature = "dacstate")))]
         Ok(bytes) => Framebuffer::dac_id(bytes),

@@ -1,6 +1,89 @@
-# Silent menu candidate
+# Silent board menu
 
-The [menu binary](../board/src/bin/menu.rs) boots directly into the shared EchoLab home screen. The first interactive build ran on the same Nano as [hello](hello.md). The baseline menu has no audio, storage, USB, ADC, charging, power control or normal exit. The [rocker build](adc.md#corrected-menu-on-hardware) adds ADC input. It polls even when the screen goes dark. Recovery after a failed boot remains unverified.
+The [menu binary](../board/src/bin/menu.rs) boots into the shared EchoLab home screen, reads the wheel and [ADC rocker](adc.md#corrected-menu-on-hardware), and serves Live Device over USB HID. It continues polling after the screen goes dark and remains usable over USB if the OLED is absent or fails. The normal board menu is silent and has no storage service or normal shutdown. The first interactive build ran on the same Nano as [hello](hello.md). Recovery after an arbitrary failed boot remains unverified.
+
+See the [automated macOS deployment loop](deploy.md) for build, restore, Loader return and health checks.
+
+## Live Device bench result
+
+With the OLED disconnected on HW 1.0.0, macOS opened **EchoLab Live** and read
+all 512 bytes of the Home screen. The hardware test advanced the selection by
+one detent and reversed it. Revisions advanced from 1 to 2 to 3, the accepted
+input count rose from 0 to 2, and the initial and final frames matched byte
+for byte. The Mac app subsequently mirrored the Stereo Check screen. The
+[software Loader round trip](usb-loader-return.md#hardware-result) also worked.
+
+Run the offline USB simulation with `PYTHON=target/board-venv/bin/python ./scripts/live-verify.sh`.
+For the hardware check, leave the Nano on the default Home selection and
+exit Live Device in the Mac app first. Only one process can claim the HID
+connection at a time.
+
+```sh
+cargo test --locked -p echolab-sim --test live_device -- --ignored --nocapture
+```
+
+## Build and use Live Device
+
+Build the normal Thumb menu ELF and package a local candidate slot image from the repository root. The packaging script also runs the legacy OLED verifier. See the [board environment](../board/README.md) for dependencies.
+
+```sh
+rustup target add thumbv7m-none-eabi
+./board/menu/check.sh
+PYTHON=target/board-venv/bin/python ./scripts/menu.sh
+```
+
+Live Device enumerates as **EchoLab Live** with VID:PID `1209:0001`. This is the shared, non-unique test PID for private bench use. Obtain an assigned PID before manufacturing, selling or redistributing the firmware. [pid.codes test PID](https://pid.codes/1209/0001/)
+
+On macOS, connect a Nano running the candidate with a USB data cable. Choose **EchoLab Nano** from the simulator’s upper-left target menu or run `cargo run --locked -p echolab-sim -- --live`. The window mirrors the Nano framebuffer and sends wheel and button events. Choose **Simulator** to return to the simulator. A headless Nano can use Live Device with no physical OLED attached.
+
+Close the Live Device window before running either command.
+
+```sh
+cargo run --locked -p echolab-sim -- --live-log
+cargo run --locked -p echolab-sim -- --live-loader
+```
+
+`--live-log` streams uptime, input count, frame revision, status flags including OLED health, and the DAC ID when available. The silent menu reports the DAC ID as unavailable. `--live-loader` explicitly requests an experimental reboot into Rockchip USB Loader. A HID acknowledgement confirms acceptance. Even a timeout can leave the reboot pending. Verify Loader enumeration separately and keep physical recovery available. [Loader return experiment](usb-loader-return.md)
+
+## Muted audio startup test
+
+The optional `live-stream` menu runs a [100 ms generator test](stream.md#muted-rx-proof)
+once on boot, before USB initialization. The shorter `live-rx` variant uses
+the original 480-frame table. Both keep the headphone stage powered down.
+Leave the jack empty. The test restores the transmitter and releases the
+codec controls before the menu starts. Continuous playback, USB polling
+during audio, and [amplifier supply sequencing](rails-policy.md) remain separate work.
+
+Run the linked Cortex-M3 code against the simulated codec and USB host with
+`PYTHON=target/board-venv/bin/python ./scripts/live-rx-verify.sh --stream`.
+Omit `--stream` to check the table variant. These scripts build with size
+optimization and LTO to fit the 32 KiB menu limit. Neither writes a device.
+
+The initial Live mirror holds the result until input. The four bytes sample
+the receiver before TX, at startup, after the burst and after stop. Read
+them before touching the controls. A confirmed DAC ID remains in diagnostics
+even if a later step fails. In the Mac app, switch to local mode before
+running the read-only check on the connected test image.
+
+```sh
+ECHOLAB_LIVE_RX=1 cargo test --locked -p echolab-sim --test live_device -- --ignored --nocapture
+```
+
+### HW 1.0.0 stream result
+
+On 2026-12-16 the OLED-disconnected Nano booted the 26,644-byte
+`live-stream` image twice. The primary slot SHA-256 was
+`4efaf58857de62b28982348be39ec23640078e917b3a5a291a8aa8f497f45931`.
+Full readback confirmed the secondary remained stock 1.6.0. Both boots
+reported DAC ID `43 13 10`, PRE/ON/RUN/END `00 00 00 00`, frame revision 1,
+zero inputs and framebuffer checksum `29c66f8a`. Between boots, the Live
+command returned the device to USB Loader and the Mac read chip ID `C262`.
+
+The result indicates no detected TX underrun or receiver framing error
+during the burst. Unicorn independently checked all 9,600 channel words.
+The hardware result cannot verify the waveform at the data pin, the
+absolute sample frequency or analog output. The external supply controls
+remain unverified. See the [offline rail policy](rails-policy.md).
 
 ## Bench calibration
 
@@ -24,7 +107,7 @@ Logical gestures are EchoLab choices. The side Play assignment and the precise h
 
 ## Timing and display
 
-The binary uses [hello.ld](../board/hello.ld) and the same masked startup sequence as hello. The image starts at `0x03050000` with a 1 KiB vector table and a separate 4 KiB stack ending at `0x03004000`. A panel failure or panic enters the fault loop. Successful startup continues polling.
+The binary uses [hello.ld](../board/hello.ld) and the same masked startup sequence as hello. The image starts at `0x03050000` with a 1 KiB vector table and a separate 4 KiB stack ending at `0x03004000`. A panic enters the fault loop. The legacy menu also enters it on a panel failure.
 
 All register accesses are aligned 32-bit words.
 
@@ -46,12 +129,12 @@ Use the [board environment](../board/README.md) with the Thumb target, Unicorn a
 
 ```sh
 cargo test --offline --locked -p echolab-board --lib
-PYTHON=target/board-venv/bin/python ./board/menu/check.sh
+PYTHON=target/board-venv/bin/python ./board/menu/check.sh --legacy
 ```
 
 The [verifier](../board/menu/verify.py) executes the release ELF against synthetic GPIO and SysTick inputs and compares decoded OLED packets with a native Rust reference. To print one 512-byte frame in hex, run `cargo run --offline --locked -p echolab-board --bin menu -- select right`. The native binary accepts a sequence of `left`, `right`, `select`, `back` and `play` events.
 
-For an offline slot build and comparison against the ELF, run `PYTHON=target/board-venv/bin/python ./scripts/menu.sh`. The 16 KiB RX limit includes vectors. The generated file under `target/` is an experimental slot image. These checks cannot establish the loader's actual handoff state, panel visibility or electrical behavior.
+The RX limits include vectors. The original Live Device menu has a 32 KiB limit and the legacy menu has a 16 KiB limit. The separate [64 KiB builds](firmware-size.md#64-kib-hardware-trial) reserve the last page for a startup test. Building the ELF, packaging the slot and running the legacy verifier require no Nano. Verifying USB enumeration, physical inputs, OLED visibility or Loader entry requires hardware.
 
 ## First hardware checks
 

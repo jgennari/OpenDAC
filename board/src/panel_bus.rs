@@ -121,6 +121,72 @@ pub fn refresh_with<R: Registers>(io: &mut R, frame: &Framebuffer) -> bool {
     StockProfile::Pages0To3.flush(&mut Bus(io), frame).is_ok()
 }
 
+/// Refresh a frozen upright Live mirror, rotated for the configured panel.
+/// Each step sends one byte and yields with SCL low or the bus released.
+/// Call finish on every exit before releasing exclusive bus ownership.
+#[cfg(feature = "live-buffer64")]
+#[derive(Default)]
+pub struct Refresh {
+    packet: usize,
+    offset: usize,
+    pub bytes: u32,
+}
+
+#[cfg(feature = "live-buffer64")]
+impl Refresh {
+    pub fn step(&mut self, io: &mut impl Registers, frame: &Framebuffer) -> bool {
+        if self.packet == 16 {
+            return true;
+        }
+        let mut bus = Bus(io);
+        let command = self.packet % 4;
+        let page = self.packet / 4;
+        let byte = match self.offset {
+            0 => {
+                if bus.idle().is_err() {
+                    return false;
+                }
+                bus.drive_low(SDA, true);
+                bus.drive_low(SCL, true);
+                crate::oled::ADDRESS << 1
+            }
+            1 => {
+                if command == 3 {
+                    0x40
+                } else {
+                    0
+                }
+            }
+            _ if command != 3 => [0x10, 0, 0xb0 + page as u8][command],
+            n => {
+                let mut value = 0;
+                for bit in 0..8 {
+                    value |= u8::from(frame.pixel(129 - n, 31 - (page * 8 + bit))) << bit;
+                }
+                value
+            }
+        };
+        self.offset += 1;
+        if bus.byte(byte).is_err() {
+            self.finish(io);
+            return false;
+        }
+        self.bytes += 1;
+        if self.offset == if command == 3 { 130 } else { 3 } {
+            self.packet += 1;
+            return self.finish(io);
+        }
+        true
+    }
+
+    pub fn finish(&mut self, io: &mut impl Registers) -> bool {
+        if core::mem::take(&mut self.offset) == 0 {
+            return true;
+        }
+        Bus(io).stop().is_ok()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     extern crate std;

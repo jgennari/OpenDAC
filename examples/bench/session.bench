@@ -1,0 +1,2 @@
+wave=sine hz=1000 route=stereo attenuation=18 ms=250;
+wave=sine hz=500 route=stereo attenuation=24 ms=500

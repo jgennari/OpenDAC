@@ -22,7 +22,7 @@ The library shows one entry at a time, its position and either **FOLDER** or a f
 
 In the browser, Previous and Next step through the list. On the track screen they wrap through tracks in the current folder, skipping subfolders. Switching while playing starts the new track. Switching while paused leaves the new track ready and silent. When a track ends, **FINISHED** stays on screen until you replay it or navigate away.
 
-Back from a track stops playback and returns to its entry. Back from a subfolder restores the parent cursor. Back at the root returns home. Replacing the folder, losing window focus, closing the window or reaching Screen Timeout stops playback and discards the paused position. Timeout defaults to Always On. After blanking, the first input only wakes the display. Save WAV is inactive in Music.
+Back from a track stops playback and returns to its entry. Back from a subfolder restores the parent cursor. Back at the root returns home. Replacing the folder, losing window focus, closing the window or reaching Screen Timeout stops playback and discards the paused position. Timeout defaults to Always On. After blanking, the first input only wakes the display.
 
 ## Files and limits
 

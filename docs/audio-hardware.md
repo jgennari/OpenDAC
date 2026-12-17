@@ -1,6 +1,8 @@
 # Echo Nano audio and music feasibility · HW 1.0.0 / installed SW 1.6.0
 
-**The Nano generated the expected 1 kHz PCM in RAM. Audible output is still blocked.** Stock provides concrete evidence for I²C1 control, I²S1 transmission and DMA. We still lack verified board power, reset, mute, gain and shutdown behavior. A software volume of zero cannot establish analog silence. Keep [Hello](hello.md) unchanged and audio disabled. [Recovery after a valid application crashes](recovery.md) also remains unresolved.
+See [stock driver reuse and hybrid PCM](stock-options.md) for the offline comparison, memory budget and USB constraints.
+
+**The owner observed the [first independent scope burst](rail-bench.md#first-independent-scope-burst) at the Nano jack. Listening tests remain blocked.** Stock provides concrete evidence for I²C1 control, I²S1 transmission and DMA. We still lack verified board power, reset, mute, gain and shutdown behavior. A software volume of zero cannot establish analog silence. Keep [Hello](hello.md) unchanged and audio disabled. [Recovery after a valid application crashes](recovery.md) also remains unresolved.
 
 **Music adds an independent storage milestone.** A read-only card reader and streaming PCM WAV player can be developed against synthetic media now. The [desktop player](music.md) decodes entire tracks and depends on host services. Even one second of stereo 16-bit PCM at 48 kHz takes 192,000 bytes. The [split SRAM domains](standalone.md) and unknown loader reservations rule out using the desktop memory budget. The shared UI and [signal generator](audio.md) are reusable.
 

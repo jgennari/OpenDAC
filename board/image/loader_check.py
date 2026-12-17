@@ -85,6 +85,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("raw", type=Path)
     parser.add_argument("elf", type=Path)
+    parser.add_argument("--profile", choices=nano.PROFILES, default="hello")
     parser.add_argument("--reference", action="store_true", help="also replay pinned backup")
     args = parser.parse_args()
     raw = nano.read(args.raw, 18432)
@@ -96,9 +97,10 @@ def main():
         rx, _ = nano.layout(slot, 91)
         require(replay(raw, slot, rx, 0x03058941) == nano.SP, "wrong installed VTOR")
     elf = nano.read(args.elf, 32 << 20)
-    slot = nano.pack(nano.elf_rx(elf))
-    rx = nano.verify(slot, elf)
-    require(replay(raw, slot, rx, nano.vectors(rx)) == nano.BASE, "wrong hello VTOR")
+    slot = nano.pack(nano.elf_rx(elf, args.profile), args.profile)
+    rx = nano.verify(slot, elf, args.profile)
+    require(replay(raw, slot, rx, nano.vectors(rx, args.profile)) == nano.BASE,
+            f"wrong {args.profile} VTOR")
 
 
 if __name__ == "__main__":
