@@ -90,3 +90,5 @@ stock startup and shutdown with [CS43131 §4.3.4](https://jp.cirrus.com/docs/ds/
   PDN_DONE and allow at least 8 ms after the acknowledged PDN_HP write
   before removing the supplies. Confirm high impedance before clearing
   EXT_VCPFILT and HV_EN. Zero volts alone cannot establish high impedance.
+
+See the [stock rail analysis](stock-rails.md) for the clock model, GPIO call sites and conditional shutdown order.
