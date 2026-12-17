@@ -34,6 +34,67 @@ two 32-bit words, with PCM in the upper 16 bits.
    audio. Call `abort()` to acknowledge a fault and return to `Stopped`
    once halt succeeds. Use the same method to cancel a stalled drain.
 
+## Music PCM16 output
+
+`stream::music::Output<F>` accepts 48 kHz stereo PCM16 from a foreground
+producer and owns the same `Fifo` interface as the signal stream. The caller
+supplies two 128-frame blocks (`music::Blocks`, 1,024 bytes total) in exclusive
+RAM for the lifetime of the output. A `write_block()` loan gives the producer one
+free block, and `publish(count, last)` makes just its valid prefix readable.
+Drop the loan on a pending read. On a read error, drop it and abort the output.
+The last block may be empty. A published block stays unavailable to the
+producer until its last frame has been written to TX or the queue is flushed.
+The CPU writes every FIFO word. The adapter uses no DMA.
+
+1. Give the adapter a halted, empty FIFO, set the target using
+   `set_volume(ui.music_volume())`, and prefill both blocks when available.
+   Pass raw PCM to the loan from a bounded decoder call. The current
+   `Player::refill` already applies gain. Menu wiring needs a raw refill entry
+   point so this adapter owns the music gain. Preserve the existing scaled
+   entry point for its callers.
+2. Call `start()` after publishing data or EOF, then poll
+   `service(MAX_SERVICE_FRAMES)`. TX starts after 16 silent pairs. While TX is
+   active, service it at least every 80 µs with the full budget and service it
+   before taking on more UI, Live, display or storage work. Refill a free
+   block as soon as possible. A software queue miss before EOF faults rather
+   than treating a pending read as the end of a track. Two blocks hold up to
+   5.33 ms of source audio. The hardware FIFO holds about 333 µs and still
+   needs service while both blocks are full. A synchronous SD call can miss
+   the TX deadline regardless of the number of published blocks.
+3. Update volume on input and use `set_paused` for pause and resume. While
+   paused, the output preserves unread PCM and clocks silence after a short
+   release from the last sample written. Keep polling during pause. The
+   10 ms gain ramp starts from the current gain after a volume adjustment and
+   starts from zero on resume or a new track. Music defaults to 15 percent
+   and accepts 0–100 percent of a digital ceiling of one quarter of signed
+   32-bit slot full scale. This matches the production Bench slot scaling.
+   Bench level is independent. Audio already in the hardware FIFO retains
+   the gain in effect when it was written.
+4. After the last PCM, the output releases the final sample over at most 64
+   frames, writes 16 silent pairs and halts once the queued PCM is known to
+   have drained. Only call `Player::finish` when `finished()` is true, then
+   call `abort()` to reset the output for the next track. Flush with
+   `abort()` on Stop, replacement, removal, remount, decode failure or Loader
+   entry. Any FIFO error or starvation discards software PCM, latches Fault
+   and attempts hardware halt. Keep the FIFO and backing RAM reserved until
+   `abort()` confirms halt. Resolve a cleanup failure before rearming TX,
+   repurposing scratch or handing control to Loader.
+
+The installed Home menu's Bench path calls `ack::play_tool` from
+`LiveMenu::run_tool`. The guarded `route::with_tx` primes and starts TX before
+the codec callback, and `route::tool_burst` writes into that active FIFO. The
+codec keeps TX clocked through remute and shutdown. For a muted Music
+integration, split route setup at the configured, cleared, halted FIFO
+boundary and hand TX to `Output<I2s1<…>>` there. Keep manual mute and headphone
+power-down asserted. Reserve polled TX for only one owner, and restore the
+guarded clock and pad setup after confirmed halt. The current active Bench
+callback has a different TX lifecycle, and the music adapter's automatic
+halt is only for the muted route. Any later audible route needs to preserve
+clocked remute and codec teardown. Run the adapter's mock FIFO tests with
+`cargo test --offline --locked -p echolab-board --lib stream::music::`.
+The tests cover buffer reuse, EOF, pause, gain, starvation and halt recovery.
+Nano timing and electrical qualification remain open.
+
 ## I²S1 hardware adapter
 
 Firmware supplies ordered 32-bit register access through the existing

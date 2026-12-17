@@ -3,6 +3,7 @@
 pub mod control;
 pub mod dma;
 pub mod hardware;
+pub mod music;
 
 use crate::audio::{Frame, expand};
 use echolab::{
@@ -184,6 +185,17 @@ pub enum Fault<E> {
     Fifo(E),
 }
 
+fn fifo_words<F: Fifo>(fifo: &mut F, priming: bool) -> Result<usize, Fault<F::Error>> {
+    let Status { words, underrun } = fifo.status().map_err(Fault::Fifo)?;
+    if words > FIFO_WORDS || (priming && words % 2 != 0) {
+        return Err(Fault::InvalidLevel(words));
+    }
+    if underrun || (!priming && words == 0) {
+        return Err(Fault::Underrun);
+    }
+    Ok(words)
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct ServiceError<E> {
     pub fault: Fault<E>,
@@ -270,13 +282,7 @@ impl<F: Fifo> Stream<F> {
         if matches!(self.state, State::Stopped | State::Fault) {
             return Ok(0);
         }
-        let Status { words, underrun } = self.fifo.status().map_err(Fault::Fifo)?;
-        if words > FIFO_WORDS || (self.state == State::Priming && words % 2 != 0) {
-            return Err(Fault::InvalidLevel(words));
-        }
-        if underrun || (self.state != State::Priming && words == 0) {
-            return Err(Fault::Underrun);
-        }
+        let words = fifo_words(&mut self.fifo, self.state == State::Priming)?;
         if self.state == State::Draining {
             // The remaining FIFO and shift-register data are already silence.
             // Stop before intentionally running an active transmitter empty.
