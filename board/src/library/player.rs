@@ -4,7 +4,9 @@ use echolab::{
 };
 
 use crate::{
-    fat::{self, BlockDevice, DirectoryCursor, DirectoryStep, Entry, Fat32, FileCursor, FileStep},
+    fat::{
+        self, BlockDevice, DirectoryCursor, DirectoryStep, Entry, FileCursor, FileStep, OwnedFat32,
+    },
     wav::{self, Header, PcmRange, WavReader},
 };
 
@@ -92,7 +94,7 @@ impl FolderPlace {
 
     fn cursor<D: BlockDevice>(
         self,
-        volume: &Fat32<'_, D>,
+        volume: &OwnedFat32<D>,
     ) -> Result<DirectoryCursor, fat::Error<D::Error>> {
         self.dir.map_or_else(
             || Ok(volume.root_cursor()),
@@ -186,14 +188,14 @@ impl Folder {
 
     fn poll<D: BlockDevice>(
         &mut self,
-        volume: &mut Fat32<'_, D>,
+        volume: &mut OwnedFat32<D>,
         work: &mut DirectoryWork,
     ) -> Result<bool, fat::Error<D::Error>> {
         if self.end || self.next.is_some() || !matches!(self.status, Directory::Loaded { .. }) {
             return Ok(false);
         }
         if work.owner != DirectoryOwner::Folder {
-            work.cursor = Some(self.path.place.cursor(volume)?);
+            volume.begin_directory(&mut work.cursor, self.path.place.dir)?;
             work.owner = DirectoryOwner::Folder;
             self.skip = usize::from(self.path.place.page) * PAGE_ENTRIES + self.len;
         }
@@ -316,7 +318,7 @@ impl Catalog {
 
     fn poll<D: BlockDevice>(
         &mut self,
-        volume: &mut Fat32<'_, D>,
+        volume: &mut OwnedFat32<D>,
         work: &mut DirectoryWork,
     ) -> Result<bool, fat::Error<D::Error>> {
         if self.progress.complete || self.progress.full {
@@ -445,7 +447,7 @@ impl Catalog {
 
     fn replay_from_root<D: BlockDevice>(
         &mut self,
-        volume: &Fat32<'_, D>,
+        volume: &OwnedFat32<D>,
         work: &mut DirectoryWork,
     ) {
         work.cursor = Some(volume.root_cursor());
@@ -708,7 +710,7 @@ impl Player {
         gain: Gain::SILENT,
     };
 
-    pub fn mount<D: BlockDevice>(&mut self, _volume: &Fat32<'_, D>, ui: &mut Ui) -> Service {
+    pub fn mount<D: BlockDevice>(&mut self, _volume: &OwnedFat32<D>, ui: &mut Ui) -> Service {
         self.removed(ui, Directory::Missing);
         self.mounted = true;
         self.catalog.folders[0] = FolderScan { id: ROOT, seen: 0 };
@@ -843,7 +845,7 @@ impl Player {
 
     fn reopen_folder<D: BlockDevice>(
         &mut self,
-        volume: &Fat32<'_, D>,
+        volume: &OwnedFat32<D>,
     ) -> Result<(), Error<D::Error>> {
         self.directory = DirectoryWork::EMPTY;
         self.folder.clear_page();
@@ -870,7 +872,7 @@ impl Player {
     /// handling stay in sync with the UI. Works with no mounted card.
     pub fn input<D: BlockDevice>(
         &mut self,
-        volume: Option<&mut Fat32<'_, D>>,
+        volume: Option<&mut OwnedFat32<D>>,
         ui: &mut Ui,
         event: echolab::ui::Event,
     ) -> Result<Service, Error<D::Error>> {
@@ -928,7 +930,7 @@ impl Player {
     /// An error from this method also instructs the caller to flush output.
     pub fn service<D: BlockDevice>(
         &mut self,
-        volume: Option<&mut Fat32<'_, D>>,
+        volume: Option<&mut OwnedFat32<D>>,
         ui: &mut Ui,
     ) -> Result<Service, Error<D::Error>> {
         let music = ui.take_music();
@@ -1125,7 +1127,7 @@ impl Player {
 
     fn start<D: BlockDevice>(
         &mut self,
-        volume: &Fat32<'_, D>,
+        volume: &OwnedFat32<D>,
         index: usize,
     ) -> Result<(), Error<D::Error>> {
         let origin = self.origin.as_ref().ok_or(Error::StreamMissing)?;
@@ -1159,7 +1161,7 @@ impl Player {
     /// the caller to drop the volume and abort queued audio.
     pub fn poll_background<D: BlockDevice>(
         &mut self,
-        volume: &mut Fat32<'_, D>,
+        volume: &mut OwnedFat32<D>,
         ui: &mut Ui,
     ) -> Result<Background, Error<D::Error>> {
         if !self.mounted
@@ -1274,7 +1276,7 @@ impl Player {
     /// Returns true when the first PCM refill can run.
     pub fn poll_start<D: BlockDevice>(
         &mut self,
-        volume: &mut Fat32<'_, D>,
+        volume: &mut OwnedFat32<D>,
         ui: &mut Ui,
     ) -> Result<bool, Error<D::Error>> {
         if ui.transport() != Some(Transport::Playing) || ui.asleep() {
@@ -1310,7 +1312,7 @@ impl Player {
     /// block and requires an output abort. A paused session consumes no PCM.
     pub fn refill<D: BlockDevice>(
         &mut self,
-        volume: &mut Fat32<'_, D>,
+        volume: &mut OwnedFat32<D>,
         ui: &mut Ui,
         dst: &mut [[i16; 2]],
     ) -> Result<Refill, Error<D::Error>> {
@@ -1383,3 +1385,6 @@ impl Player {
 fn path_selection(folder: &Folder) -> usize {
     folder.path.place.selected
 }
+
+mod folders;
+pub use folders::Folders;

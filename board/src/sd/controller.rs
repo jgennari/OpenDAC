@@ -112,6 +112,11 @@ impl<R: Registers> Controller<R> {
         }
     }
 
+    /// Inspect retained platform counters without touching the controller.
+    pub fn registers(&self) -> &R {
+        &self.regs
+    }
+
     /// Configure detect and power, then establish a 400 kHz one-bit clock.
     /// A missing card returns before accessing the SDMMC register bank.
     pub fn prepare(&mut self) -> Result<(), Error> {

@@ -200,7 +200,7 @@ mod target {
     1:  cpsid i
     2:  b 2b
         "#,
-        paint = const cfg!(feature="live-buffer64") as u8,
+        paint = const cfg!(any(feature="live-buffer64",feature="live-menu")) as u8,
         run = sym run,
     );
 
@@ -777,7 +777,14 @@ mod target {
                     && request[4..].iter().all(|&b| b == 0)
                     && !self.menu.tools.active
                 {
-                    return super::media::status(request);
+                    let mut reply = super::media::status(request);
+                    for (chunk, v) in reply[44..60]
+                        .chunks_exact_mut(4)
+                        .zip(self.menu.tools.slot.metrics)
+                    {
+                        chunk.copy_from_slice(&v.to_le_bytes());
+                    }
+                    return reply;
                 }
                 #[cfg(feature = "live-dma64")]
                 if let Some(reply) = self.handoff.reply(request) {
@@ -1103,7 +1110,15 @@ mod target {
             #[cfg(all(feature = "live-rail", not(feature = "live-menu")))]
             dev.run_rail();
             #[cfg(feature = "live-menu")]
-            dev.run_tool();
+            {
+                let t = &mut dev.menu.tools;
+                if dev.loader_at_us.is_some() {
+                    t.slot.close(&mut t.ui, echolab::ui::Directory::Missing);
+                } else if dev.proof.passed() {
+                    dev.menu.dirty |= t.slot.poll(&mut t.ui, dev.menu.now_us);
+                }
+                dev.run_tool();
+            }
             #[cfg(all(feature = "live-sustain", not(feature = "live-amp")))]
             dev.run_muted();
             if dev.loader_at_us.is_some_and(|at| dev.menu.now_us >= at) {

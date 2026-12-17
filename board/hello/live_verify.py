@@ -225,6 +225,10 @@ class Board(Registers):
             return
         elif address in (DATA, DIR, INPUT, MUX, VTOR):
             super().access(cpu, kind, address, size, value, data)
+            if address == INPUT and read:
+                # Empty active-low slot unless the SD replay overrides this pin.
+                level, = struct.unpack("<I", cpu.mem_read(address, 4))
+                cpu.mem_write(address, struct.pack("<I", level | (1 << 11)))
             return
         elif (0xE000E010 <= address <= CURRENT or
               0x40180000 <= address < 0x40181000 or

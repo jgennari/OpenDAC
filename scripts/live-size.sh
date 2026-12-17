@@ -30,6 +30,7 @@ for raw in target/ref/NANO_*.img.raw; do
     "$py" -B board/image/loader_check.py "$raw" "$elf" --profile menu64
 done
 if [ "$feature" = live-menu ]; then
+    "$py" -B board/hello/live_sd_verify.py "$elf"
     "$py" -B board/hello/live_tools_verify.py "$elf"
 fi
 if [ "$feature" = live-buffer64 ]; then

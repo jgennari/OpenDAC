@@ -174,6 +174,22 @@ impl<D: BlockDevice> OwnedFat32<D> {
         })
     }
 
+    /// Mount directly into application storage without moving a sector-sized result.
+    pub fn mount_into(mut disk: D, slot: &mut Option<Self>) -> Result<(), (Error<D::Error>, D)> {
+        let mut sector = [0; 512];
+        let layout = match Self::read_layout(&mut disk, &mut sector) {
+            Ok(l) => l,
+            Err(e) => return Err((e, disk)),
+        };
+        *slot = Some(Self {
+            disk,
+            layout,
+            cached: None,
+            sector,
+        });
+        Ok(())
+    }
+
     /// Recover the block device when a mount attempt fails.
     pub fn try_mount(mut disk: D) -> Result<Self, (Error<D::Error>, D)> {
         let mut b = [0; 512];
@@ -187,6 +203,11 @@ impl<D: BlockDevice> OwnedFat32<D> {
             cached: None,
             sector: b,
         })
+    }
+
+    /// Inspect read-only transport counters without releasing the cached volume.
+    pub fn device(&self) -> &D {
+        &self.disk
     }
 
     /// Unmount and return the block device. Discard all entries and cursors.
@@ -309,6 +330,25 @@ impl<D: BlockDevice> OwnedFat32<D> {
         }
         self.layout.check(entry.first)?;
         Ok(DirectoryCursor::new(entry.first, true))
+    }
+
+    /// Initialize the large long-name cursor directly in caller-owned storage.
+    pub(crate) fn begin_directory(
+        &self,
+        dst: &mut Option<DirectoryCursor>,
+        entry: Option<Entry>,
+    ) -> Result<(), Error<D::Error>> {
+        let first = if let Some(e) = entry {
+            if !e.is_dir() {
+                return Err(Error::NotDirectory);
+            }
+            self.layout.check(e.first)?;
+            e.first
+        } else {
+            self.layout.root
+        };
+        *dst = Some(DirectoryCursor::new(first, true));
+        Ok(())
     }
 
     /// Process up to one sector of directory slots or one FAT link.

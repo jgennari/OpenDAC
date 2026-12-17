@@ -4,7 +4,9 @@ use echolab::{
 };
 
 pub(super) struct Tools {
-    ui: Ui,
+    pub ui: Ui,
+    #[cfg(target_os = "none")]
+    pub slot: super::media::Slot,
     pub ready: bool,
     pub pending: Option<Signal>,
     pub active: bool,
@@ -18,6 +20,8 @@ impl Default for Tools {
         ui.enable_music();
         Self {
             ui,
+            #[cfg(target_os = "none")]
+            slot: Default::default(),
             ready: false,
             pending: None,
             active: false,
@@ -35,12 +39,20 @@ impl Tools {
             }
             return;
         }
+        #[cfg(target_os = "none")]
+        if self.slot.input(&mut self.ui, event, now) {
+            return;
+        }
         if let Some(signal) = self.ui.nano_input(event)
             && self.ready
         {
             // Finish the Live input ACK before blocking on codec startup.
             self.start_us = now + 20_000;
             self.pending = Some(signal);
+        }
+        #[cfg(target_os = "none")]
+        if self.ui.music_open() {
+            self.slot.opened(now);
         }
     }
 
@@ -67,6 +79,9 @@ impl Tools {
     }
 
     pub fn render(&self, frame: &mut Framebuffer) {
+        #[cfg(target_os = "none")]
+        self.ui.render_with_title(frame, self.slot.title(&self.ui));
+        #[cfg(not(target_os = "none"))]
         self.ui.render(frame);
         if let Some(signal) = self.pending {
             frame.playing(signal == Signal::BenchTest);
