@@ -263,6 +263,35 @@ mod target {
             }
         }
 
+        // One conversion phase per music control tick. Never busy-wait while
+        // the DAC consumes a 16-frame FIFO. Leave the ADC off on every exit.
+        #[cfg(all(feature = "live-menu", not(feature = "legacy-menu")))]
+        pub fn music_sample(phase: &mut u8, cancel: bool) -> Option<u16> {
+            // SAFETY: same converter ownership and SOC interlock as sample().
+            unsafe {
+                if cancel {
+                    if *phase != 0 {
+                        CONTROL.write_volatile(0);
+                    }
+                    *phase = 0;
+                } else if *phase == 0 {
+                    CONTROL.write_volatile(0x29);
+                    *phase = 1;
+                } else if let Ok(value) = wait_for_sample(1) {
+                    CONTROL.write_volatile(0);
+                    *phase = 0;
+                    return Some(value);
+                } else if *phase == 1 {
+                    retry_if_idle(CONTROL.read_volatile() as u8);
+                    *phase = 2;
+                } else {
+                    CONTROL.write_volatile(0);
+                    *phase = 0;
+                }
+            }
+            None
+        }
+
         pub fn sample() -> Result<u16, u8> {
             // SAFETY: aligned SARADC registers after setup. TRM §§17.4–17.6.
             unsafe {
@@ -704,9 +733,13 @@ mod target {
             t.stop = false;
             let mut next = 0;
             let mut controls = 0;
+            #[cfg(feature = "rocker")]
+            let mut phase = 0;
+            let mut last_tick = self.menu.now_us;
             let mut stopping = false;
             let mut refresh = 0;
-            let (fault, timed) = ack::play_music(|active| {
+            let mut recovery = [0; 11];
+            let (fault, timed) = ack::play_music(&mut recovery, |active| {
                 let now = self.menu.now_us;
                 self.menu.advance_clock();
                 if active {
@@ -722,9 +755,31 @@ mod target {
                     next = p.sent + 8;
                 }
                 self.poll_usb();
-                if now >= controls {
+                if !active {
+                    self.menu.poll_tx_keys();
+                } else if now >= controls {
                     controls = now + 1000;
-                    self.menu.poll();
+                    let pins = Menu::pins();
+                    self.menu.poll_keys(pins, false);
+                    pcm.borrow_mut().pump();
+                    #[cfg(feature = "rocker")]
+                    if pins & 2 == 0 {
+                        sar::music_sample(&mut phase, true);
+                        self.menu.ladder.inhibit();
+                    } else if now >= self.menu.next_sample {
+                        if let Some(raw) = sar::music_sample(&mut phase, false)
+                            && let Some(event) = self.menu.ladder.sample(raw)
+                        {
+                            self.menu.tools.input(event, now);
+                            self.menu.dirty = true;
+                        }
+                        if phase == 0 {
+                            self.menu.next_sample = now + 10000;
+                        }
+                    }
+                    let elapsed = (now - last_tick) / 1000;
+                    last_tick += elapsed * 1000;
+                    self.menu.dirty |= self.menu.tools.advance_ms(elapsed as u32);
                 }
                 let t = &mut self.menu.tools;
                 if !active {
@@ -760,6 +815,8 @@ mod target {
                 }
                 false
             });
+            #[cfg(feature = "rocker")]
+            sar::music_sample(&mut phase, true);
             let t = &mut self.menu.tools;
             let mut p = pcm.borrow_mut();
             p.active = false;
@@ -767,6 +824,7 @@ mod target {
             t.slot.stats[5] = u32::from(fault);
             t.slot.stats[6] = u32::from(p.error);
             t.slot.stats[7] = u32::from(timed);
+            t.slot.recovery = recovery;
             t.ready &= fault == 0 && p.error == 0;
             t.slot.finish(&mut t.ui, !t.ready);
             self.menu.dirty = true;
@@ -868,6 +926,7 @@ mod target {
                     let mut reply = *request;
                     reply[1] = 0x92;
                     reply[4..8].copy_from_slice(b"PCM1");
+                    reply[40..51].copy_from_slice(&self.menu.tools.slot.recovery);
                     for (chunk, value) in reply[8..]
                         .chunks_exact_mut(4)
                         .zip(self.menu.tools.slot.stats)

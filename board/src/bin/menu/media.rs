@@ -138,6 +138,7 @@ pub struct Slot {
     due: Option<u64>,
     pub metrics: [u32; 4],
     pub stats: [u32; 8],
+    pub recovery: [u8; 11],
     pub running: bool,
     pub start_at: u64,
 }

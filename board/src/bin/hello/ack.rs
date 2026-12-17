@@ -310,7 +310,10 @@ pub use route::feed_music;
 /// The callback may feed PCM only inside the unmuted source interval.
 #[cfg(all(target_os = "none", feature = "live-menu"))]
 #[inline(never)]
-pub fn play_music(mut callback: impl FnMut(bool) -> bool) -> (u8, bool) {
+pub fn play_music(
+    recovery: &mut AmpRecovery,
+    mut callback: impl FnMut(bool) -> bool,
+) -> (u8, bool) {
     let mut playback = ToolPlayback {
         generator: None,
         frames: 0,
@@ -318,6 +321,6 @@ pub fn play_music(mut callback: impl FnMut(bool) -> bool) -> (u8, bool) {
         timed: false,
         poll: &mut |active| callback(active != 0),
     };
-    let result = wake::run_rail(&mut playback, &mut 0, &mut [0; 11]);
+    let result = wake::run_rail(&mut playback, &mut 0, recovery);
     (result.err().unwrap_or(0), playback.timed)
 }
