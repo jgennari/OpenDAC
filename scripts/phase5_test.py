@@ -1,0 +1,253 @@
+"""Offline regression tests for the Phase 5 acceptance client."""
+
+import argparse
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import wave
+from pathlib import Path
+
+from phase5_verify import (
+    ALBUM, ARTIST, FIRST, FONT, SECOND, Acceptance, Frame, Live, VerificationError, fixture,
+    text_width,
+)
+
+NATIVE_MENU = None
+ARM_MENU = None
+
+
+def pixels(*labels):
+    oled = bytearray(512)
+    for x, y, label in labels:
+        for char in label:
+            if char != " ":
+                for row, bits in enumerate(FONT[char], y):
+                    for column in range(5):
+                        if bits & (16 >> column):
+                            oled[row // 8 * 128 + x + column] |= 1 << (row % 8)
+            x += 4 if char == " " else 6
+    return bytes(oled)
+
+
+HOME = pixels((2, 0, "ECHOLAB"), (25, 13, "MUSIC"))
+
+
+def library(label, footer="", card=""):
+    return pixels((2, 0, "LIBRARY"), (2, 12, label), (2, 25, footer),
+                  (126 - text_width(card), 12, card))
+
+
+def track(status, name):
+    return pixels((2, 0, status), (2, 12, name))
+
+
+class Replay:
+    def __init__(self, steps=()):
+        self.screen = HOME
+        self.steps = list(steps)
+        self.sets = []
+        self.inputs = 0
+        self.revision = 1
+        self.stale = False
+        self.torn = False
+        self.uptime = 100
+
+    def set_report(self, data):
+        self.sets.append(data)
+        version, opcode, seq = struct.unpack_from("<BBH", data)
+        if version != 1 or len(data) != 64:
+            raise AssertionError(data)
+        payload = b""
+        if opcode == 1:
+            payload = struct.pack("<IB", self.revision, 2)
+        elif opcode == 2:
+            expected, self.screen = self.steps.pop(0)
+            if data[4:] != expected.ljust(60, b"\0"):
+                raise AssertionError(data)
+            self.inputs += 1
+            self.revision += 1
+        elif opcode == 3:
+            index = data[4]
+            if self.torn and index == 3:
+                self.torn = False
+                self.revision += 1
+            payload = struct.pack("<IB", self.revision, index) + self.screen[index * 32:][:32]
+        elif opcode == 4:
+            self.uptime += 1
+            payload = struct.pack("<IIIBB3s", self.uptime, self.inputs, self.revision,
+                                  2, 1, bytes.fromhex("431310"))
+        else:
+            raise AssertionError(f"Unexpected opcode {opcode}")
+        self.reply = (struct.pack("<BBH", 1, opcode | 0x80, seq) + payload).ljust(64, b"\0")
+
+    def get_report(self):
+        if self.stale:
+            self.stale = False
+            return bytes(64)
+        return self.reply
+
+
+SELECT, BACK, PLAY, NEXT = b"\x02", b"\x03", b"\x04", b"\x07"
+RIGHT, LEFT = struct.pack("<Bi", 1, 1), struct.pack("<Bi", 1, -1)
+
+
+class Phase5Test(unittest.TestCase):
+    def run_scenario(self, scenario, steps, rounds=1):
+        samples = []
+        replay = Replay(steps * rounds)
+        diag = Acceptance(Live(replay), 0.5, samples).run(scenario, rounds)
+        self.assertFalse(replay.steps)
+        self.assertEqual(diag["after"]["inputs"], len(steps) * rounds)
+        self.assertEqual(len(samples), len(steps) * rounds)
+        self.assertTrue(all(row["ack_ms"] <= row["mirror_ms"] for row in samples))
+
+    def test_no_card_stays_silent_through_repeated_entry(self):
+        folders = library("FOLDERS", "PLAY RETRY", "NO CARD")
+        steps = [(SELECT, folders), (RIGHT, library("ARTISTS")), (LEFT, folders), (BACK, HOME)]
+        self.run_scenario("no-card", steps, rounds=2)
+
+    def test_music_navigation_and_opt_in_playback(self):
+        folders = library("FOLDERS", "CARD READY")
+        artists = library("ARTISTS", "CARD READY")
+        first, second = library(FIRST, "WAV"), library(SECOND, "WAV")
+        entry = [(SELECT, folders), (RIGHT, artists), (LEFT, folders),
+                 (SELECT, first), (RIGHT, second), (LEFT, first)]
+        play = [(PLAY, track("NOW PLAYING", FIRST)), (PLAY, track("PAUSED", FIRST)),
+                (PLAY, track("NOW PLAYING", FIRST)), (NEXT, track("NOW PLAYING", SECOND)),
+                (BACK, second), (LEFT, first)]
+        artist_group, album_group = library(ARTIST, "GROUP"), library(ALBUM, "GROUP")
+        exit_steps = [(BACK, folders), (RIGHT, artists), (SELECT, artist_group),
+                      (SELECT, album_group), (SELECT, library(FIRST)), (BACK, album_group),
+                      (BACK, artist_group), (BACK, artists), (LEFT, folders), (BACK, HOME)]
+        self.run_scenario("card", entry + exit_steps)
+        self.run_scenario("playback", entry + play + exit_steps, rounds=2)
+
+    def test_card_does_not_select_a_track_disguised_as_a_group(self):
+        folders, artists = library("FOLDERS", "CARD READY"), library("ARTISTS", "CARD READY")
+        first, second = library(FIRST, "WAV"), library(SECOND, "WAV")
+        steps = [(SELECT, folders), (RIGHT, artists), (LEFT, folders),
+                 (SELECT, first), (RIGHT, second), (LEFT, first), (BACK, folders),
+                 (RIGHT, artists), (SELECT, library(ARTIST, "WAV"))]
+        replay = Replay(steps)
+        with self.assertRaisesRegex(VerificationError, "first artist"):
+            Acceptance(Live(replay), 0.02, []).run("card", 1)
+        self.assertEqual(replay.inputs, len(steps))
+
+    def test_native_no_card_frames(self):
+        if NATIVE_MENU is None:
+            self.skipTest("pass --native-menu to check the host Rust renderer")
+        commands = [
+            ((), Frame.home),
+            (("select",), lambda f: f.library("FOLDERS") and
+             f.text(126 - text_width("NO CARD"), 12, "NO CARD")),
+            (("select", "right"), lambda f: f.library("ARTISTS")),
+            (("select", "right", "left"), lambda f: f.library("FOLDERS")),
+            (("select", "back"), Frame.home),
+        ]
+        for events, matches in commands:
+            with self.subTest(events=events):
+                rendered = subprocess.check_output([NATIVE_MENU, *events], text=True, timeout=5)
+                frame = Frame(1, 0, bytes.fromhex(rendered))
+                self.assertEqual(len(frame.pixels), 512)
+                self.assertTrue(matches(frame))
+
+    def test_thumb_no_card_live_reports(self):
+        if ARM_MENU is None:
+            self.skipTest("pass --arm-menu to replay the linked Thumb image")
+        emulator_path = Path(__file__).resolve().parents[1] / "board" / "hello"
+        sys.path.insert(0, str(emulator_path))
+        try:
+            from live_rail_verify import RailBoard, quiet
+            from live_size_verify import map_scratch
+            from live_verify import load_image
+            from rx_cases import cases
+        finally:
+            sys.path.remove(str(emulator_path))
+
+        image = load_image(ARM_MENU, profile="menu64")
+        status, tx, _, error = next(case[1:] for case in cases() if case[0] == "no flags")
+        board = RailBoard(image, status, tx, error)
+        map_scratch(board)
+        board.wait(lambda: board.menu_started, "muted boot", steps=1, instructions=16_000_000)
+        board.enumerate()
+
+        class EmulatedTransport:
+            def set_report(self, report):
+                board.control(0x21, 9, 0x0300, length=64, payload=report)
+
+            def get_report(self):
+                return board.control(0xA1, 1, 0x0300, length=64)
+
+        samples = []
+        Acceptance(Live(EmulatedTransport()), 20, samples).run("no-card", 1)
+        self.assertEqual(len(samples), 4)
+        quiet(board, "Music navigation stayed silent")
+
+    def test_stale_reads_do_not_replay_input_and_sequence_wraps(self):
+        replay = Replay([(SELECT, HOME)])
+        live = Live(replay)
+        live.sequence = 65535
+        replay.stale = True
+        live.input("select")
+        live.status()
+        self.assertEqual(replay.inputs, 1)
+        self.assertEqual([packet[:4] for packet in replay.sets],
+                         [bytes.fromhex("0102ffff"), bytes.fromhex("01010000")])
+
+    def test_torn_frame_retries_and_checks_fresh_revision(self):
+        replay = Replay()
+        live = Live(replay)
+        replay.torn = True
+        self.assertIsNone(live.frame(live.status()))
+        self.assertEqual(live.frame(live.status()), Frame(2, 2, HOME))
+
+    def test_rejects_bad_padding_and_wrong_starting_screen(self):
+        replay = Replay()
+        read = replay.get_report
+        replay.get_report = lambda: read()[:-1] + b"\x01"
+        with self.assertRaisesRegex(VerificationError, "malformed"):
+            Live(replay).status()
+
+        replay = Replay()
+        replay.screen = bytes(512)
+        with self.assertRaisesRegex(VerificationError, "Home"):
+            Acceptance(Live(replay), 0.02, []).run("card", 1)
+        self.assertEqual(replay.inputs, 0)
+
+    def test_playback_requires_ready_audio_before_input(self):
+        replay = Replay()
+        read = replay.get_report
+
+        def unavailable():
+            reply = read()
+            if reply[1] == 0x84:
+                return reply[:16] + b"\0" + reply[17:]
+            return reply
+
+        replay.get_report = unavailable
+        with self.assertRaisesRegex(VerificationError, "audio capability"):
+            Acceptance(Live(replay), 0.5, []).run("playback", 1)
+        self.assertEqual(replay.inputs, 0)
+
+    def test_fixture_is_pcm16_stereo_silence(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "fixture"
+            fixture(path)
+            for title in (FIRST, SECOND):
+                with wave.open(str(path / (title + ".WAV"))) as pcm:
+                    self.assertEqual(pcm.getparams()[:4], (2, 2, 48000, 960000))
+                    self.assertEqual(pcm.readframes(960000), bytes(3840000))
+            with self.assertRaises(FileExistsError):
+                fixture(path)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--native-menu", type=Path)
+    parser.add_argument("--arm-menu", type=Path)
+    args, rest = parser.parse_known_args()
+    NATIVE_MENU = args.native_menu.resolve() if args.native_menu else None
+    ARM_MENU = args.arm_menu.resolve() if args.arm_menu else None
+    unittest.main(argv=[sys.argv[0], *rest])
