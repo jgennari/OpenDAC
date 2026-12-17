@@ -227,6 +227,13 @@ impl Usb {
         } else {
             12
         };
+        // When SD service spans multiple USB frames, an IN completion
+        // and the following SETUP may both be pending. Re-arm EP0 before
+        // consuming a new request. Do not touch an interrupted SETUP.
+        #[cfg(feature = "live-menu")]
+        if matches!(self.phase, Phase::DataIn | Phase::StatusIn) {
+            self.in_complete();
+        }
         for _ in 0..budget {
             if read(GINTSTS) & RX_READY == 0 {
                 self.in_complete();

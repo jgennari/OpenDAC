@@ -752,7 +752,7 @@ mod target {
                     if p.sent < next && !p.paused && !stopping {
                         return false;
                     }
-                    next = p.sent + 8;
+                    next = p.sent + 2;
                 }
                 self.poll_usb();
                 if !active {

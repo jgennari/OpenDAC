@@ -135,7 +135,7 @@ class Live:
         return Diagnostics(uptime, inputs, revision, flags, dac.hex() if has_dac else None)
 
     def input(self, event, detents=0):
-        code = {"rotate": 1, "select": 2, "back": 3, "play": 4, "next": 7}[event]
+        code = {"rotate": 1, "select": 2, "back": 3, "play": 4, "previous": 6, "next": 7}[event]
         payload = bytes((code,))
         if event == "rotate":
             payload += struct.pack("<i", detents)

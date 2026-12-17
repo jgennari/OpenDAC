@@ -68,7 +68,9 @@ fn clock_guard() -> bool {
         | u32::from(read(CRU + 0x14) as u16 ^ 0x0330)
         | u32::from(read(CRU + 0x18) as u16 ^ 0x0100)
         | u32::from(read(CRU + 0xa0) as u16)
-        | u32::from(read(CRU + 0xc4) as u16)
+        // The menu may hold SDMMC0 in reset after card removal. That
+        // bit is independent of the audio clocks and all other resets.
+        | (u32::from(read(CRU + 0xc4) as u16) & if cfg!(feature="live-menu"){!2}else{u32::MAX})
         | (read(CRU + 0xc0) & (1 << 4));
     mismatch == 0
 }
