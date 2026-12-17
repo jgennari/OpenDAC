@@ -39,6 +39,7 @@ done
 if [ "$feature" = live-menu ]; then
     "$py" -B board/hello/live_sd_verify.py "$elf"
     "$py" -B board/hello/live_wav_verify.py "$elf"
+    "$py" -B board/hello/live_queue_verify.py "$elf"
     "$py" -B board/hello/live_tools_verify.py "$elf"
 fi
 if [ "$feature" = live-buffer64 ]; then
