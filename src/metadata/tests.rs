@@ -122,6 +122,15 @@ fn structural_and_source_errors_are_bounded() {
     let mut invalid = bytes.clone();
     invalid[28..32].copy_from_slice(&u32::MAX.to_le_bytes());
     assert_eq!(read(&invalid, 8), Err(InfoError::InvalidRiff));
+    let bytes = b"RIFF\xff\xff\xff\xffWAVEdata\xff\xff\xff\xff";
+    let mut reader = InfoReader::new(u64::MAX);
+    let mut read_at = |offset: u64, dst: &mut [u8]| {
+        dst.copy_from_slice(&bytes[offset as usize..][..dst.len()]);
+        Ok::<_, Infallible>(dst.len())
+    };
+    assert_eq!(reader.step(&mut read_at), Ok(false));
+    assert_eq!(reader.step(&mut read_at), Err(InfoError::InvalidRiff));
+
     let missing_pad = wave(&[chunk(b"LIST", b"INFOINAM\x01\x00\x00\x00a")]);
     assert_eq!(read(&missing_pad, 8), Err(InfoError::InvalidRiff));
     let many = vec![chunk(b"JUNK", b""); MAX_CHUNKS];
@@ -278,6 +287,67 @@ fn grouping_and_play_order_survive_shuffled_insertion() {
         index.tracks().map(|t| t.id.0).collect::<Vec<_>>(),
         [10, 9, 2, 3, 4, 5, 6, 7, 8, 1]
     );
+}
+
+#[test]
+fn fallback_names_case_ties_and_maximum_track_number_keep_their_order() {
+    let mut index = Index::<8, 256>::new();
+    for (id, title, album, artist, disc, track) in [
+        (8, "echo", "", "", None, None),
+        (
+            7,
+            "Echo",
+            "Unknown Album",
+            "Unknown Artist",
+            Some(1),
+            Some(u16::MAX),
+        ),
+        (6, "Écho", "", "", Some(1), Some(0)),
+        (5, "écho", "", "", Some(2), Some(1)),
+        (4, "echo", "", "", Some(0), Some(1)),
+        (3, "Echo", "", "unknown artist", None, None),
+    ] {
+        index
+            .insert(
+                PathId(id),
+                "",
+                Tags {
+                    title,
+                    album,
+                    artist,
+                    disc,
+                    track,
+                    ..Tags::default()
+                },
+            )
+            .unwrap();
+    }
+
+    let album = Album {
+        title: "Unknown Album",
+        artist: "Unknown Artist",
+    };
+    assert_eq!(
+        index.artists().collect::<Vec<_>>(),
+        ["Unknown Artist", "unknown artist"]
+    );
+    assert_eq!(
+        index.artist_albums(album.artist).collect::<Vec<_>>(),
+        [album]
+    );
+    assert_eq!(
+        index
+            .album_tracks(album)
+            .map(|track| track.id.0)
+            .collect::<Vec<_>>(),
+        [4, 7, 8, 6, 5]
+    );
+    assert_eq!(
+        index.tracks().map(|track| track.id.0).collect::<Vec<_>>(),
+        [3, 7, 4, 8, 6, 5]
+    );
+    assert_eq!(index.track(PathId(6)).unwrap().track, None);
+    assert_eq!(index.track(PathId(7)).unwrap().track, Some(u16::MAX));
 }
 
 #[test]

@@ -3,6 +3,9 @@ use super::Tags;
 pub const MAX_CHUNKS: usize = 128;
 pub const MAX_TAG_BYTES: usize = 128;
 
+const RIFF_ORIGIN: u64 = 8;
+const _: () = assert!(MAX_CHUNKS <= u16::MAX as usize && MAX_TAG_BYTES <= u8::MAX as usize);
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InfoError<E> {
     Source(E),
@@ -143,15 +146,17 @@ enum State {
 pub struct InfoReader {
     info: WaveInfo,
     buf: [u8; MAX_TAG_BYTES],
-    file_len: u64,
-    riff_end: u64,
-    list_end: u64,
-    next_chunk: u64,
-    next_item: u64,
-    offset: u64,
-    chunks: usize,
-    needed: usize,
-    filled: usize,
+    // Offsets after the RIFF header are relative to byte 8. Even a
+    // maximum-sized RIFF then fits in u32. The initial read starts at byte 0.
+    // Before parsing RIFF, riff_end holds the available bytes after byte 8.
+    riff_end: u32,
+    list_end: u32,
+    next_chunk: u32,
+    next_item: u32,
+    offset: u32,
+    chunks: u16,
+    needed: u16,
+    filled: u16,
     state: State,
 }
 
@@ -160,10 +165,11 @@ impl InfoReader {
         Self {
             info: WaveInfo::default(),
             buf: [0; MAX_TAG_BYTES],
-            file_len,
-            riff_end: 0,
+            riff_end: file_len
+                .saturating_sub(RIFF_ORIGIN)
+                .min(u64::from(u32::MAX)) as u32,
             list_end: 0,
-            next_chunk: 12,
+            next_chunk: 4,
             next_item: 0,
             offset: 0,
             chunks: 0,
@@ -187,18 +193,22 @@ impl InfoReader {
         match self.state {
             State::Done => return Ok(true),
             State::Failed => return Err(InfoError::Failed),
-            State::Riff if self.file_len < 12 => return self.fail(InfoError::Truncated),
+            State::Riff if self.riff_end < 4 => return self.fail(InfoError::Truncated),
             _ => {}
         }
-        let dst = &mut self.buf[self.filled..self.needed];
-        let count = read_at(self.offset + self.filled as u64, dst).map_err(InfoError::Source)?;
+        let base = match self.state {
+            State::Riff => 0,
+            _ => RIFF_ORIGIN + u64::from(self.offset),
+        };
+        let dst = &mut self.buf[usize::from(self.filled)..usize::from(self.needed)];
+        let count = read_at(base + u64::from(self.filled), dst).map_err(InfoError::Source)?;
         if count > dst.len() {
             return self.fail(InfoError::InvalidReadCount);
         }
         if count == 0 {
             return self.fail(InfoError::Truncated);
         }
-        self.filled += count;
+        self.filled += count as u16;
         if self.filled < self.needed {
             return Ok(false);
         }
@@ -214,18 +224,18 @@ impl InfoReader {
         Err(error)
     }
 
-    fn schedule(&mut self, state: State, offset: u64, needed: usize) {
+    fn schedule(&mut self, state: State, offset: u32, needed: u16) {
         self.state = state;
         self.offset = offset;
         self.needed = needed;
         self.filled = 0;
     }
 
-    fn header<E>(&mut self, state: State, start: u64, end: u64) -> Result<(), InfoError<E>> {
-        if start + 8 > end {
+    fn header<E>(&mut self, state: State, start: u32, end: u32) -> Result<(), InfoError<E>> {
+        if end.saturating_sub(start) < 8 {
             return Err(InfoError::InvalidRiff);
         }
-        if self.chunks == MAX_CHUNKS {
+        if usize::from(self.chunks) == MAX_CHUNKS {
             return Err(InfoError::TooManyChunks);
         }
         self.chunks += 1;
@@ -254,10 +264,11 @@ impl InfoReader {
                 if &self.buf[..4] != b"RIFF" || &self.buf[8..12] != b"WAVE" {
                     return Err(InfoError::InvalidRiff);
                 }
-                self.riff_end = 8 + u64::from(self.chunk_size());
-                if self.riff_end > self.file_len {
+                let size = self.chunk_size();
+                if size > self.riff_end {
                     return Err(InfoError::Truncated);
                 }
+                self.riff_end = size;
                 self.top()
             }
             State::Chunk => {
@@ -268,7 +279,7 @@ impl InfoReader {
                     if size < 4 {
                         return Err(InfoError::InvalidRiff);
                     }
-                    self.list_end = start + u64::from(size);
+                    self.list_end = start + size;
                     self.schedule(State::ListType, start, 4);
                     Ok(())
                 } else {
@@ -290,14 +301,15 @@ impl InfoReader {
                 if (1..=MAX_TAG_BYTES as u32).contains(&size)
                     && let Some(field) = Field::from_id(&self.buf[..4])
                 {
-                    self.schedule(State::Value(field), start, size as usize);
+                    self.schedule(State::Value(field), start, size as u16);
                     Ok(())
                 } else {
                     self.item()
                 }
             }
             State::Value(field) => {
-                self.info.accept(field, &self.buf[..self.needed]);
+                self.info
+                    .accept(field, &self.buf[..usize::from(self.needed)]);
                 self.item()
             }
             State::Done | State::Failed => unreachable!(),
@@ -309,8 +321,13 @@ impl InfoReader {
     }
 }
 
-fn padded_end<E>(start: u64, size: u32, parent_end: u64) -> Result<u64, InfoError<E>> {
-    let end = start + u64::from(size) + u64::from(size & 1);
+fn padded_end<E>(start: u32, size: u32, parent_end: u32) -> Result<u32, InfoError<E>> {
+    let Some(end) = start
+        .checked_add(size)
+        .and_then(|end| end.checked_add(size & 1))
+    else {
+        return Err(InfoError::InvalidRiff);
+    };
     if end > parent_end {
         return Err(InfoError::InvalidRiff);
     }

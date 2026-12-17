@@ -34,7 +34,10 @@ legacy code pages and other metadata containers are outside this baseline.
 short reads. The caller determines the work behind a read, including FAT
 chain traversal and sector access. A source error can be retried. A structural
 error or scan limit leaves the caller with filename fallback. Files without
-INFO return empty tags.
+INFO return empty tags. Internally, chunk offsets after the RIFF header are
+relative to byte 8 and fit in 32 bits across the full RIFF size range.
+The callback receives absolute file offsets as before. Header and padded
+payload bounds are checked before reads are scheduled.
 
 ## Grouping and capacity
 
@@ -64,38 +67,44 @@ text bytes and rejected track 65. Platform limits depend on the configured
 slot and text capacities and on any platform-owned path storage. `PathId`
 can hold a unique volume-scoped locator or a hash of canonical path bytes.
 Callers using the hash must resolve collisions against their stored paths.
-A duplicate ID is rejected by the index. An insertion checks existing IDs
-and scans the arena for reused text, then inserts a slot into each of three
-sorted arrays. Larger configurations can therefore take longer per insert
-as the index fills.
+A duplicate ID is rejected by the index. IDs are stored separately from
+the smaller metadata records, saving four padding bytes per slot. An
+insertion checks existing IDs and scans the arena for reused text, then
+binary-searches and updates three sorted slot arrays. Ordering compares
+the stored UTF-8 bytes directly and checks UTF-8 when returning public
+strings. Duplicate checks, text scans and slot movement can still take
+longer as the index fills.
 
 ## Offline measurements
 
-Type sizes measured with Rust 1.96.0. Cortex-M3 sizes come from the
-`thumbv7m-none-eabi` compiler's layout. These figures exclude caller-owned
+Type sizes measured with Rust 1.96.0. Cortex-M3 sizes come from ELF symbols
+compiled for `thumbv7m-none-eabi`. These figures exclude caller-owned
 paths, filesystem caches, playback state and stack overhead.
 
-| Type | arm64 macOS | Cortex-M3 |
+| Type | arm64 macOS before → after | Cortex-M3 before → after |
 | --- | ---: | ---: |
-| `Index<32, 2048>` | 3,016 B | 3,016 B |
-| `Index<64, 2048>` | 3,976 B | 3,976 B |
-| `InfoReader` | 728 B | 720 B |
-| `WaveInfo` | 524 B | 524 B |
+| `Index<32, 2048>` | 3,016 → 2,888 B | 3,016 → 2,888 B |
+| `Index<64, 2048>` | 3,976 → 3,720 B | 3,976 → 3,720 B |
+| `InfoReader` | 728 → 680 B | 720 → 680 B |
+| `WaveInfo` | 524 → 524 B | 524 → 524 B |
 
-Two optimized arm64 macOS runs took 1.79–2.50 ms for 10,000 in-memory
-scans of a 4 KiB audio payload followed by three tags. Building 100 copies
-of the 64-track reference index in reverse insertion order took
-10.87–18.54 ms, including fixture formatting and sanity checks. Run the same workload with:
+Nine alternating before-and-after optimized runs on arm64 macOS gave a
+median of 14.94 → 9.82 ms for 100 builds of the 64-track reference index
+in reverse insertion order, including fixture formatting and sanity
+checks. The median for 10,000 in-memory scans of a 4 KiB PCM payload
+followed by three tags was 1.88 → 1.80 ms. The parse timing ranges
+overlapped. The timed scans skip the PCM payload and perform no SD I/O.
 
 ```sh
-cargo test --locked --offline -p echolab --release --lib metadata -- --nocapture
+cargo test --locked --offline -p echolab --release --lib \
+  metadata::tests::reference_capacity_and_host_measurement -- --nocapture --test-threads=1
 ```
 
-The earlier [linked player probe](player-size.md#ram) had 1,772 bytes between
-its BSS and the reference stack floor. A 32-slot reference index alone exceeds
-that gap. A combined link and stack measurement must account for index
-capacity, path storage, parser, playback buffers, display and Live before
-setting a Nano release limit.
+The 32-slot index and one in-flight reader together save 168 bytes on
+Cortex-M3. The [player budget probe](player-budget.md#cortex-m3-memory-and-library-capacity-5c)
+links with the revised metadata types. A full firmware link and a combined
+stack measurement must account for path storage, playback buffers, display
+and Live before setting a Nano release limit.
 
 ## Repeat boots
 

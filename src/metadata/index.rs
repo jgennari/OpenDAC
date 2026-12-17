@@ -54,7 +54,6 @@ impl Text {
 
 #[derive(Clone, Copy)]
 struct Entry {
-    id: PathId,
     title: Text,
     artist: Text,
     album: Text,
@@ -65,7 +64,6 @@ struct Entry {
 
 impl Entry {
     const EMPTY: Self = Self {
-        id: PathId(0),
         title: Text::EMPTY,
         artist: Text::EMPTY,
         album: Text::EMPTY,
@@ -78,6 +76,8 @@ impl Entry {
 /// Fixed-capacity storage with interned strings and three sorted slot arrays.
 /// Both capacities must fit a u16. Insertion maintains all browse orders.
 pub struct Index<const TRACKS: usize, const TEXT_BYTES: usize> {
+    // Separate 8-byte IDs from 12-byte entries to avoid per-entry padding.
+    ids: [PathId; TRACKS],
     entries: [Entry; TRACKS],
     by_title: [u16; TRACKS],
     by_album: [u16; TRACKS],
@@ -91,6 +91,7 @@ impl<const TRACKS: usize, const TEXT_BYTES: usize> Index<TRACKS, TEXT_BYTES> {
     pub const fn new() -> Self {
         assert!(TRACKS <= u16::MAX as usize && TEXT_BYTES <= u16::MAX as usize);
         Self {
+            ids: [PathId(0); TRACKS],
             entries: [Entry::EMPTY; TRACKS],
             by_title: [0; TRACKS],
             by_album: [0; TRACKS],
@@ -119,10 +120,7 @@ impl<const TRACKS: usize, const TEXT_BYTES: usize> Index<TRACKS, TEXT_BYTES> {
     }
 
     pub fn insert(&mut self, id: PathId, filename: &str, tags: Tags<'_>) -> Result<(), IndexError> {
-        if self.entries[..self.len()]
-            .iter()
-            .any(|entry| entry.id == id)
-        {
+        if self.ids[..self.len()].contains(&id) {
             return Err(IndexError::DuplicatePath);
         }
         let slot = self.len();
@@ -130,22 +128,22 @@ impl<const TRACKS: usize, const TEXT_BYTES: usize> Index<TRACKS, TEXT_BYTES> {
             return Err(IndexError::Full);
         }
         let checkpoint = self.text_used;
-        match self.make_entry(id, filename, tags) {
+        match self.make_entry(filename, tags) {
             Ok(entry) => self.entries[slot] = entry,
             Err(error) => {
                 self.text_used = checkpoint;
                 return Err(error);
             }
         }
-        let new = self.at(slot as u16);
+        self.ids[slot] = id;
+        let new = slot as u16;
         let title_pos =
-            self.by_title[..slot].partition_point(|&old| title_order(self.at(old), new).is_lt());
+            self.by_title[..slot].partition_point(|&old| self.title_order(old, new).is_lt());
         let album_pos =
-            self.by_album[..slot].partition_point(|&old| album_order(self.at(old), new).is_lt());
+            self.by_album[..slot].partition_point(|&old| self.album_order(old, new).is_lt());
         let artist_pos = self.by_artist[..slot].partition_point(|&old| {
-            let old = self.at(old);
-            name_order(old.album.artist, new.album.artist)
-                .then_with(|| album_order(old, new))
+            name_order(self.album_artist(old), self.album_artist(new))
+                .then_with(|| self.album_order(old, new))
                 .is_lt()
         });
         insert_slot(&mut self.by_title, title_pos, slot);
@@ -156,9 +154,7 @@ impl<const TRACKS: usize, const TEXT_BYTES: usize> Index<TRACKS, TEXT_BYTES> {
     }
 
     pub fn track(&self, id: PathId) -> Option<Track<'_>> {
-        let slot = self.entries[..self.len()]
-            .iter()
-            .position(|entry| entry.id == id)?;
+        let slot = self.ids[..self.len()].iter().position(|&old| old == id)?;
         Some(self.at(slot as u16))
     }
 
@@ -169,52 +165,45 @@ impl<const TRACKS: usize, const TEXT_BYTES: usize> Index<TRACKS, TEXT_BYTES> {
     }
 
     pub fn artists(&self) -> impl Iterator<Item = &str> + '_ {
-        distinct(
-            self.by_artist[..self.len()]
-                .iter()
-                .map(|&slot| self.at(slot).album.artist),
-        )
+        let slots = &self.by_artist[..self.len()];
+        distinct(slots.iter().map(|&slot| self.album_artist(slot))).map(checked_text)
     }
 
     pub fn albums(&self) -> impl Iterator<Item = Album<'_>> + '_ {
-        distinct(
-            self.by_album[..self.len()]
-                .iter()
-                .map(|&slot| self.at(slot).album),
-        )
+        self.albums_in(&self.by_album[..self.len()])
     }
 
     pub fn artist_albums<'a>(&'a self, artist: &str) -> impl Iterator<Item = Album<'a>> + 'a {
         let slots = &self.by_artist[..self.len()];
+        let artist = artist.as_bytes();
         let start =
-            slots.partition_point(|&slot| name_order(self.at(slot).album.artist, artist).is_lt());
-        let count = slots[start..].partition_point(|&slot| self.at(slot).album.artist == artist);
-        distinct(
-            slots[start..start + count]
-                .iter()
-                .map(|&slot| self.at(slot).album),
-        )
+            slots.partition_point(|&slot| name_order(self.album_artist(slot), artist).is_lt());
+        let count = slots[start..].partition_point(|&slot| self.album_artist(slot) == artist);
+        self.albums_in(&slots[start..start + count])
     }
 
     pub fn album_tracks<'a>(&'a self, album: Album<'_>) -> impl Iterator<Item = Track<'a>> + 'a {
         let slots = &self.by_album[..self.len()];
+        let key = (album.title.as_bytes(), album.artist.as_bytes());
         let start =
-            slots.partition_point(|&slot| album_name_order(self.at(slot).album, album).is_lt());
-        let count = slots[start..].partition_point(|&slot| self.at(slot).album == album);
+            slots.partition_point(|&slot| album_name_order(self.album_key(slot), key).is_lt());
+        let count = slots[start..].partition_point(|&slot| self.album_key(slot) == key);
         slots[start..start + count]
             .iter()
             .map(|&slot| self.at(slot))
     }
 
-    fn make_entry(
-        &mut self,
-        id: PathId,
-        filename: &str,
-        tags: Tags<'_>,
-    ) -> Result<Entry, IndexError> {
+    fn albums_in<'a>(&'a self, slots: &'a [u16]) -> impl Iterator<Item = Album<'a>> + 'a {
+        distinct(slots.iter().map(|&slot| self.album_key(slot))).map(|(title, artist)| Album {
+            title: checked_text(title),
+            artist: checked_text(artist),
+        })
+    }
+
+    fn make_entry(&mut self, filename: &str, tags: Tags<'_>) -> Result<Entry, IndexError> {
+        let title = tags.title.trim();
         Ok(Entry {
-            id,
-            title: self.intern(fallback(tags.title.trim(), filename))?,
+            title: self.intern(if title.is_empty() { filename } else { title })?,
             artist: self.intern(tags.artist.trim())?,
             album: self.intern(tags.album.trim())?,
             album_artist: self.intern(tags.album_artist.trim())?,
@@ -251,29 +240,79 @@ impl<const TRACKS: usize, const TEXT_BYTES: usize> Index<TRACKS, TEXT_BYTES> {
         Ok(Text(start as u16))
     }
 
+    fn title(&self, slot: u16) -> &[u8] {
+        fallback(
+            self.bytes(self.entries[usize::from(slot)].title),
+            UNKNOWN_TRACK.as_bytes(),
+        )
+    }
+
+    fn artist(&self, slot: u16) -> &[u8] {
+        fallback(
+            self.bytes(self.entries[usize::from(slot)].artist),
+            UNKNOWN_ARTIST.as_bytes(),
+        )
+    }
+
+    fn album_artist(&self, slot: u16) -> &[u8] {
+        let artist = self.bytes(self.entries[usize::from(slot)].album_artist);
+        if artist.is_empty() {
+            self.artist(slot)
+        } else {
+            artist
+        }
+    }
+
+    fn album_key(&self, slot: u16) -> (&[u8], &[u8]) {
+        let title = self.bytes(self.entries[usize::from(slot)].album);
+        (
+            fallback(title, UNKNOWN_ALBUM.as_bytes()),
+            self.album_artist(slot),
+        )
+    }
+
+    fn title_order(&self, a: u16, b: u16) -> Ordering {
+        name_order(self.title(a), self.title(b))
+            .then_with(|| self.ids[usize::from(a)].cmp(&self.ids[usize::from(b)]))
+    }
+
+    fn album_order(&self, a: u16, b: u16) -> Ordering {
+        album_name_order(self.album_key(a), self.album_key(b))
+            .then_with(|| {
+                let a = &self.entries[usize::from(a)];
+                let b = &self.entries[usize::from(b)];
+                a.disc
+                    .max(1)
+                    .cmp(&b.disc.max(1))
+                    .then_with(|| track_number_order(a.track).cmp(&track_number_order(b.track)))
+            })
+            .then_with(|| self.title_order(a, b))
+    }
+
     fn at(&self, slot: u16) -> Track<'_> {
         let entry = &self.entries[usize::from(slot)];
-        let artist = fallback(self.resolve(entry.artist), UNKNOWN_ARTIST);
+        let (album, album_artist) = self.album_key(slot);
         Track {
-            id: entry.id,
-            title: fallback(self.resolve(entry.title), UNKNOWN_TRACK),
-            artist,
+            id: self.ids[usize::from(slot)],
+            title: checked_text(self.title(slot)),
+            artist: checked_text(self.artist(slot)),
             album: Album {
-                title: fallback(self.resolve(entry.album), UNKNOWN_ALBUM),
-                artist: fallback(self.resolve(entry.album_artist), artist),
+                title: checked_text(album),
+                artist: checked_text(album_artist),
             },
             disc: (entry.disc != 0).then_some(entry.disc),
             track: (entry.track != 0).then_some(entry.track),
         }
     }
 
-    fn resolve(&self, text: Text) -> &str {
+    // Ordering only needs UTF-8 bytes. Validate when returning a string.
+    fn bytes(&self, text: Text) -> &[u8] {
         let start = usize::from(text.0);
         if start == 0 {
-            return "";
+            return &[];
         }
         let len = u16::from_le_bytes([self.text[start - 2], self.text[start - 1]]);
-        core::str::from_utf8(&self.text[start..start + usize::from(len)]).unwrap()
+        &self.text[start..start + usize::from(len)]
     }
 }
 
@@ -283,7 +322,7 @@ impl<const TRACKS: usize, const TEXT_BYTES: usize> Default for Index<TRACKS, TEX
     }
 }
 
-fn fallback<'a>(value: &'a str, missing: &'a str) -> &'a str {
+fn fallback<'a>(value: &'a [u8], missing: &'a [u8]) -> &'a [u8] {
     if value.is_empty() { missing } else { value }
 }
 
@@ -297,29 +336,22 @@ fn distinct<T: Copy + Eq>(items: impl Iterator<Item = T>) -> impl Iterator<Item 
     items.filter(move |&value| last.replace(value) != Some(value))
 }
 
-fn name_order(a: &str, b: &str) -> Ordering {
-    a.bytes()
+fn checked_text(bytes: &[u8]) -> &str {
+    core::str::from_utf8(bytes).unwrap()
+}
+
+fn name_order(a: &[u8], b: &[u8]) -> Ordering {
+    a.iter()
         .map(|byte| byte.to_ascii_lowercase())
-        .cmp(b.bytes().map(|byte| byte.to_ascii_lowercase()))
+        .cmp(b.iter().map(|byte| byte.to_ascii_lowercase()))
         .then_with(|| a.cmp(b))
 }
 
-fn title_order(a: Track<'_>, b: Track<'_>) -> Ordering {
-    name_order(a.title, b.title).then_with(|| a.id.cmp(&b.id))
+fn album_name_order(a: (&[u8], &[u8]), b: (&[u8], &[u8])) -> Ordering {
+    name_order(a.0, b.0).then_with(|| name_order(a.1, b.1))
 }
 
-fn album_name_order(a: Album<'_>, b: Album<'_>) -> Ordering {
-    name_order(a.title, b.title).then_with(|| name_order(a.artist, b.artist))
-}
-
-fn album_order(a: Track<'_>, b: Track<'_>) -> Ordering {
-    album_name_order(a.album, b.album)
-        .then_with(|| a.disc.unwrap_or(1).cmp(&b.disc.unwrap_or(1)))
-        .then_with(|| {
-            a.track
-                .unwrap_or(u16::MAX)
-                .cmp(&b.track.unwrap_or(u16::MAX))
-        })
-        .then_with(|| a.track.is_none().cmp(&b.track.is_none()))
-        .then_with(|| title_order(a, b))
+fn track_number_order(number: u16) -> u16 {
+    // Move the missing sentinel (0) after all real track numbers.
+    number.wrapping_sub(1)
 }
