@@ -21,6 +21,9 @@ case "${1:-}" in
 esac
 export CARGO_TARGET_DIR="$target"
 cargo build --offline --locked --release -p echolab-board --bin menu --no-default-features --features "$features"
-cargo build --offline --locked --release -p echolab-board --bin menu --no-default-features --features "$features" --target thumbv7m-none-eabi
+# Fit the shared renderer in the legacy 16 KiB image.
+cargo build --offline --locked --release -p echolab-board --bin menu --no-default-features \
+    --features "$features" --target thumbv7m-none-eabi \
+    --config 'profile.release.package.echolab.opt-level="z"'
 "${PYTHON:-python3}" -B board/menu/verify.py \
     "$target/thumbv7m-none-eabi/release/menu" "$target/release/menu" "$@"

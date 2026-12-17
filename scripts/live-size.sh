@@ -17,7 +17,14 @@ if [ "${1:-}" = --buffer ]; then export CARGO_PROFILE_RELEASE_OPT_LEVEL=3; fi
 py=${PYTHON:-target/board-venv/bin/python}
 cargo build --offline --locked --release -p echolab-board --bin hello --features rxproof
 cargo build --offline --locked --release -p echolab-board --bin menu --features "$feature"
-cargo build --offline --locked --release -p echolab-board --bin menu --features "$feature" --target thumbv7m-none-eabi
+if [ "$feature" = live-menu ]; then
+    # Apply the RX64 Home size setting to the shared crate's package override too.
+    cargo build --offline --locked --release -p echolab-board --bin menu --features "$feature" \
+        --target thumbv7m-none-eabi --config 'profile.release.package.echolab.opt-level="z"'
+else
+    cargo build --offline --locked --release -p echolab-board --bin menu --features "$feature" \
+        --target thumbv7m-none-eabi
+fi
 elf="$CARGO_TARGET_DIR/thumbv7m-none-eabi/release/menu"
 host="$CARGO_TARGET_DIR/release"
 if [ "$feature" = live-dma64 ]; then
