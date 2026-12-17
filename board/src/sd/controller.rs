@@ -1,0 +1,435 @@
+//! Polled RKNanoD SDMMC0 host for the Echo Nano removable slot.
+
+use super::{Command, Data, Error, Host, Limits, Phase, Response};
+use crate::registers::GPIO0_BASE;
+use core::task::Poll;
+
+const SD: u32 = 0x6002_0000;
+const CRU: u32 = 0x4018_0000;
+const GRF: u32 = 0x5001_0000;
+const CLOCK_SELECT: u32 = CRU + 0x30;
+const CARD_GATE: u32 = CRU + 0x84;
+const BUS_GATE: u32 = CRU + 0x98;
+const GPIO_GATE: u32 = CRU + 0xa4;
+const RESET: u32 = CRU + 0xc4;
+const GPIO_DIR: u32 = GPIO0_BASE + 0x04;
+const GPIO_INTEN: u32 = GPIO0_BASE + 0x30;
+const GPIO_INTMASK: u32 = GPIO0_BASE + 0x34;
+const GPIO_EDGE: u32 = GPIO0_BASE + 0x38;
+const GPIO_POLARITY: u32 = GPIO0_BASE + 0x3c;
+const GPIO_RAW: u32 = GPIO0_BASE + 0x44;
+const GPIO_DEBOUNCE: u32 = GPIO0_BASE + 0x48;
+const GPIO_EOI: u32 = GPIO0_BASE + 0x4c;
+const GPIO_LEVEL: u32 = GPIO0_BASE + 0x50;
+const DETECT: u32 = 1 << 11;
+
+const CTRL: u32 = SD;
+const PWREN: u32 = SD + 0x04;
+const CLKDIV: u32 = SD + 0x08;
+const CLKENA: u32 = SD + 0x10;
+const TMOUT: u32 = SD + 0x14;
+const CTYPE: u32 = SD + 0x18;
+const BLKSIZ: u32 = SD + 0x1c;
+const BYTCNT: u32 = SD + 0x20;
+const INTMASK: u32 = SD + 0x24;
+const CMDARG: u32 = SD + 0x28;
+const CMD: u32 = SD + 0x2c;
+const RESP0: u32 = SD + 0x30;
+const RINTSTS: u32 = SD + 0x44;
+const STATUS: u32 = SD + 0x48;
+const FIFOTH: u32 = SD + 0x4c;
+const FIFO: u32 = SD + 0x200;
+
+const START: u32 = 1 << 31;
+const UPDATE_CLOCK: u32 = 0x8020_2000;
+const RESET_ALL: u32 = 7;
+const RAW_CLEAR: u32 = 0xffff;
+const COMMAND_DONE: u32 = 1 << 2;
+const TRANSFER_OVER: u32 = 1 << 3;
+const RX_REQUEST: u32 = 1 << 5;
+const FAULTS: u32 = 0xbfc2;
+const FIFO_EMPTY: u32 = 1 << 2;
+const DATA_BUSY: u32 = 1 << 9;
+const DATA_FSM_BUSY: u32 = 1 << 10;
+const CLOCK_UPDATE_US: u32 = 5_000;
+const COMMAND_US: u32 = 20_000;
+const DATA_US: u32 = 100_000;
+const IDLE_US: u32 = 100_000;
+const RETRY_US: u32 = 10_000;
+const POWER_UP_US: u32 = 1_100_000;
+const SETUP_POLLS: u32 = 1_000_000;
+
+/// Pair with the controller's elapsed-time checks. Poll counts provide a
+/// second bound if the adapter's timer stops advancing.
+pub const NATIVE_LIMITS: Limits = Limits {
+    polls: 1_000_000,
+    attempts: 112,
+};
+
+/// Platform adapter for aligned, ordered 32-bit accesses. The menu must own
+/// SDMMC0 and GPIO0.11 exclusively and serialize GPIO0 register RMW with any
+/// other GPIO0 users. Controller 1 and interrupt delivery are left alone.
+pub trait Registers {
+    fn read32(&mut self, address: u32) -> u32;
+    fn write32(&mut self, address: u32, value: u32);
+
+    /// Wrapping, free-running microseconds. Must advance during synchronous
+    /// waits and remain monotonic across CPU clock changes and interrupt work.
+    fn now_us(&mut self) -> u32;
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Request {
+    Idle,
+    Response(Command),
+    Read(u16),
+}
+
+/// Exclusive SDMMC0 session. Call prepare before initializing a Card and
+/// power_off when leaving Music or before handing off the machine.
+pub struct Controller<R> {
+    regs: R,
+    powered: bool,
+    present: bool,
+    request: Request,
+    command_at: u32,
+    busy_at: Option<u32>,
+    power_up_at: Option<u32>,
+    retry_at: Option<u32>,
+}
+
+impl<R: Registers> Controller<R> {
+    pub const fn new(regs: R) -> Self {
+        Self {
+            regs,
+            powered: false,
+            present: false,
+            request: Request::Idle,
+            command_at: 0,
+            busy_at: None,
+            power_up_at: None,
+            retry_at: None,
+        }
+    }
+
+    /// Configure detect and power, then establish a 400 kHz one-bit clock.
+    /// A missing card returns before accessing the SDMMC register bank.
+    pub fn prepare(&mut self) -> Result<(), Error> {
+        self.power_off();
+        self.configure_detect();
+        if !self.present() {
+            return Err(Error::Removed);
+        }
+
+        self.regs.write32(BUS_GATE, 1 << 27);
+        self.regs.write32(CARD_GATE, 1 << 24);
+        // 24 MHz crystal / 3. Neither the PLL nor other CLKSEL7 fields change.
+        self.regs.write32(CLOCK_SELECT, 0x009f_0082);
+        self.powered = true;
+
+        let result = self.prepare_powered();
+        if result.is_err() {
+            self.power_off();
+        }
+        result
+    }
+
+    fn configure_detect(&mut self) {
+        self.regs.write32(GPIO_GATE, 1 << 20);
+        self.regs.write32(GRF + 0x04, 0x00c0_0000);
+        self.gpio_bit(GPIO_DIR, false);
+        self.gpio_bit(GPIO_INTMASK, true);
+        self.gpio_bit(GPIO_INTEN, false);
+        self.gpio_bit(GPIO_EDGE, true);
+        self.gpio_bit(GPIO_POLARITY, true);
+        self.gpio_bit(GPIO_DEBOUNCE, false);
+        self.regs.write32(GPIO_EOI, DETECT);
+        self.gpio_bit(GPIO_INTEN, true);
+        self.present = true;
+    }
+
+    fn gpio_bit(&mut self, address: u32, set: bool) {
+        let value = self.regs.read32(address) & !DETECT;
+        self.regs
+            .write32(address, value | if set { DETECT } else { 0 });
+    }
+
+    fn prepare_powered(&mut self) -> Result<(), Error> {
+        // Stop inherited controller state before touching card power or mux.
+        self.regs.write32(RESET, 0x0002_0002);
+        self.delay(10)?;
+        self.regs.write32(RESET, 0x0002_0000);
+        self.regs.write32(INTMASK, 0);
+        self.regs.write32(PWREN, 0);
+        self.regs.write32(CTRL, RESET_ALL);
+        self.wait_clear(CTRL, RESET_ALL)?;
+        self.regs.write32(RINTSTS, RAW_CLEAR);
+        self.regs.write32(CTYPE, 0);
+        self.regs.write32(TMOUT, 0xffff_ff40);
+        self.regs.write32(FIFOTH, 0x300f_0010);
+        self.delay(20_000)?;
+
+        self.regs.write32(GRF + 0x20, 0xfc00_5400);
+        self.regs.write32(GRF + 0x24, 0x003f_0015);
+        self.regs.write32(PWREN, 1);
+        self.delay(20_000)?;
+        // 8 MHz / (2 * 10).
+        self.set_clock(10)
+    }
+
+    /// Invalidates the session, removes the controller power request and
+    /// holds SDMMC0 in reset. It never issues a card command.
+    pub fn power_off(&mut self) {
+        self.present = false;
+        self.request = Request::Idle;
+        self.busy_at = None;
+        self.power_up_at = None;
+        self.retry_at = None;
+        if self.powered {
+            // PWREN may be inaccessible if preparation failed in reset.
+            // Releasing reset before the explicit off write is safe: reset
+            // has already cleared inherited transaction and power state.
+            self.regs.write32(RESET, 0x0002_0000);
+            self.regs.write32(INTMASK, 0);
+            self.regs.write32(PWREN, 0);
+            self.regs.write32(RESET, 0x0002_0002);
+            self.regs.write32(CARD_GATE, 0x0100_0100);
+            self.powered = false;
+        }
+    }
+
+    fn delay(&mut self, us: u32) -> Result<(), Error> {
+        let start = self.regs.now_us();
+        for _ in 0..SETUP_POLLS {
+            self.check_present()?;
+            if self.regs.now_us().wrapping_sub(start) >= us {
+                return Ok(());
+            }
+        }
+        Err(Error::Timeout(Phase::Idle))
+    }
+
+    fn wait_clear(&mut self, address: u32, mask: u32) -> Result<(), Error> {
+        let start = self.regs.now_us();
+        for _ in 0..SETUP_POLLS {
+            self.check_present()?;
+            if self.regs.read32(address) & mask == 0 {
+                return Ok(());
+            }
+            if self.regs.now_us().wrapping_sub(start) >= CLOCK_UPDATE_US {
+                break;
+            }
+        }
+        Err(Error::Timeout(Phase::Idle))
+    }
+
+    fn update_clock(&mut self) -> Result<(), Error> {
+        self.check_present()?;
+        self.regs.write32(CMD, UPDATE_CLOCK);
+        self.wait_clear(CMD, START)?;
+        self.raw()?;
+        Ok(())
+    }
+
+    fn set_clock(&mut self, divider: u32) -> Result<(), Error> {
+        self.regs.write32(CLKENA, 0);
+        self.update_clock()?;
+        self.regs.write32(CLKDIV, divider);
+        self.update_clock()?;
+        self.regs.write32(CLKENA, 1);
+        self.update_clock()
+    }
+
+    fn check_present(&mut self) -> Result<(), Error> {
+        if self.present() {
+            Ok(())
+        } else {
+            Err(Error::Removed)
+        }
+    }
+
+    fn raw(&mut self) -> Result<u32, Error> {
+        let raw = self.regs.read32(RINTSTS);
+        let faults = raw & FAULTS;
+        if faults != 0 {
+            return Err(Error::Controller(faults));
+        }
+        Ok(raw)
+    }
+
+    fn check_ready(&self) -> Result<(), Error> {
+        if self.powered && self.present {
+            Ok(())
+        } else {
+            Err(Error::Invalidated)
+        }
+    }
+
+    fn idle_status(&mut self) -> Result<bool, Error> {
+        let status = self.regs.read32(STATUS);
+        if self.regs.read32(CMD) & START != 0 || status & (DATA_BUSY | DATA_FSM_BUSY) != 0 {
+            return Ok(false);
+        }
+        if status & FIFO_EMPTY == 0 {
+            return Err(Error::BadLength);
+        }
+        Ok(true)
+    }
+}
+
+impl<R: Registers> Host for Controller<R> {
+    fn present(&mut self) -> bool {
+        if self.present {
+            let level = self.regs.read32(GPIO_LEVEL);
+            let raw = self.regs.read32(GPIO_RAW);
+            self.present = (level | raw) & DETECT == 0;
+        }
+        self.present
+    }
+
+    fn poll_idle(&mut self) -> Result<Poll<()>, Error> {
+        self.check_ready()?;
+        if self.request != Request::Idle {
+            return Err(Error::Invalidated);
+        }
+        self.raw()?;
+        let now = self.regs.now_us();
+        if let Some(at) = self.retry_at {
+            if self
+                .power_up_at
+                .is_some_and(|start| now.wrapping_sub(start) >= POWER_UP_US)
+            {
+                return Err(Error::Timeout(Phase::PowerUp));
+            }
+            if now.wrapping_sub(at) < RETRY_US {
+                return Ok(Poll::Pending);
+            }
+            self.retry_at = None;
+        }
+        if self.idle_status()? {
+            self.busy_at = None;
+            return Ok(Poll::Ready(()));
+        }
+        let at = *self.busy_at.get_or_insert(now);
+        if now.wrapping_sub(at) >= IDLE_US {
+            return Err(Error::Timeout(Phase::Idle));
+        }
+        Ok(Poll::Pending)
+    }
+
+    fn start(&mut self, command: Command) -> Result<(), Error> {
+        self.check_ready()?;
+        self.check_present()?;
+        if self.request != Request::Idle || !self.idle_status()? {
+            return Err(Error::Invalidated);
+        }
+        self.raw()?;
+        // Clear just completion and FIFO-service events. A racing fault
+        // stays visible to poll_response, including hardware lock errors.
+        self.regs
+            .write32(RINTSTS, COMMAND_DONE | TRANSFER_OVER | RX_REQUEST);
+        if let Some(bytes) = command.read_bytes() {
+            self.regs.write32(BLKSIZ, u32::from(bytes));
+            self.regs.write32(BYTCNT, u32::from(bytes));
+        }
+        self.command_at = self.regs.now_us();
+        if command == Command::OperatingCondition {
+            self.power_up_at.get_or_insert(self.command_at);
+        }
+        self.regs.write32(CMDARG, command.argument());
+        self.regs.write32(CMD, command.word());
+        self.request = Request::Response(command);
+        Ok(())
+    }
+
+    fn poll_response(&mut self) -> Result<Poll<Response>, Error> {
+        let Request::Response(command) = self.request else {
+            return Err(Error::Invalidated);
+        };
+        let accepted = self.regs.read32(CMD) & START == 0;
+        let raw = self.raw()?;
+        if self.regs.now_us().wrapping_sub(self.command_at) >= COMMAND_US {
+            return Err(Error::Timeout(Phase::Response));
+        }
+        if !accepted || raw & COMMAND_DONE == 0 {
+            return Ok(Poll::Pending);
+        }
+        let response = match command {
+            Command::Idle => Response::NoResponse,
+            Command::AllSendCid | Command::SendCsd(_) => {
+                Response::Long(core::array::from_fn(|i| {
+                    self.regs.read32(RESP0 + 4 * i as u32)
+                }))
+            }
+            _ => Response::Short(self.regs.read32(RESP0)),
+        };
+        self.raw()?;
+        self.regs.write32(RINTSTS, COMMAND_DONE);
+        if command == Command::OperatingCondition {
+            if matches!(response, Response::Short(ocr) if ocr & super::POWER_UP == 0) {
+                self.retry_at = Some(self.regs.now_us());
+            } else {
+                self.power_up_at = None;
+            }
+        }
+        self.request = if command.read_bytes().is_some() {
+            Request::Read(0)
+        } else {
+            Request::Idle
+        };
+        Ok(Poll::Ready(response))
+    }
+
+    fn poll_data(&mut self) -> Result<Poll<Data>, Error> {
+        let Request::Read(words) = self.request else {
+            return Err(Error::Invalidated);
+        };
+        let status = self.regs.read32(STATUS);
+        let raw = self.raw()?;
+        if self.regs.now_us().wrapping_sub(self.command_at) >= DATA_US {
+            return Err(Error::Timeout(Phase::Data));
+        }
+        if status & FIFO_EMPTY == 0 {
+            if words == 128 {
+                return Err(Error::BadLength);
+            }
+            let word = self.regs.read32(FIFO);
+            self.raw()?;
+            self.request = Request::Read(words + 1);
+            return Ok(Poll::Ready(Data::Word(word)));
+        }
+        if raw & TRANSFER_OVER != 0 {
+            // DTO can cross the register interface after the first STATUS
+            // sample. Re-sample the FIFO before judging length or completion.
+            let final_status = self.regs.read32(STATUS);
+            if final_status & FIFO_EMPTY == 0 || final_status & DATA_FSM_BUSY != 0 {
+                return Ok(Poll::Pending);
+            }
+            self.raw()?;
+            if words != 128 {
+                return Err(Error::BadLength);
+            }
+            self.regs.write32(RINTSTS, TRANSFER_OVER | RX_REQUEST);
+            self.raw()?;
+            self.request = Request::Idle;
+            return Ok(Poll::Ready(Data::Complete));
+        }
+        Ok(Poll::Pending)
+    }
+
+    fn finish_init(&mut self) -> Result<(), Error> {
+        self.check_present()?;
+        if !self.idle_status()? {
+            return Err(Error::Timeout(Phase::Idle));
+        }
+        // 8 MHz / 2. Keep one-bit, default-speed signaling.
+        self.set_clock(1)
+    }
+
+    fn abort(&mut self) {
+        self.power_off();
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,194 @@
+use super::*;
+use crate::fat::BlockDevice;
+use crate::sd::OwnedCard;
+extern crate std;
+use std::vec::Vec;
+
+#[derive(Default)]
+struct Fake {
+    writes: Vec<(u32, u32)>,
+    now: u32,
+    absent: bool,
+    detect_edge: bool,
+    stuck: bool,
+    accepted: u32,
+    raw: u32,
+    resp: [u32; 4],
+    words: u32,
+    length: u32,
+    fault: u32,
+    tries: u32,
+}
+
+impl Registers for Fake {
+    fn read32(&mut self, addr: u32) -> u32 {
+        match addr {
+            GPIO_LEVEL if self.absent => DETECT,
+            GPIO_RAW if self.detect_edge => DETECT,
+            CMD => self.accepted,
+            RINTSTS => self.raw,
+            STATUS if self.words == self.length => FIFO_EMPTY,
+            FIFO => {
+                assert!(self.words < self.length);
+                let word = self.words;
+                self.words += 1;
+                if self.words == self.length {
+                    self.raw |= self.fault;
+                }
+                word
+            }
+            reg if (RESP0..RESP0 + 16).contains(&reg) => self.resp[((reg - RESP0) / 4) as usize],
+            _ => 0,
+        }
+    }
+
+    fn write32(&mut self, addr: u32, value: u32) {
+        self.writes.push((addr, value));
+        match addr {
+            GPIO_EOI => self.detect_edge = false,
+            RINTSTS => self.raw &= !value,
+            CMD if self.stuck => self.accepted = value,
+            CMD if value != UPDATE_CLOCK => {
+                self.raw |= COMMAND_DONE;
+                self.resp = match value & 63 {
+                    0 => [0; 4],
+                    8 => [0x1aa, 0, 0, 0],
+                    55 => [1 << 5, 0, 0, 0],
+                    41 => {
+                        self.tries += 1;
+                        [
+                            if self.tries == 1 {
+                                0x00ff_8000
+                            } else {
+                                0xc0ff_8000
+                            },
+                            0,
+                            0,
+                            0,
+                        ]
+                    }
+                    2 => [1, 2, 3, 4],
+                    3 => [0xabcd_0000, 0, 0, 0],
+                    9 => [0, 0x2345_0000, 0x5b59_0001, 0x400e_0000],
+                    7 | 13 => [0x900, 0, 0, 0],
+                    17 => {
+                        self.words = 0;
+                        self.raw |= TRANSFER_OVER;
+                        [0x900, 0, 0, 0]
+                    }
+                    _ => panic!("unexpected command {value:#x}"),
+                };
+            }
+            _ => {}
+        }
+    }
+
+    fn now_us(&mut self) -> u32 {
+        self.now = self.now.wrapping_add(100);
+        self.now
+    }
+}
+
+fn ready(length: u32, fault: u32) -> OwnedCard<Controller<Fake>> {
+    let mut ctl = Controller::new(Fake {
+        now: u32::MAX - 20_000,
+        length,
+        words: length,
+        fault,
+        ..Fake::default()
+    });
+    ctl.prepare().unwrap();
+    OwnedCard::init_owned(ctl, NATIVE_LIMITS)
+        .map_err(|(err, _)| err)
+        .unwrap()
+}
+
+#[test]
+fn drains_a_full_sector_even_with_early_dto() {
+    let mut card = ready(128, 0);
+    let mut out = [0xff; 512];
+    card.read_sector(123, &mut out).unwrap();
+    for (i, bytes) in out.chunks_exact(4).enumerate() {
+        assert_eq!(bytes, (i as u32).to_le_bytes());
+    }
+    let mut ctl = card.into_host();
+    assert_eq!(ctl.regs.tries, 2);
+    assert_eq!(
+        ctl.regs
+            .writes
+            .iter()
+            .filter(|(addr, _)| *addr == CLKDIV)
+            .map(|(_, v)| *v)
+            .collect::<Vec<_>>(),
+        [10, 1],
+    );
+    assert!(ctl.regs.writes.windows(4).any(|w| {
+        w == [
+            (BLKSIZ, 512),
+            (BYTCNT, 512),
+            (CMDARG, 123),
+            (CMD, 0xa000_2351),
+        ]
+    }));
+    assert!(!ctl.regs.writes.iter().any(|(addr, _)| *addr == FIFO));
+    ctl.power_off();
+    assert!(ctl.regs.writes.ends_with(&[
+        (INTMASK, 0),
+        (PWREN, 0),
+        (RESET, 0x0002_0002),
+        (CARD_GATE, 0x0100_0100),
+    ]));
+}
+
+#[test]
+fn absence_skips_sd_bank_and_stuck_update_is_bounded() {
+    let mut absent = Controller::new(Fake {
+        absent: true,
+        ..Fake::default()
+    });
+    assert_eq!(absent.prepare(), Err(Error::Removed));
+    assert!(
+        !absent
+            .regs
+            .writes
+            .iter()
+            .any(|(addr, _)| (SD..=FIFO).contains(addr))
+    );
+    let mut stuck = Controller::new(Fake {
+        stuck: true,
+        ..Fake::default()
+    });
+    assert_eq!(stuck.prepare(), Err(Error::Timeout(Phase::Idle)));
+    assert!(!stuck.powered);
+}
+
+#[test]
+fn latched_removal_and_bad_transfers_invalidate() {
+    for (len, fault, wanted) in [
+        (127, 0, Error::BadLength),
+        (129, 0, Error::BadLength),
+        (128, 1 << 7, Error::Controller(1 << 7)),
+    ] {
+        let mut card = ready(len, fault);
+        let mut out = [0xff; 512];
+        assert_eq!(card.read_sector(0, &mut out), Err(wanted));
+        assert_eq!(out, [0xff; 512]);
+        assert_eq!(card.sectors(), 0);
+        assert!(!card.into_host().powered);
+    }
+    let mut card = ready(128, 0);
+    card.host.regs.detect_edge = true;
+    assert_eq!(card.check_media(), Err(Error::Removed));
+    assert!(!card.into_host().powered);
+}
+
+#[test]
+fn faults_outrank_completion_and_acceptance_is_separate() {
+    let mut ctl = Controller::new(Fake::default());
+    ctl.prepare().unwrap();
+    ctl.start(Command::Idle).unwrap();
+    ctl.regs.accepted = START;
+    assert_eq!(ctl.poll_response(), Ok(Poll::Pending));
+    ctl.regs.raw |= 1 << 12;
+    assert_eq!(ctl.poll_response(), Err(Error::Controller(1 << 12)));
+}

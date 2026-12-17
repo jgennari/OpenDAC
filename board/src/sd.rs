@@ -1,5 +1,8 @@
 //! Native SD memory, one 512-byte read at a time. See docs/sd.md.
-//! The host boundary has no register access or media write operation.
+
+mod controller;
+
+pub use controller::{Controller, NATIVE_LIMITS, Registers};
 
 use crate::fat::BlockDevice;
 use core::task::Poll;
@@ -119,8 +122,36 @@ pub trait Host {
     fn poll_response(&mut self) -> Result<Poll<Response>, Error>;
     /// Drain even the tail below the receive watermark before reporting Complete.
     fn poll_data(&mut self) -> Result<Poll<Data>, Error>;
+    /// Apply host-side transfer settings after the card enters transfer state.
+    fn finish_init(&mut self) -> Result<(), Error> {
+        Ok(())
+    }
     /// Discard local transaction state on failure. No further card commands.
     fn abort(&mut self);
+}
+
+impl<H: Host + ?Sized> Host for &mut H {
+    fn present(&mut self) -> bool {
+        (**self).present()
+    }
+    fn poll_idle(&mut self) -> Result<Poll<()>, Error> {
+        (**self).poll_idle()
+    }
+    fn start(&mut self, command: Command) -> Result<(), Error> {
+        (**self).start(command)
+    }
+    fn poll_response(&mut self) -> Result<Poll<Response>, Error> {
+        (**self).poll_response()
+    }
+    fn poll_data(&mut self) -> Result<Poll<Data>, Error> {
+        (**self).poll_data()
+    }
+    fn finish_init(&mut self) -> Result<(), Error> {
+        (**self).finish_init()
+    }
+    fn abort(&mut self) {
+        (**self).abort();
+    }
 }
 
 /// Iteration budgets, independent of any timer or assumed CPU speed.
@@ -134,15 +165,24 @@ pub struct Limits {
 
 /// Only published after selection and transfer-state verification. After a
 /// transport failure, drop the card and prepare the host again before opening.
-pub struct Card<'a, H> {
-    host: &'a mut H,
+pub struct OwnedCard<H> {
+    host: H,
     sectors: u64,
     polls: u32,
 }
 
-impl<'a, H: Host> Card<'a, H> {
+pub type Card<'a, H> = OwnedCard<&'a mut H>;
+
+impl<'a, H: Host> OwnedCard<&'a mut H> {
     /// Requires a prepared native one-bit host at identification speed.
     pub fn init(host: &'a mut H, limits: Limits) -> Result<Self, Error> {
+        Self::init_owned(host, limits).map_err(|(error, _)| error)
+    }
+}
+
+impl<H: Host> OwnedCard<H> {
+    /// Takes a prepared host. A failed initialization returns the aborted host.
+    pub fn init_owned(host: H, limits: Limits) -> Result<Self, (Error, H)> {
         let mut card = Self {
             host,
             sectors: 0,
@@ -155,9 +195,14 @@ impl<'a, H: Host> Card<'a, H> {
             }
             Err(error) => {
                 card.host.abort();
-                Err(error)
+                Err((error, card.host))
             }
         }
+    }
+
+    /// End this handle and recover the host, for example to power the slot off.
+    pub fn into_host(self) -> H {
+        self.host
     }
 
     fn ensure_present(&mut self) -> Result<(), Error> {
@@ -180,7 +225,7 @@ impl<'a, H: Host> Card<'a, H> {
     ) -> Result<T, Error> {
         for _ in 0..self.polls {
             self.ensure_present()?;
-            let result = poll(self.host);
+            let result = poll(&mut self.host);
             self.ensure_present()?;
             if let Poll::Ready(value) = result? {
                 return Ok(value);
@@ -258,6 +303,10 @@ impl<'a, H: Host> Card<'a, H> {
         if !transfer_state || !ready_for_data {
             return Err(Error::CardStatus(status));
         }
+        self.ensure_present()?;
+        let result = self.host.finish_init();
+        self.ensure_present()?;
+        result?;
         Ok(sectors)
     }
 
@@ -292,7 +341,7 @@ fn capacity([_, resp1, resp2, resp3]: [u32; 4]) -> Result<u64, Error> {
     Ok(sectors)
 }
 
-impl<H: Host> BlockDevice for Card<'_, H> {
+impl<H: Host> BlockDevice for OwnedCard<H> {
     type Error = Error;
 
     fn sectors(&self) -> u64 {
