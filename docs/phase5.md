@@ -61,7 +61,23 @@ The production scanner traverses directories to depth eight. It saves the positi
 
 Artists, Albums and All Tracks use up to 32 WAV records and a shared 1,024-byte text pool. Identical strings share storage. A long title or a library with many distinct labels can exhaust the text pool first. A failed insertion rolls back its strings and leaves earlier tracks playable. Folders is independent of both limits. Complete RIFF INFO lists in the first 512 bytes supply metadata. Missing or later tags use fallbacks. The catalog lives in RAM. A persistent cache would require a separate verified nonvolatile region and a way to detect modified files on the same card. Neither the stock slot nor the verification page is available for this.
 
-Live opcode 19 accepts a zero payload and returns 0x93 with IDX1 at bytes 4–7. Five little-endian words at 8–27 report tracks, folders, completion, capacity exhaustion and skipped items. A missing volume returns all zeros. A full index is a partial result. Run `scripts/phase5_timing.py` from a fresh Home with the two scope fixtures on the card. It uses only navigation, diagnostics and mirror reads. Its elapsed times include host transfers. The first observed uptime is distinct from power-on latency.
+Live opcode 19 accepts a zero payload and returns 0x93 with IDX1 at bytes 4–7. Five little-endian words at 8–27 report tracks, folders, completion, capacity exhaustion and skipped items. A missing volume returns all zeros. A full index is a partial result. Run `python3 scripts/phase5_timing.py --device` from a fresh Home with the two scope fixtures on the card. It uses only navigation, diagnostics and mirror reads. Its elapsed times include host transfers. The first observed uptime is distinct from power-on latency.
+
+### First physical scan with the recursive catalog
+
+Primary `459ed3e0…` (firmware commit `9d45ea1`) passed Loader, both full readbacks in `target/deploy/slots-kixzlrgs`, Home checksum `c491b213` and RX64 verification. The Nano reported 14 directories and two indexed WAVs with zero skipped entries and no capacity limit. The directory count includes the root. Unsupported extensions are filtered before counting. The scan was still pending after ECHO01 had been highlighted. Live confirmed Artists → EchoLab → Scope → ECHO01 and ECHO02, Albums → Scope, and All Tracks.
+
+| Host observation on HW 1.0.0 | Elapsed |
+|---|---:|
+| Select Music to Card Ready | 277 ms |
+| Open Folders to visible Music directory | 379 ms |
+| Open Folders to ECHO01 highlighted | 622 ms |
+| Last incomplete scan sample from Music selection | 1,514 ms |
+| First complete scan sample from Music selection | 1,636 ms |
+| Reenter Music from Home | 182 ms |
+| Reopen Folders to visible directory | 221 ms |
+
+The physical stack watermark was 3,184 bytes and longest reported sector interval was 2,979 µs. An idle control run read 80 coherent Home frames in 19.9 seconds without errors. A full mirror took 225 ms median and 411 ms maximum. This is a host round trip over 16 pages and two status requests. It does not measure local input feedback. Playback stress with the updated EP0 ordering needs a scope run.
 
 ## Live observations
 
