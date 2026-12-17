@@ -80,7 +80,13 @@ impl Tools {
 
     pub fn render(&self, frame: &mut Framebuffer) {
         #[cfg(target_os = "none")]
-        self.ui.render_with_title(frame, self.slot.title(&self.ui));
+        if self.ui.music_open() {
+            // The board always enables its standalone browser in Tools::default.
+            self.ui
+                .render_music_serviced(frame, self.slot.title(&self.ui), || {});
+        } else {
+            self.ui.render(frame);
+        }
         #[cfg(not(target_os = "none"))]
         self.ui.render(frame);
         if let Some(signal) = self.pending {

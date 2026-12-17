@@ -946,18 +946,26 @@ const SCREEN: [u16; 15] = [
 // Five pixels per row, most significant pixel at the left.
 // Keep one compact table in the RX image, shared by all OLED views.
 fn glyph(character: u8) -> [u8; 7] {
-    const FONT: [[u8; 7]; 96] = {
-        let mut rows = [[0; 7]; 96];
+    const FIRST: u8 = b'!';
+    const LAST: u8 = b'Z';
+    const LEN: usize = (LAST - FIRST + 1) as usize;
+    const FONT: [[u8; 7]; LEN] = {
+        let mut rows = [[0; 7]; LEN];
         let mut i = 0;
         while i < rows.len() {
-            rows[i] = glyph_rows(i as u8 + 32);
+            rows[i] = glyph_rows(i as u8 + FIRST);
             i += 1;
         }
         rows
     };
-    FONT.get(character.wrapping_sub(32) as usize)
-        .copied()
-        .unwrap_or_default()
+    if character == b'z' {
+        // The unit label "Hz" uses the only lowercase glyph.
+        glyph_rows(b'z')
+    } else {
+        FONT.get(character.wrapping_sub(FIRST) as usize)
+            .copied()
+            .unwrap_or_default()
+    }
 }
 
 const fn glyph_rows(character: u8) -> [u8; 7] {
