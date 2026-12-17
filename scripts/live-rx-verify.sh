@@ -7,14 +7,14 @@ case "$#:${1:-}" in
     1:--rail) feature=live-rail; set -- --stream ;;
     1:--amp) feature=live-amp; set -- --stream ;;
     1:--tone) feature=live-tone; set -- --stream ;;
-    1:--bench) exec ./scripts/live-size.sh --menu ;;
+    1:--menu) exec ./scripts/live-size.sh --menu ;;
     1:--stage) feature=live-stage; set -- --stream ;;
     1:--observe) feature=live-observe; set -- --stream ;;
     1:--gain) feature=live-gain; set -- --stream ;;
     1:--sustain) feature=live-sustain; set -- --stream ;;
     1:--stream) feature=live-stream ;;
     0:) ;;
-    *) echo "Usage: $0 [--stream|--sustain|--gain|--observe|--stage|--rail|--amp|--tone|--bench]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--stream|--sustain|--gain|--observe|--stage|--rail|--amp|--tone|--menu]" >&2; exit 2 ;;
 esac
 
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/$feature-verify"

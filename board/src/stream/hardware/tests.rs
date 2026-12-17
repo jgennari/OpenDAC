@@ -287,6 +287,7 @@ fn live_commands_drive_the_register_adapter_and_drain_on_stop() {
     let mut port = Port(&chip);
     let mut player = Playback::new(I2s1::attach(&mut port, || clock.get()).unwrap());
     let mut ui = Ui::default();
+    ui.input(Event::Rotate(1)); // Music to Sine Tone.
     let input = |seq, event| {
         let request = live::request(seq, live::Command::Input(event));
         let (response, event) = live::serve(&request, &Framebuffer::default(), 0, 0);

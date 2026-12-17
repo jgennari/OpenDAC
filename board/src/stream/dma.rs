@@ -12,7 +12,7 @@
 //! clock, codec and analog sequencing belong to that adapter. This module is
 //! independent of the existing polled-I²S path.
 
-use echolab::bench::{Plan, render::Renderer};
+use echolab::diagnostics::{Plan, render::Renderer};
 
 pub mod polled;
 
@@ -224,7 +224,7 @@ mod tests {
     extern crate std;
 
     use super::*;
-    use echolab::bench::{Case, Route, Wave};
+    use echolab::diagnostics::{Case, Route, Wave};
     use std::boxed::Box;
 
     fn plan() -> Plan {

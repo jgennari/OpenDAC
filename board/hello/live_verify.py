@@ -348,7 +348,8 @@ class Board(Registers):
 
 
 class Live:
-    def __init__(self, board, *, dac_id=None):
+    def __init__(self, board, *, dac_id=None, audio=False):
+        self.audio = audio
         self.board = board
         self.dac_id = dac_id
         self.sequence = 0x25FA
@@ -365,7 +366,7 @@ class Live:
 
     def status(self, oled_healthy):
         status = self.exchange(1, 0x81)
-        check(status[4] == int(oled_healthy) and not any(status[5:]),
+        check(status[4] == (int(oled_healthy) | int(self.audio) << 1) and not any(status[5:]),
               f"invalid status flags or padding {status.hex()}")
         return int.from_bytes(status[:4], "little")
 
@@ -398,7 +399,7 @@ class Live:
         check(uptime > 0 and actual_inputs == inputs and actual_revision == revision,
               f"unexpected diagnostics {uptime} ms, {actual_inputs} inputs, revision {actual_revision}")
         expected_id = bytes(4) if self.dac_id is None else b"\x01" + self.dac_id
-        check(flags == int(oled_healthy) and data[13:17] == expected_id and not any(data[17:]),
+        check(flags == (int(oled_healthy) | int(self.audio) << 1) and data[13:17] == expected_id and not any(data[17:]),
               f"invalid diagnostics flags, DAC ID, or padding: {data[12:].hex()}")
         return uptime
 

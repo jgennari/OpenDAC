@@ -1,6 +1,6 @@
 //! Offline ownership and PCM checks. No wall-clock or FIFO model is implied.
 use echolab::{
-    bench::{Case, Plan, Route, Wave, local::Controller, render::Renderer},
+    diagnostics::{Case, Plan, Route, Wave, render::Renderer},
     live::{self, Command, Reply},
     ui::{Event, Framebuffer},
 };
@@ -12,7 +12,7 @@ fn reuse_two_blocks_across_the_scope_matrix_with_live_traffic() {
         Plan::new(&[Case::REFERENCE], 0).unwrap(),
         Box::leak(Box::new([[[i32::MIN; 2]; BLOCK_FRAMES]; 2])),
     );
-    let mut screen = Controller::new();
+    let mut screen = echolab::ui::Ui::nano();
     let mut frame = Framebuffer::default();
     let mut total = 0;
     for wave in [
@@ -51,7 +51,7 @@ fn reuse_two_blocks_across_the_scope_matrix_with_live_traffic() {
             let mut page = 0;
             while let Some(block) = next {
                 if page == 0 {
-                    assert_eq!(screen.input(Event::Rotate(1)), None);
+                    screen.input(Event::Rotate(1));
                     screen.render(&mut frame);
                 }
                 let request = live::request(1, Command::Page(page));

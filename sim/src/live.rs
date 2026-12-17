@@ -1,6 +1,5 @@
 //! The desktop side of EchoLab Live Device.
 
-use echolab::bench::wire::{Request, Status};
 use echolab::ui::{Event, Framebuffer};
 
 #[cfg(target_os = "macos")]
@@ -10,19 +9,6 @@ use std::sync::{Arc, Mutex, mpsc};
 mod protocol;
 #[cfg(target_os = "macos")]
 mod worker;
-
-/// Open lazily after all arguments validate. Keep one device and sequence
-/// counter for the entire CLI matrix so a reconnect cannot switch units.
-pub(crate) fn bench_session() -> impl FnMut(Request) -> Result<Status, String> {
-    #[cfg(target_os = "macos")]
-    {
-        worker::bench_session()
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        |_| Err("Live Device bench commands are available on macOS".into())
-    }
-}
 
 pub(crate) fn diagnostics(loader: bool) -> Result<(), String> {
     #[cfg(target_os = "macos")]

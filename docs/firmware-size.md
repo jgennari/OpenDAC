@@ -61,15 +61,15 @@ The [muted buffer test](stream.md#nano-digital-measurements) now uses the first 
 
 ## Reproduce offline
 
-Run `./scripts/live-size.sh` for the muted trial or `./scripts/live-size.sh --bench` for the local controls. Both build and emulate without a Nano. They also replay any local pinned factory loader fixtures. See [deployment](deploy.md#64-kib-images) for packaging and explicit installation.
+Run `./scripts/live-size.sh` for the muted trial or `./scripts/live-size.sh --menu` for the local controls. Both build and emulate without a Nano. They also replay any local pinned factory loader fixtures. See [deployment](deploy.md#64-kib-images) for packaging and explicit installation.
 
 The original size estimates below use the 32 KiB bench as the baseline.
 
 Use the board Python environment, Rust Thumb target and LLVM tools. Only the loader replay needs a private loader sample.
 
 ```sh
-./scripts/live-rx-verify.sh --bench
-elf=target/live-bench-verify/thumbv7m-none-eabi/release/menu
+./scripts/live-rx-verify.sh --menu
+elf=target/live-menu-verify/thumbv7m-none-eabi/release/menu
 for raw in target/ref/NANO_*.img.raw; do
     target/board-venv/bin/python -B board/image/size_spike.py "$raw" "$elf"
 done

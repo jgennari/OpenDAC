@@ -141,7 +141,7 @@ impl Source {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bench::Route;
+    use crate::diagnostics::Route;
 
     fn reference(case: Case) -> Renderer {
         Renderer::new(Plan::new(&[case], 0).unwrap())

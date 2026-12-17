@@ -89,7 +89,7 @@ fn live_tuning_keeps_the_original_stream_until_navigation() {
 fn wake_only_completion_and_missing_output() {
     use Event::*;
     let mut sim = Instrument::<MockSound>::default();
-    for event in [Rotate(-1), Select, Rotate(1), Select] {
+    for event in [Rotate(-2), Select, Rotate(1), Select, Rotate(2), Select] {
         sim.input(event);
     }
     sim.ui.tick(15_000);
@@ -404,11 +404,17 @@ fn desktop_timeout_redraws_stops_sound_and_consumes_first_wake_input() {
     use KeyCode::*;
     let now = Instant::now();
     let mut input = DesktopInput::<MockSound>::new(now);
+    key(&mut input, now, ArrowLeft, Pressed, false);
     for arrow in [ArrowLeft, ArrowRight] {
         key(&mut input, now, arrow, Pressed, false);
         key(&mut input, now, Enter, Pressed, false);
         key(&mut input, now, Enter, Released, false);
     }
+    for _ in 0..2 {
+        key(&mut input, now, ArrowRight, Pressed, false);
+    }
+    key(&mut input, now, Enter, Pressed, false);
+    key(&mut input, now, Enter, Released, false);
     let blank = now + Duration::from_secs(15);
     assert_eq!(input.wait(), ControlFlow::WaitUntil(blank));
     key(&mut input, now, Space, Pressed, false);
@@ -507,7 +513,8 @@ fn dropping_a_folder_stops_signal_and_focus_loss_releases_paused_music() {
 fn bench_playback_updates_the_oled_through_completion_and_resets_on_stop() {
     let now = Instant::now();
     let mut input = DesktopInput::<MockSound>::new(now);
-    for event in [Event::Rotate(7), Event::Select] {
+    input.instrument.standalone();
+    for event in [Event::Back, Event::Rotate(7), Event::Select] {
         input.instrument.input_at(event, now);
     }
     let ready = input.instrument.frame();

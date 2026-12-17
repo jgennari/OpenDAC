@@ -151,8 +151,8 @@ def deploy(b, mode, stock, new):
     if mode == "install-dma64":
         info = check_handoff(device)
     else:
-        info = check_startup(menu_screen=mode in ("install-bench", "install-bench64"))
-    if mode in ("install-64", "install-bench64", "install-buffer64", "install-matrix64", "install-edit64"):
+        info = check_startup(menu_screen=mode == "install")
+    if mode in ("install-64", "install", "install-buffer64", "install-matrix64", "install-edit64"):
         require_device(device)
         info["rx64"] = check_size()
     print("After", info, flush=True)
@@ -163,7 +163,7 @@ def deploy(b, mode, stock, new):
 
 
 # FNV-1a over the upright 512-byte Home mirror, before any input.
-MENU_READY = 0xA67B2F13
+MENU_READY = 0xD3954E11
 
 
 def check_size(*, scratch=True):
@@ -231,8 +231,8 @@ def check_startup(*, menu_screen=False):
     info = health()
     if (info.get("dac_id") != [0x43, 0x13, 0x10]
             or info.get("checksum") != (MENU_READY if menu_screen else 0x29C66F8A)
-            or info["flags"] & 2):  # FLAG_AUDIO_AVAILABLE must stay clear.
-        raise RuntimeError("Live returned but the muted stream startup result differed")
+            or bool(info["flags"] & 2) != menu_screen):
+        raise RuntimeError("Live returned but the startup checks differed")
     return info
 
 
@@ -269,24 +269,14 @@ def exercise_sustain(device, folder, initial, *, observe=False):
         dict(initial=initial, proof=proof, final=final), indent=2) + "\n")
 
 
-def menu_mode(mode):
-    # Normal installs and legacy Bench commands all publish the one Home image.
-    if mode in ("check", "check-bench", "check-bench64"):
-        return "check-bench64"
-    if mode in ("install", "install-bench", "install-bench64"):
-        return "install-bench64"
-    return mode
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", nargs="?", default="check",
                         choices=["check", "install", "check-restore", "restore", "recover",
-                                 "check-bench", "check-bench64", "install-bench", "install-bench64",
                                  "check-sustain", "check-gain", "check-observe", "check-stage",
                                  "check-rail", "check-amp", "check-tone", "check-64",
                                  "check-buffer64", "check-matrix64", "check-edit64", "check-dma64"])
-    mode = menu_mode(parser.parse_args().mode)
+    mode = parser.parse_args().mode
     OUT.mkdir(exist_ok=True)
     with (OUT / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -296,11 +286,11 @@ def main():
         b.image(backup / "slot-26624.bin", b.STOCK_SHA)
         run("cargo", "build", "--locked", "--offline", "-p", "echolab-sim",
             "--target-dir", TARGET)
-        large = mode in ("check-64", "check-bench64", "install-bench64", "check-buffer64",
+        large = mode in ("check-64", "check", "install", "check-buffer64",
                          "check-matrix64", "check-edit64", "check-dma64")
         if large:
-            profile = mode.split("-", 1)[1]
-            variant = "live-menu" if profile == "bench64" else "live-" + profile
+            profile = "menu64" if mode in ("check", "install") else mode.split("-", 1)[1]
+            variant = "live-menu" if profile == "menu64" else "live-" + profile
             opts = ["--" + profile[:-2]] if profile != "64" else []
             with tempfile.TemporaryDirectory(dir=TARGET) as tmp:
                 run(ROOT / "scripts/live-size.sh", *opts, env=dict(os.environ, CARGO_TARGET_DIR=tmp))

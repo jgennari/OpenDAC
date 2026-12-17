@@ -199,6 +199,7 @@ mod tests {
     #[test]
     fn dim_does_not_swallow_input_or_stop_playback() {
         let mut ui = Ui::default();
+        ui.input(Event::Rotate(1)); // Music to Sine Tone.
         let mut power = Power::new(321, 1000, 2000);
         power.update(321, BATTERY, true);
         assert_eq!(power.next_alarm_us(321, &ui), Some(1_000_321));

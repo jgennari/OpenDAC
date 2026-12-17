@@ -1,5 +1,5 @@
 //! Render the exact producer-command timeline observed by the Thumb replay.
-use echolab::bench::{edit_wire::action, transition::Source};
+use echolab::diagnostics::{edit_wire::action, transition::Source};
 use std::io::{self, Write};
 fn main() -> io::Result<()> {
     let mut args = std::env::args().skip(1);

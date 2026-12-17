@@ -62,7 +62,7 @@ fn status(fault: u8) -> Result<u8, u8> {
 }
 
 fn start(
-    #[cfg(feature = "live-bench")] bench: Option<&mut super::super::super::BenchPlayback<'_>>,
+    #[cfg(feature = "live-menu")] tool: &mut super::super::super::ToolPlayback<'_>,
     restore_start: &mut bool,
     hp_possible: &mut bool,
 ) -> Result<(), u8> {
@@ -93,38 +93,17 @@ fn start(
     expect(MUTE, 0xab, START_FAULT)?;
     status(START_FAULT)?;
     expect(IRQ2, 0, START_FAULT)?;
-    #[cfg(feature = "live-bench")]
-    if let Some(playback) = bench {
-        loop {
-            scope_test(Some(playback))?;
-            // Continue transmitting zeroes while waiting for a fresh plan.
-            let mut ticks = 0u8;
-            loop {
-                if ticks == 0 {
-                    if (playback.poll)(&mut playback.renderer, true) {
-                        return Ok(());
-                    }
-                    if playback.renderer.frames_sent() == 0 {
-                        break;
-                    }
-                }
-                route::service()?;
-                delay();
-                ticks = (ticks + 1) & 15;
-            }
-        }
-    }
     #[cfg(feature = "live-tone")]
     scope_test(
-        #[cfg(feature = "live-bench")]
-        None,
+        #[cfg(feature = "live-menu")]
+        tool,
     )?;
     Ok(())
 }
 
 #[cfg(feature = "live-tone")]
 fn scope_test(
-    #[cfg(feature = "live-bench")] mut bench: Option<&mut super::super::super::BenchPlayback<'_>>,
+    #[cfg(feature = "live-menu")] tool: &mut super::super::super::ToolPlayback<'_>,
 ) -> Result<(), u8> {
     // -18 dB on both channels. Do not unmute on a failed check.
     for reg in [0x090001, 0x090002] {
@@ -139,9 +118,9 @@ fn scope_test(
     }
     expect(IRQ2, 0, START_FAULT)?;
     // Keep the output muted if Stop or loader reset arrived during setup.
-    #[cfg(feature = "live-bench")]
-    if let Some(playback) = bench.as_mut() {
-        if (playback.poll)(&mut playback.renderer, false) {
+    #[cfg(feature = "live-menu")]
+    {
+        if (tool.poll)(tool.sent) {
             // A queued cancellation still owes the conservative gain restore.
             for reg in [0x090001, 0x090002] {
                 set(reg, 0x78, START_FAULT)?;
@@ -149,16 +128,16 @@ fn scope_test(
             return Ok(());
         }
         route::service()?;
-        super::super::super::target::delay();
+        delay();
     }
     // Always attempt immediate remute, even on a failed unmute readback
     // or TX fault. The caller also runs the emergency shutdown on error.
     let result = set(MUTE, 0xac, START_FAULT).and_then(|()| {
-        #[cfg(feature = "live-bench")]
-        if let Some(playback) = bench {
-            return route::bench_burst(playback);
-        }
-        route::scope_burst()
+        #[cfg(feature = "live-menu")]
+        let burst = route::tool_burst(tool);
+        #[cfg(not(feature = "live-menu"))]
+        let burst = route::scope_burst();
+        burst
     });
     emergency_write(MUTE, 0xab);
     result?;
@@ -193,28 +172,26 @@ fn status_down(observed: &mut u8, fault: u8) -> Result<u8, u8> {
 }
 
 fn shutdown(
-    #[cfg(feature = "live-bench")] mut bench: Option<&mut super::super::super::BenchPlayback<'_>>,
+    #[cfg(feature = "live-menu")] tool: &mut super::super::super::ToolPlayback<'_>,
     asp_down: &mut bool,
     observed: &mut u8,
 ) -> Result<(), u8> {
     write_register::<true>(VENDOR_GATE, 0x99)?;
     write_register::<true>(HP_STOP, 0x21)?;
     set_down(observed, MUTE, 0xab, DOWN_MUTE)?;
-    #[cfg(not(feature = "live-bench"))]
+    #[cfg(not(feature = "live-menu"))]
     wait(MUTE_GUARD)?;
-    #[cfg(feature = "live-bench")]
-    if let Some(playback) = bench.as_mut() {
+    #[cfg(feature = "live-menu")]
+    {
         // Give the host time to read the Stop/Loader acknowledgement with
         // the codec muted and all shutdown guard timings still enforced.
         for remaining in (0..MUTE_GUARD).rev() {
             route::service()?;
             if remaining % 32 == 0 {
-                (playback.poll)(&mut playback.renderer, false);
+                (tool.poll)(tool.sent);
             }
             delay();
         }
-    } else {
-        wait(MUTE_GUARD)?;
     }
 
     set_down(observed, MASK1, 0xe6, UNMASK)?;
@@ -225,20 +202,17 @@ fn shutdown(
     expect_down(observed, MUTE, 0xab, MUTE_LOST)?;
     expect_down(observed, POWER, 0xa6, HP_CHANGED)?;
     set_down(observed, POWER, 0xb6, HP_DOWN)?;
-    // Only Signal Bench may substitute elapsed time for the missing
+    // Tool playback may substitute elapsed time for the missing
     // completion bit. Legacy diagnostics and emergency recovery stay strict.
-    #[cfg(feature = "live-bench")]
-    let strict = bench.is_none();
-    #[cfg(not(feature = "live-bench"))]
-    let strict = true;
-    if strict {
+    #[cfg(not(feature = "live-menu"))]
+    {
         wait(PDN_GUARD)?;
         poll_done(|| status_down(observed, POLL_CLOCK), wait)?;
     }
-    #[cfg(feature = "live-bench")]
-    if let Some(playback) = bench {
+    #[cfg(feature = "live-menu")]
+    {
         wait(18_750)?; // 100 ms minimum at 48 MHz, keep servicing TX.
-        playback.timed = match status_down(observed, POLL_CLOCK)? {
+        tool.timed = match status_down(observed, POLL_CLOCK)? {
             0x11 => false,
             0x10 => true, // XTAL_READY alone on this Nano
             _ => return Err(DONE_TIMEOUT),
@@ -395,7 +369,7 @@ fn emergency_down(asp_down: &mut bool, timed_out: bool, recovery: &mut AmpRecove
 }
 
 pub(in super::super) fn run(
-    #[cfg(feature = "live-bench")] mut bench: Option<&mut super::super::super::BenchPlayback<'_>>,
+    #[cfg(feature = "live-menu")] tool: &mut super::super::super::ToolPlayback<'_>,
     observed: &mut u8,
     recovery: &mut AmpRecovery,
 ) -> Result<(), u8> {
@@ -414,15 +388,15 @@ pub(in super::super) fn run(
         }
         route::with_tx(|| {
             let result = start(
-                #[cfg(feature = "live-bench")]
-                bench.as_deref_mut(),
+                #[cfg(feature = "live-menu")]
+                tool,
                 &mut restore_start,
                 &mut hp_possible,
             )
             .and_then(|()| {
                 shutdown(
-                    #[cfg(feature = "live-bench")]
-                    bench,
+                    #[cfg(feature = "live-menu")]
+                    tool,
                     &mut asp_down,
                     observed,
                 )

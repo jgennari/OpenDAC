@@ -92,7 +92,7 @@ impl<'a> Queue<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use echolab::bench::{Case, Plan, Route, Wave, render::Renderer};
+    use echolab::diagnostics::{Case, Plan, Route, Wave, render::Renderer};
 
     #[test]
     fn preserves_renderer_pcm_across_refill_and_playback_budgets() {

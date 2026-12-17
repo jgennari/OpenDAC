@@ -36,7 +36,7 @@ type Poll<'a> = Option<&'a mut dyn buffered::Feed>;
 
 // The unified menu renders Home, so retain the raw startup result instead
 // of constructing two 512-byte diagnostic frames to compare on the stack.
-#[cfg(all(target_os = "none", feature = "live-bench"))]
+#[cfg(all(target_os = "none", feature = "live-menu"))]
 #[inline(never)]
 pub fn menu_ready() -> (bool, Option<[u8; 3]>) {
     let mut dac_id = None;
@@ -78,17 +78,13 @@ pub fn sustained(
     )
 }
 
-#[cfg(all(target_os = "none", feature = "live-rail"))]
+#[cfg(all(target_os = "none", feature = "live-rail", not(feature = "live-menu")))]
 #[allow(dead_code)] // The live menu is the only caller.
-#[cfg_attr(feature = "live-bench", inline(never))]
 pub fn rail(
-    #[cfg(feature = "live-bench")] bench: Option<&mut BenchPlayback<'_>>,
     #[cfg(feature = "live-amp")] observed: &mut u8,
     #[cfg(feature = "live-amp")] recovery: &mut AmpRecovery,
 ) -> Result<(), u8> {
     wake::run_rail(
-        #[cfg(feature = "live-bench")]
-        bench,
         #[cfg(feature = "live-amp")]
         observed,
         #[cfg(feature = "live-amp")]
@@ -96,11 +92,39 @@ pub fn rail(
     )
 }
 
-#[cfg(all(target_os = "none", feature = "live-bench"))]
-pub struct BenchPlayback<'a> {
-    pub timed: bool,
-    pub renderer: echolab::bench::render::Renderer,
-    pub poll: &'a mut dyn FnMut(&mut echolab::bench::render::Renderer, bool) -> bool,
+/// Play one local signal. The callback reports queued source frames and requests
+/// Stop by returning true. It must return promptly to keep the I²S FIFO fed.
+/// Returns the status code, source frames queued and whether codec shutdown
+/// used the timed fallback.
+#[cfg(all(target_os = "none", feature = "live-menu"))]
+#[inline(never)]
+pub fn play_tool(
+    signal: echolab::signal::Signal,
+    recovery: &mut AmpRecovery,
+    mut poll: impl FnMut(u32) -> bool,
+) -> (u8, u32, bool) {
+    let Some(generator) = echolab::signal::Generator::new(signal) else {
+        return (route::CONFIG, 0, false);
+    };
+    let mut playback = ToolPlayback {
+        generator,
+        frames: signal.frames(),
+        sent: 0,
+        timed: false,
+        poll: &mut poll,
+    };
+    let mut observed = 0;
+    let result = wake::run_rail(&mut playback, &mut observed, recovery);
+    (result.err().unwrap_or(0), playback.sent, playback.timed)
+}
+
+#[cfg(all(target_os = "none", feature = "live-menu"))]
+struct ToolPlayback<'a> {
+    generator: echolab::signal::Generator,
+    frames: u32,
+    sent: u32,
+    timed: bool,
+    poll: &'a mut dyn FnMut(u32) -> bool,
 }
 
 /// Recovery extension at bytes 7 through 17 of a live AMP reply.

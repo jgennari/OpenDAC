@@ -1,14 +1,10 @@
-//! macOS bench check. Connect one Nano running the Live firmware, leave it on
+//! macOS Live Device check. Connect one Nano running the Live firmware, leave it on
 //! the default Home screen, and close other Live clients before running:
 //!
 //! cargo test -p echolab-sim --test live_device -- --ignored --nocapture
 //!
-//! For the unified scope bench menu use ECHOLAB_LIVE_MENU=1 from Home
-//! with SIGNAL BENCH highlighted. It checks Music (SD offline) and the idle
-//! Bench editor.
-//!
-//! For the dedicated scope bench screen use ECHOLAB_LIVE_BENCH=1.
-//! This sends only two wheel inputs and never arms playback.
+//! Use ECHOLAB_LIVE_MENU=1 from Nano Home with Music highlighted to check
+//! the SD-offline screen, tone editing and screen settings without playback.
 //!
 //! To check a `live-rx` or `live-stream` image, boot the Nano, leave the
 //! startup probe screen visible, and run the check without sending input:
@@ -21,7 +17,7 @@
 
 #![cfg(target_os = "macos")]
 
-use echolab::bench::{
+use echolab::diagnostics::{
     Case, Plan, Route, Wave, matrix,
     render::Renderer,
     transition::{Action, Source},
@@ -186,7 +182,7 @@ fn check_rx_boot(initial: &Snapshot) {
 }
 
 #[test]
-#[ignore = "requires a Nano on Home, the RX proof or the idle bench screen"]
+#[ignore = "requires a Nano on Home or running a Live diagnostic image"]
 fn nano_live_round_trip() {
     let api = HidApi::new().expect("enumerate USB HID devices");
     let devices: Vec<_> = api.device_list().filter(|info| is_live(info)).collect();
@@ -217,32 +213,16 @@ fn nano_live_round_trip() {
     }
 
     let advance = Event::Rotate(1);
-    let expected_advanced = if std::env::var("ECHOLAB_LIVE_BENCH").as_deref() == Ok("1") {
-        use echolab::bench::{device, local};
-        let mut controller = local::Controller::new();
-        controller.set_scope_authority(true);
-        controller.update_status(device::Bench::new(true).status);
-        assert_eq!(initial.data.dac_id, Some([0x43, 0x13, 0x10]));
-        assert_eq!(
-            initial.frame,
-            controller.framebuffer(),
-            "expected idle 1 kHz bench"
-        );
-        controller.input(advance);
-        assert_eq!(controller.case().hz, 1100);
-        controller.framebuffer()
-    } else {
-        let mut ui = Ui::default();
-        let rocker_fault = initial.frame != render(&ui, false);
-        assert_eq!(
-            initial.frame,
-            render(&ui, rocker_fault),
-            "leave the Nano on its default Home screen"
-        );
-        println!("rocker fault overlay={rocker_fault}");
-        ui.input(advance);
-        render(&ui, rocker_fault)
-    };
+    let mut ui = Ui::default();
+    let rocker_fault = initial.frame != render(&ui, false);
+    assert_eq!(
+        initial.frame,
+        render(&ui, rocker_fault),
+        "leave the Nano on its default Home screen"
+    );
+    println!("rocker fault overlay={rocker_fault}");
+    ui.input(advance);
+    let expected_advanced = render(&ui, rocker_fault);
     assert_eq!(bench.command(Command::Input(advance)), Reply::Ack);
     let advanced = bench.capture("rotate +1", Some(initial.data.revision));
 
@@ -270,102 +250,46 @@ fn nano_live_round_trip() {
 }
 
 fn check_nano_menu(bench: &mut Bench) {
-    use echolab::bench::{device, local, wire};
-
     let mut ui = Ui::nano();
-    let home = render(&ui, false);
-    let mut snapshot = bench.capture("Home SIGNAL BENCH", None);
+    let mut snapshot = bench.capture("Home Music", None);
     assert_eq!(
-        snapshot.frame, home,
+        snapshot.frame,
+        render(&ui, false),
         "expected the default Nano Home screen"
     );
+    assert!(ui.music_selected());
     let flags = snapshot.data.flags;
-    assert_eq!(flags & FLAG_AUDIO_AVAILABLE, 0);
+    assert_ne!(flags & FLAG_AUDIO_AVAILABLE, 0);
 
-    let status = |bench: &mut Bench| {
-        bench.exchange(|seq| wire::encode(seq, wire::Request::Status), wire::parse)
-    };
-    let idle = status(bench);
-    assert_eq!(idle.state, wire::State::Idle);
-
-    assert_eq!(ui.nano_input(Event::Rotate(7)), None);
-    assert!(ui.music_selected(), "expected Music after seven detents");
-    let home_music = render(&ui, false);
-    assert_eq!(ui.nano_input(Event::Select), None);
-    let music_offline = render(&ui, false);
-
-    let mut editor = local::Controller::new();
-    editor.set_scope_authority(true);
-    editor.update_status(device::Bench::new(true).status);
-    let idle_editor = editor.framebuffer();
-    assert_eq!(editor.input(Event::Rotate(1)), None);
-    assert_eq!(editor.case().hz, 1100);
-    let advanced_editor = editor.framebuffer();
-
-    for (stage, event, before, expected) in [
-        ("Home Music", Event::Rotate(7), &home, &home_music),
-        (
-            "Music SD OFFLINE",
-            Event::Select,
-            &home_music,
-            &music_offline,
-        ),
-        (
-            "Back to Home Music",
-            Event::Back,
-            &music_offline,
-            &home_music,
-        ),
-        (
-            "Restore Home SIGNAL BENCH",
-            Event::Rotate(-7),
-            &home_music,
-            &home,
-        ),
-        ("Open idle Bench", Event::Select, &home, &idle_editor),
-        (
-            "Bench rotate +1",
-            Event::Rotate(1),
-            &idle_editor,
-            &advanced_editor,
-        ),
-        (
-            "Bench rotate -1",
-            Event::Rotate(-1),
-            &advanced_editor,
-            &idle_editor,
-        ),
-        (
-            "Back to Home SIGNAL BENCH",
-            Event::Back,
-            &idle_editor,
-            &home,
-        ),
+    for (stage, event) in [
+        ("Music SD OFFLINE", Event::Select),
+        ("Back to Home Music", Event::Back),
+        ("Home Sine Tone", Event::Rotate(1)),
+        ("Open Sine Tone", Event::Select),
+        ("Increase tone frequency", Event::Rotate(1)),
+        ("Back to Home Sine Tone", Event::Back),
+        ("Home Screen Timeout", Event::Rotate(-2)),
+        ("Open Screen Timeout", Event::Select),
+        ("Back to Home Screen Timeout", Event::Back),
+        ("Return to Music", Event::Rotate(1)),
     ] {
-        assert_eq!(&snapshot.frame, before, "{stage}: unexpected input screen");
+        assert_eq!(ui.nano_input(event), None, "{stage}: requested playback");
+        let expected = render(&ui, false);
         assert_eq!(bench.command(Command::Input(event)), Reply::Ack, "{stage}");
         let next = bench.capture(stage, Some(snapshot.data.revision));
         assert_ne!(
             next.frame, snapshot.frame,
             "{stage}: display did not change"
         );
-        assert_eq!(&next.frame, expected, "{stage}: unexpected display");
+        assert_eq!(next.frame, expected, "{stage}: unexpected display");
         assert_eq!(next.data.flags, flags, "{stage}: diagnostic flags changed");
         assert_eq!(
             next.data.inputs,
             snapshot.data.inputs.wrapping_add(1),
             "{stage}: expected one input"
         );
-        if expected == &idle_editor {
-            assert_eq!(next.checksum, 0x994e8564, "legacy idle Bench frame");
-        }
         snapshot = next;
     }
-    assert_eq!(
-        status(bench),
-        idle,
-        "bench backend changed during navigation"
-    );
 }
 
 /// Exercise an early fade and read a full framebuffer while PCM is active.

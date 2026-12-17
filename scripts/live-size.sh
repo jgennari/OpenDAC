@@ -5,11 +5,11 @@ cd "$(dirname "$0")/.."
 case "$#:${1:-}" in
     0:) feature=live-64 ;;
     1:--dma) feature=live-dma64 ;;
-    1:--bench|1:--menu) feature=live-menu; set -- --bench ;;
+    1:--menu) feature=live-menu; set -- --menu ;;
     1:--edit) feature=live-edit64; set -- --buffer ;;
     1:--matrix) feature=live-matrix64; set -- --buffer ;;
     1:--buffer) feature=live-buffer64 ;;
-    *) echo 'usage: scripts/live-size.sh [--menu|--bench|--buffer|--matrix|--edit|--dma]' >&2; exit 2 ;;
+    *) echo 'usage: scripts/live-size.sh [--menu|--buffer|--matrix|--edit|--dma]' >&2; exit 2 ;;
 esac
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/$feature-verify"
 export CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_LTO=true
@@ -30,8 +30,7 @@ for raw in target/ref/NANO_*.img.raw; do
     "$py" -B board/image/loader_check.py "$raw" "$elf" --profile menu64
 done
 if [ "$feature" = live-menu ]; then
-    cargo build --offline --locked -p echolab-sim --example bench_fixture
-    "$py" -B board/hello/live_bench_verify.py --menu64 "$elf" "$host/hello" "$CARGO_TARGET_DIR/debug/examples/bench_fixture"
+    "$py" -B board/hello/live_tools_verify.py "$elf"
 fi
 if [ "$feature" = live-buffer64 ]; then
     "$py" -B board/hello/live_buffer_verify.py "$elf" "$host/hello"

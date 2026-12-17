@@ -1,7 +1,9 @@
+#[path = "sequence.rs"]
+mod sequence;
 use crate::SAMPLE_RATE;
-pub use crate::bench::sequence::DURATION_MS as BENCH_DURATION_MS;
-pub(super) use crate::bench::sequence::STAGES;
-use crate::bench::sequence::stage_at;
+pub use sequence::DURATION_MS as BENCH_DURATION_MS;
+pub(super) use sequence::STAGES;
+use sequence::stage_at;
 
 pub(super) const BENCH_FRAMES: u32 = BENCH_DURATION_MS * (SAMPLE_RATE / 1000);
 

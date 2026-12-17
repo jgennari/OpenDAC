@@ -78,7 +78,7 @@ pub(super) fn run_inner(
 
 #[cfg(feature = "live-rail")]
 pub(super) fn run_rail(
-    #[cfg(feature = "live-bench")] bench: Option<&mut super::BenchPlayback<'_>>,
+    #[cfg(feature = "live-menu")] tool: &mut super::ToolPlayback<'_>,
     #[cfg(feature = "live-amp")] observed: &mut u8,
     #[cfg(feature = "live-amp")] recovery: &mut super::AmpRecovery,
 ) -> Result<(), u8> {
@@ -103,8 +103,8 @@ pub(super) fn run_rail(
                 return Err(8);
             }
             super::id::run_amp(
-                #[cfg(feature = "live-bench")]
-                bench,
+                #[cfg(feature = "live-menu")]
+                tool,
                 observed,
                 recovery,
             )?;

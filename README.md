@@ -4,7 +4,7 @@
 
 [![EchoLab running on macOS with the Nano’s red wheel on the left and the logarithmic sweep selected](docs/simulator.png)](sim/README.md)
 
-[Firmware roadmap](ROADMAP.md) · [Signal Bench](docs/bench.md) · [Try the simulator](#try-it-on-a-mac) · [Explore the signals](docs/audio.md) · [See the hardware results](#on-the-nano) · [Build and test](#build-and-test)
+[Firmware roadmap](ROADMAP.md) · [Audio tools](docs/bench.md) · [Try the simulator](#try-it-on-a-mac) · [Explore the signals](docs/audio.md) · [See the hardware results](#on-the-nano) · [Build and test](#build-and-test)
 
 EchoLab started with a small frustration. The Nano has a lovely click wheel, but clicking it mostly turns the player on and off. What if a click opened the highlighted tool, a hold took you back, and the screen stayed on while you worked?
 
@@ -52,7 +52,7 @@ See the [controls guide](sim/README.md), [music format limits](docs/music.md) an
 
 ## Live Device on macOS
 
-Connect a bench Nano running the EchoLab menu firmware with a USB data cable. Choose **EchoLab Nano** from the **Simulator** menu in the upper left to mirror the Nano’s 128 × 32 framebuffer and control it with the panel or keyboard. Choose **Simulator** to return to the simulator. The mirror also works headless, with the Nano’s OLED disconnected. The ordinary board menu is silent. The [dedicated scope bench](docs/bench.md#local-controls-and-live) can start a bounded burst with Select then Play. Keep headphones disconnected.
+Connect a bench Nano running the EchoLab menu firmware with a USB data cable. Choose **EchoLab Nano** from the **Simulator** menu in the upper left to mirror the Nano’s 128 × 32 framebuffer and control it with the panel or keyboard. Choose **Simulator** to return to the simulator. The mirror also works headless, with the Nano’s OLED disconnected. Press Play on an [audio tool](docs/bench.md#local-controls-and-live) to start output. Press Play again or Back to stop. Keep headphones and speakers disconnected pending electrical qualification.
 
 Live Device uses the shared USB test ID `1209:0001` for private bench use. [pid.codes test PID](https://pid.codes/1209/0001/)
 
@@ -73,7 +73,7 @@ cargo run --locked -p echolab-sim -- --live-loader
 
 ## On the Nano
 
-The 64 KiB firmware boots into **Home** with **Signal Bench** highlighted. Click once to open its disarmed editor. Hold to return when idle. Use [Live](#live-device-on-macos) for the display while the OLED is broken. [Scope-only controls](docs/bench.md#local-controls-and-live) require a separate arm. Keep headphones and speakers disconnected. Music shows **SD OFFLINE** until the card driver is ready.
+The 64 KiB firmware boots into **Home** with **Music** highlighted. Music shows **SD OFFLINE** until the card driver is ready. Use [Live](#live-device-on-macos) for the display while the OLED is broken. The seven signal tools use direct Play. Screen Timeout is silent.
 
 Our test player is an **Echo Nano HW 1.0.0** originally running **SW 1.6.0**. A standalone Cortex-M3 program drew [Hello, Joey](docs/hello.md) on its OLED. The next build ran the interactive menu. The first try was upside down and took two clicks to move one row. The [calibrated build](docs/menu.md#bench-calibration) passed the same test with the wheel on the left and buttons up.
 
@@ -83,7 +83,7 @@ Our test player is an **Echo Nano HW 1.0.0** originally running **SW 1.6.0**. A 
 | Wheel navigation | Scroll, click and hold | One row per detent, click to enter, hold to return |
 | [Rocker](docs/adc.md#corrected-menu-on-hardware) | `[` and `]` | Left moves up, right moves down. Both step through presets. |
 | Tone editor | Live playback and tuning | Frequency adjustment verified on screen |
-| Music and test signals | Playable | [Menu and editor verified through Live](docs/bench.md#unified-menu). The 30-second test is a silent preview. Card playback remains offline. |
+| Music and test signals | Playable | [Direct audio tools](docs/bench.md#direct-playback) include the 30-second Bench Test. Card playback remains offline. |
 | Power | Simulated screen timeout | [Power policy tested offline](docs/power.md#power-sprint), battery life and shutdown unverified |
 
 > [!WARNING]

@@ -5,6 +5,5 @@ pub use music_audio::{MusicAudio, PreparedMusic};
 mod queue;
 #[cfg(target_os = "macos")]
 pub use queue::DesktopSound;
-pub mod bench;
 #[cfg(any(target_os = "macos", test))]
 mod stream;

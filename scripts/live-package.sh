@@ -2,7 +2,7 @@
 # Build, emulate and package the Home menu using local files.
 set -eu
 case "$#:${1:-}" in
-    0:|1:--menu|1:--bench) feature=menu ;;
+    0:|1:--menu) feature=menu ;;
     1:--rail) feature=rail ;;
     1:--amp) feature=amp ;;
     1:--tone) feature=tone ;;
@@ -10,7 +10,7 @@ case "$#:${1:-}" in
     1:--observe) feature=observe ;;
     1:--gain) feature=gain ;;
     1:--sustain) feature=sustain ;;
-    *) echo "Usage: $0 [--menu|--sustain|--gain|--observe|--stage|--rail|--amp|--tone|--bench]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--menu|--sustain|--gain|--observe|--stage|--rail|--amp|--tone]" >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
 

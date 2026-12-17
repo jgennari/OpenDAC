@@ -40,7 +40,7 @@ const POLLS: u32 = 20_000;
 const CLOCK: u8 = 30;
 const MUX: u8 = 31;
 const BUSY: u8 = 32;
-const CONFIG: u8 = 33;
+pub(super) const CONFIG: u8 = 33;
 const STALL: u8 = 34;
 const UNDERRUN: u8 = 35;
 const RESTORE: u8 = 36;
@@ -158,7 +158,10 @@ pub(super) fn service() -> Result<(), u8> {
 }
 
 /// One 1 kHz cycle at 48 kHz. Signed peak 2^20 in a 32-bit slot (~-66 dBFS).
-#[cfg(any(not(feature = "live-stream"), feature = "live-tone"))]
+#[cfg(any(
+    not(feature = "live-stream"),
+    all(feature = "live-tone", not(feature = "live-menu"))
+))]
 const SINE: [i32; 48] = [
     0, 136867, 271391, 401273, 524288, 638333, 741455, 831891, 908093, 968758, 1012847, 1039605,
     1048576, 1039605, 1012847, 968758, 908093, 831891, 741455, 638333, 524288, 401273, 271391,
@@ -169,7 +172,7 @@ const SINE: [i32; 48] = [
 
 /// Scope only. 2 s at 48 kHz, with a 512-frame envelope at each
 /// end. Peak 2^29 in a signed 32-bit slot. Flush a FIFO of zeros.
-#[cfg(feature = "live-tone")]
+#[cfg(all(feature = "live-tone", not(feature = "live-menu")))]
 pub(super) fn scope_burst() -> Result<(), u8> {
     const FRAMES: usize = 96_000;
     let mut n = 0usize;
@@ -191,52 +194,63 @@ pub(super) fn scope_burst() -> Result<(), u8> {
 }
 
 /// Queue stereo slots at the guarded 48 kHz clock and drain with silence.
-#[cfg(feature = "live-bench")]
-pub(super) fn bench_burst(playback: &mut super::BenchPlayback<'_>) -> Result<(), u8> {
+#[cfg(feature = "live-menu")]
+pub(super) fn tool_burst(playback: &mut super::ToolPlayback<'_>) -> Result<(), u8> {
+    const STOP_FADE: u32 = 64;
+    // Even full-scale PCM16 stays within the old scope path's 2^29 limit.
+    const SLOT_SHIFT: u32 = 14;
+    let mut end = playback.frames;
     let mut queued = 0;
     let mut next_poll = 1;
-    let mut stopped = false;
-    let mut zeros = 0;
+    let mut stalled = 0;
     let mut last = [0; 2];
     let mut fade = 0;
-    for _ in 0..800_000 {
+    loop {
         let room = FIFO_WORDS - active_level()?;
-        for _ in 0..(room / 2).min(4) {
-            let slots = match (!stopped).then(|| playback.renderer.next_frame()).flatten() {
-                Some(slots) => {
-                    last = slots;
-                    slots
-                }
-                None if fade > 0 => {
-                    fade -= 1;
-                    last.map(|slot| (slot >> 6) * fade)
-                }
-                None => {
-                    zeros += 1;
-                    [0; 2]
-                }
+        let count = (room / 2).min(4).min(end + fade + FIFO_WORDS / 2 - queued);
+        if count == 0 {
+            stalled += 1;
+            if stalled == POLLS {
+                return Err(STALL);
+            }
+        } else {
+            stalled = 0;
+        }
+
+        let mut samples = [[0; 2]; 4];
+        let source = count.min(end - playback.sent);
+        if source != 0 {
+            playback.generator.render(&mut samples[..source as usize]);
+        }
+        for (index, pair) in samples[..count as usize].iter().enumerate() {
+            let slots = if index < source as usize {
+                last = pair.map(|sample| i32::from(sample) << SLOT_SHIFT);
+                playback.sent += 1;
+                last
+            } else if queued < end + fade {
+                let gain = (end + fade - queued - 1) as i32;
+                last.map(|slot| (slot >> 6) * gain)
+            } else {
+                [0; 2]
             };
             write(TXDR, slots[0] as u32);
             write(TXDR, slots[1] as u32);
             queued += 1;
         }
         if queued >= next_poll {
-            // Service EP0 only after refilling the FIFO, even during Stop.
-            if (playback.poll)(&mut playback.renderer, false) && !stopped && zeros == 0 {
-                stopped = true;
-                // The fade must fit inside the original two-second ceiling.
-                // The renderer already ramps the last 512 samples to zero.
-                fade = (96_000 - playback.renderer.frames_sent()).min(64) as i32;
+            // Refill the FIFO before servicing input, including during Stop.
+            if (playback.poll)(playback.sent) && playback.sent < end {
+                fade = (end - playback.sent).min(STOP_FADE);
+                end = playback.sent;
             }
             next_poll = queued + 8;
         }
         // Preserve the service interval through the first remute transaction.
         super::target::delay();
-        if zeros >= FIFO_WORDS / 2 {
+        if queued >= end + fade + FIFO_WORDS / 2 {
             return Ok(());
         }
     }
-    Err(STALL)
 }
 
 /// Between status reads, queue ten cycles followed by a full FIFO of silence.
@@ -282,7 +296,7 @@ fn buffered_tx(run: &mut dyn super::buffered::Feed) -> Result<(), u8> {
 }
 
 /// Queue faded PCM and a full FIFO of silence between the status reads.
-#[cfg(all(feature = "live-stream", not(feature = "live-bench")))]
+#[cfg(all(feature = "live-stream", not(feature = "live-menu")))]
 pub(super) fn muted_burst(
     #[cfg(feature = "live-sustain")] mut poll: super::Poll<'_>,
 ) -> Result<(), u8> {
@@ -347,9 +361,8 @@ pub(super) fn muted_burst(
 }
 
 // Exactly the PCM proof emitted by Pcm for its 100 ms, 1 kHz startup
-// window. Keeping the fixed waveform local lets the linker omit the full
-// general-purpose PCM generator on the bench build.
-#[cfg(feature = "live-bench")]
+// window. Use the fixed waveform for this startup check.
+#[cfg(feature = "live-menu")]
 pub(super) fn muted_burst(_: super::Poll<'_>) -> Result<(), u8> {
     const HALF_CYCLE: [i16; 24] = [
         0, 421, 855, 1254, 1633, 2000, 2317, 2596, 2841, 3028, 3164, 3250, 3277, 3250, 3164, 3028,

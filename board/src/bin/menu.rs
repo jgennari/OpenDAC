@@ -23,7 +23,7 @@ compile_error!("DMA handoff requires a profile without audio startup");
 mod handoff;
 #[cfg(all(
     any(target_os = "none", not(feature = "probe")),
-    any(not(feature = "live-bench"), feature = "legacy-menu")
+    any(not(feature = "live-menu"), feature = "legacy-menu")
 ))]
 use echolab::ui::Ui;
 
@@ -36,9 +36,9 @@ mod ack;
 #[path = "menu/usb.rs"]
 mod usb;
 
-#[cfg(all(feature = "live-bench", not(feature = "legacy-menu")))]
-#[path = "menu/bench_screen.rs"]
-mod bench_screen;
+#[cfg(all(feature = "live-menu", not(feature = "legacy-menu")))]
+#[path = "menu/tools.rs"]
+mod tools;
 
 #[cfg(all(
     target_os = "none",
@@ -75,14 +75,10 @@ fn main() {
     #[cfg(not(feature = "probe"))]
     {
         use echolab::ui::Event;
-        #[cfg(any(not(feature = "live-bench"), feature = "legacy-menu"))]
+        #[cfg(any(not(feature = "live-menu"), feature = "legacy-menu"))]
         let mut ui = Ui::default();
-        #[cfg(all(feature = "live-bench", not(feature = "legacy-menu")))]
-        let mut bench = {
-            let mut bench = bench_screen::BenchScreen::new(true);
-            bench.authorize(true);
-            bench
-        };
+        #[cfg(all(feature = "live-menu", not(feature = "legacy-menu")))]
+        let mut tools = tools::Tools::default();
         let mut fault = false;
         for arg in std::env::args().skip(1) {
             if arg == "adc-fault" {
@@ -101,17 +97,17 @@ fn main() {
                 "previous" => Event::Previous,
                 _ => panic!("unknown event: {arg}"),
             };
-            #[cfg(any(not(feature = "live-bench"), feature = "legacy-menu"))]
+            #[cfg(any(not(feature = "live-menu"), feature = "legacy-menu"))]
             ui.input(ui.rocker_event(event));
-            #[cfg(all(feature = "live-bench", not(feature = "legacy-menu")))]
-            bench.input(event, 0);
+            #[cfg(all(feature = "live-menu", not(feature = "legacy-menu")))]
+            tools.input(event, 0);
         }
         let mut frame = Framebuffer::default();
-        #[cfg(any(not(feature = "live-bench"), feature = "legacy-menu"))]
+        #[cfg(any(not(feature = "live-menu"), feature = "legacy-menu"))]
         ui.render(&mut frame);
-        #[cfg(all(feature = "live-bench", not(feature = "legacy-menu")))]
-        bench.render(&mut frame);
-        if fault && cfg!(any(not(feature = "live-bench"), feature = "legacy-menu")) {
+        #[cfg(all(feature = "live-menu", not(feature = "legacy-menu")))]
+        tools.render(&mut frame);
+        if fault && cfg!(any(not(feature = "live-menu"), feature = "legacy-menu")) {
             frame.rocker_fault();
         }
         print_frame(frame);
@@ -136,8 +132,8 @@ mod target {
     use super::*;
     #[cfg(not(feature = "legacy-menu"))]
     use echolab::live;
-    #[cfg(all(feature = "live-bench", not(feature = "legacy-menu")))]
-    use echolab::{bench::device::Bench, ui::Event};
+    #[cfg(all(feature = "live-menu", not(feature = "legacy-menu")))]
+    use echolab::ui::Event;
     #[cfg(feature = "rocker")]
     use echolab_board::adc::Ladder;
     use echolab_board::controls::{Controls, Inputs};
@@ -291,16 +287,16 @@ mod target {
 
     #[derive(Default)]
     struct Menu {
-        #[cfg(any(not(feature = "live-bench"), feature = "legacy-menu"))]
+        #[cfg(any(not(feature = "live-menu"), feature = "legacy-menu"))]
         ui: Ui,
-        #[cfg(all(feature = "live-bench", not(feature = "legacy-menu")))]
-        bench: bench_screen::BenchScreen,
+        #[cfg(all(feature = "live-menu", not(feature = "legacy-menu")))]
+        tools: tools::Tools,
         controls: Controls,
         last: u32,
         remainder: u32,
         now_us: u64,
         sub_ms_us: u32,
-        #[cfg(all(feature = "live-bench", not(feature = "legacy-menu")))]
+        #[cfg(all(feature = "live-menu", not(feature = "legacy-menu")))]
         next_tx_input_us: u64,
         power: StartupKey,
         play: StartupKey,
@@ -325,7 +321,7 @@ mod target {
                 frame.input_probe(sample, pins);
                 return;
             }
-            #[cfg(any(not(feature = "live-bench"), feature = "legacy-menu"))]
+            #[cfg(any(not(feature = "live-menu"), feature = "legacy-menu"))]
             {
                 self.ui.render(frame);
                 #[cfg(feature = "rocker")]
@@ -333,8 +329,8 @@ mod target {
                     frame.rocker_fault();
                 }
             }
-            #[cfg(all(feature = "live-bench", not(feature = "legacy-menu")))]
-            self.bench.render(frame);
+            #[cfg(all(feature = "live-menu", not(feature = "legacy-menu")))]
+            self.tools.render(frame);
         }
 
         fn advance_clock(&mut self) -> u32 {
@@ -376,15 +372,15 @@ mod target {
             let elapsed = self.sub_ms_us / 1000;
             self.sub_ms_us %= 1000;
             if elapsed != 0 {
-                #[cfg(any(not(feature = "live-bench"), feature = "legacy-menu"))]
+                #[cfg(any(not(feature = "live-menu"), feature = "legacy-menu"))]
                 {
                     let asleep = self.ui.asleep();
                     self.ui.tick(elapsed);
                     self.dirty |= asleep != self.ui.asleep();
                 }
-                #[cfg(all(feature = "live-bench", not(feature = "legacy-menu")))]
+                #[cfg(all(feature = "live-menu", not(feature = "legacy-menu")))]
                 {
-                    self.dirty |= self.bench.advance_ms(elapsed);
+                    self.dirty |= self.tools.advance_ms(elapsed);
                 }
             }
 
@@ -394,7 +390,7 @@ mod target {
         }
 
         #[cfg_attr(
-            all(feature = "live-bench", not(feature = "legacy-menu")),
+            all(feature = "live-menu", not(feature = "legacy-menu")),
             inline(never)
         )]
         fn pins() -> u32 {
@@ -405,8 +401,8 @@ mod target {
         fn poll_keys(
             &mut self,
             pins: u32,
-            #[cfg(all(feature = "live-bench", not(feature = "legacy-menu")))] tx: bool,
-            #[cfg(any(not(feature = "live-bench"), feature = "legacy-menu"))] _tx: bool,
+            #[cfg(all(feature = "live-menu", not(feature = "legacy-menu")))] tx: bool,
+            #[cfg(any(not(feature = "live-menu"), feature = "legacy-menu"))] _tx: bool,
         ) {
             let inputs = Inputs {
                 wheel: self.power.down(self.now_us, pins & (1 << 5) != 0),
@@ -414,15 +410,15 @@ mod target {
                 ..Inputs::default()
             }
             .with_gpio2(pins);
-            #[cfg(all(feature = "live-bench", not(feature = "legacy-menu")))]
+            #[cfg(all(feature = "live-menu", not(feature = "legacy-menu")))]
             let mut selected = false;
             self.controls.sample(self.now_us, inputs, |event| {
-                #[cfg(any(not(feature = "live-bench"), feature = "legacy-menu"))]
+                #[cfg(any(not(feature = "live-menu"), feature = "legacy-menu"))]
                 {
                     self.ui.input(event);
                     self.dirty = true;
                 }
-                #[cfg(all(feature = "live-bench", not(feature = "legacy-menu")))]
+                #[cfg(all(feature = "live-menu", not(feature = "legacy-menu")))]
                 {
                     if tx && !matches!(event, Event::Play | Event::Back) {
                         return;
@@ -437,13 +433,13 @@ mod target {
                     if selected && event == Event::Play {
                         return;
                     }
-                    self.bench.input(event, self.now_us);
+                    self.tools.input(event, self.now_us);
                     self.dirty = true;
                 }
             });
         }
 
-        #[cfg(all(feature = "live-bench", not(feature = "legacy-menu")))]
+        #[cfg(all(feature = "live-menu", not(feature = "legacy-menu")))]
         fn poll_tx_keys(&mut self) {
             // Keep the TX callback bounded to GPIO and the existing key decoder.
             if self.now_us >= self.next_tx_input_us {
@@ -477,10 +473,10 @@ mod target {
             self.adc_failures = 0;
             self.next_sample = self.now_us + 10_000;
             if let Some(event) = self.ladder.sample(raw) {
-                #[cfg(any(not(feature = "live-bench"), feature = "legacy-menu"))]
+                #[cfg(any(not(feature = "live-menu"), feature = "legacy-menu"))]
                 self.ui.input(self.ui.rocker_event(event));
-                #[cfg(all(feature = "live-bench", not(feature = "legacy-menu")))]
-                self.bench.input(event, self.now_us);
+                #[cfg(all(feature = "live-menu", not(feature = "legacy-menu")))]
+                self.tools.input(event, self.now_us);
                 self.dirty = true;
             }
         }
@@ -558,21 +554,19 @@ mod target {
         oled_healthy: bool,
         inputs: u32,
         loader_at_us: Option<u64>,
-        #[cfg(feature = "live-bench")]
-        needs_usb_reset: bool,
-        #[cfg(all(feature = "live-sustain", not(feature = "live-bench")))]
+        #[cfg(all(feature = "live-sustain", not(feature = "live-menu")))]
         muted: live::muted::Status,
-        #[cfg(all(feature = "live-rail", not(feature = "live-bench")))]
+        #[cfg(all(feature = "live-rail", not(feature = "live-menu")))]
         rail_state: u8,
-        #[cfg(all(feature = "live-rail", not(feature = "live-bench")))]
+        #[cfg(all(feature = "live-rail", not(feature = "live-menu")))]
         rail_error: u8,
-        #[cfg(all(feature = "live-amp", not(feature = "live-bench")))]
+        #[cfg(all(feature = "live-amp", not(feature = "live-menu")))]
         observed: u8,
-        #[cfg(all(feature = "live-amp", not(feature = "live-bench")))]
+        #[cfg(all(feature = "live-amp", not(feature = "live-menu")))]
         recovery: ack::AmpRecovery,
         #[cfg(all(feature = "live-observe", not(feature = "live-amp")))]
         observation: Option<[u8; 6]>,
-        #[cfg(all(feature = "live-sustain", not(feature = "live-bench")))]
+        #[cfg(all(feature = "live-sustain", not(feature = "live-menu")))]
         start_at_us: u64,
         #[cfg(feature = "live-rx")]
         dac_id: Option<[u8; 3]>,
@@ -580,7 +574,7 @@ mod target {
 
     #[cfg(not(feature = "legacy-menu"))]
     impl LiveMenu {
-        #[cfg(all(feature = "live-rail", not(feature = "live-bench")))]
+        #[cfg(all(feature = "live-rail", not(feature = "live-menu")))]
         fn run_rail(&mut self) {
             if self.rail_state != 1 {
                 return;
@@ -653,79 +647,44 @@ mod target {
             }
         }
 
-        #[cfg(feature = "live-bench")]
+        #[cfg(feature = "live-menu")]
         #[inline(never)]
-        fn run_bench(&mut self) {
-            if self.menu.now_us < self.menu.bench.start_at_us {
+        fn run_tool(&mut self) {
+            if self.menu.now_us < self.menu.tools.start_us {
                 return;
             }
-            let Some(plan) = self.menu.bench.backend.pending.take() else {
+            let Some(signal) = self.menu.tools.pending.take() else {
                 return;
             };
-            let started = self.menu.now_us;
-            let mut observed = 0;
+            if self.loader_at_us.is_some() || !self.menu.tools.ready {
+                return;
+            }
+            self.menu.tools.active = true;
+            self.menu.tools.stop = false;
             let mut recovery = [0; 11];
-            let mut playback = ack::BenchPlayback {
-                timed: false,
-                renderer: echolab::bench::render::Renderer::new(plan),
-                poll: &mut |renderer, waiting| {
-                    self.menu.advance_clock();
-                    let now = self.menu.now_us;
-                    let bench = &mut self.menu.bench.backend;
-                    if !bench.stop && bench.pending.is_none() {
-                        bench.status.frames = renderer.frames_sent();
-                    }
-                    if waiting {
-                        bench.wait_muted(now, started);
-                    }
-                    self.poll_usb();
-                    self.menu.poll_tx_keys();
-                    let bench = &mut self.menu.bench;
-                    if waiting
-                        && now >= bench.start_at_us
-                        && let Some(plan) = bench.backend.pending.take()
-                    {
-                        renderer.restart(plan);
-                    }
-                    bench.backend.stop
-                },
-            };
-            let result = ack::rail(Some(&mut playback), &mut observed, &mut recovery);
-            let timed = playback.timed;
-            let sent = playback.renderer.frames_sent();
-            let bench = &mut self.menu.bench.backend;
-            if bench.pending.is_none() && !(bench.stop && bench.status.frames == 0) {
-                bench.status.frames = sent;
-            }
-            bench.finish(result, recovery[8]);
-            if result.is_ok() && timed {
-                bench.status.state = echolab::bench::wire::State::Timed;
-            }
-            self.menu.bench.sync_status();
+            let (fault, frames, _) = ack::play_tool(signal, &mut recovery, |_| {
+                self.menu.advance_clock();
+                self.poll_usb();
+                self.menu.poll_tx_keys();
+                self.menu.tools.stop
+            });
+            // Never retry a failed power transition on the next key press.
+            self.menu.tools.finish(signal, frames, fault);
             self.menu.dirty = true;
             self.menu.advance_clock();
-            self.menu.sub_ms_us += (self.menu.now_us - started) as u32;
         }
 
-        #[cfg(feature = "live-bench")]
-        fn authorize_bench(&mut self) {
+        #[cfg(feature = "live-menu")]
+        fn check_usb_stop(&mut self) {
             const GOTGCTL: *const u32 = 0x6008_0000usize as *const u32;
             const GINTSTS: *const u32 = 0x6008_0014usize as *const u32;
-            let allowed = if self.usb.configured() {
+            if self.usb.configured() {
                 // SAFETY: aligned USB core status registers. USB is running.
                 let (session, irq) = unsafe { (GOTGCTL.read_volatile(), GINTSTS.read_volatile()) };
-                let resetting = irq & (1 << 12) != 0;
-                self.needs_usb_reset =
-                    session & (1 << 19) == 0 || (self.needs_usb_reset && !resetting);
-                !self.needs_usb_reset && !resetting
-            } else {
-                self.needs_usb_reset = false;
-                false
-            };
-            self.menu.dirty |= self
-                .menu
-                .bench
-                .authorize(allowed && self.loader_at_us.is_none());
+                if session & (1 << 19) == 0 || irq & (1 << 12) != 0 {
+                    self.menu.tools.cancel();
+                }
+            }
         }
 
         #[cfg(feature = "live-buffer64")]
@@ -795,14 +754,11 @@ mod target {
         fn poll_usb_inner(
             &mut self,
             #[cfg(feature = "live-edit64")] mut source: Option<
-                &mut echolab::bench::transition::Source,
+                &mut echolab::diagnostics::transition::Source,
             >,
         ) {
-            #[cfg(feature = "live-bench")]
-            let configured = {
-                self.authorize_bench();
-                self.usb.configured()
-            };
+            #[cfg(feature = "live-menu")]
+            self.check_usb_stop();
             self.usb.poll(|request| {
                 #[cfg(feature = "live-wide")]
                 if let Some(reply) = self.proof.reply(request) {
@@ -844,16 +800,7 @@ mod target {
                 if let Some(reply) = self.stats.reply(request) {
                     return reply;
                 }
-                #[cfg(feature = "live-bench")]
-                if request[1] == echolab::bench::wire::OPCODE
-                    && let Some(reply) =
-                        self.menu
-                            .bench
-                            .reply(request, self.menu.now_us, &mut self.menu.dirty)
-                {
-                    return reply;
-                }
-                #[cfg(all(feature = "live-rail", not(feature = "live-bench")))]
+                #[cfg(all(feature = "live-rail", not(feature = "live-menu")))]
                 {
                     #[cfg(feature = "live-tone")]
                     let (opcode, token) = (10, b"EchoLab 18dB");
@@ -941,12 +888,19 @@ mod target {
                     }
                     return reply;
                 }
-                // Muted diagnostics never advertise audible output.
+
                 let flags = if self.oled_healthy {
                     live::FLAG_OLED_HEALTHY
                 } else {
                     0
                 };
+                #[cfg(feature = "live-menu")]
+                let flags = flags
+                    | if self.menu.tools.ready {
+                        live::FLAG_AUDIO_AVAILABLE
+                    } else {
+                        0
+                    };
                 let diagnostics = live::diagnostic::Diagnostics {
                     uptime_ms: (self.menu.now_us / 1000) as u32,
                     inputs: self.inputs,
@@ -963,28 +917,24 @@ mod target {
                     if enter_loader {
                         // Leave EP0 running so the host can retrieve the acknowledgement.
                         self.loader_at_us.get_or_insert(self.menu.now_us + 200_000);
-                        #[cfg(feature = "live-bench")]
+                        #[cfg(feature = "live-menu")]
                         {
-                            self.menu.dirty |= self.menu.bench.authorize(false);
+                            self.menu.tools.cancel();
                         }
                     }
                     return reply;
                 }
                 let (reply, event) = live::serve(request, &self.frame, self.revision, flags);
                 if let Some(event) = event {
-                    #[cfg(not(feature = "live-bench"))]
+                    #[cfg(not(feature = "live-menu"))]
                     self.menu.ui.input(self.menu.ui.rocker_event(event));
-                    #[cfg(feature = "live-bench")]
-                    self.menu.bench.input(event, self.menu.now_us);
+                    #[cfg(feature = "live-menu")]
+                    self.menu.tools.input(event, self.menu.now_us);
                     self.menu.dirty = true;
                     self.inputs = self.inputs.wrapping_add(1);
                 }
                 reply
             });
-            #[cfg(feature = "live-bench")]
-            if configured != self.usb.configured() {
-                self.authorize_bench();
-            }
         }
     }
 
@@ -1044,7 +994,7 @@ mod target {
     }
 
     #[cfg(not(feature = "legacy-menu"))]
-    #[cfg_attr(any(feature = "live-buffer64", feature = "live-bench"), inline(never))]
+    #[cfg_attr(any(feature = "live-buffer64", feature = "live-menu"), inline(never))]
     fn initialize() -> LiveMenu {
         #[cfg(feature = "live-dma64")]
         let handoff = handoff::Handoff::capture();
@@ -1054,20 +1004,20 @@ mod target {
         } else {
             (Framebuffer::ack_status(0xe1), None)
         };
-        #[cfg(feature = "live-bench")]
+        #[cfg(feature = "live-menu")]
         let (ready, dac_id) = ack::menu_ready();
         #[cfg(all(
             feature = "live-rx",
-            not(any(feature = "live-stock", feature = "live-bench"))
+            not(any(feature = "live-stock", feature = "live-menu"))
         ))]
         let (frame, dac_id) = ack::rxproof();
-        #[cfg(all(feature = "live-sustain", not(feature = "live-bench")))]
+        #[cfg(all(feature = "live-sustain", not(feature = "live-menu")))]
         let ready = dac_id.is_some() && frame == Framebuffer::rx_status([0; 4]);
         #[cfg(feature = "live-wide")]
         let proof = size::run();
         #[cfg(all(
             feature = "live-wide",
-            any(feature = "live-bench", feature = "live-buffer64")
+            any(feature = "live-menu", feature = "live-buffer64")
         ))]
         let ready = ready && proof.passed();
         let dev = LiveMenu {
@@ -1081,19 +1031,19 @@ mod target {
             matrix_id: 1,
             menu: start(),
             usb: usb::Usb::new(),
-            #[cfg(all(feature = "live-sustain", not(feature = "live-bench")))]
+            #[cfg(all(feature = "live-sustain", not(feature = "live-menu")))]
             start_at_us: 0,
             #[cfg(all(feature = "live-observe", not(feature = "live-amp")))]
             observation: None,
-            #[cfg(all(feature = "live-rail", not(feature = "live-bench")))]
+            #[cfg(all(feature = "live-rail", not(feature = "live-menu")))]
             rail_state: 0,
-            #[cfg(all(feature = "live-rail", not(feature = "live-bench")))]
+            #[cfg(all(feature = "live-rail", not(feature = "live-menu")))]
             rail_error: 0,
-            #[cfg(all(feature = "live-amp", not(feature = "live-bench")))]
+            #[cfg(all(feature = "live-amp", not(feature = "live-menu")))]
             observed: 0,
-            #[cfg(all(feature = "live-amp", not(feature = "live-bench")))]
+            #[cfg(all(feature = "live-amp", not(feature = "live-menu")))]
             recovery: [0; 11],
-            #[cfg(all(feature = "live-sustain", not(feature = "live-bench")))]
+            #[cfg(all(feature = "live-sustain", not(feature = "live-menu")))]
             muted: if ready {
                 live::muted::Status::default()
             } else {
@@ -1103,26 +1053,23 @@ mod target {
                     ..Default::default()
                 }
             },
-            #[cfg(all(feature = "live-rx", not(feature = "live-bench")))]
+            #[cfg(all(feature = "live-rx", not(feature = "live-menu")))]
             frame,
-            #[cfg(any(not(feature = "live-rx"), feature = "live-bench"))]
+            #[cfg(any(not(feature = "live-rx"), feature = "live-menu"))]
             frame: Framebuffer::default(),
             revision: 1,
             oled_healthy: false,
             inputs: 0,
             loader_at_us: None,
-            #[cfg(feature = "live-bench")]
-            needs_usb_reset: false,
             #[cfg(feature = "live-rx")]
             dac_id,
         };
-        #[cfg(any(feature = "live-bench", not(feature = "live-rx")))]
+        #[cfg(any(feature = "live-menu", not(feature = "live-rx")))]
         let mut dev = dev;
         // The USB mirror keeps the UI orientation. Rotate only the panel copy.
-        #[cfg(feature = "live-bench")]
+        #[cfg(feature = "live-menu")]
         {
-            dev.menu.bench.backend = Bench::new(ready);
-            dev.menu.bench.sync_status();
+            dev.menu.tools.ready = ready;
         }
         #[cfg(not(feature = "live-rx"))]
         dev.menu.render(&mut dev.frame);
@@ -1132,16 +1079,16 @@ mod target {
     #[cfg(not(feature = "legacy-menu"))]
     extern "C" fn run() -> bool {
         let mut dev = initialize();
-        #[cfg(feature = "live-bench")]
+        #[cfg(feature = "live-menu")]
         dev.menu.render(&mut dev.frame);
         update_panel(&mut dev, true);
         loop {
             dev.menu.poll();
             dev.poll_usb();
-            #[cfg(all(feature = "live-rail", not(feature = "live-bench")))]
+            #[cfg(all(feature = "live-rail", not(feature = "live-menu")))]
             dev.run_rail();
-            #[cfg(feature = "live-bench")]
-            dev.run_bench();
+            #[cfg(feature = "live-menu")]
+            dev.run_tool();
             #[cfg(all(feature = "live-sustain", not(feature = "live-amp")))]
             dev.run_muted();
             if dev.loader_at_us.is_some_and(|at| dev.menu.now_us >= at) {
@@ -1155,7 +1102,7 @@ mod target {
 
     // Keep the second framebuffer off the stack during PCM service.
     #[cfg(not(feature = "legacy-menu"))]
-    #[cfg_attr(any(feature = "live-buffer64", feature = "live-bench"), inline(never))]
+    #[cfg_attr(any(feature = "live-buffer64", feature = "live-menu"), inline(never))]
     fn update_panel(dev: &mut LiveMenu, initial: bool) {
         let mut panel_frame = dev.frame.clone();
         if initial {

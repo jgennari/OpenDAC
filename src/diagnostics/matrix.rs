@@ -38,7 +38,7 @@ pub fn plan(id: u8) -> Option<Plan> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bench::render::Renderer;
+    use crate::diagnostics::render::Renderer;
 
     #[test]
     fn bounded_plans_cover_all_waves_and_match_reference_slots() {

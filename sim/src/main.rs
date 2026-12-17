@@ -1,6 +1,4 @@
 #![deny(unsafe_code)]
-mod bench_cli;
-mod bench_loopback;
 mod input;
 mod library;
 mod live;
@@ -144,12 +142,15 @@ struct Instrument<S: Sound, M: MusicOutput = Preview> {
 }
 impl<S: Sound, M: MusicOutput> Default for Instrument<S, M> {
     fn default() -> Self {
+        let mut ui = Ui::default();
+        // Keep Sine Tone highlighted at diagnostic startup.
+        ui.input(Event::Rotate(1));
         Self {
             library: Library::default(),
             standalone: false,
             music: None,
             player: Player::Stopped,
-            ui: Ui::default(),
+            ui,
             steps: 0,
             bench_playback: None,
         }
@@ -975,18 +976,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         args.next();
     }
     let mode = args.next();
-    if mode.as_deref().is_some_and(|mode| mode == "--bench") {
-        if folder.is_some() {
-            return Err("--bench cannot be combined with --music".into());
-        }
-        let args = args
-            .map(|arg| {
-                arg.into_string()
-                    .map_err(|_| "invalid UTF-8 in bench argument")
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        return Ok(bench_cli::run(&args)?);
-    }
     const LIVE_COMMANDS: &str = "--live-log | --live-loader | --live-health | --live-wake | --live-size | --live-dma | --live-muted-test | --live-muted-stop | --live-rail-once | --live-rail-status | --live-amp-once | --live-amp-status | --live-tone-once | --live-tone-status";
     if let Some(
         mode @ ("--live-log" | "--live-loader" | "--live-health" | "--live-wake" | "--live-size"
@@ -1028,7 +1017,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let mode = mode.unwrap();
     if mode != "--snapshot" && mode != "--oled" {
-        return Err(format!("usage: echolab-sim --bench [ARGS] | --live | {LIVE_COMMANDS} | echolab-sim [--music FOLDER] [--diagnostics] [--snapshot|--oled PATH.png [select|back|prev|next|export|play|rotate|hello|SIGNED_STEPS|wait=MS]...]").into());
+        return Err(format!("usage: echolab-sim --live | {LIVE_COMMANDS} | echolab-sim [--music FOLDER] [--diagnostics] [--snapshot|--oled PATH.png [select|back|prev|next|export|play|rotate|hello|SIGNED_STEPS|wait=MS]...]").into());
     }
     let path = args.next().ok_or("missing output PNG path")?;
     let mut instrument = Instrument::<Silent>::default();

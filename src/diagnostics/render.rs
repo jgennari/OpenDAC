@@ -293,7 +293,7 @@ fn edge(phase: u32, step: u32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bench::Case;
+    use crate::diagnostics::Case;
 
     fn single(case: Case) -> Renderer {
         Renderer::new(Plan::new(&[case], 0).unwrap())

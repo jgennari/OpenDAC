@@ -1,2 +1,0 @@
-reference; channels; levels; frequencies; waves; noise; sweeps; silence;
-wave=sine,triangle hz=100,1000,10000 route=left,right attenuation=24,30 ms=250

@@ -72,13 +72,8 @@ class Deployment(unittest.TestCase):
             self.swap(self.new)
         self.assertEqual(self.flash.writes, [0])
 
-    def test_bench_install_only_boots_and_checks_health(self):
-        for mode in ("install-rail", "install-amp", "install-tone", "install-bench",
-                     "install-64", "install-bench64"):
-            with self.subTest(mode=mode):
-                self.check_bench_install(mode)
-
-    def check_bench_install(self, mode):
+    def test_menu_install_only_boots_and_checks_health(self):
+        mode = "install"
         live, loader = ("live", 1, 2), ("loader", 1, 3)
         bench = MagicMock()
         bench.connect.return_value = (MagicMock(), 983040)
@@ -93,8 +88,8 @@ class Deployment(unittest.TestCase):
               patch.object(d, "exercise_sustain") as exercise):
             d.deploy(bench, mode, self.stock, self.new)
             run.assert_called_once_with(d.SIM, "--live-loader", timeout=10)
-            startup.assert_called_once_with(menu_screen=mode in ("install-bench", "install-bench64"))
-            self.assertEqual(size.call_count, int(mode.endswith("64")))
+            startup.assert_called_once_with(menu_screen=True)
+            size.assert_called_once()
             exercise.assert_not_called()
 
     @patch("deploy.run")
@@ -107,12 +102,6 @@ class Deployment(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 d.check_size()
 
-    def test_one_menu_install(self):
-        for op in ("check", "install"):
-            for suffix in ("", "-bench", "-bench64"):
-                self.assertEqual(d.menu_mode(op + suffix), op + "-bench64")
-        self.assertEqual(d.menu_mode("restore"), "restore")
-
     def test_diagnostic_installs_rejected_before_usb(self):
         for mode in ("install-64", "install-dma64", "install-gain", "install-tone"):
             with self.subTest(mode=mode), patch("sys.argv", ["deploy", mode]), \
@@ -122,12 +111,12 @@ class Deployment(unittest.TestCase):
 
     def test_menu_and_rx_proof_are_not_interchangeable(self):
         for dedicated, checksum in ((True, d.MENU_READY), (False, 0x29C66F8A)):
-            info = dict(dac_id=[67, 19, 16], checksum=checksum, flags=0)
+            info = dict(dac_id=[67, 19, 16], checksum=checksum, flags=2 if dedicated else 0)
             with patch.object(d, "health", return_value=info):
                 self.assertEqual(d.check_startup(menu_screen=dedicated), info)
                 with self.assertRaises(RuntimeError):
                     d.check_startup(menu_screen=not dedicated)
-                info["flags"] = 2
+                info["flags"] ^= 2
                 with self.assertRaises(RuntimeError):
                     d.check_startup(menu_screen=dedicated)
 

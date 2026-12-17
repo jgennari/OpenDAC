@@ -199,7 +199,7 @@ impl Usb {
         device
     }
 
-    #[cfg(any(feature = "live-bench", feature = "live-buffer64"))]
+    #[cfg(any(feature = "live-menu", feature = "live-buffer64"))]
     pub fn configured(&self) -> bool {
         self.configured
     }

@@ -2,42 +2,45 @@ use super::*;
 use Event::*;
 
 #[test]
-fn nano_boots_on_signal_bench_and_only_select_opens_it() {
-    let mut ui = Ui::nano();
-    assert_eq!(
-        (ui.page, ui.tool(), ui.hz()),
-        (Page::Home, Tool::SignalBench, 1_000)
-    );
-    assert!(ui.choice().is_none());
-    let mut home = Framebuffer::default();
-    ui.render(&mut home);
-    let mut title = Framebuffer::default();
-    title.text(25, 13, b"SIGNAL BENCH", 1, true);
-    for y in 13..20 {
+fn home_starts_at_music_and_rocker_follows_the_shared_tool_order() {
+    let mut expected = Framebuffer::default();
+    expected.text(25, 13, b"MUSIC", 1, true);
+    expected.text(25, 24, b"SD OFFLINE", 1, true);
+    let mut nano = Ui::nano();
+    let mut frame = Framebuffer::default();
+    nano.render(&mut frame);
+    for y in 13..31 {
         for x in 25..110 {
-            assert_eq!(home.pixel(x, y), title.pixel(x, y));
+            assert_eq!(frame.pixel(x, y), expected.pixel(x, y));
         }
     }
-    assert_eq!(ui.take_play(), None);
-    assert_eq!(ui.nano_input(Play), None);
-    assert_eq!(ui.nano_input(Select), Some(Signal::Sine(1_000)));
-    assert_eq!(ui.take_play(), None);
-    assert_eq!(ui.nano_input(Back), None);
-    assert_eq!(ui.page, Page::Home);
-    let mut after = Framebuffer::default();
-    ui.render(&mut after);
-    assert_eq!(home, after);
 
-    assert_eq!(ui.nano_input(Next), None);
-    assert_eq!(ui.tool(), Tool::Tone);
-    assert_eq!(ui.nano_input(Previous), None);
-    assert_eq!(ui.tool(), Tool::SignalBench);
+    let mut simulator = Ui::default();
+    for tool in [
+        Tool::Music,
+        Tool::Tone,
+        Tool::Notes,
+        Tool::Waveform,
+        Tool::Noise,
+        Tool::Sweep,
+        Tool::Stereo,
+        Tool::Bench,
+        Tool::Screen,
+        Tool::Music,
+    ] {
+        for ui in [&nano, &simulator] {
+            assert_eq!((ui.page, ui.tool(), ui.hz()), (Page::Home, tool, 440));
+        }
+        assert_eq!(nano.nano_input(Next), None);
+        simulator.input(simulator.rocker_event(Next));
+    }
+    assert_eq!(nano.nano_input(Previous), None);
+    assert_eq!(nano.tool(), Tool::Music);
 }
 
 #[test]
 fn nano_music_renders_offline_and_back_keeps_music_highlighted() {
     let mut ui = Ui::nano();
-    assert_eq!(ui.nano_input(Rotate(7)), None);
     assert_eq!(ui.nano_input(Select), None);
     assert_eq!(ui.page, Page::Tool(Tool::Music));
 
@@ -62,24 +65,34 @@ fn nano_music_renders_offline_and_back_keeps_music_highlighted() {
     }
     assert_eq!(ui.nano_input(Back), None);
     assert_eq!((ui.page, ui.tool()), (Page::Home, Tool::Music));
-    assert_eq!(ui.nano_input(Rotate(-7)), None);
-    assert_eq!(ui.tool(), Tool::SignalBench);
 }
 
 #[test]
-fn nano_tools_preview_the_selected_signal() {
+fn nano_play_returns_the_selected_signal_from_home_and_the_tool() {
     use Signal::*;
-    for (position, change, expected) in [
-        (1, 3, Sine(1_003)),
-        (2, 1, Sine(1_047)),
-        (3, 1, Triangle(1_000)),
-        (4, 2, Brown),
-        (5, 1, Log),
-        (6, 3, AntiPhase),
-        (8, 0, BenchTest),
+    for (position, initial, change, expected) in [
+        (1, Sine(440), 3, Sine(443)),
+        (2, Sine(440), 1, Sine(466)),
+        (3, Square(440), 1, Triangle(440)),
+        (4, White, 2, Brown),
+        (5, Linear, 1, Log),
+        (6, Left, 3, AntiPhase),
+        (7, BenchTest, 0, BenchTest),
     ] {
         let mut ui = Ui::nano();
-        for event in [Rotate(position), Select, Rotate(change)] {
+        assert_eq!(ui.nano_input(Rotate(position)), None);
+        assert_eq!(ui.nano_input(Play), Some(initial));
+        assert_eq!(
+            initial.frames(),
+            crate::SAMPLE_RATE
+                * match initial {
+                    BenchTest => 30,
+                    Linear | Log => 10,
+                    _ => 2,
+                }
+        );
+        ui.nano_input(Back);
+        for event in [Select, Rotate(change)] {
             assert_eq!(ui.nano_input(event), None);
         }
         assert_eq!(ui.nano_input(Play), Some(expected));
@@ -94,31 +107,61 @@ fn nano_tools_preview_the_selected_signal() {
     ui.nano_input(Rotate(2));
     ui.nano_input(Select);
     ui.nano_input(Rotate(5));
-    assert_eq!(ui.nano_input(Play), Some(Saw(1_005)));
+    assert_eq!(ui.nano_input(Play), Some(Saw(445)));
     ui.nano_input(Back);
     assert_eq!(ui.page, Page::Tool(Tool::Waveform));
 }
 
 #[test]
-fn nano_screen_and_export_never_request_a_signal() {
+fn screen_timeout_has_no_tone_readout_or_signal_requests() {
+    for mut ui in [Ui::nano(), Ui::default()] {
+        ui.input(Rotate(-1));
+        assert_eq!(ui.tool(), Tool::Screen);
+        for page in [Page::Home, Page::Tool(Tool::Screen)] {
+            assert_eq!(ui.page, page);
+            let mut before = Framebuffer::default();
+            ui.render(&mut before);
+            for y in 0..8 {
+                for x in 88..128 {
+                    assert!(!before.pixel(x, y));
+                }
+            }
+            if page != Page::Home {
+                for y in 25..32 {
+                    for x in 88..128 {
+                        assert!(!before.pixel(x, y));
+                    }
+                }
+            }
+            ui.set_hz(1000);
+            let mut after = Framebuffer::default();
+            ui.render(&mut after);
+            assert_eq!(after, before);
+            for event in [Play, Export, Next, Previous] {
+                assert!(!ui.tunes_in_place(event));
+                ui.input(event);
+                assert_eq!(ui.take_play(), None);
+                assert_eq!(ui.take_export(), None);
+                assert_eq!(ui.hz(), 1000);
+            }
+            ui.input(Select);
+            assert_eq!(ui.take_play(), None);
+        }
+    }
+}
+
+#[test]
+fn first_nano_play_after_timeout_only_wakes_the_screen() {
     let mut ui = Ui::nano();
-    assert_eq!(ui.nano_input(Export), None);
-    assert_eq!(ui.take_export(), None);
-    ui.nano_input(Rotate(-1));
-    assert_eq!(ui.tool(), Tool::Screen);
-    assert_eq!(ui.nano_input(Play), None);
-    ui.nano_input(Select);
-    assert_eq!(ui.nano_input(Play), None);
-    assert_eq!(ui.nano_input(Export), None);
-    assert_eq!(ui.take_export(), None);
-    ui.nano_input(Rotate(1));
-    ui.nano_input(Back);
-    ui.nano_input(Rotate(1));
+    for event in [Rotate(-1), Select, Rotate(1), Back, Rotate(2), Select] {
+        assert_eq!(ui.nano_input(event), None);
+    }
+    assert_eq!(ui.page, Page::Tool(Tool::Tone));
     ui.tick(15_000);
     assert!(ui.asleep());
-    assert_eq!(ui.nano_input(Select), None);
+    assert_eq!(ui.nano_input(Play), None);
     assert!(!ui.asleep());
-    assert_eq!(ui.nano_input(Select), Some(Signal::Sine(1_000)));
+    assert_eq!(ui.nano_input(Play), Some(Signal::Sine(440)));
 }
 
 #[test]
@@ -130,7 +173,7 @@ fn home_wraps_and_back_preserves_the_focused_tool() {
     ui.input(Back);
     assert_eq!(ui.page, Page::Home);
 
-    ui.input(Rotate(1));
+    ui.input(Rotate(2));
     ui.input(Select);
     assert_eq!(ui.page, Page::Tool(Tool::Tone));
     ui.input(Back);
@@ -138,7 +181,7 @@ fn home_wraps_and_back_preserves_the_focused_tool() {
     assert_eq!(ui.page, Page::Tool(Tool::Tone));
 
     ui.input(Back);
-    let steps = i32::MAX - i32::MAX % Tool::ALL.len() as i32 - 1;
+    let steps = i32::MAX - i32::MAX % Tool::ALL.len() as i32 - 2;
     ui.input(Rotate(steps));
     ui.input(Select);
     assert_eq!(ui.page, Page::Tool(Tool::Screen));
@@ -147,6 +190,7 @@ fn home_wraps_and_back_preserves_the_focused_tool() {
 #[test]
 fn tone_step_toggles_and_rotation_clamps_without_overflow() {
     let mut ui = Ui::default();
+    ui.input(Rotate(1));
     ui.input(Select);
     ui.input(Rotate(2));
     assert_eq!(ui.hz(), 442);
@@ -170,7 +214,7 @@ fn tone_step_toggles_and_rotation_clamps_without_overflow() {
 #[test]
 fn note_preview_applies_to_the_same_tone_on_click() {
     let mut ui = Ui::default();
-    ui.input(Rotate(1));
+    ui.input(Rotate(2));
     ui.input(Select);
     ui.input(Rotate(1));
     assert_eq!(NOTES[ui.note_index], 466);
@@ -200,6 +244,7 @@ fn note_preview_applies_to_the_same_tone_on_click() {
 #[test]
 fn presets_follow_the_selected_frequency_without_wrapping() {
     let mut ui = Ui::default();
+    ui.input(Rotate(1));
     ui.input(Select);
     ui.input(Rotate(1));
     ui.input(Previous);
@@ -223,13 +268,14 @@ fn presets_follow_the_selected_frequency_without_wrapping() {
 }
 
 #[test]
-fn play_captures_frequency_on_every_awake_page() {
+fn play_captures_frequency_on_awake_generator_pages() {
     let mut ui = Ui::default();
+    ui.input(Rotate(1));
     for event in [
         None,
         Some(Select),
         Some(Back),
-        Some(Rotate(-1)),
+        Some(Rotate(1)),
         Some(Select),
     ] {
         if let Some(event) = event {
@@ -295,7 +341,7 @@ fn timeout_blanks_the_frame_and_first_button_only_wakes_it() {
     assert_eq!(frame, home);
     assert_eq!(ui.take_play(), None);
     ui.input(Play);
-    assert_eq!(ui.take_play(), Some(Signal::Sine(440)));
+    assert_eq!(ui.take_play(), None);
 
     ui.input(Select);
     ui.input(Rotate(-1));
@@ -336,7 +382,7 @@ fn timers_sleep_until_the_next_visible_change() {
 
 #[test]
 fn presets_change_every_tunable_page() {
-    for tool in [0, 1, 2, -1] {
+    for tool in [1, 2, 3] {
         let mut ui = Ui::default();
         ui.input(Rotate(tool));
         let mut before = Framebuffer::default();
@@ -355,10 +401,10 @@ fn presets_change_every_tunable_page() {
 fn signal_choices_are_visible_remembered_and_captured_on_play() {
     use Signal::*;
     for (steps, signals) in [
-        (2, &[Square(440), Triangle(440), Saw(440), Sine(440)][..]),
-        (3, &[White, Pink, Brown]),
-        (4, &[Linear, Log]),
-        (5, &[Left, Right, InPhase, AntiPhase]),
+        (3, &[Square(440), Triangle(440), Saw(440), Sine(440)][..]),
+        (4, &[White, Pink, Brown]),
+        (5, &[Linear, Log]),
+        (6, &[Left, Right, InPhase, AntiPhase]),
     ] {
         let mut ui = Ui::default();
         ui.input(Rotate(steps));
@@ -377,10 +423,10 @@ fn signal_choices_are_visible_remembered_and_captured_on_play() {
         ui.input(Back);
         ui.input(Play);
         assert_eq!(ui.take_play().as_ref(), signals.last());
-        ui.input(Rotate(-steps));
+        ui.input(Rotate(1 - steps));
         ui.input(Play);
         assert_eq!(ui.take_play(), Some(Sine(440)));
-        ui.input(Rotate(steps));
+        ui.input(Rotate(steps - 1));
         ui.input(Select);
         ui.input(Play);
         assert_eq!(ui.take_play().as_ref(), signals.last());
@@ -391,7 +437,7 @@ fn signal_choices_are_visible_remembered_and_captured_on_play() {
 fn wave_tuning_shares_tone_controls_and_back_returns_to_shapes() {
     let mut ui = Ui::default();
     for event in [
-        Rotate(2),
+        Rotate(3),
         Select,
         Rotate(1),
         Select,
@@ -418,6 +464,7 @@ fn wave_tuning_shares_tone_controls_and_back_returns_to_shapes() {
 #[test]
 fn playback_and_export_are_independent_and_wake_only_when_asleep() {
     let mut ui = Ui::default();
+    ui.input(Rotate(1));
     ui.input(Play);
     assert_eq!(ui.take_export(), None);
     assert_eq!(ui.take_play(), Some(Signal::Sine(440)));
@@ -425,7 +472,7 @@ fn playback_and_export_are_independent_and_wake_only_when_asleep() {
     ui.input(Next);
     assert_eq!(ui.take_play(), None);
     assert_eq!(ui.take_export(), Some(Signal::Sine(440)));
-    for event in [Rotate(-1), Select, Rotate(1), Select] {
+    for event in [Rotate(-2), Select, Rotate(1), Select, Rotate(2)] {
         ui.input(event);
     }
     for event in [Play, Export] {
@@ -440,7 +487,6 @@ fn playback_and_export_are_independent_and_wake_only_when_asleep() {
 fn music_navigation_and_transport_are_separate_from_the_instruments() {
     use MusicCommand as Cmd;
     let mut ui = Ui::default();
-    ui.input(Rotate(6));
     assert!(ui.music_selected());
     ui.input(Export);
     ui.input(Select);
@@ -495,7 +541,7 @@ fn music_navigation_and_transport_are_separate_from_the_instruments() {
     }
     assert_eq!(ui.page, Page::Home);
     assert_eq!(ui.music_index(), 3);
-    ui.input(Rotate(-6));
+    ui.input(Rotate(1));
     ui.input(Play);
     assert_eq!(ui.take_play(), Some(Signal::Sine(440)));
 }
@@ -566,9 +612,9 @@ fn rocker_navigates_home_without_retuning() {
     let mut ui = Ui::default();
     assert_eq!(ui.rocker_event(Next), Rotate(1));
     ui.input(ui.rocker_event(Next));
-    assert_eq!(ui.tool(), Tool::Notes);
-    ui.input(ui.rocker_event(Previous));
     assert_eq!(ui.tool(), Tool::Tone);
+    ui.input(ui.rocker_event(Previous));
+    assert_eq!(ui.tool(), Tool::Music);
     assert_eq!(ui.hz(), 440);
     ui.input(Select);
     assert_eq!(ui.rocker_event(Next), Next);

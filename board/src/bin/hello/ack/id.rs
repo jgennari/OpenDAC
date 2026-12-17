@@ -173,13 +173,13 @@ pub(super) fn check_rail() -> Result<(), u8> {
 
 #[cfg(feature = "live-amp")]
 pub(super) fn run_amp(
-    #[cfg(feature = "live-bench")] bench: Option<&mut super::BenchPlayback<'_>>,
+    #[cfg(feature = "live-menu")] tool: &mut super::ToolPlayback<'_>,
     observed: &mut u8,
     recovery: &mut super::AmpRecovery,
 ) -> Result<(), u8> {
     rx::amp::run(
-        #[cfg(feature = "live-bench")]
-        bench,
+        #[cfg(feature = "live-menu")]
+        tool,
         observed,
         recovery,
     )

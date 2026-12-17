@@ -1,5 +1,5 @@
 //! Emit the unmodified reference slots for the Thumb replay.
-use echolab::bench::{matrix, render::Renderer};
+use echolab::diagnostics::{matrix, render::Renderer};
 use std::io::{self, Write};
 fn main() -> io::Result<()> {
     let id = std::env::args().nth(1).unwrap().parse().unwrap();

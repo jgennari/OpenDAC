@@ -15,9 +15,6 @@ const MAX_HZ: u32 = 20_000;
 const PRESETS: [u32; 10] = [20, 50, 100, 250, 440, 1_000, 2_000, 5_000, 10_000, 20_000];
 const TIMEOUTS: [u32; 4] = [0, 15_000, 30_000, 60_000];
 const EXPORT_FEEDBACK_MS: u32 = 1_800;
-const NANO_BENCH_HZ: u32 = 1_000;
-// Append the Nano-only entry internally to preserve the shared tool indices.
-const NANO_BENCH_INDEX: usize = Tool::ALL.len();
 
 // Equal temperament, A4 = 440 Hz. MIDI notes 21–108 (A0–C8), rounded to whole Hz.
 pub(crate) const NOTES: [u32; 88] = [
@@ -44,28 +41,27 @@ pub enum Event {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tool {
+    Music,
     Tone,
     Notes,
     Waveform,
     Noise,
     Sweep,
     Stereo,
-    Music,
     #[cfg(any(feature = "bench-test", test))]
     Bench,
     Screen,
-    SignalBench,
 }
 
 impl Tool {
     const ALL: [Self; 8 + cfg!(any(feature = "bench-test", test)) as usize] = [
+        Self::Music,
         Self::Tone,
         Self::Notes,
         Self::Waveform,
         Self::Noise,
         Self::Sweep,
         Self::Stereo,
-        Self::Music,
         #[cfg(any(feature = "bench-test", test))]
         Self::Bench,
         Self::Screen,
@@ -83,7 +79,6 @@ impl Tool {
             #[cfg(any(feature = "bench-test", test))]
             Self::Bench => b"BENCH TEST",
             Self::Screen => b"SCREEN TIMEOUT",
-            Self::SignalBench => b"SIGNAL BENCH",
         }
     }
 }
@@ -162,18 +157,15 @@ impl Default for Ui {
 }
 
 impl Ui {
-    /// Boot the Nano menu silently on Home with Signal Bench selected.
+    /// Boot the Nano menu silently on Home with Music selected.
     pub fn nano() -> Self {
         Self {
             nano: true,
-            home_index: NANO_BENCH_INDEX,
-            hz: NANO_BENCH_HZ,
-            note_index: nearest_note(NANO_BENCH_HZ),
             ..Self::default()
         }
     }
 
-    /// Apply a Nano control input and take the signal for opening the idle bench editor.
+    /// Apply a Nano control input and return the signal requested by Play.
     pub fn nano_input(&mut self, event: Event) -> Option<Signal> {
         self.pending_play = None;
         self.input(self.rocker_event(event));
@@ -207,7 +199,7 @@ impl Ui {
             Event::Previous | Event::Next if self.tool() == Tool::Bench => false,
             Event::Previous | Event::Next => !matches!(
                 self.tool(),
-                Tool::Music | Tool::Noise | Tool::Sweep | Tool::Stereo
+                Tool::Music | Tool::Noise | Tool::Sweep | Tool::Stereo | Tool::Screen
             ),
             _ => false,
         }
@@ -218,14 +210,7 @@ impl Ui {
     }
 
     fn tool(&self) -> Tool {
-        Tool::ALL
-            .get(self.home_index)
-            .copied()
-            .unwrap_or(Tool::SignalBench)
-    }
-
-    fn home_len(&self) -> usize {
-        Tool::ALL.len() + usize::from(self.nano)
+        Tool::ALL[self.home_index]
     }
 
     fn options(&self) -> &'static [Choice] {
@@ -248,6 +233,14 @@ impl Ui {
         if self.tool() == Tool::Bench {
             return Signal::BenchTest;
         }
+        if self.nano && self.tool() == Tool::Notes {
+            let index = if self.page == Page::Home {
+                nearest_note(self.hz)
+            } else {
+                self.note_index
+            };
+            return Signal::Sine(NOTES[index]);
+        }
         self.choice()
             .map_or(Signal::Sine(self.hz), |(_, make)| make(self.hz))
     }
@@ -259,6 +252,9 @@ impl Ui {
     }
 
     fn preset(&mut self, forward: bool) {
+        if self.tool() == Tool::Screen {
+            return;
+        }
         #[cfg(any(feature = "bench-test", test))]
         if self.tool() == Tool::Bench {
             return;
@@ -309,19 +305,8 @@ impl Ui {
                     Page::Home
                 }
             }
-            Event::Play => {
-                let signal = match (self.nano, self.tool()) {
-                    (true, Tool::Screen | Tool::SignalBench) => return,
-                    (true, Tool::Notes) => {
-                        let index = if self.page == Page::Home {
-                            nearest_note(self.hz)
-                        } else {
-                            self.note_index
-                        };
-                        Signal::Sine(NOTES[index])
-                    }
-                    _ => self.signal(),
-                };
+            Event::Play if self.tool() != Tool::Screen => {
+                let signal = self.signal();
                 #[cfg(any(feature = "bench-test", test))]
                 if signal == Signal::BenchTest {
                     self.page = Page::Tool(Tool::Bench);
@@ -329,11 +314,11 @@ impl Ui {
                 self.pending_play = Some(signal);
                 self.feedback = None;
             }
-            Event::Export if !self.nano => {
+            Event::Export if !self.nano && self.tool() != Tool::Screen => {
                 self.pending_export = Some(self.signal());
                 self.feedback = None;
             }
-            Event::Export => (),
+            Event::Play | Event::Export => (),
             Event::Previous => self.preset(false),
             Event::Next => self.preset(true),
         }
@@ -343,7 +328,7 @@ impl Ui {
         match self.page {
             Page::Home => {
                 self.home_index = (self.home_index as i64 + i64::from(detents))
-                    .rem_euclid(self.home_len() as i64) as usize;
+                    .rem_euclid(Tool::ALL.len() as i64) as usize;
             }
             Page::Tool(Tool::Tone) | Page::TuneWave => {
                 let hz = i64::from(self.hz) + i64::from(detents) * i64::from(self.tone_step());
@@ -358,7 +343,6 @@ impl Ui {
             #[cfg(any(feature = "bench-test", test))]
             Page::Tool(Tool::Bench) => (),
             Page::Tool(Tool::Music) => unreachable!(),
-            Page::Tool(Tool::SignalBench) => unreachable!(),
             Page::Tool(Tool::Screen) => {
                 self.timeout_index = offset_index(self.timeout_index, detents, TIMEOUTS.len());
             }
@@ -369,10 +353,6 @@ impl Ui {
         match self.page {
             Page::Home => {
                 let tool = self.tool();
-                if tool == Tool::SignalBench {
-                    self.pending_play = Some(Signal::Sine(NANO_BENCH_HZ));
-                    return;
-                }
                 if tool == Tool::Notes {
                     self.note_index = nearest_note(self.hz);
                 }
@@ -382,7 +362,6 @@ impl Ui {
             Page::Tool(Tool::Notes) => self.hz = NOTES[self.note_index],
             Page::Tool(Tool::Waveform) => self.page = Page::TuneWave,
             Page::Tool(Tool::Music) => unreachable!(),
-            Page::Tool(Tool::SignalBench) => unreachable!(),
             #[cfg(any(feature = "bench-test", test))]
             Page::Tool(Tool::Bench) => self.page = Page::Home,
             Page::Tool(Tool::Screen | Tool::Noise | Tool::Sweep | Tool::Stereo) => {

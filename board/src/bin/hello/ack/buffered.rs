@@ -1,9 +1,9 @@
 //! Bounded muted qualification. The producer runs ahead of the FIFO. Stop gain
 //! belongs to the sink so even a full queue starts fading on the next pair.
 #[cfg(feature = "live-edit64")]
-use echolab::bench::{edit_wire::Snapshot, transition::Source as Pcm};
+use echolab::diagnostics::{edit_wire::Snapshot, transition::Source as Pcm};
 #[cfg(feature = "live-matrix64")]
-use echolab::bench::{matrix, render::Renderer as Pcm};
+use echolab::diagnostics::{matrix, render::Renderer as Pcm};
 use echolab::live::Report;
 #[cfg(not(any(feature = "live-matrix64", feature = "live-edit64")))]
 use echolab::{SAMPLE_RATE, signal::Signal};

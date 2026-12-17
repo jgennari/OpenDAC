@@ -223,6 +223,7 @@ mod tests {
     fn usb_live_play_reaches_sustained_pcm_then_physical_retune_and_usb_stop() {
         let mut player = Playback::new(MockFifo::default());
         let mut ui = Ui::default();
+        ui.input(Event::Rotate(1)); // Music to Sine Tone.
         live_input(&mut player, &mut ui, 1, Event::Select);
         live_input(&mut player, &mut ui, 2, Event::Next);
         assert_eq!(ui.hz(), 1000);
@@ -248,6 +249,7 @@ mod tests {
     fn navigation_stop_and_fault_discard_pending_play() {
         let mut player = Playback::new(MockFifo::default());
         let mut ui = Ui::default();
+        ui.input(Event::Rotate(1)); // Music to Sine Tone.
         ui.input(Event::Play); // A request from before the playback adapter took over.
         player.input(&mut ui, Event::Next).unwrap(); // Home rocker navigation.
         assert_eq!(ui.hz(), 440);

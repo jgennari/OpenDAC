@@ -4,7 +4,6 @@ use echolab::live::{
 use echolab::ui::{Event, Framebuffer};
 use std::{fmt::Write, time::Duration};
 
-mod bench;
 pub(in crate::live) mod hardware_test;
 pub(in crate::live) mod muted;
 
@@ -116,7 +115,6 @@ pub(super) struct Session<T> {
     transport: T,
     next_sequence: u16,
     displayed_revision: Option<u32>,
-    bench_status: Option<echolab::bench::wire::Status>,
 }
 
 impl<T: Transport> Session<T> {
@@ -125,7 +123,6 @@ impl<T: Transport> Session<T> {
             transport,
             next_sequence: sequence,
             displayed_revision: None,
-            bench_status: None,
         }
     }
 

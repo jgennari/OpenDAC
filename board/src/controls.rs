@@ -362,6 +362,7 @@ mod tests {
     fn navigate_real_ui_and_wake_without_selecting() {
         let mut c = Controls::default();
         let mut ui = Ui::default();
+        ui.input(Event::Rotate(1)); // Music to Sine Tone.
         let mut now = 0;
         let mut sample = |ui: &mut Ui, input, ms| {
             now += ms * 1000;
@@ -383,8 +384,8 @@ mod tests {
         sample(&mut ui, DOWN, 540);
         sample(&mut ui, UP, 1);
         sample(&mut ui, UP, 10);
-        // Back to Home, one detent left to Screen, choose 15 seconds.
-        for bits in [1, 3, 2, 0] {
+        // Back to Home, two detents left to Screen, choose 15 seconds.
+        for bits in [1, 3, 2, 0, 1, 3, 2, 0] {
             sample(&mut ui, UP.with_gpio2(bits << 14), 1);
         }
         click(&mut ui, &mut sample);

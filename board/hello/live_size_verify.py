@@ -27,7 +27,7 @@ def checksum(data):
     return value
 
 
-def verify(image, host, rx_host, bench, damaged, buffer=False):
+def verify(image, host, rx_host, menu, damaged, buffer=False):
     code, reset, fault = image
     check(len(code) == 65536, "expected full RX span")
     if damaged:
@@ -44,7 +44,7 @@ def verify(image, host, rx_host, bench, damaged, buffer=False):
     check(board.cpu.mem_read(TOP, RAM) == expected, "scratch RAM contents")
     board.enumerate()
     board.wait(lambda: board.panel.acks_read == 1, "OLED startup")
-    live = Live(board, dac_id=DAC_ID)
+    live = Live(board, dac_id=DAC_ID, audio=menu and not damaged)
     digest = checksum(code[-4096:])
     leaf = int.from_bytes(digest.to_bytes(4, "little"), "big") ^ ENTRY
     ram = checksum(leaf ^ i for i in range(4096))
@@ -57,47 +57,24 @@ def verify(image, host, rx_host, bench, damaged, buffer=False):
             check(muted(live, command, expected_error=1) == (FAILED, 0),
                   "damaged proof permitted buffered playback")
         check(board.cpu.mem_read(TOP, RAM) == expected, "damaged proof touched PCM pool")
-    if bench:
-        import live_bench_verify as b
-        state = b.command(live)
-        check(state[0] == (b.FAULT if damaged else b.IDLE), f"unexpected gate {state}")
+    if menu:
+        from live_rail_verify import quiet
+        select, back, play = b"\x02", b"\x03", b"\x04"
+        right = b"\x01" + struct.pack("<i", 1)
+        left = b"\x01" + struct.pack("<i", -1)
+        home = reference(host)
+        revision = live.frame(False, home)
+        events = [(select, ("select",)), (back, ()), (left, ("left",)),
+                  (play, ("left",)), (select, ("left", "select")),
+                  (play, ("left", "select")), (back, ("left",)), (right, ())]
         if damaged:
-            events = (b.PLAY, b.SELECT, b.SELECT, b.PLAY)
-            for event in events:
-                live.input(event)
-                b.quiet(board, "damaged image")
-                check(b.command(live) == state, "damaged image changed bench status")
-            check(board.cpu.mem_read(TOP, RAM) == expected, "damaged proof touched scratch RAM")
-            verify_loader(live, live.status(False), len(events))
-        else:
-            home = reference(host)
-            right = ("right",) * 7
-            music_home = reference(host, *right)
-            music = reference(host, *right, "select")
-            editor = reference(host, "select")
-            check(home != music_home and music != music_home, "expected distinct Music screens")
-            check(editor != home and checksum(editor) == b.READY_CHECKSUM,
-                  "Home Select did not render the original idle bench editor")
-
-            revision = live.frame(False, home)
-            live.input(b.PLAY)
-            b.quiet(board, "Play on Home Signal Bench")
-            b.initial(live)
-            check(live.frame(False, home) == revision, "Home Play changed the Signal Bench screen")
-            visits = (
-                (b"\x01" + struct.pack("<i", 7), music_home),
-                (b.SELECT, music),
-                (b.BACK, music_home),
-                (b"\x01" + struct.pack("<i", -7), home),
-                (b.SELECT, editor),
-                (b.BACK, home),
-            )
-            for event, expected_frame in visits:
-                live.input(event)
-                revision = live.frame(False, expected_frame, after=revision)
-                b.quiet(board, "bench menu navigation")
-                b.initial(live)
-            verify_loader(live, revision, 1 + len(visits))
+            events += [(right, ("right",)), (play, ("right",))]
+        for event, path in events:
+            live.input(event)
+            quiet(board, "menu navigation and Settings Play")
+            revision = live.frame(False, reference(host, *path))
+        print(f"Music Home checksum={checksum(home):08x}", flush=True)
+        verify_loader(live, revision, len(events))
     elif damaged:
         verify_loader(live, live.status(False), 0)
     else:
@@ -110,11 +87,11 @@ def verify(image, host, rx_host, bench, damaged, buffer=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bench", action="store_true")
+    parser.add_argument("--menu", action="store_true")
     parser.add_argument("--buffer", action="store_true")
     for arg in ("elf", "host", "rx_host"):
         parser.add_argument(arg, type=Path)
     args = parser.parse_args()
     image = load_image(args.elf, profile="menu64")
     for damaged in (False, True):
-        verify(image, args.host, args.rx_host, args.bench, damaged, args.buffer)
+        verify(image, args.host, args.rx_host, args.menu, damaged, args.buffer)

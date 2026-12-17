@@ -1,7 +1,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-pub mod bench;
+pub mod diagnostics;
 pub mod live;
 pub mod metadata;
 pub mod signal;

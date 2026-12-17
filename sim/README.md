@@ -4,7 +4,7 @@ Run from the repository root on macOS with `cargo run --locked -p echolab-sim`. 
 
 The simulator opens silently in **Music → Library**, with **Folders** selected. At the library root, hold the wheel or press **Esc** to go Home with **Music** highlighted. Click **Music** from Home to return to the browser.
 
-For a tone, turn three steps forward from **Music** on Home and click **Sine Tone**. Set the Mac output volume low. Press Next for 1 kHz, then press Space to start the continuous tone. Turn the wheel to retune it and press Space again to stop. To start with **Sine Tone** highlighted on Home, run `cargo run --locked -p echolab-sim -- --diagnostics`.
+For a tone, turn one step forward from **Music** on Home and click **Sine Tone**. Set the Mac output volume low. Press Next for 1 kHz, then press Space to start the continuous tone. Turn the wheel to retune it and press Space again to stop. To start with **Sine Tone** highlighted on Home, run `cargo run --locked -p echolab-sim -- --diagnostics`.
 
 The player starts with the wheel on the left and buttons above. Press **R** to switch to the wheel on the right and buttons below. From left to right, the buttons are Play/Pause, Previous and Next with the wheel on the left, or Previous, Next and Play/Pause with the wheel on the right. The OLED and desktop shortcuts stay upright. Rotation preserves playback, selection and sleep state. Drag down to advance and up to go back through a list in either orientation.
 
@@ -18,7 +18,7 @@ The player starts with the wheel on the left and buttons above. Press **R** to s
 
 ## Bench Test
 
-From the library root, go Back to Home. Turn one step forward from **Music** to **Bench Test**, click the wheel, then press **Space** or Play. Follow the current signal and progress on the OLED. The test stops automatically after 30 seconds. Press Play again to stop early.
+From the library root, go Back to Home. Turn seven steps forward from **Music** to **Bench Test**, click the wheel, then press **Space** or Play. Follow the current signal and progress on the OLED. The test stops automatically after 30 seconds. Press Play again to stop early.
 
 | Elapsed time | Signal |
 |---|---|
@@ -28,7 +28,7 @@ From the library root, go Back to Home. Turn one step forward from **Music** to 
 | 10–20 s | Linear sweep from 20 Hz to 20 kHz |
 | 20–30 s | Logarithmic sweep over the same range |
 
-This test plays through the Mac. The [Signal Bench CLI](../docs/bench.md) supports offline matrices and supervised scope runs on compatible firmware.
+This test plays through the Mac.
 
 ## Live Device on macOS
 
@@ -40,7 +40,7 @@ cargo run --locked -p echolab-sim -- --live
 
 The window title shows connection details. Once connected, the OLED in the window mirrors the Nano's screen, including when no physical OLED is attached. Use the wheel, rocker and play button on the panel, or the corresponding keyboard controls above. **R** changes the orientation of the desktop panel. Choose **Simulator** to return to the simulator.
 
-In Live Device, inputs go to the Nano. Local playback and folder drops are available in simulator mode. The regular Live menu stays silent. The experimental bench build supports explicitly armed scope output.
+In Live Device, inputs go to the Nano. Local playback and folder drops are available in simulator mode.
 
 ### Reboot into Rockchip USB Loader
 
@@ -93,11 +93,11 @@ Choose **Folders**, **Artists**, **Albums** or **All Tracks**. Turn to move the 
 - **[Bench Test](#bench-test)** runs the 30-second sequence and keeps the display awake during playback.
 - **Screen Timeout** defaults to Always On. Turn to choose 15, 30 or 60 seconds. Click to return. The first input after blanking only wakes the display.
 
-On the home list, left moves up and right moves down. On Noise, Sweep and Stereo Check, turn or use Previous / Next to choose a signal. Click to return home. On all other tools Previous / Next changes the shared frequency preset. Back keeps the selected tool highlighted. Settings last for the current session.
+On the home list, left moves up and right moves down. On Noise, Sweep and Stereo Check, turn or use Previous / Next to choose a signal. Click to return home. On Sine Tone, Note to Hz and Waveform, Previous / Next changes the shared frequency preset. Back keeps the selected tool highlighted. Settings last for the current session.
 
 ## Playback on macOS
 
-The following controls apply to test signals. Home uses the highlighted tool’s current selection. Notes and Timeout use the active sine tone. On Notes, click to apply a pitch before previewing it.
+The following controls apply to test signals. Home uses the highlighted tool’s current selection. On Notes, turn to choose a pitch and click to apply it to Sine Tone. Screen Timeout only changes the display timeout.
 
 The status indicator sits below the device. Changing a value never starts audio. Navigating to another screen, changing signal type, screen timeout, focus loss and closing the window all stop playback.
 
@@ -114,10 +114,10 @@ The window and headless modes use the same allocation-free [UI](../src/ui/mod.rs
 cargo test --locked -p echolab -p echolab-sim
 cargo run --locked -p echolab-sim -- --snapshot /tmp/echolab-library.png
 cargo run --locked -p echolab-sim -- --snapshot /tmp/echolab-wheel-right.png rotate
-cargo run --locked -p echolab-sim -- --oled /tmp/tone.png back 3 select next
-cargo run --locked -p echolab-sim -- --oled /tmp/bench.png back 1 select
-cargo run --locked -p echolab-sim -- --diagnostics --oled /tmp/blank.png -1 select 1 wait=15000
-cargo run --locked -p echolab-sim -- --diagnostics --oled /tmp/awake.png -1 select 1 wait=15000 select
+cargo run --locked -p echolab-sim -- --oled /tmp/tone.png back 1 select next
+cargo run --locked -p echolab-sim -- --oled /tmp/bench.png back 7 select
+cargo run --locked -p echolab-sim -- --diagnostics --oled /tmp/blank.png -2 select 1 wait=15000
+cargo run --locked -p echolab-sim -- --diagnostics --oled /tmp/awake.png -2 select 1 wait=15000 select
 ```
 
 Each command starts fresh. Actions run left to right. Each `rotate` toggles the case orientation for `--snapshot` and leaves `--oled` unchanged. Signed integers turn the wheel by that many detents. Use `select`, `back`, `prev` and `next` to navigate. Use `wait=MS` to advance the UI timer and `hello` to render the Hello framebuffer. The last two examples use the diagnostic startup to show blanking and wake-only input.

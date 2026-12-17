@@ -139,43 +139,6 @@ fn snapshot_starts_wheel_left_and_rotation_moves_the_red_wheel() {
 }
 
 #[test]
-fn bench_simulates_powered_plans_and_reports_teardown_faults() {
-    let simulate = |spec: &str, flags: &[&str]| {
-        let output = Command::new(env!("CARGO_BIN_EXE_echolab-sim"))
-            .args(["--bench", "simulate", spec])
-            .args(flags)
-            .output()
-            .unwrap();
-        (
-            output.status.success(),
-            String::from_utf8(output.stdout).unwrap(),
-        )
-    };
-    let (ok, output) = simulate("ms=25;ms=50", &[]);
-    assert!(ok, "{output}");
-    assert_eq!(output.matches(r#""state":"muted""#).count(), 2);
-    assert!(output.contains(r#""status":{"state":"complete","frames":2400"#));
-
-    let (ok, output) = simulate("ms=25;ms=50", &["--shutdown-timeout"]);
-    assert!(!ok, "{output}");
-    assert_eq!(output.matches(r#""state":"muted""#).count(), 2);
-    assert!(output.contains(r#""status":{"state":"fault","frames":2400,"fault":51,"cleanup":26"#));
-
-    let spec = ["ms=25"; 8].join(";");
-    let (ok, output) = simulate(&spec, &[]);
-    assert!(ok, "{output}");
-    assert_eq!(output.matches(r#""state":"muted""#).count(), 7);
-    assert!(output.contains(r#""status":{"state":"complete","frames":1200"#));
-
-    let (ok, output) = simulate(&format!("{spec};ms=25"), &[]);
-    assert!(ok, "{output}");
-    assert!(output.contains(r#""run_id":9"#));
-    let (ok, output) = simulate(&format!("{spec};ms=25"), &["--shutdown-timeout"]);
-    assert!(!ok, "{output}");
-    assert!(!output.contains(r#""run_id":9"#));
-}
-
-#[test]
 fn headless_boots_into_music_and_browsing_returns_to_the_active_track() {
     let dir = std::env::temp_dir().join(format!("echolab-headless-music-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();

@@ -41,7 +41,7 @@ fn mix(hash: u32, word: u32) -> u32 {
 pub struct Proof([u32; 3]);
 
 impl Proof {
-    #[cfg(any(feature = "live-bench", feature = "live-buffer64"))]
+    #[cfg(any(feature = "live-menu", feature = "live-buffer64"))]
     pub fn passed(&self) -> bool {
         self.0 == [HASH, CODE, 0x1d84_3dc5]
     }

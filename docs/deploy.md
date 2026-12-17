@@ -1,6 +1,6 @@
 # Nano development loop on macOS
 
-The only development install boots Home. Signal Bench is a menu item. Run from the repository root on the original bench Mac with headphones and speakers disconnected. Select Simulator in the app to release HID. Leave controls alone through the automatic health check. The muted startup proof runs before USB starts. The [Home screen](bench.md#unified-menu) checksum is `a67b2f13`. The idle editor checksum `994e8564` appears only after entering Signal Bench.
+The only development install boots Home with Music selected. Run on the original bench Mac with headphones and speakers disconnected. Select Simulator in the app to release HID. Leave controls alone through the health check. The muted startup proof runs before USB starts. The [Home screen](bench.md#direct-playback) checksum is `d3954e11`. A successful startup sets the audio capability bit. It does not start a signal.
 
 | Command | Behavior |
 | --- | --- |
@@ -19,7 +19,7 @@ The reset path accepts Live after either of two Loader resets. The menu requires
 
 ## 64 KiB images
 
-Use `./scripts/deploy.sh check` and `./scripts/deploy.sh install`. Legacy Bench aliases select the same `live-menu` build. The installer checks one RX segment, vectors, canonical slot layout, Home and all three [size proof values](firmware-size.md#64-kib-hardware-trial). Archive `target/deploy/menu64.elf` and `menu64.candidate` alongside the readbacks before running another check. For a read-only check use `target/debug/echolab-sim --live-size`.
+Use `./scripts/deploy.sh check` and `./scripts/deploy.sh install`. Both select `live-menu`. The installer checks one RX segment, vectors, canonical slot layout, Home and all three [size proof values](firmware-size.md#64-kib-hardware-trial). Archive `target/deploy/menu64.elf` and `menu64.candidate` alongside the readbacks before running another check. For a read-only check use `target/debug/echolab-sim --live-size`.
 
 > **Historical procedures below.** Diagnostic profiles remain available for offline checks. Their old install and exercise commands have been retired. Use the commands above for the Nano. Restore and recovery remain separate emergency operations.
 
@@ -65,7 +65,7 @@ On HW 1.0.0 the 28,264-byte RX image produced primary SHA-256 `a8b28eb90941a74a0
 
 ## Buffered qualification
 
-Use `./scripts/live-size.sh --buffer` for the Thumb and Loader replays or `./scripts/deploy.sh check-buffer64` to include offline packaging. The explicit `./scripts/deploy.sh install-buffer64` installs the muted qualification profile, checks the boot screen and RX64 proof, and leaves playback idle. This temporarily replaces the Signal Bench editor. Keep the desktop in Simulator mode. Verify the device and keep headphones disconnected.
+Use `./scripts/live-size.sh --buffer` for the Thumb and Loader replays or `./scripts/deploy.sh check-buffer64` to include offline packaging. The explicit `./scripts/deploy.sh install-buffer64` installs the muted qualification profile, checks the boot screen and RX64 proof, and leaves playback idle. This temporarily replaces the the previous editor editor. Keep the desktop in Simulator mode. Verify the device and keep headphones disconnected.
 
 Run the following separately on the dedicated muted image. The test requires a BUF1 reply before sending Start. It runs one early Stop and one full three-second proof with Live input and mirror load. It prints terminal status and [metrics](stream.md#reading-buf1). The mirror updates after teardown, so the startup screen checksum need not persist. A failed run requires investigation and a fresh boot.
 
@@ -73,7 +73,7 @@ Run the following separately on the dedicated muted image. The test requires a B
 ECHOLAB_LIVE_BUFFER=1 cargo test --locked --offline -p echolab-sim --test live_device -- --ignored --nocapture nano_live_round_trip --exact
 ```
 
-Save the ELF and candidate alongside the readbacks before packaging a different menu64 variant. Use `./scripts/deploy.sh install-bench64` to build and install the local editor again. Leave output disarmed.
+Save the ELF and candidate alongside the readbacks before packaging a different menu64 variant. Use `./scripts/deploy.sh install` to build and install the local editor again. Leave output disarmed.
 
 ### Muted Bench waveform matrix
 
