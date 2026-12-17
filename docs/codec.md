@@ -65,3 +65,28 @@ Register interpretations below use the [Cirrus Logic CS43131 datasheet, DS1155F2
 `MockBus::prepare_48k` expects ID bytes 43,13,1x and power FE. It models level zero, explicitly sets both manual mute bits (AF), copies the 15 format writes and repeats the three rate writes. Each group has scripted readback, followed by a final power check. The ID checks, power checks, manual mute, ordering between groups and verification reads are local safeguards. The driver omits stock clock, power, gain, swap and undocumented writes. It cannot drive pins or prove analog silence.
 
 The tests independently specify all 73 transfers, inject failure at each index and truncate or corrupt each of 26 replies. Any fault ends the attempt with its trace intact. Retrying requires a fresh mock. A real design would also need independently verified muting during bus loss, external supply sequencing, clock validation, shutdown and [recovery](recovery.md).
+
+## Stock scope reference and amplifier prerequisites
+
+On HW 1.0.0 with stock 1.6.0 at maximum volume, the owner measured about
+600 mV peak-to-peak on the TRS tip relative to the sleeve with the scope
+and probe both at 1×. The stereo 48 kHz reference WAV alternates silence
+and a 1 kHz sine at −12 dBFS. The initial 66.6 mV reading used mismatched
+probe scaling. The corrected amplitude corresponds to about 212 mV RMS
+for a sine. This high-impedance observation does not measure loaded power,
+the other channel, startup transients or the internal supply voltages.
+
+The stock write B0000=1F and subsequent GPIO1.4 transition are consistent
+with external supply control. A GPIO readback alone cannot identify the net.
+Before reproducing that sequence, obtain a board schematic or identify
+the enable and both supply test points from board evidence. Compare a
+stock startup and shutdown with [CS43131 §4.3.4](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf#page=36).
+
+- Confirm the external supplies start in high impedance. Allow at least
+  8 ms after the acknowledged EXT_VCPFILT and HV_EN write before rail enable.
+- Confirm VCP_FILT+ exceeds +2.6 V and VCP_FILT− falls below −2.6 V before
+  powering the amplifier. Operating targets are ±3.0 V with 5% tolerance.
+- On shutdown follow the external-mode PCM sequence in §5.8.1. Check
+  PDN_DONE and allow at least 8 ms after the acknowledged PDN_HP write
+  before removing the supplies. Confirm high impedance before clearing
+  EXT_VCPFILT and HV_EN. Zero volts alone cannot establish high impedance.
