@@ -14,8 +14,10 @@ pub(super) struct Tools {
 
 impl Default for Tools {
     fn default() -> Self {
+        let mut ui = Ui::nano();
+        ui.enable_music();
         Self {
-            ui: Ui::nano(),
+            ui,
             ready: false,
             pending: None,
             active: false,

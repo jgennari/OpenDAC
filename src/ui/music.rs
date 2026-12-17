@@ -84,8 +84,14 @@ impl Ui {
         };
     }
 
+    /// Music is highlighted on Home or is the open tool.
     pub fn music_selected(&self) -> bool {
         self.tool() == Tool::Music
+    }
+
+    /// The Music screen is open, including when its display is asleep.
+    pub fn music_open(&self) -> bool {
+        self.page == Page::Tool(Tool::Music)
     }
 
     pub fn music_index(&self) -> usize {
@@ -122,14 +128,14 @@ impl Ui {
             }
             return;
         }
-        if self.nano {
-            if event == Back {
+        if self.music.standalone.is_some() {
+            if self.music.standalone_input(event) {
                 self.page = Page::Home;
             }
             return;
         }
-        if self.music.standalone.is_some() {
-            if self.music.standalone_input(event) {
+        if self.nano {
+            if event == Back {
                 self.page = Page::Home;
             }
             return;
@@ -235,6 +241,7 @@ pub(super) struct Browser {
     queue: Option<Queue>,
     pub now_playing: bool,
     pub volume_ms: u32,
+    pub progress: Option<(u32, u32)>,
     volume: u8,
     list: u32,
     active_index: Option<usize>,
@@ -251,6 +258,7 @@ impl Default for Browser {
             queue: None,
             now_playing: false,
             volume_ms: 0,
+            progress: None,
             volume: 15,
             list: 0,
             active_index: None,
@@ -261,11 +269,22 @@ impl Default for Browser {
 }
 
 impl Ui {
+    /// Attach the library command interface without opening Music or requesting audio.
+    /// Call during host setup, before supplying mount status. Repeated calls preserve
+    /// the browser cursor, playback session, and volume.
+    pub fn enable_music(&mut self) {
+        if self.music.standalone.is_none() {
+            self.music = Music {
+                standalone: Some(Browser::default()),
+                ..Music::default()
+            };
+        }
+    }
+
     /// Boot silently into the standalone library, with Folders highlighted.
     pub fn standalone() -> Self {
         let mut ui = Self::default();
-        ui.music.standalone = Some(Browser::default());
-        ui.home_index = Tool::Music as usize;
+        ui.enable_music();
         ui.page = Page::Tool(Tool::Music);
         ui
     }
@@ -292,6 +311,9 @@ impl Ui {
             browser.root = true;
             browser.now_playing = false;
             browser.active_index = None;
+            browser.start_from_browser = false;
+            browser.volume_ms = 0;
+            browser.progress = None;
             browser.pending = None;
         }
         browser.card = directory;
@@ -350,7 +372,7 @@ impl Ui {
     }
 
     pub fn music_now_playing(&self) -> bool {
-        self.page == Page::Tool(Tool::Music)
+        self.music_open()
             && self
                 .music
                 .standalone
@@ -362,12 +384,26 @@ impl Ui {
     pub fn music_volume(&self) -> u8 {
         self.music.standalone.as_ref().map_or(100, |b| b.volume)
     }
+
+    /// Publish the current track's output position and duration in milliseconds.
+    /// A zero duration clears the bar. Use the output clock and discard reports
+    /// that belong to a previous Start request.
+    pub fn set_music_progress(&mut self, elapsed_ms: u32, duration_ms: u32) {
+        if let Some(browser) = &mut self.music.standalone
+            && browser.queue.is_some_and(|queue| !queue.needs_start)
+            && matches!(self.music.now, Some(Transport::Playing | Transport::Paused))
+        {
+            browser.progress =
+                (duration_ms != 0).then_some((elapsed_ms.min(duration_ms), duration_ms));
+        }
+    }
 }
 
 impl Browser {
     fn start_queue_track(&mut self, pending: &mut Option<MusicCommand>) {
         let queue = self.queue.as_mut().unwrap();
         queue.needs_start = false;
+        self.progress = None;
         *pending = Some(MusicCommand::Start(queue.index));
     }
 
@@ -377,6 +413,7 @@ impl Browser {
         self.active_index = (!self.root && self.list == queue.list).then_some(index);
         self.start_from_browser = false;
         if music.now == Some(Transport::Paused) {
+            self.progress = None;
             queue.needs_start = true;
             music.pending = Some(MusicCommand::Stop);
         } else {
@@ -390,6 +427,7 @@ impl Browser {
         music.pending = Some(MusicCommand::Stop);
         music.now = None;
         self.now_playing = false;
+        self.progress = None;
         let active_index = self.active_index.take();
         self.root_index = queue.root_index;
         if !self.root
@@ -408,6 +446,9 @@ impl Browser {
         };
         if status != Transport::Finished {
             music.now = Some(status);
+            if !matches!(status, Transport::Playing | Transport::Paused) {
+                self.progress = None;
+            }
             return;
         }
         if queue.needs_start || !matches!(music.now, Some(Transport::Playing | Transport::Paused)) {
@@ -423,6 +464,7 @@ impl Browser {
             music.now = None;
             self.queue = None;
             self.active_index = None;
+            self.progress = None;
         }
     }
 

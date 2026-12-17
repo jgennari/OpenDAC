@@ -42,6 +42,14 @@ mod tools;
 
 #[cfg(all(
     target_os = "none",
+    feature = "live-menu",
+    not(feature = "legacy-menu")
+))]
+#[path = "menu/media.rs"]
+mod media;
+
+#[cfg(all(
+    target_os = "none",
     feature = "live-stock",
     not(feature = "legacy-menu")
 ))]
@@ -763,6 +771,13 @@ mod target {
                 #[cfg(feature = "live-wide")]
                 if let Some(reply) = self.proof.reply(request) {
                     return reply;
+                }
+                #[cfg(feature = "live-menu")]
+                if request[..2] == [1, 17]
+                    && request[4..].iter().all(|&b| b == 0)
+                    && !self.menu.tools.active
+                {
+                    return super::media::status(request);
                 }
                 #[cfg(feature = "live-dma64")]
                 if let Some(reply) = self.handoff.reply(request) {

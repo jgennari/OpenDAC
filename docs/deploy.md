@@ -1,6 +1,6 @@
 # Nano development loop on macOS
 
-The only development install boots Home with Music selected. Run on the original bench Mac with headphones and speakers disconnected. Select Simulator in the app to release HID. Leave controls alone through the health check. The muted startup proof runs before USB starts. The [Home screen](bench.md#direct-playback) checksum is `d3954e11`. A successful startup sets the audio capability bit. It does not start a signal.
+The only development install boots Home with Music selected. Run on the original bench Mac with headphones and speakers disconnected. Select Simulator in the app to release HID. Leave controls alone through the health check. The muted startup proof runs before USB starts. The [Home screen](bench.md#direct-playback) checksum is `c491b213`. A successful startup sets the audio capability bit. It does not start a signal.
 
 | Command | Behavior |
 | --- | --- |

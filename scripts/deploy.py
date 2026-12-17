@@ -163,7 +163,7 @@ def deploy(b, mode, stock, new):
 
 
 # FNV-1a over the upright 512-byte Home mirror, before any input.
-MENU_READY = 0xD3954E11
+MENU_READY = 0xC491B213
 
 
 def check_size(*, scratch=True):

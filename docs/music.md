@@ -1,4 +1,15 @@
-# Music on the desktop simulator
+# Music in Home and on the desktop simulator
+
+## Firmware integration
+
+Boot with `Ui::default()` for Home with Music highlighted. Call `ui.enable_music()` during setup to attach the library command interface, then publish mount state with `ui.set_card_status(status)`. The opt-in also works with `Ui::nano()`, which retains the Nano signal-tool controls. Before opt-in, Music stays offline. `Ui::standalone()` still opens directly to the library for the simulator and player model.
+
+- Route physical rocker events through `ui.rocker_event(event)` before input. Use the same Music handling for physical and Live events. `ui.music_selected()` includes the Home highlight. Use `ui.music_open()` to identify the Music screen.
+- After input, drain `ui.take_music()` and `ui.take_library()`. Handle Retry even without a mounted card. Publish listings with `ui.set_music_directory(directory, nested, index, list_id)`. Use a stable list ID across incremental results, supply the restored cursor on Up or Restore, and keep the captured playback order stable across list updates.
+- Use `ui.render_with_title(frame, name)` with the highlighted entry's name when browsing and the active track's name on Now Playing. Use `ui.music_playing_index()` for the active queue position. Report transport changes through `ui.music_status(status)`, then drain any resulting Start or Stop. If the output clock supplies track timing, call `ui.set_music_progress(elapsed_ms, duration_ms)` and redraw on the host's display cadence. The bar follows the reported position, holds during pause, and clears on track changes, output failure, and card removal. A zero duration clears the bar. Discard timing and completion reports from replaced tracks.
+- Navigation performs no SD or audio I/O. The host owns read-only media access, output safety, and the gain ramp to `ui.music_volume()`. Preserve the 15% initial music gain independently of bench level. Flush or release stale output on Stop, card removal, or timeout, and arbitrate one output owner when a signal tool starts. The wake input is consumed by the UI.
+
+## Desktop simulator
 
 EchoLab opens silently in **Music → Library**, with **Folders** selected. Drag a folder onto the simulator or supply one at launch. Back takes you to Home, where Music reopens the browser at the last selection. The optional `--diagnostics` flag starts at the original Sine Tone menu. The Live and Bench commands retain their entry points.
 

@@ -367,12 +367,12 @@ pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
         }
         #[cfg(any(feature = "bench-test", test))]
         Page::Tool(Tool::Bench) => bench(frame, ui),
+        Page::Tool(Tool::Music) if ui.music.standalone.is_some() => music(frame, ui, ""),
         Page::Tool(Tool::Music) if ui.nano => {
             header(frame, b"MUSIC");
             frame.text(MARGIN, 10, b"SD OFFLINE", 2, true);
             frame.text(MARGIN, FOOTER_Y, b"BACK", 1, true);
         }
-        Page::Tool(Tool::Music) if ui.music.standalone.is_some() => music(frame, ui, ""),
         Page::Tool(Tool::Music) => {
             header(frame, b"MUSIC");
             frame.text(MARGIN, 12, b"NO LIBRARY", 1, true);
@@ -488,7 +488,11 @@ fn home(frame: &mut Framebuffer, ui: &Ui) {
         }
         Tool::Music => {
             frame.icon(3, 13, 14, &NOTE);
-            if ui.nano {
+            if ui.nano && ui.music.standalone.is_some() {
+                b"BROWSE FOLDERS"
+            } else if let Some(browser) = &ui.music.standalone {
+                card_message(browser.card)
+            } else if ui.nano {
                 b"SD OFFLINE"
             } else {
                 b"BROWSE FOLDERS"
@@ -612,6 +616,18 @@ fn standalone_music(frame: &mut Framebuffer, ui: &Ui, browser: &super::music::Br
         frame.right_text(0, b"VOL");
         let (stem, _) = standalone_track_label(name);
         label(frame, MARGIN, 12, stem, 20);
+        if let Some((elapsed, duration)) = browser.progress {
+            let width = RIGHT - MARGIN;
+            let filled = u64::from(elapsed) * (width - 2) as u64 / u64::from(duration);
+            frame.fill(MARGIN, 20, width, 4, true);
+            frame.fill(
+                MARGIN + 1 + filled as usize,
+                21,
+                width - 2 - filled as usize,
+                2,
+                false,
+            );
+        }
         if browser.volume_ms != 0 {
             let mut buffer = [0; 3];
             let x = frame.text(MARGIN, FOOTER_Y, b"VOL ", 1, true);
@@ -631,14 +647,6 @@ fn standalone_music(frame: &mut Framebuffer, ui: &Ui, browser: &super::music::Br
     }
     header(frame, b"LIBRARY");
     frame.right_text(0, b"SCROLL");
-    let card_message = |directory| -> &[u8] {
-        match directory {
-            Directory::Missing => b"NO CARD",
-            Directory::Unreadable => b"CANNOT READ",
-            Directory::TooLarge => b"TOO LARGE",
-            Directory::Loaded { .. } => b"CARD READY",
-        }
-    };
     if browser.root {
         let option = super::LibraryView::ALL
             .get(browser.root_index)
@@ -668,6 +676,15 @@ fn standalone_music(frame: &mut Framebuffer, ui: &Ui, browser: &super::music::Br
         label(frame, MARGIN, FOOTER_Y, ext, 6);
     }
     frame.right_text(FOOTER_Y, b"HOLD BACK");
+}
+
+fn card_message(directory: Directory) -> &'static [u8] {
+    match directory {
+        Directory::Missing => b"NO CARD",
+        Directory::Unreadable => b"CANNOT READ",
+        Directory::TooLarge => b"TOO LARGE",
+        Directory::Loaded { .. } => b"CARD READY",
+    }
 }
 
 fn standalone_track_label(name: &str) -> (&str, &str) {

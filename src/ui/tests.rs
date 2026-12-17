@@ -705,6 +705,92 @@ fn standalone_folder() -> Ui {
 }
 
 #[test]
+fn opt_in_uses_home_and_preserves_library_state_and_signal_tools() {
+    for mut ui in [Ui::default(), Ui::nano()] {
+        ui.enable_music();
+        assert!(ui.music_selected());
+        assert!(!ui.music_open());
+        assert_eq!(ui.take_library(), None);
+        assert_eq!(ui.take_music(), None);
+
+        ui.input(Select);
+        assert!(ui.music_open());
+        ui.input(Play);
+        assert_eq!(ui.take_library(), Some(LibraryCommand::Retry));
+        ui.set_card_status(STANDALONE_LIST);
+        ui.input(Select);
+        assert_eq!(
+            ui.take_library(),
+            Some(LibraryCommand::Open(LibraryView::Folders))
+        );
+        ui.set_music_directory(STANDALONE_LIST, false, 1, 10);
+        ui.input(ui.rocker_event(Next));
+        assert_eq!(ui.music_index(), 6);
+        ui.input(Select);
+        assert_eq!(ui.take_music(), Some(MusicCommand::Start(6)));
+        ui.input(Back);
+        assert_eq!(ui.take_music(), Some(MusicCommand::Stop));
+        assert_eq!(ui.music_index(), 6);
+        ui.input(Back);
+        ui.input(Rotate(2));
+        ui.input(Back);
+        assert!(ui.music_selected());
+        assert!(!ui.music_open());
+
+        ui.input(ui.rocker_event(Next));
+        ui.input(Play);
+        assert_eq!(ui.take_play(), Some(Signal::Sine(440)));
+        ui.input(ui.rocker_event(Previous));
+        ui.enable_music();
+        ui.input(Play);
+        assert!(ui.music_open());
+        assert_eq!(ui.take_music(), None);
+        assert_eq!(ui.take_play(), None);
+        ui.input(Select);
+        assert_eq!(
+            ui.take_library(),
+            Some(LibraryCommand::Open(LibraryView::Albums))
+        );
+    }
+}
+
+#[test]
+fn music_progress_tracks_output_and_clears_on_track_or_output_changes() {
+    let mut ui = standalone_folder();
+    ui.input(Select);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Start(1)));
+    let mut frame = Framebuffer::default();
+    ui.render_with_title(&mut frame, "Track.wav");
+    assert!(!frame.pixel(2, 20));
+
+    ui.set_music_progress(u32::MAX / 2, u32::MAX);
+    ui.render_with_title(&mut frame, "Track.wav");
+    assert!(frame.pixel(62, 21));
+    assert!(!frame.pixel(64, 21));
+    ui.input(Play);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Pause));
+    ui.tick(2_000);
+    ui.render_with_title(&mut frame, "Track.wav");
+    assert!(frame.pixel(62, 21));
+    assert!(!frame.pixel(64, 21));
+
+    ui.input(Next);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Stop));
+    ui.set_music_progress(2_000, 1_000);
+    ui.render_with_title(&mut frame, "Next.wav");
+    assert!(!frame.pixel(2, 20));
+
+    ui.input(Play);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Start(2)));
+    ui.set_music_progress(2_000, 1_000);
+    ui.render_with_title(&mut frame, "Next.wav");
+    assert!(frame.pixel(124, 21));
+    ui.music_status(Transport::Ready);
+    ui.render_with_title(&mut frame, "Next.wav");
+    assert!(!frame.pixel(2, 20));
+}
+
+#[test]
 fn standalone_boots_silently_and_live_navigation_preserves_library_cursor() {
     use crate::live::{Command, request, serve};
 

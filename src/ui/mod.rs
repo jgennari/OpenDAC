@@ -466,7 +466,7 @@ impl Ui {
 
     /// Supply the current library entry name, including its extension.
     pub fn render_with_title(&self, frame: &mut Framebuffer, name: &str) {
-        if !self.nano && self.page == Page::Tool(Tool::Music) && !self.asleep {
+        if self.music_open() && !self.asleep && (!self.nano || self.music.standalone.is_some()) {
             display::music(frame, self, name);
         } else {
             self.render(frame);
