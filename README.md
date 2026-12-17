@@ -73,7 +73,7 @@ cargo run --locked -p echolab-sim -- --live-loader
 
 ## On the Nano
 
-The 64 KiB firmware boots into **Home** with **Music** highlighted. Music shows **SD OFFLINE** until the card driver is ready. Use [Live](#live-device-on-macos) for the display while the OLED is broken. The seven signal tools use direct Play. Screen Timeout is silent.
+The 64 KiB firmware boots into **Home** with **Music** highlighted. Open **Music → Folders** to browse a read-only FAT32 SDHC/SDXC card. Select **Retry** or press Play on the missing-card screen after insertion. Use [Live](#live-device-on-macos) for the display while the OLED is broken. The seven signal tools use direct Play. Screen Timeout is silent.
 
 Our test player is an **Echo Nano HW 1.0.0** originally running **SW 1.6.0**. A standalone Cortex-M3 program drew [Hello, Joey](docs/hello.md) on its OLED. The next build ran the interactive menu. The first try was upside down and took two clicks to move one row. The [calibrated build](docs/menu.md#bench-calibration) passed the same test with the wheel on the left and buttons up.
 
@@ -83,7 +83,7 @@ Our test player is an **Echo Nano HW 1.0.0** originally running **SW 1.6.0**. A 
 | Wheel navigation | Scroll, click and hold | One row per detent, click to enter, hold to return |
 | [Rocker](docs/adc.md#corrected-menu-on-hardware) | `[` and `]` | Left moves up, right moves down. Both step through presets. |
 | Tone editor | Live playback and tuning | Frequency adjustment verified on screen |
-| Music and test signals | Playable | [Direct audio tools](docs/bench.md#direct-playback) include the 30-second Bench Test. Card playback remains offline. |
+| Music and test signals | Playable | [Direct audio tools](docs/bench.md#direct-playback) include the 30-second Bench Test. [Card browsing and WAV status](docs/phase5.md). |
 | Power | Simulated screen timeout | [Power policy tested offline](docs/power.md#power-sprint), battery life and shutdown unverified |
 
 > [!WARNING]

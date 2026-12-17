@@ -1,4 +1,22 @@
-# Phase 5 offline integration
+# Phase 5 on HW 1.0.0
+
+## Nano digital evidence, December 17, 2026
+
+All trials use the native 64 KiB Home menu. The damaged OLED remains deferred. The menu mirror and controls below use Live HID. No SD write operation is available in the firmware.
+
+- Primary `99794133…`, local readbacks `target/deploy/slots-jkgy7p_5`. The GPIO0 external port read `03fff7fc` with the card inserted, `03fffffc` removed and `03fff7fc` reinserted. Only GPIO0.11 changed. Direction was input, and the mux selected GPIO. No controller transaction was needed for this check.
+- Primary `b58f27ef…`, local readbacks `target/deploy/slots-djuingo_`. Both slots verified. The secondary matched stock `20e597ab…`. The menu returned over Live with DAC ID 43 13 10 and all RX64 proofs. First health uptime was 1,300 ms. This includes host enumeration and is not a cold boot measurement.
+- SDMMC0 identified 249,737,216 sectors. The Mac reported FAT32 and 249,737,152 sectors for the partition. LBA 0 FNV-1a was `24a3177f` across mounts. Live showed Music, Gracie Abrams, Gregory Alan Isakov, Hozier, Taylor Swift and a second artist page. The Mac directory listing confirmed the folder names. 670 FLAC and 133 MP3 tracks are outside the current decoder. Removal returned to No Card, Retry while absent stayed there, and Retry after reinsertion mounted without a reboot. The owner copied ECHO01.WAV and ECHO02.WAV, both visible on the Nano. The first implementation also displayed AppleDouble sidecars, now filtered.
+- The largest successful sector interval observed over these mounts was 6,934 µs using the menu’s 48 cycles/µs SysTick calibration. A typical PCM sector holds only 2,667 µs at the target rate. The stack paint indicated 2,784/4,096 bytes used during browsing. These observations do not bound all cards or workloads.
+
+## Live observations
+
+Version 1, opcode 17, all-zero payload, returns 0x91 with SD01 at bytes 4–7. Little-endian words at 8–43 are GPIO0 level and direction, GRF +4, +0x20, +0x24 and CRU +0x30, +0x84, +0x98, +0xc4. Words at 44–63 are mount stage, card sectors (low word), worst read µs, LBA 0 FNV-1a and stack watermark in bytes. Stage 4 indicates the last successful mount. During errors the third word gives a failure code and the fourth may hold the last command. Use the current mirror to determine presence. Unavailable during active TX.
+
+Opcode 18 returns 0x92 with PCM1 and eight little-endian words starting at byte 8. They give frames queued, file frames, minimum TX words sampled, media error, longest refill call in µs, codec error, FIFO error and timed shutdown flag. Frame counts are digital evidence. Check the physical jack separately.
+
+## Earlier offline results
+
 
 The standalone UI and simulator open silently to Music, with Folders highlighted. The board player model uses the same UI for folder browsing, album and artist navigation, track selection, and playback controls. Folder traversal can reveal the first track before indexing completes. The captured list determines playback order when the browser moves or the index changes. See [simulator Music](music.md), [board player integration](board-library.md#standalone-player), and [WAV INFO and limits](music-index.md).
 
@@ -21,4 +39,4 @@ The 64 KiB build also contains the separate 4 KiB proof page. These are offline 
 
 - Fit the standalone image and peak RAM with SD, PCM buffers, Live, display, and measured stack use. The [Thumb player budget](player-budget.md#cortex-m3-memory-and-library-capacity-5c) records the current object-storage and placement constraints.
 - On the Nano, measure cold browse and first PCM, stop and refill latency, and underruns under OLED and Live load. Demonstrate pause, resume, skip, automatic advance, corrupt-input recovery, and card removal and reinsertion. Use the [read-only SD interface](sd.md), [FAT scheduler and bounds](fat.md#scheduling-a-browser), and [Phase 4 buffered qualification](stream.md#phase-4-buffered-qualification).
-- The board candidate targets 48 kHz stereo PCM16 WAV. FLAC and MP3 are desktop formats. See the [codec budget and decision](player-budget.md#offline-codec-comparison-5d) and the [Phase 5 completion criteria](../ROADMAP.md#5-make-music-the-default-experience--offline-components-available).
+- The board candidate targets 48 kHz stereo PCM16 WAV. FLAC and MP3 are desktop formats. See the [codec budget and decision](player-budget.md#offline-codec-comparison-5d) and the [Phase 5 completion criteria](../ROADMAP.md#5-integrate-music-into-home--physical-fat32-browsing-verified).

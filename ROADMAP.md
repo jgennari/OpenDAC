@@ -2,7 +2,7 @@
 
 **Goal.** Make the Echo Nano HW 1.0.0 a standalone music player first. Power on into Home, open Music, find a track and play it without a Mac or a full-card scan. Keep signal and measurement tools in the same menu. Both use the same native Rust audio engine and support EchoLab Live.
 
-**Current priority — one firmware for daily development.** The [64 KiB Home menu](docs/bench.md#direct-playback) is installed on HW 1.0.0 with 27,340 bytes free before the proof page. Music is first. Play starts the selected signal tool directly. The owner confirmed [wheel controls and output](docs/bench.md#owner-confirmation-before-the-64-kib-trial) on an earlier build. The [headless buffered sine trial](docs/stream.md#nano-digital-measurements) passed six muted runs under Live load. The [shared Bench waveform matrix](docs/stream.md#muted-bench-waveform-matrix) passed 12 further muted runs. Six [muted edit and pause runs](docs/stream.md#muted-live-edits-and-pause) passed. Three [USB Loader handoff captures](docs/dma-audit.md#usb-loader-handoff) showed no active DMA channels. Verify scratch visibility and safe channel release before any backend change. The owner confirmed the OLED is broken. Defer all physical OLED checks until replacement hardware is available. Use an unloaded scope for output qualification. Play now starts a signal directly.
+**Current priority — one firmware for daily development.** The [64 KiB Home menu](docs/bench.md#direct-playback) is installed on HW 1.0.0 with Music first. See [Phase 5 evidence](docs/phase5.md) for the current size and hardware results. Play starts the selected signal tool directly. The owner confirmed [wheel controls and output](docs/bench.md#owner-confirmation-before-the-64-kib-trial) on an earlier build. The [headless buffered sine trial](docs/stream.md#nano-digital-measurements) passed six muted runs under Live load. The [shared Bench waveform matrix](docs/stream.md#muted-bench-waveform-matrix) passed 12 further muted runs. Six [muted edit and pause runs](docs/stream.md#muted-live-edits-and-pause) passed. Three [USB Loader handoff captures](docs/dma-audit.md#usb-loader-handoff) showed no active DMA channels. Verify scratch visibility and safe channel release before any backend change. The owner confirmed the OLED is broken. Defer all physical OLED checks until replacement hardware is available. Use an unloaded scope for output qualification. Play now starts a signal directly.
 
 ## Decisions to preserve
 
@@ -67,14 +67,14 @@ Keep the original 3A–3F labels for traceability. The remaining work below buil
 
 **Done when** each tool works on battery without a Mac, matches its reference signal within documented tolerances, and supports live edits, fades and stop without underruns or a frozen UI. Verify sustained playback beyond the three-second diagnostic and log timing and memory headroom.
 
-### 5. Integrate Music into Home — offline components available
+### 5. Integrate Music into Home — physical FAT32 browsing verified
 
-**Offline progress.** The [simulator](docs/music.md) now boots into Music. The [board player](docs/board-library.md#standalone-player) exercises browsing, metadata and WAV playback on modeled media. See [integration tests and scan measurements](docs/phase5.md) and the [memory budget](docs/player-budget.md). The Nano enters Music from Home and reports SD OFFLINE. Standalone SD and output integration, timing and electrical qualification on the Nano remain open.
+**Offline progress.** The [simulator](docs/music.md) now boots into Music. The [board player](docs/board-library.md#standalone-player) exercises browsing, metadata and WAV playback on modeled media. See [integration tests and scan measurements](docs/phase5.md) and the [memory budget](docs/player-budget.md). **HW 1.0.0.** Native Home → Music → Folders mounted the owner’s 128 GB FAT32 card, browsed nested long names and multiple pages, detected removal and reopened the card on Retry. Live showed both copied WAV filenames. The 670 FLAC and 133 MP3 files are unsupported on the Nano. See [physical measurements](docs/phase5.md).
 
 #### 5A. Boot and controls
 
-- [x] Boot Nano into Home with Music first. Check SD OFFLINE, Sine Tone, Screen Timeout and return to Home through Live.
-- [ ] Connect Music to the library browser with Folders selected on first entry. Preserve the last selection, card status, retry and Back. Back at the root returns to Home with Music selected.
+- [x] Boot Nano into Home with Music first. Check Music, Sine Tone, Screen Timeout and return to Home through Live.
+- [x] Connect Music to the library browser with Folders selected on first entry. Preserve the last selection, card status, retry and Back. Back at the root returns to Home with Music selected.
 - [ ] Test the proposed controls below on the small OLED, in the simulator and through Live. Keep the current folder, highlighted track and playing track separate. Show the active knob function and a brief volume readout.
 
 | Screen | Turn red knob | Click / hold knob | Play and rocker |
@@ -112,7 +112,7 @@ Integrate [battery and power policy](docs/power.md), display timeout, charging b
 
 Preserve the objective 2 and 3 regression checks. Use one audio engine for objectives 4 and 5. Require all six objectives and the outstanding electrical qualification for the proposed first standalone release.
 
-**Next task.** Bring up read-only SD access in the Home firmware. Confirm the controller and pin configuration, test bounded no-card and removal handling, then validate sector reads against known media before connecting the existing FAT and WAV code. Keep Live and Loader usable throughout.
+**Next task.** Qualify physical WAV playback, concurrent Live controls, Stop, media errors and the metadata views on the same Home firmware. Keep the working Loader path and defer physical OLED checks until replacement hardware arrives.
 
 **DMA qualification in parallel.** Model a bounded DMAC1 memory-to-memory transfer from each PCM block to a disjoint guarded scratch region. Verify master addressing, memory ordering, channel-local masks and acknowledgement, stale completion, timeout and halt. Retain ownership on uncertain halt. Once the [offline gates](docs/dma-audit.md#verification-gates) pass, test both sources on the Nano with TX and analog output off. Recheck live ownership immediately before claiming any channel. Keep polled TX and the current analog limits. A supervised battery cold start remains separate.
 
