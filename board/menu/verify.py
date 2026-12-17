@@ -45,9 +45,9 @@ RELEASED, POWER, PLAY = 0x02, 0x22, 0x00
 # A physical detent ends halfway through the quadrature cycle.
 RIGHT = [0x8002, 0xC002]
 LEFT = [0x8002, RELEASED]
-EVENTS = ["right", "left", "select", "right", "back", "play"]
-ROCKER_EVENTS = ["right", "left", "select", "next", "previous", "back",
-                 "left", "left", "play", "back", "play"]
+EVENTS = ["right", "left", "right", "select", "right", "back", "left", "play"]
+ROCKER_EVENTS = ["back", "right", "right", "left", "select", "next", "previous",
+                 "back", "left", "play", "back", "play"]
 BOOT = 43  # 27 setup commands and four pages of four transactions each
 FLUSH = 16
 
@@ -65,12 +65,39 @@ def references(host, events, fault=False):
         mounted = bytes(int(f"{b:08b}"[::-1], 2) for b in reversed(frame))
         batch = expected_packets(mounted)
         packets.extend(batch if i == 0 else batch[-FLUSH:])
-    check((frames[0] != frames[2]) == fault and len(set(frames[:5])) == 4 + int(fault),
-          "expected distinct Home, Notes highlight and two tone editor frames")
+    (home_music, home_tone, reversed_home, tone_again, tone_440, tone_441,
+     tone_back, music_back, music) = frames[:len(EVENTS) + 1]
+    if fault:
+        check(home_music[:104] == reversed_home[:104]
+              and home_music[128:] == reversed_home[128:]
+              and home_music[104:128] != reversed_home[104:128],
+              "expected ADC fault overlay on restored Home")
+    else:
+        check(reversed_home == home_music, "wheel reversal must restore Home")
+    check(tone_again == home_tone and music_back == reversed_home,
+          "expected wheel navigation to restore the Home highlights")
+    distinct = {reversed_home, home_tone, tone_440, tone_441, music}
+    check(len(distinct) == 5, "expected distinct Home, Tone editor and Music frames")
+    if fault:
+        # The badge covers the changed digit in the Home header.
+        check(tone_back == home_tone and home_music not in distinct,
+              "expected the ADC badge on the restored Tone highlight")
+    else:
+        check(tone_back[128:] == home_tone[128:] and tone_back not in distinct,
+              "expected Back to restore the Tone highlight with the edited frequency")
+        distinct.add(tone_back)
     if "next" in events:
-        check(frames[-1] == frames[-3] != frames[-2] == frames[-4],
-              "both Play sources must open Music from Home")
-        check(frames[9] == frames[4] and frames[11] == frames[3] and frames[10] != frames[9],
+        (from_music, rocker_tone, rocker_notes, tone_restored, edit_restored,
+         next_preset, previous_preset, from_tone, rocker_music, first_play,
+         after_play, second_play) = frames[len(EVENTS) + 1:]
+        check(from_music == rocker_music == after_play == home_music
+              and first_play == second_play == music,
+              "expected Play to open Music and Back to restore Home")
+        check(rocker_tone == tone_restored == tone_back and from_tone == home_tone
+              and rocker_notes not in distinct,
+              "expected rocker navigation across Music, Tone and Notes on Home")
+        check(edit_restored == tone_441 and previous_preset == tone_440
+              and next_preset not in distinct | {rocker_notes},
               "expected preset changes in Tone")
     return packets
 
@@ -125,28 +152,37 @@ def inputs(panel, startup, adc):
               "no action at 10 ms release")
         yield from wait_frame(redraws + 1)
 
-    yield from click(POWER, 2)
     yield from RIGHT
     rest_phase = RIGHT[-1]
-    yield from wait_frame(4)
-
-    # 1375 intervals of 400 us span at least one 24-bit wrap. The first sample
-    # starts the hold, so Back should begin a redraw on sample 1376.
-    yield from [POWER | 0xC000] * 1375
-    quiet(BOOT + 4 * FLUSH, "Back before 550 ms")
-    yield POWER | 0xC000
-    check(panel.bits is not None or len(packets) > BOOT + 4 * FLUSH, "no Back at 550 ms")
+    yield from wait_frame(3)
+    yield from click(POWER | 0xC000, 3, rest_phase)
+    yield from [0x4002, RELEASED]  # Continue right from the half-cycle phase.
+    rest_phase = RELEASED
     yield from wait_frame(5)
-    yield from [RIGHT[-1]] * 64
-    quiet(BOOT + 5 * FLUSH, "extra action on hold release")
 
-    # Play requests a redraw even if the displayed pixels stay the same.
+    def hold_back(redraws):
+        # 1375 intervals of 400 us span at least one 24-bit wrap. The first
+        # sample starts the hold, so Back should redraw on sample 1376.
+        key = POWER | rest_phase
+        before = BOOT + redraws * FLUSH
+        yield from [key] * 1375
+        quiet(before, "Back before 550 ms")
+        yield key
+        check(panel.bits is not None or len(packets) > before, "no Back at 550 ms")
+        yield from wait_frame(redraws + 1)
+        yield from [rest_phase] * 64
+        quiet(before + FLUSH, "extra action on hold release")
+
+    yield from hold_back(5)
+    yield from [0x4002, 0xC002]  # Move left from Tone to Music.
+    rest_phase = 0xC002
+    yield from wait_frame(7)
     if adc:
-        adc.raw = 210  # Overlap the GPIO Play gesture. Expect only one action.
-    yield from click(PLAY | 0xC000, 5, RIGHT[-1])
+        adc.raw = 210  # Overlap GPIO Play with the ignored analog alias.
+    yield from click(PLAY | 0xC000, 7, rest_phase)
     if adc:
         adc.raw = 1023
-    yield from [RIGHT[-1]] * 100
+    yield from [rest_phase] * 100
 
     if not adc or adc.stuck:
         return
@@ -158,26 +194,25 @@ def inputs(panel, startup, adc):
         adc.raw = 1020
         yield from wait_frame(before + 1)
 
+    yield from hold_back(8)  # Return from Music before moving the Home highlight.
     # A short pulse, a sustained gap and a cross-band change all cancel.
     for raw, ticks in [(12, 20), (1023, 100), (184, 100), (1023, 100),
                        (20, 100), (100, 100), (1023, 100)]:
         adc.raw = raw
         yield from [rest_phase] * ticks
-    quiet(BOOT + 6 * FLUSH, "spurious ladder action")
-    yield from gesture(0, 6)
-    yield from gesture(183, 7)
-    yield from click(POWER | 0xC000, 8, rest_phase)
-    yield from gesture(69, 9)
-    yield from gesture(70, 10)
-    yield from [POWER | 0xC000] * 1376
-    yield from wait_frame(12)
-    yield from gesture(121, 12)
-    yield from gesture(121, 13)
+    quiet(BOOT + 9 * FLUSH, "spurious ladder action")
+    yield from gesture(0, 9)
+    yield from gesture(0, 10)
+    yield from gesture(183, 11)
+    yield from click(POWER | 0xC000, 12, rest_phase)
+    yield from gesture(69, 13)
+    yield from gesture(70, 14)
+    yield from hold_back(15)
+    yield from gesture(121, 16)
     adc.raw = 1023
-    yield from click(PLAY | 0xC000, 14, rest_phase)
-    yield from [POWER | 0xC000] * 1376
-    yield from wait_frame(16)
-    yield from click(PLAY | 0xC000, 16, rest_phase)
+    yield from click(PLAY | 0xC000, 17, rest_phase)
+    yield from hold_back(18)
+    yield from click(PLAY | 0xC000, 19, rest_phase)
     yield from [rest_phase] * 64
 
 
