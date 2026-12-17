@@ -147,6 +147,21 @@ pub struct Slot {
     pub start_at: u64,
 }
 impl Slot {
+    /// Live reads the last published state without advancing the filesystem.
+    pub fn index_progress(&self) -> [u32; 5] {
+        let Some(m) = self.media.as_ref().filter(|m| m.volume.is_some()) else {
+            return [0; 5];
+        };
+        let p = m.player.progress();
+        [
+            p.tracks as u32,
+            p.folders,
+            u32::from(p.complete),
+            u32::from(p.full),
+            p.skipped,
+        ]
+    }
+
     pub fn title(&self, ui: &Ui) -> &str {
         self.media.as_ref().map_or("", |m| m.player.title(ui))
     }

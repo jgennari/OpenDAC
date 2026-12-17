@@ -926,6 +926,19 @@ mod target {
                     return reply;
                 }
                 #[cfg(feature = "live-menu")]
+                if request[..2] == [1, 19] && request[4..].iter().all(|&b| b == 0) {
+                    let mut reply = *request;
+                    reply[1] = 0x93;
+                    reply[4..8].copy_from_slice(b"IDX1");
+                    for (chunk, value) in reply[8..]
+                        .chunks_exact_mut(4)
+                        .zip(self.menu.tools.slot.index_progress())
+                    {
+                        chunk.copy_from_slice(&value.to_le_bytes());
+                    }
+                    return reply;
+                }
+                #[cfg(feature = "live-menu")]
                 if request[..2] == [1, 18] && request[4..].iter().all(|&b| b == 0) {
                     let mut reply = *request;
                     reply[1] = 0x92;
