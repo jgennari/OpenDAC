@@ -129,8 +129,10 @@ The standalone UI and simulator open silently to Music, with Folders highlighted
 
 The 64 KiB build also contains the separate 4 KiB proof page. These are offline linker and size checks. Unicorn and pyelftools were unavailable in that earlier run. See the earlier [Phase 4 offline Bench evidence](bench.md#phase-4-offline-evidence) and [firmware size history](firmware-size.md#64-kib-hardware-trial).
 
+The December 17 offline replay of Music-first Home passed the legacy profile (9 frames, 171 transactions) and rocker profile (21 frames, 363 transactions per working-ADC run). Both passed the two display NACK cases. The stuck-ADC rocker run matched 9 frames.
+
 ## Remaining gates
 
-- Extend indexing beyond one page while maintaining room for audio and Live. The [Thumb player budget](player-budget.md#cortex-m3-memory-and-library-capacity-5c) records the current object-storage and placement constraints.
+- Verify the 32-track catalog limit on physical media with more than 32 WAVs, including continued folder access after capacity is reached. Extend folder playback beyond the current eight-entry queue. The [Thumb player budget](player-budget.md#cortex-m3-memory-and-library-capacity-5c) records the current object-storage and placement constraints.
 - On the Nano, measure cold browse and first PCM, stop and refill latency, and underruns under OLED and Live load. Test corrupt-input recovery, removal during playback and reinsertion. Use the [read-only SD interface](sd.md), [FAT scheduler and bounds](fat.md#scheduling-a-browser), and [Phase 4 buffered qualification](stream.md#phase-4-buffered-qualification).
 - The board candidate targets 48 kHz stereo PCM16 WAV. FLAC and MP3 are desktop formats. See the [codec budget and decision](player-budget.md#offline-codec-comparison-5d) and the [Phase 5 completion criteria](../ROADMAP.md#5-integrate-music-into-home--physical-fat32-browsing-verified).
