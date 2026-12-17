@@ -1,4 +1,4 @@
-//! Routed zero samples on I²S1A during the codec status read.
+//! Muted PCM on I²S1A during the codec status read.
 #![cfg(target_os = "none")]
 
 use echolab_board::registers::{GPIO_SWPORT_DDR_OFFSET, GPIO1_BASE};
@@ -157,6 +157,40 @@ pub(super) fn service() -> Result<(), u8> {
     Ok(())
 }
 
+/// One 1 kHz cycle at 48 kHz. Signed peak 2^20 in a 32-bit slot (~-66 dBFS).
+const SINE: [i32; 48] = [
+    0, 136867, 271391, 401273, 524288, 638333, 741455, 831891, 908093, 968758, 1012847, 1039605,
+    1048576, 1039605, 1012847, 968758, 908093, 831891, 741455, 638333, 524288, 401273, 271391,
+    136867, 0, -136867, -271391, -401273, -524288, -638333, -741455, -831891, -908093, -968758,
+    -1012847, -1039605, -1048576, -1039605, -1012847, -968758, -908093, -831891, -741455, -638333,
+    -524288, -401273, -271391, -136867,
+];
+
+/// Between status reads, queue ten cycles followed by a full FIFO of silence.
+/// Bound the wait even if the serial clock stalls with a nonempty FIFO.
+pub(super) fn muted_burst() -> Result<(), u8> {
+    const FRAMES: usize = 10 * SINE.len();
+    let mut frame = 0;
+    for _ in 0..4096 {
+        let room = FIFO_WORDS - active_level()?;
+        for _ in 0..(room / 2).min(4) {
+            let word = if frame < FRAMES {
+                SINE[frame % SINE.len()] as u32
+            } else {
+                0
+            };
+            write(TXDR, word);
+            write(TXDR, word);
+            frame += 1;
+        }
+        super::target::delay();
+        if frame >= FRAMES + FIFO_WORDS as usize / 2 {
+            return Ok(());
+        }
+    }
+    Err(STALL)
+}
+
 fn configure_tx() -> bool {
     write(CKR, 0x0003_3f3f);
     write(TXCR, 0x401f);
@@ -212,7 +246,7 @@ fn run_sample(sample: impl FnOnce() -> Result<[u8; 4], u8>) -> Result<[u8; 4], u
     }
 }
 
-/// Run the codec status sample with LRCK, SCLK and zero data on I²S1A.
+/// Run the codec status sample with LRCK, SCLK and muted PCM on I²S1A.
 pub(super) fn with_tx(sample: impl FnOnce() -> Result<[u8; 4], u8>) -> Result<[u8; 4], u8> {
     if !clock_guard() {
         return Err(CLOCK);

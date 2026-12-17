@@ -1,6 +1,7 @@
 """Verify the routed I²S receive diagnostic offline in Unicorn."""
 
 from bisect import bisect_left
+from math import pi, sin
 import struct
 import subprocess
 
@@ -24,6 +25,11 @@ I2S_REGS = {TXCR, CKR, CLEAR, DMA, FIFO, INT, STATUS, TXDR, XFER}
 ROUTE_REGS = I2S_REGS | CLOCK_GUARDS.keys() | CLOCKS.keys() | {GPIO0A, GPIO1A, ROUTE}
 PAD_GUARDS = {GPIO0A, GPIO1A, MUTE_DIR, ROUTE}
 BUSY_GUARDS = {XFER, CLEAR, FIFO, DMA, INT}
+BURST_WORDS = [
+    word
+    for n in range(480)
+    for word in [round(1048576 * sin(2 * pi * n / 48)) & 0xFFFFFFFF] * 2
+]
 
 
 class RxRegisters(WakeRegisters):
@@ -56,10 +62,12 @@ class RxRegisters(WakeRegisters):
         self.stopped = False
         self.level = 0
         self.prefill = 0
+        self.tx_words = []
         self.refilled = 0
         self.service_calls = 0
         self.service_words = self.expected_words = 0
         self.last_active_poll = None
+        self.last_poll_in_burst = False
         self.last_tx_read = None
         self.stopped_fifo_checked = False
         self.empty_checked = False
@@ -68,7 +76,7 @@ class RxRegisters(WakeRegisters):
         self.clear_count = 0
         self.clear_polls = 0
         self.txui_clears = 0
-        self.sample_start = self.sample_end = None
+        self.sample_start = self.burst_edge = self.sample_end = None
         if transactions:
             selectors, values = zip(*transactions, strict=True)
             for register, value in transactions:
@@ -83,6 +91,8 @@ class RxRegisters(WakeRegisters):
                 first = irq_reads[2] if sampled else irq_reads[1] + 1
                 self.sample_start = len(waveform(values[:first], None, None, selectors)) - 1
                 if sampled:
+                    # The bus stays on the final ON edge until RUN starts.
+                    self.burst_edge = len(waveform(values[:irq_reads[3]], None, None, selectors)) - 1
                     end = irq_reads[4]
                     self.sample_end = len(waveform(values[:end], None, None, selectors)) - 1
 
@@ -108,19 +118,23 @@ class RxRegisters(WakeRegisters):
         if address == FIFO:
             if self.active:
                 check(previous == STATUS, "TX FIFO sampled without checking TXUI")
-                check(self.service_words == self.expected_words, "incorrect zero-pair refill")
+                check(self.service_words == self.expected_words, "incorrect stereo-pair refill")
                 self.level = max(0, self.level - 1)
                 check(self.level > 0, "TX FIFO emptied between services")
+                in_burst = self.codec.index == self.burst_edge
                 if self.last_active_poll is not None:
                     elapsed = now - self.last_active_poll
                     # A clock operation includes both halves of SCL. STOP adds
                     # the release delay before the next transaction.
                     check(elapsed <= 3 * DELAY and (elapsed or not self.service_calls),
                           f"TX service interval was {elapsed} NOPs")
+                    if in_burst and self.last_poll_in_burst:
+                        check(elapsed == DELAY, f"TX burst poll interval was {elapsed} NOPs")
                     self.service_calls += 1
                     self.service_words = 0
                     self.expected_words = min(8, (DEPTH - self.level) & ~1)
                 self.last_active_poll = now
+                self.last_poll_in_burst = in_burst
             elif self.prefill == self.level == DEPTH:
                 self.prefill_checked = True
             if self.stopped and self.clear_count == 1:
@@ -181,16 +195,19 @@ class RxRegisters(WakeRegisters):
             self.write_saved(address, value)
             return
         if address == TXDR:
-            check(value == 0 and self.clear_checked and not self.tx[CLEAR]
-                  and not self.stopped and self.level < DEPTH,
-                  "invalid zero TX FIFO write")
+            check(self.clear_checked and not self.tx[CLEAR] and not self.stopped
+                  and self.level < DEPTH, "invalid TX FIFO write")
             if self.active:
                 check(self.service_calls and self.service_words < self.expected_words,
                       "TX service exceeded four stereo pairs")
+                check(value == 0 or self.codec.index == self.burst_edge,
+                      "nonzero TX word outside the burst window")
                 self.service_words += 1
                 self.refilled += 1
             else:
+                check(value == 0, "nonzero TX prefill word")
                 self.prefill += 1
+            self.tx_words.append(value & 0xFFFFFFFF)
             self.level += 1
             return
         if address == XFER:
@@ -288,6 +305,16 @@ class RxRegisters(WakeRegisters):
                   and self.clear_count == 2 and self.txui_clears == 2,
                   "TX stop, FIFO clear, or TXUI cleanup incomplete")
             check(self.service_calls and self.refilled, "TX was not serviced")
+            # The first nonzero word is the left sample of frame n=1.
+            first = next((i for i, word in enumerate(self.tx_words) if word), 0)
+            start = first - 2
+            end = start + len(BURST_WORDS)
+            check(start >= self.prefill and start % 2 == len(self.tx_words) % 2 == 0,
+                  "TX burst lacks a stereo-aligned silent prefill")
+            check(self.tx_words[start:end] == BURST_WORDS,
+                  "TX burst differs from the expected 480 stereo sine frames")
+            check(len(self.tx_words) - end >= 32 and not any(self.tx_words[end:]),
+                  "TX burst lacks sixteen trailing silent frames or contains extra samples")
         if self.sample_end is not None:
             check(self.started, "receive sample never started routed TX")
 

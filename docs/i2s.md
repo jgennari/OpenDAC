@@ -99,7 +99,7 @@ For the first routed test, keep manual mute asserted and the headphone stage pow
 
 Run `PYTHON=target/board-venv/bin/python ./scripts/rxproof.sh` for the offline check.
 On hardware, leave the jack empty. The probe verifies manual mute, keeps PDN_HP
-asserted, and routes BCLK, LRCK and zero data while the DAC uses its crystal.
+asserted, and routes BCLK, LRCK and PCM while the DAC uses its crystal.
 It leaves the separate MCLK pin alone and services the FIFO during I²C reads.
 
 Record all four hexadecimal bytes from clear-on-read interrupt status 2.
@@ -112,7 +112,7 @@ On HW 1.0.0 the matched 64-clock probe at `e0fd6f4` returned
 `00 00 00 00`. Both clocks stop together, so the missing-clock detector
 has no SCLK edges to count. This result does not establish reception.
 
-The current diagnostic deliberately expects an 80-clock frame (40 per phase)
+The early-frame diagnostic at `db9d639` deliberately expects an 80-clock frame (40 per phase)
 while TX still sends 64 (32 per phase). Only the diagnostic overrides
 ASP_LCHI and ASP_LCPR. Never use these overrides for playback.
 Look for `10` (typically with `40`, giving `50`) in ON or RUN with PRE clear.
@@ -132,5 +132,15 @@ from the final active frames. The result cannot distinguish that from
 status persisting after shutdown. It does not establish the absolute
 sample rate, data-line integrity, or sound at the jack.
 
-Restore the normal 64-clock receiver format for the next test. Keep the
-headphone stage powered down and manual mute asserted while testing PCM.
+### Muted PCM diagnostic
+
+The current `rxproof` uses the normal 64-clock frame again. Between ON and
+RUN it queues 480 identical left/right sample pairs (ten 1 kHz cycles at
+nominal 48 kHz, peak 2^20 in signed 32-bit slots) followed by at least 16
+silent pairs. The transmitter stops after RUN. Manual mute stays asserted
+and the headphone stage stays powered down. Leave the jack empty.
+
+Expect `00 00 00 00` as in the matched zero-data test. The offline model
+checks FIFO writes against a computed sine. The hardware screen can expose
+transmitter faults and DAC frame errors but cannot verify the data pin,
+analog waveform or output level.
