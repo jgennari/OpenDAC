@@ -470,6 +470,7 @@ mod tests {
 
 mod player;
 pub use player::{
-    Background, Compact, DirectoryOwner, DirectoryWork, Folder, FolderPath, FolderPlace, Folders,
-    INDEX_TEXT_BYTES, INDEX_TRACKS, IndexProgress, PAGE_ENTRIES, Player, Refill, Service,
+    Background, CatalogScan, CatalogView, Compact, DirectoryOwner, DirectoryWork, Folder,
+    FolderPath, FolderPlace, Folders, INDEX_TEXT_BYTES, INDEX_TRACKS, IndexProgress, PAGE_ENTRIES,
+    Player, Refill, Service,
 };

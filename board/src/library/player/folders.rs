@@ -1,13 +1,11 @@
-//! Folder-first subset for the integrated RX64 image. Use the same entry,
-//! long-name and paging machinery as the indexed player.
+//! Folder-first scheduler for the integrated RX64 image.
 use super::*;
 use echolab::ui::Event;
 
 pub struct Folders {
     pub index: Compact,
     pub metadata: bool,
-    pub scanned: usize,
-    pub file: Option<FileCursor>,
+    pub scan: CatalogScan,
     pub page: Folder,
     pub work: DirectoryWork,
     pub visible: bool,
@@ -17,8 +15,7 @@ impl Folders {
     pub const EMPTY: Self = Self {
         index: Compact::EMPTY,
         metadata: false,
-        scanned: 0,
-        file: None,
+        scan: CatalogScan::EMPTY,
         page: Folder::EMPTY,
         work: DirectoryWork::EMPTY,
         visible: false,
@@ -32,20 +29,26 @@ impl Folders {
         self.page.path.place = FolderPlace::ROOT;
         self.page.path.depth = 0;
         self.rewind();
+        self.scan.reset();
+        self.index.clear();
         ui.set_card_status(status);
     }
     fn rewind(&mut self) {
         self.work.owner = DirectoryOwner::Idle;
         self.page.clear_page();
-        self.clear_tags();
     }
-    fn clear_tags(&mut self) {
-        self.scanned = 0;
-        self.file = None;
-        self.index.clear();
+
+    pub fn progress(&self) -> IndexProgress {
+        self.scan.progress
     }
+
     fn show_index(&self, ui: &mut Ui, at: usize) {
-        ui.set_music_directory(self.index.directory(), self.index.nested(), at, 2);
+        ui.set_music_directory(
+            self.index.directory(),
+            self.index.nested(),
+            at,
+            self.index.list(),
+        );
     }
     fn publish(&self, ui: &mut Ui) {
         let path = &self.page.path;
@@ -57,11 +60,11 @@ impl Folders {
         );
     }
     pub fn entry(&self, index: usize) -> Option<Entry> {
-        self.page.source(if self.metadata {
-            self.index.track(index)?
+        if self.metadata {
+            self.index.entry(index)
         } else {
-            index
-        })
+            self.page.source(index)
+        }
     }
     pub fn title(&self, ui: &Ui) -> &str {
         if self.visible {
@@ -104,7 +107,7 @@ impl Folders {
                 f.path.place.selected = 0;
                 f.clear_page();
                 f.insert(first);
-                self.clear_tags();
+
                 self.publish(ui);
             } else if event == Event::Previous && old == 0 && f.path.place.page > 0 {
                 f.path.place.page -= 1;
@@ -170,51 +173,27 @@ impl Folders {
         }
         Service::Idle
     }
-    #[inline(never)]
-    fn scan_tags<D: BlockDevice>(
-        &mut self,
-        volume: &mut OwnedFat32<D>,
-        ui: &mut Ui,
-        stage: &mut [u8; 512],
-    ) -> Result<bool, fat::Error<D::Error>> {
-        let slot = self.scanned.max(self.page.folders);
-        let Some(entry) = self.page.source(slot) else {
-            return Ok(false);
-        };
-        if self.file.is_none() {
-            self.file = volume.file_cursor(entry).ok();
-        }
-        let n = if let Some(file) = self.file.as_mut() {
-            match volume.poll_file(file, 0, stage) {
-                Ok(FileStep::Pending) => return Ok(false),
-                Ok(FileStep::Read(n)) => n,
-                Err(e @ fat::Error::Device(_)) => return Err(e),
-                Err(_) => 0,
-            }
-        } else {
-            0
-        };
-        self.file = None;
-        self.scanned = slot + 1;
-        self.index
-            .insert(slot, Tags::wave_prefix(&stage[..n]), self.page.title(slot));
-        if self.metadata {
-            self.show_index(ui, ui.music_index());
-        }
-        Ok(self.metadata)
-    }
     pub fn poll<D: BlockDevice>(
         &mut self,
         volume: &mut OwnedFat32<D>,
         ui: &mut Ui,
         stage: &mut [u8; 512],
     ) -> Result<bool, fat::Error<D::Error>> {
-        let old = self.page.len;
-        let folders = self.page.folders;
-        if self.page.end || self.page.next.is_some() {
-            return self.scan_tags(volume, ui, stage);
+        if !self.metadata && self.visible && !self.page.end && self.page.next.is_none() {
+            return self.read_page(volume, ui, self.page.len, self.page.folders);
         }
-        self.read_page(volume, ui, old, folders)
+        let selected = self.index.selection(ui.music_index());
+        let inserted = self
+            .scan
+            .poll(volume, &mut self.work, &mut self.index, stage)?;
+        if inserted && self.metadata {
+            let at = selected
+                .and_then(|slot| self.index.position(slot))
+                .unwrap_or(0);
+            self.show_index(ui, at);
+            return Ok(true);
+        }
+        Ok(false)
     }
     #[inline(never)]
     fn read_page<D: BlockDevice>(
@@ -225,9 +204,6 @@ impl Folders {
         folders: usize,
     ) -> Result<bool, fat::Error<D::Error>> {
         self.page.poll(volume, &mut self.work)?;
-        if self.metadata {
-            return Ok(false);
-        }
         if !self.visible || self.page.depth_limit || old == self.page.len {
             return Ok(false);
         }
@@ -237,5 +213,127 @@ impl Folders {
         }
         self.publish(ui);
         Ok(true)
+    }
+}
+
+use crate::fat::DirectoryPosition;
+
+/// A single large directory cursor is shared with the foreground browser.
+/// Saved positions sit at entry boundaries, so a partially read long name
+/// can be safely reread after the visible browser preempts the catalog.
+pub struct CatalogScan {
+    positions: [DirectoryPosition; MAX_DEPTH + 1],
+    depth: usize,
+    pending: Option<Entry>,
+    file: Option<FileCursor>,
+    progress: IndexProgress,
+}
+
+impl CatalogScan {
+    pub const EMPTY: Self = Self {
+        positions: [DirectoryPosition::EMPTY; MAX_DEPTH + 1],
+        depth: 0,
+        pending: None,
+        file: None,
+        progress: IndexProgress {
+            tracks: 0,
+            folders: 0,
+            complete: false,
+            full: false,
+            skipped: 0,
+        },
+    };
+
+    fn reset(&mut self) {
+        self.depth = 0;
+        self.pending = None;
+        self.file = None;
+        self.progress = IndexProgress::default();
+    }
+
+    #[inline(never)]
+    fn poll<D: BlockDevice>(
+        &mut self,
+        volume: &mut OwnedFat32<D>,
+        work: &mut DirectoryWork,
+        index: &mut Compact,
+        stage: &mut [u8; 512],
+    ) -> Result<bool, fat::Error<D::Error>> {
+        if self.progress.complete || self.progress.full {
+            return Ok(false);
+        }
+        if let (Some(entry), Some(file)) = (self.pending.as_ref(), self.file.as_mut()) {
+            let n = match volume.poll_file(file, 0, stage) {
+                Ok(FileStep::Pending) => return Ok(false),
+                Ok(FileStep::Read(n)) => n,
+                Err(e @ fat::Error::Device(_)) => return Err(e),
+                Err(_) => 0,
+            };
+            let alias = Name::new(entry.name);
+            let mut inserted = false;
+            if let Some(tags) = Tags::checked_wave_prefix(&stage[..n], entry.size) {
+                let title = entry.long_name().unwrap_or_else(|| alias.text());
+                inserted = index.insert(entry.file_key(), tags, title);
+                self.progress.tracks += usize::from(inserted);
+                self.progress.full = !inserted;
+            } else {
+                self.progress.skipped += 1;
+            }
+            self.pending = None;
+            self.file = None;
+            return Ok(inserted);
+        }
+        if work.owner != DirectoryOwner::Catalog {
+            if self.progress.folders == 0 {
+                volume.begin_directory(&mut work.cursor, None)?;
+                self.positions[0] = work.cursor.as_ref().unwrap().position();
+                self.progress.folders = 1;
+            } else {
+                work.cursor
+                    .as_mut()
+                    .unwrap()
+                    .resume(self.positions[self.depth]);
+            }
+            work.owner = DirectoryOwner::Catalog;
+        }
+        let cursor = work.cursor.as_mut().unwrap();
+        match volume.poll_dir(cursor) {
+            Ok(DirectoryStep::Pending) => {}
+            Ok(DirectoryStep::Entry(entry)) => {
+                self.positions[self.depth] = cursor.position();
+                if !visible_entry(entry) {
+                    return Ok(false);
+                }
+                if entry.is_dir() {
+                    if self.depth < MAX_DEPTH
+                        && volume
+                            .begin_directory(&mut work.cursor, Some(entry))
+                            .is_ok()
+                    {
+                        self.depth += 1;
+                        self.positions[self.depth] = work.cursor.as_ref().unwrap().position();
+                        self.progress.folders += 1;
+                    } else {
+                        self.progress.skipped += 1;
+                    }
+                } else if let Ok(file) = volume.file_cursor(entry) {
+                    self.pending = Some(entry);
+                    self.file = Some(file);
+                } else {
+                    self.progress.skipped += 1;
+                }
+            }
+            Err(e @ fat::Error::Device(_)) => return Err(e),
+            result => {
+                self.progress.skipped += u32::from(result.is_err());
+                if self.depth == 0 {
+                    self.progress.complete = true;
+                } else {
+                    self.depth -= 1;
+                    cursor.resume(self.positions[self.depth]);
+                }
+            }
+        }
+        Ok(false)
     }
 }

@@ -72,6 +72,12 @@ impl Source {
     }
 }
 
+fn visible_entry(entry: Entry) -> bool {
+    (entry.is_dir() || playable(entry))
+        && entry.attributes & 6 == 0
+        && !entry.long_name().is_some_and(|s| s.starts_with('.'))
+}
+
 fn playable(entry: Entry) -> bool {
     &entry.name.as_bytes()[8..] == b"WAV" && !entry.is_dir()
 }
@@ -203,11 +209,7 @@ impl Folder {
             return Ok(false);
         };
         match volume.poll_dir(cursor)? {
-            DirectoryStep::Entry(entry)
-                if (entry.is_dir() || playable(entry))
-                    && entry.attributes & 6 == 0
-                    && !entry.long_name().is_some_and(|s| s.starts_with('.')) =>
-            {
+            DirectoryStep::Entry(entry) if visible_entry(entry) => {
                 if self.skip > 0 {
                     self.skip -= 1;
                 } else if self.len == PAGE_ENTRIES {
@@ -1391,6 +1393,6 @@ fn path_selection(folder: &Folder) -> usize {
 }
 
 mod compact;
-pub use compact::Compact;
+pub use compact::{CatalogView, Compact};
 mod folders;
-pub use folders::Folders;
+pub use folders::{CatalogScan, Folders};

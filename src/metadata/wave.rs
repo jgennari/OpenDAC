@@ -347,6 +347,13 @@ impl<'a> Tags<'a> {
     /// Read complete INFO fields in the initial sector without seeking across PCM.
     /// A partial chunk, invalid text or oversized field leaves the fallback intact.
     pub fn wave_prefix(bytes: &'a [u8]) -> Self {
+        Self::checked_wave_prefix(bytes, u32::MAX).unwrap_or_default()
+    }
+
+    /// Read tags from a sector belonging to a plausible RIFF/WAVE file.
+    /// The enclosing RIFF must fit the known file length. Playback validates
+    /// the audio format and data separately.
+    pub fn checked_wave_prefix(bytes: &'a [u8], file_len: u32) -> Option<Self> {
         fn chunk<'a>(data: &mut &'a [u8]) -> Option<(&'a [u8], &'a [u8])> {
             let id = data.get(..4)?;
             let len = u32::from_le_bytes(data.get(4..8)?.try_into().ok()?) as usize;
@@ -356,10 +363,13 @@ impl<'a> Tags<'a> {
         }
         let mut tags = Self::default();
         if bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
-            return tags;
+            return None;
         }
-        let n = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
-        let mut data = &bytes[12..bytes.len().min(n.saturating_add(8)).max(12)];
+        let end = u32::from_le_bytes(bytes[4..8].try_into().unwrap()).checked_add(8)?;
+        if end < 12 || end > file_len {
+            return None;
+        }
+        let mut data = &bytes[12..bytes.len().min(end as usize)];
         while let Some((id, list)) = chunk(&mut data) {
             if id != b"LIST" {
                 continue;
@@ -395,6 +405,6 @@ impl<'a> Tags<'a> {
                 }
             }
         }
-        tags
+        Some(tags)
     }
 }

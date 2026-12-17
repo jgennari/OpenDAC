@@ -546,7 +546,56 @@ pub struct Entry {
     display_name: [u8; DISPLAY_NAME_BYTES],
 }
 
+/// Mount-local playback handle. The browser owns its display label separately.
+#[derive(Clone, Copy)]
+pub(crate) struct FileKey {
+    first: u32,
+    size: u32,
+}
+
+impl FileKey {
+    pub(crate) const EMPTY: Self = Self { first: 0, size: 0 };
+
+    pub(crate) fn entry(self) -> Entry {
+        Entry::from_file(self.first, self.size)
+    }
+}
+
 impl Entry {
+    /// The mount-local starting cluster for this entry.
+    pub fn first_cluster(self) -> u32 {
+        self.first
+    }
+
+    /// Reconstruct a playback entry from a retained mount-local identity.
+    /// The caller owns the displayed name and must discard this identity on remount.
+    pub fn from_file(first: u32, size: u32) -> Self {
+        Self {
+            first,
+            size,
+            name: ShortName(*b"TRACK   WAV"),
+            attributes: 0,
+            display_len: 0,
+            display_name: [0; DISPLAY_NAME_BYTES],
+        }
+    }
+
+    /// Reconstruct a directory selector from a retained mount-local cluster.
+    pub fn from_directory(first: u32) -> Self {
+        Self {
+            attributes: 0x10,
+            name: ShortName(*b"FOLDER     "),
+            ..Self::from_file(first, 0)
+        }
+    }
+
+    pub(crate) fn file_key(self) -> FileKey {
+        FileKey {
+            first: self.first,
+            size: self.size,
+        }
+    }
+
     pub fn is_dir(&self) -> bool {
         self.attributes & 0x10 != 0
     }
@@ -590,6 +639,29 @@ pub struct DirectoryCursor {
     name_len: usize,
 }
 
+/// Resumption position immediately after an emitted entry, when there is
+/// no partial long name to retain. Also usable at the start of a directory.
+#[derive(Clone, Copy)]
+pub(crate) struct DirectoryPosition {
+    cluster: u32,
+    hare: Option<u32>,
+    slots: u32,
+    sector: u32,
+    index: u16,
+    hare_links: u8,
+}
+
+impl DirectoryPosition {
+    pub(crate) const EMPTY: Self = Self {
+        cluster: 0,
+        hare: None,
+        slots: 0,
+        sector: 0,
+        index: 0,
+        hare_links: 0,
+    };
+}
+
 impl DirectoryCursor {
     fn new(first: u32, check_chain: bool) -> Self {
         Self {
@@ -604,6 +676,29 @@ impl DirectoryCursor {
             name: [0; long_name::MAX_UTF8_BYTES],
             name_len: 0,
         }
+    }
+
+    pub(crate) fn position(&self) -> DirectoryPosition {
+        DirectoryPosition {
+            cluster: self.cluster,
+            hare: self.hare,
+            slots: self.slots,
+            sector: self.sector,
+            index: self.index as u16,
+            hare_links: self.hare_links,
+        }
+    }
+
+    pub(crate) fn resume(&mut self, position: DirectoryPosition) {
+        self.cluster = position.cluster;
+        self.hare = position.hare;
+        self.slots = position.slots;
+        self.sector = position.sector;
+        self.index = usize::from(position.index);
+        self.hare_links = position.hare_links;
+        self.long.clear();
+        self.done = false;
+        self.name_len = 0;
     }
 
     /// Complete validated long name of the entry returned by the last poll.

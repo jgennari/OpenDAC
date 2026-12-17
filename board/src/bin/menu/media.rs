@@ -227,9 +227,7 @@ impl Slot {
                     ($name:ident,$($field:ident),+)=>{let _=|$name{$($field:_),+}:$name|{};};
                 }
                 fields!(Media, track, stage, pcm, volume, player);
-                fields!(
-                    Folders, page, work, visible, request, metadata, scanned, file, index
-                );
+                fields!(Folders, page, work, visible, request, metadata, scan, index);
                 fields!(
                     Folder,
                     path,
@@ -268,8 +266,7 @@ impl Slot {
                 (&raw mut (*player).visible).write(false);
                 (&raw mut (*player).request).write(None);
                 (&raw mut (*player).metadata).write(false);
-                (&raw mut (*player).scanned).write(0);
-                (&raw mut (*player).file).write(None);
+                (&raw mut (*player).scan).write(echolab_board::library::CatalogScan::EMPTY);
                 (&raw mut (*player).index).write(echolab_board::library::Compact::EMPTY);
                 &mut *ptr
             }

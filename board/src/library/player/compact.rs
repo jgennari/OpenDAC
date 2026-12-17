@@ -1,104 +1,50 @@
-//! Metadata for the eight slots of one folder page. Labels use UTF-8 prefixes
-//! up to 31 bytes. Longer group names use a suffix hash to distinguish prefixes.
+//! Bounded card-wide metadata and the sorted rows for the current view.
 use core::cmp::Ordering;
 use echolab::{
     metadata::Tags,
     ui::{Directory, LibraryView},
 };
 
-const SLOTS: usize = 8;
-const NONE: u8 = SLOTS as u8;
-const LABEL_BYTES: usize = 31;
+use crate::fat::{Entry, FileKey};
+
+const SLOTS: usize = 32;
+const NONE: u8 = 0;
+const TEXT_BYTES: usize = 1024;
 
 #[derive(Clone, Copy)]
-struct Text {
-    bytes: [u8; LABEL_BYTES],
-    len: u8,
-}
-
-impl Text {
-    const EMPTY: Self = Self {
-        bytes: [0; LABEL_BYTES],
-        len: 0,
-    };
-
-    fn set(&mut self, value: &str) -> usize {
-        let mut end = value.len().min(LABEL_BYTES);
-        while !value.is_char_boundary(end) {
-            end -= 1;
-        }
-        for (dst, &src) in self.bytes.iter_mut().zip(&value.as_bytes()[..end]) {
-            *dst = src;
-        }
-        self.len = end as u8;
-        end
-    }
-
-    fn bytes(&self) -> &[u8] {
-        &self.bytes[..usize::from(self.len)]
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Group {
-    suffix: u32,
-    label: Text,
-}
-
-impl Group {
-    const EMPTY: Self = Self {
-        suffix: 0,
-        label: Text::EMPTY,
-    };
-
-    fn set(&mut self, value: &str) {
-        let end = self.label.set(value);
-        // Distinguish names with the same displayed prefix, within hash limits.
-        self.suffix = if end == value.len() {
-            0
-        } else {
-            let mut hash = 0x811c9dc5u32;
-            for &byte in &value.as_bytes()[end..] {
-                hash = (hash ^ u32::from(byte)).wrapping_mul(0x01000193);
-            }
-            hash.max(1)
-        };
-    }
-
-    fn cmp(&self, other: &Self) -> Ordering {
-        name_order(self.label.bytes(), other.label.bytes())
-            .then_with(|| self.suffix.cmp(&other.suffix))
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Entry {
-    title: Text,
-    artist: Group,
-    album: Group,
+struct Record {
+    file: FileKey,
+    title: u16,
+    artist: u16,
+    album: u16,
     number: u32,
 }
 
-impl Entry {
+impl Record {
     const EMPTY: Self = Self {
-        title: Text::EMPTY,
-        artist: Group::EMPTY,
-        album: Group::EMPTY,
+        file: FileKey::EMPTY,
+        title: 0,
+        artist: 0,
+        album: 0,
         number: 0,
     };
+}
 
-    fn album_order(&self, other: &Self) -> Ordering {
-        self.album
-            .cmp(&other.album)
-            .then_with(|| self.artist.cmp(&other.artist))
-    }
+/// A metadata list selection within one mounted catalog.
+#[derive(Clone, Copy)]
+pub struct CatalogView {
+    view: LibraryView,
+    artist: u8,
+    album: u8,
 }
 
 pub struct Compact {
-    entries: [Entry; SLOTS],
+    entries: [Record; SLOTS],
+    text: [u8; TEXT_BYTES],
+    used: u16,
+    len: u8,
     rows: [u8; SLOTS],
     count: u8,
-    present: u8,
     view: LibraryView,
     artist: u8,
     album: u8,
@@ -106,46 +52,125 @@ pub struct Compact {
 
 impl Compact {
     pub const EMPTY: Self = Self {
-        entries: [Entry::EMPTY; SLOTS],
+        entries: [Record::EMPTY; SLOTS],
+        text: [0; TEXT_BYTES],
+        used: 0,
+        len: 0,
         rows: [0; SLOTS],
         count: 0,
-        present: 0,
         view: LibraryView::Folders,
         artist: NONE,
         album: NONE,
     };
 
-    /// Drop the page entries and return to the current view's root.
     pub fn clear(&mut self) {
-        self.present = 0;
-        self.open(self.view);
+        self.len = 0;
+        self.used = 0;
+        self.open(LibraryView::Folders);
     }
 
-    /// Use the original page slot, including any folder slots before it.
-    /// Replacing a slot or adding a track can change visible row positions.
-    pub fn insert(&mut self, slot: usize, tags: Tags<'_>, filename: &str) {
-        let Some(entry) = self.entries.get_mut(slot) else {
-            return;
+    fn label(&self, offset: u16) -> &[u8] {
+        let offset = usize::from(offset);
+        &self.text[offset + 1..][..usize::from(self.text[offset])]
+    }
+
+    fn intern(&mut self, label: &str) -> Option<u16> {
+        let label = label.as_bytes();
+        let mut pos = 0;
+        while pos < self.used {
+            let stored = self.label(pos);
+            if stored == label {
+                return Some(pos);
+            }
+            pos += 1 + stored.len() as u16;
+        }
+        let end = usize::from(pos) + 1 + label.len();
+        if end > TEXT_BYTES {
+            return None;
+        }
+        self.text[usize::from(pos)] = label.len() as u8;
+        self.text[usize::from(pos) + 1..end].copy_from_slice(label);
+        self.used = end as u16;
+        Some(pos)
+    }
+
+    pub(super) fn insert(&mut self, file: FileKey, tags: Tags<'_>, filename: &str) -> bool {
+        let slot = usize::from(self.len);
+        if slot == SLOTS {
+            return false;
+        }
+        let saved = self.used;
+        let title = fallback(tags.title, fallback(filename, "Unknown Track"));
+        let artist = fallback(tags.album_artist, fallback(tags.artist, "Unknown Artist"));
+        let album = fallback(tags.album, "Unknown Album");
+        let (Some(title), Some(artist), Some(album)) =
+            (self.intern(title), self.intern(artist), self.intern(album))
+        else {
+            self.used = saved;
+            return false;
         };
-        entry
-            .title
-            .set(fallback(tags.title, fallback(filename, "Unknown Track")));
-        entry.artist.set(fallback(
-            tags.album_artist,
-            fallback(tags.artist, "Unknown Artist"),
-        ));
-        entry.album.set(fallback(tags.album, "Unknown Album"));
         let disc = tags.disc.unwrap_or(1).max(1);
         let track = tags.track.unwrap_or(0).wrapping_sub(1);
-        entry.number = (u32::from(disc) << 16) | u32::from(track);
-        self.present |= 1 << slot;
+        self.entries[slot] = Record {
+            file,
+            title,
+            artist,
+            album,
+            number: (u32::from(disc) << 16) | u32::from(track),
+        };
+        self.len += 1;
         self.rebuild();
+        true
+    }
+
+    pub fn entry(&self, index: usize) -> Option<Entry> {
+        let slot = self.track(index)?;
+        Some(self.entries[slot].file.entry())
+    }
+
+    pub fn selection(&self, index: usize) -> Option<u8> {
+        self.row(index)
+    }
+
+    pub fn position(&self, slot: u8) -> Option<usize> {
+        self.rows[..usize::from(self.count)]
+            .iter()
+            .position(|&row| row == slot)
+    }
+
+    pub fn list(&self) -> u32 {
+        let view = self.view as u32;
+        0x8000_0000 | view | (u32::from(self.artist) << 8) | (u32::from(self.album) << 16)
     }
 
     pub fn open(&mut self, view: LibraryView) {
         self.view = view;
         self.artist = NONE;
         self.album = NONE;
+        self.rebuild();
+    }
+
+    pub fn view_state(&self) -> CatalogView {
+        CatalogView {
+            view: self.view,
+            artist: self.artist,
+            album: self.album,
+        }
+    }
+
+    /// Restore a view captured on the current mount.
+    pub fn restore_view(&mut self, view: CatalogView) {
+        self.view = view.view;
+        self.artist = if view.artist <= self.len {
+            view.artist
+        } else {
+            NONE
+        };
+        self.album = if view.album <= self.len {
+            view.album
+        } else {
+            NONE
+        };
         self.rebuild();
     }
 
@@ -195,13 +220,13 @@ impl Compact {
         let Some(slot) = self.row(index) else {
             return "";
         };
-        let entry = &self.entries[usize::from(slot)];
+        let entry = self.record(slot);
         let bytes = if self.artists() {
-            entry.artist.label.bytes()
+            self.label(entry.artist)
         } else if self.groups() {
-            entry.album.label.bytes()
+            self.label(entry.album)
         } else {
-            entry.title.bytes()
+            self.label(entry.title)
         };
         core::str::from_utf8(bytes).unwrap_or("")
     }
@@ -210,7 +235,7 @@ impl Compact {
         if self.groups() {
             return None;
         }
-        self.row(index).map(usize::from)
+        self.row(index).map(|row| usize::from(row - 1))
     }
 
     fn row(&self, index: usize) -> Option<u8> {
@@ -226,20 +251,29 @@ impl Compact {
     }
 
     fn compare(&self, a: u8, b: u8) -> Ordering {
-        let a = &self.entries[usize::from(a)];
-        let b = &self.entries[usize::from(b)];
+        let a = self.record(a);
+        let b = self.record(b);
         if self.artists() {
-            a.artist.cmp(&b.artist)
+            self.order(a.artist, b.artist)
         } else if self.groups() {
-            a.album_order(b)
+            self.order(a.album, b.album)
+                .then_with(|| self.order(a.artist, b.artist))
         } else {
             let numbers = if self.album != NONE {
                 a.number.cmp(&b.number)
             } else {
                 Ordering::Equal
             };
-            numbers.then_with(|| name_order(a.title.bytes(), b.title.bytes()))
+            numbers.then_with(|| self.order(a.title, b.title))
         }
+    }
+
+    fn record(&self, row: u8) -> &Record {
+        &self.entries[usize::from(row - 1)]
+    }
+
+    fn order(&self, a: u16, b: u16) -> Ordering {
+        name_order(self.label(a), self.label(b))
     }
 
     fn rebuild(&mut self) {
@@ -248,18 +282,13 @@ impl Compact {
             return;
         }
         let groups = self.groups();
-        'slots: for slot in 0..SLOTS as u8 {
-            let entry = &self.entries[usize::from(slot)];
-            if self.present & (1 << slot) == 0
-                || (self.artist != NONE
-                    && !entry
-                        .artist
-                        .cmp(&self.entries[usize::from(self.artist)].artist)
-                        .is_eq())
-                || (self.album != NONE
-                    && !entry
-                        .album_order(&self.entries[usize::from(self.album)])
-                        .is_eq())
+        'slots: for slot in 1..=self.len {
+            let entry = self.record(slot);
+            if (self.artist != NONE && entry.artist != self.record(self.artist).artist)
+                || (self.album != NONE && {
+                    let album = self.record(self.album);
+                    entry.album != album.album || entry.artist != album.artist
+                })
             {
                 continue;
             }
@@ -302,7 +331,7 @@ fn fallback<'a>(value: &'a str, missing: &'a str) -> &'a str {
     if value.is_empty() { missing } else { value }
 }
 
-const _: () = assert!(core::mem::size_of::<Compact>() < 900);
+const _: () = assert!(core::mem::size_of::<Compact>() <= 1712);
 
 #[cfg(test)]
 mod tests {
@@ -310,14 +339,9 @@ mod tests {
     #[test]
     fn groups_keep_slots_and_disc_order() {
         let mut index = Compact::EMPTY;
-        for (slot, artist, disc, track) in [
-            (4, "B", 1, 1),
-            (6, "A", 2, 1),
-            (3, "A", 1, 2),
-            (7, "A", 1, 1),
-        ] {
+        for (artist, disc, track) in [("B", 1, 1), ("A", 2, 1), ("A", 1, 2), ("A", 1, 1)] {
             index.insert(
-                slot,
+                FileKey::EMPTY,
                 Tags {
                     title: "Duplicate",
                     artist,
@@ -336,7 +360,7 @@ mod tests {
         index.enter(0);
         assert_eq!(
             [0, 1, 2, 3].map(|i| index.track(i)),
-            [Some(7), Some(3), Some(6), None]
+            [Some(3), Some(2), Some(1), None]
         );
         assert_eq!(index.up(), Some(0));
         assert_eq!(index.up(), Some(0));
@@ -349,9 +373,49 @@ mod tests {
             }
         );
         index.clear();
-        index.insert(1, Tags::default(), "File.wav");
+        index.insert(FileKey::EMPTY, Tags::default(), "File.wav");
         index.open(LibraryView::AllTracks);
         assert_eq!(index.title(0), "File.wav");
-        assert_eq!(index.track(0), Some(1));
+        assert_eq!(index.track(0), Some(0));
+    }
+    #[test]
+    fn capacity_keeps_published_rows_and_stable_track_identity() {
+        let mut index = Compact::EMPTY;
+        index.open(LibraryView::AllTracks);
+        assert!(index.insert(Entry::from_file(9, 100).file_key(), Tags::default(), "Z"));
+        let selected = index.selection(0).unwrap();
+        for cluster in 10..41 {
+            assert!(index.insert(
+                Entry::from_file(cluster, 200).file_key(),
+                Tags::default(),
+                "A",
+            ));
+        }
+        assert_eq!(index.position(selected), Some(31));
+        assert!(!index.insert(FileKey::EMPTY, Tags::default(), "Overflow"));
+        assert_eq!(index.position(selected), Some(31));
+        let entry = index.entry(31).unwrap();
+        assert_eq!((entry.first_cluster(), entry.size), (9, 100));
+    }
+
+    #[test]
+    fn exhausted_text_rolls_back_an_incomplete_record() {
+        let mut index = Compact::EMPTY;
+        for i in 0..7 {
+            let bytes = [b'a' + i; 128];
+            let title = core::str::from_utf8(&bytes).unwrap();
+            assert!(index.insert(FileKey::EMPTY, Tags::default(), title));
+        }
+        let used = index.used;
+        let bytes = [b'z'; 128];
+        let album = core::str::from_utf8(&bytes).unwrap();
+        let tags = Tags {
+            album,
+            ..Tags::default()
+        };
+        assert!(!index.insert(FileKey::EMPTY, tags, "New"));
+        assert_eq!(index.used, used);
+        assert_eq!(index.len, 7);
+        assert!(index.insert(FileKey::EMPTY, Tags::default(), "New"));
     }
 }
