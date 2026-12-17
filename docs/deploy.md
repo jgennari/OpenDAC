@@ -96,3 +96,9 @@ ECHOLAB_LIVE_EDIT=1 cargo test --offline --locked -p echolab-sim --test live_dev
 ```
 
 Each pass runs a pause, paused edit and resume to completion, then a second run with Stop while paused. The host replays accepted actions at their reported producer positions and compares the final hash, silence count and output length. See [EDT1 and results](stream.md#muted-live-edits-and-pause). Restore the verified editor using the procedure above.
+
+### Read-only DMA handoff
+
+Save the verified editor pair before packaging. Use `./scripts/live-size.sh --dma` for isolated Thumb replay and `./scripts/deploy.sh check-dma64` for packaging. The explicit `install-dma64` mode replaces the primary through the usual Loader pipeline. Keep the desktop in Simulator during the trial. It captures one immutable [handoff observation](dma-audit.md#usb-loader-handoff) before initializing the menu, skips audio and leaves scratch RAM untouched. The headless Live mirror starts at the home menu (`f0e1df0b`), DAC ID is absent and RX64 reports the normal high-page checksum and code with RAM zero. Zero means untested in this profile only.
+
+Run `target/debug/echolab-sim --live-dma` to read the saved observation. Repeat reads within a boot check consistency. They cannot sample later device activity. The installer compares two reports and records raw data and findings in the readback directory's `health.json`. Review any enabled channel, interrupt, status or unreadable domain before considering a transfer. Restore the verified editor afterward and check the ordinary RX64 RAM result again.

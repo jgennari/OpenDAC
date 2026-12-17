@@ -1,6 +1,6 @@
 # Nano DMA audit
 
-**Objective 4, streaming.** Keep polled I²S1 TX on the Nano. The RKNanoD TRM and the saved stock 1.6.0 image identify a credible DMAC1 transmit path. EchoLab has a two-block software handoff and a CPU-tested scratch window. DMA access to that window, exclusive ownership after native handoff, and worst-case refill and rearm latency remain open. This audit used the repository and existing local fixtures offline. Hardware results below refer to saved observations. [Roadmap](../ROADMAP.md#4-deliver-the-pocket-audio-lab--local-bench-working-streaming-and-electrical-qualification-open)
+**Objective 4, streaming.** Keep polled I²S1 TX on the Nano. The RKNanoD TRM and the saved stock 1.6.0 image identify a credible DMAC1 transmit path. EchoLab has a two-block software handoff and a CPU-tested scratch window. DMA access to that window, exclusive ownership after native handoff, and worst-case refill and rearm latency remain open. The controller mapping uses local offline fixtures. The [USB Loader handoff](#usb-loader-handoff) records a separate native Nano trial. [Roadmap](../ROADMAP.md#4-deliver-the-pocket-audio-lab--local-bench-working-streaming-and-electrical-qualification-open)
 
 ## Controller and request mapping
 
@@ -43,3 +43,32 @@ The polled library specifies an 80 µs service interval. The installed bench use
 2. **Nano visibility test.** First capture read-only handoff state for DMAC1, CRU, I²S and relevant core/interrupt ownership. Decode DMAC1 HCLK gate in CRU_CLKGATE7_CON bit 13 and reset in CRU_SOFTRST1_CON bit 0 alongside the I²S state. Abort on unexplained activity or shared ownership. With TX disabled and output powered down, use one claimed channel for a bounded patterned memory-to-memory test between disjoint guarded scratch ranges. Exercise both proposed PCM locations as sources and the applicable source master. Require exact data, unchanged guards and source, no DMA error, and confirmed channel quiescence before reuse. Run across the supported handoffs before declaring the pool available. This test qualifies the tested memory path. I²S request pacing needs its own gate.
 3. **Muted direct TX.** Keep codec manual mute and headphone power-down throughout. Start with a bounded zero block and direct DMAC1 transfer to fixed TXDR, with one known channel, request 2, scoped error handling and a deadline. Verify 256 accepted words per block, the expected channel completion, FIFO progress, and bounded halt on missing request or completion. Distinguish the DMA FIFO, I²S FIFO and serializer during stop. Restore the polled configuration and verify Live and Loader return after normal completion, early Stop, reset and injected failure. Leave linked or cyclic operation for after descriptor fetch, writeback and ownership have been qualified separately.
 4. **Load and backend decision.** Use the measured headless polled baseline with the two blocks. For a subsequent DMA trial, measure worst-case render/refill, completion-to-next-write, minimum FIFO occupancy, and Stop input to rearm suppression, transport quiescence and cleanup. Use a validated timebase and stress USB control and mirroring, wheel input and working OLED refresh concurrently. Require zero hardware underruns, missed or duplicate completions and guard changes during representative runs, positive measured refill and FIFO margins after accounting for instrumentation uncertainty, and successful bounded cleanup on intentional misses and stalls. Keep the polled backend until those results exist. Electrical qualification remains a separate roadmap gate.
+
+## USB Loader handoff
+
+The [live-dma64 monitor](../board/src/bin/menu/handoff.rs) takes one sequential snapshot with interrupts masked and EchoLab's vector table already installed, before the first menu peripheral setup. It cannot recover the Loader's previous VTOR or PRIMASK. It never starts an audio proof, initializes scratch, writes a DMA register or reads a FIFO. The regular Live menu, polled USB and Loader recovery run afterward. The [deployment procedure](deploy.md#read-only-dma-handoff) keeps this image separate from playback.
+
+Live opcode `0x10` takes a page byte and zero padding. Reply `0x90` carries `DMA1`, the page as a little-endian u32 and 13 little-endian words. The final ten words of page 2 are reserved zero.
+
+| Page | Words in order |
+| --- | --- |
+| 0 | CRU CLKGATE1, 7, 8 and SOFTRST0, 1. NVIC ISER0, ISPR0, IABR0 and SCB ICSR. I²S1 DMACR, INTCR, INTSR and XFER. |
+| 1 | DMAC1 global configuration, channel enable, five raw interrupts, five interrupt masks and STATUSINT. Both groups use transfer, block, source, destination and error order. A set mask bit means unmasked. |
+| 2 | NVIC ISER1, ISPR1 and IABR1. DMAC1 is IRQ 6 in bank 0 and I²S1 is IRQ 32 in bank 1. |
+
+A gated or reset peripheral returns `ffffffff` in every skipped word. DMAC1 depends on CLKGATE7 bit 13 and SOFTRST1 bit 0. I²S1 register access depends on CLKGATE8 bit 2 and SOFTRST0 bit 4. Functional clock gates are separate. The [Thumb test](../board/hello/live_dma_verify.py) exercises each guard independently, both simulated OLED responses and high-page corruption. It checks the MMIO access sequence, rejects scratch accesses, mutates modeled registers after capture and verifies that all pages remain unchanged through menu activity.
+
+**Nano digital, HW 1.0.0, 2026-12-17.** The monitor built from `f26f61d` matched full primary readback `d050cac87f37fe05805fe0c36f1e5c3b2295fd8144b77905a59593820914c84e`. The first boot followed installation. Two further software Loader returns and resets without flash writes produced new Live identities on the same USB port. Each boot returned identical pages on successive queries. All 29 words matched across boots. The high-page checksum and execution probe passed with RAM zero, no DAC ID and flags zero. Local logs, ELF, candidate and both slot readbacks are in `target/deploy/slots-yao40pz8/`. Compare `health.json`, `boot2.json` and `boot3.json`.
+
+| Observed group | All three boots | Interpretation |
+| --- | --- | --- |
+| Five CRU words | All zero | DMAC1 HCLK and I²S1 PCLK ungated, resets released. Both register groups were read. |
+| DMAC1 page | All 13 words zero | Global enable and all six channel enables clear. No raw events or unmasked interrupt sources. |
+| NVIC banks 0 and 1, ICSR | All zero | Neither IRQ enabled, pending or active at the sample. |
+| I²S1 | DMACR `001f0000`, INTCR, INTSR and XFER zero | RX threshold field 31, TX threshold zero. Both DMA request enables and both transfer starts clear. |
+
+**Decision.** Keep TX polled. These sequential samples show a quiet controller on the USB Loader path. They cannot exclude a later owner, prove battery startup state or demonstrate DMA visibility. No DMA transfer, peripheral clock change for the probe, physical OLED test or analog measurement was attempted. The next experiment must recheck ownership immediately before use and leave the blocks unavailable if halt cannot be proved.
+
+**Recovery.** Software Loader restored the saved editor. Full readbacks matched the original primary `4ffd8f9e1f1f5b770331753c9c5b3c49dc433435bcb5e51ec4b91bee747485a7` and the unchanged stock secondary `20e597ab1d62c50039f6977c7a7ee7aa4e1e2f7a576cba181810cbffbfbf3a45`. The normal RX64 code and RAM checks passed. Live wheel +1 and −1 produced `994e8564 → 7253a8ac → 994e8564`. Status was idle at run 0 with zero faults, frames and underruns. See `target/deploy/slots-befdwzp_/`.
+
+**Build provenance.** The subsequent offline packaging run with the Phase 5 music changes at `386292c` produced `08f5a730345b51e560251b4c4af6c1b654ce4db57913396ac238e9bad24039b7`. It passed all seven replay cases and package verification. Only the isolated monitor above was installed for the trial.
