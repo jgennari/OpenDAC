@@ -122,6 +122,12 @@ impl Ui {
             }
             return;
         }
+        if self.nano {
+            if event == Back {
+                self.page = Page::Home;
+            }
+            return;
+        }
         if self.music.standalone.is_some() {
             if self.music.standalone_input(event) {
                 self.page = Page::Home;

@@ -1,8 +1,6 @@
 # Nano development loop on macOS
 
-See [wake and Class H diagnostics](wake-observations.md#reproduce) for the opt-in observe and stage variants. The [one-shot supply experiment](rail-bench.md) has a separate command and no automatic run at installation.
-
-Run from the repository root on the original bench Mac. Keep headphones disconnected. Leave the app in simulator mode so its Live window releases HID. The development image runs a muted 100 ms stream check before USB starts. Leave controls alone through the first automatic health check. The dedicated [local bench](bench.md#local-controls-and-live) displays its idle editor after the muted proof. Its expected Live checksum is `994e8564`. The other diagnostic builds retain `29c66f8a`.
+The only development install boots Home. Signal Bench is a menu item. Run from the repository root on the original bench Mac with headphones and speakers disconnected. Select Simulator in the app to release HID. Leave controls alone through the automatic health check. The muted startup proof runs before USB starts. The [Home screen](bench.md#unified-menu) checksum is `a67b2f13`. The idle editor checksum `994e8564` appears only after entering Signal Bench.
 
 | Command | Behavior |
 | --- | --- |
@@ -17,13 +15,13 @@ The deployment script is local to this bench. It depends on the original untrack
 
 Each operation checks the USB location and re-enumeration identity. A missing acknowledgement does not trigger a duplicate reboot command. In Loader, the script checks the chip and geometry, reads the full stock secondary and verifies the primary preimage before writing. It skips identical images. For changes it invalidates the primary header, writes the body, publishes the header last and verifies both slots again. Readbacks and health reports go to `target/deploy/slots-*`. The verified-primary record tracks the last readback, even if boot fails.
 
-The reset path accepts Live after either of two Loader resets. A successful boot of this particular stream menu requires DAC ID 43 13 10 and the initial RX success frame checksum 29c66f8a. A button press can change the frame and fail that check. Check Live health before retrying. A hung application may require physical Loader entry. A partial write or unknown primary stops automated recovery. Keep the snapshots and inspect them before further writes. The program never targets the secondary slot.
+The reset path accepts Live after either of two Loader resets. The menu requires DAC ID 43 13 10 and the Home checksum. The saved recovery image uses the older RX proof checksum 29c66f8a. A button press can change the frame and fail that check. Check Live health before retrying. A hung application may require physical Loader entry. A partial write or unknown primary stops automated recovery. Keep the snapshots and inspect them before further writes. The program never targets the secondary slot.
 
 ## 64 KiB images
 
-Use `./scripts/deploy.sh check-64` for the muted trial or `./scripts/deploy.sh check-bench64` for the bench. Both publish `target/deploy/menu64.elf` and `menu64.candidate` separately from the original `menu` pair. The profile still requires a single RX segment, checked vectors, matching lengths and a canonical slot. No writable segment is loaded.
+Use `./scripts/deploy.sh check` and `./scripts/deploy.sh install`. Legacy Bench aliases select the same `live-menu` build. The installer checks one RX segment, vectors, canonical slot layout, Home and all three [size proof values](firmware-size.md#64-kib-hardware-trial). Archive `target/deploy/menu64.elf` and `menu64.candidate` alongside the readbacks before running another check. For a read-only check use `target/debug/echolab-sim --live-size`.
 
-The explicit hardware modes are `install-64` and `install-bench64` respectively. Close other Live clients, keep headphones disconnected and leave controls alone until the health check finishes. The installer checks the expected screen and all three [size proof values](firmware-size.md#64-kib-hardware-trial). It saves the results with the readbacks. For a later read-only check use `target/debug/echolab-sim --live-size`. Only use the existing recovery mode for a recognized primary in Loader.
+> **Historical procedures below.** Diagnostic profiles remain available for offline checks. Their old install and exercise commands have been retired. Use the commands above for the Nano. Restore and recovery remain separate emergency operations.
 
 ## HW 1.0.0 run on December 16, 2026
 

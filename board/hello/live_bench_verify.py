@@ -16,7 +16,8 @@ STATUS = b"BENCH\0"
 STOP = b"BENCH\2"
 IDLE, PLAYING, COMPLETE, FAULT, REJECTED, MUTED, TIMED = range(7)
 WHEEL_RIGHT = b"\x01" + struct.pack("<i", 1)
-SELECT, PLAY = b"\x02", b"\x04"
+SELECT, BACK, PLAY = b"\x02", b"\x03", b"\x04"
+READY_CHECKSUM = 0x994e8564
 TICK_US = 400
 
 
@@ -48,7 +49,7 @@ def mirrored_frame(live, *, after=None):
     return revision, bytes(pixels)
 
 
-def boot(image, rx_host):
+def boot(image, rx_host, fixture_host):
     status, transactions, result, fault = next(case[1:] for case in cases() if case[0] == "no flags")
     board = RailBoard(image, status, transactions, fault)
     if len(image[0]) == 65536:
@@ -61,8 +62,18 @@ def boot(image, rx_host):
     board.enumerate()
     board.wait(lambda: board.panel.acks_read == 1, "OLED startup")
     live = Live(board, dac_id=DAC_ID)
-    live.diagnostics(False, live.status(False), 0)
+    revision = live.status(False)
+    live.diagnostics(False, revision, 0)
     initial(live)
+    request, _ = fixture(fixture_host, "reference")
+    check(command(live, request)[0] == REJECTED, "Home accepted a scope upload")
+    quiet(board, "scope upload outside the editor")
+    initial(live)
+    live.input(SELECT)
+    revision, _ = mirrored_frame(live, after=revision)
+    quiet(board, "Home Select entered the idle bench editor")
+    initial(live)
+    live.diagnostics(False, revision, 1)
     return live, reference(rx_host, *map(str, (status, *result)))
 
 
@@ -140,7 +151,7 @@ def screen_guards(live):
     checksum = 0x811c9dc5
     for byte in ready:
         checksum = ((checksum ^ byte) * 0x01000193) & 0xffffffff
-    check(checksum == 0x994e8564, "unexpected deploy health checksum")
+    check(checksum == READY_CHECKSUM, "unexpected deploy health checksum")
 
     def dwell(ticks):
         end = board.ticks + ticks
@@ -188,10 +199,10 @@ def screen_guards(live):
     print("Physical wheel, arm cancellation, USB reset, disconnect and silent preview passed", flush=True)
 
 
-def local_controls(live, host, proof):
+def local_controls(live, host, proof, *, inputs):
     board = live.board
     revision, ready = mirrored_frame(live)
-    check(ready != proof, "dedicated bench screen is still showing the RX proof")
+    check(ready != proof, "editor is still showing the RX proof")
 
     # The Live mirror stores the upright OLED pixels in 128-byte pages.
     # Compare the full frame with just the hundreds digit changed to a one.
@@ -201,8 +212,6 @@ def local_controls(live, host, proof):
     check(ready[128:256].count(frequency_pixels) == 1, "bench mirror did not start at 1000 Hz")
     frequency = ready.index(frequency_pixels, 128, 256)
     hundreds = frequency + 6
-
-    inputs = 0
 
     def send(event):
         nonlocal inputs
@@ -376,7 +385,7 @@ def main():
     args = parser.parse_args()
     amp.TONE = True
     image = load_image(args.elf, profile="menu64" if args.menu64 else "menu")
-    live, proof = boot(image, args.rx_host)
+    live, proof = boot(image, args.rx_host, args.fixture)
     request, _ = fixture(args.fixture, "reference")
     for i, value in ((0, 0), (6, 7), (16, 17), (59, 1)):
         bad = bytearray(request)
@@ -384,7 +393,7 @@ def main():
         check(not any(live.exchange(11, 0xff, bytes(bad))), "invalid upload accepted")
     quiet(live.board, "malformed bench uploads")
     initial(live)
-    inputs = local_controls(live, args.fixture, proof)
+    inputs = local_controls(live, args.fixture, proof, inputs=1)
     cycle(live, args.fixture, "gap=30: route=left ms=50 + wave=pink route=right ms=50")
     cycle(live, args.fixture, "wave=silence ms=25")
     if args.full:
@@ -396,7 +405,7 @@ def main():
     cycle(live, args.fixture, "wave=sine ms=50", fault="timeout")
     revision, _ = mirrored_frame(live)
     verify_loader(live, revision, inputs)
-    live, _ = boot(image, args.rx_host)
+    live, _ = boot(image, args.rx_host, args.fixture)
     screen_guards(live)
     session_cycle(live, args.fixture)
     if args.full:

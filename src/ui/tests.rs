@@ -2,6 +2,126 @@ use super::*;
 use Event::*;
 
 #[test]
+fn nano_boots_on_signal_bench_and_only_select_opens_it() {
+    let mut ui = Ui::nano();
+    assert_eq!(
+        (ui.page, ui.tool(), ui.hz()),
+        (Page::Home, Tool::SignalBench, 1_000)
+    );
+    assert!(ui.choice().is_none());
+    let mut home = Framebuffer::default();
+    ui.render(&mut home);
+    let mut title = Framebuffer::default();
+    title.text(25, 13, b"SIGNAL BENCH", 1, true);
+    for y in 13..20 {
+        for x in 25..110 {
+            assert_eq!(home.pixel(x, y), title.pixel(x, y));
+        }
+    }
+    assert_eq!(ui.take_play(), None);
+    assert_eq!(ui.nano_input(Play), None);
+    assert_eq!(ui.nano_input(Select), Some(Signal::Sine(1_000)));
+    assert_eq!(ui.take_play(), None);
+    assert_eq!(ui.nano_input(Back), None);
+    assert_eq!(ui.page, Page::Home);
+    let mut after = Framebuffer::default();
+    ui.render(&mut after);
+    assert_eq!(home, after);
+
+    assert_eq!(ui.nano_input(Next), None);
+    assert_eq!(ui.tool(), Tool::Tone);
+    assert_eq!(ui.nano_input(Previous), None);
+    assert_eq!(ui.tool(), Tool::SignalBench);
+}
+
+#[test]
+fn nano_music_renders_offline_and_back_keeps_music_highlighted() {
+    let mut ui = Ui::nano();
+    assert_eq!(ui.nano_input(Rotate(7)), None);
+    assert_eq!(ui.nano_input(Select), None);
+    assert_eq!(ui.page, Page::Tool(Tool::Music));
+
+    let mut expected = Framebuffer::default();
+    expected.text(2, 0, b"MUSIC", 1, true);
+    for x in 0..128 {
+        expected.set(x, 8, true);
+    }
+    expected.text(2, 10, b"SD OFFLINE", 2, true);
+    expected.text(2, 25, b"BACK", 1, true);
+    let mut frame = Framebuffer::default();
+    ui.render(&mut frame);
+    assert_eq!(frame, expected);
+    ui.render_with_title(&mut frame, "Track.wav");
+    assert_eq!(frame, expected);
+
+    for event in [Rotate(1), Play, Select, Export] {
+        assert_eq!(ui.nano_input(event), None);
+        assert_eq!(ui.take_music(), None);
+        assert_eq!(ui.take_library(), None);
+        assert_eq!(ui.page, Page::Tool(Tool::Music));
+    }
+    assert_eq!(ui.nano_input(Back), None);
+    assert_eq!((ui.page, ui.tool()), (Page::Home, Tool::Music));
+    assert_eq!(ui.nano_input(Rotate(-7)), None);
+    assert_eq!(ui.tool(), Tool::SignalBench);
+}
+
+#[test]
+fn nano_tools_preview_the_selected_signal() {
+    use Signal::*;
+    for (position, change, expected) in [
+        (1, 3, Sine(1_003)),
+        (2, 1, Sine(1_047)),
+        (3, 1, Triangle(1_000)),
+        (4, 2, Brown),
+        (5, 1, Log),
+        (6, 3, AntiPhase),
+        (8, 0, BenchTest),
+    ] {
+        let mut ui = Ui::nano();
+        for event in [Rotate(position), Select, Rotate(change)] {
+            assert_eq!(ui.nano_input(event), None);
+        }
+        assert_eq!(ui.nano_input(Play), Some(expected));
+        assert_eq!(ui.take_play(), None);
+        assert_eq!(ui.nano_input(Back), None);
+        assert_eq!(ui.page, Page::Home);
+    }
+
+    let mut ui = Ui::nano();
+    ui.nano_input(Rotate(3));
+    ui.nano_input(Select);
+    ui.nano_input(Rotate(2));
+    ui.nano_input(Select);
+    ui.nano_input(Rotate(5));
+    assert_eq!(ui.nano_input(Play), Some(Saw(1_005)));
+    ui.nano_input(Back);
+    assert_eq!(ui.page, Page::Tool(Tool::Waveform));
+}
+
+#[test]
+fn nano_screen_and_export_never_request_a_signal() {
+    let mut ui = Ui::nano();
+    assert_eq!(ui.nano_input(Export), None);
+    assert_eq!(ui.take_export(), None);
+    ui.nano_input(Rotate(-1));
+    assert_eq!(ui.tool(), Tool::Screen);
+    assert_eq!(ui.nano_input(Play), None);
+    ui.nano_input(Select);
+    assert_eq!(ui.nano_input(Play), None);
+    assert_eq!(ui.nano_input(Export), None);
+    assert_eq!(ui.take_export(), None);
+    ui.nano_input(Rotate(1));
+    ui.nano_input(Back);
+    ui.nano_input(Rotate(1));
+    ui.tick(15_000);
+    assert!(ui.asleep());
+    assert_eq!(ui.nano_input(Select), None);
+    assert!(!ui.asleep());
+    assert_eq!(ui.nano_input(Select), Some(Signal::Sine(1_000)));
+}
+
+#[test]
 fn home_wraps_and_back_preserves_the_focused_tool() {
     let mut ui = Ui::default();
     ui.input(Rotate(-1));

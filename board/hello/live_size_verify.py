@@ -62,16 +62,42 @@ def verify(image, host, rx_host, bench, damaged, buffer=False):
         state = b.command(live)
         check(state[0] == (b.FAULT if damaged else b.IDLE), f"unexpected gate {state}")
         if damaged:
-            live.input(b.SELECT)
-            live.input(b.PLAY)
-            b.quiet(board, "damaged image")
-            check(b.command(live) == state, "damaged image armed")
-            verify_loader(live, live.status(False), 2)
+            events = (b.PLAY, b.SELECT, b.SELECT, b.PLAY)
+            for event in events:
+                live.input(event)
+                b.quiet(board, "damaged image")
+                check(b.command(live) == state, "damaged image changed bench status")
+            check(board.cpu.mem_read(TOP, RAM) == expected, "damaged proof touched scratch RAM")
+            verify_loader(live, live.status(False), len(events))
         else:
-            revision = live.frame(False, reference(host))
-            live.input(b.WHEEL_RIGHT)
-            revision = live.frame(False, reference(host, "right"), after=revision)
-            verify_loader(live, revision, 1)
+            home = reference(host)
+            right = ("right",) * 7
+            music_home = reference(host, *right)
+            music = reference(host, *right, "select")
+            editor = reference(host, "select")
+            check(home != music_home and music != music_home, "expected distinct Music screens")
+            check(editor != home and checksum(editor) == b.READY_CHECKSUM,
+                  "Home Select did not render the original idle bench editor")
+
+            revision = live.frame(False, home)
+            live.input(b.PLAY)
+            b.quiet(board, "Play on Home Signal Bench")
+            b.initial(live)
+            check(live.frame(False, home) == revision, "Home Play changed the Signal Bench screen")
+            visits = (
+                (b"\x01" + struct.pack("<i", 7), music_home),
+                (b.SELECT, music),
+                (b.BACK, music_home),
+                (b"\x01" + struct.pack("<i", -7), home),
+                (b.SELECT, editor),
+                (b.BACK, home),
+            )
+            for event, expected_frame in visits:
+                live.input(event)
+                revision = live.frame(False, expected_frame, after=revision)
+                b.quiet(board, "bench menu navigation")
+                b.initial(live)
+            verify_loader(live, revision, 1 + len(visits))
     elif damaged:
         verify_loader(live, live.status(False), 0)
     else:

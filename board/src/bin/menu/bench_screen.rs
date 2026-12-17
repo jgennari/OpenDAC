@@ -7,10 +7,13 @@ use echolab::bench::{
 };
 #[cfg(target_os = "none")]
 use echolab::live::Report;
-use echolab::ui::Event;
+use echolab::ui::{Event, Framebuffer, Ui};
 
 pub(super) struct BenchScreen {
-    pub controller: Controller,
+    ui: Ui,
+    editing: bool,
+    preview_from_menu: bool,
+    controller: Controller,
     pub backend: Bench,
     pub start_at_us: u64,
     allowed: bool,
@@ -25,6 +28,9 @@ impl Default for BenchScreen {
 impl BenchScreen {
     pub fn new(ready: bool) -> Self {
         Self {
+            ui: Ui::nano(),
+            editing: false,
+            preview_from_menu: false,
             controller: Controller::new(),
             backend: Bench::new(ready),
             start_at_us: 0,
@@ -47,7 +53,46 @@ impl BenchScreen {
         self.controller.update_status(self.backend.status);
     }
 
+    pub fn render(&self, frame: &mut Framebuffer) {
+        if self.editing {
+            self.controller.render(frame);
+        } else {
+            self.ui.render(frame);
+        }
+    }
+
+    #[cfg(target_os = "none")]
+    pub fn advance_ms(&mut self, elapsed: u32) -> bool {
+        if self.editing {
+            return self.controller.advance_ms(elapsed);
+        }
+        let asleep = self.ui.asleep();
+        self.ui.tick(elapsed);
+        asleep != self.ui.asleep()
+    }
+
     pub fn input(&mut self, event: Event, now: u64) {
+        if !self.editing {
+            if let Some(signal) = self.ui.nano_input(event) {
+                self.preview_from_menu = signal == echolab::signal::Signal::BenchTest;
+                self.editing = self.controller.select_signal(signal);
+            }
+            return;
+        }
+        if self.preview_from_menu && !matches!(event, Event::Play | Event::Select | Event::Back) {
+            return;
+        }
+        // A single Back can stop or disarm, but never hide a pending run.
+        if event == Event::Back
+            && !self.controller.active()
+            && !self.controller.armed()
+            && (self.preview_from_menu
+                || self.controller.field() != echolab::bench::local::Field::Test)
+        {
+            self.controller.input(Event::Back);
+            self.editing = false;
+            return;
+        }
         if let Some(request) = self.controller.input(event) {
             self.request(request, now);
         }
@@ -73,7 +118,11 @@ impl BenchScreen {
 
     fn request(&mut self, request: Request, now: u64) -> Status {
         let run_id = self.backend.status.run_id;
-        let status = self.backend.request(request, self.allowed);
+        let scope = self.allowed
+            && self.editing
+            && !self.preview_from_menu
+            && self.controller.field() != echolab::bench::local::Field::Test;
+        let status = self.backend.request(request, scope);
         if run_id != status.run_id {
             // Give EP0 time to acknowledge a newly queued plan.
             self.start_at_us = now + 20_000;

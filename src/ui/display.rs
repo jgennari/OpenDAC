@@ -1,4 +1,4 @@
-use super::{Directory, NOTES, Page, TIMEOUTS, Tool, Transport, Ui};
+use super::{Directory, NANO_BENCH_HZ, NOTES, Page, TIMEOUTS, Tool, Transport, Ui};
 use crate::signal::Signal;
 #[cfg(any(feature = "bench-test", test))]
 use crate::signal::{BENCH_DURATION_MS, bench_stage_label};
@@ -357,6 +357,11 @@ pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
         }
         #[cfg(any(feature = "bench-test", test))]
         Page::Tool(Tool::Bench) => bench(frame, ui),
+        Page::Tool(Tool::Music) if ui.nano => {
+            header(frame, b"MUSIC");
+            frame.text(MARGIN, 10, b"SD OFFLINE", 2, true);
+            frame.text(MARGIN, FOOTER_Y, b"BACK", 1, true);
+        }
         Page::Tool(Tool::Music) if ui.music.standalone.is_some() => music(frame, ui, ""),
         Page::Tool(Tool::Music) => {
             header(frame, b"MUSIC");
@@ -391,7 +396,13 @@ fn bench(frame: &mut Framebuffer, ui: &Ui) {
     header(frame, b"BENCH TEST");
     let Some(elapsed) = ui.bench_elapsed else {
         frame.right_text(0, b"30 SEC");
-        frame.text(MARGIN, 10, b"READY", 2, true);
+        frame.text(
+            MARGIN,
+            10,
+            if ui.nano { b"SILENT" } else { b"READY" },
+            2,
+            true,
+        );
         footer(frame, b"BACK");
         return;
     };
@@ -435,6 +446,7 @@ fn active_tone(frame: &mut Framebuffer, hz: u32, with_label: bool) {
 
 fn details(frame: &mut Framebuffer, ui: &Ui) {
     match ui.tool() {
+        Tool::Noise | Tool::Sweep | Tool::Stereo if ui.nano => frame.right_text(0, b"500 MS"),
         Tool::Noise => frame.right_text(0, b"2 SEC"),
         Tool::Sweep => frame.right_text(0, b"20 TO 20K 10S"),
         Tool::Stereo => frame.right_text(0, b"1K 2S"),
@@ -443,9 +455,13 @@ fn details(frame: &mut Framebuffer, ui: &Ui) {
 }
 
 fn home(frame: &mut Framebuffer, ui: &Ui) {
-    let index = ui.home_index;
+    let len = ui.home_len();
+    let mut index = ui.home_index + usize::from(ui.nano);
+    if index == len {
+        index = 0;
+    }
     header(frame, b"ECHOLAB");
-    for position in 0..Tool::ALL.len() {
+    for position in 0..len {
         let x = 47 + position * 4;
         frame.fill(x, 2, 3, 3, true);
         if position != index {
@@ -453,8 +469,12 @@ fn home(frame: &mut Framebuffer, ui: &Ui) {
         }
     }
 
-    let tool = Tool::ALL[index];
+    let tool = ui.tool();
     let subtitle: &[u8] = match tool {
+        Tool::SignalBench => {
+            frame.icon(2, 13, 16, &WAVE);
+            b"OPEN EDITOR"
+        }
         Tool::Tone => {
             frame.icon(2, 13, 16, &WAVE);
             b"ADJUST FREQUENCY"
@@ -470,11 +490,19 @@ fn home(frame: &mut Framebuffer, ui: &Ui) {
         #[cfg(any(feature = "bench-test", test))]
         Tool::Bench => {
             frame.icon(2, 13, 16, &WAVE);
-            b"30 SEC SIGNAL TEST"
+            if ui.nano {
+                b"SILENT PREVIEW"
+            } else {
+                b"30 SEC SIGNAL TEST"
+            }
         }
         Tool::Music => {
             frame.icon(3, 13, 14, &NOTE);
-            b"BROWSE FOLDERS"
+            if ui.nano {
+                b"SD OFFLINE"
+            } else {
+                b"BROWSE FOLDERS"
+            }
         }
         Tool::Screen => {
             frame.icon(3, 13, 14, &SCREEN);
@@ -483,12 +511,15 @@ fn home(frame: &mut Framebuffer, ui: &Ui) {
     };
 
     match tool {
+        Tool::SignalBench => active_tone(frame, NANO_BENCH_HZ, false),
         #[cfg(any(feature = "bench-test", test))]
         Tool::Bench => (),
         Tool::Music => (),
         Tool::Noise | Tool::Sweep | Tool::Stereo => frame.right_text(
             0,
-            if tool == Tool::Sweep {
+            if ui.nano {
+                b"500 MS"
+            } else if tool == Tool::Sweep {
                 b"10 SEC"
             } else {
                 b"2 SEC"
@@ -729,7 +760,11 @@ fn timeout(frame: &mut Framebuffer, ui: &Ui) {
         let end = frame.text(MARGIN, 10, decimal(seconds, &mut buffer), 2, true);
         frame.text(end + 2, 16, b"SEC", 1, true);
     }
-    footer(frame, b"CLICK DONE");
+    if ui.nano {
+        frame.text(MARGIN, FOOTER_Y, b"CLICK DONE", 1, true);
+    } else {
+        footer(frame, b"CLICK DONE");
+    }
 }
 
 fn footer(frame: &mut Framebuffer, hint: &[u8]) {

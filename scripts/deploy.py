@@ -151,7 +151,7 @@ def deploy(b, mode, stock, new):
     if mode == "install-dma64":
         info = check_handoff(device)
     else:
-        info = check_startup(bench_screen=mode in ("install-bench", "install-bench64"))
+        info = check_startup(menu_screen=mode in ("install-bench", "install-bench64"))
     if mode in ("install-64", "install-bench64", "install-buffer64", "install-matrix64", "install-edit64"):
         require_device(device)
         info["rx64"] = check_size()
@@ -162,9 +162,8 @@ def deploy(b, mode, stock, new):
         exercise_sustain(device, folder, info, observe=mode in ("install-observe", "install-stage"))
 
 
-# FNV-1a over the upright 512-byte Live mirror. Only the dedicated bench
-# image replaces the successful RX proof with the locked-to-gesture editor.
-BENCH_READY = 0x994E8564
+# FNV-1a over the upright 512-byte Home mirror, before any input.
+MENU_READY = 0xA67B2F13
 
 
 def check_size(*, scratch=True):
@@ -228,10 +227,10 @@ def verify_large(candidate, elf):
             "verify", staged, elf, "--profile", "menu64")
 
 
-def check_startup(*, bench_screen=False):
+def check_startup(*, menu_screen=False):
     info = health()
     if (info.get("dac_id") != [0x43, 0x13, 0x10]
-            or info.get("checksum") != (BENCH_READY if bench_screen else 0x29C66F8A)
+            or info.get("checksum") != (MENU_READY if menu_screen else 0x29C66F8A)
             or info["flags"] & 2):  # FLAG_AUDIO_AVAILABLE must stay clear.
         raise RuntimeError("Live returned but the muted stream startup result differed")
     return info
@@ -270,40 +269,38 @@ def exercise_sustain(device, folder, initial, *, observe=False):
         dict(initial=initial, proof=proof, final=final), indent=2) + "\n")
 
 
+def menu_mode(mode):
+    # Normal installs and legacy Bench commands all publish the one Home image.
+    if mode in ("check", "check-bench", "check-bench64"):
+        return "check-bench64"
+    if mode in ("install", "install-bench", "install-bench64"):
+        return "install-bench64"
+    return mode
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", nargs="?", default="check",
-                        choices=["check", "check-restore", "restore", "install", "recover",
-                                 "check-sustain", "install-sustain", "test-sustain",
-                                 "check-gain", "install-gain", "check-observe", "install-observe",
-                                 "check-stage", "install-stage", "test-observe",
-                                 "check-rail", "install-rail", "check-amp", "install-amp",
-                                 "check-64", "install-64", "check-bench64", "install-bench64", "check-buffer64", "install-buffer64", "check-matrix64", "install-matrix64", "check-edit64", "install-edit64", "check-dma64", "install-dma64",
-                                 "check-tone", "install-tone", "check-bench", "install-bench"])
-    mode = parser.parse_args().mode
+                        choices=["check", "install", "check-restore", "restore", "recover",
+                                 "check-bench", "check-bench64", "install-bench", "install-bench64",
+                                 "check-sustain", "check-gain", "check-observe", "check-stage",
+                                 "check-rail", "check-amp", "check-tone", "check-64",
+                                 "check-buffer64", "check-matrix64", "check-edit64", "check-dma64"])
+    mode = menu_mode(parser.parse_args().mode)
     OUT.mkdir(exist_ok=True)
     with (OUT / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if mode in ("test-sustain", "test-observe"):
-            run("cargo", "build", "--offline", "--locked", "-p", "echolab-sim",
-                "--target-dir", TARGET)
-            device = current()
-            if not device or device[0] != "live":
-                raise ValueError("Expected one connected Live Nano")
-            folder = Path(tempfile.mkdtemp(prefix="test-", dir=OUT))
-            print("Results", folder, flush=True)
-            exercise_sustain(device, folder, check_startup(), observe=mode == "test-observe")
-            return
         b = bench()
         backup = Path((TARGET / "usb/backup-path").read_text().strip())
         stock = b.image(backup / "slot-0.bin", b.STOCK_SHA)
         b.image(backup / "slot-26624.bin", b.STOCK_SHA)
         run("cargo", "build", "--locked", "--offline", "-p", "echolab-sim",
             "--target-dir", TARGET)
-        large = mode in ("check-64", "install-64", "check-bench64", "install-bench64", "check-buffer64", "install-buffer64", "check-matrix64", "install-matrix64", "check-edit64", "install-edit64", "check-dma64", "install-dma64")
+        large = mode in ("check-64", "check-bench64", "install-bench64", "check-buffer64",
+                         "check-matrix64", "check-edit64", "check-dma64")
         if large:
             profile = mode.split("-", 1)[1]
-            variant = "live-" + profile
+            variant = "live-menu" if profile == "bench64" else "live-" + profile
             opts = ["--" + profile[:-2]] if profile != "64" else []
             with tempfile.TemporaryDirectory(dir=TARGET) as tmp:
                 run(ROOT / "scripts/live-size.sh", *opts, env=dict(os.environ, CARGO_TARGET_DIR=tmp))

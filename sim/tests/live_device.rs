@@ -3,6 +3,10 @@
 //!
 //! cargo test -p echolab-sim --test live_device -- --ignored --nocapture
 //!
+//! For the unified scope bench menu use ECHOLAB_LIVE_MENU=1 from Home
+//! with SIGNAL BENCH highlighted. It checks Music (SD offline) and the idle
+//! Bench editor.
+//!
 //! For the dedicated scope bench screen use ECHOLAB_LIVE_BENCH=1.
 //! This sends only two wheel inputs and never arms playback.
 //!
@@ -193,6 +197,9 @@ fn nano_live_round_trip() {
     println!("{USB_MANUFACTURER} {USB_PRODUCT} {USB_VID:04x}:{USB_PID:04x} {info:?}");
 
     let mut bench = Bench { device, seq: 1 };
+    if std::env::var("ECHOLAB_LIVE_MENU").as_deref() == Ok("1") {
+        return check_nano_menu(&mut bench);
+    }
     if std::env::var("ECHOLAB_LIVE_EDIT").as_deref() == Ok("1") {
         return nano_edit_load(&mut bench);
     }
@@ -260,6 +267,105 @@ fn nano_live_round_trip() {
     assert_eq!(initial.data.flags & FLAG_AUDIO_AVAILABLE, 0);
     assert_eq!(advanced.data.inputs, initial.data.inputs.wrapping_add(1));
     assert_eq!(restored.data.inputs, initial.data.inputs.wrapping_add(2));
+}
+
+fn check_nano_menu(bench: &mut Bench) {
+    use echolab::bench::{device, local, wire};
+
+    let mut ui = Ui::nano();
+    let home = render(&ui, false);
+    let mut snapshot = bench.capture("Home SIGNAL BENCH", None);
+    assert_eq!(
+        snapshot.frame, home,
+        "expected the default Nano Home screen"
+    );
+    let flags = snapshot.data.flags;
+    assert_eq!(flags & FLAG_AUDIO_AVAILABLE, 0);
+
+    let status = |bench: &mut Bench| {
+        bench.exchange(|seq| wire::encode(seq, wire::Request::Status), wire::parse)
+    };
+    let idle = status(bench);
+    assert_eq!(idle.state, wire::State::Idle);
+
+    assert_eq!(ui.nano_input(Event::Rotate(7)), None);
+    assert!(ui.music_selected(), "expected Music after seven detents");
+    let home_music = render(&ui, false);
+    assert_eq!(ui.nano_input(Event::Select), None);
+    let music_offline = render(&ui, false);
+
+    let mut editor = local::Controller::new();
+    editor.set_scope_authority(true);
+    editor.update_status(device::Bench::new(true).status);
+    let idle_editor = editor.framebuffer();
+    assert_eq!(editor.input(Event::Rotate(1)), None);
+    assert_eq!(editor.case().hz, 1100);
+    let advanced_editor = editor.framebuffer();
+
+    for (stage, event, before, expected) in [
+        ("Home Music", Event::Rotate(7), &home, &home_music),
+        (
+            "Music SD OFFLINE",
+            Event::Select,
+            &home_music,
+            &music_offline,
+        ),
+        (
+            "Back to Home Music",
+            Event::Back,
+            &music_offline,
+            &home_music,
+        ),
+        (
+            "Restore Home SIGNAL BENCH",
+            Event::Rotate(-7),
+            &home_music,
+            &home,
+        ),
+        ("Open idle Bench", Event::Select, &home, &idle_editor),
+        (
+            "Bench rotate +1",
+            Event::Rotate(1),
+            &idle_editor,
+            &advanced_editor,
+        ),
+        (
+            "Bench rotate -1",
+            Event::Rotate(-1),
+            &advanced_editor,
+            &idle_editor,
+        ),
+        (
+            "Back to Home SIGNAL BENCH",
+            Event::Back,
+            &idle_editor,
+            &home,
+        ),
+    ] {
+        assert_eq!(&snapshot.frame, before, "{stage}: unexpected input screen");
+        assert_eq!(bench.command(Command::Input(event)), Reply::Ack, "{stage}");
+        let next = bench.capture(stage, Some(snapshot.data.revision));
+        assert_ne!(
+            next.frame, snapshot.frame,
+            "{stage}: display did not change"
+        );
+        assert_eq!(&next.frame, expected, "{stage}: unexpected display");
+        assert_eq!(next.data.flags, flags, "{stage}: diagnostic flags changed");
+        assert_eq!(
+            next.data.inputs,
+            snapshot.data.inputs.wrapping_add(1),
+            "{stage}: expected one input"
+        );
+        if expected == &idle_editor {
+            assert_eq!(next.checksum, 0x994e8564, "legacy idle Bench frame");
+        }
+        snapshot = next;
+    }
+    assert_eq!(
+        status(bench),
+        idle,
+        "bench backend changed during navigation"
+    );
 }
 
 /// Exercise an early fade and read a full framebuffer while PCM is active.

@@ -34,6 +34,16 @@ pub mod buffered;
 #[cfg(all(target_os = "none", feature = "live-buffer64"))]
 type Poll<'a> = Option<&'a mut dyn buffered::Feed>;
 
+// The unified menu renders Home, so retain the raw startup result instead
+// of constructing two 512-byte diagnostic frames to compare on the stack.
+#[cfg(all(target_os = "none", feature = "live-bench"))]
+#[inline(never)]
+pub fn menu_ready() -> (bool, Option<[u8; 3]>) {
+    let mut dac_id = None;
+    let result = wake::run_with_id(&mut dac_id, None);
+    (dac_id.is_some() && result == Ok([0; 4]), dac_id)
+}
+
 #[cfg(all(target_os = "none", feature = "live-rx"))]
 #[allow(dead_code)] // The live menu is the only caller.
 pub fn rxproof() -> (Framebuffer, Option<[u8; 3]>) {

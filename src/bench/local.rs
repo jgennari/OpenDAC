@@ -105,6 +105,55 @@ impl Controller {
         }
     }
 
+    /// Select a menu signal without granting authority or starting output.
+    /// Keep the user's attenuation and enforce the short local duration.
+    #[cfg(any(feature = "bench-test", test))]
+    pub fn select_signal(&mut self, signal: crate::signal::Signal) -> bool {
+        use crate::signal::Signal::*;
+        if self.active() {
+            return false;
+        }
+        let mut case = Case {
+            ms: BURST_MS,
+            attenuation: self.case.attenuation,
+            ..Case::REFERENCE
+        };
+        match signal {
+            Sine(hz) | Square(hz) | Triangle(hz) | Saw(hz) => {
+                if !(20..=20_000).contains(&hz) {
+                    return false;
+                }
+                case.hz = hz as u16;
+                case.wave = match signal {
+                    Square(_) => Wave::Square,
+                    Triangle(_) => Wave::Triangle,
+                    Saw(_) => Wave::Saw,
+                    _ => Wave::Sine,
+                };
+            }
+            White => case.wave = Wave::White,
+            Pink => case.wave = Wave::Pink,
+            Brown => case.wave = Wave::Brown,
+            Linear => case.wave = Wave::Linear,
+            Log => case.wave = Wave::Log,
+            Left => case.route = Route::Left,
+            Right => case.route = Route::Right,
+            AntiPhase => case.route = Route::Anti,
+            InPhase | BenchTest => {}
+        }
+        self.arm_ms = 0;
+        self.suite = false;
+        self.case = case;
+        self.field = if signal == BenchTest {
+            Field::Test
+        } else {
+            Field::Frequency
+        };
+        self.preview_ms = 0;
+        self.paused = false;
+        true
+    }
+
     pub fn case(&self) -> Case {
         self.case
     }
@@ -243,7 +292,7 @@ impl Controller {
         }
     }
 
-    fn active(&self) -> bool {
+    pub fn active(&self) -> bool {
         self.pending_run
             || self
                 .status
@@ -415,6 +464,28 @@ mod tests {
         assert_eq!(controller.set_scope_authority(true), Some(Request::Status));
         controller.update_status(IDLE);
         controller
+    }
+
+    #[test]
+    fn selecting_a_tool_cancels_arm_and_cannot_replace_an_active_run() {
+        use crate::signal::Signal;
+        let mut controller = ready();
+        controller.input(Event::Select);
+        assert!(controller.armed());
+        assert!(controller.select_signal(Signal::Triangle(1379)));
+        assert!(!controller.armed());
+        assert_eq!(controller.case().wave, Wave::Triangle);
+        assert_eq!(controller.case().hz, 1379);
+        assert_eq!(controller.case().ms, BURST_MS);
+        assert_eq!(controller.input(Event::Play), None);
+        assert!(!controller.select_signal(Signal::Square(u32::MAX)));
+        controller.input(Event::Select);
+        assert!(matches!(
+            controller.input(Event::Play),
+            Some(Request::Run(_))
+        ));
+        assert!(!controller.select_signal(Signal::Pink));
+        assert_eq!(controller.input(Event::Back), Some(Request::Stop));
     }
 
     #[test]

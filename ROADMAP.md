@@ -1,8 +1,8 @@
 # EchoLab firmware roadmap
 
-**Goal.** Make the Echo Nano HW 1.0.0 a standalone music player first. Power on, find a track and play it without a Mac or a full-card scan. Keep Signal Bench and measurement tools one Back gesture away from the library root. Both use the same native Rust audio engine and support EchoLab Live.
+**Goal.** Make the Echo Nano HW 1.0.0 a standalone music player first. Power on into Home, open Music, find a track and play it without a Mac or a full-card scan. Keep Signal Bench and measurement tools in the same menu. Both use the same native Rust audio engine and support EchoLab Live.
 
-**Current priority — objective 4.** The owner confirmed the [wheel controls and output](docs/bench.md#owner-confirmation-before-the-64-kib-trial). The [refreshed 64 KiB bench](docs/bench.md#december-17-bench64-refresh) is installed on HW 1.0.0 with 30,972 bytes available before the proof page. The [headless buffered sine trial](docs/stream.md#nano-digital-measurements) passed six muted runs under Live load. The [shared Bench waveform matrix](docs/stream.md#muted-bench-waveform-matrix) passed 12 further muted runs. Six [muted edit and pause runs](docs/stream.md#muted-live-edits-and-pause) passed. Three [USB Loader handoff captures](docs/dma-audit.md#usb-loader-handoff) showed no active DMA channels. Verify scratch visibility and safe channel release before any backend change. The owner confirmed the OLED is broken. Defer all physical OLED checks until replacement hardware is available. Keep output explicitly armed, bounded and scope-only pending electrical qualification.
+**Current priority — one firmware for daily development.** The [64 KiB Home menu](docs/bench.md#unified-menu) is installed on HW 1.0.0 with 22,732 bytes free before the proof page. Signal Bench is a menu option. The owner confirmed [wheel controls and output](docs/bench.md#owner-confirmation-before-the-64-kib-trial) on an earlier build. The [headless buffered sine trial](docs/stream.md#nano-digital-measurements) passed six muted runs under Live load. The [shared Bench waveform matrix](docs/stream.md#muted-bench-waveform-matrix) passed 12 further muted runs. Six [muted edit and pause runs](docs/stream.md#muted-live-edits-and-pause) passed. Three [USB Loader handoff captures](docs/dma-audit.md#usb-loader-handoff) showed no active DMA channels. Verify scratch visibility and safe channel release before any backend change. The owner confirmed the OLED is broken. Defer all physical OLED checks until replacement hardware is available. Keep output explicitly armed, bounded and scope-only pending electrical qualification.
 
 ## Decisions to preserve
 
@@ -49,7 +49,7 @@ Keep the original 3A–3F labels for traceability. The remaining work below buil
 
 - [x] **3D — Offline local and Live controls.** [Emulated wheel, mirror and PCM](docs/bench.md#phase-4-offline-evidence) cover the shared editor, 1 kHz reference, level, routing, waveform, pitch, arm expiry and Stop.
 - [x] **3B — Offline buffering.** [Forty plans](board/tests/bench_stream.rs) exercise two 128-frame buffers with UI and Live traffic. The target still uses polled TX.
-- [x] **Bench Test preview.** [Shared 14-stage schedule](src/bench/sequence.rs), silent progress, pause, resume and exit are wired into the dedicated bench screen.
+- [x] **Bench Test preview.** [Shared 14-stage schedule](src/bench/sequence.rs), silent progress, pause, resume and exit are available from the menu.
 - [x] **Firmware size spike.** [Loader replays and player and USB queue measurements](docs/firmware-size.md) informed the 64 KiB profile. The original diagnostic limits are preserved.
 - [x] **3D — Nano Live.** [Primary and backup readback, startup and Live input](docs/bench.md#phase-4-nano-digital-evidence) passed. The mirrored editor returned to 1 kHz without arming.
 - [x] **3D — Bounded controls and output.** [Owner confirmed functional operation](docs/bench.md#owner-confirmation-before-the-64-kib-trial) on the original local bench.
@@ -67,13 +67,14 @@ Keep the original 3A–3F labels for traceability. The remaining work below buil
 
 **Done when** each tool works on battery without a Mac, matches its reference signal within documented tolerances, and supports live edits, fades and stop without underruns or a frozen UI. Verify sustained playback beyond the three-second diagnostic and log timing and memory headroom.
 
-### 5. Make Music the default experience — offline components available
+### 5. Integrate Music into Home — offline components available
 
-**Offline progress.** The [simulator](docs/music.md) now boots into Music. The [board player](docs/board-library.md#standalone-player) exercises browsing, metadata and WAV playback on modeled media. See [integration tests and scan measurements](docs/phase5.md) and the [memory budget](docs/player-budget.md). The installed Phase 4 bench keeps its diagnostic boot path. Standalone SD and output integration, timing and electrical qualification on the Nano remain open.
+**Offline progress.** The [simulator](docs/music.md) now boots into Music. The [board player](docs/board-library.md#standalone-player) exercises browsing, metadata and WAV playback on modeled media. See [integration tests and scan measurements](docs/phase5.md) and the [memory budget](docs/player-budget.md). The Nano enters Music from Home and reports SD OFFLINE. Standalone SD and output integration, timing and electrical qualification on the Nano remain open.
 
 #### 5A. Boot and controls
 
-- [ ] Boot the standalone build and simulator silently into **Music → Library**, with **Folders** selected. Entering Music from Home opens the same browser at the last selection. Show card status, retry and Back even with no usable media. Back at the root opens Home with Music selected. Preserve diagnostic boot paths and update Live and headless navigation tests.
+- [x] Boot Nano into Home. Verify Music → SD OFFLINE → Back and Signal Bench → disarmed editor → Back on the same installed image through Live.
+- [ ] Connect Music to the library browser with Folders selected on first entry. Preserve the last selection, card status, retry and Back. Back at the root returns to Home with Music selected.
 - [ ] Test the proposed controls below on the small OLED, in the simulator and through Live. Keep the current folder, highlighted track and playing track separate. Show the active knob function and a brief volume readout.
 
 | Screen | Turn red knob | Click / hold knob | Play and rocker |
@@ -111,7 +112,9 @@ Integrate [battery and power policy](docs/power.md), display timeout, charging b
 
 Preserve the objective 2 and 3 regression checks. Use one audio engine for objectives 4 and 5. Require all six objectives and the outstanding electrical qualification for the proposed first standalone release.
 
-**Next task.** Model a bounded DMAC1 memory-to-memory transfer from each PCM block to a disjoint guarded scratch region. Verify master addressing, memory ordering, channel-local masks and acknowledgement, stale completion, timeout and halt. Retain ownership on uncertain halt. Once the [offline gates](docs/dma-audit.md#verification-gates) pass, test both sources on the Nano with TX and analog output off. Recheck live ownership immediately before claiming any channel. Keep polled TX and the current analog limits. A supervised battery cold start remains separate.
+**Next task.** Bring up read-only SD access in the Home firmware. Confirm the controller and pin configuration, test bounded no-card and removal handling, then validate sector reads against known media before connecting the existing FAT and WAV code. Keep Live and Loader usable throughout.
+
+**DMA qualification in parallel.** Model a bounded DMAC1 memory-to-memory transfer from each PCM block to a disjoint guarded scratch region. Verify master addressing, memory ordering, channel-local masks and acknowledgement, stale completion, timeout and halt. Retain ownership on uncertain halt. Once the [offline gates](docs/dma-audit.md#verification-gates) pass, test both sources on the Nano with TX and analog output off. Recheck live ownership immediately before claiming any channel. Keep polled TX and the current analog limits. A supervised battery cold start remains separate.
 
 **Shutdown status.** The [research spike](docs/cs43131-research.md) found the same missing completion on a dual-CS43131 Echo Mini. Signal Bench reports [timed shutdown](docs/bench.md#experimental-timed-shutdown) separately from confirmed completion. The fallback still needs physical verification across a shutdown and restart.
 

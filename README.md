@@ -73,6 +73,8 @@ cargo run --locked -p echolab-sim -- --live-loader
 
 ## On the Nano
 
+The 64 KiB firmware boots into **Home** with **Signal Bench** highlighted. Click once to open its disarmed editor. Hold to return when idle. Use [Live](#live-device-on-macos) for the display while the OLED is broken. [Scope-only controls](docs/bench.md#local-controls-and-live) require a separate arm. Keep headphones and speakers disconnected. Music shows **SD OFFLINE** until the card driver is ready.
+
 Our test player is an **Echo Nano HW 1.0.0** originally running **SW 1.6.0**. A standalone Cortex-M3 program drew [Hello, Joey](docs/hello.md) on its OLED. The next build ran the interactive menu. The first try was upside down and took two clicks to move one row. The [calibrated build](docs/menu.md#bench-calibration) passed the same test with the wheel on the left and buttons up.
 
 | Feature | Mac simulator | Nano hardware |
@@ -81,7 +83,7 @@ Our test player is an **Echo Nano HW 1.0.0** originally running **SW 1.6.0**. A 
 | Wheel navigation | Scroll, click and hold | One row per detent, click to enter, hold to return |
 | [Rocker](docs/adc.md#corrected-menu-on-hardware) | `[` and `]` | Left moves up, right moves down. Both step through presets. |
 | Tone editor | Live playback and tuning | Frequency adjustment verified on screen |
-| Music and test signals | Playable | [Muted 100 ms sine test](docs/menu.md#hw-100-stream-result) passed twice on the Nano. Headphone playback and card access remain under development. |
+| Music and test signals | Playable | [Menu and editor verified through Live](docs/bench.md#unified-menu). The 30-second test is a silent preview. Card playback remains offline. |
 | Power | Simulated screen timeout | [Power policy tested offline](docs/power.md#power-sprint), battery life and shutdown unverified |
 
 > [!WARNING]

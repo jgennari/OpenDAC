@@ -110,7 +110,7 @@ fn main() {
         #[cfg(any(not(feature = "live-bench"), feature = "legacy-menu"))]
         ui.render(&mut frame);
         #[cfg(all(feature = "live-bench", not(feature = "legacy-menu")))]
-        bench.controller.render(&mut frame);
+        bench.render(&mut frame);
         if fault && cfg!(any(not(feature = "live-bench"), feature = "legacy-menu")) {
             frame.rocker_fault();
         }
@@ -334,7 +334,7 @@ mod target {
                 }
             }
             #[cfg(all(feature = "live-bench", not(feature = "legacy-menu")))]
-            self.bench.controller.render(frame);
+            self.bench.render(frame);
         }
 
         fn advance_clock(&mut self) -> u32 {
@@ -384,7 +384,7 @@ mod target {
                 }
                 #[cfg(all(feature = "live-bench", not(feature = "legacy-menu")))]
                 {
-                    self.dirty |= self.bench.controller.advance_ms(elapsed);
+                    self.dirty |= self.bench.advance_ms(elapsed);
                 }
             }
 
@@ -1054,9 +1054,14 @@ mod target {
         } else {
             (Framebuffer::ack_status(0xe1), None)
         };
-        #[cfg(all(feature = "live-rx", not(feature = "live-stock")))]
+        #[cfg(feature = "live-bench")]
+        let (ready, dac_id) = ack::menu_ready();
+        #[cfg(all(
+            feature = "live-rx",
+            not(any(feature = "live-stock", feature = "live-bench"))
+        ))]
         let (frame, dac_id) = ack::rxproof();
-        #[cfg(feature = "live-sustain")]
+        #[cfg(all(feature = "live-sustain", not(feature = "live-bench")))]
         let ready = dac_id.is_some() && frame == Framebuffer::rx_status([0; 4]);
         #[cfg(feature = "live-wide")]
         let proof = size::run();
@@ -1098,9 +1103,9 @@ mod target {
                     ..Default::default()
                 }
             },
-            #[cfg(feature = "live-rx")]
+            #[cfg(all(feature = "live-rx", not(feature = "live-bench")))]
             frame,
-            #[cfg(not(feature = "live-rx"))]
+            #[cfg(any(not(feature = "live-rx"), feature = "live-bench"))]
             frame: Framebuffer::default(),
             revision: 1,
             oled_healthy: false,
@@ -1118,7 +1123,6 @@ mod target {
         {
             dev.menu.bench.backend = Bench::new(ready);
             dev.menu.bench.sync_status();
-            dev.menu.render(&mut dev.frame);
         }
         #[cfg(not(feature = "live-rx"))]
         dev.menu.render(&mut dev.frame);
@@ -1128,6 +1132,8 @@ mod target {
     #[cfg(not(feature = "legacy-menu"))]
     extern "C" fn run() -> bool {
         let mut dev = initialize();
+        #[cfg(feature = "live-bench")]
+        dev.menu.render(&mut dev.frame);
         update_panel(&mut dev, true);
         loop {
             dev.menu.poll();

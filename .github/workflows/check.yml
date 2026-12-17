@@ -44,9 +44,8 @@ jobs:
           PYTHON=target/ci-venv/bin/python ./scripts/live-rx-verify.sh --rail
           PYTHON=target/ci-venv/bin/python ./scripts/live-rx-verify.sh --amp
           cargo fetch --locked
-          PYTHON=target/ci-venv/bin/python ./scripts/live-rx-verify.sh --bench
           PYTHON=target/ci-venv/bin/python ./scripts/live-size.sh
-          PYTHON=target/ci-venv/bin/python ./scripts/live-size.sh --bench
+          PYTHON=target/ci-venv/bin/python ./scripts/live-size.sh --menu
           PYTHON=target/ci-venv/bin/python ./scripts/live-size.sh --buffer
           PYTHON=target/ci-venv/bin/python ./scripts/live-size.sh --matrix
           PYTHON=target/ci-venv/bin/python ./scripts/live-size.sh --edit
