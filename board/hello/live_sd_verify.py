@@ -75,6 +75,13 @@ def fixture():
         wav.setparams((2, 2, 48_000, 0, "NONE", "not compressed"))
         wav.writeframes(struct.pack("<hh", 32, -32) * 100)
     audio = output.getvalue()
+    fields = b"INFO" + b"".join(
+        name + struct.pack("<I", len(value)) + value + bytes(len(value) % 2)
+        for name, value in [(b"IART", b"EchoLab"), (b"IPRD", b"Scope"), (b"INAM", b"Stereo")]
+    )
+    audio += b"LIST" + struct.pack("<I", len(fields)) + fields
+    check(len(audio) <= 512, "INFO escaped one-cluster fixture")
+    audio = b"RIFF" + struct.pack("<I", len(audio) - 8) + audio[8:]
 
     boot = bytearray(512)
     boot[:11] = b"\xeb\x58\x90ECHOLAB "
@@ -288,6 +295,18 @@ def verify(image):
           f"SD01 register snapshot differs from modeled registers: {values}")
     check(board.sd_accesses == accesses_before, "SD01 diagnostic accessed SDMMC0")
     live.diagnostics(False, revision, 2)
+    # Verify that metadata produces distinct labels from the filename.
+    forward = b"\x01" + struct.pack("<i", 1)
+    select, back = b"\x02", b"\x03"
+    for event, label in (
+        (back, "FOLDERS"), (forward, "ARTISTS"), (select, "ECHOLAB"),
+        (select, "SCOPE"), (select, "STEREO"), (back, "SCOPE"),
+        (back, "ECHOLAB"), (back, "ARTISTS"), (forward, "ALBUMS"),
+        (select, "SCOPE"), (select, "STEREO"), (back, "SCOPE"),
+        (back, "ALBUMS"), (forward, "ALL TRACKS"), (select, "STEREO"),
+    ):
+        live.input(event)
+        wait_frame(live, label, lambda frame: frame.library(label))
     check(not board.reset_writes, "unexpected Loader or reset request")
     watermark = len(board.cpu.mem_read(TOP - PAGE, PAGE).lstrip(b"\xa5"))
     used = max(TOP - board.lowest_sp, watermark)
