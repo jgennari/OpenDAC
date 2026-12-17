@@ -95,7 +95,7 @@ The primary readback matched SHA-256 `7db73dadf7c1e1078e56f1beb73579c86602a7b2a3
 
 For the first routed test, keep manual mute asserted and the headphone stage powered down. Check the [CS43131 ASP receiver flags](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf#page=135) for missing, early or late frame clocks during transmission. A full 32-word FIFO covers only about 333 µs at 48 kHz stereo. The existing software I²C register read takes longer than that. Keep TX serviced during status reads and distinguish intentional clock stops from errors during the burst. A clean status alone cannot validate sample values.
 
-### Muted receiver diagnostic
+### Muted receiver diagnostic and early-frame control
 
 Run `PYTHON=target/board-venv/bin/python ./scripts/rxproof.sh` for the offline check.
 On hardware, leave the jack empty. The probe verifies manual mute, keeps PDN_HP
@@ -106,6 +106,17 @@ Record all four hexadecimal bytes from clear-on-read interrupt status 2.
 PRE precedes transmission, ON includes startup, RUN covers the next active
 interval and END follows shutdown. In the [CS43131 register map](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf#page=135),
 `08` indicates missing LRCK, `10` early, `20` late, `40` a frame timing error
-and `80` overflow. A missing-clock flag before and after with a clear RUN
-supports clock reception. Four zeros are inconclusive. Record any error
-label verbatim. This probe cannot establish sample correctness or analog output.
+and `80` overflow.
+
+On HW 1.0.0 the matched 64-clock probe at `e0fd6f4` returned
+`00 00 00 00`. Both clocks stop together, so the missing-clock detector
+has no SCLK edges to count. This result does not establish reception.
+
+The current diagnostic deliberately expects an 80-clock frame (40 per phase)
+while TX still sends 64 (32 per phase). Only the diagnostic overrides
+ASP_LCHI and ASP_LCPR. Never use these overrides for playback.
+Look for `10` (typically with `40`, giving `50`) in ON or RUN with PRE clear.
+[Table 4-8](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf#page=54)
+explains why the first early event can latch once and leave RUN clear.
+Four zeros remain inconclusive. Record any error label verbatim.
+This test cannot establish sample correctness or analog output.

@@ -14,7 +14,7 @@ def cases():
                     put(0x020052, 2), put(0x020000, 246))
     clock = start + ((0x0F0000, 16),) + checked(0x010006, 4) + ((0x020000, 246),)
     fmt = ((0x01000C, 4), (0x040010, 1), (0x040011, 0), (0x040012, 8),
-           (0x040013, 0), (0x040014, 31), (0x040015, 0), (0x040016, 63),
+           (0x040013, 0), (0x040014, 39), (0x040015, 0), (0x040016, 79),
            (0x040017, 0), (0x040018, 12), (0x040019, 10), (0x050000, 0),
            (0x050001, 0), (0x05000A, 7), (0x05000B, 15), (0x01000B, 2),
            (0x01000D, 2), (0x0F0011, 0))
@@ -25,7 +25,8 @@ def cases():
            + (put(0x0F0011, 248),) + checked(0x010006, 6)
            + checked(0x020000, 254) + (put(0x0F0010, 255), (0x090003, 171)))
     for name, flags in [('clock contrast', (8, 0, 0, 8)), ('clock lost', (8, 8, 8, 8)),
-                        ('framing error', (8, 0x50, 0x60, 8)), ('no flags', (0, 0, 0, 0))]:
+                        ('framing error', (8, 0x50, 0x60, 8)),
+                        ('early clock', (0, 0x50, 0, 0)), ('no flags', (0, 0, 0, 0))]:
         ops = enabled[:-1] + tuple((0x0F0001, byte) for byte in flags) + off
         yield name, 0, ops, flags, None
     yield 'no mute', 12, MUTE[:-1] + ((0x090003, 168),), (), None

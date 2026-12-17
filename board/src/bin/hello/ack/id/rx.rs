@@ -55,7 +55,14 @@ fn capture() -> Result<[u8; 4], u8> {
 
 fn configure() -> Result<[u8; 4], u8> {
     for &(reg, value) in echolab_board::codec::FORMAT {
-        checked(reg, value, 23)?;
+        // Positive control for the receiver. Expect 40 clocks per phase
+        // while the unchanged transmitter sends 32. Never use for playback.
+        let expected = match reg {
+            0x040014 => 39,
+            0x040016 => 79,
+            _ => value,
+        };
+        checked(reg, expected, 23)?;
     }
     checked(0x01000b, 2, 23)?;
     checked(PAD, 2, 23)?;
