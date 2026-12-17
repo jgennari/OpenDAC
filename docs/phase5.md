@@ -17,7 +17,7 @@ The first integrated stream parsed 2,880,000 frames but faulted during startup. 
 - Digital output advanced from ECHO01 (60 s) to ECHO02 (15 s) without a new input. ECHO02 reached 720,000 of 720,000 frames and timed shutdown. Minimum observed TX fill was 13 words and worst refill 3,162 µs on that pass. No media, codec or FIFO fault was reported. A subsequent run held the counter at 589,143 frames during pause, showed volume 14%, resumed and skipped to ECHO02. The stack paint showed 2,960/4,096 bytes. Intermittent HID SET_REPORT timeouts interrupted some observations even as PCM progressed.
 - **Scope observation.** The owner reported that ECHO01 looked correct with the scope attached. The source was 1 kHz left and 500 Hz right at 8,192-count peaks. This is qualitative confirmation only. No measured voltage, DC offset, transient envelope, loaded test or independent supply capture was supplied. Keep the jack on the scope and defer listening qualification.
 
-## Current firmware limits
+## Earlier page-local firmware limits
 
 The 8,192-byte PCM ring holds 42.67 ms at 192,000 bytes/s. A separate 512-byte staging buffer prevents partial sector publication. Folder and tag scanning stop while the playback queue owns the current page. Click to browse and turn to highlight another entry on that page. Play returns to Now Playing. Switching directories during playback and continuous playback across pages are still open.
 
@@ -54,6 +54,14 @@ Host observations include USB transfers and sampling delays. The first positive 
 The controls run paused at 9,511 frames, changed volume by one step, resumed, showed ECHO02 while ECHO01 kept advancing, reopened Now Playing and skipped forward and back. Stop returned to ECHO01. The minimum observed FIFO fill was 9 words. No media, codec or PCM error was reported. The 3,229 µs longest observed refill on that run includes time spent servicing PCM and USB.
 
 A second run under repeated Live screen reads reached 2,880,000/2,880,000 and then 720,000/720,000 frames with no intervening input. Both reported zero media, codec and PCM errors. Minimum sampled FIFO was 11 words and worst observed refill 3,231 µs. The largest SD read reported afterward was 3,150 µs. ECHO02 completed timed shutdown. Three SET_REPORT timeouts interrupted host observation. A read-only monitor reconnected without resending inputs. This run demonstrates automatic advance and full frame counts under load, with remaining gaps in USB telemetry. It does not establish glitch-free analog continuity. The physical stack watermark was 3,184/4,096 bytes.
+
+## Recursive catalog
+
+The production scanner traverses directories to depth eight. It saves the position after each completed directory entry, including FAT chain checks. Opening a folder gives it priority over the scan. A metadata step reads at most one sector, and the scanner pauses during playback. The scan continues from saved positions after Stop. Leaving Music preserves the mount and its catalog. Removal invalidates both.
+
+Artists, Albums and All Tracks use up to 32 WAV records and a shared 1,024-byte text pool. Identical strings share storage. A long title or a library with many distinct labels can exhaust the text pool first. A failed insertion rolls back its strings and leaves earlier tracks playable. Folders is independent of both limits. Complete RIFF INFO lists in the first 512 bytes supply metadata. Missing or later tags use fallbacks. The catalog lives in RAM. A persistent cache would require a separate verified nonvolatile region and a way to detect modified files on the same card. Neither the stock slot nor the verification page is available for this.
+
+Live opcode 19 accepts a zero payload and returns 0x93 with IDX1 at bytes 4–7. Five little-endian words at 8–27 report tracks, folders, completion, capacity exhaustion and skipped items. A missing volume returns all zeros. A full index is a partial result. Run `scripts/phase5_timing.py` from a fresh Home with the two scope fixtures on the card. It uses only navigation, diagnostics and mirror reads. Its elapsed times include host transfers. The first observed uptime is distinct from power-on latency.
 
 ## Live observations
 
