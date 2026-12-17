@@ -94,6 +94,30 @@ RIGHT, LEFT = struct.pack("<Bi", 1, 1), struct.pack("<Bi", 1, -1)
 
 
 class Phase5Test(unittest.TestCase):
+    def test_scope_check_requires_fixture_and_never_replays_uncertain_play(self):
+        import contextlib
+        import io
+        from scope_check import check
+
+        wrong = Replay()
+        with self.assertRaises(VerificationError):
+            check(Live(wrong), False)
+        self.assertEqual(wrong.inputs, 0)
+
+        class Interrupted(Replay):
+            def set_report(self, data):
+                if data[1] == 18:
+                    raise VerificationError("PCM1 unavailable")
+                super().set_report(data)
+
+        session = Interrupted([(b"\x04", track("NOW PLAYING", "ECHO01"))])
+        session.screen = library("ECHO01")
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(
+                VerificationError, "PCM1 unavailable"):
+            check(Live(session), True)
+        self.assertEqual(session.inputs, 1)
+
+
     def run_scenario(self, scenario, steps, rounds=1):
         samples = []
         replay = Replay(steps * rounds)

@@ -35,6 +35,26 @@ The next change services USB control packets within SD polling and leaves comple
 
 For scope-only regression, create new files with `python3 scripts/scope_wavs.py`. The owner places the two files together on the card. With ECHO01 highlighted and ECHO02 immediately following it, run `python3 scripts/scope_check.py --scope-only` in an environment with hidapi. Add `--continuous` for a full two-file run under repeated screen reads. Both commands emit tones. The script never repeats an ambiguous input. If it exits before shutdown, inspect the screen and hold the wheel in Now Playing to stop.
 
+## Concurrent Live and PCM on HW 1.0.0
+
+Commit `b988ca5` installed as primary `2ed8c6a7…` through Loader. Preimages and full post-write readbacks are under `target/deploy/slots-2g8w6aya`. The secondary retained stock hash `20e597ab…`. Home checksum, RX64 proofs and Live DAC identity passed. First health uptime was 1,419 ms, including USB enumeration.
+
+| Observed through Live | Elapsed time |
+|---|---:|
+| Music selection to Card Ready mirror | 377 ms |
+| Opening Folders to first visible directory | 168 ms |
+| Opening Folders to first highlighted WAV, including a rotation and two mirrors | 333 ms |
+| Play to first nonzero PCM observation | 544 ms |
+| Control acknowledgments in the playback sequence | 6.8–21.4 ms |
+| Stop acknowledgment | 20.7 ms |
+| Stop to observed timed shutdown | 458.9 ms |
+
+Host observations include USB transfers and sampling delays. The first positive sample was already 9,127 frames into the file. The shutdown flag records the end of the protected sequence, not the last audible sample. These are separate from scope timings.
+
+The controls run paused at 9,511 frames, changed volume by one step, resumed, showed ECHO02 while ECHO01 kept advancing, reopened Now Playing and skipped forward and back. Stop returned to ECHO01. The minimum observed FIFO fill was 9 words. No media, codec or PCM error was reported. The 3,229 µs longest observed refill on that run includes time spent servicing PCM and USB.
+
+A second run under repeated Live screen reads reached 2,880,000/2,880,000 and then 720,000/720,000 frames with no intervening input. Both reported zero media, codec and PCM errors. Minimum sampled FIFO was 11 words and worst observed refill 3,231 µs. The largest SD read reported afterward was 3,150 µs. ECHO02 completed timed shutdown. Three SET_REPORT timeouts interrupted host observation. A read-only monitor reconnected without resending inputs. This run demonstrates automatic advance and full frame counts under load, with remaining gaps in USB telemetry. It does not establish glitch-free analog continuity. The physical stack watermark was 3,184/4,096 bytes.
+
 ## Live observations
 
 Version 1, opcode 17, all-zero payload, returns 0x91 with SD01 at bytes 4–7. Little-endian words at 8–43 are GPIO0 level and direction, GRF +4, +0x20, +0x24 and CRU +0x30, +0x84, +0x98, +0xc4. Words at 44–63 are mount stage, card sectors (low word), worst read µs, LBA 0 FNV-1a and stack watermark in bytes. Stage 4 indicates the last successful mount. During errors the third word gives a failure code and the fourth may hold the last command. Use the current mirror to determine presence. Unavailable during active TX.
