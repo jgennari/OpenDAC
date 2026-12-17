@@ -19,9 +19,10 @@ pub enum Error<E> {
 
 // NUL padding sorts prefixes before longer names. FAT accepts ASCII only.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct Name([u8; 12]);
+pub struct Name([u8; 12]);
 
 impl Name {
+    pub const EMPTY: Self = Self([0; 12]);
     fn new(name: ShortName) -> Self {
         let raw = name.as_bytes();
         let mut bytes = [0; 12];
@@ -469,6 +470,6 @@ mod tests {
 
 mod player;
 pub use player::{
-    Background, Folders, INDEX_TEXT_BYTES, INDEX_TRACKS, IndexProgress, PAGE_ENTRIES, Player,
-    Refill, Service,
+    Background, Compact, DirectoryOwner, DirectoryWork, Folder, FolderPath, FolderPlace, Folders,
+    INDEX_TEXT_BYTES, INDEX_TRACKS, IndexProgress, PAGE_ENTRIES, Player, Refill, Service,
 };

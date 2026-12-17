@@ -213,7 +213,60 @@ impl Slot {
                 (&raw mut (*ptr).track).write(None);
                 (&raw mut (*ptr).stage).write_bytes(0, 1);
                 (&raw mut (*ptr).volume).write(None);
-                (&raw mut (*ptr).player).write(Folders::EMPTY);
+                // Field writes avoid a 4 KiB stack temporary or a 4 KiB RX literal.
+                use echolab_board::library::{
+                    DirectoryOwner, FolderPlace, MAX_DEPTH, Name, PAGE_ENTRIES,
+                };
+                // Keep the initialization checklist exhaustive when storage evolves.
+                use echolab_board::library::{DirectoryWork, Folder, FolderPath};
+                macro_rules! fields {
+                    ($name:ident,$($field:ident),+)=>{let _=|$name{$($field:_),+}:$name|{};};
+                }
+                fields!(Media, track, stage, pcm, volume, player);
+                fields!(
+                    Folders, page, work, visible, request, metadata, scanned, file, index
+                );
+                fields!(
+                    Folder,
+                    path,
+                    entries,
+                    aliases,
+                    skip,
+                    len,
+                    folders,
+                    next,
+                    end,
+                    depth_limit,
+                    status
+                );
+                fields!(FolderPath, place, parents, depth);
+                fields!(DirectoryWork, owner, cursor);
+                let player = &raw mut (*ptr).player;
+                let page = &raw mut (*player).page;
+                (&raw mut (*page).path.place).write(FolderPlace::ROOT);
+                (&raw mut (*page).path.depth).write(0);
+                for i in 0..MAX_DEPTH {
+                    (&raw mut (*page).path.parents[i]).write(FolderPlace::ROOT);
+                }
+                for i in 0..PAGE_ENTRIES {
+                    (&raw mut (*page).entries[i]).write(None);
+                }
+                (&raw mut (*page).aliases).write([Name::EMPTY; PAGE_ENTRIES]);
+                (&raw mut (*page).skip).write(0);
+                (&raw mut (*page).len).write(0);
+                (&raw mut (*page).folders).write(0);
+                (&raw mut (*page).next).write(None);
+                (&raw mut (*page).end).write(false);
+                (&raw mut (*page).depth_limit).write(false);
+                (&raw mut (*page).status).write(Directory::Missing);
+                (&raw mut (*player).work.owner).write(DirectoryOwner::Idle);
+                (&raw mut (*player).work.cursor).write(None);
+                (&raw mut (*player).visible).write(false);
+                (&raw mut (*player).request).write(None);
+                (&raw mut (*player).metadata).write(false);
+                (&raw mut (*player).scanned).write(0);
+                (&raw mut (*player).file).write(None);
+                (&raw mut (*player).index).write(echolab_board::library::Compact::EMPTY);
                 &mut *ptr
             }
         });
@@ -350,7 +403,7 @@ impl Slot {
         let Some(v) = m.volume.as_mut() else {
             return false;
         };
-        match m.player.poll(v, ui) {
+        match m.player.poll(v, ui, &mut m.stage) {
             Ok(dirty) => dirty,
             Err(_) => {
                 self.close(ui, Directory::Unreadable);

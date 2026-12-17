@@ -342,3 +342,59 @@ pub fn read_wave_info<E>(
     while !reader.step(&mut read_at)? {}
     Ok(reader.info)
 }
+
+impl<'a> Tags<'a> {
+    /// Read complete INFO fields in the initial sector without seeking across PCM.
+    /// A partial chunk, invalid text or oversized field leaves the fallback intact.
+    pub fn wave_prefix(bytes: &'a [u8]) -> Self {
+        fn chunk<'a>(data: &mut &'a [u8]) -> Option<(&'a [u8], &'a [u8])> {
+            let id = data.get(..4)?;
+            let len = u32::from_le_bytes(data.get(4..8)?.try_into().ok()?) as usize;
+            let value = data[8..].get(..len)?;
+            *data = data[8 + len..].get(len & 1..).unwrap_or_default();
+            Some((id, value))
+        }
+        let mut tags = Self::default();
+        if bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+            return tags;
+        }
+        let n = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+        let mut data = &bytes[12..bytes.len().min(n.saturating_add(8)).max(12)];
+        while let Some((id, list)) = chunk(&mut data) {
+            if id != b"LIST" {
+                continue;
+            }
+            let Some(mut fields) = list.strip_prefix(b"INFO") else {
+                continue;
+            };
+            while let Some((id, raw)) = chunk(&mut fields) {
+                if raw.len() > MAX_TAG_BYTES {
+                    continue;
+                }
+                let Ok(value) =
+                    core::str::from_utf8(raw.split(|&c| c == 0).next().unwrap_or_default())
+                else {
+                    continue;
+                };
+                let value = value.trim();
+                if value.is_empty() || value.chars().any(char::is_control) {
+                    continue;
+                }
+                match Field::from_id(id) {
+                    Some(Field::Title) if tags.title.is_empty() => tags.title = value,
+                    Some(Field::Artist) if tags.artist.is_empty() => tags.artist = value,
+                    Some(Field::Album) if tags.album.is_empty() => tags.album = value,
+                    Some(Field::AlbumArtist) if tags.album_artist.is_empty() => {
+                        tags.album_artist = value
+                    }
+                    Some(Field::Disc) if tags.disc.is_none() => tags.disc = positive_number(value),
+                    Some(Field::Track) if tags.track.is_none() => {
+                        tags.track = positive_number(value)
+                    }
+                    _ => {}
+                }
+            }
+        }
+        tags
+    }
+}

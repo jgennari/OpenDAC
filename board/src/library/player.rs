@@ -77,7 +77,7 @@ fn playable(entry: Entry) -> bool {
 }
 
 #[derive(Clone, Copy)]
-struct FolderPlace {
+pub struct FolderPlace {
     dir: Option<Entry>,
     page: u16,
     selected: usize,
@@ -85,7 +85,7 @@ struct FolderPlace {
 }
 
 impl FolderPlace {
-    const ROOT: Self = Self {
+    pub const ROOT: Self = Self {
         dir: None,
         page: 0,
         selected: 0,
@@ -104,14 +104,14 @@ impl FolderPlace {
 }
 
 #[derive(Clone, Copy)]
-struct FolderPath {
-    place: FolderPlace,
-    parents: [FolderPlace; MAX_DEPTH],
-    depth: usize,
+pub struct FolderPath {
+    pub place: FolderPlace,
+    pub parents: [FolderPlace; MAX_DEPTH],
+    pub depth: usize,
 }
 
 impl FolderPath {
-    const ROOT: Self = Self {
+    pub const ROOT: Self = Self {
         place: FolderPlace::ROOT,
         parents: [FolderPlace::ROOT; MAX_DEPTH],
         depth: 0,
@@ -126,17 +126,17 @@ impl FolderPath {
     }
 }
 
-struct Folder {
-    path: FolderPath,
-    skip: usize,
-    entries: [Option<Entry>; PAGE_ENTRIES],
-    aliases: [Name; PAGE_ENTRIES],
-    len: usize,
-    folders: usize,
-    next: Option<Entry>,
-    end: bool,
-    depth_limit: bool,
-    status: Directory,
+pub struct Folder {
+    pub path: FolderPath,
+    pub skip: usize,
+    pub entries: [Option<Entry>; PAGE_ENTRIES],
+    pub aliases: [Name; PAGE_ENTRIES],
+    pub len: usize,
+    pub folders: usize,
+    pub next: Option<Entry>,
+    pub end: bool,
+    pub depth_limit: bool,
+    pub status: Directory,
 }
 
 impl Folder {
@@ -239,15 +239,15 @@ impl Folder {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum DirectoryOwner {
+pub enum DirectoryOwner {
     Idle,
     Folder,
     Catalog,
 }
 
-struct DirectoryWork {
-    owner: DirectoryOwner,
-    cursor: Option<DirectoryCursor>,
+pub struct DirectoryWork {
+    pub owner: DirectoryOwner,
+    pub cursor: Option<DirectoryCursor>,
 }
 
 impl DirectoryWork {
@@ -1390,5 +1390,7 @@ fn path_selection(folder: &Folder) -> usize {
     folder.path.place.selected
 }
 
+mod compact;
+pub use compact::Compact;
 mod folders;
 pub use folders::Folders;

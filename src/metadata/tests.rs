@@ -488,3 +488,28 @@ fn info_near_maximum_riff_end_skips_pcm_and_resumes_partial_reads() {
     assert!(retry);
     assert_eq!(reader.info().unwrap().tags().title, "Last");
 }
+
+#[test]
+fn prefix_is_bounded_and_matches_complete_info() {
+    let bytes = wave(&[
+        info(&[
+            chunk(b"INAM", b"  Test\0"),
+            chunk(b"IART", b"EchoLab"),
+            chunk(b"IPRD", b"Scope"),
+            chunk(b"ITRK", b"2/10"),
+            chunk(b"IDIS", b"1"),
+            chunk(b"IAAR", &[b'x'; 129]),
+        ]),
+        chunk(b"data", &[0; 512]),
+    ]);
+    assert_eq!(
+        Tags::wave_prefix(&bytes[..512]),
+        read(&bytes, 8).unwrap().tags()
+    );
+    for end in 0..512 {
+        let _ = Tags::wave_prefix(&bytes[..end]);
+    }
+    let mut invalid = bytes;
+    invalid[16..20].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert_eq!(Tags::wave_prefix(&invalid), Tags::default());
+}
