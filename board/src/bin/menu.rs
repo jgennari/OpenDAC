@@ -2,6 +2,8 @@
 #![cfg_attr(target_os = "none", no_main)]
 
 use echolab::ui::Framebuffer;
+#[cfg(all(feature = "live-edit64", feature = "live-matrix64"))]
+compile_error!("select only one buffered source");
 #[cfg(all(feature = "live-buffer64", feature = "live-gain"))]
 compile_error!("buffer qualification requires muted baseline only");
 
@@ -742,9 +744,17 @@ mod target {
                 self.matrix_id,
                 blocks,
                 &mut stats,
-                &mut |frames| {
+                &mut |frames,
+                      #[cfg(feature = "live-edit64")] source,
+                      #[cfg(feature = "live-edit64")] produced| {
                     self.muted.frames = frames;
                     self.menu.advance_clock();
+                    #[cfg(feature = "live-edit64")]
+                    {
+                        self.stats.edit.capture(source, produced);
+                        self.poll_usb_inner(Some(source));
+                    }
+                    #[cfg(not(feature = "live-edit64"))]
                     self.poll_usb();
                     self.menu.poll_keys(Menu::pins(), true);
                     if self.oled_healthy {
@@ -770,6 +780,17 @@ mod target {
         }
 
         fn poll_usb(&mut self) {
+            self.poll_usb_inner(
+                #[cfg(feature = "live-edit64")]
+                None,
+            );
+        }
+        fn poll_usb_inner(
+            &mut self,
+            #[cfg(feature = "live-edit64")] mut source: Option<
+                &mut echolab::bench::transition::Source,
+            >,
+        ) {
             #[cfg(feature = "live-bench")]
             let configured = {
                 self.authorize_bench();
@@ -779,6 +800,26 @@ mod target {
                 #[cfg(feature = "live-64")]
                 if let Some(reply) = self.proof.reply(request) {
                     return reply;
+                }
+                #[cfg(feature = "live-edit64")]
+                if request[1] == 15 {
+                    let active = if self.muted.state == 2 && self.loader_at_us.is_none() {
+                        source.as_deref_mut()
+                    } else {
+                        None
+                    };
+                    let hash = if self.muted.state == 4 {
+                        self.stats.hash
+                    } else {
+                        0
+                    };
+                    if let Some(reply) =
+                        self.stats
+                            .edit
+                            .reply(request, self.muted.frames, hash, active)
+                    {
+                        return reply;
+                    }
                 }
                 #[cfg(feature = "live-matrix64")]
                 if let Some(reply) = self.stats.matrix_reply(

@@ -1,17 +1,19 @@
 //! Bounded muted qualification. The producer runs ahead of the FIFO. Stop gain
 //! belongs to the sink so even a full queue starts fading on the next pair.
+#[cfg(feature = "live-edit64")]
+use echolab::bench::{edit_wire::Snapshot, transition::Source as Pcm};
 #[cfg(feature = "live-matrix64")]
 use echolab::bench::{matrix, render::Renderer as Pcm};
 use echolab::live::Report;
-#[cfg(not(feature = "live-matrix64"))]
+#[cfg(not(any(feature = "live-matrix64", feature = "live-edit64")))]
 use echolab::{SAMPLE_RATE, signal::Signal};
-#[cfg(not(feature = "live-matrix64"))]
+#[cfg(not(any(feature = "live-matrix64", feature = "live-edit64")))]
 use echolab_board::stream::Pcm;
 use echolab_board::stream::{
     FADE_FRAMES,
     dma::{Block, polled::Queue},
 };
-#[cfg(not(feature = "live-matrix64"))]
+#[cfg(not(any(feature = "live-matrix64", feature = "live-edit64")))]
 const LIMIT: u32 = 3 * SAMPLE_RATE;
 
 fn tick() -> u32 {
@@ -37,8 +39,10 @@ pub struct Stats {
     pub inputs: u32,
     pub oled: u32,
     gap: u32,
-    #[cfg(feature = "live-matrix64")]
-    hash: u32,
+    #[cfg(any(feature = "live-matrix64", feature = "live-edit64"))]
+    pub hash: u32,
+    #[cfg(feature = "live-edit64")]
+    pub edit: Snapshot,
 }
 
 impl Stats {
@@ -92,10 +96,14 @@ impl Stats {
 pub trait Feed {
     fn service(&mut self, words: u32, write: &mut dyn FnMut([i32; 2])) -> Result<bool, u8>;
 }
+#[cfg(feature = "live-edit64")]
+type Poll<'a> = dyn FnMut(u32, &mut Pcm, u32) -> bool + 'a;
+#[cfg(not(feature = "live-edit64"))]
+type Poll<'a> = dyn FnMut(u32) -> bool + 'a;
 pub struct Run<'a> {
     queue: Queue<'a>,
     pcm: Pcm,
-    poll: &'a mut dyn FnMut(u32) -> bool,
+    poll: &'a mut Poll<'a>,
     stats: &'a mut Stats,
     end: u32,
     next_poll: u32,
@@ -110,9 +118,9 @@ impl<'a> Run<'a> {
         #[cfg(feature = "live-matrix64")] id: u8,
         blocks: &'a mut [Block; 2],
         stats: &'a mut Stats,
-        poll: &'a mut dyn FnMut(u32) -> bool,
+        poll: &'a mut Poll<'a>,
     ) -> Self {
-        #[cfg(not(feature = "live-matrix64"))]
+        #[cfg(not(any(feature = "live-matrix64", feature = "live-edit64")))]
         let (mut pcm, end) = {
             let mut pcm = Pcm::new();
             assert!(pcm.start(Signal::Sine(1000)));
@@ -123,6 +131,8 @@ impl<'a> Run<'a> {
             let plan = matrix::plan(id).expect("fixed matrix id");
             (Pcm::new(plan), plan.frames())
         };
+        #[cfg(feature = "live-edit64")]
+        let (mut pcm, end) = (Pcm::new(), 96_000);
         let mut queue = Queue::new(blocks);
         while queue.ready() < 256 {
             assert_ne!(queue.refill(128, || sample(&mut pcm)), 0);
@@ -130,7 +140,7 @@ impl<'a> Run<'a> {
         *stats = Stats {
             min_words: 32,
             blocks: 2,
-            #[cfg(feature = "live-matrix64")]
+            #[cfg(any(feature = "live-matrix64", feature = "live-edit64"))]
             hash: 0x811c9dc5,
             ..Default::default()
         };
@@ -148,11 +158,11 @@ impl<'a> Run<'a> {
         }
     }
 }
-#[cfg(feature = "live-matrix64")]
+#[cfg(any(feature = "live-matrix64", feature = "live-edit64"))]
 fn sample(pcm: &mut Pcm) -> Option<[i32; 2]> {
     pcm.next_frame()
 }
-#[cfg(not(feature = "live-matrix64"))]
+#[cfg(not(any(feature = "live-matrix64", feature = "live-edit64")))]
 fn sample(pcm: &mut Pcm) -> Option<[i32; 2]> {
     pcm.next_frame()
         .map(|pair| pair.map(|v| i32::from(v) * 512))
@@ -182,10 +192,11 @@ impl Feed for Run<'_> {
                 return Err(52);
             };
             let left = self.end - s.frames;
-            #[cfg(feature = "live-matrix64")]
+            #[cfg(any(feature = "live-matrix64", feature = "live-edit64"))]
             {
                 // Preserve the renderer's own envelope at natural completion.
-                if self.stopped.is_some() && left <= FADE_FRAMES {
+                if (cfg!(feature = "live-edit64") || self.stopped.is_some()) && left <= FADE_FRAMES
+                {
                     pair = pair.map(|v| {
                         (i64::from(v) * i64::from(left - 1) / i64::from(FADE_FRAMES)) as i32
                     });
@@ -194,7 +205,7 @@ impl Feed for Run<'_> {
                     s.hash = (s.hash ^ word as u32).wrapping_mul(0x01000193);
                 }
             }
-            #[cfg(not(feature = "live-matrix64"))]
+            #[cfg(not(any(feature = "live-matrix64", feature = "live-edit64")))]
             if left <= FADE_FRAMES {
                 pair = pair.map(|v| ((v / 512) * (left - 1) as i32 / FADE_FRAMES as i32) * 512);
             }
@@ -203,7 +214,18 @@ impl Feed for Run<'_> {
         }
         if s.frames >= self.next_poll {
             s.polls += 1;
-            if (self.poll)(s.frames) && self.stopped.is_none() {
+            #[cfg(feature = "live-edit64")]
+            let stop = {
+                // All published and partially filled samples precede the new
+                // command. Never rewind the source or mutate a queued pair.
+                let produced = s.frames + (self.queue.ready() + self.queue.pending()) as u32;
+                let stop = (self.poll)(s.frames, &mut self.pcm, produced);
+                s.edit.capture(&self.pcm, produced);
+                stop
+            };
+            #[cfg(not(feature = "live-edit64"))]
+            let stop = (self.poll)(s.frames);
+            if stop && self.stopped.is_none() {
                 self.stopped = Some(tick());
                 self.end = self.end.min(s.frames + FADE_FRAMES);
             }
@@ -217,7 +239,18 @@ impl Feed for Run<'_> {
         // then discard the unread suffix on teardown.
         if s.frames + (self.queue.ready() as u32) < self.end {
             let start = tick();
+            #[cfg(not(feature = "live-edit64"))]
             let rendered = self.queue.refill(4, || sample(&mut self.pcm));
+            // EDT1 counts paused frames exactly, including a short Stop block.
+            #[cfg(feature = "live-edit64")]
+            let rendered = {
+                let produced = s.frames + (self.queue.ready() + self.queue.pending()) as u32;
+                let mut remaining = self.end.saturating_sub(produced);
+                self.queue.refill(4, || {
+                    remaining = remaining.checked_sub(1)?;
+                    sample(&mut self.pcm)
+                })
+            };
             // EOF may publish a short final block on a zero-frame call.
             if rendered > 0 || (self.refill_start.is_some() && self.queue.pending() == 0) {
                 let done = tick();

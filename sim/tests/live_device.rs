@@ -13,10 +13,15 @@
 //!
 //! Use ECHOLAB_LIVE_BUFFER=1 for the muted `live-buffer64` image or
 //! ECHOLAB_LIVE_MATRIX=1 for `live-matrix64`, with the same test command.
+//! Use ECHOLAB_LIVE_EDIT=1 for muted edits and pause on `live-edit64`.
 
 #![cfg(target_os = "macos")]
 
-use echolab::bench::{Plan, matrix, render::Renderer};
+use echolab::bench::{
+    Case, Plan, Route, Wave, matrix,
+    render::Renderer,
+    transition::{Action, Source},
+};
 use echolab::live::{
     Command, FLAG_AUDIO_AVAILABLE, FRAME_LEN, PAGE_LEN, REPORT_LEN, Reply, Report,
     USB_MANUFACTURER, USB_PID, USB_PRODUCT, USB_USAGE, USB_USAGE_PAGE, USB_VID, diagnostic,
@@ -188,6 +193,9 @@ fn nano_live_round_trip() {
     println!("{USB_MANUFACTURER} {USB_PRODUCT} {USB_VID:04x}:{USB_PID:04x} {info:?}");
 
     let mut bench = Bench { device, seq: 1 };
+    if std::env::var("ECHOLAB_LIVE_EDIT").as_deref() == Ok("1") {
+        return nano_edit_load(&mut bench);
+    }
     let matrix = std::env::var("ECHOLAB_LIVE_MATRIX").as_deref() == Ok("1");
     if matrix || std::env::var("ECHOLAB_LIVE_BUFFER").as_deref() == Ok("1") {
         return nano_buffer_load(&mut bench, matrix);
@@ -338,6 +346,298 @@ fn matrix_status(bench: &mut Bench, id: u8) -> [u32; 3] {
 }
 
 const FADE_FRAMES: u32 = 480;
+const EDIT_FRAMES: u32 = 96_000;
+const EDIT_SPACING: u32 = 4_800;
+
+#[derive(Clone, Copy, Debug)]
+struct EditStatus {
+    accepted: u32,
+    output: u32,
+    producer: u32,
+    mode: u32,
+    silent: u32,
+    hash: u32,
+}
+
+fn edit_status(bench: &mut Bench, action: Option<&Action>) -> EditStatus {
+    bench.exchange(
+        |seq| {
+            let mut r = [0; REPORT_LEN];
+            r[..2].copy_from_slice(&[1, 15]);
+            r[2..4].copy_from_slice(&seq.to_le_bytes());
+            match action {
+                None => {}
+                Some(Action::Edit(case)) => {
+                    r[4..8].copy_from_slice(&[
+                        1,
+                        case.wave as u8,
+                        case.route as u8,
+                        case.attenuation,
+                    ]);
+                    r[8..10].copy_from_slice(&case.hz.to_le_bytes());
+                }
+                Some(Action::Pause) => r[4] = 2,
+                Some(Action::Resume) => r[4] = 3,
+            }
+            r
+        },
+        |r, seq| {
+            if r[..2] != [1, 0x8f] || r[2..4] != seq.to_le_bytes() || &r[4..8] != b"EDT1" {
+                return None;
+            }
+            assert!(r[32..].iter().all(|&byte| byte == 0), "EDT1 reply padding");
+            let word = |i: usize| u32::from_le_bytes(r[i..i + 4].try_into().unwrap());
+            Some(EditStatus {
+                accepted: word(8),
+                output: word(12),
+                producer: word(16),
+                mode: word(20),
+                silent: word(24),
+                hash: word(28),
+            })
+        },
+    )
+}
+
+fn edit_lag(status: &EditStatus) -> u32 {
+    assert!(
+        status.output <= status.producer && status.producer <= EDIT_FRAMES,
+        "EDT1 frame counts: {status:?}"
+    );
+    let lag = status.producer - status.output;
+    assert!(lag <= 256, "EDT1 producer lag {lag}: {status:?}");
+    lag
+}
+
+fn record_edit(
+    bench: &mut Bench,
+    observations: &mut Vec<(EditStatus, Option<Action>)>,
+    action: Option<Action>,
+    mode: u32,
+) -> EditStatus {
+    let status = edit_status(bench, action.as_ref());
+    let lag = edit_lag(&status);
+    match action.as_ref() {
+        Some(Action::Edit(case)) => println!("EDT1 edit {case:?} {status:?} lag={lag}"),
+        Some(Action::Pause) => println!("EDT1 pause {status:?} lag={lag}"),
+        Some(Action::Resume) => println!("EDT1 resume {status:?} lag={lag}"),
+        None => println!("EDT1 query {status:?} lag={lag}"),
+    }
+    assert_eq!(status.accepted, 1, "EDT1 rejected command: {status:?}");
+    assert_eq!(status.hash, 0, "EDT1 active hash");
+    assert_eq!(status.mode, mode, "EDT1 mode: {status:?}");
+    observations.push((status, action));
+    status
+}
+
+fn replay_edits(
+    observations: Vec<(EditStatus, Option<Action>)>,
+    terminal: EditStatus,
+    frames: u32,
+) -> u32 {
+    let mut source = Source::new();
+    let mut frame = 0;
+    let mut output = 0;
+    let mut hash = 0x811c9dc5u32;
+    for (status, action) in observations.into_iter().chain([(terminal, None)]) {
+        assert!(
+            (output..=frames).contains(&status.output),
+            "EDT1 output at {status:?}"
+        );
+        output = status.output;
+        assert!(frame <= status.producer, "EDT1 producer went backward");
+        while frame < status.producer {
+            let mut pair = source.next_frame().expect("edit source ended early");
+            // Stop can leave already rendered frames in the producer queue.
+            if frame < frames {
+                let remaining = frames - frame;
+                if remaining <= FADE_FRAMES {
+                    pair = pair.map(|word| {
+                        (i64::from(word) * i64::from(remaining - 1) / i64::from(FADE_FRAMES)) as i32
+                    });
+                }
+                for word in pair {
+                    hash = (hash ^ word as u32).wrapping_mul(0x01000193);
+                }
+            }
+            frame += 1;
+        }
+        assert_eq!(source.mode(), status.mode, "EDT1 source mode at {frame}");
+        assert_eq!(source.silent(), status.silent, "EDT1 silence at {frame}");
+        if let Some(action) = action {
+            assert!(
+                source.apply(action),
+                "host rejected accepted edit at {frame}"
+            );
+        }
+    }
+    if frames == EDIT_FRAMES {
+        assert_eq!(source.next_frame(), None);
+    }
+    hash
+}
+
+fn nano_edit_load(bench: &mut Bench) {
+    use echolab::live::muted::{self, Command as M};
+    let send = |b: &mut Bench, c| b.exchange(|seq| muted::request(seq, c), muted::decode);
+    assert_eq!(buffer_metrics(bench)[13], 48_000_000);
+    assert_eq!(edit_status(bench, None).accepted, 1);
+
+    for stop_paused in [false, true] {
+        let initial = bench.capture("before edits", None);
+        assert_eq!(initial.data.dac_id, Some([0x43, 0x13, 0x10]));
+        assert_eq!(initial.data.flags & FLAG_AUDIO_AVAILABLE, 0);
+        assert!(matches!(send(bench, M::Status).state, 0 | 4));
+        assert_eq!(send(bench, M::Start).state, 1);
+        let start = Instant::now();
+        let mut observations = Vec::new();
+        let mut reads = 0;
+        let mut inputs = 0;
+        let mut wait_for_frames = |bench: &mut Bench, frames| loop {
+            assert!(
+                start.elapsed() < Duration::from_secs(6),
+                "edit run timed out"
+            );
+            let status = send(bench, M::Status);
+            assert_eq!(status.error, 0, "{status:?}");
+            assert!(matches!(status.state, 1 | 2), "{status:?}");
+            if status.state == 2 {
+                if status.frames >= frames {
+                    break;
+                }
+                // Leave ample time to finish a full mirror before natural fade.
+                if status.frames < EDIT_FRAMES / 2 {
+                    for event in [
+                        Event::Rotate(1),
+                        Event::Select,
+                        Event::Back,
+                        Event::Rotate(-1),
+                    ] {
+                        assert_eq!(bench.command(Command::Input(event)), Reply::Ack);
+                        inputs += 1;
+                    }
+                    let snap = bench.try_capture(None).expect("coherent active mirror");
+                    assert_eq!(snap.frame, initial.frame);
+                    assert_eq!(snap.data.flags & FLAG_AUDIO_AVAILABLE, 0);
+                    reads += 1;
+                    continue;
+                }
+            }
+            thread::sleep(Duration::from_millis(3));
+        };
+
+        let frequency = Case {
+            hz: 1379,
+            ms: 2000,
+            ..Case::REFERENCE
+        };
+        let route = Case {
+            route: Route::Anti,
+            ..frequency
+        };
+        let level = Case {
+            attenuation: 30,
+            ..route
+        };
+        let wave = Case {
+            wave: Wave::Triangle,
+            ..level
+        };
+        let mut next = EDIT_SPACING;
+        for case in [frequency, route, level, wave] {
+            wait_for_frames(bench, next);
+            let edit = record_edit(bench, &mut observations, Some(Action::Edit(case)), 0);
+            next = edit.producer + EDIT_SPACING;
+        }
+        wait_for_frames(bench, next);
+        let pause = record_edit(bench, &mut observations, Some(Action::Pause), 0);
+        assert_eq!(pause.silent, 0);
+        wait_for_frames(bench, pause.producer + EDIT_SPACING);
+        let paused = record_edit(bench, &mut observations, None, 2);
+        assert!(paused.silent > 0, "no paused silence after Pause");
+        let paused_edit = Case {
+            wave: Wave::Saw,
+            route: Route::Right,
+            hz: 763,
+            ..wave
+        };
+        record_edit(bench, &mut observations, Some(Action::Edit(paused_edit)), 2);
+        wait_for_frames(bench, paused.producer + EDIT_SPACING);
+        let held = record_edit(bench, &mut observations, None, 2);
+        let held_frames = held.producer - paused.producer;
+        assert!(held_frames >= EDIT_SPACING);
+        assert_eq!(held.silent, paused.silent + held_frames);
+        println!("EDT1 held pause for {held_frames} additional frames");
+
+        let stop = if stop_paused {
+            let now = Instant::now();
+            let ack = send(bench, M::Stop);
+            assert_eq!((ack.state, ack.error), (3, 0));
+            assert!((held.output..EDIT_FRAMES - FADE_FRAMES).contains(&ack.frames));
+            Some((now, ack.frames))
+        } else {
+            let resume = record_edit(bench, &mut observations, Some(Action::Resume), 2);
+            wait_for_frames(bench, resume.producer + EDIT_SPACING);
+            record_edit(bench, &mut observations, None, 0);
+            None
+        };
+        let done = loop {
+            assert!(
+                start.elapsed() < Duration::from_secs(6),
+                "edit run timed out"
+            );
+            let status = send(bench, M::Status);
+            assert_eq!(status.error, 0, "{status:?}");
+            if status.state >= 4 {
+                break status;
+            }
+            thread::sleep(Duration::from_millis(3));
+        };
+        let elapsed = start.elapsed();
+        let latency = stop.map(|(instant, _)| instant.elapsed());
+        let m = buffer_metrics(bench);
+        let terminal = edit_status(bench, None);
+        let lag = edit_lag(&terminal);
+        println!(
+            "stop_paused={stop_paused} terminal={done:?} host={elapsed:?} stop_to_terminal={latency:?} mirrors={reads} inputs={inputs} BUF1={m:?}"
+        );
+        println!("EDT1 terminal={terminal:?} lag={lag}");
+        assert_eq!((done.state, done.error, done.flags), (4, 0, [0; 4]));
+        assert_eq!(
+            done.frames,
+            stop.map_or(EDIT_FRAMES, |(_, at)| at + FADE_FRAMES)
+        );
+        assert_eq!((terminal.accepted, terminal.output), (1, done.frames));
+        assert_eq!(lag, 0, "Stop rendered beyond the final output frame");
+        assert_eq!(terminal.mode, if stop_paused { 2 } else { 0 });
+        let expected = replay_edits(observations, terminal, done.frames);
+        println!(
+            "EDT1 terminal hash={:08x} expected={expected:08x}",
+            terminal.hash
+        );
+        assert_eq!(terminal.hash, expected);
+
+        assert_eq!(m[0], done.frames);
+        assert_eq!(m[1], done.frames.div_ceil(128), "published blocks");
+        assert!(m[2] > 0 && (1..128_000).contains(&m[3]) && (1..=32).contains(&m[4]));
+        assert_eq!(&m[5..7], &[0, 0], "FIFO errors and missed frames");
+        assert_eq!(m[7] > 0, stop_paused);
+        assert!((1..4096).contains(&m[8]) && m[9] > 0 && m[12] > 0);
+        assert!(reads > 0);
+        assert_eq!(inputs, reads * 4);
+        assert_eq!(m[10], inputs, "active inputs");
+        assert_eq!(
+            m[11],
+            if initial.data.flags & echolab::live::FLAG_OLED_HEALTHY != 0 {
+                556
+            } else {
+                0
+            },
+            "OLED bytes"
+        );
+        assert_eq!(m[13], 48_000_000);
+    }
+}
 
 fn matrix_hash(plan: Plan, stop_frame: Option<u32>) -> u32 {
     let mut renderer = Renderer::new(plan);

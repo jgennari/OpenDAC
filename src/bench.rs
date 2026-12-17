@@ -1,11 +1,13 @@
 //! A single, bounded scope run. A playlist can contain multiple plans, each
 //! independently validated before it can reach a physical output.
 pub mod device;
+pub mod edit_wire;
 pub mod local;
 pub mod matrix;
 pub mod render;
 #[cfg(any(feature = "bench-test", test))]
 pub mod sequence;
+pub mod transition;
 pub mod wire;
 
 pub const MAX_CASES: usize = 6;

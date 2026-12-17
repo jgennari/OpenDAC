@@ -86,3 +86,13 @@ ECHOLAB_LIVE_MATRIX=1 cargo test --locked --offline -p echolab-sim --test live_d
 ```
 
 This checks the MAT1 selector before Start, then exercises early Stop and full completion for each plan under USB input and mirror traffic. It compares a hash of the queued words against the native renderer, including the Stop envelope. The [matrix results](stream.md#muted-bench-waveform-matrix) describe the coverage and remaining limits. Installing the diagnostic alone never starts the matrix. Use the editor restoration procedure above when done.
+
+### Muted live edits and pause
+
+Use `./scripts/live-size.sh --edit` for replay or `./scripts/deploy.sh check-edit64` for replay and packaging. Save the verified editor ELF and candidate before packaging. With the desktop in Simulator mode, `./scripts/deploy.sh install-edit64` installs a separate muted diagnostic. Check the Live startup and RX64 results before running the bounded test.
+
+```sh
+ECHOLAB_LIVE_EDIT=1 cargo test --offline --locked -p echolab-sim --test live_device -- --ignored --nocapture nano_live_round_trip --exact
+```
+
+Each pass runs a pause, paused edit and resume to completion, then a second run with Stop while paused. The host replays accepted actions at their reported producer positions and compares the final hash, silence count and output length. See [EDT1 and results](stream.md#muted-live-edits-and-pause). Restore the verified editor using the procedure above.

@@ -1,6 +1,6 @@
 //! Allocation-free 48 kHz stereo PCM for the scope output path.
 
-use super::{Plan, Route, Wave};
+use super::{Case, Plan, Route, Wave};
 use crate::SAMPLE_RATE;
 
 const FRAMES_PER_MS: u32 = SAMPLE_RATE / 1000;
@@ -80,17 +80,7 @@ impl Renderer {
 
     fn load_case(&mut self) {
         let case = self.plan.cases()[self.case_index];
-        self.wave = case.wave;
-        self.route = case.route;
-        let mut attenuation = case.attenuation - 18;
-        let mut level = 1 << 15;
-        for factor in LEVELS {
-            if attenuation & 1 != 0 {
-                level = (level * i32::from(factor) + (1 << 15)) >> 16;
-            }
-            attenuation >>= 1;
-        }
-        self.level = level;
+        self.set_voice(case);
         self.frame = 0;
         self.case_frames = u32::from(case.ms) * FRAMES_PER_MS;
         self.gap_left = u32::from(self.plan.gap_ms()) * FRAMES_PER_MS;
@@ -123,6 +113,27 @@ impl Renderer {
             Wave::Silence => {}
             _ => self.step = phase_step(u32::from(case.hz)),
         }
+    }
+
+    /// Update a validated periodic oscillator while keeping its current phase
+    /// and position in the case envelope.
+    pub(super) fn edit_oscillator(&mut self, case: Case) {
+        self.set_voice(case);
+        self.step = phase_step(u32::from(case.hz));
+    }
+
+    fn set_voice(&mut self, case: Case) {
+        self.wave = case.wave;
+        self.route = case.route;
+        let mut attenuation = case.attenuation - 18;
+        let mut level = 1 << 15;
+        for factor in LEVELS {
+            if attenuation & 1 != 0 {
+                level = (level * i32::from(factor) + (1 << 15)) >> 16;
+            }
+            attenuation >>= 1;
+        }
+        self.level = level;
     }
 
     /// Returns the next stereo frame, including inter-case silence.

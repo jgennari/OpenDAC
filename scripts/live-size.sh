@@ -5,9 +5,10 @@ cd "$(dirname "$0")/.."
 case "$#:${1:-}" in
     0:) feature=live-64 ;;
     1:--bench) feature=live-bench64 ;;
+    1:--edit) feature=live-edit64; set -- --buffer ;;
     1:--matrix) feature=live-matrix64; set -- --buffer ;;
     1:--buffer) feature=live-buffer64 ;;
-    *) echo 'usage: scripts/live-size.sh [--bench|--buffer|--matrix]' >&2; exit 2 ;;
+    *) echo 'usage: scripts/live-size.sh [--bench|--buffer|--matrix|--edit]' >&2; exit 2 ;;
 esac
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/$feature-verify"
 export CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_LTO=true
@@ -33,4 +34,8 @@ fi
 if [ "$feature" = live-matrix64 ]; then
     cargo build --offline --locked -p echolab-board --example matrix_pcm
     "$py" -B board/hello/live_buffer_verify.py --matrix "$CARGO_TARGET_DIR/debug/examples/matrix_pcm" "$elf" "$host/hello"
+fi
+if [ "$feature" = live-edit64 ]; then
+    cargo build --offline --locked -p echolab-board --example edit_pcm
+    "$py" -B board/hello/live_edit_verify.py "$elf" "$host/hello" "$CARGO_TARGET_DIR/debug/examples/edit_pcm"
 fi

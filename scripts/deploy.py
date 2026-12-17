@@ -149,7 +149,7 @@ def deploy(b, mode, stock, new):
         raise RuntimeError("Still in Loader after two resets")
     require_device(device)
     info = check_startup(bench_screen=mode in ("install-bench", "install-bench64"))
-    if mode in ("install-64", "install-bench64", "install-buffer64", "install-matrix64"):
+    if mode in ("install-64", "install-bench64", "install-buffer64", "install-matrix64", "install-edit64"):
         require_device(device)
         info["rx64"] = check_size()
     print("After", info, flush=True)
@@ -233,7 +233,7 @@ def main():
                                  "check-gain", "install-gain", "check-observe", "install-observe",
                                  "check-stage", "install-stage", "test-observe",
                                  "check-rail", "install-rail", "check-amp", "install-amp",
-                                 "check-64", "install-64", "check-bench64", "install-bench64", "check-buffer64", "install-buffer64", "check-matrix64", "install-matrix64",
+                                 "check-64", "install-64", "check-bench64", "install-bench64", "check-buffer64", "install-buffer64", "check-matrix64", "install-matrix64", "check-edit64", "install-edit64",
                                  "check-tone", "install-tone", "check-bench", "install-bench"])
     mode = parser.parse_args().mode
     OUT.mkdir(exist_ok=True)
@@ -255,14 +255,11 @@ def main():
         b.image(backup / "slot-26624.bin", b.STOCK_SHA)
         run("cargo", "build", "--locked", "--offline", "-p", "echolab-sim",
             "--target-dir", TARGET)
-        large = mode in ("check-64", "install-64", "check-bench64", "install-bench64", "check-buffer64", "install-buffer64", "check-matrix64", "install-matrix64")
+        large = mode in ("check-64", "install-64", "check-bench64", "install-bench64", "check-buffer64", "install-buffer64", "check-matrix64", "install-matrix64", "check-edit64", "install-edit64")
         if large:
-            variant = "live-bench64" if mode.endswith("bench64") else "live-64"
-            opts = ["--bench"] if variant == "live-bench64" else []
-            if mode.endswith("matrix64"):
-                variant, opts = "live-matrix64", ["--matrix"]
-            if mode.endswith("buffer64"):
-                variant, opts = "live-buffer64", ["--buffer"]
+            profile = mode.split("-", 1)[1]
+            variant = "live-" + profile
+            opts = ["--" + profile[:-2]] if profile != "64" else []
             with tempfile.TemporaryDirectory(dir=TARGET) as tmp:
                 run(ROOT / "scripts/live-size.sh", *opts, env=dict(os.environ, CARGO_TARGET_DIR=tmp))
                 built = Path(tmp) / (variant + "-verify") / "thumbv7m-none-eabi/release/menu"
