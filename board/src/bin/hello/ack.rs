@@ -107,7 +107,7 @@ pub fn play_tool(
         return (route::CONFIG, 0, false);
     };
     let mut playback = ToolPlayback {
-        generator,
+        generator: Some(generator),
         frames: signal.frames(),
         sent: 0,
         timed: false,
@@ -120,7 +120,7 @@ pub fn play_tool(
 
 #[cfg(all(target_os = "none", feature = "live-menu"))]
 struct ToolPlayback<'a> {
-    generator: echolab::signal::Generator,
+    generator: Option<echolab::signal::Generator>,
     frames: u32,
     sent: u32,
     timed: bool,
@@ -301,4 +301,23 @@ mod target {
             }
         }
     }
+}
+
+#[cfg(all(target_os = "none", feature = "live-menu"))]
+pub use route::feed_music;
+
+/// Same checked rail, DAC, mute and shutdown sequence as local generators.
+/// The callback may feed PCM only inside the unmuted source interval.
+#[cfg(all(target_os = "none", feature = "live-menu"))]
+#[inline(never)]
+pub fn play_music(mut callback: impl FnMut(bool) -> bool) -> (u8, bool) {
+    let mut playback = ToolPlayback {
+        generator: None,
+        frames: 0,
+        sent: 0,
+        timed: false,
+        poll: &mut |active| callback(active != 0),
+    };
+    let result = wake::run_rail(&mut playback, &mut 0, &mut [0; 11]);
+    (result.err().unwrap_or(0), playback.timed)
 }

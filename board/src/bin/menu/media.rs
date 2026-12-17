@@ -40,7 +40,16 @@ use echolab_board::{
     sd::{self, Controller, OwnedCard, Registers},
 };
 
+use super::pcm::{CAP, Pcm, Shared};
+use core::cell::RefCell;
+use echolab::ui::MusicCommand;
+use echolab_board::{
+    fat::{FileCursor, FileStep},
+    wav::{Header, PcmRange},
+};
 struct Bus {
+    pcm: Shared,
+    polls: u8,
     command: u32,
     last: u32,
     ticks: u32,
@@ -59,6 +68,10 @@ impl Registers for Bus {
         unsafe { (address as *mut u32).write_volatile(value) }
     }
     fn now_us(&mut self) -> u32 {
+        self.polls = self.polls.wrapping_add(1);
+        if self.polls & 3 == 0 {
+            self.pcm.borrow_mut().pump();
+        }
         let value = self.read32(0xe000_e018);
         self.ticks += self.last.wrapping_sub(value) & 0xffffff;
         self.last = value;
@@ -103,16 +116,30 @@ impl BlockDevice for Disk {
 }
 type Volume = OwnedFat32<Disk>;
 
+struct Track {
+    file: FileCursor,
+    header: Header,
+    range: Option<PcmRange>,
+    offset: u64,
+}
 struct Media {
+    track: Option<Track>,
+    stage: [u8; 512],
+    pcm: Shared,
     volume: Option<Volume>,
     player: Folders,
 }
-const _: () = assert!(size_of::<Media>() <= 16384 && align_of::<Media>() <= 32);
+const _: () = assert!(
+    size_of::<Media>() + size_of::<RefCell<Pcm>>() + 32 <= 16384 - CAP && align_of::<Media>() <= 32
+);
 #[derive(Default)]
 pub struct Slot {
     media: Option<&'static mut Media>,
     due: Option<u64>,
     pub metrics: [u32; 4],
+    pub stats: [u32; 8],
+    pub running: bool,
+    pub start_at: u64,
 }
 impl Slot {
     pub fn title(&self, ui: &Ui) -> &str {
@@ -122,8 +149,26 @@ impl Slot {
         if ui.music_open()
             && let Some(m) = self.media.as_mut()
         {
+            if !ui.music_now_playing()
+                && ui.music_playing_index().is_some()
+                && matches!(event, Event::Back | Event::Previous | Event::Next)
+            {
+                ui.input(Event::Play);
+                return true;
+            }
+            if ui.music_playing_index().is_some()
+                && !ui.music_now_playing()
+                && event == Event::Select
+                && m.player.entry(ui.music_index()).is_some_and(|e| e.is_dir())
+            {
+                ui.input(Event::Play);
+                return true;
+            }
             if m.player.input(ui, event) == Service::Remount {
                 self.due = Some(now + 20000);
+            }
+            if matches!(m.player.request, Some(MusicCommand::Start(_))) {
+                self.start_at = now + 20000;
             }
             return true;
         }
@@ -141,6 +186,7 @@ impl Slot {
             if let Some(v) = m.volume.take() {
                 v.into_device().card.into_host().power_off();
             }
+            m.track = None;
             m.player.reset(ui, status);
         }
     }
@@ -155,6 +201,16 @@ impl Slot {
             // SAFETY: initialized once after RX64 proof. This profile never uses the DMA pool.
             let ptr = (&raw mut __scratch).cast::<Media>();
             unsafe {
+                // Scratch is split into Media, the FIFO state and the final 8 KiB ring.
+                let base = (&raw mut __scratch).cast::<u8>();
+                let ring = base.add(16384 - CAP).cast::<[u8; CAP]>();
+                let state = base
+                    .add(16384 - CAP - size_of::<RefCell<Pcm>>())
+                    .cast::<RefCell<Pcm>>();
+                state.write(RefCell::new(Pcm::new(&mut *ring)));
+                (&raw mut (*ptr).pcm).write(&*state);
+                (&raw mut (*ptr).track).write(None);
+                (&raw mut (*ptr).stage).write_bytes(0, 1);
                 (&raw mut (*ptr).volume).write(None);
                 (&raw mut (*ptr).player).write(Folders::EMPTY);
                 &mut *ptr
@@ -165,6 +221,8 @@ impl Slot {
             return Err(sd::Error::Removed);
         }
         let mut host = Controller::new(Bus {
+            pcm: m.pcm,
+            polls: 0,
             command: 0,
             last: 0,
             ticks: 0,
@@ -247,9 +305,39 @@ impl Slot {
         if !ui.music_open() {
             return false;
         }
-        if ui.transport() == Some(Transport::Playing) {
-            ui.music_status(Transport::Failed);
-            return true;
+        if let Some(cmd) = m.player.request.take() {
+            match cmd {
+                MusicCommand::Start(i) => {
+                    self.stats = [0; 8];
+                    m.pcm.borrow_mut().reset(ui.music_volume());
+                    m.track = m
+                        .player
+                        .entry(i)
+                        .and_then(|entry| v.file_cursor(entry).ok())
+                        .map(|file| Track {
+                            file,
+                            header: Header::new(),
+                            range: None,
+                            offset: 0,
+                        });
+                    if m.track.is_none() {
+                        ui.music_status(Transport::Failed);
+                    }
+                }
+                MusicCommand::Stop => m.track = None,
+                _ => {}
+            }
+        }
+        if m.track.is_some() {
+            if ui.transport() == Some(Transport::Playing) && m.fill().is_err() {
+                m.track = None;
+                ui.music_status(Transport::Failed);
+                return true;
+            }
+            return false;
+        }
+        if ui.music_playing_index().is_some() {
+            return false;
         }
         self.scan(ui)
     }
@@ -274,4 +362,111 @@ impl Slot {
 fn inserted() -> bool {
     // SAFETY: aligned, read-only GPIO0 external level.
     unsafe { ((GPIO0_BASE + GPIO_EXT_PORT_OFFSET) as *const u32).read_volatile() & (1 << 11) == 0 }
+}
+
+impl Media {
+    #[inline(never)]
+    fn fill(&mut self) -> Result<(), ()> {
+        let v = self.volume.as_mut().ok_or(())?;
+        let t = self.track.as_mut().ok_or(())?;
+        if t.range.is_none() {
+            t.range = t
+                .header
+                .poll(t.file.byte_len(), |offset, dst| {
+                    match v.poll_file(&mut t.file, offset, dst)? {
+                        FileStep::Read(n) => Ok::<_, fat::Error<sd::Error>>(Some(n)),
+                        FileStep::Pending => Ok(None),
+                    }
+                })
+                .map_err(|_| ())?;
+            return Ok(());
+        }
+        let range = t.range.ok_or(())?;
+        let left = u64::from(range.frames) * 4 - t.offset;
+        if left == 0 {
+            self.pcm.borrow_mut().end = true;
+            return Ok(());
+        }
+        if self.pcm.borrow().len > CAP - 512 {
+            return Ok(());
+        }
+        let n = left.min(512) as usize;
+        if let FileStep::Read(n) = v
+            .poll_file(&mut t.file, range.offset + t.offset, &mut self.stage[..n])
+            .map_err(|_| ())?
+        {
+            if n == 0 {
+                return Err(());
+            }
+            let mut p = self.pcm.borrow_mut();
+            p.publish(&self.stage[..n]);
+            t.offset += n as u64;
+            p.end = n as u64 == left;
+        }
+        Ok(())
+    }
+}
+impl Slot {
+    pub fn prepared(&mut self, ui: &mut Ui, now: u64) -> Option<Shared> {
+        if self.running || now < self.start_at || ui.transport() != Some(Transport::Playing) {
+            return None;
+        }
+        let m = self.media.as_mut()?;
+        let range = m.track.as_ref()?.range?;
+        let p = m.pcm.borrow();
+        if p.end && p.len == 0 {
+            ui.music_status(Transport::Failed);
+            m.track = None;
+            return None;
+        }
+        if !p.end && p.len <= CAP - 512 {
+            return None;
+        }
+        self.stats[1] = range.frames;
+        Some(m.pcm)
+    }
+    #[inline(never)]
+    pub fn refill(&mut self, ui: &Ui) -> bool {
+        let Some(m) = self.media.as_mut() else {
+            return false;
+        };
+        if matches!(
+            m.player.request,
+            Some(MusicCommand::Start(_) | MusicCommand::Stop)
+        ) || !ui.music_open()
+        {
+            return false;
+        }
+        let Some(v) = m.volume.as_mut() else {
+            return false;
+        };
+        if v.check_media().is_err() {
+            self.stats[3] = 1;
+            return false;
+        }
+        if m.pcm.borrow().len <= CAP - 512 && !m.pcm.borrow().end {
+            let start = ticks();
+            if m.fill().is_err() {
+                self.stats[3] = 2;
+                return false;
+            }
+            self.stats[4] = self.stats[4].max((start.wrapping_sub(ticks()) & 0xffffff) / 48);
+        }
+        true
+    }
+    pub fn finish(&mut self, ui: &mut Ui, failed: bool) {
+        self.running = false;
+        if let Some(m) = self.media.as_mut() {
+            m.track = None;
+            if failed || self.stats[3] != 0 {
+                ui.music_status(Transport::Failed);
+            } else if !matches!(
+                m.player.request,
+                Some(MusicCommand::Start(_) | MusicCommand::Stop)
+            ) {
+                ui.music_status(Transport::Finished);
+                m.player.request = ui.take_music();
+            }
+        }
+    }
 }

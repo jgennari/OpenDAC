@@ -29,7 +29,7 @@ pub struct ServiceError<E> {
     pub cleanup_error: Option<E>,
 }
 
-struct Gain {
+pub struct Gain {
     current: i32,
     initial: i32,
     target: i32,
@@ -37,7 +37,7 @@ struct Gain {
 }
 
 impl Gain {
-    const fn new(percent: u8) -> Self {
+    pub const fn new(percent: u8) -> Self {
         Self {
             current: 0,
             initial: 0,
@@ -46,7 +46,7 @@ impl Gain {
         }
     }
 
-    fn set(&mut self, percent: u8) {
+    pub fn set(&mut self, percent: u8) {
         let target = i32::from(percent.min(100)) * GAIN_ONE / 100;
         if target != self.target {
             self.initial = self.current;
@@ -55,13 +55,13 @@ impl Gain {
         }
     }
 
-    fn restart(&mut self) {
+    pub fn restart(&mut self) {
         self.current = 0;
         self.initial = 0;
         self.elapsed = 0;
     }
 
-    fn apply(&mut self, frame: Frame) -> Frame {
+    pub fn apply(&mut self, frame: Frame) -> Frame {
         if self.elapsed < FADE_FRAMES {
             self.elapsed += 1;
             self.current = self.initial

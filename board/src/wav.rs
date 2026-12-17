@@ -64,7 +64,7 @@ fn pcm_format(fmt: &[u8; 18]) -> bool {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct PcmRange {
+pub struct PcmRange {
     pub offset: u64,
     pub frames: u32,
 }
@@ -78,7 +78,7 @@ enum HeaderKind {
 
 /// Foreground playback only needs the leading format and data chunks. This
 /// scanner yields after each source call and leaves trailing tags to indexing.
-pub(crate) struct Header {
+pub struct Header {
     kind: HeaderKind,
     offset: u64,
     next: u64,
@@ -89,6 +89,11 @@ pub(crate) struct Header {
     format: bool,
 }
 
+impl Default for Header {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 impl Header {
     const MAX_HEADER_OFFSET: u64 = 64 * 1024;
 

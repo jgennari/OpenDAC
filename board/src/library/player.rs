@@ -203,7 +203,11 @@ impl Folder {
             return Ok(false);
         };
         match volume.poll_dir(cursor)? {
-            DirectoryStep::Entry(entry) if entry.is_dir() || playable(entry) => {
+            DirectoryStep::Entry(entry)
+                if (entry.is_dir() || playable(entry))
+                    && entry.attributes & 6 == 0
+                    && !entry.long_name().is_some_and(|s| s.starts_with('.')) =>
+            {
                 if self.skip > 0 {
                     self.skip -= 1;
                 } else if self.len == PAGE_ENTRIES {

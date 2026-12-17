@@ -196,6 +196,12 @@ pub(super) fn scope_burst() -> Result<(), u8> {
 /// Queue stereo slots at the guarded 48 kHz clock and drain with silence.
 #[cfg(feature = "live-menu")]
 pub(super) fn tool_burst(playback: &mut super::ToolPlayback<'_>) -> Result<(), u8> {
+    let Some(generator) = playback.generator.as_mut() else {
+        while !(playback.poll)(1) {
+            super::target::delay();
+        }
+        return Ok(());
+    };
     const STOP_FADE: u32 = 64;
     // Even full-scale PCM16 stays within the old scope path's 2^29 limit.
     const SLOT_SHIFT: u32 = 14;
@@ -220,7 +226,7 @@ pub(super) fn tool_burst(playback: &mut super::ToolPlayback<'_>) -> Result<(), u
         let mut samples = [[0; 2]; 4];
         let source = count.min(end - playback.sent);
         if source != 0 {
-            playback.generator.render(&mut samples[..source as usize]);
+            generator.render(&mut samples[..source as usize]);
         }
         for (index, pair) in samples[..count as usize].iter().enumerate() {
             let slots = if index < source as usize {
@@ -488,4 +494,17 @@ pub(super) fn with_tx(sample: impl FnOnce() -> Result<[u8; 4], u8>) -> Result<[u
     } else {
         Err(RESTORE)
     }
+}
+
+#[cfg(feature = "live-menu")]
+#[inline(never)]
+pub fn feed_music(mut next: impl FnMut() -> [i16; 2]) -> Result<u32, u8> {
+    let words = active_level()?;
+    for _ in 0..(FIFO_WORDS - words) / 2 {
+        let pair = next();
+        for sample in pair {
+            write(TXDR, (i32::from(sample) << 14) as u32);
+        }
+    }
+    Ok(words)
 }

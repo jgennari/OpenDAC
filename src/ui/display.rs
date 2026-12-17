@@ -528,7 +528,7 @@ pub(super) fn music(frame: &mut Framebuffer, ui: &Ui, name: &str) {
     frame.bytes.fill(0);
     let m = &ui.music;
     if let Some(browser) = &m.standalone {
-        standalone_music(frame, ui, browser, name);
+        standalone_music(frame, ui, browser, name, &mut || {});
         return;
     }
     let title: &[u8] = match m.now {
@@ -603,7 +603,44 @@ pub(super) fn music(frame: &mut Framebuffer, ui: &Ui, name: &str) {
     );
 }
 
-fn standalone_music(frame: &mut Framebuffer, ui: &Ui, browser: &super::music::Browser, name: &str) {
+impl Ui {
+    /// Render the active list or track, yielding between small groups of glyphs.
+    pub fn render_music_serviced(
+        &self,
+        frame: &mut Framebuffer,
+        name: &str,
+        mut service: impl FnMut(),
+    ) {
+        frame.bytes.fill(0);
+        service();
+        if !self.asleep
+            && let Some(browser) = &self.music.standalone
+        {
+            standalone_music(frame, self, browser, name, &mut service);
+        }
+    }
+}
+
+fn music_text(
+    frame: &mut Framebuffer,
+    mut x: usize,
+    y: usize,
+    text: &[u8],
+    service: &mut dyn FnMut(),
+) {
+    for chunk in text.chunks(2) {
+        x = frame.text(x, y, chunk, 1, true);
+        service();
+    }
+}
+
+fn standalone_music(
+    frame: &mut Framebuffer,
+    ui: &Ui,
+    browser: &super::music::Browser,
+    name: &str,
+    service: &mut dyn FnMut(),
+) {
     let music = &ui.music;
     if browser.now_playing {
         let title: &[u8] = match music.now {
@@ -612,14 +649,19 @@ fn standalone_music(frame: &mut Framebuffer, ui: &Ui, browser: &super::music::Br
             Some(Transport::Failed) => b"AUDIO ERROR",
             _ => b"READY",
         };
-        header(frame, title);
+        music_text(frame, MARGIN, 0, title, service);
+        frame.bytes[8 * STRIDE..9 * STRIDE].fill(0xff);
         frame.right_text(0, b"VOL");
+        service();
         let (stem, _) = standalone_track_label(name);
-        label(frame, MARGIN, 12, stem, 20);
+        music_label(frame, MARGIN, 12, stem, 20, service);
         if let Some((elapsed, duration)) = browser.progress {
             let width = RIGHT - MARGIN;
             let filled = u64::from(elapsed) * (width - 2) as u64 / u64::from(duration);
-            frame.fill(MARGIN, 20, width, 4, true);
+            for row in 20..24 {
+                frame.fill(MARGIN, row, width, 1, true);
+                service();
+            }
             frame.fill(
                 MARGIN + 1 + filled as usize,
                 21,
@@ -628,6 +670,7 @@ fn standalone_music(frame: &mut Framebuffer, ui: &Ui, browser: &super::music::Br
                 false,
             );
         }
+        service();
         if browser.volume_ms != 0 {
             let mut buffer = [0; 3];
             let x = frame.text(MARGIN, FOOTER_Y, b"VOL ", 1, true);
@@ -640,13 +683,21 @@ fn standalone_music(frame: &mut Framebuffer, ui: &Ui, browser: &super::music::Br
             );
             frame.text(x, FOOTER_Y, b"%", 1, true);
         } else {
-            frame.text(MARGIN, FOOTER_Y, b"CLICK BROWSE", 1, true);
+            music_text(frame, MARGIN, FOOTER_Y, b"CLICK BROWSE", service);
         }
-        frame.right_text(FOOTER_Y, b"HOLD STOP");
+        music_text(
+            frame,
+            RIGHT - text_width(b"HOLD STOP", 1),
+            FOOTER_Y,
+            b"HOLD STOP",
+            service,
+        );
         return;
     }
-    header(frame, b"LIBRARY");
+    music_text(frame, MARGIN, 0, b"LIBRARY", service);
+    frame.bytes[8 * STRIDE..9 * STRIDE].fill(0xff);
     frame.right_text(0, b"SCROLL");
+    service();
     if browser.root {
         let option = super::LibraryView::ALL
             .get(browser.root_index)
@@ -672,10 +723,16 @@ fn standalone_music(frame: &mut Framebuffer, ui: &Ui, browser: &super::music::Br
         } else {
             standalone_track_label(name)
         };
-        label(frame, MARGIN, 12, stem, 20);
-        label(frame, MARGIN, FOOTER_Y, ext, 6);
+        music_label(frame, MARGIN, 12, stem, 20, service);
+        music_label(frame, MARGIN, FOOTER_Y, ext, 6, service);
     }
-    frame.right_text(FOOTER_Y, b"HOLD BACK");
+    music_text(
+        frame,
+        RIGHT - text_width(b"HOLD BACK", 1),
+        FOOTER_Y,
+        b"HOLD BACK",
+        service,
+    );
 }
 
 fn card_message(directory: Directory) -> &'static [u8] {
@@ -699,6 +756,16 @@ fn standalone_track_label(name: &str) -> (&str, &str) {
 }
 
 fn label(frame: &mut Framebuffer, x: usize, y: usize, text: &str, limit: usize) {
+    music_label(frame, x, y, text, limit, &mut || {});
+}
+fn music_label(
+    frame: &mut Framebuffer,
+    x: usize,
+    y: usize,
+    text: &str,
+    limit: usize,
+    service: &mut dyn FnMut(),
+) {
     let mut chars = text.chars();
     let mut bytes = [b' '; 20];
     for byte in bytes.iter_mut().take(limit) {
@@ -712,7 +779,7 @@ fn label(frame: &mut Framebuffer, x: usize, y: usize, text: &str, limit: usize) 
     if chars.next().is_some() {
         bytes[limit - 3..limit].fill(b'.');
     }
-    frame.text(x, y, &bytes[..limit], 1, true);
+    music_text(frame, x, y, &bytes[..limit], service);
 }
 
 fn tone(frame: &mut Framebuffer, ui: &Ui) {

@@ -47,6 +47,13 @@ mod tools;
 ))]
 #[path = "menu/media.rs"]
 mod media;
+#[cfg(all(
+    target_os = "none",
+    feature = "live-menu",
+    not(feature = "legacy-menu")
+))]
+#[path = "menu/pcm.rs"]
+mod pcm;
 
 #[cfg(all(
     target_os = "none",
@@ -683,6 +690,90 @@ mod target {
         }
 
         #[cfg(feature = "live-menu")]
+        #[inline(never)]
+        fn run_music(&mut self) {
+            use echolab::ui::Transport;
+            let t = &mut self.menu.tools;
+            if self.loader_at_us.is_some() || !t.ready {
+                return;
+            }
+            let Some(pcm) = t.slot.prepared(&mut t.ui, self.menu.now_us) else {
+                return;
+            };
+            t.slot.running = true;
+            t.stop = false;
+            let mut next = 0;
+            let mut controls = 0;
+            let mut stopping = false;
+            let mut refresh = 0;
+            let (fault, timed) = ack::play_music(|active| {
+                let now = self.menu.now_us;
+                self.menu.advance_clock();
+                if active {
+                    let mut p = pcm.borrow_mut();
+                    p.active = true;
+                    if p.pump() {
+                        p.active = false;
+                        return true;
+                    }
+                    if p.sent < next && !p.paused && !stopping {
+                        return false;
+                    }
+                    next = p.sent + 8;
+                }
+                self.poll_usb();
+                if now >= controls {
+                    controls = now + 1000;
+                    self.menu.poll();
+                }
+                let t = &mut self.menu.tools;
+                if !active {
+                    return self.loader_at_us.is_some()
+                        || t.stop
+                        || t.ui.music_playing_index().is_none();
+                }
+                {
+                    let mut p = pcm.borrow_mut();
+                    p.controls(
+                        t.ui.music_volume(),
+                        !stopping && t.ui.transport() == Some(Transport::Paused),
+                    );
+                    p.pump();
+                    t.slot.stats[0] = p.sent;
+                    t.slot.stats[2] = p.min_words;
+                }
+                if !stopping
+                    && (self.menu.dirty || now >= refresh)
+                    && t.ui.music_playing_index().is_some()
+                {
+                    refresh = now + 500_000;
+                    t.ui.set_music_progress(t.slot.stats[0] / 48, t.slot.stats[1] / 48);
+                    t.ui.render_music_serviced(&mut self.frame, t.slot.title(&t.ui), || {
+                        pcm.borrow_mut().pump();
+                    });
+                    self.revision = self.revision.wrapping_add(1);
+                    self.menu.dirty = false;
+                }
+                if !stopping && (self.loader_at_us.is_some() || t.stop || !t.slot.refill(&t.ui)) {
+                    stopping = true;
+                    pcm.borrow_mut().drain();
+                }
+                false
+            });
+            let t = &mut self.menu.tools;
+            let mut p = pcm.borrow_mut();
+            p.active = false;
+            t.slot.stats[0] = p.sent;
+            t.slot.stats[5] = u32::from(fault);
+            t.slot.stats[6] = u32::from(p.error);
+            t.slot.stats[7] = u32::from(timed);
+            t.ready &= fault == 0 && p.error == 0;
+            t.slot.finish(&mut t.ui, !t.ready);
+            self.menu.dirty = true;
+            self.menu.advance_clock();
+        }
+
+        #[cfg(feature = "live-menu")]
         fn check_usb_stop(&mut self) {
             const GOTGCTL: *const u32 = 0x6008_0000usize as *const u32;
             const GINTSTS: *const u32 = 0x6008_0014usize as *const u32;
@@ -773,9 +864,23 @@ mod target {
                     return reply;
                 }
                 #[cfg(feature = "live-menu")]
+                if request[..2] == [1, 18] && request[4..].iter().all(|&b| b == 0) {
+                    let mut reply = *request;
+                    reply[1] = 0x92;
+                    reply[4..8].copy_from_slice(b"PCM1");
+                    for (chunk, value) in reply[8..]
+                        .chunks_exact_mut(4)
+                        .zip(self.menu.tools.slot.stats)
+                    {
+                        chunk.copy_from_slice(&value.to_le_bytes());
+                    }
+                    return reply;
+                }
+                #[cfg(feature = "live-menu")]
                 if request[..2] == [1, 17]
                     && request[4..].iter().all(|&b| b == 0)
                     && !self.menu.tools.active
+                    && !self.menu.tools.slot.running
                 {
                     let mut reply = super::media::status(request);
                     for (chunk, v) in reply[44..60]
@@ -1117,6 +1222,7 @@ mod target {
                 } else if dev.proof.passed() {
                     dev.menu.dirty |= t.slot.poll(&mut t.ui, dev.menu.now_us);
                 }
+                dev.run_music();
                 dev.run_tool();
             }
             #[cfg(all(feature = "live-sustain", not(feature = "live-amp")))]

@@ -7,16 +7,19 @@ pub struct Folders {
     page: Folder,
     work: DirectoryWork,
     visible: bool,
+    pub request: Option<MusicCommand>,
 }
 impl Folders {
     pub const EMPTY: Self = Self {
         page: Folder::EMPTY,
         work: DirectoryWork::EMPTY,
         visible: false,
+        request: None,
     };
 
     pub fn reset(&mut self, ui: &mut Ui, status: Directory) {
         self.visible = false;
+        self.request = None;
         self.page.path = FolderPath::ROOT;
         self.rewind();
         ui.set_card_status(status);
@@ -34,9 +37,16 @@ impl Folders {
             path.place.list,
         );
     }
+    pub fn entry(&self, index: usize) -> Option<Entry> {
+        self.page.source(index)
+    }
     pub fn title(&self, ui: &Ui) -> &str {
         if self.visible {
-            self.page.title(ui.music_index())
+            self.page.title(if ui.music_now_playing() {
+                ui.music_playing_index().unwrap_or(0)
+            } else {
+                ui.music_index()
+            })
         } else {
             ""
         }
@@ -44,12 +54,13 @@ impl Folders {
     pub fn input(&mut self, ui: &mut Ui, event: Event) -> Service {
         let old = ui.music_index();
         let awake = !ui.asleep();
+        let browsing = !ui.music_now_playing();
         ui.input(event);
         if !awake {
             return Service::Idle;
         }
         let f = &mut self.page;
-        if self.visible && !ui.music_now_playing() {
+        if self.visible && browsing && !ui.music_now_playing() {
             if event == Event::Back && f.path.depth == 0 {
                 self.visible = false;
             }
@@ -110,7 +121,7 @@ impl Folders {
                 self.rewind();
                 self.publish(ui);
             }
-            Some(MusicCommand::Start(_)) => ui.music_status(Transport::Failed),
+            Some(cmd) => self.request = Some(cmd),
             _ => {}
         }
         Service::Idle
