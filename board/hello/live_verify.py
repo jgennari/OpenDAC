@@ -137,6 +137,10 @@ class Controller:
     def setup(self, packet):
         check(not self.rx and not self.rx_words, "new SETUP with pending RX data")
         check(self.setup_ready(), "EP0 not armed for SETUP")
+        self.queue_setup(packet)
+
+    def queue_setup(self, packet):
+        # Slave-mode SETUP reception ignores the OUT enable and NAK state.
         self.registers[DOEPCTL0] = self.read(DOEPCTL0) & ~(EPENA | STALL)
         self.registers[DIEPCTL0] = self.read(DIEPCTL0) & ~STALL
         self.rx.extend(((SETUP_DATA, packet), (SETUP_DONE, b"")))

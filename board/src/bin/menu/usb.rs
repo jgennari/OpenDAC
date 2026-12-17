@@ -88,6 +88,7 @@ const RX_SETUP: u32 = 6;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
     Setup,
+    SetupPending,
     DataIn,
     DataInTerminator,
     StatusOut,
@@ -238,16 +239,9 @@ impl Usb {
         } else {
             12
         };
-        // When SD service spans multiple USB frames, an IN completion
-        // and the following SETUP may both be pending. Re-arm EP0 before
-        // consuming a new request. Do not touch an interrupted SETUP.
-        #[cfg(feature = "live-menu")]
-        if matches!(self.phase, Phase::DataIn | Phase::StatusIn) {
-            self.in_complete();
-        }
         for _ in 0..budget {
             if read(GINTSTS) & RX_READY == 0 {
-                self.in_complete();
+                self.advance_after_rx();
                 break;
             }
             if self.receive() {
@@ -313,7 +307,7 @@ impl Usb {
             // Only ReportReceived on entry can yield true.
             self.receive();
         } else {
-            self.in_complete();
+            self.advance_after_rx();
         }
     }
     fn receive(&mut self) -> bool {
@@ -349,7 +343,7 @@ impl Usb {
                 match self.phase {
                     Phase::ReportReceived => return true,
                     Phase::BadReport => self.stall(),
-                    Phase::StatusOut => self.arm_setup(),
+                    Phase::StatusOut => self.phase = Phase::SetupPending,
                     _ => {}
                 }
             }
@@ -486,8 +480,14 @@ impl Usb {
         true
     }
 
-    fn in_complete(&mut self) {
+    fn advance_after_rx(&mut self) {
+        // SETUP can arrive with OUT disabled and NAKs both directions.
+        // Drain queued SETUP before clearing that NAK for an older transfer.
         if self.setup.is_some() {
+            return;
+        }
+        if self.phase == Phase::SetupPending {
+            self.arm_setup();
             return;
         }
         let flags = read(DIEPINT0);

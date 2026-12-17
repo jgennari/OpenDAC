@@ -20,7 +20,7 @@ from live_sd_verify import (
     FAT_LBA, MASKED_REGS, ROOT_LBA, WAV_LBA, SdBoard, fixture, wait_frame,
 )
 from live_tools_verify import ToolRegisters
-from live_verify import Live, PAGE, TOP, load_image
+from live_verify import CNAK, DOEPCTL0, DOEPTSIZ0, EPENA, Live, PAGE, TOP, load_image
 from phase5_verify import Frame
 from tx_verify import FIFO, I2S, TXDR
 from wake_verify import CODEC_MUX, UC_ARM_REG_PC, check
@@ -147,6 +147,52 @@ def verify_pcm(words, first):
     return frames
 
 
+def verify_report_order(board):
+    usb = board.usb
+
+    def out_armed(length):
+        return usb.read(DOEPCTL0) & EPENA and usb.read(DOEPTSIZ0) & 0x7F == length
+
+    for status_in, delay_ticks in ((True, 2), (False, 8)):
+        if status_in:
+            usb.setup(struct.pack("<BBHHH", 0x21, 10, 0, 0, 0))  # SET_IDLE
+        else:
+            usb.setup(struct.pack("<BBHHH", 0xA1, 1, 0x0300, 0, 64))  # GET_REPORT
+        board.wait(usb.in_ready, "preceding transfer IN packet")
+        usb.take_in()
+        if not status_in:
+            board.wait(lambda: out_armed(0), "preceding GET_REPORT status OUT arm")
+            usb.out(b"")
+
+        # The host proceeds once the status handshake is on the wire. The
+        # previous completion and the new SETUP can both await CPU service.
+        usb.queue_setup(struct.pack("<BBHHH", 0x21, 9, 0x0300, 0, 64))
+        setup_done = usb.rx.pop()
+        usb.trace.clear()
+        board.wait(lambda: not usb.rx and not usb.rx_words, "pipelined SETUP data")
+        deadline = board.ticks + delay_ticks
+        board.wait(lambda: board.ticks >= deadline, "delayed SETUP completion")
+        check(not any(int(offset, 16) == DOEPCTL0 and int(value, 16) & CNAK
+                      for offset, value in usb.trace),
+              f"stale status {'IN' if status_in else 'OUT'} reopened EP0 before SETUP done")
+        usb.rx.append(setup_done)
+        board.wait(lambda: out_armed(64), "pipelined SET_REPORT data arm")
+
+        sequence = bytes((delay_ticks, 0x52))
+        usb.out((b"\x01\x01" + sequence).ljust(64, b"\0"))
+        out_done = usb.rx.pop()
+        board.wait(lambda: not usb.rx and not usb.rx_words, "SET_REPORT data with delayed completion")
+        deadline = board.ticks + delay_ticks
+        board.wait(lambda: board.ticks >= deadline, "delayed SET_REPORT completion")
+        check(not usb.in_ready(), "SET_REPORT status IN before OUT completion")
+        usb.rx.append(out_done)
+        board.wait(usb.in_ready, "pipelined SET_REPORT status IN")
+        check(usb.take_in() == b"", "SET_REPORT expected a status ZLP")
+        board.wait(usb.setup_ready, "SET_REPORT ready for GET_REPORT")
+        reply = board.control(0xA1, 1, 0x0300, length=64)
+        check(reply[:4] == b"\x01\x81" + sequence, "pipelined SET_REPORT reply sequence")
+
+
 def verify(image):
     board = WavBoard(image)
     board.wait(lambda: board.menu_started, "muted boot", steps=1, instructions=16_000_000)
@@ -176,6 +222,7 @@ def verify(image):
                "first nonzero WAV PCM", steps=12000, instructions=8192)
     model = board.playback
     check(not model.done and model.active, "playback ended before Back could stop it")
+    verify_report_order(board)
     live.input(BACK)
     board.wait(lambda: model.done, "codec and TX teardown after Back",
                steps=50000, instructions=8192)
