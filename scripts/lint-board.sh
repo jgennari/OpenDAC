@@ -8,7 +8,7 @@ cargo clippy --locked --release --target thumbv7m-none-eabi \
     -p echolab-board --bin menu --no-default-features --features rocker,legacy-menu -- -D warnings
 cargo clippy --locked --release --target thumbv7m-none-eabi \
     -p echolab-board --bin menu --features probe -- -D warnings
-for feature in live-rx live-stream live-bench live-64 live-bench64 live-buffer64 live-matrix64 live-edit64; do
+for feature in live-rx live-stream live-bench live-64 live-bench64 live-buffer64 live-matrix64 live-edit64 live-dma64; do
     cargo clippy --locked --release --target thumbv7m-none-eabi \
         -p echolab-board --bin menu --features "$feature" -- -D warnings
 done

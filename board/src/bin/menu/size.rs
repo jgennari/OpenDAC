@@ -77,6 +77,10 @@ pub fn run() -> Proof {
     if code != CODE {
         return Proof([hash, code, 0]);
     }
+    // DMA ownership is unknown on this path. Leave all scratch untouched.
+    if cfg!(feature = "live-dma64") {
+        return Proof([hash, code, 0]);
+    }
     let base = (&raw mut __scratch).cast::<u32>();
     let mut ram = SEED;
     // SAFETY: exclusive boot-time ownership of the aligned 16 KiB above

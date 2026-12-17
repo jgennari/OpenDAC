@@ -39,7 +39,7 @@ fn main() {
             }
             if bin == "menu" && live_menu {
                 println!("cargo:rustc-link-arg-bin=menu=--defsym=LIVE_MENU=1");
-                if std::env::var_os("CARGO_FEATURE_LIVE_64").is_some() {
+                if std::env::var_os("CARGO_FEATURE_LIVE_WIDE").is_some() {
                     println!("cargo:rustc-link-arg-bin=menu=--defsym=LIVE_64=1");
                 }
             }

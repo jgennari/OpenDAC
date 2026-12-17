@@ -2,7 +2,7 @@ use echolab::live::{
     Command, FRAME_LEN, PAGE_LEN, REPORT_LEN, Reply, Report, framebuffer, reply, request,
 };
 use echolab::ui::{Event, Framebuffer};
-use std::time::Duration;
+use std::{fmt::Write, time::Duration};
 
 mod bench;
 pub(in crate::live) mod hardware_test;
@@ -55,6 +55,60 @@ impl SizeReport {
             r#"{{"checksum":{},"code":{},"ram":{}}}"#,
             self.checksum, self.code, self.ram
         )
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct DmaSnapshot {
+    pages: [[u32; 13]; 3],
+}
+
+impl DmaSnapshot {
+    pub(super) fn json(&self) -> String {
+        const FIELDS: [&str; 29] = [
+            "gate1",
+            "gate7",
+            "gate8",
+            "reset0",
+            "reset1",
+            "iser",
+            "ispr",
+            "iabr",
+            "icsr",
+            "dmacr",
+            "intcr",
+            "intsr",
+            "xfer",
+            "cfg",
+            "chen",
+            "raw_tfr",
+            "raw_block",
+            "raw_src",
+            "raw_dst",
+            "raw_err",
+            "mask_tfr",
+            "mask_block",
+            "mask_src",
+            "mask_dst",
+            "mask_err",
+            "status",
+            "iser1",
+            "ispr1",
+            "iabr1",
+        ];
+        let mut json = String::from("{");
+        for (index, (field, value)) in FIELDS
+            .into_iter()
+            .zip(self.pages.iter().flatten())
+            .enumerate()
+        {
+            if index != 0 {
+                json.push(',');
+            }
+            write!(json, r#""{field}":{value}"#).unwrap();
+        }
+        json.push('}');
+        json
     }
 }
 
@@ -128,6 +182,36 @@ impl<T: Transport> Session<T> {
                 })
             },
         )
+    }
+
+    pub(super) fn dma_snapshot(&mut self) -> Result<DmaSnapshot, &'static str> {
+        let mut pages = [[0; 13]; 3];
+        for (page, words) in (0u8..3).zip(&mut pages) {
+            *words = self.exchange_report(
+                |seq| {
+                    let mut report = [0; REPORT_LEN];
+                    let [lo, hi] = seq.to_le_bytes();
+                    report[..5].copy_from_slice(&[1, 16, lo, hi, page]);
+                    report
+                },
+                |report, seq| {
+                    let [lo, hi] = seq.to_le_bytes();
+                    if report[..4] != [1, 0x90, lo, hi]
+                        || &report[4..8] != b"DMA1"
+                        || report[8..12] != u32::from(page).to_le_bytes()
+                        || (page == 2 && report[24..].iter().any(|&byte| byte != 0))
+                    {
+                        return None;
+                    }
+                    let mut values = [0; 13];
+                    for (value, bytes) in values.iter_mut().zip(report[12..].chunks_exact(4)) {
+                        *value = u32::from_le_bytes(bytes.try_into().unwrap());
+                    }
+                    Some(values)
+                },
+            )?;
+        }
+        Ok(DmaSnapshot { pages })
     }
 
     fn exchange_report<R>(

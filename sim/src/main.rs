@@ -917,10 +917,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .collect::<Result<Vec<_>, _>>()?;
         return Ok(bench_cli::run(&args)?);
     }
-    const LIVE_COMMANDS: &str = "--live-log | --live-loader | --live-health | --live-wake | --live-size | --live-muted-test | --live-muted-stop | --live-rail-once | --live-rail-status | --live-amp-once | --live-amp-status | --live-tone-once | --live-tone-status";
+    const LIVE_COMMANDS: &str = "--live-log | --live-loader | --live-health | --live-wake | --live-size | --live-dma | --live-muted-test | --live-muted-stop | --live-rail-once | --live-rail-status | --live-amp-once | --live-amp-status | --live-tone-once | --live-tone-status";
     if let Some(
         mode @ ("--live-log" | "--live-loader" | "--live-health" | "--live-wake" | "--live-size"
-        | "--live-muted-test" | "--live-muted-stop" | "--live-rail-once"
+        | "--live-dma" | "--live-muted-test" | "--live-muted-stop" | "--live-rail-once"
         | "--live-rail-status" | "--live-amp-once" | "--live-amp-status"
         | "--live-tone-once" | "--live-tone-status"),
     ) = mode.as_deref().and_then(|mode| mode.to_str())
@@ -932,6 +932,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--live-health" => live::health(),
             "--live-wake" => live::wake(),
             "--live-size" => live::size(),
+            "--live-dma" => live::dma_snapshot(),
             "--live-muted-test" => live::muted_check(false),
             "--live-muted-stop" => live::muted_check(true),
             "--live-rail-once" => live::hardware_test(live::HardwareTest::Rail, true),

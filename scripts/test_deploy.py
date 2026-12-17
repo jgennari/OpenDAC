@@ -131,5 +131,31 @@ class Deployment(unittest.TestCase):
             d.transition(first, {"loader"}, timeout=0)
 
 
+class Handoff(unittest.TestCase):
+    def test_skipped_registers_are_not_activity(self):
+        for gate7, gate8, reset0, reset1 in [(0x2000, 4, 0, 0), (0, 0, 16, 1)]:
+            data = dict(gate7=gate7, gate8=gate8, reset0=reset0, reset1=reset1,
+                        iser=0, ispr=0, iabr=0, iser1=0, ispr1=0, iabr1=0,
+                        chen=0xffffffff, xfer=0xffffffff)
+            self.assertEqual(d.handoff_findings(data),
+                             ["DMAC1 gated or reset", "I2S1 gated or reset"])
+
+    def test_channel_and_irq_evidence(self):
+        from collections import defaultdict
+        data = defaultdict(int, iser=1, ispr1=2, dmacr=16, intcr=32)
+        self.assertEqual(d.handoff_findings(data), [])
+        data.update(iser=64, ispr1=1, mask_err=32, chen=4, dmacr=256)
+        self.assertEqual(d.handoff_findings(data),
+                         ["DMAC1 IRQ iser", "I2S1 IRQ ispr", "DMAC1 chen=0x4",
+                          "DMAC1 mask_err=0x20", "I2S1 dmacr=0x100"])
+
+    def test_probe_never_accepts_scratch_proof_from_another_profile(self):
+        with patch("deploy.run") as run:
+            run.return_value.stdout = d.json.dumps(dict(checksum=0x8DB6112E, code=0x2D144975, ram=0))
+            d.check_size(scratch=False)
+            with self.assertRaises(RuntimeError):
+                d.check_size()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,5 @@
 use super::HardwareTest;
-use super::protocol::{Health, Session, SizeReport, Transport, hardware_test};
+use super::protocol::{DmaSnapshot, Health, Session, SizeReport, Transport, hardware_test};
 use echolab::bench::wire::{Request, Status};
 use echolab::live::{
     FLAG_AUDIO_AVAILABLE, FLAG_OLED_HEALTHY, REPORT_LEN, Report, USB_MANUFACTURER, USB_PID,
@@ -88,6 +88,10 @@ pub(super) fn wake() -> Result<[u8; 6], &'static str> {
 
 pub(super) fn size() -> Result<SizeReport, &'static str> {
     Session::new(open()?, 1).size()
+}
+
+pub(super) fn dma_snapshot() -> Result<DmaSnapshot, &'static str> {
+    Session::new(open()?, 1).dma_snapshot()
 }
 
 pub(super) fn bench_session() -> impl FnMut(Request) -> Result<Status, String> {

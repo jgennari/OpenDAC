@@ -7,6 +7,7 @@ struct Fake {
     revision: Cell<u32>,
     response: Cell<Report>,
     fixed_response: Option<Report>,
+    dma_responses: Option<[Report; 3]>,
     stale: Cell<Option<Report>>,
     fail_read: Cell<bool>,
     reads: Cell<usize>,
@@ -27,6 +28,7 @@ impl Default for Fake {
             revision: Cell::new(42),
             response: Cell::new([0; echolab::live::REPORT_LEN]),
             fixed_response: None,
+            dma_responses: None,
             stale: Cell::new(None),
             fail_read: Cell::new(false),
             reads: Cell::new(0),
@@ -47,6 +49,11 @@ impl Transport for &Fake {
         self.requests.borrow_mut().push(*report);
         if let Some(response) = self.fixed_response {
             self.response.set(response);
+            return Ok(());
+        }
+        if let Some(responses) = self.dma_responses {
+            self.response
+                .set(responses[self.requests.borrow().len() - 1]);
             return Ok(());
         }
         let seq = u16::from_le_bytes([report[2], report[3]]);
@@ -138,6 +145,97 @@ fn live_size_rejects_invalid_header_magic_and_padding_without_resending() {
             "accepted invalid byte at offset {offset}"
         );
         assert_eq!(device.requests.borrow().len(), 1);
+    }
+}
+
+fn dma_replies(sequence: u16) -> [Report; 3] {
+    let mut page0 = [0; REPORT_LEN];
+    let [lo, hi] = sequence.to_le_bytes();
+    page0[..8].copy_from_slice(&[1, 0x90, lo, hi, b'D', b'M', b'A', b'1']);
+    for (bytes, word) in page0[12..].chunks_exact_mut(4).zip(1u32..=13) {
+        bytes.copy_from_slice(&word.to_le_bytes());
+    }
+
+    let mut page1 = [0; REPORT_LEN];
+    let [lo, hi] = sequence.wrapping_add(1).to_le_bytes();
+    page1[..12].copy_from_slice(&[1, 0x90, lo, hi, b'D', b'M', b'A', b'1', 1, 0, 0, 0]);
+    for (bytes, word) in page1[12..].chunks_exact_mut(4).zip(14u32..=26) {
+        bytes.copy_from_slice(&word.to_le_bytes());
+    }
+    page1[12..16].copy_from_slice(&0x12345678u32.to_le_bytes());
+    page1[60..64].copy_from_slice(&u32::MAX.to_le_bytes());
+    let mut page2 = [0; REPORT_LEN];
+    let [lo, hi] = sequence.wrapping_add(2).to_le_bytes();
+    page2[..12].copy_from_slice(&[1, 0x90, lo, hi, b'D', b'M', b'A', b'1', 2, 0, 0, 0]);
+    for (bytes, word) in page2[12..24].chunks_exact_mut(4).zip(27u32..=29) {
+        bytes.copy_from_slice(&word.to_le_bytes());
+    }
+    [page0, page1, page2]
+}
+
+#[test]
+fn live_dma_requests_all_pages_and_prints_ordered_unsigned_fields() {
+    let device = Fake {
+        dma_responses: Some(dma_replies(u16::MAX)),
+        ..Fake::default()
+    };
+    let mut session = Session::new(&device, u16::MAX);
+    assert_eq!(
+        session.dma_snapshot().unwrap().json(),
+        concat!(
+            r#"{"gate1":1,"gate7":2,"gate8":3,"reset0":4,"reset1":5,"iser":6,"ispr":7,"iabr":8,"icsr":9,"#,
+            r#""dmacr":10,"intcr":11,"intsr":12,"xfer":13,"cfg":305419896,"chen":15,"raw_tfr":16,"#,
+            r#""raw_block":17,"raw_src":18,"raw_dst":19,"raw_err":20,"mask_tfr":21,"mask_block":22,"#,
+            r#""mask_src":23,"mask_dst":24,"mask_err":25,"status":4294967295,"#,
+            r#""iser1":27,"ispr1":28,"iabr1":29}"#,
+        )
+    );
+    let mut expected = [[0; REPORT_LEN]; 3];
+    expected[0][..5].copy_from_slice(&[1, 16, 0xff, 0xff, 0]);
+    expected[1][..5].copy_from_slice(&[1, 16, 0, 0, 1]);
+    expected[2][..5].copy_from_slice(&[1, 16, 1, 0, 2]);
+    assert_eq!(*device.requests.borrow(), expected);
+    assert_eq!(device.reads.get(), 3);
+    assert_eq!(session.next_sequence(), 2);
+}
+
+#[test]
+fn live_dma_rejects_invalid_headers_on_every_page_without_resending() {
+    for page in 0..3 {
+        for offset in 0..12 {
+            let mut replies = dma_replies(0x1234);
+            replies[page][offset] ^= 1;
+            let device = Fake {
+                dma_responses: Some(replies),
+                ..Fake::default()
+            };
+            assert_eq!(
+                Session::new(&device, 0x1234).dma_snapshot(),
+                Err("EchoLab Live sent an invalid USB reply"),
+                "accepted invalid byte at page {page}, offset {offset}"
+            );
+            assert_eq!(device.requests.borrow().len(), page + 1);
+            assert_eq!(device.reads.get(), page + 3);
+        }
+    }
+}
+
+#[test]
+fn live_dma_rejects_nonzero_reserved_words_on_page_two() {
+    for offset in (24..REPORT_LEN).step_by(4) {
+        let mut replies = dma_replies(1);
+        replies[2][offset + 3] = 0x80;
+        let device = Fake {
+            dma_responses: Some(replies),
+            ..Fake::default()
+        };
+        assert_eq!(
+            Session::new(&device, 1).dma_snapshot(),
+            Err("EchoLab Live sent an invalid USB reply"),
+            "accepted nonzero reserved word at offset {offset}"
+        );
+        assert_eq!(device.requests.borrow().len(), 3);
+        assert_eq!(device.reads.get(), 5);
     }
 }
 

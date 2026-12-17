@@ -76,6 +76,19 @@ pub(crate) fn size() -> Result<(), Box<dyn std::error::Error>> {
     Err("Live Device size reports are available on macOS".into())
 }
 
+pub(crate) fn dma_snapshot() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::io::Write;
+
+        let json = worker::dma_snapshot()?.json();
+        writeln!(std::io::stdout().lock(), "{json}")?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    Err("Live Device DMA snapshots are available on macOS".into())
+}
+
 pub(crate) fn muted_check(stop: bool) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
     {

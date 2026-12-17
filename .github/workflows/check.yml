@@ -50,6 +50,7 @@ jobs:
           PYTHON=target/ci-venv/bin/python ./scripts/live-size.sh --buffer
           PYTHON=target/ci-venv/bin/python ./scripts/live-size.sh --matrix
           PYTHON=target/ci-venv/bin/python ./scripts/live-size.sh --edit
+          PYTHON=target/ci-venv/bin/python ./scripts/live-size.sh --dma
           PYTHON=target/ci-venv/bin/python ./scripts/rocker.sh
           PYTHON=target/ci-venv/bin/python ./scripts/probe.sh
           PYTHON=target/ci-venv/bin/python ./scripts/pcm.sh

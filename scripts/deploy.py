@@ -148,7 +148,10 @@ def deploy(b, mode, stock, new):
     else:
         raise RuntimeError("Still in Loader after two resets")
     require_device(device)
-    info = check_startup(bench_screen=mode in ("install-bench", "install-bench64"))
+    if mode == "install-dma64":
+        info = check_handoff(device)
+    else:
+        info = check_startup(bench_screen=mode in ("install-bench", "install-bench64"))
     if mode in ("install-64", "install-bench64", "install-buffer64", "install-matrix64", "install-edit64"):
         require_device(device)
         info["rx64"] = check_size()
@@ -164,11 +167,53 @@ def deploy(b, mode, stock, new):
 BENCH_READY = 0x994E8564
 
 
-def check_size():
+def check_size(*, scratch=True):
     proof = json.loads(run(SIM, "--live-size", timeout=10, stdout=subprocess.PIPE, text=True).stdout)
-    if proof != dict(checksum=0x8DB6112E, code=0x2D144975, ram=0x1D843DC5):
+    if proof != dict(checksum=0x8DB6112E, code=0x2D144975, ram=0x1D843DC5 if scratch else 0):
         raise RuntimeError(f"64 KiB startup proof failed: {proof}")
     return proof
+
+
+def handoff_findings(data):
+    """Flag inherited state for review. A quiet sample never grants ownership."""
+    findings = []
+    for block, bit, suffix in (("DMAC1", 6, ""), ("I2S1", 0, "1")):
+        for field in ("iser", "ispr", "iabr"):
+            if data[field + suffix] & (1 << bit):
+                findings.append(f"{block} IRQ {field}")
+    if data["gate7"] & 0x2000 or data["reset1"] & 1:
+        findings.append("DMAC1 gated or reset")
+    else:
+        for key in ("cfg", "chen", "raw_tfr", "raw_block", "raw_src", "raw_dst",
+                    "raw_err", "mask_tfr", "mask_block", "mask_src", "mask_dst",
+                    "mask_err", "status"):
+            if data[key]:
+                findings.append(f"DMAC1 {key}={data[key]:#x}")
+    if data["gate8"] & 4 or data["reset0"] & 16:
+        findings.append("I2S1 gated or reset")
+    else:
+        for key, mask in (("dmacr", 0x01000100), ("intcr", 0x30003),
+                          ("intsr", 0x30003), ("xfer", 7)):
+            if data[key] & mask:
+                findings.append(f"I2S1 {key}={data[key]:#x}")
+    return findings
+
+
+def check_handoff(device):
+    require_device(device)
+    info = health()
+    if info["dac_id"] is not None or info["flags"] & 2 or info["checksum"] != 0xF0E1DF0B:
+        raise RuntimeError("Unexpected handoff monitor startup")
+    require_device(device)
+    info["rx64"] = check_size(scratch=False)
+    for _ in range(2):
+        require_device(device)
+        data = json.loads(run(SIM, "--live-dma", timeout=10, stdout=subprocess.PIPE, text=True).stdout)
+        if data != info.setdefault("handoff", data):
+            raise RuntimeError("Handoff report changed between reads")
+    require_device(device)
+    info["review"] = handoff_findings(data)
+    return info
 
 
 def verify_large(candidate, elf):
@@ -233,7 +278,7 @@ def main():
                                  "check-gain", "install-gain", "check-observe", "install-observe",
                                  "check-stage", "install-stage", "test-observe",
                                  "check-rail", "install-rail", "check-amp", "install-amp",
-                                 "check-64", "install-64", "check-bench64", "install-bench64", "check-buffer64", "install-buffer64", "check-matrix64", "install-matrix64", "check-edit64", "install-edit64",
+                                 "check-64", "install-64", "check-bench64", "install-bench64", "check-buffer64", "install-buffer64", "check-matrix64", "install-matrix64", "check-edit64", "install-edit64", "check-dma64", "install-dma64",
                                  "check-tone", "install-tone", "check-bench", "install-bench"])
     mode = parser.parse_args().mode
     OUT.mkdir(exist_ok=True)
@@ -255,7 +300,7 @@ def main():
         b.image(backup / "slot-26624.bin", b.STOCK_SHA)
         run("cargo", "build", "--locked", "--offline", "-p", "echolab-sim",
             "--target-dir", TARGET)
-        large = mode in ("check-64", "install-64", "check-bench64", "install-bench64", "check-buffer64", "install-buffer64", "check-matrix64", "install-matrix64", "check-edit64", "install-edit64")
+        large = mode in ("check-64", "install-64", "check-bench64", "install-bench64", "check-buffer64", "install-buffer64", "check-matrix64", "install-matrix64", "check-edit64", "install-edit64", "check-dma64", "install-dma64")
         if large:
             profile = mode.split("-", 1)[1]
             variant = "live-" + profile

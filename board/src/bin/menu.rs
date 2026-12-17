@@ -8,14 +8,19 @@ compile_error!("select only one buffered source");
 compile_error!("buffer qualification requires muted baseline only");
 
 #[cfg(all(
-    feature = "live-64",
+    feature = "live-wide",
     any(feature = "legacy-menu", feature = "live-stock")
 ))]
 compile_error!("64 KiB requires a native Live image");
 
-#[cfg(all(target_os = "none", feature = "live-64"))]
+#[cfg(all(target_os = "none", feature = "live-wide"))]
 #[path = "menu/size.rs"]
 mod size;
+#[cfg(all(feature = "live-dma64", feature = "live-rx"))]
+compile_error!("DMA handoff requires a profile without audio startup");
+#[cfg(all(target_os = "none", feature = "live-dma64"))]
+#[path = "menu/handoff.rs"]
+mod handoff;
 #[cfg(all(
     any(target_os = "none", not(feature = "probe")),
     any(not(feature = "live-bench"), feature = "legacy-menu")
@@ -538,8 +543,10 @@ mod target {
 
     #[cfg(not(feature = "legacy-menu"))]
     struct LiveMenu {
-        #[cfg(feature = "live-64")]
+        #[cfg(feature = "live-wide")]
         proof: size::Proof,
+        #[cfg(feature = "live-dma64")]
+        handoff: handoff::Handoff,
         #[cfg(feature = "live-buffer64")]
         stats: ack::buffered::Stats,
         #[cfg(feature = "live-matrix64")]
@@ -797,8 +804,12 @@ mod target {
                 self.usb.configured()
             };
             self.usb.poll(|request| {
-                #[cfg(feature = "live-64")]
+                #[cfg(feature = "live-wide")]
                 if let Some(reply) = self.proof.reply(request) {
+                    return reply;
+                }
+                #[cfg(feature = "live-dma64")]
+                if let Some(reply) = self.handoff.reply(request) {
                     return reply;
                 }
                 #[cfg(feature = "live-edit64")]
@@ -1035,6 +1046,8 @@ mod target {
     #[cfg(not(feature = "legacy-menu"))]
     #[cfg_attr(any(feature = "live-buffer64", feature = "live-bench"), inline(never))]
     fn initialize() -> LiveMenu {
+        #[cfg(feature = "live-dma64")]
+        let handoff = handoff::Handoff::capture();
         #[cfg(feature = "live-stock")]
         let (frame, dac_id) = if stock::run() {
             ack::rxproof()
@@ -1045,16 +1058,18 @@ mod target {
         let (frame, dac_id) = ack::rxproof();
         #[cfg(feature = "live-sustain")]
         let ready = dac_id.is_some() && frame == Framebuffer::rx_status([0; 4]);
-        #[cfg(feature = "live-64")]
+        #[cfg(feature = "live-wide")]
         let proof = size::run();
         #[cfg(all(
-            feature = "live-64",
+            feature = "live-wide",
             any(feature = "live-bench", feature = "live-buffer64")
         ))]
         let ready = ready && proof.passed();
         let dev = LiveMenu {
-            #[cfg(feature = "live-64")]
+            #[cfg(feature = "live-wide")]
             proof,
+            #[cfg(feature = "live-dma64")]
+            handoff,
             #[cfg(feature = "live-buffer64")]
             stats: Default::default(),
             #[cfg(feature = "live-matrix64")]
