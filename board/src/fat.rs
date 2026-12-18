@@ -356,8 +356,16 @@ impl<D: BlockDevice> OwnedFat32<D> {
         &mut self,
         cursor: &mut DirectoryCursor,
     ) -> Result<DirectoryStep, Error<D::Error>> {
+        cursor.names.len = 0;
+        self.poll_slots(&mut cursor.slots, Some(&mut cursor.names))
+    }
+
+    fn poll_slots(
+        &mut self,
+        cursor: &mut DirectorySlots,
+        mut names: Option<&mut DirectoryNames>,
+    ) -> Result<DirectoryStep, Error<D::Error>> {
         self.check_media()?;
-        cursor.name_len = 0;
         if cursor.done {
             return Ok(DirectoryStep::End);
         }
@@ -385,7 +393,7 @@ impl<D: BlockDevice> OwnedFat32<D> {
             if cursor.hare == Some(next) {
                 return Err(Error::Cycle);
             }
-            if cursor.slots == MAX_DIRECTORY_SLOTS {
+            if cursor.slots_seen == MAX_DIRECTORY_SLOTS {
                 return Err(Error::DirectoryTooLarge);
             }
             cursor.hare_links = 0;
@@ -398,12 +406,12 @@ impl<D: BlockDevice> OwnedFat32<D> {
         loop {
             let slot = &data[cursor.index..][..32];
             cursor.index += 32;
-            cursor.slots += 1;
+            cursor.slots_seen += 1;
             if cursor.index == 512 {
                 cursor.index = 0;
                 cursor.sector += 1;
             }
-            let entry = cursor.consume(slot);
+            let entry = cursor.consume(slot, names.as_deref_mut());
             if cursor.done {
                 return Ok(DirectoryStep::End);
             }
@@ -419,13 +427,15 @@ impl<D: BlockDevice> OwnedFat32<D> {
 
     fn lookup(&mut self, parent: u32, component: &str) -> Result<Entry, Error<D::Error>> {
         let name = ShortName::parse(component).ok_or(Error::InvalidName)?;
-        let mut dir = self.directory(parent)?;
-        while let Some(entry) = dir.next_entry()? {
+        let mut found = None;
+        self.visit_short_entries(parent, |entry| {
             if entry.name == name {
-                return Ok(entry);
+                found = Some(entry);
+                return Ok(false);
             }
-        }
-        Err(Error::NotFound)
+            Ok(true)
+        })?;
+        found.ok_or(Error::NotFound)
     }
 
     fn resolve_dir(&mut self, path: &str) -> Result<u32, Error<D::Error>> {
@@ -440,6 +450,36 @@ impl<D: BlockDevice> OwnedFat32<D> {
             }
         }
         Ok(parent)
+    }
+
+    /// List aliases without allocating long-name storage for callers that use only 8.3 names.
+    pub(crate) fn visit_short_dir(
+        &mut self,
+        path: &str,
+        visit: impl FnMut(Entry) -> Result<bool, Error<D::Error>>,
+    ) -> Result<(), Error<D::Error>> {
+        let parent = self.resolve_dir(path.strip_prefix('/').unwrap_or(path))?;
+        self.visit_short_entries(parent, visit)
+    }
+
+    fn visit_short_entries(
+        &mut self,
+        parent: u32,
+        mut visit: impl FnMut(Entry) -> Result<bool, Error<D::Error>>,
+    ) -> Result<(), Error<D::Error>> {
+        self.validate(parent, None)?;
+        let mut cursor = DirectorySlots::new(parent, false);
+        loop {
+            match self.poll_slots(&mut cursor, None)? {
+                DirectoryStep::Entry(entry) => {
+                    if !visit(entry)? {
+                        return Ok(());
+                    }
+                }
+                DirectoryStep::Pending => {}
+                DirectoryStep::End => return Ok(()),
+            }
+        }
     }
 
     /// List the root ("" or "/") or a slash-separated 8.3 directory path.
@@ -627,16 +667,24 @@ pub enum DirectoryStep {
 
 /// A disk-order cursor. Retain it across pages and discard it on remount.
 pub struct DirectoryCursor {
+    slots: DirectorySlots,
+    names: DirectoryNames,
+}
+
+struct DirectorySlots {
     cluster: u32,
     hare: Option<u32>,
     hare_links: u8,
-    slots: u32,
+    slots_seen: u32,
     sector: u32,
     index: usize,
     done: bool,
+}
+
+struct DirectoryNames {
     long: long_name::LongName,
-    name: [u8; long_name::MAX_UTF8_BYTES],
-    name_len: usize,
+    bytes: [u8; long_name::MAX_UTF8_BYTES],
+    len: usize,
 }
 
 /// Resumption position immediately after an emitted entry, when there is
@@ -665,65 +713,88 @@ impl DirectoryPosition {
 impl DirectoryCursor {
     fn new(first: u32, check_chain: bool) -> Self {
         Self {
-            cluster: first,
-            hare: check_chain.then_some(first),
-            hare_links: 0,
-            slots: 0,
-            sector: 0,
-            index: 0,
-            done: false,
-            long: long_name::LongName::new(),
-            name: [0; long_name::MAX_UTF8_BYTES],
-            name_len: 0,
+            slots: DirectorySlots::new(first, check_chain),
+            names: DirectoryNames {
+                long: long_name::LongName::new(),
+                bytes: [0; long_name::MAX_UTF8_BYTES],
+                len: 0,
+            },
         }
     }
 
     pub(crate) fn position(&self) -> DirectoryPosition {
         DirectoryPosition {
-            cluster: self.cluster,
-            hare: self.hare,
-            slots: self.slots,
-            sector: self.sector,
-            index: self.index as u16,
-            hare_links: self.hare_links,
+            cluster: self.slots.cluster,
+            hare: self.slots.hare,
+            slots: self.slots.slots_seen,
+            sector: self.slots.sector,
+            index: self.slots.index as u16,
+            hare_links: self.slots.hare_links,
         }
     }
 
     pub(crate) fn resume(&mut self, position: DirectoryPosition) {
-        self.cluster = position.cluster;
-        self.hare = position.hare;
-        self.slots = position.slots;
-        self.sector = position.sector;
-        self.index = usize::from(position.index);
-        self.hare_links = position.hare_links;
-        self.long.clear();
-        self.done = false;
-        self.name_len = 0;
+        self.slots = DirectorySlots {
+            cluster: position.cluster,
+            hare: position.hare,
+            slots_seen: position.slots,
+            sector: position.sector,
+            index: usize::from(position.index),
+            hare_links: position.hare_links,
+            done: false,
+        };
+        self.names.long.clear();
+        self.names.len = 0;
     }
 
     /// Complete validated long name of the entry returned by the last poll.
     pub fn long_name(&self) -> Option<&str> {
-        (self.name_len != 0).then(|| core::str::from_utf8(&self.name[..self.name_len]).unwrap())
+        self.names.text()
+    }
+}
+
+impl DirectoryNames {
+    fn text(&self) -> Option<&str> {
+        (self.len != 0).then(|| core::str::from_utf8(&self.bytes[..self.len]).unwrap())
+    }
+}
+
+impl DirectorySlots {
+    fn new(first: u32, check_chain: bool) -> Self {
+        Self {
+            cluster: first,
+            hare: check_chain.then_some(first),
+            hare_links: 0,
+            slots_seen: 0,
+            sector: 0,
+            index: 0,
+            done: false,
+        }
     }
 
-    fn consume(&mut self, slot: &[u8]) -> Option<Entry> {
+    fn consume(&mut self, slot: &[u8], names: Option<&mut DirectoryNames>) -> Option<Entry> {
         if slot[0] == 0 {
             self.done = true;
         } else if slot[0] != 0xe5 {
             if slot[11] == 0x0f {
-                self.long.push(slot);
+                if let Some(names) = names {
+                    names.long.push(slot);
+                }
                 return None;
             }
             if slot[11] & 0xc8 == 0
                 && let Some(name) = ShortName::from_disk(&slot[..11])
             {
-                self.name_len = self.long.finish(&slot[..11], &mut self.name);
                 let mut display_name = [0; DISPLAY_NAME_BYTES];
-                let display_len = self.long_name().map_or(0, |name| {
-                    let len = name.floor_char_boundary(DISPLAY_NAME_BYTES);
-                    display_name[..len].copy_from_slice(&name.as_bytes()[..len]);
-                    len as u8
-                });
+                let mut display_len = 0;
+                if let Some(names) = names {
+                    names.len = names.long.finish(&slot[..11], &mut names.bytes);
+                    if let Some(text) = names.text() {
+                        let len = text.floor_char_boundary(DISPLAY_NAME_BYTES);
+                        display_name[..len].copy_from_slice(&text.as_bytes()[..len]);
+                        display_len = len as u8;
+                    }
+                }
                 return Some(Entry {
                     name,
                     attributes: slot[11],
@@ -734,7 +805,9 @@ impl DirectoryCursor {
                 });
             }
         }
-        self.long.clear();
+        if let Some(names) = names {
+            names.long.clear();
+        }
         None
     }
 }
@@ -1140,8 +1213,16 @@ mod tests {
                 malformed[2] = 0xff;
             }
             let mut cursor = DirectoryCursor::new(ROOT, true);
-            assert!(cursor.consume(&malformed).is_none());
-            let entry = cursor.consume(&short).unwrap();
+            assert!(
+                cursor
+                    .slots
+                    .consume(&malformed, Some(&mut cursor.names))
+                    .is_none()
+            );
+            let entry = cursor
+                .slots
+                .consume(&short, Some(&mut cursor.names))
+                .unwrap();
             assert_eq!(entry.name.as_bytes(), alias);
             assert_eq!(entry.long_name(), None);
         }

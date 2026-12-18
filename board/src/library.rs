@@ -104,11 +104,11 @@ impl Library {
         &mut self,
         volume: &mut Fat32<'_, D>,
     ) -> Result<Directory, fat::Error<D::Error>> {
-        let mut dir = volume.read_dir(core::str::from_utf8(&self.path[..self.end]).unwrap())?;
+        let path = core::str::from_utf8(&self.path[..self.end]).unwrap();
         let mut folders = 0;
-        while let Some(entry) = dir.next_entry()? {
+        volume.visit_short_dir(path, |entry| {
             if !entry.is_dir() && &entry.name.as_bytes()[8..] != b"WAV" {
-                continue;
+                return Ok(true);
             }
             if self.len == MAX_ENTRIES {
                 return Err(fat::Error::DirectoryTooLarge);
@@ -119,7 +119,8 @@ impl Library {
                 folders += 1;
             }
             self.len += 1;
-        }
+            Ok(true)
+        })?;
         self.names[..folders].sort_unstable();
         self.names[folders..self.len].sort_unstable();
         Ok(Directory::Loaded {
