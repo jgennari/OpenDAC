@@ -190,9 +190,8 @@ async function smoke(page, url, errors) {
             return after && differentOled(before, after) && after;
         }, errors);
     };
-    // The browser starts with Music highlighted on Home. Move to Sine Tone
-    // and enter it through the visible wheel hitbox.
-    const home = await rendered();
+    // Wait for startup without assuming the OLED is above the fold.
+    await page.locator('#music-folder:enabled').waitFor();
     const startup = await page.evaluate(() => ({
         scroll: window.scrollY,
         focused: document.activeElement === document.querySelector('#echolab'),
@@ -203,6 +202,7 @@ async function smoke(page, url, errors) {
     await page.locator('.jump').click();
     assert.ok(await canvas.evaluate(element => element === document.activeElement),
         'Try the simulator should focus the panel for keyboard controls');
+    const home = await rendered();
     console.log('PASS: WebAssembly instantiated and rendered a nonblank OLED');
     await page.keyboard.press('ArrowDown');
     const highlighted = await changed(home, 'the Home highlight to move');
@@ -248,7 +248,8 @@ try {
     const url = `http://127.0.0.1:${server.address().port}${mount}`;
     for (const scenario of [smoke, (page, url) => smokeLive(page, url, panelGeometry)]) {
         const page = await browser.newPage({
-            viewport: { width: 1280, height: 720 },
+            // Exercise the initial header with the OLED below the viewport.
+            viewport: { width: 1280, height: scenario === smoke ? 560 : 720 },
             deviceScaleFactor: 1,
         });
         page.setDefaultTimeout(timeout);
