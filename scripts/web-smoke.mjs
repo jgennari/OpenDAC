@@ -192,8 +192,17 @@ async function smoke(page, url, errors) {
     };
     // The browser starts with Music highlighted on Home. Move to Sine Tone
     // and enter it through the visible wheel hitbox.
-    await canvas.focus();
     const home = await rendered();
+    const startup = await page.evaluate(() => ({
+        scroll: window.scrollY,
+        focused: document.activeElement === document.querySelector('#echolab'),
+        headerVisible: document.querySelector('.site-header').getBoundingClientRect().top >= 0,
+    }));
+    assert.deepEqual(startup, { scroll: 0, focused: false, headerVisible: true },
+        'Loading the simulator must leave the header visible without taking focus');
+    await page.locator('.jump').click();
+    assert.ok(await canvas.evaluate(element => element === document.activeElement),
+        'Try the simulator should focus the panel for keyboard controls');
     console.log('PASS: WebAssembly instantiated and rendered a nonblank OLED');
     await page.keyboard.press('ArrowDown');
     const highlighted = await changed(home, 'the Home highlight to move');

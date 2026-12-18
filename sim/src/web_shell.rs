@@ -19,6 +19,9 @@ pub(super) fn window_attributes() -> WindowAttributes {
         .and_then(|element| element.dyn_into::<HtmlCanvasElement>().ok())
         .expect("OpenDAC canvas");
     Window::default_attributes()
+        // Focusing the canvas during startup scrolls the header offscreen in Safari.
+        // Let the visitor focus it by pointer, keyboard or the simulator link.
+        .with_active(false)
         .with_canvas(Some(canvas))
         .with_prevent_default(false)
 }
