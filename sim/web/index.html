@@ -3,20 +3,90 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>EchoLab</title>
+  <meta name="description" content="OpenDAC is an independent, experimental firmware project for the FiiO SNOWSKY Echo Nano. Explore its audio tools in the browser simulator.">
+  <meta name="theme-color" content="#f5f3ee">
+  <meta name="referrer" content="no-referrer">
+  <title>OpenDAC — Pocket audio firmware</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231b2025'/%3E%3Cpath d='M7 17h4l3-7 4 12 3-5h4' fill='none' stroke='%23ff9b7e' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./style.css">
 </head>
-<body>
-  <main>
-    <div class="toolbar">
-      <button id="music-folder" type="button" disabled>Choose music folder</button>
-      <output id="live-status" aria-live="polite"></output>
-      <output id="startup-status" aria-live="polite">Loading EchoLab…</output>
-    </div>
-    <canvas id="echolab" tabindex="0" aria-label="EchoLab simulator">
-      This simulator requires a browser with canvas support.
-    </canvas>
+<body id="top">
+  <a class="skip-link" href="#echolab">Skip to simulator</a>
+  <header class="site-header wrap">
+    <a class="wordmark" href="#top">
+      <span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+      OpenDAC
+    </a>
+    <nav aria-label="Main navigation">
+      <a href="#simulator">Simulator</a>
+      <a href="#audio-tools">Audio tools</a>
+    </nav>
+  </header>
+
+  <main class="wrap">
+    <section class="intro" aria-labelledby="page-title">
+      <h1 id="page-title">Pocket audio.<br> <span>Open firmware.</span></h1>
+      <div class="intro-copy">
+        <p>OpenDAC is an independent, experimental firmware project for the FiiO SNOWSKY Echo Nano.</p>
+        <a class="jump" href="#echolab">Try the simulator <span aria-hidden="true">↓</span></a>
+      </div>
+    </section>
+
+    <section id="simulator" aria-labelledby="simulator-title">
+      <div class="instrument">
+        <div class="toolbar">
+          <h2 id="simulator-title">Browser simulator</h2>
+          <div class="toolbar-controls">
+            <output id="live-status" aria-live="polite"></output>
+            <output id="startup-status" aria-live="polite">Starting simulator…</output>
+            <button id="music-folder" type="button" disabled>Choose music folder</button>
+          </div>
+        </div>
+        <noscript><p class="noscript">Enable JavaScript to run the simulator.</p></noscript>
+        <canvas id="echolab" width="1120" height="516" tabindex="0" aria-label="OpenDAC simulator" aria-describedby="simulator-help">
+          The simulator requires browser support for canvas.
+        </canvas>
+      </div>
+      <div class="simulator-help">
+        <p id="simulator-help">Tap or click the wheel to select, drag to turn, and hold to go back.</p>
+        <details>
+          <summary>Keyboard controls</summary>
+          <dl class="key-list">
+            <div><dt>Turn</dt><dd><kbd>Arrow keys</kbd></dd></div>
+            <div><dt>Select</dt><dd><kbd>Enter</kbd></dd></div>
+            <div><dt>Back</dt><dd><kbd>Esc</kbd></dd></div>
+            <div><dt>Previous / next</dt><dd><kbd>[</kbd> <kbd>]</kbd></dd></div>
+            <div><dt>Play / stop</dt><dd><kbd>Space</kbd></dd></div>
+            <div><dt>Rotate</dt><dd><kbd>R</kbd></dd></div>
+          </dl>
+          <p>Focus the simulator before using its keyboard controls.</p>
+        </details>
+      </div>
+    </section>
+
+    <section id="audio-tools" class="audio-tools" aria-labelledby="audio-tools-title">
+      <h2 id="audio-tools-title">Explore the audio tools</h2>
+      <div class="features">
+        <article>
+          <h3>Generate a tone</h3>
+          <p>Turn the wheel one step from Music and select Sine Tone. Set your volume low, then press Play. Turn the wheel again to change the pitch.</p>
+        </article>
+        <article>
+          <h3>Check your channels</h3>
+          <p>Open Stereo Check to hear each side on its own or compare both channels. Bench Test runs through a 30-second sequence of signals.</p>
+        </article>
+        <article>
+          <h3>Play your music</h3>
+          <p>Choose a music folder, then open Music to browse it. The simulator reads the files you select in your browser without uploading them.</p>
+        </article>
+      </div>
+    </section>
   </main>
+
+  <footer class="site-footer wrap">
+    <p><strong>OpenDAC</strong> <span>Independent of FiiO and SNOWSKY.</span></p>
+    <a href="https://github.com/jgennari/EchoLab">Source on GitHub <span aria-hidden="true">↗</span></a>
+  </footer>
   <script type="module" src="./app.js"></script>
 </body>
 </html>
