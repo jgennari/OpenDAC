@@ -81,7 +81,10 @@ export async function smokeLive(page, url, panelGeometry) {
     await page.waitForFunction(() => !document.querySelector('#music-folder').disabled);
     const statusIs = (expected) => page.waitForFunction(
       (text) => document.querySelector('#live-status').textContent.includes(text), expected
-    );
+    ).catch(async (error) => {
+      const actual = await page.locator('#live-status').textContent();
+      throw new Error(`Expected "${expected}", got "${actual}"`, { cause: error });
+    });
     const clickScene = async (x, y) => {
       const panel = await panelGeometry(canvas);
       await page.mouse.click(panel.x + x * panel.scale, panel.y + y * panel.scale);

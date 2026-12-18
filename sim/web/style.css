@@ -46,7 +46,7 @@ a:hover {
   padding: 0.55rem 0.85rem;
   border-radius: 0.3rem;
   background: white;
-  transform: translateY(-200%);
+  transform: translateY(calc(-100% - 2rem));
 }
 
 .skip-link:focus {
@@ -133,7 +133,7 @@ a:hover {
   font-size: clamp(2.8rem, 7.05vw, 6.35rem);
   font-weight: 750;
   line-height: 0.99;
-  letter-spacing: -0.072em;
+  letter-spacing: -0.045em;
   text-wrap: balance;
 }
 
@@ -367,4 +367,11 @@ kbd {
   .toolbar-controls {
     flex-basis: 100%;
   }
+}
+
+.audio-tools > p {
+  margin-top: 1.5rem;
+  border-left: 2px solid var(--accent);
+  padding-inline-start: 0.8rem;
+  font-size: 0.9rem;
 }

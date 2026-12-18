@@ -1,4 +1,4 @@
-# EchoLab test signals
+# OpenDAC test signals
 
 The [simulator](../sim/README.md) starts silent. **Set the Mac output volume low before pressing Play.** Digital levels do not establish an acoustic listening level. The owner confirmed Echo Nano HW 1.0.0 and SW 1.6.0 on the [About screen](standalone.md). These measurements describe generated PCM only. No Nano audio hardware was used.
 

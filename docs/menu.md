@@ -1,6 +1,6 @@
 # Silent board menu
 
-The [menu binary](../board/src/bin/menu.rs) boots into the shared EchoLab home screen, reads the wheel and [ADC rocker](adc.md#corrected-menu-on-hardware), and serves Live Device over USB HID. It continues polling after the screen goes dark and remains usable over USB if the OLED is absent or fails. The normal board menu is silent and has no storage service or normal shutdown. The first interactive build ran on the same Nano as [hello](hello.md). Recovery after an arbitrary failed boot remains unverified.
+The [menu binary](../board/src/bin/menu.rs) boots into the shared OpenDAC home screen, reads the wheel and [ADC rocker](adc.md#corrected-menu-on-hardware), and serves Live Device over USB HID. It continues polling after the screen goes dark and remains usable over USB if the OLED is absent or fails. The normal board menu is silent and has no storage service or normal shutdown. The first interactive build ran on the same Nano as [hello](hello.md). Recovery after an arbitrary failed boot remains unverified.
 
 See the [automated macOS deployment loop](deploy.md) for build, restore, Loader return and health checks.
 
@@ -32,9 +32,9 @@ rustup target add thumbv7m-none-eabi
 PYTHON=target/board-venv/bin/python ./scripts/menu.sh
 ```
 
-Live Device enumerates as **EchoLab Live** with VID:PID `1209:0001`. This is the shared, non-unique test PID for private bench use. Obtain an assigned PID before manufacturing, selling or redistributing the firmware. [pid.codes test PID](https://pid.codes/1209/0001/)
+Live Device enumerates as **OpenDAC Live** (earlier builds use **EchoLab Live**) with VID:PID `1209:0001`. This is the shared, non-unique test PID for private bench use. Obtain an assigned PID before manufacturing, selling or redistributing the firmware. [pid.codes test PID](https://pid.codes/1209/0001/)
 
-On macOS, connect a Nano running the candidate with a USB data cable. Choose **EchoLab Nano** from the simulator’s upper-left target menu or run `cargo run --locked -p echolab-sim -- --live`. The window mirrors the Nano framebuffer and sends wheel and button events. Choose **Simulator** to return to the simulator. A headless Nano can use Live Device with no physical OLED attached.
+On macOS, connect a Nano running the candidate with a USB data cable. Choose **OpenDAC Nano** from the simulator’s upper-left target menu or run `cargo run --locked -p echolab-sim -- --live`. The window mirrors the Nano framebuffer and sends wheel and button events. Choose **Simulator** to return to the simulator. A headless Nano can use Live Device with no physical OLED attached.
 
 Close the Live Device window before running either command.
 
@@ -103,7 +103,7 @@ The candidate reads one GPIO2 external port snapshot per poll. It relies on inhe
 | .5 high | Wheel press | Short release selects. Holding for a nominal 550 ms goes back once. Rotation during a press consumes the click. |
 | .1 low | Possible side Play key | Release sends Play. This can wake a blank screen. Playback requests have no audio backend. |
 
-Logical gestures are EchoLab choices. The side Play assignment and the precise hold threshold still need confirmation. A logical Back cannot override a hardware power hold. Each key must first appear released continuously for a nominal 10 ms, so a boot press cannot select on release. The decoder then debounces both edges for 10 ms. The wheel works independently of this startup gate.
+Logical gestures are OpenDAC choices. The side Play assignment and the precise hold threshold still need confirmation. A logical Back cannot override a hardware power hold. Each key must first appear released continuously for a nominal 10 ms, so a boot press cannot select on release. The decoder then debounces both edges for 10 ms. The wheel works independently of this startup gate.
 
 ## Timing and display
 
