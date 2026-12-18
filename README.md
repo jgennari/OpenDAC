@@ -122,7 +122,7 @@ The [legacy menu verifier](docs/menu.md#reproduce-offline) turns a virtual wheel
 
 The [playback test](board/README.md#from-the-menu-to-the-audio-buffer) follows a fragmented WAV from a simulated SD card to the stereo output buffers. The [input tests](docs/adc.md) cover the rocker and Play button with audio disabled.
 
-The GitHub Actions checks use Rust 1.96.0 and are configured to retain successful desktop packages with SHA-256 checksums and a static web artifact for 14 days. The version-tag workflow packages desktop simulators for GitHub Releases after checks pass. Firmware packaging is separately gated, and GitHub Pages deployment is manual. See [release and Pages workflows](docs/releases.md), [Actions checks](https://github.com/jgennari/EchoLab/actions/workflows/check.yml) and [GitHub Releases](https://github.com/jgennari/EchoLab/releases).
+The GitHub Actions checks use Rust 1.96.0 and are configured to retain successful desktop packages with SHA-256 checksums and a static web artifact for 14 days. The version-tag workflow packages desktop simulators for GitHub Releases after checks pass. Firmware packaging is separately gated, and GitHub Pages deployment is manual. See [release and Pages workflows](docs/releases.md), [Actions checks](https://github.com/jgennari/OpenDAC/actions/workflows/check.yml) and [GitHub Releases](https://github.com/jgennari/OpenDAC/releases).
 
 The captures above use the original diagnostic menu order. Use `--diagnostics` before `--snapshot` or `--oled` when running the legacy action sequences from `scripts/readme.sh`.
 

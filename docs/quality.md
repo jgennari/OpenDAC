@@ -25,7 +25,7 @@ Python measures the recovery and image unit suites, including synthetic verifier
 
 Run `./scripts/check.sh` for host formatting, Clippy, workspace tests, embedded library builds and OLED smoke checks. Run `./scripts/lint-board.sh` for release-mode Cortex-M3 binaries and the optional rocker menu. Use the [board instructions](../board/README.md) for instruction-level emulation. All three paths run in the regular GitHub checks.
 
-[Run coverage on GitHub](https://github.com/jgennari/EchoLab/actions/workflows/coverage.yml) when reviewing substantial changes. Choose **Run workflow** and open the job summary or download the coverage artifact. The manual job keeps instrumentation and tool installation out of the release path.
+[Run coverage on GitHub](https://github.com/jgennari/OpenDAC/actions/workflows/coverage.yml) when reviewing substantial changes. Choose **Run workflow** and open the job summary or download the coverage artifact. The manual job keeps instrumentation and tool installation out of the release path.
 
 For the same report on a Mac, use the repository root and the default Cargo target directory.
 
