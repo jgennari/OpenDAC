@@ -1,18 +1,20 @@
-# EchoLab
+# OpenDAC
 
 **A pocket audio lab for the FiiO SNOWSKY Echo Nano, written in Rust.**
 
-[![EchoLab running on macOS with the Nano’s red wheel on the left and the logarithmic sweep selected](docs/simulator.png)](sim/README.md)
+[![OpenDAC running on macOS with the Nano’s red wheel on the left and the logarithmic sweep selected](docs/simulator.png)](sim/README.md)
 
 [Firmware roadmap](ROADMAP.md) · [Audio tools](docs/bench.md) · [Try the simulator](#try-the-simulator) · [Explore the signals](docs/audio.md) · [See the hardware results](#on-the-nano) · [Build and test](#build-and-test)
 
-EchoLab started with a small frustration. The Nano has a lovely click wheel, but clicking it mostly turns the player on and off. What if a click opened the highlighted tool, a hold took you back, and the screen stayed on while you worked?
+OpenDAC started with a small frustration. The Nano has a lovely click wheel, but clicking it mostly turns the player on and off. What if a click opened the highlighted tool, a hold took you back, and the screen stayed on while you worked?
 
 That interaction now runs on a real Nano. The browser and native desktop simulator share the Rust menu, OLED renderer and signal generators. Play music, tune a tone by ear or run a 30-second Bench Test without a Nano.
 
 ## Try the simulator
 
 ### Browser
+
+[Launch OpenDAC](https://opendac.io/) or build locally. See the [rename and hosting notes](docs/opendac.md) for compatibility with earlier EchoLab builds.
 
 From the repository root, use Rust through [rustup](https://rustup.rs/), Bash and Python 3 to build and serve the static WebAssembly app.
 
@@ -53,7 +55,7 @@ The native app starts silently in **Music → Library**, with **Folders** select
 
 ```sh
 ./scripts/mac-app.sh
-open target/release/EchoLab.app
+open target/release/OpenDAC.app
 ```
 
 ```sh
@@ -66,7 +68,7 @@ Local WAV export and headless commands require the native build. Headless WAV ex
 
 ## Live Device
 
-Connect a bench Nano running the EchoLab menu firmware with a USB data cable. In the upper-left **Target** menu, choose **EchoLab Nano** to mirror the Nano’s 128 × 32 framebuffer and control it with the panel or keyboard. Choose **Simulator** to return to local mode. The mirror also works with the Nano’s OLED disconnected. In the browser, use a WebHID-capable browser on localhost or HTTPS and grant access in the device chooser. Press Play on an audio tool to start output and Play again or Back to stop. Keep headphones and speakers disconnected from the Nano pending electrical qualification. [Live bench controls](docs/bench.md#local-controls-and-live)
+Connect a bench Nano running the OpenDAC menu firmware with a USB data cable. In the upper-left **Target** menu, choose **OpenDAC Nano** to mirror the Nano’s 128 × 32 framebuffer and control it with the panel or keyboard. Choose **Simulator** to return to local mode. The mirror also works with the Nano’s OLED disconnected. In the browser, use a WebHID-capable browser on localhost or HTTPS and grant access in the device chooser. Press Play on an audio tool to start output and Play again or Back to stop. Keep headphones and speakers disconnected from the Nano pending electrical qualification. [Live bench controls](docs/bench.md#local-controls-and-live)
 
 Live Device uses the shared USB test ID `1209:0001` for private bench use. Loader controls and standalone USB commands require the native build. To launch the native app in Live mode, run the following. [pid.codes test PID](https://pid.codes/1209/0001/)
 
@@ -74,7 +76,7 @@ Live Device uses the shared USB test ID `1209:0001` for private bench use. Loade
 cargo run --locked -p echolab-sim -- --live
 ```
 
-To reboot the connected Nano over USB, click **Boot to Loader** and then **Confirm Loader**. This works with the OLED disconnected and leaves both firmware slots unchanged. The window waits for EchoLab Live to return.
+To reboot the connected Nano over USB, click **Boot to Loader** and then **Confirm Loader**. This works with the OLED disconnected and leaves both firmware slots unchanged. The window waits for OpenDAC Live to return.
 
 Close the Live Device window before using either standalone command.
 

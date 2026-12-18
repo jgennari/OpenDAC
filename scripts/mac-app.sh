@@ -13,7 +13,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <plist version="1.0"><dict>
   <key>CFBundleExecutable</key><string>echolab-sim</string>
   <key>CFBundleName</key><string>OpenDAC</string>
-  <key>CFBundleIdentifier</key><string>dev.opendac.sim</string>
+  <key>CFBundleIdentifier</key><string>io.opendac.sim</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>CFBundlePackageType</key><string>APPL</string>

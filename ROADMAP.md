@@ -1,6 +1,6 @@
-# EchoLab firmware roadmap
+# OpenDAC firmware roadmap
 
-**Goal.** Make the Echo Nano HW 1.0.0 a standalone music player first. Power on into Home, open Music, find a track and play it without a Mac or a full-card scan. Keep signal and measurement tools in the same menu. Both use the same native Rust audio engine and support EchoLab Live.
+**Goal.** Make the Echo Nano HW 1.0.0 a standalone music player first. Power on into Home, open Music, find a track and play it without a Mac or a full-card scan. Keep signal and measurement tools in the same menu. Both use the same native Rust audio engine and support OpenDAC Live.
 
 **Current priority — one firmware for daily development.** The [64 KiB Home menu](docs/bench.md#direct-playback) is installed on HW 1.0.0 with Music first. See [Phase 5 evidence](docs/phase5.md) for the current size and hardware results. Play starts the selected signal tool directly. The owner confirmed [wheel controls and output](docs/bench.md#owner-confirmation-before-the-64-kib-trial) on an earlier build. The [headless buffered sine trial](docs/stream.md#nano-digital-measurements) passed six muted runs under Live load. The [shared Bench waveform matrix](docs/stream.md#muted-bench-waveform-matrix) passed 12 further muted runs. Six [muted edit and pause runs](docs/stream.md#muted-live-edits-and-pause) passed. Three [USB Loader handoff captures](docs/dma-audit.md#usb-loader-handoff) showed no active DMA channels. Verify scratch visibility and safe channel release before any backend change. The owner confirmed the OLED is broken. Defer all physical OLED checks until replacement hardware is available. Use an unloaded scope for output qualification. Play now starts a signal directly.
 

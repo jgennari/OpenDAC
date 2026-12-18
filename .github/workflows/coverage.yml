@@ -1,4 +1,4 @@
-name: EchoLab coverage
+name: OpenDAC coverage
 on: workflow_dispatch
 permissions:
   contents: read
@@ -31,7 +31,7 @@ jobs:
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: EchoLab-coverage
+          name: OpenDAC-coverage
           path: |
             target/coverage/host.lcov
             target/coverage-report.txt

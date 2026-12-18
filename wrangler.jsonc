@@ -1,0 +1,8 @@
+{
+  "name": "opendac",
+  "compatibility_date": "2026-01-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "routes": [{ "pattern": "opendac.io", "custom_domain": true }],
+  "assets": { "directory": "./target/opendac-public" }
+}

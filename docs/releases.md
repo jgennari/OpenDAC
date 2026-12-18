@@ -1,10 +1,10 @@
-# EchoLab releases
+# OpenDAC releases
 
 A push of a `vMAJOR.MINOR.PATCH` tag starts the [release workflow](../.github/workflows/release.yml). It runs the same embedded, desktop, and browser checks as branch and pull request CI. The release job verifies the checksums before creating a GitHub Release for the existing tag. Protect version tags against changes and restrict who can create them.
 
 | Asset | Format | Runtime requirements |
 | --- | --- | --- |
-| macOS ARM64 | ZIP with `EchoLab.app` | Apple Silicon. Ad-hoc signed and without Apple notarization. |
+| macOS ARM64 | ZIP with `OpenDAC.app` | Apple Silicon. Ad-hoc signed and without Apple notarization. |
 | Windows x86-64 | ZIP with `echolab-sim.exe` | Windows desktop and WASAPI for playback. No Authenticode signature. |
 | Linux x86-64 | TAR.GZ with `echolab-sim` | Built on Ubuntu 24.04. Use a compatible glibc, X11 or XWayland, and ALSA. Live Device uses hidraw and needs permission for the device node. |
 | Experimental firmware, if separately approved | ZIP with a raw Cortex-M3 RX binary and warning | Intended for offline inspection. See the firmware section below. |
@@ -13,7 +13,7 @@ Each archive has a matching `.sha256` file. With both in the same directory, run
 
 ## CI downloads and license review
 
-Open a successful CI run and download the simulator archive for your runner or the static `EchoLab-web` artifact. The desktop archives and web build include the bundled Liberation font license. The current tree has no top-level project license or consolidated third-party notices. Before distributing builds, review project and asset provenance, the locked dependencies for the target, and which license texts and notices apply.
+Open a successful CI run and download the simulator archive for your runner or the static `OpenDAC-web` artifact. The desktop archives and web build include the bundled Liberation font license. The current tree has no top-level project license or consolidated third-party notices. Before distributing builds, review project and asset provenance, the locked dependencies for the target, and which license texts and notices apply.
 
 CI builds on GitHub-hosted ARM64 macOS and x86-64 Windows and Ubuntu. On each desktop, the packager runs a headless render as part of packaging. The Mac packaging path also verifies the code signature after extracting the ZIP. CI has no attached device and does not exercise desktop sound output or a hardware connection. On Linux, install `libasound2-dev`, `libudev-dev`, and `pkg-config` for CPAL and the `linux-static-hidraw` hidapi backend.
 
@@ -57,7 +57,7 @@ The web script builds with the lockfile and installs the matching `wasm-bindgen`
 
 1. Open **Settings → Pages** and select **GitHub Actions** as the publishing source.
 2. In **Settings → Environments → github-pages**, restrict deployments to the default branch.
-3. Open **Actions → EchoLab Pages → Run workflow** and select the default branch. The workflow runs BrowserQA and deploys `target/web/` with the Liberation font license. GitHub shows the site URL in the deployment environment. [GitHub Pages publishing source](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
+3. Open **Actions → OpenDAC Pages → Run workflow** and select the default branch. The workflow runs BrowserQA and deploys `target/web/` with the Liberation font license. GitHub shows the site URL in the deployment environment. [GitHub Pages publishing source](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
 
 To use a custom domain, verify ownership through the GitHub account or organization Pages settings, then enter the domain in the repository's **Settings → Pages → Custom domain**. For a subdomain, point its DNS CNAME to `OWNER.github.io` without the repository path. For an apex domain, use the A and AAAA records or an ALIAS/ANAME listed by GitHub for your DNS provider. After DNS and certificate provisioning, enable **Enforce HTTPS**. The Pages setting supplies the domain for this Actions deployment. [GitHub Pages custom domains](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/managing-a-custom-domain-for-your-github-pages-site)
 

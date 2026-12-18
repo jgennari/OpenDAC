@@ -1,4 +1,4 @@
-name: EchoLab release
+name: OpenDAC release
 on:
   push:
     tags: ['v*']
@@ -77,8 +77,8 @@ jobs:
         with:
           name: release-${{ matrix.platform }}
           path: |
-            target/dist/EchoLab-${{ matrix.platform }}-${{ needs.policy.outputs.version }}.${{ matrix.extension }}
-            target/dist/EchoLab-${{ matrix.platform }}-${{ needs.policy.outputs.version }}.${{ matrix.extension }}.sha256
+            target/dist/OpenDAC-${{ matrix.platform }}-${{ needs.policy.outputs.version }}.${{ matrix.extension }}
+            target/dist/OpenDAC-${{ matrix.platform }}-${{ needs.policy.outputs.version }}.${{ matrix.extension }}.sha256
           if-no-files-found: error
 
   firmware:
@@ -104,8 +104,8 @@ jobs:
         with:
           name: release-firmware
           path: |
-            target/dist/EchoLab-firmware-EXPERIMENTAL-rocker-usb-disabled-${{ needs.policy.outputs.version }}.zip
-            target/dist/EchoLab-firmware-EXPERIMENTAL-rocker-usb-disabled-${{ needs.policy.outputs.version }}.zip.sha256
+            target/dist/OpenDAC-firmware-EXPERIMENTAL-rocker-usb-disabled-${{ needs.policy.outputs.version }}.zip
+            target/dist/OpenDAC-firmware-EXPERIMENTAL-rocker-usb-disabled-${{ needs.policy.outputs.version }}.zip.sha256
           if-no-files-found: error
 
   publish:
@@ -135,13 +135,13 @@ jobs:
           set -euo pipefail
           version="$GITHUB_REF_NAME"
           assets=(
-            "EchoLab-macOS-arm64-$version.zip"
-            "EchoLab-Windows-x86_64-$version.zip"
-            "EchoLab-Linux-x86_64-$version.tar.gz"
+            "OpenDAC-macOS-arm64-$version.zip"
+            "OpenDAC-Windows-x86_64-$version.zip"
+            "OpenDAC-Linux-x86_64-$version.tar.gz"
           )
           notes='Simulator builds for macOS ARM64, Windows x86-64, and Linux x86-64. The Mac app is ad-hoc signed and has no Apple notarization.'
           if [[ "$INCLUDE_FIRMWARE" == true ]]; then
-            assets+=("EchoLab-firmware-EXPERIMENTAL-rocker-usb-disabled-$version.zip")
+            assets+=("OpenDAC-firmware-EXPERIMENTAL-rocker-usb-disabled-$version.zip")
             notes+=$'\n\n**Experimental firmware. Keep the raw Cortex-M3 binary off the device. Flashing can leave the player unusable.** The silent rocker menu was checked in an emulator. It has no USB or audio support. The archive includes handling notes.'
           fi
           upload=()
@@ -157,4 +157,4 @@ jobs:
             exit 1
           fi
           gh release create "$version" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "EchoLab $version" --generate-notes --notes "$notes" "${upload[@]}"
+            --title "OpenDAC $version" --generate-notes --notes "$notes" "${upload[@]}"

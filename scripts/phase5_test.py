@@ -183,7 +183,7 @@ class Phase5Test(unittest.TestCase):
                  (RIGHT, artists), (SELECT, library(ARTIST, "WAV"))]
         replay = Replay(steps)
         with self.assertRaisesRegex(VerificationError, "first artist"):
-            Acceptance(Live(replay), 0.02, []).run("card", 1)
+            Acceptance(Live(replay), 0.5, []).run("card", 1)
         self.assertEqual(replay.inputs, len(steps))
 
     def test_native_no_card_frames(self):

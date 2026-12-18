@@ -1,4 +1,4 @@
-name: EchoLab Pages
+name: OpenDAC Pages
 on: workflow_dispatch
 permissions:
   contents: read

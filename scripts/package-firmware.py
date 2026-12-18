@@ -40,7 +40,7 @@ def package(version, dist):
     changes = subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True)
     source = f"{commit} (local changes present)" if changes else commit
     dist.mkdir(parents=True, exist_ok=True)
-    stem = f"EchoLab-firmware-EXPERIMENTAL-rocker-usb-disabled-{version}"
+    stem = f"OpenDAC-firmware-EXPERIMENTAL-rocker-usb-disabled-{version}"
     with tempfile.TemporaryDirectory(prefix=".firmware-", dir=dist) as temp:
         staging = Path(temp)
         build = staging / "build"
