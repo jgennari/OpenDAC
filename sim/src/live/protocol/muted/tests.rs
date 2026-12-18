@@ -156,7 +156,7 @@ fn neither_command_writes_without_a_valid_handshake() {
         };
         assert_eq!(
             device.run(stop),
-            Err("EchoLab Live sent an invalid USB reply".into())
+            Err("OpenDAC Live sent an invalid USB reply".into())
         );
         assert_eq!(*device.requests.borrow(), [diagnostic::request(7)]);
     }

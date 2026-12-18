@@ -1,4 +1,4 @@
-# EchoLab simulator
+# OpenDAC simulator
 
 The native desktop and WebAssembly builds share the Rust menu, 128 × 32 OLED framebuffer, panel and signal generators. Both can run the signal tools and Bench Test without a device.
 
@@ -12,7 +12,7 @@ rustup target add wasm32-unknown-unknown
 python3 -m http.server 8000 --bind 127.0.0.1 --directory target/web
 ```
 
-Open [localhost:8000](http://localhost:8000/). The browser opens silently on Home with **Music** highlighted. Click the simulator to focus it before using keyboard shortcuts. Use **Choose music folder** to load files, then open **Music** to browse. Use a localhost or HTTPS origin in a WebHID-capable browser for Live Device. The native build provides loader controls, standalone USB commands, headless PNG snapshots and local WAV export. [Web build and hosting guide](web/README.md)
+Open [localhost:8000](http://localhost:8000/). The browser opens silently on Home with **Music** highlighted. Click the simulator to focus it before using keyboard shortcuts. Use **Choose music folder** to load files, then open **Music** to browse. Use a localhost or HTTPS origin in a WebHID-capable browser for OpenDAC Live. The native build provides loader controls, standalone USB commands, headless PNG snapshots and local WAV export. [Web build and hosting guide](web/README.md)
 
 ## Native desktop
 
@@ -26,7 +26,7 @@ cargo run --locked -p echolab-sim
 |---|---|
 | macOS | Apple command-line build tools for a source build. The packaged Finder app targets Apple Silicon and is ad-hoc signed without Apple notarization. |
 | Windows | Windows desktop and WASAPI for audio. For the MSVC Rust toolchain, install the Visual Studio C++ build tools and Windows SDK. The workflow targets x86-64 and produces an unsigned executable. |
-| Linux | X11 or XWayland, ALSA for audio and hidraw access for Live Device. For source builds on Debian or Ubuntu, install a C toolchain, `libasound2-dev`, `libudev-dev` and `pkg-config`. The workflow targets x86-64 on Ubuntu 24.04 and its package requires a compatible glibc. |
+| Linux | X11 or XWayland, ALSA for audio and hidraw access for OpenDAC Live. For source builds on Debian or Ubuntu, install a C toolchain, `libasound2-dev`, `libudev-dev` and `pkg-config`. The workflow targets x86-64 on Ubuntu 24.04 and its package requires a compatible glibc. |
 
 The desktop workflows are configured to run tests and headless packaging checks. Desktop audio output and USB device access require separate runtime validation. See the [project guide](../README.md#native-desktop) for building a Finder app and the [release guide](../docs/releases.md) for CI artifacts, tagged packaging, checksums and manual Pages deployment.
 
@@ -62,10 +62,10 @@ In simulator mode the test plays through the host audio output. Start with the s
 
 ## Live Device
 
-Connect a bench Nano running EchoLab Live firmware with a USB data cable. Live uses the shared test USB ID `1209:0001` for private bench use. Keep headphones and speakers disconnected from the Nano pending electrical qualification. [Firmware setup and bench notes](../docs/menu.md#build-and-use-live-device) · [Bench audio controls](../docs/bench.md#local-controls-and-live) · [pid.codes test PID](https://pid.codes/1209/0001/)
+Connect a bench Nano running OpenDAC Live firmware with a USB data cable. The simulator also accepts legacy EchoLab Live firmware. Live uses the shared test USB ID `1209:0001` for private bench use. Keep headphones and speakers disconnected from the Nano pending electrical qualification. [Firmware setup and bench notes](../docs/menu.md#build-and-use-live-device) · [Bench audio controls](../docs/bench.md#local-controls-and-live) · [pid.codes test PID](https://pid.codes/1209/0001/)
 
-- **Native desktop.** The upper-left **Target** menu starts on **Simulator**. When exactly one compatible Nano is detected, select **EchoLab Nano** to connect. Plugging in a device leaves the simulator active. Linux users need permission to open the Nano's hidraw node.
-- **Browser.** On localhost or HTTPS, use a browser with WebHID. Open **Target**, choose **EchoLab Nano**, and grant access to one device in the browser chooser. After a disconnect, return to **Simulator** and choose the Nano again to reconnect.
+- **Native desktop.** The upper-left **Target** menu starts on **Simulator**. When exactly one compatible Nano is detected, select **OpenDAC Nano** to connect. Plugging in a device leaves the simulator active. Linux users need permission to open the Nano's hidraw node.
+- **Browser.** On localhost or HTTPS, use a browser with WebHID. Open **Target**, choose **OpenDAC Nano**, and grant access to one device in the browser chooser. After a disconnect, return to **Simulator** and choose the Nano again to reconnect.
 
 To launch the native app directly into Live Device, run the following.
 
@@ -75,17 +75,17 @@ cargo run --locked -p echolab-sim -- --live
 
 Connection details appear in the native window title or the browser's status area. Once connected, the panel mirrors the Nano's screen, including when no physical OLED is attached. Use the wheel, rocker and play button on the panel, or the corresponding keyboard controls above. **R** changes the panel orientation. Choose **Simulator** to return to local mode.
 
-In Live Device, inputs go to the Nano. Return to **Simulator** for local playback and music folder selection.
+In OpenDAC Live mode, inputs go to the Nano. Return to **Simulator** for local playback and music folder selection.
 
 ### Reboot into Rockchip USB Loader on desktop
 
 With Live Device connected, click **Boot to Loader** and then **Confirm Loader**. Choose **Cancel** to keep using the Nano. This sends a reboot request over the current USB connection and leaves both firmware slots unchanged.
 
-The window title reports whether the Nano acknowledged the request. The mirror disconnects while Loader is active and reconnects when EchoLab Live starts again. Before using a flashing tool, [verify Loader separately](../docs/usb-loader-return.md) even if the request timed out.
+The window title reports whether the Nano acknowledged the request. The mirror disconnects while Loader is active and reconnects when OpenDAC Live starts again. Before using a flashing tool, [verify Loader separately](../docs/usb-loader-return.md) even if the request timed out.
 
 ### Standalone desktop USB commands
 
-Close the EchoLab Live window before running a standalone USB command.
+Close the OpenDAC Live window before running a standalone USB command.
 
 ```sh
 cargo run --locked -p echolab-sim -- --live-log
@@ -99,7 +99,7 @@ The desktop CLI also provides a one-shot health check used by the deployment wor
 target/debug/echolab-sim --live-health
 ```
 
-The check requires one EchoLab Live device, increasing diagnostic uptime and a complete framebuffer from a single revision. It prints one JSON line with `dac_id` (three byte values or `null`), `checksum` (unsigned FNV-1a over the 512 framebuffer bytes in wire order), `flags` and `uptime_ms`. A failed check exits nonzero and reports the error on stderr.
+The check requires one OpenDAC Live device, increasing diagnostic uptime and a complete framebuffer from a single revision. It prints one JSON line with `dac_id` (three byte values or `null`), `checksum` (unsigned FNV-1a over the 512 framebuffer bytes in wire order), `flags` and `uptime_ms`. A failed check exits nonzero and reports the error on stderr.
 
 Use the loader command to explicitly request that the Nano reboot into its loader.
 
@@ -149,8 +149,8 @@ The window and native headless modes use the same allocation-free UI and packed 
 
 ```sh
 cargo test --locked -p echolab -p echolab-sim
-cargo run --locked -p echolab-sim -- --snapshot /tmp/echolab-library.png
-cargo run --locked -p echolab-sim -- --snapshot /tmp/echolab-wheel-right.png rotate
+cargo run --locked -p echolab-sim -- --snapshot /tmp/opendac-library.png
+cargo run --locked -p echolab-sim -- --snapshot /tmp/opendac-wheel-right.png rotate
 cargo run --locked -p echolab-sim -- --oled /tmp/tone.png back 1 select next
 cargo run --locked -p echolab-sim -- --oled /tmp/bench.png back 7 select
 cargo run --locked -p echolab-sim -- --diagnostics --oled /tmp/blank.png -2 select 1 wait=15000
@@ -165,7 +165,7 @@ For a folder containing tracks and no subfolders, set `album` to its path and pr
 cargo run --locked -p echolab-sim -- --music "$album" --oled /tmp/paused.png select play play
 ```
 
-Use `export` to write a signal WAV. For test signals, headless `play` remains a silent alias for `export`.
+Use `export` to write an `opendac-*.wav` signal file. The macOS app bundle saves exports in `~/Music/OpenDAC`. Command-line runs save them in the current directory. For test signals, headless `play` remains a silent alias for `export`.
 
 To export pink noise, a log sweep or a stereo polarity check, run these commands from the repository root.
 

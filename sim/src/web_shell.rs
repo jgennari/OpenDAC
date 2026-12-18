@@ -10,21 +10,21 @@ use winit::{
 fn document() -> Document {
     web_sys::window()
         .and_then(|window| window.document())
-        .expect("EchoLab browser document")
+        .expect("OpenDAC browser document")
 }
 
 pub(super) fn window_attributes() -> WindowAttributes {
     let canvas = document()
         .get_element_by_id("echolab")
         .and_then(|element| element.dyn_into::<HtmlCanvasElement>().ok())
-        .expect("EchoLab canvas");
+        .expect("OpenDAC canvas");
     Window::default_attributes()
         .with_canvas(Some(canvas))
         .with_prevent_default(false)
 }
 
 pub(super) fn canvas_size(window: &Window) -> PhysicalSize<u32> {
-    let canvas = window.canvas().expect("EchoLab canvas");
+    let canvas = window.canvas().expect("OpenDAC canvas");
     // winit scales DOM pointer positions using devicePixelRatio. Derive the
     // backing size the same way when a browser reports an unscaled content box.
     LogicalSize::new(canvas.client_width(), canvas.client_height())

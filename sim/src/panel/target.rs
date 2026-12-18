@@ -52,7 +52,7 @@ impl Panel {
         c.label(
             font,
             if target.live {
-                "EchoLab Nano"
+                "OpenDAC Nano"
             } else {
                 "Simulator"
             },
@@ -95,7 +95,7 @@ impl Panel {
             c.desktop_shape(&rounded([109., MENU[1] + 1., 250., 85.], 8.), 0xffffff);
             for (bounds, name, selected, enabled) in [
                 (SIMULATOR, "Simulator", !target.live, true),
-                (NANO, "EchoLab Nano", target.live, target.available),
+                (NANO, "OpenDAC Nano", target.live, target.available),
             ] {
                 let [x, y, _, _] = bounds;
                 let ink = if enabled { INK } else { MUTED };

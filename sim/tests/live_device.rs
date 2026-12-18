@@ -23,24 +23,14 @@ use echolab::diagnostics::{
     transition::{Action, Source},
 };
 use echolab::live::{
-    Command, FLAG_AUDIO_AVAILABLE, FRAME_LEN, PAGE_LEN, REPORT_LEN, Reply, Report,
-    USB_MANUFACTURER, USB_PID, USB_PRODUCT, USB_USAGE, USB_USAGE_PAGE, USB_VID, diagnostic,
-    framebuffer, reply, request,
+    Command, FLAG_AUDIO_AVAILABLE, FRAME_LEN, PAGE_LEN, REPORT_LEN, Reply, Report, USB_PID,
+    USB_VID, diagnostic, framebuffer, reply, request,
 };
 use echolab::ui::{Event, Framebuffer, Ui};
-use hidapi::{BusType, DeviceInfo, HidApi, HidDevice};
+use echolab_sim::live_identity::is_live_device;
+use hidapi::{HidApi, HidDevice};
 use std::thread;
 use std::time::{Duration, Instant};
-
-fn is_live(info: &DeviceInfo) -> bool {
-    matches!(info.bus_type(), BusType::Usb)
-        && info.vendor_id() == USB_VID
-        && info.product_id() == USB_PID
-        && info.usage_page() == USB_USAGE_PAGE
-        && info.usage() == USB_USAGE
-        && info.manufacturer_string() == Some(USB_MANUFACTURER)
-        && info.product_string() == Some(USB_PRODUCT)
-}
 
 struct Bench {
     device: HidDevice,
@@ -185,12 +175,18 @@ fn check_rx_boot(initial: &Snapshot) {
 #[ignore = "requires a Nano on Home or running a Live diagnostic image"]
 fn nano_live_round_trip() {
     let api = HidApi::new().expect("enumerate USB HID devices");
-    let devices: Vec<_> = api.device_list().filter(|info| is_live(info)).collect();
-    assert_eq!(devices.len(), 1, "connect exactly one EchoLab Live device");
-    let device = devices[0].open_device(&api).expect("open EchoLab Live");
+    let devices: Vec<_> = api
+        .device_list()
+        .filter(|info| is_live_device(info))
+        .collect();
+    assert_eq!(devices.len(), 1, "connect exactly one OpenDAC Live device");
+    let device = devices[0].open_device(&api).expect("open OpenDAC Live");
     let info = device.get_device_info().expect("read opened USB identity");
-    assert!(is_live(&info), "opened device identity did not match");
-    println!("{USB_MANUFACTURER} {USB_PRODUCT} {USB_VID:04x}:{USB_PID:04x} {info:?}");
+    assert!(
+        is_live_device(&info),
+        "opened device identity did not match"
+    );
+    println!("{USB_VID:04x}:{USB_PID:04x} {info:?}");
 
     let mut bench = Bench { device, seq: 1 };
     if std::env::var("ECHOLAB_LIVE_MENU").as_deref() == Ok("1") {

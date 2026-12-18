@@ -259,7 +259,7 @@ impl<T: Transport> Session<T> {
                 None
             }
         })
-        .map_err(|_| "EchoLab Live did not acknowledge the loader request")
+        .map_err(|_| "OpenDAC Live did not acknowledge the loader request")
     }
 
     pub(super) fn input(&mut self, event: Event) -> Result<(), &'static str> {
@@ -272,13 +272,13 @@ impl<T: Transport> Session<T> {
         let (revision, flags) = self.status()?;
         let bytes = self
             .read_frame(revision)?
-            .ok_or("EchoLab Live display changed during the health check")?;
+            .ok_or("OpenDAC Live display changed during the health check")?;
         let last = self.diagnostics()?;
         if last.uptime_ms <= first.uptime_ms {
-            return Err("EchoLab Live uptime did not increase");
+            return Err("OpenDAC Live uptime did not increase");
         }
         if (last.revision, last.flags) != (revision, flags) {
-            return Err("EchoLab Live diagnostics did not match the display snapshot");
+            return Err("OpenDAC Live diagnostics did not match the display snapshot");
         }
         let checksum = bytes.iter().fold(0x811c9dc5u32, |hash, &byte| {
             (hash ^ u32::from(byte)).wrapping_mul(0x01000193)

@@ -4,11 +4,11 @@ export async function smokeLive(page, url, panelGeometry) {
     await page.addInitScript(() => {
       const log = globalThis.hidLog = { choices: [], opens: [], closes: [], requests: [], reads: [], errors: [] };
 
-      const device = (label) => ({
+      const device = (label, productName = 'OpenDAC Live') => ({
         label,
         vendorId: 0x1209,
         productId: 1,
-        productName: 'EchoLab Live',
+        productName,
         collections: [{
           usagePage: 0xff31,
           usage: 1,
@@ -60,13 +60,14 @@ export async function smokeLive(page, url, panelGeometry) {
       });
       const wrong = device('wrong descriptor');
       wrong.collections[0].featureReports[0].items[0].reportCount = 63;
+      const unrelated = device('wrong product', 'Unrelated HID');
       const first = device('first valid');
-      const second = device('second valid');
+      const second = device('second valid', 'EchoLab Live');
       const hid = new EventTarget();
       hid.requestDevice = (options) => {
         log.choices.push({ activated: navigator.userActivation.isActive, options });
         if (globalThis.hidMode === 'denied') return Promise.reject(new DOMException('Denied', 'SecurityError'));
-        return Promise.resolve([{ wrong, first, second }[globalThis.hidMode]]);
+        return Promise.resolve([{ wrong, unrelated, first, second }[globalThis.hidMode]]);
       };
       Object.defineProperty(navigator, 'hid', { value: hid, configurable: true });
       globalThis.hidMode = 'denied';
@@ -101,21 +102,28 @@ export async function smokeLive(page, url, panelGeometry) {
 
     await page.evaluate(() => { hidMode = 'wrong'; });
     await connect();
-    await statusIs('Selected device is not EchoLab Live');
+    await statusIs('Selected device is not OpenDAC Live');
+    assert.deepEqual((await reads()).opens, []);
+    assert.deepEqual((await reads()).requests, []);
+    await simulator();
+
+    await page.evaluate(() => { hidMode = 'unrelated'; });
+    await connect();
+    await statusIs('Selected device is not OpenDAC Live');
     assert.deepEqual((await reads()).opens, []);
     assert.deepEqual((await reads()).requests, []);
     await simulator();
 
     await page.evaluate(() => { hidMode = 'first'; });
     await connect();
-    await statusIs('EchoLab Live connected');
+    await statusIs('OpenDAC Live connected');
     const pages = (log, label) => log.requests.filter(r => r.label === label && r.op === 3).map(r => r.index);
     const indices = Array.from({ length: 16 }, (_, i) => i);
     assert.deepEqual(pages(await reads(), 'first valid'), [...indices.slice(0, 8), ...indices]);
     assert.deepEqual((await reads()).reads.filter(r => r.label === 'first valid' && r.op === 3).map(r => r.index),
       [...indices.slice(0, 8), ...indices]);
     const choices = (await reads()).choices;
-    assert.equal(choices.length, 3);
+    assert.equal(choices.length, 4);
     for (const choice of choices) {
       assert.equal(choice.activated, true);
       assert.deepEqual(choice.options, { filters: [{ vendorId: 0x1209, productId: 1, usagePage: 0xff31, usage: 1 }] });
@@ -140,9 +148,9 @@ export async function smokeLive(page, url, panelGeometry) {
 
     await page.evaluate(() => { hidMode = 'second'; });
     await connect();
-    await statusIs('EchoLab Live connected');
+    await statusIs('OpenDAC Live connected');
     assert.deepEqual(writes(await reads(), 'second valid'), []);
     assert.deepEqual(pages(await reads(), 'second valid'), [...indices.slice(0, 8), ...indices]);
     assert.deepEqual((await reads()).errors, []);
-    console.log('PASS: Mocked Live HID chooser, descriptor rejection, OLED reads, input retry, disconnect, and reconnect');
+    console.log('PASS: Mocked Live HID chooser, identity rejection, OLED reads, input retry, disconnect, and legacy reconnect');
 }

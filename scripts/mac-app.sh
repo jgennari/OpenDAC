@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")/.."
 cargo build --locked --release -p echolab-sim
 out=${CARGO_TARGET_DIR:-target}/release
-app="$out/EchoLab.app"
+app="$out/OpenDAC.app"
 mkdir -p "$app/Contents/MacOS"
 install -m 755 "$out/echolab-sim" "$app/Contents/MacOS/echolab-sim"
 cat > "$app/Contents/Info.plist" <<'PLIST'
@@ -12,8 +12,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>CFBundleExecutable</key><string>echolab-sim</string>
-  <key>CFBundleName</key><string>EchoLab</string>
-  <key>CFBundleIdentifier</key><string>dev.echolab.sim</string>
+  <key>CFBundleName</key><string>OpenDAC</string>
+  <key>CFBundleIdentifier</key><string>dev.opendac.sim</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>CFBundlePackageType</key><string>APPL</string>

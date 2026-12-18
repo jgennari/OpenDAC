@@ -1,4 +1,4 @@
-//! Host transports for EchoLab Live Device.
+//! Host transports for OpenDAC Live.
 
 #[cfg(not(target_arch = "wasm32"))]
 use echolab::ui::{Event, Framebuffer};
@@ -31,7 +31,7 @@ pub(crate) fn diagnostics(loader: bool) -> Result<(), String> {
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         let _ = loader;
-        Err("Live Device diagnostics are available on macOS, Windows, and Linux".into())
+        Err("OpenDAC Live diagnostics are available on macOS, Windows, and Linux".into())
     }
 }
 
@@ -47,7 +47,7 @@ pub(crate) fn wake() -> Result<(), Box<dyn std::error::Error>> {
         Ok(())
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-    Err("Live Device wake observations are available on macOS, Windows, and Linux".into())
+    Err("OpenDAC Live wake observations are available on macOS, Windows, and Linux".into())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -61,7 +61,7 @@ pub(crate) fn health() -> Result<(), Box<dyn std::error::Error>> {
         Ok(())
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-    Err("Live Device health checks are available on macOS, Windows, and Linux".into())
+    Err("OpenDAC Live health checks are available on macOS, Windows, and Linux".into())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -75,7 +75,7 @@ pub(crate) fn size() -> Result<(), Box<dyn std::error::Error>> {
         Ok(())
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-    Err("Live Device size reports are available on macOS, Windows, and Linux".into())
+    Err("OpenDAC Live size reports are available on macOS, Windows, and Linux".into())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -89,7 +89,7 @@ pub(crate) fn dma_snapshot() -> Result<(), Box<dyn std::error::Error>> {
         Ok(())
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-    Err("Live Device DMA snapshots are available on macOS, Windows, and Linux".into())
+    Err("OpenDAC Live DMA snapshots are available on macOS, Windows, and Linux".into())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -105,7 +105,7 @@ pub(crate) fn muted_check(stop: bool) -> Result<(), Box<dyn std::error::Error>> 
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         let _ = stop;
-        Err("Live Device muted commands are available on macOS, Windows, and Linux".into())
+        Err("OpenDAC Live muted commands are available on macOS, Windows, and Linux".into())
     }
 }
 
@@ -157,7 +157,7 @@ pub(crate) fn hardware_test(
         let _ = once;
         writeln!(std::io::stdout().lock(), "{NO_STATUS}")?;
         Err(format!(
-            "Live Device {} commands are available on macOS, Windows, and Linux",
+            "OpenDAC Live {} commands are available on macOS, Windows, and Linux",
             test.name()
         )
         .into())
@@ -194,7 +194,7 @@ impl Live {
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         {
             let mut live = Self {
-                status: "Looking for EchoLab Live over USB…",
+                status: "Looking for OpenDAC Live over USB…",
                 shared: Arc::new(Mutex::new(worker::Snapshot::default())),
                 input: None,
             };
@@ -205,7 +205,7 @@ impl Live {
         }
         #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
         Self {
-            status: "Live Device is available on macOS, Windows, and Linux",
+            status: "OpenDAC Live is available on macOS, Windows, and Linux",
         }
     }
 

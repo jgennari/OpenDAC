@@ -175,7 +175,7 @@ fn tone_never_retries_failed_status_exchanges() {
     for (response, message) in [
         (Reply::WriteBusy, "write busy"),
         (Reply::ReadBusy, "read busy"),
-        (Reply::State(3, 0), "EchoLab Live sent an invalid USB reply"),
+        (Reply::State(3, 0), "OpenDAC Live sent an invalid USB reply"),
     ] {
         let failure = Script::run_for(HardwareTest::Tone, [(false, response)], false).unwrap_err();
         assert_eq!(failure.message, message);

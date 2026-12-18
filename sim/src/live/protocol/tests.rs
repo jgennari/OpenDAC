@@ -141,7 +141,7 @@ fn live_size_rejects_invalid_header_magic_and_padding_without_resending() {
         };
         assert_eq!(
             Session::new(&device, 0x1234).size(),
-            Err("EchoLab Live sent an invalid USB reply"),
+            Err("OpenDAC Live sent an invalid USB reply"),
             "accepted invalid byte at offset {offset}"
         );
         assert_eq!(device.requests.borrow().len(), 1);
@@ -211,7 +211,7 @@ fn live_dma_rejects_invalid_headers_on_every_page_without_resending() {
             };
             assert_eq!(
                 Session::new(&device, 0x1234).dma_snapshot(),
-                Err("EchoLab Live sent an invalid USB reply"),
+                Err("OpenDAC Live sent an invalid USB reply"),
                 "accepted invalid byte at page {page}, offset {offset}"
             );
             assert_eq!(device.requests.borrow().len(), page + 1);
@@ -231,7 +231,7 @@ fn live_dma_rejects_nonzero_reserved_words_on_page_two() {
         };
         assert_eq!(
             Session::new(&device, 1).dma_snapshot(),
-            Err("EchoLab Live sent an invalid USB reply"),
+            Err("OpenDAC Live sent an invalid USB reply"),
             "accepted nonzero reserved word at offset {offset}"
         );
         assert_eq!(device.requests.borrow().len(), 3);
@@ -277,7 +277,7 @@ fn live_health_rejects_equal_or_decreasing_uptime() {
         };
         assert_eq!(
             Session::new(&device, 1).health(),
-            Err("EchoLab Live uptime did not increase")
+            Err("OpenDAC Live uptime did not increase")
         );
     }
 }
@@ -292,7 +292,7 @@ fn live_health_rejects_invalid_protocol_in_either_diagnostic_or_the_last_page() 
         };
         assert_eq!(
             Session::new(&device, 1).health(),
-            Err("EchoLab Live sent an invalid USB reply")
+            Err("OpenDAC Live sent an invalid USB reply")
         );
         assert_eq!(device.requests.borrow().len(), usize::from(invalid_seq));
     }
@@ -304,7 +304,7 @@ fn live_health_rejects_a_frame_that_changes_during_capture() {
     device.change_at_page.set(Some(PAGE_COUNT - 1));
     assert_eq!(
         Session::new(&device, 1).health(),
-        Err("EchoLab Live display changed during the health check")
+        Err("OpenDAC Live display changed during the health check")
     );
 }
 
@@ -335,7 +335,7 @@ fn loader_rejects_a_status_payload_in_place_of_reset_acknowledgement() {
     let mut session = Session::new(&device, 7);
     assert_eq!(
         session.loader(),
-        Err("EchoLab Live did not acknowledge the loader request")
+        Err("OpenDAC Live did not acknowledge the loader request")
     );
     assert_eq!(device.requests.borrow().len(), 2);
 }
@@ -382,7 +382,7 @@ fn rejects_a_reply_for_the_wrong_page_even_with_the_right_sequence() {
     device.wrong_page.set(true);
     assert_eq!(
         Session::new(&device, 1).refresh(),
-        Err("EchoLab Live sent an invalid display page")
+        Err("OpenDAC Live sent an invalid display page")
     );
 }
 

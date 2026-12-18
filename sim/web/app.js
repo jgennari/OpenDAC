@@ -28,6 +28,6 @@ try {
     }
   });
 } catch (error) {
-  status.textContent = "EchoLab could not start. See the browser console for details.";
+  status.textContent = "OpenDAC could not start. See the browser console for details.";
   console.error(error);
 }

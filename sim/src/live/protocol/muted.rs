@@ -10,7 +10,7 @@ const COMPLETE: u8 = 4;
 const FAILED: u8 = 5;
 const PROOF_FRAMES: u32 = 144_000;
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
-pub(in crate::live) const TIMEOUT: &str = "EchoLab Live muted command timed out";
+pub(in crate::live) const TIMEOUT: &str = "OpenDAC Live muted command timed out";
 
 pub(in crate::live) fn json(status: Status) -> String {
     let Status {
@@ -47,13 +47,13 @@ impl<T: Transport> Session<T> {
         check_device_error(status)?;
         if !stop && status.state != QUEUED {
             return Err(format!(
-                "EchoLab Live rejected muted Start ({})",
+                "OpenDAC Live rejected muted Start ({})",
                 json(status)
             ));
         }
         if stop && !matches!(status.state, IDLE | STOPPING | COMPLETE) {
             return Err(format!(
-                "EchoLab Live rejected muted Stop ({})",
+                "OpenDAC Live rejected muted Stop ({})",
                 json(status)
             ));
         }
@@ -64,7 +64,7 @@ impl<T: Transport> Session<T> {
         loop {
             if !stop && status.frames < last_frames {
                 return Err(format!(
-                    "EchoLab Live muted frame count regressed ({})",
+                    "OpenDAC Live muted frame count regressed ({})",
                     json(status)
                 ));
             }
@@ -76,7 +76,7 @@ impl<T: Transport> Session<T> {
                 COMPLETE => {
                     if !saw_progress || status.frames != PROOF_FRAMES || status.flags != [0; 4] {
                         return Err(format!(
-                            "EchoLab Live muted proof failed validation (running progress: {saw_progress}, expected {PROOF_FRAMES} frames and clear flags, got {})",
+                            "OpenDAC Live muted proof failed validation (running progress: {saw_progress}, expected {PROOF_FRAMES} frames and clear flags, got {})",
                             json(status)
                         ));
                     }
@@ -89,7 +89,7 @@ impl<T: Transport> Session<T> {
                 QUEUED | STOPPING => {}
                 _ => {
                     return Err(format!(
-                        "EchoLab Live sent an unexpected muted state ({})",
+                        "OpenDAC Live sent an unexpected muted state ({})",
                         json(status)
                     ));
                 }
@@ -116,7 +116,7 @@ impl<T: Transport> Session<T> {
 fn check_device_error(status: Status) -> Result<(), String> {
     if status.state == FAILED || status.error != 0 {
         return Err(format!(
-            "EchoLab Live reported a muted command failure ({})",
+            "OpenDAC Live reported a muted command failure ({})",
             json(status)
         ));
     }

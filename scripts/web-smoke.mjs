@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 
 const [build, playwright, executablePath] = process.argv.slice(2);
 const timeout = 8_000;
-const mount = '/echolab/';
+const mount = '/opendac/';
 const mimeTypes = new Map([
     ['.html', 'text/html; charset=utf-8'],
     ['.js', 'text/javascript; charset=utf-8'],
@@ -55,7 +55,7 @@ async function serveBuild(root) {
 }
 
 function observeBrowser() {
-    const smoke = globalThis.echoLabSmoke = {
+    const smoke = globalThis.openDacSmoke = {
         wasmInstances: 0,
         audioStarts: 0,
         audioStops: 0,
@@ -111,7 +111,7 @@ async function waitFor(label, check, errors) {
 // The browser centers an aspect-fitted 1120 × 516 panel inside the canvas.
 async function panelGeometry(canvas) {
     const box = await canvas.boundingBox();
-    assert.ok(box, 'The EchoLab canvas must be visible');
+    assert.ok(box, 'The OpenDAC canvas must be visible');
     const scale = Math.min(box.width / 1120, box.height / 516);
     return {
         x: box.x + (box.width - 1120 * scale) / 2,
@@ -179,8 +179,8 @@ async function smoke(page, url, errors) {
     await page.goto(url, { waitUntil: 'load' });
     const canvas = page.locator('canvas#echolab');
     await canvas.waitFor();
-    const wasmInstances = () => page.evaluate(() => globalThis.echoLabSmoke.wasmInstances);
-    const audio = () => page.evaluate(() => globalThis.echoLabSmoke.audio());
+    const wasmInstances = () => page.evaluate(() => globalThis.openDacSmoke.wasmInstances);
+    const audio = () => page.evaluate(() => globalThis.openDacSmoke.audio());
     await waitFor('WebAssembly instantiation', wasmInstances, errors);
     const oled = () => readOled(page, canvas);
     const rendered = () => waitFor('a nonblank OLED', oled, errors);

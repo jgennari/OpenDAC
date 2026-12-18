@@ -1,4 +1,11 @@
 //! Audio interfaces for the simulator.
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_arch = "wasm32"
+))]
+pub mod live_identity;
 mod music_audio;
 pub use music_audio::{MusicAudio, PreparedMusic};
 

@@ -68,7 +68,7 @@ fn headless_export_and_legacy_play_are_equivalent() {
         ("5", "3", "invert-right", 2, 2),
     ] {
         run(&[tool, "select", steps, "export"]);
-        let wav = fs::read(dir.join(format!("echolab-{stem}-01.wav"))).unwrap();
+        let wav = fs::read(dir.join(format!("opendac-{stem}-01.wav"))).unwrap();
         let align = channels * 2;
         let rate = u32::from(align) * 48_000;
         let size = rate * seconds;
@@ -92,8 +92,8 @@ fn headless_export_and_legacy_play_are_equivalent() {
     }
     run(&["3", "select", "1", "play"]);
     assert_eq!(
-        fs::read(dir.join("echolab-pink-01.wav")).unwrap(),
-        fs::read(dir.join("echolab-pink-02.wav")).unwrap()
+        fs::read(dir.join("opendac-pink-01.wav")).unwrap(),
+        fs::read(dir.join("opendac-pink-02.wav")).unwrap()
     );
     fs::remove_dir_all(dir).unwrap();
 }

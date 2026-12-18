@@ -383,7 +383,7 @@ impl Desktop {
         let attrs = web_shell::window_attributes();
         #[cfg(not(target_arch = "wasm32"))]
         let attrs = Window::default_attributes()
-            .with_title("EchoLab")
+            .with_title("OpenDAC")
             .with_inner_size(LogicalSize::new(WIDTH, HEIGHT))
             .with_min_inner_size(LogicalSize::new(WIDTH / 2, HEIGHT / 2))
             .with_resizable(true);
@@ -463,11 +463,11 @@ impl Desktop {
         let title = self.input.live.as_ref().map_or_else(
             || {
                 self.input.instrument.library.host_status().map_or_else(
-                    || "EchoLab".to_owned(),
-                    |status| format!("EchoLab — {status}"),
+                    || "OpenDAC".to_owned(),
+                    |status| format!("OpenDAC — {status}"),
                 )
             },
-            |live| format!("EchoLab — {}", live.status),
+            |live| format!("OpenDAC — {}", live.status),
         );
         if self.window.title() != title {
             self.window.set_title(&title);

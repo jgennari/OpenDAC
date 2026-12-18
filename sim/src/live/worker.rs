@@ -1,11 +1,10 @@
 use super::HardwareTest;
 use super::display::{INPUT_CAPACITY, INPUT_MAX_AGE, POLL_INTERVAL, READING, device_status};
 use super::protocol::{DmaSnapshot, Health, Session, SizeReport, Transport, hardware_test};
-use echolab::live::{
-    REPORT_LEN, Report, USB_MANUFACTURER, USB_PID, USB_PRODUCT, USB_USAGE, USB_USAGE_PAGE, USB_VID,
-};
+use echolab::live::{REPORT_LEN, Report};
 use echolab::ui::{Event, Framebuffer};
-use hidapi::{BusType, DeviceInfo, HidApi, HidDevice};
+use echolab_sim::live_identity::is_live_device;
+use hidapi::{DeviceInfo, HidApi, HidDevice};
 use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -13,7 +12,7 @@ use std::time::{Duration, Instant};
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(750);
 const LOG_INTERVAL: Duration = Duration::from_millis(250);
 const LOG_HEARTBEAT: Duration = Duration::from_secs(5);
-const WAITING: &str = "Connect EchoLab Live over USB";
+const WAITING: &str = "Connect OpenDAC Live over USB";
 
 #[derive(Default)]
 pub(super) struct Snapshot {
@@ -45,7 +44,7 @@ type Mailbox = Weak<Mutex<Snapshot>>;
 
 pub(super) fn start(shared: Mailbox) -> std::io::Result<()> {
     thread::Builder::new()
-        .name("echolab-live-usb".into())
+        .name("opendac-live-usb".into())
         .spawn(move || run(shared))?;
     Ok(())
 }
@@ -54,7 +53,7 @@ pub(super) fn diagnostics(loader: bool) -> Result<(), &'static str> {
     if loader {
         let mut session = Session::new(open()?, 1);
         session.loader()?;
-        println!("EchoLab Live acknowledged the loader request");
+        println!("OpenDAC Live acknowledged the loader request");
         return Ok(());
     }
 
@@ -94,18 +93,18 @@ pub(super) fn health() -> Result<Health, &'static str> {
     // HID feature calls are synchronous. Bound the CLI even if one stalls.
     let (send, receive) = mpsc::sync_channel(1);
     thread::Builder::new()
-        .name("echolab-live-health".into())
+        .name("opendac-live-health".into())
         .spawn(move || {
             let result = open().and_then(|device| Session::new(device, 1).health());
             let _ = send.send(result);
         })
-        .map_err(|_| "Could not start the EchoLab Live health check")?;
+        .map_err(|_| "Could not start the OpenDAC Live health check")?;
     receive
         .recv_timeout(Duration::from_secs(5))
         .map_err(|error| match error {
-            mpsc::RecvTimeoutError::Timeout => "EchoLab Live health check timed out",
+            mpsc::RecvTimeoutError::Timeout => "OpenDAC Live health check timed out",
             mpsc::RecvTimeoutError::Disconnected => {
-                "EchoLab Live health check stopped unexpectedly"
+                "OpenDAC Live health check stopped unexpectedly"
             }
         })?
 }
@@ -115,20 +114,20 @@ pub(super) fn muted_check(stop: bool) -> Result<echolab::live::muted::Status, St
     let deadline = Instant::now() + Duration::from_secs(5);
     let (send, receive) = mpsc::sync_channel(1);
     thread::Builder::new()
-        .name("echolab-live-muted".into())
+        .name("opendac-live-muted".into())
         .spawn(move || {
             let result = open()
                 .map_err(String::from)
                 .and_then(|device| Session::new(device, 1).muted_check(stop, deadline));
             let _ = send.send(result);
         })
-        .map_err(|_| "Could not start the EchoLab Live muted command")?;
+        .map_err(|_| "Could not start the OpenDAC Live muted command")?;
     receive
         .recv_timeout(deadline.saturating_duration_since(Instant::now()))
         .map_err(|error| match error {
             mpsc::RecvTimeoutError::Timeout => super::protocol::muted::TIMEOUT,
             mpsc::RecvTimeoutError::Disconnected => {
-                "EchoLab Live muted command stopped unexpectedly"
+                "OpenDAC Live muted command stopped unexpectedly"
             }
         })?
 }
@@ -142,20 +141,20 @@ pub(super) fn hardware_test(
     let (send, receive) = mpsc::sync_channel(1);
     let name = test.name();
     thread::Builder::new()
-        .name(format!("echolab-live-{name}"))
+        .name(format!("opendac-live-{name}"))
         .spawn(move || {
             let result = open()
                 .map_err(hardware_test::Failure::from)
                 .and_then(|device| Session::new(device, 1).hardware_test(test, once, deadline));
             let _ = send.send(result);
         })
-        .map_err(|_| format!("Could not start the EchoLab Live {name} command"))?;
+        .map_err(|_| format!("Could not start the OpenDAC Live {name} command"))?;
     receive
         .recv_timeout(deadline.saturating_duration_since(Instant::now()))
         .map_err(|error| match error {
             mpsc::RecvTimeoutError::Timeout => test.timeout(),
             mpsc::RecvTimeoutError::Disconnected => {
-                format!("EchoLab Live {name} command stopped unexpectedly")
+                format!("OpenDAC Live {name} command stopped unexpectedly")
             }
         })?
 }
@@ -228,10 +227,10 @@ fn run(shared: Mailbox) {
 static HID_MANAGER: Mutex<()> = Mutex::new(());
 
 fn identify(api: &HidApi) -> Result<&DeviceInfo, &'static str> {
-    let mut matches = api.device_list().filter(|info| is_echolab(info));
+    let mut matches = api.device_list().filter(|info| is_live_device(info));
     let info = matches.next().ok_or(WAITING)?;
     if matches.any(|other| other.path() != info.path()) {
-        return Err("Connect just one EchoLab Live device");
+        return Err("Connect just one OpenDAC Live device");
     }
     Ok(info)
 }
@@ -273,27 +272,17 @@ fn open() -> Result<HidDevice, &'static str> {
     let info = identify(&api)?;
     let device = info.open_device(&api).map_err(|_| {
         #[cfg(target_os = "linux")]
-        return "Could not open EchoLab Live over USB · Check hidraw permissions";
+        return "Could not open OpenDAC Live over USB · Check hidraw permissions";
         #[cfg(not(target_os = "linux"))]
-        "Could not open EchoLab Live over USB"
+        "Could not open OpenDAC Live over USB"
     })?;
     let opened = device
         .get_device_info()
         .map_err(|_| "Could not identify the USB device")?;
-    if !is_echolab(&opened) {
+    if !is_live_device(&opened) {
         return Err("USB device identity changed while connecting");
     }
     Ok(device)
-}
-
-fn is_echolab(info: &DeviceInfo) -> bool {
-    matches!(info.bus_type(), BusType::Usb)
-        && info.vendor_id() == USB_VID
-        && info.product_id() == USB_PID
-        && info.usage_page() == USB_USAGE_PAGE
-        && info.usage() == USB_USAGE
-        && info.manufacturer_string() == Some(USB_MANUFACTURER)
-        && info.product_string() == Some(USB_PRODUCT)
 }
 
 enum ConnectionEnd {
@@ -344,7 +333,7 @@ fn connected(
                 Command::Input(_) => {}
                 Command::Loader => {
                     let status = match session.loader() {
-                        Ok(()) => "Loader request acknowledged · Waiting for EchoLab Live",
+                        Ok(()) => "Loader request acknowledged · Waiting for OpenDAC Live",
                         Err(error) => error,
                     };
                     return Ok(ConnectionEnd::Loader(status));
@@ -361,16 +350,16 @@ impl Transport for HidDevice {
         let mut buffer = [0; REPORT_LEN + 1];
         buffer[1..].copy_from_slice(report);
         self.send_feature_report(&buffer)
-            .map_err(|_| "EchoLab Live USB write failed")
+            .map_err(|_| "OpenDAC Live USB write failed")
     }
 
     fn get_report(&self) -> Result<Report, &'static str> {
         let mut buffer = [0; REPORT_LEN + 1];
         let count = self
             .get_feature_report(&mut buffer)
-            .map_err(|_| "EchoLab Live USB read failed")?;
+            .map_err(|_| "OpenDAC Live USB read failed")?;
         if count != buffer.len() || buffer[0] != 0 {
-            return Err("EchoLab Live sent an invalid USB report");
+            return Err("OpenDAC Live sent an invalid USB report");
         }
         Ok(buffer[1..].try_into().unwrap())
     }
@@ -428,9 +417,9 @@ mod tests {
         for (acknowledge, expected_status) in [
             (
                 true,
-                "Loader request acknowledged · Waiting for EchoLab Live",
+                "Loader request acknowledged · Waiting for OpenDAC Live",
             ),
-            (false, "EchoLab Live did not acknowledge the loader request"),
+            (false, "OpenDAC Live did not acknowledge the loader request"),
         ] {
             let shared = Arc::new(Mutex::new(Snapshot::default()));
             let device = LoaderTransport {

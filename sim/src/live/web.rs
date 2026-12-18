@@ -3,10 +3,11 @@ use super::display::{
     REPLY_ATTEMPTS, REPLY_DELAY, device_status, input_ack, status_fields,
 };
 use echolab::live::{
-    Command, PAGE_COUNT, REPORT_LEN, Reply, Report, USB_PID, USB_PRODUCT, USB_USAGE,
-    USB_USAGE_PAGE, USB_VID, framebuffer, reply, request,
+    Command, PAGE_COUNT, REPORT_LEN, Reply, Report, USB_PID, USB_USAGE, USB_USAGE_PAGE, USB_VID,
+    framebuffer, reply, request,
 };
 use echolab::ui::{Event, Framebuffer};
+use echolab_sim::live_identity::is_live_product;
 use js_sys::{Array, DataView, Function, Object, Promise, Reflect, Uint8Array};
 use std::{
     cell::{Cell, RefCell},
@@ -19,9 +20,9 @@ use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_time::Instant;
 
 const UNAVAILABLE: &str = "WebHID is unavailable in this browser context";
-const DISCONNECTED: &str = "EchoLab Live disconnected · Connect again to resume";
-const WRONG_DEVICE: &str = "Selected device is not EchoLab Live";
-const CHOOSER_FAILED: &str = "Could not request EchoLab Live access · Check browser permissions";
+const DISCONNECTED: &str = "OpenDAC Live disconnected · Connect again to resume";
+const WRONG_DEVICE: &str = "Selected device is not OpenDAC Live";
+const CHOOSER_FAILED: &str = "Could not request OpenDAC Live access · Check browser permissions";
 
 type Mailbox = Weak<RefCell<Snapshot>>;
 type Result<T> = std::result::Result<T, &'static str>;
@@ -120,7 +121,7 @@ pub(crate) fn connect_web() -> Live {
     let Some(chooser) = call_promise(&hid, "requestDevice", &[options.into()]) else {
         return Live::with_status(CHOOSER_FAILED);
     };
-    let live = Live::with_status("Choose EchoLab Live in the browser…");
+    let live = Live::with_status("Choose OpenDAC Live in the browser…");
     live.0.borrow_mut().active = true;
     let shared = Rc::downgrade(&live.0);
     spawn_local(async move {
@@ -149,17 +150,17 @@ async fn run(
         return Ok(());
     };
     let device = match devices.length() {
-        0 => return Err("No EchoLab Live selected"),
+        0 => return Err("No OpenDAC Live selected"),
         1 => devices.get(0),
-        _ => return Err("Select just one EchoLab Live device"),
+        _ => return Err("Select just one OpenDAC Live device"),
     };
-    if !is_echolab(&device) {
+    if !is_live_device(&device) {
         return Err(WRONG_DEVICE);
     }
     if property(&device, "opened").and_then(|value| value.as_bool()) != Some(false) {
-        return Err("EchoLab Live is already open");
+        return Err("OpenDAC Live is already open");
     }
-    state.borrow_mut().status = "Opening EchoLab Live…";
+    state.borrow_mut().status = "Opening OpenDAC Live…";
     drop(state);
 
     let connection = Connection::new(hid, device, shared.clone())?;
@@ -167,7 +168,7 @@ async fn run(
         .invoke(
             "open",
             &[],
-            "Could not open EchoLab Live · Check browser and USB permissions",
+            "Could not open OpenDAC Live · Check browser and USB permissions",
         )
         .await?;
     if let Some(state) = active(shared) {
@@ -208,7 +209,7 @@ impl Connection {
             "addEventListener",
             &["disconnect".into(), disconnect.as_ref().clone()],
         )
-        .ok_or("Could not monitor EchoLab Live disconnects")?;
+        .ok_or("Could not monitor OpenDAC Live disconnects")?;
         Ok(Self {
             hid,
             device,
@@ -231,19 +232,19 @@ impl Connection {
         self.invoke(
             "sendFeatureReport",
             &[0.into(), payload.into()],
-            "EchoLab Live WebHID write failed",
+            "OpenDAC Live WebHID write failed",
         )
         .await?;
         Ok(())
     }
 
     async fn get_report(&self) -> Result<Report> {
-        let invalid = "EchoLab Live sent an invalid WebHID report";
+        let invalid = "OpenDAC Live sent an invalid WebHID report";
         let view = self
             .invoke(
                 "receiveFeatureReport",
                 &[0.into()],
-                "EchoLab Live WebHID read failed",
+                "OpenDAC Live WebHID read failed",
             )
             .await?
             .dyn_into::<DataView>()
@@ -369,18 +370,19 @@ async fn delay(window: &web_sys::Window, duration: Duration) -> Result<()> {
     });
     JsFuture::from(promise)
         .await
-        .map_err(|_| "Could not schedule EchoLab Live polling")?;
+        .map_err(|_| "Could not schedule OpenDAC Live polling")?;
     Ok(())
 }
 
-fn is_echolab(device: &JsValue) -> bool {
+fn is_live_device(device: &JsValue) -> bool {
     // WebHID exposes the product name and descriptor, but no manufacturer or bus.
     number_is(device, "vendorId", USB_VID)
         && number_is(device, "productId", USB_PID)
-        && property(device, "productName")
-            .and_then(|value| value.as_string())
-            .as_deref()
-            == Some(USB_PRODUCT)
+        && is_live_product(
+            property(device, "productName")
+                .and_then(|value| value.as_string())
+                .as_deref(),
+        )
         && single(device, "collections").is_some_and(|collection| {
             number_is(&collection, "usagePage", USB_USAGE_PAGE)
                 && number_is(&collection, "usage", USB_USAGE)

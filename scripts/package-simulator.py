@@ -32,7 +32,7 @@ def package(version, dist):
     target = (ROOT / os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
     env = {**os.environ, "CARGO_TARGET_DIR": str(target)}
     os_name = {"Darwin": "macOS", "Linux": "Linux", "Windows": "Windows"}[system]
-    stem = f"EchoLab-{os_name}-{arch}-{version}"
+    stem = f"OpenDAC-{os_name}-{arch}-{version}"
     archive = stem + (".tar.gz" if system == "Linux" else ".zip")
     dist.mkdir(parents=True, exist_ok=True)
 
@@ -47,7 +47,7 @@ def package(version, dist):
 
         if system == "Darwin":
             run("sh", ROOT / "scripts/mac-app.sh", env=env)
-            app = target / "release/EchoLab.app"
+            app = target / "release/OpenDAC.app"
             actual = subprocess.check_output(
                 ["lipo", "-archs", app / "Contents/MacOS/echolab-sim"], text=True
             ).strip()

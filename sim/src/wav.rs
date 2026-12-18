@@ -71,7 +71,7 @@ fn export_directory() -> io::Result<PathBuf> {
     }
     let home =
         std::env::home_dir().ok_or_else(|| io::Error::other("Cannot locate home directory"))?;
-    let dir = home.join("Music/EchoLab");
+    let dir = home.join("Music/OpenDAC");
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
 }
@@ -81,7 +81,7 @@ pub fn export(signal: Signal) -> io::Result<PathBuf> {
     let dir = export_directory()?;
     let stem = name(signal);
     for take in 1..=9999 {
-        let path = dir.join(format!("echolab-{stem}-{take:02}.wav"));
+        let path = dir.join(format!("opendac-{stem}-{take:02}.wav"));
         match File::create_new(&path) {
             Ok(file) => {
                 if let Err(e) = render(&mut BufWriter::new(file), signal) {
@@ -103,7 +103,7 @@ mod tests {
     #[test]
     fn recognizes_only_bundle_executables() {
         assert!(in_bundle(Path::new(
-            "/Applications/Echo Lab.app/Contents/MacOS/echolab-sim"
+            "/Applications/OpenDAC.app/Contents/MacOS/echolab-sim"
         )));
         assert!(!in_bundle(Path::new("/tmp/Contents/MacOS/echolab-sim")));
         assert!(!in_bundle(Path::new(

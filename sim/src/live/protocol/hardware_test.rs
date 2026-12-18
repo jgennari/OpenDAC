@@ -40,7 +40,7 @@ impl HardwareTest {
     }
 
     pub(in crate::live) fn timeout(self) -> String {
-        format!("EchoLab Live {} command timed out", self.name())
+        format!("OpenDAC Live {} command timed out", self.name())
     }
 
     fn check_deadline(self, deadline: Instant) -> Result<(), Failure> {
@@ -269,7 +269,7 @@ impl<T: Transport> Session<T> {
         let name = test.name();
         status.require(
             IDLE,
-            format_args!("EchoLab Live {name} test must be idle before start"),
+            format_args!("OpenDAC Live {name} test must be idle before start"),
         )?;
 
         test.check_deadline(deadline)?;
@@ -278,7 +278,7 @@ impl<T: Transport> Session<T> {
         test.check_deadline(deadline)?;
         ack.require(
             QUEUED,
-            format_args!("EchoLab Live did not acknowledge the {name} start as queued"),
+            format_args!("OpenDAC Live did not acknowledge the {name} start as queued"),
         )?;
 
         // Allow the firmware to run before sending the first status poll.
@@ -288,7 +288,7 @@ impl<T: Transport> Session<T> {
             if status.error != 0 || !matches!(status.state, QUEUED | RUNNING) {
                 status.require(
                     COMPLETE,
-                    format_args!("EchoLab Live {name} test did not complete successfully"),
+                    format_args!("OpenDAC Live {name} test did not complete successfully"),
                 )?;
                 return Ok(status);
             }
