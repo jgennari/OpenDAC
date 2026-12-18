@@ -375,3 +375,28 @@ kbd {
   padding-inline-start: 0.8rem;
   font-size: 0.9rem;
 }
+
+.project-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 1.25rem;
+}
+
+.project-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.project-links a:hover {
+  color: var(--accent);
+}
+
+@media (max-width: 36rem) {
+  .project-links span {
+    flex-basis: 100%;
+  }
+}
