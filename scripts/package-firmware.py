@@ -14,13 +14,15 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from elftools.elf.elffile import ELFFile
 
+from live_identity import LIVE_IDENTITIES
+
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "board/image"))
 import nano
 
 
-WARNING = """EXPERIMENTAL EchoLab firmware for the FiiO Echo Nano
+WARNING = """EXPERIMENTAL OpenDAC firmware for the FiiO Echo Nano
 
 This archive contains the USB-disabled legacy rocker menu's raw Cortex-M3 RX
 segment at 0x03050000. It is a silent OLED and controls demonstration. It has
@@ -54,7 +56,7 @@ def package(version, dist):
         rx = nano.elf_rx(raw, "rocker")
         # Exercise the existing slot gate in memory. Ship only the ELF's RX bytes.
         nano.verify(nano.pack(rx, "rocker"), raw, "rocker")
-        nano.require("EchoLab Live".encode("utf-16le") not in rx
+        nano.require(all(product.encode("utf-16le") not in rx for _, product in LIVE_IDENTITIES)
                      and bytes.fromhex("09120100") not in rx,
                      "unexpected Live Device USB descriptor or VID/PID")
         symbols = ELFFile(BytesIO(raw)).get_section_by_name(".symtab")

@@ -1,4 +1,4 @@
-//! EchoLab Live exchanges 64-byte unnumbered HID feature reports.
+//! OpenDAC Live exchanges 64-byte unnumbered HID feature reports.
 //!
 //! Each report starts with protocol version 1, an opcode, and a little-endian
 //! sequence number. The opcode determines the payload length. All trailing
@@ -16,8 +16,8 @@ pub const USB_VID: u16 = 0x1209;
 pub const USB_PID: u16 = 0x0001;
 pub const USB_USAGE_PAGE: u16 = 0xff31;
 pub const USB_USAGE: u16 = 0x01;
-pub const USB_PRODUCT: &str = "EchoLab Live";
-pub const USB_MANUFACTURER: &str = "EchoLab";
+pub const USB_PRODUCT: &str = "OpenDAC Live";
+pub const USB_MANUFACTURER: &str = "OpenDAC";
 
 pub const REPORT_LEN: usize = 64;
 pub const PAGE_LEN: usize = 32;

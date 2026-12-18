@@ -28,7 +28,7 @@ impl Framebuffer {
     /// Diagnostic screen shared by the standalone startup and desktop preview.
     pub fn hello() -> Self {
         let mut frame = Self::default();
-        frame.text(23, 2, b"ECHOLAB", 2, true);
+        frame.text(23, 2, b"OPENDAC", 2, true);
         for (i, half) in [1, 3, 6, 4, 2].into_iter().enumerate() {
             for x in [2 + i * 4, 124 - i * 4] {
                 frame.fill(x, 9 - half, 2, half * 2, true);
@@ -458,7 +458,7 @@ fn details(frame: &mut Framebuffer, ui: &Ui) {
 }
 
 fn home(frame: &mut Framebuffer, ui: &Ui) {
-    header(frame, b"ECHOLAB");
+    header(frame, b"OPENDAC");
     for position in 0..Tool::ALL.len() {
         let x = 47 + position * 4;
         frame.fill(x, 2, 3, 3, true);

@@ -1,4 +1,4 @@
-"""Host-side Phase 5 Music acceptance using EchoLab Live v1."""
+"""Host-side Phase 5 Music acceptance using Live v1."""
 
 import argparse
 from dataclasses import asdict, dataclass
@@ -8,6 +8,8 @@ import struct
 import sys
 import time
 import zlib
+
+from live_identity import LIVE_IDENTITIES
 
 REPORT_SIZE = 64
 PAGE_COUNT = 16
@@ -91,7 +93,9 @@ class Frame:
         return True
 
     def home(self):
-        return self.text(2, 0, "ECHOLAB") and self.text(25, 13, "MUSIC")
+        return self.text(25, 13, "MUSIC") and (
+            self.text(2, 0, "OPENDAC") or self.text(2, 0, "ECHOLAB")
+        )
 
     def library(self, label):
         return self.text(2, 0, "LIBRARY") and self.text(2, 12, label)
@@ -167,13 +171,12 @@ class HidTransport:
             raise VerificationError("Device mode requires the Python hidapi package") from error
         matches = [
             item for item in hid.enumerate(0x1209, 0x0001)
-            if item.get("product_string") == "EchoLab Live"
-            and item.get("manufacturer_string") == "EchoLab"
+            if (item.get("manufacturer_string"), item.get("product_string")) in LIVE_IDENTITIES
             and item.get("usage_page") == 0xff31
             and item.get("usage") == 1
         ]
         if len(matches) != 1:
-            raise VerificationError(f"Expected one EchoLab Live HID interface, found {len(matches)}")
+            raise VerificationError(f"Expected one Live HID interface, found {len(matches)}")
         self.device = hid.device()
         self.device.open_path(matches[0]["path"])
         return self

@@ -128,7 +128,7 @@ def measure(live, session_start, timeout, catalog_timeout, result):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", action="store_true", required=True,
-                        help="explicitly access the EchoLab Live HID device")
+                        help="explicitly access an OpenDAC Live or EchoLab Live HID device")
     parser.add_argument("--timeout", type=float, default=5, help="seconds per navigation step")
     parser.add_argument("--catalog-timeout", type=float, default=120,
                         help="catalog deadline in seconds from selecting Music")

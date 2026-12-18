@@ -9,6 +9,8 @@ import struct
 import sys
 import tempfile
 
+from live_identity import has_live_descriptors
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "board/image"))
 import nano
@@ -23,9 +25,7 @@ def package(elf, profile="menu"):
     raw = nano.read(elf, 32 << 20)
     slot = nano.pack(nano.elf_rx(raw, profile), profile)
     rx = nano.verify(slot, raw, profile)
-    product = "EchoLab Live".encode("utf-16le")
-    nano.require(bytes([len(product) + 2, 3]) + product in rx,
-                 "missing EchoLab Live USB product descriptor")
+    nano.require(has_live_descriptors(rx), "missing Live USB identity")
 
     deploy = nano.TARGET / "deploy"
     deploy.mkdir(exist_ok=True)

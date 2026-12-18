@@ -1,4 +1,4 @@
-//! State and rendering for the 128 × 32 EchoLab OLED.
+//! State and rendering for the 128 × 32 OpenDAC OLED.
 
 mod display;
 mod music;

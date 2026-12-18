@@ -4,6 +4,7 @@ from hashlib import sha256
 import io
 from pathlib import Path
 import tempfile
+from types import ModuleType
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -31,6 +32,44 @@ class Flash:
         assert 0 < len(data) <= 8192 and start + len(data) <= len(self.old)
         self.writes.append(lba)
         self.old[start:start + len(data)] = data
+
+
+class Identity(unittest.TestCase):
+    def test_usb_registry_accepts_only_exact_live_pairs(self):
+        node = {"idVendor": 0x1209, "idProduct": 1, "locationID": 1,
+                "IORegistryEntryID": 2}
+        for vendor, product in (("OpenDAC", "OpenDAC Live"), ("EchoLab", "EchoLab Live")):
+            names = {"USB Vendor Name": vendor, "USB Product Name": product}
+            with self.subTest(names=names):
+                self.assertEqual(list(d.devices({**node, **names})), [("live", 1, 2)])
+        for vendor, product in (("OpenDAC", "EchoLab Live"), ("EchoLab", "OpenDAC Live"),
+                                (None, "OpenDAC Live"), ("opendac", "OpenDAC Live")):
+            with self.subTest(vendor=vendor, product=product), self.assertRaises(ValueError):
+                list(d.devices({**node, "USB Vendor Name": vendor, "USB Product Name": product}))
+        loader = {**node, "idVendor": 0x2207, "idProduct": 0x262d}
+        self.assertEqual(list(d.devices(loader)), [("loader", 1, 2)])
+
+    @patch("deploy.run")
+    def test_slot_verification_preserves_exact_bytes_and_rejects_mixed_pairs(self, run):
+        def descriptor(name):
+            return bytes((2 + len(name) * 2, 3)) + name.encode("utf-16le")
+
+        def verify(*args):
+            self.assertEqual(Path(args[4]).read_bytes(), candidate)
+            self.assertEqual(args[6:], ("--profile", profile))
+
+        run.side_effect = verify
+        for profile in ("menu", "menu64"):
+            for vendor, product in (("OpenDAC", "OpenDAC Live"), ("EchoLab", "EchoLab Live")):
+                candidate = descriptor(vendor) + descriptor(product)
+                d.verify_candidate(candidate, Path("menu.elf"), profile)
+        self.assertEqual(run.call_count, 4)
+        for candidate in (descriptor("OpenDAC") + descriptor("EchoLab Live"),
+                          descriptor("EchoLab") + descriptor("OpenDAC Live"),
+                          descriptor("OpenDAC Live")):
+            with self.assertRaisesRegex(ValueError, "missing Live USB identity"):
+                d.verify_candidate(candidate, Path("menu.elf"), "menu64")
+        self.assertEqual(run.call_count, 4)
 
 
 class Deployment(unittest.TestCase):
@@ -77,12 +116,16 @@ class Deployment(unittest.TestCase):
         live, loader = ("live", 1, 2), ("loader", 1, 3)
         bench = MagicMock()
         bench.connect.return_value = (MagicMock(), 983040)
+        usb = ModuleType("usb")
+        usb.util = ModuleType("usb.util")
+        usb.util.dispose_resources = MagicMock()
         with (tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()),
+              patch.dict(d.sys.modules, {"usb": usb, "usb.util": usb.util}),
               patch.object(d, "OUT", Path(tmp)), patch.object(d, "current", return_value=live),
               patch.object(d, "require_device"), patch.object(d, "health", return_value={}),
               patch.object(d, "transition", side_effect=[loader, live]),
               patch.object(d, "swap"), patch.object(d, "reset"),
-              patch("usb.util.dispose_resources"), patch.object(d, "run") as run,
+              patch.object(d, "run") as run,
               patch.object(d, "check_startup", return_value={}) as startup,
               patch.object(d, "check_size", return_value={}) as size,
               patch.object(d, "exercise_sustain") as exercise):
@@ -110,7 +153,8 @@ class Deployment(unittest.TestCase):
             self.assertEqual(error.exception.code, 2)
 
     def test_menu_and_rx_proof_are_not_interchangeable(self):
-        for dedicated, checksum in ((True, d.MENU_READY), (False, 0x29C66F8A)):
+        for dedicated, checksum in ((True, 0x8E651DA6), (True, 0xC491B213),
+                                    (False, 0x29C66F8A)):
             info = dict(dac_id=[67, 19, 16], checksum=checksum, flags=2 if dedicated else 0)
             with patch.object(d, "health", return_value=info):
                 self.assertEqual(d.check_startup(menu_screen=dedicated), info)

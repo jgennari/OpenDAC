@@ -11,6 +11,8 @@ import sys
 import tempfile
 import time
 
+from live_identity import LIVE_IDENTITIES, has_live_descriptors
+
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "target"
 OUT = TARGET / "deploy"
@@ -38,7 +40,7 @@ def devices(node):
     if vid == 0x2207 or (vid, pid) == (0x1209, 1):
         if vid == 0x2207 and pid == 0x262d:
             mode = "loader"
-        elif vid == 0x1209 and node.get("USB Product Name") == "EchoLab Live":
+        elif (node.get("USB Vendor Name"), node.get("USB Product Name")) in LIVE_IDENTITIES:
             mode = "live"
         else:
             raise ValueError("Unexpected Rockchip device or shared HID ID")
@@ -119,7 +121,7 @@ def deploy(b, mode, stock, new):
         allowed = {PROBE, GOLD}
     if mode == "install" or mode.startswith("install-"):
         if not device or device[0] != "live":
-            raise ValueError("Expected EchoLab Live. Close the app or use restore from Loader.")
+            raise ValueError("Expected OpenDAC Live or EchoLab Live. Close the app or use restore from Loader.")
         print("Before", health(), flush=True)
         require_device(device)
         try:
@@ -163,7 +165,7 @@ def deploy(b, mode, stock, new):
 
 
 # FNV-1a over the upright 512-byte Home mirror, before any input.
-MENU_READY = 0xC491B213
+MENU_READY = (0x8E651DA6, 0xC491B213)  # OpenDAC, EchoLab
 
 
 def check_size(*, scratch=True):
@@ -215,22 +217,21 @@ def check_handoff(device):
     return info
 
 
-def verify_large(candidate, elf):
-    # The pinned external bench helper supports only the original menu profile.
-    product = "EchoLab Live".encode("utf-16le")
-    if bytes([len(product) + 2, 3]) + product not in candidate:
+def verify_candidate(candidate, elf, profile):
+    if not has_live_descriptors(candidate):
         raise ValueError("missing Live USB identity")
     with tempfile.TemporaryDirectory() as tmp:
-        staged = Path(tmp) / "menu64.candidate"
+        staged = Path(tmp) / "live.candidate"
         staged.write_bytes(candidate)
         run(TARGET / "board-venv/bin/python", "-B", ROOT / "board/image/nano.py",
-            "verify", staged, elf, "--profile", "menu64")
+            "verify", staged, elf, "--profile", profile)
 
 
 def check_startup(*, menu_screen=False):
     info = health()
+    expected_checksums = MENU_READY if menu_screen else (0x29C66F8A,)
     if (info.get("dac_id") != [0x43, 0x13, 0x10]
-            or info.get("checksum") != (MENU_READY if menu_screen else 0x29C66F8A)
+            or info.get("checksum") not in expected_checksums
             or bool(info["flags"] & 2) != menu_screen):
         raise RuntimeError("Live returned but the startup checks differed")
     return info
@@ -311,10 +312,7 @@ def main():
             elf = OUT / "golden.elf"
             if not elf.exists():
                 elf = TARGET / "live-stream-feature/thumbv7m-none-eabi/release/menu"
-        if large:
-            verify_large(new, elf)
-        else:
-            b.verify_menu(new, elf)
+        verify_candidate(new, elf, "menu64" if large else "menu")
         print("Verified candidate", sha256(new).hexdigest(), flush=True)
         if not mode.startswith("check"):
             deploy(b, mode, stock, new)

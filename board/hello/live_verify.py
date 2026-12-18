@@ -316,7 +316,7 @@ class Board(Registers):
               f"invalid device identity {device.hex()}")
         language = self.descriptor(3, 0, 255)
         check(language == b"\x04\x03\x09\x04", f"invalid language descriptor {language.hex()}")
-        for string_index, expected in zip(device[14:16], ("EchoLab", "EchoLab Live")):
+        for string_index, expected in zip(device[14:16], ("OpenDAC", "OpenDAC Live")):
             string = self.descriptor(3, string_index, 255, language=0x0409)
             check(string == bytes((2 + 2 * len(expected), 3)) + expected.encode("utf-16-le"),
                   f"invalid {expected} USB string")

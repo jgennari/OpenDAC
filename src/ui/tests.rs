@@ -356,7 +356,8 @@ fn framebuffer_is_packed_and_coordinates_are_clipped() {
     assert_eq!(core::mem::size_of::<Framebuffer>(), 512);
     let mut frame = Framebuffer::default();
     Ui::default().render(&mut frame);
-    assert!(frame.pixel(2, 0));
+    assert!(!frame.pixel(2, 0));
+    assert!(frame.pixel(3, 0));
     assert!(frame.pixel(127, 8));
     assert!(!frame.pixel(128, 8));
     assert!(!frame.pixel(0, 32));

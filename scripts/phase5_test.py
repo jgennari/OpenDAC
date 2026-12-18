@@ -8,9 +8,10 @@ import tempfile
 import unittest
 import wave
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 from phase5_verify import (
-    ALBUM, ARTIST, FIRST, FONT, SECOND, Acceptance, Frame, Live, VerificationError, fixture,
+    ALBUM, ARTIST, FIRST, FONT, SECOND, Acceptance, Frame, HidTransport, Live, VerificationError, fixture,
     text_width,
 )
 
@@ -31,7 +32,7 @@ def pixels(*labels):
     return bytes(oled)
 
 
-HOME = pixels((2, 0, "ECHOLAB"), (25, 13, "MUSIC"))
+HOME = pixels((2, 0, "OPENDAC"), (25, 13, "MUSIC"))
 
 
 def library(label, footer="", card=""):
@@ -94,6 +95,32 @@ RIGHT, LEFT = struct.pack("<Bi", 1, 1), struct.pack("<Bi", 1, -1)
 
 
 class Phase5Test(unittest.TestCase):
+    def test_hid_transport_accepts_exact_pairs_and_usage(self):
+        hid = MagicMock()
+        with patch.dict(sys.modules, {"hid": hid}):
+            for vendor, product in (("OpenDAC", "OpenDAC Live"), ("EchoLab", "EchoLab Live")):
+                item = dict(manufacturer_string=vendor, product_string=product,
+                            usage_page=0xff31, usage=1, path=b"valid")
+                other_brand = "EchoLab" if vendor == "OpenDAC" else "OpenDAC"
+                hid.enumerate.return_value = [
+                    {**item, "manufacturer_string": other_brand, "path": b"mixed"},
+                    {**item, "usage": 2, "path": b"other"},
+                    item,
+                ]
+                with HidTransport():
+                    hid.device.return_value.open_path.assert_called_with(b"valid")
+                hid.enumerate.assert_called_with(0x1209, 1)
+                hid.device.reset_mock()
+                hid.enumerate.return_value.pop()
+                with self.assertRaises(VerificationError):
+                    with HidTransport():
+                        self.fail("opened an interface with an unexpected identity")
+                hid.device.assert_not_called()
+
+    def test_home_matches_legacy_branding(self):
+        legacy = pixels((2, 0, "ECHOLAB"), (25, 13, "MUSIC"))
+        self.assertTrue(Frame(1, 0, legacy).home())
+
     def test_scope_check_requires_fixture_and_never_replays_uncertain_play(self):
         import contextlib
         import io
