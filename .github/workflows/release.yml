@@ -113,7 +113,7 @@ jobs:
             printf '%s  %s\n' "$recorded_hash" "$asset" | sha256sum -c -
             upload+=("$asset" "$asset.sha256")
           done
-          remote_commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$version" --jq .sha)"
+          remote_commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$version" --jq .sha)"
           if [[ "$remote_commit" != "$EXPECTED_COMMIT" ]]; then
             echo 'The remote tag no longer points to the verified commit.' >&2
             exit 1
