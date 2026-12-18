@@ -39,47 +39,8 @@ jobs:
     needs: policy
     if: needs.policy.outputs.version != ''
     uses: ./.github/workflows/check.yml
-
-  simulator:
-    needs: [policy, checks]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15
-            platform: macOS-arm64
-            extension: zip
-          - runner: windows-2025
-            platform: Windows-x86_64
-            extension: zip
-          - runner: ubuntu-24.04
-            platform: Linux-x86_64
-            extension: tar.gz
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: '3.12'
-      - name: Install Linux simulator dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libasound2-dev libudev-dev pkg-config
-      - name: Prepare Rust
-        run: rustup toolchain install "${{ env.RUSTUP_TOOLCHAIN }}" --profile minimal
-      - name: Package simulator
-        run: python scripts/package-simulator.py "${{ needs.policy.outputs.version }}"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: release-${{ matrix.platform }}
-          path: |
-            target/dist/OpenDAC-${{ matrix.platform }}-${{ needs.policy.outputs.version }}.${{ matrix.extension }}
-            target/dist/OpenDAC-${{ matrix.platform }}-${{ needs.policy.outputs.version }}.${{ matrix.extension }}.sha256
-          if-no-files-found: error
+    with:
+      version: ${{ needs.policy.outputs.version }}
 
   firmware:
     needs: [policy, checks]
@@ -109,10 +70,9 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [policy, checks, simulator, firmware]
+    needs: [policy, checks, firmware]
     if: >-
       !cancelled() && needs.policy.result == 'success' && needs.checks.result == 'success' &&
-      needs.simulator.result == 'success' &&
       (needs.firmware.result == 'success' ||
       (needs.firmware.result == 'skipped' && needs.policy.outputs.firmware == 'false'))
     runs-on: ubuntu-24.04
@@ -139,7 +99,9 @@ jobs:
             "OpenDAC-Windows-x86_64-$version.zip"
             "OpenDAC-Linux-x86_64-$version.tar.gz"
           )
-          notes='Simulator builds for macOS ARM64, Windows x86-64, and Linux x86-64. The Mac app is ad-hoc signed and has no Apple notarization.'
+          notes='Try [OpenDAC in your browser](https://opendac.io/) or download the desktop simulator for Apple Silicon, Windows x86-64 or Linux x86-64. Each archive has a matching SHA-256 checksum. The Mac app is ad-hoc signed without Apple notarization. The Windows executable is unsigned.
+
+          The simulator runs without a Nano. Keep headphones and speakers disconnected from physical bench hardware during electrical qualification.'
           if [[ "$INCLUDE_FIRMWARE" == true ]]; then
             assets+=("OpenDAC-firmware-EXPERIMENTAL-rocker-usb-disabled-$version.zip")
             notes+=$'\n\n**Experimental firmware. Keep the raw Cortex-M3 binary off the device. Flashing can leave the player unusable.** The silent rocker menu was checked in an emulator. It has no USB or audio support. The archive includes handling notes.'

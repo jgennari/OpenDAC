@@ -5,12 +5,20 @@ on:
   pull_request:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      version:
+        type: string
+        default: v0.0.0
 env:
   RUSTUP_TOOLCHAIN: '1.96.0'
 permissions:
   contents: read
 jobs:
   embedded:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [core, live, analog, menu, buffering, diagnostics]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -22,6 +30,7 @@ jobs:
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy --target thumbv7m-none-eabi
           rustc --version
       - name: Verify shared code and recovery model
+        if: matrix.suite == 'core'
         run: |
           python3 -B -m unittest discover -s board/recovery -v
           python3 -B -m unittest discover -s scripts -p test_power_bench.py -v
@@ -32,44 +41,44 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
+      - name: Prepare emulator and offline dependencies
+        run: |
+          echo "PYTHON=$(command -v python)" >> "$GITHUB_ENV"
+          python -m pip install pyelftools==0.32 unicorn==2.1.4
+          cargo fetch --locked --target thumbv7m-none-eabi --target x86_64-unknown-linux-gnu
       - name: Compare host and emulated Cortex-M3 output
+        if: matrix.suite == 'core'
         run: |
-          python -m venv target/ci-venv
-          target/ci-venv/bin/python -m pip install pyelftools==0.32 unicorn==2.1.4
-          PYTHON=target/ci-venv/bin/python ./board/check.sh
-      - name: Emulate OLED startup and check the local slot format
+          ./board/check.sh
+          python -B -m unittest discover -s board/image -v
+          python -B scripts/package-firmware.py v0.0.0
+      - name: Live USB and display startup
+        if: matrix.suite == 'live'
         run: |
-          PYTHON=target/ci-venv/bin/python ./scripts/hello.sh
-          PYTHON=target/ci-venv/bin/python ./scripts/menu.sh
-          PYTHON=target/ci-venv/bin/python ./scripts/live-verify.sh
-          PYTHON=target/ci-venv/bin/python ./scripts/live-rx-verify.sh
-          PYTHON=target/ci-venv/bin/python ./scripts/live-rx-verify.sh --stream
-          PYTHON=target/ci-venv/bin/python ./scripts/live-rx-verify.sh --gain
-          PYTHON=target/ci-venv/bin/python ./scripts/live-rx-verify.sh --stage
-          PYTHON=target/ci-venv/bin/python ./scripts/live-rx-verify.sh --rail
-          PYTHON=target/ci-venv/bin/python ./scripts/live-rx-verify.sh --amp
-          cargo fetch --locked
-          PYTHON=target/ci-venv/bin/python ./scripts/live-size.sh
-          PYTHON=target/ci-venv/bin/python ./scripts/live-size.sh --menu
-          PYTHON=target/ci-venv/bin/python ./scripts/live-size.sh --buffer
-          PYTHON=target/ci-venv/bin/python ./scripts/live-size.sh --matrix
-          PYTHON=target/ci-venv/bin/python ./scripts/live-size.sh --edit
-          PYTHON=target/ci-venv/bin/python ./scripts/live-size.sh --dma
-          PYTHON=target/ci-venv/bin/python ./scripts/rocker.sh
-          PYTHON=target/ci-venv/bin/python ./scripts/probe.sh
-          PYTHON=target/ci-venv/bin/python ./scripts/pcm.sh
-          PYTHON=target/ci-venv/bin/python ./scripts/snapshot.sh
-          PYTHON=target/ci-venv/bin/python ./scripts/ack.sh
-          PYTHON=target/ci-venv/bin/python ./scripts/wake.sh
-          PYTHON=target/ci-venv/bin/python ./scripts/dacid.sh
-          PYTHON=target/ci-venv/bin/python ./scripts/dacstate.sh
-          PYTHON=target/ci-venv/bin/python ./scripts/dacmute.sh
-          PYTHON=target/ci-venv/bin/python ./scripts/loadtone.sh
-          PYTHON=target/ci-venv/bin/python ./scripts/txproof.sh
-          PYTHON=target/ci-venv/bin/python ./scripts/rxproof.sh
-          target/ci-venv/bin/python -B -m unittest discover -s board/image -v
-      - name: Verify USB-disabled firmware packaging
-        run: target/ci-venv/bin/python -B scripts/package-firmware.py v0.0.0
+          ./scripts/hello.sh
+          ./scripts/menu.sh
+          ./scripts/live-verify.sh
+          ./scripts/live-rx-verify.sh
+          ./scripts/live-rx-verify.sh --stream
+      - name: Gain, staging and analog guards
+        if: matrix.suite == 'analog'
+        run: |
+          for mode in gain stage rail amp; do ./scripts/live-rx-verify.sh "--$mode"; done
+      - name: RX64 and production menu
+        if: matrix.suite == 'menu'
+        run: |
+          ./scripts/live-size.sh
+          ./scripts/live-size.sh --menu
+      - name: Streaming and DMA
+        if: matrix.suite == 'buffering'
+        run: |
+          for mode in buffer matrix edit dma; do ./scripts/live-size.sh "--$mode"; done
+      - name: Offline hardware diagnostics
+        if: matrix.suite == 'diagnostics'
+        run: |
+          for mode in rocker probe pcm snapshot ack wake dacid dacstate dacmute loadtone txproof rxproof; do
+            "./scripts/$mode.sh"
+          done
   simulator:
     strategy:
       fail-fast: false
@@ -107,10 +116,13 @@ jobs:
         if: runner.os != 'macOS'
         run: cargo test --locked -p echolab-sim
       - name: Smoke-test and package simulator
-        run: python scripts/package-simulator.py v0.0.0
+        env:
+          VERSION: ${{ inputs.version || 'v0.0.0' }}
+        shell: bash
+        run: python scripts/package-simulator.py "$VERSION"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: OpenDAC-${{ matrix.platform }}
+          name: ${{ inputs.version && 'release' || 'OpenDAC' }}-${{ matrix.platform }}
           path: target/dist/OpenDAC-${{ matrix.platform }}-*
           if-no-files-found: error
           retention-days: 14

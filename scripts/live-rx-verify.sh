@@ -21,8 +21,15 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/$feature-verify"
 export CARGO_PROFILE_RELEASE_OPT_LEVEL=s CARGO_PROFILE_RELEASE_LTO=true
 cargo build --offline --locked --release -p echolab-board --bin hello --features rxproof
 cargo build --offline --locked --release -p echolab-board --bin menu --features "$feature"
-cargo build --offline --locked --release -p echolab-board --bin menu --features "$feature" \
-    --target thumbv7m-none-eabi
+# Fit the older rail and amplifier diagnostics in their original 32 KiB slot.
+thumb_menu() {
+    cargo build --offline --locked --release -p echolab-board --bin menu --features "$feature" \
+        --target thumbv7m-none-eabi "$@"
+}
+case "$feature" in
+    live-rail|live-amp) CARGO_PROFILE_RELEASE_OPT_LEVEL=z thumb_menu --config 'profile.release.package.echolab.opt-level="z"' ;;
+    *) thumb_menu ;;
+esac
 "${PYTHON:-target/board-venv/bin/python}" -B board/hello/live_rx_verify.py "$@" \
     "$CARGO_TARGET_DIR/thumbv7m-none-eabi/release/menu" "$CARGO_TARGET_DIR/release/menu" \
     "$CARGO_TARGET_DIR/release/hello"

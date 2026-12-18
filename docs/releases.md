@@ -1,6 +1,6 @@
 # OpenDAC releases
 
-A push of a `vMAJOR.MINOR.PATCH` tag starts the [release workflow](../.github/workflows/release.yml). It runs the same embedded, desktop, and browser checks as branch and pull request CI. The release job verifies the checksums before creating a GitHub Release for the existing tag. Protect version tags against changes and restrict who can create them.
+A push of a `vMAJOR.MINOR.PATCH` tag starts the [release workflow](../.github/workflows/release.yml). It runs the same embedded, desktop, and browser checks as branch and pull request CI. The reusable checks workflow builds each versioned desktop archive once. The release job downloads those exact artifacts and verifies the checksums before creating a GitHub Release for the existing tag. Protect version tags against changes and restrict who can create them.
 
 | Asset | Format | Runtime requirements |
 | --- | --- | --- |
@@ -13,7 +13,7 @@ Each archive has a matching `.sha256` file. With both in the same directory, run
 
 ## CI downloads and license review
 
-Open a successful CI run and download the simulator archive for your runner or the static `OpenDAC-web` artifact. The desktop archives and web build include the bundled Liberation font license. The current tree has no top-level project license or consolidated third-party notices. Before distributing builds, review project and asset provenance, the locked dependencies for the target, and which license texts and notices apply.
+Open a successful CI run and download the simulator archive for your runner or the static `OpenDAC-web` artifact. The desktop archives and web build include the bundled Liberation font license. The archives and website include [third-party notices](../THIRD_PARTY_NOTICES.md). Regenerate them with `python3 scripts/third_party_notices.py` after dependency changes. The project has no top-level source license. Before distributing builds, review project and asset provenance, the locked dependencies for the target, and which license texts and notices apply.
 
 CI builds on GitHub-hosted ARM64 macOS and x86-64 Windows and Ubuntu. On each desktop, the packager runs a headless render as part of packaging. The Mac packaging path also verifies the code signature after extracting the ZIP. CI has no attached device and does not exercise desktop sound output or a hardware connection. On Linux, install `libasound2-dev`, `libudev-dev`, and `pkg-config` for CPAL and the `linux-static-hidraw` hidapi backend.
 
