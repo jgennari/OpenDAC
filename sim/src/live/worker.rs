@@ -1,8 +1,8 @@
 use super::HardwareTest;
+use super::display::{INPUT_CAPACITY, INPUT_MAX_AGE, POLL_INTERVAL, READING, device_status};
 use super::protocol::{DmaSnapshot, Health, Session, SizeReport, Transport, hardware_test};
 use echolab::live::{
-    FLAG_AUDIO_AVAILABLE, FLAG_OLED_HEALTHY, REPORT_LEN, Report, USB_MANUFACTURER, USB_PID,
-    USB_PRODUCT, USB_USAGE, USB_USAGE_PAGE, USB_VID,
+    REPORT_LEN, Report, USB_MANUFACTURER, USB_PID, USB_PRODUCT, USB_USAGE, USB_USAGE_PAGE, USB_VID,
 };
 use echolab::ui::{Event, Framebuffer};
 use hidapi::{BusType, DeviceInfo, HidApi, HidDevice};
@@ -10,10 +10,7 @@ use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const POLL_INTERVAL: Duration = Duration::from_millis(33);
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(750);
-const INPUT_CAPACITY: usize = 32;
-const INPUT_MAX_AGE: Duration = Duration::from_millis(350);
 const LOG_INTERVAL: Duration = Duration::from_millis(250);
 const LOG_HEARTBEAT: Duration = Duration::from_secs(5);
 const WAITING: &str = "Connect EchoLab Live over USB";
@@ -274,9 +271,12 @@ fn open() -> Result<HidDevice, &'static str> {
     let _guard = HID_MANAGER.lock().map_err(|_| "USB discovery stopped")?;
     let api = HidApi::new().map_err(|_| "Could not enumerate USB devices")?;
     let info = identify(&api)?;
-    let device = info
-        .open_device(&api)
-        .map_err(|_| "Could not open EchoLab Live over USB")?;
+    let device = info.open_device(&api).map_err(|_| {
+        #[cfg(target_os = "linux")]
+        return "Could not open EchoLab Live over USB · Check hidraw permissions";
+        #[cfg(not(target_os = "linux"))]
+        "Could not open EchoLab Live over USB"
+    })?;
     let opened = device
         .get_device_info()
         .map_err(|_| "Could not identify the USB device")?;
@@ -324,7 +324,7 @@ fn connected(
             if snapshot.input.is_some() {
                 snapshot.status = Some(device_status(flags));
             } else if !has_frame {
-                snapshot.status = Some("Reading EchoLab Live display…");
+                snapshot.status = Some(READING);
             }
         }
         let next_poll = Instant::now() + POLL_INTERVAL;
@@ -353,18 +353,6 @@ fn connected(
         }
     }
     Ok(ConnectionEnd::Closed)
-}
-
-fn device_status(flags: u8) -> &'static str {
-    match (
-        flags & FLAG_OLED_HEALTHY != 0,
-        flags & FLAG_AUDIO_AVAILABLE != 0,
-    ) {
-        (true, true) => "EchoLab Live connected",
-        (false, true) => "EchoLab Live connected · OLED unavailable",
-        (true, false) => "EchoLab Live connected · Audio unavailable",
-        (false, false) => "EchoLab Live connected · OLED and audio unavailable",
-    }
 }
 
 impl Transport for HidDevice {

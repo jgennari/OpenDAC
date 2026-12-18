@@ -9,7 +9,7 @@ impl Canvas {
             Transform::from_scale(s, s),
         );
     }
-    // Only desktop text and the rotated model engraving use host fonts.
+    // Only desktop text and the rotated model engraving use the bundled font.
     pub(super) fn label(
         &mut self,
         font: &Font,

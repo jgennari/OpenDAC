@@ -1,4 +1,4 @@
-//! The desktop owns at most one output queue. Headless commands cannot open one.
+//! Signal playback state shared by the interactive and headless simulator.
 use echolab::signal::Signal;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -69,11 +69,13 @@ impl<S: Sound> Player<S> {
 }
 
 /// No audio APIs are available to the snapshot and OLED commands.
+#[cfg(not(target_arch = "wasm32"))]
 pub enum Silent {}
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Sound for Silent {
     fn start(_: Signal) -> Result<Self, String> {
-        Err("Interactive playback requires macOS".into())
+        Err("Audio output unavailable in this mode".into())
     }
     fn retune(&self, _: u32) {
         match *self {}
@@ -86,13 +88,28 @@ impl Sound for Silent {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "windows",
+    target_arch = "wasm32"
+)))]
 pub type DesktopSound = Silent;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "windows",
+    target_arch = "wasm32"
+))]
 pub use echolab_sim::DesktopSound;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "windows",
+    target_arch = "wasm32"
+))]
 impl Sound for DesktopSound {
     fn start(signal: Signal) -> Result<Self, String> {
         Self::open(signal)

@@ -1,6 +1,10 @@
+#[cfg(not(target_arch = "wasm32"))]
 use super::scan::Worker;
+#[cfg(not(target_arch = "wasm32"))]
 use echolab_sim::{MusicAudio, PreparedMusic};
-use std::{path::Path, sync::mpsc::TryRecvError};
+use std::path::Path;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::mpsc::TryRecvError;
 
 pub trait MusicOutput: Sized {
     fn open(path: &Path, volume: u8) -> Result<Self, String>;
@@ -13,18 +17,21 @@ pub trait MusicOutput: Sized {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 enum Output {
     Preparing(Worker<Result<PreparedMusic, String>>),
     Prepared(Option<PreparedMusic>),
     Playing(MusicAudio),
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub struct DesktopOutput {
     output: Output,
     paused: bool,
     volume: u8,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl MusicOutput for DesktopOutput {
     fn open(path: &Path, volume: u8) -> Result<Self, String> {
         let path = path.to_owned();

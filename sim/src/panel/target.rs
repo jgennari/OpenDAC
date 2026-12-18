@@ -70,6 +70,12 @@ impl Panel {
 
         let (status, dot, wash, text) = match (target.live, target.available) {
             (true, true) => ("USB connected", 0x18745e, 0xe2f2eb, 0x185344),
+            (false, true) if cfg!(target_arch = "wasm32") => {
+                ("WebHID available", 0x18745e, 0xe2f2eb, 0x185344)
+            }
+            (false, false) if cfg!(target_arch = "wasm32") => {
+                ("WebHID unavailable", 0x788492, 0xeaedf1, MUTED)
+            }
             (false, true) => ("Nano available", 0x18745e, 0xe2f2eb, 0x185344),
             (true, false) => ("USB disconnected", 0xa26327, 0xf6ebdc, 0x784514),
             (false, false) => ("Nano disconnected", 0x788492, 0xeaedf1, MUTED),

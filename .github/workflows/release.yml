@@ -1,0 +1,160 @@
+name: EchoLab release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+env:
+  RUSTUP_TOOLCHAIN: '1.96.0'
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  policy:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.policy.outputs.version }}
+      firmware: ${{ steps.policy.outputs.firmware }}
+      commit: ${{ steps.policy.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check version and firmware approval
+        id: policy
+        env:
+          ECHOLAB_FIRMWARE_APPROVED_SHA: ${{ vars.ECHOLAB_FIRMWARE_APPROVED_SHA }}
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 0
+          echo "version=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          commit="$(git rev-parse HEAD)"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          if [[ "$ECHOLAB_FIRMWARE_APPROVED_SHA" == "$commit" ]]; then
+            echo 'firmware=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'firmware=false' >> "$GITHUB_OUTPUT"
+          fi
+
+  checks:
+    needs: policy
+    if: needs.policy.outputs.version != ''
+    uses: ./.github/workflows/check.yml
+
+  simulator:
+    needs: [policy, checks]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            platform: macOS-arm64
+            extension: zip
+          - runner: windows-2025
+            platform: Windows-x86_64
+            extension: zip
+          - runner: ubuntu-24.04
+            platform: Linux-x86_64
+            extension: tar.gz
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - name: Install Linux simulator dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libudev-dev pkg-config
+      - name: Prepare Rust
+        run: rustup toolchain install "${{ env.RUSTUP_TOOLCHAIN }}" --profile minimal
+      - name: Package simulator
+        run: python scripts/package-simulator.py "${{ needs.policy.outputs.version }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-${{ matrix.platform }}
+          path: |
+            target/dist/EchoLab-${{ matrix.platform }}-${{ needs.policy.outputs.version }}.${{ matrix.extension }}
+            target/dist/EchoLab-${{ matrix.platform }}-${{ needs.policy.outputs.version }}.${{ matrix.extension }}.sha256
+          if-no-files-found: error
+
+  firmware:
+    needs: [policy, checks]
+    if: needs.policy.outputs.firmware == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - name: Prepare firmware verification tools
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target thumbv7m-none-eabi
+          python -m pip install pyelftools==0.32 unicorn==2.1.4
+          cargo fetch --locked --target thumbv7m-none-eabi --target x86_64-unknown-linux-gnu
+      - name: Verify and package firmware
+        run: python -B scripts/package-firmware.py "${{ needs.policy.outputs.version }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-firmware
+          path: |
+            target/dist/EchoLab-firmware-EXPERIMENTAL-rocker-usb-disabled-${{ needs.policy.outputs.version }}.zip
+            target/dist/EchoLab-firmware-EXPERIMENTAL-rocker-usb-disabled-${{ needs.policy.outputs.version }}.zip.sha256
+          if-no-files-found: error
+
+  publish:
+    needs: [policy, checks, simulator, firmware]
+    if: >-
+      !cancelled() && needs.policy.result == 'success' && needs.checks.result == 'success' &&
+      needs.simulator.result == 'success' &&
+      (needs.firmware.result == 'success' ||
+      (needs.firmware.result == 'skipped' && needs.policy.outputs.firmware == 'false'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: release-assets
+      - name: Verify and publish versioned assets
+        working-directory: release-assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INCLUDE_FIRMWARE: ${{ needs.policy.outputs.firmware }}
+          EXPECTED_COMMIT: ${{ needs.policy.outputs.commit }}
+        run: |
+          set -euo pipefail
+          version="$GITHUB_REF_NAME"
+          assets=(
+            "EchoLab-macOS-arm64-$version.zip"
+            "EchoLab-Windows-x86_64-$version.zip"
+            "EchoLab-Linux-x86_64-$version.tar.gz"
+          )
+          notes='Simulator builds for macOS ARM64, Windows x86-64, and Linux x86-64. The Mac app is ad-hoc signed and has no Apple notarization.'
+          if [[ "$INCLUDE_FIRMWARE" == true ]]; then
+            assets+=("EchoLab-firmware-EXPERIMENTAL-rocker-usb-disabled-$version.zip")
+            notes+=$'\n\n**Experimental firmware. Keep the raw Cortex-M3 binary off the device. Flashing can leave the player unusable.** The silent rocker menu was checked in an emulator. It has no USB or audio support. The archive includes handling notes.'
+          fi
+          upload=()
+          for asset in "${assets[@]}"; do
+            read -r recorded_hash recorded_name < "$asset.sha256"
+            [[ "$recorded_hash" =~ ^[0-9a-f]{64}$ && "$recorded_name" == "$asset" ]]
+            printf '%s  %s\n' "$recorded_hash" "$asset" | sha256sum -c -
+            upload+=("$asset" "$asset.sha256")
+          done
+          remote_commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$version" --jq .sha)"
+          if [[ "$remote_commit" != "$EXPECTED_COMMIT" ]]; then
+            echo 'The remote tag no longer points to the verified commit.' >&2
+            exit 1
+          fi
+          gh release create "$version" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "EchoLab $version" --generate-notes --notes "$notes" "${upload[@]}"

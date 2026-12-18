@@ -1,12 +1,42 @@
-# EchoLab desktop simulator
+# EchoLab simulator
 
-Run from the repository root on macOS with `cargo run --locked -p echolab-sim`. See the [project guide](../README.md) for the Finder app.
+The native desktop and WebAssembly builds share the Rust menu, 128 × 32 OLED framebuffer, panel and signal generators. Both can run the signal tools and Bench Test without a device.
 
-The simulator opens silently in **Music → Library**, with **Folders** selected. At the library root, hold the wheel or press **Esc** to go Home with **Music** highlighted. Click **Music** from Home to return to the browser.
+## Browser
 
-For a tone, turn one step forward from **Music** on Home and click **Sine Tone**. Set the Mac output volume low. Press Next for 1 kHz, then press Space to start the continuous tone. Turn the wheel to retune it and press Space again to stop. To start with **Sine Tone** highlighted on Home, run `cargo run --locked -p echolab-sim -- --diagnostics`.
+With Rust through rustup, Bash and Python 3, run from the repository root.
 
-The player starts with the wheel on the left and buttons above. Press **R** to switch to the wheel on the right and buttons below. From left to right, the buttons are Play/Pause, Previous and Next with the wheel on the left, or Previous, Next and Play/Pause with the wheel on the right. The OLED and desktop shortcuts stay upright. Rotation preserves playback, selection and sleep state. Drag down to advance and up to go back through a list in either orientation.
+```sh
+rustup target add wasm32-unknown-unknown
+./scripts/web.sh
+python3 -m http.server 8000 --bind 127.0.0.1 --directory target/web
+```
+
+Open [localhost:8000](http://localhost:8000/). The browser opens silently on Home with **Music** highlighted. Click the simulator to focus it before using keyboard shortcuts. Use **Choose music folder** to load files, then open **Music** to browse. Use a localhost or HTTPS origin in a WebHID-capable browser for Live Device. The native build provides loader controls, standalone USB commands, headless PNG snapshots and local WAV export. [Web build and hosting guide](web/README.md)
+
+## Native desktop
+
+Run from the repository root with Rust and Cargo and your platform's build tools. The workflows use Rust 1.96.0.
+
+```sh
+cargo run --locked -p echolab-sim
+```
+
+| Platform | Build and runtime requirements |
+|---|---|
+| macOS | Apple command-line build tools for a source build. The packaged Finder app targets Apple Silicon and is ad-hoc signed without Apple notarization. |
+| Windows | Windows desktop and WASAPI for audio. For the MSVC Rust toolchain, install the Visual Studio C++ build tools and Windows SDK. The workflow targets x86-64 and produces an unsigned executable. |
+| Linux | X11 or XWayland, ALSA for audio and hidraw access for Live Device. For source builds on Debian or Ubuntu, install a C toolchain, `libasound2-dev`, `libudev-dev` and `pkg-config`. The workflow targets x86-64 on Ubuntu 24.04 and its package requires a compatible glibc. |
+
+The desktop workflows are configured to run tests and headless packaging checks. Desktop audio output and USB device access require separate runtime validation. See the [project guide](../README.md#native-desktop) for building a Finder app and the [release guide](../docs/releases.md) for CI artifacts, tagged packaging, checksums and manual Pages deployment.
+
+The native app opens silently in **Music → Library**, with **Folders** selected. At the library root, hold the wheel or press **Esc** to go Home with **Music** highlighted. Click **Music** from Home to return to the library. To launch with **Sine Tone** highlighted on Home, run `cargo run --locked -p echolab-sim -- --diagnostics`.
+
+## Controls
+
+For a tone, turn one step forward from **Music** on Home and click **Sine Tone**. Set the system output volume low. Press Next for 1 kHz, then press **Space** to start the continuous tone. Turn the wheel to retune it and press **Space** again to stop.
+
+The player starts with the wheel on the left and buttons above. Press **R** to switch to the wheel on the right and buttons below. From left to right, the buttons are Play/Pause, Previous and Next with the wheel on the left, or Previous, Next and Play/Pause with the wheel on the right. The OLED stays upright. Rotation preserves playback, selection and sleep state. Drag down to advance and up to go back through a list in either orientation.
 
 | Action | Mouse or trackpad | Keyboard |
 |---|---|---|
@@ -14,11 +44,11 @@ The player starts with the wheel on the left and buttons above. Press **R** to s
 | Select | Click the wheel | Return |
 | Back | Hold the wheel for 550 ms | Hold Return, press Esc or press Backspace |
 | Previous / next | Left / right end of the rocker | `[` / `]` |
-| Play / Pause or Stop on macOS | Short button near the wheel | Space |
+| Play / Pause or Stop | Short button near the wheel | Space |
 
 ## Bench Test
 
-From the library root, go Back to Home. Turn seven steps forward from **Music** to **Bench Test**, click the wheel, then press **Space** or Play. Follow the current signal and progress on the OLED. The test stops automatically after 30 seconds. Press Play again to stop early.
+On Home, turn seven steps forward from **Music** to **Bench Test**, click the wheel, then press **Space** or Play. Follow the current signal and progress on the OLED. The test stops automatically after 30 seconds. Press Play again to stop early.
 
 | Elapsed time | Signal |
 |---|---|
@@ -28,27 +58,32 @@ From the library root, go Back to Home. Turn seven steps forward from **Music** 
 | 10–20 s | Linear sweep from 20 Hz to 20 kHz |
 | 20–30 s | Logarithmic sweep over the same range |
 
-This test plays through the Mac.
+In simulator mode the test plays through the host audio output. Start with the system volume low.
 
-## Live Device on macOS
+## Live Device
 
-Connect a Nano running EchoLab Live firmware to the Mac with a USB data cable. The upper-left target menu starts on **Simulator**. When exactly one compatible Nano is detected, select **EchoLab Nano** to connect. Plugging in a device leaves the simulator active. You can also launch directly into Live Device.
+Connect a bench Nano running EchoLab Live firmware with a USB data cable. Live uses the shared test USB ID `1209:0001` for private bench use. Keep headphones and speakers disconnected from the Nano pending electrical qualification. [Firmware setup and bench notes](../docs/menu.md#build-and-use-live-device) · [Bench audio controls](../docs/bench.md#local-controls-and-live) · [pid.codes test PID](https://pid.codes/1209/0001/)
+
+- **Native desktop.** The upper-left **Target** menu starts on **Simulator**. When exactly one compatible Nano is detected, select **EchoLab Nano** to connect. Plugging in a device leaves the simulator active. Linux users need permission to open the Nano's hidraw node.
+- **Browser.** On localhost or HTTPS, use a browser with WebHID. Open **Target**, choose **EchoLab Nano**, and grant access to one device in the browser chooser. After a disconnect, return to **Simulator** and choose the Nano again to reconnect.
+
+To launch the native app directly into Live Device, run the following.
 
 ```sh
 cargo run --locked -p echolab-sim -- --live
 ```
 
-The window title shows connection details. Once connected, the OLED in the window mirrors the Nano's screen, including when no physical OLED is attached. Use the wheel, rocker and play button on the panel, or the corresponding keyboard controls above. **R** changes the orientation of the desktop panel. Choose **Simulator** to return to the simulator.
+Connection details appear in the native window title or the browser's status area. Once connected, the panel mirrors the Nano's screen, including when no physical OLED is attached. Use the wheel, rocker and play button on the panel, or the corresponding keyboard controls above. **R** changes the panel orientation. Choose **Simulator** to return to local mode.
 
-In Live Device, inputs go to the Nano. Local playback and folder drops are available in simulator mode.
+In Live Device, inputs go to the Nano. Return to **Simulator** for local playback and music folder selection.
 
-### Reboot into Rockchip USB Loader
+### Reboot into Rockchip USB Loader on desktop
 
 With Live Device connected, click **Boot to Loader** and then **Confirm Loader**. Choose **Cancel** to keep using the Nano. This sends a reboot request over the current USB connection and leaves both firmware slots unchanged.
 
 The window title reports whether the Nano acknowledged the request. The mirror disconnects while Loader is active and reconnects when EchoLab Live starts again. Before using a flashing tool, [verify Loader separately](../docs/usb-loader-return.md) even if the request timed out.
 
-### Standalone USB commands
+### Standalone desktop USB commands
 
 Close the EchoLab Live window before running a standalone USB command.
 
@@ -58,7 +93,7 @@ cargo run --locked -p echolab-sim -- --live-log
 
 The log shows device status, OLED health, the input counter, uptime, frame revision and the DAC ID when available. DAC identification is unavailable in the silent menu firmware.
 
-Deployment can run a one-shot health check on macOS.
+The desktop CLI also provides a one-shot health check used by the deployment workflow on macOS.
 
 ```sh
 target/debug/echolab-sim --live-health
@@ -74,13 +109,15 @@ cargo run --locked -p echolab-sim -- --live-loader
 
 ## Music
 
-Drop a folder from Finder onto the simulator or pass it on launch.
+On desktop, drop a music folder onto the simulator or pass it on launch. The following example uses a POSIX shell.
 
 ```sh
 cargo run --locked -p echolab-sim -- --music "$HOME/Music"
 ```
 
-Choose **Folders**, **Artists**, **Albums** or **All Tracks**. Turn to move the highlight and click to open a group or play a track. In Now Playing, turn to change volume, click to browse while the track plays, or hold to stop and return to the track. Space pauses or resumes in Now Playing and brings the active session back from the browser. See [Music](../docs/music.md) for format support and limits.
+On the web, click **Choose music folder** and open **Music**. Files stay in the browser, which plays WAV, FLAC or MP3 according to its codec support. Native playback decodes these formats with Symphonia. Both builds use WAV RIFF INFO tags when available and fall back to filename, Unknown Artist and Unknown Album when tags are unavailable. [Music indexing and macOS format limits](../docs/music.md#scanning-and-formats)
+
+Choose **Folders**, **Artists**, **Albums** or **All Tracks**. Turn to move the highlight and click to open a group or play a track. In Now Playing, turn to change volume, click to browse while the track plays, or hold to stop and return to the track. **Space** pauses or resumes in Now Playing and brings the active session back from the library.
 
 ## Tools
 
@@ -95,7 +132,7 @@ Choose **Folders**, **Artists**, **Albums** or **All Tracks**. Turn to move the 
 
 On the home list, left moves up and right moves down. On Noise, Sweep and Stereo Check, turn or use Previous / Next to choose a signal. Click to return home. On Sine Tone, Note to Hz and Waveform, Previous / Next changes the shared frequency preset. Back keeps the selected tool highlighted. Settings last for the current session.
 
-## Playback on macOS
+## Signal playback
 
 The following controls apply to test signals. Home uses the highlighted tool’s current selection. On Notes, turn to choose a pitch and click to apply it to Sine Tone. Screen Timeout only changes the display timeout.
 
@@ -104,11 +141,11 @@ The status indicator sits below the device. Changing a value never starts audio.
 - **Tones and waveforms** continue until stopped. Enter Sine Tone or the tuning page of Waveform before pressing Play. Turn to change frequency live, click to change step size or use Previous / Next for presets.
 - **Noise and Stereo Check** run once for two seconds. **Sweep** runs once for ten seconds. Press Play again to repeat.
 
-Playback streams at one quarter of the source amplitude and creates no file. See [signal levels and limits](../docs/audio.md). On other desktop systems you can render and export signals without audio playback.
+The browser uses Web Audio for signals, and the native app uses the macOS audio queue or CPAL on Windows and Linux. Live preview streams at one quarter of the source amplitude. Native headless export writes a higher-level WAV. [Signal levels and limits](../docs/audio.md)
 
 ## Headless verification
 
-The window and headless modes use the same allocation-free [UI](../src/ui/mod.rs) and packed 512-byte framebuffer. Use `--snapshot` for the full panel at 2× scale or `--oled` for an exact 128 × 32 black-and-white PNG. Neither opens a window or audio output.
+The window and native headless modes use the same allocation-free UI and packed 512-byte framebuffer. Use `--snapshot` for the full panel at 2× scale or `--oled` for an exact 128 × 32 black-and-white PNG. Both run without a window, audio output or device. The examples use POSIX shell paths. [Shared UI source](../src/ui/mod.rs)
 
 ```sh
 cargo test --locked -p echolab -p echolab-sim

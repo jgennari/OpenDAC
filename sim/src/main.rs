@@ -7,22 +7,32 @@ mod macos_window;
 mod panel;
 mod playback;
 mod viewport;
+#[cfg(not(target_arch = "wasm32"))]
 mod wav;
+#[cfg(target_arch = "wasm32")]
+mod web_shell;
 use viewport::Viewport;
 
 use echolab::signal::{BENCH_DURATION_MS, Signal};
 use echolab::ui::{Event, Framebuffer, Transport, Ui};
 use input::{Press, Source};
 use library::{DesktopOutput, Library, MusicOutput, Preview};
-use panel::{Control, HEIGHT, Loader, Orientation, Panel, Target, TargetHit, WIDTH, target_hit};
-use playback::{DesktopSound, Player, Silent, Sound, State};
+use panel::{Control, Loader, Orientation, Panel, Target, TargetHit, target_hit};
+#[cfg(not(target_arch = "wasm32"))]
+use panel::{HEIGHT, WIDTH};
+#[cfg(not(target_arch = "wasm32"))]
+use playback::Silent;
+use playback::{DesktopSound, Player, Sound, State};
 use softbuffer::{Context, Surface};
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
+#[cfg(not(target_arch = "wasm32"))]
+use winit::dpi::LogicalSize;
 use winit::{
     application::ApplicationHandler,
-    dpi::{LogicalSize, PhysicalSize},
+    dpi::PhysicalSize,
     event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{KeyCode, PhysicalKey},
@@ -133,6 +143,7 @@ struct BenchPlayback {
 
 struct Instrument<S: Sound, M: MusicOutput = Preview> {
     library: Library,
+    #[cfg(not(target_arch = "wasm32"))]
     standalone: bool,
     music: Option<M>,
     player: Player<S>,
@@ -142,11 +153,18 @@ struct Instrument<S: Sound, M: MusicOutput = Preview> {
 }
 impl<S: Sound, M: MusicOutput> Default for Instrument<S, M> {
     fn default() -> Self {
-        let mut ui = Ui::default();
-        // Keep Sine Tone highlighted at diagnostic startup.
-        ui.input(Event::Rotate(1));
+        let ui = {
+            let mut ui = Ui::default();
+            #[cfg(not(target_arch = "wasm32"))]
+            // Keep Sine Tone highlighted at native diagnostic startup.
+            ui.input(Event::Rotate(1));
+            #[cfg(target_arch = "wasm32")]
+            ui.enable_music();
+            ui
+        };
         Self {
             library: Library::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             standalone: false,
             music: None,
             player: Player::Stopped,
@@ -158,11 +176,13 @@ impl<S: Sound, M: MusicOutput> Default for Instrument<S, M> {
 }
 
 impl<S: Sound, M: MusicOutput> Instrument<S, M> {
+    #[cfg(not(target_arch = "wasm32"))]
     fn standalone(&mut self) {
         self.ui = Ui::standalone();
         self.standalone = true;
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn load_music(&mut self, folder: PathBuf) {
         self.stop();
         if !self.standalone {
@@ -274,6 +294,7 @@ impl<S: Sound, M: MusicOutput> Instrument<S, M> {
         changed
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn settle_library(&mut self) {
         let deadline = Instant::now() + Duration::from_secs(10);
         while self.library.scan_pending() && Instant::now() < deadline {
@@ -303,6 +324,10 @@ impl<S: Sound, M: MusicOutput> Instrument<S, M> {
             self.stop_signal();
         }
         self.drain_music();
+        #[cfg(target_arch = "wasm32")]
+        if self.ui.take_export().is_some() {
+            self.ui.export_result(false);
+        }
         if let Some(signal) = self.ui.take_play() {
             self.music = None;
             self.ui.music_status(Transport::Ready);
@@ -321,6 +346,7 @@ impl<S: Sound, M: MusicOutput> Instrument<S, M> {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn export_pending(&mut self) {
         if let Some(signal) = self.ui.take_export() {
             let result = wav::export(signal);
@@ -353,6 +379,9 @@ struct Desktop {
 }
 impl Desktop {
     fn new(el: &ActiveEventLoop) -> Self {
+        #[cfg(target_arch = "wasm32")]
+        let attrs = web_shell::window_attributes();
+        #[cfg(not(target_arch = "wasm32"))]
         let attrs = Window::default_attributes()
             .with_title("EchoLab")
             .with_inner_size(LogicalSize::new(WIDTH, HEIGHT))
@@ -380,8 +409,15 @@ impl Desktop {
             input: DesktopInput::new(Instant::now()),
         }
     }
+    fn size(window: &Window) -> PhysicalSize<u32> {
+        #[cfg(target_arch = "wasm32")]
+        return web_shell::canvas_size(window);
+        #[cfg(not(target_arch = "wasm32"))]
+        window.inner_size()
+    }
+
     fn draw(&mut self) {
-        let size = self.window.inner_size();
+        let size = Self::size(&self.window);
         if size.width == 0 || size.height == 0 {
             return;
         }
@@ -436,6 +472,8 @@ impl Desktop {
         if self.window.title() != title {
             self.window.set_title(&title);
         }
+        #[cfg(target_arch = "wasm32")]
+        web_shell::show_live_status(self.input.live.as_ref().map(|live| live.status.as_str()));
         self.window.request_redraw();
     }
 }
@@ -462,6 +500,8 @@ struct DesktopInput<S: Sound, M: MusicOutput = Preview> {
     next_device_poll: Instant,
     target_open: bool,
     target_pressed: Option<TargetHit>,
+    #[cfg(target_arch = "wasm32")]
+    touch_id: Option<u64>,
 }
 
 impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
@@ -479,6 +519,8 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
             next_device_poll: now,
             target_open: false,
             target_pressed: None,
+            #[cfg(target_arch = "wasm32")]
+            touch_id: None,
         }
     }
     fn enter_live(&mut self, transport: Box<dyn LiveTransport>, now: Instant) {
@@ -558,6 +600,10 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
     fn cancel_gesture(&mut self) {
         self.pressed = None;
         self.target_pressed = None;
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.touch_id = None;
+        }
         self.scroll = 0.;
     }
     fn cancel_loader(&mut self) -> bool {
@@ -590,7 +636,8 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
         if self.target_open || target_hit(self.cursor, self.target()).is_some() {
             return None;
         }
-        if let Some(live) = &self.live
+        if !cfg!(target_arch = "wasm32")
+            && let Some(live) = &self.live
             && live.connected
             && let Some(control) = live.loader.hit(self.cursor)
         {
@@ -676,7 +723,7 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
             }
             return;
         }
-        if down && self.modified && key == Space {
+        if down && self.modified && (key == Space || cfg!(target_arch = "wasm32")) {
             return;
         }
         let event = match key {
@@ -766,6 +813,34 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
             .min()
             .map_or(ControlFlow::Wait, ControlFlow::WaitUntil)
     }
+    fn pointer_moved(
+        &mut self,
+        position: winit::dpi::PhysicalPosition<f64>,
+        size: PhysicalSize<u32>,
+        now: Instant,
+        response: &mut WindowResponse,
+    ) {
+        self.cursor = Viewport::new(size.width, size.height).logical(position.x, position.y);
+        response.cursor = Some(self.cursor_icon());
+        if let Some(event) = self
+            .pressed
+            .as_mut()
+            .and_then(|press| press.drag(self.cursor))
+        {
+            self.dispatch(event, now);
+            response.redraw = true;
+        }
+    }
+
+    fn pointer_button(&mut self, state: ElementState, now: Instant, response: &mut WindowResponse) {
+        if !self.target_button(state, now, response)
+            && self.button(Source::Mouse, self.hovered(), state, now)
+        {
+            response.redraw = true;
+            response.cursor = Some(self.cursor_icon());
+        }
+    }
+
     fn window_event(
         &mut self,
         event: WindowEvent,
@@ -787,6 +862,7 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
                 }
                 response.exit = true;
             }
+            #[cfg(not(target_arch = "wasm32"))]
             WindowEvent::DroppedFile(folder) if self.live.is_none() => {
                 self.target_open = false;
                 self.cancel_gesture();
@@ -805,14 +881,7 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
                 response.redraw = true;
             }
             WindowEvent::CursorMoved { position, .. } => {
-                let size = window_size();
-                self.cursor =
-                    Viewport::new(size.width, size.height).logical(position.x, position.y);
-                response.cursor = Some(self.cursor_icon());
-                if let Some(e) = self.pressed.as_mut().and_then(|p| p.drag(self.cursor)) {
-                    self.dispatch(e, now);
-                    response.redraw = true;
-                }
+                self.pointer_moved(position, window_size(), now, &mut response);
             }
             WindowEvent::CursorLeft { .. } => {
                 self.cursor = (-1., -1.);
@@ -821,12 +890,31 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
                 button: MouseButton::Left,
                 state,
                 ..
-            } => {
-                if !self.target_button(state, now, &mut response)
-                    && self.button(Source::Mouse, self.hovered(), state, now)
-                {
-                    response.redraw = true;
-                    response.cursor = Some(self.cursor_icon());
+            } => self.pointer_button(state, now, &mut response),
+            #[cfg(target_arch = "wasm32")]
+            WindowEvent::Touch(touch) => {
+                if touch.phase == TouchPhase::Started && self.touch_id.is_none() {
+                    self.touch_id = Some(touch.id);
+                }
+                if self.touch_id == Some(touch.id) {
+                    match touch.phase {
+                        TouchPhase::Started => {
+                            self.pointer_moved(touch.location, window_size(), now, &mut response);
+                            self.pointer_button(ElementState::Pressed, now, &mut response);
+                        }
+                        TouchPhase::Moved => {
+                            self.pointer_moved(touch.location, window_size(), now, &mut response);
+                        }
+                        TouchPhase::Ended => {
+                            self.touch_id = None;
+                            self.pointer_moved(touch.location, window_size(), now, &mut response);
+                            self.pointer_button(ElementState::Released, now, &mut response);
+                        }
+                        TouchPhase::Cancelled => {
+                            self.cancel_gesture();
+                            response.redraw = true;
+                        }
+                    }
                 }
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
@@ -872,23 +960,36 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
 
 struct App {
     desktop: Option<Desktop>,
+    #[cfg(not(target_arch = "wasm32"))]
     folder: Option<PathBuf>,
+    #[cfg(not(target_arch = "wasm32"))]
     start_live: bool,
+    #[cfg(not(target_arch = "wasm32"))]
     diagnostics: bool,
 }
 impl ApplicationHandler for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         let d = self.desktop.get_or_insert_with(|| {
             let mut desktop = Desktop::new(el);
+            #[cfg(target_arch = "wasm32")]
+            {
+                let instrument = &mut desktop.input.instrument;
+                instrument
+                    .library
+                    .load(library::web_root(), &mut instrument.ui);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             if !self.diagnostics {
                 desktop.input.instrument.standalone();
             }
             desktop
         });
+        #[cfg(not(target_arch = "wasm32"))]
         if std::mem::take(&mut self.start_live) {
             d.input
                 .enter_live(Box::new(live::Live::new()), Instant::now());
         }
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(folder) = self.folder.take() {
             d.input.instrument.load_music(folder);
         }
@@ -940,11 +1041,15 @@ impl ApplicationHandler for App {
         let response = d.input.window_event(
             event,
             now,
-            || d.window.inner_size(),
+            || Desktop::size(&d.window),
             || d.window.scale_factor(),
         );
         if response.open_live {
-            d.input.enter_live(Box::new(live::Live::new()), now);
+            #[cfg(target_arch = "wasm32")]
+            let transport = live::connect_web();
+            #[cfg(not(target_arch = "wasm32"))]
+            let transport = live::Live::new();
+            d.input.enter_live(Box::new(transport), now);
         }
         if response.redraw || device_changed {
             d.redraw();
@@ -963,6 +1068,16 @@ impl ApplicationHandler for App {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    use winit::platform::web::EventLoopExtWebSys;
+
+    EventLoop::new()
+        .expect("browser event loop")
+        .spawn_app(App { desktop: None });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1).peekable();
     let folder = if args.peek().is_some_and(|a| a == "--music") {

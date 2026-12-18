@@ -1,8 +1,20 @@
-//! Desktop filesystem, catalog and playback ordering for the shared Music UI.
+//! Local file catalog and playback ordering for the shared Music UI.
 mod output;
+#[cfg(not(target_arch = "wasm32"))]
 mod scan;
+#[cfg(target_arch = "wasm32")]
+#[path = "library/web_scan.rs"]
+mod scan;
+#[cfg(target_arch = "wasm32")]
+mod web_output;
 
-pub use output::{DesktopOutput, MusicOutput, Preview};
+#[cfg(not(target_arch = "wasm32"))]
+pub use output::DesktopOutput;
+pub use output::{MusicOutput, Preview};
+#[cfg(target_arch = "wasm32")]
+pub use scan::{web_pick, web_root};
+#[cfg(target_arch = "wasm32")]
+pub use web_output::DesktopOutput;
 
 use echolab::{
     metadata::{Index, PathId, Tags, Track},
@@ -193,6 +205,10 @@ impl Library {
 
     pub fn poll_interval_ms(&self) -> Option<u64> {
         self.monitor.as_ref()?;
+        #[cfg(target_arch = "wasm32")]
+        if scan::mount_pending() {
+            return Some(16);
+        }
         Some(if self.scan_pending() || self.index_scan.is_some() {
             16
         } else {
@@ -611,5 +627,5 @@ fn supported(path: &Path) -> bool {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;

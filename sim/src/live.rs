@@ -1,29 +1,43 @@
-//! The desktop side of EchoLab Live Device.
+//! Host transports for EchoLab Live Device.
 
+#[cfg(not(target_arch = "wasm32"))]
 use echolab::ui::{Event, Framebuffer};
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use std::sync::{Arc, Mutex, mpsc};
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_arch = "wasm32"
+))]
+mod display;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod protocol;
-#[cfg(target_os = "macos")]
+#[cfg(target_arch = "wasm32")]
+mod web;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod worker;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use web::{Live, connect_web};
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn diagnostics(loader: bool) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     {
         worker::diagnostics(loader).map_err(String::from)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         let _ = loader;
-        Err("Live Device diagnostics are available on macOS".into())
+        Err("Live Device diagnostics are available on macOS, Windows, and Linux".into())
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn wake() -> Result<(), Box<dyn std::error::Error>> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     {
         let [ack, power, pcm, class_h, hp, slot] = worker::wake()?;
         println!(
@@ -32,12 +46,13 @@ pub(crate) fn wake() -> Result<(), Box<dyn std::error::Error>> {
         );
         Ok(())
     }
-    #[cfg(not(target_os = "macos"))]
-    Err("Live Device wake observations are available on macOS".into())
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    Err("Live Device wake observations are available on macOS, Windows, and Linux".into())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn health() -> Result<(), Box<dyn std::error::Error>> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     {
         use std::io::Write;
 
@@ -45,12 +60,13 @@ pub(crate) fn health() -> Result<(), Box<dyn std::error::Error>> {
         writeln!(std::io::stdout().lock(), "{json}")?;
         Ok(())
     }
-    #[cfg(not(target_os = "macos"))]
-    Err("Live Device health checks are available on macOS".into())
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    Err("Live Device health checks are available on macOS, Windows, and Linux".into())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn size() -> Result<(), Box<dyn std::error::Error>> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     {
         use std::io::Write;
 
@@ -58,12 +74,13 @@ pub(crate) fn size() -> Result<(), Box<dyn std::error::Error>> {
         writeln!(std::io::stdout().lock(), "{json}")?;
         Ok(())
     }
-    #[cfg(not(target_os = "macos"))]
-    Err("Live Device size reports are available on macOS".into())
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    Err("Live Device size reports are available on macOS, Windows, and Linux".into())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn dma_snapshot() -> Result<(), Box<dyn std::error::Error>> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     {
         use std::io::Write;
 
@@ -71,12 +88,13 @@ pub(crate) fn dma_snapshot() -> Result<(), Box<dyn std::error::Error>> {
         writeln!(std::io::stdout().lock(), "{json}")?;
         Ok(())
     }
-    #[cfg(not(target_os = "macos"))]
-    Err("Live Device DMA snapshots are available on macOS".into())
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    Err("Live Device DMA snapshots are available on macOS, Windows, and Linux".into())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn muted_check(stop: bool) -> Result<(), Box<dyn std::error::Error>> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     {
         use std::io::Write;
 
@@ -84,13 +102,14 @@ pub(crate) fn muted_check(stop: bool) -> Result<(), Box<dyn std::error::Error>> 
         writeln!(std::io::stdout().lock(), "{json}")?;
         Ok(())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         let _ = stop;
-        Err("Live Device muted commands are available on macOS".into())
+        Err("Live Device muted commands are available on macOS, Windows, and Linux".into())
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy)]
 pub(crate) enum HardwareTest {
     Rail,
@@ -98,6 +117,7 @@ pub(crate) enum HardwareTest {
     Tone,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl HardwareTest {
     fn name(self) -> &'static str {
         match self {
@@ -108,6 +128,7 @@ impl HardwareTest {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn hardware_test(
     test: HardwareTest,
     once: bool,
@@ -115,7 +136,7 @@ pub(crate) fn hardware_test(
     use std::io::Write;
 
     const NO_STATUS: &str = r#"{"state":null,"error":null}"#;
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     match worker::hardware_test(test, once) {
         Ok(status) => {
             writeln!(std::io::stdout().lock(), "{}", status.json())?;
@@ -131,37 +152,46 @@ pub(crate) fn hardware_test(
             Err(failure.message.into())
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         let _ = once;
         writeln!(std::io::stdout().lock(), "{NO_STATUS}")?;
         Err(format!(
-            "Live Device {} commands are available on macOS",
+            "Live Device {} commands are available on macOS, Windows, and Linux",
             test.name()
         )
         .into())
     }
 }
 
-/// Only the interactive desktop polls this. Headless renders stay USB-free.
+/// Native discovery is only polled by the interactive shell. On web this checks for a chooser.
 pub(crate) fn device_available() -> bool {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     return worker::device_available();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_arch = "wasm32")]
+    return web::device_available();
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "linux",
+        target_arch = "wasm32"
+    )))]
     false
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct Live {
     status: &'static str,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     shared: Arc<Mutex<worker::Snapshot>>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     input: Option<Arc<mpsc::SyncSender<worker::Command>>>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Live {
     pub(crate) fn new() -> Self {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         {
             let mut live = Self {
                 status: "Looking for EchoLab Live over USB…",
@@ -173,23 +203,23 @@ impl Live {
             }
             live
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
         Self {
-            status: "Live Device is available on macOS",
+            status: "Live Device is available on macOS, Windows, and Linux",
         }
     }
 
     pub(crate) fn send(&mut self, event: Event) {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         if let Some(input) = &self.input {
             let _ = input.try_send(worker::Command::Input(worker::Input::new(event)));
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
         let _ = event;
     }
 
     pub(crate) fn request_loader(&mut self) -> bool {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         if let Some(input) = &self.input
             && let Ok(mut snapshot) = self.shared.lock()
             && let Some(current) = &snapshot.input
@@ -206,7 +236,7 @@ impl Live {
     }
 
     pub(crate) fn poll(&mut self) -> Option<Framebuffer> {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         if let Ok(mut snapshot) = self.shared.try_lock() {
             if let Some(status) = snapshot.status {
                 self.status = status;
@@ -222,16 +252,19 @@ impl Live {
     }
 
     pub(crate) fn connected(&self) -> bool {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         {
             self.input.is_some()
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
         false
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(
+    test,
+    any(target_os = "macos", target_os = "windows", target_os = "linux")
+))]
 mod tests {
     use super::*;
     #[test]

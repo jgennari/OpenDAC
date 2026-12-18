@@ -1,6 +1,6 @@
 use super::panel::Control;
 use echolab::ui::Event;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 use winit::keyboard::KeyCode;
 
 pub const HOLD: Duration = Duration::from_millis(550);

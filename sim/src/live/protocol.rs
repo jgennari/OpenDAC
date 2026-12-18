@@ -1,5 +1,8 @@
+use super::display::{
+    FrameRead, INVALID_REPLY, REPLY_ATTEMPTS, REPLY_DELAY, input_ack, status_fields,
+};
 use echolab::live::{
-    Command, FRAME_LEN, PAGE_LEN, REPORT_LEN, Reply, Report, framebuffer, reply, request,
+    Command, FRAME_LEN, PAGE_COUNT, REPORT_LEN, Reply, Report, framebuffer, reply, request,
 };
 use echolab::ui::{Event, Framebuffer};
 use std::{fmt::Write, time::Duration};
@@ -7,12 +10,9 @@ use std::{fmt::Write, time::Duration};
 pub(in crate::live) mod hardware_test;
 pub(in crate::live) mod muted;
 
-#[cfg(any(target_os = "macos", test))]
 use echolab::live::diagnostic::{self, Diagnostics};
 
-#[cfg(any(target_os = "macos", test))]
 const DIAGNOSTIC_STATUS_REPLY: u8 = 0x84;
-#[cfg(any(target_os = "macos", test))]
 const LOADER_ACK: u8 = 0x85;
 
 pub(super) trait Transport {
@@ -134,7 +134,6 @@ impl<T: Transport> Session<T> {
         self.exchange_report(|seq| request(seq, command), reply)
     }
 
-    #[cfg(target_os = "macos")]
     pub(super) fn wake(&mut self) -> Result<[u8; 6], &'static str> {
         self.exchange_report(
             |seq| {
@@ -216,7 +215,7 @@ impl<T: Transport> Session<T> {
         encode: impl FnOnce(u16) -> Report,
         decode: impl Fn(&Report, u16) -> Option<R>,
     ) -> Result<R, &'static str> {
-        self.exchange_report_with_reads(encode, decode, 3)
+        self.exchange_report_with_reads(encode, decode, REPLY_ATTEMPTS)
     }
 
     fn exchange_report_with_reads<R>(
@@ -232,16 +231,15 @@ impl<T: Transport> Session<T> {
         // Retrying only GET ensures an input with an uncertain outcome is never replayed.
         for attempt in 0..read_attempts {
             if attempt != 0 {
-                std::thread::sleep(Duration::from_millis(2));
+                std::thread::sleep(REPLY_DELAY);
             }
             if let Some(response) = decode(&self.transport.get_report()?, sequence) {
                 return Ok(response);
             }
         }
-        Err("EchoLab Live sent an invalid USB reply")
+        Err(INVALID_REPLY)
     }
 
-    #[cfg(any(target_os = "macos", test))]
     pub(super) fn diagnostics(&mut self) -> Result<Diagnostics, &'static str> {
         self.exchange_report(diagnostic::request, |report, seq| {
             if report[1] == DIAGNOSTIC_STATUS_REPLY {
@@ -252,7 +250,6 @@ impl<T: Transport> Session<T> {
         })
     }
 
-    #[cfg(any(target_os = "macos", test))]
     pub(super) fn loader(&mut self) -> Result<(), &'static str> {
         self.diagnostics()?;
         self.exchange_report(diagnostic::loader_request, |report, seq| {
@@ -266,10 +263,7 @@ impl<T: Transport> Session<T> {
     }
 
     pub(super) fn input(&mut self, event: Event) -> Result<(), &'static str> {
-        match self.exchange(Command::Input(event))? {
-            Reply::Ack => Ok(()),
-            _ => Err("EchoLab Live rejected an input"),
-        }
+        input_ack(self.exchange(Command::Input(event))?)
     }
 
     pub(super) fn health(&mut self) -> Result<Health, &'static str> {
@@ -310,30 +304,17 @@ impl<T: Transport> Session<T> {
     }
 
     fn status(&mut self) -> Result<(u32, u8), &'static str> {
-        let Reply::Status { revision, flags } = self.exchange(Command::Status)? else {
-            return Err("EchoLab Live sent an invalid status reply");
-        };
-        Ok((revision, flags))
+        status_fields(self.exchange(Command::Status)?)
     }
 
     fn read_frame(&mut self, revision: u32) -> Result<Option<[u8; FRAME_LEN]>, &'static str> {
-        let mut bytes = [0; FRAME_LEN];
-        for (index, chunk) in bytes.chunks_exact_mut(PAGE_LEN).enumerate() {
-            match self.exchange(Command::Page(index as u8))? {
-                Reply::Page {
-                    revision: page_revision,
-                    index: page_index,
-                    bytes: page,
-                } if page_index as usize == index => {
-                    if page_revision != revision {
-                        return Ok(None);
-                    }
-                    chunk.copy_from_slice(&page);
-                }
-                _ => return Err("EchoLab Live sent an invalid display page"),
+        let mut frame = FrameRead::new(revision);
+        for index in 0..PAGE_COUNT {
+            if !frame.push(index, self.exchange(Command::Page(index))?)? {
+                return Ok(None);
             }
         }
-        Ok(Some(bytes))
+        Ok(Some(frame.bytes))
     }
 }
 

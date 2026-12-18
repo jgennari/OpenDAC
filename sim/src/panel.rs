@@ -228,14 +228,11 @@ pub struct Panel(Canvas, Font);
 impl Panel {
     pub fn new(scale: u32, orientation: Orientation) -> Self {
         let mut canvas = Canvas::new(scale, orientation);
-        let font = [
-            "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-            "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        ]
-        .into_iter()
-        .find_map(|path| Font::from_bytes(std::fs::read(path).ok()?, Default::default()).ok())
-        .expect("Install Arial, Liberation Sans or DejaVu Sans");
+        let font = Font::from_bytes(
+            include_bytes!("../web/fonts/LiberationSans-Bold.ttf") as &[u8],
+            Default::default(),
+        )
+        .expect("bundled Liberation Sans Bold");
         canvas.desktop();
         // The extrusion and glass are vertically symmetric. Light their
         // upper facets from above in either pose, then rotate the markings
@@ -283,7 +280,7 @@ impl Panel {
             0x535e69,
             false,
         );
-        if connected {
+        if connected && !cfg!(target_arch = "wasm32") {
             c.loader(&self.1, loader, pressed);
         }
         c.image

@@ -1,4 +1,4 @@
-# Music in Home and on the desktop simulator
+# Music in the firmware and simulator
 
 ## Firmware integration
 
@@ -9,13 +9,17 @@ Boot with `Ui::default()` for Home with Music highlighted. Call `ui.enable_music
 - Use `ui.render_with_title(frame, name)` with the highlighted entry's name when browsing and the active track's name on Now Playing. Use `ui.music_playing_index()` for the active queue position. Report transport changes through `ui.music_status(status)`, then drain any resulting Start or Stop. If the output clock supplies track timing, call `ui.set_music_progress(elapsed_ms, duration_ms)` and redraw on the host's display cadence. The bar follows the reported position, holds during pause, and clears on track changes, output failure, and card removal. A zero duration clears the bar. Discard timing and completion reports from replaced tracks.
 - Navigation performs no SD or audio I/O. The host owns read-only media access, output safety, and the gain ramp to `ui.music_volume()`. Preserve the 15% initial music gain independently of bench level. Flush or release stale output on Stop, card removal, or timeout, and arbitrate one output owner when a signal tool starts. The wake input is consumed by the UI.
 
-## Desktop simulator
+## Desktop and web simulators
 
-EchoLab opens silently in **Music → Library**, with **Folders** selected. Drag a folder onto the simulator or supply one at launch. Back takes you to Home, where Music reopens the browser at the last selection. The optional `--diagnostics` flag starts at the original Sine Tone menu. The Live and Bench commands retain their entry points.
+The native app opens silently in **Music → Library**, with **Folders** selected. Drag a folder onto the window or supply one at launch. Use `--diagnostics` to start on Home with **Sine Tone** highlighted. [Native setup and controls](../sim/README.md#native-desktop)
 
 ```sh
 cargo run --offline --locked -p echolab-sim -- --music "$HOME/Music"
 ```
+
+The web app opens silently on Home with **Music** highlighted. Click **Choose music folder**, select a folder in the browser picker, and open **Music**. The picker requires browser support for directory selection (`webkitdirectory`). Selected files stay local to the browser. Pick the folder again to refresh the selection after editing files. [Web build and hosting guide](../sim/web/README.md)
+
+From the library root, Back takes you to Home, where **Music** reopens the library at the last selection.
 
 | Screen | Turn the wheel | Click or hold the wheel | Play and rocker |
 |---|---|---|---|
@@ -24,14 +28,15 @@ cargo run --offline --locked -p echolab-sim -- --music "$HOME/Music"
 
 Use arrow keys for the wheel, Return to click, Esc or Backspace to go Back, Space for Play, and brackets for the rocker. Clicking the playing track from any view brings up Now Playing. Clicking a different track replaces playback. Natural completion advances to the next track and stops at the end of the captured list. The captured order stays fixed as results arrive.
 
-Music starts at 15% linear gain. The knob changes the target in one-percentage-point steps with a brief OLED value. The native player ramps to that target in 40 ms when starting, resuming, or changing gain. Focus loss and Screen Timeout release music output. The target carries over across tracks, focus changes and screen wake.
+Music starts at 15% linear gain. The knob changes the target in one-percentage-point steps with a brief OLED value. On macOS, the player ramps to that target in 40 ms when starting, resuming, or changing gain. On the web, the simulator sets the media element's volume. Focus loss and Screen Timeout release music output. The target carries over across tracks, focus changes and screen wake.
 
 ## Scanning and formats
 
-- Folders publishes sorted batches of up to 32 inspected entries. It lists folders first and keeps the highlighted path as entries arrive. A directory can contain up to 4,096 inspected entries. Larger folders expose the bounded first results. Hidden entries and symlinks are skipped. A root monitor detects disappearance and remount, cancels stale work, and releases playback.
+- **Folders** lists folders first and keeps the highlighted path as results arrive. The desktop scanner inspects up to 4,096 entries per directory, skips hidden entries and symlinks, and monitors the root for disappearance or remount. The web picker inspects up to 32,768 selected files and reconstructs folders from their relative paths. It keeps up to 4,096 rows per folder and accepts paths below the selected root of up to 4,096 UTF-8 bytes and 64 components, skipping hidden paths.
 - The background index publishes partial Artists, Albums and All Tracks lists. **Artists** uses the effective album artist, and albums group by title and album artist. Tracks within an album sort by disc, track number, then title. Duplicate titles carry relative path labels, subject to OLED truncation.
-- The index recognizes bounded WAV RIFF INFO tags. Missing, unreadable or malformed tags and FLAC/MP3 use filename, Unknown Artist and Unknown Album fallbacks. The in-memory index covers up to 2,048 tracks, 65,535 bytes of interned text and 32,768 inspected entries, whichever limit arrives first. Folders remains usable when the metadata index reaches capacity. Folder and indexing progress is shown in the desktop window title. Drop the folder again to refresh its index after editing files in place.
-- On macOS, Symphonia decodes WAV, FLAC or MP3 into complete PCM on a worker before AVAudioPlayer starts. Source files are capped at 64 MiB and decoded PCM at 128 MiB. Playback supports mono and stereo input from 8–192 kHz. Stop or track replacement cancels preparation and discards its result. Filesystem reads already in progress may finish before cancellation is observed. Native player creation runs on the event thread. Other desktop systems support browsing and silent previews.
+- The index reads WAV RIFF INFO metadata with limits of 128 chunks and 128 bytes per tag. Missing, unreadable or malformed metadata uses the filename, Unknown Artist and Unknown Album as fallbacks. FLAC and MP3 also use these fallbacks. The in-memory index holds up to 2,048 tracks and 65,535 bytes of interned text. The desktop scanner also caps its walk at 32,768 inspected entries. Folders remains usable when the metadata index reaches capacity. The desktop window title shows scan progress. Drop the folder again to refresh its index after editing files.
+- On macOS, Windows and Linux, Symphonia decodes WAV, FLAC or MP3 into complete PCM on a worker. Source files are capped at 64 MiB and decoded PCM at 128 MiB. Playback supports mono and stereo input from 8–192 kHz. Stop or track replacement cancels preparation and discards its result. Filesystem reads already in progress may finish before cancellation is observed. The event thread opens AVAudioPlayer on macOS or CPAL output on Windows and Linux.
+- The web library lists WAV, FLAC and MP3 files and plays them directly through a browser media element. Codec support and playback policies depend on the browser. The native decoder's input size, PCM size and sample-rate limits apply to desktop playback.
 
 ## Offline validation
 

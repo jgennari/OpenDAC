@@ -9,13 +9,35 @@ echolab = { path = "..", features = ["bench-test"] }
 fontdue = "0.9"
 softbuffer = { version = "0.4", default-features = false, features = ["x11", "x11-dlopen"] }
 tiny-skia = "0.11"
+web-time = "1.1"
+symphonia = { version = "0.6", default-features = false, features = ["flac", "id3v2", "mp3", "pcm", "wav"] }
 winit = { version = "0.30", default-features = false, features = ["x11", "rwh_06"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-hidapi = { version = "2.6", default-features = false }
 libc = "0.2"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSResponder", "NSView", "NSWindow", "std"] }
 objc2-avf-audio = { version = "0.3", default-features = false, features = ["AVAudioPlayer", "std"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSNotification", "NSData", "NSError", "NSString", "block2", "std"] }
-symphonia = { version = "0.6", default-features = false, features = ["flac", "id3v2", "mp3", "pcm", "wav"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+hidapi = { version = "2.6", default-features = false, features = ["linux-static-hidraw"] }
+
+[target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))'.dependencies]
+cpal = "0.16"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = "=0.2.108"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "Window", "Document", "HtmlCanvasElement", "Navigator",
+    "AudioContext", "AudioContextOptions", "AudioContextState", "AudioBuffer",
+    "AudioBufferSourceNode", "AudioDestinationNode", "AudioNode", "AudioParam",
+    "AudioScheduledSourceNode", "GainNode", "Event", "EventTarget", "Blob",
+    "Element", "File", "FileList", "HtmlAudioElement", "HtmlElement",
+    "HtmlInputElement", "HtmlMediaElement", "MediaError", "Node", "Url",
+] }

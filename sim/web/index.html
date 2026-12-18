@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EchoLab</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <main>
+    <div class="toolbar">
+      <button id="music-folder" type="button" disabled>Choose music folder</button>
+      <output id="live-status" aria-live="polite"></output>
+      <output id="startup-status" aria-live="polite">Loading EchoLab…</output>
+    </div>
+    <canvas id="echolab" tabindex="0" aria-label="EchoLab simulator">
+      This simulator requires a browser with canvas support.
+    </canvas>
+  </main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

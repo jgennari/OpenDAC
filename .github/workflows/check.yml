@@ -1,5 +1,10 @@
 name: EchoLab checks
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
 env:
   RUSTUP_TOOLCHAIN: '1.96.0'
 permissions:
@@ -63,49 +68,74 @@ jobs:
           PYTHON=target/ci-venv/bin/python ./scripts/txproof.sh
           PYTHON=target/ci-venv/bin/python ./scripts/rxproof.sh
           target/ci-venv/bin/python -B -m unittest discover -s board/image -v
+      - name: Verify USB-disabled firmware packaging
+        run: target/ci-venv/bin/python -B scripts/package-firmware.py v0.0.0
   simulator:
-    runs-on: macos-15
-    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            platform: macOS
+          - os: windows-2025
+            platform: Windows
+          - os: ubuntu-24.04
+            platform: Linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Prepare Rust host and Cortex-M3 target
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - name: Install Linux simulator dependencies
+        if: runner.os == 'Linux'
         run: |
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy --target thumbv7m-none-eabi
-          rustc --version
-      - name: Verify simulator and embedded crates
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libudev-dev pkg-config
+      - name: Prepare Rust
+        run: rustup toolchain install "${{ env.RUSTUP_TOOLCHAIN }}" --profile minimal --component rustfmt,clippy --target thumbv7m-none-eabi
+      - name: Verify simulator and embedded crates on macOS
+        if: runner.os == 'macOS'
         run: ./scripts/check.sh
-      - name: Package and smoke-test the Mac app
-        run: ./scripts/mac-app.sh
-      - name: Archive signed app and checksum
-        run: ./scripts/archive-app.sh
+      - name: Lint simulator
+        if: runner.os != 'macOS'
+        run: cargo clippy --locked -p echolab-sim --all-targets -- -D warnings
+      - name: Test simulator
+        if: runner.os != 'macOS'
+        run: cargo test --locked -p echolab-sim
+      - name: Smoke-test and package simulator
+        run: python scripts/package-simulator.py v0.0.0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: EchoLab-macOS
-          path: |
-            target/dist/EchoLab-macOS-*.zip
-            target/dist/EchoLab-macOS-*.zip.sha256
+          name: EchoLab-${{ matrix.platform }}
+          path: target/dist/EchoLab-${{ matrix.platform }}-*
           if-no-files-found: error
           retention-days: 14
-  release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [embedded, simulator]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    timeout-minutes: 5
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          name: EchoLab-macOS
-      - name: Verify and publish simulator
-        env:
-          GH_TOKEN: ${{ github.token }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Prepare Rust for WebAssembly
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+      - name: Build the static simulator
         run: |
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 0
-          sha256sum -c EchoLab-macOS-*.zip.sha256
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "EchoLab $GITHUB_REF_NAME" --generate-notes \
-            --notes "Mac simulator only. Ad-hoc signed, without Apple notarization. No device firmware is included." \
-            EchoLab-macOS-*.zip EchoLab-macOS-*.zip.sha256
+          ./scripts/web.sh
+          cmp sim/web/fonts/LICENSE target/web/LIBERATION-FONTS-LICENSE.txt
+      - name: Run BrowserQA
+        run: ./scripts/web-smoke.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: EchoLab-web
+          path: target/web/
+          if-no-files-found: error
+          retention-days: 14
