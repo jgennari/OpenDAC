@@ -7,7 +7,7 @@
 ## Virtual Nano
 
 - [x] Configure [version-tag releases](docs/releases.md) to package the verified integrated player with the desktop builds and deploy the same player to OpenDAC.io.
-- [ ] Verify the first tagged release on GitHub and Cloudflare end to end.
+- [x] Verified [v0.1.1](https://github.com/jgennari/OpenDAC/releases/tag/v0.1.1) end to end. The [tag workflow](https://github.com/jgennari/OpenDAC/actions/runs/50509579221) published all four archives and deployed OpenDAC.io. All download checksums passed. The website served the identical 155,648-byte release player, and the browser passed boot, navigation, restart and local import recovery checks.
 
 - [x] Run local firmware in the [desktop and browser emulator](docs/virtual-nano.md). Boot the linked 64, 96 and 152 KiB menus from their reset vectors, drive GPIO inputs and render OLED writes. Preserve distinct verified RX builds in `target/firmware/`.
 - [x] Load local media as read-only FAT32 storage and capture firmware-generated stereo samples. Exercise WAV, FLAC and MP3 in native and WebAssembly runs.
