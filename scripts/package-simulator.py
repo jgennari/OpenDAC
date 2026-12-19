@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build, smoke-test, and archive the native simulator for the current host."""
+"""Build, smoke-test, and archive the native emulator for the current host."""
 
 import argparse
 from hashlib import file_digest
@@ -36,7 +36,7 @@ def package(version, dist):
     archive = stem + (".tar.gz" if system == "Linux" else ".zip")
     dist.mkdir(parents=True, exist_ok=True)
 
-    with tempfile.TemporaryDirectory(prefix=".simulator-", dir=dist) as temp:
+    with tempfile.TemporaryDirectory(prefix=".emulator-", dir=dist) as temp:
         stage = Path(temp) / stem
         stage.mkdir()
         shutil.copyfile(ROOT / "sim/web/fonts/LICENSE", stage / "LIBERATION-FONTS-LICENSE.txt")
@@ -52,7 +52,7 @@ def package(version, dist):
                 ["lipo", "-archs", app / "Contents/MacOS/echolab-sim"], text=True
             ).strip()
             if actual != arch:
-                raise SystemExit(f"Unexpected simulator architecture: {actual}")
+                raise SystemExit(f"Unexpected emulator architecture: {actual}")
             bundled_app = stage / app.name
             run("ditto", app, bundled_app)
             info = bundled_app / "Contents/Info.plist"
@@ -70,10 +70,7 @@ def package(version, dist):
             run("cargo", "build", "--locked", "--release", "-p", "echolab-sim", env=env)
             executable = "echolab-sim.exe" if system == "Windows" else "echolab-sim"
             binary = Path(shutil.copy2(target / "release" / executable, stage))
-            preview = Path(temp) / "oled.png"
-            run(binary, "--oled", preview, "select", "next", "back")
-            if preview.read_bytes()[:8] != b"\x89PNG\r\n\x1a\n":
-                raise SystemExit("Simulator smoke test did not produce a PNG")
+            run(binary, "--help")
             if system == "Linux":
                 with tarfile.open(Path(temp) / archive, "w:gz") as bundle:
                     bundle.add(stage, arcname=stem)

@@ -212,7 +212,7 @@ fn nano_live_round_trip() {
     let advance = Event::Rotate(1);
     let mut ui = Ui::default();
     ui.enable_usb();
-    // The simulator's renderer models the grouped firmware. Older builds
+    // The emulator's renderer models the grouped firmware. Older builds
     // are checked by their frame transitions and return to the initial frame.
     let integrated = [false, true]
         .into_iter()

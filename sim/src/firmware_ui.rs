@@ -150,6 +150,10 @@ impl Firmware {
         }
     }
 
+    pub fn resume(&mut self, now: Instant) -> bool {
+        self.selected.is_some_and(|index| self.select(index, now))
+    }
+
     fn boot(&self, image: &Image) -> Result<Nano, String> {
         let mut nano = Nano::load(&image.bytes)?;
         if !self.media.is_empty() {
@@ -161,7 +165,7 @@ impl Firmware {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn next(&mut self, now: Instant) -> bool {
         if self.images.is_empty() {
-            self.fail("No firmware loaded. Drop a firmware file or press F5.".into());
+            self.fail("No firmware loaded. Press F5 or drop a firmware binary.".into());
             return false;
         }
         let index = if self.running.is_some() {
@@ -235,6 +239,11 @@ impl Firmware {
         self.error = Some(error);
     }
 
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn status(&self) -> Option<String> {
         if let Some(running) = &self.running
             && let Some(index) = self.selected
@@ -317,46 +326,11 @@ pub mod local {
         Ok((images, sd))
     }
 
-    pub fn latest() -> Option<PathBuf> {
-        let mut roots = vec![
-            PathBuf::from("target"),
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../target"),
-        ];
-        if let Some(target) = std::env::var_os("CARGO_TARGET_DIR") {
-            roots.push(target.into());
-        }
-        if let Ok(exe) = std::env::current_exe() {
-            roots.extend(
-                exe.ancestors()
-                    .filter(|path| path.ends_with("target"))
-                    .map(Path::to_path_buf),
-            );
-        }
-        let mut paths = Vec::new();
-        for root in roots {
-            add_menu_paths(&root, &mut paths);
-            if let Ok(entries) = root.read_dir() {
-                for entry in entries.flatten() {
-                    if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                        add_menu_paths(&entry.path(), &mut paths);
-                    }
-                }
-            }
-        }
-        paths
-            .into_iter()
-            .filter_map(|path| {
-                let modified = path.metadata().ok()?.modified().ok()?;
-                Some((modified, path))
-            })
-            .max()
-            .map(|(_, path)| path)
-    }
-
-    fn add_menu_paths(root: &Path, paths: &mut Vec<PathBuf>) {
-        for profile in ["release", "debug"] {
-            paths.push(root.join("thumbv7m-none-eabi").join(profile).join("menu"));
-        }
+    pub fn pick_image(window: &winit::window::Window) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .set_parent(window)
+            .set_title("Open Nano firmware")
+            .pick_file()
     }
 
     pub fn read_media(paths: &[PathBuf]) -> Result<Media, String> {

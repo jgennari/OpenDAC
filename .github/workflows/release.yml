@@ -77,7 +77,7 @@ jobs:
             "OpenDAC-Linux-x86_64-$version.tar.gz"
             "OpenDAC-player-$version.zip"
           )
-          notes='Try [OpenDAC in your browser](https://opendac.io/) or download the desktop simulator for Apple Silicon, Windows x86-64 or Linux x86-64. Each archive has a matching SHA-256 checksum. The Mac app is ad-hoc signed without Apple notarization. The Windows executable is unsigned.
+          notes='Try [OpenDAC in your browser](https://opendac.io/) or download the desktop emulator for Apple Silicon, Windows x86-64 or Linux x86-64. Each archive has a matching SHA-256 checksum. The Mac app is ad-hoc signed without Apple notarization. The Windows executable is unsigned.
 
           **Virtual Nano only.** The player archive contains the raw integrated Cortex-M3 RX image for Virtual Nano. Keep the binary off physical devices. Flashing can leave a device unusable.'
           upload=()

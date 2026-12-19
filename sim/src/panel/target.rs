@@ -2,8 +2,10 @@ use super::*;
 
 const SELECTOR: [f32; 4] = [108., BUTTON_Y, 160., 34.];
 const MENU: [f32; 4] = [108., BUTTON_Y + 40., 252., 87.];
-const SIMULATOR: [f32; 4] = [114., MENU[1] + 6., 240., 35.];
+const EMULATOR: [f32; 4] = [114., MENU[1] + 6., 240., 35.];
 const NANO: [f32; 4] = [114., MENU[1] + 45., 240., 35.];
+#[cfg(not(target_arch = "wasm32"))]
+const OPEN_FIRMWARE: [f32; 4] = [932., BUTTON_Y, 132., 34.];
 const INK: u32 = 0x263646;
 const MUTED: u32 = 0x535e69;
 
@@ -17,7 +19,9 @@ pub struct Target {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TargetHit {
     Toggle,
-    Simulator,
+    Emulator,
+    #[cfg(not(target_arch = "wasm32"))]
+    OpenFirmware,
     Nano,
 }
 
@@ -25,10 +29,14 @@ pub fn target_hit((x, y): (f32, f32), target: Target) -> Option<TargetHit> {
     let inside = |[left, top, width, height]: [f32; 4]| {
         (left..left + width).contains(&x) && (top..top + height).contains(&y)
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    if !target.live && !target.open && inside(OPEN_FIRMWARE) {
+        return Some(TargetHit::OpenFirmware);
+    }
     if inside(SELECTOR) {
         Some(TargetHit::Toggle)
-    } else if target.open && inside(SIMULATOR) {
-        Some(TargetHit::Simulator)
+    } else if target.open && inside(EMULATOR) {
+        Some(TargetHit::Emulator)
     } else if target.open && target.available && inside(NANO) {
         Some(TargetHit::Nano)
     } else {
@@ -54,7 +62,7 @@ impl Panel {
             if target.live {
                 "OpenDAC Nano"
             } else {
-                "Simulator"
+                "Emulator"
             },
             (121., HEADER_Y + 5.),
             14.,
@@ -89,12 +97,25 @@ impl Panel {
         c.desktop_shape(&PathBuilder::from_circle(293., HEADER_Y, 3.5).unwrap(), dot);
         c.label(font, status, (303., HEADER_Y + 4.), 12., text, false);
 
+        #[cfg(not(target_arch = "wasm32"))]
+        if !target.live && !target.open {
+            c.desktop_shape(&rounded(OPEN_FIRMWARE, 8.), 0x263646);
+            c.label(
+                font,
+                "Open firmware…",
+                (944., HEADER_Y + 5.),
+                14.,
+                0xffffff,
+                false,
+            );
+        }
+
         if target.open {
             c.desktop_shape(&rounded([107., MENU[1] + 3., 254., 87.], 10.), 0x353e4b);
             c.desktop_shape(&rounded(MENU, 9.), 0xc3ccd7);
             c.desktop_shape(&rounded([109., MENU[1] + 1., 250., 85.], 8.), 0xffffff);
             for (bounds, name, selected, enabled) in [
-                (SIMULATOR, "Simulator", !target.live, true),
+                (EMULATOR, "Emulator", !target.live, true),
                 (NANO, "OpenDAC Nano", target.live, target.available),
             ] {
                 let [x, y, _, _] = bounds;
@@ -133,14 +154,14 @@ mod tests {
     #[test]
     fn nano_selection_requires_an_open_menu_and_usb_availability() {
         let selector = (130., 30.);
-        let simulator = (130., 85.);
+        let emulator = (130., 85.);
         let nano = (130., 124.);
         let mut target = Target::default();
         assert_eq!(target_hit(selector, target), Some(TargetHit::Toggle));
-        assert_eq!(target_hit(simulator, target), None);
+        assert_eq!(target_hit(emulator, target), None);
         assert_eq!(target_hit(nano, target), None);
         target.open = true;
-        assert_eq!(target_hit(simulator, target), Some(TargetHit::Simulator));
+        assert_eq!(target_hit(emulator, target), Some(TargetHit::Emulator));
         assert_eq!(target_hit(nano, target), None);
         target.available = true;
         assert_eq!(target_hit(nano, target), Some(TargetHit::Nano));
@@ -149,11 +170,39 @@ mod tests {
         assert_eq!(target_hit(nano, target), None);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn firmware_picker_hit_is_reserved_for_emulator_mode() {
+        let button = (998., 32.);
+        let target = Target::default();
+        assert_eq!(target_hit(button, target), Some(TargetHit::OpenFirmware));
+        assert_eq!(
+            target_hit(
+                button,
+                Target {
+                    open: true,
+                    ..target
+                }
+            ),
+            None
+        );
+        assert_eq!(
+            target_hit(
+                button,
+                Target {
+                    live: true,
+                    ..target
+                }
+            ),
+            None
+        );
+    }
+
     #[test]
     fn menu_overlays_each_device_orientation_at_render_scale() {
         for orientation in [Orientation::WheelLeft, Orientation::WheelRight] {
             let panel = Panel::new(2, orientation);
-            let device = panel.draw(&Framebuffer::default(), State::Stopped, 0, None, false);
+            let device = panel.draw_live(&Framebuffer::default(), 0, None, false, Loader::Ready);
             let default = panel.draw_target(device.clone(), Target::default());
             let open = panel.draw_target(
                 device,

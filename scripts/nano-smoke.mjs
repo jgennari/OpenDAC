@@ -77,7 +77,7 @@ function observeErrors(page, errors, expectedMissing) {
     });
 }
 
-// Include transient changes between Playwright checks, including a boot followed by a return.
+// Include transient changes between Playwright checks, including an unexpected boot followed by a failure.
 async function watchForFirmwareBoot(page) {
     await page.addInitScript(() => {
         window.nanoSmokeBooted = false;
@@ -95,9 +95,9 @@ async function watchForFirmwareBoot(page) {
     });
 }
 
-async function assertSimulatorUninterrupted(page) {
+async function assertFirmwareIdle(page) {
     const canvas = page.locator('#echolab');
-    assert.equal(await canvas.getAttribute('data-mode'), 'simulator');
+    assert.equal(await canvas.getAttribute('data-mode'), 'idle');
     assert.equal(await canvas.getAttribute('data-nano-index'), null);
     assert.equal(await page.evaluate(() => window.nanoSmokeBooted), false, 'Firmware booted before Run was clicked');
 }
@@ -165,7 +165,7 @@ async function smoke(page, url, errors) {
         while (Date.now() < deadline) {
             assert.deepEqual(errors, []);
             const status = await readStatus();
-            if (!allowFirmwareError && status && !status.includes('Audio muted until Play')) {
+            if (!allowFirmwareError && status) {
                 throw new Error(`${label}: ${status}`);
             }
             const result = await check();
@@ -187,32 +187,33 @@ async function smoke(page, url, errors) {
     }
 
     await page.goto(url, { waitUntil: 'load' });
-    const simulator = await stableOled('simulator home OLED');
-    console.log(`PASS: Simulator rendered its OLED. Home ${describe(simulator)}`);
-    await page.locator('#firmware-panel summary').click();
-    await waitFor('firmware import enabled', async () => {
-        assert.equal(await firmwareError.textContent(), '', 'Firmware imports must be available');
-        return page.locator('#firmware-import').isEnabled();
-    });
-
+    const panel = page.locator('#firmware-panel');
+    assert.equal(await panel.evaluate((details) => details.open), false);
     if (release) {
         assert.equal(await page.locator('meta[name="opendac-firmware"]').getAttribute('content'), release);
-        await waitFor(`bundled firmware ${release} to be ready`, async () => {
-            assert.equal(await firmwareError.textContent(), '');
+        await waitFor(`automatic firmware boot for ${release}`, async () => {
             assert.equal(await page.locator('#firmware-release-error').textContent(), '');
-            return run.isEnabled();
+            return await mode() === 'nano';
         });
         const selected = version.locator('option:checked');
         const label = await selected.textContent();
         // Match a whole release tag so v1.2.3 cannot pass for v1.2.30.
         const tags = label.match(/v[\w.+-]+/g) ?? [];
-        assert.ok(tags.includes(release), `Unexpected preselected firmware option: ${label}`);
+        assert.ok(tags.includes(release), `Unexpected selected firmware option: ${label}`);
         assert.equal(await selected.getAttribute('value'), '0');
-        await assertSimulatorUninterrupted(page);
-        await stableOled('simulator OLED with the release ready', (frame) => frame === simulator);
-        await assertSimulatorUninterrupted(page);
-        console.log(`PASS: ${release} preselected with Run enabled and the simulator still active`);
+        assert.equal(await panel.evaluate((details) => details.open), false);
+        console.log(`PASS: ${release} booted with firmware controls collapsed`);
     } else {
+        await waitFor('idle emulator', async () => await mode() === 'idle');
+    }
+
+    await panel.locator('summary').click();
+    await waitFor('firmware import enabled', async () => {
+        assert.equal(await firmwareError.textContent(), '', 'Firmware imports must be available');
+        return page.locator('#firmware-import').isEnabled();
+    });
+
+    if (!release) {
         for (const [index, image] of images.entries()) {
             await input.setInputFiles(resolve(image));
             await waitFor(`import of ${image}`, async () =>
@@ -221,20 +222,18 @@ async function smoke(page, url, errors) {
             const label = await version.locator(`option[value="${index}"]`).textContent();
             assert.ok(label.includes(basename(image)), `Unexpected firmware option: ${label}`);
         }
-        console.log(`PASS: Imported ${images.length} compiled firmware files through the file input`);
-        if (await mode() === 'nano') failures.push('Import started firmware before Run was clicked');
+        await assertFirmwareIdle(page);
+        console.log(`PASS: Imported ${images.length} compiled firmware files without booting`);
     }
 
     const traces = new Set();
     for (const [index, image] of images.entries()) {
-        if (release) {
-            await run.click();
-        } else {
+        if (!release) {
             await version.selectOption(String(index));
-            if (await run.isEnabled()) await run.click();
+            await run.click();
         }
         await waitFor(`Nano mode with firmware index ${index}`, async () =>
-            await mode() === 'nano' && (await readStatus()).includes(`· ${index + 1} of `));
+            await mode() === 'nano' && await canvas.getAttribute('data-nano-index') === String(index));
         const activeIndex = await canvas.getAttribute('data-nano-index');
         if (activeIndex !== String(index)) {
             failures.push(`Expected active firmware index ${index}, received ${activeIndex}`);
@@ -295,15 +294,7 @@ async function smoke(page, url, errors) {
         failures.push('Invalid firmware was listed as a selectable version');
     }
 
-    await page.locator('#firmware-return').click();
-    await waitFor('return to simulator', async () => await mode() === 'simulator');
-    await stableOled('restored simulator OLED', (frame) => frame === simulator);
-    assert.equal(await canvas.getAttribute('data-nano-index'), null);
-    await canvas.focus();
-    await page.keyboard.press('Enter');
-    await stableOled('simulator remains interactive', (frame) => differentOled(simulator, frame));
     assert.deepEqual(errors, []);
-    console.log('PASS: Returned to simulator and navigated its OLED');
     assert.deepEqual(failures, [], 'Firmware control failures');
 }
 
@@ -316,7 +307,7 @@ async function newSmokePage(browser, url, errors, expectedMissing) {
     observeErrors(page, errors, expectedMissing);
     await page.route('**/*', (route) =>
         route.request().url().startsWith(url) ? route.continue() : route.abort());
-    if (release) await watchForFirmwareBoot(page);
+    await watchForFirmwareBoot(page);
     return page;
 }
 
@@ -337,9 +328,11 @@ async function smokeUnavailableRelease(browser, url, errors, missing) {
                 : route.fulfill({ contentType: 'application/octet-stream', body: modified });
         });
         await page.goto(url, { waitUntil: 'load' });
-        await page.locator('#firmware-panel summary').click();
         const releaseError = page.locator('#firmware-release-error');
         await page.waitForFunction(() => document.querySelector('#firmware-release-error').textContent.trim());
+        assert.ok(await releaseError.isVisible(), 'Release error must be visible with controls collapsed');
+        assert.equal(await page.locator('#firmware-panel').evaluate((details) => details.open), false);
+        await page.locator('#firmware-panel summary').click();
         const error = await releaseError.textContent();
         assert.ok(requested, `Browser never requested the ${description}`);
         assert.match(error, missing ? /player\.bin.*HTTP 404/i : /SHA-256 mismatch/i);
@@ -348,14 +341,14 @@ async function smokeUnavailableRelease(browser, url, errors, missing) {
         const options = page.locator('#firmware-version option');
         assert.equal(await run.isEnabled(), false);
         assert.deepEqual(await options.evaluateAll((entries) => entries.map((entry) => entry.value)), ['']);
-        await assertSimulatorUninterrupted(page);
+        await assertFirmwareIdle(page);
         assert.deepEqual(errors, []);
         console.log(`PASS: ${description} failed closed. ${error}`);
 
         await page.locator('#firmware-files').setInputFiles(images[0]);
         await page.waitForFunction(() => !document.querySelector('#firmware-run').disabled);
         assert.match(await page.locator('#firmware-version option:checked').textContent(), /player\.bin/);
-        await assertSimulatorUninterrupted(page);
+        await assertFirmwareIdle(page);
         await run.click();
         await page.waitForFunction(() => document.querySelector('#echolab').dataset.mode === 'nano');
         assert.deepEqual(errors, []);

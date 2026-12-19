@@ -78,7 +78,9 @@ export async function smokeLive(page, url, panelGeometry) {
     await page.goto(url);
     const canvas = page.locator('canvas#echolab');
     await canvas.waitFor();
-    await page.waitForFunction(() => !document.querySelector('#music-folder').disabled);
+    await page.locator('#firmware-import:enabled').waitFor({ state: 'attached' });
+    await page.waitForFunction(() => ['idle', 'nano'].includes(document.querySelector('#echolab').dataset.mode));
+    await canvas.scrollIntoViewIfNeeded();
     const statusIs = (expected) => page.waitForFunction(
       (text) => document.querySelector('#live-status').textContent.includes(text), expected
     ).catch(async (error) => {
@@ -93,7 +95,7 @@ export async function smokeLive(page, url, panelGeometry) {
       await clickScene(180, 39);
       await clickScene(200, 124);
     };
-    const simulator = async () => {
+    const emulator = async () => {
       await clickScene(180, 39);
       await clickScene(200, 86);
     };
@@ -101,21 +103,21 @@ export async function smokeLive(page, url, panelGeometry) {
     await connect();
     await statusIs('Check browser permissions');
     assert.deepEqual((await reads()).opens, []);
-    await simulator();
+    await emulator();
 
     await page.evaluate(() => { hidMode = 'wrong'; });
     await connect();
     await statusIs('Selected device is not OpenDAC Live');
     assert.deepEqual((await reads()).opens, []);
     assert.deepEqual((await reads()).requests, []);
-    await simulator();
+    await emulator();
 
     await page.evaluate(() => { hidMode = 'unrelated'; });
     await connect();
     await statusIs('Selected device is not OpenDAC Live');
     assert.deepEqual((await reads()).opens, []);
     assert.deepEqual((await reads()).requests, []);
-    await simulator();
+    await emulator();
 
     await page.evaluate(() => { hidMode = 'first'; });
     await connect();
@@ -147,7 +149,7 @@ export async function smokeLive(page, url, panelGeometry) {
     await page.keyboard.press('Space');
     await page.waitForTimeout(200);
     assert.equal((await reads()).requests.length, stopped);
-    await simulator();
+    await emulator();
 
     await page.evaluate(() => { hidMode = 'second'; });
     await connect();

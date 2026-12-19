@@ -1,6 +1,5 @@
 //! Orthographic front elevation. Hardware geometry is in mm relative to the
 //! top left of the extrusion. Desktop controls and hits use logical pixels.
-use super::playback::State;
 use echolab::ui::Framebuffer;
 use fontdue::Font;
 use tiny_skia::*;
@@ -249,17 +248,26 @@ impl Panel {
     pub fn orientation(&self) -> Orientation {
         self.0.orientation
     }
-    pub fn draw(
-        &self,
-        frame: &Framebuffer,
-        state: State,
-        steps: i32,
-        pressed: Option<Control>,
-        music: bool,
-    ) -> Pixmap {
-        let mut c = self.draw_controls(frame, steps, pressed);
-        c.shortcuts(&self.1, if music { "Play / Pause" } else { "Play / Stop" });
-        c.status(&self.1, state, music);
+    pub fn draw_empty(&self, error: Option<&str>) -> Pixmap {
+        let mut c = Canvas {
+            image: Pixmap::new(self.0.image.width(), self.0.image.height()).unwrap(),
+            ..self.0
+        };
+        c.image.fill(color(0xf6f7f9));
+        c.desktop_shape(
+            &rounded([0., BAR_HEIGHT - 1., WIDTH as f32, 1.], 0.),
+            0xd8dde4,
+        );
+        c.centered_label(&self.1, "No firmware loaded", 229., 26., 0x263646);
+        let prompt = if cfg!(target_arch = "wasm32") {
+            "Choose a binary in Nano firmware & virtual SD."
+        } else {
+            "Open or drop a Nano firmware binary to start the emulator."
+        };
+        c.centered_label(&self.1, prompt, 263., 16., 0x535e69);
+        if let Some(error) = error {
+            c.centered_label(&self.1, error, 299., 14., 0x9b3c3c);
+        }
         c.image
     }
     pub fn draw_live(
@@ -271,7 +279,7 @@ impl Panel {
         loader: Loader,
     ) -> Pixmap {
         let mut c = self.draw_controls(frame, steps, pressed);
-        c.shortcuts(&self.1, "Play / Pause");
+        c.shortcuts(&self.1);
         c.label(
             &self.1,
             "Drag or scroll the wheel",

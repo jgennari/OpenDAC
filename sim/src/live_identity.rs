@@ -1,4 +1,4 @@
-//! USB identities accepted by the simulator.
+//! USB identities accepted by the emulator.
 
 const CURRENT_PRODUCT: &str = "OpenDAC Live";
 const LEGACY_PRODUCT: &str = "EchoLab Live";

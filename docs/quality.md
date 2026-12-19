@@ -11,11 +11,7 @@ Measured on Apple silicon with Rust 1.96.0 and Python 3.12. The baseline was a c
 | Mac simulator | 51.4% | 88.1% | 1,588 of 1,802 instrumented lines |
 | Python validators | 58% | 73% | Combined statement and branch coverage |
 
-The full-case snapshot tests brought simulator coverage to 73.9% at `76d0548`. The next pass reached 88.1% by exercising window input, music transport and audio callbacks. Run `cargo test --locked -p echolab-sim` on a Mac to reproduce the silent tests.
-
-- [Desktop events](../sim/src/tests.rs) use winit events and an explicit clock. Keyboard cases supply the physical key fields directly because winit keeps platform data private. The suite checks rotation during a held key, pointer capture, scrolling, focus loss, folder drops and sleep deadlines.
-- [Queue tests](../sim/src/queue/tests.rs) replace the AudioToolbox calls at the FFI boundary. They drive the production callback through allocated buffers, retuning, draining, errors and disposal. The failed-disposal case checks that a late callback still has a valid context.
-- [Music tests](../sim/src/music_audio.rs) initialize a real AVAudioPlayer from decoded stereo PCM and check duration, channel count and gain without playing it. A fake player controls start, pause, resume and completion. [Transport tests](../sim/src/library.rs) check the user-visible failure and retry paths.
+These historical measurements predate the move to firmware emulation. Current tests cover [desktop events](../sim/src/tests.rs), [PCM output](../sim/src/queue/tests.rs) and [linked firmware](../sim/tests/nano.rs). The linked firmware tests require a player build.
 
 Rust percentages count line records emitted by LLVM in the three source trees. The [summary](../scripts/coverage_summary.py) skips board binaries, `tests.rs` and rustfmt-formatted inline `mod tests` blocks. The raw LCOV file retains inline tests. Code omitted from host builds, including target-only startup paths, has no host coverage measurement. Matching percentages can conceal new tests for already executed lines.
 
@@ -23,7 +19,7 @@ Python measures the recovery and image unit suites, including synthetic verifier
 
 ## Run locally
 
-Run `./scripts/check.sh` for host formatting, Clippy, workspace tests, embedded library builds and OLED smoke checks. Run `./scripts/lint-board.sh` for release-mode Cortex-M3 binaries and the optional rocker menu. Use the [board instructions](../board/README.md) for instruction-level emulation. All three paths run in the regular GitHub checks.
+Run `./scripts/check.sh` for host formatting, Clippy, workspace tests, embedded library builds and a CLI smoke check. Run `./scripts/lint-board.sh` for release-mode Cortex-M3 binaries and the optional rocker menu. Use the [board instructions](../board/README.md) for instruction-level emulation. All three paths run in the regular GitHub checks.
 
 [Run coverage on GitHub](https://github.com/jgennari/OpenDAC/actions/workflows/coverage.yml) when reviewing substantial changes. Choose **Run workflow** and open the job summary or download the coverage artifact. The manual job keeps instrumentation and tool installation out of the release path.
 

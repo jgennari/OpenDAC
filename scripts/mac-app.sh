@@ -27,5 +27,5 @@ PLIST
 plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
-"$app/Contents/MacOS/echolab-sim" --snapshot "$out/preview.png" select
+"$app/Contents/MacOS/echolab-sim" --help
 printf 'Built %s\n' "$app"

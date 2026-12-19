@@ -13,7 +13,7 @@ Each archive has a matching `.sha256` file. With both in the same directory, run
 
 ## CI downloads and license review
 
-Open a successful CI run and download the simulator archive for your runner or the static `OpenDAC-web` artifact. The desktop archives and web build include the bundled Liberation font license. The archives and website include [third-party notices](../THIRD_PARTY_NOTICES.md). Regenerate them with `python3 scripts/third_party_notices.py` after dependency changes. The project has no top-level source license. Before distributing builds, review project and asset provenance, the locked dependencies for the target, and which license texts and notices apply.
+Open a successful CI run and download the emulator archive for your runner or the static `OpenDAC-web` artifact. The desktop archives and web build include the bundled Liberation font license. The archives and website include [third-party notices](../THIRD_PARTY_NOTICES.md). Regenerate them with `python3 scripts/third_party_notices.py` after dependency changes. The project has no top-level source license. Before distributing builds, review project and asset provenance, the locked dependencies for the target, and which license texts and notices apply.
 
 CI builds on GitHub-hosted ARM64 macOS and x86-64 Windows and Ubuntu. On each desktop, the packager runs a headless render as part of packaging. The Mac packaging path also verifies the code signature after extracting the ZIP. CI has no attached device and does not exercise desktop sound output or a hardware connection. On Linux, install `libasound2-dev`, `libudev-dev`, and `pkg-config` for CPAL and the `linux-static-hidraw` hidapi backend.
 
@@ -21,9 +21,9 @@ CI builds on GitHub-hosted ARM64 macOS and x86-64 Windows and Ubuntu. On each de
 
 Create a stable version tag on the reviewed commit. For example, after the commit has reached GitHub, run `git tag -a v1.2.3 -m "OpenDAC v1.2.3" <commit>` and `git push origin refs/tags/v1.2.3`. Use a fresh version. Branches, tag deletions and prerelease tags do not deploy.
 
-The [player packager](../scripts/package-player.py) extracts the 152 KiB RX segment from the same integrated player ELF that passed the device replays. The [site staging step](../scripts/stage-release.py) checks the ZIP checksum, tag, commit, notices and payload hash before adding the exact bytes to the tested web artifact. Browser tests exercise boot, controls, restart and local import after a failed download. The release publishes all four archives and their checksums. OpenDAC.io preselects the bundled player in **Nano firmware & virtual SD**. Click **Run firmware** to boot it.
+The [player packager](../scripts/package-player.py) extracts the 152 KiB RX segment from the same integrated player ELF that passed the device replays. The [site staging step](../scripts/stage-release.py) checks the ZIP checksum, tag, commit, notices and payload hash before adding the exact bytes to the tested web artifact. Browser tests exercise boot, controls, restart and local import after a failed download. The release publishes all four archives and their checksums. OpenDAC.io automatically boots the bundled player. Expand **Firmware & virtual SD** to switch builds.
 
-**Use player.bin only in Virtual Nano.** No stock image, device installer or flash procedure ships. The player still contains the [private bench USB ID](menu.md). Obtain an assigned identity before shipping firmware for physical use. Tagging authorizes the simulator release and replaces the former per-commit approval for the silent diagnostic.
+**Use player.bin only in Virtual Nano.** No stock image, device installer or flash procedure ships. The player still contains the [private bench USB ID](menu.md). Obtain an assigned identity before shipping firmware for physical use. Tagging authorizes the emulator release and replaces the former per-commit approval for the silent diagnostic.
 
 ### Cloudflare deployment
 
@@ -47,7 +47,7 @@ PYTHON=target/release-venv/bin/python ./scripts/live-size.sh --player
 target/release-venv/bin/python -B scripts/package-player.py v0.1.0
 ```
 
-On Windows, run the simulator command with `python`. The firmware emulator and packager use a POSIX shell. The player archive is written to `target/dist/`. Pass `vMAJOR.MINOR.PATCH` for the artifact version. Compare each archive with the checksum from the same build.
+On Windows, run the emulator command with `python`. The firmware emulator and packager use a POSIX shell. The player archive is written to `target/dist/`. Pass `vMAJOR.MINOR.PATCH` for the artifact version. Compare each archive with the checksum from the same build.
 
 ## Static web build and BrowserQA
 
@@ -58,7 +58,7 @@ rustup target add wasm32-unknown-unknown
 python3 -m http.server --directory target/web 8000
 ```
 
-The web script builds with the lockfile and installs the matching `wasm-bindgen` CLI when needed. Serve the resulting `target/web/` directory over HTTP for localhost testing or HTTPS for public use. The BrowserQA script uses Node.js 20+ and npm with headless Chrome or Chromium. On Linux runners or containers that lack browser dependencies, install them with `npx --yes playwright@1.62.1 install --with-deps chromium`. BrowserQA exercises the browser simulator without attaching hardware.
+The web script builds with the lockfile and installs the matching `wasm-bindgen` CLI when needed. Serve the resulting `target/web/` directory over HTTP for localhost testing or HTTPS for public use. The BrowserQA script uses Node.js 20+ and npm with headless Chrome or Chromium. On Linux runners or containers that lack browser dependencies, install them with `npx --yes playwright@1.62.1 install --with-deps chromium`. BrowserQA exercises the browser emulator without attaching hardware.
 
 ## Manual GitHub Pages deployment
 

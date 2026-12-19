@@ -24,10 +24,9 @@ import nano
 
 README = """OpenDAC Player for Virtual Nano
 
-Extract player.bin and load it in Virtual Nano. In the desktop simulator, drag
-player.bin onto the window or launch the simulator with --firmware player.bin.
-In the browser simulator, open Nano firmware & virtual SD, choose Import
-firmware, select player.bin, and click Run firmware.
+Extract player.bin and load it in Virtual Nano. In the desktop emulator, drag
+player.bin onto the window or launch the emulator with --firmware player.bin.
+In the browser emulator, open Firmware & virtual SD, choose Import…, select player.bin, and click Run.
 
 Use these raw Cortex-M3 executable bytes only in Virtual Nano. Keep player.bin
 off physical devices. Flashing can leave a device unusable.

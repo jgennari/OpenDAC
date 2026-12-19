@@ -1,178 +1,481 @@
 use super::*;
-use echolab::signal::Signal;
-use std::cell::Cell;
-
-#[test]
-fn standalone_usb_modes_show_device_only_and_back_returns_to_the_menu() {
-    use Event::*;
-    use echolab::ui::UsbMode;
-
-    let mut sim = Instrument::<MockSound>::default();
-    sim.standalone();
-    let mut expected = Ui::standalone();
-    expected.enable_usb();
-
-    for event in [Back, Rotate(2), Select] {
-        sim.input(event);
-        expected.input(event);
-    }
-    for (steps, mode) in [
-        (0, UsbMode::LiveControl),
-        (1, UsbMode::Dac),
-        (1, UsbMode::File),
-    ] {
-        for event in [Rotate(steps), Select] {
-            sim.input(event);
-            expected.input(event);
-        }
-        assert_eq!(sim.ui.usb_mode(), mode);
-        assert_eq!(sim.state(), State::Stopped);
-
-        let mut frame = Framebuffer::default();
-        expected.render(&mut frame);
-        assert_ne!(frame, sim.frame());
-        expected.set_usb_status(mode, UsbStatus::DeviceOnly);
-        expected.render(&mut frame);
-        assert_eq!(frame, sim.frame());
-
-        sim.input(Back);
-        expected.input(Back);
-        assert_eq!(sim.ui.usb_mode(), UsbMode::LiveControl);
-        expected.render(&mut frame);
-        assert_eq!(frame, sim.frame());
-    }
-}
-
-struct MockSound {
-    signal: Signal,
-    active: Rc<Cell<bool>>,
-    pitch: Cell<u32>,
-    disconnected: bool,
-}
-impl Sound for MockSound {
-    fn start(signal: Signal) -> Result<Self, String> {
-        Ok(Self {
-            signal,
-            active: Rc::new(Cell::new(true)),
-            pitch: Cell::new(440),
-            disconnected: false,
-        })
-    }
-    fn retune(&self, hz: u32) {
-        self.pitch.set(hz);
-    }
-    fn playing(&self) -> Result<bool, String> {
-        if self.disconnected {
-            return Err("output disconnected".into());
-        }
-        Ok(self.active.get())
-    }
-    fn stop(&self) {
-        self.active.set(false);
-    }
-}
-
-#[test]
-fn only_explicit_play_starts_a_take_and_stop_does_not_restart() {
-    use Event::*;
-    let mut sim = Instrument::<MockSound>::default();
-    assert_eq!(sim.player.state(), State::Stopped);
-    for input in [Rotate(5), Select, Next] {
-        sim.input(input);
-        assert_eq!(sim.player.state(), State::Stopped);
-    }
-    for stop in [Play, Back, Rotate(-1)] {
-        sim.input(Play);
-        let Player::Playing(sound) = &sim.player else {
-            panic!("no sound")
-        };
-        assert_eq!(sound.signal, Signal::Right);
-        let active = sound.active.clone();
-        assert!(!sim.player.finished());
-        sim.input(stop);
-        assert!(!active.get());
-        assert_eq!(sim.player.state(), State::Stopped);
-    }
-}
-
-#[test]
-fn live_tuning_keeps_the_original_stream_until_navigation() {
-    use Event::*;
-    for page in [vec![Select], vec![Rotate(2), Select, Select]] {
-        let mut sim = Instrument::<MockSound>::default();
-        for event in page {
-            sim.input(event);
-        }
-        sim.input(Play);
-        let Player::Playing(sound) = &sim.player else {
-            panic!("no sound")
-        };
-        let initial = sound.active.clone();
-        for (event, expected) in [
-            (Rotate(1), 441),
-            (Select, 441),
-            (Rotate(1), 541),
-            (Next, 1000),
-        ] {
-            sim.input(event);
-            let Player::Playing(sound) = &sim.player else {
-                panic!("stopped")
-            };
-            assert!(Rc::ptr_eq(&initial, &sound.active));
-            assert_eq!(sound.pitch.get(), expected);
-        }
-        sim.input(Back);
-        assert!(!initial.get());
-    }
-}
-
-#[test]
-fn wake_only_completion_and_missing_output() {
-    use Event::*;
-    let mut sim = Instrument::<MockSound>::default();
-    for event in [
-        Back,
-        Rotate(2),
-        Select,
-        Select,
-        Rotate(1),
-        Select,
-        Back,
-        Rotate(2),
-        Select,
-        Select,
-    ] {
-        sim.input(event);
-    }
-    sim.ui.tick(15_000);
-    sim.input(Play);
-    assert_eq!(sim.player.state(), State::Stopped);
-    sim.input(Play);
-    let Player::Playing(sound) = &sim.player else {
-        panic!("no sound")
-    };
-    sound.active.set(false);
-    assert!(sim.player.finished());
-    assert_eq!(sim.player.state(), State::Stopped);
-    assert!(!sim.player.finished());
-
-    let mut silent = Instrument::<Silent>::default();
-    silent.input(Play);
-    assert_eq!(silent.player.state(), State::Failed);
-    silent.input(Back);
-    assert_eq!(silent.player.state(), State::Stopped);
-}
-
+use std::cell::RefCell;
 use winit::dpi::PhysicalPosition;
 use winit::event::DeviceId;
-use winit::keyboard::ModifiersState;
+use winit::keyboard::{KeyCode::*, ModifiersState};
 
-fn route(input: &mut DesktopInput<MockSound>, now: Instant, event: WindowEvent) -> WindowResponse {
-    route_at_size(input, now, event, PhysicalSize::new(WIDTH, HEIGHT))
+#[derive(Default)]
+struct Device {
+    connected: bool,
+    frame: Option<Framebuffer>,
+    inputs: Vec<Event>,
+    loader_requests: usize,
+    accept_loader: bool,
 }
 
+impl LiveTransport for Rc<RefCell<Device>> {
+    fn send(&mut self, event: Event) {
+        self.borrow_mut().inputs.push(event);
+    }
+    fn request_loader(&mut self) -> bool {
+        let mut device = self.borrow_mut();
+        device.loader_requests += 1;
+        device.accept_loader
+    }
+    fn poll(&mut self) -> Option<Framebuffer> {
+        self.borrow_mut().frame.take()
+    }
+    fn status(&self) -> &str {
+        if self.connected() {
+            "Connected"
+        } else {
+            "Disconnected"
+        }
+    }
+    fn connected(&self) -> bool {
+        self.borrow().connected
+    }
+}
+
+fn key(input: &mut DesktopInput, now: Instant, key: KeyCode, state: ElementState) {
+    input.key(
+        PhysicalKey::Code(key),
+        state,
+        false,
+        false,
+        now,
+        &mut WindowResponse::default(),
+    );
+}
+
+fn route(input: &mut DesktopInput, now: Instant, event: WindowEvent) -> WindowResponse {
+    input.window_event(event, now, || PhysicalSize::new(WIDTH, HEIGHT), || 1.)
+}
+
+#[test]
+fn cli_firmware_paths_boot_and_cycle_with_live_available() {
+    let folder = std::env::temp_dir().join(format!("echolab-nano-ui-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let first = folder.join("menu");
+    let second = folder.join("other.bin");
+    let mut rx = vec![0; 0x404];
+    for (index, word) in rx[..0x400].chunks_exact_mut(4).enumerate() {
+        let value: u32 = match index {
+            0 => 0x0300_4000,
+            7 | 8 | 9 | 10 | 13 => 0,
+            _ => 0x0305_0401,
+        };
+        word.copy_from_slice(&value.to_le_bytes());
+    }
+    // Two valid Thumb programs that stay inside the firmware segment.
+    rx[0x400..].copy_from_slice(&[0x00, 0xbf, 0xfe, 0xe7]);
+    std::fs::write(&first, &rx).unwrap();
+    rx[0x400..].copy_from_slice(&[0x01, 0x20, 0xfe, 0xe7]);
+    std::fs::write(&second, &rx).unwrap();
+    let (images, sd) =
+        firmware_ui::local::cli_paths([first.into_os_string(), second.into_os_string()]).unwrap();
+    let now = Instant::now();
+    let mut input = DesktopInput::new(now);
+    input.start_firmware(&images, &sd, now);
+    std::fs::remove_dir_all(folder).unwrap();
+    assert!(input.firmware.status().unwrap().contains("2 of 2"));
+    assert!(input.poll_device(now, || true));
+    assert!(input.target().available);
+    input.tick(now);
+    assert!(
+        input
+            .firmware
+            .running
+            .as_ref()
+            .unwrap()
+            .deadline()
+            .is_some()
+    );
+    key(&mut input, now, KeyCode::F6, ElementState::Pressed);
+    assert!(input.firmware.status().unwrap().contains("1 of 2"));
+    key(&mut input, now, KeyCode::ArrowRight, ElementState::Pressed);
+    assert_eq!(input.firmware.running.as_ref().unwrap().steps, 1);
+    let device = Rc::new(RefCell::new(Device::default()));
+    input.enter_live(Box::new(device), now);
+    assert!(input.firmware.running.is_none());
+    input.enter_emulator(now);
+    assert!(input.firmware.status().unwrap().contains("1 of 2"));
+}
+
+const SELECTOR: (f64, f64) = (130., 39.);
+const EMULATOR: (f64, f64) = (130., 84.);
+const NANO: (f64, f64) = (130., 124.);
+const BOOT: (f64, f64) = (998., 32.);
+const CONFIRM: (f64, f64) = (848., 32.);
+
+fn move_mouse(input: &mut DesktopInput, now: Instant, (x, y): (f64, f64)) {
+    route(
+        input,
+        now,
+        WindowEvent::CursorMoved {
+            device_id: DeviceId::dummy(),
+            position: PhysicalPosition::new(x, y),
+        },
+    );
+}
+
+fn mouse(input: &mut DesktopInput, now: Instant, state: ElementState) -> WindowResponse {
+    route(
+        input,
+        now,
+        WindowEvent::MouseInput {
+            device_id: DeviceId::dummy(),
+            button: MouseButton::Left,
+            state,
+        },
+    )
+}
+
+fn click(input: &mut DesktopInput, now: Instant, point: (f64, f64)) -> WindowResponse {
+    move_mouse(input, now, point);
+    mouse(input, now, ElementState::Pressed);
+    mouse(input, now, ElementState::Released)
+}
+
+#[test]
+fn emulator_requires_a_binary_before_accepting_controls() {
+    let now = Instant::now();
+    let mut input = DesktopInput::new(now);
+    assert!(!input.controls_available());
+    key(&mut input, now, Enter, ElementState::Pressed);
+    assert!(input.pressed.is_none());
+    assert!(click(&mut input, now, BOOT).open_firmware);
+    assert!(keyboard_event(&mut input, now, F5, ElementState::Pressed, false).open_firmware);
+    assert!(!keyboard_event(&mut input, now, F5, ElementState::Pressed, true).open_firmware);
+    assert!(input.firmware.running.is_none());
+    input.load_firmware_path(std::path::Path::new("not-a-binary.txt"), now);
+    assert!(input.firmware.error().is_some());
+    assert!(!input.controls_available());
+}
+
+#[test]
+fn usb_presence_only_enables_explicit_nano_selection() {
+    use ElementState::{Pressed, Released};
+    let now = Instant::now();
+    let mut input = DesktopInput::new(now);
+    assert_eq!(input.target(), Target::default());
+    assert!(!input.poll_device(now, || false));
+    click(&mut input, now, SELECTOR);
+    assert!(input.target().open);
+    move_mouse(&mut input, now, NANO);
+    assert_eq!(input.cursor_icon(), CursorIcon::Default);
+    assert!(!click(&mut input, now, NANO).open_live);
+    assert!(input.live.is_none());
+
+    let plugged = now + DEVICE_POLL_INTERVAL;
+    assert!(
+        !input.poll_device(plugged - Duration::from_millis(1), || panic!(
+            "polled too soon"
+        ))
+    );
+    assert!(input.poll_device(plugged, || true));
+    assert!(input.target().available);
+    assert!(!click(&mut input, plugged, NANO).open_live);
+    assert!(input.live.is_none());
+
+    click(&mut input, plugged, SELECTOR);
+    move_mouse(&mut input, plugged, NANO);
+    assert!(!mouse(&mut input, plugged, Pressed).open_live);
+    move_mouse(&mut input, plugged, EMULATOR);
+    assert!(!mouse(&mut input, plugged, Released).open_live);
+    assert!(input.target().open);
+
+    move_mouse(&mut input, plugged, NANO);
+    mouse(&mut input, plugged, Pressed);
+    let unplugged = plugged + DEVICE_POLL_INTERVAL;
+    assert!(input.poll_device(unplugged, || false));
+    assert!(!mouse(&mut input, unplugged, Released).open_live);
+    assert!(input.live.is_none());
+
+    let restored = unplugged + DEVICE_POLL_INTERVAL;
+    assert!(input.poll_device(restored, || true));
+    assert!(click(&mut input, restored, NANO).open_live);
+    assert!(!input.target().open);
+
+    let device = Rc::new(RefCell::new(Device::default()));
+    input.enter_live(Box::new(device.clone()), restored);
+    assert!(input.target().live);
+    assert!(!input.target().available);
+    assert!(
+        !input.poll_device(restored + DEVICE_POLL_INTERVAL, || panic!(
+            "active live session"
+        ))
+    );
+    device.borrow_mut().connected = true;
+    let connected = restored + LIVE_POLL_INTERVAL;
+    assert!(input.tick(connected));
+    assert!(input.target().available);
+    device.borrow_mut().connected = false;
+    let disconnected = connected + LIVE_POLL_INTERVAL;
+    assert!(input.tick(disconnected));
+    assert!(input.target().live);
+    assert!(!input.target().available);
+    click(&mut input, disconnected, SELECTOR);
+    click(&mut input, disconnected, EMULATOR);
+    assert!(!input.target().live);
+}
+
+#[test]
+fn target_menu_dismissal_consumes_input_without_activating_controls() {
+    use ElementState::{Pressed, Released};
+    let now = Instant::now();
+    let mut input = DesktopInput::new(now);
+    click(&mut input, now, SELECTOR);
+    key(&mut input, now, ArrowRight, Pressed);
+    click(&mut input, now, (293., 111.));
+    assert!(!input.target().open);
+
+    for dismiss in [Escape, KeyB, KeyL, KeyW] {
+        click(&mut input, now, SELECTOR);
+        key(&mut input, now, dismiss, Pressed);
+        key(&mut input, now, dismiss, Released);
+        assert_eq!(input.target().open, dismiss != Escape);
+        route(&mut input, now, WindowEvent::Focused(false));
+        assert!(!input.target().open);
+    }
+}
+
+#[test]
+fn loader_requires_a_separate_confirmation_click_and_queues_once() {
+    use ElementState::{Pressed, Released};
+    let now = Instant::now();
+    let mut input = DesktopInput::new(now);
+    move_mouse(&mut input, now, BOOT);
+    assert_eq!(input.hovered(), None);
+    let device = Rc::new(RefCell::new(Device {
+        connected: true,
+        accept_loader: true,
+        ..Device::default()
+    }));
+    input.enter_live(Box::new(device.clone()), now);
+    assert_eq!(input.cursor_icon(), CursorIcon::Pointer);
+    mouse(&mut input, now, Pressed);
+    move_mouse(&mut input, now, CONFIRM);
+    mouse(&mut input, now, Released);
+    assert_eq!(input.live.as_ref().unwrap().loader, Loader::Ready);
+    click(&mut input, now, BOOT);
+    assert_eq!(input.live.as_ref().unwrap().loader, Loader::Confirming);
+    mouse(&mut input, now, Released);
+    assert_eq!(device.borrow().loader_requests, 0);
+    click(&mut input, now, BOOT);
+    assert_eq!(input.live.as_ref().unwrap().loader, Loader::Ready);
+    click(&mut input, now, BOOT);
+    click(&mut input, now, CONFIRM);
+    assert_eq!(input.live.as_ref().unwrap().loader, Loader::Requested);
+    assert_eq!(input.cursor_icon(), CursorIcon::Default);
+    for point in [CONFIRM, BOOT, CONFIRM] {
+        click(&mut input, now, point);
+    }
+    assert_eq!(device.borrow().loader_requests, 1);
+    assert!(device.borrow().inputs.is_empty());
+}
+
+#[test]
+fn loader_confirmation_cancels_on_escape_focus_loss_and_disconnect() {
+    use ElementState::{Pressed, Released};
+    let now = Instant::now();
+    let mut input = DesktopInput::new(now);
+    let device = Rc::new(RefCell::new(Device {
+        connected: true,
+        accept_loader: true,
+        ..Device::default()
+    }));
+    input.enter_live(Box::new(device.clone()), now);
+    click(&mut input, now, BOOT);
+    key(&mut input, now, Escape, Pressed);
+    click(&mut input, now, CONFIRM);
+    assert_eq!(input.live.as_ref().unwrap().loader, Loader::Ready);
+    click(&mut input, now, BOOT);
+    route(&mut input, now, WindowEvent::Focused(false));
+    click(&mut input, now, CONFIRM);
+    assert_eq!(input.live.as_ref().unwrap().loader, Loader::Ready);
+    click(&mut input, now, BOOT);
+    move_mouse(&mut input, now, CONFIRM);
+    mouse(&mut input, now, Pressed);
+    device.borrow_mut().connected = false;
+    mouse(&mut input, now, Released); // Before the next scheduled poll.
+    assert_eq!(input.live.as_ref().unwrap().loader, Loader::Ready);
+    assert!(input.tick(now + LIVE_POLL_INTERVAL));
+    click(&mut input, now + LIVE_POLL_INTERVAL, BOOT);
+    assert_eq!(input.cursor_icon(), CursorIcon::Default);
+    device.borrow_mut().connected = true;
+    let reconnected = now + 2 * LIVE_POLL_INTERVAL;
+    assert!(input.tick(reconnected));
+    click(&mut input, reconnected, CONFIRM);
+    assert_eq!(input.live.as_ref().unwrap().loader, Loader::Ready);
+    click(&mut input, reconnected, BOOT);
+    move_mouse(&mut input, reconnected, CONFIRM);
+    mouse(&mut input, reconnected, Pressed);
+    device.borrow_mut().connected = false;
+    assert!(input.tick(reconnected + LIVE_POLL_INTERVAL));
+    assert_eq!(input.live.as_ref().unwrap().loader, Loader::Ready);
+    assert!(input.pressed.is_none());
+    device.borrow_mut().connected = true;
+    let reconnected = reconnected + 2 * LIVE_POLL_INTERVAL;
+    assert!(input.tick(reconnected));
+    mouse(&mut input, reconnected, Released);
+    assert_eq!(device.borrow().loader_requests, 0);
+    assert!(device.borrow().inputs.is_empty());
+}
+
+#[test]
+fn rejected_loader_request_requires_fresh_confirmation() {
+    let now = Instant::now();
+    let mut input = DesktopInput::new(now);
+    let device = Rc::new(RefCell::new(Device {
+        connected: true,
+        ..Device::default()
+    }));
+    input.enter_live(Box::new(device.clone()), now);
+    click(&mut input, now, BOOT);
+    click(&mut input, now, CONFIRM);
+    assert_eq!(input.live.as_ref().unwrap().loader, Loader::QueueFailed);
+    click(&mut input, now, CONFIRM);
+    click(&mut input, now, BOOT);
+    assert_eq!(device.borrow().loader_requests, 1);
+    device.borrow_mut().accept_loader = true;
+    click(&mut input, now, CONFIRM);
+    assert_eq!(input.live.as_ref().unwrap().loader, Loader::Requested);
+    assert_eq!(device.borrow().loader_requests, 2);
+}
+
+#[test]
+fn live_keyboard_mouse_and_hold_route_to_the_device() {
+    use ElementState::{Pressed, Released};
+    let now = Instant::now();
+    let mut input = DesktopInput::new(now);
+    let device = Rc::new(RefCell::new(Device {
+        connected: true,
+        frame: Some(Framebuffer::hello()),
+        ..Device::default()
+    }));
+    input.enter_live(Box::new(device.clone()), now);
+    assert!(input.tick(now));
+    assert_eq!(input.live.as_ref().unwrap().frame, Framebuffer::hello());
+    assert_eq!(
+        input.wait(),
+        ControlFlow::WaitUntil(now + LIVE_POLL_INTERVAL)
+    );
+
+    key(&mut input, now, ArrowRight, Pressed);
+    for button in [Enter, Space, BracketLeft, BracketRight, KeyW] {
+        key(&mut input, now, button, Pressed);
+        key(&mut input, now, button, Released);
+    }
+    let device_id = DeviceId::dummy();
+    route(
+        &mut input,
+        now,
+        WindowEvent::CursorMoved {
+            device_id,
+            position: PhysicalPosition::new(113., 258.),
+        },
+    );
+    route(
+        &mut input,
+        now,
+        WindowEvent::MouseWheel {
+            device_id,
+            delta: MouseScrollDelta::LineDelta(0., 2.),
+            phase: TouchPhase::Moved,
+        },
+    );
+    route(
+        &mut input,
+        now,
+        WindowEvent::MouseInput {
+            device_id,
+            state: Pressed,
+            button: MouseButton::Left,
+        },
+    );
+    assert!(input.tick(now + input::HOLD));
+    route(
+        &mut input,
+        now + input::HOLD,
+        WindowEvent::MouseInput {
+            device_id,
+            state: Released,
+            button: MouseButton::Left,
+        },
+    );
+    route(
+        &mut input,
+        now + input::HOLD,
+        WindowEvent::DroppedFile(PathBuf::from("music")),
+    );
+    route(&mut input, now + input::HOLD, WindowEvent::Focused(false));
+
+    assert_eq!(
+        device.borrow().inputs,
+        [
+            Event::Rotate(1),
+            Event::Select,
+            Event::Play,
+            Event::Previous,
+            Event::Next,
+            Event::Rotate(-2),
+            Event::Back,
+        ]
+    );
+
+    key(&mut input, now + input::HOLD, KeyL, Pressed);
+    assert!(input.live.is_some());
+    click(&mut input, now + input::HOLD, SELECTOR);
+    click(&mut input, now + input::HOLD, EMULATOR);
+    assert!(input.live.is_none());
+    key(&mut input, now + input::HOLD, ArrowRight, Pressed);
+    assert_eq!(device.borrow().inputs.len(), 7);
+}
+
+#[test]
+fn disconnect_clears_the_mirror_and_cancels_pending_input() {
+    let now = Instant::now();
+    let mut input = DesktopInput::new(now);
+    let device = Rc::new(RefCell::new(Device {
+        connected: true,
+        frame: Some(Framebuffer::hello()),
+        ..Device::default()
+    }));
+    input.enter_live(Box::new(device.clone()), now);
+    assert!(input.tick(now));
+    key(&mut input, now, Enter, ElementState::Pressed);
+    device.borrow_mut().connected = false;
+    assert!(input.tick(now + LIVE_POLL_INTERVAL));
+    let live = input.live.as_ref().unwrap();
+    assert_eq!(live.frame, Framebuffer::default());
+    assert_eq!(live.status, "Disconnected");
+    assert!(input.pressed.is_none());
+    key(&mut input, now, ArrowRight, ElementState::Pressed);
+
+    device.borrow_mut().connected = true;
+    assert!(input.tick(now + 2 * LIVE_POLL_INTERVAL));
+    key(&mut input, now, Enter, ElementState::Released);
+    assert!(device.borrow().inputs.is_empty());
+    device.borrow_mut().frame = Some(Framebuffer::hello());
+    assert!(input.tick(now + 3 * LIVE_POLL_INTERVAL));
+    assert_eq!(input.live.as_ref().unwrap().frame, Framebuffer::hello());
+}
+
+fn connected_input(now: Instant) -> DesktopInput {
+    let mut input = DesktopInput::new(now);
+    input.enter_live(
+        Box::new(Rc::new(RefCell::new(Device {
+            connected: true,
+            ..Device::default()
+        }))),
+        now,
+    );
+    input.tick(now);
+    input
+}
 fn route_at_size(
-    input: &mut DesktopInput<MockSound>,
+    input: &mut DesktopInput,
     now: Instant,
     event: WindowEvent,
     size: PhysicalSize<u32>,
@@ -182,8 +485,8 @@ fn route_at_size(
 
 // Winit's KeyEvent has a private platform payload. Exercise the same
 // physical-key fields the window handler forwards to the router.
-fn key(
-    input: &mut DesktopInput<MockSound>,
+fn keyboard_event(
+    input: &mut DesktopInput,
     now: Instant,
     key: KeyCode,
     state: ElementState,
@@ -211,7 +514,7 @@ fn cursor(x: f64, y: f64) -> WindowEvent {
     }
 }
 
-fn mouse(button: MouseButton, state: ElementState) -> WindowEvent {
+fn mouse_event(button: MouseButton, state: ElementState) -> WindowEvent {
     WindowEvent::MouseInput {
         device_id: DeviceId::dummy(),
         button,
@@ -232,21 +535,21 @@ fn desktop_keyboard_respects_modifiers_and_repeat_policy() {
     use ElementState::*;
     use KeyCode::*;
     let now = Instant::now();
-    let mut input = DesktopInput::<MockSound>::new(now);
+    let mut input = connected_input(now);
     route(
         &mut input,
         now,
         WindowEvent::ModifiersChanged(ModifiersState::SUPER.into()),
     );
     for shortcut in [KeyR, KeyW, Space] {
-        assert!(!key(&mut input, now, shortcut, Pressed, false).redraw);
-        assert!(!key(&mut input, now, shortcut, Released, false).redraw);
+        assert!(!keyboard_event(&mut input, now, shortcut, Pressed, false).redraw);
+        assert!(!keyboard_event(&mut input, now, shortcut, Released, false).redraw);
     }
     assert_eq!(input.orientation, Orientation::WheelLeft);
     for (state, repeat) in [(Pressed, false), (Pressed, true), (Released, false)] {
-        key(&mut input, now, ArrowRight, state, repeat);
+        keyboard_event(&mut input, now, ArrowRight, state, repeat);
     }
-    assert_eq!(input.instrument.steps, 2);
+    assert_eq!(input.live.as_ref().unwrap().steps, 2);
     let mut response = WindowResponse::default();
     input.key(
         PhysicalKey::Code(ArrowRight),
@@ -257,14 +560,14 @@ fn desktop_keyboard_respects_modifiers_and_repeat_policy() {
         &mut response,
     );
     assert!(!response.redraw);
-    assert_eq!(input.instrument.steps, 2);
+    assert_eq!(input.live.as_ref().unwrap().steps, 2);
 }
 
 #[test]
 fn desktop_mouse_hits_distinct_controls_in_both_orientations() {
     use ElementState::*;
     let now = Instant::now();
-    let mut input = DesktopInput::<MockSound>::new(now);
+    let mut input = connected_input(now);
     for controls in [
         [(293., 111.), (416., 111.), (512., 111.), (113., 258.)],
         [(827., 405.), (608., 405.), (704., 405.), (1007., 258.)],
@@ -285,13 +588,13 @@ fn desktop_mouse_hits_distinct_controls_in_both_orientations() {
                     CursorIcon::Pointer
                 })
             );
-            assert!(!route(&mut input, now, mouse(MouseButton::Right, Pressed)).redraw);
-            assert!(route(&mut input, now, mouse(MouseButton::Left, Pressed)).redraw);
+            assert!(!route(&mut input, now, mouse_event(MouseButton::Right, Pressed)).redraw);
+            assert!(route(&mut input, now, mouse_event(MouseButton::Left, Pressed)).redraw);
             assert_eq!(input.pressed.as_ref().map(|p| p.control), Some(expected));
             // Cancel the press before it can invoke the control.
             route(&mut input, now, WindowEvent::Focused(false));
         }
-        key(&mut input, now, KeyCode::KeyR, Pressed, false);
+        keyboard_event(&mut input, now, KeyCode::KeyR, Pressed, false);
     }
 }
 
@@ -300,7 +603,7 @@ fn desktop_mouse_drag_captures_outside_wheel_and_scroll_resets() {
     use ElementState::*;
     use TouchPhase::*;
     let now = Instant::now();
-    let mut input = DesktopInput::<MockSound>::new(now);
+    let mut input = connected_input(now);
     route(&mut input, now, cursor(113., 258.));
     let line = |y, phase| scroll(MouseScrollDelta::LineDelta(0., y), phase);
     let pixel = |y| {
@@ -311,359 +614,37 @@ fn desktop_mouse_drag_captures_outside_wheel_and_scroll_resets() {
     };
     assert!(!route(&mut input, now, line(-0.75, Moved)).redraw);
     assert!(!route(&mut input, now, line(0.5, Started)).redraw);
-    assert!(route(&mut input, now, pixel(32.)).redraw);
-    assert_eq!(input.instrument.steps, -1);
+    assert!(
+        route_at_size(
+            &mut input,
+            now,
+            pixel(32.),
+            PhysicalSize::new(WIDTH, HEIGHT)
+        )
+        .redraw
+    );
+    assert_eq!(input.live.as_ref().unwrap().steps, -1);
     route(&mut input, now, line(-0.75, Moved));
     route(&mut input, now, cursor(500., 258.));
     assert!(!route(&mut input, now, line(-2., Moved)).redraw);
     route(&mut input, now, cursor(113., 258.));
     assert!(!route(&mut input, now, line(-0.75, Moved)).redraw);
-    let before_drag = input.instrument.frame();
-    route(&mut input, now, mouse(MouseButton::Left, Pressed));
+    let before_drag = input.live.as_ref().unwrap().steps;
+    route(&mut input, now, mouse_event(MouseButton::Left, Pressed));
     let dragged = route(&mut input, now, cursor(500., 274.));
     assert_eq!(dragged.cursor, Some(CursorIcon::Default));
     assert!(dragged.redraw);
-    assert_eq!(input.instrument.steps, 1);
-    assert_eq!(input.wait(), ControlFlow::Wait);
-    let after_drag = input.instrument.frame();
+    assert_eq!(input.live.as_ref().unwrap().steps, 1);
+    assert_eq!(
+        input.wait(),
+        ControlFlow::WaitUntil(now + LIVE_POLL_INTERVAL)
+    );
+    let after_drag = input.live.as_ref().unwrap().steps;
     assert_ne!(after_drag, before_drag);
     route(
         &mut input,
         now + input::HOLD,
-        mouse(MouseButton::Left, Released),
+        mouse_event(MouseButton::Left, Released),
     );
-    assert_eq!(input.instrument.frame(), after_drag);
-}
-
-#[test]
-fn desktop_mouse_play_release_requires_matching_control_and_stops_on_press() {
-    use ElementState::*;
-    let now = Instant::now();
-    let mut input = DesktopInput::<MockSound>::new(now);
-    let left = |state| mouse(MouseButton::Left, state);
-    route(&mut input, now, cursor(293., 111.));
-    route(&mut input, now, left(Pressed));
-    assert_eq!(input.instrument.state(), State::Stopped);
-    route(&mut input, now, cursor(512., 111.));
-    route(&mut input, now, left(Released));
-    assert_eq!(input.instrument.state(), State::Stopped);
-    route(&mut input, now, cursor(293., 111.));
-    route(&mut input, now, left(Pressed));
-    key(&mut input, now, KeyCode::Space, Released, false);
-    assert_eq!(input.instrument.state(), State::Stopped);
-    route(&mut input, now, left(Released));
-    assert_eq!(input.instrument.state(), State::Playing);
-    route(&mut input, now, left(Pressed));
-    assert_eq!(input.instrument.state(), State::Stopped);
-    route(&mut input, now, left(Released));
-    assert_eq!(input.instrument.state(), State::Stopped);
-}
-
-#[test]
-fn desktop_hold_fires_once_and_rotation_cancels_until_a_fresh_press() {
-    use ElementState::*;
-    use KeyCode::*;
-    let now = Instant::now();
-    let mut input = DesktopInput::<MockSound>::new(now);
-    let home = input.instrument.frame();
-    key(&mut input, now, Enter, Pressed, false);
-    assert_eq!(input.wait(), ControlFlow::WaitUntil(now + input::HOLD));
-    key(&mut input, now, NumpadEnter, Released, false);
-    assert_eq!(input.instrument.frame(), home);
-    key(&mut input, now, Enter, Released, false);
-    assert_ne!(input.instrument.frame(), home);
-
-    key(&mut input, now, Enter, Pressed, false);
-    let deadline = now + input::HOLD;
-    assert!(!input.tick(deadline - Duration::from_millis(1)));
-    assert!(input.tick(deadline));
-    assert_eq!(input.instrument.frame(), home);
-    assert_eq!(input.wait(), ControlFlow::Wait);
-    assert!(!input.tick(deadline + Duration::from_millis(1)));
-    key(&mut input, deadline, Enter, Released, false);
-    assert_eq!(input.instrument.frame(), home);
-
-    key(&mut input, deadline, Enter, Pressed, false);
-    route(&mut input, deadline, cursor(113., 258.));
-    route(
-        &mut input,
-        deadline,
-        scroll(MouseScrollDelta::LineDelta(0., -0.75), TouchPhase::Moved),
-    );
-    let rotated = key(&mut input, deadline, KeyR, Pressed, false);
-    assert!(rotated.redraw);
-    assert_eq!(rotated.cursor, Some(CursorIcon::Default));
-    assert_eq!(input.orientation, Orientation::WheelRight);
-    assert_eq!(input.scroll, 0.);
-    key(&mut input, deadline, KeyR, Pressed, true);
-    assert_eq!(input.orientation, Orientation::WheelRight);
-    key(&mut input, deadline, Enter, Pressed, true);
-    assert_eq!(input.wait(), ControlFlow::Wait);
-    key(&mut input, deadline, Enter, Released, false);
-    assert_eq!(input.instrument.frame(), home);
-
-    let (x, y) = panel::CENTER;
-    let hover = route(&mut input, deadline, cursor(f64::from(x), f64::from(y)));
-    assert_eq!(hover.cursor, Some(CursorIcon::Grab));
-    let left = |state| mouse(MouseButton::Left, state);
-    for state in [Pressed, Released, Pressed] {
-        route(&mut input, deadline, left(state));
-    }
-    assert_ne!(input.instrument.frame(), home);
-    route(&mut input, deadline + input::HOLD, left(Released));
-    assert_eq!(input.instrument.frame(), home);
-}
-
-#[test]
-fn desktop_focus_loss_clears_held_input_and_stops_playback() {
-    use ElementState::*;
-    use KeyCode::*;
-    let now = Instant::now();
-    let mut input = DesktopInput::<MockSound>::new(now);
-    key(&mut input, now, Space, Pressed, false);
-    key(&mut input, now, Space, Released, false);
-    let Player::Playing(sound) = &input.instrument.player else {
-        panic!("no sound")
-    };
-    let active = sound.active.clone();
-    route(&mut input, now, cursor(113., 258.));
-    route(
-        &mut input,
-        now,
-        scroll(MouseScrollDelta::LineDelta(0., -0.75), TouchPhase::Moved),
-    );
-    route(
-        &mut input,
-        now,
-        WindowEvent::ModifiersChanged(ModifiersState::ALT.into()),
-    );
-    key(&mut input, now, Enter, Pressed, false);
-    let home = input.instrument.frame();
-    assert!(route(&mut input, now, WindowEvent::Focused(false)).redraw);
-    assert!(!active.get());
-    assert_eq!(input.wait(), ControlFlow::Wait);
-    assert!(!input.tick(now + input::HOLD));
-    key(&mut input, now + input::HOLD, Enter, Released, false);
-    assert_eq!(input.instrument.frame(), home);
-    assert_eq!(input.scroll, 0.);
-    key(&mut input, now + input::HOLD, KeyR, Pressed, false);
-    assert_eq!(input.orientation, Orientation::WheelRight);
-}
-
-#[test]
-fn desktop_timeout_redraws_stops_sound_and_consumes_first_wake_input() {
-    use ElementState::*;
-    use KeyCode::*;
-    let now = Instant::now();
-    let mut input = DesktopInput::<MockSound>::new(now);
-    for button in [
-        Escape,
-        BracketRight,
-        BracketRight,
-        Enter,
-        Enter,
-        BracketRight,
-        Enter,
-        Escape,
-        BracketRight,
-        BracketRight,
-        Enter,
-        Enter,
-    ] {
-        key(&mut input, now, button, Pressed, false);
-        key(&mut input, now, button, Released, false);
-    }
-    let blank = now + Duration::from_secs(15);
-    assert_eq!(input.wait(), ControlFlow::WaitUntil(blank));
-    key(&mut input, now, Space, Pressed, false);
-    key(&mut input, now, Space, Released, false);
-    assert_eq!(
-        input.wait(),
-        ControlFlow::WaitUntil(now + Duration::from_millis(40))
-    );
-    assert!(!input.tick(blank - Duration::from_millis(1)));
-    assert!(input.tick(blank));
-    assert!(input.instrument.ui.asleep());
-    assert_eq!(input.instrument.state(), State::Stopped);
-    assert_eq!(input.wait(), ControlFlow::Wait);
-    for expected in [State::Stopped, State::Playing] {
-        key(&mut input, blank, Space, Pressed, false);
-        key(&mut input, blank, Space, Released, false);
-        assert!(!input.instrument.ui.asleep());
-        assert_eq!(input.instrument.state(), expected);
-    }
-    assert!(route(&mut input, blank, WindowEvent::CloseRequested).exit);
-    assert_eq!(input.instrument.state(), State::Stopped);
-}
-
-#[test]
-fn asynchronous_queue_failure_redraws_once_and_allows_restart() {
-    let now = Instant::now();
-    let mut input = DesktopInput::<MockSound>::new(now);
-    input.instrument.input(Event::Play);
-    let Player::Playing(sound) = &mut input.instrument.player else {
-        panic!("signal did not start")
-    };
-    sound.disconnected = true;
-    assert!(input.tick(now));
-    assert_eq!(input.instrument.state(), State::Failed);
-    assert_eq!(input.wait(), ControlFlow::Wait);
-    assert!(!input.tick(now));
-    input.instrument.input(Event::Play);
-    assert_eq!(input.instrument.state(), State::Playing);
-}
-
-#[test]
-fn music_output_clock_drives_redraw_without_an_audio_device() {
-    struct Clock(u32);
-
-    impl MusicOutput for Clock {
-        fn open(_: &std::path::Path, _: u8) -> Result<Self, String> {
-            Ok(Self(0))
-        }
-
-        fn pause(&mut self) -> Result<bool, String> {
-            Ok(true)
-        }
-
-        fn resume(&mut self) -> Result<(), String> {
-            Ok(())
-        }
-
-        fn running(&self) -> Result<bool, String> {
-            Ok(true)
-        }
-
-        fn progress(&self) -> Option<(u32, u32)> {
-            Some((self.0, 90 * 60_000))
-        }
-    }
-
-    let now = Instant::now();
-    let mut sim = Instrument::<MockSound, Clock>::default();
-    sim.standalone();
-    let directory = echolab::ui::Directory::Loaded {
-        folders: 0,
-        tracks: 1,
-    };
-    sim.ui.set_card_status(directory);
-    sim.ui.set_music_directory(directory, false, 0, 1);
-    sim.ui.input(Event::Select);
-    sim.ui.take_music();
-    sim.music = Some(Clock(0));
-    assert!(sim.refresh_playback(now));
-    let first = sim.frame();
-    assert!(!sim.refresh_playback(now));
-
-    sim.music.as_mut().unwrap().0 = 3_723_500;
-    assert!(sim.refresh_playback(now));
-    assert_ne!(sim.frame(), first);
-
-    sim.input(Event::Play);
-    let paused = sim.frame();
-    assert!(!sim.refresh_playback(now + Duration::from_secs(10)));
-    assert_eq!(sim.frame(), paused);
-}
-
-#[test]
-fn dropping_a_folder_stops_signal_and_focus_loss_releases_paused_music() {
-    use std::fs;
-    let folder = std::env::temp_dir().join(format!("echolab-drop-{}", std::process::id()));
-    fs::create_dir(&folder).unwrap();
-    fs::write(folder.join("sample.wav"), []).unwrap();
-    let now = Instant::now();
-    let mut input = DesktopInput::<MockSound>::new(now);
-    input.instrument.input(Event::Play);
-    let Player::Playing(sound) = &input.instrument.player else {
-        panic!("signal did not start")
-    };
-    let active = sound.active.clone();
-    key(
-        &mut input,
-        now,
-        KeyCode::Enter,
-        ElementState::Pressed,
-        false,
-    );
-    assert!(route(&mut input, now, WindowEvent::DroppedFile(folder.clone())).redraw);
-    assert!(!active.get());
-    assert!(input.pressed.is_none());
-    assert!(input.instrument.ui.music_selected());
-    input.instrument.settle_library();
-    input.instrument.input(Event::Select);
-    input.instrument.input(Event::Select);
-    input.instrument.settle_library();
-    assert_eq!(
-        input.instrument.library.title(&input.instrument.ui),
-        "sample.wav"
-    );
-    for state in [State::Playing, State::Paused] {
-        key(
-            &mut input,
-            now,
-            KeyCode::Space,
-            ElementState::Pressed,
-            false,
-        );
-        key(
-            &mut input,
-            now,
-            KeyCode::Space,
-            ElementState::Released,
-            false,
-        );
-        assert_eq!(input.instrument.state(), state);
-    }
-    assert!(route(&mut input, now, WindowEvent::Focused(false)).redraw);
-    assert!(input.instrument.music.is_none());
-    assert_eq!(input.instrument.ui.transport(), Some(Transport::Ready));
-    fs::remove_dir_all(folder).unwrap();
-}
-
-#[test]
-fn bench_playback_updates_the_oled_through_completion_and_resets_on_stop() {
-    let now = Instant::now();
-    let mut input = DesktopInput::<MockSound>::new(now);
-    input.instrument.standalone();
-    for event in [
-        Event::Back,
-        Event::Rotate(1),
-        Event::Select,
-        Event::Rotate(6),
-        Event::Select,
-    ] {
-        input.instrument.input_at(event, now);
-    }
-    let ready = input.instrument.frame();
-    input.dispatch(Event::Play, now);
-    let Player::Playing(sound) = &input.instrument.player else {
-        panic!("Bench Test did not start");
-    };
-    assert_eq!(sound.signal, Signal::BenchTest);
-    let active = sound.active.clone();
-    let started = input.instrument.frame();
-    assert_ne!(started, ready);
-    assert!(!input.tick(now + Duration::from_millis(99)));
-
-    let running = now + Duration::from_secs(7);
-    assert!(input.tick(running));
-    let progress = input.instrument.frame();
-    assert_ne!(progress, started);
-    assert!(!input.tick(running + Duration::from_millis(1)));
-
-    let done = now + Duration::from_millis(u64::from(BENCH_DURATION_MS));
-    assert!(input.tick(done));
-    let draining = input.instrument.frame();
-    active.set(false);
-    assert!(input.tick(done));
-    let complete = input.instrument.frame();
-    assert_ne!(complete, draining);
-    assert_ne!(complete, ready);
-    assert!(!input.tick(done));
-
-    input.dispatch(Event::Play, done);
-    assert_eq!(input.instrument.frame(), started);
-    input.dispatch(Event::Play, done);
-    assert_eq!(input.instrument.frame(), ready);
-    assert_eq!(input.instrument.state(), State::Stopped);
+    assert_eq!(input.live.as_ref().unwrap().steps, after_drag);
 }

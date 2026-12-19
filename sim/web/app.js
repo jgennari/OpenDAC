@@ -12,8 +12,6 @@ canvas.addEventListener("keydown", (event) => {
 });
 canvas.addEventListener("pointerdown", () => canvas.focus({ preventScroll: true }));
 
-const folder = document.querySelector("#music-folder");
-
 async function fetchFirmwareAsset(name) {
   const url = new URL(`./firmware/${name}`, import.meta.url);
   let response;
@@ -58,13 +56,11 @@ async function readReleaseFirmware(expectedVersion) {
 
 function configureFirmware(wasm) {
   const byId = (id) => document.getElementById(id);
-  const modeStatus = byId("simulator-mode");
   const firmwareFiles = byId("firmware-files");
   const firmwareImport = byId("firmware-import");
   const version = byId("firmware-version");
   const run = byId("firmware-run");
   const restart = byId("firmware-restart");
-  const returnToSimulator = byId("firmware-return");
   const importStatus = byId("firmware-import-status");
   const firmwareError = byId("firmware-error");
   const releaseError = byId("firmware-release-error");
@@ -74,12 +70,10 @@ function configureFirmware(wasm) {
   const sdImportFolder = byId("nano-sd-import-folder");
   const sdClear = byId("nano-sd-clear");
   const sdFileError = byId("nano-sd-file-error");
-  const modeLabels = { simulator: "Simulator mode", live: "Live device", nano: "Nano emulation" };
   const maxFirmwareBytes = 32 * 1024 * 1024;
   const maxSdBytes = 64 * 1024 * 1024;
   const available = typeof wasm.load_nano_firmware === "function"
-    && typeof wasm.select_nano_firmware === "function"
-    && typeof wasm.return_to_simulator === "function";
+    && typeof wasm.select_nano_firmware === "function";
   const sdAvailable = typeof wasm.mount_nano_sd === "function";
   let nextIndex = 0;
   let busy = false;
@@ -93,16 +87,11 @@ function configureFirmware(wasm) {
 
   function updateControls() {
     const active = activeVersion();
-    const nanoMode = canvas.dataset.mode === "nano";
-    const modeLabel = modeLabels[canvas.dataset.mode] ?? modeLabels.simulator;
-    const mode = active ? `${modeLabel} · ${active.text}` : modeLabel;
-    if (modeStatus.textContent !== mode) modeStatus.textContent = mode;
-    folder.disabled = nanoMode;
+    if (active) releaseError.textContent = "";
     version.disabled = !available || busy || nextIndex === 0;
     firmwareImport.disabled = !available || busy;
     run.disabled = version.disabled || version.value === "" || version.value === active?.value;
     restart.disabled = !available || busy || !active;
-    returnToSimulator.disabled = !available || busy || !nanoMode;
     sdImport.disabled = !sdAvailable || busy;
     sdImportFolder.disabled = sdImport.disabled;
     sdClear.disabled = !sdAvailable || busy || !(Number(canvas.dataset.nanoSdCount) > 0);
@@ -135,20 +124,28 @@ function configureFirmware(wasm) {
   }
 
   async function loadReleaseFirmware(expectedVersion) {
-    try {
-      const bytes = await readReleaseFirmware(expectedVersion);
-      const preselect = nextIndex === 0;
-      const value = registerFirmware(`Latest release (${expectedVersion})`, bytes);
-      if (preselect) version.value = value;
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      releaseError.textContent = `Latest firmware could not be loaded. ${detail} You can still import a local image.`;
-    } finally {
-      if (nextIndex === 0) version.options[0].text = "No firmware imported";
-      updateControls();
-    }
+    await runCommand(async () => {
+      status.textContent = "Loading latest firmware…";
+      try {
+        const bytes = await readReleaseFirmware(expectedVersion);
+        const value = registerFirmware(expectedVersion, bytes);
+        version.value = value;
+        if (canvas.dataset.mode !== "live") {
+          wasm.select_nano_firmware(Number(value));
+        }
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        throw new Error(`Latest firmware could not be loaded. ${detail} Import a local image to continue.`);
+      } finally {
+        status.textContent = "";
+        if (nextIndex === 0) version.options[0].text = "No firmware imported";
+      }
+    }, releaseError);
   }
 
+  document.querySelector('a[href="#firmware-panel"]').addEventListener("click", () => {
+    byId("firmware-panel").open = true;
+  });
   firmwareImport.addEventListener("click", () => firmwareFiles.click());
   firmwareFiles.addEventListener("change", () => {
     const files = Array.from(firmwareFiles.files);
@@ -188,9 +185,6 @@ function configureFirmware(wasm) {
   }, firmwareError));
   restart.addEventListener("click", () => runCommand(() => {
     wasm.select_nano_firmware(Number(activeVersion().value));
-  }, firmwareError));
-  returnToSimulator.addEventListener("click", () => runCommand(() => {
-    wasm.return_to_simulator();
   }, firmwareError));
 
   function importSd(source, fromFolder) {
@@ -246,19 +240,9 @@ function configureFirmware(wasm) {
 
 try {
   const wasm = await import("./pkg/echolab_sim.js");
-  const { default: init, pick_music_folder } = wasm;
-  await init();
-  folder.disabled = false;
+  await wasm.default();
   status.textContent = "";
   configureFirmware(wasm);
-  folder.addEventListener("click", () => {
-    status.textContent = "";
-    try {
-      pick_music_folder();
-    } catch (error) {
-      status.textContent = String(error);
-    }
-  });
 } catch (error) {
   status.textContent = "OpenDAC could not start. See the browser console for details.";
   console.error(error);

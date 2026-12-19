@@ -1,4 +1,4 @@
-"""Retain each distinct linked menu payload for the local simulator picker."""
+"""Retain each distinct linked menu payload for the local emulator picker."""
 
 from hashlib import sha256
 from pathlib import Path

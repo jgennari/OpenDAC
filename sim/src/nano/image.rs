@@ -1,4 +1,4 @@
-//! Decode the Nano firmware image formats used by the simulator.
+//! Decode the Nano firmware image formats used by the emulator.
 
 const BASE: u32 = 0x0305_0000;
 const STACK: u32 = 0x0300_4000;

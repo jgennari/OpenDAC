@@ -4,7 +4,7 @@
 
 Home starts on Music. Turn the wheel to choose Sine Tone, Note to Hz, Waveform, Noise, Sweep, Stereo Check or Bench Test. Select opens the tool. Press Play on the item or inside the tool to start. Press Play or Back during playback to stop. Edits take effect on the next run. Music reports SD OFFLINE until the card driver is connected. Screen Timeout has no audio action.
 
-The [shared generator](../src/signal.rs) produces stereo PCM at 48 kHz. Tones, notes, waveforms, noise and stereo checks last two seconds. Sweeps last ten seconds. Bench Test uses the [14-stage, 30-second sequence](../src/signal/sequence.rs). The Nano shows the Stop action while streaming and defers panel refresh until teardown. The simulator has a running stage display.
+The [shared generator](../src/signal.rs) produces stereo PCM at 48 kHz. Tones, notes, waveforms, noise and stereo checks last two seconds. Sweeps last ten seconds. Bench Test uses the [14-stage, 30-second sequence](../src/signal/sequence.rs). The Nano shows the Stop action while streaming and defers panel refresh until teardown. The emulator displays the same firmware frames.
 
 The dedicated editor, upload commands, suite files, arming step and USB requirement for local Play have been removed. Play can energize the output directly. Use only a supervised, unloaded scope until electrical qualification. Keep headphones and speakers disconnected. No automatic playback runs at boot.
 

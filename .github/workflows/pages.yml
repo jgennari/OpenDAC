@@ -25,7 +25,7 @@ jobs:
           node-version: '24'
       - name: Prepare Rust for WebAssembly
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
-      - name: Build the static simulator and run BrowserQA
+      - name: Build the static emulator and run BrowserQA
         run: |
           ./scripts/web.sh
           cmp sim/web/fonts/LICENSE target/web/LIBERATION-FONTS-LICENSE.txt

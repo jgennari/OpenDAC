@@ -7,9 +7,8 @@ pub const HOLD: Duration = Duration::from_millis(550);
 
 #[cfg(not(target_arch = "wasm32"))]
 pub enum FirmwareKey {
-    Latest,
+    Open,
     Next,
-    Simulator,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -18,9 +17,8 @@ pub fn firmware_key(key: KeyCode, pressed: bool) -> Option<FirmwareKey> {
         return None;
     }
     match key {
-        KeyCode::F5 => Some(FirmwareKey::Latest),
+        KeyCode::F5 => Some(FirmwareKey::Open),
         KeyCode::F6 => Some(FirmwareKey::Next),
-        KeyCode::F7 => Some(FirmwareKey::Simulator),
         _ => None,
     }
 }

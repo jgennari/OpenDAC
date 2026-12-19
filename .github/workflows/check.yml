@@ -123,23 +123,23 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
-      - name: Install Linux simulator dependencies
+      - name: Install Linux emulator dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libudev-dev pkg-config
       - name: Prepare Rust
         run: rustup toolchain install "${{ env.RUSTUP_TOOLCHAIN }}" --profile minimal --component rustfmt,clippy --target thumbv7m-none-eabi
-      - name: Verify simulator and embedded crates on macOS
+      - name: Verify emulator and embedded crates on macOS
         if: runner.os == 'macOS'
         run: ./scripts/check.sh
-      - name: Lint simulator
+      - name: Lint emulator
         if: runner.os != 'macOS'
         run: cargo clippy --locked -p echolab-sim --all-targets -- -D warnings
-      - name: Test simulator
+      - name: Test emulator
         if: runner.os != 'macOS'
         run: cargo test --locked -p echolab-sim
-      - name: Smoke-test and package simulator
+      - name: Smoke-test and package emulator
         env:
           VERSION: ${{ inputs.version || 'v0.0.0' }}
         shell: bash
@@ -163,7 +163,7 @@ jobs:
           node-version: '24'
       - name: Prepare Rust for WebAssembly
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
-      - name: Build the static simulator
+      - name: Build the static emulator
         run: |
           python3 scripts/third_party_notices.py --check
           RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=$HOME=/build --remap-path-prefix=$GITHUB_WORKSPACE=/build/source" ./scripts/web.sh

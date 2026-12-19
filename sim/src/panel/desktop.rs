@@ -75,13 +75,13 @@ impl Canvas {
         }
     }
 
-    pub(super) fn shortcuts(&mut self, font: &Font, play: &str) {
+    pub(super) fn shortcuts(&mut self, font: &Font) {
         for (x, key, w, action) in [
             (298., "↑ / ↓", 52., "Turn"),
             (406., "Enter", 51., "Select"),
             (521., "Esc", 39., "Back"),
             (616., "[ / ]", 46., "Previous / Next"),
-            (780., "Space", 56., play),
+            (780., "Space", 56., "Play / Pause"),
             (946., "R", 27., "Rotate device"),
         ] {
             self.desktop_shape(&rounded([x, FOOTER_Y - 14., w, 28.], 5.), 0xcbd2db);
@@ -112,26 +112,29 @@ impl Canvas {
         }
     }
 
-    pub(super) fn status(&mut self, font: &Font, state: State, music: bool) {
-        let (text, led) = match state {
-            State::Stopped => ("Stopped", 0x788492),
-            State::Playing => ("Playing", 0x18745e),
-            State::Paused => ("Paused", 0x9b581e),
-            State::Failed => ("Audio error", 0x9b3c3c),
-        };
-        let y = if music { FOOTER_Y - 9. } else { FOOTER_Y };
-        self.desktop_shape(&PathBuilder::from_circle(61., y, 4.).unwrap(), led);
-        self.label(font, text, (75., y + 5.), 14., 0x263646, false);
-        if music {
-            self.label(
-                font,
-                "Drop a music folder",
-                (75., FOOTER_Y + 14.),
-                12.,
-                0x535e69,
-                false,
-            );
+    pub(super) fn centered_label(&mut self, font: &Font, text: &str, y: f32, size: f32, ink: u32) {
+        let max_width = WIDTH as f32 - 112.;
+        let ellipsis_width = font.metrics('…', size).advance_width;
+        let mut width = 0.;
+        let mut label = String::new();
+        for ch in text.chars() {
+            let advance = font.metrics(ch, size).advance_width;
+            if width + advance + ellipsis_width > max_width {
+                label.push('…');
+                width += ellipsis_width;
+                break;
+            }
+            label.push(ch);
+            width += advance;
         }
+        self.label(
+            font,
+            &label,
+            ((WIDTH as f32 - width) / 2., y),
+            size,
+            ink,
+            false,
+        );
     }
 
     pub(super) fn loader(&mut self, font: &Font, loader: Loader, pressed: Option<Control>) {

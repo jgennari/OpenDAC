@@ -1,4 +1,4 @@
-//! Audio interfaces for the simulator.
+//! Nano firmware emulation and host interfaces for the emulator.
 #[cfg(any(
     target_os = "macos",
     target_os = "windows",
@@ -6,10 +6,6 @@
     target_arch = "wasm32"
 ))]
 pub mod live_identity;
-mod music_audio;
-#[cfg(target_arch = "wasm32")]
-pub use music_audio::media_progress;
-pub use music_audio::{MusicAudio, PreparedMusic};
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod native_audio;
@@ -23,13 +19,7 @@ pub use queue::DesktopSound;
 mod web_audio;
 #[cfg(target_arch = "wasm32")]
 pub use web_audio::DesktopSound;
-#[cfg(any(
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "windows",
-    target_arch = "wasm32",
-    test
-))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod stream;
 
 pub mod nano;

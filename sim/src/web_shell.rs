@@ -1,4 +1,4 @@
-use crate::{firmware_ui::Media, library};
+use crate::firmware_ui::Media;
 use echolab_sim::nano;
 use js_sys::{Array, Uint8Array};
 use std::cell::RefCell;
@@ -15,7 +15,6 @@ pub(super) enum AppEvent {
     Register(String, Vec<u8>),
     Select(usize),
     Mount(Media),
-    Simulator,
 }
 
 thread_local! {
@@ -30,9 +29,9 @@ fn send(event: AppEvent) -> Result<(), JsValue> {
     APP.with(|app| {
         app.borrow()
             .as_ref()
-            .ok_or_else(|| JsValue::from_str("The simulator has not started"))?
+            .ok_or_else(|| JsValue::from_str("The emulator has not started"))?
             .send_event(event)
-            .map_err(|_| JsValue::from_str("The simulator has closed"))
+            .map_err(|_| JsValue::from_str("The emulator has closed"))
     })
 }
 
@@ -49,7 +48,7 @@ pub(super) fn window_attributes() -> WindowAttributes {
         .expect("OpenDAC canvas");
     Window::default_attributes()
         // Focusing the canvas during startup scrolls the header offscreen in Safari.
-        // Let the visitor focus it by pointer, keyboard or the simulator link.
+        // Let the visitor focus it by pointer, keyboard or the emulator link.
         .with_active(false)
         .with_canvas(Some(canvas))
         .with_prevent_default(false)
@@ -87,7 +86,7 @@ pub(super) fn show_status(live: Option<&str>, nano: Option<&str>, nano_index: Op
             if canvas.has_attribute("data-nano-index") {
                 let _ = canvas.remove_attribute("data-nano-index");
             }
-            if live.is_some() { "live" } else { "simulator" }
+            if live.is_some() { "live" } else { "idle" }
         };
         if canvas.get_attribute("data-mode").as_deref() != Some(mode) {
             let _ = canvas.set_attribute("data-mode", mode);
@@ -115,11 +114,6 @@ pub(super) fn show_sd_result(count: usize, result: Result<(), String>) {
         }
         Err(error) => show_text(&document, "nano-sd-error", &error),
     }
-}
-
-#[wasm_bindgen]
-pub fn pick_music_folder() -> Result<(), JsValue> {
-    library::web_pick().map_err(|error| JsValue::from_str(&error))
 }
 
 #[wasm_bindgen]
@@ -155,9 +149,4 @@ pub fn mount_nano_sd(names: Array, data: Array) -> Result<(), JsValue> {
         })
         .collect();
     send(AppEvent::Mount(media?))
-}
-
-#[wasm_bindgen]
-pub fn return_to_simulator() -> Result<(), JsValue> {
-    send(AppEvent::Simulator)
 }

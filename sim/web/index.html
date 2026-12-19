@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="OpenDAC is an independent, experimental firmware project for the FiiO SNOWSKY Echo Nano. Explore its audio tools in the browser simulator.">
+  <meta name="description" content="OpenDAC is an independent, experimental firmware project for the FiiO SNOWSKY Echo Nano. Run its firmware in the browser.">
   <meta name="theme-color" content="#f5f3ee">
   <meta name="referrer" content="no-referrer">
   <!-- RELEASE_FIRMWARE -->
@@ -12,15 +12,15 @@
   <link rel="stylesheet" href="./style.css">
 </head>
 <body id="top">
-  <a class="skip-link" href="#echolab">Skip to simulator</a>
+  <a class="skip-link" href="#echolab">Skip to emulator</a>
   <header class="site-header wrap">
     <a class="wordmark" href="#top">
       <span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
       OpenDAC
     </a>
     <nav aria-label="Main navigation">
-      <a href="#simulator">Simulator</a>
-      <a href="#audio-tools">Audio tools</a>
+      <a href="#emulator">Emulator</a>
+      <a href="#firmware-panel">Firmware &amp; virtual SD</a>
     </nav>
   </header>
 
@@ -28,54 +28,49 @@
     <section class="intro" aria-labelledby="page-title">
       <h1 id="page-title">Pocket audio.<br> <span>In your browser.</span></h1>
       <div class="intro-copy">
-        <p>OpenDAC is independent, experimental firmware for the FiiO SNOWSKY Echo Nano. Try Player, Tools, USB and Settings in the simulator.</p>
-        <a class="jump" href="#echolab">Try the simulator <span aria-hidden="true">↓</span></a>
+        <p>OpenDAC is independent, experimental firmware for the FiiO SNOWSKY Echo Nano.</p>
+        <a class="jump" href="#echolab">Try the emulator <span aria-hidden="true">↓</span></a>
       </div>
     </section>
 
-    <section id="simulator" aria-labelledby="simulator-title">
+    <section id="emulator" aria-labelledby="emulator-title">
       <div class="instrument">
         <div class="toolbar">
-          <div class="toolbar-heading">
-            <h2 id="simulator-title">Browser simulator</h2>
-            <output id="simulator-mode" aria-live="polite">Simulator mode</output>
-          </div>
+          <h2 id="emulator-title">Browser emulator</h2>
           <div class="toolbar-controls">
             <output id="live-status" aria-live="polite"></output>
-            <output id="startup-status" aria-live="polite">Starting simulator…</output>
-            <button id="music-folder" type="button" disabled>Choose music folder</button>
+            <output id="startup-status" aria-live="polite">Starting emulator…</output>
           </div>
         </div>
-        <noscript><p class="noscript">Enable JavaScript to run the simulator.</p></noscript>
-        <canvas id="echolab" width="1120" height="516" tabindex="0" aria-label="OpenDAC simulator" aria-describedby="simulator-help">
-          The simulator requires browser support for canvas.
+        <noscript><p class="noscript">Enable JavaScript to run the emulator.</p></noscript>
+        <canvas id="echolab" width="1120" height="516" tabindex="0" aria-label="OpenDAC emulator" aria-describedby="emulator-help">
+          Canvas support is required.
         </canvas>
       </div>
+      <output id="firmware-release-error" class="firmware-status firmware-error" role="alert"></output>
+      <output id="nano-status" class="firmware-status firmware-error" aria-live="polite"></output>
       <details id="firmware-panel" class="firmware-panel">
-        <summary>Nano firmware &amp; virtual SD</summary>
+        <summary>Firmware &amp; virtual SD</summary>
         <div class="firmware-body">
           <div class="firmware-section">
-            <p id="firmware-help">Import a Nano ELF, BIN or candidate image from your device. Firmware stays in this tab and runs in the emulator.</p>
+            <h3>Firmware</h3>
             <div class="firmware-controls">
               <input id="firmware-files" type="file" multiple hidden>
-              <button id="firmware-import" type="button" aria-describedby="firmware-help" disabled>Import firmware</button>
+              <button id="firmware-import" type="button" title="Choose an ELF, BIN or candidate image" disabled>Import…</button>
               <div class="firmware-version">
-                <label for="firmware-version">Firmware version</label>
-                <select id="firmware-version" disabled>
-                  <option value="">No firmware imported</option>
+                <select id="firmware-version" aria-label="Firmware version" disabled>
+                  <option disabled value="">No firmware imported</option>
                 </select>
               </div>
-              <button id="firmware-run" class="firmware-primary" type="button" disabled>Run firmware</button>
+              <button id="firmware-run" class="firmware-primary" type="button" disabled>Run</button>
               <button id="firmware-restart" type="button" disabled>Restart</button>
-              <button id="firmware-return" type="button" disabled>Return to simulator</button>
             </div>
             <output id="firmware-import-status" class="firmware-status" aria-live="polite"></output>
             <output id="firmware-error" class="firmware-status firmware-error" role="alert"></output>
-            <output id="nano-status" class="firmware-status" aria-live="polite"></output>
           </div>
           <div class="firmware-section">
             <h3>Virtual SD card</h3>
-            <p id="nano-sd-help">Choose WAV, MP3 or FLAC files or a folder for the firmware’s virtual SD card. Changing the card restarts any running firmware.</p>
+            <p id="nano-sd-help">Add WAV, MP3 or FLAC files. Changing the card restarts the firmware.</p>
             <div class="firmware-controls">
               <input id="nano-sd-files" type="file" accept=".wav,.mp3,.flac" multiple hidden>
               <input id="nano-sd-folder" type="file" webkitdirectory multiple hidden>
@@ -89,9 +84,8 @@
           </div>
         </div>
       </details>
-      <output id="firmware-release-error" class="firmware-status firmware-error" role="alert"></output>
-      <div class="simulator-help">
-        <p id="simulator-help">Tap or click the wheel to select, drag to turn, and hold to go back.</p>
+      <div class="emulator-help">
+        <p id="emulator-help">Tap or click the wheel to select, drag to turn, and hold to go back.</p>
         <details>
           <summary>Keyboard controls</summary>
           <dl class="key-list">
@@ -102,28 +96,9 @@
             <div><dt>Play / stop</dt><dd><kbd>Space</kbd></dd></div>
             <div><dt>Rotate</dt><dd><kbd>R</kbd></dd></div>
           </dl>
-          <p>Focus the simulator before using its keyboard controls.</p>
+          <p>Focus the emulator before using its keyboard controls.</p>
         </details>
       </div>
-    </section>
-
-    <section id="audio-tools" class="audio-tools" aria-labelledby="audio-tools-title">
-      <h2 id="audio-tools-title">Explore the audio tools</h2>
-      <div class="features">
-        <article>
-          <h3>Generate a tone</h3>
-          <p>From Home, open Tools and select Sine Tone. Set your volume low, then press Play. Turn the wheel to change the pitch.</p>
-        </article>
-        <article>
-          <h3>Check your channels</h3>
-          <p>In Tools, open Stereo Check to hear each side on its own or compare both channels. The tall dot marks your selection.</p>
-        </article>
-        <article>
-          <h3>Play your music</h3>
-          <p>Choose a music folder, then open Player to browse WAV, FLAC and MP3 files. Playback depends on your browser. Your files stay on your device.</p>
-        </article>
-      </div>
-      <p>Using OpenDAC Live with a physical Nano? Keep headphones and speakers disconnected during bench testing.</p>
     </section>
   </main>
 

@@ -7,7 +7,7 @@ app="$target/release/OpenDAC.app"
 arch=$(lipo -archs "$app/Contents/MacOS/echolab-sim")
 case "$arch" in
     arm64|x86_64) ;;
-    *) echo "Unexpected simulator architecture: $arch" >&2; exit 1 ;;
+    *) echo "Unexpected emulator architecture: $arch" >&2; exit 1 ;;
 esac
 mkdir -p "$target/dist"
 zip="OpenDAC-macOS-$arch.zip"

@@ -14,6 +14,7 @@ const mimeTypes = new Map([
     ['.html', 'text/html; charset=utf-8'],
     ['.js', 'text/javascript; charset=utf-8'],
     ['.mjs', 'text/javascript; charset=utf-8'],
+    ['.json', 'application/json'],
     ['.wasm', 'application/wasm'],
     ['.css', 'text/css; charset=utf-8'],
     ['.ttf', 'font/ttf'],
@@ -55,38 +56,12 @@ async function serveBuild(root) {
 }
 
 function observeBrowser() {
-    const smoke = globalThis.openDacSmoke = {
-        wasmInstances: 0,
-        audioStarts: 0,
-        audioStops: 0,
-    };
+    globalThis.openDacWasmInstances = 0;
     for (const name of ['instantiate', 'instantiateStreaming']) {
         const original = WebAssembly[name];
         WebAssembly[name] = async function (...args) {
             const result = await Reflect.apply(original, this, args);
-            smoke.wasmInstances++;
-            return result;
-        };
-    }
-    const running = new Set();
-    smoke.audio = () => ({
-        starts: smoke.audioStarts,
-        stops: smoke.audioStops,
-        running: running.size,
-        unlocked: Array.from(running).some((source) => source.context.state === 'running'),
-    });
-    // AudioBufferSourceNode has its own start() overload. Observe both types
-    // used for tone playback without replacing the audio graph or its clock.
-    for (const prototype of [AudioBufferSourceNode.prototype, OscillatorNode.prototype]) {
-        const original = prototype.start;
-        prototype.start = function (...args) {
-            const result = Reflect.apply(original, this, args);
-            running.add(this);
-            smoke.audioStarts++;
-            this.addEventListener('ended', () => {
-                running.delete(this);
-                smoke.audioStops++;
-            }, { once: true });
+            globalThis.openDacWasmInstances++;
             return result;
         };
     }
@@ -151,16 +126,6 @@ async function readOled(page, canvas) {
     return lit >= 16 && lit <= pixels.length - 16 ? pixels : null;
 }
 
-function differentOled(before, after) {
-    let changed = 0;
-    for (let i = 0; i < before.length; i++) {
-        if (before[i] !== after[i] && ++changed >= 4) {
-            return true;
-        }
-    }
-    return false;
-}
-
 function observeErrors(page, errors) {
     page.on('pageerror', (error) => errors.push(`Uncaught browser error: ${error.stack ?? error}`));
     page.on('crash', () => errors.push('Browser page crashed'));
@@ -179,82 +144,37 @@ async function smoke(page, url, errors) {
     await page.goto(url, { waitUntil: 'load' });
     const canvas = page.locator('canvas#echolab');
     await canvas.waitFor();
-    const wasmInstances = () => page.evaluate(() => globalThis.openDacSmoke.wasmInstances);
-    const audio = () => page.evaluate(() => globalThis.openDacSmoke.audio());
-    await waitFor('WebAssembly instantiation', wasmInstances, errors);
-    const oled = () => readOled(page, canvas);
-    const rendered = () => waitFor('a nonblank OLED', oled, errors);
-    const changed = async (before, label) => {
-        return waitFor(label, async () => {
-            const after = await oled();
-            return after && differentOled(before, after) && after;
-        }, errors);
-    };
-    // Wait for startup without assuming the OLED is above the fold.
-    await page.locator('#music-folder:enabled').waitFor();
+    await waitFor('WebAssembly instantiation',
+        () => page.evaluate(() => globalThis.openDacWasmInstances), errors);
+    await page.locator('#firmware-import:enabled').waitFor({ state: 'attached' });
+    const release = await page.evaluate(() => document.querySelector('meta[name="opendac-firmware"]')?.content);
     const startup = await page.evaluate(() => ({
         scroll: window.scrollY,
         focused: document.activeElement === document.querySelector('#echolab'),
         headerVisible: document.querySelector('.site-header').getBoundingClientRect().top >= 0,
+        firmwareOpen: document.querySelector('#firmware-panel').open,
     }));
-    assert.deepEqual(startup, { scroll: 0, focused: false, headerVisible: true },
-        'Loading the simulator must leave the header visible without taking focus');
+    assert.deepEqual(startup, { scroll: 0, focused: false, headerVisible: true, firmwareOpen: false },
+        'The emulator must leave the header visible and firmware controls collapsed at startup');
+    assert.equal(await page.locator('#firmware-release-error').textContent(), '');
+    if (release) {
+        await waitFor(`automatic firmware boot for ${release}`,
+            async () => await canvas.getAttribute('data-mode') === 'nano', errors);
+        assert.equal(await canvas.getAttribute('data-nano-index'), '0');
+    } else {
+        await waitFor('the idle emulator', async () => await canvas.getAttribute('data-mode') === 'idle', errors);
+        assert.equal(await canvas.getAttribute('data-nano-index'), null);
+    }
+
     await page.locator('.jump').click();
     assert.ok(await canvas.evaluate(element => element === document.activeElement),
-        'Try the simulator should focus the panel for keyboard controls');
-    const home = await rendered();
-    console.log('PASS: WebAssembly instantiated and rendered a nonblank OLED');
-    const returned = (before, label) => waitFor(label, async () => (await oled()) === before, errors);
-
-    await page.keyboard.press('Enter');
-    const folders = await changed(home, 'the Player library with Folders highlighted');
-    await page.keyboard.press('ArrowDown');
-    await changed(folders, 'the Albums library option');
-    await page.keyboard.press('ArrowUp');
-    await returned(folders, 'the Folders library option to return');
-    await page.keyboard.press('Enter');
-    await changed(folders, 'the Local Folder source');
-    await page.keyboard.press('Escape');
-    await returned(folders, 'the library root to return');
-    await page.keyboard.press('Escape');
-    await returned(home, 'Home with Player highlighted');
-
-    await page.keyboard.press('ArrowDown');
-    const highlighted = await changed(home, 'Tools to be highlighted on Home');
-    const { x, y, scale } = await panelGeometry(canvas);
-    await page.mouse.click(x + 113 * scale, y + 258 * scale);
-    const tools = await changed(highlighted, 'the Tools group');
-    await page.keyboard.press('Enter');
-    const tone = await changed(tools, 'the Sine Tone screen');
-    await page.keyboard.press('ArrowDown');
-    await changed(tone, 'the tone frequency to change');
-    await page.keyboard.press('ArrowUp');
-    await returned(tone, 'the original frequency to return');
-    assert.equal((await audio()).starts, 0, 'Navigation must be silent');
-    console.log('PASS: Keyboard navigation, a wheel click, and frequency adjustment changed the OLED');
-
-    await page.keyboard.press('Space');
-    await waitFor('a running Web Audio context and source', async () => (await audio()).unlocked, errors);
-    await delay(300);
-    const active = await audio();
-    assert.ok(active.unlocked, 'Tone stopped without a second Play press');
-    await page.keyboard.press('Space');
-    await waitFor('the Web Audio sources to stop', async () => {
-        const state = await audio();
-        return state.running === 0 && state.stops >= active.starts;
-    }, errors);
-    const stopped = await audio();
-    await delay(300);
-    assert.equal((await audio()).starts, stopped.starts, 'Audio restarted after stop');
-    await page.keyboard.press('Escape');
-    await returned(tools, 'the Tools group to return');
-    await page.keyboard.press('Escape');
-    await returned(highlighted, 'Home with Tools highlighted');
-    if (errors.length) {
-        throw new Error(errors.join('\n'));
+        'The emulator link should focus the canvas for keyboard controls');
+    if (release) {
+        await waitFor('a nonblank firmware OLED', () => readOled(page, canvas), errors);
     }
-    console.log('PASS: Tone started and stopped with browser audio muted');
-    console.log('PASS: Player library and Tools group navigation returned to Home');
+    console.log(release
+        ? `PASS: WebAssembly instantiated and ${release} booted automatically`
+        : 'PASS: WebAssembly instantiated and waited for a firmware image');
 }
 
 let server;

@@ -2,8 +2,13 @@ use super::*;
 use backend::{Call::*, STATE, State, buffer, callback, calls, fail};
 
 #[test]
-fn primes_retunes_and_drains_through_the_registered_callback() {
-    let sound = DesktopSound::open(Signal::Sine(441)).unwrap();
+fn primes_and_refills_pcm_through_the_registered_callback() {
+    let mut sample = 0;
+    let sound = DesktopSound::open_pcm(move |block| {
+        block.fill([sample, -sample]);
+        sample += 1;
+    })
+    .unwrap();
     let ctx = Arc::downgrade(&sound.ctx);
     assert_eq!(
         calls(),
@@ -11,35 +16,13 @@ fn primes_retunes_and_drains_through_the_registered_callback() {
             New, Allocate, Enqueue, Allocate, Enqueue, Allocate, Enqueue, Start
         ]
     );
-    assert_eq!(buffer(0).0[0], [0; 2]);
+    assert_eq!(buffer(0), ([[0; 2]; FRAMES], BYTES));
+    assert_eq!(buffer(1), ([[1, -1]; FRAMES], BYTES));
+    assert_eq!(buffer(2), ([[2, -2]; FRAMES], BYTES));
     assert_eq!(sound.running(), Ok(true));
 
-    sound.set_frequency(500);
-    sound.set_frequency(1000);
-    callback(0); // crossfade
-    callback(1);
-    let (block, size) = buffer(1);
-    assert_eq!(size, BYTES);
-    assert_eq!(block[12], [819; 2]);
-    assert_eq!(block[..48], block[48..96]);
-
-    // The fake device stays idle until the test returns a buffer.
-    sound.fade_out();
-    callback(2);
-    let (block, size) = buffer(2);
-    assert_eq!(size, BYTES);
-    assert!(block[12][0] > block[FRAMES - 36][0]);
-    assert_eq!(block[FRAMES - 1], [0; 2]);
-    assert!(calls().ends_with(&[Enqueue, Stop(0)]));
-    let before = calls();
     callback(0);
-    assert_eq!(calls(), before);
-
-    assert_eq!(sound.running(), Ok(true));
-    STATE.with_borrow_mut(|state| state.running = false);
-    assert_eq!(sound.running(), Ok(false));
-    fail(Property);
-    assert_eq!(sound.running(), Err("AudioQueue status 42".into()));
+    assert_eq!(buffer(0), ([[3, -3]; FRAMES], BYTES));
     drop(sound);
     assert_eq!(calls().last(), Some(&Dispose(1)));
     assert!(ctx.upgrade().is_none());
@@ -69,7 +52,7 @@ fn open_failure_disposes_only_after_successful_creation() {
         STATE.with_borrow_mut(|state| *state = State::default());
         fail(failure);
         assert_eq!(
-            DesktopSound::open(Signal::Sine(441)).err().as_deref(),
+            DesktopSound::open_pcm(|_| {}).err().as_deref(),
             Some("AudioQueue status 42")
         );
         assert_eq!(calls(), expected);
@@ -78,25 +61,21 @@ fn open_failure_disposes_only_after_successful_creation() {
 
 #[test]
 fn callback_errors_reach_the_owner_and_suppress_later_callbacks() {
-    for (failure, stopping) in [(Enqueue, false), (Enqueue, true), (Stop(0), true)] {
-        STATE.with_borrow_mut(|state| *state = State::default());
-        let sound = DesktopSound::open(Signal::Sine(441)).unwrap();
-        sound.ctx.stop.store(stopping, Ordering::Relaxed);
-        fail(failure);
-        callback(0);
-        assert_eq!(calls().last(), Some(&failure));
-        assert_eq!(sound.running(), Err("AudioQueue status 42".into()));
-        let before = calls();
-        callback(1);
-        assert_eq!(calls(), before);
-        drop(sound);
-        assert_eq!(calls().last(), Some(&Dispose(1)));
-    }
+    let sound = DesktopSound::open_pcm(|_| {}).unwrap();
+    fail(Enqueue);
+    callback(0);
+    assert_eq!(calls().last(), Some(&Enqueue));
+    assert_eq!(sound.running(), Err("AudioQueue status 42".into()));
+    let before = calls();
+    callback(1);
+    assert_eq!(calls(), before);
+    drop(sound);
+    assert_eq!(calls().last(), Some(&Dispose(1)));
 }
 
 #[test]
 fn failed_disposal_retains_context_for_late_callbacks() {
-    let sound = DesktopSound::open(Signal::Sine(441)).unwrap();
+    let sound = DesktopSound::open_pcm(|_| {}).unwrap();
     let ctx = Arc::downgrade(&sound.ctx);
     fail(Dispose(1));
     drop(sound);
@@ -125,8 +104,6 @@ pub(super) mod backend {
         Allocate,
         Enqueue,
         Start,
-        Stop(u8),
-        Property,
         Dispose(u8),
     }
 
@@ -145,7 +122,6 @@ pub(super) mod backend {
         buffers: Vec<Box<Allocation>>,
         calls: Vec<Call>,
         failure: Option<Call>,
-        pub(crate) running: bool,
     }
 
     thread_local! {
@@ -244,32 +220,7 @@ pub(super) mod backend {
     }
 
     pub(crate) unsafe fn AudioQueueStart(_queue: Queue, _time: *const c_void) -> i32 {
-        STATE.with_borrow_mut(|state| {
-            let status = state.record(Call::Start);
-            state.running = status == 0;
-            status
-        })
-    }
-
-    pub(crate) unsafe fn AudioQueueStop(_queue: Queue, immediate: u8) -> i32 {
-        STATE.with_borrow_mut(|state| state.record(Call::Stop(immediate)))
-    }
-
-    pub(crate) unsafe fn AudioQueueGetProperty(
-        _queue: Queue,
-        id: u32,
-        value: *mut u32,
-        size: *mut u32,
-    ) -> i32 {
-        STATE.with_borrow_mut(|state| {
-            let status = state.record(Call::Property);
-            if status == 0 {
-                assert_eq!(id, u32::from_be_bytes(*b"aqrn"));
-                assert_eq!(unsafe { *size }, size_of::<u32>() as u32);
-                unsafe { *value = u32::from(state.running) };
-            }
-            status
-        })
+        STATE.with_borrow_mut(|state| state.record(Call::Start))
     }
 
     pub(crate) unsafe fn AudioQueueDispose(_queue: Queue, immediate: u8) -> i32 {
