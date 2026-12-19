@@ -9,20 +9,21 @@ import time
 import unittest
 from unittest.mock import patch
 
-from phase5_test import BACK, HOME, RIGHT, SELECT, Replay, library
+from phase5_test import BACK, HOME, RIGHT, SELECT, Replay, library, library_tile
 from phase5_timing import Catalog, measure
 from phase5_verify import Live, VerificationError
 
 ARM_MENU = None
-READY = library("FOLDERS", "CARD READY")
+READY = library_tile("FOLDERS")
+SOURCE = library_tile("SD CARD")
 MUSIC = library("MUSIC", "GROUP")
 FIRST = library("ECHO01", "WAV")
 SECOND = library("ECHO02", "WAV")
 RESTORE = struct.pack("<Bi", 1, -2)
 STEPS = [
-    (SELECT, READY), (SELECT, MUSIC), (RIGHT, FIRST), (RIGHT, SECOND),
-    (RESTORE, MUSIC), (BACK, READY), (BACK, HOME),
-    (SELECT, READY), (SELECT, MUSIC), (BACK, READY), (BACK, HOME),
+    (SELECT, READY), (SELECT, SOURCE), (SELECT, MUSIC), (RIGHT, FIRST), (RIGHT, SECOND),
+    (RESTORE, MUSIC), (BACK, SOURCE), (BACK, READY), (BACK, HOME),
+    (SELECT, READY), (SELECT, SOURCE), (SELECT, MUSIC), (BACK, SOURCE), (BACK, READY), (BACK, HOME),
 ]
 
 
@@ -71,7 +72,7 @@ class Phase5TimingTest(unittest.TestCase):
         self.assertEqual(result["final_health"]["inputs"], len(STEPS))
         self.assertEqual(result["catalog"], {
             "tracks": 2, "folders": 4, "complete": True, "full": False, "skipped": 3,
-            "observed_from_mount_select_ms": 180.0,
+            "observed_from_mount_select_ms": 199.0,
         })
         self.assertEqual(result["timings"], {
             "home_from_host_start_ms": 22.0,
@@ -79,11 +80,11 @@ class Phase5TimingTest(unittest.TestCase):
             "first_directory_ms": 19.0,
             "first_wav_highlight_ms": 19.0,
             "first_wav_from_open_folders_ms": 38.0,
-            "catalog_terminal_observed_ms": 180.0,
-            "catalog_complete_observed_ms": 180.0,
+            "catalog_terminal_observed_ms": 199.0,
+            "catalog_complete_observed_ms": 199.0,
             "repeat_music_entry_ms": 19.0,
             "repeat_directory_ms": 19.0,
-            "repeat_visit_from_home_ms": 38.0,
+            "repeat_visit_from_home_ms": 57.0,
         })
         self.assertLess(result["last_pending_catalog"]["observed_from_mount_select_ms"],
                         result["timings"]["catalog_complete_observed_ms"])
@@ -107,8 +108,8 @@ class Phase5TimingTest(unittest.TestCase):
 
     def test_requires_group_footer_and_card_ready(self):
         for steps, message in (
-            ([(SELECT, library("FOLDERS", card="NO CARD"))], "mount from Home"),
-            ([(SELECT, READY), (SELECT, library("MUSIC", "WAV"))], "Music group"),
+            ([(SELECT, library_tile("FOLDERS", "NO CARD"))], "mount from Home"),
+            ([(SELECT, READY), (SELECT, SOURCE), (SELECT, library("MUSIC", "WAV"))], "Music group"),
         ):
             with self.subTest(message=message):
                 replay = TimingReplay(steps)

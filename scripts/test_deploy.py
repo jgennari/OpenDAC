@@ -153,14 +153,19 @@ class Deployment(unittest.TestCase):
             self.assertEqual(error.exception.code, 2)
 
     def test_menu_and_rx_proof_are_not_interchangeable(self):
-        for dedicated, checksum in ((True, 0x8E651DA6), (True, 0xC491B213),
-                                    (False, 0x29C66F8A)):
+        for dedicated, checksum in ((True, 0x584C2F94), (True, 0x45936E29), (True, 0x8E651DA6),
+                                    (True, 0xC491B213), (False, 0x29C66F8A)):
             info = dict(dac_id=[67, 19, 16], checksum=checksum, flags=2 if dedicated else 0)
-            with patch.object(d, "health", return_value=info):
+            with self.subTest(dedicated=dedicated, checksum=hex(checksum)), \
+                    patch.object(d, "health", return_value=info):
                 self.assertEqual(d.check_startup(menu_screen=dedicated), info)
                 with self.assertRaises(RuntimeError):
                     d.check_startup(menu_screen=not dedicated)
                 info["flags"] ^= 2
+                with self.assertRaises(RuntimeError):
+                    d.check_startup(menu_screen=dedicated)
+                info["flags"] ^= 2
+                info["dac_id"] = None
                 with self.assertRaises(RuntimeError):
                     d.check_startup(menu_screen=dedicated)
 

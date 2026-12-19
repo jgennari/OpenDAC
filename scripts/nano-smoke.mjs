@@ -1,0 +1,399 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { readFile, realpath, stat } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { basename, extname, resolve, sep } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
+
+const [build, playwright, executablePath, ...args] = process.argv.slice(2);
+const release = args[0] === '--release' ? args[1] : null;
+const images = release ? [resolve(build, 'firmware/player.bin')] : args;
+const timeout = 35_000;
+const mount = '/opendac/';
+const types = {
+    '.css': 'text/css',
+    '.html': 'text/html',
+    '.js': 'text/javascript',
+    '.json': 'application/json',
+    '.png': 'image/png',
+    '.svg': 'image/svg+xml',
+    '.ttf': 'font/ttf',
+    '.wasm': 'application/wasm',
+    '.woff2': 'font/woff2',
+};
+
+async function serveBuild(root) {
+    root = await realpath(root);
+    const server = createServer(async (request, response) => {
+        try {
+            const path = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
+            if (!path.startsWith(mount)) {
+                response.writeHead(404).end();
+                return;
+            }
+            const relative = path.slice(mount.length) || 'index.html';
+            const file = await realpath(resolve(root, './' + relative));
+            const metadata = await stat(file);
+            if (!file.startsWith(root + sep) || !metadata.isFile()) {
+                response.writeHead(404).end();
+                return;
+            }
+            response.writeHead(200, {
+                'Content-Type': types[extname(file)] ?? 'application/octet-stream',
+                'Content-Length': metadata.size,
+            });
+            createReadStream(file).on('error', () => response.destroy()).pipe(response);
+        } catch {
+            response.writeHead(404).end();
+        }
+    });
+    await new Promise((accept, reject) => {
+        server.once('error', reject);
+        server.listen(0, '127.0.0.1', accept);
+    });
+    return server;
+}
+
+function observeErrors(page, errors, expectedMissing) {
+    page.on('pageerror', (error) => errors.push(`Uncaught browser error: ${error.stack ?? error}`));
+    page.on('console', (message) => {
+        const url = message.location().url;
+        const expected404 = url === expectedMissing && /\b404\b/.test(message.text());
+        if (message.type() === 'error' && !url.endsWith('/favicon.ico') && !expected404) {
+            errors.push(`Console error: ${message.text()}`);
+        }
+    });
+    page.on('crash', () => errors.push('Browser page crashed'));
+    page.on('requestfailed', (request) => {
+        errors.push(`Request failed: ${request.url()} (${request.failure()?.errorText})`);
+    });
+    page.on('response', (response) => {
+        if (response.status() >= 400 && new URL(response.url()).pathname !== '/favicon.ico'
+            && !(response.status() === 404 && response.url() === expectedMissing)) {
+            errors.push(`HTTP ${response.status()}: ${response.url()}`);
+        }
+    });
+}
+
+// Include transient changes between Playwright checks, including a boot followed by a return.
+async function watchForFirmwareBoot(page) {
+    await page.addInitScript(() => {
+        window.nanoSmokeBooted = false;
+        new MutationObserver((records) => {
+            if (records.some(({ target, oldValue }) => target.id === 'echolab'
+                && (oldValue === 'nano' || target.dataset.mode === 'nano'))) {
+                window.nanoSmokeBooted = true;
+            }
+        }).observe(document, {
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['data-mode'],
+            attributeOldValue: true,
+        });
+    });
+}
+
+async function assertSimulatorUninterrupted(page) {
+    const canvas = page.locator('#echolab');
+    assert.equal(await canvas.getAttribute('data-mode'), 'simulator');
+    assert.equal(await canvas.getAttribute('data-nano-index'), null);
+    assert.equal(await page.evaluate(() => window.nanoSmokeBooted), false, 'Firmware booted before Run was clicked');
+}
+
+// Sample the OLED from the composited panel, including WebGL output.
+async function readOled(page, canvas) {
+    const box = await canvas.boundingBox();
+    assert.ok(box, 'Canvas must be visible');
+    const scale = Math.min(box.width / 1120, box.height / 516);
+    const png = await page.screenshot({
+        clip: {
+            x: Math.round(box.x + (box.width - 1120 * scale) / 2 + 330 * scale),
+            y: Math.round(box.y + (box.height - 516 * scale) / 2 + 226 * scale),
+            width: Math.round(256 * scale),
+            height: Math.round(64 * scale),
+        },
+        timeout,
+    });
+    return page.evaluate(async (encoded) => {
+        const bytes = Uint8Array.from(atob(encoded), (value) => value.charCodeAt(0));
+        const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+        const sample = new OffscreenCanvas(128, 32).getContext('2d');
+        sample.imageSmoothingEnabled = false;
+        sample.drawImage(bitmap, 0, 0, 128, 32);
+        bitmap.close();
+        const rgba = sample.getImageData(0, 0, 128, 32).data;
+        let pixels = '';
+        let lit = 0;
+        for (let i = 0; i < rgba.length; i += 4) {
+            const on = rgba[i] > 150 && rgba[i + 1] > 150 && rgba[i + 2] > 150;
+            pixels += on ? '1' : '0';
+            lit += Number(on);
+        }
+        return lit >= 16 && lit <= pixels.length - 16 ? pixels : null;
+    }, png.toString('base64'));
+}
+
+function describe(pixels) {
+    const hash = createHash('sha256').update(pixels).digest('hex').slice(0, 16);
+    const lit = pixels.replaceAll('0', '').length;
+    return `${hash} (${lit} lit pixels)`;
+}
+
+function differentOled(before, after) {
+    let changes = 0;
+    for (let index = 0; index < before.length; index++) {
+        if (before[index] !== after[index] && ++changes >= 4) return true;
+    }
+    return false;
+}
+
+async function smoke(page, url, errors) {
+    const canvas = page.locator('#echolab');
+    const input = page.locator('#firmware-files');
+    const version = page.locator('#firmware-version');
+    const run = page.locator('#firmware-run');
+    const firmwareError = page.locator('#firmware-error');
+    const nanoStatus = page.locator('#nano-status');
+    const readStatus = () => nanoStatus.textContent();
+    const mode = () => canvas.getAttribute('data-mode');
+    const failures = [];
+
+    async function waitFor(label, check, { allowFirmwareError = false } = {}) {
+        const deadline = Date.now() + timeout;
+        while (Date.now() < deadline) {
+            assert.deepEqual(errors, []);
+            const status = await readStatus();
+            if (!allowFirmwareError && status && !status.includes('Audio muted until Play')) {
+                throw new Error(`${label}: ${status}`);
+            }
+            const result = await check();
+            if (result) return result;
+            await delay(100);
+        }
+        throw new Error(`Timed out waiting for ${label}. Mode: ${await mode()}; firmware: ${await readStatus()}; import error: ${await firmwareError.textContent()}`);
+    }
+
+    async function stableOled(label, matches = () => true, options) {
+        await canvas.scrollIntoViewIfNeeded();
+        let previous;
+        return waitFor(label, async () => {
+            const pixels = await readOled(page, canvas);
+            const stable = pixels && pixels === previous && matches(pixels);
+            previous = pixels;
+            return stable && pixels;
+        }, options);
+    }
+
+    await page.goto(url, { waitUntil: 'load' });
+    const simulator = await stableOled('simulator home OLED');
+    console.log(`PASS: Simulator rendered its OLED. Home ${describe(simulator)}`);
+    await page.locator('#firmware-panel summary').click();
+    await waitFor('firmware import enabled', async () => {
+        assert.equal(await firmwareError.textContent(), '', 'Firmware imports must be available');
+        return page.locator('#firmware-import').isEnabled();
+    });
+
+    if (release) {
+        assert.equal(await page.locator('meta[name="opendac-firmware"]').getAttribute('content'), release);
+        await waitFor(`bundled firmware ${release} to be ready`, async () => {
+            assert.equal(await firmwareError.textContent(), '');
+            assert.equal(await page.locator('#firmware-release-error').textContent(), '');
+            return run.isEnabled();
+        });
+        const selected = version.locator('option:checked');
+        const label = await selected.textContent();
+        // Match a whole release tag so v1.2.3 cannot pass for v1.2.30.
+        const tags = label.match(/v[\w.+-]+/g) ?? [];
+        assert.ok(tags.includes(release), `Unexpected preselected firmware option: ${label}`);
+        assert.equal(await selected.getAttribute('value'), '0');
+        await assertSimulatorUninterrupted(page);
+        await stableOled('simulator OLED with the release ready', (frame) => frame === simulator);
+        await assertSimulatorUninterrupted(page);
+        console.log(`PASS: ${release} preselected with Run enabled and the simulator still active`);
+    } else {
+        for (const [index, image] of images.entries()) {
+            await input.setInputFiles(resolve(image));
+            await waitFor(`import of ${image}`, async () =>
+                await version.locator(`option[value="${index}"]`).count() > 0);
+            assert.equal(await firmwareError.textContent(), '');
+            const label = await version.locator(`option[value="${index}"]`).textContent();
+            assert.ok(label.includes(basename(image)), `Unexpected firmware option: ${label}`);
+        }
+        console.log(`PASS: Imported ${images.length} compiled firmware files through the file input`);
+        if (await mode() === 'nano') failures.push('Import started firmware before Run was clicked');
+    }
+
+    const traces = new Set();
+    for (const [index, image] of images.entries()) {
+        if (release) {
+            await run.click();
+        } else {
+            await version.selectOption(String(index));
+            if (await run.isEnabled()) await run.click();
+        }
+        await waitFor(`Nano mode with firmware index ${index}`, async () =>
+            await mode() === 'nano' && (await readStatus()).includes(`· ${index + 1} of `));
+        const activeIndex = await canvas.getAttribute('data-nano-index');
+        if (activeIndex !== String(index)) {
+            failures.push(`Expected active firmware index ${index}, received ${activeIndex}`);
+        }
+        const home = await stableOled(`firmware ${index} home OLED`);
+        await canvas.focus();
+        await page.keyboard.press('ArrowDown');
+        const rotated = await stableOled(`firmware ${index} wheel navigation`,
+            (frame) => differentOled(home, frame));
+        await page.keyboard.press('Enter');
+        const selected = await stableOled(`firmware ${index} menu selection`,
+            (frame) => differentOled(home, frame) && differentOled(rotated, frame));
+        await page.keyboard.press('Escape');
+        await stableOled(`firmware ${index} back navigation`, (frame) => frame === rotated);
+        const fileHash = createHash('sha256').update(await readFile(image)).digest('hex');
+        traces.add(home + rotated + selected);
+        console.log(`PASS: ${image} (SHA-256 ${fileHash}) booted and navigated. OLED home ${describe(home)}, wheel ${describe(rotated)}, select ${describe(selected)}`);
+        const restart = page.locator('#firmware-restart');
+        if (await restart.isEnabled()) {
+            await restart.click();
+            await stableOled(`firmware ${index} home OLED after restart`, (frame) => frame === home);
+            assert.equal(await canvas.getAttribute('data-nano-index'), String(index));
+            console.log(`PASS: Restart restored firmware ${index}'s home OLED`);
+        } else {
+            failures.push(`Restart disabled for running firmware ${index}`);
+        }
+    }
+    if (!release) {
+        assert.ok(traces.size >= 2, 'Expected distinct OLED output between the firmware builds');
+        console.log(`PASS: Switching firmware produced ${traces.size} distinct OLED traces`);
+    }
+
+    const beforeInvalid = await stableOled('OLED before invalid import');
+    const activeIndex = await canvas.getAttribute('data-nano-index');
+    const selectedVersion = await version.inputValue();
+    const optionCount = await version.locator('option').count();
+    await input.setInputFiles({
+        name: 'invalid-menu.elf',
+        mimeType: 'application/octet-stream',
+        buffer: Buffer.from('This is not a Nano firmware image.'),
+    });
+    const errorMessage = await waitFor('invalid firmware rejected', async () => {
+        const message = (await firmwareError.textContent()) || (await readStatus());
+        return message.includes('invalid-menu.elf') && message.replace('invalid-menu.elf', '')
+            .match(/invalid|could not load|unsupported|unrecognized|too (short|small)|expected/i) && message;
+    }, { allowFirmwareError: true });
+    assert.equal(await mode(), 'nano');
+    assert.equal(await canvas.getAttribute('data-nano-index'), activeIndex);
+    assert.equal(await version.inputValue(), selectedVersion, 'Invalid import changed the selected firmware');
+    await stableOled('active OLED preserved after invalid import', (frame) => frame === beforeInvalid,
+        { allowFirmwareError: true });
+    await canvas.focus();
+    await page.keyboard.press('ArrowDown');
+    await stableOled('guest remains interactive after invalid import',
+        (frame) => differentOled(beforeInvalid, frame), { allowFirmwareError: true });
+    console.log(`PASS: Invalid image rejected and active guest remained interactive. ${errorMessage}`);
+    if (await version.locator('option').count() !== optionCount) {
+        failures.push('Invalid firmware was listed as a selectable version');
+    }
+
+    await page.locator('#firmware-return').click();
+    await waitFor('return to simulator', async () => await mode() === 'simulator');
+    await stableOled('restored simulator OLED', (frame) => frame === simulator);
+    assert.equal(await canvas.getAttribute('data-nano-index'), null);
+    await canvas.focus();
+    await page.keyboard.press('Enter');
+    await stableOled('simulator remains interactive', (frame) => differentOled(simulator, frame));
+    assert.deepEqual(errors, []);
+    console.log('PASS: Returned to simulator and navigated its OLED');
+    assert.deepEqual(failures, [], 'Firmware control failures');
+}
+
+async function newSmokePage(browser, url, errors, expectedMissing) {
+    const page = await browser.newPage({
+        viewport: { width: 1280, height: 900 },
+        deviceScaleFactor: 1,
+    });
+    page.setDefaultTimeout(timeout);
+    observeErrors(page, errors, expectedMissing);
+    await page.route('**/*', (route) =>
+        route.request().url().startsWith(url) ? route.continue() : route.abort());
+    if (release) await watchForFirmwareBoot(page);
+    return page;
+}
+
+async function smokeUnavailableRelease(browser, url, errors, missing) {
+    const imageUrl = new URL('firmware/player.bin', url).href;
+    const page = await newSmokePage(browser, url, errors, missing ? imageUrl : undefined);
+    try {
+        const description = missing ? 'missing release binary' : 'corrupt release binary';
+        const original = await readFile(images[0]);
+        const modified = Buffer.from(original);
+        // Keep the size and firmware header valid while breaking manifest digest verification.
+        modified[modified.length - 1] ^= 1;
+        let requested = false;
+        await page.route(imageUrl, (route) => {
+            requested = true;
+            return missing
+                ? route.fulfill({ status: 404 })
+                : route.fulfill({ contentType: 'application/octet-stream', body: modified });
+        });
+        await page.goto(url, { waitUntil: 'load' });
+        await page.locator('#firmware-panel summary').click();
+        const releaseError = page.locator('#firmware-release-error');
+        await page.waitForFunction(() => document.querySelector('#firmware-release-error').textContent.trim());
+        const error = await releaseError.textContent();
+        assert.ok(requested, `Browser never requested the ${description}`);
+        assert.match(error, missing ? /player\.bin.*HTTP 404/i : /SHA-256 mismatch/i);
+        await page.waitForFunction(() => !document.querySelector('#firmware-import').disabled);
+        const run = page.locator('#firmware-run');
+        const options = page.locator('#firmware-version option');
+        assert.equal(await run.isEnabled(), false);
+        assert.deepEqual(await options.evaluateAll((entries) => entries.map((entry) => entry.value)), ['']);
+        await assertSimulatorUninterrupted(page);
+        assert.deepEqual(errors, []);
+        console.log(`PASS: ${description} failed closed. ${error}`);
+
+        await page.locator('#firmware-files').setInputFiles(images[0]);
+        await page.waitForFunction(() => !document.querySelector('#firmware-run').disabled);
+        assert.match(await page.locator('#firmware-version option:checked').textContent(), /player\.bin/);
+        await assertSimulatorUninterrupted(page);
+        await run.click();
+        await page.waitForFunction(() => document.querySelector('#echolab').dataset.mode === 'nano');
+        assert.deepEqual(errors, []);
+        console.log(`PASS: Local player.bin import and Run worked after the ${description}`);
+    } finally {
+        await page.context().close();
+    }
+}
+
+let server;
+let browser;
+const errors = [];
+try {
+    const { chromium } = await import(pathToFileURL(resolve(playwright)));
+    server = await serveBuild(build);
+    browser = await chromium.launch({
+        executablePath: executablePath || undefined,
+        headless: true,
+        args: ['--mute-audio', '--disable-blink-features=WebHID'],
+    });
+    const url = `http://127.0.0.1:${server.address().port}${mount}`;
+    const page = await newSmokePage(browser, url, errors);
+    console.log(`Nano smoke: serving ${resolve(build)} at ${url}`);
+    await smoke(page, url, errors);
+    console.log('PASS: No browser, console or build asset errors');
+    if (release) {
+        await page.context().close();
+        await smokeUnavailableRelease(browser, url, errors, true);
+        await smokeUnavailableRelease(browser, url, errors, false);
+    }
+} catch (error) {
+    console.error(`Nano smoke failed: ${error.stack ?? error}`);
+    for (const entry of errors) console.error(entry);
+    process.exitCode = 1;
+} finally {
+    try {
+        await browser?.close();
+    } finally {
+        server?.close();
+    }
+}

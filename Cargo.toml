@@ -5,13 +5,14 @@ edition = "2024"
 
 [features]
 bench-test = []
+usb-menu = []
 
 [dependencies]
 
 [workspace]
 members = ["sim", "board"]
 resolver = "3"
-default-members = ["."]
+default-members = [".", "sim"]
 
 # Keep the shared menu renderer within the offline 16 KiB Cortex-M3 image.
 # The desktop decoder and platform audio backend keep normal release settings.

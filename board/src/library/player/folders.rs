@@ -324,7 +324,8 @@ impl Folders {
         old: usize,
         folders: usize,
     ) -> Result<bool, fat::Error<D::Error>> {
-        self.page.poll(volume, &mut self.work)?;
+        self.page
+            .poll(volume, &mut self.work, cfg!(feature = "live-flac"))?;
         if !self.visible || self.page.depth_limit || old == self.page.len {
             return Ok(false);
         }
@@ -393,7 +394,20 @@ impl CatalogScan {
             };
             let alias = Name::new(entry.name);
             let mut inserted = false;
-            if let Some(tags) = Tags::checked_wave_prefix(&stage[..n], entry.size) {
+            let tags = Tags::checked_wave_prefix(&stage[..n], entry.size);
+            #[cfg(feature = "live-flac")]
+            let tags = if flac_entry(*entry) {
+                crate::flac::index_prefix(&stage[..n], entry.size)
+            } else {
+                tags
+            };
+            #[cfg(feature = "live-player")]
+            let tags = if mp3_entry(*entry) {
+                crate::mp3::index_prefix(&stage[..n], entry.size)
+            } else {
+                tags
+            };
+            if let Some(tags) = tags {
                 let title = entry.long_name().unwrap_or_else(|| alias.text());
                 inserted = index.insert(entry.file_key(), tags, title);
                 self.progress.tracks += usize::from(inserted);
@@ -423,7 +437,7 @@ impl CatalogScan {
             Ok(DirectoryStep::Pending) => {}
             Ok(DirectoryStep::Entry(entry)) => {
                 self.positions[self.depth] = cursor.position();
-                if !visible_entry(entry) {
+                if !visible_entry(entry, cfg!(feature = "live-flac")) {
                     return Ok(false);
                 }
                 if entry.is_dir() {

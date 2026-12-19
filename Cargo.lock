@@ -372,6 +372,7 @@ version = "0.1.0"
 name = "echolab-board"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "echolab",
 ]
 

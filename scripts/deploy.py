@@ -165,7 +165,12 @@ def deploy(b, mode, stock, new):
 
 
 # FNV-1a over the upright 512-byte Home mirror, before any input.
-MENU_READY = (0x8E651DA6, 0xC491B213)  # OpenDAC, EchoLab
+MENU_READY = (
+    0x584C2F94,  # OpenDAC, Player
+    0x45936E29,  # OpenDAC, Browse Library
+    0x8E651DA6,  # OpenDAC, Browse Folders
+    0xC491B213,  # EchoLab
+)
 
 
 def check_size(*, scratch=True):
@@ -294,6 +299,7 @@ def main():
             variant = "live-menu" if profile == "menu64" else "live-" + profile
             opts = ["--" + profile[:-2]] if profile != "64" else []
             with tempfile.TemporaryDirectory(dir=TARGET) as tmp:
+                # The menu check refreshes the native release outside this firmware directory.
                 run(ROOT / "scripts/live-size.sh", *opts, env=dict(os.environ, CARGO_TARGET_DIR=tmp))
                 built = Path(tmp) / (variant + "-verify") / "thumbv7m-none-eabi/release/menu"
                 run(TARGET / "board-venv/bin/python", "-B", ROOT / "scripts/live_package.py",

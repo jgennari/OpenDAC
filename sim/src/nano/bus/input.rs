@@ -1,0 +1,93 @@
+//! Translate host gestures to levels held across the firmware's polling windows.
+
+use std::collections::VecDeque;
+
+use echolab::ui::Event;
+
+const PLAY: u32 = 1 << 1;
+const SELECT: u32 = 1 << 5;
+pub(super) const PINS: u32 = PLAY | SELECT | (3 << 14);
+const RELEASED: u16 = 1023;
+
+#[derive(Default)]
+pub(super) struct Input {
+    queue: VecDeque<Event>,
+    phase: usize,
+    turn_edge: bool,
+    hold: Option<Hold>,
+    startup: Option<u64>,
+    ready_at: u64,
+}
+
+struct Hold {
+    pins: u32,
+    adc: u16,
+    until: u64,
+    release_us: u64,
+}
+
+impl Input {
+    pub(super) fn enqueue(&mut self, event: Event) {
+        if !matches!(event, Event::Export | Event::Rotate(0)) {
+            self.queue.push_back(event);
+        }
+    }
+
+    pub(super) fn pins(&mut self, now_us: u64, sampling: bool) -> u32 {
+        if sampling {
+            self.advance(now_us);
+        }
+        let pins = self.hold.as_ref().map_or(PLAY, |hold| hold.pins);
+        pins | [0, 1 << 15, 3 << 14, 1 << 14][self.phase]
+    }
+
+    pub(super) fn adc(&self) -> u16 {
+        self.hold.as_ref().map_or(RELEASED, |hold| hold.adc)
+    }
+
+    fn advance(&mut self, now_us: u64) {
+        // The GPIO startup filter and the ADC ladder must see stable release.
+        let startup = self.startup.get_or_insert(now_us + 40_000);
+        if now_us < *startup || now_us < self.ready_at {
+            return;
+        }
+        if let Some(hold) = &self.hold {
+            if now_us >= hold.until {
+                self.ready_at = now_us + hold.release_us;
+                self.hold = None;
+            }
+            return;
+        }
+
+        let Some(event) = self.queue.front_mut() else {
+            return;
+        };
+        let (pins, adc, hold_us, release_us) = match event {
+            Event::Rotate(detents) => {
+                self.phase = (self.phase + if *detents > 0 { 1 } else { 3 }) % 4;
+                self.ready_at = now_us + 1_000;
+                self.turn_edge = !self.turn_edge;
+                if !self.turn_edge {
+                    *detents -= detents.signum();
+                    if *detents == 0 {
+                        self.queue.pop_front();
+                    }
+                }
+                return;
+            }
+            Event::Select => (PLAY | SELECT, RELEASED, 25_000, 25_000),
+            Event::Back => (PLAY | SELECT, RELEASED, 575_000, 25_000),
+            Event::Play => (0, RELEASED, 25_000, 45_000),
+            Event::Previous => (PLAY, 125, 45_000, 45_000),
+            Event::Next => (PLAY, 35, 45_000, 45_000),
+            Event::Export => unreachable!("export is not a physical gesture"),
+        };
+        self.queue.pop_front();
+        self.hold = Some(Hold {
+            pins,
+            adc,
+            until: now_us + hold_us,
+            release_us,
+        });
+    }
+}

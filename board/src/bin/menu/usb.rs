@@ -7,7 +7,12 @@
 mod control;
 
 use control::Request;
+#[cfg(feature = "live-player")]
+#[path = "usb/personality.rs"]
+mod personality;
 use echolab::live::{REPORT_LEN, Report};
+#[cfg(feature = "live-player")]
+pub use personality::{Audio, File};
 
 const USB: usize = 0x6008_0000;
 const CRU: usize = 0x4018_0000;
@@ -108,6 +113,8 @@ pub struct Usb {
     setup: Option<[u8; 8]>,
     request: Report,
     reply: Report,
+    #[cfg(feature = "live-player")]
+    alternate: personality::Alternate,
 }
 
 impl Usb {
@@ -122,6 +129,8 @@ impl Usb {
             setup: None,
             request: [0; REPORT_LEN],
             reply: [0; REPORT_LEN],
+            #[cfg(feature = "live-player")]
+            alternate: personality::Alternate::new(),
         }
     }
     pub fn new() -> Self {
@@ -217,9 +226,14 @@ impl Usb {
     }
 
     pub fn poll(&mut self, mut serve: impl FnMut(&[u8; 64]) -> [u8; 64]) {
+        self.poll_inner(&mut serve, |_| {});
+    }
+
+    fn poll_inner(&mut self, mut serve: impl FnMut(&Report) -> Report, out: impl FnMut(&[u8])) {
         if !self.running {
             return;
         }
+        let mut out = out;
         let status = read(GINTSTS);
         if status & BUS_RESET != 0 {
             write(GINTSTS, BUS_RESET);
@@ -244,7 +258,7 @@ impl Usb {
                 self.advance_after_rx();
                 break;
             }
-            if self.receive() {
+            if self.receive(&mut out) {
                 self.reply = serve(&self.request);
                 self.status_in();
             }
@@ -273,6 +287,8 @@ impl Usb {
         for register in [DIEPINT0, DIEPINT1, DOEPINT0] {
             write(register, u32::MAX);
         }
+        #[cfg(feature = "live-player")]
+        self.reset_alternate();
         self.configured = false;
         self.halted = false;
         self.idle = 0;
@@ -305,16 +321,20 @@ impl Usb {
         }
         if status & RX_READY != 0 {
             // Only ReportReceived on entry can yield true.
-            self.receive();
+            self.receive(|_| {});
         } else {
             self.advance_after_rx();
         }
     }
-    fn receive(&mut self) -> bool {
+    fn receive(&mut self, _out: impl FnMut(&[u8])) -> bool {
         let status = read(GRXSTSP);
         let endpoint = status & 0xf;
         let count = ((status >> 4) & 0x7ff) as usize;
         let packet = (status >> 17) & 0xf;
+        #[cfg(feature = "live-player")]
+        if endpoint != 0 && self.receive_alternate(endpoint, packet, count, _out) {
+            return false;
+        }
         match (endpoint, packet, count) {
             (0, RX_SETUP, 8) => {
                 let a = read(FIFO0).to_le_bytes();
@@ -374,6 +394,10 @@ impl Usb {
         write(DIEPINT0, u32::MAX);
         write(DIEPCTL0, SET_NAK);
 
+        #[cfg(feature = "live-player")]
+        if self.setup_alternate(setup) {
+            return;
+        }
         match control::decode(setup, self.configured) {
             Request::Descriptor(bytes, length) => self.data_in(bytes, length),
             Request::Address(address) => {
@@ -495,6 +519,10 @@ impl Usb {
             return;
         }
         write(DIEPINT0, TRANSFER_DONE);
+        #[cfg(feature = "live-player")]
+        if self.continue_descriptor() {
+            return;
+        }
         match self.phase {
             Phase::DataIn => {
                 self.phase = Phase::StatusOut;

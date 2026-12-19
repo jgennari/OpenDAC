@@ -279,15 +279,14 @@ fn live_commands_drive_the_register_adapter_and_drain_on_stop() {
     use crate::stream::control::Playback;
     use echolab::{
         live,
-        ui::{Event, Framebuffer, Ui},
+        ui::{Event, Framebuffer},
     };
 
     let chip = RefCell::new(Chip::default());
     let clock = Cell::new(0);
     let mut port = Port(&chip);
     let mut player = Playback::new(I2s1::attach(&mut port, || clock.get()).unwrap());
-    let mut ui = Ui::default();
-    ui.input(Event::Rotate(1)); // Music to Sine Tone.
+    let mut ui = crate::test_ui::sine_tone_card();
     let input = |seq, event| {
         let request = live::request(seq, live::Command::Input(event));
         let (response, event) = live::serve(&request, &Framebuffer::default(), 0, 0);

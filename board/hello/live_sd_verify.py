@@ -261,6 +261,20 @@ def wait_frame(live, description, predicate):
     raise ValueError(f"{description} did not appear in the Live mirror (last revision {last})")
 
 
+def wait_player_home(live, *, grouped):
+    if grouped:
+        return wait_frame(live, "Home with Player selected", Frame.player_home)
+    return wait_frame(live, "Home with Music selected", Frame.legacy_home)
+
+
+def open_sd_folders(live):
+    live.input(b"\x02")
+    wait_frame(live, "Folders category", lambda frame: frame.library_tile("FOLDERS"))
+    live.input(b"\x02")
+    wait_frame(live, "SD Card source", lambda frame: frame.library_tile("SD CARD"))
+    live.input(b"\x02")
+
+
 def verify(image):
     board = SdBoard(image)
     board.cpu.hook_add(UC_HOOK_BLOCK, board.guard_stack)
@@ -268,20 +282,17 @@ def verify(image):
     board.enumerate()
     board.wait(lambda: board.panel.acks_read == 1, "OLED startup")
     live = Live(board, dac_id=DAC_ID, audio=True)
-    wait_frame(live, "Home with Music selected", Frame.home)
+    wait_frame(live, "Home with Music selected", Frame.legacy_home)
     check(not board.sd.commands and not board.sd.clock_updates, "SD initialized before entering Music")
 
-    live.input(b"\x02")
-    wait_frame(live, "mounted Music with Folders selected",
-               lambda frame: frame.library("FOLDERS") and frame.text(2, 25, "CARD READY"))
+    open_sd_folders(live)
+    revision = wait_frame(live, "TEST.WAV in Folders",
+                          lambda frame: frame.library("TEST") and frame.text(2, 25, "WAV"))
     sd = board.sd
     check(0 in sd.sectors, "Music entry did not read the FAT32 boot sector")
     check(sd.clock_updates == [(0, 0), (0, 10), (1, 10), (0, 10), (0, 1), (1, 1)],
           f"unexpected SD clock update sequence {sd.clock_updates}")
 
-    live.input(b"\x02")
-    revision = wait_frame(live, "TEST.WAV in Folders",
-                          lambda frame: frame.library("TEST") and frame.text(2, 25, "WAV"))
     check(ROOT_LBA in sd.sectors, "Folders did not read the FAT32 root directory")
     check(len(sd.commands) > len(IDENTIFY) and not sd.fifo and not sd.raw,
           "incomplete SD initialization or sector transfer")
@@ -294,19 +305,21 @@ def verify(image):
     check(not values[0] & DETECT and values[1:] == expected,
           f"SD01 register snapshot differs from modeled registers: {values}")
     check(board.sd_accesses == accesses_before, "SD01 diagnostic accessed SDMMC0")
-    live.diagnostics(False, revision, 2)
+    live.diagnostics(False, revision, 3)
     # Verify that metadata produces distinct labels from the filename.
     forward = b"\x01" + struct.pack("<i", 1)
     select, back = b"\x02", b"\x03"
-    for event, label in (
-        (back, "FOLDERS"), (forward, "ARTISTS"), (select, "ECHOLAB"),
-        (select, "SCOPE"), (select, "STEREO"), (back, "SCOPE"),
-        (back, "ECHOLAB"), (back, "ARTISTS"), (forward, "ALBUMS"),
-        (select, "SCOPE"), (select, "STEREO"), (back, "SCOPE"),
-        (back, "ALBUMS"), (forward, "ALL TRACKS"), (select, "STEREO"),
+    for event, label, tile in (
+        (back, "SD CARD", True), (back, "FOLDERS", True),
+        (forward, "FILES", True), (select, "STEREO", False),
+        (back, "FILES", True), (forward, "ARTISTS", True),
+        (select, "ECHOLAB", False), (select, "SCOPE", False), (select, "STEREO", False),
+        (back, "SCOPE", False), (back, "ECHOLAB", False), (back, "ARTISTS", True),
+        (forward, "ALBUMS", True), (select, "SCOPE", False),
+        (select, "STEREO", False), (back, "SCOPE", False), (back, "ALBUMS", True),
     ):
         live.input(event)
-        wait_frame(live, label, lambda frame: frame.library(label))
+        wait_frame(live, label, lambda frame: frame.library_tile(label) if tile else frame.library(label))
     check(not board.reset_writes, "unexpected Loader or reset request")
     watermark = len(board.cpu.mem_read(TOP - PAGE, PAGE).lstrip(b"\xa5"))
     used = max(TOP - board.lowest_sp, watermark)

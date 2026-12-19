@@ -4,7 +4,9 @@ set -eu
 cd "$(dirname "$0")/.."
 cargo test --locked -p echolab-board --lib
 expected=$(cargo run --locked --quiet --release -p echolab-board --bin offline)
-cargo build --locked --release -p echolab-board --bin offline --target thumbv7m-none-eabi
+CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_LTO=true \
+    cargo build --locked --release -p echolab-board --bin offline --target thumbv7m-none-eabi \
+        --config 'profile.release.package.echolab.opt-level="z"'
 elf="${CARGO_TARGET_DIR:-target}/thumbv7m-none-eabi/release/offline"
 "${PYTHON:-python3}" board/verify.py "$elf" "$expected"
 

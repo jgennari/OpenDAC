@@ -167,3 +167,91 @@ The browser reserves 768 bytes for names, 117 bytes for the path and 18 bytes fo
 cargo test --offline --locked -p echolab-board
 cargo check --offline --locked -p echolab-board --lib --target thumbv7m-none-eabi
 ```
+
+## Native FLAC firmware
+
+The opt-in `live-flac` feature adds FLAC to the Nano Live menu's Folders
+and catalog views. The FAT browser accepts `.flac` long names and `.FLA`
+short aliases. It indexes supported STREAMINFO headers and complete Vorbis
+comment fields in the first 512 bytes. Missing tags use the filename and
+unknown-group fallbacks. The compact catalog keeps the same capacity for a
+mixed WAV/FLAC library.
+
+Playback accepts native FLAC with two channels, 16- or 24-bit samples,
+44.1 or 48 kHz sample rates and blocks up to 4,608 samples. It supports
+constant, verbatim, fixed and LPC subframes through order 12, Rice and raw
+residual partitions, and independent, left/side, right/side and mid/side
+stereo. Frame header and frame checksums are verified before samples enter
+the output queue. Audio leaves the device at 48 kHz stereo PCM16.
+44.1 kHz conversion uses linear interpolation with continuous phase.
+24-bit samples are reduced to 16 bits. The existing WAV path continues to
+play 48 kHz stereo PCM16.
+
+### Offline build and package
+
+Use the `thumbv7m-none-eabi` Rust target and the board Python environment
+with Unicorn and pyelftools installed.
+
+```sh
+./scripts/live-size.sh --flac
+elf=target/live-flac-verify/thumbv7m-none-eabi/release/menu
+target/board-venv/bin/python -B board/image/nano.py pack "$elf" \
+    --profile menu96-flac -o target/menu96-flac.candidate
+target/board-venv/bin/python -B board/image/nano.py verify \
+    target/menu96-flac.candidate "$elf" --profile menu96-flac
+target/board-venv/bin/python -B board/hello/live_flac_verify.py "$elf" \
+    --cadence --cd --sd-us 1100
+```
+
+The script optimizes the board library for speed and the linked menu for
+size. It runs host decoder and SD tests, linked Thumb FAT/SD and I²S playback
+replay, and pinned loader replays when the reference files are present.
+It also refreshes the [local native simulator release](../sim/README.md#local-release-refresh)
+using cached Cargo dependencies.
+The package has one 96 KiB RX segment and a final-page execution proof.
+The standard menu and menu64 deployment size limits still apply to those
+profiles. This candidate is for offline validation. On-device qualification
+still needs to establish exclusive ownership of the expanded SYSRAM0 arena
+and measure decode, SD tail latency and control response on the Nano.
+
+FLAC reserves a 36 KiB planar frame buffer, 1 KiB of compressed lookahead,
+a 32 KiB PCM ring and 2 KiB for a two-sector FAT cache in
+`0x03010000..0x03021c00`. Keeping the FAT walker positions separate from
+the file data cache avoids rereading FAT sectors on every cluster. The
+first FLAC selection runs a sliced write, read and clear test with
+distinct patterns across the arena before forming typed references.
+WAV playback and USB startup use the original scratch allocation. The RAM test can detect readback mismatches and aliases
+within the tested range. Standalone handoff must already grant the firmware
+exclusive CPU ownership of those SRAM banks. The 4 KiB stack and original
+16 KiB WAV/menu scratch allocation are separate. No heap is required.
+
+### Refill and throughput
+
+Each FLAC refill runs up to 24 short decode slices and at most one FAT
+or SD poll. The firmware services I²S between slices. A predictor slice
+handles at most 16 samples, and resampling publishes at most 16 stereo
+frames between service calls. Rice unary decoding resumes across slices,
+and one compressed frame is capped at 48 KiB. During CMD17, the SD
+adapter checks the audio service deadline on every controller poll
+and progresses USB transport. It drains up to 16 available SD FIFO
+words per burst and checks media presence and transfer faults between
+bursts. The foreground dispatches Stop and Loader between refill calls.
+An underrun, invalid frame or media failure takes the playback failure
+and mute path.
+
+The FLAC ring holds about 171 ms of stereo PCM. A maximum block represents
+96 ms at 48 kHz or about 104 ms at 44.1 kHz. Sustained playback requires
+average SD transfer, FAT traversal and CPU decode time per block below
+its audio duration. The ring covers transient latency. For example,
+an incompressible 4,608-frame PCM24 block occupies roughly 55 sectors.
+At 48 kHz, 55 reads must average under 1.75 ms each even with all CPU and
+FAT costs excluded. Applying the prior WAV run's 3.15 ms maximum observed
+CMD17 latency to every sector would take about 173 ms per FLAC block, outside
+the sustained envelope. The Cortex-M3 cycle-model replay sustained
+640 kbit/s stereo PCM16 at 44.1 kHz with 1.1 ms modeled SD data delay.
+It matched all 62,416 resampled output frames with a maximum modeled
+FIFO service gap of 257.5 µs and zero deadline misses. The model uses
+fixed instruction timing estimates and omits hardware memory and
+peripheral wait states. Silicon throughput and sustained high-bitrate PCM24
+still need qualification. See the
+[WAV measurements](phase5.md) and [SD timeout bounds](sd.md).

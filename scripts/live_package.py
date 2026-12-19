@@ -53,7 +53,7 @@ if __name__ == "__main__":
     try:
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("elf", type=Path)
-        parser.add_argument("--profile", choices=("menu", "menu64"), default="menu")
+        parser.add_argument("--profile", choices=("menu", "menu64", nano.PLAYER_PROFILE), default="menu")
         args = parser.parse_args()
         package(args.elf, args.profile)
     except (OSError, ValueError, ELFError, struct.error) as error:

@@ -177,10 +177,7 @@ mod tests {
 
     #[test]
     fn ui_timeout_disables_once_and_wake_flushes_current_frame_before_enable() {
-        let mut ui = Ui::default();
-        for event in [Event::Rotate(-1), Event::Select, Event::Rotate(1)] {
-            ui.input(event);
-        }
+        let mut ui = crate::test_ui::timeout_editor();
         let mut power = Power::new(0, 0, 0);
         let mut planner = DisplayPower::new(Level2, Some(Level0));
         let mut frame = Framebuffer::default();

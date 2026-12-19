@@ -28,11 +28,27 @@ unsafe extern "C" {
     static mut __scratch: [u32; 4096];
 }
 
-const PAGE: u32 = 0x0305_f000;
+const PAGE: u32 = if cfg!(feature = "live-player") {
+    0x0307_5000
+} else if cfg!(feature = "live-flac") {
+    0x0306_7000
+} else {
+    0x0305_f000
+};
 const ENTRY: u32 = PAGE + 4088;
 const HASH: u32 = 0x8db6_112e;
 const CODE: u32 = HASH.swap_bytes() ^ ENTRY;
 const SEED: u32 = 0x811c_9dc5;
+#[cfg(any(feature = "live-menu", feature = "live-buffer64"))]
+const SCRATCH_HASH: u32 = {
+    let mut hash = SEED;
+    let mut i = 0;
+    while i < 4096 {
+        hash = (hash ^ (CODE ^ i)).wrapping_mul(0x0100_0193);
+        i += 1;
+    }
+    hash
+};
 
 fn mix(hash: u32, word: u32) -> u32 {
     (hash ^ word).wrapping_mul(0x0100_0193)
@@ -43,7 +59,7 @@ pub struct Proof([u32; 3]);
 impl Proof {
     #[cfg(any(feature = "live-menu", feature = "live-buffer64"))]
     pub fn passed(&self) -> bool {
-        self.0 == [HASH, CODE, 0x1d84_3dc5]
+        self.0 == [HASH, CODE, SCRATCH_HASH]
     }
 
     pub fn reply(&self, request: &Report) -> Option<Report> {

@@ -12,6 +12,8 @@ That interaction now runs on a real Nano. The browser and native desktop simulat
 
 ## Try the simulator
 
+Use [Virtual Nano](docs/virtual-nano.md) to run a local OpenDAC firmware binary on desktop or in the browser. OpenDAC Live controls a connected device.
+
 ### Browser
 
 [Launch OpenDAC](https://opendac.io/) or build locally. See the [rename and hosting notes](docs/opendac.md) for compatibility with earlier EchoLab builds.
@@ -24,7 +26,7 @@ rustup target add wasm32-unknown-unknown
 python3 -m http.server 8000 --bind 127.0.0.1 --directory target/web
 ```
 
-Open [localhost:8000](http://localhost:8000/) and click the simulator to focus it. It opens on Home with **Music** highlighted. Use the arrow keys to turn the wheel, **Enter** to select, **Esc** to go back, **Space** to play or stop, and **R** to rotate. Use **Choose music folder** and open **Music** to browse files locally. Playback depends on the browser's media codecs. For static hosting and browser requirements, see the [web guide](sim/web/README.md).
+Open [localhost:8000](http://localhost:8000/) and click the simulator to focus it. It opens on Home with **Player** highlighted. Use the arrow keys to turn the wheel, **Enter** to select, **Esc** to go back, **Space** to play or stop, and **R** to rotate. Use **Choose music folder** and open **Player** to browse files locally. Playback depends on the browser's media codecs. For static hosting and browser requirements, see the [web guide](sim/web/README.md).
 
 ### Native desktop
 
@@ -34,21 +36,25 @@ With Rust and Cargo installed, run this from the repository root on macOS, Windo
 cargo run --locked -p echolab-sim
 ```
 
-The native app starts silently in **Music → Library**, with **Folders** selected. Drop a music folder onto the window, or hold the wheel or press **Esc** at the library root to return to Home with **Music** highlighted.
+The native app starts silently in **Player → Library**, with **Folders** selected. Drop a music folder onto the window, or hold the wheel or press **Esc** at the library root to return to Home with **Player** highlighted.
 
 ### Try a signal or play music
 
-**Try a 1 kHz tone.** From Home in either simulator, turn one step forward from **Music** to **Sine Tone** and click the wheel. Set the system volume low, press `]` to jump from 440 Hz to 1 kHz, then press **Space**. Scroll over the wheel to retune. Press **Space** again to stop.
+**Try a 1 kHz tone.** From Home in either simulator, open **Tools → Sine Tone**. Set the system volume low, press `]` to jump from 440 Hz to 1 kHz, then press **Space**. Scroll over the wheel to retune. Press **Space** again to stop.
 
-| ![A4 at 440 Hz](docs/screens/pitch.png) | ![Triangle waveform](docs/screens/wave.png) | ![Pink noise](docs/screens/noise.png) | ![Right channel inverted](docs/screens/stereo.png) |
+| ![Home with Player selected](docs/screens/home.png) | ![Tools with Noise selected](docs/screens/tools.png) | ![Noise with Pink selected](docs/screens/noise.png) | ![Settings with Screen Timeout selected](docs/screens/settings.png) |
 |:---:|:---:|:---:|:---:|
-| Note to Hz | Waveform | Noise | Stereo Check |
+| Home | Tools | Noise options | Settings |
+
+| ![A4 at 440 Hz](docs/screens/pitch.png) | ![Triangle waveform](docs/screens/wave.png) | ![Right channel inverted](docs/screens/stereo.png) |
+|:---:|:---:|:---:|
+| Note to Hz | Waveform | Stereo Check |
 
 - **Generate a signal.** Choose sine, square, triangle or saw. Compare white, pink and brown noise. Sweep from 20 Hz to 20 kHz in ten seconds, linearly or logarithmically.
-- **Run Bench Test.** From Home, turn seven steps forward from **Music** to **Bench Test**, click the wheel, and press **Space**. The OLED tracks the current signal and progress through a 30-second sequence. Press **Space** again to stop early.
+- **Run Bench Test.** Open **Tools → Bench Test** and press **Space**. The OLED tracks the current signal and progress through a 30-second sequence. Press **Space** again to stop early.
 - **Check your speakers.** Send a tone to one side at a time, then compare both channels in phase with the right channel inverted.
 - **Play an album.** Load a folder of WAV, FLAC or MP3 files. Open **Folders** to browse by filename or **Albums** to browse by tags where available. Click a track to play. In Now Playing, turn the wheel for volume, click to browse, or press **Space** to pause or resume.
-- **Make it yours.** Press **R** to rotate the case. Leave the display on or set a 15, 30 or 60 second timeout.
+- **Make it yours.** Press **R** to rotate the case. Open **Settings** to change the screen timeout, auto advance or player volume limit.
 
 <details>
 <summary>Build a Finder app or open a music folder from the terminal</summary>
@@ -89,7 +95,19 @@ cargo run --locked -p echolab-sim -- --live-loader
 
 ## On the Nano
 
-The 64 KiB firmware boots into **Home** with **Music** highlighted. Open **Music → Folders** to browse a read-only FAT32 SDHC/SDXC card. Select **Retry** or press Play on the missing-card screen after insertion. Use [Live](#live-device) for the display while the OLED is broken. For 48 kHz stereo PCM16 WAV, click a file to play. In Now Playing, turn for volume, press Play to pause or resume, use the rocker to skip, click to browse other folders or hold to stop. Artists, Albums and All Tracks scan the card and retain up to 32 WAVs within a shared 1,024-byte text pool. Folders stays available when the index fills. [Scope results and playback limits](docs/phase5.md#wav-on-the-nano) apply. The seven signal tools use direct Play. Screen Timeout is silent.
+The [integrated player build](docs/firmware-size.md#integrated-player) uses the same Home menu as the simulator and adds [MP3](docs/board-mp3.md), [FLAC](docs/board-library.md#native-flac-firmware) and [USB modes](docs/usb-modes.md). Now Playing shows the title, elapsed time, duration and progress. Animated bars become a pause symbol when playback pauses.
+
+Open **USB** to choose a mode.
+
+- **Live Control** starts by default. Use it for the simulator mirror and Loader.
+- **USB DAC** receives stereo 48 kHz PCM16 from the computer.
+- **USB File** lets the computer read the SD card. Eject the volume before exiting.
+
+Choosing USB DAC or USB File disconnects the Live mirror. Use the physical Back or Play control to return. The local simulator previews these screens with a Device Only label.
+
+Run `./scripts/live-size.sh --player` for offline checks and a desktop refresh. The 152 KiB image is experimental. Hardware playback and USB interoperability still need verification. The default installer continues to use the smaller WAV build.
+
+The 64 KiB firmware boots into **Home** with **Music** highlighted. Open **Music → Folders → SD Card** to browse a read-only FAT32 SDHC/SDXC card. If the card is missing, click **SD Card** or press Play after insertion to retry. Use [Live](#live-device) for the display while the OLED is broken. For 48 kHz stereo PCM16 WAV, click a file to play. In Now Playing, turn for volume, press Play to pause or resume, use the rocker to skip, click to browse other folders or hold to stop. Artists, Albums and Files scan the card and retain up to 32 WAVs within a shared 1,024-byte text pool. Folders stays available when the index fills. [Scope results and playback limits](docs/phase5.md#wav-on-the-nano) apply. The seven signal tools use direct Play. Screen Timeout is silent.
 
 Our test player is an **Echo Nano HW 1.0.0** originally running **SW 1.6.0**. A standalone Cortex-M3 program drew [Hello, Joey](docs/hello.md) on its OLED. The next build ran the interactive menu. The first try was upside down and took two clicks to move one row. The [calibrated build](docs/menu.md#bench-calibration) passed the same test with the wheel on the left and buttons up.
 
@@ -103,27 +121,36 @@ Our test player is an **Echo Nano HW 1.0.0** originally running **SW 1.6.0**. A 
 | Power | Simulated screen timeout | [Power policy tested offline](docs/power.md#power-sprint), battery life and shutdown unverified |
 
 > [!WARNING]
-> **Experimental firmware.** The board builds have no normal shutdown or USB storage service. We [restored the original firmware](docs/recovery.md) and verified both copies after the first menu tests. Recovery from an arbitrary failed boot is still unproven. Keep experimental images off your daily player.
+> **Experimental firmware.** The board builds have no normal power-off sequence. USB storage is read-only and limited to the integrated player build. We [restored the original firmware](docs/recovery.md) and verified both copies after the first menu tests. Recovery from an arbitrary failed boot is still unproven. Keep experimental images off your daily player.
 
 ## Build and test
 
 The [shared core](src) draws a frame in 512 bytes and generates 48 kHz PCM without a heap. The [simulator crate](sim) supplies the case, host audio and music browsing for the desktop and web. The [board code](board/README.md) supplies startup, input sampling and the OLED bus.
 
+`cargo build --locked` at the repository root builds the shared core and native simulator. Add `--release` for a release executable. Use explicit package selection for Cortex-M3 builds, as in the example below.
+
 ```sh
 # Shared library tests on the host
 cargo test --locked -p echolab
 
-# Full checks on macOS
+# Standalone firmware build
 rustup target add thumbv7m-none-eabi
+CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_LTO=true \
+  cargo build --locked --release -p echolab-board --bin offline --target thumbv7m-none-eabi \
+  --config 'profile.release.package.echolab.opt-level="z"'
+
+# Full checks on macOS
 ./scripts/check.sh
 ```
+
+The menu, FLAC and integrated player checks also refresh the local desktop release offline. On macOS they rebuild and sign the Finder app at `target/release/OpenDAC.app`. See [which commands refresh it](sim/README.md#local-release-refresh).
 
 The [legacy menu verifier](docs/menu.md#reproduce-offline) turns a virtual wheel while the CPU is drawing. It decodes the resulting OLED traffic and compares every frame with the desktop renderer. For the hardware investigation, start with the [board map](docs/board-map.md), [loader replay](docs/loader-compat.md) and [audio path](docs/audio-hardware.md).
 
 The [playback test](board/README.md#from-the-menu-to-the-audio-buffer) follows a fragmented WAV from a simulated SD card to the stereo output buffers. The [input tests](docs/adc.md) cover the rocker and Play button with audio disabled.
 
-The GitHub Actions checks use Rust 1.96.0 and are configured to retain successful desktop packages with SHA-256 checksums and a static web artifact for 14 days. The version-tag workflow packages desktop simulators for GitHub Releases after checks pass. Firmware packaging is separately gated, and GitHub Pages deployment is manual. See [release and Pages workflows](docs/releases.md), [Actions checks](https://github.com/jgennari/OpenDAC/actions/workflows/check.yml) and [GitHub Releases](https://github.com/jgennari/OpenDAC/releases).
+The GitHub Actions checks use Rust 1.96.0 and are configured to retain successful desktop packages with SHA-256 checksums and a static web artifact for 14 days. Push a stable version tag such as `v1.2.3` to publish tested desktop simulators and a Virtual Nano player archive to GitHub Releases. The newest release also updates OpenDAC.io with the same firmware. GitHub Pages remains manual. See [release and Pages workflows](docs/releases.md), [Actions checks](https://github.com/jgennari/OpenDAC/actions/workflows/check.yml) and [GitHub Releases](https://github.com/jgennari/OpenDAC/releases).
 
-The captures above use the original diagnostic menu order. Use `--diagnostics` before `--snapshot` or `--oled` when running the legacy action sequences from `scripts/readme.sh`.
+Run `./scripts/readme.sh` to regenerate the simulator captures without opening a window.
 
 See [engineering checks and coverage](docs/quality.md) for the measured gaps, local commands and on-demand GitHub report.

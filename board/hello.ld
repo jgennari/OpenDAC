@@ -2,7 +2,7 @@
 ENTRY(Reset)
 MEMORY {
     STACK (rw) : ORIGIN = 0x03003000, LENGTH = 4K
-    IMAGE (rx) : ORIGIN = 0x03050000, LENGTH = DEFINED(LIVE_64) ? 64K : (DEFINED(LIVE_MENU) ? 32K : 16K)
+    IMAGE (rx) : ORIGIN = 0x03050000, LENGTH = DEFINED(LIVE_PLAYER) ? 152K : (DEFINED(LIVE_FLAC) ? 96K : (DEFINED(LIVE_64) ? 64K : (DEFINED(LIVE_MENU) ? 32K : 16K)))
 }
 PHDRS {
     image PT_LOAD FLAGS(5);
@@ -28,12 +28,24 @@ SECTIONS {
     .high_page ORIGIN(IMAGE) + LENGTH(IMAGE) - 4096 : {
         KEEP(*(.high_page))
     } > IMAGE :image
-    ASSERT(!DEFINED(LIVE_64) || SIZEOF(.high_page) == 4096, "missing high page")
+    ASSERT(!(DEFINED(LIVE_64) || DEFINED(LIVE_PLAYER)) || SIZEOF(.high_page) == 4096, "missing high page")
+    ASSERT(!DEFINED(LIVE_PLAYER) || ORIGIN(IMAGE) + LENGTH(IMAGE) <= 0x030766e4, "player RX exceeds stock M0")
     __scratch = ORIGIN(STACK) + LENGTH(STACK);
     __pcm_blocks = __scratch;
     __pcm_end = __pcm_blocks + 2 * 128 * 8;
     ASSERT((__pcm_blocks & 31) == 0 && __pcm_end <= __scratch + 16K, "bad PCM pool")
     ASSERT(!DEFINED(LIVE_64) || __scratch + 16K <= ORIGIN(IMAGE), "scratch overlaps RX")
+
+    /* Opt-in native FLAC workspace in SYSRAM0. No loaded or zero-init segment. */
+    __flac_frame = 0x03010000;
+    __flac_ring = __flac_frame + 37K;
+    __flac_fat = __flac_ring + 32K;
+    __flac_end = __flac_fat + 2K;
+    ASSERT((__flac_frame & 31) == 0 && __flac_frame >= __scratch + 16K && __flac_end <= ORIGIN(IMAGE), "bad FLAC workspace")
+
+    /* USB personalities and the local decoder never own the codec arena together. */
+    __usb_work = __flac_frame;
+    ASSERT((__usb_work & 31) == 0 && __usb_work + 2K <= __flac_ring, "bad USB workspace")
 
     .data : { *(.data .data.*) } > STACK :NONE
     .bss (NOLOAD) : { *(.bss .bss.* COMMON) } > STACK :NONE

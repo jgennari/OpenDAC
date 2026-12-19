@@ -1,0 +1,301 @@
+// Modified for OpenDAC. See README.md and NOTICE.
+/* ------------------------------------------------------------------
+ * Copyright (C) 1998-2009 PacketVideo
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
+ * express or implied.
+ * See the License for the specific language governing permissions
+ * and limitations under the License.
+ * -------------------------------------------------------------------
+ */
+/*
+------------------------------------------------------------------------------
+
+   PacketVideo Corp.
+   MP3 Decoder Library
+
+   Filename: pvmp3_poly_phase_synthesis.cpp
+
+
+     Date: 09/21/2007
+
+------------------------------------------------------------------------------
+ REVISION HISTORY
+
+
+ Description:
+
+------------------------------------------------------------------------------
+ INPUT AND OUTPUT DEFINITIONS
+
+  Input
+    tmp3dec_chan   *pChVars,          decoder state structure per channel
+    int32          numChannels,       number of channels
+    e_equalization equalizerType,     equalization mode
+    int16          *outPcm            pointer to the PCM output data
+
+  Output
+    int16          *outPcm            pointer to the PCM output data
+
+------------------------------------------------------------------------------
+ FUNCTION DESCRIPTION
+
+    polyphase synthesis
+    Each time the subband samples for all 32 polyphase subbands of one
+    channel have been calculated, they can be applied to the synthesis
+    subband filter and 32 consecutive audio samples can be calculated
+
+------------------------------------------------------------------------------
+ REQUIREMENTS
+
+
+------------------------------------------------------------------------------
+ REFERENCES
+
+ [1] ISO MPEG Audio Subgroup Software Simulation Group (1996)
+     ISO 13818-3 MPEG-2 Audio Decoder - Lower Sampling Frequency Extension
+
+------------------------------------------------------------------------------
+ PSEUDO-CODE
+
+------------------------------------------------------------------------------
+*/
+
+
+/*----------------------------------------------------------------------------
+; INCLUDES
+----------------------------------------------------------------------------*/
+
+#include "pvmp3_poly_phase_synthesis.h"
+#include "pvmp3_polyphase_filter_window.h"
+#include "pv_mp3dec_fxd_op.h"
+#include "pvmp3_dec_defs.h"
+#include "pvmp3_dct_16.h"
+#include "pvmp3_equalizer.h"
+#include "mp3_mem_funcs.h"
+
+
+/*----------------------------------------------------------------------------
+; MACROS
+; Define module specific macros here
+----------------------------------------------------------------------------*/
+
+
+/*----------------------------------------------------------------------------
+; DEFINES
+; Include all pre-processor statements here. Include conditional
+; compile variables also.
+----------------------------------------------------------------------------*/
+
+/*----------------------------------------------------------------------------
+; LOCAL FUNCTION DEFINITIONS
+; Function Prototype declaration
+----------------------------------------------------------------------------*/
+
+/*----------------------------------------------------------------------------
+; LOCAL STORE/BUFFER/POINTER DEFINITIONS
+; Variable declaration - defined here and used outside this module
+----------------------------------------------------------------------------*/
+
+/*----------------------------------------------------------------------------
+; EXTERNAL FUNCTION REFERENCES
+; Declare functions defined elsewhere and referenced in this module
+----------------------------------------------------------------------------*/
+
+/*----------------------------------------------------------------------------
+; EXTERNAL GLOBAL STORE/BUFFER/POINTER REFERENCES
+; Declare variables used in this module but defined elsewhere
+----------------------------------------------------------------------------*/
+
+
+/*----------------------------------------------------------------------------
+; FUNCTION CODE
+----------------------------------------------------------------------------*/
+
+/*
+ * microMP3 CHANGE: upstream's pvmp3_poly_phase_synthesis() ran a whole granule
+ * of one channel in a single call: the equalizer, all 18 time steps (a DCT-32
+ * and a window each, 32 samples out per step), then the history memmove. It is
+ * split into three parts so that output can stop after any time step and
+ * resume later, letting the caller take an MP3 frame in pieces as small as one
+ * step (32 samples per channel):
+ *
+ *   pvmp3_poly_phase_synthesis_start()  - equalizer: copies the granule from
+ *                                         work_buf_int32 into circ_buffer
+ *   pvmp3_poly_phase_synthesis_steps()  - time steps [first, last)
+ *   pvmp3_poly_phase_synthesis_finish() - keeps 480 values of history
+ *
+ * A block is normally a Layer III granule of FILTERBANK_BANDS (18) steps;
+ * Layer II frames use two such blocks. A Layer I frame is one block of 12
+ * steps: the equalizer still fills all 18 step slots, the 12 real steps land
+ * in the slots nearest the history (step k at circ_buffer[544 - 32k], as for
+ * Layer III), and the unused slots below are never read.
+ *
+ * Each step's DCT runs in place on its own 32 entries of circ_buffer, and the
+ * window reads only that step and older ones, so stopping after step k and
+ * resuming at k + 1 needs nothing but the step index. The arithmetic is
+ * unchanged: a granule synthesized in pieces is bit-identical to one done in a
+ * single call.
+ */
+
+void pvmp3_poly_phase_synthesis_start(tmp3dec_chan   *pChVars,
+                                      e_equalization equalizerType)
+{
+    /*
+     *  Equalizer
+     */
+    pvmp3_equalizer(pChVars->circ_buffer,
+                    equalizerType,
+                    pChVars->work_buf_int32);
+}
+
+
+// Preserve the old rounded samples when a loud step raises the scale.
+static inline int32 round_shift(int32 value, int32 shift)
+{
+    return (value >> shift) + ((value >> (shift - 1)) & 1);
+}
+
+/* One time step: DCT-32 in place on its 32 subband samples, then the window */
+static inline void pvmp3_poly_phase_synthesis_step(int32 *inData,
+                                                   int16 *outPcm,
+                                                   int32 numChannels, int32 &previousScale, const NanoMp3Service &service)
+{
+    /*
+     *   DCT 32
+     */
+
+    pvmp3_split(&inData[16]);
+
+    pvmp3_dct_16(&inData[16], 0);
+    pvmp3_dct_16(inData, 1);     // Even terms
+
+    pvmp3_merge_in_place_N32(inData);
+
+    uint32 peak = 0;
+    for (int32 i = 0; i < 32; i++)
+    {
+        const int32 value = inData[i];
+        const uint32 magnitude = value < 0 ? 0u - (uint32)value : (uint32)value;
+        if (magnitude > peak)
+            peak = magnitude;
+    }
+    int32 scale = previousScale < 9 ? 9 : previousScale;
+    // The Q16 coefficient rows have absolute sum < 181000. Keep
+    // samples within 8191 so even a same-sign sum fits in int32.
+    while ((peak >> scale) >= 8191)
+        scale++;
+    if (previousScale != 0 && scale > previousScale)
+    {
+        const int32 change = scale - previousScale;
+        for (int32 i = 32; i < 512; i++)
+        {
+            if (!(i & 63)) service();
+            inData[i] = round_shift(inData[i], change);
+        }
+    }
+    previousScale = scale;
+    for (int32 i = 0; i < 32; i++)
+        inData[i] = round_shift(inData[i], scale);
+
+    pvmp3_polyphase_filter_window(inData, outPcm, numChannels, 24 - scale, service);
+}
+
+
+void pvmp3_poly_phase_synthesis_steps(tmp3dec_chan   *pChVars,
+                                      int32          numChannels,
+                                      int32          first,
+                                      int32          last,
+                                      int16          *outPcm, const NanoMp3Service &service)
+{
+    /*
+     * Step k's subband samples sit at circ_buffer[544 - 32*k], k = 0..17 (or
+     * 0..11 for a Layer I block). The cursor points one step-sized block above
+     * the next step to run, so after a block's last step k it ends at
+     * &circ_buffer[544 - 32*k] (&circ_buffer[0] after step 17): running step
+     * k at the cursor itself would end an 18-step block at &circ_buffer[-32],
+     * a pointer before the array, which is undefined behavior even if never
+     * dereferenced.
+     */
+    int32 *next = &pChVars->circ_buffer[576 - (first << 5)];
+    int32 *end  = &pChVars->circ_buffer[576 - (last << 5)];
+
+    /*
+     * Two steps per iteration, as upstream's loop did, so a whole granule
+     * compiles to the same loop. An odd step count runs one step first.
+     */
+    if ((last - first) & 1)
+    {
+        pvmp3_poly_phase_synthesis_step(next - SUBBANDS_NUMBER, outPcm, numChannels, pChVars->windowScale, service);
+
+        outPcm  += (numChannels << 5);
+        next    -= SUBBANDS_NUMBER;
+    }
+
+    while (next != end)
+    {
+        pvmp3_poly_phase_synthesis_step(next - SUBBANDS_NUMBER,
+                                        outPcm,
+                                        numChannels, pChVars->windowScale, service);
+
+        pvmp3_poly_phase_synthesis_step(next - 2 * SUBBANDS_NUMBER,
+                                        outPcm + (numChannels << 5),
+                                        numChannels, pChVars->windowScale, service);
+
+        outPcm  += (numChannels << 6);
+        next    -= 2 * SUBBANDS_NUMBER;
+
+    }/* end step loop */
+}
+
+
+void pvmp3_poly_phase_synthesis_finish(tmp3dec_chan *pChVars, int32 blockSteps)
+{
+    /*
+     * microMP3 CHANGE: the block's last step sits at circ_buffer[576 - 32 *
+     * blockSteps]; keep the 480 values from there up as history, at
+     * circ_buffer[576..1055]. Copy with memcpy only, never memmove: GCC
+     * compiled upstream's constant-address memmove as memcpy, and the
+     * ESP32-S3's ROM memmove copies one byte at a time. A memmove here cost
+     * 364 us per frame on the S3 (about 20% of the decode at 128 kbps).
+     */
+    if (blockSteps == FILTERBANK_BANDS)
+    {
+        /*
+         * Layer III and Layer II: upstream's source, &circ_buffer[0]. The
+         * source [0, 480) and destination [576, 1056) do not overlap.
+         */
+        pv_memcpy(&pChVars->circ_buffer[576],
+                  &pChVars->circ_buffer[0],
+                  480*sizeof(*pChVars->circ_buffer));
+    }
+    else if (blockSteps == 12)
+    {
+        /*
+         * Layer I: the source [192, 672) overlaps the destination [576, 1056)
+         * on [576, 672). Move that top part first, to [960, 1056), then the
+         * rest, [192, 576) to [576, 960); neither copy overlaps itself.
+         */
+        pv_memcpy(&pChVars->circ_buffer[960],
+                  &pChVars->circ_buffer[576],
+                  96*sizeof(*pChVars->circ_buffer));
+        pv_memcpy(&pChVars->circ_buffer[576],
+                  &pChVars->circ_buffer[192],
+                  384*sizeof(*pChVars->circ_buffer));
+    }
+    else
+    {
+        /* Not reached: blocks are 18 or 12 steps */
+        pv_memmove(&pChVars->circ_buffer[576],
+                   &pChVars->circ_buffer[576 - (blockSteps << 5)],
+                   480*sizeof(*pChVars->circ_buffer));
+    }
+}

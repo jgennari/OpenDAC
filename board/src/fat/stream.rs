@@ -1,6 +1,48 @@
 //! Detached, bounded file access for the browser scheduler.
 
 use super::{BlockDevice, Entry, Error, OwnedFat32, ReadAt};
+#[cfg(feature = "live-flac")]
+use super::{Sector, dword, read};
+
+/// Mount-local FAT sectors for forward audio reads. The data sector and
+/// Floyd's two FAT positions can stay cached independently.
+#[cfg(feature = "live-flac")]
+#[repr(C)]
+pub struct FatLinkCache {
+    keys: [u64; 2],
+    sectors: [Sector; 2],
+    replace: usize,
+}
+
+#[cfg(feature = "live-flac")]
+impl FatLinkCache {
+    pub fn clear(&mut self) {
+        self.keys = [0; 2];
+        self.replace = 0;
+    }
+
+    fn next<D: BlockDevice>(
+        &mut self,
+        volume: &mut OwnedFat32<D>,
+        cluster: u32,
+    ) -> Result<Option<u32>, Error<D::Error>> {
+        let lba = volume.fat_lba(cluster)?;
+        // A FAT LBA comes from a 32-bit partition offset plus a 32-bit
+        // volume offset. Zero is reserved for cache entries without data.
+        let key = lba + 1;
+        let slot = if let Some(i) = self.keys.iter().position(|&cached| cached == key) {
+            i
+        } else {
+            let i = self.replace;
+            self.keys[i] = 0;
+            read(&mut volume.disk, lba, &mut self.sectors[i])?;
+            self.keys[i] = key;
+            self.replace ^= 1;
+            i
+        };
+        volume.decode_link(dword(&self.sectors[slot], (cluster % 128) as usize * 4))
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileStep {
@@ -84,6 +126,29 @@ impl<D: BlockDevice> OwnedFat32<D> {
         offset: u64,
         dst: &mut [u8],
     ) -> Result<FileStep, Error<D::Error>> {
+        self.poll_file_using(cursor, offset, dst, Self::next)
+    }
+
+    #[cfg(feature = "live-flac")]
+    pub fn poll_file_cached(
+        &mut self,
+        cursor: &mut FileCursor,
+        offset: u64,
+        dst: &mut [u8],
+        cache: &mut FatLinkCache,
+    ) -> Result<FileStep, Error<D::Error>> {
+        self.poll_file_using(cursor, offset, dst, |volume, cluster| {
+            cache.next(volume, cluster)
+        })
+    }
+
+    fn poll_file_using(
+        &mut self,
+        cursor: &mut FileCursor,
+        offset: u64,
+        dst: &mut [u8],
+        mut next_link: impl FnMut(&mut Self, u32) -> Result<Option<u32>, Error<D::Error>>,
+    ) -> Result<FileStep, Error<D::Error>> {
         self.check_media()?;
         if dst.is_empty() || offset >= cursor.byte_len() {
             return Ok(FileStep::Read(0));
@@ -105,7 +170,7 @@ impl<D: BlockDevice> OwnedFat32<D> {
         if let Some(hare) = cursor.hare
             && cursor.hare_ordinal < required
         {
-            let next = self.next(hare)?;
+            let next = next_link(self, hare)?;
             let ordinal = cursor.hare_ordinal + 1;
             if next.is_none() != (ordinal == cursor.expected) {
                 return Err(Error::ChainLength);
@@ -115,7 +180,7 @@ impl<D: BlockDevice> OwnedFat32<D> {
             return Ok(FileStep::Pending);
         }
         if advance {
-            let next = self.next(cursor.cluster)?.ok_or(Error::ChainLength)?;
+            let next = next_link(self, cursor.cluster)?.ok_or(Error::ChainLength)?;
             if cursor.hare == Some(next) {
                 return Err(Error::Cycle);
             }

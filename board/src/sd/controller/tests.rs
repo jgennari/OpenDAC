@@ -18,6 +18,9 @@ struct Fake {
     length: u32,
     fault: u32,
     tries: u32,
+    fifo_since_tick: usize,
+    max_fifo_per_tick: usize,
+    remove_at: Option<u32>,
 }
 
 impl Registers for Fake {
@@ -28,10 +31,16 @@ impl Registers for Fake {
             CMD => self.accepted,
             RINTSTS => self.raw,
             STATUS if self.words == self.length => FIFO_EMPTY,
+            STATUS => (self.length - self.words).min(16) << 17,
             FIFO => {
                 assert!(self.words < self.length);
                 let word = self.words;
                 self.words += 1;
+                self.fifo_since_tick += 1;
+                self.max_fifo_per_tick = self.max_fifo_per_tick.max(self.fifo_since_tick);
+                if self.remove_at == Some(self.words) {
+                    self.detect_edge = true;
+                }
                 if self.words == self.length {
                     self.raw |= self.fault;
                 }
@@ -84,6 +93,7 @@ impl Registers for Fake {
     }
 
     fn now_us(&mut self) -> u32 {
+        self.fifo_since_tick = 0;
         self.now = self.now.wrapping_add(100);
         self.now
     }
@@ -113,6 +123,10 @@ fn drains_a_full_sector_even_with_early_dto() {
     }
     let mut ctl = card.into_host();
     assert_eq!(ctl.regs.tries, 2);
+    assert_eq!(
+        ctl.regs.max_fifo_per_tick,
+        if cfg!(feature = "live-flac") { 16 } else { 1 }
+    );
     assert_eq!(
         ctl.regs
             .writes
@@ -179,6 +193,13 @@ fn latched_removal_and_bad_transfers_invalidate() {
     let mut card = ready(128, 0);
     card.host.regs.detect_edge = true;
     assert_eq!(card.check_media(), Err(Error::Removed));
+    assert!(!card.into_host().powered);
+
+    let mut card = ready(128, 0);
+    card.host.regs.remove_at = Some(5);
+    let mut out = [0xff; 512];
+    assert_eq!(card.read_sector(0, &mut out), Err(Error::Removed));
+    assert_eq!(out, [0xff; 512]);
     assert!(!card.into_host().powered);
 }
 

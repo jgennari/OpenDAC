@@ -45,6 +45,8 @@ fn playback_queue_survives_browsing_and_reopens_original_list_on_stop() {
     sim.settle_library();
     assert_eq!(sim.state(), State::Stopped);
     sim.input(Select);
+    assert!(sim.library.listing.is_none());
+    sim.input(Select);
     sim.settle_library();
     assert_eq!(sim.library.title(&sim.ui), "A.wav");
     sim.input(Select);
@@ -53,7 +55,8 @@ fn playback_queue_survives_browsing_and_reopens_original_list_on_stop() {
     sim.input(Select);
     assert!(!sim.ui.music_now_playing());
     sim.input(Back);
-    sim.input(Rotate(3));
+    sim.input(Back);
+    sim.input(Rotate(1));
     sim.input(Select);
     sim.settle_library();
     assert!(sim.music.as_ref().unwrap().active);
@@ -95,6 +98,7 @@ fn parent_cursor_is_restored_by_path_and_remount_discards_playback() {
     sim.load_music(root.0.clone());
     sim.settle_library();
     sim.input(Select);
+    sim.input(Select);
     sim.settle_library();
     sim.input(Select);
     sim.settle_library();
@@ -114,6 +118,7 @@ fn parent_cursor_is_restored_by_path_and_remount_discards_playback() {
             .mount_status
             .is_some_and(|status| status.is_ok())
     });
+    sim.input(Select);
     sim.input(Select);
     sim.settle_library();
     assert_eq!(sim.library.title(&sim.ui), "new.wav");
@@ -166,6 +171,7 @@ fn offline_scan_timing() {
         sim.load_music(root.0.clone());
         let interactive = boot.elapsed();
         sim.settle_library();
+        sim.input(Select);
         sim.input(Select);
         until(&mut sim, |sim| {
             sim.library.listing.as_ref().is_some_and(|listing| {
@@ -243,7 +249,7 @@ fn scanned_wave_tags_and_malformed_fallback_are_available_through_artists() {
     let mut sim = Instrument::<Silent>::default();
     sim.load_music(fixture.0.clone());
     sim.settle_library();
-    sim.input(Rotate(1));
+    sim.input(Rotate(2));
     sim.input(Select);
     sim.settle_library();
     assert_eq!(sim.library.title(&sim.ui), "Named Artist");

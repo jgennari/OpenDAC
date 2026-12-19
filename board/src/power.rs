@@ -188,18 +188,9 @@ mod tests {
 
     const BATTERY: Supply = Supply::Battery { fresh_adc: None };
 
-    fn screen_timeout() -> Ui {
-        let mut ui = Ui::default();
-        for event in [Event::Rotate(-1), Event::Select, Event::Rotate(1)] {
-            ui.input(event);
-        }
-        ui
-    }
-
     #[test]
     fn dim_does_not_swallow_input_or_stop_playback() {
-        let mut ui = Ui::default();
-        ui.input(Event::Rotate(1)); // Music to Sine Tone.
+        let mut ui = crate::test_ui::sine_tone_card();
         let mut power = Power::new(321, 1000, 2000);
         power.update(321, BATTERY, true);
         assert_eq!(power.next_alarm_us(321, &ui), Some(1_000_321));
@@ -216,7 +207,7 @@ mod tests {
 
     #[test]
     fn ui_owns_blanking_and_consumes_exactly_one_wake_event() {
-        let mut ui = screen_timeout();
+        let mut ui = crate::test_ui::timeout_editor();
         let mut power = Power::new(0, 20_000, 0);
         let mut controls = Controls::default();
         power.update(400, BATTERY, false);
@@ -253,12 +244,15 @@ mod tests {
         assert_eq!(power.display(15_570_000, &ui), Display::Bright);
         // Still in the timeout editor. One step restores timeout off.
         assert!(power.input(15_570_000, &mut ui, Event::Rotate(-1)));
+        if crate::test_ui::grouped_menu() {
+            assert!(power.input(15_570_000, &mut ui, Event::Select));
+        }
         assert_eq!(ui.next_change_ms(), None);
     }
 
     #[test]
     fn blanking_preserves_inactivity_deadline_and_earlier_feedback() {
-        let mut ui = screen_timeout();
+        let mut ui = crate::test_ui::timeout_editor();
         let mut power = Power::new(0, 10_000, 30_000);
         ui.export_result(true);
         power.update(0, BATTERY, false);

@@ -13,7 +13,7 @@ import sys
 import time
 import zlib
 
-from phase5_verify import Frame, HidTransport, Live, VerificationError, text_width
+from phase5_verify import Frame, HidTransport, Live, VerificationError
 
 
 TRACK = "ECHO01"
@@ -54,12 +54,11 @@ def selected(frame):
 
 
 def no_card(frame):
-    return (frame.library("FOLDERS") and frame.text(2, 25, "PLAY RETRY")
-            and frame.text(126 - text_width("NO CARD"), 12, "NO CARD"))
+    return frame.library_tile("FOLDERS") and frame.text(2, 25, "NO CARD")
 
 
 def card_ready(frame):
-    return frame.library("FOLDERS") and frame.text(2, 25, "CARD READY")
+    return frame.library_tile("FOLDERS") and frame.blank_footer()
 
 
 def log(step, **values):
@@ -137,8 +136,11 @@ class RemovalCheck:
         return self.wait(f"{step} PCM active", self.pcm, active, start)
 
     def reselect(self, ready):
+        start = self.send("show SD Card source", "select")
+        source = self.mirror("SD Card source", lambda f: f.library_tile("SD CARD") and f.blank_footer(),
+                             start, ready.revision)
         start = self.send("open Folders", "select")
-        frame = self.mirror("first Folders row", self.folder_entry, start, ready.revision)
+        frame = self.mirror("first Folders row", self.folder_entry, start, source.revision)
         for _ in range(7):
             if selected(frame):
                 return frame
@@ -182,7 +184,7 @@ class RemovalCheck:
         self.wait("removal media fault", self.pcm, removed, start, self.operator_timeout)
         ended = self.wait("removal shutdown", self.pcm, lambda p: removed(p) and p.shutdown == 1,
                           time.monotonic())
-        self.mirror("No Card with Retry", no_card, previous=first.revision)
+        self.mirror("Folders shows No Card", no_card, previous=first.revision)
         absent = self.card()
         require(absent.absent, "Keep the card out until reinsertion is requested")
         log("card absent", **asdict(absent))
@@ -191,7 +193,7 @@ class RemovalCheck:
         print("Reinsert the same microSD card now.", file=sys.stderr, flush=True)
         self.wait("card reinserted", self.card, lambda card: not card.absent, time.monotonic(),
                   self.operator_timeout)
-        retry_frame = self.mirror("Retry after reinsertion", no_card)
+        retry_frame = self.mirror("Folders before mount retry", no_card)
         retry = self.send("retry mount", "play")
         ready = self.mirror("card ready", card_ready, retry, retry_frame.revision)
         mounted = self.card()

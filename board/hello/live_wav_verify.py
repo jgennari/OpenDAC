@@ -1,4 +1,4 @@
-"""Replay Music Play and early Back in a linked 64 KiB Thumb menu.
+"""Replay Music Play and early Back in a linked Thumb menu.
 
 Usage: python -B board/hello/live_wav_verify.py path/to/unified-menu.elf
 Requires pyelftools and Unicorn. SD, DAC, GPIO, I²S and USB are modeled in memory.
@@ -17,11 +17,13 @@ from unicorn import UC_HOOK_BLOCK, UC_MEM_READ
 import live_amp_verify as amp
 from live_rx_verify import AUDIO_MMIO, DAC_ID
 from live_sd_verify import (
-    FAT_LBA, MASKED_REGS, ROOT_LBA, WAV_LBA, SdBoard, fixture, wait_frame,
+    FAT_LBA, MASKED_REGS, ROOT_LBA, WAV_LBA, SdBoard, fixture, open_sd_folders, wait_frame,
+    wait_player_home,
 )
 from live_tools_verify import ToolRegisters
-from live_verify import CNAK, DOEPCTL0, DOEPTSIZ0, EPENA, Live, PAGE, TOP, load_image
-from phase5_verify import Frame
+from live_verify import (
+    CNAK, DOEPCTL0, DOEPTSIZ0, EPENA, FLAC_PROFILES, Live, PAGE, PLAYER_PROFILE, TOP, load_image,
+)
 from tx_verify import FIFO, I2S, TXDR
 from wake_verify import CODEC_MUX, UC_ARM_REG_PC, check
 
@@ -100,8 +102,15 @@ class WavBoard(SdBoard):
 
     def wait(self, condition, description, *, steps=2000, instructions=1024):
         def ready():
-            if self.playback is not None and not self.playback.done:
-                self.playback.end_slice(self.entry & ~1)
+            if self.playback is not None:
+                if not self.playback.done:
+                    self.playback.end_slice(self.entry & ~1)
+                elif self.rx_hook is not None:
+                    self.playback.finish()
+                    # Deleting a block hook invalidates translations. Wait
+                    # until Unicorn has completed the final GPIO read.
+                    self.cpu.hook_del(self.rx_hook)
+                    self.rx_hook = None
             return condition()
 
         super().wait(ready, description, steps=steps, instructions=instructions)
@@ -122,9 +131,6 @@ class WavBoard(SdBoard):
         if (model is not None and not model.done and not sd_write
                 and (address in AUDIO_MMIO or I2S <= address < I2S + PAGE)):
             model.access(cpu, kind, address, size, value, user)
-            if model.done:
-                model.finish()
-                cpu.hook_del(self.rx_hook)
             return
         super().access(cpu, kind, address, size, value, user)
 
@@ -193,20 +199,17 @@ def verify_report_order(board):
         check(reply[:4] == b"\x01\x81" + sequence, "pipelined SET_REPORT reply sequence")
 
 
-def verify(image):
+def verify(image, *, grouped=False):
     board = WavBoard(image)
     board.wait(lambda: board.menu_started, "muted boot", steps=1, instructions=16_000_000)
     board.enumerate()
     board.wait(lambda: board.panel.acks_read == 1, "OLED startup")
     live = Live(board, dac_id=DAC_ID, audio=True)
-    wait_frame(live, "Home with Music selected", Frame.home)
+    wait_player_home(live, grouped=grouped)
     check(not board.sd.commands and not board.sd.clock_updates,
-          "SD initialized before entering Music")
+          "SD initialized before opening the library")
 
-    live.input(SELECT)
-    wait_frame(live, "mounted Music with Folders selected",
-               lambda frame: frame.library("FOLDERS") and frame.text(2, 25, "CARD READY"))
-    live.input(SELECT)
+    open_sd_folders(live)
 
     def track_row(frame):
         return frame.library("TEST") and frame.text(2, 25, "WAV")
@@ -232,21 +235,23 @@ def verify(image):
     check(any(lba >= WAV_LBA for lba in reads), "Play did not read WAV data sectors")
     check(not board.sd.fifo and not board.sd.raw, "incomplete SD transfer after Back")
     revision = wait_frame(live, "TEST.WAV in Folders after Back", track_row)
-    live.diagnostics(False, revision, 4)
+    live.diagnostics(False, revision, 5)
     check(not board.reset_writes, "unexpected Loader or reset request")
     watermark = len(board.cpu.mem_read(TOP - PAGE, PAGE).lstrip(b"\xa5"))
     used = max(TOP - board.lowest_sp, watermark)
     check(0 < used < PAGE, f"stack exhausted or watermark missing: {used}/{PAGE}")
-    print(f"WAV: Music → Folders → Play → Back, {frames}/{WAV_FRAMES} PCM frames, "
+    print(f"WAV: Library → Folders → Play → Back, {frames}/{WAV_FRAMES} PCM frames, "
           f"{len(reads)} CMD17 reads after Play, stack={used}/{PAGE} bytes", flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("elf", type=Path, help="linked 64 KiB unified Thumb menu ELF")
+    parser.add_argument("elf", type=Path, help="linked unified Thumb menu ELF")
+    parser.add_argument("--profile", choices=("menu64", *FLAC_PROFILES), default="menu64")
     args = parser.parse_args()
     try:
-        verify(load_image(args.elf, profile="menu64"))
+        image = load_image(args.elf, profile=args.profile)
+        verify(image, grouped=args.profile == PLAYER_PROFILE)
     except (ELFError, OSError, ValueError) as error:
         raise SystemExit(f"verification failed: {error}") from error
 

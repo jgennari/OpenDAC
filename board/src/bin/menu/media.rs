@@ -57,6 +57,8 @@ struct Bus {
     last: u32,
     ticks: u32,
     us: u32,
+    #[cfg(feature = "live-flac")]
+    last_pump: u32,
 }
 impl Registers for Bus {
     fn read32(&mut self, address: u32) -> u32 {
@@ -72,6 +74,25 @@ impl Registers for Bus {
     }
     fn now_us(&mut self) -> u32 {
         self.polls = self.polls.wrapping_add(1);
+        #[cfg(feature = "live-flac")]
+        let value = self.read32(0xe000_e018);
+        #[cfg(feature = "live-flac")]
+        {
+            // Check the audio deadline on every SD poll, sharing the
+            // SysTick read with the controller timeout clock.
+            let due = (self.last_pump.wrapping_sub(value) & 0xffffff) >= 24 * 48;
+            if due || self.polls & 3 == 0 {
+                let mut pcm = self.pcm.borrow_mut();
+                if due || pcm.capacity() == CAP {
+                    pcm.pump();
+                    self.last_pump = value;
+                }
+                if self.polls & 15 == 0 {
+                    pcm.usb.progress();
+                }
+            }
+        }
+        #[cfg(not(feature = "live-flac"))]
         if self.polls & 3 == 0 {
             let mut pcm = self.pcm.borrow_mut();
             pcm.pump();
@@ -79,6 +100,7 @@ impl Registers for Bus {
                 pcm.usb.progress();
             }
         }
+        #[cfg(not(feature = "live-flac"))]
         let value = self.read32(0xe000_e018);
         self.ticks += self.last.wrapping_sub(value) & 0xffffff;
         self.last = value;
@@ -128,8 +150,18 @@ struct Track {
     header: Header,
     range: Option<PcmRange>,
     offset: u64,
+    #[cfg(feature = "live-flac")]
+    format_checked: bool,
+    #[cfg(feature = "live-flac")]
+    flac: Option<echolab_board::flac::Decoder>,
+    #[cfg(feature = "live-flac")]
+    flac_ready: bool,
+    #[cfg(feature = "live-player")]
+    mp3: Option<echolab_board::mp3::Decoder>,
 }
 struct Media {
+    #[cfg(feature = "live-flac")]
+    arena: FlacArena,
     track: Option<Track>,
     queue: Queue,
     stage: [u8; 512],
@@ -259,7 +291,13 @@ impl Slot {
                 macro_rules! fields {
                     ($name:ident,$($field:ident),+)=>{let _=|$name{$($field:_),+}:$name|{};};
                 }
+                #[cfg(not(feature = "live-flac"))]
                 fields!(Media, track, queue, stage, pcm, volume, player);
+                #[cfg(feature = "live-flac")]
+                {
+                    fields!(Media, arena, track, queue, stage, pcm, volume, player);
+                    (&raw mut (*ptr).arena).write(FlacArena::EMPTY);
+                }
                 fields!(
                     Folders,
                     origin,
@@ -333,6 +371,8 @@ impl Slot {
             last: 0,
             ticks: 0,
             us: 0,
+            #[cfg(feature = "live-flac")]
+            last_pump: 0,
         });
         host.prepare()
             .inspect_err(|_| self.metrics[3] = host.registers().command)?;
@@ -425,6 +465,14 @@ impl Slot {
                             header: Header::new(),
                             range: None,
                             offset: 0,
+                            #[cfg(feature = "live-flac")]
+                            format_checked: false,
+                            #[cfg(feature = "live-flac")]
+                            flac: None,
+                            #[cfg(feature = "live-flac")]
+                            flac_ready: false,
+                            #[cfg(feature = "live-player")]
+                            mp3: None,
                         });
                     if m.track.is_none() {
                         ui.music_status(Transport::Failed);
@@ -475,6 +523,35 @@ impl Media {
     fn fill(&mut self) -> Result<(), ()> {
         let v = self.volume.as_mut().ok_or(())?;
         let t = self.track.as_mut().ok_or(())?;
+        #[cfg(feature = "live-flac")]
+        if !t.format_checked {
+            let FileStep::Read(n) = v
+                .poll_file(&mut t.file, 0, &mut self.stage[..42])
+                .map_err(|_| ())?
+            else {
+                return Ok(());
+            };
+            t.format_checked = true;
+            if self.stage[..n].starts_with(b"fLaC") {
+                let info = echolab_board::flac::StreamInfo::parse(&self.stage[..n]).ok_or(())?;
+                t.flac = Some(echolab_board::flac::Decoder::new(info));
+            }
+            #[cfg(feature = "live-player")]
+            if t.flac.is_none()
+                && let Some(start) =
+                    echolab_board::mp3::audio_start(&self.stage[..n], t.file.byte_len() as u32)
+            {
+                t.mp3 = Some(echolab_board::mp3::Decoder::new(start));
+            }
+        }
+        #[cfg(feature = "live-flac")]
+        if t.flac.is_some() {
+            return fill_flac(&mut self.arena, v, t, &mut self.stage, self.pcm);
+        }
+        #[cfg(feature = "live-player")]
+        if let Some(decoder) = &mut t.mp3 {
+            return mp3::fill(&mut self.arena, v, &mut t.file, decoder, self.pcm);
+        }
         if t.range.is_none() {
             t.range = t
                 .header
@@ -512,23 +589,232 @@ impl Media {
         Ok(())
     }
 }
+#[cfg(feature = "live-flac")]
+unsafe extern "C" {
+    static mut __flac_frame: u32;
+    static __flac_ring: u32;
+    static mut __flac_fat: u32;
+    static __flac_end: u32;
+}
+
+#[cfg(feature = "live-flac")]
+struct FlacArena {
+    words: usize,
+    checking: bool,
+    failed: bool,
+}
+
+#[cfg(feature = "live-flac")]
+impl FlacArena {
+    const EMPTY: Self = Self {
+        words: 0,
+        checking: false,
+        failed: false,
+    };
+
+    // Run on the first compressed track start, in foreground slices. Distinct patterns
+    // across the entire allocation detect readable aliases between banks.
+    // The native bench profile requires exclusive CPU ownership at handoff.
+    #[inline(never)]
+    fn poll(&mut self) -> Result<bool, ()> {
+        const FRAME: usize = size_of::<echolab_board::flac::Workspace>();
+        const RING: usize = super::pcm::COMPRESSED_CAP;
+        const FAT: usize = 2 * 1024;
+        const WORDS: usize = (FRAME + RING + FAT) / 4;
+        const _: () = assert!(
+            FRAME == 37 * 1024
+                && RING == 32 * 1024
+                && size_of::<fat::FatLinkCache>() <= FAT
+                && align_of::<fat::FatLinkCache>() <= 32
+        );
+        let base = &raw mut __flac_frame;
+        let ring = &raw const __flac_ring;
+        let fat = &raw mut __flac_fat;
+        let limit = &raw const __flac_end;
+        if self.failed
+            || base.addr().checked_add(FRAME) != Some(ring.addr())
+            || ring.addr().checked_add(RING) != Some(fat.addr())
+            || fat.addr().checked_add(FAT) != Some(limit.addr())
+        {
+            return Err(());
+        }
+        if self.words == WORDS {
+            return Ok(true);
+        }
+        let end = (self.words + 128).min(WORDS);
+        for i in self.words..end {
+            let pattern = 0x6c61_4300 ^ i as u32;
+            // SAFETY: raw accesses to the linker-owned, checked allocation.
+            // No typed reference exists until all words have been initialized.
+            unsafe {
+                let word = base.wrapping_add(i);
+                if self.checking {
+                    if word.read_volatile() != pattern {
+                        self.failed = true;
+                        return Err(());
+                    }
+                    word.write_volatile(0);
+                } else {
+                    word.write_volatile(pattern);
+                }
+            }
+        }
+        self.words = end;
+        if !self.checking && end == WORDS {
+            self.checking = true;
+            self.words = 0;
+        }
+        Ok(self.words == WORDS)
+    }
+}
+
+#[cfg(feature = "live-flac")]
+#[inline(never)]
+fn fill_flac(
+    arena: &mut FlacArena,
+    volume: &mut Volume,
+    track: &mut Track,
+    stage: &mut [u8; 512],
+    pcm: Shared,
+) -> Result<(), ()> {
+    if !arena.poll()? {
+        return Ok(());
+    }
+    let Track {
+        file,
+        flac,
+        flac_ready: ready,
+        offset: filled,
+        ..
+    } = track;
+    let decoder = flac.as_mut().ok_or(())?;
+    let fat = (&raw mut __flac_fat).cast::<fat::FatLinkCache>();
+    // SAFETY: the initialized, separate linker allocation holds integers
+    // and bytes. The cache is reachable only by this foreground caller.
+    let fat = unsafe { &mut *fat };
+    if pcm.borrow().capacity() == CAP {
+        fat.clear();
+        pcm.borrow_mut().enable_compressed();
+    }
+    let size = file.byte_len() as u32;
+    if !*ready {
+        let i = *filled as usize;
+        let offset = u64::from(decoder.offset()) + *filled;
+        if let FileStep::Read(n) = volume
+            .poll_file_cached(file, offset, &mut stage[i..4], fat)
+            .map_err(|_| ())?
+        {
+            if n == 0 {
+                return Err(());
+            }
+            *filled += n as u64;
+            if *filled == 4 {
+                *ready = decoder
+                    .advance_metadata(stage.first_chunk().unwrap(), size)
+                    .map_err(|_| ())?;
+                *filled = 0;
+            }
+        }
+        return Ok(());
+    }
+    let p = pcm.borrow();
+    if p.end || !decoder.needs_frame() && p.capacity() - p.len < 512 {
+        return Ok(());
+    }
+    drop(p);
+    let frame = (&raw mut __flac_frame).cast::<echolab_board::flac::Workspace>();
+    // SAFETY: FlacArena proved and initialized the linker allocation. Only
+    // this foreground function accesses the workspace as a typed object.
+    let work = unsafe { &mut *frame };
+    pcm.borrow_mut().service_refill()?;
+    // Run bounded decode slices and at most one file poll per visit.
+    // Yield after the file poll when EP0 has work for the outer loop.
+    let mut polled = false;
+    for _ in 0..24 {
+        if !decoder.needs_frame() {
+            break;
+        }
+        let mut deferred = false;
+        let mut read_this_step = false;
+        decoder
+            .step(work, size, |offset, dst| {
+                if polled {
+                    deferred = true;
+                    return Ok(0);
+                }
+                polled = true;
+                read_this_step = true;
+                pcm.borrow_mut()
+                    .service_refill()
+                    .map_err(|_| echolab_board::flac::Invalid)?;
+                match volume
+                    .poll_file_cached(file, u64::from(offset), dst, fat)
+                    .map_err(|_| echolab_board::flac::Invalid)?
+                {
+                    FileStep::Pending => Ok(0),
+                    FileStep::Read(0) => Err(echolab_board::flac::Invalid),
+                    FileStep::Read(n) => Ok(n),
+                }
+            })
+            .map_err(|_| ())?;
+        let mut p = pcm.borrow_mut();
+        p.service_refill()?;
+        if deferred || read_this_step && p.usb.control_pending() {
+            return Ok(());
+        }
+    }
+    if decoder.needs_frame() {
+        return Ok(());
+    }
+    let mut p = pcm.borrow_mut();
+    // Keep the existing sector-sized refill budget, feeding I²S between
+    // short resampling slices even when no SD access is needed.
+    for chunk in stage.chunks_exact_mut(64) {
+        let n = decoder.output(work, chunk);
+        p.publish(&chunk[..n]);
+        p.end = decoder.finished();
+        p.service_refill()?;
+        if n < chunk.len() {
+            break;
+        }
+    }
+    Ok(())
+}
+
 impl Slot {
     pub fn prepared(&mut self, ui: &mut Ui, now: u64) -> Option<Shared> {
         if self.running || now < self.start_at || ui.transport() != Some(Transport::Playing) {
             return None;
         }
         let m = self.media.as_mut()?;
-        let range = m.track.as_ref()?.range?;
+        let track = m.track.as_ref()?;
+        #[cfg(feature = "live-flac")]
+        let frames = if let Some(decoder) = &track.flac {
+            decoder.info.output_frames()
+        } else {
+            track.range.map_or(0, |range| range.frames)
+        };
+        #[cfg(feature = "live-player")]
+        let frames = track
+            .mp3
+            .as_ref()
+            .and_then(echolab_board::mp3::Decoder::duration)
+            .unwrap_or(frames);
+        #[cfg(not(feature = "live-flac"))]
+        let frames = track.range?.frames;
         let p = m.pcm.borrow();
         if p.end && p.len == 0 {
             ui.music_status(Transport::Failed);
             m.track = None;
             return None;
         }
-        if !p.end && p.len <= CAP - 512 {
+        if !p.end && p.len <= p.capacity() - 512 {
             return None;
         }
-        self.stats[1] = range.frames;
+        if frames == 0 {
+            return None;
+        }
+        self.stats[1] = frames;
         Some(m.pcm)
     }
     #[inline(never)]
@@ -552,14 +838,29 @@ impl Slot {
         }
         // Leave an in-flight EP0 handshake uninterrupted. A disconnected
         // or stalled host cannot starve the queue: resume at 21 ms reserve.
-        let limit = if usb.control_pending() {
-            CAP / 2
-        } else {
-            CAP - 512
-        };
-        let (len, end, paused) = {
+        let (len, end, paused, cap) = {
             let p = m.pcm.borrow();
-            (p.len, p.end, p.paused)
+            (p.len, p.end, p.paused, p.capacity())
+        };
+        let control_pending = usb.control_pending();
+        let limit = if control_pending { cap / 2 } else { cap - 512 };
+        #[cfg(feature = "live-flac")]
+        let limit = {
+            if cap != CAP && control_pending {
+                // A decoded frame may take many visits to finish. Defer for
+                // EP0 only while the larger ring still holds 128 ms.
+                cap * 3 / 4
+            } else if !control_pending
+                && let Some(track) = &m.track
+                && track
+                    .flac
+                    .as_ref()
+                    .is_some_and(echolab_board::flac::Decoder::needs_frame)
+            {
+                cap
+            } else {
+                limit
+            }
         };
         if len <= limit && !end {
             let start = ticks();
@@ -568,12 +869,12 @@ impl Slot {
             core::mem::swap(usb, &mut m.pcm.borrow_mut().usb);
             let result = m.fill();
             core::mem::swap(usb, &mut m.pcm.borrow_mut().usb);
-            if result.is_err() {
+            if result.is_err() || m.pcm.borrow().error != 0 {
                 self.stats[3] = 2;
                 return false;
             }
             self.stats[4] = self.stats[4].max((start.wrapping_sub(ticks()) & 0xffffff) / 48);
-        } else if !usb.control_pending() && (len > CAP - 512 || paused) {
+        } else if !control_pending && (len > cap - 512 || paused) {
             // A directory step costs at most one sector read or FAT link. Use
             // the same PCM/EP0 polling service as refill and keep a full reserve.
             core::mem::swap(usb, &mut m.pcm.borrow_mut().usb);
@@ -608,3 +909,7 @@ impl Slot {
         }
     }
 }
+
+#[cfg(feature = "live-player")]
+#[path = "mp3.rs"]
+mod mp3;

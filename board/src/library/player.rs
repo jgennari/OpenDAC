@@ -72,10 +72,30 @@ impl Source {
     }
 }
 
-fn visible_entry(entry: Entry) -> bool {
-    (entry.is_dir() || playable(entry))
-        && entry.attributes & 6 == 0
-        && !entry.long_name().is_some_and(|s| s.starts_with('.'))
+fn visible_entry(entry: Entry, flac: bool) -> bool {
+    let music = entry.is_dir() || playable(entry) || flac && flac_entry(entry);
+    #[cfg(feature = "live-player")]
+    let music = music || flac && mp3_entry(entry);
+    music && entry.attributes & 6 == 0 && !entry.long_name().is_some_and(|s| s.starts_with('.'))
+}
+
+fn flac_entry(entry: Entry) -> bool {
+    !entry.is_dir()
+        && (&entry.name.as_bytes()[8..] == b"FLA"
+            || entry.long_name().is_some_and(|name| {
+                name.rsplit_once('.')
+                    .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("flac"))
+            }))
+}
+
+#[cfg(feature = "live-player")]
+fn mp3_entry(entry: Entry) -> bool {
+    !entry.is_dir()
+        && (&entry.name.as_bytes()[8..] == b"MP3"
+            || entry.long_name().is_some_and(|name| {
+                name.rsplit_once('.')
+                    .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("mp3"))
+            }))
 }
 
 fn playable(entry: Entry) -> bool {
@@ -196,6 +216,7 @@ impl Folder {
         &mut self,
         volume: &mut OwnedFat32<D>,
         work: &mut DirectoryWork,
+        flac: bool,
     ) -> Result<bool, fat::Error<D::Error>> {
         if self.end || self.next.is_some() || !matches!(self.status, Directory::Loaded { .. }) {
             return Ok(false);
@@ -209,7 +230,7 @@ impl Folder {
             return Ok(false);
         };
         match volume.poll_dir(cursor)? {
-            DirectoryStep::Entry(entry) if visible_entry(entry) => {
+            DirectoryStep::Entry(entry) if visible_entry(entry, flac) => {
                 if self.skip > 0 {
                     self.skip -= 1;
                 } else if self.len == PAGE_ENTRIES {
@@ -1185,7 +1206,7 @@ impl Player {
         let folder_work = matches!(self.location, Location::Folder | Location::Root)
             && self.folder.status != Directory::TooLarge;
         match if folder_work {
-            self.folder.poll(volume, &mut self.directory)
+            self.folder.poll(volume, &mut self.directory, false)
         } else {
             Ok(false)
         } {

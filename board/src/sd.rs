@@ -122,6 +122,19 @@ pub trait Host {
     fn poll_response(&mut self) -> Result<Poll<Response>, Error>;
     /// Drain even the tail below the receive watermark before reporting Complete.
     fn poll_data(&mut self) -> Result<Poll<Data>, Error>;
+    /// Drain available words into the unpublished sector. Ready(0) marks
+    /// completion and a positive count is the number of bytes copied.
+    #[cfg(feature = "live-flac")]
+    fn poll_data_into(&mut self, out: &mut [u8]) -> Result<Poll<usize>, Error> {
+        match self.poll_data()? {
+            Poll::Pending => Ok(Poll::Pending),
+            Poll::Ready(Data::Complete) => Ok(Poll::Ready(0)),
+            Poll::Ready(Data::Word(word)) => {
+                *out.first_chunk_mut::<4>().ok_or(Error::BadLength)? = word.to_le_bytes();
+                Ok(Poll::Ready(4))
+            }
+        }
+    }
     /// Apply host-side transfer settings after the card enters transfer state.
     fn finish_init(&mut self) -> Result<(), Error> {
         Ok(())
@@ -145,6 +158,10 @@ impl<H: Host + ?Sized> Host for &mut H {
     }
     fn poll_data(&mut self) -> Result<Poll<Data>, Error> {
         (**self).poll_data()
+    }
+    #[cfg(feature = "live-flac")]
+    fn poll_data_into(&mut self, out: &mut [u8]) -> Result<Poll<usize>, Error> {
+        (**self).poll_data_into(out)
     }
     fn finish_init(&mut self) -> Result<(), Error> {
         (**self).finish_init()
@@ -221,7 +238,7 @@ impl<H: Host> OwnedCard<H> {
     fn wait<T>(
         &mut self,
         phase: Phase,
-        poll: fn(&mut H) -> Result<Poll<T>, Error>,
+        mut poll: impl FnMut(&mut H) -> Result<Poll<T>, Error>,
     ) -> Result<T, Error> {
         for _ in 0..self.polls {
             self.ensure_present()?;
@@ -313,14 +330,36 @@ impl<H: Host> OwnedCard<H> {
     fn receive(&mut self, lba: u32, out: &mut [u8; 512]) -> Result<(), Error> {
         self.r1(Command::Read(lba))?;
         let mut sector = [0; 512];
-        for bytes in sector.chunks_exact_mut(4) {
-            let Data::Word(word) = self.wait(Phase::Data, H::poll_data)? else {
-                return Err(Error::BadLength);
-            };
-            bytes.copy_from_slice(&word.to_le_bytes());
+        #[cfg(feature = "live-flac")]
+        {
+            let mut filled = 0;
+            loop {
+                let n = self.wait(Phase::Data, |host| {
+                    host.poll_data_into(&mut sector[filled..])
+                })?;
+                if n == 0 {
+                    if filled != sector.len() {
+                        return Err(Error::BadLength);
+                    }
+                    break;
+                }
+                if n > sector.len() - filled || n % 4 != 0 {
+                    return Err(Error::BadLength);
+                }
+                filled += n;
+            }
         }
-        if self.wait(Phase::Data, H::poll_data)? != Data::Complete {
-            return Err(Error::BadLength);
+        #[cfg(not(feature = "live-flac"))]
+        {
+            for bytes in sector.chunks_exact_mut(4) {
+                let Data::Word(word) = self.wait(Phase::Data, H::poll_data)? else {
+                    return Err(Error::BadLength);
+                };
+                bytes.copy_from_slice(&word.to_le_bytes());
+            }
+            if self.wait(Phase::Data, H::poll_data)? != Data::Complete {
+                return Err(Error::BadLength);
+            }
         }
         *out = sector;
         Ok(())

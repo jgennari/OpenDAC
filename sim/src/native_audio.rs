@@ -151,6 +151,29 @@ pub struct DesktopSound {
 }
 
 impl DesktopSound {
+    #[doc(hidden)]
+    pub fn open_pcm(mut render: impl FnMut(&mut Block) + Send + 'static) -> Result<Self, String> {
+        let mut resampler = Resampler::default();
+        let mut block = [[0; 2]; FRAMES];
+        let mut position = FRAMES;
+        let output = Output::open(move |rate, _| {
+            resampler.frame(SAMPLE_RATE, rate, || {
+                if position == FRAMES {
+                    render(&mut block);
+                    position = 0;
+                }
+                let frame = block[position];
+                position += 1;
+                Some(frame.map(normalized))
+            })
+        })?;
+        Ok(Self {
+            output,
+            hz: Arc::new(AtomicU32::new(0)),
+            stop: Arc::new(AtomicBool::new(false)),
+        })
+    }
+
     pub fn open(signal: Signal) -> Result<Self, String> {
         let mut stream = Stream::new(signal)?;
         let hz = Arc::new(AtomicU32::new(stream.frequency()));
@@ -198,6 +221,9 @@ impl DesktopSound {
 pub(crate) struct MusicPlayback {
     output: Output,
     gain: Arc<AtomicU32>,
+    source_position: Arc<AtomicU32>,
+    source_frames: u32,
+    sample_rate: u32,
 }
 
 impl std::fmt::Debug for MusicPlayback {
@@ -213,6 +239,9 @@ impl MusicPlayback {
         // PreparedMusic supplies a validated PCM WAV with a fixed-size header.
         let channels = usize::from(u16::from_le_bytes(wav[22..24].try_into().unwrap()));
         let sample_rate = u32::from_le_bytes(wav[24..28].try_into().unwrap());
+        let source_frames = ((wav.len() - HEADER_BYTES) / (channels * 2)) as u32;
+        let source_position = Arc::new(AtomicU32::new(0));
+        let consumed = source_position.clone();
         let mut position = HEADER_BYTES;
         let mut resampler = Resampler::default();
         let mut level = 0.0;
@@ -225,6 +254,7 @@ impl MusicPlayback {
             let frame = resampler.frame(sample_rate, rate, || {
                 let bytes = wav.get(position..position + channels * 2)?;
                 position += bytes.len();
+                consumed.store(((position - HEADER_BYTES) / (channels * 2)) as u32, Relaxed);
                 let left = normalized(i16::from_le_bytes([bytes[0], bytes[1]]));
                 let right = if channels == 2 {
                     normalized(i16::from_le_bytes([bytes[2], bytes[3]]))
@@ -238,7 +268,13 @@ impl MusicPlayback {
             level += (target - level).clamp(-step, step);
             Some(frame.map(|sample| sample * level))
         })?;
-        Ok(Self { output, gain })
+        Ok(Self {
+            output,
+            gain,
+            source_position,
+            source_frames,
+            sample_rate,
+        })
     }
 
     pub(crate) fn pause(&mut self) -> Result<bool, String> {
@@ -260,6 +296,14 @@ impl MusicPlayback {
 
     pub(crate) fn running(&self) -> Result<bool, String> {
         Ok(self.output.status.active()? && !self.output.status.paused.load(Relaxed))
+    }
+
+    pub(crate) fn progress(&self) -> (u32, u32) {
+        let ms = |frames| (u64::from(frames) * 1000 / u64::from(self.sample_rate)) as u32;
+        (
+            ms(self.source_position.load(Relaxed)),
+            ms(self.source_frames),
+        )
     }
 
     pub(crate) fn set_volume(&mut self, gain: f32) {

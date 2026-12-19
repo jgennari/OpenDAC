@@ -27,7 +27,9 @@ from unicorn.arm_const import (
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 from hello.verify import DATA, DIR, IMAGE, INPUT, MUX, PAGE, TOP, VTOR, Registers, check
-from image.nano import elf_rx
+from image.nano import PLAYER_PROFILE, elf_rx
+
+FLAC_PROFILES = ("menu96-flac", PLAYER_PROFILE)
 
 USB = 0x60080000
 GOTGCTL, GRSTCTL, GINTSTS = 0x000, 0x010, 0x014

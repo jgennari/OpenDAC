@@ -224,6 +224,7 @@ fn startup_cost_is_independent_of_unrelated_entries_and_stop_does_no_io() {
         let mut volume = Fat32::mount(&mut disk).unwrap();
         assert_eq!(player.mount(&volume, &mut ui), Service::Flush);
         assert_eq!(reads.get(), 1);
+        input(&mut player, &mut volume, &mut ui, Event::Select);
         assert_eq!(
             input(&mut player, &mut volume, &mut ui, Event::Select),
             Service::Idle
@@ -288,6 +289,7 @@ fn pages_beyond_64_and_folders_survive_catalog_capacity() {
     let mut player = Player::EMPTY;
     let mut ui = Ui::standalone();
     player.mount(&volume, &mut ui);
+    input(&mut player, &mut volume, &mut ui, Event::Select);
     input(&mut player, &mut volume, &mut ui, Event::Select);
     for page in 0..10u16 {
         // When the catalog has used the shared cursor, the folder resumes
@@ -365,7 +367,7 @@ fn metadata_order_alias_browsing_pause_skip_and_automatic_advance() {
         reads.get()
     );
 
-    input(&mut player, &mut volume, &mut ui, Event::Rotate(1));
+    input(&mut player, &mut volume, &mut ui, Event::Rotate(2));
     input(&mut player, &mut volume, &mut ui, Event::Select);
     assert_eq!(player.title(&ui), "Compilation");
     input(&mut player, &mut volume, &mut ui, Event::Select);
@@ -496,6 +498,7 @@ fn sustained_fragmented_stream_with_objective_four_buffers() {
     let mut ui = Ui::standalone();
     player.mount(&volume, &mut ui);
     input(&mut player, &mut volume, &mut ui, Event::Select);
+    input(&mut player, &mut volume, &mut ui, Event::Select);
     player.poll_background(&mut volume, &mut ui).unwrap();
     input(&mut player, &mut volume, &mut ui, Event::Select);
     prime(&mut player, &mut volume, &mut ui, &reads);
@@ -560,6 +563,7 @@ fn fault_discards_partial_pcm_and_remount_discards_cached_entries() {
         let mut volume = Fat32::mount(&mut disk).unwrap();
         player.mount(&volume, &mut ui);
         input(&mut player, &mut volume, &mut ui, Event::Select);
+        input(&mut player, &mut volume, &mut ui, Event::Select);
         player.poll_background(&mut volume, &mut ui).unwrap();
         input(&mut player, &mut volume, &mut ui, Event::Play);
         prime(&mut player, &mut volume, &mut ui, &reads);
@@ -585,6 +589,7 @@ fn fault_discards_partial_pcm_and_remount_discards_cached_entries() {
     let mut volume = Fat32::mount(&mut replacement).unwrap();
     player.mount(&volume, &mut ui);
     input(&mut player, &mut volume, &mut ui, Event::Select);
+    input(&mut player, &mut volume, &mut ui, Event::Select);
     player.poll_background(&mut volume, &mut ui).unwrap();
     assert_eq!(player.title(&ui), "NEW.WAV");
     removed.set(true);
@@ -604,6 +609,7 @@ fn cached_folder_cursor_identity_and_volume_survive_browsing() {
     let mut player = Player::EMPTY;
     let mut ui = Ui::standalone();
     player.mount(&volume, &mut ui);
+    input(&mut player, &mut volume, &mut ui, Event::Select);
     input(&mut player, &mut volume, &mut ui, Event::Select);
     player.poll_background(&mut volume, &mut ui).unwrap();
     assert_eq!(player.title(&ui), "ONE.WAV");
@@ -655,6 +661,7 @@ fn deep_requested_folder_and_catalog_resume_without_rereading_audio() {
     let mut ui = Ui::standalone();
     let start = Instant::now();
     player.mount(&volume, &mut ui);
+    input(&mut player, &mut volume, &mut ui, Event::Select);
     for _ in 0..9 {
         input(&mut player, &mut volume, &mut ui, Event::Select);
         player.poll_background(&mut volume, &mut ui).unwrap();
@@ -715,13 +722,15 @@ fn production_catalog_resumes_after_folder_priority_and_reuses_nested_tracks() {
     let running = player.progress();
     assert!(running.folders > 1 && !running.complete);
     player.input(&mut ui, Event::Select);
+    player.input(&mut ui, Event::Select);
     for _ in 0..PAGE_ENTRIES {
         poll(&mut player, &mut ui);
         assert_eq!(player.progress(), running);
     }
     assert_eq!(player.title(&ui), "DIR0");
     player.input(&mut ui, Event::Back);
-    player.input(&mut ui, Event::Rotate(1));
+    player.input(&mut ui, Event::Back);
+    player.input(&mut ui, Event::Rotate(2));
     player.input(&mut ui, Event::Select);
     for _ in 0..100 {
         poll(&mut player, &mut ui);
@@ -744,7 +753,7 @@ fn production_catalog_resumes_after_folder_priority_and_reuses_nested_tracks() {
     for _ in 0..3 {
         player.input(&mut ui, Event::Back);
     }
-    player.input(&mut ui, Event::Rotate(2));
+    player.input(&mut ui, Event::Rotate(-1));
     player.input(&mut ui, Event::Select);
     assert_eq!(player.title(&ui), "Nested");
     player.reset(&mut ui, Directory::Missing);

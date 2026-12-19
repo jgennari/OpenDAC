@@ -35,10 +35,14 @@ fn live_tone_commands_reject_extra_arguments_before_opening_hid() {
 fn headless_export_and_legacy_play_are_equivalent() {
     let dir = std::env::temp_dir().join(format!("echolab-test-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
-    let run = |actions: &[&str]| {
-        let output = Command::new(env!("CARGO_BIN_EXE_echolab-sim"))
-            .current_dir(&dir)
-            .args(["--diagnostics", "--oled", "frame.png"])
+    let render = |diagnostics: bool, actions: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_echolab-sim"));
+        command.current_dir(&dir);
+        if diagnostics {
+            command.arg("--diagnostics");
+        }
+        let output = command
+            .args(["--oled", "frame.png"])
             .args(actions)
             .output()
             .unwrap();
@@ -48,6 +52,7 @@ fn headless_export_and_legacy_play_are_equivalent() {
         assert!(frame.pixels().iter().any(|p| p.red() == 255));
         frame
     };
+    let run = |actions: &[&str]| render(true, actions);
 
     let home = run(&[]);
     assert_eq!(home.data(), run(&["rotate"]).data());
@@ -94,6 +99,14 @@ fn headless_export_and_legacy_play_are_equivalent() {
     assert_eq!(
         fs::read(dir.join("opendac-pink-01.wav")).unwrap(),
         fs::read(dir.join("opendac-pink-02.wav")).unwrap()
+    );
+    render(
+        false,
+        &["back", "1", "select", "3", "select", "1", "export"],
+    );
+    assert_eq!(
+        fs::read(dir.join("opendac-pink-01.wav")).unwrap(),
+        fs::read(dir.join("opendac-pink-03.wav")).unwrap()
     );
     fs::remove_dir_all(dir).unwrap();
 }
@@ -162,9 +175,17 @@ fn headless_boots_into_music_and_browsing_returns_to_the_active_track() {
     assert_ne!(startup, run(false, &["back"]));
     assert_eq!(startup, run(false, &["back", "select"]));
     assert_ne!(startup, run(true, &[]));
-    let playing = run(true, &["select", "play"]);
-    assert_ne!(playing, run(true, &["select", "play", "select"]));
-    assert_eq!(playing, run(true, &["select", "play", "select", "play"]));
-    assert_ne!(playing, run(true, &["select", "play", "1"]));
+    let categories = run(true, &[]);
+    let source = run(true, &["select"]);
+    assert_ne!(categories, source);
+    assert_eq!(categories, run(true, &["select", "back"]));
+    assert_eq!(source, run(true, &["select", "select", "back"]));
+    let playing = run(true, &["select", "select", "play"]);
+    assert_ne!(playing, run(true, &["select", "select", "play", "select"]));
+    assert_eq!(
+        playing,
+        run(true, &["select", "select", "play", "select", "play"])
+    );
+    assert_ne!(playing, run(true, &["select", "select", "play", "1"]));
     fs::remove_dir_all(dir).unwrap();
 }

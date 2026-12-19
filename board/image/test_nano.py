@@ -97,7 +97,7 @@ class SlotTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             nano.pack(rx + b"\0\0", "menu")
         for profile in nano.PROFILES:
-            if profile not in ("menu", "menu64"):
+            if profile not in nano.MENU_LIMITS:
                 with self.subTest(profile=profile), self.assertRaises(ValueError):
                     nano.pack(rx, profile)
 
@@ -124,6 +124,26 @@ class SlotTests(unittest.TestCase):
         for size in (65535, 65538):
             with self.subTest(size=size), self.assertRaisesRegex(ValueError, "invalid diagnostic size"):
                 nano.pack(rx.ljust(size, b"\0"), "menu64")
+
+    def test_flac_profile_ceiling_and_legacy_rejection(self):
+        rx = self.rx.ljust(nano.MENU96_FLAC_LIMIT, b"\0")
+        slot = nano.pack(rx, "menu96-flac")
+        self.assertEqual(nano.unpack(slot, "menu96-flac"), rx)
+        self.assertEqual(nano.layout(slot, 1), (rx, 0x1c000))
+        with self.assertRaisesRegex(ValueError, "invalid diagnostic size"):
+            nano.pack(rx + b"\0\0", "menu96-flac")
+        with self.assertRaisesRegex(ValueError, "invalid diagnostic size"):
+            nano.unpack(slot, "menu64")
+
+    def test_player_profile_ceiling_and_legacy_rejection(self):
+        rx = self.rx.ljust(152 * 1024, b"\xa5")
+        slot = nano.pack(rx, "menu152-player")
+        self.assertEqual(nano.unpack(slot, "menu152-player"), rx)
+        self.assertEqual(nano.layout(slot, 1), (rx, 0x28000))
+        with self.assertRaisesRegex(ValueError, "invalid diagnostic size"):
+            nano.pack(rx + b"\0\0", "menu152-player")
+        with self.assertRaisesRegex(ValueError, "invalid diagnostic size"):
+            nano.unpack(slot, "menu96-flac")
 
     def test_invalid_slot(self):
         for offset in (

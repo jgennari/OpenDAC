@@ -7,6 +7,9 @@ pub mod metadata;
 pub mod signal;
 pub mod ui;
 
+#[cfg(feature = "usb-menu")]
+pub use ui::{UsbMode, UsbStatus};
+
 pub const SAMPLE_RATE: u32 = 48_000;
 static QUARTER: [i16; 257] = include!(concat!(env!("OUT_DIR"), "/sine.rs"));
 

@@ -1,9 +1,11 @@
 #![deny(unsafe_code)]
+mod firmware_ui;
 mod input;
 mod library;
 mod live;
 #[cfg(target_os = "macos")]
 mod macos_window;
+mod nano_sound;
 mod panel;
 mod playback;
 mod viewport;
@@ -14,7 +16,8 @@ mod web_shell;
 use viewport::Viewport;
 
 use echolab::signal::{BENCH_DURATION_MS, Signal};
-use echolab::ui::{Event, Framebuffer, Transport, Ui};
+use echolab::ui::{Event, Framebuffer, Transport, Ui, UsbStatus};
+use firmware_ui::Firmware;
 use input::{Press, Source};
 use library::{DesktopOutput, Library, MusicOutput, Preview};
 use panel::{Control, Loader, Orientation, Panel, Target, TargetHit, target_hit};
@@ -155,9 +158,13 @@ impl<S: Sound, M: MusicOutput> Default for Instrument<S, M> {
     fn default() -> Self {
         let ui = {
             let mut ui = Ui::default();
+            ui.enable_usb();
             #[cfg(not(target_arch = "wasm32"))]
-            // Keep Sine Tone highlighted at native diagnostic startup.
-            ui.input(Event::Rotate(1));
+            {
+                // Keep Sine Tone highlighted at native diagnostic startup.
+                ui.input(Event::Rotate(1));
+                ui.input(Event::Select);
+            }
             #[cfg(target_arch = "wasm32")]
             ui.enable_music();
             ui
@@ -179,6 +186,7 @@ impl<S: Sound, M: MusicOutput> Instrument<S, M> {
     #[cfg(not(target_arch = "wasm32"))]
     fn standalone(&mut self) {
         self.ui = Ui::standalone();
+        self.ui.enable_usb();
         self.standalone = true;
     }
 
@@ -230,8 +238,13 @@ impl<S: Sound, M: MusicOutput> Instrument<S, M> {
 
     fn refresh_playback(&mut self, now: Instant) -> bool {
         let finished = self.finished();
+        let music_changed = self
+            .music
+            .as_ref()
+            .and_then(MusicOutput::progress)
+            .is_some_and(|(elapsed, duration)| self.ui.set_music_progress(elapsed, duration));
         let Some(bench) = &mut self.bench_playback else {
-            return finished;
+            return finished || music_changed;
         };
         if finished {
             self.bench_playback = None;
@@ -316,6 +329,9 @@ impl<S: Sound, M: MusicOutput> Instrument<S, M> {
         let tuning = self.ui.tunes_in_place(event);
         self.library.before_input(event, &self.ui);
         self.ui.input(event);
+        if let Some(mode) = self.ui.take_usb_request() {
+            self.ui.set_usb_status(mode, UsbStatus::DeviceOnly);
+        }
         if tuning {
             if let Player::Playing(sound) = &self.player {
                 sound.retune(self.ui.hz());
@@ -436,6 +452,9 @@ impl Desktop {
                     live.connected,
                     live.loader,
                 )
+            } else if let Some(guest) = &self.input.firmware.running {
+                self.panel
+                    .draw_live(&guest.frame, guest.steps, pressed, false, Loader::Ready)
             } else {
                 let instrument = &self.input.instrument;
                 self.panel.draw(
@@ -460,20 +479,26 @@ impl Desktop {
     }
     fn redraw(&mut self) {
         self.image = None;
-        let title = self.input.live.as_ref().map_or_else(
-            || {
-                self.input.instrument.library.host_status().map_or_else(
-                    || "OpenDAC".to_owned(),
-                    |status| format!("OpenDAC — {status}"),
-                )
-            },
-            |live| format!("OpenDAC — {}", live.status),
+        let firmware_status = self.input.firmware.status();
+        let live_status = self.input.live.as_ref().map(|live| live.status.as_str());
+        let library_status = self.input.instrument.library.host_status();
+        let status = firmware_status
+            .as_deref()
+            .or(live_status)
+            .or(library_status.as_deref());
+        let title = status.map_or_else(
+            || "OpenDAC".to_owned(),
+            |status| format!("OpenDAC — {status}"),
         );
         if self.window.title() != title {
             self.window.set_title(&title);
         }
         #[cfg(target_arch = "wasm32")]
-        web_shell::show_live_status(self.input.live.as_ref().map(|live| live.status.as_str()));
+        web_shell::show_status(
+            live_status,
+            firmware_status.as_deref(),
+            self.input.firmware.active_index(),
+        );
         self.window.request_redraw();
     }
 }
@@ -495,6 +520,7 @@ struct DesktopInput<S: Sound, M: MusicOutput = Preview> {
     modified: bool,
     instrument: Instrument<S, M>,
     live: Option<LiveSession>,
+    firmware: Firmware,
     last_tick: Instant,
     device_available: bool,
     next_device_poll: Instant,
@@ -514,6 +540,7 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
             modified: false,
             instrument: Instrument::default(),
             live: None,
+            firmware: Firmware::default(),
             last_tick: now,
             device_available: false,
             next_device_poll: now,
@@ -525,23 +552,81 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
     }
     fn enter_live(&mut self, transport: Box<dyn LiveTransport>, now: Instant) {
         self.instrument.stop();
+        self.firmware.leave();
         self.live = Some(LiveSession::new(transport, now));
         self.target_open = false;
         self.cancel_gesture();
     }
+    fn firmware_selected(&mut self) {
+        self.instrument.stop();
+        self.live = None;
+        self.target_open = false;
+        self.cancel_gesture();
+    }
+    fn return_to_simulator(&mut self, now: Instant) {
+        self.live = None;
+        self.firmware.leave();
+        self.last_tick = now;
+        self.next_device_poll = now;
+        self.target_open = false;
+        self.cancel_gesture();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn start_firmware(&mut self, images: &[PathBuf], sd: &[PathBuf], now: Instant) {
+        if !sd.is_empty() {
+            self.load_firmware_media(sd, false, now);
+        }
+        for path in images {
+            self.load_firmware_path(path, now);
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn load_firmware_path(&mut self, path: &std::path::Path, now: Instant) {
+        if !firmware_ui::local::is_image(path) {
+            self.firmware.fail(format!(
+                "{}: expected .elf, .bin, .candidate or menu",
+                path.display()
+            ));
+            return;
+        }
+        match std::fs::read(path) {
+            Ok(bytes) => {
+                let name = path.display().to_string();
+                if self.firmware.add(name, bytes, now) {
+                    self.firmware_selected();
+                }
+            }
+            Err(error) => self.firmware.fail(format!("{}: {error}", path.display())),
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn load_firmware_media(&mut self, paths: &[PathBuf], append: bool, now: Instant) {
+        let result = match firmware_ui::local::read_media(paths) {
+            Ok(media) if append => self.firmware.add_media(media, now),
+            Ok(media) => self.firmware.mount(media, now),
+            Err(error) => Err(error),
+        };
+        match result {
+            Ok(()) if self.firmware.running.is_some() => self.cancel_gesture(),
+            Ok(()) => {}
+            Err(error) => self
+                .firmware
+                .fail(format!("Could not mount virtual SD: {error}")),
+        }
+    }
     fn target(&self) -> Target {
         Target {
             live: self.live.is_some(),
-            available: self
-                .live
-                .as_ref()
-                .map_or(self.device_available, |live| live.connected),
+            available: self.live.as_ref().map_or(
+                self.firmware.running.is_none() && self.device_available,
+                |live| live.connected,
+            ),
             open: self.target_open,
         }
     }
 
     fn poll_device(&mut self, now: Instant, available: impl FnOnce() -> bool) -> bool {
-        if self.live.is_some() || now < self.next_device_poll {
+        if self.live.is_some() || self.firmware.running.is_some() || now < self.next_device_poll {
             return false;
         }
         self.next_device_poll = now + DEVICE_POLL_INTERVAL;
@@ -578,11 +663,7 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
                             self.cancel_gesture();
                             self.target_open = !was_open;
                         }
-                        TargetHit::Simulator if self.live.take().is_some() => {
-                            self.last_tick = now;
-                            self.next_device_poll = now;
-                            self.cancel_gesture();
-                        }
+                        TargetHit::Simulator => self.return_to_simulator(now),
                         TargetHit::Nano if self.device_available && self.live.is_none() => {
                             response.open_live = true;
                         }
@@ -618,6 +699,11 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
     }
     fn controls_available(&self) -> bool {
         self.live.as_ref().is_none_or(|live| live.connected)
+            && self
+                .firmware
+                .running
+                .as_ref()
+                .is_none_or(|guest| guest.deadline().is_some())
     }
     fn dispatch(&mut self, event: Event, now: Instant) {
         if let Some(live) = &mut self.live {
@@ -628,6 +714,8 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
                 live.steps = live.steps.wrapping_add(steps);
             }
             live.transport.send(event);
+        } else if let Some(guest) = &mut self.firmware.running {
+            guest.input(event);
         } else {
             self.instrument.input_at(event, now);
         }
@@ -668,6 +756,7 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
             // Stop or pause on press so a late release cannot restart playback.
             ElementState::Pressed
                 if self.live.is_none()
+                    && self.firmware.running.is_none()
                     && key == Some(Control::Play)
                     && self.instrument.state() == State::Playing =>
             {
@@ -714,6 +803,23 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
         }
         use KeyCode::*;
         let down = state == ElementState::Pressed;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(command) = input::firmware_key(key, down && !repeat && !self.modified) {
+            match command {
+                input::FirmwareKey::Latest => match firmware_ui::local::latest() {
+                    Some(path) => self.load_firmware_path(&path, now),
+                    None => self
+                        .firmware
+                        .fail("No local Nano menu build found. Drop a firmware file.".into()),
+                },
+                input::FirmwareKey::Next if self.firmware.next(now) => self.firmware_selected(),
+                input::FirmwareKey::Next => {}
+                input::FirmwareKey::Simulator => self.return_to_simulator(now),
+            }
+            response.redraw = true;
+            response.cursor = Some(self.cursor_icon());
+            return;
+        }
         if self.target_open {
             if key == Escape && down && !repeat {
                 self.target_open = false;
@@ -768,6 +874,8 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
                 self.cancel_gesture();
             }
             changed
+        } else if self.firmware.running.is_some() {
+            self.firmware.tick(now)
         } else {
             let elapsed = now.duration_since(self.last_tick).as_millis() as u64;
             self.last_tick += Duration::from_millis(elapsed);
@@ -792,6 +900,14 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
         if let Some(live) = &self.live {
             let deadline = button.into_iter().fold(live.next_poll, Instant::min);
             return ControlFlow::WaitUntil(deadline);
+        }
+        if let Some(guest) = &self.firmware.running {
+            return guest
+                .deadline()
+                .into_iter()
+                .chain(button)
+                .min()
+                .map_or(ControlFlow::Wait, ControlFlow::WaitUntil);
         }
         let screen = self
             .instrument
@@ -857,13 +973,30 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
         }
         match event {
             WindowEvent::CloseRequested => {
+                self.firmware.leave();
                 if self.live.is_none() {
                     self.instrument.stop();
                 }
                 response.exit = true;
             }
             #[cfg(not(target_arch = "wasm32"))]
-            WindowEvent::DroppedFile(folder) if self.live.is_none() => {
+            WindowEvent::DroppedFile(path) if firmware_ui::local::is_image(&path) => {
+                self.load_firmware_path(&path, now);
+                response.redraw = true;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            WindowEvent::DroppedFile(path)
+                if firmware_ui::local::is_audio(&path)
+                    || (self.firmware.running.is_some() && path.is_dir()) =>
+            {
+                let append = !path.is_dir();
+                self.load_firmware_media(&[path], append, now);
+                response.redraw = true;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            WindowEvent::DroppedFile(folder)
+                if self.live.is_none() && self.firmware.running.is_none() =>
+            {
                 self.target_open = false;
                 self.cancel_gesture();
                 self.instrument.load_music(folder);
@@ -871,6 +1004,9 @@ impl<S: Sound, M: MusicOutput> DesktopInput<S, M> {
             }
             WindowEvent::RedrawRequested => response.draw = true,
             WindowEvent::Focused(false) => {
+                if let Some(guest) = &mut self.firmware.running {
+                    guest.mute();
+                }
                 if self.live.is_none() {
                     self.instrument.stop();
                 }
@@ -966,8 +1102,17 @@ struct App {
     start_live: bool,
     #[cfg(not(target_arch = "wasm32"))]
     diagnostics: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    firmware_paths: Vec<PathBuf>,
+    #[cfg(not(target_arch = "wasm32"))]
+    sd_paths: Vec<PathBuf>,
 }
-impl ApplicationHandler for App {
+#[cfg(not(target_arch = "wasm32"))]
+type AppEvent = ();
+#[cfg(target_arch = "wasm32")]
+use web_shell::AppEvent;
+
+impl ApplicationHandler<AppEvent> for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         let d = self.desktop.get_or_insert_with(|| {
             let mut desktop = Desktop::new(el);
@@ -993,12 +1138,44 @@ impl ApplicationHandler for App {
         if let Some(folder) = self.folder.take() {
             d.input.instrument.load_music(folder);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let sd_paths = std::mem::take(&mut self.sd_paths);
+            let firmware_paths = std::mem::take(&mut self.firmware_paths);
+            d.input
+                .start_firmware(&firmware_paths, &sd_paths, Instant::now());
+        }
+        d.redraw();
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn user_event(&mut self, _: &ActiveEventLoop, command: AppEvent) {
+        let Some(d) = &mut self.desktop else { return };
+        let now = Instant::now();
+        match command {
+            AppEvent::Register(name, bytes) => {
+                d.input.firmware.register(name, bytes);
+            }
+            AppEvent::Select(index) => {
+                if d.input.firmware.select(index, now) {
+                    d.input.firmware_selected();
+                }
+            }
+            AppEvent::Mount(media) => {
+                let result = d.input.firmware.mount(media, now);
+                if result.is_ok() && d.input.firmware.running.is_some() {
+                    d.input.cancel_gesture();
+                }
+                web_shell::show_sd_result(d.input.firmware.media_count(), result);
+            }
+            AppEvent::Simulator => d.input.return_to_simulator(now),
+        }
+        d.window.set_cursor(d.input.cursor_icon());
         d.redraw();
     }
     fn exiting(&mut self, _: &ActiveEventLoop) {
-        if let Some(d) = &mut self.desktop
-            && d.input.live.take().is_none()
-        {
+        if let Some(d) = &mut self.desktop {
+            d.input.live = None;
+            d.input.firmware.leave();
             d.input.instrument.stop();
         }
     }
@@ -1018,7 +1195,7 @@ impl ApplicationHandler for App {
                     ControlFlow::Poll => ControlFlow::Poll,
                 };
             };
-            if d.input.live.is_none() {
+            if d.input.live.is_none() && d.input.firmware.running.is_none() {
                 wake_by(d.input.next_device_poll);
             }
             #[cfg(target_os = "macos")]
@@ -1072,9 +1249,11 @@ impl ApplicationHandler for App {
 fn main() {
     use winit::platform::web::EventLoopExtWebSys;
 
-    EventLoop::new()
-        .expect("browser event loop")
-        .spawn_app(App { desktop: None });
+    let event_loop = EventLoop::<AppEvent>::with_user_event()
+        .build()
+        .expect("browser event loop");
+    web_shell::install(event_loop.create_proxy());
+    event_loop.spawn_app(App { desktop: None });
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1128,11 +1307,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             folder,
             start_live,
             diagnostics,
+            firmware_paths: Vec::new(),
+            sd_paths: Vec::new(),
         })?);
     }
     let mode = mode.unwrap();
+    if mode == "--firmware" {
+        let (firmware_paths, sd_paths) = firmware_ui::local::cli_paths(args)?;
+        return Ok(EventLoop::new()?.run_app(&mut App {
+            desktop: None,
+            folder,
+            start_live: false,
+            diagnostics,
+            firmware_paths,
+            sd_paths,
+        })?);
+    }
     if mode != "--snapshot" && mode != "--oled" {
-        return Err(format!("usage: echolab-sim --live | {LIVE_COMMANDS} | echolab-sim [--music FOLDER] [--diagnostics] [--snapshot|--oled PATH.png [select|back|prev|next|export|play|rotate|hello|SIGNED_STEPS|wait=MS]...]").into());
+        return Err(format!("usage: echolab-sim --live | {LIVE_COMMANDS} | echolab-sim --firmware PATH [PATH ...] [--sd PATH]... | echolab-sim [--music FOLDER] [--diagnostics] [--snapshot|--oled PATH.png [select|back|prev|next|export|play|rotate|hello|SIGNED_STEPS|wait=MS]...]").into());
     }
     let path = args.next().ok_or("missing output PNG path")?;
     let mut instrument = Instrument::<Silent>::default();
@@ -1259,6 +1451,56 @@ mod live_mode_tests {
 
     fn route(input: &mut DesktopInput<Silent>, now: Instant, event: WindowEvent) -> WindowResponse {
         input.window_event(event, now, || PhysicalSize::new(WIDTH, HEIGHT), || 1.)
+    }
+
+    #[test]
+    fn cli_firmware_paths_boot_and_cycle_without_accessing_live() {
+        let folder = std::env::temp_dir().join(format!("echolab-nano-ui-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let first = folder.join("menu");
+        let second = folder.join("other.bin");
+        let mut rx = vec![0; 0x404];
+        for (index, word) in rx[..0x400].chunks_exact_mut(4).enumerate() {
+            let value: u32 = match index {
+                0 => 0x0300_4000,
+                7 | 8 | 9 | 10 | 13 => 0,
+                _ => 0x0305_0401,
+            };
+            word.copy_from_slice(&value.to_le_bytes());
+        }
+        // Two valid Thumb programs that stay inside the firmware segment.
+        rx[0x400..].copy_from_slice(&[0x00, 0xbf, 0xfe, 0xe7]);
+        std::fs::write(&first, &rx).unwrap();
+        rx[0x400..].copy_from_slice(&[0x01, 0x20, 0xfe, 0xe7]);
+        std::fs::write(&second, &rx).unwrap();
+        let (images, sd) =
+            firmware_ui::local::cli_paths([first.into_os_string(), second.into_os_string()])
+                .unwrap();
+        let now = Instant::now();
+        let mut input = DesktopInput::<Silent>::new(now);
+        input.start_firmware(&images, &sd, now);
+        std::fs::remove_dir_all(folder).unwrap();
+        assert!(input.firmware.status().unwrap().contains("2 of 2"));
+        assert!(!input.poll_device(now, || panic!("guest must not poll USB")));
+        input.tick(now);
+        assert!(
+            input
+                .firmware
+                .running
+                .as_ref()
+                .unwrap()
+                .deadline()
+                .is_some()
+        );
+        key(&mut input, now, KeyCode::F6, ElementState::Pressed);
+        assert!(input.firmware.status().unwrap().contains("1 of 2"));
+        key(&mut input, now, KeyCode::ArrowRight, ElementState::Pressed);
+        assert_eq!(input.firmware.running.as_ref().unwrap().steps, 1);
+        assert_eq!(input.instrument.steps, 0);
+        key(&mut input, now, KeyCode::F7, ElementState::Pressed);
+        assert!(input.firmware.running.is_none());
+        key(&mut input, now, KeyCode::F6, ElementState::Pressed);
+        assert!(input.firmware.status().unwrap().contains("1 of 2"));
     }
 
     const SELECTOR: (f64, f64) = (130., 39.);

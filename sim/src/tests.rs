@@ -2,6 +2,47 @@ use super::*;
 use echolab::signal::Signal;
 use std::cell::Cell;
 
+#[test]
+fn standalone_usb_modes_show_device_only_and_back_returns_to_the_menu() {
+    use Event::*;
+    use echolab::ui::UsbMode;
+
+    let mut sim = Instrument::<MockSound>::default();
+    sim.standalone();
+    let mut expected = Ui::standalone();
+    expected.enable_usb();
+
+    for event in [Back, Rotate(2), Select] {
+        sim.input(event);
+        expected.input(event);
+    }
+    for (steps, mode) in [
+        (0, UsbMode::LiveControl),
+        (1, UsbMode::Dac),
+        (1, UsbMode::File),
+    ] {
+        for event in [Rotate(steps), Select] {
+            sim.input(event);
+            expected.input(event);
+        }
+        assert_eq!(sim.ui.usb_mode(), mode);
+        assert_eq!(sim.state(), State::Stopped);
+
+        let mut frame = Framebuffer::default();
+        expected.render(&mut frame);
+        assert_ne!(frame, sim.frame());
+        expected.set_usb_status(mode, UsbStatus::DeviceOnly);
+        expected.render(&mut frame);
+        assert_eq!(frame, sim.frame());
+
+        sim.input(Back);
+        expected.input(Back);
+        assert_eq!(sim.ui.usb_mode(), UsbMode::LiveControl);
+        expected.render(&mut frame);
+        assert_eq!(frame, sim.frame());
+    }
+}
+
 struct MockSound {
     signal: Signal,
     active: Rc<Cell<bool>>,
@@ -89,7 +130,18 @@ fn live_tuning_keeps_the_original_stream_until_navigation() {
 fn wake_only_completion_and_missing_output() {
     use Event::*;
     let mut sim = Instrument::<MockSound>::default();
-    for event in [Rotate(-2), Select, Rotate(1), Select, Rotate(2), Select] {
+    for event in [
+        Back,
+        Rotate(2),
+        Select,
+        Select,
+        Rotate(1),
+        Select,
+        Back,
+        Rotate(2),
+        Select,
+        Select,
+    ] {
         sim.input(event);
     }
     sim.ui.tick(15_000);
@@ -404,17 +456,23 @@ fn desktop_timeout_redraws_stops_sound_and_consumes_first_wake_input() {
     use KeyCode::*;
     let now = Instant::now();
     let mut input = DesktopInput::<MockSound>::new(now);
-    key(&mut input, now, ArrowLeft, Pressed, false);
-    for arrow in [ArrowLeft, ArrowRight] {
-        key(&mut input, now, arrow, Pressed, false);
-        key(&mut input, now, Enter, Pressed, false);
-        key(&mut input, now, Enter, Released, false);
+    for button in [
+        Escape,
+        BracketRight,
+        BracketRight,
+        Enter,
+        Enter,
+        BracketRight,
+        Enter,
+        Escape,
+        BracketRight,
+        BracketRight,
+        Enter,
+        Enter,
+    ] {
+        key(&mut input, now, button, Pressed, false);
+        key(&mut input, now, button, Released, false);
     }
-    for _ in 0..2 {
-        key(&mut input, now, ArrowRight, Pressed, false);
-    }
-    key(&mut input, now, Enter, Pressed, false);
-    key(&mut input, now, Enter, Released, false);
     let blank = now + Duration::from_secs(15);
     assert_eq!(input.wait(), ControlFlow::WaitUntil(blank));
     key(&mut input, now, Space, Pressed, false);
@@ -456,6 +514,58 @@ fn asynchronous_queue_failure_redraws_once_and_allows_restart() {
 }
 
 #[test]
+fn music_output_clock_drives_redraw_without_an_audio_device() {
+    struct Clock(u32);
+
+    impl MusicOutput for Clock {
+        fn open(_: &std::path::Path, _: u8) -> Result<Self, String> {
+            Ok(Self(0))
+        }
+
+        fn pause(&mut self) -> Result<bool, String> {
+            Ok(true)
+        }
+
+        fn resume(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn running(&self) -> Result<bool, String> {
+            Ok(true)
+        }
+
+        fn progress(&self) -> Option<(u32, u32)> {
+            Some((self.0, 90 * 60_000))
+        }
+    }
+
+    let now = Instant::now();
+    let mut sim = Instrument::<MockSound, Clock>::default();
+    sim.standalone();
+    let directory = echolab::ui::Directory::Loaded {
+        folders: 0,
+        tracks: 1,
+    };
+    sim.ui.set_card_status(directory);
+    sim.ui.set_music_directory(directory, false, 0, 1);
+    sim.ui.input(Event::Select);
+    sim.ui.take_music();
+    sim.music = Some(Clock(0));
+    assert!(sim.refresh_playback(now));
+    let first = sim.frame();
+    assert!(!sim.refresh_playback(now));
+
+    sim.music.as_mut().unwrap().0 = 3_723_500;
+    assert!(sim.refresh_playback(now));
+    assert_ne!(sim.frame(), first);
+
+    sim.input(Event::Play);
+    let paused = sim.frame();
+    assert!(!sim.refresh_playback(now + Duration::from_secs(10)));
+    assert_eq!(sim.frame(), paused);
+}
+
+#[test]
 fn dropping_a_folder_stops_signal_and_focus_loss_releases_paused_music() {
     use std::fs;
     let folder = std::env::temp_dir().join(format!("echolab-drop-{}", std::process::id()));
@@ -480,6 +590,7 @@ fn dropping_a_folder_stops_signal_and_focus_loss_releases_paused_music() {
     assert!(input.pressed.is_none());
     assert!(input.instrument.ui.music_selected());
     input.instrument.settle_library();
+    input.instrument.input(Event::Select);
     input.instrument.input(Event::Select);
     input.instrument.settle_library();
     assert_eq!(
@@ -514,7 +625,13 @@ fn bench_playback_updates_the_oled_through_completion_and_resets_on_stop() {
     let now = Instant::now();
     let mut input = DesktopInput::<MockSound>::new(now);
     input.instrument.standalone();
-    for event in [Event::Back, Event::Rotate(7), Event::Select] {
+    for event in [
+        Event::Back,
+        Event::Rotate(1),
+        Event::Select,
+        Event::Rotate(6),
+        Event::Select,
+    ] {
         input.instrument.input_at(event, now);
     }
     let ready = input.instrument.frame();

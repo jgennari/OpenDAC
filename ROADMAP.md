@@ -1,8 +1,31 @@
 # OpenDAC firmware roadmap
 
-**Goal.** Make the Echo Nano HW 1.0.0 a standalone music player first. Power on into Home, open Music, find a track and play it without a Mac or a full-card scan. Keep signal and measurement tools in the same menu. Both use the same native Rust audio engine and support OpenDAC Live.
+**Goal.** Make the Echo Nano HW 1.0.0 a standalone music player first. Power on into Home, open Player, find a track and play it without a Mac or a full-card scan. Keep signal and measurement tools in the same menu. Both use the same native Rust audio engine and support OpenDAC Live.
 
-**Current priority — one firmware for daily development.** The [64 KiB Home menu](docs/bench.md#direct-playback) is installed on HW 1.0.0 with Music first. See [Phase 5 evidence](docs/phase5.md) for the current size and hardware results. Play starts the selected signal tool directly. The owner confirmed [wheel controls and output](docs/bench.md#owner-confirmation-before-the-64-kib-trial) on an earlier build. The [headless buffered sine trial](docs/stream.md#nano-digital-measurements) passed six muted runs under Live load. The [shared Bench waveform matrix](docs/stream.md#muted-bench-waveform-matrix) passed 12 further muted runs. Six [muted edit and pause runs](docs/stream.md#muted-live-edits-and-pause) passed. Three [USB Loader handoff captures](docs/dma-audit.md#usb-loader-handoff) showed no active DMA channels. Verify scratch visibility and safe channel release before any backend change. The owner confirmed the OLED is broken. Defer all physical OLED checks until replacement hardware is available. Use an unloaded scope for output qualification. Play now starts a signal directly.
+**Current priority — one firmware for daily development.** HW 1.0.0 has the 96 KiB FLAC test firmware installed. The [152 KiB integrated player](docs/firmware-size.md#integrated-player) passed offline replay and awaits hardware testing. See [Phase 5 evidence](docs/phase5.md) for the current size and hardware results. Play starts the selected signal tool directly. The owner confirmed [wheel controls and output](docs/bench.md#owner-confirmation-before-the-64-kib-trial) on an earlier build. The [headless buffered sine trial](docs/stream.md#nano-digital-measurements) passed six muted runs under Live load. The [shared Bench waveform matrix](docs/stream.md#muted-bench-waveform-matrix) passed 12 further muted runs. Six [muted edit and pause runs](docs/stream.md#muted-live-edits-and-pause) passed. Three [USB Loader handoff captures](docs/dma-audit.md#usb-loader-handoff) showed no active DMA channels. Verify scratch visibility and safe channel release before any backend change. The owner confirmed the OLED is broken. Defer all physical OLED checks until replacement hardware is available. Use an unloaded scope for output qualification. Play now starts a signal directly.
+
+## Virtual Nano
+
+- [x] Configure [version-tag releases](docs/releases.md) to package the verified integrated player with the desktop builds and deploy the same player to OpenDAC.io.
+- [ ] Verify the first tagged release on GitHub and Cloudflare end to end.
+
+- [x] Run local firmware in the [desktop and browser emulator](docs/virtual-nano.md). Boot the linked 64, 96 and 152 KiB menus from their reset vectors, drive GPIO inputs and render OLED writes. Preserve distinct verified RX builds in `target/firmware/`.
+- [x] Load local media as read-only FAT32 storage and capture firmware-generated stereo samples. Exercise WAV, FLAC and MP3 in native and WebAssembly runs.
+- [ ] Compare sustained audio timing against hardware and test desktop playback on Windows and Linux. Model additional peripherals and asynchronous interrupts as required by future builds.
+
+## Integrated player verification
+
+The linked menu uses 150,236 bytes before its 4 KiB proof page, leaving 1,316 bytes free. Both pinned loader replays reached Reset with the full 155,648-byte segment. The [build and packaging instructions](docs/firmware-size.md#integrated-player) keep this profile separate from the hardware installer.
+
+The 128 and 192 kbps MP3 tests each delivered 144,000 stereo frames over three seconds with zero modeled FIFO misses at 1.1 ms SD delay. Maximum sample error against FFmpeg was three PCM16 steps. USB replay verified host PCM reaching I²S, remute, sector reads, write rejection and return to Live Control. These short tests leave long-track throughput and physical USB behavior open.
+
+- [x] Group [Home](docs/screens/home.png) into Player, Tools, USB and Settings in the integrated firmware and simulator. Use short marks for available pages and a taller mark for the current choice, including [Noise](docs/screens/noise.png). The smaller firmware profiles retain their flat menus.
+- [x] Group Screen Timeout, Auto Advance and Volume Limit in [Settings](docs/screens/settings.png). Click to save for this session or go Back to cancel. Auto Advance starts on and player gain starts at 15% with a 100% cap.
+- [x] Show elapsed time, duration, progress, animated playback bars and a distinct pause state on the shared [Now Playing screen](docs/music.md).
+- [x] Browse and decode [MP3](docs/board-mp3.md) alongside WAV and FLAC. Use ID3 fields when available and estimate duration when no frame count is present.
+- [x] Add [USB modes](docs/usb-modes.md) to Home. Boot into Live Control. Release the local player before switching to a stereo 48 kHz PCM16 USB DAC or a read-only SD volume.
+- [x] Reduce FLAC decode and output work. The 152 KiB image matched 62,416 stereo frames with no modeled FIFO misses at both 1.1 and 1.7 ms SD delay per active read. The 1.7 ms case previously exhausted the PCM ring in a comparison build.
+- [ ] Qualify the 152 KiB execution window, stack margin and Loader return on the Nano. Retest the physical FLAC failure below, then verify sustained MP3 playback, USB audio startup and clock drift, SD ejection, and switching back to Live Control on real hosts.
 
 ## Decisions to preserve
 
@@ -69,7 +92,7 @@ Keep the original 3A–3F labels for traceability. The remaining work below buil
 
 ### 5. Integrate Music into Home — physical FAT32 browsing verified
 
-**Offline progress.** The [simulator](docs/music.md) now boots into Music. The [board player](docs/board-library.md#standalone-player) exercises browsing, metadata and WAV playback on modeled media. See [integration tests and scan measurements](docs/phase5.md) and the [memory budget](docs/player-budget.md). **HW 1.0.0.** Native Home → Music → Folders mounted the owner’s 128 GB FAT32 card, browsed nested long names and multiple pages, detected removal and reopened the card on Retry. The owner confirmed ECHO01 on a scope. Live showed pause, resume, volume feedback, skip, automatic advance to ECHO02 and timed final shutdown. The [recursive WAV catalog](docs/phase5.md#recursive-catalog) now has a 32-record and 1,024-byte text budget. Its linked Thumb tests cover a nested WAV beyond the first page. On the owner’s card, Live showed the first directory at 379 ms after opening Folders and ECHO01 at 622 ms. The [first complete catalog observation](docs/phase5.md#first-physical-scan-with-the-recursive-catalog) came 1,636 ms after opening Music. The [queue build](docs/phase5.md#queue-and-usb-ordering-build-on-hw-100) completed the same scan within 1,592 ms. Cross-folder playback passed linked Thumb replay. Physical playback on this revision, card removal during audio, electrical measurements and sustained Live reliability remain open. The 670 FLAC and 133 MP3 files are unsupported on the Nano. See [physical measurements](docs/phase5.md).
+**Offline progress.** The [simulator](docs/music.md) now boots into Music. The [board player](docs/board-library.md#standalone-player) exercises browsing, metadata and WAV playback on modeled media. See [integration tests and scan measurements](docs/phase5.md) and the [memory budget](docs/player-budget.md). **HW 1.0.0.** Native Home → Music → Folders mounted the owner’s 128 GB FAT32 card, browsed nested long names and multiple pages, detected removal and reopened the card on Retry. The owner confirmed ECHO01 on a scope. Live showed pause, resume, volume feedback, skip, automatic advance to ECHO02 and timed final shutdown. The [recursive WAV catalog](docs/phase5.md#recursive-catalog) now has a 32-record and 1,024-byte text budget. Its linked Thumb tests cover a nested WAV beyond the first page. On the owner’s card, Live showed the first directory at 379 ms after opening Folders and ECHO01 at 622 ms. The [first complete catalog observation](docs/phase5.md#first-physical-scan-with-the-recursive-catalog) came 1,636 ms after opening Music. The [queue build](docs/phase5.md#queue-and-usb-ordering-build-on-hw-100) completed the same scan within 1,592 ms. Cross-folder playback passed linked Thumb replay. Physical playback on this revision, card removal during audio, electrical measurements and sustained Live reliability remain open. The installed WAV build skipped 670 FLAC and 133 MP3 files on that card. See [physical measurements](docs/phase5.md).
 
 #### 5A. Boot and controls
 
@@ -92,13 +115,25 @@ While browsing, clicking the active track returns to **Now Playing**. Clicking a
 
 #### 5C. Browse by metadata
 
-- [ ] Offer **Artists → Albums → Tracks**, **Albums → Tracks**, **All Tracks** and **Folders**. Sort albums by disc and track number, then title. Distinguish same-named albums by album artist and duplicate titles by path. Keep untagged music accessible under Unknown Artist or Unknown Album with a filename fallback.
+- [x] Open the shared Library on **Folders**, **Files**, **Artists** and **Albums**. Use Home-style dots, icons and chevrons. Folders opens SD Card on Nano or Local Folder in the simulator. The other views use the background index. Keep errors and retry actions visible without persistent control hints.
+- [ ] When an internal music volume is available, add it to Folders and merge its tracks into the indexed views. The current Nano exposes only SD music.
+
+- [ ] Offer **Artists → Albums → Tracks**, **Albums → Tracks**, **Files** and **Folders**. Sort albums by disc and track number, then title. Distinguish same-named albums by album artist and duplicate titles by path. Keep untagged music accessible under Unknown Artist or Unknown Album with a filename fallback.
 - [ ] Parse bounded WAV RIFF INFO tags first. Test missing, malformed and oversized tags, compilations and duplicate names. Budget the index alongside the [linked player](docs/player-size.md), buffers, stack, display and Live. Define and test a supported library size. Keep Folders usable if the index fills. Reuse the in-memory index across visits. Evaluate a validated, versioned cache for repeat boots against measured scan times while keeping the card read-only.
 
 #### 5D. Sustained playback on the Nano
 
 - [ ] Stream 48 kHz stereo PCM16 WAV through objective 4’s buffers. Test pause, resume, skip, automatic advance in the chosen album or folder, final Stop and browsing during playback. Keep play order stable while indexing. Flush queued audio on Stop, corrupt input or removal and recover after reinsertion without rebooting.
-- [ ] Measure FLAC and MP3 decode cost, tag support, image size and RAM before expanding the WAV baseline. Record supported formats and limits for release.
+- [x] Build and replay the [96 KiB FLAC candidate](docs/board-library.md#native-flac-firmware). It browses SD files, reads bounded Vorbis comments and plays stereo 16/24-bit FLAC at 44.1 or 48 kHz through the 48 kHz PCM16 output. The mixed catalog still holds 32 records. Use Folders for larger collections.
+- [ ] Qualify the expanded memory ranges and sustained FLAC playback on the Nano. Measure SD latency, decoding speed, stack use and control response under Live load, including high-bitrate 24-bit tracks. Repeat on the same SD track with the integrated player and record the PCM reserve over time.
+
+**December 19 initial offline results.** With the updated Library, menu64 has 1,716 bytes left before its retained page. The FLAC build uses 68,612 bytes before its 4 KiB proof page, leaving 25,596 bytes free in menu96-flac. It adds a 71 KiB workspace. Peak observed CD replay stack use was 3,560 of 4,096 bytes. Both pinned loaders reached Reset in replay. The 640 kbit/s CD test matched all 62,416 output frames with 1.1 ms of modeled SD delay per active read. Stop during a 3.15 ms modeled read took 3.71 ms from USB report to acknowledgement. Physical playback timing and ownership of the FLAC decoder workspace remain unverified.
+
+**December 19 hardware check.** Installed menu96-flac on the Nano. Full primary readback matched `adabe6a2…` and the secondary matched stock 1.6.0 before and after. Live returned on the same USB port after two resets. Home, DAC identity, the high execution page and the original 16 KiB scratch proof passed. Music → Files showed a FLAC row from the owner's SD card. No playback was started. Local evidence is in `target/deploy/slots-xl_jxn11/`.
+
+**December 19 FLAC retest.** The first SD track failed after 231 queued frames with I²S underrun 35 and cleanup unconfirmed (163). The revised build services I²S during resampling and decoding, reads SD data in bounded bursts and optimizes the board library for speed. It uses 78,708 bytes before the proof page, leaving 15,500 bytes. The revised Cortex-M3 timing model matched 62,416 frames with a maximum 257.5 µs service gap and 3,800 of 4,096 stack bytes used.
+
+**Hardware playback remains blocked.** The revised primary matched `6d5e125a…` and the secondary remained stock. With headphones and speakers disconnected, the same track reached 31,207 frames (0.65 s) before the PCM ring emptied (41). Minimum TX level was seven words, maximum refill 6,158 µs, codec fault zero and timed shutdown one. Media status 2 also covers a PCM error during refill. It does not isolate an SD fault. The audio lockout remains active. See local `target/deploy/slots-6de88a5j/short-test.log`.
 
 **Done when** a cold Nano can find and play a track by folder before a large scan completes, then find the same track by artist and album. Demonstrate volume, browse, skip and Stop under OLED and Live load with zero underruns. Publish the scan timings, control checks and recovery results on hardware. Carry the same library and playback workload into objective 6 endurance tests.
 
@@ -112,7 +147,7 @@ Integrate [battery and power policy](docs/power.md), display timeout, charging b
 
 Preserve the objective 2 and 3 regression checks. Use one audio engine for objectives 4 and 5. Require all six objectives and the outstanding electrical qualification for the proposed first standalone release.
 
-**Next task.** Qualify physical WAV playback, concurrent Live controls, Stop, media errors and the metadata views on the same Home firmware. Keep the working Loader path and defer physical OLED checks until replacement hardware arrives.
+**Next task.** Qualify physical WAV playback, concurrent Live controls, Stop, media errors and the metadata views on the same Home firmware. Measure FLAC block decode time, SD wait time and remaining PCM depth on the failing track. Resolve starvation and confirm sustained playback before a listening test. Keep the working Loader path and defer physical OLED checks until replacement hardware arrives.
 
 **DMA qualification in parallel.** Model a bounded DMAC1 memory-to-memory transfer from each PCM block to a disjoint guarded scratch region. Verify master addressing, memory ordering, channel-local masks and acknowledgement, stale completion, timeout and halt. Retain ownership on uncertain halt. Once the [offline gates](docs/dma-audit.md#verification-gates) pass, test both sources on the Nano with TX and analog output off. Recheck live ownership immediately before claiming any channel. Keep polled TX and the current analog limits. A supervised battery cold start remains separate.
 

@@ -124,7 +124,7 @@ pub fn refresh_with<R: Registers>(io: &mut R, frame: &Framebuffer) -> bool {
 /// Refresh a frozen upright Live mirror, rotated for the configured panel.
 /// Each step sends one byte and yields with SCL low or the bus released.
 /// Call finish on every exit before releasing exclusive bus ownership.
-#[cfg(feature = "live-buffer64")]
+#[cfg(any(feature = "live-buffer64", feature = "live-flac"))]
 #[derive(Default)]
 pub struct Refresh {
     packet: usize,
@@ -132,10 +132,14 @@ pub struct Refresh {
     pub bytes: u32,
 }
 
-#[cfg(feature = "live-buffer64")]
+#[cfg(any(feature = "live-buffer64", feature = "live-flac"))]
 impl Refresh {
+    pub fn complete(&self) -> bool {
+        self.packet == 16
+    }
+
     pub fn step(&mut self, io: &mut impl Registers, frame: &Framebuffer) -> bool {
-        if self.packet == 16 {
+        if self.complete() {
             return true;
         }
         let mut bus = Bus(io);
@@ -337,6 +341,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[cfg(any(feature = "live-buffer64", feature = "live-flac"))]
+    #[test]
+    fn sliced_refresh_matches_an_upright_mirror_on_the_rotated_panel() {
+        let frame = Framebuffer::hello();
+        let mut rotated = frame.clone();
+        rotated.rotate_180();
+
+        let mut expected = Mock::new();
+        assert!(show_with(&mut expected, &rotated));
+        let mut actual = Mock::new();
+        assert!(show_with(&mut actual, &Framebuffer::default()));
+        actual.packets.clear();
+
+        let mut refresh = Refresh::default();
+        while !refresh.complete() {
+            let bytes = refresh.bytes;
+            assert!(refresh.step(&mut actual, &frame));
+            assert_eq!(refresh.bytes, bytes + 1);
+        }
+        assert!(refresh.finish(&mut actual));
+        assert_eq!(actual.packets, expected.packets[27..]);
+        assert!(!actual.active);
     }
 
     #[test]

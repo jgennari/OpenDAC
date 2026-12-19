@@ -343,10 +343,7 @@ mod tests {
 
     #[test]
     fn hold_wakes_without_leaving_the_timeout_editor() {
-        let mut ui = Ui::default();
-        for event in [Rotate(-1), Select, Rotate(1)] {
-            ui.input(event);
-        }
+        let mut ui = crate::test_ui::timeout_editor();
         ui.tick(15_000);
         assert_eq!(ui.next_change_ms(), None);
         let mut c = Controls::default();
@@ -355,14 +352,17 @@ mod tests {
         }
         assert_eq!(ui.next_change_ms(), Some(15_000));
         ui.input(Rotate(1));
+        if crate::test_ui::grouped_menu() {
+            ui.input(Select);
+        }
         assert_eq!(ui.next_change_ms(), Some(30_000));
     }
 
     #[test]
     fn navigate_real_ui_and_wake_without_selecting() {
         let mut c = Controls::default();
-        let mut ui = Ui::default();
-        ui.input(Event::Rotate(1)); // Music to Sine Tone.
+        let mut ui = crate::test_ui::sine_tone_card();
+        let grouped = crate::test_ui::grouped_menu();
         let mut now = 0;
         let mut sample = |ui: &mut Ui, input, ms| {
             now += ms * 1000;
@@ -379,18 +379,25 @@ mod tests {
             sample(&mut ui, UP.with_gpio2(bits << 14), 1);
         }
         assert_eq!(ui.hz(), 441);
-        sample(&mut ui, DOWN, 1);
-        sample(&mut ui, DOWN, 10);
-        sample(&mut ui, DOWN, 540);
-        sample(&mut ui, UP, 1);
-        sample(&mut ui, UP, 10);
-        // Back to Home, two detents left to Screen, choose 15 seconds.
+        for _ in 0..if grouped { 2 } else { 1 } {
+            for (input, ms) in [(DOWN, 1), (DOWN, 10), (DOWN, 540), (UP, 1), (UP, 10)] {
+                sample(&mut ui, input, ms);
+            }
+        }
+        // From Home, two detents left to Screen Timeout or Settings.
         for bits in [1, 3, 2, 0, 1, 3, 2, 0] {
             sample(&mut ui, UP.with_gpio2(bits << 14), 1);
         }
         click(&mut ui, &mut sample);
+        if grouped {
+            click(&mut ui, &mut sample);
+        }
         for bits in [2, 3, 1, 0] {
             sample(&mut ui, UP.with_gpio2(bits << 14), 1);
+        }
+        if grouped {
+            click(&mut ui, &mut sample); // Save 15 seconds.
+            click(&mut ui, &mut sample); // Reopen the editor before sleep.
         }
         assert_eq!(ui.next_change_ms(), Some(15_000));
         sample(&mut ui, UP, 15_000);
@@ -399,6 +406,9 @@ mod tests {
         assert_eq!(ui.next_change_ms(), Some(15_000));
         for bits in [2, 3, 1, 0] {
             sample(&mut ui, UP.with_gpio2(bits << 14), 1);
+        }
+        if grouped {
+            click(&mut ui, &mut sample);
         }
         assert_eq!(ui.next_change_ms(), Some(30_000));
     }

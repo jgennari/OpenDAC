@@ -204,15 +204,32 @@ async function smoke(page, url, errors) {
         'Try the simulator should focus the panel for keyboard controls');
     const home = await rendered();
     console.log('PASS: WebAssembly instantiated and rendered a nonblank OLED');
+    const returned = (before, label) => waitFor(label, async () => (await oled()) === before, errors);
+
+    await page.keyboard.press('Enter');
+    const folders = await changed(home, 'the Player library with Folders highlighted');
     await page.keyboard.press('ArrowDown');
-    const highlighted = await changed(home, 'the Home highlight to move');
+    await changed(folders, 'the Albums library option');
+    await page.keyboard.press('ArrowUp');
+    await returned(folders, 'the Folders library option to return');
+    await page.keyboard.press('Enter');
+    await changed(folders, 'the Local Folder source');
+    await page.keyboard.press('Escape');
+    await returned(folders, 'the library root to return');
+    await page.keyboard.press('Escape');
+    await returned(home, 'Home with Player highlighted');
+
+    await page.keyboard.press('ArrowDown');
+    const highlighted = await changed(home, 'Tools to be highlighted on Home');
     const { x, y, scale } = await panelGeometry(canvas);
     await page.mouse.click(x + 113 * scale, y + 258 * scale);
-    const tone = await changed(highlighted, 'the Sine Tone screen');
+    const tools = await changed(highlighted, 'the Tools group');
+    await page.keyboard.press('Enter');
+    const tone = await changed(tools, 'the Sine Tone screen');
     await page.keyboard.press('ArrowDown');
     await changed(tone, 'the tone frequency to change');
     await page.keyboard.press('ArrowUp');
-    await waitFor('the original frequency to return', async () => (await oled()) === tone, errors);
+    await returned(tone, 'the original frequency to return');
     assert.equal((await audio()).starts, 0, 'Navigation must be silent');
     console.log('PASS: Keyboard navigation, a wheel click, and frequency adjustment changed the OLED');
 
@@ -229,10 +246,15 @@ async function smoke(page, url, errors) {
     const stopped = await audio();
     await delay(300);
     assert.equal((await audio()).starts, stopped.starts, 'Audio restarted after stop');
+    await page.keyboard.press('Escape');
+    await returned(tools, 'the Tools group to return');
+    await page.keyboard.press('Escape');
+    await returned(highlighted, 'Home with Tools highlighted');
     if (errors.length) {
         throw new Error(errors.join('\n'));
     }
     console.log('PASS: Tone started and stopped with browser audio muted');
+    console.log('PASS: Player library and Tools group navigation returned to Home');
 }
 
 let server;

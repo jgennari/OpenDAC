@@ -1,6 +1,23 @@
 # Firmware size spike
 
-**Decision, 2026-12-17.** Use the explicit `menu64` profile for further player and USB DAC integration. Keep the original 32 KiB Live and 16 KiB diagnostic limits for their established images. The [muted trial](#64-kib-hardware-trial) verified execution at the top of the expanded range and a separate 16 KiB scratch region on HW 1.0.0.
+The [muted trial](#64-kib-hardware-trial) verified the `menu64` handoff and a separate 16 KiB scratch region on HW 1.0.0. The integrated player uses a larger opt-in profile. The earlier profiles retain their existing budgets.
+
+## Integrated player
+
+`live-player` builds the FLAC and MP3 player with the USB menu for Live Control, USB DAC and USB File. Its package profile is `menu152-player`. It loads one 155,648-byte RX segment at `0x03050000` and runs the boot proof from its final page at `0x03075000`. The segment ends at `0x03076000`, inside the recorded stock module 0 code span. The 4 KiB stack grows down from `0x03004000`, and the ELF has no writable loaded sections. [Stock memory map](driver-layout.md)
+
+FLAC and MP3 share the existing codec arena, PCM ring and FAT link cache. USB reserves the first 2 KiB of the codec arena at `0x03010000` while it owns the audio or file-transfer path. The firmware releases local playback and SD ownership before handing off to USB.
+
+Run `./scripts/live-size.sh --player` to build under `target/live-player-verify` and replay WAV, FLAC, MP3 and USB modes on the Thumb ELF. The MP3 build uses a C++ cross-compiler. On macOS the default build uses `clang++` and the `llvm-ar` from Rust's `llvm-tools` component or from `PATH`. The check uses local pinned loader fixtures when available and refreshes the native simulator after verification. To pack and verify a local candidate without a device, use the board Python environment.
+
+```sh
+elf=target/live-player-verify/thumbv7m-none-eabi/release/menu
+candidate=target/menu152-player.candidate
+target/board-venv/bin/python -B board/image/nano.py pack "$elf" \
+    --profile menu152-player -o "$candidate"
+target/board-venv/bin/python -B board/image/nano.py verify "$candidate" "$elf" \
+    --profile menu152-player
+```
 
 ## Original 32 KiB budget
 
@@ -61,7 +78,7 @@ The [muted buffer test](stream.md#nano-digital-measurements) now uses the first 
 
 ## Reproduce offline
 
-Run `./scripts/live-size.sh` for the muted trial or `./scripts/live-size.sh --menu` for the local controls. Both build and emulate without a Nano. They also replay any local pinned factory loader fixtures. See [deployment](deploy.md#64-kib-images) for packaging and explicit installation.
+Run `./scripts/live-size.sh` for the muted trial or `./scripts/live-size.sh --menu` for the local controls. Both build and emulate without a Nano. They also replay any local pinned factory loader fixtures. The menu check refreshes the [local native simulator release](../sim/README.md#local-release-refresh) offline. See [deployment](deploy.md#64-kib-images) for packaging and explicit installation.
 
 The original size estimates below use the 32 KiB bench as the baseline.
 

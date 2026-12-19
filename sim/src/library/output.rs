@@ -11,6 +11,9 @@ pub trait MusicOutput: Sized {
     fn pause(&mut self) -> Result<bool, String>;
     fn resume(&mut self) -> Result<(), String>;
     fn running(&self) -> Result<bool, String>;
+    fn progress(&self) -> Option<(u32, u32)> {
+        None
+    }
     fn set_volume(&mut self, _: u8) {}
     fn service(&mut self) -> Result<(), String> {
         Ok(())
@@ -83,6 +86,13 @@ impl MusicOutput for DesktopOutput {
         match &self.output {
             Output::Playing(audio) => audio.running(),
             _ => Ok(!self.paused),
+        }
+    }
+
+    fn progress(&self) -> Option<(u32, u32)> {
+        match &self.output {
+            Output::Playing(audio) => audio.progress(),
+            _ => None,
         }
     }
 

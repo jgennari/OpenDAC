@@ -222,8 +222,7 @@ mod tests {
     #[test]
     fn usb_live_play_reaches_sustained_pcm_then_physical_retune_and_usb_stop() {
         let mut player = Playback::new(MockFifo::default());
-        let mut ui = Ui::default();
-        ui.input(Event::Rotate(1)); // Music to Sine Tone.
+        let mut ui = crate::test_ui::sine_tone_card();
         live_input(&mut player, &mut ui, 1, Event::Select);
         live_input(&mut player, &mut ui, 2, Event::Next);
         assert_eq!(ui.hz(), 1000);
@@ -248,10 +247,9 @@ mod tests {
     #[test]
     fn navigation_stop_and_fault_discard_pending_play() {
         let mut player = Playback::new(MockFifo::default());
-        let mut ui = Ui::default();
-        ui.input(Event::Rotate(1)); // Music to Sine Tone.
+        let mut ui = crate::test_ui::sine_tone_card();
         ui.input(Event::Play); // A request from before the playback adapter took over.
-        player.input(&mut ui, Event::Next).unwrap(); // Home rocker navigation.
+        player.input(&mut ui, Event::Next).unwrap(); // Move to the next tool.
         assert_eq!(ui.hz(), 440);
         assert_eq!(player.service(usize::MAX), Ok(0));
 
@@ -287,16 +285,18 @@ mod tests {
     #[test]
     fn timeout_cancels_play_and_the_first_input_only_wakes() {
         let mut player = Playback::new(MockFifo::default());
-        let mut ui = Ui::default();
-        for event in [
-            Event::Previous,
-            Event::Select,
-            Event::Rotate(1),
-            Event::Back,
-            Event::Play,
-        ] {
+        let mut ui = crate::test_ui::timeout_editor();
+        let path: &[Event] = if crate::test_ui::grouped_menu() {
+            &[Event::Back, Event::Back, Event::Previous, Event::Select]
+        } else {
+            &[Event::Back, Event::Rotate(2)]
+        };
+        for &event in path {
             player.input(&mut ui, event).unwrap();
         }
+        player.input(&mut ui, Event::Play).unwrap();
+        assert_eq!(player.pending, Some(Signal::Sine(440)));
+
         player.tick(&mut ui, 15_000).unwrap();
         assert!(ui.asleep());
         player.input(&mut ui, Event::Play).unwrap();

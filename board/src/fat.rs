@@ -6,6 +6,8 @@ use core::fmt;
 mod long_name;
 mod stream;
 
+#[cfg(feature = "live-flac")]
+pub use stream::FatLinkCache;
 pub use stream::{BoundFile, FileCursor, FileStep, OwnedBoundFile};
 
 /// A stable, read-only view of one medium. Report removal or replacement as
@@ -267,9 +269,18 @@ impl<D: BlockDevice> OwnedFat32<D> {
     }
 
     fn next(&mut self, cluster: u32) -> Result<Option<u32>, Error<D::Error>> {
+        let lba = self.fat_lba(cluster)?;
+        let value = dword(self.load_sector(lba)?, (cluster % 128) as usize * 4);
+        self.decode_link(value)
+    }
+
+    fn fat_lba(&self, cluster: u32) -> Result<u64, Error<D::Error>> {
         self.layout.check(cluster)?;
-        let lba = self.layout.fat + u64::from(cluster / 128);
-        let value = dword(self.load_sector(lba)?, (cluster % 128) as usize * 4) & 0x0fff_ffff;
+        Ok(self.layout.fat + u64::from(cluster / 128))
+    }
+
+    fn decode_link(&self, value: u32) -> Result<Option<u32>, Error<D::Error>> {
+        let value = value & 0x0fff_ffff;
         if value >= 0x0fff_fff8 {
             return Ok(None);
         }

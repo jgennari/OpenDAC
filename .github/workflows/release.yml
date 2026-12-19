@@ -1,80 +1,58 @@
 name: OpenDAC release
 on:
   push:
-    tags: ['v*']
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
 permissions:
   contents: read
-env:
-  RUSTUP_TOOLCHAIN: '1.96.0'
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  policy:
-    runs-on: ubuntu-24.04
-    outputs:
-      version: ${{ steps.policy.outputs.version }}
-      firmware: ${{ steps.policy.outputs.firmware }}
-      commit: ${{ steps.policy.outputs.commit }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Check version and firmware approval
-        id: policy
-        env:
-          ECHOLAB_FIRMWARE_APPROVED_SHA: ${{ vars.ECHOLAB_FIRMWARE_APPROVED_SHA }}
-        run: |
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 0
-          echo "version=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
-          commit="$(git rev-parse HEAD)"
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
-          if [[ "$ECHOLAB_FIRMWARE_APPROVED_SHA" == "$commit" ]]; then
-            echo 'firmware=true' >> "$GITHUB_OUTPUT"
-          else
-            echo 'firmware=false' >> "$GITHUB_OUTPUT"
-          fi
-
   checks:
-    needs: policy
-    if: needs.policy.outputs.version != ''
+    if: github.event.deleted == false
     uses: ./.github/workflows/check.yml
     with:
-      version: ${{ needs.policy.outputs.version }}
+      version: ${{ github.ref_name }}
 
-  firmware:
-    needs: [policy, checks]
-    if: needs.policy.outputs.firmware == 'true'
+  stage:
+    needs: checks
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      commit: ${{ steps.stage.outputs.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          python-version: '3.12'
-      - name: Prepare firmware verification tools
+          node-version: '24'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release-player
+          path: target/dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: OpenDAC-web
+          path: target/web
+      - name: Assemble and smoke-test the release site
+        id: stage
         run: |
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target thumbv7m-none-eabi
-          python -m pip install pyelftools==0.32 unicorn==2.1.4
-          cargo fetch --locked --target thumbv7m-none-eabi --target x86_64-unknown-linux-gnu
-      - name: Verify and package firmware
-        run: python -B scripts/package-firmware.py "${{ needs.policy.outputs.version }}"
+          set -euo pipefail
+          commit="$(git rev-parse HEAD)"
+          python3 scripts/stage-release.py "$GITHUB_REF_NAME" "$commit"
+          ./scripts/web-smoke.sh target/opendac-release
+          ./scripts/nano-smoke.sh target/opendac-release --release "$GITHUB_REF_NAME"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: release-firmware
-          path: |
-            target/dist/OpenDAC-firmware-EXPERIMENTAL-rocker-usb-disabled-${{ needs.policy.outputs.version }}.zip
-            target/dist/OpenDAC-firmware-EXPERIMENTAL-rocker-usb-disabled-${{ needs.policy.outputs.version }}.zip.sha256
+          name: opendac-release-site
+          path: target/opendac-release/
           if-no-files-found: error
+          retention-days: 14
 
   publish:
-    needs: [policy, checks, firmware]
-    if: >-
-      !cancelled() && needs.policy.result == 'success' && needs.checks.result == 'success' &&
-      (needs.firmware.result == 'success' ||
-      (needs.firmware.result == 'skipped' && needs.policy.outputs.firmware == 'false'))
+    needs: stage
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -89,8 +67,7 @@ jobs:
         working-directory: release-assets
         env:
           GH_TOKEN: ${{ github.token }}
-          INCLUDE_FIRMWARE: ${{ needs.policy.outputs.firmware }}
-          EXPECTED_COMMIT: ${{ needs.policy.outputs.commit }}
+          EXPECTED_COMMIT: ${{ needs.stage.outputs.commit }}
         run: |
           set -euo pipefail
           version="$GITHUB_REF_NAME"
@@ -98,14 +75,11 @@ jobs:
             "OpenDAC-macOS-arm64-$version.zip"
             "OpenDAC-Windows-x86_64-$version.zip"
             "OpenDAC-Linux-x86_64-$version.tar.gz"
+            "OpenDAC-player-$version.zip"
           )
           notes='Try [OpenDAC in your browser](https://opendac.io/) or download the desktop simulator for Apple Silicon, Windows x86-64 or Linux x86-64. Each archive has a matching SHA-256 checksum. The Mac app is ad-hoc signed without Apple notarization. The Windows executable is unsigned.
 
-          The simulator runs without a Nano. Keep headphones and speakers disconnected from physical bench hardware during electrical qualification.'
-          if [[ "$INCLUDE_FIRMWARE" == true ]]; then
-            assets+=("OpenDAC-firmware-EXPERIMENTAL-rocker-usb-disabled-$version.zip")
-            notes+=$'\n\n**Experimental firmware. Keep the raw Cortex-M3 binary off the device. Flashing can leave the player unusable.** The silent rocker menu was checked in an emulator. It has no USB or audio support. The archive includes handling notes.'
-          fi
+          **Virtual Nano only.** The player archive contains the raw integrated Cortex-M3 RX image for Virtual Nano. Keep the binary off physical devices. Flashing can leave a device unusable.'
           upload=()
           for asset in "${assets[@]}"; do
             read -r recorded_hash recorded_name < "$asset.sha256"
@@ -120,3 +94,128 @@ jobs:
           fi
           gh release create "$version" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "OpenDAC $version" --generate-notes --notes "$notes" "${upload[@]}"
+
+  deploy:
+    needs: [stage, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: opendac-production
+      url: https://opendac.io/
+    concurrency:
+      group: opendac-production
+      # Keep queued releases so a late older run cannot displace the newest deployment.
+      queue: max
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.stage.outputs.commit }}
+          persist-credentials: false
+      - name: Check production release order
+        id: order
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_COMMIT: ${{ needs.stage.outputs.commit }}
+        run: |
+          set -euo pipefail
+          remote_commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)"
+          if [[ "$remote_commit" != "$EXPECTED_COMMIT" ]]; then
+            echo 'The remote tag no longer points to the verified commit.' >&2
+            exit 1
+          fi
+
+          # Published releases cover retries while the production edge may still cache older assets.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' > "$RUNNER_TEMP/opendac-release-tags"
+          status="$(curl --silent --show-error --max-time 20 --header 'Cache-Control: no-cache' \
+            --output "$RUNNER_TEMP/opendac-live.json" --write-out '%{http_code}' \
+            "https://opendac.io/firmware/latest.json?release-check=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT")"
+          case "$status" in
+            200|404) ;;
+            *) echo "Cannot check the production firmware manifest (HTTP $status)." >&2; exit 1 ;;
+          esac
+          python3 - "$status" <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import sys
+
+          def version(tag):
+              return tuple(map(int, tag[1:].split(".")))
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          temp = Path(os.environ["RUNNER_TEMP"])
+          tags = (temp / "opendac-release-tags").read_text().splitlines()
+          newer = [other for other in tags if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", other)
+                   and version(other) > version(tag)]
+          if sys.argv[1] == "200":
+              live = json.loads((temp / "opendac-live.json").read_bytes())
+              live_tag = live["version"]
+              if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", live_tag):
+                  sys.exit("Production firmware has an invalid version tag.")
+              if live_tag != tag and version(live_tag) >= version(tag):
+                  newer.append(live_tag)
+              if live_tag == tag and live["commit"] != os.environ["EXPECTED_COMMIT"]:
+                  sys.exit("Production already serves this tag from a different commit.")
+          if newer:
+              print(f"Skipping {tag}; superseded by {max(newer, key=version)}.")
+          else:
+              with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                  print("deploy=true", file=output)
+          PY
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: steps.order.outputs.deploy == 'true'
+        with:
+          name: opendac-release-site
+          path: target/opendac-public
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: steps.order.outputs.deploy == 'true'
+        with:
+          node-version: '24'
+      - name: Install Wrangler
+        if: steps.order.outputs.deploy == 'true'
+        run: npm install --global --no-audit --no-fund wrangler@4.115.0
+      - name: Deploy the checked site to opendac.io
+        if: steps.order.outputs.deploy == 'true'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$CLOUDFLARE_API_TOKEN" ]]; then
+            echo 'Set CLOUDFLARE_API_TOKEN in the opendac-production environment, then re-run failed jobs.' >&2
+            exit 1
+          fi
+          if [[ -z "$CLOUDFLARE_ACCOUNT_ID" ]]; then
+            echo 'Set CLOUDFLARE_ACCOUNT_ID in the opendac-production environment, then re-run failed jobs.' >&2
+            exit 1
+          fi
+          # Only change the existing Worker version. Keep DNS, routes and triggers intact.
+          worker_tag="gh-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          wrangler versions upload --config wrangler.jsonc --tag "$worker_tag" --message "$GITHUB_REF_NAME"
+          wrangler versions deploy --config wrangler.jsonc --version-tag "$worker_tag@100%" --yes
+      - name: Verify the published website and firmware
+        if: steps.order.outputs.deploy == 'true'
+        run: |
+          set -euo pipefail
+          firmware=target/opendac-public/firmware
+          base=https://opendac.io/firmware
+          for attempt in {1..12}; do
+            query="release-verify=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$attempt"
+            if curl --fail --silent --show-error --max-time 20 --header 'Cache-Control: no-cache' \
+                "https://opendac.io/?$query" --output "$RUNNER_TEMP/opendac-live.html" &&
+              cmp -s target/opendac-public/index.html "$RUNNER_TEMP/opendac-live.html" &&
+              curl --fail --silent --show-error --max-time 20 --header 'Cache-Control: no-cache' \
+                "$base/latest.json?$query" --output "$RUNNER_TEMP/opendac-live.json" &&
+              cmp -s "$firmware/latest.json" "$RUNNER_TEMP/opendac-live.json" &&
+              curl --fail --silent --show-error --max-time 20 --header 'Cache-Control: no-cache' \
+                "$base/player.bin?$query" --output "$RUNNER_TEMP/opendac-live.bin" &&
+              cmp -s "$firmware/player.bin" "$RUNNER_TEMP/opendac-live.bin"; then
+              echo "Production serves the verified $GITHUB_REF_NAME firmware."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo 'Production homepage, firmware manifest or binary differs from the checked release site.' >&2
+          exit 1

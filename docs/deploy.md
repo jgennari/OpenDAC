@@ -21,6 +21,8 @@ The reset path accepts Live after either of two Loader resets. The menu requires
 
 Use `./scripts/deploy.sh check` and `./scripts/deploy.sh install`. Both select `live-menu`. The installer checks one RX segment, vectors, canonical slot layout, Home and all three [size proof values](firmware-size.md#64-kib-hardware-trial). Archive `target/deploy/menu64.elf` and `menu64.candidate` alongside the readbacks before running another check. For a read-only check use `target/debug/echolab-sim --live-size`.
 
+Both commands refresh the signed local `target/release/OpenDAC.app` during the offline menu check. The app stays in that location when the temporary firmware build directory is removed. The default command and `check` complete without opening USB. `install` proceeds with the device update only after the offline checks pass. [Native release refresh](../sim/README.md#local-release-refresh)
+
 > **Historical procedures below.** Diagnostic profiles remain available for offline checks. Their old install and exercise commands have been retired. Use the commands above for the Nano. Restore and recovery remain separate emergency operations.
 
 ## HW 1.0.0 run on December 16, 2026

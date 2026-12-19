@@ -187,6 +187,25 @@ a:hover {
   letter-spacing: 0.012em;
 }
 
+.toolbar-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.75rem;
+}
+
+#simulator-mode {
+  padding: 0.2rem 0.55rem;
+  border: 1px solid #68717b;
+  border-radius: 0.35rem;
+  font-size: 0.75rem;
+}
+
+.instrument:has(canvas[data-mode="nano"]) #simulator-mode {
+  border-color: #ff9b7e;
+  color: #ffd0c2;
+}
+
 .toolbar-controls {
   min-width: 0;
   font-size: 0.8125rem;
@@ -246,6 +265,137 @@ canvas {
 canvas:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: -3px;
+}
+
+.firmware-panel {
+  margin-top: 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 0.65rem;
+  background: #faf9f5;
+}
+
+.firmware-panel summary {
+  padding: 0.75rem 1rem;
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.firmware-panel[open] summary {
+  border-bottom: 1px solid var(--line);
+}
+
+.firmware-body {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  font-size: 0.875rem;
+}
+
+.firmware-section {
+  min-width: 0;
+  padding: 0.95rem 1rem 1rem;
+}
+
+.firmware-section + .firmware-section {
+  border-inline-start: 1px solid var(--line);
+}
+
+.firmware-section h3 {
+  margin-bottom: 0.2rem;
+  font-size: 0.95rem;
+}
+
+.firmware-section p {
+  color: var(--muted);
+}
+
+.firmware-controls {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin-top: 0.75rem;
+}
+
+.firmware-version {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.firmware-version label {
+  display: block;
+  margin-bottom: 0.2rem;
+  font-weight: 650;
+}
+
+.firmware-controls button,
+.firmware-controls select {
+  min-height: 2.75rem;
+  padding: 0.4rem 0.7rem;
+  border: 1px solid #adaaa1;
+  border-radius: 0.45rem;
+  background: white;
+  color: var(--ink);
+  font: inherit;
+}
+
+.firmware-controls select {
+  width: 100%;
+  text-overflow: ellipsis;
+}
+
+.firmware-controls button {
+  font-weight: 650;
+}
+
+.firmware-controls button:not(:disabled) {
+  cursor: pointer;
+}
+
+.firmware-controls button:hover:not(:disabled) {
+  background: #ebe8df;
+}
+
+.firmware-controls .firmware-primary:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: white;
+}
+
+.firmware-controls .firmware-primary:hover:not(:disabled) {
+  background: #82311f;
+}
+
+.firmware-controls :disabled {
+  border-color: var(--line);
+  background: var(--paper);
+  color: var(--muted);
+}
+
+.firmware-status:not(:empty) {
+  display: block;
+  margin-top: 0.55rem;
+  color: var(--muted);
+  white-space: pre-line;
+}
+
+.firmware-status.firmware-error {
+  color: var(--accent);
+}
+
+#firmware-release-error {
+  font-size: 0.875rem;
+}
+
+@media (max-width: 54rem) {
+  .firmware-body {
+    grid-template-columns: 1fr;
+  }
+
+  .firmware-section + .firmware-section {
+    border-inline-start: 0;
+    border-top: 1px solid var(--line);
+  }
 }
 
 .simulator-help {

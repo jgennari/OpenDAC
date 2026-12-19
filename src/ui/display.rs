@@ -1,4 +1,8 @@
-use super::{Directory, NOTES, Page, TIMEOUTS, Tool, Transport, Ui, nearest_note};
+#[cfg(not(feature = "usb-menu"))]
+use super::TIMEOUTS;
+use super::{Directory, NOTES, Page, Tool, Transport, Ui, nearest_note};
+#[cfg(feature = "usb-menu")]
+use super::{HomeItem, SETTINGS, UsbMode, UsbStatus};
 use crate::signal::Signal;
 #[cfg(any(feature = "bench-test", test))]
 use crate::signal::{BENCH_DURATION_MS, bench_stage_label};
@@ -351,12 +355,22 @@ pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
 
     let tool = ui.tool();
     match ui.page {
+        #[cfg(not(feature = "usb-menu"))]
+        Page::Home => tool_card(frame, ui),
+        #[cfg(feature = "usb-menu")]
         Page::Home => home(frame, ui),
+        #[cfg(feature = "usb-menu")]
+        Page::Tools => tool_card(frame, ui),
+        #[cfg(feature = "usb-menu")]
+        Page::Settings | Page::EditSetting => settings(frame, ui),
+        #[cfg(feature = "usb-menu")]
+        Page::Tool(Tool::Usb) | Page::UsbStatus => usb(frame, ui),
         Page::Tool(Tool::Notes) => {
             header(frame, b"NOTES");
             notes(frame, ui);
             active_tone(frame, ui.hz, true);
         }
+        #[cfg(not(feature = "usb-menu"))]
         Page::Tool(Tool::Screen) => {
             header(frame, b"TIMEOUT");
             timeout(frame, ui);
@@ -369,19 +383,30 @@ pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
         Page::Tool(Tool::Bench) => bench(frame, ui),
         Page::Tool(Tool::Music) if ui.music.standalone.is_some() => music(frame, ui, ""),
         Page::Tool(Tool::Music) if ui.nano => {
-            header(frame, b"MUSIC");
+            header(frame, Tool::Music.title());
             frame.text(MARGIN, 10, b"SD OFFLINE", 2, true);
             frame.text(MARGIN, FOOTER_Y, b"BACK", 1, true);
         }
         Page::Tool(Tool::Music) => {
-            header(frame, b"MUSIC");
+            header(frame, Tool::Music.title());
             frame.text(MARGIN, 12, b"NO LIBRARY", 1, true);
         }
+        #[cfg(feature = "usb-menu")]
+        Page::Tool(Tool::Screen) => unreachable!(),
         Page::Tool(_) => {
-            header(frame, tool.title());
+            let title = tool.title();
+            #[cfg(feature = "usb-menu")]
+            let title = if tool == Tool::Stereo {
+                b"STEREO"
+            } else {
+                title
+            };
+            header(frame, title);
             details(frame, ui);
             let (name, _) = ui.choice().unwrap();
             frame.text(MARGIN, 10, name, 2, true);
+            #[cfg(feature = "usb-menu")]
+            menu_dots(frame, ui.options().len(), ui.choices[tool as usize]);
             footer(
                 frame,
                 if tool == Tool::Waveform {
@@ -451,20 +476,83 @@ fn active_tone(frame: &mut Framebuffer, hz: u32, with_label: bool) {
 fn details(frame: &mut Framebuffer, ui: &Ui) {
     match ui.tool() {
         Tool::Noise => frame.right_text(0, b"2 SEC"),
-        Tool::Sweep => frame.right_text(0, b"20 TO 20K 10S"),
+        Tool::Sweep => frame.right_text(
+            0,
+            if cfg!(feature = "usb-menu") {
+                b"20-20K 10S"
+            } else {
+                b"20 TO 20K 10S"
+            },
+        ),
         Tool::Stereo => frame.right_text(0, b"1K 2S"),
         _ => active_tone(frame, ui.hz, false),
     }
 }
 
+#[cfg(feature = "usb-menu")]
 fn home(frame: &mut Framebuffer, ui: &Ui) {
     header(frame, b"OPENDAC");
-    for position in 0..Tool::ALL.len() {
-        let x = 47 + position * 4;
-        frame.fill(x, 2, 3, 3, true);
-        if position != ui.home_index {
-            frame.fill(x, 2, 3, 2, false);
+    menu_dots(frame, ui.home_len(), ui.home_index);
+    let (title, subtitle): (&[u8], &[u8]) = match ui.home_item() {
+        HomeItem::Player => {
+            frame.icon(3, 13, 14, &NOTE);
+            (b"PLAYER", player_subtitle(ui))
         }
+        HomeItem::Tools => {
+            frame.icon(2, 13, 16, &WAVE);
+            (b"TOOLS", b"AUDIO SIGNALS")
+        }
+        HomeItem::Usb => {
+            usb_icon(frame);
+            (b"USB", b"SELECT USB MODE")
+        }
+        HomeItem::Settings => {
+            frame.icon(3, 13, 14, &SCREEN);
+            (b"SETTINGS", b"PREFERENCES")
+        }
+    };
+    card_labels(frame, title, subtitle);
+}
+
+#[cfg(feature = "usb-menu")]
+fn settings(frame: &mut Framebuffer, ui: &Ui) {
+    let (title, values) = SETTINGS[ui.setting];
+    if ui.page == Page::Settings {
+        header(frame, b"SETTINGS");
+        menu_dots(frame, ui.settings_len(), ui.setting);
+        frame.icon(3, 13, 14, &SCREEN);
+        card_labels(frame, title, values[ui.setting_value()]);
+    } else {
+        let label: &[u8] = match ui.setting {
+            0 => b"TIMEOUT",
+            1 => b"ADVANCE",
+            _ => b"LIMIT",
+        };
+        header(frame, label);
+        frame.text(MARGIN, 10, values[ui.setting_edit], 2, true);
+        frame.text(MARGIN, FOOTER_Y, b"CLICK SAVE", 1, true);
+        menu_dots(frame, values.len(), ui.setting_edit);
+    }
+}
+
+fn player_subtitle(ui: &Ui) -> &'static [u8] {
+    if ui.nano && ui.music.standalone.is_none() {
+        b"SD OFFLINE"
+    } else {
+        b"BROWSE LIBRARY"
+    }
+}
+
+fn tool_card(frame: &mut Framebuffer, ui: &Ui) {
+    #[cfg(feature = "usb-menu")]
+    {
+        header(frame, b"TOOLS");
+        menu_dots(frame, Ui::TOOLS_LEN, ui.tools_index);
+    }
+    #[cfg(not(feature = "usb-menu"))]
+    {
+        header(frame, b"OPENDAC");
+        menu_dots(frame, ui.home_len(), ui.home_index);
     }
 
     let tool = ui.tool();
@@ -488,19 +576,16 @@ fn home(frame: &mut Framebuffer, ui: &Ui) {
         }
         Tool::Music => {
             frame.icon(3, 13, 14, &NOTE);
-            if ui.nano && ui.music.standalone.is_some() {
-                b"BROWSE FOLDERS"
-            } else if let Some(browser) = &ui.music.standalone {
-                card_message(browser.card)
-            } else if ui.nano {
-                b"SD OFFLINE"
-            } else {
-                b"BROWSE FOLDERS"
-            }
+            player_subtitle(ui)
         }
         Tool::Screen => {
             frame.icon(3, 13, 14, &SCREEN);
             b"OLED SETTINGS"
+        }
+        #[cfg(feature = "usb-menu")]
+        Tool::Usb => {
+            usb_icon(frame);
+            b"SELECT USB MODE"
         }
     };
 
@@ -508,6 +593,8 @@ fn home(frame: &mut Framebuffer, ui: &Ui) {
         #[cfg(any(feature = "bench-test", test))]
         Tool::Bench => (),
         Tool::Music | Tool::Screen => (),
+        #[cfg(feature = "usb-menu")]
+        Tool::Usb => (),
         Tool::Noise | Tool::Sweep | Tool::Stereo => frame.right_text(
             0,
             if tool == Tool::Sweep {
@@ -519,9 +606,80 @@ fn home(frame: &mut Framebuffer, ui: &Ui) {
         Tool::Notes if ui.nano => active_tone(frame, NOTES[nearest_note(ui.hz)], false),
         _ => active_tone(frame, ui.hz, false),
     }
-    frame.text(25, 13, tool.title(), 1, true);
+    card_labels(frame, tool.title(), subtitle);
+}
+
+fn card_labels(frame: &mut Framebuffer, title: &[u8], subtitle: &[u8]) {
+    frame.text(25, 13, title, 1, true);
     frame.text(25, 24, subtitle, 1, true);
     frame.icon(RIGHT - 4, 14, 4, &CHEVRON);
+}
+
+#[cfg(feature = "usb-menu")]
+fn usb(frame: &mut Framebuffer, ui: &Ui) {
+    let (mode, subtitle): (UsbMode, &[u8]) = if ui.page == Page::UsbStatus {
+        (
+            ui.usb.mode,
+            match ui.usb.status {
+                UsbStatus::Active => b"ACTIVE",
+                UsbStatus::Unavailable => b"UNAVAILABLE",
+                UsbStatus::DeviceOnly => b"DEVICE ONLY",
+                UsbStatus::Waiting => b"WAITING",
+                UsbStatus::Connected => b"CONNECTED",
+                UsbStatus::Error => b"USB ERROR",
+            },
+        )
+    } else {
+        let mode = UsbMode::ALL[ui.usb.index];
+        let subtitle: &[u8] = match mode {
+            UsbMode::LiveControl => b"REMOTE CONTROL",
+            UsbMode::Dac => b"COMPUTER AUDIO",
+            UsbMode::File => b"SD CARD ACCESS",
+        };
+        (mode, subtitle)
+    };
+    let (title, width, icon): (&[u8], usize, &[u16]) = match mode {
+        UsbMode::LiveControl => (b"LIVE CONTROL", 14, &SCREEN),
+        UsbMode::Dac => (b"USB DAC", 16, &WAVE),
+        UsbMode::File => (b"USB FILE", 12, &FILE_ICON),
+    };
+    header(frame, b"USB");
+    if ui.page == Page::UsbStatus {
+        frame.right_text(FOOTER_Y, b"BACK");
+    } else {
+        menu_dots(frame, UsbMode::ALL.len(), ui.usb.index);
+        frame.icon(RIGHT - 4, 14, 4, &CHEVRON);
+    }
+    frame.icon((22 - width) / 2, 13, width, icon);
+    frame.text(25, 13, title, 1, true);
+    frame.text(25, 24, subtitle, 1, true);
+}
+
+#[cfg(feature = "usb-menu")]
+fn usb_icon(frame: &mut Framebuffer) {
+    frame.icon(
+        4,
+        13,
+        12,
+        &[
+            0x040, 0x0e0, 0x040, 0x04e, 0x844, 0xc48, 0x650, 0x2e0, 0x040, 0x040, 0x0e0, 0x0e0,
+        ],
+    );
+}
+
+fn menu_dots(frame: &mut Framebuffer, count: usize, selected: usize) {
+    #[cfg(feature = "usb-menu")]
+    dots(frame, count, selected, 54, 4);
+    #[cfg(not(feature = "usb-menu"))]
+    dots(frame, count, selected, 47, 4);
+}
+
+fn dots(frame: &mut Framebuffer, count: usize, selected: usize, x: usize, y: usize) {
+    for position in 0..count {
+        let x = x + position * 4;
+        let rise = if position == selected { 2 } else { 0 };
+        frame.fill(x, y - rise, 3, rise + 1, true);
+    }
 }
 
 pub(super) fn music(frame: &mut Framebuffer, ui: &Ui, name: &str) {
@@ -650,64 +808,97 @@ fn standalone_music(
             _ => b"READY",
         };
         music_text(frame, MARGIN, 0, title, service);
-        frame.bytes[8 * STRIDE..9 * STRIDE].fill(0xff);
-        frame.right_text(0, b"VOL");
-        service();
+        let (elapsed, duration) = browser.progress.unwrap_or_default();
+        if music.now == Some(Transport::Playing) {
+            let phase = (elapsed / 400 % 3) as usize;
+            for (i, height) in [[2, 4, 6], [4, 6, 2], [6, 2, 4]][phase]
+                .into_iter()
+                .enumerate()
+            {
+                frame.fill(117 + i * 3, 7 - height, 2, height, true);
+            }
+        } else if music.now == Some(Transport::Paused) {
+            frame.fill(118, 1, 2, 6, true);
+            frame.fill(122, 1, 2, 6, true);
+        }
+        if browser.volume_ms != 0 {
+            let mut buf = [0; 4];
+            buf[3] = b'%';
+            let len = decimal(u32::from(ui.music_volume()), &mut buf[..3]).len();
+            let volume = &buf[3 - len..];
+            music_text(frame, 108 - text_width(volume, 1), 0, volume, service);
+        }
         let (stem, _) = standalone_track_label(name);
         music_label(frame, MARGIN, 12, stem, 20, service);
-        if let Some((elapsed, duration)) = browser.progress {
-            let width = RIGHT - MARGIN;
-            let filled = u64::from(elapsed) * (width - 2) as u64 / u64::from(duration);
-            for row in 20..24 {
-                frame.fill(MARGIN, row, width, 1, true);
-                service();
-            }
-            frame.fill(
-                MARGIN + 1 + filled as usize,
-                21,
-                width - 2 - filled as usize,
-                2,
-                false,
-            );
-        }
-        service();
-        if browser.volume_ms != 0 {
-            let mut buffer = [0; 3];
-            let x = frame.text(MARGIN, FOOTER_Y, b"VOL ", 1, true);
-            let x = frame.text(
-                x,
-                FOOTER_Y,
-                decimal(u32::from(ui.music_volume()), &mut buffer),
-                1,
-                true,
-            );
-            frame.text(x, FOOTER_Y, b"%", 1, true);
+
+        let width = RIGHT - MARGIN;
+        let filled = if duration == 0 {
+            0
         } else {
-            music_text(frame, MARGIN, FOOTER_Y, b"CLICK BROWSE", service);
+            (u64::from(elapsed) * width as u64 / u64::from(duration)) as usize
+        };
+        frame.fill(MARGIN, 21, width, 1, true);
+        service();
+        for y in [20, 22] {
+            frame.fill(MARGIN, y, filled, 1, true);
+            service();
         }
+
+        let mut time = [0; 8];
+        let position = if browser.progress.is_some() {
+            music_time(elapsed, &mut time)
+        } else {
+            b"--:--"
+        };
+        music_text(frame, MARGIN, FOOTER_Y, position, service);
+        let total = if duration != 0 {
+            music_time(duration, &mut time)
+        } else {
+            b"--:--"
+        };
         music_text(
             frame,
-            RIGHT - text_width(b"HOLD STOP", 1),
+            RIGHT - text_width(total, 1),
             FOOTER_Y,
-            b"HOLD STOP",
+            total,
             service,
         );
         return;
     }
     music_text(frame, MARGIN, 0, b"LIBRARY", service);
     frame.bytes[8 * STRIDE..9 * STRIDE].fill(0xff);
-    frame.right_text(0, b"SCROLL");
     service();
     if browser.root {
-        let option = super::LibraryView::ALL
-            .get(browser.root_index)
-            .map_or(&b"RETRY"[..], |view| view.label());
-        frame.text(MARGIN, 12, option, 1, true);
-        if matches!(browser.card, Directory::Loaded { .. }) {
-            frame.text(MARGIN, FOOTER_Y, card_message(browser.card), 1, true);
+        use super::LibraryView;
+        let view = LibraryView::ALL[browser.root_index];
+        let option = if browser.source {
+            if ui.nano {
+                &b"SD CARD"[..]
+            } else {
+                b"LOCAL FOLDER"
+            }
         } else {
-            frame.right_text(12, card_message(browser.card));
-            frame.text(MARGIN, FOOTER_Y, b"PLAY RETRY", 1, true);
+            menu_dots(frame, LibraryView::ALL.len(), browser.root_index);
+            view.label()
+        };
+        match view {
+            LibraryView::Folders => frame.icon(3, 13, 14, &FOLDER_ICON),
+            LibraryView::Albums => frame.icon(3, 13, 14, &DISC_ICON),
+            LibraryView::Artists => frame.icon(3, 13, 14, &NOTE),
+            LibraryView::AllTracks => frame.icon(4, 13, 12, &FILE_ICON),
+        }
+        music_text(frame, 25, 13, option, service);
+        frame.icon(RIGHT - 4, 14, 4, &CHEVRON);
+        if !matches!(browser.card, Directory::Loaded { .. }) {
+            let message = if !ui.nano && browser.card == Directory::Missing {
+                &b"CHOOSE MUSIC FOLDER"[..]
+            } else {
+                if browser.source || view != LibraryView::Folders {
+                    frame.right_text(FOOTER_Y, b"RETRY");
+                }
+                card_message(browser.card)
+            };
+            music_text(frame, MARGIN, FOOTER_Y, message, service);
         }
     } else if music.directory.len() == 0 {
         let message = match music.directory {
@@ -725,14 +916,20 @@ fn standalone_music(
         };
         music_label(frame, MARGIN, 12, stem, 20, service);
         music_label(frame, MARGIN, FOOTER_Y, ext, 6, service);
+        if folder {
+            frame.icon(RIGHT - 4, 14, 4, &CHEVRON);
+        }
     }
-    music_text(
-        frame,
-        RIGHT - text_width(b"HOLD BACK", 1),
-        FOOTER_Y,
-        b"HOLD BACK",
-        service,
-    );
+}
+
+// Use cumulative minutes so the two clocks keep their alignment on long tracks.
+fn music_time(ms: u32, buffer: &mut [u8; 8]) -> &[u8] {
+    let seconds = ms / 1000 % 60;
+    let len = decimal(ms / 60_000, &mut buffer[..5]).len();
+    buffer[5] = b':';
+    buffer[6] = b'0' + (seconds / 10) as u8;
+    buffer[7] = b'0' + (seconds % 10) as u8;
+    &buffer[5 - len..]
 }
 
 fn card_message(directory: Directory) -> &'static [u8] {
@@ -740,7 +937,7 @@ fn card_message(directory: Directory) -> &'static [u8] {
         Directory::Missing => b"NO CARD",
         Directory::Unreadable => b"CANNOT READ",
         Directory::TooLarge => b"TOO LARGE",
-        Directory::Loaded { .. } => b"CARD READY",
+        Directory::Loaded { .. } => b"EMPTY LIST",
     }
 }
 
@@ -823,6 +1020,7 @@ fn notes(frame: &mut Framebuffer, ui: &Ui) {
     }
 }
 
+#[cfg(not(feature = "usb-menu"))]
 fn timeout(frame: &mut Framebuffer, ui: &Ui) {
     let seconds = TIMEOUTS[ui.timeout_index] / 1_000;
     if seconds == 0 {
@@ -870,6 +1068,15 @@ fn text_width(label: &[u8], scale: usize) -> usize {
 }
 
 const CHEVRON: [u16; 7] = [8, 4, 2, 1, 2, 4, 8];
+const FOLDER_ICON: [u16; 10] = [
+    0x3e00, 0x2200, 0x23ff, 0x2001, 0x2001, 0x2001, 0x2001, 0x2001, 0x2001, 0x3fff,
+];
+const DISC_ICON: [u16; 11] = [
+    0x03f0, 0x0c0c, 0x1002, 0x2001, 0x20c1, 0x2121, 0x20c1, 0x2001, 0x1002, 0x0c0c, 0x03f0,
+];
+const FILE_ICON: [u16; 11] = [
+    0x0ff0, 0x0818, 0x0814, 0x081e, 0x0802, 0x09fa, 0x0802, 0x09fa, 0x0802, 0x0802, 0x0ffe,
+];
 const PLAY: [u16; 7] = [8, 12, 14, 15, 14, 12, 8];
 
 fn signal_icon(signal: Signal) -> &'static [u16] {
@@ -970,6 +1177,7 @@ fn glyph(character: u8) -> [u8; 7] {
 
 const fn glyph_rows(character: u8) -> [u8; 7] {
     match character {
+        b':' => [0, 0, 4, 0, 4, 0, 0],
         b'0' => [14, 17, 17, 17, 17, 17, 14],
         b'1' => [4, 12, 4, 4, 4, 4, 14],
         b'2' => [14, 17, 1, 2, 4, 8, 31],

@@ -132,6 +132,11 @@ pub struct DesktopSound {
 }
 
 impl DesktopSound {
+    #[doc(hidden)]
+    pub fn pcm_context() -> Result<AudioContext, JsValue> {
+        context()
+    }
+
     pub fn open(signal: Signal) -> Result<Self, String> {
         Self::start(signal).map_err(|error| format!("Cannot open Web Audio: {error:?}"))
     }

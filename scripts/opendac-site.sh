@@ -6,6 +6,7 @@ case "${1:-check}" in
     check|deploy) ;;
     *) echo 'Usage: scripts/opendac-site.sh [check|deploy]' >&2; exit 2 ;;
 esac
+python3 scripts/third_party_notices.py --check
 RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=$HOME=/build" ./scripts/web.sh
 # Never upload the general Cargo target or stale files left by a local server.
 public=target/opendac-public

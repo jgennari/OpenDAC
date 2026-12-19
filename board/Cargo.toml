@@ -7,6 +7,9 @@ publish = false
 [dependencies]
 echolab = { path = ".." }
 
+[build-dependencies]
+cc = "=1.11.3"
+
 [features]
 default = ["rocker"]
 ack = []
@@ -30,6 +33,8 @@ live-stage = ["live-observe"]
 live-rail = ["live-stage"]
 live-amp = ["live-rail"]
 live-tone = ["live-amp"]
+live-flac = ["live-menu"]
+live-player = ["live-flac", "echolab/usb-menu"]
 live-menu = ["live-64", "live-tone", "echolab/bench-test"]
 live-observe = ["live-gain"]
 live-stock = ["live-gain"]

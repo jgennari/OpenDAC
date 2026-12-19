@@ -386,6 +386,48 @@ impl<R: Registers> Host for Controller<R> {
     }
 
     fn poll_data(&mut self) -> Result<Poll<Data>, Error> {
+        let mut word = 0;
+        let result = self.poll_data_words(1, 1, |value| word = value)?;
+        Ok(result.map(|count| {
+            if count == 0 {
+                Data::Complete
+            } else {
+                Data::Word(word)
+            }
+        }))
+    }
+
+    #[cfg(feature = "live-flac")]
+    fn poll_data_into(&mut self, out: &mut [u8]) -> Result<Poll<usize>, Error> {
+        let room = out.len() / 4;
+        let mut dst = out.chunks_exact_mut(4);
+        self.poll_data_words(16, room, |word| {
+            dst.next().unwrap().copy_from_slice(&word.to_le_bytes());
+        })
+        .map(|result| result.map(|words| words * 4))
+    }
+
+    fn finish_init(&mut self) -> Result<(), Error> {
+        self.check_present()?;
+        if !self.idle_status()? {
+            return Err(Error::Timeout(Phase::Idle));
+        }
+        // 8 MHz / 2. Keep one-bit, default-speed signaling.
+        self.set_clock(1)
+    }
+
+    fn abort(&mut self) {
+        self.power_off();
+    }
+}
+
+impl<R: Registers> Controller<R> {
+    fn poll_data_words(
+        &mut self,
+        burst: usize,
+        room: usize,
+        mut consume: impl FnMut(u32),
+    ) -> Result<Poll<usize>, Error> {
         let Request::Read(words) = self.request else {
             return Err(Error::Invalidated);
         };
@@ -395,13 +437,18 @@ impl<R: Registers> Host for Controller<R> {
             return Err(Error::Timeout(Phase::Data));
         }
         if status & FIFO_EMPTY == 0 {
-            if words == 128 {
+            // STATUS reports the number of occupied entries in bits 29:17.
+            // Retain the single-word read if a sample shows only !EMPTY.
+            let count = (((status >> 17) & 0x1fff) as usize).clamp(1, burst);
+            if count > room || count > usize::from(128 - words) {
                 return Err(Error::BadLength);
             }
-            let word = self.regs.read32(FIFO);
+            for _ in 0..count {
+                consume(self.regs.read32(FIFO));
+            }
             self.raw()?;
-            self.request = Request::Read(words + 1);
-            return Ok(Poll::Ready(Data::Word(word)));
+            self.request = Request::Read(words + count as u16);
+            return Ok(Poll::Ready(count));
         }
         if raw & TRANSFER_OVER != 0 {
             // DTO can cross the register interface after the first STATUS
@@ -417,22 +464,9 @@ impl<R: Registers> Host for Controller<R> {
             self.regs.write32(RINTSTS, TRANSFER_OVER | RX_REQUEST);
             self.raw()?;
             self.request = Request::Idle;
-            return Ok(Poll::Ready(Data::Complete));
+            return Ok(Poll::Ready(0));
         }
         Ok(Poll::Pending)
-    }
-
-    fn finish_init(&mut self) -> Result<(), Error> {
-        self.check_present()?;
-        if !self.idle_status()? {
-            return Err(Error::Timeout(Phase::Idle));
-        }
-        // 8 MHz / 2. Keep one-bit, default-speed signaling.
-        self.set_clock(1)
-    }
-
-    fn abort(&mut self) {
-        self.power_off();
     }
 }
 

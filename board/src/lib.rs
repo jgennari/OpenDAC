@@ -1,5 +1,5 @@
 #![no_std]
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 //! Pure models for the Echo Nano offline startup experiment.
 
@@ -11,9 +11,13 @@ pub mod codec;
 pub mod controls;
 pub mod display_power;
 pub mod fat;
+#[cfg(any(feature = "live-flac", not(target_arch = "arm")))]
+pub mod flac;
 pub mod i2s;
 pub mod idle;
 pub mod library;
+#[cfg(feature = "live-player")]
+pub mod mp3;
 pub mod oled;
 pub mod panel_bus;
 pub mod power;
@@ -61,6 +65,9 @@ fn marker_for(frame: &Framebuffer) -> u32 {
             (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
         })
 }
+
+#[cfg(test)]
+mod test_ui;
 
 #[cfg(test)]
 mod tests {

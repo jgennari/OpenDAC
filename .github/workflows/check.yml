@@ -18,9 +18,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [core, live, analog, menu, buffering, diagnostics]
+        suite: [core, live, analog, menu, player, buffering, diagnostics]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: ${{ matrix.suite == 'player' && 40 || 20 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -51,7 +51,6 @@ jobs:
         run: |
           ./board/check.sh
           python -B -m unittest discover -s board/image -v
-          python -B scripts/package-firmware.py v0.0.0
       - name: Live USB and display startup
         if: matrix.suite == 'live'
         run: |
@@ -67,8 +66,33 @@ jobs:
       - name: RX64 and production menu
         if: matrix.suite == 'menu'
         run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libudev-dev pkg-config
           ./scripts/live-size.sh
           ./scripts/live-size.sh --menu
+      - name: Integrated player and USB modes
+        if: matrix.suite == 'player'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm libasound2-dev libudev-dev pkg-config
+          ./scripts/live-size.sh --player
+          for track in crc128 crc192; do
+            python -B board/hello/live_mp3_verify.py target/live-player-verify/thumbv7m-none-eabi/release/menu --case "$track"
+          done
+      - name: Package the verified Virtual Nano player
+        if: matrix.suite == 'player' && inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python -B scripts/package-player.py "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: matrix.suite == 'player' && inputs.version != ''
+        with:
+          name: release-player
+          path: |
+            target/dist/OpenDAC-player-${{ inputs.version }}.zip
+            target/dist/OpenDAC-player-${{ inputs.version }}.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
       - name: Streaming and DMA
         if: matrix.suite == 'buffering'
         run: |
@@ -141,7 +165,8 @@ jobs:
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
       - name: Build the static simulator
         run: |
-          ./scripts/web.sh
+          python3 scripts/third_party_notices.py --check
+          RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=$HOME=/build --remap-path-prefix=$GITHUB_WORKSPACE=/build/source" ./scripts/web.sh
           cmp sim/web/fonts/LICENSE target/web/LIBERATION-FONTS-LICENSE.txt
       - name: Run BrowserQA
         run: ./scripts/web-smoke.sh

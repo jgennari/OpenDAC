@@ -63,7 +63,7 @@ const CONFIGURATION: [u8; 34] = [
     10, // Interrupt IN, 10 ms interval
 ];
 
-const fn usb_string<const N: usize>(string: &str) -> [u8; N] {
+pub(super) const fn usb_string<const N: usize>(string: &str) -> [u8; N] {
     let mut descriptor = [0; N];
     descriptor[0] = N as u8;
     descriptor[1] = 3;

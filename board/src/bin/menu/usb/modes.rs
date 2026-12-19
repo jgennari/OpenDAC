@@ -1,0 +1,184 @@
+use echolab::ui::{UsbMode, UsbStatus};
+
+unsafe extern "C" {
+    // The linker shares this with the FLAC frame arena. Slot::close drops the
+    // local track and raw sector owner before this workspace is borrowed.
+    static mut __usb_work: [u32; 512];
+}
+
+const _: () = assert!(size_of::<usb::Audio>() <= 2048 && align_of::<usb::Audio>() <= 32);
+
+impl LiveMenu {
+    fn usb_selected(&self, mode: UsbMode) -> bool {
+        self.menu.tools.ui.usb_mode() == mode
+    }
+
+    fn usb_status(&mut self, mode: UsbMode, status: UsbStatus) {
+        self.menu.tools.ui.set_usb_status(mode, status);
+        self.menu.dirty = true;
+    }
+
+    fn disconnect_usb(&mut self) {
+        self.usb.disconnect();
+        let until = self.menu.now_us + 250_000;
+        while self.menu.now_us < until {
+            self.menu.advance_clock();
+        }
+    }
+
+    fn show_live_status(&mut self) {
+        let status = if self.usb.operational() {
+            UsbStatus::Active
+        } else {
+            UsbStatus::Error
+        };
+        self.usb_status(UsbMode::LiveControl, status);
+    }
+
+    #[inline(never)]
+    fn switch_usb(&mut self) {
+        let mode = self.menu.tools.ui.usb_mode();
+        if mode == UsbMode::LiveControl || self.loader_at_us.is_some() {
+            self.usb_switch_at_us = None;
+            return;
+        }
+        // Allow the HID input acknowledgement to complete before disconnect.
+        let at = self
+            .usb_switch_at_us
+            .get_or_insert(self.menu.now_us + 30_000);
+        if self.menu.now_us < *at {
+            return;
+        }
+        if !self.proof.passed() {
+            self.usb_switch_at_us = Some(u64::MAX);
+            self.usb_status(mode, UsbStatus::Unavailable);
+            return;
+        }
+        self.usb_switch_at_us = None;
+        self.menu.tools.cancel();
+        let t = &mut self.menu.tools;
+        t.slot.close(&mut t.ui, echolab::ui::Directory::Missing);
+        self.disconnect_usb();
+        self.usb_status(mode, UsbStatus::Waiting);
+        update_panel(self, false);
+        if self.usb_selected(mode) {
+            match mode {
+                UsbMode::Dac => self.usb_dac(),
+                UsbMode::File => self.usb_file(),
+                UsbMode::LiveControl => {}
+            }
+        }
+        self.disconnect_usb();
+        self.usb = usb::Usb::new();
+        self.menu.tools.ui.set_usb_mode(UsbMode::LiveControl);
+        self.show_live_status();
+    }
+
+    #[inline(never)]
+    fn usb_dac(&mut self) {
+        let mode = UsbMode::Dac;
+        self.usb = usb::Usb::connect(mode);
+        let ptr = (&raw mut __usb_work).cast::<usb::Audio>();
+        // SAFETY: switch_usb released local playback. The workspace stays
+        // exclusively borrowed here until the DAC mode has returned and muted.
+        let audio = unsafe {
+            ptr.write(usb::Audio::new(self.menu.tools.ui.music_volume()));
+            &mut *ptr
+        };
+        let mut failed = !self.menu.tools.ready || !self.usb.operational();
+        let mut previous = UsbStatus::Waiting;
+        while self.usb_selected(mode) {
+            self.menu.poll();
+            self.usb.poll_audio(audio);
+            let connected = self.usb.configured() && self.usb.session();
+            let status = if failed {
+                UsbStatus::Error
+            } else if connected {
+                UsbStatus::Connected
+            } else {
+                UsbStatus::Waiting
+            };
+            if status != previous {
+                previous = status;
+                self.usb_status(mode, status);
+            }
+            if self.menu.dirty {
+                update_panel(self, false);
+            }
+            if !failed && self.usb_selected(mode) && self.usb.streaming() && audio.prefilled() {
+                // Do not send packets collected before the rail settled.
+                audio.clear();
+                let mut fault = 0;
+                let mut idle_since = self.menu.now_us;
+                let mut packet = audio.packets();
+                let mut stalls = 0;
+                let (power_fault, _) = ack::play_music(&mut [0; 11], |active| {
+                    self.menu.advance_clock();
+                    if active {
+                        match ack::feed_music(|| audio.sample()) {
+                            Ok(words) => {
+                                stalls = if words >= 31 { stalls + 1 } else { 0 };
+                                if stalls >= 20_000 {
+                                    fault = 34;
+                                    return true;
+                                }
+                            }
+                            Err(error) => {
+                                fault = error;
+                                return true;
+                            }
+                        }
+                    }
+                    self.usb.poll_audio(audio);
+                    self.menu.poll_tx_keys();
+                    if audio.packets() != packet {
+                        packet = audio.packets();
+                        idle_since = self.menu.now_us;
+                    }
+                    !self.usb_selected(mode)
+                        || !self.usb.streaming()
+                        || self.menu.now_us - idle_since >= 100_000
+                });
+                audio.clear();
+                failed = power_fault != 0 || fault != 0;
+                self.menu.tools.ready &= !failed;
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn usb_file(&mut self) {
+        let mode = UsbMode::File;
+        let sector = (&raw mut __usb_work).cast::<[u8; 512]>();
+        // SAFETY: only this synchronous mode owns the linker workspace and
+        // no filesystem handle survives Slot::close.
+        let sector = unsafe {
+            sector.write([0; 512]);
+            &mut *sector
+        };
+        let mut file = usb::File::new(sector);
+        self.menu.advance_clock();
+        self.usb = usb::Usb::connect(mode);
+        let mut previous = UsbStatus::Waiting;
+        while self.usb_selected(mode) {
+            self.menu.poll();
+            self.usb.poll_file(&mut file);
+            let status = if !self.usb.operational() || !file.present() {
+                UsbStatus::Error
+            } else if self.usb.configured() && self.usb.session() {
+                UsbStatus::Connected
+            } else {
+                UsbStatus::Waiting
+            };
+            if status != previous {
+                previous = status;
+                self.usb_status(mode, status);
+            }
+            if self.menu.dirty {
+                update_panel(self, false);
+            }
+        }
+        // Withdraw the LUN before File::drop powers off the SD controller.
+        self.usb.disconnect();
+    }
+}

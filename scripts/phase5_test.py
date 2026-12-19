@@ -12,7 +12,6 @@ from unittest.mock import MagicMock, patch
 
 from phase5_verify import (
     ALBUM, ARTIST, FIRST, FONT, SECOND, Acceptance, Frame, HidTransport, Live, VerificationError, fixture,
-    text_width,
 )
 
 NATIVE_MENU = None
@@ -32,16 +31,25 @@ def pixels(*labels):
     return bytes(oled)
 
 
-HOME = pixels((2, 0, "OPENDAC"), (25, 13, "MUSIC"))
+HOME = pixels((2, 0, "OPENDAC"), (25, 13, "PLAYER"))
 
 
-def library(label, footer="", card=""):
-    return pixels((2, 0, "LIBRARY"), (2, 12, label), (2, 25, footer),
-                  (126 - text_width(card), 12, card))
+def library(label, footer=""):
+    return pixels((2, 0, "LIBRARY"), (2, 12, label), (2, 25, footer))
+
+
+def library_tile(label, footer=""):
+    return pixels((2, 0, "LIBRARY"), (25, 13, label), (2, 25, footer))
 
 
 def track(status, name):
-    return pixels((2, 0, status), (2, 12, name))
+    oled = bytearray(pixels((2, 0, status), (2, 12, name), (2, 25, "0:00"), (103, 25, "0:20")))
+    for x in range(2, 126):
+        oled[256 + x] |= 1 << 5
+    bars = ((118, 6), (122, 6)) if status == "PAUSED" else ((117, 2), (120, 4), (123, 6))
+    for x, height in bars:
+        oled[x:x + 2] = bytes([(0x7f << (7 - height)) & 0x7f]) * 2
+    return bytes(oled)
 
 
 class Replay:
@@ -92,6 +100,7 @@ class Replay:
 
 SELECT, BACK, PLAY, NEXT = b"\x02", b"\x03", b"\x04", b"\x07"
 RIGHT, LEFT = struct.pack("<Bi", 1, 1), struct.pack("<Bi", 1, -1)
+RIGHT_TWO, LEFT_TWO = struct.pack("<Bi", 1, 2), struct.pack("<Bi", 1, -2)
 
 
 class Phase5Test(unittest.TestCase):
@@ -117,9 +126,17 @@ class Phase5Test(unittest.TestCase):
                         self.fail("opened an interface with an unexpected identity")
                 hid.device.assert_not_called()
 
-    def test_home_matches_legacy_branding(self):
-        legacy = pixels((2, 0, "ECHOLAB"), (25, 13, "MUSIC"))
-        self.assertTrue(Frame(1, 0, legacy).home())
+    def test_home_requires_the_library_entry_and_brand(self):
+        for brand, title, expected in (
+            ("OPENDAC", "PLAYER", True),
+            ("OPENDAC", "MUSIC", True),
+            ("ECHOLAB", "MUSIC", True),
+            ("OPENDAC", "TOOLS", False),
+            ("LIBRARY", "PLAYER", False),
+        ):
+            with self.subTest(brand=brand, title=title):
+                frame = Frame(1, 0, pixels((2, 0, brand), (25, 13, title)))
+                self.assertEqual(frame.home(), expected)
 
     def test_scope_check_requires_fixture_and_never_replays_uncertain_play(self):
         import contextlib
@@ -155,32 +172,33 @@ class Phase5Test(unittest.TestCase):
         self.assertTrue(all(row["ack_ms"] <= row["mirror_ms"] for row in samples))
 
     def test_no_card_stays_silent_through_repeated_entry(self):
-        folders = library("FOLDERS", "PLAY RETRY", "NO CARD")
-        steps = [(SELECT, folders), (RIGHT, library("ARTISTS")), (LEFT, folders), (BACK, HOME)]
+        folders = library_tile("FOLDERS", "NO CARD")
+        steps = [(SELECT, folders), (RIGHT, library_tile("FILES")), (LEFT, folders), (BACK, HOME)]
         self.run_scenario("no-card", steps, rounds=2)
 
     def test_music_navigation_and_opt_in_playback(self):
-        folders = library("FOLDERS", "CARD READY")
-        artists = library("ARTISTS", "CARD READY")
+        folders, source = library_tile("FOLDERS"), library_tile("SD CARD")
+        files, artists = library_tile("FILES"), library_tile("ARTISTS")
         first, second = library(FIRST, "WAV"), library(SECOND, "WAV")
-        entry = [(SELECT, folders), (RIGHT, artists), (LEFT, folders),
-                 (SELECT, first), (RIGHT, second), (LEFT, first)]
+        entry = [(SELECT, folders), (RIGHT, files), (LEFT, folders),
+                 (SELECT, source), (SELECT, first), (RIGHT, second), (LEFT, first)]
         play = [(PLAY, track("NOW PLAYING", FIRST)), (PLAY, track("PAUSED", FIRST)),
                 (PLAY, track("NOW PLAYING", FIRST)), (NEXT, track("NOW PLAYING", SECOND)),
                 (BACK, second), (LEFT, first)]
         artist_group, album_group = library(ARTIST, "GROUP"), library(ALBUM, "GROUP")
-        exit_steps = [(BACK, folders), (RIGHT, artists), (SELECT, artist_group),
+        exit_steps = [(BACK, source), (BACK, folders), (RIGHT_TWO, artists), (SELECT, artist_group),
                       (SELECT, album_group), (SELECT, library(FIRST)), (BACK, album_group),
-                      (BACK, artist_group), (BACK, artists), (LEFT, folders), (BACK, HOME)]
+                      (BACK, artist_group), (BACK, artists), (LEFT_TWO, folders), (BACK, HOME)]
         self.run_scenario("card", entry + exit_steps)
         self.run_scenario("playback", entry + play + exit_steps, rounds=2)
 
     def test_card_does_not_select_a_track_disguised_as_a_group(self):
-        folders, artists = library("FOLDERS", "CARD READY"), library("ARTISTS", "CARD READY")
+        folders, source = library_tile("FOLDERS"), library_tile("SD CARD")
+        files, artists = library_tile("FILES"), library_tile("ARTISTS")
         first, second = library(FIRST, "WAV"), library(SECOND, "WAV")
-        steps = [(SELECT, folders), (RIGHT, artists), (LEFT, folders),
-                 (SELECT, first), (RIGHT, second), (LEFT, first), (BACK, folders),
-                 (RIGHT, artists), (SELECT, library(ARTIST, "WAV"))]
+        steps = [(SELECT, folders), (RIGHT, files), (LEFT, folders),
+                 (SELECT, source), (SELECT, first), (RIGHT, second), (LEFT, first),
+                 (BACK, source), (BACK, folders), (RIGHT_TWO, artists), (SELECT, library(ARTIST, "WAV"))]
         replay = Replay(steps)
         with self.assertRaisesRegex(VerificationError, "first artist"):
             Acceptance(Live(replay), 0.5, []).run("card", 1)
@@ -191,10 +209,10 @@ class Phase5Test(unittest.TestCase):
             self.skipTest("pass --native-menu to check the host Rust renderer")
         commands = [
             ((), Frame.home),
-            (("select",), lambda f: f.library("FOLDERS") and
-             f.text(126 - text_width("NO CARD"), 12, "NO CARD")),
-            (("select", "right"), lambda f: f.library("ARTISTS")),
-            (("select", "right", "left"), lambda f: f.library("FOLDERS")),
+            (("select",), lambda f: f.library_tile("FOLDERS") and f.text(2, 25, "NO CARD")),
+            (("select", "right"), lambda f: f.library_tile("FILES")),
+            (("select", "right", "left"), lambda f: f.library_tile("FOLDERS")),
+            (("select", "select"), lambda f: f.library_tile("SD CARD")),
             (("select", "back"), Frame.home),
         ]
         for events, matches in commands:

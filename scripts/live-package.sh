@@ -27,5 +27,6 @@ if [ "$feature" = menu ]; then
     exit
 fi
 CARGO_TARGET_DIR="$build" ./scripts/live-rx-verify.sh "--$feature"
+./scripts/refresh-native-sim.sh
 "$PYTHON" -B scripts/live_package.py \
     "$build/live-$feature-verify/thumbv7m-none-eabi/release/menu"

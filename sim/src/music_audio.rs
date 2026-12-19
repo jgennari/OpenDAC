@@ -4,6 +4,20 @@ use std::{path::Path, sync::atomic::AtomicBool};
 #[path = "music_decode.rs"]
 pub(crate) mod decode;
 
+/// Convert the native player or browser media clock to OLED timing.
+#[cfg(any(target_os = "macos", target_arch = "wasm32", test))]
+pub fn media_progress(position: f64, duration: f64) -> Option<(u32, u32)> {
+    let ms = |seconds: f64| (seconds * 1000.0) as u32;
+    position.is_finite().then(|| {
+        let total = if duration.is_finite() {
+            ms(duration)
+        } else {
+            0
+        };
+        (ms(position), total)
+    })
+}
+
 /// Bounded PCM prepared away from the desktop UI thread.
 pub struct PreparedMusic {
     #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
@@ -33,6 +47,10 @@ impl MusicAudio {
 
     pub fn running(&self) -> Result<bool, String> {
         Ok(false)
+    }
+
+    pub fn progress(&self) -> Option<(u32, u32)> {
+        None
     }
 
     pub fn set_volume(&mut self, _: f32) {}
@@ -87,6 +105,10 @@ impl MusicAudio {
         self.playback.running()
     }
 
+    pub fn progress(&self) -> Option<(u32, u32)> {
+        Some(self.playback.progress())
+    }
+
     pub fn set_volume(&mut self, gain: f32) {
         self.playback.set_volume(gain);
     }
@@ -119,6 +141,13 @@ mod mac {
     }
 
     impl MusicAudio {
+        pub fn progress(&self) -> Option<(u32, u32)> {
+            let player = &self.playback.player;
+            // SAFETY: the retained player was initialized with a complete PCM WAV.
+            let (position, duration) = unsafe { (player.currentTime(), player.duration()) };
+            super::media_progress(position, duration)
+        }
+
         pub fn set_volume(&mut self, gain: f32) {
             self.playback.set_volume(gain);
         }
@@ -408,4 +437,15 @@ mod mac {
             });
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn media_clock_handles_unknown_and_long_durations() {
+    assert_eq!(
+        media_progress(3723.5, 10800.0),
+        Some((3_723_500, 10_800_000))
+    );
+    assert_eq!(media_progress(1.0, f64::NAN), Some((1000, 0)));
+    assert_eq!(media_progress(f64::NAN, 10.0), None);
 }

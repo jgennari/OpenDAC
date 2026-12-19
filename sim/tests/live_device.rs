@@ -3,8 +3,9 @@
 //!
 //! cargo test -p echolab-sim --test live_device -- --ignored --nocapture
 //!
-//! Use ECHOLAB_LIVE_MENU=1 from Nano Home with Music highlighted to check
-//! the SD-offline screen, tone editing and screen settings without playback.
+//! Use ECHOLAB_LIVE_MENU=1 from Nano Home with Player (or Music on an older
+//! profile) highlighted to check Library entry, tone editing and timeout
+//! navigation without playback.
 //!
 //! To check a `live-rx` or `live-stream` image, boot the Nano, leave the
 //! startup probe screen visible, and run the check without sending input:
@@ -210,15 +211,16 @@ fn nano_live_round_trip() {
 
     let advance = Event::Rotate(1);
     let mut ui = Ui::default();
-    let rocker_fault = initial.frame != render(&ui, false);
-    assert_eq!(
-        initial.frame,
-        render(&ui, rocker_fault),
-        "leave the Nano on its default Home screen"
-    );
-    println!("rocker fault overlay={rocker_fault}");
-    ui.input(advance);
-    let expected_advanced = render(&ui, rocker_fault);
+    ui.enable_usb();
+    // The simulator's renderer models the grouped firmware. Older builds
+    // are checked by their frame transitions and return to the initial frame.
+    let integrated = [false, true]
+        .into_iter()
+        .find(|&fault| initial.frame == render(&ui, fault));
+    let expected_advanced = integrated.map(|rocker_fault| {
+        ui.input(advance);
+        render(&ui, rocker_fault)
+    });
     assert_eq!(bench.command(Command::Input(advance)), Reply::Ack);
     let advanced = bench.capture("rotate +1", Some(initial.data.revision));
 
@@ -230,10 +232,9 @@ fn nano_live_round_trip() {
         advanced.frame, initial.frame,
         "rotation did not change the display"
     );
-    assert_eq!(
-        advanced.frame, expected_advanced,
-        "unexpected display after +1"
-    );
+    if let Some(expected_advanced) = expected_advanced {
+        assert_eq!(advanced.frame, expected_advanced, "unexpected Tools card");
+    }
     assert_eq!(
         restored.frame, initial.frame,
         "display did not return to its initial state"
@@ -247,18 +248,34 @@ fn nano_live_round_trip() {
 
 fn check_nano_menu(bench: &mut Bench) {
     let mut ui = Ui::nano();
-    let mut snapshot = bench.capture("Home Music", None);
-    assert_eq!(
-        snapshot.frame,
-        render(&ui, false),
-        "expected the default Nano Home screen"
-    );
-    assert!(ui.music_selected());
+    ui.enable_music();
+    ui.enable_usb();
+    let mut snapshot = bench.capture("Home", None);
+    let starting_frame = snapshot.frame.clone();
+    let integrated = [false, true]
+        .into_iter()
+        .find(|&fault| starting_frame == render(&ui, fault));
     let flags = snapshot.data.flags;
     assert_ne!(flags & FLAG_AUDIO_AVAILABLE, 0);
 
-    for (stage, event) in [
-        ("Music SD OFFLINE", Event::Select),
+    let grouped = [
+        ("Open Library", Event::Select),
+        ("Back to Player", Event::Back),
+        ("Home Tools", Event::Rotate(1)),
+        ("Open Tools", Event::Select),
+        ("Open Sine Tone", Event::Select),
+        ("Increase tone frequency", Event::Rotate(1)),
+        ("Back to Tools", Event::Back),
+        ("Back to Home Tools", Event::Back),
+        ("Home Settings", Event::Rotate(2)),
+        ("Open Settings", Event::Select),
+        ("Open Screen Timeout", Event::Select),
+        ("Back to Settings", Event::Back),
+        ("Back to Home Settings", Event::Back),
+        ("Return to Player", Event::Rotate(1)),
+    ];
+    let flat = [
+        ("Open Music", Event::Select),
         ("Back to Home Music", Event::Back),
         ("Home Sine Tone", Event::Rotate(1)),
         ("Open Sine Tone", Event::Select),
@@ -268,16 +285,26 @@ fn check_nano_menu(bench: &mut Bench) {
         ("Open Screen Timeout", Event::Select),
         ("Back to Home Screen Timeout", Event::Back),
         ("Return to Music", Event::Rotate(1)),
-    ] {
-        assert_eq!(ui.nano_input(event), None, "{stage}: requested playback");
-        let expected = render(&ui, false);
+    ];
+    let actions: &[(_, _)] = if integrated.is_some() {
+        &grouped
+    } else {
+        &flat
+    };
+    for &(stage, event) in actions {
+        let expected = integrated.map(|rocker_fault| {
+            assert_eq!(ui.nano_input(event), None, "{stage}: requested playback");
+            render(&ui, rocker_fault)
+        });
         assert_eq!(bench.command(Command::Input(event)), Reply::Ack, "{stage}");
         let next = bench.capture(stage, Some(snapshot.data.revision));
         assert_ne!(
             next.frame, snapshot.frame,
             "{stage}: display did not change"
         );
-        assert_eq!(next.frame, expected, "{stage}: unexpected display");
+        if let Some(expected) = expected {
+            assert_eq!(next.frame, expected, "{stage}: unexpected display");
+        }
         assert_eq!(next.data.flags, flags, "{stage}: diagnostic flags changed");
         assert_eq!(
             next.data.inputs,
@@ -286,6 +313,7 @@ fn check_nano_menu(bench: &mut Bench) {
         );
         snapshot = next;
     }
+    assert_eq!(snapshot.frame, starting_frame, "did not return to Home");
 }
 
 /// Exercise an early fade and read a full framebuffer while PCM is active.

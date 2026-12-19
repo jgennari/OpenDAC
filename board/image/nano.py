@@ -22,13 +22,23 @@ SLOT = 0xB00000
 FACTORY = "20e597ab1d62c50039f6977c7a7ee7aa4e1e2f7a576cba181810cbffbfbf3a45"
 BASE = 0x03050000
 SP = 0x03004000
+PLAYER_PROFILE = "menu152-player"
 PROFILES = (
-    "hello", "menu", "menu64", "rocker", "probe", "pcm", "snapshot", "ack", "wake",
+    "hello", "menu", "menu64", "menu96-flac", PLAYER_PROFILE,
+    "rocker", "probe", "pcm", "snapshot", "ack", "wake",
     "dacid", "dacstate", "dacmute", "loadtone", "txproof", "rxproof",
 )
 LIMIT = 0x4000
 MENU_LIMIT = 0x8000
 MENU64_LIMIT = 0x10000
+MENU96_FLAC_LIMIT = 0x18000
+MENU152_PLAYER_LIMIT = 152 * 1024
+MENU_LIMITS = {
+    "menu": MENU_LIMIT,
+    "menu64": MENU64_LIMIT,
+    "menu96-flac": MENU96_FLAC_LIMIT,
+    PLAYER_PROFILE: MENU152_PLAYER_LIMIT,
+}
 TABLE = 0x200
 CODE = 0x400
 PAIR = struct.Struct("<II")
@@ -43,7 +53,7 @@ def require(ok, reason):
 
 def image_limit(profile):
     require(profile in PROFILES, "unknown profile")
-    return {"menu": MENU_LIMIT, "menu64": MENU64_LIMIT}.get(profile, LIMIT)
+    return MENU_LIMITS.get(profile, LIMIT)
 
 
 def vectors(rx, profile="hello"):
@@ -86,6 +96,12 @@ def elf_rx(raw, profile="hello"):
         start <= pointer - 1 <= start + text["sh_size"] - 2
         for pointer in VECTORS.unpack_from(rx)[1:] if pointer
     ), "vector outside .text")
+    if profile == PLAYER_PROFILE:
+        high = elf.get_section_by_name(".high_page")
+        require(size == MENU152_PLAYER_LIMIT and high is not None
+                and high["sh_addr"] == BASE + size - 4096 and high["sh_size"] == 4096
+                and high["sh_flags"] == 6 and segment.section_in_segment(high),
+                "expected player high page at 0x03075000")
 
     attrs = elf.get_section_by_name(".ARM.attributes")
     require(attrs is not None, "missing ARM attributes")

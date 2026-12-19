@@ -484,7 +484,14 @@ mod target {
                     if selected && event == Event::Play {
                         return;
                     }
+                    #[cfg(feature = "live-player")]
+                    let exit_usb = self.tools.ui.usb_mode() != UsbMode::LiveControl
+                        && matches!(event, Event::Back | Event::Play);
                     self.tools.input(event, self.now_us);
+                    #[cfg(feature = "live-player")]
+                    if exit_usb {
+                        self.tools.ui.set_usb_mode(UsbMode::LiveControl);
+                    }
                     self.dirty = true;
                 }
             });
@@ -556,9 +563,9 @@ mod target {
     }
 
     // Avoid recursive USB polling and ADC scans inside the sliced writer.
-    #[cfg(feature = "live-buffer64")]
+    #[cfg(any(feature = "live-buffer64", feature = "live-flac"))]
     struct PanelPins;
-    #[cfg(feature = "live-buffer64")]
+    #[cfg(any(feature = "live-buffer64", feature = "live-flac"))]
     impl Registers for PanelPins {
         fn read(&mut self, address: u32) -> u32 {
             assert!(matches!(address, 0x4016_0004 | 0x4016_0050));
@@ -605,6 +612,8 @@ mod target {
         oled_healthy: bool,
         inputs: u32,
         loader_at_us: Option<u64>,
+        #[cfg(feature = "live-player")]
+        usb_switch_at_us: Option<u64>,
         #[cfg(all(feature = "live-sustain", not(feature = "live-menu")))]
         muted: live::muted::Status,
         #[cfg(all(feature = "live-rail", not(feature = "live-menu")))]
@@ -745,6 +754,8 @@ mod target {
             let mut last_tick = self.menu.now_us;
             let mut stopping = false;
             let mut refresh = 0;
+            #[cfg(feature = "live-flac")]
+            let mut panel: Option<echolab_board::panel_bus::Refresh> = None;
             let mut recovery = [0; 11];
             let (fault, timed) = ack::play_music(&mut recovery, |active| {
                 let now = self.menu.now_us;
@@ -786,7 +797,14 @@ mod target {
                     }
                     let elapsed = (now - last_tick) / 1000;
                     last_tick += elapsed * 1000;
-                    self.menu.dirty |= self.menu.tools.advance_ms(elapsed as u32);
+                    let elapsed = elapsed as u32;
+                    self.menu.dirty |= self
+                        .menu
+                        .tools
+                        .ui
+                        .next_change_ms()
+                        .is_some_and(|ms| ms <= elapsed);
+                    self.menu.dirty |= self.menu.tools.advance_ms(elapsed);
                 }
                 let t = &mut self.menu.tools;
                 if !active {
@@ -804,17 +822,14 @@ mod target {
                     t.slot.stats[0] = p.sent;
                     t.slot.stats[2] = p.min_words;
                 }
-                if !stopping
-                    && (self.menu.dirty || now >= refresh)
-                    && t.ui.music_playing_index().is_some()
-                {
-                    refresh = now + 500_000;
-                    t.ui.set_music_progress(t.slot.stats[0] / 48, t.slot.stats[1] / 48);
-                    t.ui.render_music_serviced(&mut self.frame, t.slot.title(&t.ui), || {
-                        pcm.borrow_mut().pump();
-                    });
-                    self.revision = self.revision.wrapping_add(1);
-                    self.menu.dirty = false;
+                // Keep the mirror frozen for the OLED while servicing the PCM FIFO.
+                #[cfg(feature = "live-flac")]
+                if let Some(transfer) = &mut panel {
+                    self.oled_healthy = transfer.step(&mut PanelPins, &self.frame);
+                    if transfer.complete() || !self.oled_healthy {
+                        panel = None;
+                    }
+                    pcm.borrow_mut().pump();
                 }
                 if !stopping
                     && (self.loader_at_us.is_some()
@@ -826,8 +841,39 @@ mod target {
                     stopping = true;
                     pcm.borrow_mut().drain();
                 }
+                // Refill detects track replacement before the old clock can be published.
+                #[cfg(feature = "live-flac")]
+                let panel_idle = panel.is_none();
+                #[cfg(not(feature = "live-flac"))]
+                let panel_idle = true;
+                if !stopping
+                    && panel_idle
+                    && t.ui.music_playing_index().is_some()
+                    && (self.menu.dirty || now >= refresh && t.ui.music_now_playing())
+                {
+                    refresh = now + 400_000;
+                    let changed =
+                        t.ui.set_music_progress(t.slot.stats[0] / 48, t.slot.stats[1] / 48);
+                    if changed || self.menu.dirty {
+                        t.ui.render_music_serviced(&mut self.frame, t.slot.title(&t.ui), || {
+                            pcm.borrow_mut().pump();
+                        });
+                        self.revision = self.revision.wrapping_add(1);
+                        self.menu.dirty = false;
+                        #[cfg(feature = "live-flac")]
+                        if self.oled_healthy {
+                            panel = Some(Default::default());
+                        }
+                    }
+                }
                 false
             });
+            #[cfg(feature = "live-flac")]
+            if let Some(mut transfer) = panel {
+                while self.oled_healthy && !transfer.complete() {
+                    self.oled_healthy = transfer.step(&mut PanelPins, &self.frame);
+                }
+            }
             #[cfg(feature = "rocker")]
             sar::music_sample(&mut phase, true);
             let t = &mut self.menu.tools;
@@ -916,6 +962,10 @@ mod target {
         }
 
         fn poll_usb(&mut self) {
+            #[cfg(feature = "live-player")]
+            if !self.usb.is_live() {
+                return;
+            }
             self.poll_usb_inner(
                 #[cfg(feature = "live-edit64")]
                 None,
@@ -1273,6 +1323,8 @@ mod target {
             oled_healthy: false,
             inputs: 0,
             loader_at_us: None,
+            #[cfg(feature = "live-player")]
+            usb_switch_at_us: None,
             #[cfg(feature = "live-rx")]
             dac_id,
         };
@@ -1283,10 +1335,18 @@ mod target {
         {
             dev.menu.tools.ready = ready;
         }
+        #[cfg(feature = "live-player")]
+        {
+            dev.menu.tools.ui.enable_usb();
+            dev.show_live_status();
+        }
         #[cfg(not(feature = "live-rx"))]
         dev.menu.render(&mut dev.frame);
         dev
     }
+
+    #[cfg(feature = "live-player")]
+    include!("menu/usb/modes.rs");
 
     #[cfg(not(feature = "legacy-menu"))]
     extern "C" fn run() -> bool {
@@ -1299,6 +1359,8 @@ mod target {
         loop {
             dev.menu.poll();
             dev.poll_usb();
+            #[cfg(feature = "live-player")]
+            dev.switch_usb();
             #[cfg(all(feature = "live-rail", not(feature = "live-menu")))]
             dev.run_rail();
             #[cfg(feature = "live-menu")]

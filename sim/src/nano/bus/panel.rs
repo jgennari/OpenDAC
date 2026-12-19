@@ -1,0 +1,152 @@
+//! GPIO0 open-drain bus and the OLED controller's page-addressed display RAM.
+
+pub(super) const SDA: u32 = 1 << 24;
+pub(super) const SCL: u32 = 1 << 25;
+pub(super) const LINES: u32 = SDA | SCL;
+const WIDTH: usize = 128;
+const PAGE_COUNT: usize = 4;
+const FRAME_LEN: usize = WIDTH * PAGE_COUNT;
+
+pub(super) struct Panel {
+    pub(super) frame: [u8; FRAME_LEN],
+    ram: [u8; FRAME_LEN],
+    enabled: bool,
+    page: usize,
+    column: usize,
+    updated_pages: u8,
+    argument: bool,
+    active: bool,
+    bit: u8,
+    byte: u8,
+    addressed: Option<bool>,
+    control: Option<u8>,
+    data_count: usize,
+}
+
+impl Default for Panel {
+    fn default() -> Self {
+        Self {
+            frame: [0; FRAME_LEN],
+            ram: [0; FRAME_LEN],
+            enabled: false,
+            page: 0,
+            column: 0,
+            updated_pages: 0,
+            argument: false,
+            active: false,
+            bit: 0,
+            byte: 0,
+            addressed: None,
+            control: None,
+            data_count: 0,
+        }
+    }
+}
+
+impl Panel {
+    pub(super) fn edge(&mut self, before: u32, after: u32) {
+        let high = after & SDA != 0;
+        match before ^ after {
+            SDA if after & SCL != 0 => {
+                if high {
+                    self.stop();
+                } else {
+                    self.active = true;
+                    self.bit = 0;
+                    self.byte = 0;
+                    self.addressed = None;
+                    self.control = None;
+                    self.data_count = 0;
+                }
+            }
+            SCL if after & SCL != 0 && self.active => {
+                if self.bit == 9 {
+                    self.bit = 0;
+                    self.byte = 0;
+                }
+                self.bit += 1;
+                if self.bit <= 8 {
+                    self.byte = (self.byte << 1) | u8::from(high);
+                    if self.bit == 8 {
+                        self.receive();
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn sample(&self, lines: u32) -> u32 {
+        if self.active && self.bit == 9 && self.addressed == Some(true) && lines & SCL != 0 {
+            lines & !SDA
+        } else {
+            lines
+        }
+    }
+
+    fn receive(&mut self) {
+        match self.addressed {
+            None => {
+                self.addressed = Some(self.byte == 0x78);
+                return;
+            }
+            Some(false) => return,
+            Some(true) => {}
+        }
+        match self.control {
+            None => self.control = Some(self.byte),
+            Some(0x00) => self.command(self.byte),
+            Some(0x40) => {
+                if self.page < PAGE_COUNT && self.column < WIDTH {
+                    self.ram[self.page * WIDTH + self.column] = self.byte;
+                }
+                self.column = (self.column + 1) % WIDTH;
+                self.data_count += 1;
+            }
+            _ => {}
+        }
+    }
+
+    fn command(&mut self, byte: u8) {
+        if core::mem::take(&mut self.argument) {
+            return;
+        }
+        match byte {
+            0x00..=0x0f => self.column = (self.column & 0xf0) | usize::from(byte),
+            0x10..=0x1f => self.column = (self.column & 0x0f) | (usize::from(byte & 15) << 4),
+            0x20 | 0x23 | 0x81 | 0x8d | 0xa8 | 0xd3 | 0xd5 | 0xd9 | 0xda | 0xdb => {
+                self.argument = true;
+            }
+            0xb0..=0xb7 => self.page = usize::from(byte & 7),
+            0xae => {
+                self.enabled = false;
+                self.frame.fill(0);
+            }
+            0xaf => {
+                self.enabled = true;
+                self.publish();
+            }
+            _ => {}
+        }
+    }
+
+    fn stop(&mut self) {
+        self.active = false;
+        if self.data_count == WIDTH && self.page < PAGE_COUNT {
+            self.updated_pages |= 1 << self.page;
+            if self.updated_pages == (1 << PAGE_COUNT) - 1 {
+                self.updated_pages = 0;
+                self.publish();
+            }
+        }
+    }
+
+    fn publish(&mut self) {
+        if self.enabled {
+            // The firmware rotates the pixels for the physical panel mount.
+            for (dst, src) in self.frame.iter_mut().zip(self.ram.iter().rev()) {
+                *dst = src.reverse_bits();
+            }
+        }
+    }
+}

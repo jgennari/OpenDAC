@@ -2,7 +2,7 @@
 
 The offline release candidate is signed little-endian stereo PCM16 WAV at
 48 kHz. WAV carries 192,000 PCM bytes per second and needs no heap decoder.
-FLAC and MP3 stay desktop formats. The Nano player model compiles for
+The separate [Nano FLAC candidate](board-library.md#native-flac-firmware) uses a 96 KiB execution window and 71 KiB of additional RAM. The [integrated player](firmware-size.md#integrated-player) shares that workspace with [MP3](board-mp3.md) and [USB modes](usb-modes.md) and uses a 152 KiB execution window. The Nano player model below compiles for
 Cortex-M3, but its current metadata-enabled state exceeds the observed
 scratch window even before accounting for the rest of the firmware.
 

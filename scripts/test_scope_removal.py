@@ -8,15 +8,16 @@ import struct
 import unittest
 from unittest.mock import patch
 
-from phase5_test import BACK, PLAY, RIGHT, SELECT, Replay, library, track
+from phase5_test import BACK, PLAY, RIGHT, SELECT, Replay, library, library_tile, track
 from phase5_verify import Live, VerificationError
 from scope_removal import CARD_DETECT, TRACK_FRAMES, RemovalCheck
 
 
 SELECTED = library("ECHO01", "WAV")
 PLAYING = track("NOW PLAYING", "ECHO01")
-ABSENT = library("FOLDERS", "PLAY RETRY", "NO CARD")
-READY = library("FOLDERS", "CARD READY")
+ABSENT = library_tile("FOLDERS", "NO CARD")
+READY = library_tile("FOLDERS")
+SOURCE = library_tile("SD CARD")
 FOLDER = library("MUSIC", "GROUP")
 
 
@@ -37,7 +38,8 @@ class Clock:
 class RemovalReplay(Replay):
     def __init__(self, removal=None, stop=None, ambiguous=None, new_card=False,
                  reinsert=True, read_timeout=False):
-        super().__init__([(PLAY, PLAYING), (PLAY, READY), (SELECT, FOLDER), (RIGHT, SELECTED),
+        super().__init__([(PLAY, PLAYING), (PLAY, READY), (SELECT, SOURCE),
+                          (SELECT, FOLDER), (RIGHT, SELECTED),
                           (PLAY, PLAYING), (BACK, SELECTED)])
         self.screen = SELECTED
         self.samples = deque()
@@ -60,9 +62,9 @@ class RemovalReplay(Replay):
             if opcode == 2:
                 if self.inputs == 1:
                     self.samples.extend([pcm(5000), *self.removal])
-                elif self.inputs == 5:
-                    self.samples.extend([self.ended, pcm(1200), pcm(2400)])
                 elif self.inputs == 6:
+                    self.samples.extend([self.ended, pcm(1200), pcm(2400)])
+                elif self.inputs == 7:
                     self.samples.append(self.stop)
             return
         self.sets.append(data)
@@ -119,17 +121,17 @@ class ScopeRemovalTest(unittest.TestCase):
         replay = RemovalReplay(read_timeout=True)
         result = self.run_check(replay)
         self.assertEqual([packet[4] for packet in replay.sets if packet[1] == 2],
-                         [4, 4, 2, 1, 4, 3])
+                         [4, 4, 2, 2, 1, 4, 3])
         events = {event["step"]: event for event in result}
         self.assertEqual(events["removal shutdown"]["frames"], 7000)
         self.assertEqual(events["removal shutdown"]["shutdown"], 1)
         self.assertEqual(events["verified remount"]["lba0_fnv"], 0x24a3177f)
         self.assertEqual(events["restarted PCM advanced"]["frames"], 2400)
         self.assertEqual(events["Stop shutdown"]["media"], 0)
-        self.assertEqual(result[-1], {"step": "passed", "inputs": 6})
+        self.assertEqual(result[-1], {"step": "passed", "inputs": 7})
 
     def test_lost_ack_never_repeats_or_sends_cleanup_input(self):
-        for index in range(1, 7):
+        for index in range(1, 8):
             with self.subTest(input_index=index):
                 replay = RemovalReplay(ambiguous=index)
                 with self.assertRaisesRegex(VerificationError, "input outcome uncertain"):
@@ -167,7 +169,7 @@ class ScopeRemovalTest(unittest.TestCase):
         replay = RemovalReplay(stop=pcm(7000, media=1, shutdown=1))
         with self.assertRaisesRegex(VerificationError, "waiting for Stop shutdown"):
             self.run_check(replay)
-        self.assertEqual(replay.inputs, 6)
+        self.assertEqual(replay.inputs, 7)
 
     def test_requires_fixture_before_input(self):
         replay = RemovalReplay()

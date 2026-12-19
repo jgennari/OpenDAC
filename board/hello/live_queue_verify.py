@@ -11,7 +11,7 @@ import struct
 from elftools.common.exceptions import ELFError
 
 import live_wav_verify as wav
-from live_sd_verify import FAT_LBA, ROOT_LBA, fixture, wait_frame
+from live_sd_verify import FAT_LBA, ROOT_LBA, fixture, open_sd_folders, wait_frame
 from phase5_verify import Frame
 from wake_verify import check
 
@@ -52,19 +52,18 @@ def verify(image):
     board.enumerate()
     board.wait(lambda: board.panel.acks_read == 1, 'OLED startup')
     live = wav.Live(board, dac_id=wav.DAC_ID, audio=True)
-    wait_frame(live, 'Home', Frame.home)
+    wait_frame(live, 'Home', Frame.legacy_home)
 
     def label(name, footer=None):
         wait_frame(live, name, lambda frame:
             frame.library(name) and (footer is None or frame.text(2, 25, footer)))
 
     def now(name):
-        wait_frame(live, 'Now Playing ' + name, lambda frame: frame.track('NOW PLAYING', name))
+        wait_frame(live, 'Now Playing ' + name, lambda frame:
+                   frame.track('NOW PLAYING', name) and frame.total_time('0:01'))
 
     select, back, play, right = wav.SELECT, wav.BACK, wav.PLAY, b'\x01' + struct.pack('<i', 1)
-    live.input(select)
-    label('FOLDERS', 'CARD READY')
-    live.input(select)
+    open_sd_folders(live)
     label('ALBUM1')
     live.input(select)
     label('TEST', 'WAV')

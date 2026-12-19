@@ -67,9 +67,10 @@ unsafe extern "C" {
 }
 
 const BYTES: u32 = size_of::<Block>() as u32;
+type Renderer = Box<dyn FnMut(&mut Block, u32, bool) -> bool + Send>;
 
 struct Context {
-    stream: AtomicPtr<Stream>,
+    renderer: AtomicPtr<Renderer>,
     hz: AtomicU32,
     stop: AtomicBool,
     draining: AtomicBool,
@@ -77,10 +78,10 @@ struct Context {
 }
 
 impl Context {
-    fn new(stream: Stream) -> Self {
+    fn new(hz: u32, render: Renderer) -> Self {
         Self {
-            hz: AtomicU32::new(stream.frequency()),
-            stream: AtomicPtr::new(Box::into_raw(Box::new(stream))),
+            hz: AtomicU32::new(hz),
+            renderer: AtomicPtr::new(Box::into_raw(Box::new(render))),
             stop: AtomicBool::new(false),
             draining: AtomicBool::new(false),
             error: AtomicI32::new(0),
@@ -92,13 +93,13 @@ impl Context {
             return None;
         }
         // Take exclusive access without waiting, even on unexpected reentry.
-        let stream = self.stream.swap(null_mut(), Ordering::Acquire);
-        if stream.is_null() {
+        let render = self.renderer.swap(null_mut(), Ordering::Acquire);
+        if render.is_null() {
             self.error.store(-1, Ordering::Relaxed);
             return None;
         }
-        // SAFETY: only the callback that removed the pointer can access Stream.
-        let more = unsafe { &mut *stream }.render(
+        // SAFETY: only the callback that removed the pointer can use the renderer.
+        let more = unsafe { &mut *render }(
             block,
             self.hz.load(Ordering::Relaxed),
             self.stop.load(Ordering::Relaxed),
@@ -106,7 +107,7 @@ impl Context {
         if !more {
             self.draining.store(true, Ordering::Release);
         }
-        self.stream.store(stream, Ordering::Release);
+        self.renderer.store(render, Ordering::Release);
         Some(more)
     }
 }
@@ -114,10 +115,10 @@ impl Context {
 impl Drop for Context {
     fn drop(&mut self) {
         // SAFETY: the queue is disposed synchronously before the last Arc
-        // drops. No callback can still have the stream checked out.
-        let stream = *self.stream.get_mut();
-        if !stream.is_null() {
-            unsafe { drop(Box::from_raw(stream)) }
+        // drops. No callback can still have the renderer checked out.
+        let render = *self.renderer.get_mut();
+        if !render.is_null() {
+            unsafe { drop(Box::from_raw(render)) }
         }
     }
 }
@@ -161,8 +162,25 @@ fn check(code: i32) -> Result<(), String> {
 
 impl DesktopSound {
     pub fn open(signal: Signal) -> Result<Self, String> {
-        let stream = Stream::new(signal)?;
-        let ctx = Arc::new(Context::new(stream));
+        let mut stream = Stream::new(signal)?;
+        Self::open_with(stream.frequency(), move |block, hz, stop| {
+            stream.render(block, hz, stop)
+        })
+    }
+
+    #[doc(hidden)]
+    pub fn open_pcm(mut render: impl FnMut(&mut Block) + Send + 'static) -> Result<Self, String> {
+        Self::open_with(0, move |block, _, _| {
+            render(block);
+            true
+        })
+    }
+
+    fn open_with(
+        hz: u32,
+        render: impl FnMut(&mut Block, u32, bool) -> bool + Send + 'static,
+    ) -> Result<Self, String> {
+        let ctx = Arc::new(Context::new(hz, Box::new(render)));
         let format = Format {
             sample_rate: SAMPLE_RATE.into(),
             format: u32::from_be_bytes(*b"lpcm"),

@@ -2,7 +2,11 @@
 # Build a local ad-hoc signed Finder app for this Mac.
 set -eu
 cd "$(dirname "$0")/.."
-cargo build --locked --release -p echolab-sim
+case "$#:${1:-}" in
+    0:|1:--offline) ;;
+    *) echo "Usage: $0 [--offline]" >&2; exit 2 ;;
+esac
+cargo build --locked --release -p echolab-sim "$@"
 out=${CARGO_TARGET_DIR:-target}/release
 app="$out/OpenDAC.app"
 mkdir -p "$app/Contents/MacOS"

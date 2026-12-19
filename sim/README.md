@@ -2,6 +2,8 @@
 
 The native desktop and WebAssembly builds share the Rust menu, 128 × 32 OLED framebuffer, panel and signal generators. Both can run the signal tools and Bench Test without a device.
 
+Use [Virtual Nano](../docs/virtual-nano.md) to run a local OpenDAC firmware binary on desktop or in the browser. OpenDAC Live controls a connected device.
+
 ## Browser
 
 With Rust through rustup, Bash and Python 3, run from the repository root.
@@ -12,7 +14,7 @@ rustup target add wasm32-unknown-unknown
 python3 -m http.server 8000 --bind 127.0.0.1 --directory target/web
 ```
 
-Open [localhost:8000](http://localhost:8000/). The browser opens silently on Home with **Music** highlighted. Click the simulator to focus it before using keyboard shortcuts. Use **Choose music folder** to load files, then open **Music** to browse. Use a localhost or HTTPS origin in a WebHID-capable browser for OpenDAC Live. The native build provides loader controls, standalone USB commands, headless PNG snapshots and local WAV export. [Web build and hosting guide](web/README.md)
+Open [localhost:8000](http://localhost:8000/). The browser opens silently on Home with **Player** highlighted. Click the simulator to focus it before using keyboard shortcuts. Use **Choose music folder** to load files, then open **Player** to browse. Use a localhost or HTTPS origin in a WebHID-capable browser for OpenDAC Live. The native build provides loader controls, standalone USB commands, headless PNG snapshots and local WAV export. [Web build and hosting guide](web/README.md)
 
 ## Native desktop
 
@@ -30,11 +32,17 @@ cargo run --locked -p echolab-sim
 
 The desktop workflows are configured to run tests and headless packaging checks. Desktop audio output and USB device access require separate runtime validation. See the [project guide](../README.md#native-desktop) for building a Finder app and the [release guide](../docs/releases.md) for CI artifacts, tagged packaging, checksums and manual Pages deployment.
 
-The native app opens silently in **Music → Library**, with **Folders** selected. At the library root, hold the wheel or press **Esc** to go Home with **Music** highlighted. Click **Music** from Home to return to the library. To launch with **Sine Tone** highlighted on Home, run `cargo run --locked -p echolab-sim -- --diagnostics`.
+The native app opens silently in **Player → Library**, with **Folders** selected. At the library root, hold the wheel or press **Esc** to go Home with **Player** highlighted. Click **Player** from Home to return to the library. To open Tools with **Sine Tone** highlighted, run `cargo run --locked -p echolab-sim -- --diagnostics`.
+
+### Local release refresh
+
+`scripts/live-size.sh --menu`, `scripts/live-size.sh --flac`, `scripts/live-size.sh --player`, and `scripts/live-package.sh` refresh the native simulator after firmware verification. This also covers `scripts/deploy.sh check` and `scripts/deploy.sh install` through the menu check. The refresh uses cached Cargo dependencies and the workspace lockfile. On macOS it runs `scripts/mac-app.sh --offline` to update and ad-hoc sign `target/release/OpenDAC.app`. On other platforms it builds `target/release/echolab-sim` (`.exe` on Windows). These paths stay under the repository's `target/release` even when the firmware uses a separate `CARGO_TARGET_DIR`. Quit and reopen any running simulator to pick up the new build.
+
+Plain `cargo build` includes the shared core and simulator. `cargo build --release` updates the executable only. To refresh a Finder bundle directly, run `scripts/mac-app.sh` or add `--offline` to use cached dependencies. A standalone Cortex-M3 Cargo build, the diagnostic-only size checks, and `scripts/web.sh` leave the native release alone. Firmware checks and packaging work without USB. On-device installation still requires an explicit deployment command.
 
 ## Controls
 
-For a tone, turn one step forward from **Music** on Home and click **Sine Tone**. Set the system output volume low. Press Next for 1 kHz, then press **Space** to start the continuous tone. Turn the wheel to retune it and press **Space** again to stop.
+For a tone, open **Tools → Sine Tone** from Home. Set the system output volume low. Press Next for 1 kHz, then press **Space** to start the continuous tone. Turn the wheel to retune it and press **Space** again to stop.
 
 The player starts with the wheel on the left and buttons above. Press **R** to switch to the wheel on the right and buttons below. From left to right, the buttons are Play/Pause, Previous and Next with the wheel on the left, or Previous, Next and Play/Pause with the wheel on the right. The OLED stays upright. Rotation preserves playback, selection and sleep state. Drag down to advance and up to go back through a list in either orientation.
 
@@ -48,7 +56,7 @@ The player starts with the wheel on the left and buttons above. Press **R** to s
 
 ## Bench Test
 
-On Home, turn seven steps forward from **Music** to **Bench Test**, click the wheel, then press **Space** or Play. Follow the current signal and progress on the OLED. The test stops automatically after 30 seconds. Press Play again to stop early.
+Open **Tools → Bench Test**, then press **Space** or Play. Follow the current signal and progress on the OLED. The test stops automatically after 30 seconds. Press Play again to stop early.
 
 | Elapsed time | Signal |
 |---|---|
@@ -115,9 +123,9 @@ On desktop, drop a music folder onto the simulator or pass it on launch. The fol
 cargo run --locked -p echolab-sim -- --music "$HOME/Music"
 ```
 
-On the web, click **Choose music folder** and open **Music**. Files stay in the browser, which plays WAV, FLAC or MP3 according to its codec support. Native playback decodes these formats with Symphonia. Both builds use WAV RIFF INFO tags when available and fall back to filename, Unknown Artist and Unknown Album when tags are unavailable. [Music indexing and macOS format limits](../docs/music.md#scanning-and-formats)
+On the web, click **Choose music folder** and open **Player**. Files stay in the browser, which plays WAV, FLAC or MP3 according to its codec support. Native playback decodes these formats with Symphonia. Both builds use WAV RIFF INFO tags when available and fall back to filename, Unknown Artist and Unknown Album when tags are unavailable. [Music indexing and macOS format limits](../docs/music.md#scanning-and-formats)
 
-Choose **Folders**, **Artists**, **Albums** or **All Tracks**. Turn to move the highlight and click to open a group or play a track. In Now Playing, turn to change volume, click to browse while the track plays, or hold to stop and return to the track. **Space** pauses or resumes in Now Playing and brings the active session back from the library.
+Choose **Folders**, **Files**, **Artists** or **Albums**. The dots mark the selected category and a chevron marks an entry you can open. Under **Folders**, select **Local Folder** to browse the directory you chose. **Files**, **Artists** and **Albums** open the library index directly. Turn to move the highlight and click to open a group or play a track. In Now Playing, turn to change volume, click to browse while the track plays, or hold to stop and return to the track. **Space** pauses or resumes in Now Playing and brings the active session back from the library.
 
 ## Tools
 
@@ -128,13 +136,20 @@ Choose **Folders**, **Artists**, **Albums** or **All Tracks**. Turn to move the 
 - **Sweep** runs from 20 Hz to 20 kHz in ten seconds. Choose linear or logarithmic.
 - **Stereo Check** offers left only, right only, both in phase and right inverted. All use a 1 kHz sine.
 - **[Bench Test](#bench-test)** runs the 30-second sequence and keeps the display awake during playback.
-- **Screen Timeout** defaults to Always On. Turn to choose 15, 30 or 60 seconds. Click to return. The first input after blanking only wakes the display.
 
-On the home list, left moves up and right moves down. On Noise, Sweep and Stereo Check, turn or use Previous / Next to choose a signal. Click to return home. On Sine Tone, Note to Hz and Waveform, Previous / Next changes the shared frequency preset. Back keeps the selected tool highlighted. Settings last for the current session.
+On Home and in Tools, the wheel and rocker move through the list. The tall dot marks the current selection. On Noise, Sweep and Stereo Check, turn or use Previous / Next to choose a signal. Click or go Back to return to Tools with that tool highlighted. On Sine Tone, Note to Hz and Waveform, Previous / Next changes the shared frequency preset.
+
+## Settings
+
+Settings last for the current session. Turn to choose a setting, click to open it, then turn to choose a value and click to confirm. Hold the wheel or press **Esc** to cancel a change and return to the settings list.
+
+- **Screen Timeout** offers Always On (default), 15, 30 or 60 seconds. The first input after blanking wakes the display.
+- **Auto Advance** is On by default. Turn it Off to stop at the end of the current track. Previous and Next still work.
+- **Volume Limit** caps the player’s digital gain at 25%, 50%, 75% or 100% (default). Playback starts at 15% gain. Lowering the limit also lowers any current gain above the cap.
 
 ## Signal playback
 
-The following controls apply to test signals. Home uses the highlighted tool’s current selection. On Notes, turn to choose a pitch and click to apply it to Sine Tone. Screen Timeout only changes the display timeout.
+The following controls apply to test signals. Play in Tools uses the highlighted tool’s current selection. On Notes, turn to choose a pitch and click to apply it to Sine Tone. Screen Timeout only changes the display timeout.
 
 The status indicator sits below the device. Changing a value never starts audio. Navigating to another screen, changing signal type, screen timeout, focus loss and closing the window all stop playback.
 
@@ -151,18 +166,18 @@ The window and native headless modes use the same allocation-free UI and packed 
 cargo test --locked -p echolab -p echolab-sim
 cargo run --locked -p echolab-sim -- --snapshot /tmp/opendac-library.png
 cargo run --locked -p echolab-sim -- --snapshot /tmp/opendac-wheel-right.png rotate
-cargo run --locked -p echolab-sim -- --oled /tmp/tone.png back 1 select next
-cargo run --locked -p echolab-sim -- --oled /tmp/bench.png back 7 select
-cargo run --locked -p echolab-sim -- --diagnostics --oled /tmp/blank.png -2 select 1 wait=15000
-cargo run --locked -p echolab-sim -- --diagnostics --oled /tmp/awake.png -2 select 1 wait=15000 select
+cargo run --locked -p echolab-sim -- --oled /tmp/tone.png back 1 select select next
+cargo run --locked -p echolab-sim -- --oled /tmp/bench.png back 1 select 6 select
+cargo run --locked -p echolab-sim -- --oled /tmp/blank.png back -1 select select 1 select wait=15000
+cargo run --locked -p echolab-sim -- --oled /tmp/awake.png back -1 select select 1 select wait=15000 select
 ```
 
-Each command starts fresh. Actions run left to right. Each `rotate` toggles the case orientation for `--snapshot` and leaves `--oled` unchanged. Signed integers turn the wheel by that many detents. Use `select`, `back`, `prev` and `next` to navigate. Use `wait=MS` to advance the UI timer and `hello` to render the Hello framebuffer. The last two examples use the diagnostic startup to show blanking and wake-only input.
+Each command starts fresh. Actions run left to right. Each `rotate` toggles the case orientation for `--snapshot` and leaves `--oled` unchanged. Signed integers turn the wheel by that many detents. Use `select`, `back`, `prev` and `next` to navigate. Use `wait=MS` to advance the UI timer and `hello` to render the Hello framebuffer. The last two examples set a 15-second timeout to show blanking and wake-only input.
 
 For a folder containing tracks and no subfolders, set `album` to its path and preview a paused track. Music `play` simulates transport without decoding or playing audio.
 
 ```sh
-cargo run --locked -p echolab-sim -- --music "$album" --oled /tmp/paused.png select play play
+cargo run --locked -p echolab-sim -- --music "$album" --oled /tmp/paused.png select select play play
 ```
 
 Use `export` to write an `opendac-*.wav` signal file. The macOS app bundle saves exports in `~/Music/OpenDAC`. Command-line runs save them in the current directory. For test signals, headless `play` remains a silent alias for `export`.
@@ -170,9 +185,9 @@ Use `export` to write an `opendac-*.wav` signal file. The macOS app bundle saves
 To export pink noise, a log sweep or a stereo polarity check, run these commands from the repository root.
 
 ```sh
-cargo run --locked -p echolab-sim -- --diagnostics --oled /tmp/pink.png 3 select 1 export
-cargo run --locked -p echolab-sim -- --diagnostics --oled /tmp/log.png 4 select 1 export
-cargo run --locked -p echolab-sim -- --diagnostics --oled /tmp/polarity.png 5 select 3 export
+cargo run --locked -p echolab-sim -- --oled /tmp/pink.png back 1 select 3 select 1 export
+cargo run --locked -p echolab-sim -- --oled /tmp/log.png back 1 select 4 select 1 export
+cargo run --locked -p echolab-sim -- --oled /tmp/polarity.png back 1 select 5 select 3 export
 ```
 
 The [physical design](../docs/device.md) uses an 84 × 23 mm chassis at 12 logical pixels per millimeter. Resize the window to scale the scene. The screen uses the shared framebuffer and nearest-neighbor sampling.

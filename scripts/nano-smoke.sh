@@ -1,0 +1,74 @@
+#!/bin/sh
+set -eu
+
+usage() {
+    cat <<'USAGE'
+Usage: scripts/nano-smoke.sh [static-build-directory [menu-image menu-image ...]]
+       scripts/nano-smoke.sh static-build-directory --release v1.2.3
+Defaults: target/web and the existing menu152, menu96 and menu64 ELF builds.
+Release mode uses the site's staged firmware assets and needs no local ELF builds.
+Requires Node.js and the Playwright cache initialized by scripts/web-smoke.sh.
+Set WEB_SMOKE_CHROME to use a specific Chrome/Chromium executable.
+USAGE
+}
+
+case ${1:-} in
+    -h|--help) usage; exit 0 ;;
+esac
+
+scripts=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+root=$(dirname -- "$scripts")
+build=${1:-"$root/target/web"}
+if [ "$#" -gt 0 ]; then
+    shift
+fi
+if [ "$#" -eq 0 ]; then
+    set -- "$root/target/live-player-verify/thumbv7m-none-eabi/release/menu" \
+        "$root/target/live-flac-verify/thumbv7m-none-eabi/release/menu" \
+        "$root/target/live-menu-verify/thumbv7m-none-eabi/release/menu"
+fi
+if [ "${1:-}" = --release ]; then
+    if [ "$#" -ne 2 ] || [ -z "$2" ]; then
+        usage >&2
+        exit 2
+    fi
+elif [ "$#" -lt 2 ]; then
+    usage >&2
+    exit 2
+fi
+if [ ! -f "$build/index.html" ]; then
+    printf 'Nano smoke: missing %s/index.html. Supply a built site.\n' "$build" >&2
+    exit 2
+fi
+if [ "$1" != --release ]; then
+    for image in "$@"; do
+        if [ ! -s "$image" ]; then
+            printf 'Nano smoke: firmware image missing or empty at %s\n' "$image" >&2
+            exit 2
+        fi
+    done
+fi
+
+version=1.62.1
+module=${XDG_CACHE_HOME:-"$HOME/.cache"}/echolab-web-smoke/playwright-$version/node_modules/playwright
+if [ ! -f "$module/index.mjs" ]; then
+    printf 'Nano smoke: Playwright cache missing. Initialize it with scripts/web-smoke.sh.\n' >&2
+    exit 2
+fi
+
+chrome=${WEB_SMOKE_CHROME:-}
+if [ -z "$chrome" ] && [ "$(uname -s)" = Darwin ]; then
+    mac_chrome='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+    if [ -x "$mac_chrome" ]; then
+        chrome=$mac_chrome
+    fi
+fi
+if [ -z "$chrome" ]; then
+    chrome=$(command -v google-chrome || command -v chromium || command -v chromium-browser || true)
+fi
+if [ -n "$chrome" ] && [ ! -x "$chrome" ]; then
+    printf 'Nano smoke: Chrome executable is unavailable at %s\n' "$chrome" >&2
+    exit 2
+fi
+
+exec node "$scripts/nano-smoke.mjs" "$build" "$module/index.mjs" "$chrome" "$@"

@@ -252,10 +252,7 @@ mod tests {
     #[test]
     fn wake_edge_schedules_debounce_and_hold_without_repeating_back() {
         let mut controls = Controls::default();
-        let mut ui = Ui::default();
-        for event in [Event::Rotate(-1), Event::Select, Event::Rotate(1)] {
-            ui.input(event);
-        }
+        let mut ui = crate::test_ui::timeout_editor();
         ui.tick(15_000);
         assert!(ui.asleep());
         let start = 15_000_400;

@@ -17,6 +17,7 @@ PAGE_SIZE = 32
 ARTIST, ALBUM, FIRST, SECOND = "BENCH ARTIST", "BENCH ALBUM", "SILENCE1", "SILENCE2"
 # The 5x7 glyph rows used by the firmware renderer in src/ui/display.rs.
 FONT = {
+    ":": (0, 0, 4, 0, 4, 0, 0),
     "0": (14, 17, 17, 17, 17, 17, 14),
     "1": (4, 12, 4, 4, 4, 4, 14),
     "2": (14, 17, 1, 2, 4, 8, 31),
@@ -93,6 +94,12 @@ class Frame:
         return True
 
     def home(self):
+        return self.player_home() or self.legacy_home()
+
+    def player_home(self):
+        return self.text(2, 0, "OPENDAC") and self.text(25, 13, "PLAYER")
+
+    def legacy_home(self):
         return self.text(25, 13, "MUSIC") and (
             self.text(2, 0, "OPENDAC") or self.text(2, 0, "ECHOLAB")
         )
@@ -100,8 +107,22 @@ class Frame:
     def library(self, label):
         return self.text(2, 0, "LIBRARY") and self.text(2, 12, label)
 
+    def library_tile(self, label):
+        return self.text(2, 0, "LIBRARY") and self.text(25, 13, label)
+
+    def blank_footer(self):
+        return not any(byte & 0xfe for byte in self.pixels[384:512])
+
     def track(self, status, name):
-        return self.text(2, 0, status) and self.text(2, 12, name)
+        def lit(x, y):
+            return bool(self.pixels[y // 8 * 128 + x] & (1 << (y % 8)))
+
+        return (self.text(2, 0, status) and self.text(2, 12, name)
+                and all(lit(x, 21) for x in range(2, 126))
+                and any(lit(x, y) for x in range(117, 125) for y in range(1, 7)))
+
+    def total_time(self, label):
+        return self.text(127 - 6 * len(label), 25, label)
 
 
 class Live:
@@ -239,23 +260,26 @@ class Acceptance:
     def run(self, scenario, rounds):
         live = self.live
         first = live.diagnostics()
-        self.wait("Home with Music selected", Frame.home, time.monotonic())
+        self.wait("Home with Player or Music selected", Frame.home, time.monotonic())
         has_card = scenario != "no-card"
 
         def folders(frame):
-            return frame.library("FOLDERS") and (
-                frame.text(2, 25, "CARD READY") if has_card else
-                frame.text(126 - text_width("NO CARD"), 12, "NO CARD")
+            return frame.library_tile("FOLDERS") and (
+                frame.blank_footer() if has_card else frame.text(2, 25, "NO CARD")
             )
+
+        def sd_card(frame):
+            return frame.library_tile("SD CARD") and frame.blank_footer()
 
         if scenario == "playback" and (first.dac_id != "431310" or not first.flags & 2):
             raise VerificationError("Playback requires DAC 43 13 10 and the audio capability flag")
 
         for _ in range(rounds):
-            self.step("enter Music", "select", folders, budget=1000)
-            self.step("highlight Artists", "rotate", lambda f: f.library("ARTISTS"), 1, 100)
+            self.step("open the library", "select", folders, budget=1000)
+            self.step("highlight Files", "rotate", lambda f: f.library_tile("FILES"), 1, 100)
             self.step("highlight Folders", "rotate", folders, -1, 100)
             if has_card:
+                self.step("show SD Card source", "select", sd_card, budget=100)
                 self.step("first selectable WAV", "select",
                           lambda f: f.library(FIRST) and f.text(2, 25, "WAV"), budget=1000)
                 self.step("highlight second WAV", "rotate", lambda f: f.library(SECOND), 1, 100)
@@ -264,6 +288,7 @@ class Acceptance:
                     self.playback()
                     self.step("restore first WAV highlight", "rotate",
                               lambda f: f.library(FIRST), -1, 100)
+                self.step("return to SD Card source", "back", sd_card, budget=100)
                 self.step("return to library views", "back", folders, budget=100)
                 self.metadata(folders)
             self.step("return to Home", "back", Frame.home, budget=100)
@@ -278,7 +303,7 @@ class Acceptance:
 
     def metadata(self, folders):
         def artists_view(frame):
-            return frame.library("ARTISTS") and frame.text(2, 25, "CARD READY")
+            return frame.library_tile("ARTISTS") and frame.blank_footer()
 
         def artist_group(frame):
             return frame.library(ARTIST) and frame.text(2, 25, "GROUP")
@@ -286,25 +311,25 @@ class Acceptance:
         def album_group(frame):
             return frame.library(ALBUM) and frame.text(2, 25, "GROUP")
 
-        self.step("highlight Artists for lookup", "rotate", artists_view, 1, 100)
+        self.step("highlight Artists for lookup", "rotate", artists_view, 2, 100)
         self.step("first artist", "select", artist_group, budget=1000)
         self.step("artist album", "select", album_group, budget=1000)
         self.step("album track", "select", lambda f: f.library(FIRST), budget=1000)
         self.step("return to artist album", "back", album_group, budget=100)
         self.step("return to artists list", "back", artist_group, budget=100)
         self.step("return to Artists view", "back", artists_view, budget=100)
-        self.step("restore Folders highlight", "rotate", folders, -1, 100)
+        self.step("restore Folders highlight", "rotate", folders, -2, 100)
 
     def playback(self):
         def playing(frame):
-            return frame.track("NOW PLAYING", FIRST)
+            return frame.track("NOW PLAYING", FIRST) and frame.total_time("0:20")
 
         cleanup = True
         try:
             self.step("show Now Playing", "play", playing)
-            self.step("show Paused", "play", lambda f: f.track("PAUSED", FIRST), budget=100)
+            self.step("show Paused", "play", lambda f: f.track("PAUSED", FIRST) and f.total_time("0:20"), budget=100)
             self.step("show resumed playback", "play", playing, budget=100)
-            self.step("show next track", "next", lambda f: f.track("NOW PLAYING", SECOND))
+            self.step("show next track", "next", lambda f: f.track("NOW PLAYING", SECOND) and f.total_time("0:20"))
             cleanup = False  # Do not replay Stop if its outcome is uncertain.
             self.step("show browser after Stop", "back", lambda f: f.library(SECOND), budget=100)
         finally:
@@ -312,11 +337,7 @@ class Acceptance:
                 try:
                     self.live.input("back")
                 except (OSError, VerificationError, ValueError) as error:
-                    print(f"Music cleanup could not be confirmed: {error}", file=sys.stderr)
-
-
-def text_width(label):
-    return sum(4 if char == " " else 6 for char in label) - 1
+                    print(f"Library cleanup could not be confirmed: {error}", file=sys.stderr)
 
 
 def riff_chunk(tag, data):

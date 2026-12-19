@@ -91,6 +91,10 @@ impl MusicOutput for DesktopOutput {
         Ok(())
     }
 
+    fn progress(&self) -> Option<(u32, u32)> {
+        echolab_sim::media_progress(self.audio.current_time(), self.audio.duration())
+    }
+
     fn set_volume(&mut self, volume: u8) {
         self.audio.set_volume(f64::from(volume.min(100)) / 100.0);
     }

@@ -1,0 +1,671 @@
+//! Read-only SDMMC0 and a sparse FAT32 volume backed by in-memory audio files.
+
+use std::collections::{HashMap, HashSet};
+
+const BASE: u32 = 0x6002_0000;
+const CTRL: u32 = BASE;
+const PWREN: u32 = BASE + 0x04;
+const CLKDIV: u32 = BASE + 0x08;
+const CLKENA: u32 = BASE + 0x10;
+const TMOUT: u32 = BASE + 0x14;
+const CTYPE: u32 = BASE + 0x18;
+const BLKSIZ: u32 = BASE + 0x1c;
+const BYTCNT: u32 = BASE + 0x20;
+const INTMASK: u32 = BASE + 0x24;
+const CMDARG: u32 = BASE + 0x28;
+const CMD: u32 = BASE + 0x2c;
+const RESP0: u32 = BASE + 0x30;
+const RESP3: u32 = BASE + 0x3c;
+const MINTSTS: u32 = BASE + 0x40;
+const RAW: u32 = BASE + 0x44;
+const STATUS: u32 = BASE + 0x48;
+const FIFOTH: u32 = BASE + 0x4c;
+const FIFO: u32 = BASE + 0x200;
+
+const CLOCK_UPDATE: u32 = 0x8020_2000;
+const CMD_DONE: u32 = 1 << 2;
+const DTO: u32 = 1 << 3;
+const RX_REQUEST: u32 = 1 << 5;
+const RESPONSE_ERROR: u32 = 1 << 1;
+const RESPONSE_TIMEOUT: u32 = 1 << 8;
+const FIFO_EMPTY: u32 = 1 << 2;
+const RCA: u32 = 0xabcd_0000;
+const READY: u32 = 0x900;
+
+const SECTOR_SIZE: usize = 512;
+const FAT_START: u32 = 32;
+const FAT_ENTRIES: u32 = SECTOR_SIZE as u32 / 4;
+const ROOT_CLUSTER: u32 = 2;
+const EOC: u32 = 0x0fff_ffff;
+const MAX_DIR_SLOTS: usize = 65_536;
+const SHORT_INVALID: &[u8] = b"\"*+,./:;<=>?[\\]|";
+type Sector = [u8; SECTOR_SIZE];
+
+/// A virtual card slot. A default slot has no media.
+#[derive(Default)]
+pub struct Sd {
+    volume: Option<Volume>,
+    regs: [u32; 20],
+    response: [u32; 4],
+    raw: u32,
+    fifo: Option<(Sector, usize)>,
+    app_command: bool,
+    selected: bool,
+}
+
+impl Sd {
+    /// Replace the media using slash-separated relative paths. Empty input ejects it.
+    /// A rejected mount leaves the previous card and controller state intact.
+    pub fn mount(&mut self, files: Vec<(String, Vec<u8>)>) -> Result<(), String> {
+        let volume = if files.is_empty() {
+            None
+        } else {
+            Some(Volume::new(files)?)
+        };
+        *self = Self {
+            volume,
+            ..Self::default()
+        };
+        Ok(())
+    }
+
+    pub fn present(&self) -> bool {
+        self.volume.is_some()
+    }
+
+    pub fn read(&mut self, address: u32) -> u32 {
+        if address & 3 != 0 {
+            return 0;
+        }
+        match address {
+            RESP0..=RESP3 => self.response[((address - RESP0) / 4) as usize],
+            MINTSTS => self.raw & self.regs[reg_index(INTMASK)],
+            RAW => self.raw,
+            STATUS => self.fifo.as_ref().map_or(FIFO_EMPTY, |(_, offset)| {
+                ((SECTOR_SIZE - offset) as u32 / 4) << 17
+            }),
+            FIFO => self.read_fifo(),
+            CTRL | PWREN | CLKDIV | CLKENA | TMOUT | CTYPE | BLKSIZ | BYTCNT | INTMASK | CMDARG
+            | FIFOTH => self.regs[reg_index(address)],
+            _ => 0,
+        }
+    }
+
+    pub fn write(&mut self, address: u32, value: u32) {
+        match address {
+            CTRL => {
+                if value & 1 != 0 {
+                    self.response = [0; 4];
+                    self.raw = 0;
+                }
+                if value & 3 != 0 {
+                    self.fifo = None;
+                }
+                self.regs[reg_index(CTRL)] = value & !7;
+            }
+            PWREN => {
+                self.regs[reg_index(PWREN)] = value;
+                if value & 1 == 0 {
+                    self.app_command = false;
+                    self.selected = false;
+                    self.response = [0; 4];
+                    self.raw = 0;
+                    self.fifo = None;
+                }
+            }
+            CLKDIV | CLKENA | TMOUT | CTYPE | BLKSIZ | BYTCNT | INTMASK | CMDARG | FIFOTH => {
+                self.regs[reg_index(address)] = value;
+            }
+            CMD if value & (1 << 31) != 0 && value != CLOCK_UPDATE => self.command(value),
+            RAW => self.raw &= !value,
+            _ => {}
+        }
+    }
+
+    fn command(&mut self, word: u32) {
+        self.response = [0; 4];
+        let was_app = std::mem::take(&mut self.app_command);
+        let Some(volume) = &self.volume else {
+            self.raw |= RESPONSE_TIMEOUT;
+            return;
+        };
+        if self.regs[reg_index(PWREN)] & self.regs[reg_index(CLKENA)] & 1 == 0 {
+            self.raw |= RESPONSE_TIMEOUT;
+            return;
+        }
+        if self.fifo.is_some() {
+            self.raw |= RESPONSE_ERROR;
+            return;
+        }
+
+        let arg = self.regs[reg_index(CMDARG)];
+        match (word, arg) {
+            (0xa000_8100, 0) => self.selected = false,        // CMD0
+            (0xa000_2148, 0x1aa) => self.response[0] = 0x1aa, // CMD8
+            (0xa000_2177, 0) => {
+                // CMD55
+                self.app_command = true;
+                self.response[0] = 1 << 5;
+            }
+            (0xa000_2069, 0x40ff_8000) if was_app => self.response[0] = 0xc0ff_8000, // ACMD41
+            (0xa000_21c2, 0) => self.response = [1, 2, 3, 4],                        // CMD2
+            (0xa000_2143, 0) => self.response[0] = RCA,                              // CMD3
+            (0xa000_21c9, RCA) => self.response = volume.csd(),                      // CMD9
+            (0xa000_2147, RCA) => {
+                // CMD7
+                self.selected = true;
+                self.response[0] = READY;
+            }
+            (0xa000_214d, RCA) if self.selected => self.response[0] = READY, // CMD13
+            (0xa000_2351, lba)
+                if self.selected
+                    && self.regs[reg_index(BLKSIZ)] == SECTOR_SIZE as u32
+                    && self.regs[reg_index(BYTCNT)] == SECTOR_SIZE as u32 =>
+            {
+                let Some(sector) = volume.sector(lba) else {
+                    self.raw |= RESPONSE_ERROR;
+                    return;
+                };
+                self.fifo = Some((sector, 0));
+                self.response[0] = READY;
+                self.raw |= DTO | RX_REQUEST;
+            }
+            _ => {
+                self.raw |= RESPONSE_ERROR;
+                return;
+            }
+        }
+        self.raw |= CMD_DONE;
+    }
+
+    fn read_fifo(&mut self) -> u32 {
+        let Some((sector, offset)) = &mut self.fifo else {
+            return 0;
+        };
+        let word = u32::from_le_bytes(sector[*offset..][..4].try_into().unwrap());
+        *offset += 4;
+        if *offset == SECTOR_SIZE {
+            self.fifo = None;
+        }
+        word
+    }
+}
+
+fn reg_index(address: u32) -> usize {
+    ((address - BASE) / 4) as usize
+}
+
+struct Extent {
+    first: u32,
+    end: u32,
+    bytes: Vec<u8>,
+}
+
+struct Volume {
+    fat_sectors: u32,
+    total_sectors: u32,
+    // Root first, then nonempty files in consecutive cluster ranges.
+    extents: Vec<Extent>,
+}
+
+#[derive(Default)]
+struct Directory {
+    bytes: Vec<u8>,
+    children: HashMap<String, Option<usize>>,
+    aliases: HashSet<[u8; 11]>,
+    alias_counter: usize,
+}
+
+impl Directory {
+    fn child() -> Self {
+        let mut dir = Self::default();
+        dir.bytes.resize(64, 0);
+        dir.bytes[..11].copy_from_slice(b".          ");
+        dir.bytes[11] = 0x10;
+        dir.bytes[32..43].copy_from_slice(b"..         ");
+        dir.bytes[43] = 0x10;
+        dir
+    }
+
+    fn append(
+        &mut self,
+        name: &str,
+        stem: &str,
+        ext: &[u8],
+        attr: u8,
+        size: u32,
+    ) -> Result<usize, String> {
+        let alias = short_alias(stem, ext, &mut self.aliases, &mut self.alias_counter);
+        if !matches_short_name(name, &alias) {
+            let units: Vec<_> = name.encode_utf16().collect();
+            append_long_name(&mut self.bytes, &units, &alias);
+        }
+        let offset = self.bytes.len();
+        let mut slot = [0; 32];
+        slot[..11].copy_from_slice(&alias);
+        slot[11] = attr;
+        put32(&mut slot, 28, size);
+        self.bytes.extend(slot);
+        if self.bytes.len() / 32 >= MAX_DIR_SLOTS {
+            return Err("too many FAT directory entries".into());
+        }
+        Ok(offset)
+    }
+}
+
+impl Volume {
+    fn new(files: Vec<(String, Vec<u8>)>) -> Result<Self, String> {
+        let mut dirs = vec![Directory::default()];
+        let mut dir_links = Vec::new();
+        let mut file_links = Vec::new();
+
+        for (path, bytes) in files {
+            let mut parent = 0;
+            let mut components = path.split('/').peekable();
+            while let Some(name) = components.next() {
+                validate_component(name)?;
+                let key = name.to_lowercase();
+                if components.peek().is_some() {
+                    parent = match dirs[parent].children.get(&key) {
+                        Some(&Some(index)) => index,
+                        Some(None) => {
+                            return Err(format!("FAT directory conflicts with file: {path:?}"));
+                        }
+                        None => {
+                            let child = dirs.len();
+                            let slot = dirs[parent].append(name, name, b"", 0x10, 0)?;
+                            dirs[parent].children.insert(key, Some(child));
+                            dirs.push(Directory::child());
+                            dir_links.push((parent, slot, child));
+                            child
+                        }
+                    };
+                    continue;
+                }
+
+                let Some((stem, extension)) = name.rsplit_once('.') else {
+                    return Err(format!("expected a WAV, MP3 or FLAC filename: {path:?}"));
+                };
+                let ext = match extension.to_ascii_uppercase().as_str() {
+                    "WAV" => b"WAV",
+                    "MP3" => b"MP3",
+                    "FLAC" => b"FLA",
+                    _ => return Err(format!("unsupported audio extension in {path:?}")),
+                };
+                if stem.is_empty() || dirs[parent].children.contains_key(&key) {
+                    return Err(format!("empty or duplicate FAT filename {path:?}"));
+                }
+                let size = u32::try_from(bytes.len())
+                    .map_err(|_| format!("file exceeds the FAT32 size limit: {path:?}"))?;
+                let slot = dirs[parent].append(name, stem, ext, 0x21, size)?;
+                dirs[parent].children.insert(key, None);
+                if size != 0 {
+                    file_links.push((parent, slot, bytes));
+                }
+                break;
+            }
+        }
+
+        let mut next = ROOT_CLUSTER;
+        let mut extents = Vec::with_capacity(dirs.len() + file_links.len());
+        for mut dir in dirs {
+            // Reserve an end marker even if the last entry ends on a sector boundary.
+            dir.bytes.resize(
+                (dir.bytes.len() + 32).div_ceil(SECTOR_SIZE) * SECTOR_SIZE,
+                0,
+            );
+            extents.push(allocate(&mut next, dir.bytes)?);
+        }
+        for (parent, slot, child) in dir_links {
+            let parent_cluster = if parent == 0 {
+                0
+            } else {
+                extents[parent].first
+            };
+            let child_cluster = extents[child].first;
+            put_cluster(&mut extents[parent].bytes, slot, child_cluster);
+            put_cluster(&mut extents[child].bytes, 0, child_cluster);
+            put_cluster(&mut extents[child].bytes, 32, parent_cluster);
+        }
+        for (parent, slot, bytes) in file_links {
+            let extent = allocate(&mut next, bytes)?;
+            put_cluster(&mut extents[parent].bytes, slot, extent.first);
+            extents.push(extent);
+        }
+
+        let clusters = (next - ROOT_CLUSTER).max(65_525);
+        let fat_sectors = (clusters + 2).div_ceil(FAT_ENTRIES);
+        Ok(Self {
+            fat_sectors,
+            total_sectors: FAT_START + fat_sectors + clusters,
+            extents,
+        })
+    }
+
+    fn csd(&self) -> [u32; 4] {
+        // CSD v2 with 512-byte blocks and SDHC capacity in 1024-sector units.
+        // Start with the capacity advertised by the firmware replay fixture.
+        let size = (self.total_sectors.div_ceil(1024) - 1).max(0x1_2345);
+        [
+            0,
+            (size & 0xffff) << 16,
+            0x5b59_0000 | (size >> 16),
+            0x400e_0000,
+        ]
+    }
+
+    fn extent(&self, cluster: u32) -> Option<&Extent> {
+        let index = self.extents.partition_point(|extent| extent.end <= cluster);
+        self.extents.get(index)
+    }
+
+    fn sector(&self, lba: u32) -> Option<Sector> {
+        if lba >= self.total_sectors {
+            return None;
+        }
+        let mut sector = [0; SECTOR_SIZE];
+        let root_lba = FAT_START + self.fat_sectors;
+        match lba {
+            0 => {
+                sector[..11].copy_from_slice(b"\xeb\x58\x90ECHOLAB ");
+                put16(&mut sector, 11, SECTOR_SIZE as u16);
+                sector[13] = 1; // Sectors per cluster.
+                put16(&mut sector, 14, FAT_START as u16);
+                sector[16] = 1; // One FAT.
+                sector[21] = 0xf8;
+                put32(&mut sector, 32, self.total_sectors);
+                put32(&mut sector, 36, self.fat_sectors);
+                put32(&mut sector, 44, ROOT_CLUSTER);
+                put16(&mut sector, 48, 0xffff);
+                put16(&mut sector, 50, 0xffff);
+                sector[66] = 0x29;
+                sector[71..90].copy_from_slice(b"ECHOLAB SD FAT32   ");
+                put16(&mut sector, 510, 0xaa55);
+            }
+            FAT_START.. if lba < root_lba => {
+                let first = (lba - FAT_START) * FAT_ENTRIES;
+                for i in 0..FAT_ENTRIES {
+                    let cluster = first + i;
+                    let link = match cluster {
+                        0 => 0x0fff_fff8,
+                        1 => EOC,
+                        _ => self.extent(cluster).map_or(0, |extent| {
+                            if cluster + 1 == extent.end {
+                                EOC
+                            } else {
+                                cluster + 1
+                            }
+                        }),
+                    };
+                    put32(&mut sector, (i * 4) as usize, link);
+                }
+            }
+            _ if lba >= root_lba => {
+                let cluster = ROOT_CLUSTER + lba - root_lba;
+                if let Some(extent) = self.extent(cluster) {
+                    let offset = (cluster - extent.first) as usize * SECTOR_SIZE;
+                    let bytes = &extent.bytes[offset..];
+                    let len = SECTOR_SIZE.min(bytes.len());
+                    sector[..len].copy_from_slice(&bytes[..len]);
+                }
+            }
+            _ => {}
+        }
+        Some(sector)
+    }
+}
+
+fn validate_component(name: &str) -> Result<(), String> {
+    if name.is_empty()
+        || name.ends_with([' ', '.'])
+        || name.encode_utf16().count() > 255
+        || name.chars().any(|ch| {
+            ch.is_control()
+                || matches!(
+                    ch,
+                    '\u{ffff}' | '"' | '*' | '/' | ':' | '<' | '>' | '?' | '\\' | '|'
+                )
+        })
+    {
+        return Err(format!("invalid FAT path component {name:?}"));
+    }
+    Ok(())
+}
+
+fn allocate(next: &mut u32, bytes: Vec<u8>) -> Result<Extent, String> {
+    let first = *next;
+    let end = first + bytes.len().div_ceil(SECTOR_SIZE) as u32;
+    if end > 0x0fff_fff0 {
+        return Err("audio files exceed the FAT32 cluster limit".into());
+    }
+    *next = end;
+    Ok(Extent { first, end, bytes })
+}
+
+fn put_cluster(bytes: &mut [u8], slot: usize, cluster: u32) {
+    put16(bytes, slot + 20, (cluster >> 16) as u16);
+    put16(bytes, slot + 26, cluster as u16);
+}
+
+fn short_alias(
+    stem: &str,
+    extension: &[u8],
+    aliases: &mut HashSet<[u8; 11]>,
+    counter: &mut usize,
+) -> [u8; 11] {
+    let valid = |byte: u8| byte.is_ascii_graphic() && !SHORT_INVALID.contains(&byte);
+    let mut alias = [b' '; 11];
+    alias[8..8 + extension.len()].copy_from_slice(extension);
+    if stem.len() <= 8 && stem.bytes().all(valid) {
+        alias[..stem.len()].copy_from_slice(stem.as_bytes());
+        alias.make_ascii_uppercase();
+        if aliases.insert(alias) {
+            return alias;
+        }
+    }
+
+    let mut prefix: Vec<_> = stem.bytes().filter(|&byte| valid(byte)).take(6).collect();
+    if prefix.is_empty() {
+        prefix.extend(b"FILE");
+    }
+    prefix.make_ascii_uppercase();
+    loop {
+        // Every occupied candidate has a different suffix. The directory slot
+        // limit keeps the counter below six decimal digits.
+        *counter += 1;
+        let suffix = format!("~{counter}");
+        let len = prefix.len().min(8 - suffix.len());
+        alias[..8].fill(b' ');
+        alias[..len].copy_from_slice(&prefix[..len]);
+        alias[len..len + suffix.len()].copy_from_slice(suffix.as_bytes());
+        if aliases.insert(alias) {
+            return alias;
+        }
+    }
+}
+
+fn matches_short_name(name: &str, alias: &[u8; 11]) -> bool {
+    let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
+    alias[..8].trim_ascii_end() == stem.as_bytes()
+        && alias[8..].trim_ascii_end() == extension.as_bytes()
+}
+
+fn append_long_name(directory: &mut Vec<u8>, units: &[u16], alias: &[u8; 11]) {
+    let checksum = alias
+        .iter()
+        .fold(0u8, |sum, &b| sum.rotate_right(1).wrapping_add(b));
+    for (index, chunk) in units.chunks(13).enumerate().rev() {
+        let mut slot = [0; 32];
+        slot[0] = (index + 1) as u8;
+        if index + 1 == units.len().div_ceil(13) {
+            slot[0] |= 0x40;
+        }
+        slot[11] = 0x0f;
+        slot[13] = checksum;
+        let offsets = (1..11).chain(14..26).chain(28..32).step_by(2);
+        let encoded = chunk
+            .iter()
+            .copied()
+            .chain([0])
+            .chain(std::iter::repeat(0xffff));
+        for (offset, unit) in offsets.zip(encoded) {
+            put16(&mut slot, offset, unit);
+        }
+        directory.extend(slot);
+    }
+}
+
+fn put16(bytes: &mut [u8], offset: usize, value: u16) {
+    bytes[offset..][..2].copy_from_slice(&value.to_le_bytes());
+}
+
+fn put32(bytes: &mut [u8], offset: usize, value: u32) {
+    bytes[offset..][..4].copy_from_slice(&value.to_le_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn issue(sd: &mut Sd, word: u32, arg: u32) {
+        sd.write(RAW, u32::MAX);
+        sd.write(CMDARG, arg);
+        sd.write(CMD, word);
+        assert_eq!(sd.read(CMD), 0);
+    }
+
+    fn init(sd: &mut Sd) {
+        sd.write(CTRL, 7);
+        assert_eq!(sd.read(CTRL), 0);
+        sd.write(PWREN, 1);
+        for (enabled, div) in [(0, 0), (0, 10), (1, 10)] {
+            sd.write(CLKENA, enabled);
+            sd.write(CLKDIV, div);
+            issue(sd, CLOCK_UPDATE, 0);
+            assert_eq!(sd.read(RAW), 0);
+        }
+        for (word, arg, response) in [
+            (0xa000_8100, 0, 0),
+            (0xa000_2148, 0x1aa, 0x1aa),
+            (0xa000_2177, 0, 1 << 5),
+            (0xa000_2069, 0x40ff_8000, 0xc0ff_8000),
+            (0xa000_21c2, 0, 1),
+            (0xa000_2143, 0, RCA),
+            (0xa000_21c9, RCA, 0),
+            (0xa000_2147, RCA, READY),
+            (0xa000_214d, RCA, READY),
+        ] {
+            issue(sd, word, arg);
+            assert_eq!(sd.read(RAW), CMD_DONE);
+            assert_eq!(sd.read(RESP0), response);
+            if word == 0xa000_21c9 {
+                assert_eq!(sd.read(RESP3), 0x400e_0000);
+                assert_eq!(sd.read(RESP0 + 4), 0x2345_0000);
+            }
+        }
+        sd.write(CLKDIV, 1);
+        sd.write(BLKSIZ, 512);
+        sd.write(BYTCNT, 512);
+    }
+
+    fn read_sector(sd: &mut Sd, lba: u32) -> Sector {
+        issue(sd, 0xa000_2351, lba);
+        assert_eq!(sd.read(RAW), CMD_DONE | DTO | RX_REQUEST);
+        sd.write(RAW, CMD_DONE);
+        let mut bytes = [0; SECTOR_SIZE];
+        for (i, word) in bytes.chunks_exact_mut(4).enumerate() {
+            assert_eq!(sd.read(STATUS), ((128 - i) as u32) << 17);
+            word.copy_from_slice(&sd.read(FIFO).to_le_bytes());
+        }
+        assert_eq!(sd.read(STATUS), FIFO_EMPTY);
+        assert_eq!(sd.read(RAW), DTO | RX_REQUEST);
+        sd.write(RAW, DTO | RX_REQUEST);
+        assert_eq!(sd.read(RAW), 0);
+        bytes
+    }
+
+    fn dword(bytes: &[u8], offset: usize) -> u32 {
+        u32::from_le_bytes(bytes[offset..][..4].try_into().unwrap())
+    }
+
+    fn cluster(slot: &[u8]) -> u32 {
+        let word =
+            |offset: usize| u32::from(u16::from_le_bytes(slot[offset..][..2].try_into().unwrap()));
+        (word(20) << 16) | word(26)
+    }
+
+    #[test]
+    fn nested_directories_and_audio_are_readable_over_mmio() {
+        let mut sd = Sd::default();
+        sd.mount(vec![
+            ("MUSIC/Live Set/SONG.WAV".into(), vec![0xa5; 513]),
+            ("MUSIC/Live Set/SONG.MP3".into(), vec![0x11]),
+            ("MUSIC/ALBUM.FLAC".into(), vec![0x22]),
+            ("SONG.WAV".into(), vec![0x33]),
+        ])
+        .unwrap();
+        init(&mut sd);
+
+        let boot = read_sector(&mut sd, 0);
+        assert_eq!(&boot[510..], &[0x55, 0xaa]);
+        let root_lba = FAT_START + dword(&boot, 36);
+        let root = read_sector(&mut sd, root_lba);
+        assert_eq!(&root[..12], b"MUSIC      \x10");
+        let music_cluster = cluster(&root[..32]);
+        let music = read_sector(&mut sd, root_lba + music_cluster - 2);
+        assert_eq!(cluster(&music[..32]), music_cluster);
+        assert_eq!(cluster(&music[32..64]), 0);
+        assert_eq!(music[64], 0x41); // Long filename slot for Live Set.
+        assert_eq!(&music[96..108], b"LIVESE~1   \x10");
+        let concert_cluster = cluster(&music[96..128]);
+        assert_eq!(&music[160..171], b"ALBUM   FLA");
+        let flac = cluster(&music[160..192]);
+        let concert = read_sector(&mut sd, root_lba + concert_cluster - 2);
+        assert_eq!(cluster(&concert[32..64]), music_cluster);
+        assert_eq!(&concert[64..75], b"SONG    WAV");
+        assert_eq!(&concert[96..107], b"SONG    MP3");
+        let wav = cluster(&concert[64..96]);
+        let mp3 = cluster(&concert[96..128]);
+        let fat = read_sector(&mut sd, FAT_START);
+        assert_eq!(dword(&fat, wav as usize * 4), wav + 1);
+        assert_eq!(dword(&fat, (wav + 1) as usize * 4), EOC);
+        assert_eq!(
+            read_sector(&mut sd, root_lba + wav - 2),
+            [0xa5; SECTOR_SIZE]
+        );
+        let tail = read_sector(&mut sd, root_lba + wav - 1);
+        assert_eq!(tail[0], 0xa5);
+        assert!(tail[1..].iter().all(|&byte| byte == 0));
+        assert_eq!(read_sector(&mut sd, root_lba + mp3 - 2)[0], 0x11);
+        assert_eq!(read_sector(&mut sd, root_lba + flac - 2)[0], 0x22);
+        assert_eq!(
+            read_sector(&mut sd, root_lba + cluster(&root[32..64]) - 2)[0],
+            0x33
+        );
+    }
+
+    #[test]
+    fn rejects_writes_and_preserves_card_on_failed_mount_then_ejects() {
+        let mut sd = Sd::default();
+        assert!(!sd.present());
+        sd.mount(vec![("OK.WAV".into(), vec![0x42])]).unwrap();
+        init(&mut sd);
+        issue(&mut sd, 0xa000_2758, 545); // CMD24 write single block.
+        assert_eq!(sd.read(RAW), RESPONSE_ERROR);
+        sd.write(FIFO, u32::MAX);
+        assert_eq!(read_sector(&mut sd, 545)[0], 0x42);
+        issue(&mut sd, 0xa000_2351, u32::MAX);
+        assert_eq!(sd.read(RAW), RESPONSE_ERROR);
+        assert!(sd.mount(vec![("MUSIC/../NO.WAV".into(), vec![])]).is_err());
+        assert!(sd.present());
+        assert_eq!(read_sector(&mut sd, 545)[0], 0x42);
+
+        issue(&mut sd, 0xa000_2351, 545);
+        sd.mount(Vec::new()).unwrap();
+        assert!(!sd.present());
+        assert_eq!(sd.read(STATUS), FIFO_EMPTY);
+        assert_eq!(sd.read(RAW), 0);
+        issue(&mut sd, 0xa000_2148, 0x1aa);
+        assert_eq!(sd.read(RAW), RESPONSE_TIMEOUT);
+    }
+}

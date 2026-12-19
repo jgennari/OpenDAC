@@ -7,6 +7,8 @@
 ))]
 pub mod live_identity;
 mod music_audio;
+#[cfg(target_arch = "wasm32")]
+pub use music_audio::media_progress;
 pub use music_audio::{MusicAudio, PreparedMusic};
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -29,3 +31,5 @@ pub use web_audio::DesktopSound;
     test
 ))]
 mod stream;
+
+pub mod nano;
