@@ -56,14 +56,22 @@ if [ "$feature" = live-flac ] || [ "$feature" = live-player ]; then
 fi
 firmware_cargo build --offline --locked --release -p echolab-board --bin hello --features rxproof
 firmware_cargo build --offline --locked --release -p echolab-board --bin menu --features "$feature"
-if [ "$feature" = live-menu ]; then
-    # Apply the RX64 Home size setting to the shared crate's package override too.
-    firmware_cargo build --offline --locked --release -p echolab-board --bin menu --features "$feature" \
-        --target thumbv7m-none-eabi --config 'profile.release.package.echolab.opt-level="z"'
-else
-    firmware_cargo build --offline --locked --release -p echolab-board --bin menu --features "$feature" \
-        --target thumbv7m-none-eabi
-fi
+case "$feature" in
+    live-buffer64|live-matrix64|live-edit64)
+        # Fit the Thumb menu below the reserved high page while keeping host builds at -O3.
+        opt_level=s firmware_cargo build --offline --locked --release -p echolab-board --bin menu --features "$feature" \
+            --target thumbv7m-none-eabi --config 'profile.release.package.echolab.opt-level="z"'
+        ;;
+    live-menu)
+        # Apply the RX64 Home size setting to the shared crate's package override too.
+        firmware_cargo build --offline --locked --release -p echolab-board --bin menu --features "$feature" \
+            --target thumbv7m-none-eabi --config 'profile.release.package.echolab.opt-level="z"'
+        ;;
+    *)
+        firmware_cargo build --offline --locked --release -p echolab-board --bin menu --features "$feature" \
+            --target thumbv7m-none-eabi
+        ;;
+esac
 elf="$CARGO_TARGET_DIR/thumbv7m-none-eabi/release/menu"
 host="$CARGO_TARGET_DIR/release"
 if [ "$feature" = live-dma64 ]; then
