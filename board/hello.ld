@@ -58,6 +58,16 @@ SECTIONS {
     __usb_work = __flac_frame;
     ASSERT((__usb_work & 31) == 0 && __usb_work + 2K <= __flac_ring, "bad USB workspace")
 
+    /* The IRQ player uses PSP for Thread mode and the vector's MSP for
+       exceptions. The existing CAL marker abuts this range from below. */
+    PROVIDE(__engine_psp_floor = 0x03008000);
+    PROVIDE(__engine_psp_top = 0x0300a000);
+    ASSERT(!DEFINED(ENGINE_IRQ) || (DEFINED(LIVE_PLAYER)
+        && __engine_psp_floor >= __scratch + 16K
+        && __engine_psp_top <= __flac_frame
+        && __engine_psp_top - __engine_psp_floor == 8K
+        && (__engine_psp_top & 7) == 0), "bad IRQ player process stack")
+
     /* TXL2 borrows the inactive player PCM ring in the standalone diagnostic.
        The absolute bounds come from the firmware's actual storage layout. */
     ASSERT(DEFINED(__txl2_start) == DEFINED(__txl2_end), "incomplete TXL2 arena")

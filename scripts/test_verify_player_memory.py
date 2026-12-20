@@ -75,7 +75,7 @@ class RuntimeLayoutTests(unittest.TestCase):
         for input_bytes in (None, 2048):
             for dma_bytes in (0, 11_528, 11_536, 37 * 1024):
                 with self.subTest(input_bytes=input_bytes, dma_bytes=dma_bytes):
-                    with self.assertRaisesRegex(ValueError, "unexpected native DMA"):
+                    with self.assertRaisesRegex(ValueError, "unexpected native DMA|rolling scratch symbol disagreement"):
                         memory.native_arena_layout(
                             spans["FLAC/MP3 workspace"], spans["Compressed PCM ring"],
                             spans["FAT link cache"], dma_bytes, input_bytes)
@@ -139,7 +139,12 @@ class LinkedElfTests(unittest.TestCase):
         self.assertIn("RX window remaining 0 B", report)
         self.assertIn("Hardware pending", report)
         table = self.elf.get_section_by_name(".symtab")
-        if table.get_symbol_by_name("__native_input_size"):
+        if table.get_symbol_by_name("ENGINE_IRQ"):
+            self.assertIn("Core A Thread PSP: [0x03008000, 0x0300a000) (8,192 B)", report)
+            self.assertIn("Native PCM reserve: [0x0301798c, 0x03020bfc)", report)
+            self.assertIn("4,686 stereo PCM24 frames", report)
+            self.assertIn("Native compressed input to FAT link cache gap 4 B", report)
+        elif table.get_symbol_by_name("__native_input_size"):
             self.assertIn("Native PCM reserve: [0x03012d0c, 0x03020bfc)", report)
             self.assertIn("7,134 stereo PCM24 frames", report)
             self.assertIn("Native compressed input: [0x03020bfc, 0x030213fc) (2,048 B)", report)
@@ -187,7 +192,7 @@ class LinkedElfTests(unittest.TestCase):
         if not self.elf.get_section_by_name(".symtab").get_symbol_by_name("LIVE_NATIVE_RX_KIB"):
             self.skipTest("requires a native live-player ELF")
         modified = self.with_symbol_value("__native_dma_size", 11_536)
-        with self.assertRaisesRegex(ValueError, "unexpected native DMA"):
+        with self.assertRaisesRegex(ValueError, "unexpected native DMA|rolling scratch symbol disagreement"):
             memory.qualify(modified)
 
     def test_real_elf_native_input_size_drift_is_rejected(self):

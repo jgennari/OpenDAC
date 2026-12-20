@@ -881,10 +881,10 @@ fn gracie_flac16_matches_independent_pcm_at_dma_boundary() {
     }
     assert!(drained, "firmware renderer did not complete");
     assert_eq!(u64::from(render.frames()), expected_frames);
-    assert_eq!(render.dma.counters().underflows, 0);
-    assert_eq!(render.dma.rendered.len() * 8, reference.len());
+    assert_eq!(render.underflows(), 0);
+    assert_eq!(render.direct().rendered.len() * 8, reference.len());
     for (index, (frame, bytes)) in render
-        .dma
+        .direct()
         .rendered
         .iter()
         .zip(reference.chunks_exact(8))
@@ -983,12 +983,12 @@ fn wav_staging_survives_pause_and_drains_partial_dma_tail() {
     assert!(drained);
     assert!(settled_pause_frames.is_some_and(|n| n < frames as u32));
     assert_eq!(render.frames(), frames as u32);
-    assert_eq!(render.dma.counters().underflows, 0);
+    assert_eq!(render.underflows(), 0);
     let slots: Vec<_> = expected
         .into_iter()
         .map(|frame| frame.map(|sample| ((sample as i32) << 14) as u32))
         .collect();
-    assert_eq!(render.dma.rendered, slots);
+    assert_eq!(render.direct().rendered, slots);
 }
 
 fn reference_pcm(path: &Path) -> Vec<u8> {

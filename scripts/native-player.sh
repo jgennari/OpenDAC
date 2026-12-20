@@ -1,9 +1,9 @@
 #!/bin/sh
 # Build or check the 152 KiB native player using only local files.
 set -eu
-usage="Usage: $0 [build|check] [--full|--engine]"
+usage="Usage: $0 [build|check] [--full|--engine|--engine-irq]"
 case "$#:${1:-}:${2:-}" in
-    0::|1:build:|1:check:|2:build:--full|2:check:--full|2:build:--engine|2:check:--engine) ;;
+    0::|1:build:|1:check:|2:build:--full|2:check:--full|2:build:--engine|2:check:--engine|2:build:--engine-irq|2:check:--engine-irq) ;;
     1:-h:|1:--help:) echo "$usage"; exit 0 ;;
     *) echo "$usage" >&2; exit 2 ;;
 esac
@@ -23,6 +23,10 @@ case "${2:-}" in
     --engine)
         feature=audio-engine
         output="$CARGO_TARGET_DIR/package-engine"
+        ;;
+    --engine-irq)
+        feature=audio-engine-irq
+        output="$CARGO_TARGET_DIR/package-irq"
         ;;
 esac
 python=${PYTHON:-target/board-venv/bin/python}
@@ -47,13 +51,19 @@ build_menu() {
 
 elf="$package_elf"
 if [ "$action" = build ]; then
-    if [ "$feature" != live-native ]; then
-        # Match the 152 KiB full fit recipe across the target crates.
-        RUSTFLAGS='-Cllvm-args=-inline-threshold=15 -Cllvm-args=-unroll-threshold=20 -Cllvm-args=-enable-machine-outliner=always' \
-            build_menu -C link-arg=--icf=safe
-    else
-        build_menu
-    fi
+    case "$feature" in
+        audio-engine-irq)
+            RUSTFLAGS='-Cllvm-args=-inline-threshold=10 -Cllvm-args=-unroll-threshold=12 -Cllvm-args=-enable-machine-outliner=always' \
+                build_menu -C link-arg=--icf=safe
+            ;;
+        live-native)
+            build_menu
+            ;;
+        *)
+            RUSTFLAGS='-Cllvm-args=-inline-threshold=15 -Cllvm-args=-unroll-threshold=20 -Cllvm-args=-enable-machine-outliner=always' \
+                build_menu -C link-arg=--icf=safe
+            ;;
+    esac
     elf="$CARGO_TARGET_DIR/$target/release/menu"
 fi
 

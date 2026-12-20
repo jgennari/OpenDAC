@@ -119,8 +119,17 @@ def runtime_layout(symbols, sp, rx, high, profile, wav_bytes):
     return stack_guard, stack, scratch, media_state, wav_ring, dma, arena, frame, ring, fat, usb, codec_guard
 
 
-def native_arena_layout(frame, ring, fat, dma_bytes, input_bytes=None):
-    require(dma_bytes == NATIVE_DMA_BYTES, "unexpected native DMA, staging and timer size")
+def native_arena_layout(frame, ring, fat, dma_bytes, input_bytes=None, irq_storage=None):
+    if irq_storage is None:
+        require(dma_bytes == NATIVE_DMA_BYTES, "unexpected native DMA, staging and timer size")
+    else:
+        # Two banks of three stereo blocks and four LLIs, a permanent zero
+        # block and its LLI, two guards and the pinned IRQ/credit state.
+        payload = 7 * 3840 + 9 * 24 + 64
+        require(payload <= irq_storage <= payload + 256 and irq_storage % 4 == 0,
+                "unexpected rolling DMA storage size")
+        require(dma_bytes == irq_storage + NATIVE_DMA_BYTES - 2 * 3840,
+                "unexpected rolling DMA, staging and timer size")
     require(input_bytes in (None, NATIVE_INPUT_BYTES), "unexpected native input size")
     input_bytes = input_bytes or 0
     native_dma = Span("Native DMA, staging and timer", frame.start, frame.start + dma_bytes)
@@ -185,6 +194,16 @@ def qualify(raw, profile=PLAYER_PROFILE):
     stack_guard, stack, scratch, media, wav, dma, arena, frame, ring, fat, usb, codec_guard = spans
     low_end = max(span.end for span in allocated.values() if span != high)
     native_report = []
+    stack_report = []
+    if symtab.get_symbol_by_name("ENGINE_IRQ"):
+        process = Span("Core A Thread PSP", value("__engine_psp_floor"), value("__engine_psp_top"))
+        require(native and value("ENGINE_IRQ") == 1 and
+                (process.start, process.end) == (0x03008000, 0x0300a000),
+                "unexpected IRQ player process stack")
+        require(struct.unpack_from("<I", rx_bytes, 22 * 4)[0] == value("engine_dma_irq") and
+                not symtab.get_symbol_by_name("txr2_irq"), "incorrect IRQ player vector 22")
+        disjoint(stack_guard, stack, scratch, process, arena, codec_guard, rx)
+        stack_report = [str(process), "Vector stack is reserved for Core A exceptions."]
     if native:
         require(value("LIVE_NATIVE_RX_KIB") * KIB == rx.size
                 and value("LIVE_NATIVE_PROBE_PAGE") == high.start, "native proof layout disagreement")
@@ -195,8 +214,13 @@ def qualify(raw, profile=PLAYER_PROFILE):
         disjoint(stack_guard, stack, scratch, arena, codec_guard, rx, worker)
         input_bytes = (value("__native_input_size")
                        if symtab.get_symbol_by_name("__native_input_size") else None)
+        irq_storage = None
+        if symtab.get_symbol_by_name("__native_irq_storage_size"):
+            irq_storage = value("__native_irq_storage_size")
+            require(value("__native_irq_scratch_size") == value("__native_dma_size"),
+                    "rolling scratch symbol disagreement")
         native_dma, reserve, frames, padding = native_arena_layout(
-            frame, ring, fat, value("__native_dma_size"), input_bytes)
+            frame, ring, fat, value("__native_dma_size"), input_bytes, irq_storage)
         if input_bytes is None:
             input_report = [f"Native PCM reserve to FAT link cache gap {padding} B"]
         else:
@@ -237,6 +261,7 @@ def qualify(raw, profile=PLAYER_PROFILE):
         upper_bound,
         "No writable loaded or allocated sections",
         *(str(span) for span in spans),
+        *stack_report,
         *native_report,
         f"Scratch compile-time minimum gap {SCRATCH_MIN_GAP} B between Media and PCM state",
         f"Stack-to-scratch gap {scratch.start - stack.end:,} B. Stack use requires a workload.",

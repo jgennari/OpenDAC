@@ -8,6 +8,9 @@ use super::{
 use crate::panel_bus::Registers;
 use core::ptr::addr_of_mut;
 
+#[cfg(feature = "audio-engine-irq")]
+pub mod rolling;
+
 const MAX_ENTRIES: usize = 18;
 const PREFILL_WORDS: usize = 8;
 

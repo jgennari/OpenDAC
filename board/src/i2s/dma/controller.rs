@@ -177,7 +177,7 @@ impl<'a, R: Registers> Controller<'a, R> {
             return Err(Error::Dma);
         }
 
-        self.program(address, 0, CONTROL, WORDS, false)
+        self.program(address, 0, CONTROL, WORDS, false).map(|_| ())
     }
 
     pub(super) fn submit_chain(&mut self, first: u32, silence: u32) -> Result<(), Error> {
@@ -217,6 +217,65 @@ impl<'a, R: Registers> Controller<'a, R> {
         Ok(())
     }
 
+    #[cfg(feature = "audio-engine-irq")]
+    pub(super) fn rolling_retire(
+        &mut self,
+        end: u32,
+        words: u32,
+        live: bool,
+    ) -> Result<bool, Error> {
+        self.check_dma()?;
+        if live && self.underrun() {
+            return Err(Error::Underrun);
+        }
+        if self.io.read(CH_EN) & !BIT & 0x3f != 0 {
+            return Err(Error::Busy);
+        }
+        if self.io.read(RAW_TFR) & BIT == 0
+            || self.io.read(CH_EN) & 0x3f != 0
+            || self.io.read(LLP) != 0
+        {
+            return Ok(false);
+        }
+        // Apply the per-arm witness even when FIFO_EMPTY happens to be high.
+        // A software-suspended arm cannot satisfy natural retirement.
+        if self.io.read(CFG) & !FIFO_EMPTY != CONFIG
+            || self.io.read(XFER) & 7 != 1
+            || self.io.read(DMACR) & REQUEST == 0
+            || self.io.read(RAW_BLOCK) & BIT == 0
+            || self.io.read(SAR) != end
+            || self.io.read(CTL_H) & BLOCK_COUNT_MASK != words
+        {
+            return Ok(false);
+        }
+        self.check_dma()?;
+        // Preserve proof in pending before clearing events. program sets
+        // pending just before the enable attempt, including failed readback.
+        self.release();
+        if self.events_pending() {
+            return Err(Error::Dma);
+        }
+        Ok(true)
+    }
+
+    #[cfg(feature = "audio-engine-irq")]
+    pub(super) fn rolling_quiesce(&mut self, end: u32, words: u32) -> bool {
+        if !self.pending {
+            return true;
+        }
+        if self.io.read(CH_EN) & 0x3f == BIT {
+            return self.retire(Halt::LinkedMutedDrain);
+        }
+        // Natural EOF or starvation can leave an underrun after proof.
+        // Never substitute the direct path's permissive RAW_TFR recovery.
+        self.rolling_retire(end, words, false) == Ok(true) || self.blocked(HaltDetail::DmaFifo)
+    }
+
+    #[cfg(feature = "audio-engine-irq")]
+    pub(super) fn rolling_rearm(&mut self, first: u32, silence: u32) -> Result<usize, Error> {
+        self.program(silence, first, CONTROL | LINK, 2, true)
+    }
+
     fn program(
         &mut self,
         source: u32,
@@ -224,7 +283,7 @@ impl<'a, R: Registers> Controller<'a, R> {
         control: u32,
         words: u32,
         rearm: bool,
-    ) -> Result<(), Error> {
+    ) -> Result<usize, Error> {
         self.io.write(SAR, source);
         self.io.write(DAR, TXDR);
         self.io.write(LLP, link);
@@ -243,12 +302,23 @@ impl<'a, R: Registers> Controller<'a, R> {
         {
             return Err(Error::Start);
         }
-        if rearm {
+        let fifo = if rearm {
             self.check_dma()?;
-            if self.underrun() || self.words()? < 8 {
+            if self.underrun() {
                 return Err(Error::Underrun);
             }
-        }
+            let fifo = self.words()?;
+            if fifo < 8 {
+                return Err(if cfg!(feature = "audio-engine-irq") {
+                    Error::Deadline
+                } else {
+                    Error::Underrun
+                });
+            }
+            fifo
+        } else {
+            0
+        };
         // Publish all source stores before handing the block to the bus master.
         dma_barrier();
         self.pending = true;
@@ -263,7 +333,7 @@ impl<'a, R: Registers> Controller<'a, R> {
         if self.io.read(DMACR) & REQUEST == 0 {
             return Err(Error::Start);
         }
-        Ok(())
+        Ok(fifo)
     }
 
     pub(super) fn set_chain_terminal(&mut self, source: u32, words: u32) {

@@ -24,13 +24,32 @@ pub fn status(request: &Report) -> Report {
         let value = unsafe { (address as *const u32).read_volatile() };
         out.copy_from_slice(&value.to_le_bytes());
     }
-    let mut p = 0x0300_3000usize;
-    // SAFETY: Reset paints this dedicated stack before entering Rust.
-    while p < 0x0300_4000 && unsafe { (p as *const u32).read_volatile() } == 0xa5a5_a5a5 {
-        p += 4;
+    let msp = stack_watermark(0x0300_3000, 0x0300_4000);
+    #[cfg(not(feature = "audio-engine-irq"))]
+    reply[60..].copy_from_slice(&msp.to_le_bytes());
+    #[cfg(feature = "audio-engine-irq")]
+    {
+        unsafe extern "C" {
+            static __engine_psp_floor: u32;
+            static __engine_psp_top: u32;
+        }
+        let psp = stack_watermark(
+            (&raw const __engine_psp_floor) as usize,
+            (&raw const __engine_psp_top) as usize,
+        );
+        reply[56..60].copy_from_slice(&msp.to_le_bytes());
+        reply[60..].copy_from_slice(&psp.to_le_bytes());
     }
-    reply[60..].copy_from_slice(&((0x0300_4000 - p) as u32).to_le_bytes());
     reply
+}
+
+#[cfg_attr(feature = "audio-engine-irq", inline(never))]
+fn stack_watermark(mut bottom: usize, top: usize) -> u32 {
+    // SAFETY: Reset paints the aligned linker-reserved stacks before Rust starts.
+    while bottom < top && unsafe { (bottom as *const u32).read_volatile() } == 0xa5a5_a5a5 {
+        bottom += 4;
+    }
+    (top - bottom) as u32
 }
 
 use echolab::ui::{Directory, Event, Transport, Ui};
@@ -1266,7 +1285,8 @@ impl Slot {
                 return false;
             }
         }
-        const _: () = assert!(size_of::<Scratch>() <= 12 * 1024 && align_of::<Scratch>() <= 32);
+        // Scratch must fit the first linker-owned FLAC workspace partition.
+        const _: () = assert!(size_of::<Scratch>() <= 37 * 1024 && align_of::<Scratch>() <= 32);
         let scratch = (&raw mut __flac_frame).cast::<Scratch>();
         // SAFETY: Scratch is within the proven, linker-aligned FLAC arena. PCM
         // reset dropped its old ring, and the scheduler excludes decoder, USB

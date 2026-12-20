@@ -12,9 +12,9 @@ from live_dma_trial_verify import (
     BANK, CH5, CLR, CONFIG, DMAC1, DMACR, ENABLE, FIFO, INTSR, RAW_TFR, XFER,
     TrialBoard,
 )
-from live_engine_verify import EngineBoard, FIXTURES, SAVED_ROUTE, browse
+from live_engine_verify import EngineBoard, FIXTURES, SAVED_ROUTE, browse, engine_thread_bounds
 from live_native_verify import IDLE_CLOCKS, CAL_CLOCKS, linked_mirror, status
-from live_verify import CURRENT, PAGE, PLAYER_PROFILE, TOP, check, load_image
+from live_verify import CURRENT, PAGE, PLAYER_PROFILE, check, load_image
 from live_sd_verify import FAT_LBA, ROOT_LBA, WAV_LBA
 from live_wav_verify import PLAY, RATE, wav_fixture
 from wake_verify import MUTE_DATA, MUTE_DIR, MUTE_INPUT, MUTE_MUX, POWER_MUX
@@ -90,8 +90,9 @@ class Codec:
 
 
 class PlaybackBoard(EngineBoard):
-    def __init__(self, image, mirror):
-        super().__init__(image, FIXTURES / "stereo-44k1-24.flac", "playback", mirror)
+    def __init__(self, image, mirror, *, thread_bounds=None):
+        super().__init__(image, FIXTURES / "stereo-44k1-24.flac", "playback", mirror,
+                         thread_bounds=thread_bounds)
         self.sd.disk = short_wave_fixture()
         self.regs.update(SAVED_ROUTE)
         self.codec = Codec()
@@ -193,7 +194,8 @@ def main():
     print(f"Replay ELF SHA-256 {sha256(args.elf.read_bytes()).hexdigest()}", flush=True)
     mirror = linked_mirror(args.elf)
     check(mirror is not None, "expected a linked CAL RX mirror")
-    board = PlaybackBoard(load_image(args.elf, profile=PLAYER_PROFILE), mirror)
+    board = PlaybackBoard(load_image(args.elf, profile=PLAYER_PROFILE), mirror,
+                          thread_bounds=engine_thread_bounds(args.elf))
     live = browse(board, "TEST", "WAV")
     board.phase = "Play"
     live.input(PLAY)
@@ -221,8 +223,8 @@ def main():
                 for frame in range(WAV_FRAMES)]
     check(pcm[start:end + 1] == expected, "WAV DMA PCM differs from the exact unity-gain fixture")
     check(len(pcm) - end - 1 >= 480, "missing silent tail")
-    check(len(board.cpu.mem_read(TOP - PAGE, PAGE).lstrip(b"\xa5")) < PAGE, "stack exhausted")
-    print(f"WAV Play-through-EOF passed, {WAV_FRAMES} stereo frames, NTV1 {result}")
+    watermark = board.verify_stack(live)
+    print(f"WAV Play-through-EOF passed, {WAV_FRAMES} stereo frames, NTV1 {result}, {watermark}")
 
 
 if __name__ == "__main__":

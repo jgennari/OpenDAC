@@ -27,13 +27,26 @@ mod throughput;
 #[path = "native/timing.rs"]
 mod timing;
 use render::Render;
+#[cfg(feature = "audio-engine-irq")]
+#[path = "native/irq.rs"]
+mod irq;
+
+#[cfg(feature = "audio-engine-irq")]
+#[repr(C)]
+union DmaMemory {
+    direct: core::mem::ManuallyDrop<dma::Buffers>,
+    linked: core::mem::ManuallyDrop<irq::Storage>,
+}
+
+#[cfg(not(feature = "audio-engine-irq"))]
+type DmaMemory = dma::Buffers;
 #[cfg(not(feature = "live-native-full"))]
 use throughput::Throughput;
 use timing::{Mmio, now_us, settle};
 
 #[repr(C)]
 pub struct Scratch {
-    buffers: dma::Buffers,
+    buffers: DmaMemory,
     staged: Staging,
     timer: timing::Timer,
     io: Mmio,
@@ -58,10 +71,23 @@ struct Arena {
 }
 
 const _: () = assert!(
-    size_of::<Scratch>() == 11_532
+    core::mem::offset_of!(Scratch, buffers) == 0
+        && core::mem::offset_of!(Arena, scratch) == 0
         && core::mem::offset_of!(Arena, reserve) == size_of::<Scratch>()
         && core::mem::offset_of!(Arena, input) == size_of::<Scratch>() + size_of::<Reserve>()
         && size_of::<Arena>() <= FAT_OFFSET
+);
+
+#[cfg(not(feature = "audio-engine-irq"))]
+const _: () = assert!(size_of::<Scratch>() == 11_532);
+
+#[cfg(feature = "audio-engine-irq")]
+core::arch::global_asm!(
+    ".global __native_irq_scratch_size, __native_irq_storage_size",
+    ".set __native_irq_scratch_size, {scratch}",
+    ".set __native_irq_storage_size, {storage}",
+    scratch = const size_of::<Scratch>(),
+    storage = const size_of::<irq::Storage>(),
 );
 
 type Dma = Playback<'static, Mmio, fn() -> u32>;
@@ -350,24 +376,48 @@ impl Player {
         // are of disjoint fields. Core B uses its own workspace and mailbox.
         unsafe { arena.write_bytes(0, 1) };
         timing::rebase();
-        let dma = unsafe {
-            Playback::attach(
-                &mut (*scratch).io,
-                now_us as fn() -> u32,
-                dma_rate,
-                &mut (*scratch).buffers,
-            )
+        #[cfg(feature = "audio-engine-irq")]
+        let linked =
+            digital_only && matches!(plan, TrackPlan::Compressed(..)) && dma_rate.hz() >= 88_200;
+        #[cfg(not(feature = "audio-engine-irq"))]
+        let linked = false;
+        // Only one transport borrows the buffer overlay and its MMIO owner.
+        let render = if linked {
+            #[cfg(feature = "audio-engine-irq")]
+            {
+                unsafe { irq::Stream::attach(&mut (*scratch).io, dma_rate) }.map(|stream| {
+                    Render::new_linked(
+                        stream,
+                        unsafe { &mut (*scratch).staged },
+                        unsafe { &mut (*arena).reserve },
+                        digital_only,
+                    )
+                })
+            }
+            #[cfg(not(feature = "audio-engine-irq"))]
+            unreachable!()
+        } else {
+            #[cfg(feature = "audio-engine-irq")]
+            let buffers = unsafe { &mut *(*scratch).buffers.direct };
+            #[cfg(not(feature = "audio-engine-irq"))]
+            let buffers = unsafe { &mut (*scratch).buffers };
+            unsafe {
+                Playback::attach(&mut (*scratch).io, now_us as fn() -> u32, dma_rate, buffers)
+            }
+            .map(|dma| {
+                Render::new(
+                    dma,
+                    unsafe { &mut (*scratch).staged },
+                    unsafe { &mut (*arena).reserve },
+                    digital_only,
+                )
+            })
         }
         .map_err(|error| {
             self.stats[12] = error as u32 + 1;
             9u8
         })?;
-        self.render = Some(Render::new(
-            dma,
-            unsafe { &mut (*scratch).staged },
-            unsafe { &mut (*arena).reserve },
-            digital_only,
-        ));
+        self.render = Some(render);
         match plan {
             #[cfg(not(feature = "audio-engine"))]
             TrackPlan::Flac(_, size) => {
@@ -482,8 +532,8 @@ impl Player {
     pub fn service(&mut self, stop: bool, paused: bool, volume: u8) {
         if self.stats[0] == QUARANTINE {
             if let Some(render) = self.render.as_mut() {
-                if render.dma.state() == State::Fault {
-                    render.dma.service_fault_silence();
+                if render.state() == State::Fault {
+                    render.service_fault_silence();
                 } else {
                     let _ = render.silence();
                 }
@@ -516,11 +566,15 @@ impl Player {
         if let Some(render) = self.render.as_mut() {
             self.stats[2] = render.frames();
             self.stats[5] = render.submissions;
-            self.stats[6] = render.dma.counters().underflows;
+            self.stats[6] = render.underflows();
+            #[cfg(feature = "audio-engine-irq")]
+            {
+                self.stats[7] = render.irq_timing();
+            }
             // Preserve the original DMA fault in the low byte on abort timeout.
             self.stats[12] = render.error;
             if result == Err(11) {
-                self.stats[12] |= render.dma.halt_detail() << 8;
+                self.stats[12] |= render.halt_detail() << 8;
             }
         }
         if let Err(error) = result {
@@ -528,7 +582,7 @@ impl Player {
             if !self.digital_only
                 && !self.output_stopped
                 && let Some(render) = self.render.as_mut()
-                && render.dma.state() == State::Fault
+                && render.state() == State::Fault
                 && let Some(output) = self.output.as_mut().filter(|o| o.owned())
             {
                 mute_dma_fault(render, output);
@@ -553,7 +607,7 @@ impl Player {
             // Compare equal DMA boundaries after the initial FIFO prefill
             // while the codec is still muted. Continue servicing USB.
             const _: () = assert!(dma::BLOCK_FRAMES == 480);
-            let frames = render.dma.counters().frames;
+            let frames = render.wire_frames();
             if frames < 480 {
                 return Ok(());
             }
@@ -649,7 +703,7 @@ impl Player {
         }
         let render = self.render.as_mut().unwrap();
         if !self.output_stopped {
-            let was_faulted = render.dma.state() == State::Fault;
+            let was_faulted = render.state() == State::Fault;
             let clocked = match render.silence() {
                 Ok(()) => true,
                 Err(code) => {
@@ -663,9 +717,9 @@ impl Player {
                 return Ok(());
             }
             if let Some(output) = self.output.as_mut().filter(|o| o.owned()) {
-                if !self.digital_only && render.dma.state() == State::Fault {
+                if !self.digital_only && render.state() == State::Fault {
                     if was_faulted {
-                        render.dma.service_fault_silence();
+                        render.service_fault_silence();
                     } else {
                         mute_dma_fault(render, output);
                     }
@@ -673,9 +727,9 @@ impl Player {
                 output.stop(&mut || {
                     if self.digital_only && !clocked {
                         Ok(())
-                    } else if render.dma.state() != State::Fault {
+                    } else if render.state() != State::Fault {
                         render.silence()
-                    } else if render.dma.service_fault_silence() {
+                    } else if render.service_fault_silence() {
                         Ok(())
                     } else {
                         Err(24)
@@ -684,7 +738,7 @@ impl Player {
             }
             self.output_stopped = true;
         }
-        if !render.dma.abort().map_err(|_| 11u8)? {
+        if !render.abort().map_err(|_| 11u8)? {
             return Ok(());
         }
         if let Some(output) = self.output.as_mut().filter(|o| o.owned()) {
@@ -771,6 +825,10 @@ impl Drop for Player {
         if let Some(worker) = self.worker.as_mut() {
             worker.client().request_stop();
         }
+        #[cfg(feature = "audio-engine-irq")]
+        if let Some(render) = self.render.as_mut() {
+            render.disarm();
+        }
         // DMA cleanup can write MMIO or stop clocks the codec still needs.
         if let Some(render) = self.render.take() {
             core::mem::forget(render);
@@ -780,9 +838,9 @@ impl Drop for Player {
 
 #[inline(never)]
 fn mute_dma_fault(render: &mut Render, output: &mut Output) {
-    render.dma.service_fault_silence();
+    render.service_fault_silence();
     output.mute_fault(&mut || {
-        render.dma.service_fault_silence();
+        render.service_fault_silence();
     });
 }
 

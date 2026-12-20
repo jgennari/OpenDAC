@@ -2,6 +2,8 @@
 #![cfg_attr(target_os = "none", no_main)]
 
 use echolab::ui::Framebuffer;
+#[cfg(all(feature = "audio-engine-irq", feature = "live-dma-trial"))]
+compile_error!("select either the IRQ player or the TXR2 monitor");
 #[cfg(all(feature = "live-edit64", feature = "live-matrix64"))]
 compile_error!("select only one buffered source");
 #[cfg(all(feature = "live-buffer64", feature = "live-gain"))]
@@ -184,6 +186,8 @@ mod target {
         .endr
         .if {dma_irq}
         .word txr2_irq
+        .elseif {engine_irq}
+        .word engine_dma_irq
         .else
         .word fault
         .endif
@@ -192,6 +196,10 @@ mod target {
         .endr
 
         .section .text.startup, "ax"
+        .if {engine_irq}
+        .global ENGINE_IRQ
+        .set ENGINE_IRQ, 1
+        .endif
         .thumb
         .global Reset
         .thumb_func
@@ -215,6 +223,17 @@ mod target {
         cmp r0, r1
         blo 3b
         .endif
+        .if {engine_irq}
+        ldr r1, =__engine_psp_top
+        sub.w r0, r1, #8192
+    4:  str r2, [r0], #4
+        cmp r0, r1
+        blo 4b
+        msr psp, r1
+        movs r1, #2
+        msr control, r1
+        isb
+        .endif
         bl {run}
         cbz r0, 1f
 
@@ -230,6 +249,7 @@ mod target {
     2:  b 2b
         "#,
         dma_irq = const cfg!(feature = "live-dma-trial") as u8,
+        engine_irq = const cfg!(feature = "audio-engine-irq") as u8,
         paint = const cfg!(any(feature="live-buffer64",feature="live-menu")) as u8,
         run = sym run,
     );
@@ -1228,19 +1248,26 @@ mod target {
                     return reply;
                 }
                 #[cfg(feature = "live-menu")]
-                if request[..2] == [1, 17]
-                    && request[4..].iter().all(|&b| b == 0)
-                    && !self.menu.tools.active
-                    && !self.menu.tools.slot.running
                 {
-                    let mut reply = super::media::status(request);
-                    for (chunk, v) in reply[44..60]
-                        .chunks_exact_mut(4)
-                        .zip(self.menu.tools.slot.metrics)
+                    // Selector 1 preserves both stack watermarks in the IRQ profile.
+                    let stack_only = cfg!(feature = "audio-engine-irq") && request[4] == 1;
+                    if request[..2] == [1, 17]
+                        && (request[4] == 0 || stack_only)
+                        && request[5..].iter().all(|&b| b == 0)
+                        && !self.menu.tools.active
+                        && !self.menu.tools.slot.running
                     {
-                        chunk.copy_from_slice(&v.to_le_bytes());
+                        let mut reply = super::media::status(request);
+                        if !stack_only {
+                            for (chunk, v) in reply[44..60]
+                                .chunks_exact_mut(4)
+                                .zip(self.menu.tools.slot.metrics)
+                            {
+                                chunk.copy_from_slice(&v.to_le_bytes());
+                            }
+                        }
+                        return reply;
                     }
-                    return reply;
                 }
                 #[cfg(feature = "live-dma64")]
                 if let Some(reply) = self.handoff.reply(request, self.loader_at_us.is_some()) {

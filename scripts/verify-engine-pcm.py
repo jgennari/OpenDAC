@@ -7,22 +7,22 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "board/hello"))
 from live_engine_play_verify import PlaybackBoard
-from live_engine_verify import SAVED_ROUTE, ROUTE_GATES, browse
+from live_engine_verify import SAVED_ROUTE, ROUTE_GATES, browse, engine_thread_bounds
 from live_flac_verify import ENCODED, FRAMES, flac_fixture, source_frames
 from live_native_verify import (
     CAL_BIT, CAL_CLOCKS, CAL_GATE, CAL_RESET, DIGITAL, IDLE_CLOCKS,
     Cal, linked_mirror, status, stream_info,
 )
 from live_sd_verify import wait_frame
-from live_verify import CURRENT, PAGE, PLAYER_PROFILE, TOP, check, load_image
+from live_verify import CURRENT, PLAYER_PROFILE, check, load_image
 from live_wav_verify import (BACK, PLAY, RATE, SELECT, WAV_FRAMES, WAV_LBA,
                              verify_pcm, verify_report_order, wav_fixture)
 from unicorn import UC_MEM_READ
 
 
 class FlacPlaybackBoard(PlaybackBoard):
-    def __init__(self, image, mirror):
-        super().__init__(image, mirror)
+    def __init__(self, image, mirror, *, thread_bounds=None):
+        super().__init__(image, mirror, thread_bounds=thread_bounds)
         self.sd.disk, self.final_sector = flac_fixture(ENCODED)
 
     def access(self, cpu, kind, address, size, value, user):
@@ -63,16 +63,15 @@ def verify_teardown(board, live):
     check(live.exchange(0x15, 0x95, b"\xff") == DIGITAL, "Native playback left output busy")
 
 
-def verify_stack_and_storage(board):
-    watermark = len(board.cpu.mem_read(TOP - PAGE, PAGE).lstrip(b"\xa5"))
-    check(0 < watermark < PAGE and not board.sd.fifo and not board.sd.raw and not board.reset_writes,
-          "Native replay left pending SD, reset or exhausted the stack")
-    return watermark
+def verify_stack_and_storage(board, live):
+    check(not board.sd.fifo and not board.sd.raw and not board.reset_writes,
+          "Native replay left pending SD or reset unexpectedly")
+    return board.verify_stack(live)
 
 
-def replay_flac(image, mirror):
+def replay_flac(image, mirror, thread_bounds=None):
     check(stream_info(ENCODED) == (RATE, 16, FRAMES), "unexpected FLAC fixture format")
-    board = FlacPlaybackBoard(image, mirror)
+    board = FlacPlaybackBoard(image, mirror, thread_bounds=thread_bounds)
     live = browse(board, "PULSE", "FLAC")
     read_start = len(board.sd.sectors)
     start(board, live)
@@ -107,13 +106,13 @@ def replay_flac(image, mirror):
     wait_frame(live, "Files", lambda frame: frame.library_tile("FILES"))
     live.input(SELECT)
     wait_frame(live, "Vorbis title in Files", lambda frame: frame.library("STEREO PULSE"))
-    watermark = verify_stack_and_storage(board)
+    watermark = verify_stack_and_storage(board, live)
     print(f"FLAC16: {FRAMES} exact stereo DMA frames through EOF, NTV1 {result}, "
-          f"Core A watermark={watermark}/{PAGE} B", flush=True)
+          f"{watermark}", flush=True)
 
 
-def replay_wav_stop(image, mirror):
-    board = PlaybackBoard(image, mirror)
+def replay_wav_stop(image, mirror, thread_bounds=None):
+    board = PlaybackBoard(image, mirror, thread_bounds=thread_bounds)
     board.sd.disk = wav_fixture()
     live = browse(board, "TEST", "WAV")
     read_start = len(board.sd.sectors)
@@ -135,9 +134,9 @@ def replay_wav_stop(image, mirror):
     revision = wait_frame(live, "TEST.WAV after Back",
                           lambda frame: frame.library("TEST") and frame.text(2, 25, "WAV"))
     live.diagnostics(False, revision, 5)
-    watermark = verify_stack_and_storage(board)
+    watermark = verify_stack_and_storage(board, live)
     print(f"WAV Back: {frames}/{WAV_FRAMES} stereo DMA frames, NTV1 {result}, "
-          f"Core A watermark={watermark}/{PAGE} B", flush=True)
+          f"{watermark}", flush=True)
 
 
 def main():
@@ -149,10 +148,11 @@ def main():
     check(mirror is not None, "expected a linked CAL RX mirror")
     print(f"Replay ELF SHA-256 {sha256(args.elf.read_bytes()).hexdigest()}", flush=True)
     image = load_image(args.elf, profile=PLAYER_PROFILE)
+    thread_bounds = engine_thread_bounds(args.elf)
     if args.case in (None, "flac"):
-        replay_flac(image, mirror)
+        replay_flac(image, mirror, thread_bounds)
     if args.case in (None, "wav-stop"):
-        replay_wav_stop(image, mirror)
+        replay_wav_stop(image, mirror, thread_bounds)
 
 
 if __name__ == "__main__":

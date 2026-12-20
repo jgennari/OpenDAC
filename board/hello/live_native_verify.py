@@ -156,24 +156,32 @@ class Stack:
     def __init__(self, cpu, bottom, top, phase):
         self.bottom, self.top = bottom, top
         self.phase = phase
+        self.thread_stack = None
         self.minimum = {}
+        self.bounds = {}
         self.boundary = None
         cpu.hook_add(UC_HOOK_CODE, self.check_sp)
 
     def check_sp(self, cpu, pc, _size, _user):
         sp = cpu.reg_read(UC_ARM_REG_SP)
         phase = self.phase()
-        if sp < self.minimum.get(phase, self.top):
-            self.minimum[phase] = sp
-        if not self.bottom <= sp <= self.top:
+        bottom, top = self.bottom, self.top
+        if self.thread_stack is not None:
+            name, bottom, top = self.thread_stack(cpu, sp)
+            phase = f"{name} {phase}"
+        self.bounds[phase] = bottom, top
+        self.minimum[phase] = min(sp, self.minimum.get(phase, top))
+        if not bottom <= sp <= top:
             raise ValueError(f"{phase}: SP {sp:#010x} outside "
-                             f"{self.bottom:#010x}..{self.top:#010x} at {pc:#010x}")
+                             f"{bottom:#010x}..{top:#010x} at {pc:#010x}")
         if pc & 0x3ff == 0:
             self.boundary = pc, cpu.reg_read(UC_ARM_REG_XPSR)
 
     def report(self):
-        return ", ".join(f"{phase}={self.top - sp}/{self.top - self.bottom} bytes"
-                         for phase, sp in self.minimum.items())
+        return ", ".join(
+            f"{phase}={top - self.minimum[phase]}/{top - bottom} bytes"
+            for phase, (bottom, top) in self.bounds.items()
+        )
 
 
 class Cal:

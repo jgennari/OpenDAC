@@ -463,12 +463,16 @@ def native_status():
 def offline_native_boot(elf):
     """Replay native Home, size, status and Loader ACK with modeled peripherals."""
     from live_buffer_verify import mirror
+    from live_engine_verify import EngineBootBoard, engine_thread_bounds
     from live_verify import Live, load_image, verify_loader
     from live_wav_verify import DAC_ID, WavBoard
     from phase5_verify import Frame
 
     # Deliberately no file selection, playback, or analog enable in this replay.
-    board = WavBoard(load_image(elf, profile=PLAYER_PROFILE))
+    image = load_image(elf, profile=PLAYER_PROFILE)
+    thread_bounds = engine_thread_bounds(elf)
+    board = (EngineBootBoard(image, thread_bounds=thread_bounds)
+             if thread_bounds is not None else WavBoard(image))
     board.wait(lambda: board.menu_started, "muted boot", steps=1, instructions=16_000_000)
     board.enumerate()
     board.wait(lambda: board.panel.acks_read == 1, "OLED startup")
@@ -484,6 +488,8 @@ def offline_native_boot(elf):
         raise ValueError("Native boot replay failed the RX152 proof")
     status = decode_native_status(live.exchange(0x14, 0x94))
     verify_digital_only(live.exchange(0x15, 0x95, b"\xff"))
+    if thread_bounds is not None:
+        board.verify_stack()
     verify_loader(live, revision, 0)
     return dict(kind="native", checksum=frame_checksum(frame), status=status)
 

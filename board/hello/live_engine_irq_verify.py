@@ -1,0 +1,655 @@
+"""Exercise the linked engine, CAL and polled USB with paced DMA IRQ delivery."""
+import argparse
+from collections import deque
+from hashlib import sha256
+from pathlib import Path
+import re
+import struct
+import subprocess
+from tempfile import TemporaryDirectory
+
+from elftools.elf.elffile import ELFFile
+from unicorn import UC_ERR_INSN_INVALID, UC_HOOK_BLOCK, UC_HOOK_CODE, UC_MEM_READ, UC_PROT_EXEC, UC_PROT_READ, UcError
+from unicorn.arm_const import (
+    UC_ARM_REG_CONTROL, UC_ARM_REG_IPSR, UC_ARM_REG_LR, UC_ARM_REG_MSP,
+    UC_ARM_REG_PC, UC_ARM_REG_PRIMASK, UC_ARM_REG_PSP, UC_ARM_REG_R0, UC_ARM_REG_R1,
+    UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R12, UC_ARM_REG_SP, UC_ARM_REG_XPSR,
+)
+
+from live_dma_linked_verify import CTL, LINK, RAW_BLOCK
+from live_dma_trial_verify import BANK, CH5, CLR, CONFIG, DMAC1, DMACR, ENABLE, FIFO, INTSR, RAW_ERR, XFER
+from live_engine_play_verify import PlaybackBoard
+from live_engine_verify import EngineBoard, EngineSd, browse
+from live_flac_verify import lfn_slot
+from live_native_verify import CAL_BIT, CAL_CLOCKS, CAL_RESET, HIGH, HIGH_SIZE, IDLE_CLOCKS, Cal, linked_mirror, status, synthesize
+from live_sd_verify import DTO, FAT_LBA, READ_SINGLE, RX_REQUEST, fixture
+from live_verify import CURRENT, IMAGE, PAGE, PLAYER_PROFILE, TOP, check, load_image
+from live_wav_verify import BACK, PLAY
+
+IRQ = 1 << 6
+VECTOR = 22
+ISER, ICER, ISPR, ICPR, IABR = 0xE000E100, 0xE000E180, 0xE000E200, 0xE000E280, 0xE000E300
+MASK_TFR, MASK_ERR = DMAC1 + 0x310, DMAC1 + 0x330
+RAW_TFR = DMAC1 + 0x2C0
+RETURN = 0x0fff0000  # Hooked exception-return sentinel; no firmware executes here.
+FRAME = 480
+HZ = 48_000_000
+ITSTATE = 0x0600FC00
+CAL_STATUS = 0x500100E4
+CAL_TICKS_PER_CORE_A_TICK = 4
+CAL_SLICE_CORE_A_TICKS = 2400
+
+
+def witness_split(elf):
+    """Find the linked BPL guarding the DMACR request bit and RAW_BLOCK load."""
+    with elf.open("rb") as source:
+        symbols = ELFFile(source).get_section_by_name(".symtab")
+        symbol, = (sym.name for sym in symbols.iter_symbols() if "14rolling_retire" in sym.name)
+    sysroot = Path(subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip())
+    objdump, = sysroot.glob("lib/rustlib/*/bin/llvm-objdump")
+    text = subprocess.check_output(
+        [objdump, "-d", f"--disassemble-symbols={symbol}", elf], text=True)
+    instructions = re.findall(r"^\s*([0-9a-f]+):.*?\t([a-z.]+)\t([^\n]+)", text, re.MULTILINE)
+    slots = 0
+    splits = []
+    for i, (address, mnemonic, operands) in enumerate(instructions):
+        if mnemonic in ("bpl", "bpl.w") and i and i + 2 < len(instructions):
+            prev, load, check_block = instructions[i - 1], instructions[i + 1], instructions[i + 2]
+            if (prev[1] == "lsls" and prev[2].endswith("#0x17")
+                    and load[1] == "ldr.w" and load[2].endswith("#0x110]")
+                    and check_block[1] == "lsls" and check_block[2].endswith("#0x1a")):
+                check(slots == 0, "DMACR branch unexpectedly inside an IT block")
+                splits.append(int(address, 16))
+        if re.fullmatch(r"it[te]{0,3}", mnemonic):
+            slots = len(mnemonic) - 1
+        elif slots:
+            slots -= 1
+    split, = splits
+    return split
+
+
+def disk_for(path, name):
+    audio = path.read_bytes()
+    count = (len(audio) + 511) // 512
+    fat_sectors = max(512, (count + 3 + 127) // 128)
+    root = FAT_LBA + fat_sectors
+    disk = fixture()
+    boot = bytearray(disk[0])
+    struct.pack_into("<II", boot, 32, root + max(65_525, count + 1), fat_sectors)
+    disk[0] = bytes(boot)
+    alias = b"PULSE~1 FLA"
+    record = lfn_slot(f"{name}.FLAC", alias)
+    record += struct.pack("<11sB14xHI", alias, 0x20, 3, len(audio))
+    disk[root] = record.ljust(512, b"\0")
+    fat = disk[FAT_LBA][:12] + struct.pack(f"<{count}I", *range(4, count + 3), 0x0fffffff)
+    for i in range(0, len(fat), 512):
+        disk[FAT_LBA + i // 512] = fat[i:i + 512].ljust(512, b"\0")
+    for sector, i in enumerate(range(0, len(audio), 512)):
+        disk[root + 1 + sector] = audio[i:i + 512].ljust(512, b"\0")
+    header, = struct.unpack_from(">Q", audio, 18)
+    return disk, header >> 44, header & ((1 << 36) - 1)
+
+
+class PacedSd(EngineSd):
+    def __init__(self, startup, board):
+        super().__init__(startup)
+        self.board = board
+        self.pending = deque()
+        self.word_at = 0
+
+    def command(self, value):
+        check(not self.pending, "new command before preceding SD payload")
+        super().command(value)
+        if value == READ_SINGLE and self.clock_updates[-1:] == [(1, 0)]:
+            self.pending.extend(self.fifo)
+            self.fifo.clear()
+            self.raw &= ~(DTO | RX_REQUEST)
+            # One-bit SDMMC data at 24 MHz; allow 64 card clocks for
+            # response/start, then one 32-bit FIFO word per 64 Core A ticks.
+            self.word_at = self.board.cycle + 128 + 64
+
+    def read(self, address):
+        now = self.board.cycle
+        while self.pending and len(self.fifo) < 32 and now >= self.word_at:
+            self.fifo.append(self.pending.popleft())
+            self.word_at += 64
+        if self.pending and len(self.fifo) == 32:
+            self.word_at = max(self.word_at, now + 64)
+        if self.fifo:
+            self.raw |= RX_REQUEST
+        if not self.pending and self.word_at:
+            self.raw |= DTO
+            self.word_at = 0
+        return super().read(address)
+
+
+class PacedCal(Cal):
+    def __init__(self, image, arm, mirror, board):
+        super().__init__(image, arm, mirror)
+        self.board = board
+        self.last = None
+        self.sliced_core_a_ticks = 0
+        self.stall_slices = 0
+
+    def pace(self, arm):
+        now = self.board.cycle
+        if self.last is None:
+            self.last = now
+            return
+        elapsed = now - self.last
+        if elapsed < CAL_SLICE_CORE_A_TICKS:
+            return
+        # Core A and TX share the 48 MHz timeline. The 192 MHz CAL
+        # schedule assumes two CAL cycles per Thumb halfword. Keep this
+        # clock running during virtual foreground stalls and IRQ service.
+        self.last = now
+        self.sliced_core_a_ticks += elapsed
+        self.stall_slices += self.board.stall_until > now
+        quantum = elapsed * CAL_TICKS_PER_CORE_A_TICK // self.board.cal_cpi
+        self.cpu.mem_write(HIGH, bytes(arm.mem_read(HIGH, HIGH_SIZE)))
+        self.cpu.emu_start(self.entry, self.fault, count=quantum)
+        pc = self.cpu.reg_read(UC_ARM_REG_PC)
+        check(pc != self.fault, "CAL entered its fault handler")
+        self.entry = pc | 1
+        arm.mem_write(HIGH, bytes(self.cpu.mem_read(HIGH, HIGH_SIZE)))
+
+
+class IrqBoard(PlaybackBoard):
+    def __init__(self, image, mirror, path, name, fault, thread_bounds, split, cal_cpi, paced_sd):
+        # Reuse the linked CAL, SD and GPIO-I²C models. Supply the whole FAT
+        # image directly because 01 Here exceeds the small fixture geometry.
+        super().__init__(image, mirror)
+        self.sd.disk, self.rate, self.total = disk_for(path, name)
+        if paced_sd:
+            self.sd = PacedSd(self.sd, self)
+        self.cal_cpi = cal_cpi
+        self.regs.update(dict.fromkeys((ISER, ICPR, ISPR, IABR, MASK_TFR, MASK_ERR, 0xE000E004), 0))
+        self.wire = []
+        self.queue = deque()
+        self.arms = []
+        self.acceptance = []
+        self.terminal_to_arm = []
+        self.rearm_fifo = []
+        self.entry_latency = []
+        self.rearm_latency = []
+        self.beat_latency = []
+        self.demand_latency = []
+        self.fifo_margins = []
+        self.rearm_sample = None
+        self.demand_at = None
+        self.irq_entered = None
+        self.terminal = None
+        self.words_announced = 0
+        self.descriptors = 0
+        self.arm_words = 0
+        self.tick_phase = 0
+        self.offset = 0
+        self.link = None
+        self.saved = None
+        self.delivery = None
+        self.running = False
+        self.cal_paced = False
+        self.cycle = 0
+        self.fault_mode = fault
+        self.stalls = 0
+        self.stall_until = 0
+        self.ever_underrun = False
+        self.irq_peak = 0
+        self.psp_peak = 0
+        self.thread_bottom, self.thread_top = thread_bounds
+        self.psp_selected = False
+        self.first_witness = []
+        self.stack.thread_stack = self.stack_bounds
+        self.cpu.mem_map(self.thread_bottom, self.thread_top - self.thread_bottom)
+        self.cpu.mem_map(RETURN, PAGE, UC_PROT_READ | UC_PROT_EXEC)
+        self.cpu.mem_write(RETURN, b"\x00\xbf")
+        self.cpu.hook_add(UC_HOOK_CODE, self.pace_and_deliver)
+        self.boot_hook = self.cpu.hook_add(UC_HOOK_BLOCK, self.boot_slice)
+        self.split = split
+        self.split_count = 0
+        if split is not None:
+            self.cpu.hook_add(UC_HOOK_CODE, self.split_stale_it, begin=split, end=split)
+
+    def split_stale_it(self, cpu, *_):
+        if cpu.reg_read(UC_ARM_REG_XPSR) & ITSTATE:
+            self.delivery = "split"
+            cpu.emu_stop()
+
+    def stack_bounds(self, cpu, sp):
+        if not self.psp_selected and sp == self.thread_top:
+            check(cpu.reg_read(UC_ARM_REG_CONTROL) == 2
+                  and cpu.reg_read(UC_ARM_REG_IPSR) == 0
+                  and cpu.reg_read(UC_ARM_REG_MSP) == TOP,
+                  "Reset did not select privileged PSP Thread mode")
+            self.psp_selected = True
+        if self.psp_selected and self.saved is None:
+            return "PSP", self.thread_bottom, self.thread_top
+        return "MSP", TOP - PAGE, TOP
+
+    def guard_stack(self, cpu, address, size, user):
+        self.stack.check_sp(cpu, address, size, user)
+
+    def boot_slice(self, cpu, *_):
+        if self.menu_started:
+            cpu.hook_del(self.boot_hook)
+            cpu.emu_stop()
+
+    def pace_and_deliver(self, cpu, pc, *_):
+        if not self.running and self.saved is None:
+            return
+        if self.saved is not None:
+            check(cpu.reg_read(UC_ARM_REG_IPSR) == VECTOR and
+                  cpu.reg_read(UC_ARM_REG_PSP) == self.frame_sp, "wrong exception stack")
+            self.irq_peak = max(self.irq_peak, TOP - cpu.reg_read(UC_ARM_REG_SP))
+        self.cycle += 2
+        if self.cycle % 32 == 0:
+            self.advance()
+        if pc == RETURN and self.saved is not None:
+            self.delivery = "return"
+            cpu.emu_stop()
+            return
+        if (self.saved is None and self.stall_until > self.cycle
+                and not self.irq_pending()):
+            while self.cycle < self.stall_until and not self.irq_pending():
+                self.cycle += 32
+                self.advance()
+        if (self.saved is None and self.irq_pending()
+                and not cpu.reg_read(UC_ARM_REG_PRIMASK)
+                and cpu.reg_read(UC_ARM_REG_XPSR) & ITSTATE == 0):
+            self.delivery = "entry"
+            cpu.emu_stop()
+
+    def latch_level(self):
+        level = (self.regs.get(RAW_TFR, 0) & self.regs[MASK_TFR]
+                 or self.regs.get(RAW_ERR, 0) & self.regs[MASK_ERR])
+        if level and not self.regs[IABR]:
+            self.regs[ISPR] |= IRQ
+
+    def irq_pending(self):
+        self.latch_level()
+        if self.fault_mode == "late" and len(self.arms) == 7 and self.fifo >= 8:
+            return False
+        return bool(self.regs[ISER] & self.regs[ISPR] & IRQ)
+
+    def wait(self, condition, description, *, steps=2000, instructions=2048):
+        for _ in range(steps):
+            if self.saved is None and condition():
+                return
+            try:
+                self.cpu.emu_start(self.entry, self.fault - 1,
+                                   count=2048 if self.saved is not None else instructions)
+            except UcError as error:
+                hint = self.cpu.reg_read(UC_ARM_REG_PC) - 2
+                if (error.errno != UC_ERR_INSN_INVALID or hint < IMAGE
+                        or self.cpu.mem_read(hint, 2) != b"\x10\xbf"):
+                    raise ValueError(f"{description}: PC {hint + 2:#x}, IRQ {self.delivery}") from error
+                self.cpu.mem_write(hint, b"\x00\xbf")
+                self.cpu.ctl_remove_cache(hint, hint + 2)
+            pc = self.cpu.reg_read(UC_ARM_REG_PC)
+            check(pc != self.fault - 1, f"{description}: fault handler")
+            if self.saved is not None:
+                check(self.delivery in ("return", "split"), f"{description}: IRQ did not return, PC {pc:#x}")
+            if self.delivery == "split":
+                # Unicorn 2.1.4 carries ITSTATE through a hooked, unconditional
+                # branch at a translated block edge. Leave NZCV and IPSR alone,
+                # invalidate that translation and restart at the linked BPL.
+                check(pc == self.split, f"unexpected translation split at {pc:#x}")
+                self.cpu.reg_write(UC_ARM_REG_XPSR, self.cpu.reg_read(UC_ARM_REG_XPSR) & ~ITSTATE)
+                self.cpu.ctl_remove_cache(pc, pc + 2)
+                self.split_count += 1
+                self.entry = pc | 1
+            elif self.delivery == "entry":
+                self.saved = self.cpu.context_save()
+                self.regs[ISPR] &= ~IRQ
+                self.regs[IABR] |= IRQ
+                self.cycle += 12
+                self.irq_entered = self.cycle
+                if self.terminal is not None:
+                    self.entry_latency.append(self.irq_entered - self.terminal)
+                sp = self.cpu.reg_read(UC_ARM_REG_PSP)
+                check(self.cpu.reg_read(UC_ARM_REG_CONTROL) == 2
+                      and self.cpu.reg_read(UC_ARM_REG_IPSR) == 0
+                      and self.cpu.reg_read(UC_ARM_REG_MSP) == TOP
+                      and self.cpu.reg_read(UC_ARM_REG_SP) == sp,
+                      "IRQ did not interrupt privileged PSP Thread mode")
+                # Model the basic Cortex-M3 exception frame with STKALIGN
+                # enabled. The handler gets MSP with the frame left on PSP.
+                self.frame_sp = (sp & ~7) - 32
+                check(self.thread_bottom < self.frame_sp < self.thread_top, "PSP frame overflow")
+                self.psp_peak = max(self.psp_peak, self.thread_top - self.frame_sp)
+                frame = [self.cpu.reg_read(reg) for reg in (
+                    UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,
+                    UC_ARM_REG_R12, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_XPSR,
+                )]
+                frame[-1] |= (sp & 4) << 7
+                self.frame = struct.pack("<8I", *frame)
+                self.cpu.mem_write(self.frame_sp, self.frame)
+                self.thread_sp = sp
+                self.cpu.reg_write(UC_ARM_REG_PSP, self.frame_sp)
+                self.cpu.reg_write(UC_ARM_REG_IPSR, VECTOR)
+                self.cpu.reg_write(UC_ARM_REG_LR, RETURN | 1)
+                self.entry, = struct.unpack("<I", self.cpu.mem_read(IMAGE + VECTOR * 4, 4))
+                check(self.entry & 1 and self.entry != self.fault, "missing real IRQ vector")
+            elif self.delivery == "return":
+                check(self.cpu.reg_read(UC_ARM_REG_SP) == TOP
+                      and self.cpu.mem_read(self.frame_sp, len(self.frame)) == self.frame,
+                      "IRQ returned with a damaged stack")
+                self.cpu.context_restore(self.saved)
+                check(self.cpu.reg_read(UC_ARM_REG_SP) == self.thread_sp
+                      and self.cpu.reg_read(UC_ARM_REG_IPSR) == 0,
+                      "exception return did not restore Thread PSP")
+                self.saved = None
+                self.regs[IABR] &= ~IRQ
+                self.latch_level()
+                self.entry = self.cpu.reg_read(UC_ARM_REG_PC) | 1
+            else:
+                self.entry = pc | 1
+            self.delivery = None
+        check(self.saved is None and condition(), f"{description}: timed out at {self.entry:#x}")
+
+    def fetch(self, address):
+        check(0x03010000 <= address <= 0x0301798c - 24 and address % 4 == 0,
+              f"LLI outside stream scratch: {address:#x}")
+        source, dest, link, control, count, done = struct.unpack("<6I", self.cpu.mem_read(address, 24))
+        check(dest == XFER + 8 and control == CTL | (LINK if link else 0)
+              and 0 < count <= 960 and count % 2 == 0 and done == 0
+              and 0x03010000 <= source <= 0x0301798c - 4 * count,
+              "invalid LLI at submission")
+        self.descriptors += 1
+        check(self.descriptors <= 4, "linked loop")
+        self.link = address
+        self.offset, self.remaining = source, count
+        self.arm_words += count
+        self.regs[BANK + 0x10] = link
+        self.regs[BANK + 0x1C] = count
+
+    def advance(self):
+        if self.cal_paced and self.cal is not None and not self.regs[CAL_RESET] & CAL_BIT:
+            self.cal.pace(self.cpu)
+        if self.running:
+            self.tick_phase += self.rate * 2 * 32
+            if self.tick_phase >= HZ:
+                self.tick_phase -= HZ
+                if self.queue:
+                    self.wire.append(self.queue.popleft())
+                    self.fifo -= 1
+                else:
+                    self.underrun = 2
+                    self.ever_underrun = True
+        if self.terminal is not None and self.fifo <= 16 and self.demand_at is None:
+            self.demand_at = self.cycle
+        if (not self.regs.get(ENABLE) or not self.regs[DMACR] & 0x100 or self.fifo > 16
+                or self.regs[BANK + 0x40] & 0x100):
+            return
+        if self.terminal is not None:
+            self.acceptance.append(self.cycle - self.terminal)
+            self.beat_latency.append(self.cycle - self.arms[-1])
+            self.demand_latency.append(self.cycle - self.demand_at)
+            sample, words = self.rearm_sample
+            self.fifo_margins.append((words - 1) * HZ // (2 * self.rate) - (self.cycle - sample))
+            self.terminal = None
+            self.rearm_sample = None
+        count = min(8, self.remaining)
+        self.queue.extend(struct.unpack(f"<{count}I", self.cpu.mem_read(self.offset, 4 * count)))
+        self.fifo += count
+        self.offset += count * 4
+        self.remaining -= count
+        if self.remaining:
+            return
+        words = self.regs[BANK + 0x1C]
+        self.cpu.mem_write(self.link + 16, struct.pack("<I", words | 1 << 12))
+        self.regs[RAW_BLOCK] = CH5
+        nxt = self.regs[BANK + 0x10]
+        if nxt:
+            self.fetch(nxt)
+            return
+        self.regs[BANK] = self.offset
+        self.regs[ENABLE] = 0
+        self.regs[RAW_TFR] = CH5
+        self.terminal = self.cycle
+        self.demand_at = self.cycle if self.fifo <= 16 else None
+        self.words_announced += self.arm_words
+        if self.fault_mode == "witness" and len(self.arms) == 7:
+            self.regs[BANK + 0x1C] -= 2
+        if self.arm_words == FRAME * 2 * 3:
+            self.stalls += 1
+            self.stall_until = self.cycle + 600 * 48
+
+    def peripheral_write(self, address, value):
+        if address == ISER:
+            check(value == IRQ, "unrelated NVIC enable")
+            self.regs[ISER] |= value
+        elif address == ICER:
+            check(value == IRQ, "unrelated NVIC disable")
+            self.regs[ISER] &= ~value
+        elif address == ICPR:
+            check(value == IRQ, "unrelated NVIC pending clear")
+            self.regs[ISPR] &= ~value
+            self.latch_level()
+        elif address in (MASK_TFR, MASK_ERR):
+            check(value in (CH5 << 8, CH5 << 8 | CH5), "unrelated DMAC mask")
+            if self.fault_mode == "irq-readback" and address == MASK_ERR and value & CH5:
+                return
+            self.regs[address] = value & CH5
+        elif address == ENABLE:
+            if value & CH5:
+                check(value == CH5 << 8 | CH5 and not self.regs.get(ENABLE)
+                      and self.regs[CONFIG] == 1 and self.regs[BANK + 0x40] == 0x840
+                      and self.regs[BANK + 0x18] == CTL | LINK and self.regs[BANK + 0x1C] == 2,
+                      "invalid DMA arm")
+                if self.arms:
+                    check(self.saved is not None and self.fifo >= 8, "foreground or late rearm")
+                    self.rearm_latency.append(self.cycle - self.irq_entered)
+                    self.terminal_to_arm.append(self.cycle - self.terminal)
+                    self.rearm_fifo.append(self.fifo)
+                self.arms.append(self.cycle)
+                self.descriptors = self.arm_words = 0
+                self.fetch(self.regs[BANK + 0x10])
+                self.regs[ENABLE] = CH5
+            else:
+                check(value == CH5 << 8, "unrelated DMA channel write")
+                self.regs[ENABLE] = 0
+        elif address == XFER:
+            check(not value or self.fifo >= 8, "unprimed TX start")
+            self.running = bool(value)
+            if self.running:
+                self.cal_paced = True
+            self.regs[XFER] = value
+        elif address == CLR:
+            self.queue.clear()
+            super().peripheral_write(address, value)
+        elif address == XFER + 8:
+            check(self.fifo < 32 and value == 0, "invalid fault-silence write")
+            self.queue.append(0)
+            self.fifo += 1
+        else:
+            super().peripheral_write(address, value)
+
+    def access(self, cpu, kind, address, size, value, user):
+        if not self.native:
+            return EngineBoard.access(self, cpu, kind, address, size, value, user)
+        reading = kind == UC_MEM_READ
+        if reading and self.saved is not None and len(self.arms) == 1 and len(self.first_witness) < 128:
+            if address in (RAW_TFR, RAW_BLOCK, RAW_ERR, ENABLE, BANK, BANK + 0x10,
+                           BANK + 0x1C, BANK + 0x40, DMACR, XFER, FIFO, INTSR):
+                self.first_witness.append((hex(address), hex(self.regs.get(address, self.fifo if address == FIFO else 0))))
+        if address == CURRENT and reading:
+            if self.cycle == 0:
+                self.cycle = self.ticks * 19200
+            if not self.running:
+                self.cycle += 64 if self.arms else 19200
+                self.advance()
+            self.ticks += 1
+            value = -self.cycle & 0xffffff
+        elif address in (ISER, ICER, ISPR, ICPR, IABR, 0xE000E004, 0xE000ED04):
+            if not reading:
+                self.peripheral_write(address, value)
+                return
+            self.latch_level()
+            value = self.regs.get(address, 0)
+        elif address == CAL_STATUS and reading and self.cal_paced:
+            # Do not advance Core B as a side effect of a foreground poll.
+            value = self.regs.get(address, 0)
+        elif address == CAL_RESET and not reading:
+            before = self.regs[CAL_RESET]
+            super().access(cpu, kind, address, size, value, user)
+            if before & CAL_BIT and not self.regs[CAL_RESET] & CAL_BIT:
+                self.cal = PacedCal(self.image, cpu, self.mirror, self)
+            return
+        elif DMAC1 <= address < DMAC1 + PAGE or FIFO <= address <= XFER + 8:
+            if not reading:
+                self.peripheral_write(address, value)
+                return
+            value = self.regs.get(address, 0)
+            if address == FIFO:
+                value = self.fifo
+                if self.saved is not None and self.terminal is not None:
+                    self.rearm_sample = (self.cycle, value)
+            elif address == INTSR:
+                value = self.underrun
+            elif address == BANK + 0x40 and value & 0x100:
+                # Natural completion is FIFO_EMPTY-low; simulated
+                # software suspend drains the DMAC's internal FIFO.
+                value |= 1 << 9
+        else:
+            # The inherited polled fixture asserts PRIMASK only in its
+            # Python callback. Keep exception delivery in pace_and_deliver.
+            primask = cpu.reg_read(UC_ARM_REG_PRIMASK)
+            cpu.reg_write(UC_ARM_REG_PRIMASK, 1)
+            try:
+                return super().access(cpu, kind, address, size, value, user)
+            finally:
+                cpu.reg_write(UC_ARM_REG_PRIMASK, primask)
+        cpu.mem_write(address, struct.pack("<I", value))
+
+
+def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False):
+    name = "01 Here" if stop_frames else "PULSE"
+    split = witness_split(elf)
+    print(f"Linked DMACR branch outside IT at {split:#010x}", flush=True)
+    with elf.open("rb") as source:
+        symbols = ELFFile(source).get_section_by_name(".symtab")
+        thread_bounds = tuple(symbols.get_symbol_by_name(name)[0]["st_value"] for name in
+                              ("__engine_psp_floor", "__engine_psp_top"))
+    board = IrqBoard(load_image(elf, profile=PLAYER_PROFILE), linked_mirror(elf),
+                     path, name, fault, thread_bounds, split, cal_cpi, paced_sd)
+    live = browse(board, name.upper(), "FLAC")
+    print(f"{name} selected via linked menu", flush=True)
+    board.phase = "Play"
+    live.input(PLAY)
+    print(f"after Play command: {status(live)}, phase={board.phase}", flush=True)
+
+    board.wait(lambda: board.running or board.phase == "cleanup", "TX startup", steps=2048, instructions=4096)
+    print(f"TX started={board.running}; phase={board.phase}", flush=True)
+    for _ in range(96):
+        target = board.cycle + 2_400_000
+        board.wait(lambda: board.cycle >= target or board.phase == "cleanup", "paced playback", steps=2048, instructions=4096)
+        result = status(live)
+        if result[0] in (4, 5, 6):
+            break
+        if stop_frames and result[2] >= stop_frames:
+            live.input(BACK)
+            for _ in range(16):
+                result = status(live)
+                if result[0] in (4, 5, 6):
+                    break
+            break
+    print(f"{board.rate} NTV1 {result}, arms {len(board.arms)}, stalls {board.stalls}, "
+          f"IRQ MSP peak {board.irq_peak}/{PAGE} B, "
+          f"PSP incl exception frame {board.psp_peak}/{board.thread_top - board.thread_bottom} B, "
+          f"{board.stack.report()}", flush=True)
+    if fault != "irq-readback":
+        check(0 < board.irq_peak < PAGE and
+              0 < board.psp_peak < board.thread_top - board.thread_bottom,
+              "missing stack measurement or exhausted stack")
+    for floor in (TOP - PAGE, board.thread_bottom):
+        check(board.cpu.mem_read(floor, 32) == b"\xa5" * 32, "stack paint floor overwritten")
+    closed = (not (board.regs[ISER] | board.regs[ISPR] | board.regs[IABR])
+              and not (board.regs[MASK_TFR] | board.regs[MASK_ERR])
+              and board.cpu.reg_read(UC_ARM_REG_PRIMASK) == 1)
+    if fault == "irq-readback":
+        check(result[0] == 5 and result[4] == 24 and result[12] == 12
+              and len(board.arms) == 1 and not board.irq_peak and closed
+              and not board.regs[ENABLE] and not board.running
+              and tuple(board.regs[a] for a in CAL_CLOCKS) == IDLE_CLOCKS,
+              "partial IRQ enable did not roll back")
+        return
+    if fault:
+        check(result[0] in (5, 6) and result[4] == 24 and len(board.arms) == 7 and closed, str(result))
+        if fault == "witness":
+            check(result[0] == 6 and board.regs[DMACR] & 0x100 and board.running,
+                  "unproved termination released the linked hardware")
+        else:
+            check(result[0] == 5 and not board.regs[ENABLE] and not board.running,
+                  "late IRQ did not retire its proven terminal")
+        return
+    if result[4]:
+        print(f"first terminal bus samples: {board.first_witness}", flush=True)
+    check(result[:2] == (4, board.rate) and result[4] == result[6] == result[12] == 0, str(result))
+    check(result[2] >= stop_frames if stop_frames else result[2] == board.total, "wrong source count")
+    check(not board.ever_underrun and board.stalls >= 4 and min(board.fifo_margins) > 0
+          and min(board.rearm_fifo) >= 8 and max(board.rearm_latency) <= 25 * 48
+          and max(board.demand_latency) <= 25 * 48,
+          f"rollover timing: underrun={board.ever_underrun}, "
+          f"minimum FIFO margin={min(board.fifo_margins, default=0)} cycles")
+    check(board.releases == board.retires == 1 and closed and not board.regs[ENABLE] and not board.running
+          and tuple(board.regs[a] for a in CAL_CLOCKS) == IDLE_CLOCKS,
+          "cleanup leaked CAL, DMA delivery or clocks")
+    sd = live.exchange(17, 0x91, b"\x01")
+    msp, psp = struct.unpack_from("<2I", sd, 52)
+    check(sd[:4] == b"SD01" and 0 < msp < PAGE and 0 < psp < board.thread_top - board.thread_bottom,
+          f"wrong SD01 stack watermarks: MSP={msp}, PSP={psp}, {sd.hex()}")
+    ordinary = live.exchange(17, 0x91)
+    check(ordinary[:4] == b"SD01" and struct.unpack_from("<I", ordinary, 40)[0] == 4
+          and 0 < struct.unpack_from("<I", ordinary, 56)[0] < board.thread_top - board.thread_bottom,
+          "ordinary SD01 mount metrics or foreground watermark changed")
+    print(f"SD01 stack high-water: MSP {msp} B, PSP {psp} B", flush=True)
+    begin = next((i for i, w in enumerate(board.wire) if w), len(board.wire)) & ~1
+    frames = result[2]
+    decoded = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-i", str(path), "-af", f"atrim=end_sample={frames}",
+        "-f", "s32le", "-acodec", "pcm_s32le", "-",
+    ])
+    expected = [(sample >> 2) & 0xffffffff for (sample,) in struct.iter_unpack("<i", decoded)]
+    # The source may initially be digital zero. Find the expected first
+    # nonzero and recover the exact stereo start from that offset.
+    first = next(i for i, w in enumerate(expected) if w) & ~1
+    begin -= first
+    end = begin + len(expected)
+    check(board.cal.stall_slices > 0, "CAL did not execute during the modeled foreground stalls")
+    check(begin >= 0 and board.wire[begin:end] == expected,
+          "captured wire words differ from independent FLAC decode")
+    check(len(board.wire) >= end + 2 * FRAME and not any(board.wire[end:]),
+          "unexpected PCM after reported source credit or too short a silent tail")
+    print(f"exact {frames} stereo frames, modeled maxima (µs) "
+          f"terminal→entry {max(board.entry_latency) / 48:.2f}, "
+          f"terminal→arm {max(board.terminal_to_arm) / 48:.2f}, "
+          f"entry→arm {max(board.rearm_latency) / 48:.2f}, "
+          f"arm→acceptance {max(board.beat_latency) / 48:.2f}, "
+          f"terminal→acceptance {max(board.acceptance) / 48:.2f}, "
+          f"request→acceptance {max(board.demand_latency) / 48:.2f}, "
+          f"minimum conservative FIFO margin {min(board.fifo_margins) / 48:.2f}; "
+          f"{board.split_count} Unicorn translation splits, "
+          f"CAL ran {board.cal.stall_slices} slices during foreground stalls", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("elf", type=Path)
+    parser.add_argument("--rate", type=int, choices=(88200, 96000), default=96000)
+    parser.add_argument("--here", type=Path)
+    parser.add_argument("--stop-frames", type=int, default=20480)
+    parser.add_argument("--fault", choices=("witness", "late", "irq-readback"))
+    parser.add_argument("--cal-cpi", type=int, choices=(2, 3), default=2,
+                        help="modeled CAL cycles per Thumb halfword")
+    parser.add_argument("--paced-sd", action="store_true", help="pace native SD payload at one-bit 24 MHz")
+    args = parser.parse_args()
+    print(f"ELF SHA-256 {sha256(args.elf.read_bytes()).hexdigest()}", flush=True)
+    with TemporaryDirectory() as directory:
+        path = args.here or synthesize(Path(directory), args.rate)
+        replay(args.elf, path, stop_frames=args.stop_frames if args.here else 0, fault=args.fault,
+               cal_cpi=args.cal_cpi, paced_sd=args.paced_sd)
+
+
+if __name__ == "__main__":
+    main()
