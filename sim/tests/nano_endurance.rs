@@ -630,3 +630,82 @@ fn browse_large_card() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires the linked menu152-player ELF"]
+fn rocker_moves_one_folder_per_tap_across_pages() {
+    use Event::{Back, Next, Previous, Select};
+    let image =
+        read(&std::env::var("NANO_RX").unwrap_or_else(|_| {
+            "target/live-player-verify/thumbv7m-none-eabi/release/menu".into()
+        }));
+    let mut nano = Nano::load(&image).unwrap();
+    // Insertion order matches the reported SD directory, including the
+    // Josiah/Maggie boundary between the eight-entry page and the partial page.
+    let artists = [
+        "Gracie Abrams",
+        "Gregory Alan Isakov",
+        "Hozier",
+        "Mumford & Sons",
+        "Noah Kahan",
+        "Taylor Swift",
+        "The Lumineers",
+        "Josiah and the Bonnevilles",
+        "Maggie Rogers",
+        "Olivia Dean",
+        "Phoebe Bridgers",
+        "The Head and the Heart",
+    ];
+    mount(
+        &mut nano,
+        artists
+            .iter()
+            .map(|artist| (format!("Music/{artist}/test.wav"), wave_frames(256)))
+            .collect(),
+    );
+    nano.run(16_000_000).unwrap();
+    for phase in ["Player", "Folders", "SD Card", "Music"] {
+        settle(&mut nano, Select, phase);
+    }
+
+    let expect_folder = |nano: &mut Nano, name: &str| {
+        let mut ui = Ui::standalone();
+        ui.set_music_directory(
+            Directory::Loaded {
+                folders: 1,
+                tracks: 0,
+            },
+            true,
+            0,
+            1,
+        );
+        let mut expected = Framebuffer::default();
+        ui.render_music_serviced(&mut expected, name, || {});
+        for _ in 0..40 {
+            if label(nano, &expected) {
+                return;
+            }
+            step(nano, "waiting for folder highlight");
+        }
+        show_frame(nano);
+        panic!("expected folder {name}");
+    };
+
+    expect_folder(&mut nano, artists[0]);
+    for artist in &artists[1..] {
+        settle(&mut nano, Next, "Next folder");
+        expect_folder(&mut nano, artist);
+    }
+    settle(&mut nano, Next, "Next at last folder");
+    expect_folder(&mut nano, artists.last().unwrap());
+
+    for artist in artists[..artists.len() - 1].iter().rev() {
+        settle(&mut nano, Previous, "Previous folder");
+        expect_folder(&mut nano, artist);
+    }
+    settle(&mut nano, Previous, "Previous at first folder");
+    expect_folder(&mut nano, artists[0]);
+
+    settle(&mut nano, Back, "Hold wheel to leave the Music folder");
+    expect_folder(&mut nano, "Music");
+}

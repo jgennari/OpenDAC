@@ -844,12 +844,12 @@ fn opt_in_uses_home_and_preserves_library_state_and_signal_tools() {
         );
         ui.set_music_directory(STANDALONE_LIST, false, 1, 10);
         ui.input(ui.rocker_event(Next));
-        assert_eq!(ui.music_index(), 6);
+        assert_eq!(ui.music_index(), 2);
         ui.input(Select);
-        assert_eq!(ui.take_music(), Some(MusicCommand::Start(6)));
+        assert_eq!(ui.take_music(), Some(MusicCommand::Start(2)));
         ui.input(Back);
         assert_eq!(ui.take_music(), Some(MusicCommand::Stop));
-        assert_eq!(ui.music_index(), 6);
+        assert_eq!(ui.music_index(), 2);
         ui.input(Back);
         ui.input(Back);
         ui.input(Rotate(3));
@@ -999,7 +999,7 @@ fn standalone_boots_silently_and_live_navigation_preserves_library_cursor() {
 }
 
 #[test]
-fn standalone_folder_pages_and_up_uses_host_restored_cursor() {
+fn standalone_folder_steps_and_up_uses_host_restored_cursor() {
     let mut ui = standalone_folder();
     ui.input(Previous);
     assert_eq!(ui.music_index(), 0);
@@ -1012,11 +1012,11 @@ fn standalone_folder_pages_and_up_uses_host_restored_cursor() {
     assert_eq!(ui.take_music(), Some(MusicCommand::Up));
     ui.set_music_directory(STANDALONE_LIST, false, 0, 10);
     ui.input(Next);
-    assert_eq!(ui.music_index(), 5);
+    assert_eq!(ui.music_index(), 1);
     ui.input(Next);
-    assert_eq!(ui.music_index(), 10);
+    assert_eq!(ui.music_index(), 2);
     ui.input(Next);
-    assert_eq!(ui.music_index(), 12);
+    assert_eq!(ui.music_index(), 3);
     ui.input(Back);
     ui.input(Back);
     ui.input(Back);

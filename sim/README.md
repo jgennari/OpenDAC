@@ -119,6 +119,8 @@ cargo run --locked -p echolab-sim -- --live-loader
 
 Drop an audio folder on the desktop window, or add files under **Firmware & virtual SD** in the browser. Mounting media reboots the firmware. Browse **Player → Folders → SD Card**. See [virtual SD support](../docs/music.md#scanning-and-formats).
 
+With v0.2.1 player firmware, tap Previous or Next once per entry in Music lists, including across folder pages. On Now Playing, those buttons skip tracks. The loaded guest or connected Nano firmware determines the behavior.
+
 ```sh
 cargo run --locked --release -p echolab-sim -- --firmware player.bin --sd "$HOME/Music"
 ```

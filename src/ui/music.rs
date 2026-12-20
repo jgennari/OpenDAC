@@ -232,7 +232,6 @@ pub enum LibraryCommand {
     Restore(u32, usize),
 }
 
-const PAGE_SIZE: i32 = 5;
 const VOLUME_FEEDBACK_MS: u32 = 1_200;
 
 #[derive(Clone, Copy)]
@@ -572,8 +571,8 @@ impl Browser {
             }
             _ if len == 0 => (),
             Event::Rotate(n) => music.index = offset_index(music.index, n, len),
-            Event::Previous => music.index = offset_index(music.index, -PAGE_SIZE, len),
-            Event::Next => music.index = offset_index(music.index, PAGE_SIZE, len),
+            Event::Previous => music.index = offset_index(music.index, -1, len),
+            Event::Next => music.index = offset_index(music.index, 1, len),
             Event::Select if music.index < music.directory.folders() => {
                 music.pending = Some(MusicCommand::Enter(music.index));
             }
