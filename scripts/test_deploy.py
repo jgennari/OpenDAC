@@ -223,6 +223,84 @@ class PlayerPreflight(unittest.TestCase):
         self.assertTrue(all(self.args.elf in command for command in commands))
 
 
+    def diagnostic_argv(self, mode):
+        primary = sha256(self.args.readbacks.joinpath("after-0.bin").read_bytes()).hexdigest()
+        argv = self.argv(mode) + ["--primary-sha256", primary]
+        if mode in (d.DMA_CHECK, d.DMA_INSTALL):
+            host = d.TARGET / "renderer"
+            host.write_bytes(b"native renderer")
+            argv += ["--host-menu", str(host), "--host-menu-sha256", sha256(host.read_bytes()).hexdigest()]
+        if mode in (d.DMA_INSTALL, d.PLAYER_RESTORE):
+            argv += ["--location-id", "16", "--registry-id", "30"]
+        return argv
+
+    def make_monitor_readbacks(self):
+        monitor = bytes(0x30) + b"EchoLab menu64".ljust(32, b"\0")
+        (d.OUT / "verified-primary").write_text(sha256(monitor).hexdigest())
+        for name, data in (("after-0.bin", monitor), ("before-0.bin", b"player"),
+                           ("before-26624.bin", b"stock")):
+            (self.args.readbacks / name).write_bytes(data)
+
+    def test_dma_replay_gates_install_and_pins_original_bytes(self):
+        player = bytes(0x30) + b"EchoLab menu152-player".ljust(32, b"\0")
+        (d.OUT / "verified-primary").write_text(sha256(player).hexdigest())
+        (self.args.readbacks / "after-0.bin").write_bytes(player)
+        with (patch.object(d, "replay_loader") as loader, patch.object(d, "run") as run,
+              patch.object(d, "DMA_HOME", 0x4D7705C5),
+              patch.object(d, "deploy") as deploy, patch.object(d, "current") as current):
+            def verify(*args, **kwargs):
+                if len(args) == 1:
+                    self.assertEqual(args[0].read_bytes(), b"native renderer")
+                    return SimpleNamespace(stdout="00" * 512)
+                elf, renderer = args[-2:]
+                self.assertEqual(elf.read_bytes(), b"player elf")
+                self.assertEqual(renderer.read_bytes(), b"native renderer")
+
+            run.side_effect = verify
+            with patch("sys.argv", self.diagnostic_argv(d.DMA_CHECK)):
+                d.main()
+            deploy.assert_not_called()
+            current.assert_not_called()
+            self.assertFalse((d.OUT / "lock").exists())
+            self.assertEqual(loader.call_args.args[1], "menu64")
+            self.replay.assert_not_called()
+            with patch("sys.argv", self.diagnostic_argv(d.DMA_INSTALL)):
+                d.main()
+            self.assertEqual(deploy.call_args.args[1:], (d.DMA_INSTALL, b"stock", b"player"))
+            self.assertEqual(deploy.call_args.kwargs["previous_profile"], d.PLAYER_PROFILE)
+            deploy.reset_mock()
+            run.side_effect = RuntimeError("monitor replay failed")
+            with (patch("sys.argv", self.diagnostic_argv(d.DMA_INSTALL)),
+                  patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as error):
+                d.main()
+            self.assertEqual(error.exception.code, 1)
+            deploy.assert_not_called()
+
+    def test_restore_requires_the_exact_preimage_and_both_stock_readbacks(self):
+        self.make_monitor_readbacks()
+        with patch.object(d, "deploy") as deploy, patch.object(d, "current") as current:
+            with patch("sys.argv", self.diagnostic_argv(d.PLAYER_RESTORE_CHECK)):
+                d.main()
+            deploy.assert_not_called()
+            current.assert_not_called()
+            with patch("sys.argv", self.diagnostic_argv(d.PLAYER_RESTORE)):
+                d.main()
+            self.assertEqual(deploy.call_args.args[1:], (d.PLAYER_RESTORE, b"stock", b"player"))
+            self.assertEqual(deploy.call_args.kwargs["previous_profile"], "menu64")
+            deploy.reset_mock()
+            for name in ("before-0.bin", "before-26624.bin", "after-26624.bin"):
+                path = self.args.readbacks / name
+                original = path.read_bytes()
+                with self.subTest(name=name):
+                    path.write_bytes(b"wrong")
+                    with (patch("sys.argv", self.diagnostic_argv(d.PLAYER_RESTORE)),
+                          patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as error):
+                        d.main()
+                    self.assertEqual(error.exception.code, 1)
+                    path.write_bytes(original)
+            deploy.assert_not_called()
+
+
 class Deployment(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -255,6 +333,15 @@ class Deployment(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.swap(self.new)
             self.assertFalse(self.flash.writes)
+
+    def test_diagnostic_write_rechecks_loader_after_slot_reads(self):
+        loader = ("loader", 16, 30)
+        with (tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()),
+              patch.object(d, "current", return_value=("loader", 16, 31)),
+              self.assertRaisesRegex(ValueError, "Expected one stable device")):
+            folder = Path(tmp)
+            d.swap(self.b, self.flash, 983040, folder, self.stock, self.new, self.allowed, device=loader)
+        self.assertFalse(self.flash.writes)
 
     def test_disconnected_stops_without_retry(self):
         self.flash.disconnect = True
@@ -346,11 +433,102 @@ class Deployment(unittest.TestCase):
                 self.assertEqual([call.args for call in events.sleep.call_args_list], [(3,), (1,), (4,)])
 
     def test_diagnostic_installs_rejected_before_usb(self):
-        for mode in ("install-64", "install-dma64", "install-gain", "install-tone"):
+        for mode in ("install-64", d.DMA_INSTALL, d.PLAYER_RESTORE, "install-gain", "install-tone"):
             with self.subTest(mode=mode), patch("sys.argv", ["deploy", mode]), \
                     patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as error:
                 d.main()
             self.assertEqual(error.exception.code, 2)
+
+    def test_diagnostic_round_trip_and_pinned_source_rejection(self):
+        live = ("live", 16, 30)
+        loader = ("loader", 16, 31)
+        booted = ("live", 16, 32)
+        flash = self.flash
+        bench = SimpleNamespace(**{key: getattr(self.b, key) for key in
+                                   ("PRIMARY", "SECONDARY", "SLOT_SECTORS", "verify_slot",
+                                    "image", "loader", "write_primary")})
+        flash.io = SimpleNamespace(dev=object())
+        bench.connect = MagicMock(return_value=(flash, 983040))
+        usb = ModuleType("usb")
+        usb.util = ModuleType("usb.util")
+        usb.util.dispose_resources = MagicMock()
+        player = dict(dac_id=[67, 19, 16], flags=2, checksum=d.PLAYER_HOME[0])
+        monitor = dict(dac_id=None, flags=0, checksum=d.DMA_HOME)
+        dma = dict(gate7=0x2000, gate8=4, reset0=0, reset1=0,
+                   iser=0, ispr=0, iabr=0, iser1=0, ispr1=0, iabr1=0)
+        for mode, source, dest, source_info, dest_info, profile in (
+            (d.DMA_INSTALL, self.old, self.new, player, monitor, d.PLAYER_PROFILE),
+            (d.PLAYER_RESTORE, self.new, self.old, monitor, player, d.DMA_PROFILE),
+        ):
+            primary = sha256(source).hexdigest()
+            seen = live
+
+            def transition(previous, allowed):
+                nonlocal seen
+                self.assertEqual(previous, seen)
+                seen = loader if seen == live else booted
+                self.assertIn(seen[0], allowed)
+                return seen
+
+            def run(*args, **kwargs):
+                if args[1] == "--live-loader":
+                    return None
+                if args[1] == "--live-size":
+                    proof = (d.SIZE_PROOFS[d.PLAYER_PROFILE] if health() is player else
+                             dict(d.SIZE_PROOFS[d.DMA_PROFILE], ram=0))
+                    return SimpleNamespace(stdout=d.json.dumps(proof))
+                if args[1] == "--live-dma":
+                    return SimpleNamespace(stdout=d.json.dumps(dma))
+                self.assertEqual(args[-2:], ("--device", "usb-loader-reset"))
+                self.assertEqual(seen, booted)
+                return SimpleNamespace(stdout='{"validation":"clock_profile"}')
+
+            def health(sim=None):
+                return source_info if seen == live else dest_info
+
+            with tempfile.TemporaryDirectory() as tmp:
+                target = Path(tmp)
+                out = target / "deploy"
+                out.mkdir()
+                (out / "verified-primary").write_text(primary)
+                sim = target / "release/echolab-sim"
+                sim.parent.mkdir()
+                sim.touch()
+                sim.chmod(0o700)
+                pins = dict(expected_primary=primary, previous_profile=profile)
+                with (self.subTest(mode=mode), redirect_stdout(io.StringIO()),
+                      patch.dict(d.sys.modules, {"usb": usb, "usb.util": usb.util}),
+                      patch.object(d, "TARGET", target), patch.object(d, "OUT", out),
+                      patch.object(d, "current", side_effect=lambda: seen),
+                      patch.object(d, "transition", side_effect=transition),
+                      patch.object(d, "require_cal_transport") as cal_transport,
+                      patch.object(d, "run", side_effect=run) as commands,
+                      patch.object(d, "health", return_value=dest_info),
+                      patch.object(d.time, "sleep"), patch.object(d, "reset")):
+                    if mode == d.DMA_INSTALL:
+                        cal_transport.side_effect = RuntimeError("missing CAL dependency")
+                        with self.assertRaisesRegex(RuntimeError, "missing CAL dependency"):
+                            d.deploy(bench, mode, self.stock, dest, expected_live=live, **pins)
+                        d.current.assert_not_called()
+                        cal_transport.side_effect = None
+                    with self.assertRaisesRegex(ValueError, "Expected Live device"):
+                        d.deploy(bench, mode, self.stock, dest, expected_live=booted, **pins)
+                    with self.assertRaises(RuntimeError):
+                        d.deploy(bench, mode, self.stock, dest, expected_live=live, **pins)
+                    commands.assert_not_called()
+                    with patch.object(d, "health", side_effect=lambda sim: dict(health(sim))):
+                        d.deploy(bench, mode, self.stock, dest, expected_live=live, **pins)
+                self.assertEqual(flash.old, dest)
+                self.assertEqual((out / "verified-primary").read_text().strip(), sha256(dest).hexdigest())
+                folder, = out.glob("slots-*")
+                self.assertEqual((folder / "before-0.bin").read_bytes(), source)
+                self.assertEqual((folder / "after-26624.bin").read_bytes(), self.stock)
+                info = d.json.loads((folder / "health.json").read_text())
+                if mode == d.DMA_INSTALL:
+                    self.assertEqual(info["handoff"], dma)
+                    self.assertEqual(info["cal"]["validation"], "clock_profile")
+                else:
+                    self.assertEqual(info["rx152"], d.SIZE_PROOFS[d.PLAYER_PROFILE])
 
     def test_menu_and_rx_proof_are_not_interchangeable(self):
         for dedicated, checksum in ((True, 0x584C2F94), (True, 0x45936E29), (True, 0x8E651DA6),
@@ -383,6 +561,16 @@ class Deployment(unittest.TestCase):
 
 
 class Handoff(unittest.TestCase):
+    def test_monitor_rejects_changed_snapshot(self):
+        health = dict(dac_id=None, flags=0, checksum=d.DMA_HOME)
+        device = ("live", 16, 30)
+        proof = dict(d.SIZE_PROOFS[d.DMA_PROFILE], ram=0)
+        replies = [SimpleNamespace(stdout=d.json.dumps(data)) for data in (proof, {}, {"gate7": 8})]
+        with (patch.object(d, "health", return_value=health), patch.object(d, "current", return_value=device),
+              patch.object(d, "run", side_effect=replies),
+              self.assertRaisesRegex(RuntimeError, "Handoff report changed between reads")):
+            d.check_handoff(device, Path("sim"))
+
     def test_skipped_registers_are_not_activity(self):
         for gate7, gate8, reset0, reset1 in [(0x2000, 4, 0, 0), (0, 0, 16, 1)]:
             data = dict(gate7=gate7, gate8=gate8, reset0=reset0, reset1=reset1,
