@@ -71,6 +71,51 @@ The host decoder supports `--rolling --status`, `--rolling --snapshots`
 and offline `--replay FILE`. An authorized fixture operator can use
 `--rolling --isolated-device RATE` on the verified standalone slot.
 
+## Physical 88.2 and 96 kHz register results
+
+The standalone TXR2 monitor passed both programmed rates on Echo Nano
+HW 1.0.0 with both I²S1 pad routes disconnected. The install record
+`target/v02/txr-install.log` records matching primary and stock 1.6.0
+secondary readbacks, return from Loader to Live, the expected RX64
+startup proof and eligible CAL validation. The primary candidate SHA-256
+was `683075d2ea256593b9c429b9daec25eeaa7d415ff59b5e0ddac25ec71e320148`.
+The ELF SHA-256 was
+`c54c59d6d7452d0816b2c348ff223b2b395f7b291848639b68de54a337ff8b36`.
+
+Start and cache results matched for both rates. Each reported `complete`
+and `restored`, 1,344 source frames, two terminal events, 24 prefill and
+peak FIFO words, zero DMA error and TX status, and zero final FIFO and
+channel enable. Flags were 7 and the report passed the memory checks.
+Both failure caches were empty. Offline replay decoded the saved raw
+reports in `target/v02/capture/r88-{start,cache,snapshots}.json` and
+`target/v02/capture/r96-{start,cache,snapshots}.json`.
+
+| Programmed rate | Reported TX cycles (nominal for 1,824 frames) | Handoff / final foreground window | Handoff IRQ to confirmed rearm | Final IRQ to EOF proof / verified stop |
+| --- | ---: | ---: | ---: | ---: |
+| 88.2 kHz | 993,112 (992,653) | 28,816 / 28,816 cycles (600.33 / 600.33 µs) | 912 cycles (19.00 µs) | 547 / 9,000 cycles (11.40 / 187.50 µs) |
+| 96 kHz | 912,374 (912,000) | 28,816 / 28,812 cycles (600.33 / 600.25 µs) | 912 cycles (19.00 µs) | 547 / 8,412 cycles (11.40 / 175.25 µs) |
+
+TXRW puts handoff IRQ entry and confirmed rearm inside the first window,
+and final IRQ entry, EOF proof and verified stop inside the second.
+The 48 MHz SysTick measurements put confirmed rearm 6 µs inside the
+25 µs firmware limit. The successful runs leave the raw terminal
+registers, including FIFO_EMPTY at acceptance, unobserved.
+
+Before installing TXR2, the corrected finite TXL2 monitor also passed
+after reboot in reverse order, 96 kHz then 88.2 kHz. The saved
+`target/v02/capture/c96-*.json` and `c88-*.json` reports replayed as
+`complete` and `restored`, with one terminal event per rate, a
+576,000-cycle foreground gap (12 ms), and empty failure caches. The
+reported TX times were 912,406 and 993,024 cycles respectively.
+See the [earlier finite runs](dma-linked-bench.md#physical-882-and-96-khz-register-results).
+
+The physical pass qualifies the disconnected-pad register path and the
+observed IRQ timing for a fixed successor. Independent LRCK/BCLK and
+bit-exact SDOUT capture, the first actual accepted successor burst,
+analog output and induced hardware fault recovery remain open. The install
+log establishes the Loader transition into this monitor. A post-trial
+Loader return is a separate check.
+
 ## Verification and engine handoff
 
 `board/hello/live_dma_rolling_verify.py` executes the ARM monitor and its
@@ -94,11 +139,11 @@ three-source-block bank buys 15 ms of producer time at 96 kHz. The
 short EOF and starvation. A regular player needs separate IRQ stack,
 reserve, clock ownership and I/O interference qualification.
 
-The ARM fixture models instruction, FIFO and bus timing. Before selecting
-the native IRQ path, root needs fixture capture at both rates, including
-the short source terminal witness, first actual accepted successor burst,
-all LRCK/BCLK/SDOUT words, pad isolation, guard integrity, clean stop,
-route rollback and Loader return. At eight observed FIFO words the
-arbitrary-phase reserve is only seven word slots, about 36.46 µs at 96 kHz.
-Measure latency under real foreground work and verify stack high-water
-before allowing concurrent decode or I/O at rearm.
+The ARM fixture models instruction, FIFO and bus timing. At eight
+observed FIFO words the arbitrary-phase reserve is seven word slots,
+about 36.46 µs at 96 kHz. Before selecting the native IRQ path, capture
+the short source terminal witness and successor burst independently at
+both rates, measure latency under real foreground work, verify stack
+high-water and exercise physical recovery. A fixed two-bank pass leaves
+repeated publication, bank reuse and continuous playback under SD, UI and
+Live load open.
