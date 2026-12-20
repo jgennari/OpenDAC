@@ -58,7 +58,10 @@ The duration and SD arbitration increment passed all seven scenarios on ELF
 SHA-256 `5691f6b0f4b57149b8a6582aa9cc31b8a43215fc023d145e1236ad6f034c799f`.
 It left 4,880 bytes before the RX high page. The linked MP3 admission reported
 27,342 output frames and the WAV admission kept Core B parked. The largest
-observed Core A stack use was 3,688 of 4,096 bytes while browsing.
+observed Core A stack use was 3,688 of 4,096 bytes while browsing. The paced
+WAV replay on this ELF transferred all 9,617 exact stereo frames, then
+retired the partial block and silent tail with zero underruns and no CAL
+launch.
 
 All seven earlier scenarios also passed on the 152 KiB engine ELF with SHA-256
 `9102b6f9f936fd0aeaf77cb3e496afa2f749c72c8f2a9a010659d6631b83fcd7`.

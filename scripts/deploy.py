@@ -498,6 +498,13 @@ def run_native_boot_replay(elf):
     return json.loads(result.stdout.splitlines()[-1])
 
 
+def replay_engine(elf):
+    python = TARGET / "board-venv/bin/python"
+    for script in ("scripts/verify-engine-pcm.py", "board/hello/live_engine_verify.py",
+                   "board/hello/live_engine_play_verify.py"):
+        run(python, "-Bu", ROOT / script, elf, timeout=1800)
+
+
 def check_chain_startup(device, sim, proof, *, allow_finished=False):
     if proof["kind"] == "monitor":
         return check_handoff(device, sim, checksum=proof["checksum"])
@@ -615,6 +622,11 @@ def verify_rollback_chain(b, readbacks, rollback, primary, stock, baseline):
 
 
 def chain_preflight(args, mode):
+    operation = CHAIN_MODES[mode]
+    engine = getattr(args, "engine", False)
+    source_pin = getattr(args, "source_chain_sha256", None)
+    if engine and (operation != NATIVE_INSTALL or source_pin is None):
+        raise ValueError("--engine requires a chained native install and --source-chain-sha256")
     b = bench()
     candidate = b.image(args.candidate, args.candidate_sha256)
     elf_bytes = pinned_file(b, args.elf, args.elf_sha256, "ELF")
@@ -635,8 +647,6 @@ def chain_preflight(args, mode):
     parent = args.readbacks.resolve(strict=True)
     rollback = args.rollback_readbacks.resolve(strict=True)
     source_boot, source_seal = verify_rollback_chain(b, parent, rollback, primary, stock, baseline)
-    operation = CHAIN_MODES[mode]
-    source_pin = getattr(args, "source_chain_sha256", None)
     if source_pin is not None and source_pin != source_seal:
         raise ValueError("Source chain SHA-256 differs from expected seal")
     print(f"Source chain SHA-256 {source_seal}", flush=True)
@@ -667,11 +677,14 @@ def chain_preflight(args, mode):
             destination = run_native_boot_replay(elf)
             if check_boot_receipt(destination) != "native":
                 raise ValueError("Expected a native boot proof")
-            # live-native retains ordinary WAV and FLAC. Exercise their menu,
-            # SD and playback paths with the same bounded stack and ELF.
-            for script in ("live_wav_verify.py", "live_flac_verify.py"):
-                run(TARGET / "board-venv/bin/python", "-B", ROOT / "board/hello" / script,
-                    elf, "--profile", profile)
+            if engine:
+                # The engine sends FLAC16 to Core B and WAV through native
+                # DMA. Exercise those routes instead of the legacy decoders.
+                replay_engine(elf)
+            else:
+                for script in ("live_wav_verify.py", "live_flac_verify.py"):
+                    run(TARGET / "board-venv/bin/python", "-B", ROOT / "board/hello" / script,
+                        elf, "--profile", profile)
         else:
             replay_player(elf)
             destination = dict(kind="baseline", checksum=PLAYER_HOME[0])
@@ -683,6 +696,8 @@ def chain_preflight(args, mode):
     artifacts = dict(elf=args.elf_sha256)
     if operation == MONITOR_INSTALL:
         artifacts["host_menu"] = args.host_menu_sha256
+    if engine:
+        artifacts["engine"] = True
     return b, stock, candidate, primary, dict(
         parent=parent, rollback=rollback, baseline=baseline, source_seal=source_seal,
         source_boot=source_boot, destination_boot=destination, artifacts=artifacts)
@@ -809,7 +824,9 @@ def main():
                         help="original baseline player to monitor paired readback directory")
     parser.add_argument("--primary-sha256", type=sha256_arg, help="expected current primary SHA-256")
     parser.add_argument("--source-chain-sha256", type=sha256_arg,
-                        help="expected rollback chain seal, required for native-origin installs")
+                        help="expected rollback chain seal, required for engine and native-origin installs")
+    parser.add_argument("--engine", action="store_true",
+                        help="admit experimental audio-engine on a chained native player install")
     parser.add_argument("--host-menu", type=Path, help="matching native DMA64 renderer for offline replay")
     parser.add_argument("--host-menu-sha256", type=sha256_arg)
     parser.add_argument("--location-id", type=lambda value: int(value, 0), help="expected Live USB location")
@@ -824,6 +841,9 @@ def main():
     dma = mode in (DMA_CHECK, DMA_INSTALL) or operation == MONITOR_INSTALL
     writes = mode in (PLAYER_INSTALL, DMA_INSTALL, PLAYER_RESTORE) or mode == operation
     diagnostic = mode in DIAGNOSTIC_MODES
+    if args.engine and (operation != NATIVE_INSTALL or args.source_chain_sha256 is None):
+        parser.error("--engine requires check-native-player or install-native-player "
+                     "and --source-chain-sha256")
     if args.source_chain_sha256 is not None and not operation:
         parser.error("--source-chain-sha256 requires a chained monitor or native mode")
     if bool(args.rollback_readbacks) != bool(operation):

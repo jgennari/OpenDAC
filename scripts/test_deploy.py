@@ -455,6 +455,67 @@ class ChainPreflight(unittest.TestCase):
         self.verify.assert_not_called()
         self.bench.connect.assert_not_called()
 
+    def test_engine_replays_verified_elf_and_preserves_native_recovery(self):
+        elf_bytes = b"engine ELF"
+        self.set_destination(self.native, elf_bytes)
+        self.args.engine = True
+        self.args.source_chain_sha256 = d.rollback_seal(
+            self.bench, self.root.resolve(), d.BASELINE_SHA, self.args.primary_sha256)
+        expected_scripts = ["verify-player-memory.py", "verify-engine-pcm.py", "live_engine_verify.py",
+                            "live_engine_play_verify.py"]
+        invoked = []
+
+        def run(*args, **kwargs):
+            script, staged = args[2:4]
+            self.assertEqual(staged.read_bytes(), elf_bytes)
+            self.assertNotEqual(staged, self.args.elf)
+            invoked.append((script.name, staged))
+
+        self.run.side_effect = run
+        *_, chain = d.chain_preflight(self.args, "check-native-player")
+        staged = self.loader.call_args.args[0]
+        self.assertEqual(invoked, [(name, staged) for name in expected_scripts])
+        self.verify.assert_any_call(self.native, staged, d.PLAYER_PROFILE)
+        self.replay_native.assert_called_once_with(staged)
+        self.assertEqual(chain["artifacts"], dict(elf=self.args.elf_sha256, engine=True))
+        folder = self.save_transition("slots-engine", self.previous_primary, self.native, chain)
+        self.args.source_chain_sha256 = d.rollback_seal(
+            self.bench, folder.resolve(), sha256(self.previous_primary).hexdigest(),
+            self.args.primary_sha256, chain["source_seal"], (folder / "deployment.json").read_bytes())
+        self.args.engine = False
+        self.set_destination(self.baseline, self.baseline_elf)
+        *_, restore = d.chain_preflight(self.args, "check-restore-native-player")
+        self.assertEqual(restore["source_boot"], chain["destination_boot"])
+        self.replay.assert_called_once()
+        self.bench.connect.assert_not_called()
+
+    def test_engine_cli_rejects_missing_seal_and_replay_failure_before_deploy(self):
+        self.set_destination(self.native, b"engine ELF")
+        seal = d.rollback_seal(self.bench, self.root.resolve(), d.BASELINE_SHA,
+                               self.args.primary_sha256)
+        pins = ["--engine", "--primary-sha256", self.args.primary_sha256,
+                "--rollback-readbacks", str(self.root)]
+        ids = ["--location-id", "0x10", "--registry-id", "30"]
+        with (patch.object(d, "deploy") as deploy, patch.object(d, "current") as current,
+              patch.object(d, "replay_engine", side_effect=ValueError("engine playback failed")) as replay):
+            for mode, extra, code, error in (
+                ("check-native-player", [], 2, "--engine requires"),
+                ("check-monitor", ["--source-chain-sha256", seal], 2, "--engine requires"),
+                ("check-native-player", ["--source-chain-sha256", "0" * 64], 1,
+                 "Source chain SHA-256 differs"),
+                (d.NATIVE_INSTALL, ["--source-chain-sha256", seal] + ids, 1, "engine playback failed"),
+            ):
+                with (patch("sys.argv", self.argv(mode) + pins + extra),
+                      patch("sys.stderr", io.StringIO()) as stderr,
+                      self.assertRaises(SystemExit) as raised):
+                    d.main()
+                self.assertEqual(raised.exception.code, code)
+                self.assertIn(error, stderr.getvalue())
+            replay.assert_called_once()
+            deploy.assert_not_called()
+            current.assert_not_called()
+            self.bench.connect.assert_not_called()
+
     def test_offline_and_live_cli_are_distinct(self):
         self.set_destination(self.native, b"native ELF")
         pins = ["--primary-sha256", self.args.primary_sha256,
