@@ -96,6 +96,8 @@ const SHUTDOWN: &[Op] = &[
     Wait(8_000),
     Select([15, 0, 0, 1]),
     Read(1),
+    Select([9, 0, 3, 1]),
+    Read(0xaf),
     Select([2, 0, 0, 1]),
     Read(0xb6),
     Write([2, 0, 0, 1, 0xf6]),

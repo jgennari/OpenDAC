@@ -61,11 +61,11 @@ def wav_fixture():
 
 
 class WavRegisters(ToolRegisters):
-    def __init__(self, startup):
+    def __init__(self, startup, shutdown_case=False):
         tone = amp.TONE
         try:
             amp.TONE = True  # Use the existing unmute and remute transcript.
-            super().__init__(startup, False, bench=True)
+            super().__init__(startup, shutdown_case, bench=True)
         finally:
             amp.TONE = tone
         self.first_pcm = None
@@ -94,6 +94,7 @@ class WavBoard(SdBoard):
         self.sd.disk = wav_fixture()
         self.playback = None
         self.play_requested = False
+        self.shutdown_case = False
         self.cpu.hook_add(UC_HOOK_BLOCK, self.guard_stack)
         for address in MASKED_REGS:
             # The SD controller and audio guards share some CRU and mux words.
@@ -118,7 +119,7 @@ class WavBoard(SdBoard):
     def access(self, cpu, kind, address, size, value, user):
         if self.play_requested and address == CODEC_MUX and kind == UC_MEM_READ:
             self.play_requested = False
-            self.playback = WavRegisters(self.rx)
+            self.playback = WavRegisters(self.rx, self.shutdown_case)
             for shared in MASKED_REGS.keys() & AUDIO_MMIO:
                 for state in (self.playback.values, self.playback.initial,
                               self.playback.tx, self.playback.original):
@@ -199,8 +200,10 @@ def verify_report_order(board):
         check(reply[:4] == b"\x01\x81" + sequence, "pipelined SET_REPORT reply sequence")
 
 
-def verify(image, *, grouped=False):
+def verify(image, *, grouped=False, fault=False):
     board = WavBoard(image)
+    if fault:
+        board.shutdown_case = "timeout"
     board.wait(lambda: board.menu_started, "muted boot", steps=1, instructions=16_000_000)
     board.enumerate()
     board.wait(lambda: board.panel.acks_read == 1, "OLED startup")
@@ -230,6 +233,22 @@ def verify(image, *, grouped=False):
     board.wait(lambda: model.done, "codec and TX teardown after Back",
                steps=50000, instructions=8192)
 
+    if fault:
+        live.audio = False
+        live.status(False)
+        report = live.exchange(18, 0x92)
+        check(report[:4] == b"PCM1" and any(report[24:28]) and report[36] == 1,
+              f"missing codec fault or recovery record: {report.hex()}")
+        for _ in range(2):
+            live.input(PLAY)
+            # Allow enough time for the rejected request to reach Slot::poll.
+            for _ in range(8):
+                live.status(False)
+            check(live.exchange(18, 0x92)[:47] == report[:47],
+                  "Play during lockout overwrote the original PCM1 fault")
+        print("WAV: codec lockout retained the original fault after two Play requests")
+        return
+
     frames = verify_pcm(model.tx_words, model.first_pcm)
     reads = board.sd.sectors[before_play:]
     check(any(lba >= WAV_LBA for lba in reads), "Play did not read WAV data sectors")
@@ -252,6 +271,8 @@ def main():
     try:
         image = load_image(args.elf, profile=args.profile)
         verify(image, grouped=args.profile == PLAYER_PROFILE)
+        if args.profile == PLAYER_PROFILE:
+            verify(image, grouped=True, fault=True)
     except (ELFError, OSError, ValueError) as error:
         raise SystemExit(f"verification failed: {error}") from error
 

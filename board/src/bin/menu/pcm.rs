@@ -12,8 +12,6 @@ pub struct Pcm {
     data: &'static mut [u8; CAP],
     #[cfg(feature = "live-flac")]
     compressed_data: Option<&'static mut [u8; COMPRESSED_CAP]>,
-    #[cfg(feature = "live-flac")]
-    compressed: bool,
     head: usize,
     pub len: usize,
     pub sent: u32,
@@ -22,6 +20,10 @@ pub struct Pcm {
     pub paused: bool,
     pub error: u8,
     pub min_words: u32,
+    #[cfg(feature = "live-player")]
+    pub min_reserve: u16,
+    #[cfg(feature = "live-player")]
+    pub flac_decode_us: u32,
     gain: Gain,
     last: [i16; 2],
     fade: i32,
@@ -35,8 +37,6 @@ impl Pcm {
             data,
             #[cfg(feature = "live-flac")]
             compressed_data: None,
-            #[cfg(feature = "live-flac")]
-            compressed: false,
             head: 0,
             len: 0,
             sent: 0,
@@ -45,6 +45,10 @@ impl Pcm {
             paused: false,
             error: 0,
             min_words: 32,
+            #[cfg(feature = "live-player")]
+            min_reserve: u16::MAX,
+            #[cfg(feature = "live-player")]
+            flac_decode_us: 0,
             gain: Gain::new(15),
             last: [0; 2],
             fade: 0,
@@ -55,7 +59,7 @@ impl Pcm {
     pub fn reset(&mut self, vol: u8) {
         #[cfg(feature = "live-flac")]
         {
-            self.compressed = false;
+            self.compressed_data = None;
         }
         self.head = 0;
         self.len = 0;
@@ -65,6 +69,11 @@ impl Pcm {
         self.paused = false;
         self.error = 0;
         self.min_words = 32;
+        #[cfg(feature = "live-player")]
+        {
+            self.min_reserve = u16::MAX;
+            self.flac_decode_us = 0;
+        }
         self.gain = Gain::new(vol);
         self.last = [0; 2];
         self.fade = 0;
@@ -82,12 +91,11 @@ impl Pcm {
             let ring = &raw mut __flac_ring;
             self.compressed_data = Some(unsafe { &mut *ring });
         }
-        self.compressed = true;
     }
 
     pub fn capacity(&self) -> usize {
         #[cfg(feature = "live-flac")]
-        if self.compressed {
+        if self.compressed_data.is_some() {
             return COMPRESSED_CAP;
         }
         CAP
@@ -95,8 +103,8 @@ impl Pcm {
 
     fn data(&mut self) -> &mut [u8] {
         #[cfg(feature = "live-flac")]
-        if self.compressed {
-            return &mut self.compressed_data.as_mut().unwrap()[..];
+        if let Some(data) = &mut self.compressed_data {
+            return &mut data[..];
         }
         &mut self.data[..]
     }
@@ -110,7 +118,7 @@ impl Pcm {
         data[..src.len() - n].copy_from_slice(&src[n..]);
         self.len += src.len();
     }
-    #[cfg(feature = "live-player")]
+    #[cfg(feature = "live-flac")]
     pub fn produce(&mut self, max: usize, output: impl FnOnce(&mut [u8]) -> usize) -> usize {
         let cap = self.capacity();
         let tail = (self.head + self.len) & (cap - 1);
@@ -174,24 +182,33 @@ impl Pcm {
         if self.paused || self.fade != 0 || self.len < 64 {
             return ack::feed_music(|| self.frame());
         }
-        let data = if self.compressed {
-            &self.compressed_data.as_ref().unwrap()[..]
+        let data = if let Some(data) = &self.compressed_data {
+            &data[..]
         } else {
             &self.data[..]
         };
         let mask = data.len() - 1;
-        ack::feed_music(|| {
-            let i = self.head;
+        let mut head = self.head;
+        let gain = &mut self.gain;
+        let mut last = self.last;
+        let result = ack::feed_music(|| {
             // SAFETY: both linker-owned rings are word-aligned, and both
             // the head and the queued frames are always multiples of four.
-            let packed = unsafe { data.as_ptr().add(i).cast::<u32>().read() };
-            self.head = (i + 4) & mask;
-            self.len -= 4;
-            self.sent += 1;
+            // At least 16 frames were queued, enough to fill the entire FIFO.
+            let packed = unsafe { data.as_ptr().add(head).cast::<u32>().read() };
+            head = (head + 4) & mask;
             let frame = [packed as i16, (packed >> 16) as i16];
-            self.last = self.gain.apply(frame);
-            self.last
-        })
+            last = gain.apply(frame);
+            last
+        });
+        if head != self.head {
+            let consumed = head.wrapping_sub(self.head) & mask;
+            self.head = head;
+            self.len -= consumed;
+            self.sent += (consumed / 4) as u32;
+            self.last = last;
+        }
+        result
     }
 
     #[inline(never)]
@@ -212,6 +229,13 @@ impl Pcm {
                     if self.stalled >= 20000 {
                         self.error = 34;
                     }
+                }
+            }
+            #[cfg(feature = "live-player")]
+            if !self.paused && !self.end {
+                let reserve = (self.len / 4) as u16;
+                if reserve < self.min_reserve {
+                    self.min_reserve = reserve;
                 }
             }
         }

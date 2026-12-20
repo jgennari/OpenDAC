@@ -1,4 +1,4 @@
-"""Deploy the muted Live stream menu on the owner's Mac bench."""
+"""Deploy the muted Live menu or preflight the HW 1.0.0 player offline."""
 import argparse
 import fcntl
 from hashlib import sha256
@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,15 @@ OUT = TARGET / "deploy"
 SIM = TARGET / "debug/echolab-sim"
 GOLD = "4efaf58857de62b28982348be39ec23640078e917b3a5a291a8aa8f497f45931"
 PROBE = "09892b672aef8d2c278a9b7858c647301efbfb145e844ca8f6d122e37f4a7df3"
+PLAYER_PROFILE = "menu152-player"
+PLAYER_CHECK = "check-" + PLAYER_PROFILE
+PLAYER_INSTALL = "install-player"
+PLAYER_HOME = (0x584C2F94,)
+SIZE_PROOFS = {
+    "menu64": dict(checksum=0x8DB6112E, code=0x2D144975, ram=0x1D843DC5),
+    "menu96-flac": dict(checksum=0x8DB6112E, code=0x2D17C975, ram=0x2BCC3DC5),
+    PLAYER_PROFILE: dict(checksum=0x8DB6112E, code=0x2D16E975, ram=0x99187DC5),
+}
 TOOLS = {
     "live_bench": "31387596425d819d2d948d6df7ea42fc1bbf933798126b2be44706d0cfc61069",
     "reference": "48971fa07a4e90cd458fcee8b18325abdb538b1c24d706adb68c925a4b0f707e",
@@ -106,28 +116,56 @@ def require_device(expected):
         raise ValueError(f"Expected one stable device {expected}")
 
 
-def health():
-    result = run(SIM, "--live-health", timeout=12, stdout=subprocess.PIPE, text=True)
+def health(sim=None):
+    result = run(sim or SIM, "--live-health", timeout=12, stdout=subprocess.PIPE, text=True)
     return json.loads(result.stdout)
 
 
-def deploy(b, mode, stock, new):
+def deploy(b, mode, stock, new, *, expected_live=None, expected_primary=None, previous_profile=None,
+           expect_audio_lockout=False):
     record = OUT / "verified-primary"
     allowed = {GOLD}
     if record.exists():
         allowed.add(record.read_text().strip())
+    player = mode == PLAYER_INSTALL
+    sim = SIM
+    if player:
+        if not expected_live or not expected_primary or previous_profile not in SIZE_PROOFS:
+            raise ValueError("Player install requires a pinned Live session and previous primary proof")
+        if expect_audio_lockout and previous_profile not in ("menu96-flac", PLAYER_PROFILE):
+            raise ValueError("Expected audio lockout requires a verified FLAC or integrated player primary")
+        if record.read_text().strip() != expected_primary:
+            raise ValueError("Verified primary changed after preflight")
+        allowed = {expected_primary}
+        sim = TARGET / "release/echolab-sim"
+        if not sim.is_file() or not os.access(sim, os.X_OK):
+            raise ValueError("Missing executable target/release/echolab-sim")
     device = current()
     if mode == "restore":
         allowed = {PROBE, GOLD}
     if mode == "install" or mode.startswith("install-"):
         if not device or device[0] != "live":
             raise ValueError("Expected OpenDAC Live or EchoLab Live. Close the app or use restore from Loader.")
-        print("Before", health(), flush=True)
+        if player:
+            if device != expected_live:
+                raise ValueError(f"Expected Live device {expected_live}, found {device}")
+            before = health(sim)
+            flags = before["flags"]
+            expected_audio = flags == 0 if expect_audio_lockout else bool(flags & 2)
+            if before.get("dac_id") != [0x43, 0x13, 0x10] or not expected_audio:
+                raise RuntimeError(f"Unexpected preinstall Live status: {before}")
+            require_device(device)
+            before["rx"] = check_profile_size(sim, previous_profile)
+        else:
+            before = health()
+        print("Before", before, flush=True)
         require_device(device)
         try:
-            run(SIM, "--live-loader", timeout=10)
+            run(sim, "--live-loader", timeout=10)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
             print("Loader acknowledgement missing. Checking enumeration without retry.")
+        if player:
+            time.sleep(3)
         device = transition(device, {"loader"})
     if not device or device[0] != "loader":
         raise ValueError("Expected Loader on USB")
@@ -142,15 +180,23 @@ def deploy(b, mode, stock, new):
     # Release the Loader interface before launching the reset helper.
     import usb.util
     usb.util.dispose_resources(rk.io.dev)
+    if player:
+        time.sleep(1)
     for _ in range(2):
         reset(device)
+        if player:
+            time.sleep(4)
         device = transition(device, {"loader", "live"})
         if device[0] == "live":
             break
     else:
         raise RuntimeError("Still in Loader after two resets")
     require_device(device)
-    if mode == "install-dma64":
+    if player:
+        info = check_startup(menu_screen=True, sim=sim, checksums=PLAYER_HOME)
+        require_device(device)
+        info["rx152"] = check_profile_size(sim, PLAYER_PROFILE)
+    elif mode == "install-dma64":
         info = check_handoff(device)
     else:
         info = check_startup(menu_screen=mode == "install")
@@ -177,6 +223,13 @@ def check_size(*, scratch=True):
     proof = json.loads(run(SIM, "--live-size", timeout=10, stdout=subprocess.PIPE, text=True).stdout)
     if proof != dict(checksum=0x8DB6112E, code=0x2D144975, ram=0x1D843DC5 if scratch else 0):
         raise RuntimeError(f"64 KiB startup proof failed: {proof}")
+    return proof
+
+
+def check_profile_size(sim, profile):
+    proof = json.loads(run(sim, "--live-size", timeout=10, stdout=subprocess.PIPE, text=True).stdout)
+    if proof != SIZE_PROOFS[profile]:
+        raise RuntimeError(f"{profile} startup proof failed: {proof}")
     return proof
 
 
@@ -232,9 +285,79 @@ def verify_candidate(candidate, elf, profile):
             "verify", staged, elf, "--profile", profile)
 
 
-def check_startup(*, menu_screen=False):
-    info = health()
-    expected_checksums = MENU_READY if menu_screen else (0x29C66F8A,)
+def replay_player(elf):
+    fixtures = sorted((TARGET / "ref").glob("NANO_*.img.raw"))
+    if not fixtures:
+        raise ValueError("Missing local NandBoot2 replay fixture in target/ref")
+    python = TARGET / "board-venv/bin/python"
+    run(python, "-B", ROOT / "scripts/verify-player-memory.py", elf)
+    for raw in fixtures:
+        run(python, "-B", ROOT / "board/image/loader_check.py", raw, elf,
+            "--profile", PLAYER_PROFILE)
+    for script, options in (
+        ("live_flac_verify.py", ("--profile", PLAYER_PROFILE)),
+        ("live_wav_verify.py", ("--profile", PLAYER_PROFILE)),
+        ("live_flac_verify.py", ("--profile", PLAYER_PROFILE, "--cadence", "--cd", "--sd-us", "1100")),
+        ("live_flac_verify.py", ("--profile", PLAYER_PROFILE, "--cadence", "--cd", "--sd-us", "2100")),
+        ("live_flac_verify.py", ("--profile", PLAYER_PROFILE, "--cadence", "--stop-during-decode",
+                                "--sd-us", "3150")),
+        ("live_stop_verify.py", ("--tracks", "32")),
+        ("live_mp3_verify.py", ()),
+        ("live_usb_modes_verify.py", ()),
+    ):
+        run(python, "-B", ROOT / "board/hello" / script, elf, *options)
+
+
+def sha256_arg(value):
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", value):
+        raise argparse.ArgumentTypeError("expected a 64-digit SHA-256")
+    return value.lower()
+
+
+def player_preflight(args, *, expected_primary=None):
+    b = bench()
+    candidate = b.image(args.candidate, args.candidate_sha256)
+    elf_bytes = b.read_file(args.elf, 32 << 20)
+    if sha256(elf_bytes).hexdigest() != args.elf_sha256:
+        raise ValueError("Player ELF SHA-256 differs from expected digest")
+
+    backup = Path(b.read_file(TARGET / "usb/backup-path", 4096).decode().strip())
+    if not backup.is_absolute():
+        raise ValueError("Expected an absolute stock backup directory")
+    stock = b.image(backup / f"slot-{b.PRIMARY}.bin", b.STOCK_SHA)
+    b.image(backup / f"slot-{b.SECONDARY}.bin", b.STOCK_SHA)
+
+    primary = b.read_file(OUT / "verified-primary", 128).decode().strip()
+    if not re.fullmatch(r"[0-9a-f]{64}", primary):
+        raise ValueError("Invalid verified-primary record")
+    if expected_primary is not None and primary != expected_primary:
+        raise ValueError("Expected primary differs from verified saved primary")
+    old = b.image(args.readbacks / f"after-{b.PRIMARY}.bin", primary)
+    b.image(args.readbacks / f"after-{b.SECONDARY}.bin", b.STOCK_SHA)
+
+    recovery = b.image(TARGET / "live-stream-33532ee2b0ea74ee.candidate", GOLD)
+    recovery_elf = OUT / "golden.elf"
+    if not recovery_elf.exists():
+        recovery_elf = TARGET / "live-stream-feature/thumbv7m-none-eabi/release/menu"
+    verify_candidate(recovery, recovery_elf, "menu")
+
+    # Verify and replay the same pinned ELF bytes, including if the source changes.
+    with tempfile.TemporaryDirectory(prefix="echolab-player-preflight-") as tmp:
+        elf = Path(tmp) / "player.elf"
+        elf.write_bytes(elf_bytes)
+        verify_candidate(candidate, elf, PLAYER_PROFILE)
+        replay_player(elf)
+
+    print(f"Offline {PLAYER_PROFILE} preflight passed for HW 1.0.0 bench files", flush=True)
+    print(f"Candidate SHA-256 {args.candidate_sha256}\nELF SHA-256 {args.elf_sha256}", flush=True)
+    print(f"Saved primary SHA-256 {primary}\nStock slots SHA-256 {b.STOCK_SHA}\n"
+          f"Golden Live recovery SHA-256 {GOLD}", flush=True)
+    return b, stock, candidate, primary, old[0x30:0x50].rstrip(b"\0")
+
+
+def check_startup(*, menu_screen=False, sim=None, checksums=None):
+    info = health(sim) if sim is not None else health()
+    expected_checksums = checksums if checksums is not None else (MENU_READY if menu_screen else (0x29C66F8A,))
     if (info.get("dac_id") != [0x43, 0x13, 0x10]
             or info.get("checksum") not in expected_checksums
             or bool(info["flags"] & 2) != menu_screen):
@@ -281,8 +404,52 @@ def main():
                         choices=["check", "install", "check-restore", "restore", "recover",
                                  "check-sustain", "check-gain", "check-observe", "check-stage",
                                  "check-rail", "check-amp", "check-tone", "check-64",
-                                 "check-buffer64", "check-matrix64", "check-edit64", "check-dma64"])
-    mode = parser.parse_args().mode
+                                 "check-buffer64", "check-matrix64", "check-edit64", "check-dma64",
+                                 PLAYER_CHECK, PLAYER_INSTALL])
+    parser.add_argument("--candidate", type=Path, help="exact player candidate")
+    parser.add_argument("--elf", type=Path, help="matching player ELF")
+    parser.add_argument("--candidate-sha256", type=sha256_arg)
+    parser.add_argument("--elf-sha256", type=sha256_arg)
+    parser.add_argument("--readbacks", type=Path, help="saved player bench slot readback directory")
+    parser.add_argument("--primary-sha256", type=sha256_arg, help="expected current primary for install-player")
+    parser.add_argument("--location-id", type=lambda value: int(value, 0), help="expected Live USB location")
+    parser.add_argument("--registry-id", type=lambda value: int(value, 0), help="expected Live USB registry entry")
+    parser.add_argument("--expect-audio-lockout", action="store_true",
+                        help="expect flags zero on a verified FLAC or integrated player primary")
+    args = parser.parse_args()
+    mode = args.mode
+    player_inputs = (args.candidate, args.elf, args.candidate_sha256, args.elf_sha256, args.readbacks)
+    install_inputs = (args.primary_sha256, args.location_id, args.registry_id)
+    if mode != PLAYER_INSTALL and (args.expect_audio_lockout or any(value is not None for value in install_inputs)):
+        parser.error("primary, USB session and audio lockout arguments require install-player")
+    if mode in (PLAYER_CHECK, PLAYER_INSTALL):
+        if not all(player_inputs):
+            parser.error(f"{mode} requires --candidate, --elf, --candidate-sha256, "
+                         "--elf-sha256 and --readbacks")
+        if mode == PLAYER_INSTALL and (not args.primary_sha256 or (args.location_id or 0) <= 0
+                                      or (args.registry_id or 0) <= 0):
+            parser.error("install-player requires --primary-sha256 and positive --location-id and --registry-id")
+        try:
+            if mode == PLAYER_CHECK:
+                player_preflight(args)
+            else:
+                with (OUT / "lock").open("a") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    b, stock, candidate, primary, old_profile = player_preflight(
+                        args, expected_primary=args.primary_sha256)
+                    previous_profile = next((profile for profile in SIZE_PROOFS
+                                             if old_profile == b"EchoLab " + profile.encode("ascii")), None)
+                    if previous_profile is None:
+                        raise ValueError("Saved primary has no supported startup proof profile")
+                    deploy(b, mode, stock, candidate,
+                           expected_live=("live", args.location_id, args.registry_id),
+                           expected_primary=primary, previous_profile=previous_profile,
+                           expect_audio_lockout=args.expect_audio_lockout)
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            parser.exit(1, f"{mode} failed: {error}\n")
+        return
+    if any(player_inputs):
+        parser.error(f"player arguments require {PLAYER_CHECK}")
     OUT.mkdir(exist_ok=True)
     with (OUT / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

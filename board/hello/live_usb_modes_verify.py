@@ -262,10 +262,16 @@ def dac(board):
                steps=10000, instructions=8192)
     board.wait(lambda: board.playback.codec.index >= board.playback.burst_edge,
                "codec unmutes for USB PCM", steps=10000, instructions=8192)
-    for _ in range(8):
+    # EPENA can rise again before OUT_DONE or the next I²S sample. Sending
+    # another packet at every rearm can overrun the 256-frame queue before
+    # the gain ramp even produces its first nonzero sample. Supply exactly
+    # the 144-frame prefill, then let the guest service both peripherals.
+    for _ in range(3):
         send_audio()
-        if board.playback.first_pcm is not None:
-            break
+    board.wait(lambda: board.playback.first_pcm is not None
+               and len(board.playback.tx_words) >= board.playback.first_pcm + 2
+               and not usb.rx and not usb.rx_words,
+               "stereo PCM after three USB packets", steps=128, instructions=1024)
     first = board.playback.first_pcm
     check(first is not None and board.playback.tx_words[first] >> 31 == 0
           and board.playback.tx_words[first + 1] >> 31 == 1,

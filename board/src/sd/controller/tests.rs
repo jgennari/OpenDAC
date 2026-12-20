@@ -127,15 +127,6 @@ fn drains_a_full_sector_even_with_early_dto() {
         ctl.regs.max_fifo_per_tick,
         if cfg!(feature = "live-flac") { 16 } else { 1 }
     );
-    assert_eq!(
-        ctl.regs
-            .writes
-            .iter()
-            .filter(|(addr, _)| *addr == CLKDIV)
-            .map(|(_, v)| *v)
-            .collect::<Vec<_>>(),
-        [10, 1],
-    );
     assert!(ctl.regs.writes.windows(4).any(|w| {
         w == [
             (BLKSIZ, 512),
@@ -151,6 +142,45 @@ fn drains_a_full_sector_even_with_early_dto() {
         (PWREN, 0),
         (RESET, 0x0002_0002),
         (CARD_GATE, 0x0100_0100),
+    ]));
+}
+
+#[test]
+fn clock_updates_bracket_identification_before_sector_reads() {
+    let mut card = ready(128, 0);
+    card.read_sector(123, &mut [0; 512]).unwrap();
+    let ctl = card.into_host();
+    let (selector, identify_divider) = if cfg!(feature = "live-player") {
+        (0x009f_0080, 30)
+    } else {
+        (0x009f_0082, 10)
+    };
+    let clock_and_commands: Vec<_> = ctl
+        .regs
+        .writes
+        .into_iter()
+        .filter(|(addr, _)| matches!(*addr, CLOCK_SELECT | CLKDIV | CLKENA | CMD))
+        .collect();
+    let identify = [
+        (CLOCK_SELECT, selector),
+        (CLKENA, 0),
+        (CMD, UPDATE_CLOCK),
+        (CLKDIV, identify_divider),
+        (CMD, UPDATE_CLOCK),
+        (CLKENA, 1),
+        (CMD, UPDATE_CLOCK),
+        (CMD, 0xa000_8100),
+    ];
+    assert!(clock_and_commands.starts_with(&identify));
+    assert!(clock_and_commands.ends_with(&[
+        (CMD, 0xa000_214d),
+        (CLKENA, 0),
+        (CMD, UPDATE_CLOCK),
+        (CLKDIV, 1),
+        (CMD, UPDATE_CLOCK),
+        (CLKENA, 1),
+        (CMD, UPDATE_CLOCK),
+        (CMD, 0xa000_2351),
     ]));
 }
 

@@ -136,3 +136,279 @@ fn native_48k_output_copies_exact_frames_across_short_buffers() {
         );
     }
 }
+
+#[test]
+fn cd_lpc_orders_preserve_resampled_pcm_with_fragmented_io() {
+    let encoded = include_bytes!("../hello/fixtures/cd_audio.flac");
+    // The fixture exercises LPC orders 5 through 8 with both independent
+    // stereo and mid-side blocks. The checksum is from libFLAC PCM followed
+    // by the reference 44.1-to-48 kHz interpolation.
+    let pcm = decode_fragmented(encoded, 79, 67).unwrap();
+    assert_eq!(pcm.len(), 62_416);
+    let checksum = pcm
+        .iter()
+        .flatten()
+        .flat_map(|sample| sample.to_le_bytes())
+        .fold(2_166_136_261u32, |hash, byte| {
+            (hash ^ u32::from(byte)).wrapping_mul(16_777_619)
+        });
+    assert_eq!(checksum, 0x3287_bace);
+    for source_bytes in [80, 81, 82, 512] {
+        let actual = decode_fragmented(encoded, source_bytes, 111).unwrap();
+        assert_eq!(actual, pcm, "source fragment size {source_bytes}");
+    }
+    let mut corrupt = encoded.to_vec();
+    *corrupt.last_mut().unwrap() ^= 1;
+    assert_eq!(decode_fragmented(&corrupt, 82, 111), Err(Invalid));
+}
+
+fn crc(bytes: &[u8], polynomial: u16, high_bit: u16) -> u16 {
+    let mut crc = 0;
+    for &byte in bytes {
+        crc ^= u16::from(byte) * (high_bit >> 7);
+        for _ in 0..8 {
+            let feedback = if crc & high_bit != 0 { polynomial } else { 0 };
+            crc = (crc << 1) ^ feedback;
+        }
+    }
+    crc
+}
+
+fn stereo_frame(depth: usize, subframes: impl FnOnce(&mut dyn FnMut(u32, usize))) -> Vec<u8> {
+    let mut data = REFERENCE[..42].to_vec();
+    data[4] = 128; // STREAMINFO is the last metadata block.
+    data[8..12].copy_from_slice(&[2, 0, 2, 0]);
+    let config = (48_000u64 << 44) | (1 << 41) | ((depth as u64 - 1) << 36) | 512;
+    data[18..26].copy_from_slice(&config.to_be_bytes());
+    let mut frame = vec![0xff, 0xf8, 0x9a, 0x10, 0];
+    frame.push(crc(&frame, 7, 128) as u8);
+    let mut bit = frame.len() * 8;
+    let mut put = |value: u32, count: usize| {
+        for shift in (0..count).rev() {
+            if bit % 8 == 0 {
+                frame.push(0);
+            }
+            frame[bit / 8] |= ((value >> shift) as u8 & 1) << (7 - bit % 8);
+            bit += 1;
+        }
+    };
+    subframes(&mut put);
+    frame.extend(crc(&frame, 0x8005, 0x8000).to_be_bytes());
+    data.extend(frame);
+    data
+}
+
+#[test]
+fn short_rice_runs_yield_and_resume_at_partition_and_channel_boundaries() {
+    // Each fixed-order-zero channel has one dense Rice partition followed by
+    // a partition whose first residual needs multiple bounded unary reads.
+    let data = stereo_frame(16, |put| {
+        for _ in 0..2 {
+            put(16, 8); // Fixed order zero.
+            put(1, 6); // Rice method zero, partition order one.
+            put(0, 4);
+            for _ in 0..256 {
+                put(1, 1);
+            }
+            put(0, 4);
+            for _ in 0..600 {
+                put(0, 1);
+            }
+            for _ in 0..256 {
+                put(1, 1);
+            }
+        }
+    });
+    let mut expected = vec![[0, 0]; 512];
+    expected[256] = [300, 300];
+    for fragment in [1, 19, 80, 81, 512] {
+        assert_eq!(decode_fragmented(&data, fragment, 7).unwrap(), expected);
+    }
+    for tail in 1..=5 {
+        assert_eq!(decode(&data[..data.len() - tail]), Err(Invalid));
+    }
+}
+
+#[test]
+fn high_lpc_orders_preserve_pcm_and_reject_out_of_range_samples() {
+    for order in 9..=12 {
+        for (depth, scale) in [(16, 1), (24, 128)] {
+            for overflow in [false, true] {
+                let mut expected = vec![[0; 2]; 512];
+                let data = stereo_frame(depth, |put| {
+                    let mut coeff = vec![5 * scale; order];
+                    coeff[0] = (64 - 5 * (order as i64 - 1)) * scale;
+                    let shift = 6 + if depth == 24 { 7 } else { 0 };
+                    let limit = 1i64 << (depth - 1);
+                    for channel in 0..2 {
+                        put((2 * (31 + order)) as u32, 8);
+                        let sign = if channel == 0 { 1 } else { -1 };
+                        let mut samples = Vec::new();
+                        for i in 0..order {
+                            let sample = sign * (limit - 256 - i as i64 * 3);
+                            samples.push(sample);
+                            put(sample as u32, depth);
+                        }
+                        put(12, 4); // 13-bit coefficient precision.
+                        put(shift, 5);
+                        for &tap in &coeff {
+                            put(tap as u32, 13);
+                        }
+                        put(1, 6); // Rice method zero, partition order one.
+                        for i in order..512 {
+                            let k = if i < 256 { 2 } else { 7 };
+                            if i == order || i == 256 {
+                                put(k as u32, 4);
+                            }
+                            let residual = if i == 400 && overflow {
+                                sign * 300
+                            } else {
+                                (i % 11) as i64 - 4
+                            };
+                            let folded = ((residual << 1) ^ (residual >> 63)) as u32;
+                            for _ in 0..folded >> k {
+                                put(0, 1);
+                            }
+                            put(1, 1);
+                            put(folded, k);
+                            let sum = coeff
+                                .iter()
+                                .zip(samples.iter().rev())
+                                .map(|(tap, sample)| tap * sample)
+                                .sum::<i64>();
+                            samples.push((sum >> shift) + residual);
+                        }
+                        for (frame, sample) in expected.iter_mut().zip(samples) {
+                            frame[channel] = (sample >> (depth - 16)) as i16;
+                        }
+                    }
+                });
+                for fragment in [1, 79, 81, 512] {
+                    let actual = decode_fragmented(&data, fragment, 19);
+                    if overflow {
+                        assert_eq!(actual, Err(Invalid), "order {order}, depth {depth}");
+                    } else {
+                        assert_eq!(actual.unwrap(), expected, "order {order}, depth {depth}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn wide_lpc_prediction_cannot_wrap_into_sample_range() {
+    let data = stereo_frame(24, |put| {
+        for _ in 0..2 {
+            put(86, 8); // LPC order 12.
+            for _ in 0..12 {
+                put(1 << 22, 24);
+            }
+            put(11, 4); // 12-bit coefficient precision.
+            put(0, 5); // No scaling: the first prediction is 2^32.
+            put(1024, 12);
+            for _ in 1..12 {
+                put(0, 12);
+            }
+            put(0, 10); // Rice method, partition order and parameter zero.
+            for _ in 12..512 {
+                put(1, 1);
+            }
+        }
+    });
+    assert_eq!(decode_fragmented(&data, 512, 19), Err(Invalid));
+}
+
+#[test]
+#[ignore = "requires local card samples in target/hires"]
+fn hires_card_samples() {
+    for rate in [88200, 96000] {
+        let path = format!("{}/../target/hires/{rate}.flac", env!("CARGO_MANIFEST_DIR"));
+        let data = std::fs::read(path).unwrap();
+        assert!(index_prefix(&data[..512], data.len() as u32).is_some());
+        let info = StreamInfo::parse(&data).unwrap();
+        assert_eq!(info.rate, rate);
+        let pcm = decode_fragmented(&data, 512, 256).unwrap();
+        assert!(pcm.iter().flatten().any(|&x| x != 0));
+        eprintln!("{rate} Hz: {} output frames", pcm.len());
+    }
+}
+
+// Native FLAC verbatim blocks with independent stereo channels. Use odd
+// lengths so that both the FIR and the output clock straddle boundaries.
+fn high_rate(rate: u32, depth: usize, samples: &[[i16; 2]], block: usize) -> Vec<u8> {
+    let mut data = REFERENCE[..42].to_vec();
+    data[4] = 128;
+    data[8..12].copy_from_slice(&(block as u16).to_be_bytes().repeat(2));
+    let config =
+        (u64::from(rate) << 44) | (1 << 41) | ((depth as u64 - 1) << 36) | samples.len() as u64;
+    data[18..26].copy_from_slice(&config.to_be_bytes());
+    for (number, chunk) in samples.chunks(block).enumerate() {
+        let code = if rate == 88200 { 1 } else { 11 };
+        let mut frame = vec![0xff, 0xf8, 0x70 | code, 0x10, number as u8];
+        frame.extend((chunk.len() as u16 - 1).to_be_bytes());
+        frame.push(crc(&frame, 7, 128) as u8);
+        for channel in 0..2 {
+            frame.push(2);
+            for sample in chunk {
+                frame.extend(sample[channel].to_be_bytes());
+                if depth == 24 {
+                    frame.push(0);
+                }
+            }
+        }
+        frame.extend(crc(&frame, 0x8005, 0x8000).to_be_bytes());
+        data.extend(frame);
+    }
+    data
+}
+
+#[test]
+fn high_rate_filter_preserves_timing_and_rejects_aliases() {
+    assert_eq!(size_of::<Workspace>(), 37 * 1024);
+    for rate in [88200, 96000] {
+        let tone =
+            |hz: f64, t: f64| (20000.0 * (std::f64::consts::TAU * hz * t).sin()).round() as i16;
+        let samples: Vec<_> = (0..4609)
+            .map(|i| {
+                let t = i as f64 / f64::from(rate);
+                [tone(1000., t), tone(33000., t)]
+            })
+            .collect();
+        let data = high_rate(rate, 24, &samples, BLOCK);
+        assert!(index_prefix(&data[..512], data.len() as u32).is_some());
+        let pcm = decode_fragmented(&data, 512, 256).unwrap();
+        assert_eq!(pcm.len(), (samples.len() * 48000).div_ceil(rate as usize));
+        let short = high_rate(rate, 16, &samples, 97);
+        assert_eq!(decode_fragmented(&short, 1, 7).unwrap(), pcm);
+        for (i, &[left, right]) in pcm.iter().enumerate().take(pcm.len() - 10).skip(10) {
+            assert!(
+                left.abs_diff(tone(1000., i as f64 / 48000.)) < 25,
+                "{rate} frame {i}"
+            );
+            assert!(right.unsigned_abs() < 25, "{rate} frame {i}, alias {right}");
+        }
+    }
+}
+
+#[test]
+fn high_rate_short_frames_preserve_dc_and_reject_mismatched_headers() {
+    for rate in [88200, 96000] {
+        let mut data = high_rate(rate, 24, &[[i16::MAX, i16::MIN]; 33], 16);
+        assert!(
+            decode(&data)
+                .unwrap()
+                .iter()
+                .all(|&p| p == [i16::MAX, i16::MIN])
+        );
+        data[44] ^= 10; // swap 88.2 and 96 kHz, keeping header CRC valid
+        data[49] = crc(&data[42..49], 7, 128) as u8;
+        // The frame CRC also covers the header.
+        let end = 50 + 2 * (1 + 16 * 3);
+        let checksum = crc(&data[42..end], 0x8005, 0x8000);
+        data[end..end + 2].copy_from_slice(&checksum.to_be_bytes());
+        assert_eq!(decode(&data), Err(Invalid));
+    }
+    let data = high_rate(192000, 24, &[[0; 2]; 16], 16);
+    assert!(index_prefix(&data, data.len() as u32).is_none());
+}

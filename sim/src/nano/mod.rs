@@ -61,6 +61,17 @@ impl Nano {
         Ok(())
     }
 
+    /// Model the Nano that accepts HP power-down without raising PDN_DONE.
+    /// The setting persists across guest codec resets for this board.
+    pub fn suppress_power_down_done(&mut self) {
+        self.board.audio.suppress_done();
+    }
+
+    /// Number of amplifier transitions with PDN_DONE withheld.
+    pub fn suppressed_power_downs(&self) -> u32 {
+        self.board.audio.suppressed()
+    }
+
     pub fn input(&mut self, event: Event) {
         self.board.input(event);
     }

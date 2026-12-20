@@ -39,11 +39,20 @@ if [ "$feature" = live-flac ] || [ "$feature" = live-player ]; then
         --target thumbv7m-none-eabi --config 'profile.release.package.echolab.opt-level="z"' \
         --config 'profile.release.package.echolab-board.opt-level=3' -- -C opt-level=s
     elf="$CARGO_TARGET_DIR/thumbv7m-none-eabi/release/menu"
+    if [ "$feature" = live-player ]; then
+        "$py" -B scripts/verify-player-memory.py "$elf"
+    fi
     "$py" -B board/hello/live_flac_verify.py "$elf" --profile "$profile"
     "$py" -B board/hello/live_wav_verify.py "$elf" --profile "$profile"
     "$py" -B board/hello/live_flac_verify.py "$elf" --profile "$profile" --cadence --cd --sd-us 1100
+    if [ "$feature" = live-player ]; then
+        "$py" -B board/hello/live_flac_verify.py "$elf" --profile "$profile" --cadence --cd --sd-us 2100
+        # The original 152 KiB player starved its software queue in this replay.
+        "$py" -B board/hello/live_flac_verify.py "$elf" --profile "$profile" --cadence --cd --sd-us 3200
+    fi
     "$py" -B board/hello/live_flac_verify.py "$elf" --profile "$profile" --cadence --stop-during-decode --sd-us 3150
     if [ "$feature" = live-player ]; then
+        "$py" -B board/hello/live_stop_verify.py "$elf" --tracks 32
         "$py" -B board/hello/live_mp3_verify.py "$elf"
         "$py" -B board/hello/live_usb_modes_verify.py "$elf"
     fi

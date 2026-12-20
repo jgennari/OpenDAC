@@ -60,6 +60,8 @@ const BEFORE_POLL: &[Step] = &[
 ];
 
 const AFTER_POLL: &[Step] = &[
+    select(9, 3),
+    Receive(0xaf),
     select(2, 0),
     Receive(0xb6),
     write(2, 0, 0xf6),
@@ -191,7 +193,7 @@ fn every_failed_operation_latches_fault_and_stops_io() {
         let progress = match index {
             0 => Progress::Unverified,
             1..=16 => Progress::Isolated,
-            // The last eight operations begin with HP power confirmation.
+            // The final seven operations start with the HP power readback byte.
             index if index <= steps.len() - 7 => Progress::MuteSettled,
             index if index <= steps.len() - 4 => Progress::HeadphonesDown,
             _ => Progress::AspDown,
@@ -233,9 +235,10 @@ fn verifies_id_running_power_and_documented_writes() {
         (27, 0x090003, 0x03, 0x03, 0xae),
         (29, 0x020000, 0xff, 0xa6, 0xfe),
         (32, 0x020000, 0xff, 0xb6, 0xa6),
-        (37, 0x020000, 0xff, 0xb6, 0xa6),
-        (40, 0x020000, 0xff, 0xf6, 0xb6),
-        (43, 0x0f0010, 0xff, 0x87, 0x86),
+        (37, 0x090003, 0x03, 0x03, 0xae),
+        (39, 0x020000, 0xff, 0xb6, 0xa6),
+        (42, 0x020000, 0xff, 0xf6, 0xb6),
+        (45, 0x0f0010, 0xff, 0x87, 0x86),
     ] {
         let mut prefix = steps[..=index].to_vec();
         let Receive(original) = prefix[index] else {

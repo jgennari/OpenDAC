@@ -8,6 +8,7 @@ use echolab::{
 use crate::fat::{Entry, FileKey};
 
 const SLOTS: usize = 32;
+const PINNED: usize = if super::folders::PAGED { SLOTS } else { 0 };
 const NONE: u8 = 0;
 const TEXT_BYTES: usize = 1024;
 
@@ -39,6 +40,11 @@ pub struct CatalogView {
 }
 
 pub struct Compact {
+    // Copy on first eviction only. Queue's slot order remains immutable even
+    // when another page reuses every record and string offset.
+    pinned: u8,
+    files: [FileKey; PINNED],
+    titles: [[u8; 16]; PINNED],
     entries: [Record; SLOTS],
     text: [u8; TEXT_BYTES],
     used: u16,
@@ -52,6 +58,9 @@ pub struct Compact {
 
 impl Compact {
     pub const EMPTY: Self = Self {
+        pinned: 0,
+        files: [FileKey::EMPTY; PINNED],
+        titles: [[0; 16]; PINNED],
         entries: [Record::EMPTY; SLOTS],
         text: [0; TEXT_BYTES],
         used: 0,
@@ -66,7 +75,18 @@ impl Compact {
     pub fn clear(&mut self) {
         self.len = 0;
         self.used = 0;
+        self.pinned = 0;
         self.open(LibraryView::Folders);
+    }
+
+    pub(super) fn rows(&self) -> i32 {
+        i32::from(self.count)
+    }
+
+    pub(super) fn next_page(&mut self) {
+        self.len = 0;
+        self.used = 0;
+        self.count = 0;
     }
 
     fn label(&self, offset: u16) -> &[u8] {
@@ -74,10 +94,21 @@ impl Compact {
         &self.text[offset + 1..][..usize::from(self.text[offset])]
     }
 
-    fn intern(&mut self, label: &str) -> Option<u16> {
-        let label = label.as_bytes();
+    fn intern(&mut self, label: &str, service: &mut dyn FnMut()) -> Option<u16> {
+        // Prefix parsers may return a whole sector. Keep offsets and the
+        // one-byte length valid and guarantee any one record fits an empty page.
+        let label = if super::folders::PAGED {
+            &label.as_bytes()[..label.floor_char_boundary(255)]
+        } else if label.len() <= 255 {
+            label.as_bytes()
+        } else {
+            return None;
+        };
         let mut pos = 0;
         while pos < self.used {
+            if super::folders::PAGED {
+                service();
+            }
             let stored = self.label(pos);
             if stored == label {
                 return Some(pos);
@@ -94,7 +125,18 @@ impl Compact {
         Some(pos)
     }
 
-    pub(super) fn insert(&mut self, file: FileKey, tags: Tags<'_>, filename: &str) -> bool {
+    #[cfg(test)]
+    fn insert(&mut self, file: FileKey, tags: Tags<'_>, filename: &str) -> bool {
+        self.insert_serviced(file, tags, filename, &mut || {})
+    }
+
+    pub(super) fn insert_serviced(
+        &mut self,
+        file: FileKey,
+        tags: Tags<'_>,
+        filename: &str,
+        service: &mut dyn FnMut(),
+    ) -> bool {
         let slot = usize::from(self.len);
         if slot == SLOTS {
             return false;
@@ -103,9 +145,11 @@ impl Compact {
         let title = fallback(tags.title, fallback(filename, "Unknown Track"));
         let artist = fallback(tags.album_artist, fallback(tags.artist, "Unknown Artist"));
         let album = fallback(tags.album, "Unknown Album");
-        let (Some(title), Some(artist), Some(album)) =
-            (self.intern(title), self.intern(artist), self.intern(album))
-        else {
+        let (Some(title), Some(artist), Some(album)) = (
+            self.intern(title, service),
+            self.intern(artist, service),
+            self.intern(album, service),
+        ) else {
             self.used = saved;
             return false;
         };
@@ -119,7 +163,7 @@ impl Compact {
             number: (u32::from(disc) << 16) | u32::from(track),
         };
         self.len += 1;
-        self.rebuild();
+        self.add_row(self.len, service);
         true
     }
 
@@ -128,13 +172,41 @@ impl Compact {
         Some(self.entries[slot].file.entry())
     }
 
+    pub(super) fn unpin(&mut self) {
+        self.pinned = 0;
+    }
+
+    pub(super) fn pin(&mut self, service: &mut dyn FnMut()) {
+        if self.pinned == 0 {
+            for i in 0..usize::from(self.len) {
+                service();
+                self.files[i] = self.entries[i].file;
+                let title = self.title_for_slot(i as u8 + 1);
+                let n = title.floor_char_boundary(15);
+                let mut saved = [0; 16];
+                saved[0] = n as u8;
+                saved[1..1 + n].copy_from_slice(&title.as_bytes()[..n]);
+                self.titles[i] = saved;
+            }
+            self.pinned = self.len;
+        }
+    }
+
     /// Resolve a stable track slot independently of the current list.
     pub fn entry_for_slot(&self, slot: u8) -> Option<Entry> {
+        if super::folders::PAGED && self.pinned != 0 {
+            return (slot != 0 && slot <= self.pinned)
+                .then(|| self.files[usize::from(slot - 1)].entry());
+        }
         (slot != 0 && slot <= self.len).then(|| self.record(slot).file.entry())
     }
 
     pub fn title_for_slot(&self, slot: u8) -> &str {
-        if slot == 0 || slot > self.len {
+        if super::folders::PAGED && self.pinned != 0 && slot != 0 && slot <= self.pinned {
+            let title = &self.titles[usize::from(slot - 1)];
+            return core::str::from_utf8(&title[1..][..usize::from(title[0])]).unwrap_or("");
+        }
+        if super::folders::PAGED && self.pinned != 0 || slot == 0 || slot > self.len {
             return "";
         }
         core::str::from_utf8(self.label(self.record(slot).title)).unwrap_or("")
@@ -156,10 +228,14 @@ impl Compact {
     }
 
     pub fn open(&mut self, view: LibraryView) {
+        self.open_serviced(view, &mut || {})
+    }
+
+    pub(super) fn open_serviced(&mut self, view: LibraryView, service: &mut dyn FnMut()) {
         self.view = view;
         self.artist = NONE;
         self.album = NONE;
-        self.rebuild();
+        self.rebuild(service);
     }
 
     pub fn view_state(&self) -> CatalogView {
@@ -183,10 +259,14 @@ impl Compact {
         } else {
             NONE
         };
-        self.rebuild();
+        self.rebuild(&mut || {});
     }
 
     pub fn enter(&mut self, index: usize) {
+        self.enter_serviced(index, &mut || {})
+    }
+
+    pub(super) fn enter_serviced(&mut self, index: usize, service: &mut dyn FnMut()) {
         let Some(slot) = self.row(index) else {
             return;
         };
@@ -197,10 +277,14 @@ impl Compact {
         } else {
             return;
         }
-        self.rebuild();
+        self.rebuild(service);
     }
 
     pub fn up(&mut self) -> Option<usize> {
+        self.up_serviced(&mut || {})
+    }
+
+    pub(super) fn up_serviced(&mut self, service: &mut dyn FnMut()) -> Option<usize> {
         let slot = if self.album != NONE {
             core::mem::replace(&mut self.album, NONE)
         } else if self.artist != NONE {
@@ -208,10 +292,9 @@ impl Compact {
         } else {
             return None;
         };
-        self.rebuild();
-        self.rows[..usize::from(self.count)]
-            .iter()
-            .position(|&row| self.compare(row, slot).is_eq())
+        self.rebuild(service);
+        // Groups retain the first matching slot as new records append.
+        self.position(slot)
     }
 
     pub fn directory(&self) -> Directory {
@@ -285,41 +368,53 @@ impl Compact {
     }
 
     fn order(&self, a: u16, b: u16) -> Ordering {
+        // Equal labels share an interned offset. Avoid scanning long duplicate
+        // names hundreds of times while the decoder is waiting for input to return.
+        if a == b {
+            return Ordering::Equal;
+        }
         name_order(self.label(a), self.label(b))
     }
 
-    fn rebuild(&mut self) {
+    fn rebuild(&mut self, service: &mut dyn FnMut()) {
         self.count = 0;
+        for slot in 1..=self.len {
+            self.add_row(slot, service);
+        }
+    }
+
+    fn add_row(&mut self, slot: u8, service: &mut dyn FnMut()) {
         if self.view == LibraryView::Folders {
             return;
         }
         let groups = self.groups();
-        'slots: for slot in 1..=self.len {
-            let entry = self.record(slot);
-            if (self.artist != NONE && entry.artist != self.record(self.artist).artist)
-                || (self.album != NONE && {
-                    let album = self.record(self.album);
-                    entry.album != album.album || entry.artist != album.artist
-                })
-            {
-                continue;
-            }
 
-            let count = usize::from(self.count);
-            let mut pos = 0;
-            while pos < count {
-                match self.compare(self.rows[pos], slot) {
-                    Ordering::Greater => break,
-                    Ordering::Equal if groups => continue 'slots,
-                    _ => pos += 1,
-                }
-            }
-            for i in (pos..count).rev() {
-                self.rows[i + 1] = self.rows[i];
-            }
-            self.rows[pos] = slot;
-            self.count += 1;
+        service();
+        let entry = self.record(slot);
+        if (self.artist != NONE && entry.artist != self.record(self.artist).artist)
+            || (self.album != NONE && {
+                let album = self.record(self.album);
+                entry.album != album.album || entry.artist != album.artist
+            })
+        {
+            return;
         }
+
+        let count = usize::from(self.count);
+        let mut pos = 0;
+        while pos < count {
+            service();
+            match self.compare(self.rows[pos], slot) {
+                Ordering::Greater => break,
+                Ordering::Equal if groups => return,
+                _ => pos += 1,
+            }
+        }
+        for i in (pos..count).rev() {
+            self.rows[i + 1] = self.rows[i];
+        }
+        self.rows[pos] = slot;
+        self.count += 1;
     }
 }
 
@@ -343,7 +438,7 @@ fn fallback<'a>(value: &'a str, missing: &'a str) -> &'a str {
     if value.is_empty() { missing } else { value }
 }
 
-const _: () = assert!(core::mem::size_of::<Compact>() <= 1712);
+const _: () = assert!(core::mem::size_of::<Compact>() <= 1712 + 768);
 
 #[cfg(test)]
 mod tests {

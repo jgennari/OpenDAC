@@ -8,11 +8,13 @@ The [shared generator](../src/signal.rs) produces stereo PCM at 48 kHz. Tones, n
 
 The dedicated editor, upload commands, suite files, arming step and USB requirement for local Play have been removed. Play can energize the output directly. Use only a supervised, unloaded scope until electrical qualification. Keep headphones and speakers disconnected. No automatic playback runs at boot.
 
-### Experimental timed shutdown
+<a id="experimental-timed-shutdown"></a>
+
+### Timed shutdown
 
 The audio path retains the 150 ms mute guard, requests headphone power-down and services TX with silence for at least 100 ms after the verified request. Status 1 of `0x11` indicates completion. With `0x10` alone the bench permits the timed path only with clean Status 2, verified mute and power control `0xB6`. The firmware checks ASP power-down and the remaining cleanup. The codec driver distinguishes timed shutdown internally. The menu clears the Live audio flag on failure and blocks another start. An unexpected status or failed check still latches a fault. Legacy amplifier diagnostics and emergency recovery retain the completion requirement.
 
-This scope-only experiment adopts the [Echo Mini delay](https://github.com/berettavexee/echo-mini-newfw/blob/b9791782679c6eed6b7c1a6ddbb3d9e072e6c8aa/ETUDE.md#L3723-L3725). It departs from [Cirrus §4.1.9](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf#page=30), which warns of an unresponsive codec if ASP powers down without completion. Passing register checks cannot establish analog shutdown. The Nano still needs a supervised test covering timed shutdown and the next startup.
+The [v0.2 player policy](shutdown-v02.md#v02-decision) adopts the [Echo Mini delay](https://github.com/berettavexee/echo-mini-newfw/blob/b9791782679c6eed6b7c1a6ddbb3d9e072e6c8aa/ETUDE.md#L3723-L3725). It departs from [Cirrus §4.1.9](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf#page=30), which warns of an unresponsive codec if ASP powers down without completion. Passing register checks cannot establish analog shutdown. The Nano still needs a supervised test covering timed shutdown and the next startup.
 
 ## Offline verification and remaining work
 

@@ -1,6 +1,6 @@
 # Nano development loop on macOS
 
-The only development install boots Home with Music selected. Run on the original bench Mac with headphones and speakers disconnected. Select Simulator in the app to release HID. Leave controls alone through the health check. The muted startup proof runs before USB starts. The [Home screen](bench.md#direct-playback) checksum is `c491b213`. A successful startup sets the audio capability bit. It does not start a signal.
+The standard development install boots to Home. Run on the original bench Mac with headphones and speakers disconnected. Select Simulator in the app to release HID. Leave controls alone through the health check. The muted startup proof runs before USB starts. A successful startup sets the audio capability bit and leaves playback idle. [Home screen](bench.md#direct-playback)
 
 | Command | Behavior |
 | --- | --- |
@@ -22,6 +22,33 @@ The reset path accepts Live after either of two Loader resets. The menu requires
 Use `./scripts/deploy.sh check` and `./scripts/deploy.sh install`. Both select `live-menu`. The installer checks one RX segment, vectors, canonical slot layout, Home and all three [size proof values](firmware-size.md#64-kib-hardware-trial). Archive `target/deploy/menu64.elf` and `menu64.candidate` alongside the readbacks before running another check. For a read-only check use `target/debug/echolab-sim --live-size`.
 
 Both commands refresh the signed local `target/release/OpenDAC.app` during the offline menu check. The app stays in that location when the temporary firmware build directory is removed. The default command and `check` complete without opening USB. `install` proceeds with the device update only after the offline checks pass. [Native release refresh](../sim/README.md#local-release-refresh)
+
+## HW 1.0.0 integrated player
+
+Pass the reviewed candidate and its matching unstripped ELF, together with the expected SHA-256 of each. Use the full `after-0.bin` and `after-26624.bin` from the most recent verified bench readback directory. The offline command checks the primary against `verified-primary`, the secondary and both original backups against the stock digest, and the golden Live recovery image against its matching ELF. The player check verifies Live USB descriptors and the canonical `menu152-player` slot against the exact staged ELF, audits its linked memory layout, and replays the local pinned NandBoot2 fixtures and the WAV, FLAC, MP3 and USB personality tests. It reads local files and stages temporary copies. The recorded slots describe a prior readback.
+
+```sh
+./scripts/deploy.sh check-menu152-player \
+    --candidate "$candidate" --elf "$elf" \
+    --candidate-sha256 "$candidate_sha256" --elf-sha256 "$elf_sha256" \
+    --readbacks "$readbacks"
+```
+
+The explicit install command is for the original HW 1.0.0 bench. Confirm the unit and keep the jack empty. Use the known primary digest and USB location and registry entry IDs from the single expected Live session. The install uses the existing executable at `target/release/echolab-sim` and repeats offline verification while holding the deployment lock.
+
+```sh
+./scripts/deploy.sh install-player \
+    --candidate "$candidate" --elf "$elf" \
+    --candidate-sha256 "$candidate_sha256" --elf-sha256 "$elf_sha256" \
+    --readbacks "$readbacks" --primary-sha256 "$primary_sha256" \
+    --location-id "$location_id" --registry-id "$registry_id"
+```
+
+Append `--expect-audio-lockout` only when the verified `menu96-flac` or `menu152-player` primary is in the observed post-underflow state. This requires flags exactly zero, DAC ID `43 13 10` and the corresponding RX96 or RX152 proof. The ordinary install requires the audio capability bit and the size proof for the saved primary's profile. Loader entry and return must remain on the original port with a new enumeration. The full primary preimage must match the explicit digest and the full secondary must match stock before the primary update.
+
+After reboot, the installer expects Player Home checksum `584c2f94`, DAC ID `43 13 10`, the audio capability bit and the three player proof values `8db6112e`, `2d16e975` and `99187dc5`. Playback stays idle. Run the short playback test as a separate bench action and record the result with the slot readbacks. If boot verification fails, preserve the readbacks and follow the existing Loader recovery path. The offline evidence and startup checks leave cold boot, physical playback and recovery after an early crash for separate qualification. [Recovery evidence](recovery.md)
+
+For the [unloaded FLAC retest](player-stop.md#physical-files-retest-on-hw-100), `scripts/player_probe.py` requires Python hidapi, the local reference bitmap and explicit `--allow-playback`. It waits for a full or complete Files index and records IDX1 before sending one Play. A digital Stop requires a restored selection, advancing PCM, zero stream faults and continued audio availability. A clean timed Stop passes and is logged separately from confirmed completion. Use `--require-pdn-done` for strict diagnostics. See the [bounded endurance procedure](shutdown-v02.md#player-endurance).
 
 > **Historical procedures below.** Diagnostic profiles remain available for offline checks. Their old install and exercise commands have been retired. Use the commands above for the Nano. Restore and recovery remain separate emergency operations.
 

@@ -123,7 +123,15 @@ fn build_mp3() {
     // Keep the tables and frame setup compact. The hot kernel optimization
     // split preserves real-time headroom without moving the RX proof page.
     let mut kernels = decoder.clone();
-    kernels.opt_level(3);
+    // Keep the integrated kernels at -Os to leave space for the large-card
+    // browser and high-rate converter. Host replay keeps the fast build.
+    if std::env::var("TARGET").as_deref() != Ok("thumbv7m-none-eabi") {
+        kernels.opt_level(3);
+    }
+    // Recover room for FLAC prediction without slowing the MP3 kernels.
+    if std::env::var("TARGET").as_deref() == Ok("thumbv7m-none-eabi") {
+        decoder.flag_if_supported("-Oz");
+    }
     let mut files = std::fs::read_dir(dir)
         .unwrap()
         .map(|entry| entry.unwrap().path())

@@ -2,7 +2,9 @@
 
 **Goal.** Make the Echo Nano HW 1.0.0 a standalone music player first. Power on into Home, open Player, find a track and play it without a Mac or a full-card scan. Keep signal and measurement tools in the same menu. Both use the same native Rust audio engine and support OpenDAC Live.
 
-**Current priority — one firmware for daily development.** HW 1.0.0 has the 96 KiB FLAC test firmware installed. The [152 KiB integrated player](docs/firmware-size.md#integrated-player) passed offline replay and awaits hardware testing. See [Phase 5 evidence](docs/phase5.md) for the current size and hardware results. Play starts the selected signal tool directly. The owner confirmed [wheel controls and output](docs/bench.md#owner-confirmation-before-the-64-kib-trial) on an earlier build. The [headless buffered sine trial](docs/stream.md#nano-digital-measurements) passed six muted runs under Live load. The [shared Bench waveform matrix](docs/stream.md#muted-bench-waveform-matrix) passed 12 further muted runs. Six [muted edit and pause runs](docs/stream.md#muted-live-edits-and-pause) passed. Three [USB Loader handoff captures](docs/dma-audit.md#usb-loader-handoff) showed no active DMA channels. Verify scratch visibility and safe channel release before any backend change. The owner confirmed the OLED is broken. Defer all physical OLED checks until replacement hardware is available. Use an unloaded scope for output qualification. Play now starts a signal directly.
+**Current priority — reliable SD playback for v0.2.** The [installed player](docs/player-stop.md#sustained-sd-playback-result) sustained the same physical FLAC for 3:51.38 before a planned Back, with at least 93 ms of queued audio. The earlier builds ran dry after 8.73 and 9.29 seconds. A clean [timed shutdown](docs/shutdown-v02.md#v02-decision) is accepted for v0.2. Keep the jack empty for bench work. See [Phase 5 evidence](docs/phase5.md) for earlier trials. The owner confirmed the OLED is broken. Defer physical OLED checks until replacement hardware is available. Use an unloaded scope for output qualification.
+
+Earlier checks include [wheel controls and output](docs/bench.md#owner-confirmation-before-the-64-kib-trial), six muted [headless buffered sine runs](docs/stream.md#nano-digital-measurements), 12 [waveform matrix runs](docs/stream.md#muted-bench-waveform-matrix) and six [edit and pause runs](docs/stream.md#muted-live-edits-and-pause). Play starts the selected signal tool directly. Three [USB Loader handoff captures](docs/dma-audit.md#usb-loader-handoff) showed no active DMA channels. Verify scratch visibility and safe channel release before any backend change.
 
 ## Virtual Nano
 
@@ -11,11 +13,15 @@
 
 - [x] Run local firmware in the [desktop and browser emulator](docs/virtual-nano.md). Boot the linked 64, 96 and 152 KiB menus from their reset vectors, drive GPIO inputs and render OLED writes. Preserve distinct verified RX builds in `target/firmware/`.
 - [x] Load local media as read-only FAT32 storage and capture firmware-generated stereo samples. Exercise WAV, FLAC and MP3 in native and WebAssembly runs.
+- [x] [Sustain a full FLAC in Virtual Nano](docs/player-stop.md#sustained-playback-in-virtual-nano). The original RX image played 3:52.28 of generated stereo audio twice. All 11,149,440 output frames matched on both passes, and the second pass verified continuous delivery.
 - [ ] Compare sustained audio timing against hardware and test desktop playback on Windows and Linux. Model additional peripherals and asynchronous interrupts as required by future builds.
 
 ## Integrated player verification
 
-The linked menu uses 150,236 bytes before its 4 KiB proof page, leaving 1,316 bytes free. Both pinned loader replays reached Reset with the full 155,648-byte segment. The [build and packaging instructions](docs/firmware-size.md#integrated-player) keep this profile separate from the hardware installer.
+The [installed player](docs/player-stop.md#artists-lockout-on-the-diagnostic-build) uses 150,724 bytes before its 4 KiB proof page, leaving 828 bytes free. Both pinned Loader replays reached Reset with the full 155,648-byte segment. The [player build](docs/firmware-size.md#integrated-player) now checks the [memory layout](docs/player-budget.md#linked-live-player-memory-qualification) on every verification run.
+
+- [x] Exercise two consecutive passes through a short FLAC → WAV → MP3 album on Virtual Nano. Test manual Stop and restart, card removal and reinsertion separately.
+- [x] Recheck mute before strict ASP shutdown and exercise timed shutdown, confirmed shutdown, restart and fault lockout in [offline replay](docs/shutdown-v02.md).
 
 The 128 and 192 kbps MP3 tests each delivered 144,000 stereo frames over three seconds with zero modeled FIFO misses at 1.1 ms SD delay. Maximum sample error against FFmpeg was three PCM16 steps. USB replay verified host PCM reaching I²S, remute, sector reads, write rejection and return to Live Control. These short tests leave long-track throughput and physical USB behavior open.
 
@@ -24,8 +30,23 @@ The 128 and 192 kbps MP3 tests each delivered 144,000 stereo frames over three s
 - [x] Show elapsed time, duration, progress, animated playback bars and a distinct pause state on the shared [Now Playing screen](docs/music.md).
 - [x] Browse and decode [MP3](docs/board-mp3.md) alongside WAV and FLAC. Use ID3 fields when available and estimate duration when no frame count is present.
 - [x] Add [USB modes](docs/usb-modes.md) to Home. Boot into Live Control. Release the local player before switching to a stereo 48 kHz PCM16 USB DAC or a read-only SD volume.
-- [x] Reduce FLAC decode and output work. The 152 KiB image matched 62,416 stereo frames with no modeled FIFO misses at both 1.1 and 1.7 ms SD delay per active read. The 1.7 ms case previously exhausted the PCM ring in a comparison build.
-- [ ] Qualify the 152 KiB execution window, stack margin and Loader return on the Nano. Retest the physical FLAC failure below, then verify sustained MP3 playback, USB audio startup and clock drift, SD ejection, and switching back to Live Control on real hosts.
+- [x] Reduce FLAC decode and output work. The 152 KiB image matched 62,416 stereo frames with no modeled FIFO misses at 1.1, 2.1 and 2.7 ms SD delay per active read. At 2.1 ms the previous image emptied the ring at 49,040 frames.
+- [x] Install the 152 KiB player, verify both flash slots and confirm Player Home, DAC identity, high-page execution and scratch on HW 1.0.0 over Live. Confirm return to Loader from the first integrated build.
+- [x] Reproduce a Files-view TX deadline miss in the linked firmware. Move catalog restoration after audio teardown and [check populated catalogs](docs/player-stop.md).
+- [x] Verify the digital Stop fix on the Nano with the same SD FLAC and a full Files index. Media, codec and PCM errors stayed zero.
+- [x] Sustain the physical SD FLAC through a planned Stop within one second of EOF. Minimum reserve was 4,494 frames.
+- [x] Accept clean timed shutdown for normal playback while preserving strict diagnostics, telemetry and fault lockout.
+- [x] [Virtual Nano](docs/shutdown-v02.md#player-endurance) passed 100 timed Play/Stop cycles, pause/resume, mixed-track transitions and card removal/reinsertion.
+- [x] [Reproduce the Artists lockout](docs/player-stop.md#artists-lockout-on-the-diagnostic-build) on hardware. PCM 35 occurred with 7,387 software frames queued.
+- [x] [Service TX during metadata view changes](docs/player-stop.md#servicing-audio-during-catalog-navigation). The linked emulator reproduced the failure and passed the patched build with 32 distinct artists.
+- [x] [Page through large FAT32 libraries](docs/large-card.md) with wheel navigation, playback queue retention and tests through 2,049 tracks.
+- [ ] Group artists and albums across windows and read tags beyond the first sector.
+- [x] Decode 88.2 and 96 kHz stereo FLAC offline and stop before high-rate software starvation. [Compatibility and tests](docs/large-card.md#playback-limits)
+- [ ] Sustain both high-rate recordings in real time on the Nano.
+- [x] [Retest Files → Artists → Albums → Files](docs/large-card.md#hardware-retest) during playback with the original card and a full first window.
+- [ ] Repeat the digital lifecycle on HW 1.0.0. Measure both output channels for transients and residual DC, and measure idle power.
+- [ ] Verify natural EOF, full album playback, additional cards, stack margin and battery cold boot.
+- [ ] On the Nano, verify sustained MP3 playback, USB audio startup and clock drift, SD ejection, and switching back to Live Control on real hosts.
 
 ## Decisions to preserve
 
@@ -133,7 +154,7 @@ While browsing, clicking the active track returns to **Now Playing**. Clicking a
 
 **December 19 FLAC retest.** The first SD track failed after 231 queued frames with I²S underrun 35 and cleanup unconfirmed (163). The revised build services I²S during resampling and decoding, reads SD data in bounded bursts and optimizes the board library for speed. It uses 78,708 bytes before the proof page, leaving 15,500 bytes. The revised Cortex-M3 timing model matched 62,416 frames with a maximum 257.5 µs service gap and 3,800 of 4,096 stack bytes used.
 
-**Hardware playback remains blocked.** The revised primary matched `6d5e125a…` and the secondary remained stock. With headphones and speakers disconnected, the same track reached 31,207 frames (0.65 s) before the PCM ring emptied (41). Minimum TX level was seven words, maximum refill 6,158 µs, codec fault zero and timed shutdown one. Media status 2 also covers a PCM error during refill. It does not isolate an SD fault. The audio lockout remains active. See local `target/deploy/slots-6de88a5j/short-test.log`.
+**96 KiB retest result.** The revised primary matched `6d5e125a…` and the secondary remained stock. With headphones and speakers disconnected, the same track reached 31,207 frames (0.65 s) before the PCM ring emptied (41). Minimum TX level was seven words, maximum refill 6,158 µs, codec fault zero and timed shutdown one. Media status 2 also covers a PCM error during refill. It does not isolate an SD fault. This run triggered audio lockout. See local `target/deploy/slots-6de88a5j/short-test.log`.
 
 **Done when** a cold Nano can find and play a track by folder before a large scan completes, then find the same track by artist and album. Demonstrate volume, browse, skip and Stop under OLED and Live load with zero underruns. Publish the scan timings, control checks and recovery results on hardware. Carry the same library and playback workload into objective 6 endurance tests.
 
@@ -147,12 +168,10 @@ Integrate [battery and power policy](docs/power.md), display timeout, charging b
 
 Preserve the objective 2 and 3 regression checks. Use one audio engine for objectives 4 and 5. Require all six objectives and the outstanding electrical qualification for the proposed first standalone release.
 
-**Next task.** Qualify physical WAV playback, concurrent Live controls, Stop, media errors and the metadata views on the same Home firmware. Measure FLAC block decode time, SD wait time and remaining PCM depth on the failing track. Resolve starvation and confirm sustained playback before a listening test. Keep the working Loader path and defer physical OLED checks until replacement hardware arrives.
+**Next task.** Profile 24-bit FLAC reconstruction and resampling against the 48 kHz output deadline. Retest both original recordings with the starvation guard enabled. Record the [electrical measurements](docs/shutdown-v02.md#hardware-evidence-still-needed) before headphone qualification. Keep the working Loader path and defer OLED checks until replacement hardware arrives.
 
 **DMA qualification in parallel.** Model a bounded DMAC1 memory-to-memory transfer from each PCM block to a disjoint guarded scratch region. Verify master addressing, memory ordering, channel-local masks and acknowledgement, stale completion, timeout and halt. Retain ownership on uncertain halt. Once the [offline gates](docs/dma-audit.md#verification-gates) pass, test both sources on the Nano with TX and analog output off. Recheck live ownership immediately before claiming any channel. Keep polled TX and the current analog limits. A supervised battery cold start remains separate.
 
-**Shutdown status.** The [research spike](docs/cs43131-research.md) found the same missing completion on a dual-CS43131 Echo Mini. The codec driver tracks [timed shutdown](docs/bench.md#experimental-timed-shutdown) separately from confirmed completion. The fallback still needs physical verification across a shutdown and restart.
-
-**Parallel shutdown investigation.** The [sixth run](docs/rail-bench.md#sixth-physical-amplifier-run) still timed out after the clock and startup corrections. Seek [Cirrus guidance](docs/rail-bench.md#question-for-cirrus) on completion with external supplies and continuous mute. In parallel, look for independent clock and supply evidence. Another identical jack capture cannot resolve this. Keep the diagnostic fault latched. The first tone reproduced the timeout after successful unmute and remute. Analyze any saved capture before requesting more bench work. Verify the [2066 inverter candidate](docs/board-evidence.md#owner-photos-and-negative-supply-candidate) from a schematic or fully unpowered continuity map. Determine whether GPIO1.4 switches VIN, EN or a separate isolation device and whether regulated VOUT reaches VCP_FILT−. Check the positive rail, GPIO2.2, RESET and both jack paths against the [electrical criteria](docs/analog-evidence.md). Keep PDN_HP asserted pending verification.
+**Shutdown decision.** Close the [missing completion investigation](docs/cs43131-research.md) for v0.2. Clean timed teardown passes the player policy. Keep strict bench diagnostics and lockouts. Reopen only with new evidence such as a restart failure, electrical anomaly, vendor guidance or erratum. [Lifecycle policy and measurements](docs/shutdown-v02.md)
 
 At every handoff, update the current priority, check off completed work with an evidence link and replace the next task. If a new investigation cannot name the objective and the decision its result would change, defer it.

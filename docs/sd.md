@@ -10,7 +10,11 @@
 
 Preparation samples the active-low GPIO0.11 level after arming a masked rising-edge latch. A high level or latched rising edge permanently invalidates the session, including a remove/reinsert between CPU samples. GPIO0.11 is the sole detect source. This depends on the actual switch, pull and raw interrupt behavior. Very short transitions may fail to reach the synchronizer. The GPIO latch is acknowledged only while establishing a fresh session.
 
-SDMMC0 uses the 24 MHz crystal through CRU CLKSEL7. The CRU divides by three and the controller divides by 20 at identification or two at transfer, giving nominal 400 kHz and 4 MHz. Clock changes use disable, program and re-enable with three clock-only commands. The one-bit bus and default SD signaling are retained for the whole session. Preparation pulses SDMMC0 reset and requests 20 ms off and 20 ms on before identification. A failed setup on an enabled controller removes its power request, asserts the controller reset and gates its card clock. Those actions affect the SD controller and do not confirm socket-rail voltage.
+SDMMC0 uses the 24 MHz crystal through CRU CLKSEL7. Bit 7 selects the crystal and bits 4–0 divide by the field plus one. The controller's CLKDIV divides by twice its value for nonzero settings. The `live-player` build uses CRU divide-by-one and CLKDIV 30 for nominal 400 kHz identification. After CMD13 confirms transfer readiness, CLKDIV 1 gives nominal 12 MHz transfers. Other builds use CRU divide-by-three and CLKDIV 10 or 1 for nominal 400 kHz and 4 MHz. The CRU write mask covers only the SDMMC0 selector and divider fields. No PLL is used.
+
+Clock changes use disable, program and re-enable with three clock-only commands. The one-bit bus and default SD signaling are retained for the whole session. Preparation pulses SDMMC0 reset and requests 20 ms off and 20 ms on before identification. A failed setup on an enabled controller removes its power request, asserts the controller reset and gates its card clock. Those actions affect the SD controller and do not confirm socket-rail voltage.
+
+The 12 MHz setting reduces the wire time of the 512-byte payload from about 1.02 ms to 0.34 ms. The two physical starvation logs both recorded a 3.108 ms maximum sector read. The offline register model checks the clock protocol. The [12 MHz bench run](player-stop.md#sustained-sd-playback-result) recorded a 2.415 ms maximum and sustained playback to the planned Stop. This measures the whole sector read on one card.
 
 ## Protocol and bounds
 

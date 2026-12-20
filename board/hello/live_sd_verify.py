@@ -113,24 +113,36 @@ class SdRegisters:
         self.raw = 0
         self.fifo = deque()
 
+    def card_clock_hz(self):
+        selector = self.regs[CLOCK_SELECT] & MASKED_REGS[CLOCK_SELECT]
+        check(selector in (0x80, 0x82), "expected SDMMC0 to use the crystal at /1 or /3")
+        divider = self.clock_updates[-1][1]
+        return 24_000_000 // ((selector & 0x1F) + 1) // max(1, 2 * divider)
+
     def command(self, value):
         regs = self.regs
         check(not self.fifo and not self.raw, "new SD command with pending FIFO or interrupts")
         if value == CLOCK_UPDATE:
             self.clock_updates.append((regs.get(CLKENA, 0), regs.get(CLKDIV, 0)))
             return
-        check(regs.get(PWREN) == 1 and regs.get(CLKENA) == 1,
+        check(regs.get(PWREN) == 1 and self.clock_updates and self.clock_updates[-1][0] == 1,
               "card command with power or clock off")
         argument = regs[CMDARG]
         index = len(self.commands)
         if index < len(IDENTIFY):
             word, arg, response = IDENTIFY[index]
-            check((value, argument) == (word, arg) and regs.get(CLKDIV) == 10,
+            check((value, argument) == (word, arg) and self.card_clock_hz() == 400_000,
                   f"unexpected SD identification command {value:#x}/{argument:#x} at step {index}")
             self.response = (*response, *(0,) * (4 - len(response)))
         else:
             check(value == READ_SINGLE, f"unexpected SD command {value:#x}; only CMD17 is allowed")
-            check(regs.get(CLKDIV) == 1 and regs.get(BLKSIZ) == regs.get(BYTCNT) == 512,
+            live_player_clock = (regs[CLOCK_SELECT] & MASKED_REGS[CLOCK_SELECT]) == 0x80
+            if index == len(IDENTIFY):
+                div = 30 if live_player_clock else 10
+                check(self.clock_updates == [(0, 0), (0, div), (1, div), (0, div), (0, 1), (1, 1)],
+                      f"unexpected SD clock update sequence {self.clock_updates}")
+            expected_hz = 12_000_000 if live_player_clock else 4_000_000
+            check(self.card_clock_hz() == expected_hz and regs.get(BLKSIZ) == regs.get(BYTCNT) == 512,
                   "CMD17 requires transfer clock and exactly one sector")
             check(argument in self.disk, f"CMD17 outside the fixture at LBA {argument}")
             self.sectors.append(argument)

@@ -5,21 +5,27 @@ pub const BLOCK: usize = 4608;
 // A complete channel prelude with 12 warmup samples and 12 LPC coefficients
 // fits in 80 bytes. Residual decoding checks lookahead between samples.
 const LOOKAHEAD: usize = 80;
-const INPUT_BYTES: usize = 1024;
+// Keep the 37 KiB arena fixed. Retain 31 samples before each channel
+// for FIR windows crossing a frame, plus room to extend the last frame.
+const HALF: usize = 16;
+const HISTORY: usize = 2 * HALF - 1;
+const PLANE: usize = HISTORY + BLOCK + HALF;
+const INPUT_BYTES: usize = 1024 - 8 * (HISTORY + HALF);
 const FRAME_BYTES: u32 = 48 * 1024;
 const STEP_SAMPLES: usize = 32;
 const PREDICT_SAMPLES: usize = 16;
+const FAST_PREDICT_SAMPLES: usize = 48;
 const STEP_INPUT_BYTES: u32 = 48;
 
 #[repr(C)]
 pub struct Workspace {
-    pcm: [[i32; BLOCK]; 2],
+    pcm: [[i32; PLANE]; 2],
     input: [u8; INPUT_BYTES],
 }
 
 impl Workspace {
     pub const ZERO: Self = Self {
-        pcm: [[0; BLOCK]; 2],
+        pcm: [[0; PLANE]; 2],
         input: [0; INPUT_BYTES],
     };
 }
@@ -81,7 +87,7 @@ impl StreamInfo {
         let bits = ((config >> 36) as u32 & 31) + 1;
         (min_block >= 16
             && (min_block..=BLOCK).contains(&max_block)
-            && matches!(rate, 44100 | 48000)
+            && matches!(rate, 44100 | 48000 | 88200 | 96000)
             && (config >> 41) & 7 == 1
             && matches!(bits, 16 | 24))
         .then_some(Self {
@@ -94,11 +100,7 @@ impl StreamInfo {
     }
 
     pub fn output_frames(self) -> u32 {
-        let frames = if self.rate == 44100 {
-            (self.samples * 160).div_ceil(147)
-        } else {
-            self.samples
-        };
+        let frames = (self.samples * 48000).div_ceil(u64::from(self.rate));
         frames.min(u64::from(u32::MAX)) as u32
     }
 }
@@ -299,6 +301,11 @@ impl Decoder {
                     self.samples,
                     self.frame,
                 )?;
+                if self.info.rate > 48000 && self.frame != 0 {
+                    for plane in &mut work.pcm {
+                        plane.copy_within(self.block..self.block + HISTORY, 0);
+                    }
+                }
                 self.block = block;
                 self.mode = mode;
                 self.strategy = Some(variable);
@@ -311,17 +318,12 @@ impl Decoder {
                         0 => self.mode == 9,
                         _ => matches!(self.mode, 8 | 10),
                     });
-                let pcm = &mut work.pcm[self.channel][..self.block];
+                let pcm = &mut work.pcm[self.channel][HISTORY..][..self.block];
                 self.begin_channel(bits_per_sample, pcm, &work.input)?;
             }
             State::Constant | State::Verbatim | State::Predict => {
-                let pcm = &mut work.pcm[self.channel][..self.block];
-                let samples = if self.state == State::Predict {
-                    PREDICT_SAMPLES
-                } else {
-                    STEP_SAMPLES
-                };
-                let end = (self.i + samples).min(self.block);
+                let pcm = &mut work.pcm[self.channel][HISTORY..][..self.block];
+                let end = (self.i + STEP_SAMPLES).min(self.block);
                 // Bound both predictor work (including zero-bit residuals)
                 // and byte-at-a-time CRC work between audio service points.
                 let stop_at = bits.input.at + STEP_INPUT_BYTES as usize;
@@ -337,17 +339,28 @@ impl Decoder {
                         }
                     }
                     _ => {
-                        while self.i < end && bits.input.at < stop_at && bits.lookahead() {
-                            if !self.predictor.sample(&mut bits, pcm, self.i, self.depth)? {
-                                break;
-                            }
-                            self.i += 1;
+                        // Stop at partition boundaries. Only use the scalar
+                        // fallback when the fast path could not consume a code.
+                        let fast_end = (self.i + FAST_PREDICT_SAMPLES).min(self.block);
+                        if self.i == self.predictor.end {
+                            self.predictor.partition(&mut bits)?;
                         }
-                        // Return prefetched whole bytes before checksumming,
-                        // refilling, or reading frame padding.
-                        bits.input.at -= (bits.input.available / 8) as usize;
-                        bits.input.cache >>= bits.input.available & !7;
-                        bits.input.available &= 7;
+                        let next = self
+                            .predictor
+                            .fast_samples(&mut bits, pcm, self.i, fast_end, stop_at, self.depth)?;
+                        if next != self.i {
+                            self.i = next;
+                        } else {
+                            bits.rewind_prefetch();
+                            let slow_end = (self.i + PREDICT_SAMPLES).min(self.predictor.end);
+                            while self.i < slow_end && bits.input.at < stop_at && bits.lookahead() {
+                                if !self.predictor.sample(&mut bits, pcm, self.i, self.depth)? {
+                                    break;
+                                }
+                                self.i += 1;
+                            }
+                        }
+                        bits.rewind_prefetch();
                     }
                 }
                 if self.i == self.block {
@@ -379,7 +392,11 @@ impl Decoder {
                     return Err(Invalid);
                 }
                 self.i = 0;
-                self.state = if self.mode == 1 && self.info.bits == 16 && self.wasted == [0; 2] {
+                self.state = if self.info.rate <= 48000
+                    && self.mode == 1
+                    && self.info.bits == 16
+                    && self.wasted == [0; 2]
+                {
                     // Independent samples already have the PCM16 range.
                     State::Output
                 } else {
@@ -429,8 +446,8 @@ impl Decoder {
         Ok(())
     }
 
-    fn convert(&mut self, pcm: &mut [[i32; BLOCK]; 2]) -> Result<()> {
-        let [left, right] = pcm;
+    fn convert(&mut self, pcm: &mut [[i32; PLANE]; 2]) -> Result<()> {
+        let [left, right] = pcm.each_mut().map(|plane| &mut plane[HISTORY..]);
         let shift = self.info.bits - 16;
         let limit = 1 << (self.info.bits - 1);
         let end = (self.i + STEP_SAMPLES).min(self.block);
@@ -454,6 +471,18 @@ impl Decoder {
         }
         self.i = end;
         if end == self.block {
+            if self.info.rate > 48000 {
+                for plane in pcm {
+                    if self.frame == 1 {
+                        let first = plane[HISTORY];
+                        plane[..HISTORY].fill(first);
+                    }
+                    if self.final_block {
+                        let last = plane[HISTORY + end - 1];
+                        plane[HISTORY + end..][..HALF].fill(last);
+                    }
+                }
+            }
             self.state = State::Output;
         }
         Ok(())
@@ -469,14 +498,43 @@ impl Decoder {
 
     /// Emit little-endian PCM16 at 48 kHz. 44.1 kHz interpolation carries the
     /// fractional phase and the previous sample across FLAC frame boundaries.
+    /// High rates emit at most 16 frames per call to bound FIR work between
+    /// FIFO services. Continue until needs_frame() or finished().
     #[inline(never)]
     pub fn output(&mut self, work: &Workspace, dst: &mut [u8]) -> usize {
         if self.state != State::Output {
             return 0;
         }
-        let [left, right] = &work.pcm;
+        let [left, right] = work.pcm.each_ref().map(|plane| &plane[HISTORY..]);
         let span = self.block as i32 * 160;
-        let frames = if self.info.rate == 48000 {
+        let high = self.info.rate > 48000;
+        let limit = if self.final_block {
+            span
+        } else if high {
+            span - HALF as i32 * 160
+        } else {
+            span - 159
+        };
+        let frames = if high {
+            // Units of 1/160 source sample. Defer windows needing future
+            // input until that frame has also passed CRC and range checks.
+            let step = if self.info.rate == 88200 { 294 } else { 320 };
+            let mut n = 0;
+            for frame in dst.chunks_exact_mut(4).take(16) {
+                if self.phase >= limit {
+                    break;
+                }
+                let pos = (self.phase + HALF as i32 * 160) as usize;
+                write_stereo(
+                    frame,
+                    filtered(&work.pcm[0], pos),
+                    filtered(&work.pcm[1], pos),
+                );
+                self.phase += step;
+                n += 1;
+            }
+            n
+        } else if self.info.rate == 48000 {
             let i = (self.phase / 160) as usize;
             let n = (dst.len() / 4).min(self.block - i);
             for ((&l, &r), frame) in left[i..i + n]
@@ -522,7 +580,7 @@ impl Decoder {
             self.phase = i * 160 + fraction;
             n
         };
-        if self.phase >= span || !self.final_block && self.phase > span - 160 {
+        if self.phase >= limit {
             if self.info.rate == 44100 {
                 self.previous = [left[self.block - 1] as i16, right[self.block - 1] as i16];
             }
@@ -535,6 +593,29 @@ impl Decoder {
         }
         frames * 4
     }
+}
+
+// Sparse symmetric half-band FIR (Blackman-windowed sinc, Fc = Fs/4).
+// Adjacent filtered values interpolate at the exact 88.2 kHz phase.
+// The Q14 absolute coefficient sum stays below 32768 for PCM16 input.
+#[inline(never)]
+fn filtered(plane: &[i32; PLANE], pos: usize) -> i32 {
+    let x = &plane[pos / 160..][..2 * HALF];
+    let dot = |i: usize| {
+        let pair = |k: usize| x[i - k] + x[i + k];
+        let sum = x[i] * 8190 + pair(1) * 5133 - pair(3) * 1506 + pair(5) * 696 - pair(7) * 330
+            + pair(9) * 144
+            - pair(11) * 53
+            + pair(13) * 14
+            - pair(15);
+        (sum + 8192) >> 14
+    };
+    let mut y = dot(HALF - 1);
+    let rem = (pos % 160) as i32;
+    if rem != 0 {
+        y += (dot(HALF) - y) * rem / 160;
+    }
+    y.clamp(-32768, 32767)
 }
 
 #[inline(always)]
@@ -581,8 +662,10 @@ fn header(
     } as usize;
     let rate = match rate_code {
         0 => info.rate,
+        1 => 88200,
         9 => 44100,
         10 => 48000,
+        11 => 96000,
         12 => input.get(8)? * 1000,
         13 => input.get(16)?,
         14 => input.get(16)? * 10,
@@ -672,6 +755,15 @@ struct Bits<'a> {
 }
 
 impl Bits<'_> {
+    // Only count bytes containing consumed bits toward lookahead and CRC.
+    #[inline(always)]
+    fn rewind_prefetch(&mut self) {
+        let input = &mut self.input;
+        input.at -= (input.available / 8) as usize;
+        input.cache >>= input.available & !7;
+        input.available &= 7;
+    }
+
     fn lookahead(&self) -> bool {
         self.input.len - self.input.at >= LOOKAHEAD || self.input.eof
     }
@@ -710,7 +802,8 @@ impl Bits<'_> {
         self.input.crc = crc;
     }
 
-    #[inline(always)]
+    // Share refill code across the many header fields and raw sample paths.
+    #[inline(never)]
     fn get(&mut self, n: u32) -> Result<u32> {
         while self.input.available < n {
             self.input.cache = (self.input.cache << 8) | self.byte()?;
@@ -734,7 +827,6 @@ impl Bits<'_> {
         Ok(((bits << (32 - n)) as i32) >> (32 - n))
     }
 
-    #[inline(always)]
     fn rice(&mut self, k: u32, zeros: &mut u32) -> Result<Option<i32>> {
         let input = &mut self.input;
         if *zeros == 0 {
@@ -819,6 +911,107 @@ fn frame_number(input: &mut Bits<'_>) -> Result<u64> {
 }
 
 impl Predictor {
+    // Decode a bounded run from one Rice partition. Keep the next bit at the
+    // top of the local reservoir so counting unary zeros needs no realignment.
+    // The ordinary sample path handles escapes, long codes and partition starts.
+    #[inline(never)]
+    fn fast_samples(
+        &self,
+        bits: &mut Bits<'_>,
+        pcm: &mut [i32],
+        mut i: usize,
+        end: usize,
+        stop_at: usize,
+        depth: u32,
+    ) -> Result<usize> {
+        let history_len = if self.order > 8 {
+            12
+        } else if self.order > 4 {
+            8
+        } else {
+            4
+        };
+        if i < history_len || self.rice >= 15 || self.zeros != 0 {
+            return Ok(i);
+        }
+        let input = &mut *bits.input;
+        let read_end = stop_at.min(input.readable);
+        let mut bytes = &bits.buf[input.at..read_end];
+        let k = self.rice;
+        let mask = (1 << k) - 1;
+        let end = end.min(self.end);
+        if i >= end {
+            return Ok(i);
+        }
+        let start = i;
+        let mut available = input.available;
+        let mut cache = if available == 0 {
+            0
+        } else {
+            input.cache << (32 - available)
+        };
+        for dst in &mut pcm[start..end] {
+            if available < 16 {
+                let Some((pair, rest)) = bytes.split_first_chunk::<2>() else {
+                    break;
+                };
+                cache |= u32::from(u16::from_be_bytes(*pair)) << (16 - available);
+                bytes = rest;
+                available += 16;
+            }
+            let quotient = cache.leading_zeros();
+            let width = quotient + 1 + k;
+            if width > available {
+                break;
+            }
+            let remainder = (cache >> (32 - width)) & mask;
+            *dst = Bits::unfold((quotient << k) | remainder);
+            i += 1;
+            cache <<= width;
+            available -= width;
+        }
+        input.at = read_end - bytes.len();
+        input.available = available;
+        input.cache = if available == 0 {
+            0
+        } else {
+            cache >> (32 - available)
+        };
+        // Separating Rice expansion and reconstruction lets Thumb keep
+        // the reservoir and the predictor history in registers in turn.
+        let run = &mut pcm[start - history_len..i];
+        match history_len {
+            4 => self.reconstruct::<4>(run, depth)?,
+            8 => self.reconstruct::<8>(run, depth)?,
+            _ => self.reconstruct::<12>(run, depth)?,
+        }
+        Ok(i)
+    }
+
+    #[inline(never)]
+    fn reconstruct<const N: usize>(&self, mut run: &mut [i32], depth: u32) -> Result<()> {
+        let limit = 1i32 << (depth - 1);
+        let coeff = &self.coeff[..N];
+        while run.len() > N {
+            let (history, rest) = run.split_at_mut(N);
+            let residual = rest[0];
+            let taps = history.iter().rev().zip(coeff);
+            let sample = if self.wide {
+                let sum: i64 = taps.map(|(&x, &c)| i64::from(x) * i64::from(c)).sum();
+                i32::try_from((sum >> self.shift) + i64::from(residual)).map_err(|_| Invalid)?
+            } else {
+                let sum: i32 = taps.map(|(&x, &c)| x * c).sum();
+                (sum >> self.shift).wrapping_add(residual)
+            };
+            if sample.wrapping_add(limit) as u32 >= (2 * limit) as u32 {
+                return Err(Invalid);
+            }
+            rest[0] = sample;
+            run = &mut run[1..];
+        }
+        Ok(())
+    }
+
     fn start(input: &mut Bits<'_>, pcm: &mut [i32], kind: u32, depth: u32) -> Result<Self> {
         let order = match kind {
             8..=12 => kind - 8,
@@ -885,6 +1078,19 @@ impl Predictor {
         Ok(())
     }
 
+    #[inline(never)]
+    fn wide_sample(&self, history: &[i32], residual: i32) -> Result<i32> {
+        // The fast window may include older samples with zero coefficients.
+        let prediction = history
+            .iter()
+            .rev()
+            .zip(&self.coeff)
+            .map(|(&s, &c)| i64::from(s) * i64::from(c))
+            .sum::<i64>()
+            >> self.shift;
+        i32::try_from(prediction + i64::from(residual)).map_err(|_| Invalid)
+    }
+
     #[inline(always)]
     fn sample(
         &mut self,
@@ -909,34 +1115,9 @@ impl Predictor {
         let history = pcm[i - self.order..i].iter().rev();
         let limit = 1i32 << (depth - 1);
         let sample = if self.wide {
-            let prediction = history
-                .zip(coeff)
-                .map(|(&s, &c)| i64::from(s) * i64::from(c))
-                .sum::<i64>()
-                >> self.shift;
-            i32::try_from(prediction + i64::from(residual)).map_err(|_| Invalid)?
+            self.wide_sample(&pcm[i - self.order..i], residual)?
         } else {
-            let history = &pcm[i - self.order..i];
-            let mut sum = 0;
-            let mut remaining = history;
-            // A complete group is common. Take fixed-size groups from the
-            // newest samples so LLVM can use straight-line multiply-adds.
-            if let Some((rest, samples)) = remaining.split_last_chunk::<4>() {
-                sum = dot4(samples, self.coeff.first_chunk::<4>().unwrap());
-                remaining = rest;
-                if let Some((rest, samples)) = remaining.split_last_chunk::<4>() {
-                    sum += dot4(samples, self.coeff[4..8].try_into().unwrap());
-                    remaining = rest;
-                    if let Some(samples) = remaining.first_chunk::<4>() {
-                        sum += dot4(samples, self.coeff[8..12].try_into().unwrap());
-                        remaining = &[];
-                    }
-                }
-            }
-            let tail_start = self.order - remaining.len();
-            for (&sample, &tap) in remaining.iter().rev().zip(&coeff[tail_start..]) {
-                sum += sample * tap;
-            }
+            let sum: i32 = history.zip(coeff).map(|(&s, &c)| s * c).sum();
             let prediction = sum >> self.shift;
             prediction.checked_add(residual).ok_or(Invalid)?
         };
@@ -946,9 +1127,4 @@ impl Predictor {
         pcm[i] = sample;
         Ok(true)
     }
-}
-
-#[inline(always)]
-fn dot4(&[a, b, c, d]: &[i32; 4], &[w, x, y, z]: &[i32; 4]) -> i32 {
-    d * w + c * x + b * y + a * z
 }

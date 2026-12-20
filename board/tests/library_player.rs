@@ -760,3 +760,239 @@ fn production_catalog_resumes_after_folder_priority_and_reuses_nested_tracks() {
     assert_eq!(player.progress(), Default::default());
     assert_eq!(player.title(&ui), "");
 }
+
+#[test]
+fn full_catalog_services_audio_through_group_navigation() {
+    use echolab_board::library::Folders;
+
+    let (reads, removed) = (Cell::new(0), Cell::new(false));
+    let mut disk = Disk::new(&reads, &removed);
+    disk.root(31, 1);
+    let mut volume = Fat32::mount(&mut disk).unwrap();
+    let mut player = Folders::EMPTY;
+    let mut ui = Ui::standalone();
+    player.reset(
+        &mut ui,
+        Directory::Loaded {
+            folders: 0,
+            tracks: 0,
+        },
+    );
+    let mut stage = [0; 512];
+    for _ in 0..500 {
+        player.poll(&mut volume, &mut ui, &mut stage).unwrap();
+        if player.progress().complete {
+            break;
+        }
+    }
+    assert_eq!(player.progress().tracks, 32);
+    player.input(&mut ui, Event::Rotate(2));
+    for (event, title) in [
+        (Event::Select, "Compilation"),
+        (Event::Select, "Same Album"),
+        (Event::Select, "Song"),
+        (Event::Back, "Same Album"),
+        (Event::Back, "Compilation"),
+    ] {
+        let mut calls = 0;
+        player.input_serviced(&mut ui, event, &mut || calls += 1);
+        assert_eq!(player.title(&ui), title);
+        assert!(calls >= 32, "only {calls} service calls for {title}");
+        if title == "Song" {
+            // Equal titles must retain all tracks, with service inside the
+            // comparison loop as well as between rows.
+            assert!(player.entry(31).is_some());
+            assert!(calls >= 32 * 31 / 2);
+        }
+    }
+}
+
+#[path = "../src/bin/menu/queue.rs"]
+mod menu_queue;
+
+mod large_card {
+    use super::*;
+    use echolab_board::library::Folders;
+
+    const BASE: u32 = 1024;
+
+    fn populate(disk: &mut Disk<'_>, count: usize, long: bool) {
+        for i in 0..count {
+            let first = BASE + i as u32;
+            let title = format!(
+                "T{i:04}{}",
+                if long { "z".repeat(110) } else { String::new() }
+            );
+            let size = disk.wave(first, 1, &title, "Solo", &format!("A{i:04}"), 1);
+            // Keep the fixture's RIFF lengths unchanged.
+            let bytes = disk.sector(data(first));
+            let at = bytes.windows(10).position(|w| w == b"Same Album").unwrap();
+            bytes[at..at + 10].copy_from_slice(format!("Album {i:04}").as_bytes());
+            let alias = format!("F{i:07}WAV");
+            disk.dir_entry(2, i, alias.as_bytes().try_into().unwrap(), first, size);
+        }
+        let end = 2 + ((count - 1) / 16) as u32;
+        for c in 2..end {
+            disk.link(c, c + 1);
+        }
+        disk.link(end, 0x0fff_ffff);
+    }
+
+    fn open(view: i32) -> (Folders, Ui) {
+        let mut player = Folders::EMPTY;
+        let mut ui = Ui::standalone();
+        player.reset(
+            &mut ui,
+            Directory::Loaded {
+                folders: 0,
+                tracks: 0,
+            },
+        );
+        player.input(&mut ui, Event::Rotate(view));
+        player.input(&mut ui, Event::Select);
+        if view == 0 {
+            player.input(&mut ui, Event::Select);
+        }
+        (player, ui)
+    }
+
+    fn settle(p: &mut Folders, ui: &mut Ui, volume: &mut Fat32<'_, Disk<'_>>, reads: &Cell<u32>) {
+        for _ in 0..20000 {
+            let before = reads.get();
+            p.poll(volume, ui, &mut [0; 512]).unwrap();
+            assert!(reads.get() - before <= 1);
+            if p.progress().complete || p.progress().full {
+                return;
+            }
+        }
+        panic!("catalog stalled");
+    }
+
+    #[test]
+    fn thousands_of_distinct_files_and_groups_survive_record_and_text_boundaries() {
+        let (reads, removed) = (Cell::new(0), Cell::new(false));
+        for (count, long) in [(2049, false), (805, true)] {
+            let mut disk = Disk::new(&reads, &removed);
+            populate(&mut disk, count, long);
+            let mut volume = Fat32::mount(&mut disk).unwrap();
+            for view in 1..=3 {
+                let (mut p, mut ui) = open(view);
+                settle(&mut p, &mut ui, &mut volume, &reads);
+                assert_eq!(p.progress().tracks == 32, !long);
+                for i in 0..count {
+                    if i != 0 {
+                        p.input(&mut ui, Event::Rotate(1));
+                        if p.title(&ui) == "Loading" {
+                            settle(&mut p, &mut ui, &mut volume, &reads);
+                        }
+                    }
+                    match view {
+                        1 => assert_eq!(
+                            p.entry(ui.music_index()).unwrap().first_cluster(),
+                            BASE + i as u32
+                        ),
+                        2 => assert_eq!(p.title(&ui), format!("A{i:04}")),
+                        _ => assert_eq!(p.title(&ui), format!("Album {i:04}")),
+                    }
+                }
+                assert_eq!(
+                    (
+                        p.progress().tracks,
+                        p.progress().skipped,
+                        p.progress().complete
+                    ),
+                    (count, 0, true)
+                );
+                p.input(&mut ui, Event::Rotate(-1));
+                if p.title(&ui) == "Loading" {
+                    settle(&mut p, &mut ui, &mut volume, &reads);
+                }
+                if view == 2 {
+                    p.input(&mut ui, Event::Select);
+                }
+                if view != 1 {
+                    p.input(&mut ui, Event::Select);
+                }
+                assert_eq!(
+                    p.entry(ui.music_index()).unwrap().first_cluster(),
+                    BASE + count as u32 - 2
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn folder_continues_across_cursor_preemption_and_rapid_detents_both_ways() {
+        let (reads, removed) = (Cell::new(0), Cell::new(false));
+        let mut disk = Disk::new(&reads, &removed);
+        populate(&mut disk, 805, false);
+        let mut volume = Fat32::mount(&mut disk).unwrap();
+        let (mut p, mut ui) = open(0);
+        for (movement, expected) in [
+            (0, 0),
+            (7, 7),
+            (1, 8),
+            (-1, 7),
+            (783, 790),
+            (22, 804),
+            (-800, 4),
+        ] {
+            p.input(&mut ui, Event::Rotate(movement));
+            let start = reads.get();
+            for _ in 0..3000 {
+                let before = reads.get();
+                p.poll(&mut volume, &mut ui, &mut [0; 512]).unwrap();
+                assert!(reads.get() - before <= 1);
+            }
+            assert!(reads.get() - start < 1000);
+            assert_eq!(
+                p.entry(ui.music_index()).unwrap().first_cluster(),
+                BASE + expected
+            );
+        }
+    }
+
+    #[test]
+    fn menu_queue_keeps_keys_titles_and_restore_position_while_catalog_moves() {
+        let (reads, removed) = (Cell::new(0), Cell::new(false));
+        let mut disk = Disk::new(&reads, &removed);
+        populate(&mut disk, 100, false);
+        let mut volume = Fat32::mount(&mut disk).unwrap();
+        let (mut p, mut ui) = open(1);
+        settle(&mut p, &mut ui, &mut volume, &reads);
+        p.input(&mut ui, Event::Rotate(35));
+        settle(&mut p, &mut ui, &mut volume, &reads);
+        assert_eq!(p.title(&ui), "T0035");
+        assert_eq!(p.input(&mut ui, Event::Select), Service::Flush);
+        // SAFETY: same all-zero initialization as menu/media.rs.
+        let mut q: menu_queue::Queue = unsafe { core::mem::zeroed() };
+        q.capture(&mut p);
+        p.request.take();
+        p.input(&mut ui, Event::Select);
+        let mut calls = 0;
+        p.input_serviced(&mut ui, Event::Rotate(64), &mut || calls += 1);
+        let pinned = calls;
+        assert!(pinned >= 32);
+        for _ in 0..1000 {
+            let before = reads.get();
+            p.poll_browse(&mut volume, &mut ui, &mut [0; 512], &mut || calls += 1);
+            assert!(reads.get() - before <= 1);
+            if p.progress().complete {
+                break;
+            }
+        }
+        assert!(calls > pinned + 100);
+        assert_eq!(p.title(&ui), "T0099");
+        for i in 0..32 {
+            assert_eq!(q.key(&p, i).0, BASE + 32 + i as u32);
+            assert_eq!(q.title(&p, i), format!("T{:04}", 32 + i));
+        }
+        p.input(&mut ui, Event::Play);
+        p.input(&mut ui, Event::Next);
+        assert_eq!(ui.music_playing_index(), Some(4));
+        p.input(&mut ui, Event::Back);
+        q.restore(&mut p, &mut ui, 4);
+        settle(&mut p, &mut ui, &mut volume, &reads);
+        assert_eq!(p.title(&ui), "T0036");
+    }
+}

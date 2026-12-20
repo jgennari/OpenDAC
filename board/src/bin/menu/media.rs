@@ -157,6 +157,8 @@ struct Track {
     #[cfg(feature = "live-flac")]
     flac_ready: bool,
     #[cfg(feature = "live-player")]
+    flac_started: Option<u32>,
+    #[cfg(feature = "live-player")]
     mp3: Option<echolab_board::mp3::Decoder>,
 }
 struct Media {
@@ -180,9 +182,27 @@ pub struct Slot {
     pub stats: [u32; 8],
     pub recovery: [u8; 11],
     pub running: bool,
+    restore_after_stop: Option<usize>,
     pub start_at: u64,
 }
 impl Slot {
+    #[cfg(feature = "live-player")]
+    pub fn pcm_reserve(&self, out: &mut [u8]) {
+        if let Some(m) = &self.media {
+            let p = m.pcm.borrow();
+            out[..2].copy_from_slice(&((p.len / 4) as u16).to_le_bytes());
+            let minimum = if p.min_reserve == u16::MAX {
+                0
+            } else {
+                p.min_reserve
+            };
+            out[2..4].copy_from_slice(&minimum.to_le_bytes());
+            out[4..8].copy_from_slice(&p.flac_decode_us.to_le_bytes());
+            let sd = m.volume.as_ref().map_or(0, |v| v.device().worst);
+            out[8..12].copy_from_slice(&sd.to_le_bytes());
+        }
+    }
+
     /// Live reads the last published state without advancing the filesystem.
     pub fn index_progress(&self) -> [u32; 5] {
         let Some(m) = self.media.as_ref().filter(|m| m.volume.is_some()) else {
@@ -199,6 +219,11 @@ impl Slot {
     }
 
     pub fn title(&self, ui: &Ui) -> &str {
+        #[cfg(feature = "live-player")]
+        if self.stats[3] == 3 && ui.music_now_playing() && ui.transport() == Some(Transport::Failed)
+        {
+            return "DECODE TOO SLOW";
+        }
         self.media.as_ref().map_or("", |m| {
             if ui.music_now_playing()
                 && let Some(i) = ui.music_playing_index()
@@ -222,7 +247,11 @@ impl Slot {
                 });
                 ui.set_music_active_index(same.then_some(i));
             }
-            match m.player.input(ui, event) {
+            // A single catalog rebuild can compare 496 pairs of labels.
+            // Keep feeding TX inside the sort, including on nested Back.
+            match m.player.input_serviced(ui, event, &mut || {
+                m.pcm.borrow_mut().pump();
+            }) {
                 Service::Remount => self.due = Some(now + 20000),
                 Service::Flush => {
                     if matches!(m.player.request, Some(MusicCommand::Start(_))) {
@@ -233,7 +262,13 @@ impl Slot {
                     } else if ui.music_playing_index().is_none()
                         && let Some(i) = playing
                     {
-                        m.queue.restore(&mut m.player, ui, i);
+                        // Restoring Files can sort the entire index. While TX
+                        // is live, even a full FIFO buys only 16 stereo frames.
+                        if self.running {
+                            self.restore_after_stop = Some(i);
+                        } else {
+                            m.queue.restore(&mut m.player, ui, i);
+                        }
                     }
                 }
                 Service::Idle => {}
@@ -414,7 +449,7 @@ impl Slot {
         Ok(())
     }
     #[inline(never)]
-    pub fn poll(&mut self, ui: &mut Ui, now: u64) -> bool {
+    pub fn poll(&mut self, ui: &mut Ui, now: u64, audio_ready: bool) -> bool {
         if self.due.is_some_and(|t| now >= t) {
             self.due = None;
             if ui.music_open()
@@ -454,6 +489,12 @@ impl Slot {
         if let Some(cmd) = m.player.request.take() {
             match cmd {
                 MusicCommand::Start(i) => {
+                    // Keep the first failure visible through PCM1. A locked
+                    // player cannot consume a new queue, even after remount.
+                    if !audio_ready {
+                        ui.music_status(Transport::Failed);
+                        return true;
+                    }
                     self.stats = [0; 8];
                     m.pcm.borrow_mut().reset(ui.music_volume());
                     let (first, size) = m.queue.key(&m.player, i);
@@ -471,6 +512,8 @@ impl Slot {
                             flac: None,
                             #[cfg(feature = "live-flac")]
                             flac_ready: false,
+                            #[cfg(feature = "live-player")]
+                            flac_started: None,
                             #[cfg(feature = "live-player")]
                             mp3: None,
                         });
@@ -491,7 +534,7 @@ impl Slot {
             return false;
         }
         if ui.music_playing_index().is_some() {
-            return m.player.poll_browse(v, ui);
+            return m.player.poll_browse(v, ui, &mut m.stage, &mut || {});
         }
         self.scan(ui)
     }
@@ -684,6 +727,8 @@ fn fill_flac(
         file,
         flac,
         flac_ready: ready,
+        #[cfg(feature = "live-player")]
+        flac_started,
         offset: filled,
         ..
     } = track;
@@ -727,9 +772,14 @@ fn fill_flac(
     // this foreground function accesses the workspace as a typed object.
     let work = unsafe { &mut *frame };
     pcm.borrow_mut().service_refill()?;
-    // Run bounded decode slices and at most one file poll per visit.
-    // Yield after the file poll when EP0 has work for the outer loop.
-    let mut polled = false;
+    let mut serviced = ticks();
+    #[cfg(feature = "live-player")]
+    if decoder.needs_frame() {
+        flac_started.get_or_insert(serviced);
+    }
+    // Run bounded decode slices and at most two file polls per visit.
+    // Yield after each file poll when EP0 has work for the outer loop.
+    let mut polls = 0;
     for _ in 0..24 {
         if !decoder.needs_frame() {
             break;
@@ -738,11 +788,11 @@ fn fill_flac(
         let mut read_this_step = false;
         decoder
             .step(work, size, |offset, dst| {
-                if polled {
+                if polls == 2 {
                     deferred = true;
                     return Ok(0);
                 }
-                polled = true;
+                polls += 1;
                 read_this_step = true;
                 pcm.borrow_mut()
                     .service_refill()
@@ -757,9 +807,16 @@ fn fill_flac(
                 }
             })
             .map_err(|_| ())?;
-        let mut p = pcm.borrow_mut();
-        p.service_refill()?;
-        if deferred || read_this_step && p.usb.control_pending() {
+        let now = ticks();
+        if read_this_step || serviced.wrapping_sub(now) & 0xffffff >= 24 * 48 {
+            let mut p = pcm.borrow_mut();
+            p.service_refill()?;
+            serviced = now;
+            if read_this_step && p.usb.control_pending() {
+                return Ok(());
+            }
+        }
+        if deferred {
             return Ok(());
         }
     }
@@ -767,14 +824,32 @@ fn fill_flac(
         return Ok(());
     }
     let mut p = pcm.borrow_mut();
-    // Keep the existing sector-sized refill budget, feeding I²S between
-    // short resampling slices even when no SD access is needed.
-    for chunk in stage.chunks_exact_mut(64) {
-        let n = decoder.output(work, chunk);
-        p.publish(&chunk[..n]);
-        p.end = decoder.finished();
-        p.service_refill()?;
-        if n < chunk.len() {
+    #[cfg(feature = "live-player")]
+    if let Some(start) = flac_started.take() {
+        let us = (start.wrapping_sub(ticks()) & 0xffffff) / 48;
+        p.flac_decode_us = p.flac_decode_us.max(us);
+    }
+    // Amortize resampler phase setup over 64 stereo frames. Keep the
+    // 512-byte EP0 yield interval and service TX between output slices.
+    let batches = ((p.capacity() - p.len) / 512).min(4);
+    for _ in 0..batches {
+        let mut remaining = 512;
+        while remaining != 0 {
+            // High-rate output returns bounded slices. Pump between them
+            // without returning to the outer menu loop for every slice.
+            let n = p.produce(remaining.min(256), |dst| decoder.output(work, dst));
+            p.end = decoder.finished();
+            let now = ticks();
+            if serviced.wrapping_sub(now) & 0xffffff >= 24 * 48 {
+                p.service_refill()?;
+                serviced = now;
+            }
+            if n == 0 || p.end || decoder.needs_frame() {
+                return Ok(());
+            }
+            remaining -= n;
+        }
+        if p.usb.control_pending() {
             break;
         }
     }
@@ -842,6 +917,20 @@ impl Slot {
             let p = m.pcm.borrow();
             (p.len, p.end, p.paused, p.capacity())
         };
+        // Stop through the normal fade before a costly high-rate stream
+        // empties the queue. EOF must still drain the final samples.
+        #[cfg(feature = "live-player")]
+        if !end
+            && !paused
+            && len < 1024 * 4
+            && m.track
+                .as_ref()
+                .and_then(|t| t.flac.as_ref())
+                .is_some_and(|decoder| decoder.info.rate > 48000)
+        {
+            self.stats[3] = 3;
+            return false;
+        }
         let control_pending = usb.control_pending();
         let limit = if control_pending { cap / 2 } else { cap - 512 };
         #[cfg(feature = "live-flac")]
@@ -878,15 +967,23 @@ impl Slot {
             // A directory step costs at most one sector read or FAT link. Use
             // the same PCM/EP0 polling service as refill and keep a full reserve.
             core::mem::swap(usb, &mut m.pcm.borrow_mut().usb);
-            *dirty |= m.player.poll_browse(v, ui);
+            // Once running, codec header staging has finished. WAV consumes
+            // its staged bytes in the same fill call. Lend the sector only here.
+            *dirty |= m.player.poll_browse(v, ui, &mut m.stage, &mut || {
+                m.pcm.borrow_mut().pump();
+            });
             core::mem::swap(usb, &mut m.pcm.borrow_mut().usb);
         }
         true
     }
     pub fn finish(&mut self, ui: &mut Ui, failed: bool) {
         self.running = false;
+        let restore = self.restore_after_stop.take();
         if let Some(m) = self.media.as_mut() {
             m.track = None;
+            if let Some(i) = restore {
+                m.queue.restore(&mut m.player, ui, i);
+            }
             if failed || self.stats[3] != 0 {
                 ui.music_status(Transport::Failed);
             } else if !matches!(

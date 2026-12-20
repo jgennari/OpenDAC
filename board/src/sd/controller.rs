@@ -59,6 +59,20 @@ const RETRY_US: u32 = 10_000;
 const POWER_UP_US: u32 = 1_100_000;
 const SETUP_POLLS: u32 = 1_000_000;
 
+// CLKSEL7[7] selects the 24 MHz crystal and [4:0] divides by the field plus one.
+// The upper halfword masks writes to just those fields.
+const OSC_CLOCK_SELECT: u32 = if cfg!(feature = "live-player") {
+    0x009f_0080 // 24 MHz / 1
+} else {
+    0x009f_0082 // 24 MHz / 3
+};
+// CLKDIV divides by twice its value, giving 400 kHz with either source rate.
+const IDENTIFY_DIVIDER: u32 = if cfg!(feature = "live-player") {
+    30
+} else {
+    10
+};
+
 /// Pair with the controller's elapsed-time checks. Poll counts provide a
 /// second bound if the adapter's timer stops advancing.
 pub const NATIVE_LIMITS: Limits = Limits {
@@ -128,8 +142,7 @@ impl<R: Registers> Controller<R> {
 
         self.regs.write32(BUS_GATE, 1 << 27);
         self.regs.write32(CARD_GATE, 1 << 24);
-        // 24 MHz crystal / 3. Neither the PLL nor other CLKSEL7 fields change.
-        self.regs.write32(CLOCK_SELECT, 0x009f_0082);
+        self.regs.write32(CLOCK_SELECT, OSC_CLOCK_SELECT);
         self.powered = true;
 
         let result = self.prepare_powered();
@@ -178,8 +191,7 @@ impl<R: Registers> Controller<R> {
         self.regs.write32(GRF + 0x24, 0x003f_0015);
         self.regs.write32(PWREN, 1);
         self.delay(20_000)?;
-        // 8 MHz / (2 * 10).
-        self.set_clock(10)
+        self.set_clock(IDENTIFY_DIVIDER)
     }
 
     /// Invalidates the session, removes the controller power request and
@@ -412,7 +424,7 @@ impl<R: Registers> Host for Controller<R> {
         if !self.idle_status()? {
             return Err(Error::Timeout(Phase::Idle));
         }
-        // 8 MHz / 2. Keep one-bit, default-speed signaling.
+        // 12 MHz for live-player, 4 MHz otherwise. Keep one-bit, default-speed signaling.
         self.set_clock(1)
     }
 

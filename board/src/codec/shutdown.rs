@@ -155,6 +155,7 @@ impl<I: Io> Shutdown<I> {
         self.wait(PDN_GUARD_US)?;
         self.poll_pdn_done()?;
 
+        self.check(PCM_CONTROL, PCM_MUTE, PCM_MUTE)?;
         self.check(POWER, 0xff, hp_down)?;
         self.progress = Progress::HeadphonesDown;
         self.write_verified(POWER, hp_down | PDN_ASP)?;

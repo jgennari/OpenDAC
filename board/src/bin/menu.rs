@@ -1009,6 +1009,8 @@ mod target {
                     {
                         chunk.copy_from_slice(&value.to_le_bytes());
                     }
+                    #[cfg(feature = "live-player")]
+                    self.menu.tools.slot.pcm_reserve(&mut reply[52..64]);
                     return reply;
                 }
                 #[cfg(feature = "live-menu")]
@@ -1373,7 +1375,7 @@ mod target {
                 {
                     // Avoid blocking EP0 partway through a handshake during
                     // mount or prefill. Bound the delay even on USB disconnect.
-                    dev.menu.dirty |= t.slot.poll(&mut t.ui, dev.menu.now_us);
+                    dev.menu.dirty |= t.slot.poll(&mut t.ui, dev.menu.now_us, t.ready);
                     dev.run_music();
                     media_deadline = dev.menu.now_us + 3000;
                 }

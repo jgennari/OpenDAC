@@ -1,0 +1,220 @@
+//! Full-length, offline Virtual Nano playback. No USB or host audio device.
+use echolab::ui::Event;
+use echolab_sim::nano::Nano;
+use std::{
+    io::Write,
+    process::{Command, Stdio},
+    time::Instant,
+};
+
+const FRAMES: usize = 11_149_440; // Match the length of the physical test track.
+const INPUT: usize = FRAMES * 147 / 160;
+const STEP: u32 = 384_000; // Native simulator tick.
+
+fn source() -> Vec<[i16; 2]> {
+    let mut noise = 44100u32;
+    (0..INPUT)
+        .map(|i| {
+            let t = std::f64::consts::TAU * i as f64 / 44100.;
+            let mut texture = || {
+                noise = noise.wrapping_mul(1664525).wrapping_add(1013904223);
+                let amplitude = 32 + 2 * 400usize.saturating_sub(i % 8192);
+                ((noise >> 16) as f64 / 32768. - 1.) * amplitude as f64
+            };
+            let bass = 4800. * (110. * t + 1.2).sin() + 900. * (220. * t).sin();
+            let chord = 3400. * (261.626 * t + 0.5).sin() + 1800. * (329.628 * t).sin();
+            let lead = 2700. * (391.995 * t + 2.2).sin() + 800. * (783.99 * t).sin();
+            let env = 0.78 + 0.18 * (2.4 * t + 0.7).sin();
+            [
+                (env * (bass + chord + lead / 3.) + texture()).round() as i16,
+                (env * (bass + chord / 3. + lead) + texture()).round() as i16,
+            ]
+        })
+        .collect()
+}
+
+fn encode(pcm: &[[i16; 2]]) -> Vec<u8> {
+    let mut child = Command::new("flac")
+        .args([
+            "--silent",
+            "--force-raw-format",
+            "--endian=little",
+            "--sign=signed",
+            "--channels=2",
+            "--bps=16",
+            "--sample-rate=44100",
+            "--blocksize=4096",
+            "--no-padding",
+            "--no-seektable",
+            "--stdout",
+        ])
+        .arg(format!("--input-size={}", pcm.len() * 4))
+        .arg("-")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("install flac");
+    let mut input = child.stdin.take().unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            for chunk in pcm.chunks(8192) {
+                let bytes: Vec<_> = chunk
+                    .iter()
+                    .flatten()
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect();
+                input.write_all(&bytes).unwrap();
+            }
+        });
+        let result = child.wait_with_output().unwrap();
+        assert!(result.status.success());
+        result.stdout
+    })
+}
+
+// Calculate the expected 48 kHz I²S capture from the original PCM alone.
+fn expected(src: &[[i16; 2]], n: usize) -> [i16; 2] {
+    let (i, r) = (n * 147 / 160, (n * 147 % 160) as i32);
+    let gain = (15 * 32768 / 100) * (n + 1).min(480) as i32 / 480;
+    std::array::from_fn(|c| {
+        let a = src[i][c] as i32;
+        let b = src[(i + 1).min(src.len() - 1)][c] as i32;
+        let sample = a + (b - a) * r / 160;
+        ((sample * gain / 32768) >> 2) as i16
+    })
+}
+
+#[test]
+#[ignore = "requires flac, NANO_RX and a release build"]
+fn sustained_flac() {
+    let rx = std::fs::read(std::env::var_os("NANO_RX").expect("set NANO_RX to a player binary"))
+        .unwrap();
+    let mut nano = Nano::load(&rx).unwrap();
+    let src = source();
+    let file = encode(&src);
+    eprintln!("{} bytes of FLAC, {} input frames", file.len(), src.len());
+    nano.mount(vec![("SUSTAIN.flac".into(), file)]).unwrap();
+    nano.run(16_000_000).unwrap();
+    for _ in 0..3 {
+        nano.input(Event::Select);
+        nano.run(5_000_000).unwrap();
+    }
+    let browser = *nano.frame();
+    nano.drain();
+    nano.input(Event::Play);
+    let start = Instant::now();
+    let first = (0..FRAMES).find(|&i| expected(&src, i) != [0, 0]).unwrap();
+    let mut offset = None;
+    let mut frames = 0;
+    let mut count: usize = 0;
+    let mut restored = 0;
+    for tick in 0..(FRAMES / 768 + 300) {
+        nano.run(STEP).unwrap();
+        let pcm = nano.drain();
+        assert!(pcm.len().is_multiple_of(2));
+        // Empty FIFO intervals produce no samples in the emulator. Verify
+        // cadence separately so even a gap followed by correct PCM fails.
+        if frames > 0 && frames + 768 <= FRAMES {
+            assert_eq!(pcm.len(), 2 * 768, "I²S gap at tick {tick}");
+        }
+        for pair in pcm.chunks_exact(2) {
+            if offset.is_none() && pair != [0, 0] {
+                offset = Some(
+                    count
+                        .checked_sub(first)
+                        .expect("missing silent ramp frames"),
+                );
+                frames = first;
+            }
+            if offset.is_some() && frames < FRAMES {
+                assert_eq!(
+                    pair,
+                    expected(&src, frames),
+                    "mismatch at stereo frame {frames}, tick {tick}"
+                );
+                frames += 1;
+                if frames.is_multiple_of(1_440_000) {
+                    eprintln!("{}s exact, elapsed {:.2?}", frames / 48000, start.elapsed());
+                }
+            }
+            count += 1;
+        }
+        if frames == FRAMES && pcm.is_empty() && *nano.frame() == browser {
+            restored += 1;
+            if restored == 5 {
+                break;
+            }
+        } else {
+            restored = 0;
+        }
+        assert!(tick < 180 || offset.is_some(), "no signal");
+    }
+    assert_eq!(frames, FRAMES);
+    assert_eq!(restored, 5, "missing browser row after EOF");
+    eprintln!(
+        "{frames} exact frames, startup {offset:?}, total {count}, elapsed {:.2?}",
+        start.elapsed()
+    );
+}
+
+/// Use local recordings without committing audio. Check the linked firmware
+/// from a cold boot for each rate, including the SD read and prefill path.
+#[test]
+#[ignore = "requires NANO_RX and 24-bit stereo 88200.flac and 96000.flac under NANO_HIRES"]
+fn local_high_rate_playback() {
+    check_local_flac("NANO_HIRES", false);
+}
+
+#[test]
+#[ignore = "requires NANO_RX and copies made by prepare_nano_flac.py in NANO_COPIES"]
+fn local_prepared_playback() {
+    check_local_flac("NANO_COPIES", true);
+}
+
+fn check_local_flac(folder: &str, prepared: bool) {
+    let image = std::fs::read(std::env::var_os("NANO_RX").expect("set NANO_RX")).unwrap();
+    let dir = std::path::PathBuf::from(std::env::var_os(folder).expect("set recording directory"));
+    let mut failures = vec![];
+    for rate in [88200, 96000] {
+        let data = std::fs::read(dir.join(format!("{rate}.flac"))).unwrap();
+        assert_eq!(&data[..4], b"fLaC");
+        let info = u64::from_be_bytes(data[18..26].try_into().unwrap());
+        assert_eq!(info >> 44, if prepared { 48000 } else { rate });
+        assert_eq!((info >> 41) & 7, 1); // stereo
+        assert_eq!(((info >> 36) & 31) + 1, if prepared { 16 } else { 24 });
+        let mut nano = Nano::load(&image).unwrap();
+        nano.mount(vec![("HIGH.flac".into(), data)]).unwrap();
+        nano.run(16_000_000).unwrap();
+        for _ in 0..3 {
+            nano.input(Event::Select);
+            nano.run(5_000_000).unwrap();
+        }
+        nano.drain();
+        nano.input(Event::Play);
+        let mut active = false;
+        let mut frames = 0;
+        for _ in 0..1500 {
+            nano.run(STEP).unwrap();
+            let pcm = nano.drain();
+            if active {
+                if pcm.len() != 2 * 768 {
+                    break;
+                }
+                frames += 768;
+                if frames == 48000 * 10 {
+                    break;
+                }
+            } else {
+                active = pcm.iter().any(|s| s.unsigned_abs() > 1);
+            }
+        }
+        eprintln!("{rate} Hz: {frames} continuous output frames after first signal");
+        if frames != 48000 * 10 {
+            failures.push(rate);
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "interrupted playback at {failures:?} Hz"
+    );
+}

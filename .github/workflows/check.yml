@@ -70,12 +70,16 @@ jobs:
           sudo apt-get install -y libasound2-dev libudev-dev pkg-config
           ./scripts/live-size.sh
           ./scripts/live-size.sh --menu
+          python -B board/hello/live_lifecycle_verify.py target/live-menu-verify/thumbv7m-none-eabi/release/menu
       - name: Integrated player and USB modes
         if: matrix.suite == 'player'
         run: |
           sudo apt-get update
           sudo apt-get install -y clang llvm libasound2-dev libudev-dev pkg-config
           ./scripts/live-size.sh --player
+          PLAYER_MEMORY_TEST_ELF=target/live-player-verify/thumbv7m-none-eabi/release/menu \
+            PYTHONPATH=scripts python -B -m unittest test_verify_player_memory test_player_probe test_deploy.PlayerPreflight
+          cargo test --release --offline --locked -p echolab-sim --test nano --test nano_endurance -- --ignored
           for track in crc128 crc192; do
             python -B board/hello/live_mp3_verify.py target/live-player-verify/thumbv7m-none-eabi/release/menu --case "$track"
           done

@@ -6,6 +6,75 @@ The separate [Nano FLAC candidate](board-library.md#native-flac-firmware) uses a
 Cortex-M3, but its current metadata-enabled state exceeds the observed
 scratch window even before accounting for the rest of the firmware.
 
+## Linked live-player memory qualification
+
+Build the standalone `menu152-player` ELF and check it with an offline
+Python environment that has pyelftools 0.32. The build below uses the same
+optimization settings as the player build in
+[`live-size.sh`](../scripts/live-size.sh). It writes its build output under
+`/tmp`.
+
+```sh
+export CARGO_TARGET_DIR="$(mktemp -d /tmp/echolab-player-memory.XXXXXX)"
+CARGO_PROFILE_RELEASE_OPT_LEVEL=s CARGO_PROFILE_RELEASE_LTO=true \
+  cargo rustc --offline --locked --release -p echolab-board --bin menu \
+  --features live-player --target thumbv7m-none-eabi \
+  --config 'profile.release.package.echolab.opt-level="z"' \
+  --config 'profile.release.package.echolab-board.opt-level=3' -- -C opt-level=s
+elf="$CARGO_TARGET_DIR/thumbv7m-none-eabi/release/menu"
+py=target/board-venv/bin/python
+"$py" -B scripts/verify-player-memory.py "$elf"
+PLAYER_MEMORY_TEST_ELF="$elf" "$py" -B -m unittest discover \
+  -s scripts -p test_verify_player_memory.py
+```
+
+The [checker](../scripts/verify-player-memory.py) reads the unstripped ELF.
+It verifies the Cortex-M3 loader contract, disjoint allocated sections,
+stack and Reset vectors, linker symbols for runtime RAM, and the final-page
+Thumb entry and checksum used by the boot proof. A failed check exits
+nonzero. The report identifies the input ELF by SHA-256 and gives half-open
+address ranges. Runtime RAM sizes come from the
+[linker](../board/hello.ld) and the
+[player](../board/src/bin/menu/media.rs), since those buffers are
+initialized by the firmware outside the loaded image.
+
+| Region | Range in the checked ELF | Margin or use |
+| --- | --- | --- |
+| Below-stack guard | `[0x03002000, 0x03003000)` | Unmapped in offline replay |
+| Descending stack | `[0x03003000, 0x03004000)` | 4,096 bytes. Scratch starts at the initial SP |
+| Scratch | `[0x03004000, 0x03008000)` | 32,768 bytes to the codec arena |
+| Media and PCM state | Scratch prefix below `0x03006000` | At least 32 bytes between objects by the compile-time assertion |
+| WAV PCM ring | `[0x03006000, 0x03008000)` | 8,192 bytes |
+| FLAC/MP3 frame workspace | `[0x03010000, 0x03019400)` | 37,888 bytes |
+| Compressed PCM ring | `[0x03019400, 0x03021400)` | 32,768 bytes |
+| FAT link cache | `[0x03021400, 0x03021c00)` | 2,048 bytes. The codec partitions fill the arena |
+| Codec page tail | `[0x03021c00, 0x03022000)` | 1,024 bytes of replay page rounding, then 4,040 bytes to recorded stock M33/M60 data |
+| Low RX | `[0x03050000, 0x03074cb8)` | 840 bytes to the high page for this link |
+| High proof page | `[0x03075000, 0x03076000)` | Fills the last 4,096 bytes of RX. The full segment ends 1,764 bytes before the recorded stock M0 code end |
+
+The boot proof writes and clears all of scratch before Media and the WAV
+ring take ownership. The linker places the diagnostic PCM pool in the scratch
+prefix. The live-player path leaves that pool inactive. FLAC and MP3 use the
+same workspace, ring and FAT cache for one selected track at a time. USB
+DAC and File each use `[0x03010000, 0x03010800)` after local playback and
+SD close. These checks validate the bounds of the intended overlays.
+The standalone candidate overwrites stock M0 code and uses part of the
+recorded stock data range for scratch. The guard ranges describe the
+checker and replay layout. Physical protection of those ranges requires
+separate evidence. [Stock memory map](driver-layout.md)
+
+Offline Cortex-M3 replays of the same ELF exercised WAV, FLAC, MP3, USB DAC
+and USB File. Observed stack use was 3,432 bytes for WAV, 3,600 for the
+short FLAC fixture and 3,600 for MP3, leaving 664, 496 and 496 bytes
+respectively. The [direct FLAC output build](player-stop.md#flac-reserve-follow-up) reached 3,600 stack bytes
+at 1,100, 2,100 and 2,700 µs modeled CMD17 data delay with 44.1 kHz FLAC.
+These are workload-specific
+watermarks. Live confirmed the high page and scratch on the first
+152 KiB hardware boot. Remaining hardware checks include battery cold boot,
+exclusive SRAM ownership and physical aliasing, stack high-water during
+real playback and USB transitions, and sustained SD, USB and I²S service
+under device timing.
+
 ## Cortex-M3 memory and library capacity (5C)
 
 These are compiler layouts from the [Thumb link probe](../board/examples/phase5_budget.rs)

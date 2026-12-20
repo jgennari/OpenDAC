@@ -104,7 +104,9 @@ fn playable(entry: Entry) -> bool {
 
 #[derive(Clone, Copy)]
 pub struct FolderPlace {
-    dir: Option<Entry>,
+    // A breadcrumb needs only the cluster and the short alias for path IDs.
+    // Avoid retaining a full long-name buffer at every depth.
+    dir: Option<(u32, fat::ShortName)>,
     page: u16,
     selected: usize,
     list: u32,
@@ -118,11 +120,19 @@ impl FolderPlace {
         list: 0,
     };
 
+    fn directory(self) -> Option<Entry> {
+        self.dir.map(|(first, name)| {
+            let mut entry = Entry::from_directory(first);
+            entry.name = name;
+            entry
+        })
+    }
+
     fn cursor<D: BlockDevice>(
         self,
         volume: &OwnedFat32<D>,
     ) -> Result<DirectoryCursor, fat::Error<D::Error>> {
-        self.dir.map_or_else(
+        self.directory().map_or_else(
             || Ok(volume.root_cursor()),
             |entry| volume.directory_cursor(entry),
         )
@@ -147,7 +157,7 @@ impl FolderPath {
         self.parents[..self.depth]
             .iter()
             .chain(core::iter::once(&self.place))
-            .filter_map(|place| place.dir)
+            .filter_map(|place| place.directory())
             .fold(ROOT, |parent, entry| Source::new(parent, entry).id)
     }
 }
@@ -222,7 +232,7 @@ impl Folder {
             return Ok(false);
         }
         if work.owner != DirectoryOwner::Folder {
-            volume.begin_directory(&mut work.cursor, self.path.place.dir)?;
+            volume.begin_directory(&mut work.cursor, self.path.place.directory())?;
             work.owner = DirectoryOwner::Folder;
             self.skip = usize::from(self.path.place.page) * PAGE_ENTRIES + self.len;
         }
@@ -1054,7 +1064,7 @@ impl Player {
                             path.parents[path.depth] = path.place;
                             path.depth += 1;
                             path.place = FolderPlace {
-                                dir: Some(entry),
+                                dir: Some((entry.first_cluster(), entry.name)),
                                 ..FolderPlace::ROOT
                             };
                             self.folder.path.place.list = self.next_list();

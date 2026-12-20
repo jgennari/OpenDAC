@@ -61,13 +61,20 @@ impl Gain {
         self.elapsed = 0;
     }
 
+    #[inline]
     pub fn apply(&mut self, frame: Frame) -> Frame {
         if self.elapsed < FADE_FRAMES {
-            self.elapsed += 1;
-            self.current = self.initial
-                + (self.target - self.initial) * self.elapsed as i32 / FADE_FRAMES as i32;
+            self.advance();
         }
-        frame.map(|sample| (i32::from(sample) * self.current / GAIN_ONE) as i16)
+        let gain = self.current;
+        frame.map(|sample| (i32::from(sample) * gain / GAIN_ONE) as i16)
+    }
+
+    #[inline(never)]
+    fn advance(&mut self) {
+        self.elapsed += 1;
+        self.current =
+            self.initial + (self.target - self.initial) * self.elapsed as i32 / FADE_FRAMES as i32;
     }
 }
 

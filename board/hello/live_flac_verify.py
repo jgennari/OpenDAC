@@ -398,6 +398,10 @@ def verify_cadence(image, sd_us, stop, cd, *, grouped=False):
     print(f"PCM1: {sent}/{total} frames, minimum {minimum} TX words, "
           f"refill max {refill_us} modeled us, media/codec/PCM errors "
           f"{media_error}/{codec_error}/{pcm_error}, timed shutdown {timed}", flush=True)
+    if grouped:
+        reserve, low, decode, sector = struct.unpack_from("<HHII", pcm, 48)
+        print(f"PCM reserve {reserve} frames, minimum {low}, longest FLAC frame "
+              f"{decode} us, longest SD sector {sector} us", flush=True)
     check(0 < board.max_gap < FIFO_CYCLES and not board.empty_count,
           f"modeled FIFO deadline missed ({FIFO_CYCLES} cycles at full capacity)")
     if not stop:

@@ -97,7 +97,11 @@ impl Audio {
                 }
                 let after = self.master_pins();
                 if before & DAC_WAKE == 0 && after & DAC_WAKE != 0 {
-                    self.dac = Dac::default();
+                    self.dac = Dac {
+                        suppress_done: self.dac.suppress_done,
+                        suppressed: self.dac.suppressed,
+                        ..Dac::default()
+                    };
                 }
                 self.dac
                     .edge(before, after, self.gpio_direction & DAC_WAKE == 0);
@@ -161,6 +165,14 @@ impl Audio {
     }
 
     /// Return interleaved stereo PCM16 captured before codec gain and mute.
+    pub(super) fn suppress_done(&mut self) {
+        self.dac.suppress_done = true;
+    }
+
+    pub(super) fn suppressed(&self) -> u32 {
+        self.dac.suppressed
+    }
+
     pub fn drain(&mut self) -> Vec<i16> {
         std::mem::take(&mut self.pcm)
     }
@@ -197,6 +209,8 @@ struct Dac {
     register: u32,
     values: BTreeMap<u32, u8>,
     power_down_done: bool,
+    suppress_done: bool,
+    suppressed: u32,
 }
 
 impl Dac {
@@ -286,7 +300,11 @@ impl Dac {
             3 => self.register = self.selector,
             _ => {
                 if self.register == DAC_POWER && self.value(DAC_POWER) == 0xa6 && byte == 0xb6 {
-                    self.power_down_done = true;
+                    if self.suppress_done {
+                        self.suppressed = self.suppressed.saturating_add(1);
+                    } else {
+                        self.power_down_done = true;
+                    }
                 }
                 self.values.insert(self.register, byte);
                 self.register = (self.register + 1) & 0xff_ffff;
