@@ -2,38 +2,12 @@
 mod bot;
 
 use super::*;
+use crate::media::Bus;
 use bot::{Action, Command, MEDIUM_ERROR, Sense};
 use echolab_board::{
     fat::BlockDevice,
-    sd::{Controller, Limits, OwnedCard, Registers},
+    sd::{Controller, Limits, OwnedCard},
 };
-
-struct Bus {
-    last: u32,
-    remainder: u32,
-    us: u32,
-}
-
-impl Registers for Bus {
-    fn read32(&mut self, address: u32) -> u32 {
-        // SAFETY: the fixed register map is owned by the foreground SD controller.
-        unsafe { (address as *const u32).read_volatile() }
-    }
-
-    fn write32(&mut self, address: u32, value: u32) {
-        // SAFETY: same exclusive ownership as read32.
-        unsafe { (address as *mut u32).write_volatile(value) };
-    }
-
-    fn now_us(&mut self) -> u32 {
-        let value = self.read32(0xe000_e018);
-        let cycles = (self.last.wrapping_sub(value) & 0xffffff) + self.remainder;
-        self.last = value;
-        self.us = self.us.wrapping_add(cycles / 48);
-        self.remainder = cycles % 48;
-        self.us
-    }
-}
 
 enum State {
     Command,
@@ -61,13 +35,7 @@ pub struct File<'a> {
 
 impl<'a> File<'a> {
     pub fn new(sector: &'a mut [u8; 512]) -> Self {
-        let mut bus = Bus {
-            last: 0,
-            remainder: 0,
-            us: 0,
-        };
-        bus.last = bus.read32(0xe000_e018);
-        let mut host = Controller::new(bus);
+        let mut host = Controller::new(Bus::new(None));
         let card = if host.prepare().is_ok() {
             match OwnedCard::init_owned(
                 host,

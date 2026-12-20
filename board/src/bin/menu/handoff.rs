@@ -1,9 +1,31 @@
-//! One immutable observation after core takeover, before menu peripherals.
-//! Never enable a clock, clear an interrupt or claim a channel here.
+//! Immutable startup observations and explicit standalone qualification commands.
+use core::cell::Cell;
 use echolab::live::Report;
 use echolab_board::core_start::{self, Refusal};
 
+#[path = "handoff/cal_probe.rs"]
+mod cal_probe;
+#[cfg(feature = "live-dma-trial")]
+#[path = "handoff/dma_trial.rs"]
+mod dma_trial;
+
+// Dedicated to the standalone diagnostic. The optional DMA trial pool ends
+// below this span and the CAL marker line is at 0x0300_7fe0.
+const STATE_ADDRESS: usize = 0x0300_7000;
+const STATE_LIMIT: usize = 0x0300_7200;
+const _: () = assert!(STATE_ADDRESS + core::mem::size_of::<State>() <= STATE_LIMIT);
+const _: () = assert!(STATE_ADDRESS.is_multiple_of(core::mem::align_of::<State>()));
+
 pub struct Handoff {
+    state: &'static State,
+}
+
+struct State {
+    probe_used: Cell<bool>,
+    #[cfg(feature = "live-dma-trial")]
+    dma_trial: dma_trial::Trial,
+    #[cfg(feature = "live-dma-trial")]
+    quarantined: Cell<bool>,
     dma: [[u32; 13]; 2],
     irq: [u32; 3],
     cal_clock: [u32; 13],
@@ -41,36 +63,74 @@ impl Handoff {
         // SAFETY: this diagnostic runs on Core A before menu clock or power
         // setup, with interrupts masked and the CRU already accessible above.
         let cal = unsafe { core_start::capture_hardware() };
-        let status = match cal.validate() {
-            Ok(()) => 0,
-            Err(Refusal::PmuOrGrfInaccessible) => 1,
-            Err(Refusal::WrongCore) => 2,
-            Err(Refusal::CoreAlreadyReleased) => 3,
-            Err(Refusal::HighDomainOff) => 4,
-            Err(Refusal::MemoryPathGatedOrReset) => 5,
-            Err(Refusal::ClockProfile) => 6,
-            Err(Refusal::InvalidImage) => 7,
-        };
+        let status = cal.validate().err().map_or(0, refusal_code);
         let mut clock = [0; 13];
         clock[..3].copy_from_slice(&cal.apll);
         clock[3] = cal.mode;
         clock[4] = cal.clock_select;
         clock[5..].copy_from_slice(&cal.gates);
-        let mut state = [0; 9];
-        state[..3].copy_from_slice(&cal.resets);
-        state[3] = u32::from(cal.power.is_some()) | (u32::from(cal.core.is_some()) << 1);
-        state[4] = status;
-        state[5..7].copy_from_slice(&cal.power.unwrap_or_default());
-        state[7..9].copy_from_slice(&cal.core.unwrap_or_default());
+        let mut cal_state_words = [0; 9];
+        cal_state_words[..3].copy_from_slice(&cal.resets);
+        cal_state_words[3] = u32::from(cal.power.is_some()) | (u32::from(cal.core.is_some()) << 1);
+        cal_state_words[4] = status;
+        cal_state_words[5..7].copy_from_slice(&cal.power.unwrap_or_default());
+        cal_state_words[7..9].copy_from_slice(&cal.core.unwrap_or_default());
+        let state = STATE_ADDRESS as *mut State;
+        // SAFETY: startup calls capture once, with interrupts masked. The
+        // standalone linker profile never loads data here. Only this owner,
+        // disjoint from the optional DMA pool and CAL marker, accesses State.
+        unsafe {
+            state.write(State {
+                probe_used: Cell::new(false),
+                #[cfg(feature = "live-dma-trial")]
+                dma_trial: dma_trial::Trial::new(),
+                #[cfg(feature = "live-dma-trial")]
+                quarantined: Cell::new(false),
+                dma: pages,
+                irq,
+                cal_clock: clock,
+                cal_state: cal_state_words,
+            })
+        };
         Self {
-            dma: pages,
-            irq,
-            cal_clock: clock,
-            cal_state: state,
+            state: unsafe { &*state },
         }
     }
 
     pub fn reply(&self, request: &Report) -> Option<Report> {
+        self.state.reply(request)
+    }
+}
+
+impl State {
+    #[inline(never)]
+    fn reply(&self, request: &Report) -> Option<Report> {
+        if request[..2] == [1, 0x15]
+            && request[4..8] == *b"CALB"
+            && request[8..].iter().all(|&b| b == 0)
+        {
+            let mut words = [0; 14];
+            if self.probe_used.replace(true) {
+                words[0] = 16;
+            } else {
+                #[cfg(feature = "live-dma-trial")]
+                if self.dma_trial.attempted() {
+                    words[0] = 17;
+                    return Some(cal_probe::reply(request, words));
+                }
+                words = cal_probe::run();
+                #[cfg(feature = "live-dma-trial")]
+                self.quarantined.set(words[0] == 14 || words[1] >= 2);
+            }
+            return Some(cal_probe::reply(request, words));
+        }
+        #[cfg(feature = "live-dma-trial")]
+        if (request[..2] == [1, 0x16]
+            || (request[..2] == [1, 0x05] && self.dma_trial.quarantined()))
+            && let Some(reply) = self.dma_trial.reply(request, self.quarantined.get())
+        {
+            return Some(reply);
+        }
         let (magic, page): (&[u8; 4], &[u32]) = match (request[0], request[1], request[4]) {
             (1, 0x10, index @ 0..=1) => (b"DMA1", &self.dma[usize::from(index)]),
             (1, 0x10, 2) => (b"DMA1", &self.irq),
@@ -90,5 +150,17 @@ impl Handoff {
             dst.copy_from_slice(&word.to_le_bytes());
         }
         Some(out)
+    }
+}
+
+fn refusal_code(refusal: Refusal) -> u32 {
+    match refusal {
+        Refusal::PmuOrGrfInaccessible => 1,
+        Refusal::WrongCore => 2,
+        Refusal::CoreAlreadyReleased => 3,
+        Refusal::HighDomainOff => 4,
+        Refusal::MemoryPathGatedOrReset => 5,
+        Refusal::ClockProfile => 6,
+        Refusal::InvalidImage => 7,
     }
 }

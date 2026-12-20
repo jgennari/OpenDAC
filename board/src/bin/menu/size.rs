@@ -28,6 +28,10 @@ unsafe extern "C" {
     static mut __scratch: [u32; 4096];
 }
 
+#[cfg(feature = "live-native")]
+include!(concat!(env!("OUT_DIR"), "/live_native_rx.rs"));
+
+#[cfg(not(feature = "live-native"))]
 const PAGE: u32 = if cfg!(feature = "live-player") {
     0x0307_5000
 } else if cfg!(feature = "live-flac") {

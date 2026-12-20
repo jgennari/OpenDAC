@@ -197,6 +197,7 @@ impl<'a, H: Host> OwnedCard<&'a mut H> {
 
 impl<H: Host> OwnedCard<H> {
     /// Takes a prepared host. A failed initialization returns the aborted host.
+    #[inline(never)]
     pub fn init_owned(host: H, limits: Limits) -> Result<Self, (Error, H)> {
         let mut card = Self {
             host,

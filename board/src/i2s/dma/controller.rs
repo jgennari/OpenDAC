@@ -59,6 +59,25 @@ pub(super) struct Controller<'a, R> {
     owned: bool,
     pending: bool,
     clearing: bool,
+    fault_zeros: bool,
+    halt_detail: HaltDetail,
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy)]
+enum HaltDetail {
+    None = 0,
+    NaturalDrain = 1,
+    Suspend = 2,
+    DmaFifo = 3,
+    Channel = 4,
+    Request = 5,
+    Serializer = 6,
+    Clear = 7,
+    I2sFifo = 8,
+    Underrun = 9,
+    Events = 10,
+    DmaConfig = 11,
 }
 
 #[derive(Clone, Copy)]
@@ -101,7 +120,33 @@ impl<'a, R: Registers> Controller<'a, R> {
             owned: false,
             pending: false,
             clearing: false,
+            fault_zeros: false,
+            halt_detail: HaltDetail::None,
         })
+    }
+
+    pub(super) fn halt_detail(&self) -> u32 {
+        self.halt_detail as u32
+    }
+
+    fn blocked(&mut self, detail: HaltDetail) -> bool {
+        self.halt_detail = detail;
+        false
+    }
+
+    pub(super) fn wait_for_natural_drain(&mut self) -> bool {
+        // An interrupted handshake can prevent a suspended transaction from
+        // completing. Let an already-running silent block retire normally.
+        let running = self.pending
+            && self.io.read(CH_EN) & 0x3f == BIT
+            && self.io.read(RAW_ERR) & BIT == 0
+            && self.io.read(CFG) & SUSPEND == 0
+            && self.io.read(DMACR) & REQUEST != 0
+            && self.io.read(XFER) & 7 == 1;
+        if running {
+            self.halt_detail = HaltDetail::NaturalDrain;
+        }
+        running
     }
 
     pub(super) fn submit(&mut self, address: u32) -> Result<(), Error> {
@@ -189,6 +234,60 @@ impl<'a, R: Registers> Controller<'a, R> {
         if !self.owned {
             return true;
         }
+        if !self.retire(halt) {
+            return false;
+        }
+        if self.io.read(CH_EN) & 0x3f != 0 {
+            return self.blocked(HaltDetail::Channel);
+        }
+
+        if self.io.read(DMACR) != self.saved_dmacr {
+            self.io.write(DMACR, self.saved_dmacr);
+            if self.io.read(DMACR) != self.saved_dmacr {
+                return self.blocked(HaltDetail::Request);
+            }
+        }
+        if self.io.read(XFER) & 7 != 0 {
+            self.io.write(XFER, 0);
+            if self.io.read(XFER) & 7 != 0 {
+                return self.blocked(HaltDetail::Serializer);
+            }
+        }
+        if self.io.read(CLR) & 3 != 0 {
+            return self.blocked(HaltDetail::Clear);
+        }
+        if !self.clearing || self.io.read(FIFOLR) & 0x3f00_003f != 0 {
+            self.io.write(CLR, 1);
+            self.clearing = true;
+            if self.io.read(CLR) & 3 != 0 {
+                return self.blocked(HaltDetail::Clear);
+            }
+        }
+        if self.io.read(FIFOLR) & 0x3f00_003f != 0 {
+            return self.blocked(HaltDetail::I2sFifo);
+        }
+        self.io.write(INTCR, self.saved_intcr | TX_UNDERRUN_CLEAR);
+        if self.underrun() {
+            return self.blocked(HaltDetail::Underrun);
+        }
+        self.clear_events();
+        for event in 0..5 {
+            if self.io.read(RAW_TFR + event * 8) & BIT != 0 {
+                return self.blocked(HaltDetail::Events);
+            }
+        }
+        self.io.write(DMA_CFG, self.saved_dma_cfg);
+        if self.io.read(DMA_CFG) & 1 != self.saved_dma_cfg {
+            return self.blocked(HaltDetail::DmaConfig);
+        }
+        self.clearing = false;
+        self.fault_zeros = false;
+        self.owned = false;
+        self.halt_detail = HaltDetail::None;
+        true
+    }
+
+    fn retire(&mut self, halt: Halt) -> bool {
         if self.pending {
             let enabled = self.io.read(CH_EN) & BIT != 0;
             let finished =
@@ -199,7 +298,7 @@ impl<'a, R: Registers> Controller<'a, R> {
                 }
                 let config = self.io.read(CFG);
                 if enabled && config & SUSPEND == 0 {
-                    return false;
+                    return self.blocked(HaltDetail::Suspend);
                 }
                 if config & FIFO_EMPTY == 0 {
                     // During prefill the sink can stop requesting data before
@@ -214,44 +313,50 @@ impl<'a, R: Registers> Controller<'a, R> {
                         // write failed, retry within the same abort deadline.
                         let _ = self.start_tx();
                     }
-                    return false;
+                    return self.blocked(HaltDetail::DmaFifo);
                 }
                 if enabled {
                     self.io.write(CH_EN, WE);
                 }
                 if self.io.read(CH_EN) & BIT != 0 {
-                    return false;
+                    return self.blocked(HaltDetail::Channel);
                 }
             }
             self.release();
         }
+        true
+    }
 
-        if !self.clearing {
-            self.io.write(DMACR, self.saved_dmacr);
-            self.io.write(XFER, 0);
-            if self.io.read(DMACR) & REQUEST != 0 || self.io.read(XFER) & 7 != 0 {
+    pub(super) fn feed_fault_zeros(&mut self) -> bool {
+        if self.io.read(XFER) & 7 != 1 {
+            return false;
+        }
+        if !self.fault_zeros {
+            if !self.owned || !self.retire(Halt::Passive) || self.io.read(CH_EN) & 0x3f != 0 {
                 return false;
             }
-            if self.io.read(CLR) & 1 == 0 {
-                self.io.write(CLR, 1);
+            self.io.write(DMACR, self.saved_dmacr);
+            if self.io.read(DMACR) & REQUEST != 0 {
+                return false;
             }
-            self.clearing = true;
         }
-        if self.io.read(CLR) & 3 != 0 || self.io.read(FIFOLR) & 0x3f != 0 {
+
+        let Ok(words) = self.words() else {
             return false;
+        };
+        for _ in words..FIFO_WORDS {
+            self.io.write(TXDR, 0);
         }
-        self.io.write(INTCR, self.saved_intcr | TX_UNDERRUN_CLEAR);
-        if self.underrun() {
-            return false;
+        if !self.fault_zeros {
+            if !self.words().is_ok_and(|words| words >= 8) {
+                return false;
+            }
+            self.fault_zeros = true;
+            // A transport fault may already have flagged underrun. Clear
+            // once after the first refill and leave later underruns visible.
+            self.io.write(INTCR, self.saved_intcr | TX_UNDERRUN_CLEAR);
         }
-        self.clear_events();
-        self.io.write(DMA_CFG, self.saved_dma_cfg);
-        if self.io.read(DMA_CFG) & 1 != self.saved_dma_cfg {
-            return false;
-        }
-        self.clearing = false;
-        self.owned = false;
-        true
+        !self.underrun()
     }
 
     fn release(&mut self) {

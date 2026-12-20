@@ -32,6 +32,13 @@ use echolab::ui::Ui;
 #[path = "hello/ack.rs"]
 mod ack;
 
+#[cfg(all(target_os = "none", feature = "live-native"))]
+#[path = "menu/native.rs"]
+mod native;
+#[cfg(all(target_os = "none", feature = "live-native"))]
+#[path = "menu/native_output.rs"]
+mod native_output;
+
 #[cfg(all(target_os = "none", not(feature = "legacy-menu")))]
 #[path = "menu/usb.rs"]
 mod usb;
@@ -579,6 +586,32 @@ mod target {
         }
     }
 
+    #[cfg(feature = "live-native")]
+    struct NativePanel<'a> {
+        tools: &'a mut super::tools::Tools,
+        stop: bool,
+        low_writes: u8,
+    }
+
+    #[cfg(feature = "live-native")]
+    impl Registers for NativePanel<'_> {
+        fn read(&mut self, address: u32) -> u32 {
+            PanelPins.read(address)
+        }
+
+        fn write(&mut self, address: u32, value: u32) {
+            PanelPins.write(address, value);
+            // Extend SCL low every other bit without sampling input or SD.
+            if value & (1 << 25) != 0 {
+                self.low_writes += 1;
+                if self.low_writes == 4 {
+                    self.low_writes = 0;
+                    self.tools.slot.native_audio(&self.tools.ui, self.stop);
+                }
+            }
+        }
+    }
+
     impl Registers for Menu {
         fn read(&mut self, address: u32) -> u32 {
             match address {
@@ -890,15 +923,137 @@ mod target {
             self.menu.advance_clock();
         }
 
+        #[cfg(feature = "live-native")]
+        #[inline(never)]
+        fn run_native_music(&mut self) {
+            use echolab_board::panel_bus::Refresh;
+            if self.loader_at_us.is_some() || !self.menu.tools.ready {
+                return;
+            }
+            let t = &mut self.menu.tools;
+            t.stop = false;
+            let before = t.ui.transport();
+            if !t.slot.native_start(&mut t.ui, self.menu.now_us) {
+                self.menu.dirty |= t.ui.transport() != before;
+                return;
+            }
+            let mut panel: Option<Refresh> = None;
+            let mut next_controls = 0;
+            let mut next_refresh = 0;
+            let mut last_tick = self.menu.now_us;
+            #[cfg(feature = "rocker")]
+            let mut phase = 0;
+            while self.menu.tools.slot.native_busy() {
+                let t = &mut self.menu.tools;
+                t.slot
+                    .native_service(&t.ui, t.stop || self.loader_at_us.is_some());
+                if !t.slot.native_busy() {
+                    break;
+                }
+                self.menu.advance_clock();
+                if self.loader_at_us.is_some() && self.menu.tools.slot.native_quarantined() {
+                    self.loader_at_us = None;
+                    self.usb.refuse_loader();
+                }
+                self.poll_usb();
+                self.native_audio();
+                let now = self.menu.now_us;
+                if now >= next_controls {
+                    next_controls = now + 1000;
+                    let pins = Menu::pins();
+                    self.menu.poll_keys(pins, false);
+                    #[cfg(feature = "rocker")]
+                    if pins & 2 == 0 {
+                        sar::music_sample(&mut phase, true);
+                        self.menu.ladder.inhibit();
+                    } else if now >= self.menu.next_sample {
+                        if let Some(raw) = sar::music_sample(&mut phase, false)
+                            && let Some(event) = self.menu.ladder.sample(raw)
+                        {
+                            self.menu.tools.input(event, now);
+                            self.menu.dirty = true;
+                        }
+                        if phase == 0 {
+                            self.menu.next_sample = now + 10000;
+                        }
+                    }
+                    let elapsed = ((now - last_tick) / 1000) as u32;
+                    last_tick += u64::from(elapsed) * 1000;
+                    let t = &mut self.menu.tools;
+                    self.menu.dirty |= t.ui.next_change_ms().is_some_and(|ms| ms <= elapsed);
+                    self.menu.dirty |= t.advance_ms(elapsed);
+                    self.native_audio();
+                }
+                if let Some(transfer) = &mut panel {
+                    let mut pins = NativePanel {
+                        stop: self.menu.tools.stop || self.loader_at_us.is_some(),
+                        tools: &mut self.menu.tools,
+                        low_writes: 0,
+                    };
+                    self.oled_healthy = transfer.step(&mut pins, &self.frame);
+                    if transfer.complete() || !self.oled_healthy {
+                        panel = None;
+                    }
+                } else if self.menu.dirty || now >= next_refresh {
+                    next_refresh = now + 400_000;
+                    let t = &mut self.menu.tools;
+                    let status = t.slot.native_status();
+                    let rate = status[1].max(1);
+                    let millis = |frames: u32| {
+                        // Native rates are 88.2 or 96 kHz. Scale the
+                        // remainder separately to keep this in 32 bits.
+                        (frames / rate) * 1000 + (frames % rate) * 1000 / rate
+                    };
+                    let changed =
+                        t.ui.set_music_progress(millis(status[2]), millis(status[3]));
+                    if changed || self.menu.dirty {
+                        t.slot.native_render(
+                            &t.ui,
+                            &mut self.frame,
+                            t.stop || self.loader_at_us.is_some(),
+                        );
+                        self.revision = self.revision.wrapping_add(1);
+                        self.menu.dirty = false;
+                        if self.oled_healthy {
+                            panel = Some(Refresh::default());
+                        }
+                    }
+                }
+            }
+            if let Some(mut transfer) = panel {
+                self.oled_healthy &= transfer.finish(&mut PanelPins);
+            }
+            #[cfg(feature = "rocker")]
+            sar::music_sample(&mut phase, true);
+            let t = &mut self.menu.tools;
+            t.slot.native_finish(&mut t.ui, self.menu.now_us);
+            self.menu.dirty = true;
+            self.menu.advance_clock();
+        }
+
+        #[cfg(feature = "live-native")]
+        fn native_audio(&mut self) {
+            let t = &mut self.menu.tools;
+            t.slot
+                .native_audio(&t.ui, t.stop || self.loader_at_us.is_some());
+        }
+
         #[cfg(feature = "live-menu")]
         fn check_usb_stop(&mut self) {
             const GOTGCTL: *const u32 = 0x6008_0000usize as *const u32;
             const GINTSTS: *const u32 = 0x6008_0014usize as *const u32;
-            if self.usb.configured() {
+            let check = self.usb.configured();
+            #[cfg(feature = "live-native")]
+            let check = check || (self.usb.running() && self.menu.tools.slot.native_busy());
+            if check {
                 // SAFETY: aligned USB core status registers. USB is running.
                 let (session, irq) = unsafe { (GOTGCTL.read_volatile(), GINTSTS.read_volatile()) };
-                if session & (1 << 19) == 0 || irq & (1 << 12) != 0 {
+                if (self.usb.configured() && session & (1 << 19) == 0) || irq & (1 << 12) != 0 {
                     self.menu.tools.cancel();
+                    #[cfg(feature = "live-native")]
+                    if self.menu.tools.slot.native_busy() {
+                        self.menu.tools.stop = true;
+                    }
                 }
             }
         }
@@ -979,9 +1134,45 @@ mod target {
         ) {
             #[cfg(feature = "live-menu")]
             self.check_usb_stop();
-            self.usb.poll(|request| {
+            #[cfg(feature = "live-native")]
+            let native_active = self.menu.tools.slot.native_busy();
+            #[cfg(feature = "live-native")]
+            let defer_reset = native_active && !self.menu.tools.slot.native_quarantined();
+            let serve = |request: &live::Report| {
                 #[cfg(feature = "live-wide")]
                 if let Some(reply) = self.proof.reply(request) {
+                    return reply;
+                }
+                #[cfg(feature = "live-native")]
+                if request[..2] == [1, 0x14] && request[4..].iter().all(|&b| b == 0) {
+                    let mut reply = *request;
+                    reply[1] = 0x94;
+                    reply[4..8].copy_from_slice(b"NTV1");
+                    for (word, value) in reply[8..]
+                        .chunks_exact_mut(4)
+                        .zip(self.menu.tools.slot.native_status())
+                    {
+                        word.copy_from_slice(&value.to_le_bytes());
+                    }
+                    return reply;
+                }
+                #[cfg(feature = "live-native")]
+                if request[..2] == [1, 0x15]
+                    && matches!(request[4], 0 | 1 | 0xff)
+                    && request[5..].iter().all(|&b| b == 0)
+                {
+                    let t = &mut self.menu.tools;
+                    let mut reply = *request;
+                    reply[1] = 0x95;
+                    reply[4..8].copy_from_slice(b"NTC1");
+                    if request[4] != 0xff {
+                        if t.active || t.slot.running || self.loader_at_us.is_some() {
+                            reply[9] = 1;
+                        } else {
+                            t.slot.native_audible = request[4] == 0;
+                        }
+                    }
+                    reply[8] = u8::from(!t.slot.native_audible);
                     return reply;
                 }
                 #[cfg(feature = "live-menu")]
@@ -1179,6 +1370,13 @@ mod target {
                     live::diagnostic::response(request, diagnostics)
                 {
                     if enter_loader {
+                        #[cfg(feature = "live-native")]
+                        if self.menu.tools.slot.native_quarantined() {
+                            self.loader_at_us = None;
+                            let mut reply = reply;
+                            reply[1] = 0xe5;
+                            return reply;
+                        }
                         // Leave EP0 running so the host can retrieve the acknowledgement.
                         self.loader_at_us.get_or_insert(self.menu.now_us + 200_000);
                         #[cfg(feature = "live-menu")]
@@ -1198,7 +1396,11 @@ mod target {
                     self.inputs = self.inputs.wrapping_add(1);
                 }
                 reply
-            });
+            };
+            #[cfg(feature = "live-native")]
+            self.usb.poll_native(native_active, defer_reset, serve);
+            #[cfg(not(feature = "live-native"))]
+            self.usb.poll(serve);
         }
     }
 
@@ -1376,6 +1578,8 @@ mod target {
                     // Avoid blocking EP0 partway through a handshake during
                     // mount or prefill. Bound the delay even on USB disconnect.
                     dev.menu.dirty |= t.slot.poll(&mut t.ui, dev.menu.now_us, t.ready);
+                    #[cfg(feature = "live-native")]
+                    dev.run_native_music();
                     dev.run_music();
                     media_deadline = dev.menu.now_us + 3000;
                 }

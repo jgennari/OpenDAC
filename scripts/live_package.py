@@ -17,7 +17,7 @@ import nano
 from elftools.common.exceptions import ELFError
 
 
-def package(elf, profile="menu"):
+def package(elf, profile="menu", output_dir=nano.TARGET / "deploy"):
     backup = Path(nano.read(nano.TARGET / "usb/backup-path", 4096).decode().strip())
     nano.require(backup.is_absolute(), "expected absolute backup directory")
     print(nano.reference(nano.read(backup / "slot-0.bin", nano.SLOT)))
@@ -27,8 +27,8 @@ def package(elf, profile="menu"):
     rx = nano.verify(slot, raw, profile)
     nano.require(has_live_descriptors(rx), "missing Live USB identity")
 
-    deploy = nano.TARGET / "deploy"
-    deploy.mkdir(exist_ok=True)
+    deploy = output_dir.absolute()
+    deploy.mkdir(parents=True, exist_ok=True)
     files = ((profile + ".elf", raw), (profile + ".candidate", slot))
     with tempfile.TemporaryDirectory(prefix=".live-package-", dir=deploy) as directory:
         staged = Path(directory)
@@ -44,7 +44,8 @@ def package(elf, profile="menu"):
                 path = deploy / name
                 digest = sha256(path.read_bytes()).hexdigest()
                 nano.require(digest == sha256(data).hexdigest(), f"{path}: SHA-256 mismatch")
-                print(f"{path.relative_to(ROOT)} bytes={len(data)} sha256={digest}")
+                display = path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
+                print(f"{display} bytes={len(data)} sha256={digest}")
         finally:
             os.close(fd)
 
@@ -53,8 +54,9 @@ if __name__ == "__main__":
     try:
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("elf", type=Path)
-        parser.add_argument("--profile", choices=("menu", "menu64", nano.PLAYER_PROFILE), default="menu")
+        parser.add_argument("--profile", choices=("menu", "menu64", *nano.PLAYER_RX_LIMITS), default="menu")
+        parser.add_argument("--output-dir", type=Path, default=nano.TARGET / "deploy")
         args = parser.parse_args()
-        package(args.elf, args.profile)
+        package(args.elf, args.profile, args.output_dir)
     except (OSError, ValueError, ELFError, struct.error) as error:
         raise SystemExit(f"Live packaging failed: {error}") from None

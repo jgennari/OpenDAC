@@ -301,6 +301,206 @@ class PlayerPreflight(unittest.TestCase):
             deploy.assert_not_called()
 
 
+class ChainPreflight(unittest.TestCase):
+    previous_primary = b"\0" * 0x30 + b"EchoLab menu64".ljust(32, b"\0")
+    argv = PlayerPreflight.argv
+
+    def setUp(self):
+        PlayerPreflight.setUp(self)
+        self.baseline = bytes(0x30) + b"EchoLab menu152-player".ljust(32, b"\0")
+        self.updated = self.previous_primary + b"updated"
+        self.native = self.baseline + b"native"
+        self.root = self.args.readbacks
+        self.args.rollback_readbacks = self.root
+        self.args.primary_sha256 = sha256(self.previous_primary).hexdigest()
+        self.args.host_menu = d.TARGET / "host-menu"
+        self.args.host_menu.write_bytes(b"renderer")
+        self.args.host_menu_sha256 = sha256(b"renderer").hexdigest()
+        self.baseline_elf = b"baseline ELF"
+        for attr, name, data in (("BASELINE_SHA", "candidate", self.baseline),
+                                 ("BASELINE_ELF_SHA", "elf", self.baseline_elf)):
+            (d.TARGET / f"{d.BASELINE}.{name}").write_bytes(data)
+            self.enterContext(patch.object(d, attr, sha256(data).hexdigest()))
+        (self.root / "before-0.bin").write_bytes(self.baseline)
+        (self.root / "before-26624.bin").write_bytes(b"stock")
+        self.loader = self.enterContext(patch.object(d, "replay_loader"))
+        self.run = self.enterContext(patch.object(d, "run", return_value=SimpleNamespace(
+            stdout=bytes(512).hex())))
+        self.replay_native = self.enterContext(patch.object(d, "run_native_boot_replay"))
+        self.replay_native.return_value = dict(kind="native", checksum=0x81234567, status=[0] * 14)
+
+    def set_destination(self, candidate, elf):
+        self.args.candidate.write_bytes(candidate)
+        self.args.elf.write_bytes(elf)
+        self.args.candidate_sha256 = sha256(candidate).hexdigest()
+        self.args.elf_sha256 = sha256(elf).hexdigest()
+
+    def save_transition(self, name, before, after, chain, *, legacy=False):
+        folder = d.OUT / name
+        folder.mkdir()
+        source, destination = (sha256(image).hexdigest() for image in (before, after))
+        for phase, image in (("before", before), ("after", after)):
+            (folder / f"{phase}-0.bin").write_bytes(image)
+            (folder / f"{phase}-26624.bin").write_bytes(b"stock")
+        receipt = dict(parent=str(chain["parent"]), source=source,
+                       destination=destination, boot=chain["destination_boot"])
+        if not legacy:
+            receipt.update(parent_chain=chain["source_seal"], artifacts=chain["artifacts"])
+        (folder / "deployment.json").write_text(d.json.dumps(receipt))
+        (d.OUT / "verified-primary").write_text(destination)
+        self.args.readbacks = folder
+        self.args.primary_sha256 = destination
+        return folder
+
+    def test_chained_monitor_update_native_install_and_exact_restore(self):
+        self.set_destination(self.updated, b"updated ELF")
+        *_, chain = d.chain_preflight(self.args, "check-monitor")
+        self.assertEqual(chain["source_boot"], dict(kind="monitor", checksum=d.DMA_HOME))
+        self.assertEqual(chain["destination_boot"],
+                         dict(kind="monitor", checksum=d.frame_checksum(bytes(512))))
+        self.save_transition("slots-updated", self.previous_primary, self.updated, chain)
+        self.set_destination(self.native, b"native ELF")
+        *_, chain = d.chain_preflight(self.args, "check-native-player")
+        self.assertEqual(chain["source_boot"]["checksum"], d.frame_checksum(bytes(512)))
+        self.assertEqual(chain["destination_boot"], self.replay_native.return_value)
+        self.replay_native.assert_called_once()
+        self.save_transition("slots-native", self.updated, self.native, chain)
+        self.set_destination(self.baseline, self.baseline_elf)
+        *_, chain = d.chain_preflight(self.args, "check-restore-native-player")
+        self.assertEqual(chain["source_boot"], self.replay_native.return_value)
+        self.assertEqual(chain["destination_boot"], dict(kind="baseline", checksum=d.PLAYER_HOME[0]))
+        self.replay.assert_called_once()
+        self.assertEqual([call.args[1] for call in self.loader.call_args_list],
+                         [d.DMA_PROFILE, d.PLAYER_PROFILE])
+        self.bench.connect.assert_not_called()
+
+    def test_iterates_native_native_monitor_and_rejects_changed_chain_pins(self):
+        self.set_destination(self.native, b"native ELF")
+        *_, first = d.chain_preflight(self.args, "check-native-player")
+        # The first native install can predate sealed receipts.
+        first_folder = self.save_transition("slots-native", self.previous_primary,
+                                            self.native, first, legacy=True)
+        second_image = self.native + b"updated"
+        self.set_destination(second_image, b"updated native ELF")
+        with self.assertRaisesRegex(ValueError, "requires --source-chain-sha256"):
+            d.chain_preflight(self.args, d.NATIVE_INSTALL)
+        *_, second = d.chain_preflight(self.args, "check-native-player")
+        self.args.source_chain_sha256 = second["source_seal"]
+        *_, install = d.chain_preflight(self.args, d.NATIVE_INSTALL)
+        self.assertEqual(install, second)
+        self.assertEqual(install["source_boot"], first["destination_boot"])
+        second_folder = self.save_transition("slots-native-updated", self.native, second_image, second)
+        self.set_destination(self.updated, b"monitor ELF")
+        with self.assertRaisesRegex(ValueError, "Source chain SHA-256 differs"):
+            d.chain_preflight(self.args, "check-monitor")
+        self.args.source_chain_sha256 = None
+        *_, third = d.chain_preflight(self.args, "check-monitor")
+        self.args.source_chain_sha256 = third["source_seal"]
+        *_, install = d.chain_preflight(self.args, d.MONITOR_INSTALL)
+        self.assertEqual(install, third)
+        self.assertEqual(install["source_boot"]["kind"], "native")
+        self.assertEqual(install["destination_boot"]["kind"], "monitor")
+        self.bench.connect.assert_not_called()
+
+        receipt_path = first_folder / "deployment.json"
+        original = receipt_path.read_text()
+        receipt = d.json.loads(original)
+        receipt["boot"]["checksum"] ^= 1
+        receipt_path.write_text(d.json.dumps(receipt))
+        with self.assertRaisesRegex(ValueError, "parent chain seal differs"):
+            d.chain_preflight(self.args, "check-monitor")
+        receipt_path.write_text(original)
+
+        receipt_path = second_folder / "deployment.json"
+        original = receipt_path.read_text()
+        receipt = d.json.loads(original)
+        receipt["boot"]["checksum"] ^= 1
+        receipt_path.write_text(d.json.dumps(receipt))
+        with self.assertRaisesRegex(ValueError, "Source chain SHA-256 differs"):
+            d.chain_preflight(self.args, "check-monitor")
+        del receipt["parent_chain"]
+        receipt_path.write_text(d.json.dumps(receipt))
+        with self.assertRaisesRegex(ValueError, "unsealed chained install must originate at a monitor"):
+            d.chain_preflight(self.args, "check-monitor")
+
+    def test_restore_preserves_exact_baseline_after_multiple_native_installs(self):
+        for index, before in enumerate((self.previous_primary, self.native)):
+            after = self.native if index == 0 else self.native + b"updated"
+            self.set_destination(after, b"native ELF")
+            *_, chain = d.chain_preflight(self.args, "check-native-player")
+            self.save_transition(f"slots-native-{index}", before, after, chain)
+        self.set_destination(self.baseline, self.baseline_elf)
+        *_, restore = d.chain_preflight(self.args, "check-restore-native-player")
+        self.assertEqual(restore["source_boot"]["kind"], "native")
+        self.assertEqual(restore["destination_boot"]["kind"], "baseline")
+
+    def test_every_rollback_pair_is_required_before_any_replay(self):
+        self.set_destination(self.native, b"native ELF")
+        *_, chain = d.chain_preflight(self.args, "check-native-player")
+        child = self.save_transition("slots-native", self.previous_primary, self.native, chain)
+        self.set_destination(self.baseline, self.baseline_elf)
+        self.verify.reset_mock()
+        for folder in (self.root, child):
+            for phase in ("before", "after"):
+                for slot in (0, 26624):
+                    path = folder / f"{phase}-{slot}.bin"
+                    value = path.read_bytes()
+                    path.write_bytes(b"wrong")
+                    with self.subTest(path=path), self.assertRaises(ValueError):
+                        d.chain_preflight(self.args, "check-restore-native-player")
+                    path.write_bytes(value)
+        self.set_destination(self.baseline, b"other ELF")
+        with self.assertRaisesRegex(ValueError, "exact saved baseline"):
+            d.chain_preflight(self.args, "check-restore-native-player")
+        self.verify.assert_not_called()
+        self.bench.connect.assert_not_called()
+
+    def test_offline_and_live_cli_are_distinct(self):
+        self.set_destination(self.native, b"native ELF")
+        pins = ["--primary-sha256", self.args.primary_sha256,
+                "--rollback-readbacks", str(self.root)]
+        ids = ["--location-id", "0x10", "--registry-id", "30"]
+        with (patch.object(d, "deploy") as deploy, patch.object(d, "current") as current,
+              patch.object(d.fcntl, "flock") as lock):
+            with patch("sys.argv", self.argv("check-native-player") + pins):
+                d.main()
+            deploy.assert_not_called()
+            current.assert_not_called()
+            lock.assert_not_called()
+            for incorrect in (self.argv(d.NATIVE_INSTALL) + pins,
+                              self.argv(d.NATIVE_INSTALL) + ids,
+                              self.argv("check-native-player") + pins + ids):
+                with (patch("sys.argv", incorrect), patch("sys.stderr", io.StringIO()),
+                      self.assertRaises(SystemExit) as error):
+                    d.main()
+                self.assertEqual(error.exception.code, 2)
+            with patch("sys.argv", self.argv(d.NATIVE_INSTALL) + pins + ids):
+                d.main()
+            lock.assert_called_once()
+            self.assertEqual(deploy.call_args.kwargs["expected_live"], ("live", 16, 30))
+            self.assertEqual(deploy.call_args.kwargs["expected_primary"], self.args.primary_sha256)
+            self.assertEqual(deploy.call_args.kwargs["chain"]["parent"], self.root.resolve())
+
+    def test_native_probes_reject_non_digital_and_unconfirmed_cleanup(self):
+        def status(phase, cleanup=0):
+            return d.struct.pack("<4s14I", b"NTV1", phase, *([0] * 8), cleanup, *([0] * 4))
+
+        self.assertEqual(d.decode_native_status(status(0)), [0] * 14)
+        for phase in (4, 5):
+            self.assertEqual(d.decode_native_status(status(phase), allow_finished=True)[0], phase)
+            with self.assertRaises(ValueError):
+                d.decode_native_status(status(phase))
+            with self.assertRaises(ValueError):
+                d.decode_native_status(status(phase, 1), allow_finished=True)
+        for phase in (1, 2, 3, 6, 7):
+            with self.subTest(phase=phase), self.assertRaises(ValueError):
+                d.decode_native_status(status(phase), allow_finished=True)
+        d.verify_digital_only(b"NTC1\x01\x00" + bytes(54))
+        for payload in (b"NTC1\x00\x00", b"NTC1\x01\x01", b"CAL1\x01\x00"):
+            with self.assertRaises(ValueError):
+                d.verify_digital_only(payload + bytes(54))
+
+
 class Deployment(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -529,6 +729,71 @@ class Deployment(unittest.TestCase):
                     self.assertEqual(info["cal"]["validation"], "clock_profile")
                 else:
                     self.assertEqual(info["rx152"], d.SIZE_PROOFS[d.PLAYER_PROFILE])
+
+    def test_monitor_transition_publishes_receipt_only_after_verified_slots(self):
+        live = ("live", 16, 30)
+        loader = ("loader", 16, 31)
+        booted = ("live", 16, 32)
+        source = sha256(self.old).hexdigest()
+        destination = sha256(self.new).hexdigest()
+        usb = ModuleType("usb")
+        usb.util = ModuleType("usb.util")
+        usb.util.dispose_resources = MagicMock()
+        self.flash.io = SimpleNamespace(dev=object())
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp)
+            out = target / "deploy"
+            out.mkdir()
+            record = out / "verified-primary"
+            record.write_text(source)
+            sim = target / "release/echolab-sim"
+            sim.parent.mkdir()
+            sim.touch()
+            sim.chmod(0o700)
+            base = dict(kind="monitor", checksum=d.DMA_HOME)
+            updated = dict(kind="monitor", checksum=0x12345678)
+            parent = out / "prior"
+            chain = dict(parent=parent, rollback=parent, baseline=b"baseline", source_seal="a" * 64,
+                         source_boot=base, destination_boot=updated, artifacts={"elf": "b" * 64})
+            with (redirect_stdout(io.StringIO()),
+                  patch.dict(d.sys.modules, {"usb": usb, "usb.util": usb.util}),
+                  patch.object(d, "TARGET", target), patch.object(d, "OUT", out),
+                  patch.object(d, "current", return_value=live),
+                  patch.object(d, "transition", side_effect=[loader, loader, booted]),
+                  patch.object(d, "require_device"),
+                  patch.object(d, "require_cal_transport"),
+                  patch.object(self.b, "STOCK_SHA", sha256(self.stock).hexdigest()),
+                  patch.object(d, "verify_rollback_chain", return_value=(base, "a" * 64)),
+                  patch.object(d, "check_chain_startup", return_value={}) as startup,
+                  patch.object(d, "capture_cal", return_value={"validation": "eligible"}),
+                  patch.object(d, "run"), patch.object(d, "reset"), patch.object(d.time, "sleep"),
+                  patch.object(self.b, "connect", return_value=(self.flash, 983040))):
+                def install():
+                    d.deploy(self.b, d.MONITOR_INSTALL, self.stock, self.new,
+                             expected_live=live, expected_primary=source,
+                             previous_profile=d.DMA_PROFILE, chain=chain)
+
+                self.flash.disconnect = True
+                with self.assertRaises(OSError):
+                    install()
+                self.assertEqual(record.read_text(), source)
+                self.assertFalse(list(out.glob("slots-*/deployment.json")))
+                self.flash.disconnect = False
+                self.flash.writes.clear()
+                self.flash.old[:] = self.old
+                install()
+            receipt, = out.glob("slots-*/deployment.json")
+            self.assertEqual(d.json.loads(receipt.read_text()),
+                             dict(parent=str(parent), source=source, destination=destination,
+                                  boot=updated, parent_chain="a" * 64,
+                                  artifacts={"elf": "b" * 64}))
+            self.assertEqual(record.read_text().strip(), destination)
+            self.assertEqual((receipt.parent / "before-0.bin").read_bytes(), self.old)
+            self.assertEqual((receipt.parent / "after-0.bin").read_bytes(), self.new)
+            self.assertEqual((receipt.parent / "after-26624.bin").read_bytes(), self.stock)
+            for path in (receipt, *receipt.parent.glob("*.bin")):
+                self.assertEqual(path.stat().st_mode & 0o222, 0)
+            self.assertEqual(startup.call_args.args, (booted, sim, updated))
 
     def test_menu_and_rx_proof_are_not_interchangeable(self):
         for dedicated, checksum in ((True, 0x584C2F94), (True, 0x45936E29), (True, 0x8E651DA6),

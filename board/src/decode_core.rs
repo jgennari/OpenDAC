@@ -9,6 +9,11 @@ use core::{
 pub mod boot;
 #[cfg(any(feature = "live-flac", not(target_arch = "arm")))]
 pub mod flac;
+#[cfg(any(
+    test,
+    all(target_arch = "arm", target_os = "none", feature = "live-flac")
+))]
+pub mod hardware;
 
 pub type Stereo = [i32; 2];
 pub const INPUT_BYTES: usize = 1024;

@@ -4,7 +4,12 @@ use super::ack;
 use core::cell::RefCell;
 use echolab_board::stream::music::Gain;
 pub type Shared = &'static RefCell<Pcm>;
+#[cfg(not(feature = "live-native"))]
 pub const CAP: usize = 8192;
+// Leave room in the proven 16 KiB scratch for the native player and
+// streaming SD state. Compressed fallback still uses its dedicated ring.
+#[cfg(feature = "live-native")]
+pub const CAP: usize = 4096;
 #[cfg(feature = "live-flac")]
 pub const COMPRESSED_CAP: usize = 32768;
 pub struct Pcm {

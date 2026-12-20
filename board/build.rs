@@ -1,5 +1,6 @@
 fn main() {
     let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+    let thumb = std::env::var("TARGET").as_deref() == Ok("thumbv7m-none-eabi");
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_LEGACY_MENU");
     let flac = std::env::var_os("CARGO_FEATURE_LIVE_FLAC").is_some();
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_LIVE_FLAC");
@@ -9,10 +10,18 @@ fn main() {
         build_mp3();
     }
     let live_menu = std::env::var_os("CARGO_FEATURE_LEGACY_MENU").is_none();
-    if live_menu
-        && std::env::var_os("CARGO_FEATURE_LIVE_STOCK").is_some()
-        && std::env::var("TARGET").unwrap() == "thumbv7m-none-eabi"
-    {
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_LIVE_NATIVE");
+    println!("cargo:rerun-if-env-changed=ECHOLAB_NATIVE_RX_KIB");
+    let native_linker = if thumb && std::env::var_os("CARGO_FEATURE_LIVE_NATIVE").is_some() {
+        assert!(
+            live_menu && player,
+            "live-native requires the live-player menu"
+        );
+        Some(native_linker(&dir))
+    } else {
+        None
+    };
+    if live_menu && std::env::var_os("CARGO_FEATURE_LIVE_STOCK").is_some() && thumb {
         // Only the opt-in verification build needs local stock inputs.
         println!("cargo:rerun-if-env-changed=ECHOLAB_STOCK_SLOT");
         println!("cargo:rerun-if-env-changed=PYTHON");
@@ -40,7 +49,7 @@ fn main() {
         ("menu", "hello"),
     ] {
         println!("cargo:rerun-if-changed={script}.ld");
-        if std::env::var("TARGET").unwrap() == "thumbv7m-none-eabi" {
+        if thumb {
             if bin == "card" {
                 println!("cargo:rustc-link-arg-bin=card=--defsym=CARD_PROOF=1");
             }
@@ -57,9 +66,79 @@ fn main() {
                     println!("cargo:rustc-link-arg-bin=menu=--defsym=LIVE_64=1");
                 }
             }
-            println!("cargo:rustc-link-arg-bin={bin}=-T{dir}/{script}.ld");
+            let linker = if bin == "menu" {
+                native_linker.as_deref()
+            } else {
+                None
+            };
+            let default_linker = format!("{dir}/{script}.ld");
+            let linker = linker.unwrap_or(&default_linker);
+            println!("cargo:rustc-link-arg-bin={bin}=-T{linker}");
         }
     }
+}
+
+fn native_linker(dir: &str) -> String {
+    let kib = match std::env::var("ECHOLAB_NATIVE_RX_KIB").as_deref() {
+        Err(std::env::VarError::NotPresent) | Ok("152") => 152,
+        Ok("184") => 184,
+        Ok("192") => 192,
+        _ => panic!("ECHOLAB_NATIVE_RX_KIB must be 152, 184 or 192"),
+    };
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    let page = 0x0305_0000 + (kib - 4) * 1024;
+    std::fs::write(
+        out.join("live_native_rx.rs"),
+        format!(
+            r#"const PAGE: u32 = {page:#010x};
+core::arch::global_asm!(
+    ".global LIVE_NATIVE_PROBE_PAGE",
+    ".set LIVE_NATIVE_PROBE_PAGE, {{page}}",
+    ".global __native_worker_start, __native_worker_end, __native_dma_size, __native_wav_ring_size",
+    ".set __native_worker_start, {{worker_start}}",
+    ".set __native_worker_end, {{worker_end}}",
+    ".set __native_dma_size, {{dma_size}}",
+    ".set __native_wav_ring_size, {{wav_ring_size}}",
+    page = const PAGE,
+    worker_start = const echolab_board::decode_core::hardware::RESERVATION.start,
+    worker_end = const echolab_board::decode_core::hardware::RESERVATION.end,
+    dma_size = const core::mem::size_of::<super::native::Scratch>(),
+    wav_ring_size = const super::pcm::CAP,
+);
+"#
+        ),
+    )
+    .unwrap();
+    println!("cargo:rustc-link-arg-bin=menu=--defsym=LIVE_NATIVE_RX_KIB={kib}");
+    if kib == 152 {
+        return format!("{dir}/hello.ld");
+    }
+
+    // The RKNanoD TRM, table 12-1, places SYSRAM1 at 0x03050000..0x03090000.
+    // These standalone images enter the next 32 KiB bank. Keep 64 KiB above
+    // RX and require a separate package profile for each expanded window.
+    let template = std::fs::read_to_string(format!("{dir}/hello.ld")).unwrap();
+    let limit = "DEFINED(LIVE_PLAYER) ? 152K";
+    let boundary = "0x030766e4, \"player RX exceeds stock M0\"";
+    assert_eq!(
+        template.matches(limit).count(),
+        1,
+        "player RX limit changed"
+    );
+    assert_eq!(
+        template.matches(boundary).count(),
+        1,
+        "stock RX bound changed"
+    );
+    let mut script = template
+        .replace(limit, &format!("DEFINED(LIVE_PLAYER) ? {kib}K"))
+        .replace(boundary, "0x03080000, \"native RX exceeds offline window\"");
+    script.push_str(
+        "\nASSERT(LIVE_NATIVE_PROBE_PAGE == ADDR(.high_page), \"native proof page mismatch\")\n",
+    );
+    let path = out.join("live-native.ld");
+    std::fs::write(&path, script).unwrap();
+    path.into_os_string().into_string().unwrap()
 }
 
 /// Build the Apache-licensed fixed-point decoder for firmware and host replay.

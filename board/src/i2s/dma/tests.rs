@@ -11,9 +11,15 @@ struct Model {
     registers: BTreeMap<u32, u32>,
     writes: Vec<(u32, u32)>,
     may_clear: bool,
+    may_issue_clear: bool,
+    may_clear_underrun: bool,
+    may_clear_dma_error: bool,
     may_disable: bool,
+    may_disable_request: bool,
     may_suspend: bool,
     may_start_tx: bool,
+    may_stop_tx: bool,
+    may_restore_dma: bool,
 }
 
 impl Model {
@@ -22,9 +28,15 @@ impl Model {
             registers: BTreeMap::from([(TXCR, 0x401f), (CKR, 0x0003_3f3f), (DMACR, 0x001f_0007)]),
             writes: Vec::new(),
             may_clear: true,
+            may_issue_clear: true,
+            may_clear_underrun: true,
+            may_clear_dma_error: true,
             may_disable: true,
+            may_disable_request: true,
             may_suspend: true,
             may_start_tx: true,
+            may_stop_tx: true,
+            may_restore_dma: true,
         }
     }
 
@@ -95,30 +107,44 @@ impl Registers for Port<'_> {
                 hw.set(CFG, value | empty);
             }
             XFER if value == 1 && !hw.may_start_tx => {}
+            XFER if value == 0 && !hw.may_stop_tx => {}
+            DMACR if value & REQUEST == 0 && !hw.may_disable_request => {}
             CLEAR_TFR => {
                 let preserved = hw.get(RAW_TFR) & !value;
                 hw.set(RAW_TFR, preserved);
             }
-            r if r == CLEAR_TFR + 4 * 8 => {
+            r if r == CLEAR_TFR + 4 * 8 && hw.may_clear_dma_error => {
                 let preserved = hw.get(RAW_ERR) & !value;
                 hw.set(RAW_ERR, preserved);
             }
+            DMA_CFG if value == 0 && !hw.may_restore_dma => {}
             CLR => {
                 assert_eq!(hw.get(CH_EN), 0);
                 assert_eq!(hw.get(XFER), 0);
                 assert_eq!(hw.get(DMACR) & REQUEST, 0);
-                if hw.may_clear {
-                    hw.set(FIFOLR, 0);
-                    hw.set(CLR, 0);
-                } else {
-                    hw.set(CLR, value);
+                if hw.may_issue_clear {
+                    if hw.may_clear {
+                        hw.set(FIFOLR, 0);
+                        hw.set(CLR, 0);
+                    } else {
+                        hw.set(CLR, value);
+                    }
                 }
             }
             INTCR => {
-                if value & 4 != 0 {
+                if value & 4 != 0 && hw.may_clear_underrun {
                     hw.set(INTSR, 0);
                 }
                 hw.set(INTCR, value & !4);
+            }
+            TXDR => {
+                assert_eq!(value, 0);
+                assert_eq!(hw.get(CH_EN), 0);
+                assert_eq!(hw.get(DMACR) & REQUEST, 0);
+                assert_eq!(hw.get(XFER), 1);
+                let words = hw.get(FIFOLR);
+                assert!(words < 32);
+                hw.set(FIFOLR, words + 1);
             }
             _ => hw.set(register, value),
         }
@@ -273,6 +299,154 @@ fn attach<'a, 'hw>(
 ) -> Playback<'a, Port<'hw>, impl FnMut() -> u32 + 'a> {
     let [a, b] = Box::leak(Box::new([[[0; 2]; BLOCK_FRAMES]; 2]));
     Playback::attach_at(port, || clock.get(), rate, [a, b], [FIRST, SECOND]).unwrap()
+}
+
+#[test]
+fn isolated_abort_after_underflow_gives_silence_time_to_complete_without_suspend() {
+    for rate in [Rate::Hz88200, Rate::Hz96000] {
+        for explicit_silence in [false, true] {
+            let hw = RefCell::new(Model::new());
+            let mut port = Port(&hw);
+            let start = u32::MAX - 100;
+            let clock = Cell::new(start);
+            let mut playback = attach(&mut port, &clock, rate);
+            playback.start();
+            playback.enqueue_pcm24(&[[1, 2]]);
+            assert_eq!(playback.service_latched(), Ok(Progress::Submitted));
+            hw.borrow_mut().set(FIFOLR, 16);
+            assert_eq!(playback.service_latched(), Ok(Progress::Pending));
+            if explicit_silence {
+                assert_eq!(playback.enqueue_silence(), BLOCK_FRAMES);
+            }
+            hw.borrow_mut().complete_block();
+            let progress = if explicit_silence {
+                Progress::Submitted
+            } else {
+                Progress::Underflow
+            };
+            assert_eq!(playback.service_latched(), Ok(progress));
+            playback.enqueue_pcm24(&[[3, 4]]);
+            let writes = hw.borrow().writes.len();
+            assert_eq!(playback.abort(), Ok(false));
+            assert_eq!(playback.halt_detail(), 1);
+            assert_eq!(playback.service_latched(), Ok(Progress::Idle));
+            assert_eq!(playback.refill_slots(|_| panic!("abort closes queue")), 0);
+            clock.set(start.wrapping_add(rate.block_us()));
+            assert_eq!(playback.abort(), Ok(false));
+            assert_eq!(hw.borrow().writes.len(), writes);
+            assert_eq!(hw.borrow().get(CH_EN), BIT);
+            // Natural completion proves the last write without needing the
+            // channel FIFO status on a disabled channel.
+            hw.borrow_mut().complete_block();
+            hw.borrow_mut().set(INTSR, 2);
+            assert_eq!(playback.abort(), Ok(true));
+            assert_eq!(playback.halt_detail(), 0);
+            assert_eq!(playback.counters().frames, 1);
+            assert_eq!(hw.borrow().submissions(), [FIRST, SECOND]);
+            assert_eq!(hw.borrow().get(INTSR), 0);
+            assert_eq!(hw.borrow().get(XFER), 0);
+            assert_eq!(hw.borrow().get(DMA_CFG), 0);
+        }
+    }
+}
+
+#[test]
+fn silent_abort_drains_with_suspend_after_natural_deadline_then_quarantines() {
+    let hw = RefCell::new(Model::new());
+    let mut port = Port(&hw);
+    let clock = Cell::new(0);
+    let rate = Rate::Hz96000;
+    let mut playback = attach(&mut port, &clock, rate);
+    playback.start();
+    playback.enqueue_silence();
+    assert_eq!(playback.service_latched(), Ok(Progress::Submitted));
+    hw.borrow_mut().set(FIFOLR, 16);
+    assert_eq!(playback.service_latched(), Ok(Progress::Pending));
+    assert_eq!(playback.abort(), Ok(false));
+    assert_eq!(playback.halt_detail(), 1);
+    clock.set(rate.block_us() + CLEANUP_US);
+    assert_eq!(playback.abort(), Ok(false));
+    assert_eq!(playback.halt_detail(), 3);
+    assert_eq!(hw.borrow().get(CFG) & SUSPEND, SUSPEND);
+    clock.set(rate.block_us() + 2 * CLEANUP_US);
+    assert_eq!(playback.abort(), Err(Error::Halt));
+    assert_eq!(playback.halt_detail(), 3);
+    assert_eq!(hw.borrow().get(XFER), 1);
+    assert_eq!(hw.borrow().get(DMACR) & REQUEST, REQUEST);
+    assert_eq!(hw.borrow().get(CH_EN), BIT);
+    assert!(playback.active.is_some());
+    assert!(!playback.start());
+    hw.borrow_mut().drain_prefill();
+    assert_eq!(playback.abort(), Ok(true));
+    assert_eq!(playback.halt_detail(), 0);
+}
+
+#[test]
+fn abort_retries_unacknowledged_writes_and_exposes_the_blocked_gate() {
+    let hw = RefCell::new(Model::new());
+    let mut port = Port(&hw);
+    let clock = Cell::new(0);
+    let mut playback = attach(&mut port, &clock, Rate::Hz96000);
+    playback.start();
+    playback.enqueue_pcm24(&[[1, 2]]);
+    assert_eq!(playback.service_latched(), Ok(Progress::Submitted));
+    {
+        let mut hw = hw.borrow_mut();
+        hw.set(FIFOLR, 16);
+        let cfg = hw.get(CFG);
+        hw.set(CFG, cfg | FIFO_EMPTY);
+        hw.may_suspend = false;
+        hw.may_disable = false;
+        hw.may_disable_request = false;
+        hw.may_stop_tx = false;
+        hw.may_issue_clear = false;
+        hw.may_clear_underrun = false;
+        hw.may_clear_dma_error = false;
+        hw.may_restore_dma = false;
+    }
+    assert_eq!(playback.service_latched(), Ok(Progress::Pending));
+    assert_eq!(playback.abort(), Ok(false));
+    assert_eq!(playback.halt_detail(), 2);
+    hw.borrow_mut().may_suspend = true;
+    assert_eq!(playback.abort(), Ok(false));
+    assert_eq!(playback.halt_detail(), 4);
+    hw.borrow_mut().may_disable = true;
+    assert_eq!(playback.abort(), Ok(false));
+    assert_eq!(playback.halt_detail(), 5);
+    assert_eq!(hw.borrow().get(XFER), 1);
+    hw.borrow_mut().may_disable_request = true;
+    assert_eq!(playback.abort(), Ok(false));
+    assert_eq!(playback.halt_detail(), 6);
+    hw.borrow_mut().may_stop_tx = true;
+    assert_eq!(playback.abort(), Ok(false));
+    assert_eq!(playback.halt_detail(), 8);
+    assert_eq!(hw.borrow().get(CLR), 0);
+    {
+        let mut hw = hw.borrow_mut();
+        hw.may_issue_clear = true;
+        hw.may_clear = false;
+    }
+    assert_eq!(playback.abort(), Ok(false));
+    assert_eq!(playback.halt_detail(), 7);
+    {
+        let mut hw = hw.borrow_mut();
+        hw.set(CLR, 0);
+        hw.set(FIFOLR, 0);
+        hw.set(INTSR, 2);
+        hw.set(RAW_ERR, BIT | 1);
+    }
+    assert_eq!(playback.abort(), Ok(false));
+    assert_eq!(playback.halt_detail(), 9);
+    hw.borrow_mut().may_clear_underrun = true;
+    assert_eq!(playback.abort(), Ok(false));
+    assert_eq!(playback.halt_detail(), 10);
+    hw.borrow_mut().may_clear_dma_error = true;
+    assert_eq!(playback.abort(), Ok(false));
+    assert_eq!(playback.halt_detail(), 11);
+    assert_eq!(hw.borrow().get(RAW_ERR), 1);
+    hw.borrow_mut().may_restore_dma = true;
+    assert_eq!(playback.abort(), Ok(true));
+    assert_eq!(playback.halt_detail(), 0);
 }
 
 #[test]
@@ -497,6 +671,98 @@ fn preload_timeout_and_serializer_underrun_latch_faults() {
         assert_eq!(playback.service(), Err(expected));
         assert_eq!(playback.state(), State::Fault);
     }
+}
+
+#[test]
+fn native_fault_latches_before_any_transport_cleanup() {
+    for rate in [Rate::Hz88200, Rate::Hz96000] {
+        for error in [Error::Dma, Error::Underrun, Error::Deadline] {
+            let hw = RefCell::new(Model::new());
+            let mut port = Port(&hw);
+            let clock = Cell::new(0);
+            let mut playback = attach(&mut port, &clock, rate);
+            playback.start();
+            playback.enqueue_pcm24(&[[1, 2]]);
+            assert_eq!(playback.service_latched(), Ok(Progress::Submitted));
+            hw.borrow_mut().set(FIFOLR, 16);
+            assert_eq!(playback.service_latched(), Ok(Progress::Pending));
+            match error {
+                Error::Dma => hw.borrow_mut().set(RAW_ERR, BIT),
+                Error::Underrun => hw.borrow_mut().set(INTSR, 2),
+                Error::Deadline => clock.set(rate.block_us() + CLEANUP_US),
+                _ => unreachable!(),
+            }
+            let writes = hw.borrow().writes.len();
+            assert_eq!(playback.service_latched(), Err(error));
+            assert_eq!(playback.state(), State::Fault);
+            assert_eq!(playback.service_latched(), Ok(Progress::Idle));
+            assert_eq!(playback.refill_slots(|_| panic!("latched")), 0);
+            drop(playback);
+            let hw = hw.borrow();
+            assert_eq!(hw.writes.len(), writes);
+            assert_eq!(hw.get(XFER), 1);
+            assert_eq!(hw.get(CH_EN), BIT);
+        }
+    }
+}
+
+#[test]
+fn native_fault_feeds_zeros_only_after_verified_dma_retirement() {
+    let hw = RefCell::new(Model::new());
+    let mut port = Port(&hw);
+    let clock = Cell::new(0);
+    let mut playback = attach(&mut port, &clock, Rate::Hz96000);
+    playback.start();
+    playback.enqueue_pcm24(&[[1, 2]]);
+    assert_eq!(playback.service_latched(), Ok(Progress::Submitted));
+    hw.borrow_mut().set(FIFOLR, 16);
+    assert_eq!(playback.service_latched(), Ok(Progress::Pending));
+    hw.borrow_mut().set(INTSR, 2);
+    assert_eq!(playback.service_latched(), Err(Error::Underrun));
+    assert!(!playback.service_fault_silence());
+    hw.borrow_mut().drain_prefill();
+    hw.borrow_mut().may_disable = false;
+    assert!(!playback.service_fault_silence());
+    assert_eq!(hw.borrow().get(FIFOLR), 16);
+    assert_eq!(hw.borrow().get(INTSR), 2);
+
+    {
+        let mut hw = hw.borrow_mut();
+        hw.may_disable = true;
+        hw.may_disable_request = false;
+    }
+    assert!(!playback.service_fault_silence());
+    assert_eq!(hw.borrow().get(CH_EN), 0);
+    assert_eq!(hw.borrow().get(FIFOLR), 16);
+
+    hw.borrow_mut().may_disable_request = true;
+    assert!(playback.service_fault_silence());
+    assert_eq!(hw.borrow().get(FIFOLR), 32);
+    assert_eq!(hw.borrow().get(INTSR), 0);
+    assert_eq!(hw.borrow().get(XFER), 1);
+    hw.borrow_mut().set(FIFOLR, 0);
+    hw.borrow_mut().set(INTSR, 2);
+    assert!(!playback.service_fault_silence());
+    assert_eq!(hw.borrow().get(FIFOLR), 32);
+    assert_eq!(hw.borrow().get(INTSR), 2);
+    assert!(!hw.borrow().writes.contains(&(XFER, 0)));
+    assert_eq!(playback.abort(), Ok(true));
+    assert_eq!(hw.borrow().get(XFER), 0);
+}
+
+#[test]
+fn native_fault_during_prefill_never_starts_tx_for_silence() {
+    let hw = RefCell::new(Model::new());
+    let mut port = Port(&hw);
+    let clock = Cell::new(0);
+    let mut playback = attach(&mut port, &clock, Rate::Hz88200);
+    playback.start();
+    playback.enqueue_pcm24(&[[1, 2]]);
+    assert_eq!(playback.service_latched(), Ok(Progress::Submitted));
+    hw.borrow_mut().set(RAW_ERR, BIT);
+    assert_eq!(playback.service_latched(), Err(Error::Dma));
+    assert!(!playback.service_fault_silence());
+    assert!(!hw.borrow().writes.contains(&(XFER, 1)));
 }
 
 #[test]

@@ -23,8 +23,13 @@ FACTORY = "20e597ab1d62c50039f6977c7a7ee7aa4e1e2f7a576cba181810cbffbfbf3a45"
 BASE = 0x03050000
 SP = 0x03004000
 PLAYER_PROFILE = "menu152-player"
+NATIVE_RX_LIMITS = {
+    "menu184-native": 184 * 1024,
+    "menu192-native": 192 * 1024,
+}
+PLAYER_RX_LIMITS = {PLAYER_PROFILE: 152 * 1024, **NATIVE_RX_LIMITS}
 PROFILES = (
-    "hello", "menu", "menu64", "menu96-flac", PLAYER_PROFILE,
+    "hello", "menu", "menu64", "menu96-flac", *PLAYER_RX_LIMITS,
     "rocker", "probe", "pcm", "snapshot", "ack", "wake",
     "dacid", "dacstate", "dacmute", "loadtone", "txproof", "rxproof",
 )
@@ -32,12 +37,12 @@ LIMIT = 0x4000
 MENU_LIMIT = 0x8000
 MENU64_LIMIT = 0x10000
 MENU96_FLAC_LIMIT = 0x18000
-MENU152_PLAYER_LIMIT = 152 * 1024
+MENU152_PLAYER_LIMIT = PLAYER_RX_LIMITS[PLAYER_PROFILE]
 MENU_LIMITS = {
     "menu": MENU_LIMIT,
     "menu64": MENU64_LIMIT,
     "menu96-flac": MENU96_FLAC_LIMIT,
-    PLAYER_PROFILE: MENU152_PLAYER_LIMIT,
+    **PLAYER_RX_LIMITS,
 }
 TABLE = 0x200
 CODE = 0x400
@@ -96,12 +101,22 @@ def elf_rx(raw, profile="hello"):
         start <= pointer - 1 <= start + text["sh_size"] - 2
         for pointer in VECTORS.unpack_from(rx)[1:] if pointer
     ), "vector outside .text")
-    if profile == PLAYER_PROFILE:
+    if profile in PLAYER_RX_LIMITS:
         high = elf.get_section_by_name(".high_page")
-        require(size == MENU152_PLAYER_LIMIT and high is not None
-                and high["sh_addr"] == BASE + size - 4096 and high["sh_size"] == 4096
+        page = BASE + PLAYER_RX_LIMITS[profile] - 4096
+        require(size == PLAYER_RX_LIMITS[profile] and high is not None
+                and high["sh_addr"] == page and high["sh_size"] == 4096
                 and high["sh_flags"] == 6 and segment.section_in_segment(high),
-                "expected player high page at 0x03075000")
+                f"expected player high page at {page:#010x}")
+        if profile in NATIVE_RX_LIMITS:
+            symtab = elf.get_section_by_name(".symtab")
+            require(symtab is not None and symtab["sh_type"] == "SHT_SYMTAB",
+                    "expected native RX linker symbols")
+            for name, value in (("LIVE_NATIVE_RX_KIB", size // 1024),
+                                ("LIVE_NATIVE_PROBE_PAGE", page)):
+                matches = symtab.get_symbol_by_name(name) or []
+                require(len(matches) == 1 and matches[0]["st_shndx"] == "SHN_ABS"
+                        and matches[0]["st_value"] == value, f"expected matching {name}")
 
     attrs = elf.get_section_by_name(".ARM.attributes")
     require(attrs is not None, "missing ARM attributes")

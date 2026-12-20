@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -31,6 +32,17 @@ DMA_INSTALL = "install-dma64"
 PLAYER_RESTORE = "restore-player"
 PLAYER_RESTORE_CHECK = "check-restore-player"
 DIAGNOSTIC_MODES = (DMA_CHECK, DMA_INSTALL, PLAYER_RESTORE, PLAYER_RESTORE_CHECK)
+MONITOR_INSTALL = "install-monitor"
+NATIVE_INSTALL = "install-native-player"
+NATIVE_RESTORE = "restore-native-player"
+CHAIN_MODES = {
+    MONITOR_INSTALL: MONITOR_INSTALL, "check-monitor": MONITOR_INSTALL,
+    NATIVE_INSTALL: NATIVE_INSTALL, "check-native-player": NATIVE_INSTALL,
+    NATIVE_RESTORE: NATIVE_RESTORE, "check-restore-native-player": NATIVE_RESTORE,
+}
+BASELINE = "v02-049f2572372e7c"
+BASELINE_SHA = "dfd4da471f107f97b05361520b41e61066e8bb7d79f629d71acd68970db5bdba"
+BASELINE_ELF_SHA = "049f2572372e7cc825e446f0192bee229bb570ef0f37f8d718847677648be0d2"
 DMA_HOME = 0x08F4A2F9  # Upright CAL-capable monitor framebuffer, verified in replay.
 SIZE_PROOFS = {
     "menu64": dict(checksum=0x8DB6112E, code=0x2D144975, ram=0x1D843DC5),
@@ -142,18 +154,18 @@ def require_cal_transport():
 
 
 def deploy(b, mode, stock, new, *, expected_live=None, expected_primary=None, previous_profile=None,
-           expect_audio_lockout=False):
+           expect_audio_lockout=False, chain=None):
     record = OUT / "verified-primary"
     allowed = {GOLD}
     if record.exists():
         allowed.add(record.read_text().strip())
-    diagnostic = mode in (DMA_INSTALL, PLAYER_RESTORE)
+    diagnostic = mode in (DMA_INSTALL, PLAYER_RESTORE) or chain is not None
     pinned = mode == PLAYER_INSTALL or diagnostic
     sim = SIM
     if pinned:
         if not expected_live or not expected_primary or previous_profile not in SIZE_PROOFS:
             raise ValueError("Pinned deploy requires a Live session and previous primary proof")
-        if diagnostic and (previous_profile != (PLAYER_PROFILE if mode == DMA_INSTALL else DMA_PROFILE)
+        if diagnostic and chain is None and (previous_profile != (PLAYER_PROFILE if mode == DMA_INSTALL else DMA_PROFILE)
                            or expect_audio_lockout):
             raise ValueError("Diagnostic deploy requires its exact source profile and handshake")
         if expect_audio_lockout and previous_profile not in ("menu96-flac", PLAYER_PROFILE):
@@ -164,7 +176,7 @@ def deploy(b, mode, stock, new, *, expected_live=None, expected_primary=None, pr
         sim = TARGET / "release/echolab-sim"
         if not sim.is_file() or not os.access(sim, os.X_OK):
             raise ValueError("Missing executable target/release/echolab-sim")
-    if mode == DMA_INSTALL:
+    if mode == DMA_INSTALL or chain is not None:
         require_cal_transport()
     device = current()
     if mode == "restore":
@@ -174,7 +186,14 @@ def deploy(b, mode, stock, new, *, expected_live=None, expected_primary=None, pr
             raise ValueError("Expected OpenDAC Live or EchoLab Live. Close the app or use restore from Loader.")
         if pinned and device != expected_live:
             raise ValueError(f"Expected Live device {expected_live}, found {device}")
-        if mode == PLAYER_RESTORE:
+        if chain is not None:
+            source_boot, source_seal = verify_rollback_chain(
+                b, chain["parent"], chain["rollback"], expected_primary, stock, chain["baseline"])
+            if source_seal != chain["source_seal"] or source_boot != chain["source_boot"]:
+                raise ValueError("Saved rollback chain changed after preflight")
+            before = check_chain_startup(device, sim, source_boot,
+                                         allow_finished=source_boot["kind"] == "native")
+        elif mode == PLAYER_RESTORE:
             before = check_handoff(device, sim)
         elif mode == DMA_INSTALL:
             before = check_startup(menu_screen=True, sim=sim, checksums=PLAYER_HOME)
@@ -211,6 +230,27 @@ def deploy(b, mode, stock, new, *, expected_live=None, expected_primary=None, pr
     else:
         swap(b, rk, total, folder, stock, new, allowed)
     digest = sha256(new).hexdigest()
+    if chain is not None:
+        # Keep a recoverable chain once both exact writes have been read back,
+        # even if the destination later fails to boot or enumerate.
+        if readback_pair(b, folder, "before", expected_primary, stock) == new:
+            raise ValueError("Expected distinct preimage in chained deploy")
+        if readback_pair(b, folder, "after", digest, stock) != new:
+            raise ValueError("Saved destination differs from verified candidate")
+        receipt = dict(parent=str(chain["parent"]), source=expected_primary,
+                       destination=digest, boot=chain["destination_boot"],
+                       parent_chain=chain["source_seal"], artifacts=chain["artifacts"])
+        receipt_bytes = (json.dumps(receipt, indent=2) + "\n").encode()
+        receipt_path = folder / "deployment.json"
+        with receipt_path.open("xb") as saved:
+            saved.write(receipt_bytes)
+        for phase in ("before", "after"):
+            for slot in (b.PRIMARY, b.SECONDARY):
+                (folder / f"{phase}-{slot}.bin").chmod(0o400)
+        receipt_path.chmod(0o400)
+        seal = rollback_seal(b, folder.resolve(), expected_primary, digest,
+                             chain["source_seal"], receipt_bytes)
+        print(f"Destination chain SHA-256 {seal}", flush=True)
     (folder / "digest").write_text(digest + "\n")
     (folder / "digest").replace(record)
     # Release the Loader interface before launching the reset helper.
@@ -228,15 +268,17 @@ def deploy(b, mode, stock, new, *, expected_live=None, expected_primary=None, pr
     else:
         raise RuntimeError("Still in Loader after two resets")
     require_device(device)
-    if mode in (PLAYER_INSTALL, PLAYER_RESTORE):
+    if chain is not None:
+        info = check_chain_startup(device, sim, chain["destination_boot"])
+        if mode == MONITOR_INSTALL:
+            info["cal"] = capture_cal()
+    elif mode in (PLAYER_INSTALL, PLAYER_RESTORE):
         info = check_startup(menu_screen=True, sim=sim, checksums=PLAYER_HOME)
         require_device(device)
         info["rx152"] = check_profile_size(sim, PLAYER_PROFILE)
     elif mode == DMA_INSTALL:
         info = check_handoff(device, sim)
-        info["cal"] = json.loads(run(sys.executable, "-B", ROOT / "scripts/cal_handoff.py",
-                                     "--device", "usb-loader-reset", timeout=15,
-                                     stdout=subprocess.PIPE, text=True).stdout)
+        info["cal"] = capture_cal()
     else:
         info = check_startup(menu_screen=mode == "install")
     if mode in ("install-64", "install", "install-buffer64", "install-matrix64", "install-edit64"):
@@ -299,10 +341,16 @@ def handoff_findings(data):
     return findings
 
 
-def check_handoff(device, sim):
+def capture_cal():
+    return json.loads(run(sys.executable, "-B", ROOT / "scripts/cal_handoff.py",
+                          "--device", "usb-loader-reset", timeout=15,
+                          stdout=subprocess.PIPE, text=True).stdout)
+
+
+def check_handoff(device, sim, *, checksum=DMA_HOME):
     require_device(device)
     info = health(sim)
-    if info["dac_id"] is not None or info["flags"] not in (0, 1) or info["checksum"] != DMA_HOME:
+    if info["dac_id"] is not None or info["flags"] not in (0, 1) or info["checksum"] != checksum:
         raise RuntimeError("Unexpected handoff monitor startup")
     require_device(device)
     info["rx64"] = check_size(scratch=False, sim=sim)
@@ -353,6 +401,293 @@ def replay_player(elf):
         run(python, "-B", ROOT / "board/hello" / script, elf, *options)
 
 
+def frame_checksum(frame):
+    if len(frame) != 512:
+        raise ValueError("Expected a 512-byte upright Home framebuffer")
+    checksum = 0x811C9DC5
+    for pixel in frame:
+        checksum = ((checksum ^ pixel) * 0x01000193) & 0xFFFFFFFF
+    return checksum
+
+
+def pinned_file(b, path, digest, label):
+    data = b.read_file(path, 32 << 20)
+    if sha256(data).hexdigest() != digest:
+        raise ValueError(f"{label} SHA-256 differs from expected digest")
+    return data
+
+
+def verify_recovery(b):
+    recovery = b.image(TARGET / "live-stream-33532ee2b0ea74ee.candidate", GOLD)
+    recovery_elf = OUT / "golden.elf"
+    if not recovery_elf.exists():
+        recovery_elf = TARGET / "live-stream-feature/thumbv7m-none-eabi/release/menu"
+    verify_candidate(recovery, recovery_elf, "menu")
+
+
+def monitor_renderer(b, args, folder):
+    host = pinned_file(b, args.host_menu, args.host_menu_sha256, "Host menu")
+    renderer = folder / "host-menu"
+    renderer.write_bytes(host)
+    renderer.chmod(0o700)
+    frame = bytes.fromhex(run(renderer, timeout=10, stdout=subprocess.PIPE, text=True).stdout)
+    return renderer, frame_checksum(frame)
+
+
+def decode_native_status(payload, *, allow_finished=False):
+    if len(payload) != 60 or payload[:4] != b"NTV1":
+        raise ValueError("Expected NTV1 startup status from native player")
+    words = struct.unpack_from("<14I", payload, 4)
+    # A prior track may have completed or failed cleanly. Refuse all
+    # in-flight, cleanup, and quarantined states before entering Loader.
+    if any(words) and not (allow_finished and words[0] in (4, 5) and words[9] == 0):
+        raise ValueError(f"Native player is not idle or confirmed clean: {words}")
+    return list(words)
+
+
+def verify_digital_only(payload):
+    if payload != b"NTC1\x01\x00" + bytes(54):
+        raise ValueError("Native player must report digital-only configuration")
+
+
+def native_status():
+    # Invoke in a bounded subprocess, like the other HID checks.
+    from phase5_verify import HidTransport, Live
+    with HidTransport() as transport:
+        live = Live(transport)
+        status = decode_native_status(live.exchange(0x14, b"", 64)[4:], allow_finished=True)
+        verify_digital_only(live.exchange(0x15, b"\xff", 10)[4:])
+        return status
+
+
+def offline_native_boot(elf):
+    """Replay native Home, size, status and Loader ACK with modeled peripherals."""
+    from live_buffer_verify import mirror
+    from live_verify import Live, load_image, verify_loader
+    from live_wav_verify import DAC_ID, WavBoard
+    from phase5_verify import Frame
+
+    # Deliberately no file selection, playback, or analog enable in this replay.
+    board = WavBoard(load_image(elf, profile=PLAYER_PROFILE))
+    board.wait(lambda: board.menu_started, "muted boot", steps=1, instructions=16_000_000)
+    board.enumerate()
+    board.wait(lambda: board.panel.acks_read == 1, "OLED startup")
+    live = Live(board, dac_id=DAC_ID, audio=True)
+    revision, frame = mirror(live, False)
+    if not Frame(revision, 2, frame).player_home():
+        raise ValueError("Expected Player Home in native boot replay")
+    live.diagnostics(False, revision, 0)
+    proof = live.exchange(0x0C, 0x8C)
+    expected = SIZE_PROOFS[PLAYER_PROFILE]
+    if proof != struct.pack("<4sIII", b"RX64", expected["checksum"], expected["code"],
+                            expected["ram"]).ljust(60, b"\0"):
+        raise ValueError("Native boot replay failed the RX152 proof")
+    status = decode_native_status(live.exchange(0x14, 0x94))
+    verify_digital_only(live.exchange(0x15, 0x95, b"\xff"))
+    verify_loader(live, revision, 0)
+    return dict(kind="native", checksum=frame_checksum(frame), status=status)
+
+
+def run_native_boot_replay(elf):
+    result = run(TARGET / "board-venv/bin/python", "-B", "-c",
+                 "import json, sys; from pathlib import Path; "
+                 "sys.path[:0] = sys.argv[1:3]; import deploy; "
+                 "print(json.dumps(deploy.offline_native_boot(Path(sys.argv[3]))))",
+                 Path(__file__).resolve().parent, ROOT / "board/hello", elf,
+                 timeout=60, stdout=subprocess.PIPE, text=True)
+    return json.loads(result.stdout.splitlines()[-1])
+
+
+def check_chain_startup(device, sim, proof, *, allow_finished=False):
+    if proof["kind"] == "monitor":
+        return check_handoff(device, sim, checksum=proof["checksum"])
+    require_device(device)
+    info = check_startup(menu_screen=True, sim=sim, checksums=(proof["checksum"],))
+    if info["flags"] not in (2, 3):
+        raise RuntimeError("Unexpected player startup flags")
+    require_device(device)
+    info["rx152"] = check_profile_size(sim, PLAYER_PROFILE)
+    if proof["kind"] == "native":
+        require_device(device)
+        result = run(sys.executable, "-B", "-c",
+                     "import json, sys; sys.path.insert(0, sys.argv[1]); "
+                     "import deploy; print(json.dumps(deploy.native_status()))",
+                     Path(__file__).resolve().parent, timeout=12,
+                     stdout=subprocess.PIPE, text=True)
+        info["native"] = json.loads(result.stdout)
+        payload = struct.pack("<4s14I", b"NTV1", *info["native"])
+        decode_native_status(payload, allow_finished=allow_finished)
+        # Bracket the read-only native probes with the expected Home view.
+        require_device(device)
+        home = check_startup(menu_screen=True, sim=sim, checksums=(proof["checksum"],))
+        if home["flags"] not in (2, 3):
+            raise RuntimeError("Unexpected player startup flags after native status")
+    require_device(device)
+    return info
+
+
+def readback_pair(b, path, phase, digest, stock):
+    primary = b.image(path / f"{phase}-{b.PRIMARY}.bin", digest)
+    if b.image(path / f"{phase}-{b.SECONDARY}.bin", b.STOCK_SHA) != stock:
+        raise ValueError("Saved secondary differs from stock")
+    return primary
+
+
+def image_profile(image):
+    return image[0x30:0x50].rstrip(b"\0")
+
+
+def check_boot_receipt(proof):
+    kind = proof.get("kind") if isinstance(proof, dict) else None
+    if kind not in ("monitor", "native"):
+        raise ValueError("Invalid deployment receipt boot kind")
+    checksum = proof.get("checksum")
+    if type(checksum) is not int or not 0 <= checksum <= 0xFFFFFFFF:
+        raise ValueError("Invalid deployment receipt framebuffer checksum")
+    if kind == "native":
+        status = proof.get("status")
+        if status != [0] * 14:
+            raise ValueError("Invalid deployment receipt native idle proof")
+    return kind
+
+
+def rollback_seal(b, path, source, destination, parent=None, receipt=b""):
+    # Domain-separate and frame the hash inputs. The stock SHA applies to
+    # both secondary readbacks, already checked byte-for-byte at each step.
+    data = ["echolab-rollback-v1", str(path), source, destination, b.STOCK_SHA,
+            parent, sha256(receipt).hexdigest()]
+    return sha256(json.dumps(data, ensure_ascii=True).encode()).hexdigest()
+
+
+def verify_rollback_chain(b, readbacks, rollback, primary, stock, baseline):
+    """Verify the exact paired slot images and return the source proof and chain seal."""
+    path = readbacks.resolve(strict=True)
+    rollback = rollback.resolve(strict=True)
+    seen = set()
+    links = []
+    newer_preimage = None
+    while path not in seen:
+        seen.add(path)
+        after = readback_pair(b, path, "after", primary, stock)
+        if newer_preimage is not None and after != newer_preimage:
+            raise ValueError("Saved slot image differs across deployment receipts")
+        if path == rollback:
+            before = readback_pair(b, path, "before", BASELINE_SHA, stock)
+            if before != baseline or image_profile(after) != b"EchoLab menu64":
+                raise ValueError("Rollback must be the original baseline player to monitor transaction")
+            seal = rollback_seal(b, path, BASELINE_SHA, primary)
+            source_boot = dict(kind="monitor", checksum=DMA_HOME)
+            break
+
+        receipt_bytes = b.read_file(path / "deployment.json", 4096)
+        receipt = json.loads(receipt_bytes)
+        if not isinstance(receipt, dict) or receipt.get("destination") != primary:
+            raise ValueError("Receipt does not match saved destination primary")
+        boot = receipt.get("boot")
+        kind = check_boot_receipt(boot)
+        profile = PLAYER_PROFILE if kind == "native" else DMA_PROFILE
+        if image_profile(after) != b"EchoLab " + profile.encode("ascii"):
+            raise ValueError("Deployment receipt profile differs from saved primary")
+        parent, source = receipt.get("parent"), receipt.get("source")
+        if (not isinstance(parent, str) or not Path(parent).is_absolute()
+                or not isinstance(source, str) or not re.fullmatch(r"[0-9a-f]{64}", source)
+                or source in (primary, BASELINE_SHA)):
+            raise ValueError("Invalid deployment receipt source")
+        parent_seal = receipt.get("parent_chain")
+        if "parent_chain" in receipt and (
+                not isinstance(parent_seal, str) or not re.fullmatch(r"[0-9a-f]{64}", parent_seal)):
+            raise ValueError("Invalid deployment receipt parent chain seal")
+        newer_preimage = readback_pair(b, path, "before", source, stock)
+        links.append((path, source, primary, parent_seal, receipt_bytes, boot))
+        path, primary = Path(parent).resolve(strict=True), source
+    else:
+        raise ValueError("Deployment rollback chain contains a cycle")
+
+    for path, source, destination, parent_seal, receipt_bytes, boot in reversed(links):
+        if parent_seal is None:
+            if source_boot["kind"] != "monitor":
+                raise ValueError("An unsealed chained install must originate at a monitor")
+        elif parent_seal != seal:
+            raise ValueError("Deployment receipt parent chain seal differs")
+        seal = rollback_seal(b, path, source, destination, seal, receipt_bytes)
+        source_boot = boot
+    return source_boot, seal
+
+
+def chain_preflight(args, mode):
+    b = bench()
+    candidate = b.image(args.candidate, args.candidate_sha256)
+    elf_bytes = pinned_file(b, args.elf, args.elf_sha256, "ELF")
+    baseline = b.image(TARGET / f"{BASELINE}.candidate", BASELINE_SHA)
+    baseline_elf = pinned_file(b, TARGET / f"{BASELINE}.elf", BASELINE_ELF_SHA, "Baseline ELF")
+
+    backup = Path(b.read_file(TARGET / "usb/backup-path", 4096).decode().strip())
+    if not backup.is_absolute():
+        raise ValueError("Expected an absolute stock backup directory")
+    stock = b.image(backup / f"slot-{b.PRIMARY}.bin", b.STOCK_SHA)
+    if b.image(backup / f"slot-{b.SECONDARY}.bin", b.STOCK_SHA) != stock:
+        raise ValueError("Stock backup slots differ")
+    primary = b.read_file(OUT / "verified-primary", 128).decode().strip()
+    if primary != args.primary_sha256:
+        raise ValueError("Expected primary differs from verified saved primary")
+    if primary == args.candidate_sha256:
+        raise ValueError("Pinned transition requires a different destination primary")
+    parent = args.readbacks.resolve(strict=True)
+    rollback = args.rollback_readbacks.resolve(strict=True)
+    source_boot, source_seal = verify_rollback_chain(b, parent, rollback, primary, stock, baseline)
+    operation = CHAIN_MODES[mode]
+    source_pin = getattr(args, "source_chain_sha256", None)
+    if source_pin is not None and source_pin != source_seal:
+        raise ValueError("Source chain SHA-256 differs from expected seal")
+    print(f"Source chain SHA-256 {source_seal}", flush=True)
+    if (mode == operation and source_boot["kind"] == "native" and operation != NATIVE_RESTORE
+            and source_pin is None):
+        raise ValueError("Native-origin install requires --source-chain-sha256")
+    if operation == NATIVE_RESTORE and source_boot["kind"] != "native":
+        raise ValueError("Pinned baseline restore requires native source firmware")
+    if operation == NATIVE_RESTORE and (candidate != baseline or elf_bytes != baseline_elf):
+        raise ValueError("Native restore requires the exact saved baseline candidate and ELF")
+
+    verify_recovery(b)
+    with tempfile.TemporaryDirectory(prefix="echolab-deploy-preflight-") as tmp:
+        folder = Path(tmp)
+        elf = folder / "menu.elf"
+        elf.write_bytes(elf_bytes)
+        profile = DMA_PROFILE if operation == MONITOR_INSTALL else PLAYER_PROFILE
+        verify_candidate(candidate, elf, profile)
+        if operation == MONITOR_INSTALL:
+            renderer, checksum = monitor_renderer(b, args, folder)
+            replay_loader(elf, profile)
+            run(TARGET / "board-venv/bin/python", "-B", ROOT / "board/hello/live_dma_verify.py",
+                elf, renderer)
+            destination = dict(kind="monitor", checksum=checksum)
+        elif operation == NATIVE_INSTALL:
+            run(TARGET / "board-venv/bin/python", "-B", ROOT / "scripts/verify-player-memory.py", elf)
+            replay_loader(elf, profile)
+            destination = run_native_boot_replay(elf)
+            if check_boot_receipt(destination) != "native":
+                raise ValueError("Expected a native boot proof")
+            # live-native retains ordinary WAV and FLAC. Exercise their menu,
+            # SD and playback paths with the same bounded stack and ELF.
+            for script in ("live_wav_verify.py", "live_flac_verify.py"):
+                run(TARGET / "board-venv/bin/python", "-B", ROOT / "board/hello" / script,
+                    elf, "--profile", profile)
+        else:
+            replay_player(elf)
+            destination = dict(kind="baseline", checksum=PLAYER_HOME[0])
+
+    print(f"Offline {mode} preflight passed for HW 1.0.0 bench files", flush=True)
+    print(f"Source SHA-256 {primary}\nCandidate SHA-256 {args.candidate_sha256}\n"
+          f"ELF SHA-256 {args.elf_sha256}\nBaseline SHA-256 {BASELINE_SHA}\n"
+          f"Destination startup proof {destination}", flush=True)
+    artifacts = dict(elf=args.elf_sha256)
+    if operation == MONITOR_INSTALL:
+        artifacts["host_menu"] = args.host_menu_sha256
+    return b, stock, candidate, primary, dict(
+        parent=parent, rollback=rollback, baseline=baseline, source_seal=source_seal,
+        source_boot=source_boot, destination_boot=destination, artifacts=artifacts)
+
+
 def sha256_arg(value):
     if not re.fullmatch(r"[0-9a-fA-F]{64}", value):
         raise argparse.ArgumentTypeError("expected a 64-digit SHA-256")
@@ -365,9 +700,7 @@ def player_preflight(args, *, expected_primary=None, mode=PLAYER_CHECK):
     profile = DMA_PROFILE if dma else PLAYER_PROFILE
     b = bench()
     candidate = b.image(args.candidate, args.candidate_sha256)
-    elf_bytes = b.read_file(args.elf, 32 << 20)
-    if sha256(elf_bytes).hexdigest() != args.elf_sha256:
-        raise ValueError("ELF SHA-256 differs from expected digest")
+    elf_bytes = pinned_file(b, args.elf, args.elf_sha256, "ELF")
 
     backup = Path(b.read_file(TARGET / "usb/backup-path", 4096).decode().strip())
     if not backup.is_absolute():
@@ -391,11 +724,7 @@ def player_preflight(args, *, expected_primary=None, mode=PLAYER_CHECK):
         b.image(args.readbacks / f"before-{b.PRIMARY}.bin", args.candidate_sha256)
         b.image(args.readbacks / f"before-{b.SECONDARY}.bin", b.STOCK_SHA)
 
-    recovery = b.image(TARGET / "live-stream-33532ee2b0ea74ee.candidate", GOLD)
-    recovery_elf = OUT / "golden.elf"
-    if not recovery_elf.exists():
-        recovery_elf = TARGET / "live-stream-feature/thumbv7m-none-eabi/release/menu"
-    verify_candidate(recovery, recovery_elf, "menu")
+    verify_recovery(b)
 
     # Verify and replay the same pinned ELF bytes, even if the source changes.
     with tempfile.TemporaryDirectory(prefix="echolab-deploy-preflight-") as tmp:
@@ -403,17 +732,8 @@ def player_preflight(args, *, expected_primary=None, mode=PLAYER_CHECK):
         elf.write_bytes(elf_bytes)
         verify_candidate(candidate, elf, profile)
         if dma:
-            host = b.read_file(args.host_menu, 32 << 20)
-            if sha256(host).hexdigest() != args.host_menu_sha256:
-                raise ValueError("Host menu SHA-256 differs from expected digest")
-            renderer = Path(tmp) / "host-menu"
-            renderer.write_bytes(host)
-            renderer.chmod(0o700)
-            frame = bytes.fromhex(run(renderer, timeout=10, stdout=subprocess.PIPE, text=True).stdout)
-            checksum = 0x811C9DC5
-            for pixel in frame:
-                checksum = ((checksum ^ pixel) * 0x01000193) & 0xFFFFFFFF
-            if len(frame) != 512 or checksum != DMA_HOME:
+            renderer, checksum = monitor_renderer(b, args, Path(tmp))
+            if checksum != DMA_HOME:
                 raise ValueError("DMA64 Home frame differs from expected startup proof")
             replay_loader(elf, profile)
             run(TARGET / "board-venv/bin/python", "-B", ROOT / "board/hello/live_dma_verify.py",
@@ -479,13 +799,17 @@ def main():
                                  "check-sustain", "check-gain", "check-observe", "check-stage",
                                  "check-rail", "check-amp", "check-tone", "check-64",
                                  "check-buffer64", "check-matrix64", "check-edit64", "check-dma64",
-                                 PLAYER_CHECK, PLAYER_INSTALL, *DIAGNOSTIC_MODES])
+                                 PLAYER_CHECK, PLAYER_INSTALL, *DIAGNOSTIC_MODES, *CHAIN_MODES])
     parser.add_argument("--candidate", type=Path, help="exact destination candidate")
     parser.add_argument("--elf", type=Path, help="matching destination ELF")
     parser.add_argument("--candidate-sha256", type=sha256_arg)
     parser.add_argument("--elf-sha256", type=sha256_arg)
     parser.add_argument("--readbacks", type=Path, help="saved source slot readback directory")
+    parser.add_argument("--rollback-readbacks", type=Path,
+                        help="original baseline player to monitor paired readback directory")
     parser.add_argument("--primary-sha256", type=sha256_arg, help="expected current primary SHA-256")
+    parser.add_argument("--source-chain-sha256", type=sha256_arg,
+                        help="expected rollback chain seal, required for native-origin installs")
     parser.add_argument("--host-menu", type=Path, help="matching native DMA64 renderer for offline replay")
     parser.add_argument("--host-menu-sha256", type=sha256_arg)
     parser.add_argument("--location-id", type=lambda value: int(value, 0), help="expected Live USB location")
@@ -496,34 +820,50 @@ def main():
     mode = args.mode
     pinned_inputs = (args.candidate, args.elf, args.candidate_sha256, args.elf_sha256, args.readbacks)
     usb_inputs = (args.location_id, args.registry_id)
-    dma = mode in (DMA_CHECK, DMA_INSTALL)
-    writes = mode in (PLAYER_INSTALL, DMA_INSTALL, PLAYER_RESTORE)
+    operation = CHAIN_MODES.get(mode)
+    dma = mode in (DMA_CHECK, DMA_INSTALL) or operation == MONITOR_INSTALL
+    writes = mode in (PLAYER_INSTALL, DMA_INSTALL, PLAYER_RESTORE) or mode == operation
     diagnostic = mode in DIAGNOSTIC_MODES
+    if args.source_chain_sha256 is not None and not operation:
+        parser.error("--source-chain-sha256 requires a chained monitor or native mode")
+    if bool(args.rollback_readbacks) != bool(operation):
+        parser.error("--rollback-readbacks is required only for chained monitor and native modes")
     if not writes and any(value is not None for value in usb_inputs):
         parser.error("USB session arguments require a pinned install or restore")
     if args.expect_audio_lockout and mode != PLAYER_INSTALL:
         parser.error("audio lockout argument requires install-player")
-    if args.primary_sha256 is not None and mode != PLAYER_INSTALL and not diagnostic:
+    if args.primary_sha256 is not None and mode != PLAYER_INSTALL and not (diagnostic or operation):
         parser.error("primary digest requires install-player or a pinned diagnostic mode")
     if dma:
         if args.host_menu is None or args.host_menu_sha256 is None:
             parser.error(f"{mode} requires --host-menu and --host-menu-sha256")
     elif args.host_menu is not None or args.host_menu_sha256 is not None:
         parser.error("host menu arguments require a pinned DMA64 mode")
-    if mode in (PLAYER_CHECK, PLAYER_INSTALL) or diagnostic:
+    if mode in (PLAYER_CHECK, PLAYER_INSTALL) or diagnostic or operation:
         if not all(pinned_inputs):
             parser.error(f"{mode} requires --candidate, --elf, --candidate-sha256, "
                          "--elf-sha256 and --readbacks")
-        if (writes or diagnostic) and not args.primary_sha256:
+        if (writes or diagnostic or operation) and not args.primary_sha256:
             parser.error(f"{mode} requires --primary-sha256")
         if writes and any((value or 0) <= 0 for value in usb_inputs):
             parser.error(f"{mode} requires positive --location-id and --registry-id")
         try:
-            if not writes:
+            if operation and not writes:
+                chain_preflight(args, mode)
+            elif not writes:
                 player_preflight(args, expected_primary=args.primary_sha256, mode=mode)
             else:
                 with (OUT / "lock").open("a") as lock:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    if operation:
+                        b, stock, candidate, primary, chain = chain_preflight(args, mode)
+                        source_profile = (PLAYER_PROFILE if chain["source_boot"]["kind"] == "native"
+                                          else DMA_PROFILE)
+                        deploy(b, mode, stock, candidate,
+                               expected_live=("live", args.location_id, args.registry_id),
+                               expected_primary=primary, previous_profile=source_profile,
+                               chain=chain)
+                        return
                     b, stock, candidate, primary, old_profile = player_preflight(
                         args, expected_primary=args.primary_sha256, mode=mode)
                     previous_profile = next((profile for profile in SIZE_PROOFS

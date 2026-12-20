@@ -206,6 +206,11 @@ fn comments(mut data: &[u8]) -> Tags<'_> {
 
 pub struct Decoder<const NATIVE: bool = false> {
     pub info: StreamInfo,
+    core: DecoderCore,
+}
+
+// Native and converted output share the frame and predictor state machine.
+struct DecoderCore {
     input: Input,
     samples: u64,
     frame: u32,
@@ -244,12 +249,12 @@ impl Decoder<true> {
     /// A short destination can be drained across calls. The unwritten
     /// destination tail stays intact.
     pub fn output_i2s32(&mut self, work: &Workspace, dst: &mut [[i32; 2]]) -> usize {
-        if self.state != State::Output {
+        if self.core.state != State::Output {
             return 0;
         }
         let [left, right] = &work.pcm;
-        let start = HISTORY + self.i;
-        let n = dst.len().min(self.block - self.i);
+        let start = HISTORY + self.core.i;
+        let n = dst.len().min(self.core.block - self.core.i);
         let shift = 32 - self.info.bits;
         for (frame, (&l, &r)) in dst
             .iter_mut()
@@ -257,9 +262,9 @@ impl Decoder<true> {
         {
             *frame = [l << shift, r << shift];
         }
-        self.i += n;
-        if self.i == self.block {
-            self.state = if self.final_block {
+        self.core.i += n;
+        if self.core.i == self.core.block {
+            self.core.state = if self.core.final_block {
                 State::Done
             } else {
                 State::Header
@@ -273,6 +278,66 @@ impl<const NATIVE: bool> Decoder<NATIVE> {
     fn with_info(info: StreamInfo) -> Self {
         Self {
             info,
+            core: DecoderCore::new(),
+        }
+    }
+
+    /// Skip one metadata block per call. The caller can suspend between FAT
+    /// links while reading the next four-byte header.
+    pub fn offset(&self) -> u32 {
+        self.core.input.position()
+    }
+
+    pub fn advance_metadata(&mut self, header: &[u8; 4], size: u32) -> Result<bool> {
+        let kind = header[0] & 127;
+        if kind == 127 || (kind == 0) != (self.core.input.offset == 4) {
+            return Err(Invalid);
+        }
+        self.core.input.offset = self
+            .core
+            .input
+            .offset
+            .checked_add(4 + metadata_len(header) as u32)
+            .ok_or(Invalid)?;
+        if self.core.input.offset >= size {
+            return Err(Invalid);
+        }
+        Ok(header[0] & 128 != 0)
+    }
+
+    /// Advance by one source poll or a bounded amount of CPU work. A source
+    /// poll may report zero progress while the FAT cursor traverses its chain.
+    /// Only an entirely validated frame becomes available to the output queue.
+    #[inline(never)]
+    pub fn step(
+        &mut self,
+        work: &mut Workspace,
+        size: u32,
+        mut read: impl FnMut(u32, &mut [u8]) -> Result<usize>,
+    ) -> Result<()> {
+        if !self.needs_frame() {
+            return Ok(());
+        }
+        if !matches!(self.core.state, State::Convert | State::Constant)
+            && self.core.input.fill(&mut work.input, size, &mut read)?
+        {
+            return Ok(());
+        }
+        self.core.decode_step(&self.info, work, size, NATIVE)
+    }
+
+    pub fn needs_frame(&self) -> bool {
+        !matches!(self.core.state, State::Output | State::Done)
+    }
+
+    pub fn finished(&self) -> bool {
+        self.core.state == State::Done
+    }
+}
+
+impl DecoderCore {
+    fn new() -> Self {
+        Self {
             input: Input::new(),
             samples: 0,
             frame: 0,
@@ -292,52 +357,15 @@ impl<const NATIVE: bool> Decoder<NATIVE> {
         }
     }
 
-    /// Skip one metadata block per call. The caller can suspend between FAT
-    /// links while reading the next four-byte header.
-    pub fn offset(&self) -> u32 {
-        self.input.position()
-    }
-
-    pub fn advance_metadata(&mut self, header: &[u8; 4], size: u32) -> Result<bool> {
-        let kind = header[0] & 127;
-        if kind == 127 || (kind == 0) != (self.input.offset == 4) {
-            return Err(Invalid);
-        }
-        self.input.offset = self
-            .input
-            .offset
-            .checked_add(4 + metadata_len(header) as u32)
-            .ok_or(Invalid)?;
-        if self.input.offset >= size {
-            return Err(Invalid);
-        }
-        Ok(header[0] & 128 != 0)
-    }
-
-    /// Advance by one source poll or a bounded amount of CPU work. A source
-    /// poll may report zero progress while the FAT cursor traverses its chain.
-    /// Only an entirely validated frame becomes available to the output queue.
-    #[inline(never)]
-    pub fn step(
-        &mut self,
-        work: &mut Workspace,
-        size: u32,
-        mut read: impl FnMut(u32, &mut [u8]) -> Result<usize>,
-    ) -> Result<()> {
-        if !self.needs_frame() {
-            return Ok(());
-        }
-        if !matches!(self.state, State::Convert | State::Constant)
-            && self.input.fill(&mut work.input, size, &mut read)?
-        {
-            return Ok(());
-        }
-        self.decode_step(work, size)
-    }
-
     // Keep decode scratch off the stack while the source callback polls SD.
     #[inline(never)]
-    fn decode_step(&mut self, work: &mut Workspace, size: u32) -> Result<()> {
+    fn decode_step(
+        &mut self,
+        info: &StreamInfo,
+        work: &mut Workspace,
+        size: u32,
+        native: bool,
+    ) -> Result<()> {
         let mut bits = Bits {
             input: &mut self.input,
             buf: &work.input,
@@ -349,14 +377,9 @@ impl<const NATIVE: bool> Decoder<NATIVE> {
                 bits.input.limit_frame();
                 bits.input.crc = 0;
                 // The header shares the stream/configuration checks with every frame.
-                let (block, mode, variable) = header(
-                    &mut bits,
-                    self.info,
-                    self.strategy,
-                    self.samples,
-                    self.frame,
-                )?;
-                if !NATIVE && self.info.rate > 48000 && self.frame != 0 {
+                let (block, mode, variable) =
+                    header(&mut bits, *info, self.strategy, self.samples, self.frame)?;
+                if !native && info.rate > 48000 && self.frame != 0 {
                     for plane in &mut work.pcm {
                         plane.copy_within(self.block..self.block + HISTORY, 0);
                     }
@@ -368,7 +391,7 @@ impl<const NATIVE: bool> Decoder<NATIVE> {
                 self.state = State::Channel;
             }
             State::Channel => {
-                let bits_per_sample = self.info.bits
+                let bits_per_sample = info.bits
                     + u32::from(match self.channel {
                         0 => self.mode == 9,
                         _ => matches!(self.mode, 8 | 10),
@@ -439,15 +462,15 @@ impl<const NATIVE: bool> Decoder<NATIVE> {
                 self.samples += self.block as u64;
                 self.frame += 1;
                 self.final_block = self.input.position() == size;
-                if self.info.samples != 0
-                    && (self.samples > self.info.samples
-                        || self.final_block != (self.samples == self.info.samples))
-                    || !self.final_block && self.block < self.info.min_block
+                if info.samples != 0
+                    && (self.samples > info.samples
+                        || self.final_block != (self.samples == info.samples))
+                    || !self.final_block && self.block < info.min_block
                 {
                     return Err(Invalid);
                 }
                 self.i = 0;
-                self.state = if (NATIVE || self.info.rate <= 48000 && self.info.bits == 16)
+                self.state = if (native || info.rate <= 48000 && info.bits == 16)
                     && self.mode == 1
                     && self.wasted == [0; 2]
                 {
@@ -458,7 +481,7 @@ impl<const NATIVE: bool> Decoder<NATIVE> {
                 };
                 return Ok(());
             }
-            State::Convert => self.convert(&mut work.pcm)?,
+            State::Convert => self.convert(info, &mut work.pcm, native)?,
             State::Output | State::Done => unreachable!(),
         }
         Bits {
@@ -500,10 +523,15 @@ impl<const NATIVE: bool> Decoder<NATIVE> {
         Ok(())
     }
 
-    fn convert(&mut self, pcm: &mut [[i32; PLANE]; 2]) -> Result<()> {
+    fn convert(
+        &mut self,
+        info: &StreamInfo,
+        pcm: &mut [[i32; PLANE]; 2],
+        native: bool,
+    ) -> Result<()> {
         let [left, right] = pcm.each_mut().map(|plane| &mut plane[HISTORY..]);
-        let shift = if NATIVE { 0 } else { self.info.bits - 16 };
-        let limit = 1 << (self.info.bits - 1);
+        let shift = if native { 0 } else { info.bits - 16 };
+        let limit = 1 << (info.bits - 1);
         let end = (self.i + STEP_SAMPLES).min(self.block);
         for (l, r) in left[self.i..end].iter_mut().zip(&mut right[self.i..end]) {
             let l0 = *l << self.wasted[0];
@@ -525,9 +553,9 @@ impl<const NATIVE: bool> Decoder<NATIVE> {
         }
         self.i = end;
         if end == self.block {
-            if NATIVE {
+            if native {
                 self.i = 0;
-            } else if self.info.rate > 48000 {
+            } else if info.rate > 48000 {
                 for plane in pcm {
                     if self.frame == 1 {
                         let first = plane[HISTORY];
@@ -543,14 +571,6 @@ impl<const NATIVE: bool> Decoder<NATIVE> {
         }
         Ok(())
     }
-
-    pub fn needs_frame(&self) -> bool {
-        !matches!(self.state, State::Output | State::Done)
-    }
-
-    pub fn finished(&self) -> bool {
-        self.state == State::Done
-    }
 }
 
 impl Decoder<false> {
@@ -560,13 +580,13 @@ impl Decoder<false> {
     /// FIFO services. Continue until needs_frame() or finished().
     #[inline(never)]
     pub fn output(&mut self, work: &Workspace, dst: &mut [u8]) -> usize {
-        if self.state != State::Output {
+        if self.core.state != State::Output {
             return 0;
         }
         let [left, right] = work.pcm.each_ref().map(|plane| &plane[HISTORY..]);
-        let span = self.block as i32 * 160;
+        let span = self.core.block as i32 * 160;
         let high = self.info.rate > 48000;
-        let limit = if self.final_block {
+        let limit = if self.core.final_block {
             span
         } else if high {
             span - HALF as i32 * 160
@@ -579,22 +599,22 @@ impl Decoder<false> {
             let step = if self.info.rate == 88200 { 294 } else { 320 };
             let mut n = 0;
             for frame in dst.chunks_exact_mut(4).take(16) {
-                if self.phase >= limit {
+                if self.core.phase >= limit {
                     break;
                 }
-                let pos = (self.phase + HALF as i32 * 160) as usize;
+                let pos = (self.core.phase + HALF as i32 * 160) as usize;
                 write_stereo(
                     frame,
                     filtered(&work.pcm[0], pos),
                     filtered(&work.pcm[1], pos),
                 );
-                self.phase += step;
+                self.core.phase += step;
                 n += 1;
             }
             n
         } else if self.info.rate == 48000 {
-            let i = (self.phase / 160) as usize;
-            let n = (dst.len() / 4).min(self.block - i);
+            let i = (self.core.phase / 160) as usize;
+            let n = (dst.len() / 4).min(self.core.block - i);
             for ((&l, &r), frame) in left[i..i + n]
                 .iter()
                 .zip(&right[i..i + n])
@@ -602,19 +622,22 @@ impl Decoder<false> {
             {
                 write_stereo(frame, l, r);
             }
-            self.phase += n as i32 * 160;
+            self.core.phase += n as i32 * 160;
             n
         } else {
-            let last = self.block as i32 - 1;
-            let mut i = self.phase.div_euclid(160);
-            let mut fraction = self.phase - i * 160;
+            let last = self.core.block as i32 - 1;
+            let mut i = self.core.phase.div_euclid(160);
+            let mut fraction = self.core.phase - i * 160;
             let mut n = 0;
             for frame in dst.chunks_exact_mut(4) {
-                if i > last || !self.final_block && i == last && fraction != 0 {
+                if i > last || !self.core.final_block && i == last && fraction != 0 {
                     break;
                 }
                 let (l, r) = if i < 0 {
-                    (i32::from(self.previous[0]), i32::from(self.previous[1]))
+                    (
+                        i32::from(self.core.previous[0]),
+                        i32::from(self.core.previous[1]),
+                    )
                 } else {
                     (left[i as usize], right[i as usize])
                 };
@@ -635,15 +658,18 @@ impl Decoder<false> {
                     i += 1;
                 }
             }
-            self.phase = i * 160 + fraction;
+            self.core.phase = i * 160 + fraction;
             n
         };
-        if self.phase >= limit {
+        if self.core.phase >= limit {
             if self.info.rate == 44100 {
-                self.previous = [left[self.block - 1] as i16, right[self.block - 1] as i16];
+                self.core.previous = [
+                    left[self.core.block - 1] as i16,
+                    right[self.core.block - 1] as i16,
+                ];
             }
-            self.phase -= span;
-            self.state = if self.final_block {
+            self.core.phase -= span;
+            self.core.state = if self.core.final_block {
                 State::Done
             } else {
                 State::Header

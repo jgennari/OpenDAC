@@ -21,11 +21,17 @@ struct Fake {
     fifo_since_tick: usize,
     max_fifo_per_tick: usize,
     remove_at: Option<u32>,
+    reset: u32,
+    card_gate: u32,
+    lose_reset: bool,
+    lose_gate: bool,
 }
 
 impl Registers for Fake {
     fn read32(&mut self, addr: u32) -> u32 {
         match addr {
+            RESET => self.reset,
+            CARD_GATE => self.card_gate,
             GPIO_LEVEL if self.absent => DETECT,
             GPIO_RAW if self.detect_edge => DETECT,
             CMD => self.accepted,
@@ -54,6 +60,8 @@ impl Registers for Fake {
     fn write32(&mut self, addr: u32, value: u32) {
         self.writes.push((addr, value));
         match addr {
+            RESET if !self.lose_reset => self.reset = value & 2,
+            CARD_GATE if !self.lose_gate => self.card_gate = value & 0x100,
             GPIO_EOI => self.detect_edge = false,
             RINTSTS => self.raw &= !value,
             CMD if self.stuck => self.accepted = value,
@@ -242,4 +250,58 @@ fn faults_outrank_completion_and_acceptance_is_separate() {
     assert_eq!(ctl.poll_response(), Ok(Poll::Pending));
     ctl.regs.raw |= 1 << 12;
     assert_eq!(ctl.poll_response(), Err(Error::Controller(1 << 12)));
+}
+
+#[test]
+fn native_stop_retires_a_pending_cmd17_before_gating_the_clock() {
+    use crate::sd::StreamingCard;
+
+    let mut card = ready(128, 0);
+    card.host.require_checked_retirement();
+    let mut card = StreamingCard::new(card);
+    card.enable_streaming();
+    let mut sector = [0xaa; 512];
+    assert_eq!(
+        card.read_sector(5, &mut sector),
+        Err(crate::sd::StreamingError::Pending)
+    );
+    let mut ctl = card.shutdown();
+    assert_eq!(ctl.power_off_checked(), Ok(()));
+    assert_eq!(sector, [0xaa; 512]);
+    let writes = &ctl.regs.writes;
+    let command = writes
+        .iter()
+        .rposition(|&(address, _)| address == CMD)
+        .unwrap();
+    assert_eq!(writes[command], (CMD, 0xa000_2351));
+    assert_eq!(
+        writes[command + 1..],
+        [(RESET, 0x0002_0002), (CARD_GATE, 0x0100_0100)]
+    );
+}
+
+#[test]
+fn native_retirement_cannot_accept_a_lost_reset_or_gate_write() {
+    for lose_reset in [false, true] {
+        let mut ctl = ready(128, 0).into_host();
+        ctl.regs.lose_reset = lose_reset;
+        ctl.regs.lose_gate = !lose_reset;
+        ctl.require_checked_retirement();
+        ctl.start(Command::Read(5)).unwrap();
+        ctl.abort();
+        let writes = ctl.regs.writes.len();
+        assert_eq!(ctl.power_off_checked(), Err(Error::Invalidated));
+        assert_eq!(ctl.regs.writes.len(), writes);
+        assert_eq!(ctl.regs.card_gate, 0);
+    }
+}
+
+#[test]
+fn remount_rejects_a_remove_and_reinsert_edge() {
+    let mut ctl = Controller::new(Fake {
+        detect_edge: true,
+        ..Fake::default()
+    });
+    assert_eq!(ctl.prepare_same_card(), Err(Error::Removed));
+    assert!(ctl.regs.writes.is_empty());
 }

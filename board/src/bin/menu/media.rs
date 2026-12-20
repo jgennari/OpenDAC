@@ -35,10 +35,15 @@ pub fn status(request: &Report) -> Report {
 
 use echolab::ui::{Directory, Event, Transport, Ui};
 use echolab_board::{
-    fat::{self, BlockDevice, OwnedFat32},
+    fat::{self, OwnedFat32},
     library::{Folders, Service},
     sd::{self, Controller, OwnedCard, Registers},
 };
+
+use echolab_board::fat::BlockDevice;
+
+#[cfg(feature = "live-native")]
+use super::native::{Player, Scratch};
 
 use super::{
     pcm::{CAP, Pcm, Shared},
@@ -50,8 +55,8 @@ use echolab_board::{
     fat::{Entry, FileCursor, FileStep},
     wav::{Header, PcmRange},
 };
-struct Bus {
-    pcm: Shared,
+pub(super) struct Bus {
+    pcm: Option<Shared>,
     polls: u8,
     command: u32,
     last: u32,
@@ -60,6 +65,22 @@ struct Bus {
     #[cfg(feature = "live-flac")]
     last_pump: u32,
 }
+impl Bus {
+    pub(super) fn new(pcm: Option<Shared>) -> Self {
+        let last = if pcm.is_none() { ticks() } else { 0 };
+        Self {
+            pcm,
+            polls: 0,
+            command: 0,
+            last,
+            ticks: 0,
+            us: 0,
+            #[cfg(feature = "live-flac")]
+            last_pump: 0,
+        }
+    }
+}
+
 impl Registers for Bus {
     fn read32(&mut self, address: u32) -> u32 {
         // SAFETY: private adapter used exclusively by Controller with fixed register addresses.
@@ -73,35 +94,34 @@ impl Registers for Bus {
         unsafe { (address as *mut u32).write_volatile(value) }
     }
     fn now_us(&mut self) -> u32 {
-        self.polls = self.polls.wrapping_add(1);
-        #[cfg(feature = "live-flac")]
         let value = self.read32(0xe000_e018);
-        #[cfg(feature = "live-flac")]
-        {
-            // Check the audio deadline on every SD poll, sharing the
-            // SysTick read with the controller timeout clock.
-            let due = (self.last_pump.wrapping_sub(value) & 0xffffff) >= 24 * 48;
-            if due || self.polls & 3 == 0 {
-                let mut pcm = self.pcm.borrow_mut();
-                if due || pcm.capacity() == CAP {
-                    pcm.pump();
-                    self.last_pump = value;
+        if let Some(shared) = self.pcm {
+            self.polls = self.polls.wrapping_add(1);
+            #[cfg(feature = "live-flac")]
+            {
+                // Check the audio deadline on every SD poll, sharing the
+                // SysTick read with the controller timeout clock.
+                let due = (self.last_pump.wrapping_sub(value) & 0xffffff) >= 24 * 48;
+                if due || self.polls & 3 == 0 {
+                    let mut pcm = shared.borrow_mut();
+                    if due || pcm.capacity() == CAP {
+                        pcm.pump();
+                        self.last_pump = value;
+                    }
+                    if self.polls & 15 == 0 {
+                        pcm.usb.progress();
+                    }
                 }
+            }
+            #[cfg(not(feature = "live-flac"))]
+            if self.polls & 3 == 0 {
+                let mut pcm = shared.borrow_mut();
+                pcm.pump();
                 if self.polls & 15 == 0 {
                     pcm.usb.progress();
                 }
             }
         }
-        #[cfg(not(feature = "live-flac"))]
-        if self.polls & 3 == 0 {
-            let mut pcm = self.pcm.borrow_mut();
-            pcm.pump();
-            if self.polls & 15 == 0 {
-                pcm.usb.progress();
-            }
-        }
-        #[cfg(not(feature = "live-flac"))]
-        let value = self.read32(0xe000_e018);
         self.ticks += self.last.wrapping_sub(value) & 0xffffff;
         self.last = value;
         self.us = self.us.wrapping_add(self.ticks / 48);
@@ -109,7 +129,9 @@ impl Registers for Bus {
         self.us
     }
 }
+#[cfg(not(feature = "live-native"))]
 type Device = OwnedCard<Controller<Bus>>;
+#[cfg(not(feature = "live-native"))]
 struct Disk {
     card: Device,
     sector_zero: u32,
@@ -120,6 +142,7 @@ fn ticks() -> u32 {
     // SAFETY: menu's free-running 24-bit SysTick current value.
     unsafe { (0xe000_e018 as *const u32).read_volatile() }
 }
+#[cfg(not(feature = "live-native"))]
 impl BlockDevice for Disk {
     type Error = sd::Error;
     fn sectors(&self) -> u64 {
@@ -145,10 +168,70 @@ impl BlockDevice for Disk {
 }
 type Volume = OwnedFat32<Disk>;
 
+#[cfg(feature = "live-native")]
+type NativeCard = RefCell<Option<sd::StreamingCard<Controller<Bus>>>>;
+
+#[cfg(feature = "live-native")]
+struct Disk {
+    card: &'static NativeCard,
+}
+
+#[cfg(feature = "live-native")]
+impl BlockDevice for Disk {
+    type Error = sd::StreamingError;
+
+    fn sectors(&self) -> u64 {
+        self.card.borrow().as_ref().map_or(0, BlockDevice::sectors)
+    }
+
+    fn check_media(&mut self) -> Result<(), Self::Error> {
+        self.card
+            .borrow_mut()
+            .as_mut()
+            .ok_or(sd::StreamingError::Sd(sd::Error::Invalidated))?
+            .check_media()
+    }
+
+    fn read_sector(&mut self, lba: u64, dst: &mut [u8; 512]) -> Result<(), Self::Error> {
+        self.card
+            .borrow_mut()
+            .as_mut()
+            .ok_or(sd::StreamingError::Sd(sd::Error::Invalidated))?
+            .read_sector(lba, dst)
+    }
+}
+
+#[cfg(feature = "live-native")]
+#[inline(never)]
+fn install_card(slot: &NativeCard, card: OwnedCard<Controller<Bus>>) {
+    *slot.borrow_mut() = Some(sd::StreamingCard::new(card));
+}
+
+#[cfg(feature = "live-native")]
+#[inline(never)]
+fn shutdown_card(slot: &NativeCard) -> Result<(), sd::Error> {
+    slot.take()
+        .ok_or(sd::Error::Invalidated)?
+        .shutdown()
+        .power_off_checked()
+}
+
+#[cfg(not(feature = "live-native"))]
+type DiskError = sd::Error;
+#[cfg(feature = "live-native")]
+type DiskError = sd::StreamingError;
+
+#[cfg(not(feature = "live-native"))]
+fn close_volume(volume: Volume) {
+    volume.into_device().card.into_host().power_off();
+}
+
 struct Track {
     file: FileCursor,
     header: Header,
     range: Option<PcmRange>,
+    #[cfg(feature = "live-native")]
+    native: Option<echolab_board::flac::StreamInfo>,
     offset: u64,
     #[cfg(feature = "live-flac")]
     format_checked: bool,
@@ -158,22 +241,36 @@ struct Track {
     flac_ready: bool,
     #[cfg(feature = "live-player")]
     flac_started: Option<u32>,
-    #[cfg(feature = "live-player")]
+    #[cfg(all(
+        feature = "live-player",
+        any(not(feature = "live-native"), feature = "live-native-full")
+    ))]
     mp3: Option<echolab_board::mp3::Decoder>,
 }
 struct Media {
     #[cfg(feature = "live-flac")]
     arena: FlacArena,
     track: Option<Track>,
+    #[cfg(feature = "live-native")]
+    native: Player,
+    #[cfg(feature = "live-native")]
+    native_card: &'static NativeCard,
     queue: Queue,
     stage: [u8; 512],
     pcm: Shared,
     volume: Option<Volume>,
     player: Folders,
 }
-const _: () = assert!(
-    size_of::<Media>() + size_of::<RefCell<Pcm>>() + 32 <= 16384 - CAP && align_of::<Media>() <= 32
-);
+const SCRATCH: usize = 16384;
+const PCM_STATE: usize = SCRATCH - CAP - size_of::<RefCell<Pcm>>();
+#[cfg(feature = "live-native")]
+const MEDIA_LIMIT: usize = PCM_STATE - size_of::<NativeCard>();
+#[cfg(not(feature = "live-native"))]
+const MEDIA_LIMIT: usize = PCM_STATE;
+const _: () = assert!(size_of::<Media>() + 32 <= MEDIA_LIMIT && align_of::<Media>() <= 32);
+const _: () = assert!(PCM_STATE.is_multiple_of(align_of::<RefCell<Pcm>>()));
+#[cfg(feature = "live-native")]
+const _: () = assert!(MEDIA_LIMIT.is_multiple_of(align_of::<NativeCard>()));
 #[derive(Default)]
 pub struct Slot {
     media: Option<&'static mut Media>,
@@ -184,6 +281,12 @@ pub struct Slot {
     pub running: bool,
     restore_after_stop: Option<usize>,
     pub start_at: u64,
+    #[cfg(feature = "live-native")]
+    pub native_audible: bool,
+    #[cfg(feature = "live-native")]
+    native_fault: u8,
+    #[cfg(feature = "live-native")]
+    native_remount: bool,
 }
 impl Slot {
     #[cfg(feature = "live-player")]
@@ -198,8 +301,11 @@ impl Slot {
             };
             out[2..4].copy_from_slice(&minimum.to_le_bytes());
             out[4..8].copy_from_slice(&p.flac_decode_us.to_le_bytes());
-            let sd = m.volume.as_ref().map_or(0, |v| v.device().worst);
-            out[8..12].copy_from_slice(&sd.to_le_bytes());
+            #[cfg(not(feature = "live-native"))]
+            {
+                let sd = m.volume.as_ref().map_or(0, |v| v.device().worst);
+                out[8..12].copy_from_slice(&sd.to_le_bytes());
+            }
         }
     }
 
@@ -238,6 +344,14 @@ impl Slot {
         if ui.music_open()
             && let Some(m) = self.media.as_mut()
         {
+            #[cfg(feature = "live-native")]
+            if self.running
+                && m.native.busy()
+                && !matches!(event, Event::Back | Event::Play | Event::Rotate(_))
+            {
+                // Keep native SD and the captured queue dedicated to this track.
+                return true;
+            }
             let playing = ui.music_playing_index();
             let was_now_playing = ui.music_now_playing();
             if event == Event::Select && !was_now_playing {
@@ -249,7 +363,14 @@ impl Slot {
             }
             // A single catalog rebuild can compare 496 pairs of labels.
             // Keep feeding TX inside the sort, including on nested Back.
+            #[cfg(feature = "live-native")]
+            let (paused, volume) = (ui.transport() == Some(Transport::Paused), ui.music_volume());
             match m.player.input_serviced(ui, event, &mut || {
+                #[cfg(feature = "live-native")]
+                if m.native.busy() {
+                    m.native.service(false, paused, volume);
+                    return;
+                }
                 m.pcm.borrow_mut().pump();
             }) {
                 Service::Remount => self.due = Some(now + 20000),
@@ -285,9 +406,19 @@ impl Slot {
     #[inline(never)]
     pub fn close(&mut self, ui: &mut Ui, status: Directory) {
         self.due = None;
+        #[cfg(feature = "live-native")]
+        {
+            self.native_remount = false;
+        }
         if let Some(m) = self.media.as_mut() {
+            #[cfg(not(feature = "live-native"))]
             if let Some(v) = m.volume.take() {
-                v.into_device().card.into_host().power_off();
+                close_volume(v);
+            }
+            #[cfg(feature = "live-native")]
+            if m.volume.is_some() {
+                m.volume = None;
+                let _ = shutdown_card(m.native_card);
             }
             m.track = None;
             m.player.reset(ui, status);
@@ -295,7 +426,13 @@ impl Slot {
     }
     #[inline(never)]
     fn mount(&mut self, ui: &mut Ui) -> Result<(), sd::Error> {
-        self.close(ui, Directory::Missing);
+        #[cfg(feature = "live-native")]
+        let resume = core::mem::take(&mut self.native_remount);
+        #[cfg(not(feature = "live-native"))]
+        let resume = false;
+        if !resume {
+            self.close(ui, Directory::Missing);
+        }
         self.metrics = [1, 0, 0, 0];
         let m = self.media.get_or_insert_with(|| {
             unsafe extern "C" {
@@ -304,12 +441,10 @@ impl Slot {
             // SAFETY: initialized once after RX64 proof. This profile never uses the DMA pool.
             let ptr = (&raw mut __scratch).cast::<Media>();
             unsafe {
-                // Scratch is split into Media, the FIFO state and the final 8 KiB ring.
+                // Scratch is split into Media, PCM state and its WAV ring.
                 let base = (&raw mut __scratch).cast::<u8>();
-                let ring = base.add(16384 - CAP).cast::<[u8; CAP]>();
-                let state = base
-                    .add(16384 - CAP - size_of::<RefCell<Pcm>>())
-                    .cast::<RefCell<Pcm>>();
+                let ring = base.add(SCRATCH - CAP).cast::<[u8; CAP]>();
+                let state = base.add(PCM_STATE).cast::<RefCell<Pcm>>();
                 state.write(RefCell::new(Pcm::new(&mut *ring)));
                 (&raw mut (*ptr).pcm).write(&*state);
                 (&raw mut (*ptr).track).write(None);
@@ -328,9 +463,29 @@ impl Slot {
                 }
                 #[cfg(not(feature = "live-flac"))]
                 fields!(Media, track, queue, stage, pcm, volume, player);
+                #[cfg(all(feature = "live-flac", not(feature = "live-native")))]
+                fields!(Media, arena, track, queue, stage, pcm, volume, player);
+                #[cfg(feature = "live-native")]
+                {
+                    fields!(
+                        Media,
+                        arena,
+                        track,
+                        native,
+                        native_card,
+                        queue,
+                        stage,
+                        pcm,
+                        volume,
+                        player
+                    );
+                    (&raw mut (*ptr).native).write(Player::new());
+                    let card = base.add(MEDIA_LIMIT).cast::<NativeCard>();
+                    card.write(RefCell::new(None));
+                    (&raw mut (*ptr).native_card).write(&*card);
+                }
                 #[cfg(feature = "live-flac")]
                 {
-                    fields!(Media, arena, track, queue, stage, pcm, volume, player);
                     (&raw mut (*ptr).arena).write(FlacArena::EMPTY);
                 }
                 fields!(
@@ -399,18 +554,18 @@ impl Slot {
         if !inserted() {
             return Err(sd::Error::Removed);
         }
-        let mut host = Controller::new(Bus {
-            pcm: m.pcm,
-            polls: 0,
-            command: 0,
-            last: 0,
-            ticks: 0,
-            us: 0,
-            #[cfg(feature = "live-flac")]
-            last_pump: 0,
-        });
-        host.prepare()
-            .inspect_err(|_| self.metrics[3] = host.registers().command)?;
+        let mut host = Controller::new(Bus::new(Some(m.pcm)));
+        #[cfg(feature = "live-native")]
+        let prepared = if resume {
+            host.prepare_same_card()
+        } else {
+            host.prepare()
+        };
+        #[cfg(not(feature = "live-native"))]
+        let prepared = host.prepare();
+        prepared.inspect_err(|_| self.metrics[3] = host.registers().command)?;
+        #[cfg(feature = "live-native")]
+        host.require_checked_retirement();
         self.metrics[0] = 2;
         let card = OwnedCard::init_owned(host, sd::NATIVE_LIMITS).map_err(|(e, h)| {
             self.metrics[3] = h.registers().command;
@@ -418,6 +573,24 @@ impl Slot {
         })?;
         self.metrics[0] = 3;
         self.metrics[1] = card.sectors() as u32;
+        #[cfg(feature = "live-native")]
+        {
+            install_card(m.native_card, card);
+            Volume::mount_into(
+                Disk {
+                    card: m.native_card,
+                },
+                &mut m.volume,
+            )
+            .map_err(|(e, disk)| {
+                let _ = shutdown_card(disk.card);
+                match e {
+                    fat::Error::Device(sd::StreamingError::Sd(e)) => e,
+                    _ => sd::Error::Invalidated,
+                }
+            })?;
+        }
+        #[cfg(not(feature = "live-native"))]
         Volume::mount_into(
             Disk {
                 card,
@@ -437,14 +610,19 @@ impl Slot {
             }
         })?;
         self.metrics[0] = 4;
-        self.metrics[3] = m.volume.as_ref().unwrap().device().sector_zero;
-        m.player.reset(
-            ui,
-            Directory::Loaded {
-                folders: 0,
-                tracks: 0,
-            },
-        );
+        #[cfg(not(feature = "live-native"))]
+        {
+            self.metrics[3] = m.volume.as_ref().unwrap().device().sector_zero;
+        }
+        if !resume {
+            m.player.reset(
+                ui,
+                Directory::Loaded {
+                    folders: 0,
+                    tracks: 0,
+                },
+            );
+        }
 
         Ok(())
     }
@@ -466,6 +644,8 @@ impl Slot {
                     sd::Error::BadLength => 8,
                     _ => 9,
                 };
+                #[cfg(feature = "live-native")]
+                self.close(ui, Directory::Missing);
                 if e != sd::Error::Removed {
                     ui.set_card_status(Directory::Unreadable);
                 }
@@ -482,7 +662,10 @@ impl Slot {
             self.close(ui, Directory::Missing);
             return true;
         }
-        self.metrics[2] = v.device().worst;
+        #[cfg(not(feature = "live-native"))]
+        {
+            self.metrics[2] = v.device().worst;
+        }
         if !ui.music_open() {
             return false;
         }
@@ -505,6 +688,8 @@ impl Slot {
                             file,
                             header: Header::new(),
                             range: None,
+                            #[cfg(feature = "live-native")]
+                            native: None,
                             offset: 0,
                             #[cfg(feature = "live-flac")]
                             format_checked: false,
@@ -514,7 +699,10 @@ impl Slot {
                             flac_ready: false,
                             #[cfg(feature = "live-player")]
                             flac_started: None,
-                            #[cfg(feature = "live-player")]
+                            #[cfg(all(
+                                feature = "live-player",
+                                any(not(feature = "live-native"), feature = "live-native-full")
+                            ))]
                             mp3: None,
                         });
                     if m.track.is_none() {
@@ -561,11 +749,22 @@ fn inserted() -> bool {
     unsafe { ((GPIO0_BASE + GPIO_EXT_PORT_OFFSET) as *const u32).read_volatile() & (1 << 11) == 0 }
 }
 
+#[cfg(feature = "live-native")]
+fn same_insertion() -> bool {
+    // SAFETY: mount enabled GPIO0.11's masked removal-edge latch. Read it
+    // without clearing so a quick remove/reinsert invalidates saved paths.
+    inserted() && unsafe { ((GPIO0_BASE + 0x44) as *const u32).read_volatile() & (1 << 11) == 0 }
+}
+
 impl Media {
     #[inline(never)]
     fn fill(&mut self) -> Result<(), ()> {
         let v = self.volume.as_mut().ok_or(())?;
         let t = self.track.as_mut().ok_or(())?;
+        #[cfg(feature = "live-native")]
+        if t.native.is_some() {
+            return Ok(());
+        }
         #[cfg(feature = "live-flac")]
         if !t.format_checked {
             let FileStep::Read(n) = v
@@ -577,9 +776,17 @@ impl Media {
             t.format_checked = true;
             if self.stage[..n].starts_with(b"fLaC") {
                 let info = echolab_board::flac::StreamInfo::parse(&self.stage[..n]).ok_or(())?;
+                #[cfg(feature = "live-native")]
+                if echolab_board::native_pipeline::Profile::from_stream(info).is_some() {
+                    t.native = Some(info);
+                    return Ok(());
+                }
                 t.flac = Some(echolab_board::flac::Decoder::new(info));
             }
-            #[cfg(feature = "live-player")]
+            #[cfg(all(
+                feature = "live-player",
+                any(not(feature = "live-native"), feature = "live-native-full")
+            ))]
             if t.flac.is_none()
                 && let Some(start) =
                     echolab_board::mp3::audio_start(&self.stage[..n], t.file.byte_len() as u32)
@@ -591,7 +798,10 @@ impl Media {
         if t.flac.is_some() {
             return fill_flac(&mut self.arena, v, t, &mut self.stage, self.pcm);
         }
-        #[cfg(feature = "live-player")]
+        #[cfg(all(
+            feature = "live-player",
+            any(not(feature = "live-native"), feature = "live-native-full")
+        ))]
         if let Some(decoder) = &mut t.mp3 {
             return mp3::fill(&mut self.arena, v, &mut t.file, decoder, self.pcm);
         }
@@ -600,7 +810,7 @@ impl Media {
                 .header
                 .poll(t.file.byte_len(), |offset, dst| {
                     match v.poll_file(&mut t.file, offset, dst)? {
-                        FileStep::Read(n) => Ok::<_, fat::Error<sd::Error>>(Some(n)),
+                        FileStep::Read(n) => Ok::<_, fat::Error<DiskError>>(Some(n)),
                         FileStep::Pending => Ok(None),
                     }
                 })
@@ -856,7 +1066,188 @@ fn fill_flac(
     Ok(())
 }
 
+#[cfg(feature = "live-native")]
+fn native_stop(ui: &Ui, request: Option<MusicCommand>) -> bool {
+    !ui.music_open()
+        || ui.music_playing_index().is_none()
+        || matches!(request, Some(MusicCommand::Start(_) | MusicCommand::Stop))
+}
+
 impl Slot {
+    #[cfg(feature = "live-native")]
+    pub fn native_status(&self) -> [u32; 14] {
+        let mut status = self.media.as_ref().map_or([0; 14], |m| m.native.status());
+        if status[4] == 0 && self.native_fault != 0 {
+            if status[0] != 6 {
+                status[0] = 5;
+            }
+            status[4] = u32::from(self.native_fault);
+        }
+        status
+    }
+
+    #[cfg(feature = "live-native")]
+    pub fn native_quarantined(&self) -> bool {
+        self.media
+            .as_ref()
+            .is_some_and(|m| m.native.status()[0] == 6)
+    }
+
+    #[cfg(feature = "live-native")]
+    pub fn native_busy(&self) -> bool {
+        self.media.as_ref().is_some_and(|m| m.native.busy())
+    }
+
+    #[cfg(feature = "live-native")]
+    #[inline(never)]
+    pub fn native_start(&mut self, ui: &mut Ui, now: u64) -> bool {
+        if self.running || now < self.start_at || ui.transport() != Some(Transport::Playing) {
+            return false;
+        }
+        let Some(m) = self.media.as_mut() else {
+            return false;
+        };
+        let Some((info, bytes)) = m
+            .track
+            .as_ref()
+            .and_then(|t| t.native.map(|info| (info, t.file.byte_len() as u32)))
+        else {
+            return false;
+        };
+        self.native_fault = 0;
+        match m.arena.poll() {
+            Ok(true) => (),
+            Ok(false) => return false,
+            Err(()) => {
+                self.native_fault = 0xf0;
+                m.track = None;
+                ui.music_status(Transport::Failed);
+                return false;
+            }
+        }
+        const _: () = assert!(size_of::<Scratch>() <= 12 * 1024 && align_of::<Scratch>() <= 32);
+        let scratch = (&raw mut __flac_frame).cast::<Scratch>();
+        // SAFETY: Scratch is within the proven, linker-aligned FLAC arena. PCM
+        // reset dropped its old ring, and the scheduler excludes decoder, USB
+        // personalities and other output owners until native cleanup succeeds.
+        match unsafe {
+            m.native.start(
+                scratch,
+                info,
+                bytes,
+                !self.native_audible,
+                ui.music_volume(),
+            )
+        } {
+            Ok(()) => {
+                let fat = (&raw mut __flac_fat).cast::<fat::FatLinkCache>();
+                // SAFETY: the initialized FAT cache is disjoint from native DMA
+                // scratch. Clear its keys because the cache belongs to this mount.
+                unsafe { &mut *fat }.clear();
+                if let Some(card) = m.native_card.borrow().as_ref() {
+                    echolab_board::native_pipeline::enable_sd_streaming(card);
+                }
+            }
+            Err(fault) => self.native_fault = fault,
+        }
+        self.running = m.native.busy();
+        if !self.running {
+            m.track = None;
+            ui.music_status(Transport::Failed);
+        }
+        self.running
+    }
+
+    #[cfg(feature = "live-native")]
+    #[inline(never)]
+    pub fn native_audio(&mut self, ui: &Ui, stop: bool) {
+        let m = self.media.as_mut().unwrap();
+        m.native.service(
+            stop || native_stop(ui, m.player.request),
+            ui.transport() == Some(Transport::Paused),
+            ui.music_volume(),
+        );
+    }
+
+    #[cfg(feature = "live-native")]
+    #[inline(never)]
+    pub fn native_service(&mut self, ui: &Ui, stop: bool) {
+        let m = self.media.as_mut().unwrap();
+        let removed = m.volume.is_some() && !same_insertion();
+        if removed && self.native_fault == 0 {
+            self.native_fault = 0xf1;
+        }
+        let stop = stop || removed || native_stop(ui, m.player.request);
+        let paused = ui.transport() == Some(Transport::Paused);
+        let volume = ui.music_volume();
+        m.native.service(stop, paused, volume);
+        if m.native.status()[0] == 7 {
+            // The mount's detect latch stays armed until the following mount.
+            m.volume = None;
+            match shutdown_card(m.native_card) {
+                Ok(()) => m.native.storage_idle(),
+                Err(_) => m.native.storage_failed(),
+            }
+            return;
+        }
+        if !stop && let (Some(disk), Some(track)) = (&mut m.volume, &mut m.track) {
+            m.native.input(|offset, dst| {
+                let fat = (&raw mut __flac_fat).cast::<fat::FatLinkCache>();
+                // SAFETY: exclusive native file polling owns this cache after
+                // initialization by native_start.
+                let fat = unsafe { &mut *fat };
+                match disk.poll_file_cached(&mut track.file, u64::from(offset), dst, fat) {
+                    Ok(FileStep::Read(n)) => Ok(n),
+                    Ok(FileStep::Pending)
+                    | Err(fat::Error::Device(sd::StreamingError::Pending)) => Ok(0),
+                    Err(_) => Err(()),
+                }
+            });
+        }
+        m.native.service(stop, paused, volume);
+    }
+
+    #[cfg(feature = "live-native")]
+    pub fn native_finish(&mut self, ui: &mut Ui, now: u64) {
+        let m = self.media.as_mut().unwrap();
+        if self.native_fault == 0xf1 {
+            self.running = false;
+            self.restore_after_stop = None;
+            m.track = None;
+            m.player.reset(ui, Directory::Missing);
+            if ui.music_open() && inserted() {
+                self.due = Some(now + 20_000);
+            }
+        } else {
+            if m.volume.is_none() && ui.music_open() {
+                self.native_remount = true;
+                self.due = Some(now + 20_000);
+            }
+            let failed = self.native_fault != 0 || m.native.status()[0] != 4;
+            self.finish(ui, failed);
+        }
+    }
+
+    #[cfg(feature = "live-native")]
+    pub fn native_render(&mut self, ui: &Ui, frame: &mut echolab::ui::Framebuffer, stop: bool) {
+        let m = self.media.as_mut().unwrap();
+        if !ui.music_open() {
+            ui.render(frame);
+            return;
+        }
+        let title = if ui.music_now_playing()
+            && let Some(i) = ui.music_playing_index()
+        {
+            m.queue.title(&m.player, i)
+        } else {
+            m.player.title(ui)
+        };
+        let stop = stop || native_stop(ui, m.player.request);
+        let paused = ui.transport() == Some(Transport::Paused);
+        let volume = ui.music_volume();
+        ui.render_music_serviced(frame, title, || m.native.service(stop, paused, volume));
+    }
+
     pub fn prepared(&mut self, ui: &mut Ui, now: u64) -> Option<Shared> {
         if self.running || now < self.start_at || ui.transport() != Some(Transport::Playing) {
             return None;
@@ -869,7 +1260,10 @@ impl Slot {
         } else {
             track.range.map_or(0, |range| range.frames)
         };
-        #[cfg(feature = "live-player")]
+        #[cfg(all(
+            feature = "live-player",
+            any(not(feature = "live-native"), feature = "live-native-full")
+        ))]
         let frames = track
             .mp3
             .as_ref()
@@ -1007,6 +1401,9 @@ impl Slot {
     }
 }
 
-#[cfg(feature = "live-player")]
+#[cfg(all(
+    feature = "live-player",
+    any(not(feature = "live-native"), feature = "live-native-full")
+))]
 #[path = "mp3.rs"]
 mod mp3;

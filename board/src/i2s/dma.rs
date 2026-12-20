@@ -80,6 +80,7 @@ struct Flight {
     index: usize,
     frames: usize,
     guard: bool,
+    silent: bool,
 }
 
 /// Two static source blocks and one foreground-owned DMAC1 channel.
@@ -88,12 +89,15 @@ pub struct Playback<'a, R: Registers, C: FnMut() -> u32> {
     blocks: [&'static mut Block; 2],
     addresses: [u32; 2],
     ready: [usize; 2],
+    ready_silent: [bool; 2],
     next: usize,
     active: Option<Flight>,
     now_us: C,
     since: u32,
     rate: Rate,
     tx_started: bool,
+    fault_latched: bool,
+    natural_drain: bool,
     state: State,
     counters: Counters,
 }
@@ -162,12 +166,15 @@ impl<'a, R: Registers, C: FnMut() -> u32> Playback<'a, R, C> {
             blocks,
             addresses,
             ready: [0; 2],
+            ready_silent: [false; 2],
             next: 0,
             active: None,
             now_us,
             since: 0,
             rate,
             tx_started: false,
+            fault_latched: false,
+            natural_drain: false,
             state: State::Stopped,
             counters: Counters::default(),
         })
@@ -184,6 +191,12 @@ impl<'a, R: Registers, C: FnMut() -> u32> Playback<'a, R, C> {
 
     pub fn counters(&self) -> Counters {
         self.counters
+    }
+
+    /// Last pending or failed hardware retirement gate. See controller::HaltDetail
+    /// for the diagnostic codes. Zero means no gate has been reported.
+    pub fn halt_detail(&self) -> u32 {
+        self.controller.halt_detail()
     }
 
     /// Arm the queue. Fill at least one block before the first service call.
@@ -218,10 +231,25 @@ impl<'a, R: Registers, C: FnMut() -> u32> Playback<'a, R, C> {
         })
     }
 
+    /// Queue one full block of silence, with the same frame accounting as PCM.
+    pub fn enqueue_silence(&mut self) -> usize {
+        self.refill(
+            |block| {
+                block.fill([0; 2]);
+                BLOCK_FRAMES
+            },
+            true,
+        )
+    }
+
     /// Fill a free block with left-aligned slot words in left/right order.
     /// Returning zero leaves the block free. A short block is zero padded.
     /// The producer is called only when a block is CPU-owned and available.
     pub fn refill_slots(&mut self, fill: impl FnOnce(&mut Block) -> usize) -> usize {
+        self.refill(fill, false)
+    }
+
+    fn refill(&mut self, fill: impl FnOnce(&mut Block) -> usize, silent: bool) -> usize {
         if self.state != State::Running {
             return 0;
         }
@@ -237,6 +265,7 @@ impl<'a, R: Registers, C: FnMut() -> u32> Playback<'a, R, C> {
         let frames = fill(block).min(BLOCK_FRAMES);
         block[frames..].fill([0; 2]);
         self.ready[index] = frames;
+        self.ready_silent[index] = silent;
         frames
     }
 
@@ -247,7 +276,8 @@ impl<'a, R: Registers, C: FnMut() -> u32> Playback<'a, R, C> {
         }
     }
 
-    /// Stop rearming, cancel the active block, and discard pending audio.
+    /// Stop rearming and discard queued audio. A known-silent block already
+    /// clocking out can complete naturally before falling back to suspend.
     /// Isolate output before calling. If Stop interrupts prefill, this can start
     /// TX while the suspended DMA channel drains its FIFO. Keep output isolated
     /// until this returns `Ok(true)` or separately qualified recovery completes.
@@ -258,9 +288,21 @@ impl<'a, R: Registers, C: FnMut() -> u32> Playback<'a, R, C> {
         if self.state == State::Stopped {
             return Ok(true);
         }
+        let now = (self.now_us)();
         if self.state != State::Aborting {
+            self.fault_latched = false;
             self.state = State::Aborting;
-            self.since = (self.now_us)();
+            self.since = now;
+            self.natural_drain = self.active.as_ref().is_some_and(|flight| flight.silent);
+        }
+        if self.natural_drain {
+            if now.wrapping_sub(self.since) < self.rate.block_us() + CLEANUP_US
+                && self.controller.wait_for_natural_drain()
+            {
+                return Ok(false);
+            }
+            self.natural_drain = false;
+            self.since = now;
         }
         if self.cleanup(Halt::MutedDrain) {
             self.reset_queue();
@@ -277,6 +319,17 @@ impl<'a, R: Registers, C: FnMut() -> u32> Playback<'a, R, C> {
     /// Poll frequently enough to rearm within the residual I²S FIFO budget.
     /// This performs at most one completion and one submission per call.
     pub fn service(&mut self) -> Result<Progress, Error> {
+        self.poll(false)
+    }
+
+    /// Native tracks keep TX running on fault so the codec can mute before
+    /// shutdown. Use this throughout the track and close with explicit abort
+    /// after codec isolation, including at EOF (without calling finish).
+    pub fn service_latched(&mut self) -> Result<Progress, Error> {
+        self.poll(true)
+    }
+
+    fn poll(&mut self, latch: bool) -> Result<Progress, Error> {
         if matches!(self.state, State::Stopped | State::Fault | State::Aborting) {
             return Ok(Progress::Idle);
         }
@@ -284,10 +337,20 @@ impl<'a, R: Registers, C: FnMut() -> u32> Playback<'a, R, C> {
         let result = self.advance(now);
         if result.is_err() {
             self.state = State::Fault;
-            // A fault remains latched even when this first cleanup succeeds.
-            let _ = self.cleanup(Halt::Passive);
+            self.fault_latched = latch;
+            if !latch {
+                let _ = self.cleanup(Halt::Passive);
+            }
         }
         result
+    }
+
+    /// Poll a latched fault without stopping or starting TX. Once DMA is
+    /// isolated from the FIFO, feed it zero words directly. A true return
+    /// reports a refill with XFER still running and underrun status clear.
+    /// This needs foreground service within the residual FIFO time budget.
+    pub fn service_fault_silence(&mut self) -> bool {
+        self.fault_latched && self.controller.feed_fault_zeros()
     }
 
     fn advance(&mut self, now: u32) -> Result<Progress, Error> {
@@ -329,6 +392,7 @@ impl<'a, R: Registers, C: FnMut() -> u32> Playback<'a, R, C> {
 
         let index = self.next;
         let frames = core::mem::take(&mut self.ready[index]);
+        let silent = core::mem::take(&mut self.ready_silent[index]) || frames == 0;
         let guard = frames == 0 && self.state == State::Finishing;
         if frames == 0 {
             if !self.tx_started {
@@ -345,6 +409,7 @@ impl<'a, R: Registers, C: FnMut() -> u32> Playback<'a, R, C> {
             index,
             frames,
             guard,
+            silent,
         });
         self.controller.submit(self.addresses[index])?;
         self.since = now;
@@ -375,6 +440,7 @@ impl<'a, R: Registers, C: FnMut() -> u32> Playback<'a, R, C> {
 
     fn reset_queue(&mut self) {
         self.ready = [0; 2];
+        self.ready_silent = [false; 2];
         self.next = 0;
         self.tx_started = false;
     }
@@ -383,7 +449,9 @@ impl<'a, R: Registers, C: FnMut() -> u32> Playback<'a, R, C> {
 impl<R: Registers, C: FnMut() -> u32> Drop for Playback<'_, R, C> {
     fn drop(&mut self) {
         // The static borrow cannot escape even if hardware has not released it.
-        let _ = self.cleanup(Halt::Passive);
+        if !self.fault_latched {
+            let _ = self.cleanup(Halt::Passive);
+        }
     }
 }
 

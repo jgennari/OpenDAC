@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Check the linked live-player ELF and its standalone RAM layout offline."""
+"""Check the linked live-player ELF and its standalone RAM layout offline.
+
+Native reports use the firmware layout with the PCM reserve.
+"""
 
 import argparse
 from dataclasses import dataclass
@@ -21,7 +24,7 @@ except ModuleNotFoundError as error:
         raise
     raise SystemExit("Player memory check requires pyelftools (use the board Python environment).")
 
-from nano import BASE, PLAYER_PROFILE, SP, elf_rx, read, require
+from nano import BASE, NATIVE_RX_LIMITS, PLAYER_PROFILE, PLAYER_RX_LIMITS, SP, elf_rx, read, require
 
 KIB = 1024
 PAGE = 4 * KIB
@@ -33,8 +36,15 @@ SCRATCH_MIN_GAP = 32
 FRAME_BYTES = 37 * KIB
 COMPRESSED_RING_BYTES = 32 * KIB
 FAT_BYTES = USB_BYTES = 2 * KIB
+NATIVE_DMA_BYTES = 11_532  # menu/native.rs requires this exact Scratch size.
+NATIVE_INPUT_BYTES = 2 * KIB  # menu/native/source.rs
+NATIVE_PCM_FRAME_BYTES = 8  # Two i32 samples.
 STOCK_M0_END = 0x030766E4  # hello.ld and docs/driver-layout.md
 STOCK_M33_DATA = 0x03022FC8  # also the base of the documented M60 overlay
+SYSRAM1_END = 0x03090000  # RKNanoD TRM, table 12-1
+HIGHRAM0_START = 0x01000000
+HIGHRAM0_END = 0x01020000
+EXPANDED_RX_END = 0x03080000  # Leave 64 KiB below the replay's initial loader SP.
 PROOF_HASH = 0x8DB6112E  # menu/size.rs
 
 SYMBOLS = (
@@ -69,7 +79,7 @@ def disjoint(*spans):
         require(left.end <= right.start, f"{left.name} overlaps {right.name}")
 
 
-def runtime_layout(symbols, sp, rx, high):
+def runtime_layout(symbols, sp, rx, high, profile, wav_bytes):
     require(symbols["LIVE_PLAYER"] == 1, "missing live-player profile marker")
     stack = Span("Stack", symbols["__stack_floor"], sp)
     scratch = Span("Scratch", symbols["__scratch"], symbols["__scratch"] + SCRATCH_BYTES)
@@ -84,7 +94,7 @@ def runtime_layout(symbols, sp, rx, high):
     require(arena.start == 0x03010000 and arena.end == codec_guard.start,
             "codec arena moved outside the live-player layout")
 
-    wav_ring = Span("WAV PCM ring", scratch.end - WAV_RING_BYTES, scratch.end)
+    wav_ring = Span("WAV PCM ring", scratch.end - wav_bytes, scratch.end)
     media_state = Span("Media and PCM state budget", scratch.start, wav_ring.start)
     dma = Span("Inactive diagnostic PCM pool", symbols["__pcm_blocks"], symbols["__pcm_end"])
     require(dma.start == scratch.start and dma.size == 2 * 128 * 8 and
@@ -101,26 +111,47 @@ def runtime_layout(symbols, sp, rx, high):
         require(span.start % 32 == 0, f"{span.name} is not 32-byte aligned")
     require(rx.contains(high) and high.end == rx.end and high.size == PAGE,
             "high page must occupy the last RX page")
-    require(rx.end <= STOCK_M0_END and codec_guard.end <= STOCK_M33_DATA,
-            "player allocation crosses recorded stock boundary")
+    rx_limit = EXPANDED_RX_END if profile in NATIVE_RX_LIMITS else STOCK_M0_END
+    require(rx.end <= rx_limit < SYSRAM1_END, "player RX exceeds its address window")
+    require(codec_guard.end <= STOCK_M33_DATA, "codec arena crosses recorded stock data")
 
     return stack_guard, stack, scratch, media_state, wav_ring, dma, arena, frame, ring, fat, usb, codec_guard
 
 
-def qualify(raw):
+def native_arena_layout(frame, ring, fat, dma_bytes, input_bytes=None):
+    require(dma_bytes == NATIVE_DMA_BYTES, "unexpected native DMA, staging and timer size")
+    require(input_bytes in (None, NATIVE_INPUT_BYTES), "unexpected native input size")
+    input_bytes = input_bytes or 0
+    native_dma = Span("Native DMA, staging and timer", frame.start, frame.start + dma_bytes)
+    require(frame.contains(native_dma), "native DMA, staging and timer outside codec workspace")
+
+    # menu/native.rs places Reserve directly after Scratch. The checked legacy
+    # workspace and compressed ring together form the native prefix. Native
+    # storage still uses FAT, so round the prefix down to whole stereo frames.
+    require(frame.end == ring.start and ring.end == fat.start,
+            "native PCM prefix must be contiguous through the FAT boundary")
+    require(0 <= input_bytes < fat.start - native_dma.end, "native input outside codec workspace")
+    frames, padding = divmod(fat.start - native_dma.end - input_bytes, NATIVE_PCM_FRAME_BYTES)
+    reserve = Span("Native PCM reserve", native_dma.end, fat.start - input_bytes - padding)
+    disjoint(native_dma, reserve, fat)
+    return native_dma, reserve, frames, padding
+
+
+def qualify(raw, profile=PLAYER_PROFILE):
     # Reuse packaging checks for PT_LOAD, vectors, writable sections, high
     # page location, and Cortex-M3 ISA. No packaging or deployment is performed.
-    rx_bytes = elf_rx(raw, PLAYER_PROFILE)
+    rx_bytes = elf_rx(raw, profile)
     elf = ELFFile(BytesIO(raw))
     symtab = elf.get_section_by_name(".symtab")
     require(symtab is not None and symtab["sh_type"] == "SHT_SYMTAB",
             "expected unstripped linker symbols")
-    symbols = {}
-    for name in SYMBOLS:
+    def value(name):
         matches = symtab.get_symbol_by_name(name) or []
         require(len(matches) == 1 and matches[0]["st_shndx"] != "SHN_UNDEF",
                 f"expected one defined {name} symbol")
-        symbols[name] = matches[0]["st_value"]
+        return matches[0]["st_value"]
+
+    symbols = {name: value(name) for name in SYMBOLS}
 
     rx = Span("RX image", BASE, BASE + len(rx_bytes))
     load, = elf.iter_segments(type="PT_LOAD")
@@ -147,17 +178,54 @@ def qualify(raw):
         checksum = ((checksum ^ byte) * 0x01000193) & 0xFFFFFFFF
     require(checksum == PROOF_HASH, "high-page bytes fail the firmware proof checksum")
 
-    spans = runtime_layout(symbols, sp, rx, high)
+    native = bool(symtab.get_symbol_by_name("LIVE_NATIVE_RX_KIB"))
+    wav_bytes = value("__native_wav_ring_size") if native else WAV_RING_BYTES
+    spans = runtime_layout(symbols, sp, rx, high, profile, wav_bytes)
     stack_guard, stack, scratch, media, wav, dma, arena, frame, ring, fat, usb, codec_guard = spans
     low_end = max(span.end for span in allocated.values() if span != high)
+    native_report = []
+    if native:
+        require(value("LIVE_NATIVE_RX_KIB") * KIB == rx.size
+                and value("LIVE_NATIVE_PROBE_PAGE") == high.start, "native proof layout disagreement")
+        worker = Span("Native CAL worker reservation", value("__native_worker_start"),
+                      value("__native_worker_end"))
+        require(worker.start == HIGHRAM0_START and worker.end <= HIGHRAM0_END,
+                "native worker reservation outside HIGHRAM0")
+        disjoint(stack_guard, stack, scratch, arena, codec_guard, rx, worker)
+        input_bytes = (value("__native_input_size")
+                       if symtab.get_symbol_by_name("__native_input_size") else None)
+        native_dma, reserve, frames, padding = native_arena_layout(
+            frame, ring, fat, value("__native_dma_size"), input_bytes)
+        if input_bytes is None:
+            input_report = [f"Native PCM reserve to FAT link cache gap {padding} B"]
+        else:
+            input_span = Span("Native compressed input", reserve.end, reserve.end + input_bytes)
+            disjoint(native_dma, reserve, input_span, fat)
+            input_report = [str(input_span), f"Native compressed input to FAT link cache gap {padding} B"]
+        native_report = [
+            str(worker),
+            str(native_dma),
+            f"{reserve}, {frames:,} stereo PCM24 frames at {NATIVE_PCM_FRAME_BYTES} B/frame",
+            *input_report,
+            "Native reserve bounds follow linked Scratch and input sizes and the FAT base.",
+            "Native DMA and PCM reserve reuse the legacy workspace and compressed ring. "
+            "USB and legacy playback require release of the native arena.",
+        ]
+    upper_bound = (
+        f"Expanded standalone RX uses {rx.end - STOCK_M0_END:,} B beyond stock M0, "
+        f"with {SYSRAM1_END - rx.end:,} B to the TRM SYSRAM1 end"
+        if profile in NATIVE_RX_LIMITS else
+        f"RX window remaining 0 B, with {STOCK_M0_END - rx.end:,} B to the recorded stock M0 end"
+    )
     return [
         f"ELF SHA-256 {sha256(raw).hexdigest()}",
         str(rx),
         str(high),
         f"Low RX ends at {low_end:#010x} with {high.start - low_end:,} B to the high page",
-        f"RX window remaining 0 B, with {STOCK_M0_END - rx.end:,} B to the recorded stock M0 end",
+        upper_bound,
         "No writable loaded or allocated sections",
         *(str(span) for span in spans),
+        *native_report,
         f"Scratch compile-time minimum gap {SCRATCH_MIN_GAP} B between Media and PCM state",
         f"Stack-to-scratch gap {scratch.start - stack.end:,} B. Stack use requires a workload.",
         f"Scratch-to-codec gap {arena.start - scratch.end:,} B",
@@ -176,9 +244,10 @@ def qualify(raw):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("elf", type=Path, help="unstripped thumbv7m-none-eabi live-player menu")
+    parser.add_argument("--profile", choices=PLAYER_RX_LIMITS, default=PLAYER_PROFILE)
     args = parser.parse_args()
     try:
-        report = qualify(read(args.elf, 32 * 1024 * 1024))
+        report = qualify(read(args.elf, 32 * 1024 * 1024), args.profile)
     except (ELFError, OSError, ValueError) as error:
         parser.exit(1, f"Memory qualification failed: {error}\n")
     print("\n".join([str(args.elf), *report, "PASS: offline player memory layout"]))

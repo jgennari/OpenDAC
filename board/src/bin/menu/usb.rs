@@ -225,17 +225,55 @@ impl Usb {
             && (self.phase != Phase::Setup || self.setup.is_some() || read(GINTSTS) & RX_READY != 0)
     }
 
+    #[cfg(not(feature = "live-native"))]
     pub fn poll(&mut self, mut serve: impl FnMut(&[u8; 64]) -> [u8; 64]) {
         self.poll_inner(&mut serve, |_| {});
     }
 
-    fn poll_inner(&mut self, mut serve: impl FnMut(&Report) -> Report, out: impl FnMut(&[u8])) {
+    #[cfg(feature = "live-native")]
+    pub fn running(&self) -> bool {
+        self.running
+    }
+
+    #[cfg(feature = "live-native")]
+    pub fn refuse_loader(&mut self) {
+        if self.reply[1] == 0x85 {
+            self.reply[1] = 0xe5;
+        }
+    }
+
+    #[cfg(feature = "live-native")]
+    pub fn poll_native(
+        &mut self,
+        active: bool,
+        defer_reset: bool,
+        serve: impl FnMut(&Report) -> Report,
+    ) {
+        self.poll_with_budget(serve, |_| {}, active, defer_reset);
+    }
+
+    fn poll_inner(&mut self, serve: impl FnMut(&Report) -> Report, out: impl FnMut(&[u8])) {
+        self.poll_with_budget(serve, out, false, false);
+    }
+
+    fn poll_with_budget(
+        &mut self,
+        mut serve: impl FnMut(&Report) -> Report,
+        out: impl FnMut(&[u8]),
+        native_active: bool,
+        defer_reset: bool,
+    ) {
         if !self.running {
             return;
         }
         let mut out = out;
         let status = read(GINTSTS);
         if status & BUS_RESET != 0 {
+            // The menu observes BUS_RESET and stops native playback. Leave
+            // the reset pending until then to keep its FIFO waits off that path.
+            if defer_reset {
+                return;
+            }
             write(GINTSTS, BUS_RESET);
             self.reset_bus();
         }
@@ -246,9 +284,8 @@ impl Usb {
 
         // One control transfer fits in a handful of RX status entries.
         // Bound this work even if the host keeps adding entries.
-        // The buffered image shares this loop with a 16-frame TX FIFO.
         // Return to TX between individual control-transfer stages.
-        let budget = if cfg!(feature = "live-buffer64") {
+        let budget = if cfg!(feature = "live-buffer64") || native_active {
             1
         } else {
             12

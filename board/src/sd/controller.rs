@@ -43,6 +43,8 @@ const FIFO: u32 = SD + 0x200;
 const START: u32 = 1 << 31;
 const UPDATE_CLOCK: u32 = 0x8020_2000;
 const RESET_ALL: u32 = 7;
+#[cfg(any(feature = "live-native", test))]
+const RETIRE_POLLS: u32 = 1024;
 const RAW_CLEAR: u32 = 0xffff;
 const COMMAND_DONE: u32 = 1 << 2;
 const TRANSFER_OVER: u32 = 1 << 3;
@@ -110,6 +112,10 @@ pub struct Controller<R> {
     busy_at: Option<u32>,
     power_up_at: Option<u32>,
     retry_at: Option<u32>,
+    #[cfg(any(feature = "live-native", test))]
+    checked_retirement: bool,
+    #[cfg(any(feature = "live-native", test))]
+    retirement_failed: bool,
 }
 
 impl<R: Registers> Controller<R> {
@@ -123,6 +129,10 @@ impl<R: Registers> Controller<R> {
             busy_at: None,
             power_up_at: None,
             retry_at: None,
+            #[cfg(any(feature = "live-native", test))]
+            checked_retirement: false,
+            #[cfg(any(feature = "live-native", test))]
+            retirement_failed: false,
         }
     }
 
@@ -136,6 +146,17 @@ impl<R: Registers> Controller<R> {
     pub fn prepare(&mut self) -> Result<(), Error> {
         self.power_off();
         self.configure_detect();
+        self.prepare_detected()
+    }
+
+    /// Remount the same insertion. Keep the removal edge latched throughout.
+    #[cfg(any(feature = "live-native", test))]
+    pub fn prepare_same_card(&mut self) -> Result<(), Error> {
+        self.present = true;
+        self.prepare_detected()
+    }
+
+    fn prepare_detected(&mut self) -> Result<(), Error> {
         if !self.present() {
             return Err(Error::Removed);
         }
@@ -213,6 +234,66 @@ impl<R: Registers> Controller<R> {
             self.regs.write32(CARD_GATE, 0x0100_0100);
             self.powered = false;
         }
+    }
+
+    /// Use checked retirement on card invalidation in the native session.
+    #[cfg(any(feature = "live-native", test))]
+    pub fn require_checked_retirement(&mut self) {
+        self.checked_retirement = true;
+    }
+
+    /// Retire SDMMC0 without issuing a command or releasing an active reset.
+    /// A failed readback is latched across subsequent retirement calls.
+    #[cfg(any(feature = "live-native", test))]
+    pub fn power_off_checked(&mut self) -> Result<(), Error> {
+        if self.retirement_failed {
+            return Err(Error::Invalidated);
+        }
+        if self.powered {
+            let retired = self.retire_hardware();
+            self.retirement_failed = retired.is_err();
+            retired?;
+            self.powered = false;
+        }
+        self.present = false;
+        self.request = Request::Idle;
+        self.busy_at = None;
+        self.power_up_at = None;
+        self.retry_at = None;
+        if self.regs.read32(RESET) & 2 == 0 || self.regs.read32(CARD_GATE) & 0x100 == 0 {
+            self.retirement_failed = true;
+            return Err(Error::Invalidated);
+        }
+        Ok(())
+    }
+
+    #[cfg(any(feature = "live-native", test))]
+    fn retire_hardware(&mut self) -> Result<(), Error> {
+        // Only touch the SD bank with both clocks present and reset released.
+        // An active CMD17 is canceled by reset. Never try to finish it on Stop.
+        if self.regs.read32(RESET) & 2 == 0
+            && self.regs.read32(BUS_GATE) & 0x800 == 0
+            && self.regs.read32(CARD_GATE) & 0x100 == 0
+            && self.request == Request::Idle
+            && self.idle_status() == Ok(true)
+        {
+            self.regs.write32(INTMASK, 0);
+            self.regs.write32(PWREN, 0);
+        }
+        self.regs.write32(RESET, 0x0002_0002);
+        if self.regs.read32(RESET) & 2 == 0 {
+            return Err(Error::Invalidated);
+        }
+        // Keep reset asserted while its signal crosses the peripheral clock
+        // domains, even when the card was removed or the timer stopped.
+        let start = self.regs.now_us();
+        for _ in 0..RETIRE_POLLS {
+            if self.regs.now_us().wrapping_sub(start) >= 10 {
+                self.regs.write32(CARD_GATE, 0x0100_0100);
+                return Ok(());
+            }
+        }
+        Err(Error::Timeout(Phase::Idle))
     }
 
     fn delay(&mut self, us: u32) -> Result<(), Error> {
@@ -429,6 +510,11 @@ impl<R: Registers> Host for Controller<R> {
     }
 
     fn abort(&mut self) {
+        #[cfg(any(feature = "live-native", test))]
+        if self.checked_retirement {
+            let _ = self.power_off_checked();
+            return;
+        }
         self.power_off();
     }
 }

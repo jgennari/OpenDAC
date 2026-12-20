@@ -41,6 +41,13 @@ impl Profile {
 /// in static RAM on-device. It can be reused after the track is retired.
 pub type Staging = [[u32; 2]; BLOCK_FRAMES];
 
+/// Switch a dedicated card to bounded CMD17 polling. Call only after
+/// synchronous mount/metadata I/O completes. The owner must shut the card
+/// down before reusing its controller.
+pub fn enable_sd_streaming<H: Host>(card: &StreamingCard<H>) {
+    card.enable_streaming();
+}
+
 /// Read callback for native playback, including through `Session::poll_input`.
 /// Mount and select the file before the first call. Keep the volume dedicated
 /// to the same cursor until the track ends, and use the same offset on a retry.
@@ -50,7 +57,7 @@ pub fn poll_sd_file<H: Host>(
     offset: u32,
     dst: &mut [u8],
 ) -> Result<usize, fat::Error<StreamingError>> {
-    volume.device().enable_streaming();
+    enable_sd_streaming(volume.device());
     match volume.poll_file(cursor, u64::from(offset), dst) {
         Ok(FileStep::Pending) | Err(fat::Error::Device(StreamingError::Pending)) => Ok(0),
         Ok(FileStep::Read(count)) => Ok(count),

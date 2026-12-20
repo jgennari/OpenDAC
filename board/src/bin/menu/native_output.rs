@@ -1,0 +1,467 @@
+//! Native-rate CS43131 lifecycle. The caller owns I²S1 clocks, DMA and audio data.
+//! Audible operation uses the existing Live Player's authorized bench wiring.
+
+#[path = "native_output/io.rs"]
+mod io;
+#[cfg(test)]
+#[path = "native_output/tests.rs"]
+mod tests;
+
+use echolab_board::codec::{ADDRESS, gain::BENCH_VOLUME, native::Format, receiver, shutdown::Io};
+use io::{Bus, GPIO1A, read, write};
+
+const POWER: u32 = 0x020000;
+const MUTE: u32 = 0x090003;
+const SOURCE: u32 = 0x010006;
+const PAD: u32 = 0x01000d;
+const STATUS1: u32 = 0x0f0000;
+const STATUS2: u32 = 0x0f0001;
+const MASK1: u32 = 0x0f0010;
+const MASK2: u32 = 0x0f0011;
+const CLASS_H: u32 = 0x0b0000;
+const HP: u32 = 0x080000;
+const VENDOR: u32 = 0x010010;
+const HP_START: u32 = 0x080032;
+const HP_STOP: u32 = 0x080046;
+const MUTED: u8 = 0xab;
+
+const I2S: u32 = 0x4003_0000;
+const PAD_MASK: u32 = 0x00fc;
+const PAD_I2S: u32 = 0x0054;
+const STATE: u8 = 65;
+const ROUTE: u8 = 66;
+const CODEC: u8 = 67;
+const XTAL: u8 = 68;
+const ASP: u8 = 69;
+const SHUTDOWN: u8 = 70;
+const PDN_STATUS: u8 = 71;
+
+pub struct Output {
+    format: Format,
+    digital_only: bool,
+    claimed: bool,
+    codec_dirty: bool,
+    pads_claimed: bool,
+    prepared: bool,
+    rail_possible: bool,
+    hp_attempted: bool,
+    stopped: bool,
+    shutdown_timed: bool,
+}
+
+impl Output {
+    pub const fn new(format: Format, digital_only: bool) -> Self {
+        Self {
+            format,
+            digital_only,
+            claimed: false,
+            codec_dirty: false,
+            pads_claimed: false,
+            prepared: false,
+            rail_possible: false,
+            hp_attempted: false,
+            stopped: false,
+            shutdown_timed: false,
+        }
+    }
+
+    /// Includes a partially successful GPIO/codec claim.
+    pub fn owned(&self) -> bool {
+        self.claimed
+    }
+
+    /// The post-guard status selected timed shutdown. Check stop and release
+    /// results separately, since subsequent evidence or cleanup can fail.
+    #[allow(dead_code)] // Available to native telemetry.
+    pub fn shutdown_timed(&self) -> bool {
+        self.shutdown_timed
+    }
+
+    #[inline(never)]
+    pub fn prepare(&mut self) -> Result<(), u8> {
+        if self.claimed {
+            return Err(STATE);
+        }
+        io::preflight()?;
+        self.route(false)?;
+        if read(GPIO1A) & 0x00ff != 0
+            || read(0x4017_0004) & 0xf != 0
+            || read(0x5001_00bc) & (1 << 13) != 0
+        {
+            return Err(ROUTE);
+        }
+        let gpio0a = read(0x5001_0000);
+        if (0..5).any(|pin| (gpio0a >> (pin * 2)) & 3 == 2) {
+            return Err(ROUTE);
+        }
+        self.stopped = false;
+        self.claimed = true;
+        io::claim()?;
+        let mut io = Bus(&mut || Ok(()));
+        expect(&mut io, 0x010000, 0x43)?;
+        expect(&mut io, 0x010001, 0x13)?;
+        if reg(&mut io, 0x010002)? & 0xf0 != 0x10 {
+            return Err(CODEC);
+        }
+        for (addr, value) in [
+            (POWER, 0xfe),
+            (MUTE, 0xa8),
+            (PAD, 3),
+            (SOURCE, 6),
+            (MASK1, 255),
+            (MASK2, 0xf8),
+            (CLASS_H, 0x1e),
+            (HP, 0x30),
+            (0x090001, BENCH_VOLUME),
+            (0x090002, BENCH_VOLUME),
+        ] {
+            expect(&mut io, addr, value)?;
+        }
+        self.codec_dirty = true;
+        set(&mut io, MUTE, MUTED)?;
+        if !self.digital_only {
+            // Stage external mode with the same all-down guard as Live Player.
+            set(&mut io, CLASS_H, 0x1f)?;
+            io.wait_us(10_000)?;
+            set(&mut io, HP, 0x10)?;
+            expect(&mut io, POWER, 0xfe)?;
+        }
+        if let Err(error) = receiver::prepare_crystal(&mut io) {
+            // A failed STOP may follow an accepted clock selection.
+            io.wait_us(150)?;
+            return Err(receiver_fault(error));
+        }
+        self.format
+            .configure_codec(&mut io)
+            .map_err(receiver_fault)?;
+        set(&mut io, PAD, 2)?;
+        set(&mut io, MASK2, 0)?;
+        reg(&mut io, STATUS2)?;
+
+        if !self.digital_only {
+            // Run the same external-enable mode and settle guards as the
+            // Live bench path. Physical rail voltage is not visible in MMIO.
+            io::awake(false)?;
+            self.rail_possible = true;
+            io::rail(true);
+            io.wait_us(105_000)?;
+            io::awake(true)?;
+            expect(&mut io, CLASS_H, 0x1f)?;
+        }
+        expect(&mut io, MUTE, MUTED)?;
+        expect(&mut io, POWER, 0xf6)?;
+        self.pads_claimed = true;
+        pad_mux(PAD_I2S)?;
+        self.prepared = true;
+        Ok(())
+    }
+
+    #[inline(never)]
+    pub fn start(&mut self, service: &mut dyn FnMut() -> Result<(), u8>) -> Result<(), u8> {
+        if !self.prepared || self.stopped {
+            return Err(STATE);
+        }
+        self.prepared = false; // Consume startup even if a write only partially succeeds.
+        let mut io = Bus(service);
+        let result = self.start_muted(&mut io).and_then(|()| {
+            if !self.digital_only {
+                io::awake(true)?;
+                status1(&mut io)?;
+                asp_status(&mut io)?;
+                set(&mut io, MUTE, 0xac)?;
+            }
+            Ok(())
+        });
+        if result.is_err() && self.hp_attempted {
+            // A bad unmute readback may follow an acknowledged write. A TX
+            // fault must not block a bounded immediate mute attempt.
+            emergency_mute(&mut io);
+        }
+        result
+    }
+
+    fn start_muted(&mut self, io: &mut Bus<'_>) -> Result<(), u8> {
+        (io.0)()?;
+        self.running()?;
+        io::awake(self.rail_possible)?;
+        expect(io, MUTE, MUTED)?;
+        expect(io, POWER, 0xf6)?;
+        if !self.digital_only {
+            // Cirrus Example 5-5 brackets ASP and HP startup. Keep the
+            // default matched (-60 dB) digital gain until A6 is verified.
+            put(io, VENDOR, 0x99)?;
+            put(io, HP_START, 0x20)?;
+        }
+        set(io, POWER, 0xb6)?;
+        // Discard the ASP enable transition, then check a steady clock window.
+        reg(io, STATUS2)?;
+        io.wait_us(1_000)?;
+        status1(io)?;
+        asp_status(io)?;
+        if self.digital_only {
+            return expect(io, MUTE, MUTED);
+        }
+
+        for (addr, value) in [
+            (SOURCE, 4),
+            (PAD, 2),
+            (CLASS_H, 0x1f),
+            (HP, 0x10),
+            (0x090001, BENCH_VOLUME),
+            (0x090002, BENCH_VOLUME),
+            (MUTE, MUTED),
+            (POWER, 0xb6),
+        ] {
+            expect(io, addr, value)?;
+        }
+        io::awake(true)?;
+        self.running()?;
+        self.hp_attempted = true;
+        set(io, POWER, 0xa6)?;
+        io.wait_us(12_000)?;
+        put(io, HP_START, 0)?;
+        put(io, VENDOR, 0)?;
+        expect(io, POWER, 0xa6)?;
+        expect(io, MUTE, MUTED)?;
+        status1(io)?;
+        asp_status(io)?;
+        // Same -18 dB analog qualification level as the Live bench path.
+        set(io, 0x090001, 0x24)?;
+        set(io, 0x090002, 0x24)?;
+        self.running()
+    }
+
+    /// Mute, apply the HP shutdown policy, and verify ASP power-down before
+    /// the pipeline tears down TX and DMA.
+    #[inline(never)]
+    pub fn stop(&mut self, service: &mut dyn FnMut() -> Result<(), u8>) -> Result<(), u8> {
+        if !self.claimed || self.stopped {
+            return Ok(());
+        }
+        if self.codec_dirty {
+            let mut idle = || Ok(());
+            // A failed DMA prefill or digital track may already have stopped
+            // TX. With no possible HP startup, the muted ASP can power down
+            // directly without trying to rearm that transport.
+            let service = if !self.hp_attempted && i2s_accessible() && read(I2S + 0x1c) & 7 == 0 {
+                &mut idle
+            } else {
+                service
+            };
+            let mut io = Bus(service);
+            let result = self.stop_codec(&mut io);
+            if result.is_err() && self.hp_attempted {
+                emergency_mute(&mut io);
+            }
+            result?;
+        }
+        self.stopped = true;
+        Ok(())
+    }
+
+    /// Attempt codec mute as soon as the player latches a transport fault.
+    /// Continue servicing any surviving clocks during the write. This leaves
+    /// full codec shutdown and verification to stop.
+    #[inline(never)]
+    pub fn mute_fault(&mut self, service: &mut dyn FnMut()) {
+        if self.hp_attempted && !self.stopped {
+            emergency_mute(&mut Bus(&mut || {
+                service();
+                Ok(())
+            }));
+        }
+    }
+
+    fn stop_codec(&mut self, io: &mut Bus<'_>) -> Result<(), u8> {
+        if self.hp_attempted {
+            // Clocks must remain valid throughout the HP shutdown guard.
+            self.running()?;
+            put(io, VENDOR, 0x99)?;
+            put(io, HP_STOP, 0x21)?;
+        }
+        set(io, MUTE, MUTED)?;
+        if self.hp_attempted {
+            expect(io, POWER, 0xa6)?;
+            io.wait_us(150_000)?;
+            self.running()?;
+            io::awake(true)?;
+            power_down_hp(io, &mut self.shutdown_timed)?;
+            put(io, HP_STOP, 0x20)?;
+            set(io, MASK1, 0xe7)?;
+        } else {
+            match reg(io, POWER)? {
+                0xb6 => set(io, POWER, 0xf6)?,
+                0xf6 | 0xfe => (),
+                _ => return Err(SHUTDOWN),
+            }
+        }
+        if !self.digital_only {
+            put(io, HP_START, 0)?;
+            put(io, VENDOR, 0)?;
+            set(io, 0x090001, BENCH_VOLUME)?;
+            set(io, 0x090002, BENCH_VOLUME)?;
+        }
+        expect(io, MUTE, MUTED)
+    }
+
+    #[inline(never)]
+    pub fn release(&mut self) -> Result<(), u8> {
+        if !self.claimed {
+            return Ok(());
+        }
+        if !self.stopped
+            || !i2s_accessible()
+            || read(I2S + 0x1c) & 7 != 0
+            || read(I2S + 0x10) & 0x0100_0100 != 0
+            || read(I2S + 0x20) & 3 != 0
+            || read(I2S + 0x0c) & 0x3f00_003f != 0
+        {
+            return Err(STATE);
+        }
+        if self.pads_claimed {
+            pad_mux(0)?;
+        }
+        if self.codec_dirty {
+            let mut io = Bus(&mut || Ok(()));
+            let power = reg(&mut io, POWER)?;
+            if !matches!(power, 0xf6 | 0xfe) {
+                return Err(SHUTDOWN);
+            }
+            expect(&mut io, MUTE, MUTED)?;
+            set(&mut io, PAD, 3)?;
+            set(&mut io, MASK2, 0xf8)?;
+            set(&mut io, SOURCE, 6)?;
+            set(&mut io, POWER, 0xfe)?;
+            set(&mut io, MASK1, 255)?;
+            self.codec_dirty = false;
+        }
+        if self.rail_possible {
+            io::rail(false);
+            Bus(&mut || Ok(())).wait_us(22_000)?;
+            io::awake(false)?;
+        }
+        io::release()?;
+        *self = Self::new(self.format, self.digital_only);
+        Ok(())
+    }
+
+    fn running(&self) -> Result<(), u8> {
+        self.route(true)?;
+        if read(GPIO1A) & PAD_MASK != PAD_I2S || read(I2S + 0x18) & 2 != 0 {
+            return Err(ROUTE);
+        }
+        Ok(())
+    }
+
+    fn route(&self, running: bool) -> Result<(), u8> {
+        if !i2s_accessible() {
+            return Err(ROUTE);
+        }
+        let fraction = match self.format {
+            Format::Hz88200 => (147 << 16) | 625,
+            Format::Hz96000 => (32 << 16) | 125,
+        };
+        let div = read(0x4018_0014) & 7;
+        if read(0x4018_0020) & 0x937f != (0x0100 | div)
+            || read(0x4018_0054) != fraction
+            || read(0x4018_0084) & 0xf != 4
+            || read(I2S) != 0x401f
+            || read(I2S + 8) != 0x0001_3f3f
+            || read(I2S + 0x1c) & 7 != u32::from(running)
+        {
+            return Err(ROUTE);
+        }
+        Ok(())
+    }
+}
+
+fn i2s_accessible() -> bool {
+    read(0x4018_00a0) & 4 == 0 && read(0x4018_00c0) & 16 == 0
+}
+
+fn pad_mux(value: u32) -> Result<(), u8> {
+    write(GPIO1A, (PAD_MASK << 16) | value);
+    if read(GPIO1A) & PAD_MASK != value {
+        return Err(ROUTE);
+    }
+    Ok(())
+}
+
+fn receiver_fault(error: receiver::Error<u8>) -> u8 {
+    match error {
+        receiver::Error::Io(code) => code,
+        receiver::Error::Mismatch(..) => CODEC,
+        receiver::Error::ClockFault(_) | receiver::Error::Timeout => XTAL,
+    }
+}
+
+fn reg(io: &mut impl Io<Error = u8>, addr: u32) -> Result<u8, u8> {
+    let [_, high, mid, low] = addr.to_be_bytes();
+    io.write(ADDRESS, &[high, mid, low, 1])?;
+    io.read_one(ADDRESS)
+}
+
+fn put(io: &mut impl Io<Error = u8>, addr: u32, value: u8) -> Result<(), u8> {
+    let [_, high, mid, low] = addr.to_be_bytes();
+    let result = io.write(ADDRESS, &[high, mid, low, 1, value]);
+    if addr == SOURCE {
+        io.wait_us(150)?;
+    }
+    result
+}
+
+fn expect(io: &mut impl Io<Error = u8>, addr: u32, value: u8) -> Result<(), u8> {
+    if reg(io, addr)? != value {
+        return Err(CODEC);
+    }
+    Ok(())
+}
+
+fn set(io: &mut impl Io<Error = u8>, addr: u32, value: u8) -> Result<(), u8> {
+    put(io, addr, value)?;
+    expect(io, addr, value)
+}
+
+fn status1(io: &mut impl Io<Error = u8>) -> Result<u8, u8> {
+    let flags = reg(io, STATUS1)?;
+    if flags & 0x0a != 0 {
+        return Err(XTAL);
+    }
+    Ok(flags)
+}
+
+fn asp_status(io: &mut impl Io<Error = u8>) -> Result<(), u8> {
+    if reg(io, STATUS2)? != 0 {
+        return Err(ASP);
+    }
+    Ok(())
+}
+
+fn power_down_hp(io: &mut impl Io<Error = u8>, timed: &mut bool) -> Result<(), u8> {
+    set(io, MASK1, 0xe6)?;
+    status1(io)?;
+    if status1(io)? & 1 != 0 {
+        return Err(SHUTDOWN);
+    }
+    expect(io, MUTE, MUTED)?;
+    expect(io, POWER, 0xa6)?;
+    set(io, POWER, 0xb6)?;
+    // Live Music's HW 1.0.0 policy. Bus::wait_us services silent TX
+    // throughout the guard, including when PDN_DONE is available.
+    io.wait_us(100_000)?;
+    *timed = match status1(io)? {
+        0x11 => false,
+        0x10 => true,
+        _ => return Err(PDN_STATUS),
+    };
+    asp_status(io)?;
+    expect(io, MUTE, MUTED)?;
+    expect(io, POWER, 0xb6)?;
+    set(io, POWER, 0xf6)
+}
+
+fn emergency_mute(io: &mut Bus<'_>) {
+    if put(io, MUTE, MUTED).is_err() {
+        let _ = put(&mut Bus(&mut || Ok(())), MUTE, MUTED);
+    }
+}

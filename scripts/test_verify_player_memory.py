@@ -34,8 +34,9 @@ class RuntimeLayoutTests(unittest.TestCase):
         self.rx = memory.Span("RX image", 0x03050000, 0x03076000)
         self.high = memory.Span("High page", 0x03075000, 0x03076000)
 
-    def check_layout(self):
-        return memory.runtime_layout(self.symbols, 0x03004000, self.rx, self.high)
+    def check_layout(self, wav_bytes=memory.WAV_RING_BYTES):
+        return memory.runtime_layout(
+            self.symbols, 0x03004000, self.rx, self.high, memory.PLAYER_PROFILE, wav_bytes)
 
     def test_adjacent_regions_and_intentional_overlays(self):
         spans = {span.name: span for span in self.check_layout()}
@@ -43,6 +44,50 @@ class RuntimeLayoutTests(unittest.TestCase):
         self.assertEqual(spans["Scratch"].end, spans["WAV PCM ring"].end)
         self.assertTrue(spans["FLAC/MP3 workspace"].contains(spans["USB DAC/File workspace"]))
         self.assertTrue(spans["Scratch"].contains(spans["Inactive diagnostic PCM pool"]))
+
+    def test_native_reserve_reuses_legacy_workspace_without_touching_fat(self):
+        spans = {span.name: span for span in self.check_layout(wav_bytes=4096)}
+        frame = spans["FLAC/MP3 workspace"]
+        ring = spans["Compressed PCM ring"]
+        fat = spans["FAT link cache"]
+        dma, reserve, frames, padding = memory.native_arena_layout(frame, ring, fat, 11_532)
+
+        self.assertEqual((dma.start, dma.end), (0x03010000, 0x03012D0C))
+        self.assertEqual((reserve.start, reserve.end), (dma.end, 0x030213FC))
+        self.assertLess(reserve.start, ring.start)
+        self.assertEqual(fat.start - reserve.end, 4)
+        self.assertEqual((frames, padding), (7390, 4))
+        self.assertEqual(spans["WAV PCM ring"].size, 4096)
+
+    def test_native_readahead_uses_only_its_share_of_the_reserve(self):
+        spans = {span.name: span for span in self.check_layout(wav_bytes=4096)}
+        fat = spans["FAT link cache"]
+        dma, reserve, frames, padding = memory.native_arena_layout(
+            spans["FLAC/MP3 workspace"], spans["Compressed PCM ring"], fat, 11_532, 2048)
+
+        self.assertEqual((dma.start, dma.end), (0x03010000, 0x03012D0C))
+        self.assertEqual((reserve.start, reserve.end), (dma.end, 0x03020BFC))
+        self.assertEqual((frames, padding), (7134, 4))
+        self.assertEqual(fat.start - reserve.end, 2048 + padding)
+
+    def test_native_dma_size_drift_is_rejected(self):
+        spans = {span.name: span for span in self.check_layout(wav_bytes=4096)}
+        for input_bytes in (None, 2048):
+            for dma_bytes in (0, 11_528, 11_536, 37 * 1024):
+                with self.subTest(input_bytes=input_bytes, dma_bytes=dma_bytes):
+                    with self.assertRaisesRegex(ValueError, "unexpected native DMA"):
+                        memory.native_arena_layout(
+                            spans["FLAC/MP3 workspace"], spans["Compressed PCM ring"],
+                            spans["FAT link cache"], dma_bytes, input_bytes)
+
+    def test_native_input_size_drift_is_rejected(self):
+        spans = {span.name: span for span in self.check_layout(wav_bytes=4096)}
+        for input_bytes in (-1, 0, 2040, 2056, 4096, 128 * 1024):
+            with self.subTest(input_bytes=input_bytes):
+                with self.assertRaisesRegex(ValueError, "unexpected native input size"):
+                    memory.native_arena_layout(
+                        spans["FLAC/MP3 workspace"], spans["Compressed PCM ring"],
+                        spans["FAT link cache"], 11_532, input_bytes)
 
     def test_overlaps_and_profile_drift(self):
         for name, value, error in (
@@ -93,6 +138,19 @@ class LinkedElfTests(unittest.TestCase):
         self.assertIn("No writable loaded or allocated sections", report)
         self.assertIn("RX window remaining 0 B", report)
         self.assertIn("Hardware pending", report)
+        table = self.elf.get_section_by_name(".symtab")
+        if table.get_symbol_by_name("__native_input_size"):
+            self.assertIn("Native PCM reserve: [0x03012d0c, 0x03020bfc)", report)
+            self.assertIn("7,134 stereo PCM24 frames", report)
+            self.assertIn("Native compressed input: [0x03020bfc, 0x030213fc) (2,048 B)", report)
+            self.assertIn("Native compressed input to FAT link cache gap 4 B", report)
+        elif table.get_symbol_by_name("LIVE_NATIVE_RX_KIB"):
+            self.assertIn("Native PCM reserve: [0x03012d0c, 0x030213fc)", report)
+            self.assertIn("7,390 stereo PCM24 frames", report)
+            self.assertIn("Native PCM reserve to FAT link cache gap 4 B", report)
+            self.assertNotIn("Native compressed input", report)
+        else:
+            self.assertNotIn("Native PCM reserve", report)
 
     def test_high_page_byte_corruption(self):
         modified = bytearray(self.raw)
@@ -121,15 +179,35 @@ class LinkedElfTests(unittest.TestCase):
             memory.qualify(modified)
 
     def test_real_elf_usb_overlay_drift_is_rejected(self):
+        modified = self.with_symbol_value("__usb_work", 0x03019400)
+        with self.assertRaisesRegex(ValueError, "USB overlay outside codec workspace"):
+            memory.qualify(modified)
+
+    def test_real_elf_native_dma_size_drift_is_rejected(self):
+        if not self.elf.get_section_by_name(".symtab").get_symbol_by_name("LIVE_NATIVE_RX_KIB"):
+            self.skipTest("requires a native live-player ELF")
+        modified = self.with_symbol_value("__native_dma_size", 11_536)
+        with self.assertRaisesRegex(ValueError, "unexpected native DMA"):
+            memory.qualify(modified)
+
+    def test_real_elf_native_input_size_drift_is_rejected(self):
+        if not self.elf.get_section_by_name(".symtab").get_symbol_by_name("__native_input_size"):
+            self.skipTest("requires a native live-player ELF with read-ahead")
+        for input_bytes in (0, 2040, 2056):
+            with self.subTest(input_bytes=input_bytes):
+                modified = self.with_symbol_value("__native_input_size", input_bytes)
+                with self.assertRaisesRegex(ValueError, "unexpected native input size"):
+                    memory.qualify(modified)
+
+    def with_symbol_value(self, name, value):
         modified = bytearray(self.raw)
         table = self.elf.get_section_by_name(".symtab")
         for index, symbol in enumerate(table.iter_symbols()):
-            if symbol.name == "__usb_work":
-                break
-        struct.pack_into("<I", modified, table["sh_offset"] + index * table["sh_entsize"] + 4,
-                         0x03019400)
-        with self.assertRaisesRegex(ValueError, "USB overlay outside codec workspace"):
-            memory.qualify(modified)
+            if symbol.name == name:
+                struct.pack_into("<I", modified,
+                                 table["sh_offset"] + index * table["sh_entsize"] + 4, value)
+                return modified
+        self.fail(f"fixture missing {name}")
 
 
 if __name__ == "__main__":

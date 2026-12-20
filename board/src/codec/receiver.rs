@@ -60,9 +60,9 @@ fn set<I: Io>(io: &mut I, reg: u32, value: u8) -> Result<(), Error<I::Error>> {
     check(io, reg, value)
 }
 
-/// Caller maintains isolation and owns clocks, reset and the register bank.
-/// On failure keep isolation engaged and require independent recovery.
-pub fn prepare<I: Io>(io: &mut I, settings: Settings) -> Result<(), Error<I::Error>> {
+/// Select the direct XTAL system clock while HP and ASP are powered down.
+/// The caller maintains isolation and owns clocks, reset and the register bank.
+pub fn prepare_crystal<I: Io>(io: &mut I) -> Result<(), Error<I::Error>> {
     io.verify_output_isolated().map_err(Error::Io)?;
     check(io, POWER, 0xfe)?;
     check(io, 0x090003, 0xab)?;
@@ -76,23 +76,29 @@ pub fn prepare<I: Io>(io: &mut I, settings: Settings) -> Result<(), Error<I::Err
             return Err(Error::ClockFault(irq));
         }
         if irq & 0x10 != 0 {
-            set(io, 0x010006, 4)?;
-            for &(reg, value) in FORMAT {
-                set(io, reg, value)?;
-            }
-            set(io, 0x01000b, 2)?;
-            set(io, 0x01000d, 2)?;
-            if let Some(filter) = settings.filter_code() {
-                set(io, 0x090000, filter)?;
-            }
-            set(io, 0x080000, 0x10)?;
-            set(io, 0x0f0010, 0x87)?;
-            set(io, 0x0f0011, 0)?;
-            read(io, 0x0f0001)?;
-            check(io, 0x090003, 0xab)?;
-            check(io, POWER, 0xf6)?;
-            return set(io, POWER, 0xb6);
+            return set(io, 0x010006, 4);
         }
     }
     Err(Error::Timeout)
+}
+
+/// Caller maintains isolation and owns clocks, reset and the register bank.
+/// On failure keep isolation engaged and require independent recovery.
+pub fn prepare<I: Io>(io: &mut I, settings: Settings) -> Result<(), Error<I::Error>> {
+    prepare_crystal(io)?;
+    for &(reg, value) in FORMAT {
+        set(io, reg, value)?;
+    }
+    set(io, 0x01000b, 2)?;
+    set(io, 0x01000d, 2)?;
+    if let Some(filter) = settings.filter_code() {
+        set(io, 0x090000, filter)?;
+    }
+    set(io, 0x080000, 0x10)?;
+    set(io, 0x0f0010, 0x87)?;
+    set(io, 0x0f0011, 0)?;
+    read(io, 0x0f0001)?;
+    check(io, 0x090003, 0xab)?;
+    check(io, POWER, 0xf6)?;
+    set(io, POWER, 0xb6)
 }
