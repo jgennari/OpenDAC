@@ -107,6 +107,16 @@ class SnapshotBoard(Board):
         for address, value in self.registers.items():
             self.cpu.mem_write(address, struct.pack("<I", value))
 
+    def wait(self, condition, description, *, steps=2000, instructions=None):
+        if instructions is None:
+            # Unicorn 2.1.4 can report an invalid Thumb branch when sliced
+            # near the memcpy IT block. Use larger slices with the same
+            # instruction budget and let genuine emulator faults propagate.
+            return super().wait(condition, description, steps=steps // 2,
+                                instructions=2048)
+        return super().wait(condition, description, steps=steps,
+                            instructions=instructions)
+
     def scratch_access(self, cpu, kind, address, size, value, user):
         if address in STATE and address + size <= STATE.stop:
             return

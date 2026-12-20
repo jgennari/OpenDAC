@@ -268,6 +268,23 @@ struct Port {
     terminal_status_pending: bool,
 }
 
+fn linked_terminal_witness() -> bool {
+    if (read(CH_EN) & 0x3f) | read(CH5_LLP) != 0 {
+        return false;
+    }
+    let config = read(CH5_CFG);
+    match config & ((1 << 9) | (1 << 8)) {
+        0 => {
+            (read(XFER) & 7 == 1)
+                & (read(RAW_BLOCK) & CH5 != 0)
+                & (read(CH5_SAR) == linked::DESCRIPTORS)
+                & (read(CH5_CTL_H) & 0xfff == (BLOCK_FRAMES * 2) as u32)
+        }
+        0x200 | 0x300 => true,
+        _ => false,
+    }
+}
+
 impl Registers for Port {
     #[inline(never)]
     fn read(&mut self, address: u32) -> u32 {
@@ -313,7 +330,7 @@ impl Registers for Port {
             && read(RAW_TFR) & CH5 != 0
             && read(CH_EN) & CH5 == 0
             && read(RAW_ERR) & CH5 == 0
-            && (!self.linked || (read(CH5_LLP) == 0 && read(CH5_CFG) & (1 << 9) != 0))
+            && (!self.linked || linked_terminal_witness())
         {
             if self.linked {
                 self.interrupts |= read(INTSR);

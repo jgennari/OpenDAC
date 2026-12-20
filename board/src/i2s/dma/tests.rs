@@ -1120,6 +1120,90 @@ mod linked {
         }
     }
 
+    const DISABLED_FIFO_LOW: [(u32, u32); 7] = [
+        (RAW_TFR, BIT | OTHER),
+        (CH_EN, 0),
+        (LLP, 0),
+        (CFG, 0x0840),
+        (RAW_BLOCK, BIT | OTHER),
+        (SAR, FIRST + 2 * size_of::<Block>() as u32),
+        (CTL_H, 960),
+    ];
+
+    #[test]
+    fn retires_disabled_fifo_low_only_with_full_natural_tail_evidence() {
+        for (register, value, expected) in [
+            (RAW_TFR, BIT | OTHER, Ok(Event::Pending)),
+            (RAW_TFR, OTHER, Ok(Event::Pending)),
+            (RAW_BLOCK, OTHER, Ok(Event::Pending)),
+            (CH_EN, BIT, Ok(Event::Pending)),
+            (CH_EN, OTHER, Err(Error::Busy)),
+            (LLP, DESCRIPTORS, Ok(Event::Pending)),
+            (CFG, 0x0840 | SUSPEND, Ok(Event::Pending)),
+            (SAR, SECOND, Ok(Event::Pending)),
+            (CTL_H, 959, Ok(Event::Pending)),
+            (XFER, 0, Ok(Event::Pending)),
+            (RAW_ERR, BIT, Err(Error::Dma)),
+        ] {
+            let hw = RefCell::new(Model::new());
+            let mut io = Port(&hw);
+            let clock = Cell::new(0);
+            let mut chain = attach(&mut io, &clock);
+            chain.refill_slots(|_| 1).unwrap();
+            chain.submit().unwrap();
+            hw.borrow_mut().set(FIFOLR, 16);
+            assert_eq!(chain.poll(), Ok(Event::Pending));
+            for (reg, val) in DISABLED_FIFO_LOW {
+                hw.borrow_mut().set(reg, val);
+            }
+            hw.borrow_mut().set(register, value);
+
+            assert_eq!(chain.poll(), expected);
+            if (register, value) == (RAW_TFR, BIT | OTHER) {
+                assert_eq!(chain.state(), State::Draining);
+                assert_eq!(hw.borrow().get(RAW_TFR), OTHER);
+                assert_eq!(hw.borrow().get(RAW_BLOCK), OTHER);
+            } else {
+                assert_ne!(chain.state(), State::Draining, "{register:#x}");
+                assert_ne!(hw.borrow().get(RAW_TFR), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn fifo_low_halt_requires_natural_terminal_before_suspend() {
+        for suspended in [false, true] {
+            let hw = RefCell::new(Model::new());
+            let mut io = Port(&hw);
+            let clock = Cell::new(0);
+            let mut chain = attach(&mut io, &clock);
+            chain.refill_slots(|_| 1).unwrap();
+            chain.submit().unwrap();
+            hw.borrow_mut().set(FIFOLR, 16);
+            assert_eq!(chain.poll(), Ok(Event::Pending));
+            if suspended {
+                assert_eq!(chain.stop(), Ok(false));
+                assert_ne!(hw.borrow().get(CFG) & SUSPEND, 0);
+            }
+            // Model all terminal registers, including a cleared suspend bit.
+            for (reg, val) in DISABLED_FIFO_LOW {
+                hw.borrow_mut().set(reg, val);
+            }
+            if suspended {
+                clock.set(2_000);
+                assert_eq!(chain.stop(), Err(Error::Halt));
+                assert_eq!(chain.halt_detail(), 3);
+                assert_ne!(hw.borrow().get(DMACR) & REQUEST, 0);
+                assert_ne!(hw.borrow().get(RAW_TFR) & BIT, 0);
+                assert_eq!(chain.stop(), Err(Error::Halt));
+            } else {
+                assert_eq!(chain.stop(), Ok(true));
+                assert_eq!(hw.borrow().get(DMACR) & REQUEST, 0);
+                assert_eq!(hw.borrow().get(RAW_TFR), OTHER);
+            }
+        }
+    }
+
     #[test]
     fn incomplete_terminal_observation_hits_the_transfer_deadline() {
         let hw = RefCell::new(Model::new());

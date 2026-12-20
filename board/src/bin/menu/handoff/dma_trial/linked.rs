@@ -11,7 +11,7 @@ const SLOTS: usize = COUNTS.len() + 1;
 const BASE: u32 = 0x0301_a000;
 pub(super) const POOL: u32 = BASE + 32;
 pub(super) const HIGH: u32 = POOL + size_of::<Storage<SLOTS>>() as u32;
-const DESCRIPTORS: u32 = POOL + (SLOTS * BLOCK_FRAMES * 8) as u32;
+pub(super) const DESCRIPTORS: u32 = POOL + (SLOTS * BLOCK_FRAMES * 8) as u32;
 const DESCRIPTOR_BYTES: u32 = 24;
 const _: () = assert!(
     BASE.is_multiple_of(32)

@@ -58,9 +58,22 @@ Qualifying the transport requires an independently timed capture on a fixture is
 
 ## Physical 88.2 kHz result
 
-The Start reply and cached reply (`target/txl/capture/88200-cache.json`) reported `dma_deadline` and `halt_unconfirmed` at stage 3. Prefill and sampled peak were 24 words. The final I²S FIFO level, channel-enable value, DMA error and TX status read zero. The firmware counted zero terminal acknowledgements and skipped the post-halt memory audit and route restore. The transport was quarantined for that boot. Chain completion, wire output and recovery remain unverified.
+The original Start and cache (`target/txl/capture/88200-cache.json`) reported `dma_deadline` and `halt_unconfirmed` at stage 3. Prefill and sampled peak were 24 words. The final I²S FIFO level, channel-enable value, DMA error and TX status read zero. The firmware counted zero terminal acknowledgements, skipped the post-halt memory audit and route restore, and quarantined the transport for that boot.
 
-Stage 3 means the DMAC FIFO-empty bit read zero during halt. The completion check also requires that bit after the channel disables. Capture raw transfer and block events, channel enable, CFG, LLP and transfer progress before abort, then sample them again at halt timeout. This distinguishes an unrecognized terminal state from a chain that stalled or ended early. Keep quarantine in place while checking whether the FIFO-empty bit remains valid after hardware disables the channel.
+## Physical 88.2 and 96 kHz register results
+
+On HW 1.0.0, the snapshot monitor reproduced the 88.2 kHz failure (`target/v02/capture/a88-{start,cache,snapshots}.json`). Both the pre-abort `TXLD` and halt-timeout `TXLH` snapshots read `RAW_TFR=RAW_BLOCK=0x20`, `RAW_ERR=CH_EN=LLP=0`, `CFG=0x840` (FIFO-empty and suspend bits low), `SAR=0x0301dc20` (end of the silent tail), `CTL_H=960` words, `XFER=1` and I²S FIFO level zero. The signature supports natural terminal retirement with the DMAC FIFO-empty bit low. The corrected driver requires the full tail witness for that case and invalidates it if software attempts to suspend the channel.
+
+The corrected standalone monitor reported `complete` and `restored` once at each programmed rate. Start matched the cached report, and neither failure snapshot was present (`target/v02/capture/b88-*.json` and `b96-*.json`). Both runs reported 1,344 staged source frames, one terminal event, 24 prefill and peak words, zero DMA error and TX status, zero final FIFO and channel enable, and a 576,000-cycle foreground gap. The report passed the one-arm and memory checks.
+
+| Programmed rate | SysTick cycles to observed empty FIFO | Nominal cycles |
+| --- | ---: | ---: |
+| 88.2 kHz | 993,038 | 992,653 |
+| 96 kHz | 912,404 | 912,000 |
+
+Both installs verified the primary candidate and stock secondary by readback and produced the expected RX64 startup proof over Live. The primary SHA-256 was `97e24be197ca19d6248cc745cf84f6a12186b7e03a92f5ec5c3cc0a0fe520a43` for the snapshot monitor and `a2d8c385a80a8ff9df5492284ba72f8a5353cda586117457b7b6e8e3a2c4eb30` for the corrected monitor. See `target/v02/install2.log`, `target/v02/chain-install.log` and `target/v02/dma.api`.
+
+These results cover finite-chain register retirement and reported cleanup on the disconnected-pad fixture. The passing runs contain no raw terminal snapshot, so the FIFO-empty bit at acceptance was unobserved. Independent marker capture, LRCK/BCLK, induced underrun, descriptor writeback, physical fault recovery and live append qualification remain open.
 
 ## Read and replay diagnostic snapshots
 

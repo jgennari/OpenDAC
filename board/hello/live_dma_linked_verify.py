@@ -29,6 +29,7 @@ COUNTS = (480, 401, 463, 480)
 MUX = 0x50010000
 BAD_GUARD, BAD_PAYLOAD, BAD_DESCRIPTOR = (1 << 31, 1 << 30, 1 << 29)
 RAW_BLOCK = RAW_TFR + 8
+FIFO_GATE_CASES = ("disabled_fifo_gate", "fifo_gate_short_tail", "fifo_gate_guard")
 
 
 def expected_words(slot):
@@ -89,7 +90,7 @@ class LinkedBoard(TrialBoard):
         if DMAC1 <= address < DMAC1 + PAGE or I2S1 <= address < I2S1 + PAGE:
             self.transport_accesses += 1
         if (kind == UC_MEM_READ and address == BANK + 0x40
-                and self.fault_mode == "disabled_fifo_gate" and self.regs.get(RAW_TFR)):
+                and self.fault_mode in FIFO_GATE_CASES and self.regs.get(RAW_TFR)):
             cpu.mem_write(address, struct.pack("<I", self.regs[address] & ~(1 << 9)))
             return
         return super().access(cpu, kind, address, size, value, data)
@@ -115,7 +116,7 @@ class LinkedBoard(TrialBoard):
                 if self.queue:
                     self.wire.append(self.queue.popleft())
                     self.fifo -= 1
-                elif self.fault_mode != "disabled_fifo_gate":
+                elif self.fault_mode not in FIFO_GATE_CASES:
                     self.underrun = 2
         if self.terminal_at is not None:
             elapsed = self.cycle - self.terminal_at
@@ -153,10 +154,14 @@ class LinkedBoard(TrialBoard):
                     if self.fault_mode == "descriptor_status":
                         self.cpu.mem_write(descriptor + 20, struct.pack("<I", 1))
                     self.regs[RAW_TFR] = CH5
-                    if self.fault_mode == "disabled_fifo_gate":
+                    if self.fault_mode in FIFO_GATE_CASES:
                         self.regs[RAW_BLOCK] = CH5
                         self.regs[BANK] = self.offset
-                        self.regs[BANK + 0x1C] = done_count
+                        self.regs[BANK + 0x1C] = (
+                            COUNTS[-1] * 2 - (self.fault_mode == "fifo_gate_short_tail")
+                        )
+                        if self.fault_mode == "fifo_gate_guard":
+                            self.cpu.mem_write(END - 4, b"\0" * 4)
                     if self.fault_mode == "terminal_underrun":
                         check(not self.regs.get(I2S1 + 20, 0) & 2, "TXUIE was enabled")
                         self.underrun = 2
@@ -336,17 +341,30 @@ def replay(image):
                   and snapshots(live) == (absent, absent), "new attempt retained stale snapshots")
         print(f"{fault}: bounded failure, cleanup {cleanup}")
 
-    board = LinkedBoard(image, fault="disabled_fifo_gate")
+    for rate in RATES:
+        board = LinkedBoard(image, fault="disabled_fifo_gate")
+        board.enumerate()
+        live = Live(board)
+        result = report(live, rate)
+        check(result["passed"] and result["terminal_events"] == 1 and board.arm_count == 1,
+              str(result))
+        check(board.wire == [word for slot in range(4) for word in expected_words(slot)],
+              "wrong wire stream with FIFO_EMPTY low")
+        check(snapshots(live) == (absent, absent), "successful retirement left fault snapshots")
+        restored(board)
+        print(f"{rate}: complete tail with FIFO_EMPTY low retired once and restored the route.")
+
+    board = LinkedBoard(image, fault="fifo_gate_short_tail")
     board.enumerate()
     live = Live(board)
     result = report(live, RATES[0])
     check((result["status_name"], result["cleanup"], result["detail"], result["flags"])
           == ("dma_deadline", 2, 3, 3), str(result))
     expected = (RATES[0], CH5, CH5, 0, 0, 0x840, 0,
-                POOL + 4 * 3840, 0x1000 | 960, 1, board.regs[DMACR], 0)
-    check(snapshots(live) == (expected, expected), "lost disabled-channel terminal evidence")
+                POOL + 4 * 3840, 959, 1, board.regs[DMACR], 0)
+    check(snapshots(live) == (expected, expected), "lost incomplete silent-tail evidence")
     loader_refused(live)
-    print("Disabled-channel FIFO gate preserved terminal evidence and quarantine.")
+    print("Incomplete tail count with FIFO_EMPTY low preserved terminal evidence and quarantine.")
 
     board = LinkedBoard(image, fault="nonquiet_cleanup")
     board.enumerate()
@@ -390,6 +408,7 @@ def replay(image):
         ("payload", "scratch_readback", 1, BAD_PAYLOAD),
         ("descriptor", "scratch_readback", 1, BAD_DESCRIPTOR),
         ("descriptor_status", "scratch_readback", 1, BAD_DESCRIPTOR),
+        ("fifo_gate_guard", "scratch_readback", 1, BAD_GUARD),
     ):
         board = LinkedBoard(image, fault=fault)
         board.enumerate()

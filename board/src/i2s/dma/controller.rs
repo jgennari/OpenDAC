@@ -35,6 +35,7 @@ pub(super) const CTL_H: u32 = BANK + 0x1c;
 pub(super) const CFG: u32 = BANK + 0x40;
 pub(super) const CFG_H: u32 = BANK + 0x44;
 pub(super) const RAW_TFR: u32 = DMAC1 + 0x2c0;
+pub(super) const RAW_BLOCK: u32 = RAW_TFR + 8;
 pub(super) const RAW_ERR: u32 = DMAC1 + 0x2e0;
 pub(super) const MASK_TFR: u32 = DMAC1 + 0x310;
 pub(super) const CLEAR_TFR: u32 = DMAC1 + 0x338;
@@ -49,6 +50,7 @@ pub(super) const CONTROL: u32 = 0x0090_9125;
 pub(super) const LINK: u32 = (1 << 28) | (1 << 27);
 const CONFIG: u32 = 0x0000_0840;
 const DEST_CONFIG: u32 = 0x0000_1007;
+const BLOCK_COUNT_MASK: u32 = 0xfff;
 const WORDS: u32 = (BLOCK_FRAMES * 2) as u32;
 const _: () = assert!(WORDS > FIFO_WORDS as u32 && WORDS <= 0xff8);
 
@@ -60,6 +62,7 @@ pub(super) struct Controller<'a, R> {
     owned: bool,
     pending: bool,
     clearing: bool,
+    linked_tail_end: u32,
     fault_zeros: bool,
     halt_detail: HaltDetail,
 }
@@ -122,6 +125,7 @@ impl<'a, R: Registers> Controller<'a, R> {
             owned: false,
             pending: false,
             clearing: false,
+            linked_tail_end: 0,
             fault_zeros: false,
             halt_detail: HaltDetail::None,
         })
@@ -206,7 +210,9 @@ impl<'a, R: Registers> Controller<'a, R> {
         // The first transfer is fetched through LLP. Seed SAR/DAR and count
         // with an in-range silent frame even if the hardware were to use the
         // initial registers before fetching the first descriptor.
-        self.program(silence, first, CONTROL | LINK, 2)
+        self.program(silence, first, CONTROL | LINK, 2)?;
+        self.linked_tail_end = silence + WORDS * 4;
+        Ok(())
     }
 
     fn program(&mut self, source: u32, link: u32, control: u32, words: u32) -> Result<(), Error> {
@@ -300,16 +306,30 @@ impl<'a, R: Registers> Controller<'a, R> {
         // These registers are sampled separately. Keep the sticky event and
         // the arena owned while any terminal condition is pending. The
         // caller bounds this by the overall transfer deadline.
-        if !terminal
-            || channels & BIT != 0
-            || self.io.read(LLP) != 0
-            || self.io.read(CFG) & FIFO_EMPTY == 0
+        if !terminal || channels & BIT != 0 || self.io.read(LLP) != 0 || !self.chain_fifo_retired()
         {
             return Ok(false);
         }
         self.check_dma()?;
         self.release();
         Ok(true)
+    }
+
+    fn chain_fifo_retired(&mut self) -> bool {
+        let config = self.io.read(CFG);
+        if config & FIFO_EMPTY != 0 {
+            return true;
+        }
+        // A disabled channel can report FIFO_EMPTY low. Accept this only
+        // after natural retirement of the armed chain's full silent tail.
+        // CH_EN auto-clears after the final destination bus transfer (TRM §8.3).
+        self.linked_tail_end != 0
+            && config & SUSPEND == 0
+            && self.io.read(XFER) & 7 == 1
+            && self.io.read(RAW_BLOCK) & BIT != 0
+            && self.io.read(SAR) == self.linked_tail_end
+            && self.io.read(CTL_H) & BLOCK_COUNT_MASK == WORDS
+            && self.io.read(CH_EN) & 0x3f == 0
     }
 
     /// Keep request 2 and the serializer available while the DMAC FIFO empties.
@@ -372,12 +392,21 @@ impl<'a, R: Registers> Controller<'a, R> {
     fn retire(&mut self, halt: Halt) -> bool {
         if self.pending {
             let enabled = self.io.read(CH_EN) & BIT != 0;
+            if !enabled
+                && matches!(halt, Halt::LinkedMutedDrain)
+                && self.linked_tail_end != 0
+                && self.io.read(CFG) & FIFO_EMPTY == 0
+                && self.complete_chain() == Ok(true)
+            {
+                return true;
+            }
             let finished = !matches!(halt, Halt::LinkedMutedDrain)
                 && !enabled
                 && self.io.read(RAW_TFR) & BIT != 0
                 && self.io.read(RAW_ERR) & BIT == 0;
             if !finished {
                 if enabled {
+                    self.linked_tail_end = 0;
                     self.io.write(CFG, CONFIG | SUSPEND);
                 }
                 let config = self.io.read(CFG);
@@ -446,6 +475,7 @@ impl<'a, R: Registers> Controller<'a, R> {
     fn release(&mut self) {
         dma_barrier();
         self.pending = false;
+        self.linked_tail_end = 0;
         self.clear_events();
     }
 
