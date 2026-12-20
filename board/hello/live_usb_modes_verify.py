@@ -41,6 +41,10 @@ class Endpoints(Controller):
         return super().read(offset)
 
     def write(self, offset, value):
+        if offset == BULK_OUT and value & EPENA and not value & EPDIS:
+            check(not any(len(entry) == 3 and entry[0] == OUT_DONE and entry[2] == 1
+                          for entry in self.rx),
+                  "bulk OUT rearmed before the previous CBW completion was consumed")
         if offset == FIFO0 + 0x1000:
             check(self.read(BULK_IN) & EPENA, "bulk IN FIFO write without a transfer")
             self.bulk.extend(struct.pack("<I", value))

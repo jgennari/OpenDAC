@@ -42,6 +42,7 @@ pub(super) struct Alternate {
     stopping_out: bool,
     halt_in: bool,
     halt_out: bool,
+    bulk_armed: bool,
     bulk_done: bool,
     bulk_reset: bool,
 }
@@ -57,6 +58,7 @@ impl Alternate {
             stopping_out: false,
             halt_in: false,
             halt_out: false,
+            bulk_armed: false,
             bulk_done: false,
             bulk_reset: false,
         }
@@ -221,6 +223,9 @@ impl Usb {
     }
 
     fn stop_out(&mut self, ep: usize) {
+        if ep == BULK_OUT {
+            self.alternate.bulk_armed = false;
+        }
         if read(ep) & EP_ENABLE != 0 && !self.alternate.stopping_out {
             self.alternate.stopping_out = true;
             update(DCTL, 0, SET_GLOBAL_OUT_NAK);
@@ -307,6 +312,9 @@ impl Usb {
         }
         if packet == RX_OUT_DONE {
             write(if dac { AUDIO_OUT } else { BULK_OUT } + 8, TRANSFER_DONE);
+            if file {
+                self.alternate.bulk_armed = false;
+            }
             self.alternate.bulk_done = file;
         }
         true
@@ -337,6 +345,7 @@ impl Usb {
             write(DIEPINT1, u32::MAX);
         } else {
             self.alternate.halt_out = halt;
+            self.alternate.bulk_armed = false;
         }
         write(ep, base | SET_NAK | if halt { STALL } else { DATA0 });
     }
@@ -344,10 +353,13 @@ impl Usb {
     fn arm_bulk_out(&mut self) {
         if !self.alternate.stopping_out
             && !self.alternate.halt_out
+            && !self.alternate.bulk_armed
             && read(BULK_OUT) & EP_ENABLE == 0
         {
             write(BULK_OUT + 0x10, ONE_PACKET | 64);
             write(BULK_OUT, BULK | EP_ENABLE | CLEAR_NAK);
+            // EPENA may clear before the RX FIFO completion is serviced.
+            self.alternate.bulk_armed = true;
         }
     }
 
