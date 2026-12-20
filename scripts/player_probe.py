@@ -255,8 +255,8 @@ def main(argv=None):
     parser.add_argument("--selected-track", action="store_true",
                         help="Start on the exact saved Files row instead of Home")
     parser.add_argument("--saved-screen", type=Path, default=SAVED_SCREEN,
-                        help="Raw 512-byte Files mirror for the known FLAC fixture with its cursor "
-                             "selected. Supply a capture from the current firmware for headerless lists.")
+                        help="Raw 512-byte Files mirror with the known FLAC fixture highlighted. "
+                             "Supply a capture from the current firmware for headerless lists.")
     parser.add_argument("--require-pdn-done", action="store_true",
                         help="Strict diagnostic: fail even a clean timed Stop")
     args = parser.parse_args(argv)

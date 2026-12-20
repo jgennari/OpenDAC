@@ -5,6 +5,7 @@ edition = "2024"
 
 [features]
 bench-test = []
+legacy-menu-render = []
 usb-menu = []
 
 [dependencies]

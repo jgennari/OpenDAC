@@ -381,6 +381,8 @@ pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
         }
         #[cfg(any(feature = "bench-test", test))]
         Page::Tool(Tool::Bench) => bench(frame, ui),
+        // The legacy firmware never opens the standalone Library.
+        #[cfg(not(all(target_os = "none", feature = "legacy-menu-render")))]
         Page::Tool(Tool::Music) if ui.music.standalone.is_some() => music(frame, ui, ""),
         Page::Tool(Tool::Music) if ui.nano => {
             header(frame, Tool::Music.title());
