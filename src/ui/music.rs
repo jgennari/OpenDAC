@@ -224,6 +224,16 @@ pub enum LibraryCommand {
 
 const VOLUME_FEEDBACK_MS: u32 = 1_200;
 
+/// Format identified by the playback backend.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MusicFormat {
+    Flac16,
+    Flac24,
+    Mp3,
+    /// The player's supported 48 kHz, 16-bit stereo PCM WAVE format.
+    WavPcm16Stereo48k,
+}
+
 #[derive(Clone, Copy)]
 struct Queue {
     root_index: usize,
@@ -243,6 +253,7 @@ pub(super) struct Browser {
     pub volume_ms: u32,
     pub scroll_ms: u32,
     pub progress: Option<(u32, u32)>,
+    pub format: Option<MusicFormat>,
     volume: u8,
     list: u32,
     active_index: Option<usize>,
@@ -262,6 +273,7 @@ impl Default for Browser {
             volume_ms: 0,
             scroll_ms: 0,
             progress: None,
+            format: None,
             volume: 15,
             list: 0,
             active_index: None,
@@ -406,6 +418,13 @@ impl Ui {
         self.music.standalone.as_ref().map_or(100, |b| b.volume)
     }
 
+    /// Publish the format of the current track once playback is prepared.
+    pub fn set_music_format(&mut self, format: MusicFormat) {
+        if let Some(browser) = &mut self.music.standalone {
+            browser.format = Some(format);
+        }
+    }
+
     /// Publish output timing and report whether Now Playing needs a redraw.
     /// Zero duration means the total is unknown. Discard reports for replaced tracks.
     pub fn set_music_progress(&mut self, elapsed_ms: u32, duration_ms: u32) -> bool {
@@ -440,6 +459,8 @@ impl Browser {
         let queue = self.queue.as_mut().unwrap();
         queue.needs_start = false;
         self.progress = None;
+        self.format = None;
+        self.scroll_ms = 0;
         *pending = Some(MusicCommand::Start(queue.index));
     }
 
@@ -450,6 +471,8 @@ impl Browser {
         self.start_from_browser = false;
         if music.now == Some(Transport::Paused) {
             self.progress = None;
+            self.format = None;
+            self.scroll_ms = 0;
             queue.needs_start = true;
             music.pending = Some(MusicCommand::Stop);
         } else {

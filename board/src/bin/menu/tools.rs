@@ -74,11 +74,10 @@ impl Tools {
     #[cfg(target_os = "none")]
     #[inline(never)]
     pub fn advance_ms(&mut self, elapsed: u32) -> bool {
-        let asleep = self.ui.asleep();
+        let change_due = self.ui.next_change_ms().is_some_and(|ms| ms <= elapsed);
         let step = self.ui.music_scroll_step();
         self.ui.tick(elapsed);
-        asleep != self.ui.asleep()
-            || (step != self.ui.music_scroll_step() && self.slot.scrolls(&self.ui))
+        change_due || (step != self.ui.music_scroll_step() && self.slot.scrolls(&self.ui))
     }
 
     pub fn render(&self, frame: &mut Framebuffer) {

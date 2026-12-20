@@ -63,6 +63,10 @@ The cross-folder playback replay exposed a 24-byte stack overrun on the saved v0
 
 The cleanup removes the manual GitHub Pages workflow. The tagged release workflow continues to publish GitHub Release assets and update OpenDAC.io through Cloudflare. [Release procedure](docs/releases.md)
 
+## v0.2.4 Now Playing
+
+Use the full top row for the track title and scroll long titles after a short delay. Show the detected audio format, with bit depth for FLAC and PCM bitrate for WAV, alongside the animated playback bars or pause symbol. Keep elapsed time, duration, progress and brief volume feedback on the 128 × 32 display. Physical display and controls still need a retest. [Now Playing guide](docs/music.md#now-playing)
+
 ## v0.3.0 dual-core Virtual Nano (planned)
 
 Ship the same `audio-engine-output-irq` RX bytes for desktop Virtual Nano and OpenDAC.io, using the shared Rust simulator in native and WebAssembly builds. The binary must run its own Core A player and Core B decoders against virtual SD and produce audible host playback. The spike confirmed binary identity and reproduced the silent playback failure, then ran the guest through CAL readiness in an isolated prototype. [Dual-core engineering spike](docs/virtual-nano-dual-core.md)

@@ -57,13 +57,21 @@ def library_tile(label, footer=""):
     return pixels((2, 0, "LIBRARY"), (25, 13, label), (2, 25, footer))
 
 
-def track(status, name):
-    oled = bytearray(pixels((2, 0, status), (2, 12, name), (2, 25, "0:00"), (103, 25, "0:20")))
+def track(name, *, kind="WAV", paused=False, phase=0, legacy=False, failed=False):
+    if legacy:
+        status = "PAUSED" if paused else "NOW PLAYING"
+        header = ((2, 0, status), (2, 12, name))
+    else:
+        header = ((0, 0, name), (2, 8, "AUDIO ERROR" if failed else kind))
+    oled = bytearray(pixels(*header, (2, 25, "0:00"), (103, 25, "0:20")))
     for x in range(2, 126):
         oled[256 + x] |= 1 << 5
-    bars = ((118, 6), (122, 6)) if status == "PAUSED" else ((117, 2), (120, 4), (123, 6))
+    heights = ((2, 4, 6), (4, 6, 2), (6, 2, 4))[phase]
+    bars = ((118, 6), (122, 6)) if paused else zip((117, 120, 123), heights)
+    start = 0 if legacy else 128
     for x, height in bars:
-        oled[x:x + 2] = bytes([(0x7f << (7 - height)) & 0x7f]) * 2
+        if not failed:
+            oled[start + x:start + x + 2] = bytes([(0x7f << (7 - height)) & 0x7f]) * 2
     return bytes(oled)
 
 
@@ -148,8 +156,34 @@ class Phase5Test(unittest.TestCase):
         self.assertFalse(frame.selected_library_row("ECHO01", "WAV", legacy=False))
         self.assertTrue(Frame(1, 2, library("ECHO01", "TRACK")).selected_library_row("ECHO01", "FILE"))
         for screen in (library_tile("FOLDERS", "NO CARD"), library("EMPTY LIST", "CLICK RETRY"),
-                       track("NOW PLAYING", "ECHO01")):
+                       track("ECHO01")):
             self.assertFalse(Frame(1, 2, screen).selected_library_row())
+
+    def test_now_playing_requires_full_title_format_progress_and_transport(self):
+        for phase in range(3):
+            frame = Frame(1, 2, track("ECHO01", kind="WAV 1536 KBPS", phase=phase))
+            self.assertTrue(frame.now_playing("ECHO01", "WAV"))
+            self.assertTrue(frame.now_playing("ECHO01", "WAV 1536 KBPS"))
+            self.assertTrue(frame.total_time("0:20"))
+            self.assertFalse(frame.now_playing("ECHO0", "WAV"))
+            self.assertFalse(frame.now_playing("ECHO01", "FLAC"))
+            self.assertFalse(frame.now_playing("ECHO01", "WAV", paused=True))
+            broken = bytearray(frame.pixels)
+            broken[256 + 63] = 0
+            self.assertFalse(Frame(1, 2, bytes(broken)).now_playing("ECHO01", "WAV"))
+
+        paused = Frame(1, 2, track("ECHO01", paused=True))
+        self.assertTrue(paused.now_playing("ECHO01", "WAV", paused=True))
+        self.assertFalse(paused.now_playing("ECHO01", "WAV"))
+
+        legacy = Frame(1, 2, track("ECHO01", legacy=True))
+        self.assertFalse(legacy.now_playing("ECHO01", "WAV"))
+        self.assertTrue(legacy.now_playing("ECHO01", "WAV", legacy=True))
+
+        failed = Frame(1, 2, track("ECHO01", failed=True))
+        self.assertTrue(failed.audio_error())
+        self.assertFalse(failed.now_playing("ECHO01", "WAV"))
+        self.assertFalse(Frame(1, 2, pixels((2, 8, "AUDIO ERROR"))).audio_error())
 
     def test_hid_transport_accepts_exact_pairs_and_usage(self):
         hid = MagicMock()
@@ -201,7 +235,7 @@ class Phase5Test(unittest.TestCase):
                     raise VerificationError("PCM1 unavailable")
                 super().set_report(data)
 
-        session = Interrupted([(b"\x04", track("NOW PLAYING", "ECHO01"))])
+        session = Interrupted([(b"\x04", track("ECHO01"))])
         session.screen = library_rows(0, ("ECHO01", "FILE"))
         with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(
                 VerificationError, "PCM1 unavailable"):
@@ -230,8 +264,8 @@ class Phase5Test(unittest.TestCase):
         first, second = (library_rows(index, *rows) for index in range(2))
         entry = [(SELECT, folders), (RIGHT, files), (LEFT, folders),
                  (SELECT, source), (SELECT, first), (RIGHT, second), (LEFT, first)]
-        play = [(PLAY, track("NOW PLAYING", FIRST)), (PLAY, track("PAUSED", FIRST)),
-                (PLAY, track("NOW PLAYING", FIRST)), (NEXT, track("NOW PLAYING", SECOND)),
+        play = [(PLAY, track(FIRST)), (PLAY, track(FIRST, paused=True)),
+                (PLAY, track(FIRST)), (NEXT, track(SECOND)),
                 (BACK, second), (LEFT, first)]
         artist_group = library_rows(0, (ARTIST, "GROUP"))
         album_group = library_rows(0, (ALBUM, "GROUP"))

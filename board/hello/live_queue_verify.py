@@ -69,7 +69,7 @@ def verify(image):
 
     def now(name):
         wait_frame(live, 'Now Playing ' + name, lambda frame:
-                   frame.track('NOW PLAYING', name) and frame.total_time('0:01'))
+                   frame.now_playing(name, 'WAV 1536 KBPS') and frame.total_time('0:01'))
 
     def rotate(delta):
         live.input(b'\x01' + struct.pack('<i', delta))

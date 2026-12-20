@@ -92,7 +92,7 @@ class BrowseCheck:
 
     def play(self, label, event, title, total, previous, old_pcm):
         frame, start = self.step(label, event,
-                                 lambda f: f.track("NOW PLAYING", title + " "), previous)
+                                 lambda f: f.now_playing(title, "WAV", legacy=True), previous)
 
         def started(pcm):
             # Stream replacement can expose the previous report or cleared counters.
@@ -124,7 +124,7 @@ class BrowseCheck:
                                    music)
         active = self.active("ECHO01 advancing inside Music", TRACK_FRAMES, start, active)
         playing, start = self.step("reopen Now Playing", "play",
-                                   lambda f: f.track("NOW PLAYING", TRACK + " "), artists)
+                                   lambda f: f.now_playing(TRACK, "WAV", legacy=True), artists)
         active = self.active("ECHO01 advancing after reopening", TRACK_FRAMES, start, active)
 
         playing, active = self.play("next", "next", SECOND, SECOND_FRAMES, playing, active)

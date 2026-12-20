@@ -218,7 +218,7 @@ def play_selected(live, saved_screen, inputs, previous, strict):
     screen_error = None
     try:
         restored = wait_screen(live, "FLAC browser or audio error after Back",
-                               lambda frame: saved_flac(frame) or frame.text(2, 0, "AUDIO ERROR"),
+                               lambda frame: saved_flac(frame) or frame.audio_error(),
                                selected.revision)
     except VerificationError as error:
         screen_error = error

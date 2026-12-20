@@ -20,7 +20,7 @@ FILES_ROWS = (("OTHER FILE", "FILE"), ("TEST TRACK", "FILE"))
 FLAC = library_rows(1, *FILES_ROWS)
 NAVIGATION = [(SELECT, library_tile("FOLDERS", "NO CARD")), (RIGHT, library_tile("FILES")),
               (SELECT, FLAC)]
-STEPS = NAVIGATION + [(PLAY, track("NOW PLAYING", "TEST TRACK")), (BACK, FLAC)]
+STEPS = NAVIGATION + [(PLAY, track("TEST TRACK", kind="FLAC")), (BACK, FLAC)]
 IDLE = (0,) * 8
 
 
@@ -251,6 +251,13 @@ class PlayerProbeTest(unittest.TestCase):
         steps = STEPS[:-1] + [(BACK, library_rows(0, *FILES_ROWS))]
         replay = self.probe([pcm(100), pcm(FRAME_LIMIT)], final=pcm(FRAME_LIMIT), steps=steps)
         with self.assertRaisesRegex(VerificationError, "FLAC browser"):
+            run(Live(replay), FLAC, cycles=2)
+        self.assertEqual(replay.inputs, 5)
+
+    def test_playback_error_after_back_blocks_next_cycle(self):
+        steps = STEPS[:-1] + [(BACK, track("TEST TRACK", failed=True))]
+        replay = self.probe([pcm(100), pcm(FRAME_LIMIT)], final=pcm(FRAME_LIMIT), steps=steps)
+        with self.assertRaisesRegex(VerificationError, "AUDIO ERROR after Back"):
             run(Live(replay), FLAC, cycles=2)
         self.assertEqual(replay.inputs, 5)
 

@@ -760,13 +760,17 @@ impl Ui {
         music_label(frame, MARGIN, 12, status, 20, &mut service);
     }
 
-    /// Whether the selected raw name needs a marquee on the visible list.
+    /// Whether the supplied label needs a marquee on the visible music screen.
     pub fn music_label_overflows(&self, name: &str) -> bool {
-        self.music_list_visible()
-            && music_tail(list_label(
-                name,
-                self.music_index() < self.music.directory.folders(),
-            )) != 0
+        let x = if self.music_now_playing() && !self.asleep {
+            0
+        } else if self.music_list_visible() {
+            LIST_X
+        } else {
+            return false;
+        };
+        let folder = x != 0 && self.music_index() < self.music.directory.folders();
+        music_tail(list_label(name, folder), x) != 0
     }
 }
 
@@ -792,13 +796,27 @@ fn standalone_music(
 ) {
     let music = &ui.music;
     if browser.now_playing {
-        let title: &[u8] = match music.now {
-            Some(Transport::Playing) => b"NOW PLAYING",
-            Some(Transport::Paused) => b"PAUSED",
+        use super::MusicFormat;
+        music_marquee(
+            frame,
+            0,
+            0,
+            list_label(rows[music.index % 4], false),
+            ui.music_scroll_step() as usize,
+            service,
+        );
+        let detail: &[u8] = match music.now {
+            Some(Transport::Playing | Transport::Paused) => match browser.format {
+                Some(MusicFormat::Flac16) => b"FLAC 16 BIT",
+                Some(MusicFormat::Flac24) => b"FLAC 24 BIT",
+                Some(MusicFormat::Mp3) => b"MP3",
+                Some(MusicFormat::WavPcm16Stereo48k) => b"WAV 1536 KBPS",
+                None => b"READY",
+            },
             Some(Transport::Failed) => b"AUDIO ERROR",
             _ => b"READY",
         };
-        music_text(frame, MARGIN, 0, title, service);
+        music_text(frame, MARGIN, 8, detail, service);
         let (elapsed, duration) = browser.progress.unwrap_or_default();
         if music.now == Some(Transport::Playing) {
             let phase = (elapsed / 400 % 3) as usize;
@@ -806,21 +824,19 @@ fn standalone_music(
                 .into_iter()
                 .enumerate()
             {
-                frame.fill(117 + i * 3, 7 - height, 2, height, true);
+                frame.fill(117 + i * 3, 15 - height, 2, height, true);
             }
         } else if music.now == Some(Transport::Paused) {
-            frame.fill(118, 1, 2, 6, true);
-            frame.fill(122, 1, 2, 6, true);
+            frame.fill(118, 9, 2, 6, true);
+            frame.fill(122, 9, 2, 6, true);
         }
         if browser.volume_ms != 0 {
             let mut buf = [0; 4];
             buf[3] = b'%';
             let len = decimal(u32::from(ui.music_volume()), &mut buf[..3]).len();
             let volume = &buf[3 - len..];
-            music_text(frame, 108 - text_width(volume, 1), 0, volume, service);
+            music_text(frame, 112 - text_width(volume, 1), 8, volume, service);
         }
-        let stem = list_label(rows[music.index % 4], false);
-        music_label(frame, MARGIN, 12, stem, 20, service);
 
         let width = RIGHT - MARGIN;
         let filled = if duration == 0 {
@@ -910,8 +926,6 @@ fn music_header(frame: &mut Framebuffer, service: &mut dyn FnMut()) {
 }
 
 const LIST_X: usize = 15;
-// The last advance includes a spacer that can fall just past the panel.
-const LIST_ADVANCE: usize = WIDTH - LIST_X + 1;
 
 #[inline(never)]
 fn music_rows(frame: &mut Framebuffer, ui: &Ui, rows: &[&str; 4], service: &mut dyn FnMut()) {
@@ -935,37 +949,64 @@ fn music_rows(frame: &mut Framebuffer, ui: &Ui, rows: &[&str; 4], service: &mut 
                 &[0x7c, 0x46, 0x5f, 0x51, 0x71, 0x41, 0x7f]
             },
         );
-        let label = list_label(name, folder);
-        let mut skip = 0;
         if row == selected {
             frame.text(0, y, b">", 1, true);
-            if step != 0 {
-                let tail = music_tail(label);
-                skip = ((step + 3) % (tail + 8)).saturating_sub(3).min(tail);
-            }
         }
         service();
-
-        let mut x = LIST_X;
-        let chars = label.bytes().filter(|&byte| music_leading_byte(byte));
-        for (i, byte) in chars.skip(skip).map(music_character).enumerate() {
-            if x + advance(byte, 1) > WIDTH + 1 {
-                break;
-            }
-            x = frame.text(x, y, &[byte], 1, true);
-            if i % 2 == 1 {
-                service();
-            }
-        }
+        music_marquee(
+            frame,
+            LIST_X,
+            y,
+            list_label(name, folder),
+            if row == selected { step } else { 0 },
+            service,
+        );
     }
 }
 
-fn music_tail(label: &str) -> usize {
+#[inline(never)]
+fn music_marquee(
+    frame: &mut Framebuffer,
+    mut x: usize,
+    y: usize,
+    label: &str,
+    step: usize,
+    service: &mut dyn FnMut(),
+) {
+    let mut skip = 0;
+    if step != 0 {
+        let tail = music_tail(label, x);
+        skip = ((step + 3) % (tail + 8)).saturating_sub(3).min(tail);
+    }
+    let mut pair = false;
+    for byte in label.bytes() {
+        if !music_leading_byte(byte) {
+            continue;
+        }
+        if skip != 0 {
+            skip -= 1;
+            continue;
+        }
+        let byte = music_character(byte);
+        if x + advance(byte, 1) > WIDTH + 1 {
+            break;
+        }
+        x = frame.text(x, y, &[byte], 1, true);
+        if pair {
+            service();
+        }
+        pair = !pair;
+    }
+}
+
+fn music_tail(label: &str, x: usize) -> usize {
+    // The last advance includes a spacer that can fall just past the panel.
+    let advance_limit = WIDTH + 1 - x;
     let mut width = 0;
     let mut chars = label.bytes().filter(|&byte| music_leading_byte(byte));
     while let Some(c) = chars.next_back() {
         width += advance(if c == b'_' { b' ' } else { c }, 1);
-        if width > LIST_ADVANCE {
+        if width > advance_limit {
             return 1 + chars.count();
         }
     }

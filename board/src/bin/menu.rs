@@ -604,12 +604,6 @@ mod target {
                     let elapsed = (now - last_tick) / 1000;
                     last_tick += elapsed * 1000;
                     let elapsed = elapsed as u32;
-                    self.menu.dirty |= self
-                        .menu
-                        .tools
-                        .ui
-                        .next_change_ms()
-                        .is_some_and(|ms| ms <= elapsed);
                     self.menu.dirty |= self.menu.tools.advance_ms(elapsed);
                 }
                 let t = &mut self.menu.tools;
@@ -753,7 +747,6 @@ mod target {
                     let elapsed = ((now - last_tick) / 1000) as u32;
                     last_tick += u64::from(elapsed) * 1000;
                     let t = &mut self.menu.tools;
-                    self.menu.dirty |= t.ui.next_change_ms().is_some_and(|ms| ms <= elapsed);
                     self.menu.dirty |= t.advance_ms(elapsed);
                     self.native_audio();
                 }

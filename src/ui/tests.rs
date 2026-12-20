@@ -957,7 +957,7 @@ fn standalone_marquee_delays_scrolls_to_tail_and_resets() {
     assert_eq!(ui.music_scroll_step(), 0);
     ui.input(Select);
     ui.tick(8_192);
-    assert_eq!(ui.music_scroll_step(), 0);
+    assert_eq!(ui.music_scroll_step(), 29);
     assert!(!ui.music_label_overflows(name));
 }
 
@@ -1053,9 +1053,90 @@ fn music_indicator_uses_output_progress_even_without_a_total() {
     let mut second = Framebuffer::default();
     ui.render_with_title(&mut second, "Track.wav");
     assert_ne!(first, second);
-    assert_frame_rows(&first, &second, 8..32);
+    assert_frame_rows(&first, &second, 0..8);
+    assert_frame_rows(&first, &second, 15..32);
     assert!(ui.set_music_progress(400, 4_000));
     assert!(!ui.set_music_progress(400, 4_000));
+}
+
+#[test]
+fn now_playing_marquee_uses_the_whole_row_and_resets_on_auto_advance() {
+    let mut ui = standalone_folder();
+    ui.input(Select);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Start(1)));
+    let name = "ABCDEFGHIJKLMNOPQRSTUV.flac";
+    assert!(!ui.music_label_overflows("ABCDEFGHIJKLMNOPQRSTU.FLAC"));
+    assert!(ui.music_label_overflows(name));
+
+    let mut frame = Framebuffer::default();
+    let mut expected = Framebuffer::default();
+    expected.text(0, 0, b"ABCDEFGHIJKLMNOPQRSTU", 1, true);
+    ui.tick(1023);
+    ui.render_with_title(&mut frame, name);
+    assert_frame_rows(&frame, &expected, 0..8);
+    ui.tick(1);
+    expected = Framebuffer::default();
+    expected.text(0, 0, b"BCDEFGHIJKLMNOPQRSTUV", 1, true);
+    ui.render_with_title(&mut frame, name);
+    assert_frame_rows(&frame, &expected, 0..8);
+
+    ui.input(Rotate(1));
+    ui.tick(1024);
+    ui.render_with_title(&mut frame, name);
+    assert_frame_rows(&frame, &expected, 0..8);
+    ui.tick(256);
+    ui.render_with_title(&mut frame, name);
+    assert!(frame.pixel(2, 0)); // A at the start of the loop.
+    ui.tick(2048);
+    assert_ne!(ui.music_scroll_step(), 0);
+    ui.music_status(Transport::Finished);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Start(2)));
+    assert_eq!(ui.music_scroll_step(), 0);
+}
+
+#[test]
+fn now_playing_details_and_volume_fit_beside_the_pause_indicator() {
+    use super::MusicFormat;
+
+    let mut ui = standalone_folder();
+    ui.input(Select);
+    ui.take_music();
+    ui.input(Play);
+    ui.input(Rotate(100));
+    let mut frame = Framebuffer::default();
+    for (format, label) in [
+        (MusicFormat::WavPcm16Stereo48k, &b"WAV 1536 KBPS"[..]),
+        (MusicFormat::Flac16, b"FLAC 16 BIT"),
+        (MusicFormat::Flac24, b"FLAC 24 BIT"),
+        (MusicFormat::Mp3, b"MP3"),
+    ] {
+        ui.set_music_format(format);
+        ui.render_with_title(&mut frame, "Metadata title without extension");
+        let mut expected = Framebuffer::default();
+        expected.text(2, 8, label, 1, true);
+        expected.text(89, 8, b"100%", 1, true);
+        for y in 9..15 {
+            for x in [118, 119, 122, 123] {
+                expected.set(x, y, true);
+            }
+        }
+        assert_frame_rows(&frame, &expected, 8..15);
+    }
+    ui.tick(1200);
+    ui.render_with_title(&mut frame, "Metadata title without extension");
+    assert!((8..15).all(|y| (89..117).all(|x| !frame.pixel(x, y))));
+
+    let mut expected = Framebuffer::default();
+    expected.text(2, 8, b"AUDIO ERROR", 1, true);
+    ui.music_status(Transport::Failed);
+    ui.render_with_title(&mut frame, "Metadata title without extension");
+    assert_frame_rows(&frame, &expected, 8..15);
+    ui.input(Play);
+    ui.music_status(Transport::Ready);
+    expected = Framebuffer::default();
+    expected.text(2, 8, b"READY", 1, true);
+    ui.render_with_title(&mut frame, "Metadata title without extension");
+    assert_frame_rows(&frame, &expected, 8..15);
 }
 
 #[test]

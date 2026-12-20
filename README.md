@@ -53,7 +53,7 @@ Choose **Open firmware…** or drop a Nano binary onto the window. You can extra
 - **Generate a signal.** Choose sine, square, triangle or saw. Compare white, pink and brown noise. Sweep from 20 Hz to 20 kHz in ten seconds, linearly or logarithmically.
 - **Run Bench Test.** Open **Tools → Bench Test** and press **Space**. The sequence runs for 30 seconds. Press **Space** again to stop early.
 - **Check your speakers.** Send a tone to one side at a time, then compare both channels in phase with the right channel inverted.
-- **Play an album.** Load a folder of WAV, FLAC or MP3 files. Open **Folders** to browse by filename or **Albums** to browse by tags where available. Click a track to play. In Now Playing, turn the wheel for volume, click to browse, or press **Space** to pause or resume. See the [v0.2.2 Library navigation guide](docs/music.md#library-navigation) for the four-row browser.
+- **Play an album.** Load a folder of WAV, FLAC or MP3 files. Open **Folders** to browse by filename or **Albums** to browse by tags where available. Click a track to play. In Now Playing, turn the wheel for volume, click to browse, or press **Space** to pause or resume. With v0.2.4 player firmware, long titles scroll and the screen shows the detected audio format. [Now Playing](docs/music.md#now-playing) · [Library navigation](docs/music.md#library-navigation)
 - **Make it yours.** Press **R** to rotate the case. Open **Settings** to change the screen timeout, auto advance or player volume limit.
 
 <details>

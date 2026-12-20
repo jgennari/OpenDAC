@@ -1,6 +1,6 @@
 //! Offline endurance checks for the linked Nano player. All inputs and outputs are virtual.
 //! Run with `cargo test --offline --locked --release -p echolab-sim --test nano_endurance -- --ignored --nocapture`.
-use echolab::ui::{Directory, Event, Framebuffer, Ui};
+use echolab::ui::{Directory, Event, Framebuffer, MusicFormat, Ui};
 use echolab_sim::nano::Nano;
 use std::path::{Path, PathBuf};
 
@@ -9,6 +9,11 @@ const STEP: u32 = 1_000_000;
 // on each track as well. The linked player returned to the browser at ~166M.
 const ALBUM_STEPS: u32 = 240;
 const TRACKS: [&str; 3] = ["A-FLAC.flac", "B-WAVE.wav", "C-MP3.mp3"];
+const FORMATS: [MusicFormat; 3] = [
+    MusicFormat::Flac24,
+    MusicFormat::WavPcm16Stereo48k,
+    MusicFormat::Mp3,
+];
 const WAV_FRAMES: usize = 72_000;
 
 fn root() -> PathBuf {
@@ -95,8 +100,7 @@ fn settle(nano: &mut Nano, event: Event, phase: &str) {
     }
 }
 
-// Compare the title and track name where the OLED has no dynamic progress,
-// duration, or playing indicator pixels. The reference UI never controls Nano.
+// Compare rendered OLED regions. The reference UI never controls Nano.
 fn matches_screen(
     nano: &Nano,
     expected: &Framebuffer,
@@ -148,6 +152,7 @@ fn screens() -> Screens {
     let playing = std::array::from_fn(|i| {
         ui.set_music_directory(directory, true, i, 2);
         ui.input(Event::Play);
+        ui.set_music_format(FORMATS[i]);
         let frame = render(&ui, TRACKS[i]);
         ui.input(Event::Back);
         frame
@@ -164,10 +169,8 @@ fn screens() -> Screens {
     }
 }
 
-const NAME_ROWS: [usize; 14] = [0, 1, 2, 3, 4, 5, 6, 12, 13, 14, 15, 16, 17, 18];
-
 fn label(nano: &Nano, expected: &Framebuffer) -> bool {
-    matches_screen(nano, expected, NAME_ROWS.into_iter(), 110)
+    matches_screen(nano, expected, 0..15, 89)
 }
 
 fn show_frame(nano: &Nano) {
@@ -264,6 +267,7 @@ fn play_album(nano: &mut Nano, refs: &Screens, phase: &str) {
     let mut wave = [0; 2];
     let mut browser_at = None;
     let mut first_screen = [None; 3];
+    let mut format_seen = [false; 3];
     let mut first_signal = [None; 3];
     let mut last_signal = [None; 3];
     let mut frames = [0; 3];
@@ -271,10 +275,15 @@ fn play_album(nano: &mut Nano, refs: &Screens, phase: &str) {
     for at in 1..=ALBUM_STEPS {
         let pcm = step(nano, phase);
         assert!(
-            !matches_screen(nano, &refs.failed, 0..7, 110),
+            !matches_screen(nano, &refs.failed, 8..15, 89),
             "{phase}: OLED reported AUDIO ERROR"
         );
-        if let Some(i) = refs.playing.iter().position(|screen| label(nano, screen)) {
+        // PCM can become audible before the format row reaches the OLED.
+        if let Some(i) = refs
+            .playing
+            .iter()
+            .position(|screen| matches_screen(nano, screen, 0..7, 128))
+        {
             assert!(
                 i == seen || i + 1 == seen,
                 "{phase}: unexpected Now Playing order: saw {} after {seen} tracks",
@@ -282,6 +291,7 @@ fn play_album(nano: &mut Nano, refs: &Screens, phase: &str) {
             );
             seen = i + 1;
             first_screen[i].get_or_insert(at);
+            format_seen[i] |= label(nano, &refs.playing[i]);
             frames[i] += pcm.len() / 2;
             let count = signal(&pcm);
             audible[i] += count;
@@ -312,7 +322,13 @@ fn play_album(nano: &mut Nano, refs: &Screens, phase: &str) {
         "{phase}: no EOF return to the MP3 browser row within {ALBUM_STEPS}M instructions \
          (Now Playing tracks: {seen}/3, FLAC/WAV/MP3 signal frames: {audible:?})"
     );
-    for (name, count) in TRACKS.into_iter().zip(audible) {
+    for (name, (count, showed_format)) in
+        TRACKS.into_iter().zip(audible.into_iter().zip(format_seen))
+    {
+        assert!(
+            showed_format,
+            "{phase}: {name} did not show its source format"
+        );
         assert!(
             count > 10_000,
             "{phase}: {name} produced only {count} audible stereo frames"
@@ -840,4 +856,55 @@ fn library_cursor_and_selected_marquee() {
         step(&mut nano, "marquee repeat dwell");
         assert_eq!(*nano.frame(), initial);
     }
+}
+
+#[test]
+#[ignore = "requires the linked player ELF and a release build"]
+fn now_playing_scrolls_long_title_and_resets_on_next() {
+    let mut nano = Nano::load(&player_image()).unwrap();
+    let title = "ABCDEFGHIJKLMNOPQRSTUV";
+    mount(
+        &mut nano,
+        vec![
+            (format!("{title}.WAV"), wave_frames(192_000)),
+            ("B SHORT.WAV".into(), wave_frames(WAV_FRAMES)),
+        ],
+    );
+    nano.run(16_000_000).unwrap();
+    for phase in ["Player", "Folders", "SD Card"] {
+        settle(&mut nano, Event::Select, phase);
+    }
+    let directory = Directory::Loaded {
+        folders: 0,
+        tracks: 2,
+    };
+    let list = list_frame(directory, 0, [title, "B SHORT", "", ""]);
+    await_screen(&mut nano, &list, "load long title");
+
+    let mut ui = Ui::standalone();
+    ui.set_music_directory(directory, false, 0, 1);
+    ui.input(Event::Select);
+    ui.set_music_format(MusicFormat::WavPcm16Stereo48k);
+    let mut expected = Framebuffer::default();
+    ui.render_with_title(&mut expected, title);
+    nano.input(Event::Select);
+    assert!((0..40).any(|_| {
+        step(&mut nano, "start long title");
+        label(&nano, &expected)
+    }));
+
+    ui.tick(1024);
+    ui.render_with_title(&mut expected, title);
+    assert!((0..42).any(|_| {
+        step(&mut nano, "scroll long title");
+        matches_screen(&nano, &expected, 0..15, 116)
+    }));
+
+    ui.input(Event::Next);
+    ui.render_with_title(&mut expected, "B SHORT");
+    nano.input(Event::Next);
+    assert!((0..48).any(|_| {
+        step(&mut nano, "switch to short title");
+        matches_screen(&nano, &expected, 0..7, 128)
+    }));
 }

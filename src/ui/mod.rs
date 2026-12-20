@@ -2,7 +2,7 @@
 
 mod display;
 mod music;
-pub use music::{Directory, LibraryCommand, LibraryView, MusicCommand, Transport};
+pub use music::{Directory, LibraryCommand, LibraryView, MusicCommand, MusicFormat, Transport};
 
 use crate::signal::BENCH_DURATION_MS;
 use crate::signal::Signal;
@@ -503,7 +503,9 @@ impl Ui {
         }
 
         self.idle_ms = 0;
-        if let Some(browser) = &mut self.music.standalone {
+        if let Some(browser) = &mut self.music.standalone
+            && (self.asleep || !browser.now_playing)
+        {
             browser.scroll_ms = 0;
         }
         if self.asleep {
@@ -659,13 +661,21 @@ impl Ui {
             return None;
         }
         let timeout = TIMEOUTS[self.timeout_index];
-        let blank =
-            (timeout > 0 && !self.bench_running()).then(|| timeout.saturating_sub(self.idle_ms));
-        let feedback = self.feedback.map(|_| self.feedback_ms);
-        let volume = self.music.standalone.as_ref().and_then(|browser| {
-            (self.music_now_playing() && browser.volume_ms != 0).then_some(browser.volume_ms)
-        });
-        blank.into_iter().chain(feedback).chain(volume).min()
+        let mut next = u32::MAX;
+        if timeout != 0 && !self.bench_running() {
+            next = timeout.saturating_sub(self.idle_ms);
+        }
+        if self.feedback.is_some() {
+            next = next.min(self.feedback_ms);
+        }
+        if let Some(browser) = &self.music.standalone
+            && browser.volume_ms != 0
+            && browser.now_playing
+            && self.music_open()
+        {
+            next = next.min(browser.volume_ms);
+        }
+        (next != u32::MAX).then_some(next)
     }
 
     /// Advance the inactivity and export feedback timers.
@@ -676,7 +686,7 @@ impl Ui {
             self.asleep = self.idle_ms >= timeout;
         }
 
-        let scroll = self.music_list_visible();
+        let scroll = !self.asleep && (self.music_now_playing() || self.music_list_visible());
         if let Some(browser) = &mut self.music.standalone {
             browser.volume_ms = browser.volume_ms.saturating_sub(elapsed_ms);
             if scroll {

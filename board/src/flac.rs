@@ -112,6 +112,15 @@ impl StreamInfo {
         self.bits
     }
 
+    pub const fn music_format(self) -> echolab::ui::MusicFormat {
+        use echolab::ui::MusicFormat;
+        if self.bits == 24 {
+            MusicFormat::Flac24
+        } else {
+            MusicFormat::Flac16
+        }
+    }
+
     /// Native stereo frame count when STREAMINFO declares one.
     pub fn source_frames(self) -> Option<u64> {
         (self.samples != 0).then_some(self.samples)

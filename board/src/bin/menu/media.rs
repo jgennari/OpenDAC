@@ -69,7 +69,7 @@ use super::{
     queue::Queue,
 };
 use core::cell::RefCell;
-use echolab::ui::MusicCommand;
+use echolab::ui::{MusicCommand, MusicFormat};
 #[cfg(not(feature = "audio-engine-output-irq"))]
 use echolab_board::wav::PcmRange;
 use echolab_board::{
@@ -377,9 +377,17 @@ impl Slot {
 
     pub fn scrolls(&self, ui: &Ui) -> bool {
         self.media.as_ref().is_some_and(|m| {
-            m.player.visible
-                && m.player.status_row(ui).is_none()
-                && ui.music_label_overflows(m.player.row_title(ui.music_index()))
+            let title = if ui.music_now_playing() {
+                let Some(i) = ui.music_playing_index() else {
+                    return false;
+                };
+                m.queue.title(&m.player, i)
+            } else if m.player.visible && m.player.status_row(ui).is_none() {
+                m.player.row_title(ui.music_index())
+            } else {
+                return false;
+            };
+            ui.music_label_overflows(title)
         })
     }
 
@@ -1295,7 +1303,12 @@ impl Slot {
             Err(fault) => self.native_fault = fault,
         }
         self.running = m.native.busy();
-        if !self.running {
+        if self.running {
+            ui.set_music_format(match plan {
+                TrackPlan::Wav(_) => MusicFormat::WavPcm16Stereo48k,
+                TrackPlan::Compressed(plan, _) => plan.music_format(),
+            });
+        } else {
             m.track = None;
             ui.music_status(Transport::Failed);
         }
@@ -1453,6 +1466,13 @@ impl Slot {
         if frames == 0 {
             return None;
         }
+        ui.set_music_format(if track.mp3.is_some() {
+            MusicFormat::Mp3
+        } else if let Some(decoder) = &track.flac {
+            decoder.info.music_format()
+        } else {
+            MusicFormat::WavPcm16Stereo48k
+        });
         self.stats[1] = frames;
         Some(m.pcm)
     }

@@ -17,8 +17,8 @@ from test_scope_removal import Clock
 ROOT_ROWS = (("MUSIC", "GROUP"), ("ECHO01", "FILE"), ("ECHO02", "FILE"))
 ROOT, MUSIC = (library_rows(index, *ROOT_ROWS) for index in (1, 0))
 ARTISTS = library_rows(0, ("GRACIE ABRAMS", "GROUP"))
-FIRST = track("NOW PLAYING", "ECHO01")
-SECOND = track("NOW PLAYING", "ECHO02")
+FIRST = track("ECHO01")
+SECOND = track("ECHO02")
 STEPS = [(PLAY, FIRST), (SELECT, ROOT), (LEFT, MUSIC), (SELECT, ARTISTS),
          (PLAY, FIRST), (NEXT, SECOND), (b"\x06", FIRST), (BACK, ROOT)]
 
@@ -127,7 +127,7 @@ class BrowseTest(unittest.TestCase):
             (3, MUSIC, "open Music mirror"),
             (3, library_rows(0, ("OTHER", "GROUP")), "open Music mirror"),
             (3, library_rows(0, ("GRACIE ABRAMS", "FILE")), "open Music mirror"),
-            (4, track("PAUSED", "ECHO01"), "reopen Now Playing mirror"),
+            (4, track("ECHO01", paused=True), "reopen Now Playing mirror"),
             (7, ARTISTS, "Stop restored root ECHO01 highlight"),
         ]:
             with self.subTest(index=index, error=error):

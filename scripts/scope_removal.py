@@ -124,7 +124,7 @@ class RemovalCheck:
 
     def play(self, step, previous, idle):
         start = self.send(step, "play")
-        self.mirror(f"{step} Now Playing", lambda f: f.track("NOW PLAYING", TRACK),
+        self.mirror(f"{step} Now Playing", lambda f: f.now_playing(TRACK, "WAV", legacy=True),
                     start, previous.revision)
 
         def active(pcm):

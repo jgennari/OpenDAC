@@ -15,7 +15,7 @@ from scope_removal import CARD_DETECT, TRACK_FRAMES, RemovalCheck
 
 ROOT_ROWS = (("MUSIC", "GROUP"), ("ECHO01", "FILE"), ("ECHO02", "FILE"))
 SELECTED = library_rows(1, *ROOT_ROWS)
-PLAYING = track("NOW PLAYING", "ECHO01")
+PLAYING = track("ECHO01")
 ABSENT = library_tile("FOLDERS", "NO CARD")
 READY = library_tile("FOLDERS")
 SOURCE = library_tile("SD CARD")

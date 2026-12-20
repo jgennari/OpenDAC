@@ -5,7 +5,7 @@ use echolab_board::library::{Folders, PAGE_ENTRIES};
 struct FolderTrack {
     first: u32,
     size: u32,
-    title: [u8; 24],
+    title: [u8; 40],
     len: u8,
 }
 

@@ -191,13 +191,40 @@ class Frame:
     def blank_footer(self):
         return not any(byte & 0xfe for byte in self.pixels[384:512])
 
-    def track(self, status, name):
+    def _progress_rule(self):
+        return all(byte & 0x20 for byte in self.pixels[258:382])
+
+    def now_playing(self, name, metadata, *, paused=False, legacy=False):
+        """Identify a short fixture title, source format and transport icon."""
+        if not self._progress_rule():
+            return False
+        # SSD1306 page 1, columns 117 through 124. The bars end at bit 6.
+        icon = self.pixels[245:253]
+        if paused:
+            icons = (bytes((0, 126, 126, 0, 0, 126, 126, 0)),)
+        else:
+            icons = (bytes((a, a, 0, b, b, 0, c, c))
+                     for a, b, c in ((96, 120, 126), (120, 126, 96), (126, 96, 120)))
+        title_end = sum(4 if char == " " else 6 for char in name)
+        if (icon in icons and self.text(0, 0, name)
+                and not any(self.pixels[title_end:128])
+                and self.text(2, 8, metadata + " ")):
+            return True
+        if not legacy:
+            return False
+        return self._legacy_track("PAUSED" if paused else "NOW PLAYING", name)
+
+    def _legacy_track(self, status, name):
         def lit(x, y):
             return bool(self.pixels[y // 8 * 128 + x] & (1 << (y % 8)))
 
-        return (self.text(2, 0, status) and self.text(2, 12, name)
-                and all(lit(x, 21) for x in range(2, 126))
+        return (self.text(2, 0, status) and self.text(2, 12, name + " ")
                 and any(lit(x, y) for x in range(117, 125) for y in range(1, 7)))
+
+    def audio_error(self):
+        return self.text(2, 0, "AUDIO ERROR") or (
+            self._progress_rule() and self.text(2, 8, "AUDIO ERROR ")
+        )
 
     def total_time(self, label):
         return self.text(127 - 6 * len(label), 25, label)
@@ -402,14 +429,20 @@ class Acceptance:
 
     def playback(self):
         def playing(frame):
-            return frame.track("NOW PLAYING", FIRST) and frame.total_time("0:20")
+            return frame.now_playing(FIRST, "WAV", legacy=True) and frame.total_time("0:20")
+
+        def paused(frame):
+            return frame.now_playing(FIRST, "WAV", paused=True, legacy=True) and frame.total_time("0:20")
+
+        def next_track(frame):
+            return frame.now_playing(SECOND, "WAV", legacy=True) and frame.total_time("0:20")
 
         cleanup = True
         try:
             self.step("show Now Playing", "play", playing)
-            self.step("show Paused", "play", lambda f: f.track("PAUSED", FIRST) and f.total_time("0:20"), budget=100)
+            self.step("show Paused", "play", paused, budget=100)
             self.step("show resumed playback", "play", playing, budget=100)
-            self.step("show next track", "next", lambda f: f.track("NOW PLAYING", SECOND) and f.total_time("0:20"))
+            self.step("show next track", "next", next_track)
             cleanup = False  # Do not replay Stop if its outcome is uncertain.
             self.step("show browser after Stop", "back",
                       lambda f: f.selected_library_row(SECOND, "WAV"), budget=100)

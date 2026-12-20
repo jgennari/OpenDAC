@@ -313,6 +313,14 @@ mod arm {
             })
         }
 
+        pub const fn music_format(self) -> echolab::ui::MusicFormat {
+            use echolab::ui::MusicFormat;
+            match self.codec {
+                Codec::Flac(info) => info.music_format(),
+                Codec::Mp3 { .. } => MusicFormat::Mp3,
+            }
+        }
+
         pub const fn output_hz(self) -> u32 {
             match self.codec {
                 Codec::Flac(info) => info.rate,
