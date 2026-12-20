@@ -339,7 +339,7 @@ class ProbeHid:
         return reply
 
 
-def verify_probe(image, scenario, outcome, cleanup, releases, capture_path=None):
+def verify_probe(image, scenario, outcome, cleanup, releases, capture_path=None, *, trial):
     board = ProbeBoard(image, scenario)
     board.enumerate()
     live = Live(board)
@@ -370,7 +370,18 @@ def verify_probe(image, scenario, outcome, cleanup, releases, capture_path=None)
     check(duplicate == struct.pack("<4s14I", b"CBP1", 16, *([0] * 13))
           and writes == (board.cru_writes, board.ram_writes), "repeat launched CAL again")
     revision, _ = mirror(live, False)
-    verify_loader(live, revision, 0)
+    if trial and (outcome == "guard_or_restore_readback"
+                  or cleanup in ("reset_unconfirmed", "gate_unconfirmed")):
+        check(not any(live.exchange(5, 0xFF, b"EchoLab Loader")),
+              "CAL quarantine returned a nonempty Loader refusal")
+        deadline = board.ticks + 510
+        board.wait(lambda: board.ticks >= deadline, "CAL quarantine past Loader deadline")
+        check(board.reset_at is None and not board.reset_writes,
+              "CAL quarantine allowed a Loader reset")
+        live.diagnostics(False, revision, 0)
+        print(f"CAL {scenario}: quarantine refused Loader and kept diagnostics readable", flush=True)
+    else:
+        verify_loader(live, revision, 0)
     stack = board.cpu.mem_read(TOP - PAGE, PAGE)
     first_written = next(index for index, byte in enumerate(stack) if byte != 0xa5)
     probe_stack = board.cpu.mem_read(PROBE_STACK.start, len(PROBE_STACK))
@@ -395,6 +406,7 @@ def verify_reservations(path):
         check((rx.p_vaddr, rx.p_paddr, rx.p_filesz, rx.p_memsz, rx.p_flags)
               == (IMAGE, IMAGE, 0x10000, 0x10000, 5), "unexpected monitor RX allocation")
         symbols = elf.get_section_by_name(".symtab")
+        trial = bool(symbols.get_symbol_by_name("__txl2_start"))
         for name, expected in (("__scratch", TOP), ("__stack_floor", TOP - PAGE)):
             matches = symbols.get_symbol_by_name(name)
             check(matches and matches[0]["st_value"] == expected, f"unexpected {name} reservation")
@@ -406,6 +418,7 @@ def verify_reservations(path):
     print("Reservations: RX [03050000,03060000), A stack [03003000,03004000), "
           "CAL page [01000000,01001000), marker [03007fe0,03008000), state [03007000,03007200), "
           "A command stack [03008000,0300a000)", flush=True)
+    return trial
 
 
 def verify_pages(live, expected, opcode=0x10):
@@ -474,7 +487,7 @@ def main():
     parser.add_argument("host_menu", type=Path, help="matching native menu renderer")
     parser.add_argument("--capture", type=Path, help="save the synthetic passing CBP1 capture")
     args = parser.parse_args()
-    verify_reservations(args.elf)
+    trial = verify_reservations(args.elf)
     image = load_image(args.elf, profile="menu64")
     check(len(image[0]) == 65536, "expected full 64 KiB RX span")
     home, next_frame = reference(args.host_menu), reference(args.host_menu, "right")
@@ -516,7 +529,7 @@ def main():
         ("active DMA", "dma_owner", "not_attempted", 0),
     ):
         verify_probe(image, scenario, outcome, cleanup, releases,
-                     args.capture if scenario == "ack" else None)
+                     args.capture if scenario == "ack" else None, trial=trial)
 
 
 

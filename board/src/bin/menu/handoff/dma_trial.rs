@@ -21,11 +21,14 @@ const DMACR: u32 = I2S + 0x10;
 const INTSR: u32 = I2S + 0x18;
 const XFER: u32 = I2S + 0x1c;
 const RAW_TFR: u32 = DMA + 0x2c0;
+const RAW_BLOCK: u32 = DMA + 0x2c8;
 const RAW_ERR: u32 = DMA + 0x2e0;
 const CH_EN: u32 = DMA + 0x3a0;
 const CH5: u32 = 1 << 5;
+const CH5_SAR: u32 = DMA + 5 * 0x58;
 const CH5_CFG: u32 = DMA + 5 * 0x58 + 0x40;
 const CH5_LLP: u32 = DMA + 5 * 0x58 + 0x10;
+const CH5_CTL_H: u32 = DMA + 5 * 0x58 + 0x1c;
 const SYSTICK: u32 = 0xe000_e018;
 const VTOR: u32 = 0xe000_ed08;
 const MONITOR_VECTORS: u32 = 0x0305_0000;
@@ -101,6 +104,55 @@ pub(super) struct Trial {
     attempts: Cell<u8>,
     last: Cell<ResultWords>,
     last_linked: Cell<ResultWords>,
+    snapshots: Snapshots,
+}
+
+#[derive(Default)]
+struct Snapshots {
+    deadline: Cell<[u32; 12]>,
+    halt: Cell<[u32; 12]>,
+}
+
+impl Snapshots {
+    #[inline(never)]
+    fn capture(slot: &Cell<[u32; 12]>, rate: Rate) {
+        // Bypass Port's evidence accounting. None of these reads acknowledge
+        // events or consume FIFO data.
+        slot.set([
+            rate.hz(),
+            read(RAW_TFR),
+            read(RAW_BLOCK),
+            read(RAW_ERR),
+            read(CH_EN),
+            read(CH5_CFG),
+            read(CH5_LLP),
+            read(CH5_SAR),
+            read(CH5_CTL_H),
+            read(XFER),
+            read(DMACR),
+            read(FIFO),
+        ]);
+    }
+
+    #[inline(never)]
+    fn reply(&self, request: &Report, selector: u8) -> Option<Report> {
+        if request[4..8] != [0; 4] {
+            return None;
+        }
+        let (magic, slot) = if selector == 0x44 {
+            (b"TXLD", &self.deadline)
+        } else {
+            (b"TXLH", &self.halt)
+        };
+        let mut reply = [0; 64];
+        reply[..4].copy_from_slice(&request[..4]);
+        reply[1] = 0x96;
+        reply[4..8].copy_from_slice(magic);
+        for (dst, word) in reply[8..].chunks_exact_mut(4).zip(slot.get()) {
+            dst.copy_from_slice(&word.to_le_bytes());
+        }
+        Some(reply)
+    }
 }
 
 impl Trial {
@@ -113,6 +165,7 @@ impl Trial {
             attempts: Cell::new(0),
             last: Cell::new(idle),
             last_linked: Cell::new(idle),
+            snapshots: Snapshots::default(),
         }
     }
 
@@ -134,6 +187,7 @@ impl Trial {
         let linked = match request[8] {
             0 => false,
             0x4c => true,
+            selector @ (0x44 | 0x48) => return self.snapshots.reply(request, selector),
             _ => return None,
         };
         let last = if linked {
@@ -165,7 +219,11 @@ impl Trial {
                 result.status = REPEATED;
             } else {
                 self.attempts.set(self.attempts.get() | bit);
-                run(format, rate, linked, &mut result);
+                if linked {
+                    self.snapshots.deadline.set([0; 12]);
+                    self.snapshots.halt.set([0; 12]);
+                }
+                run(format, rate, linked, &mut result, &self.snapshots);
                 last.set(result);
             }
             result
@@ -316,7 +374,7 @@ fn expected_ticks(rate: u32, frames: usize) -> u32 {
 }
 
 #[inline(never)]
-fn run(format: Format, rate: Rate, linked: bool, out: &mut ResultWords) {
+fn run(format: Format, rate: Rate, linked: bool, out: &mut ResultWords, snapshots: &Snapshots) {
     // SAFETY: the monitor is on Core A with interrupts masked, CRU accessible,
     // and neither the audio stack nor a Core B trial can run concurrently.
     let handoff = unsafe { core_start::capture_hardware() };
@@ -344,6 +402,19 @@ fn run(format: Format, rate: Rate, linked: bool, out: &mut ResultWords) {
     let guards_ok = || guards().all(|addr| read(addr) == CANARY ^ addr);
     for addr in guards() {
         write(addr, CANARY ^ addr);
+    }
+    // A zero fill cannot distinguish two addresses backed by the same word.
+    // Test every TXL2 word before arming, then initialize DMA storage to zero.
+    if linked {
+        for addr in (pool..high).step_by(4) {
+            write(addr, CANARY ^ addr);
+        }
+        if !(pool..high)
+            .step_by(4)
+            .all(|addr| read(addr) == CANARY ^ addr)
+        {
+            out.detail |= BAD_PAYLOAD;
+        }
     }
     for addr in (pool..high).step_by(4) {
         write(addr, 0);
@@ -377,7 +448,14 @@ fn run(format: Format, rate: Rate, linked: bool, out: &mut ResultWords) {
     let elapsed_start = read(SYSTICK);
     let mut prepared = 0;
     let (status, halted, frames) = if linked {
-        linked::transfer(&mut io, rate, elapsed_start, &mut prepared, &mut out.detail)
+        linked::transfer(
+            &mut io,
+            rate,
+            elapsed_start,
+            &mut prepared,
+            &mut out.detail,
+            snapshots,
+        )
     } else {
         transfer(&mut io, rate, elapsed_start)
     };
@@ -397,6 +475,9 @@ fn run(format: Format, rate: Rate, linked: bool, out: &mut ResultWords) {
         out.ticks = start.wrapping_sub(end) & TICK_MASK;
     }
     if !halted || !quiet() {
+        if linked && halted {
+            Snapshots::capture(&snapshots.halt, rate);
+        }
         out.cleanup = 2;
         return;
     }

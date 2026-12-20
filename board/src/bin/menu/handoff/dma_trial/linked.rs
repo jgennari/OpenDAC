@@ -1,21 +1,31 @@
 //! One finite four-descriptor transaction, with no foreground service over two boundaries.
 use super::{
-    BLOCK_FRAMES, CORE_HZ, HALT_LIMIT, LIMIT, MAX_POLLS, Port, Rate, SYSTICK, dma_error, read,
-    ticks_since,
+    BLOCK_FRAMES, CORE_HZ, Error, HALT_LIMIT, LIMIT, MAX_POLLS, Port, Rate, SYSTICK, Snapshots,
+    dma_error, read, ticks_since,
 };
 use echolab_board::i2s::dma::chain::{Chain, Event, Storage};
 
 const COUNTS: [usize; 3] = [BLOCK_FRAMES, 401, 463];
 pub(super) const SOURCE_FRAMES: usize = COUNTS[0] + COUNTS[1] + COUNTS[2];
 const SLOTS: usize = COUNTS.len() + 1;
-pub(super) const POOL: u32 = 0x0302_2020;
+const BASE: u32 = 0x0301_a000;
+pub(super) const POOL: u32 = BASE + 32;
 pub(super) const HIGH: u32 = POOL + size_of::<Storage<SLOTS>>() as u32;
 const DESCRIPTORS: u32 = POOL + (SLOTS * BLOCK_FRAMES * 8) as u32;
 const DESCRIPTOR_BYTES: u32 = 24;
 const _: () = assert!(
-    DESCRIPTORS + SLOTS as u32 * DESCRIPTOR_BYTES == HIGH
-        && HIGH == 0x0302_5c80
-        && HIGH + 32 < 0x0305_0000
+    BASE.is_multiple_of(32)
+        && DESCRIPTORS + SLOTS as u32 * DESCRIPTOR_BYTES == HIGH
+        && HIGH + 32 - BASE == 15_520
+);
+// Publish the actual Rust storage bounds for the linker layout checks. No
+// allocated section: the Loader transfers RX only and run initializes SRAM.
+core::arch::global_asm!(
+    ".global __txl2_start, __txl2_end",
+    ".set __txl2_start, {start}",
+    ".set __txl2_end, {end}",
+    start = const BASE,
+    end = const HIGH + 32,
 );
 pub(super) const GAP_TICKS: u32 = CORE_HZ * 12 / 1000;
 const TRANSFER_LIMIT: u32 = CORE_HZ * 30 / 1000;
@@ -82,6 +92,7 @@ pub(super) fn transfer(
     start: u32,
     prepared: &mut usize,
     detail: &mut u32,
+    snapshots: &Snapshots,
 ) -> (u32, bool, u32) {
     // SAFETY: run validated CAL reset, pads and inherited idle hardware,
     // and verified the reserved storage is all zero. No other operation
@@ -132,6 +143,9 @@ pub(super) fn transfer(
     };
 
     let halt_start = read(SYSTICK);
+    if status == LIMIT || status == dma_error(Error::Deadline) {
+        Snapshots::capture(&snapshots.deadline, rate);
+    }
     for _ in 0..MAX_POLLS {
         if ticks_since(halt_start) >= HALT_LIMIT {
             break;
@@ -143,5 +157,6 @@ pub(super) fn transfer(
         }
     }
     *detail = chain.halt_detail();
+    Snapshots::capture(&snapshots.halt, rate);
     (status, false, 0)
 }

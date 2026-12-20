@@ -6,9 +6,23 @@ Use a fixture with both I²S1 pad routes disconnected. The firmware checks both 
 
 At 88.2 or 96 kHz, one channel-5 enable submits 480, 401 and 463 source frames followed by 480 silent frames. Left and right words carry distinct markers, and each source frame identifies its block and position. TX starts after FIFO prefill. Core A reads SysTick for 12 ms before resuming transport service, spanning the first two LLP boundaries at either rate. This gap uses the inherited timebase. The firmware records one whole-chain terminal event, the exact source count, sampled FIFO occupancy, time to FIFO empty, DMA errors, and TX status. It allows 30 ms for transfer service and a separate bounded halt. A successful report also requires one arm, verified idle state, intact canaries and all four PCM slots unchanged, and route rollback. The time check uses 1,824 total frames and a ±5% tolerance.
 
-The guarded SYSRAM0 span is `[0x03022000, 0x03025ca0)` and occupies 15,520 bytes. It starts above the existing decoder workspace at `0x03021c00` and ends below RX at `0x03050000`. The two guards occupy 32 bytes apiece. Payload starts at `0x03022020`, the four 24-byte descriptors at `0x03025c20`, and the upper guard at `0x03025c80`. Both this range and the original TXD1 pool are reserved while their DMA ownership is ambiguous.
+## SRAM reservation and handoff
 
-This reservation is for the standalone monitor. TXL2 checks that VTOR selects the standalone monitor vectors before touching the arena, and the diagnostic build rejects stock, legacy-menu and audio-startup combinations. VTOR, CAL reset and the clock snapshot establish neither the identity of the installed Loader nor its physical RAM ownership. The pinned 1.6.0 slot's descriptor union overlaps this arena in M12/M19/M39/M40 BSS and M33/M60 initialized data. The reservation is outside the decoded NandBoot2 sample body. The instrumented 1.4.0 and 1.5.0 Loader fixtures reached the standalone entry without writing the span on the modeled path. Before any hardware start, establish that the one-module Loader handoff has relinquished the entire span and no stock module, Loader state, or other master still owns it. Stock, hybrid, and unverified handoffs are outside this bench's scope. [Stock placement audit](driver-layout.md) · [Loader handoff replay](loader-compat.md)
+TXL2 reserves `[0x0301a000, 0x0301dca0)` in SYSRAM0, wholly inside the existing player's compressed PCM ring `[0x03019400, 0x03021400)`. The standalone monitor leaves that ring unused. The 15,520-byte reservation contains two 32-byte guards, PCM starting at `0x0301a020`, and four 24-byte descriptors starting at `0x0301dc20`. The upper guard starts at `0x0301dc80`. The linker enforces the ring bounds and the standalone build profile. The ELF carries a single RX load and the monitor explicitly initializes the arena. An unconfirmed halt quarantines the reservation through the rest of the boot.
+
+| Owner | Address range |
+| --- | --- |
+| Core A descending stack | `[0x03003000, 0x03004000)` |
+| Boot scratch, including TXD1 pool and diagnostic handoff state | `[0x03004000, 0x03008000)` |
+| CALB SYSRAM0 marker and Core A alternate command stack | `[0x03007fe0, 0x0300a000)` |
+| Player USB workspace | `[0x03010000, 0x03010800)` |
+| CALB vectors and Core B stack (HIGHRAM0) | `[0x01000000, 0x01001000)` |
+| Decoded NandBoot2 body | `[0x0304a000, 0x0304e494)` |
+| Monitor RX | `[0x03050000, 0x03060000)` |
+
+TRM figure 2-1 gives SYSRAM0 the same address range on both cores with either SYS remap setting. CAL address zero aliases HIGHRAM0, outside SYSRAM0. The prior physical 152 KiB Player FLAC retest used the same ring after `FlacArena::poll` wrote and verified a distinct pattern in every word of the codec arena. TXL2 now checks a distinct pattern at every word in its own reservation before clearing and arming it. A readback mismatch quarantines both TX commands and Loader return before any DMA arm. These results cover SYSRAM0 CPU addressing and the checked ranges. DMA-side address visibility and descriptor writeback remain fixture measurements. [Core memory map](core-qualification.md) · [Physical Player FLAC retest](player-stop.md#physical-direct-output-retest)
+
+The pinned 1.6.0 stock descriptor union overlaps the new span in M7/M11/M16/M19/M20/M39/M40 BSS. Use the standalone one-module slot on the previously exercised USB Loader reset path. The instrumented 1.4.0 and 1.5.0 fixtures executed the application load loop and made no writes into this arena. Both consumed one RX transfer of 65,536 bytes, made no data or BSS transfer, and reached the monitor with SP `0x03004000` and VTOR `0x03050000`. The lowest modeled Loader SRAM write was `0x0304a000`. The fixtures represent the same decoded loader and omit earlier boot and real storage and cleanup. The operator must establish the running standalone slot and quiet handoff before starting. The monitor checks its VTOR, CAL reset and transport quiescence. Stock, hybrid, cold boot and unverified Loader paths are outside this qualification. [Stock placement audit](driver-layout.md) · [Loader handoff replay](loader-compat.md)
 
 ## Live protocol
 
@@ -21,15 +35,18 @@ The [host decoder](../scripts/dma_linked_bench.py) checks the reply and preserve
 ## Offline verification
 
 ```sh
-export CARGO_TARGET_DIR="$PWD/target/epic020/bench-build"
+export CARGO_TARGET_DIR="$PWD/target/txl/memory-build"
 export CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_LTO=true
 cargo build --offline --locked --release -p echolab-board --bin menu --features live-dma-trial --target thumbv7m-none-eabi
 elf="$CARGO_TARGET_DIR/thumbv7m-none-eabi/release/menu"
 target/board-venv/bin/python -B board/hello/live_dma_linked_verify.py "$elf"
 target/board-venv/bin/python -B board/hello/live_dma_trial_verify.py "$elf"
+for raw in target/ref/NANO_*.img.raw; do
+    target/board-venv/bin/python -B board/image/loader_check.py "$raw" "$elf" --profile menu64
+done
 ```
 
-The ELF replay follows the programmed LLPs, consumes each stereo word through a modeled FIFO, and compares all 3,648 words with the marker fixture and silent tail. It verifies one arm, both unattended boundaries, terminal retirement and restoration in the model, and diagnostic refusals and stop paths.
+The ELF replay checks the linked runtime ranges and enforces the 4 KiB Core A stack budget. It follows the programmed LLPs, consumes each stereo word through a modeled FIFO, and compares all 3,648 words with the marker fixture and silent tail. It verifies one arm, both unattended boundaries, terminal retirement and route restoration. It also exercises the aliased-word refusal, CALB and Loader exclusions, and diagnostic stop paths.
 
 The firmware source count is the total staged count reported after whole-chain retirement. The memory check reads the original PCM buffers after cleanup. It observes neither the DMA fetch sequence nor the transmitted markers. Reordered blocks, paired omissions and duplicates, channel swaps, and some short gaps can all preserve the source count, memory and aggregate timing.
 
@@ -37,4 +54,21 @@ The reported cycles span the XFER start write through the first observed empty F
 
 TX status latches TXUI through the terminal event acknowledgement and the chain's immediate status sample. Later drain may exhaust the silent tail before TX stops. That later occurrence is outside the in-batch underrun check. The replay injects TXUI at terminal retirement with TXUIE masked and verifies that the bit survives cleanup in the report. The model assumes TXUI can latch with TXUIE masked. Verify that behavior with an induced underrun on the isolated fixture before relying on a clean hardware status word.
 
-Qualifying the transport requires an independently timed capture on a fixture isolated from the DAC and amplifier. Compare every captured stereo word, including the silent tail, to the expected markers and measure LRCK and BCLK independently. Verify descriptor writeback and halt behavior on that fixture. No hardware results are included here. Read the existing [TXD1 procedure](dma-trial.md) and [finite chain contract](dma-chain.md) before a fixture run.
+Qualifying the transport requires an independently timed capture on a fixture isolated from the DAC and amplifier. Compare every captured stereo word, including the silent tail, to the expected markers and measure LRCK and BCLK independently. Verify descriptor writeback and halt behavior on that fixture. Read the existing [TXD1 procedure](dma-trial.md) and [finite chain contract](dma-chain.md) before a fixture run.
+
+## Physical 88.2 kHz result
+
+The Start reply and cached reply (`target/txl/capture/88200-cache.json`) reported `dma_deadline` and `halt_unconfirmed` at stage 3. Prefill and sampled peak were 24 words. The final I²S FIFO level, channel-enable value, DMA error and TX status read zero. The firmware counted zero terminal acknowledgements and skipped the post-halt memory audit and route restore. The transport was quarantined for that boot. Chain completion, wire output and recovery remain unverified.
+
+Stage 3 means the DMAC FIFO-empty bit read zero during halt. The completion check also requires that bit after the channel disables. Capture raw transfer and block events, channel enable, CFG, LLP and transfer progress before abort, then sample them again at halt timeout. This distinguishes an unrecognized terminal state from a chain that stalled or ended early. Keep quarantine in place while checking whether the FIFO-empty bit remains valid after hardware disables the channel.
+
+## Read and replay diagnostic snapshots
+
+From the repository root, read both caches on a snapshot-capable standalone monitor, including while quarantined. The reader issues only rate-zero requests.
+
+```sh
+python3 scripts/dma_linked_bench.py --snapshots > snapshots.json
+python3 scripts/dma_linked_bench.py --replay snapshots.json
+```
+
+`TXLD` (selector `0x44`) captures the deadline before stopping and `TXLH` (selector `0x48`) captures an unconfirmed halt. Both caches belong to the latest claimed TXL2 attempt. They hold sequential raw register reads. The JSON preserves both 64-byte replies as hex and marks an all-zero payload with `present: false`. Older firmware that lacks these selectors causes the read to fail. Replay decodes the saved reply bytes offline.

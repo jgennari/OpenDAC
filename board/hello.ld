@@ -58,6 +58,14 @@ SECTIONS {
     __usb_work = __flac_frame;
     ASSERT((__usb_work & 31) == 0 && __usb_work + 2K <= __flac_ring, "bad USB workspace")
 
+    /* TXL2 borrows the inactive player PCM ring in the standalone diagnostic.
+       The absolute bounds come from the firmware's actual storage layout. */
+    ASSERT(DEFINED(__txl2_start) == DEFINED(__txl2_end), "incomplete TXL2 arena")
+    ASSERT(!DEFINED(__txl2_start) || (DEFINED(LIVE_64) && !DEFINED(LIVE_FLAC)
+        && !DEFINED(LIVE_PLAYER) && !DEFINED(STOCK_RECORD)), "TXL2 requires standalone RX64")
+    ASSERT(!DEFINED(__txl2_start) || (__txl2_start >= __flac_ring && __txl2_end <= __flac_fat
+        && __txl2_start < __txl2_end && (__txl2_start & 31) == 0), "TXL2 outside inactive PCM ring")
+
     .data : { *(.data .data.*) } > STACK :NONE
     .bss (NOLOAD) : { *(.bss .bss.* COMMON) } > STACK :NONE
     ASSERT(SIZEOF(.data) + SIZEOF(.bss) == 0, "mutable statics require startup support")

@@ -12,11 +12,13 @@ from live_dma_trial_verify import (
     BANK, CH5, CLOCKS, CONFIG, DMAC1, DMACR, ENABLE, FRAC, I2S1, PAGE,
     RAW_ERR, RAW_TFR, ROUTE, TrialBoard, XFER,
 )
+from live_dma_verify import HostLive, ProbeBoard, ProbeHid
 from live_verify import IMAGE, VTOR, Live, check, load_image
+from cal_probe import capture, decode as cal_decode
 
 from dma_linked_bench import GAP_CYCLES, OPCODE, RATES, decode, request
 
-LOW = 0x03022000
+LOW = 0x0301a000
 DIRECT_LOW = 0x03005000
 POOL = LOW + 32
 LLP = POOL + 4 * 3840
@@ -26,6 +28,7 @@ LINK = (3 << 27)
 COUNTS = (480, 401, 463, 480)
 MUX = 0x50010000
 BAD_GUARD, BAD_PAYLOAD, BAD_DESCRIPTOR = (1 << 31, 1 << 30, 1 << 29)
+RAW_BLOCK = RAW_TFR + 8
 
 
 def expected_words(slot):
@@ -39,10 +42,12 @@ def expected_words(slot):
 
 
 class LinkedBoard(TrialBoard):
+    peak_stack = 0
+
     def __init__(self, image, *, fault=None):
         super().__init__(image, fault=fault)
-        self.cpu.mem_map(LOW - PAGE, 5 * PAGE)
-        self.cpu.mem_write(LOW - PAGE, b"\xa5" * (5 * PAGE))
+        self.cpu.mem_map(LOW - PAGE, 6 * PAGE)
+        self.cpu.mem_write(LOW - PAGE, b"\xa5" * (6 * PAGE))
         self.arm_count = 0
         self.queue = deque()
         self.wire = []
@@ -52,13 +57,23 @@ class LinkedBoard(TrialBoard):
         self.offset = 0
         self.started = 0
         self.terminal_at = None
+        self.transport_accesses = 0
         self.cpu.hook_add(UC_HOOK_MEM_WRITE, self.guard_storage, begin=LOW - PAGE,
-                          end=LOW + 4 * PAGE - 1)
+                          end=LOW + 5 * PAGE - 1)
         if fault == "pre_guard":
             self.cpu.hook_add(UC_HOOK_MEM_READ, self.corrupt_guard, begin=LOW, end=LOW + 3)
+        if fault == "payload_alias":
+            self.cpu.hook_add(UC_HOOK_MEM_READ, self.alias_word, begin=POOL, end=POOL + 3)
+
+    def stack(self, *args):
+        super().stack(*args)
+        LinkedBoard.peak_stack = max(LinkedBoard.peak_stack, 0x03004000 - self.min_sp)
 
     def corrupt_guard(self, cpu, _kind, address, _size, _value, _data):
         cpu.mem_write(address, b"\0" * 4)
+
+    def alias_word(self, cpu, _kind, address, _size, _value, _data):
+        cpu.mem_write(address, bytes(cpu.mem_read(address + 4, 4)))
 
     def guard_storage(self, _cpu, _kind, address, size, _value, _data):
         check(LOW <= address <= END - size, f"bench wrote near arena: {address:#x}")
@@ -71,6 +86,12 @@ class LinkedBoard(TrialBoard):
         at_start_cfg = address == BANK + 0x40 and self.cycle == self.started
         if self.started and DMAC1 <= address < DMAC1 + PAGE and not at_start_cfg:
             self.after_start_reads.append(self.cycle - self.started)
+        if DMAC1 <= address < DMAC1 + PAGE or I2S1 <= address < I2S1 + PAGE:
+            self.transport_accesses += 1
+        if (kind == UC_MEM_READ and address == BANK + 0x40
+                and self.fault_mode == "disabled_fifo_gate" and self.regs.get(RAW_TFR)):
+            cpu.mem_write(address, struct.pack("<I", self.regs[address] & ~(1 << 9)))
+            return
         return super().access(cpu, kind, address, size, value, data)
 
     def fetch(self, address):
@@ -94,7 +115,7 @@ class LinkedBoard(TrialBoard):
                 if self.queue:
                     self.wire.append(self.queue.popleft())
                     self.fifo -= 1
-                else:
+                elif self.fault_mode != "disabled_fifo_gate":
                     self.underrun = 2
         if self.terminal_at is not None:
             elapsed = self.cycle - self.terminal_at
@@ -132,6 +153,10 @@ class LinkedBoard(TrialBoard):
                     if self.fault_mode == "descriptor_status":
                         self.cpu.mem_write(descriptor + 20, struct.pack("<I", 1))
                     self.regs[RAW_TFR] = CH5
+                    if self.fault_mode == "disabled_fifo_gate":
+                        self.regs[RAW_BLOCK] = CH5
+                        self.regs[BANK] = self.offset
+                        self.regs[BANK + 0x1C] = done_count
                     if self.fault_mode == "terminal_underrun":
                         check(not self.regs.get(I2S1 + 20, 0) & 2, "TXUIE was enabled")
                         self.underrun = 2
@@ -160,6 +185,8 @@ class LinkedBoard(TrialBoard):
         if address == I2S1 + 32:
             self.queue.clear()
         super().peripheral_write(address, value)
+        if address == CONFIG and value == 0 and self.fault_mode == "nonquiet_cleanup":
+            self.regs[RAW_BLOCK] = 1
 
 
 class DirectGuardBoard(TrialBoard):
@@ -179,6 +206,18 @@ def direct_report(live, rate):
     payload = live.exchange(OPCODE, 0x96, struct.pack("<I", rate))
     check(payload[:4] == b"TXD1", "bad direct magic")
     return struct.unpack_from("<14I", payload, 4)
+
+
+def snapshots(live):
+    # Drive the wire contract directly, independently of the host decoder.
+    before = live.board.transport_accesses
+    result = []
+    for selector, magic in ((0x44, b"TXLD"), (0x48, b"TXLH")):
+        payload = live.exchange(OPCODE, 0x96, struct.pack("<IB", 0, selector))
+        check(payload[:4] == magic and payload[-8:] == bytes(8), "bad snapshot header/padding")
+        result.append(struct.unpack_from("<12I", payload, 4))
+    check(live.board.transport_accesses == before, "snapshot query accessed DMA or I2S")
+    return tuple(result)
 
 
 def loader_refused(live):
@@ -216,22 +255,50 @@ def restored(board):
           and board.regs.get(CONFIG, 0) == 0 and board.fifo == 0, "transport not restored")
 
 
+def cal_exclusion(image):
+    # ProbeBoard leaves the TXL2 arena unmapped and bounds the CAL command stack.
+    for scenario, cleanup in (("ack", "restored"), ("reset unconfirmed", "reset_unconfirmed")):
+        board = ProbeBoard(image, scenario)
+        board.enumerate()
+        result = cal_decode(capture(HostLive(ProbeHid(board))))
+        check(result["outcome"] == "ready" and result["cleanup"] == cleanup
+              and board.release_count == 1, str(result))
+        if cleanup == "reset_unconfirmed":
+            live = Live(board)
+            check(report(live, RATES[0])["status_name"] == "blocked"
+                  and direct_report(live, RATES[0])[0] == 3
+                  and not any(live.exchange(5, 0xff, b"EchoLab Loader")),
+                  "unconfirmed CAL reset did not block TX and Loader")
+    print("CALB used only its own ranges and unconfirmed reset fenced both TX starts and Loader.")
+
+
 def replay(image):
     pending_loader(image)
+    cal_exclusion(image)
+    absent = (0,) * 12
     for rate in RATES:
         board = LinkedBoard(image, fault="staggered_terminal" if rate == 96_000 else None)
         board.enumerate()
         live = Live(board)
         check(report(live, 0)["status_name"] == "idle", "initial status")
+        check(snapshots(live) == (absent, absent), "nonempty startup snapshots")
+        for selector in (0x44, 0x48):
+            check(not any(live.exchange(OPCODE, 0xFF, struct.pack("<IB", rate, selector))),
+                  "snapshot selector accepted nonzero rate")
+            check(not any(live.exchange(OPCODE, 0xFF, struct.pack("<IBB", 0, selector, 1))),
+                  "snapshot selector accepted padding")
         check(not any(live.exchange(OPCODE, 0xFF, request(rate) + b"\x01")), "accepted padding")
         result = report(live, rate)
         check(result["passed"], str(result))
         check(report(live, 0) == result, "cached result")
         check(report(live, rate)["status_name"] == "already_attempted", "repeat accepted")
+        check(snapshots(live) == (absent, absent), "success cached a failure snapshot")
         check(board.arm_count == 1 and board.starts == [rate], "multiple arms or starts")
         check(len(board.boundaries) == 4 and board.boundaries[1] < GAP_CYCLES
               <= min(board.after_start_reads), "two LLP boundaries did not run unattended")
         check(board.wire == sum(map(expected_words, range(4)), []), "wire PCM mismatch")
+        check(struct.unpack_from("<I", live.exchange(0x15, 0x95, b"CALB"), 4)[0] == 17,
+              "accepted CALB after a linked trial")
         restored(board)
         print(f"{rate}: exact 3648 modeled wire words, gaps through two LLP boundaries, "
               f"one arm, route restored, stack used {0x03004000 - board.min_sp} B")
@@ -243,14 +310,53 @@ def replay(image):
         live = Live(board)
         result = report(live, RATES[0])
         check((result["status_name"], result["cleanup"]) == (name, cleanup), str(result))
+        deadline, halt = snapshots(live)
+        if fault in ("no_request", "stuck"):
+            check(deadline[:5] == (RATES[0], 0, 0, 0, CH5)
+                  and deadline[5] & 0x100 == 0 and deadline[9] == 0,
+                  f"deadline snapshot was not captured before abort: {deadline!r}")
+        else:
+            check(deadline == absent, "DMA error cached as a deadline")
         if cleanup == 1:
+            check(halt == absent, "confirmed stop cached as unconfirmed")
             restored(board)
         else:
+            check(halt[:5] == deadline[:5] and halt[5] & 0x100 and halt[9] == 1,
+                  f"halt snapshot missed the suspended abort state: {halt!r}")
             check(result["detail"] != 0, "missing halt stage")
             check(report(live, RATES[1])["status_name"] == "blocked", "accepted linked after quarantine")
             check(direct_report(live, RATES[0])[0] == 3, "accepted direct after quarantine")
             loader_refused(live)
+            check(snapshots(live) == (deadline, halt), "blocked requests changed snapshots")
+        if fault == "no_request":
+            check(report(live, RATES[0])["status_name"] == "already_attempted"
+                  and snapshots(live) == (deadline, absent), "repeat cleared snapshots")
+            board.regs[MUX + 0x20] = 1
+            check(report(live, RATES[1])["status_name"] == "pads_connected"
+                  and snapshots(live) == (absent, absent), "new attempt retained stale snapshots")
         print(f"{fault}: bounded failure, cleanup {cleanup}")
+
+    board = LinkedBoard(image, fault="disabled_fifo_gate")
+    board.enumerate()
+    live = Live(board)
+    result = report(live, RATES[0])
+    check((result["status_name"], result["cleanup"], result["detail"], result["flags"])
+          == ("dma_deadline", 2, 3, 3), str(result))
+    expected = (RATES[0], CH5, CH5, 0, 0, 0x840, 0,
+                POOL + 4 * 3840, 0x1000 | 960, 1, board.regs[DMACR], 0)
+    check(snapshots(live) == (expected, expected), "lost disabled-channel terminal evidence")
+    loader_refused(live)
+    print("Disabled-channel FIFO gate preserved terminal evidence and quarantine.")
+
+    board = LinkedBoard(image, fault="nonquiet_cleanup")
+    board.enumerate()
+    live = Live(board)
+    result = report(live, RATES[0])
+    check(result["cleanup"] == 2 and not result["passed"], str(result))
+    deadline, halt = snapshots(live)
+    check(deadline == absent and halt[:5] == (RATES[0], 0, 1, 0, 0),
+          "failed quiet check omitted halt snapshot")
+    loader_refused(live)
 
     board = TrialBoard(image, fault="stuck")
     board.enumerate()
@@ -279,6 +385,7 @@ def replay(image):
 
     for fault, status, cleanup, detail in (
         ("pre_guard", "scratch_readback", 0, BAD_GUARD),
+        ("payload_alias", "scratch_readback", 0, BAD_PAYLOAD),
         ("error_and_guard", "dma_error", 1, BAD_GUARD),
         ("payload", "scratch_readback", 1, BAD_PAYLOAD),
         ("descriptor", "scratch_readback", 1, BAD_DESCRIPTOR),
@@ -290,6 +397,8 @@ def replay(image):
         result = report(live, RATES[0])
         check((result["status_name"], result["cleanup"]) == (status, cleanup)
               and result["detail"] & detail and not result["flags"] & 4, str(result))
+        if cleanup == 0:
+            check(board.arm_count == 0, "armed after a bad SRAM preflight")
         check(report(live, RATES[1])["detail"] == detail and direct_report(live, RATES[0])[0] == 3,
               "memory quarantine did not block another start")
         loader_refused(live)
@@ -316,8 +425,31 @@ def check_layout(path):
     with path.open("rb") as handle:
         elf = ELFFile(handle)
         symtab = elf.get_section_by_name(".symtab")
-        end = symtab.get_symbol_by_name("__flac_end")[0]["st_value"]
-        check(0x0300a000 <= end <= LOW < END <= 0x03050000, "arena overlaps monitor scratch")
+
+        def address(name):
+            symbols = symtab.get_symbol_by_name(name) or []
+            check(len(symbols) == 1 and symbols[0]["st_shndx"] != "SHN_UNDEF",
+                  f"missing linked symbol {name}")
+            return symbols[0]["st_value"]
+
+        sp, = struct.unpack_from("<I", elf.get_section_by_name(".vectors").data())
+        check((address("__stack_floor"), sp, address("__scratch")) ==
+              (0x03003000, 0x03004000, 0x03004000), "unexpected monitor stack")
+        check((address("__txl2_start"), address("__txl2_end")) == (LOW, END),
+              "fixture and linked reservation differ")
+        check(sp + 16 * 1024 <= 0x03008000 < 0x0300a000 <= address("__usb_work")
+              and address("__usb_work") + 2048 <= address("__flac_ring") <= LOW < END
+              <= address("__flac_fat") < address("__flac_end") <= 0x0304a000 < IMAGE,
+              "arena overlaps monitor, CALB or decoded Loader workspace")
+        check(not symtab.get_symbol_by_name("LIVE_FLAC") and
+              not symtab.get_symbol_by_name("LIVE_PLAYER"), "codec arena already has an owner")
+        loads = list(elf.iter_segments(type="PT_LOAD"))
+        check(len(loads) == 1 and
+              tuple(loads[0][key] for key in ("p_vaddr", "p_paddr", "p_filesz", "p_memsz", "p_flags"))
+              == (IMAGE, IMAGE, 65536, 65536, 5), "expected a sole 64 KiB RX load")
+        check(all(section["sh_addr"] >= IMAGE for section in elf.iter_sections()
+                  if section["sh_flags"] & 2 and section["sh_size"]),
+              "unexpected allocated runtime storage")
         high = elf.get_section_by_name(".high_page")["sh_addr"]
         tail = max(section["sh_addr"] + section["sh_size"] for section in elf.iter_sections()
                    if section["sh_flags"] & 2 and section["sh_addr"] < high)
@@ -330,3 +462,4 @@ if __name__ == "__main__":
     path = parser.parse_args().elf
     check_layout(path)
     replay(load_image(path, profile="menu64"))
+    print(f"Peak monitor stack across TXL2 replay: {LinkedBoard.peak_stack} / 4096 B")
