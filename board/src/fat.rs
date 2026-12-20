@@ -577,8 +577,8 @@ impl ShortName {
 impl fmt::Display for ShortName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let raw = core::str::from_utf8(&self.0).map_err(|_| fmt::Error)?;
-        f.write_str(raw[..8].trim_end())?;
-        let ext = raw[8..].trim_end();
+        f.write_str(raw[..8].trim_ascii_end())?;
+        let ext = raw[8..].trim_ascii_end();
         if !ext.is_empty() {
             f.write_str(".")?;
             f.write_str(ext)?;

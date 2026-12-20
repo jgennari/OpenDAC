@@ -51,6 +51,22 @@ The fix isolates the codec and disarms the IRQ, then keeps TX requests active fo
 
 The fixed ELF at `target/v02/stopfix-build/package-irq/menu152-player.elf` (SHA-256 `46a17acd0c983356e01efe47c545ad78581739f5765bd5669624bdd4b8885bb4`) passed the same Here Back replay with 12,960 FFmpeg-matched frames. Linked 88.2/96 kHz EOF replays each matched all 8,193 frames. All three naturally retired an active list with `FIFO_EMPTY` low at disarm and finished at phase 4 with zero fault, underflow or shutdown error and clean SD, CAL, IRQ and route teardown. Pause, starvation and forced cleanup were covered by host tests. Hardware verification of the fixed package remains pending. See `target/v02/stopfix.api` and `target/v02/stopverify.api`.
 
+## Experimental codec output over IRQ DMA
+
+`scripts/native-player.sh build --engine-output-irq` selects the separate `audio-engine-output-irq` profile and writes to `$CARGO_TARGET_DIR/package-output-irq`. Use a dedicated target directory. The package is held from promotion. Every native profile boots in NTC1 mode 1 (digital-only). Set mode 2 through NTC1 at idle on the experimental profile and verify the reply reports mode 2 with status 0. Set mode 1 at idle to restore digital-only operation. Active playback, cleanup and quarantine refuse mode changes. The existing muted monitor requires mode 1.
+
+| NTC1 mode | Codec output | Local SD transport |
+| --- | --- | --- |
+| 0 | Audible | Direct DMA |
+| 1 | Digital-only | IRQ DMA for 88.2/96 kHz FLAC on IRQ profiles. Direct DMA for other admitted tracks. |
+| 2 (experimental profile only) | Audible | IRQ DMA for 88.2/96 kHz FLAC. Direct DMA for other admitted tracks. |
+
+Mode 2 starts with zero-filled DMA slots. The player checks the elapsed time across four 480-frame blocks within 500 µs of the expected duration and checks codec status and register readbacks before publishing ramped source PCM. Pause can finish the active bank and preserves published PCM for resume. Back and EOF wait for a retired silent tail. The codec then keeps TX on silence through the 150 ms mute-to-HP power-down guard and the 100 ms HP-to-ASP power-down guard. IRQ disarm precedes final DMA retirement.
+
+On transport fault, the emergency codec mute is a best-effort write. Fault-silence feeding requires confirmed IRQ disarm and verified DMA quiescence. If shutdown cannot be verified, the player retains ownership in quarantine. The IRQ checks the first 32 bytes of each Core A stack as canaries. Foreground service checks for rearm progress over four 480-frame periods plus 2 ms. These checks sample memory and transport progress when service runs. The paced model observed a mute write within 20 ms for the injected unmute readback fault and stuck DMA case. That timing is model evidence. Physical qualification still requires independent LRCK, BCLK and stereo PCM capture to establish uninterrupted rearm, verify the LLP seed stays off the wire and measure fault response, plus electrical and listening checks.
+
+The linked replay in `board/hello/live_engine_irq_verify.py` opts into mode 2 only with `--codec-irq`. The experimental package matched FFmpeg at both rates, exercised Back and EOF with a nonempty final silence DMA list at disarm, and completed a same-boot restart at 96 kHz. The unmute readback fault retired with zero source frames. The stuck DMA fault quarantined with ownership retained. See `target/v02/outputirq.api` for the exact ELF and replay commands.
+
 ## Remaining qualification
 
 1. **Prove finite TX on the Nano.** Confirm standalone Loader ownership of the guarded TXL2 arena, which overlaps the stock SRAM map. With the DAC and amplifier isolated, verify DMA visibility, descriptor writeback, terminal ordering, halt and quarantine. Verify underrun status is captured at terminal observation before cleanup clears it. Capture every stereo marker and the silent tail on an independent timebase at 88.2 and 96 kHz across unattended boundaries. TXL2's intact source markers and aggregate drain timing leave short wire errors undetected. [Finite chain physical gates](dma-chain.md#physical-gates) · [TXL2 procedure](dma-linked-bench.md)

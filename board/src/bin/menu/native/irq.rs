@@ -109,7 +109,7 @@ impl Stream {
     pub(super) fn fault_zeros(&mut self) -> bool {
         // Both ordinary latch and IRQ error processing leave delivery closed.
         self.disarm();
-        unsafe { self.producer.fault_zeros() }
+        !self.owned_irq && unsafe { self.producer.fault_zeros() }
     }
 
     pub(super) fn abort(&mut self) -> Result<bool, Error> {

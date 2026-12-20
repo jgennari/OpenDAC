@@ -536,7 +536,6 @@ impl Folders {
             .unwrap_or(false)
     }
 
-    #[inline(never)]
     pub fn poll_browse_with<D: BlockDevice>(
         &mut self,
         volume: &mut OwnedFat32<D>,
@@ -544,6 +543,18 @@ impl Folders {
         stage: &mut [u8; 512],
         service: &mut dyn FnMut(),
         pending: impl Fn(&fat::Error<D::Error>) -> bool,
+    ) -> Result<bool, fat::Error<D::Error>> {
+        self.poll_browse_shared(volume, ui, stage, service, &pending)
+    }
+
+    #[inline(never)]
+    fn poll_browse_shared<D: BlockDevice>(
+        &mut self,
+        volume: &mut OwnedFat32<D>,
+        ui: &mut Ui,
+        stage: &mut [u8; 512],
+        service: &mut dyn FnMut(),
+        pending: &dyn Fn(&fat::Error<D::Error>) -> bool,
     ) -> Result<bool, fat::Error<D::Error>> {
         if PAGED && self.visible && self.metadata && !ui.music_now_playing() {
             return match self.poll_catalog(volume, ui, stage, service) {

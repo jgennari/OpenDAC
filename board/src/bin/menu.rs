@@ -1201,7 +1201,8 @@ mod target {
                 }
                 #[cfg(feature = "live-native")]
                 if request[..2] == [1, 0x15]
-                    && matches!(request[4], 0 | 1 | 0xff)
+                    && (matches!(request[4], 0 | 1 | 0xff)
+                        || (cfg!(feature = "audio-engine-output-irq") && request[4] == 2))
                     && request[5..].iter().all(|&b| b == 0)
                 {
                     let t = &mut self.menu.tools;
@@ -1209,13 +1210,18 @@ mod target {
                     reply[1] = 0x95;
                     reply[4..8].copy_from_slice(b"NTC1");
                     if request[4] != 0xff {
-                        if t.active || t.slot.running || self.loader_at_us.is_some() {
+                        if t.active
+                            || t.slot.running
+                            || t.slot.native_busy()
+                            || self.loader_at_us.is_some()
+                        {
                             reply[9] = 1;
                         } else {
-                            t.slot.native_audible = request[4] == 0;
+                            t.slot.native_output_mode =
+                                native::OutputMode::from_request(request[4]);
                         }
                     }
-                    reply[8] = u8::from(!t.slot.native_audible);
+                    reply[8] = t.slot.native_output_mode as u8;
                     return reply;
                 }
                 #[cfg(feature = "live-menu")]

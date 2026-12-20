@@ -196,9 +196,10 @@ fn comments(mut data: &[u8]) -> Tags<'_> {
         ] {
             if dest.is_none() && key.eq_ignore_ascii_case(name) {
                 *dest = value
-                    .split('/')
-                    .next()
-                    .and_then(|v| v.parse().ok())
+                    .split_once('/')
+                    .map_or(value, |(first, _)| first)
+                    .parse()
+                    .ok()
                     .filter(|&n| n > 0);
                 break;
             }

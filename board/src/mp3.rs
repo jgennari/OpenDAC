@@ -229,23 +229,37 @@ pub fn index_prefix(prefix: &[u8], size: u32) -> Option<Tags<'_>> {
             3 => &data[1..],
             _ => continue,
         };
-        let Some(value) = core::str::from_utf8(text)
-            .ok()
-            .map(|s| s.trim_matches('\0').trim())
-        else {
+        let mut text = text;
+        while let Some(rest) = text.strip_prefix(&[0]) {
+            text = rest;
+        }
+        while let Some(rest) = text.strip_suffix(&[0]) {
+            text = rest;
+        }
+        let Ok(value) = core::str::from_utf8(text) else {
             continue;
         };
+        let value = value.trim();
         match &header[..4] {
             b"TIT2" => tags.title = value,
             b"TPE1" => tags.artist = value,
             b"TALB" => tags.album = value,
             b"TPE2" => tags.album_artist = value,
-            b"TRCK" => tags.track = value.split('/').next().and_then(|s| s.parse().ok()),
-            b"TPOS" => tags.disc = value.split('/').next().and_then(|s| s.parse().ok()),
+            b"TRCK" => tags.track = id3_number(value),
+            b"TPOS" => tags.disc = id3_number(value),
             _ => {}
         }
     }
     Some(tags)
+}
+
+#[inline(never)]
+fn id3_number(value: &str) -> Option<u16> {
+    value
+        .split_once('/')
+        .map_or(value, |(first, _)| first)
+        .parse()
+        .ok()
 }
 
 #[repr(C, align(8))]

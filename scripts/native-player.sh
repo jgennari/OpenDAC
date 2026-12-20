@@ -1,9 +1,9 @@
 #!/bin/sh
 # Build or check the 152 KiB native player using only local files.
 set -eu
-usage="Usage: $0 [build|check] [--full|--engine|--engine-irq]"
+usage="Usage: $0 [build|check] [--full|--engine|--engine-irq|--engine-output-irq]"
 case "$#:${1:-}:${2:-}" in
-    0::|1:build:|1:check:|2:build:--full|2:check:--full|2:build:--engine|2:check:--engine|2:build:--engine-irq|2:check:--engine-irq) ;;
+    0::|1:build:|1:check:|2:build:--full|2:check:--full|2:build:--engine|2:check:--engine|2:build:--engine-irq|2:check:--engine-irq|2:build:--engine-output-irq|2:check:--engine-output-irq) ;;
     1:-h:|1:--help:) echo "$usage"; exit 0 ;;
     *) echo "$usage" >&2; exit 2 ;;
 esac
@@ -23,6 +23,10 @@ case "${2:-}" in
     --engine)
         feature=audio-engine
         output="$CARGO_TARGET_DIR/package-engine"
+        ;;
+    --engine-output-irq)
+        feature=audio-engine-output-irq
+        output="$CARGO_TARGET_DIR/package-output-irq"
         ;;
     --engine-irq)
         feature=audio-engine-irq
@@ -52,7 +56,7 @@ build_menu() {
 elf="$package_elf"
 if [ "$action" = build ]; then
     case "$feature" in
-        audio-engine-irq)
+        audio-engine-irq|audio-engine-output-irq)
             RUSTFLAGS='-Cllvm-args=-inline-threshold=10 -Cllvm-args=-unroll-threshold=12 -Cllvm-args=-enable-machine-outliner=always' \
                 build_menu -C link-arg=--icf=safe
             ;;

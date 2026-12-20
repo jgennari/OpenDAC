@@ -317,7 +317,7 @@ pub struct Slot {
     restore_after_stop: Option<usize>,
     pub start_at: u64,
     #[cfg(feature = "live-native")]
-    pub native_audible: bool,
+    pub native_output_mode: super::native::OutputMode,
     #[cfg(feature = "live-native")]
     native_fault: u8,
     #[cfg(feature = "live-native")]
@@ -1291,10 +1291,7 @@ impl Slot {
         // SAFETY: Scratch is within the proven, linker-aligned FLAC arena. PCM
         // reset dropped its old ring, and the scheduler excludes decoder, USB
         // personalities and other output owners until native cleanup succeeds.
-        match unsafe {
-            m.native
-                .start(scratch, plan, !self.native_audible, ui.music_volume())
-        } {
+        match unsafe { m.native.start(scratch, plan, self.native_output_mode) } {
             Ok(()) => {
                 let fat = (&raw mut __flac_fat).cast::<fat::FatLinkCache>();
                 // SAFETY: the initialized FAT cache is disjoint from native DMA

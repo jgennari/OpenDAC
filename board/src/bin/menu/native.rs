@@ -128,6 +128,27 @@ pub(super) enum TrackPlan {
     Wav(PcmRange),
 }
 
+#[repr(u8)]
+#[derive(Clone, Copy, Default)]
+pub(super) enum OutputMode {
+    Direct = 0,
+    #[default]
+    Digital = 1,
+    #[cfg(feature = "audio-engine-output-irq")]
+    CodecIrq = 2,
+}
+
+impl OutputMode {
+    pub(super) fn from_request(value: u8) -> Self {
+        match value {
+            0 => Self::Direct,
+            #[cfg(feature = "audio-engine-output-irq")]
+            2 => Self::CodecIrq,
+            _ => Self::Digital,
+        }
+    }
+}
+
 pub struct Player {
     clocks: Option<Clocks>,
     saved_ram_timing: u16,
@@ -210,8 +231,7 @@ impl Player {
         &mut self,
         scratch: *mut Scratch,
         plan: TrackPlan,
-        digital_only: bool,
-        _volume: u8,
+        mode: OutputMode,
     ) -> Result<(), u8> {
         if self.busy() {
             return Err(1);
@@ -223,14 +243,14 @@ impl Player {
         {
             self.generation = generation;
         }
-        self.digital_only = digital_only;
+        self.digital_only = matches!(mode, OutputMode::Digital);
         #[cfg(not(feature = "audio-engine"))]
         {
             let TrackPlan::Flac(info, _) = plan;
             self.stats[1] = info.rate;
             self.stats[3] = info.source_frames().unwrap_or(0).min(u64::from(u32::MAX)) as u32;
         }
-        let result = unsafe { self.arm(scratch, plan, digital_only) };
+        let result = unsafe { self.arm(scratch, plan, mode) };
         if let Err(code) = result {
             self.fault(code);
             if self.stats[0] != QUARANTINE {
@@ -248,8 +268,9 @@ impl Player {
         &mut self,
         scratch: *mut Scratch,
         plan: TrackPlan,
-        digital_only: bool,
+        _mode: OutputMode,
     ) -> Result<(), u8> {
+        let digital_only = self.digital_only;
         #[cfg(not(feature = "audio-engine"))]
         let (format, dma_rate) = {
             let TrackPlan::Flac(info, size) = plan;
@@ -377,8 +398,9 @@ impl Player {
         unsafe { arena.write_bytes(0, 1) };
         timing::rebase();
         #[cfg(feature = "audio-engine-irq")]
-        let linked =
-            digital_only && matches!(plan, TrackPlan::Compressed(..)) && dma_rate.hz() >= 88_200;
+        let linked = !matches!(_mode, OutputMode::Direct)
+            && matches!(plan, TrackPlan::Compressed(..))
+            && dma_rate.hz() >= 88_200;
         #[cfg(not(feature = "audio-engine-irq"))]
         let linked = false;
         // Only one transport borrows the buffer overlay and its MMIO owner.

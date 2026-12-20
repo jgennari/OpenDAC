@@ -16,9 +16,10 @@ from unicorn.arm_const import (
     UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R12, UC_ARM_REG_SP, UC_ARM_REG_XPSR,
 )
 
+from ack_verify import CODEC_DATA, PINS, SDA
 from live_dma_linked_verify import CTL, LINK, RAW_BLOCK
 from live_dma_trial_verify import BANK, CH5, CLR, CONFIG, DMAC1, DMACR, ENABLE, FIFO, INTSR, RAW_ERR, XFER
-from live_engine_play_verify import PlaybackBoard
+from live_engine_play_verify import Codec, MUTE_DATA, MUTE_DIR, PlaybackBoard
 from live_engine_verify import ROUTE_GATES, SAVED_ROUTE, EngineBoard, EngineSd, browse
 from live_flac_verify import lfn_slot
 from live_native_verify import (
@@ -41,6 +42,61 @@ FRAME = 480
 HZ = 48_000_000
 ITSTATE = 0x0600FC00
 CAL_STATUS = 0x500100E4
+CODEC_IRQ = b"NTC1\x02\x00" + bytes(54)
+POWER, MUTE = 0x020000, 0x090003
+
+
+class OutputCodec(Codec):
+    def __init__(self, board, fault):
+        super().__init__()
+        self.board = board
+        self.fault = fault
+        self.events = []
+
+    def edge(self, old, new):
+        # Observe accepted register writes at STOP, including repeated mute.
+        write = self.active and old & PINS == SDA and new & PINS == 0
+        register = int.from_bytes(self.packet[1:4], "big") if write and len(self.packet) == 6 else None
+        bad_read = (self.fault == "unmute" and self.selected == MUTE
+                    and self.registers[MUTE] == 0xac and self.packet[:1] == b"\x67")
+        if bad_read:
+            self.registers[MUTE] = 0xad
+        super().edge(old, new)
+        if bad_read:
+            self.registers[MUTE] = 0xac
+        if register is None:
+            return
+        value = self.registers[register]
+        board = self.board
+        self.events.append((register, value, board.cycle, len(board.wire), len(board.arms)))
+        if register == MUTE and value == 0xac:
+            check(board.running and not board.ever_underrun and not any(board.wire)
+                  and not any(board.queue), "codec unmuted without continuous startup silence")
+            check(board.gpio[MUTE_DATA] & board.gpio[MUTE_DIR] & 16
+                  and self.registers[POWER] == 0xa6
+                  and self.registers[0x090001] == self.registers[0x090002] == 0x24,
+                  "codec unmuted before HP and checked gain setup")
+
+    def verify_shutdown(self, failed_unmute):
+        events = self.events
+        unmute = next(i for i, e in enumerate(events) if e[:2] == (MUTE, 0xac))
+        mute = next(i for i in range(unmute + 1, len(events)) if events[i][:2] == (MUTE, 0xab))
+        hp_down = next(e for e in events[mute:] if e[:2] == (POWER, 0xb6))
+        asp_down = next(e for e in events[mute:] if e[:2] == (POWER, 0xf6))
+        stop = next(e for e in events[unmute:] if e[:2] == (0x080046, 0x21))
+        guard_mute = next(e for e in events[mute:] if e[:2] == (MUTE, 0xab) and e[2] >= stop[2])
+        check(hp_down[2] - guard_mute[2] >= HZ * 150 // 1000
+              and asp_down[2] - hp_down[2] >= HZ // 10,
+              "codec shutdown skipped a required guard")
+        check(not any(self.board.wire[guard_mute[3]:asp_down[3]])
+              and asp_down[4] > hp_down[4] > guard_mute[4],
+              "IRQ did not sustain silence throughout HP shutdown")
+        check(self.registers[POWER] == 0xfe and self.registers[MUTE] == 0xab
+              and not self.board.gpio[MUTE_DATA] & 16, "codec released without mute and rail low")
+        if failed_unmute:
+            check(not any(self.board.wire) and events[mute][2] - events[unmute][2] < HZ // 50,
+                  "failed unmute did not promptly return to silence and mute")
+
 CAL_TICKS_PER_CORE_A_TICK = 4
 CAL_SLICE_CORE_A_TICKS = 2400
 
@@ -166,7 +222,7 @@ class PacedCal(Cal):
 
 class IrqBoard(PlaybackBoard):
     def __init__(self, image, mirror, path, name, fault, thread_bounds, split, cal_cpi, paced_sd,
-                 stop_fifo_low=False):
+                 stop_fifo_low=False, codec_irq=False):
         # Reuse the linked CAL, SD and GPIO-I²C models. Supply the whole FAT
         # image directly because 01 Here exceeds the small fixture geometry.
         super().__init__(image, mirror)
@@ -202,6 +258,10 @@ class IrqBoard(PlaybackBoard):
         self.cal_paced = False
         self.cycle = 0
         self.fault_mode = fault
+        self.loss_cycle = None
+        self.loss_arms = None
+        if codec_irq:
+            self.codec = OutputCodec(self, fault)
         self.stop_fifo_low = stop_fifo_low
         self.stop_active_words = None
         self.stop_suspended = False
@@ -287,6 +347,10 @@ class IrqBoard(PlaybackBoard):
         return bool(self.regs[ISER] & self.regs[ISPR] & IRQ)
 
     def wait(self, condition, description, *, steps=2000, instructions=2048):
+        if isinstance(self.codec, OutputCodec) and description.startswith("EP0"):
+            # The existing audible lifecycle services TX during synchronous
+            # I²C and the 250 ms HP guards. EP0 is polled after they return.
+            steps = max(steps, 8192)
         for _ in range(steps):
             if self.saved is None and condition():
                 return
@@ -391,6 +455,14 @@ class IrqBoard(PlaybackBoard):
                 else:
                     self.underrun = 2
                     self.ever_underrun = True
+        if (self.fault_mode == "stuck" and self.loss_cycle is None
+                and self.regs.get(ENABLE) and self.arm_words == 6 * FRAME
+                and self.codec.registers[MUTE] == 0xac and self.wire and self.wire[-1]):
+            self.loss_cycle = self.cycle
+            self.loss_arms = len(self.arms)
+            self.regs[RAW_ERR] = CH5
+        if self.loss_cycle is not None:
+            return
         if self.terminal is not None and self.fifo <= 16 and self.demand_at is None:
             self.demand_at = self.cycle
         if (not self.regs.get(ENABLE) or not self.regs[DMACR] & 0x100 or self.fifo > 16
@@ -534,7 +606,8 @@ class IrqBoard(PlaybackBoard):
                     self.rearm_sample = (self.cycle, value)
             elif address == INTSR:
                 value = self.underrun
-            elif address == CH_CFG and value & SUSPEND and not self.stop_suspended:
+            elif (address == CH_CFG and value & SUSPEND and not self.stop_suspended
+                  and self.loss_cycle is None):
                 value |= FIFO_EMPTY
         else:
             # The inherited polled fixture asserts PRIMASK only in its
@@ -548,8 +621,9 @@ class IrqBoard(PlaybackBoard):
         cpu.mem_write(address, struct.pack("<I", value))
 
 
-def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False, stop_fifo_low=False):
-    name = "01 Here" if stop_frames else "PULSE"
+def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False,
+           stop_fifo_low=False, codec_irq=False, restart=False):
+    name = "01 Here" if stop_frames and not restart else "PULSE"
     split = witness_split(elf)
     print(f"Linked DMACR branch outside IT at {split:#010x}", flush=True)
     with elf.open("rb") as source:
@@ -557,8 +631,11 @@ def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False, s
         thread_bounds = tuple(symbols.get_symbol_by_name(name)[0]["st_value"] for name in
                               ("__engine_psp_floor", "__engine_psp_top"))
     board = IrqBoard(load_image(elf, profile=PLAYER_PROFILE), linked_mirror(elf),
-                     path, name, fault, thread_bounds, split, cal_cpi, paced_sd, stop_fifo_low)
-    live = browse(board, name.upper(), "FLAC")
+                     path, name, fault, thread_bounds, split, cal_cpi, paced_sd, stop_fifo_low,
+                     codec_irq)
+    live = browse(board, name.upper(), "FLAC", check_output_modes=codec_irq)
+    if codec_irq:
+        check(live.exchange(0x15, 0x95, b"\x02") == CODEC_IRQ, "mode 2 opt-in rejected")
     print(f"{name} selected via linked menu", flush=True)
     board.phase = "Play"
     live.input(PLAY)
@@ -566,9 +643,12 @@ def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False, s
 
     board.wait(lambda: board.running or board.phase == "cleanup", "TX startup", steps=2048, instructions=4096)
     print(f"TX started={board.running}; phase={board.phase}", flush=True)
+    if codec_irq:
+        check(live.exchange(0x15, 0x95, b"\x01") == b"NTC1\x02\x01" + bytes(54),
+              "active output mode was writable")
     sent_back = False
     for _ in range(96):
-        target = board.cycle + 2_400_000
+        target = board.cycle + (HZ // 100 if restart else HZ // 20)
         board.wait(lambda: board.cycle >= target or board.phase == "cleanup", "paced playback", steps=2048, instructions=4096)
         result = status(live)
         if result[0] in (4, 5, 6):
@@ -577,7 +657,7 @@ def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False, s
             check(result[0] == 2 and board.running, "track reached Stop threshold outside playback")
             sent_back = True
             live.input(BACK)
-            for _ in range(16):
+            for _ in range(48 if codec_irq else 16):
                 # USB transactions alone do not guarantee time for a DMA
                 # bank boundary, the silent tail and storage retirement.
                 target = board.cycle + HZ // 100
@@ -610,6 +690,23 @@ def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False, s
     closed = (not (board.regs[ISER] | board.regs[ISPR] | board.regs[IABR])
               and not (board.regs[MASK_TFR] | board.regs[MASK_ERR])
               and board.cpu.reg_read(UC_ARM_REG_PRIMASK) == 1)
+    if fault == "stuck":
+        check(board.loss_cycle is not None and result[0] == 6 and result[4] == 24
+              and result[9] != 0 and closed and board.running and board.regs[ENABLE] == CH5
+              and len(board.arms) == board.loss_arms,
+              "stuck audible DMA did not quarantine with ownership retained")
+        check(any(e[:2] == (MUTE, 0xab) and 0 < e[2] - board.loss_cycle < HZ // 50
+                  for e in board.codec.events) and board.codec.registers[MUTE] == 0xab,
+              "transport fault did not promptly attempt mute")
+        check(live.exchange(0x15, 0x95, b"\x01") == b"NTC1\x02\x01" + bytes(54),
+              "quarantine allowed a mode change")
+        return
+    if fault == "unmute":
+        check(result[0] == 5 and result[2] == 0 and result[4] == 67
+              and result[9] == 0 and closed and not board.running and not board.regs[ENABLE],
+              "failed unmute did not retire cleanly")
+        board.codec.verify_shutdown(failed_unmute=True)
+        return
     if fault == "irq-readback":
         check(result[0] == 5 and result[4] == 24 and result[12] == 12
               and len(board.arms) == 1 and not board.irq_peak and closed
@@ -653,7 +750,11 @@ def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False, s
                    lambda frame: frame.library(name.upper()) and frame.text(2, 25, "FLAC"))
     check(not board.sd.fifo and not board.sd.raw and not getattr(board.sd, "pending", ())
           and not board.reset_writes, "cleanup left SD data pending or requested a reset")
-    check(live.exchange(0x15, 0x95, b"\xff") == DIGITAL and status(live) == result,
+    if codec_irq:
+        board.codec.verify_shutdown(failed_unmute=False)
+        check(result[13] == 1 << 31, "timed HP shutdown was not reported")
+    check(live.exchange(0x15, 0x95, b"\xff") == (CODEC_IRQ if codec_irq else DIGITAL)
+          and status(live) == result,
           "cleanup left output busy or replaced the terminal report")
     sd = live.exchange(17, 0x91, b"\x01")
     msp, psp = struct.unpack_from("<2I", sd, 52)
@@ -664,13 +765,19 @@ def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False, s
           and 0 < struct.unpack_from("<I", ordinary, 56)[0] < board.thread_top - board.thread_bottom,
           "ordinary SD01 mount metrics or foreground watermark changed")
     print(f"SD01 stack high-water: MSP {msp} B, PSP {psp} B", flush=True)
-    begin = next((i for i, w in enumerate(board.wire) if w), len(board.wire)) & ~1
     frames = result[2]
     decoded = subprocess.check_output([
         "ffmpeg", "-v", "error", "-i", str(path), "-af", f"atrim=end_sample={frames}",
         "-f", "s32le", "-acodec", "pcm_s32le", "-",
     ])
-    expected = [(sample >> 2) & 0xffffffff for (sample,) in struct.iter_unpack("<i", decoded)]
+    if codec_irq:
+        # The menu boots at volume 15. Compare the actual stereo wire words
+        # to FFmpeg at that gain with one ramp step per frame starting at zero.
+        expected = [(((sample >> 8) * min(i // 2 + 1, 19) >> 7) << 6) & 0xffffffff
+                    for i, (sample,) in enumerate(struct.iter_unpack("<i", decoded))]
+    else:
+        expected = [(sample >> 2) & 0xffffffff for (sample,) in struct.iter_unpack("<i", decoded)]
+    begin = next((i for i, w in enumerate(board.wire) if w), len(board.wire)) & ~1
     # The source may initially be digital zero. Find the expected first
     # nonzero and recover the exact stereo start from that offset.
     first = next(i for i, w in enumerate(expected) if w) & ~1
@@ -691,6 +798,38 @@ def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False, s
           f"minimum conservative FIFO margin {min(board.fifo_margins) / 48:.2f}; "
           f"{board.split_count} Unicorn translation splits, "
           f"CAL ran {board.cal.stall_slices} slices during foreground stalls", flush=True)
+    if restart:
+        check_restart(board, live)
+
+
+def check_restart(board, live):
+    # Keep the same CPU, SD, and Live session. The CS43131 returns to
+    # reset defaults when WAKE drops. Clear only the replay's capture state.
+    check(not board.gpio[CODEC_DATA] & 4, "codec WAKE never dropped before restart")
+    board.codec = OutputCodec(board, None)
+    board.wire.clear()
+    board.arms.clear()
+    board.terminal = board.demand_at = board.rearm_sample = None
+    board.stop_active_words = None
+    board.stop_terminal = board.stop_suspended = board.ever_underrun = board.cal_paced = False
+    board.phase = "Play"
+    live.input(PLAY)
+    board.wait(lambda: board.running, "same-boot TX restart", steps=2048, instructions=4096)
+    for _ in range(24):
+        target = board.cycle + HZ // 20
+        board.wait(lambda: board.cycle >= target or not board.running, "restart playback",
+                   steps=2048, instructions=4096)
+        result = status(live)
+        if result[0] in (4, 5, 6):
+            break
+    check(result[:5] == (4, board.rate, board.total, board.total, 0)
+          and result[6] == result[9] == result[12] == 0
+          and result[13] == 1 << 31 and any(board.wire) and not board.ever_underrun
+          and board.releases == board.retires == 2 and not board.regs[ENABLE]
+          and not board.running and not board.regs[ISER] and not board.regs[ISPR],
+          f"same-boot codec IRQ restart did not retire: {result}")
+    board.codec.verify_shutdown(failed_unmute=False)
+    print(f"same-boot restart passed through EOF: {result}", flush=True)
 
 
 def main():
@@ -699,20 +838,28 @@ def main():
     parser.add_argument("--rate", type=int, choices=(88200, 96000), default=96000)
     parser.add_argument("--here", type=Path)
     parser.add_argument("--stop-frames", type=int, default=20480)
-    parser.add_argument("--fault", choices=("witness", "late", "irq-readback"))
+    parser.add_argument("--fault", choices=("witness", "late", "irq-readback", "unmute", "stuck"))
+    parser.add_argument("--codec-irq", action="store_true", help="opt in to mode 2 in the offline model")
+    parser.add_argument("--restart", action="store_true", help="Back then restart the synthetic clip")
     parser.add_argument("--cal-cpi", type=int, choices=(2, 3), default=2,
                         help="modeled CAL cycles per Thumb halfword")
     parser.add_argument("--paced-sd", action="store_true", help="pace native SD payload at one-bit 24 MHz")
     parser.add_argument("--stop-fifo-low", action="store_true",
                         help="keep FIFO_EMPTY low if shutdown suspends the active silent arm")
     args = parser.parse_args()
+    if args.restart and (not args.codec_irq or args.fault or args.here):
+        parser.error("--restart requires nominal --codec-irq playback of the synthetic clip")
+    if args.fault and args.codec_irq != (args.fault in ("unmute", "stuck")):
+        parser.error("unmute and stuck faults require --codec-irq, other faults require digital mode")
     if args.fault and args.stop_fifo_low:
         parser.error("--stop-fifo-low requires the nominal playback path")
     print(f"ELF SHA-256 {sha256(args.elf.read_bytes()).hexdigest()}", flush=True)
     with TemporaryDirectory() as directory:
         path = args.here or synthesize(Path(directory), args.rate)
-        replay(args.elf, path, stop_frames=args.stop_frames if args.here else 0, fault=args.fault,
-               cal_cpi=args.cal_cpi, paced_sd=args.paced_sd, stop_fifo_low=args.stop_fifo_low)
+        stop_frames = args.stop_frames if args.here else 5760 if args.restart else 0
+        replay(args.elf, path, stop_frames=stop_frames, fault=args.fault,
+               cal_cpi=args.cal_cpi, paced_sd=args.paced_sd, stop_fifo_low=args.stop_fifo_low,
+               codec_irq=args.codec_irq, restart=args.restart)
 
 
 if __name__ == "__main__":
