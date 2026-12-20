@@ -187,9 +187,9 @@ the output queue. Audio leaves the device at 48 kHz stereo PCM16.
 24-bit samples are reduced to 16 bits. The existing WAV path continues to
 play 48 kHz stereo PCM16.
 
-### Offline build and package
+### Historical 96 KiB build and package
 
-Use the `thumbv7m-none-eabi` Rust target and the board Python environment
+This recipe records the retired standalone FLAC build. Use the [current player recipe](releases.md#reproduce-packaging-locally) for new builds. The historical recipe used the `thumbv7m-none-eabi` Rust target and the board Python environment
 with Unicorn and pyelftools installed.
 
 ```sh
@@ -206,8 +206,6 @@ target/board-venv/bin/python -B board/hello/live_flac_verify.py "$elf" \
 The script optimizes the board library for speed and the linked menu for
 size. It runs host decoder and SD tests, linked Thumb FAT/SD and I²S playback
 replay, and pinned loader replays when the reference files are present.
-It also refreshes the [local native simulator release](../sim/README.md#local-release-refresh)
-using cached Cargo dependencies.
 The package has one 96 KiB RX segment and a final-page execution proof.
 The standard menu and menu64 deployment size limits still apply to those
 profiles. This candidate is for offline validation. On-device qualification

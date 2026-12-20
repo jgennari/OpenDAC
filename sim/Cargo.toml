@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-echolab = { path = "..", features = ["bench-test", "usb-menu"] }
+echolab = { path = ".." }
 fontdue = "0.9"
 softbuffer = { version = "0.4", default-features = false, features = ["x11", "x11-dlopen"] }
 tiny-skia = "0.11"

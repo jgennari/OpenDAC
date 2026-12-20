@@ -1,6 +1,6 @@
 # Experimental audio engine for Nano HW 1.0.0
 
-The offline `audio-engine` build routes SD playback through one PCM renderer. It is selected with `scripts/native-player.sh build --engine` using a dedicated `CARGO_TARGET_DIR`. Follow the [native build recipe](native-player-build.md) and [v0.2.0 roadmap](../ROADMAP.md#v020-audio-engine-epic) for experiment packaging and hardware qualification. The v0.2.0 GitHub release covers Virtual Nano assets. Physical flash promotion remains gated. [Release scope](releases.md)
+The hardware bench uses the [codec-output IRQ player](native-player-build.md). The earlier `audio-engine` and `audio-engine-irq` build profiles in these notes are historical. The public release still uses the separate Virtual Nano player. [Build and release map](build-map.md)
 
 | Source | Decode and output |
 | --- | --- |
@@ -18,7 +18,7 @@ Core A owns admission, SD input, mute, clocks and DMA. Core B owns compressed de
 
 ## Offline evidence
 
-The verified packages use a 155,648-byte RX window. Both current profiles passed the linked-memory audit, both saved Loader replays and candidate-to-ELF identity verification. The Loader replays stop at the application entry. The 7,134-frame source reserve covers producer delays. The TX FIFO holds at most 16 stereo frames, about 167 µs at nominal 96 kHz, and covers the serializer's immediate demand. Budget descriptors and payloads against the linked reservations before increasing the transport pool. [Build and check recipes](native-player-build.md) · [Memory budget](player-budget.md)
+The verified packages use a 155,648-byte RX window. Both historical packages passed the linked-memory audit, both saved Loader replays and candidate-to-ELF identity verification. The Loader replays stop at the application entry. The 7,134-frame source reserve covers producer delays. The TX FIFO holds at most 16 stereo frames, about 167 µs at nominal 96 kHz, and covers the serializer's immediate demand. Budget descriptors and payloads against the linked reservations before increasing the transport pool. [Build and check recipes](native-player-build.md) · [Memory budget](player-budget.md)
 
 | Snapshot | Low RX margin before proof page |
 | --- | ---: |
@@ -35,7 +35,7 @@ The 6,204- and 6,200-byte figures came from earlier engine snapshots before ARM 
 
 ## IRQ engine and Here Back regression
 
-`scripts/native-player.sh build --engine-irq` selects the opt-in `audio-engine-irq` profile. Digital-only 88.2/96 kHz FLAC uses immutable finite DMA lists with silent tails and CPU IRQ rearm between lists. Other native SD playback uses direct DMA. Continuous autonomous publication remains a separate qualification gate. The initial linked replay matched 23,040 “Here” frames despite 16 forced 600 µs foreground stalls, with zero modeled wire underruns. [Transport selection](../board/src/bin/menu/native.rs)
+The historical `audio-engine-irq` profile preceded the current codec-output build. Digital-only 88.2/96 kHz FLAC uses immutable finite DMA lists with silent tails and CPU IRQ rearm between lists. Other native SD playback uses direct DMA. Continuous autonomous publication remains a separate qualification gate. The initial linked replay matched 23,040 “Here” frames despite 16 forced 600 µs foreground stalls, with zero modeled wire underruns. [Transport selection](../board/src/bin/menu/native.rs)
 
 On hardware, the original `b87a87b` package faulted on Back from the 96 kHz “01. Here” FLAC after 524,160 credited frames, with zero reported playback underflows. NTV1 showed phase 6, fault 11, shutdown error 11 and render detail `0x0300` (DMAC FIFO halt gate). The exact linked baseline replay reproduced that signature with a nonempty suspended FIFO and 12,960 credited frames. The device capture leaves both a stuck suspend handshake and a completion race possible. See `target/v02/hereprobe.log` and `target/v02/stopverify-build/b87a87b-here-back.log`.
 

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Link and run the real native FLAC mailbox on an emulated Cortex-M3."""
+"""Replay a saved native FLAC worker ELF on an emulated Cortex-M3."""
 import argparse
 from dataclasses import dataclass
-import os
 from pathlib import Path
 import struct
 import subprocess
@@ -28,22 +27,6 @@ STACK_FILL = 0xA5
 def require(condition, message):
     if not condition:
         raise ValueError(message)
-
-
-def build():
-    subprocess.run(
-        ["cargo", "rustc", "--offline", "--locked", "-p", "echolab-board",
-         "--example", "native_worker", "--no-default-features", "--features", "live-flac",
-         "--release", "--target", "thumbv7m-none-eabi",
-         "--config", "profile.release.opt-level=3",
-         "--config", 'profile.release.lto="fat"',
-         "--config", "profile.release.codegen-units=1",
-         "--config", 'profile.release.strip="none"',
-         "--", "-C", f"link-arg=-T{ROOT / 'scripts/native_worker.ld'}",
-         "-C", f"link-arg=-Map={TARGET / 'native_worker.map'}"],
-        cwd=ROOT, env={**os.environ, "CARGO_TARGET_DIR": str(TARGET)}, check=True,
-    )
-    return TARGET / "thumbv7m-none-eabi/release/examples/native_worker"
 
 
 @dataclass(frozen=True)
@@ -342,11 +325,11 @@ def main():
                         metavar="N", help="FLAC blocks per sampled window (1–128, default 4)")
     parser.add_argument("--read-size", type=int, choices=range(1, 1025), default=512,
                         metavar="BYTES", help="maximum host read (1–1024, default 512)")
-    parser.add_argument("--elf", type=Path, help="use an already linked worker ELF")
+    parser.add_argument("--elf", type=Path, required=True, help="saved linked worker ELF")
     args = parser.parse_args()
     for path in args.flac:
         require(path.is_file(), f"recording not found: {path}")
-    guest = Guest(args.elf or build())
+    guest = Guest(args.elf)
     guest.layout()
     scratch_dir = TARGET if TARGET.exists() else None
     with tempfile.TemporaryDirectory(prefix="worker-bench-", dir=scratch_dir) as temporary:

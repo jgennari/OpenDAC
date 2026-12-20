@@ -2,15 +2,9 @@
 
 from collections import Counter
 import struct
-import subprocess
 
-from verify import (
-    DATA, DIR, IMAGE, INPUT, LINES, MUX, PAGE, TOP, VTOR, Registers,
-    UC_ARCH_ARM, UC_CPU_ARM_CORTEX_M3, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE,
-    UC_MEM_READ, UC_MODE_MCLASS, UC_MODE_THUMB, UC_PROT_EXEC, UC_PROT_READ,
-    UC_PROT_WRITE, UC_ARM_REG_PC, UC_ARM_REG_PRIMASK, UC_ARM_REG_SP,
-    Uc, UcError, check, expected_packets,
-)
+from verify import UC_MEM_READ, check
+
 
 CODEC_DATA, CODEC_DIR, CODEC_INPUT = 0x50030000, 0x50030004, 0x50030050
 CODEC_MUX = 0x50010044
@@ -120,83 +114,3 @@ class Codec:
             check(self.samples[len(self.states)], "codec release was not sampled")
         if self.code == 4:
             check(self.samples[rises[0]] >= 2, "codec clock did not wait for release")
-
-
-class AckRegisters(Registers):
-    def __init__(self, code, initial):
-        super().__init__(True)
-        self.codec = Codec(code, initial)
-        self.display_started = False
-
-    def access(self, cpu, kind, address, size, value, user):
-        if address in (CODEC_DATA, CODEC_DIR, CODEC_INPUT, CODEC_MUX):
-            check(size == 4 and cpu.reg_read(UC_ARM_REG_PRIMASK) == 1
-                  and VTOR in self.values and not self.display_started,
-                  f"unexpected codec MMIO at {address:#x}")
-            self.codec.access(cpu, kind, address, value)
-            return
-        if address in (DATA, DIR, INPUT, MUX) and not self.display_started:
-            self.codec.finish()
-            self.display_started = True
-        super().access(cpu, kind, address, size, value, user)
-
-
-def emulate(image, frame, code, initial):
-    program, reset, idle, _fault = image
-    cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
-    cpu.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M3)
-    cpu.mem_map(IMAGE, (len(program) + PAGE - 1) // PAGE * PAGE, UC_PROT_READ | UC_PROT_EXEC)
-    cpu.mem_write(IMAGE, program)
-    cpu.mem_map(TOP - PAGE, PAGE, UC_PROT_READ | UC_PROT_WRITE)
-    for address in (DATA, MUX, CODEC_DATA, VTOR):
-        cpu.mem_map(address & -PAGE, PAGE, UC_PROT_READ | UC_PROT_WRITE)
-    io = AckRegisters(code, initial)
-    cpu.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, io.access,
-                 begin=IMAGE + len(program), end=0xFFFFFFFF)
-    cpu.reg_write(UC_ARM_REG_SP, TOP)
-    try:
-        cpu.emu_start(reset, idle - 1, count=5_000_000)
-        check(cpu.reg_read(UC_ARM_REG_PC) == idle - 1, "idle loop not reached")
-        cpu.emu_start(idle, 0, count=4)
-        check(cpu.reg_read(UC_ARM_REG_PC) == idle - 1, "idle loop did not hold")
-        check(cpu.reg_read(UC_ARM_REG_SP) == TOP and cpu.reg_read(UC_ARM_REG_PRIMASK) == 1,
-              "unexpected final stack or interrupt mask")
-        check(io.display_started and io.values[DIR] & LINES == 0 and io.panel.bits is None,
-              "OLED transfer incomplete or bus not released")
-        expected = expected_packets(frame)
-        check(len(io.panel.packets) == len(expected), "unexpected OLED transaction count")
-        for index, (actual, wanted) in enumerate(zip(io.panel.packets, expected)):
-            check(actual == wanted, f"OLED transaction {index} differs from host reference")
-        check(io.panel.acks_read == sum(map(len, expected)), "incorrect OLED ACK sample count")
-    except (UcError, ValueError) as error:
-        raise ValueError(f"PC {cpu.reg_read(UC_ARM_REG_PC):#x}: {error}") from error
-
-
-def verify(image, host):
-    cases = (
-        (0, "ACK", {}),
-        (1, "NACK", {}),
-        (2, "SDA mux precondition", {CODEC_MUX: 0xA1A5}),
-        (2, "SCL mux precondition", {CODEC_MUX: 0xA4A5}),
-        (2, "SDA direction precondition", {CODEC_DIR: 0x5BA55AA5}),
-        (2, "SCL direction precondition", {CODEC_DIR: 0x5BA56AA5}),
-        (2, "SDA latch precondition", {CODEC_DATA: 0xA7559A55}),
-        (2, "SCL latch precondition", {CODEC_DATA: 0xA755AA55}),
-        (3, "SDA idle low", {CODEC_INPUT: SDA}),
-        (3, "SCL idle low", {CODEC_INPUT: SCL}),
-        (4, "clock timeout", {}),
-        (5, "release fault", {}),
-        (6, "contention", {}),
-    )
-    frames = {}
-    reverse_bits = bytes(int(f"{byte:08b}"[::-1], 2) for byte in range(256))
-    for code, label, initial in cases:
-        try:
-            if code not in frames:
-                frame = bytes.fromhex(subprocess.check_output([host, str(code)], text=True))
-                check(len(frame) == 512, "need a 512-byte host frame")
-                frames[code] = frame[::-1].translate(reverse_bits)
-            emulate(image, frames[code], code, initial)
-        except (subprocess.CalledProcessError, ValueError) as error:
-            raise ValueError(f"{label} ({code}): {error}") from error
-        print(f"Codec {label} ({code}): GPIO2 waveform and 512 OLED frame bytes verified")

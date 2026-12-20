@@ -1,5 +1,7 @@
 # Silent rocker and Play diagnostic
 
+> The probe and rocker commands below were used for earlier hardware evidence. The standalone diagnostic builds have been retired. [Active builds](build-map.md)
+
 The `rocker` feature adds channel 1 to the [bench-tested wheel menu](menu.md). It retains the rotated display, two edges per detent, wheel click, hold for Back, and GPIO2.1 Play. The default menu has no ADC accesses. No audio, storage, USB or power management starts.
 
 **Hardware 1.0.0 bench result.** With rocker image `7acc66403fc85d04ba093828f947a92a6bab871dc8904044c9701c06ea1fd066`, wheel navigation and Back worked. Play worked on Music. Neither rocker end moved the selection, even with a long press and release. The later raw test identified each control independently.
@@ -87,7 +89,7 @@ cargo clippy --offline --locked -p echolab-board --lib --bin menu --tests --feat
 cargo clippy --offline --locked -p echolab-board --lib --bin menu --features rocker --target thumbv7m-none-eabi -- -D warnings
 ```
 
-For ELF verification alone use `PYTHON=target/board-venv/bin/python ./board/menu/check.sh --rocker`. It builds both executables with `--features rocker`, release LTO and optimization level `s` under `target/rocker`. Use these settings to stay within 16 KiB. To repeat the [verifier](../board/menu/verify.py) directly after the build, run
+For ELF verification alone use `PYTHON=target/board-venv/bin/python ./board/menu/check.sh --rocker`. It builds both executables with `--features rocker`, release LTO and optimization level `s` under `target/rocker`. Use these settings to stay within 16 KiB. To repeat the verifier (historical source: `../board/menu/verify.py`) directly after the build, run
 
 ```sh
 target/board-venv/bin/python -B board/menu/verify.py --rocker \

@@ -1,13 +1,11 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-pub mod diagnostics;
 pub mod live;
 pub mod metadata;
 pub mod signal;
 pub mod ui;
 
-#[cfg(feature = "usb-menu")]
 pub use ui::{UsbMode, UsbStatus};
 
 pub const SAMPLE_RATE: u32 = 48_000;

@@ -9,7 +9,7 @@ from unicorn import UC_HOOK_BLOCK, UC_PROT_READ, UC_PROT_WRITE
 from live_sd_verify import PWREN, SdBoard, wait_frame
 from live_size_verify import checksum
 from live_verify import (
-    Controller, DCTL, DIEPCTL0, DIEPINT0, DOEPCTL0, DOEPTSIZ0, DSTS,
+    Controller, DCTL, DIEPCTL0, DOEPCTL0, DOEPTSIZ0, DSTS,
     ENUM_DONE, EPENA, EPDIS, FIFO0, GRSTCTL, GRXSTSP, Live,
     OUT_DATA, OUT_DONE, PAGE, RESET, STALL, check, load_image,
 )

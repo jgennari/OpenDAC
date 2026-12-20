@@ -42,7 +42,7 @@ These results refer to earlier builds. Their commands, screens and limits have b
 
 - The former Thumb verifier checked the startup mirror checksum `994e8564`, a simulated GPIO wheel detent and its Live inverse, unarmed Play, arm expiry, Stop, disconnect, reset and preview pause/resume. The 1.1 kHz local run matched all 24,000 stereo frames of the simulator fixture. Early Stop matched the prefix, fade and zero tail.
 - Full replay also covered 96,000 reference frames, distinct plans with intervening digital silence, session expiry, timed shutdown, the subsequent startup, fault 51 with cleanup 26, restart rejection and Loader. These checks model transactions and PCM. They cannot measure jack silence.
-- The [two-buffer test](../board/tests/diagnostic_stream.rs) checked 1,441,920 stereo frames over forty separate 751 ms plans while exercising input, framebuffer reads and buffer reuse. The handoff model recorded zero underruns and faults with scheduled refills. It has no wall clock. Firmware still uses polled TX.
+- The two-buffer test (historical source: `../board/tests/diagnostic_stream.rs`) checked 1,441,920 stereo frames over forty separate 751 ms plans while exercising input, framebuffer reads and buffer reuse. The handoff model recorded zero underruns and faults with scheduled refills. It has no wall clock. Firmware still uses polled TX.
 
 **Physical evidence remains open.** Verify the actual OLED, wheel and mirrored selection, early Stop and both scope channels. Record terminal state separately from the next startup. Measure FIFO margins, Stop latency, current, temperature, rail timing and isolation before extending output or enabling standalone audio.
 

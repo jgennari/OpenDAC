@@ -1,5 +1,7 @@
 # Silent board menu
 
+> The legacy and smaller Live menu builds below are historical. For new firmware use the current players. [Active builds](build-map.md)
+
 The [menu binary](../board/src/bin/menu.rs) boots into the shared OpenDAC home screen, reads the wheel and [ADC rocker](adc.md#corrected-menu-on-hardware), and serves Live Device over USB HID. It continues polling after the screen goes dark and remains usable over USB if the OLED is absent or fails. The normal board menu is silent and has no storage service or normal shutdown. The first interactive build ran on the same Nano as [hello](hello.md). Recovery after an arbitrary failed boot remains unverified.
 
 See the [automated macOS deployment loop](deploy.md) for build, restore, Loader return and health checks.
@@ -132,7 +134,7 @@ cargo test --offline --locked -p echolab-board --lib
 PYTHON=target/board-venv/bin/python ./board/menu/check.sh --legacy
 ```
 
-The [verifier](../board/menu/verify.py) executes the release ELF against synthetic GPIO and SysTick inputs and compares decoded OLED packets with a native Rust reference. To print one 512-byte frame in hex, run `cargo run --offline --locked -p echolab-board --bin menu -- select right`. The native binary accepts a sequence of `left`, `right`, `select`, `back` and `play` events.
+The verifier (historical source: `../board/menu/verify.py`) executes the release ELF against synthetic GPIO and SysTick inputs and compares decoded OLED packets with a native Rust reference. To print one 512-byte frame in hex, run `cargo run --offline --locked -p echolab-board --bin menu -- select right`. The native binary accepts a sequence of `left`, `right`, `select`, `back` and `play` events.
 
 The RX limits include vectors. The original Live Device menu has a 32 KiB limit and the legacy menu has a 16 KiB limit. The separate [64 KiB builds](firmware-size.md#64-kib-hardware-trial) reserve the last page for a startup test. Building the ELF, packaging the slot and running the legacy verifier require no Nano. Verifying USB enumeration, physical inputs, OLED visibility or Loader entry requires hardware.
 

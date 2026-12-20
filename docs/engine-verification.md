@@ -1,5 +1,7 @@
 # Experimental engine menu verification
 
+> These original build commands refer to the retired standalone engine profile. The linked replay can still be used with a saved compatible ELF. [Active builds](build-map.md)
+
 Run from the repository root with the board Python environment (pyelftools and
 Unicorn), a local Thumb toolchain, the saved Loader references in `target/ref`,
 and `flac` on PATH for the synthetic fixtures.

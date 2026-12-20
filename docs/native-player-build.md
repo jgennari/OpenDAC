@@ -1,37 +1,23 @@
-# Experimental native player at 152 KiB
+# Hardware IRQ player build
 
-From the repository root, run the opt-in recipe for the Nano's local native FLAC player.
+`audio-engine-output-irq` is the hardware bench player for the Echo Nano HW 1.0.0. It uses the 152 KiB `menu152-player` layout and starts in digital-only mode. The separately built Virtual Nano player is the public download. [Build map](build-map.md)
+
+Build the same ELF as CI with Rust 1.96.0, the `thumbv7m-none-eabi` target, Clang/LLVM and cached Cargo dependencies. Set `CARGO_TARGET_DIR` to choose a build directory.
 
 ```sh
-./scripts/native-player.sh build
-./scripts/native-player.sh check
-./scripts/native-player.sh build --full
-./scripts/native-player.sh check --full
-./scripts/native-player.sh build --engine
-./scripts/native-player.sh check --engine
+rustup target add thumbv7m-none-eabi
+rustup component add llvm-tools-preview
+cargo fetch --locked --target thumbv7m-none-eabi
+CARGO_TARGET_DIR=target/hardware-player ./scripts/native-player.sh ci
 ```
 
-Use a Rust toolchain with the `thumbv7m-none-eabi` target and the locked Cargo dependencies already cached. The recipe uses `target/board-venv/bin/python` with pyelftools and Unicorn. Set `PYTHON` to an absolute interpreter path to use a different environment. It reads saved `target/ref/NANO_*.img.raw` Loader references and the pinned stock `slot-0.bin` from the absolute directory recorded in `target/usb/backup-path`. These inputs are local files.
-
-All three variants use the `menu152-player` profile. The default `live-native` build includes throughput diagnostics and omits MP3. `--full` selects `live-native-full`, which includes MP3 and uses tighter LLVM inlining and unrolling thresholds, machine outlining, and safe identical code folding to fit. The offline experimental `--engine` variant selects `audio-engine`, which includes `live-native-full` and uses the same compiler and linker options as `--full`. Use the existing release build and package entry points for the release player.
-
-Set `CARGO_TARGET_DIR` to use a separate build and package root. The default is `target/launch/build-recipe`. Use the same root for build and check.
-
-| Variant | Directory under `CARGO_TARGET_DIR` | Outputs |
-| --- | --- | --- |
-| Default | `package/` | `menu152-player.elf`, `menu152-player.candidate` |
-| Full | `package-full/` | `menu152-player.elf`, `menu152-player.candidate` |
-| Engine | `package-engine/` | `menu152-player.elf`, `menu152-player.candidate` |
-
-Build runs the linked memory audit and the pinned NandBoot2 handoff checks, packages the Live ELF, prints file SHA-256 values, and checks the candidate against its ELF. Check repeats the memory audit, Loader handoff checks and candidate comparison on the saved pair without rebuilding. The Loader model checks the loaded RX bytes, stack pointer, vector-table address and reset target. It stops at the application entry.
-
-The existing Live deployment preflight replays 16-bit FLAC through the legacy Core A FIFO path. Engine routes supported stereo 16-bit FLAC through Core B and native DMA, which requires a playback replay that models that route. The offline `--engine` check covers the image and Loader handoff. It provides no playback or deployment qualification.
+The ELF is at `target/hardware-player/thumbv7m-none-eabi/release/menu` in this example. CI runs the memory verifier and the output-mode, playback, restart and fault replays against that ELF. The playback verifier uses the Rust toolchain’s `llvm-objdump`, plus the `flac` and `ffmpeg` command-line tools. For a local bench candidate use `./scripts/native-player.sh build`, then `./scripts/native-player.sh check` to verify the saved pair without rebuilding. Both use the `package-output-irq/` folder inside the chosen Cargo target directory. It requires the saved `target/ref/NANO_*.img.raw` Loader inputs and Python with pyelftools and Unicorn. [Bench deployment](deploy.md)
 
 ## Playback and qualification modes
 
-Native playback selects stereo 24-bit FLAC at 44,100, 48,000, 88,200 or 96,000 Hz from the local SD library. Engine also selects stereo 16-bit FLAC at those rates. All three experimental builds boot in Live Control with native digital-only mode selected. Digital-only still drives I²S to the codec while keeping PCM muted and the headphone stage down. The separate USB DAC mode accepts 48 kHz PCM16, and USB File exposes the card read-only. See [USB modes](usb-modes.md) and [native session](native-session.md).
+The IRQ player selects stereo 16- or 24-bit FLAC at 44,100, 48,000, 88,200 or 96,000 Hz from the local SD library. It boots in Live Control with digital-only mode selected. Digital-only still drives I²S to the codec while keeping PCM muted and the headphone stage down. The separate USB DAC mode accepts 48 kHz PCM16, and USB File exposes the card read-only. See [USB modes](usb-modes.md) and [native session](native-session.md).
 
-CALB is the separate Core B bring-up probe. The monitor's TXD1 trial sends finite silent blocks with disconnected I²S pads. It uses the inherited 48 MHz parent. The integrated player streams real FLAC with the boosted APLL profile, so the monitor checks and the offline package checks do not qualify sustained playback, native clock measurements, or output behavior. See [Core B qualification](core-qualification.md), [CAL handoff](cal-handoff.md), [DMA trial](dma-trial.md), and [native trial results](native-trials.md).
+Earlier experiments used a separate CALB Core B bring-up probe. The monitor's TXD1 trial sends finite silent blocks with disconnected I²S pads. It uses the inherited 48 MHz parent. The integrated player streams real FLAC with the boosted APLL profile, so the monitor checks and the offline package checks do not qualify sustained playback, native clock measurements, or output behavior. See [Core B qualification](core-qualification.md), [CAL handoff](cal-handoff.md), [DMA trial](dma-trial.md), and [native trial results](native-trials.md).
 
 On HW 1.0.0, the d8 diagnostic and f9 full packages each completed the 16,416,000-frame 96 kHz recording without an underflow. The verified packages left 31,992 and 628 bytes before the high proof page, respectively. The f11 full build leaves 652 bytes and programs the final divider with the fractional source selected. The d10 sweep was a separate diagnostic image with 35,716 bytes of low RX margin. [Physical playback results](native-trials.md#integrated-player)
 
@@ -57,7 +43,7 @@ The player enables the extra HIGHRAM response cycles before the boost and restor
 
 ## Reading native status
 
-Live reports use version 1 and a little-endian sequence at bytes 2–3. NTC1 is the mode report. Its read-only query uses opcode `0x15`, byte 4 equal to `0xff`, and zero padding. Reply `0x95` carries `NTC1` at bytes 4–7, the mode at byte 8 (`1` digital-only, `0` experimental audible), and the result at byte 9 (`0` success, `1` busy). The qualification mode is `1`.
+Live reports use version 1 and a little-endian sequence at bytes 2–3. NTC1 is the mode report. Its read-only query uses opcode `0x15`, byte 4 equal to `0xff`, and zero padding. Reply `0x95` carries `NTC1` at bytes 4–7, the mode at byte 8 (`1` digital-only, `0` direct audible, `2` codec-output IRQ for admitted high-rate tracks), and the result at byte 9 (`0` success, `1` busy). The qualification mode is `1`.
 
 The read-only NTV1 query uses opcode `0x14` and zero padding from byte 4. Reply `0x94` carries `NTV1` at bytes 4–7, then fourteen little-endian `u32` words at byte 8. The local control helper prints these in index order.
 
@@ -72,7 +58,7 @@ The read-only NTV1 query uses opcode `0x14` and zero padding from byte 4. Reply 
 
 The muted startup cadence guard compares DMA completions four blocks apart (1,920 silent stereo frames). It expects 43,537 µs at 44.1 kHz, 40,000 µs at 48 kHz, 21,768 µs at 88.2 kHz and 20,000 µs at 96 kHz, with a tolerance of 500 µs. Fault 25 reports a mismatch before source PCM playback.
 
-Only `live-native` answers the read-only NTM1 query, opcode `0x17` with zero padding from byte 4. Reply `0x97` carries `NTM1` at bytes 4–7 and fourteen little-endian `u32` words from byte 8.
+The retired `live-native` firmware answered the read-only NTM1 query, opcode `0x17` with zero padding from byte 4. Reply `0x97` carries `NTM1` at bytes 4–7 and fourteen little-endian `u32` words from byte 8.
 
 | Word | Meaning |
 | --- | --- |
@@ -90,7 +76,7 @@ Core A's observed wait covers outstanding mailbox input requests. NTM1 counts fr
 
 Cleanup error `11` is a DMA abort timeout and leaves the player quarantined. Read the original DMA detail as `stats[12] & 0xff` and the last halt gate as `(stats[12] >> 8) & 0xff`. Gate 0 has no recorded stage. Gates 1–11 are, in order, natural silent drain, suspend acknowledgement, DMA FIFO empty, channel disable, I²S request disable, serializer stop, I²S clear self-reset, I²S FIFO empty, TX underrun clear, DMA event clear, and DMA global config restore. Older captures without halt-gate instrumentation cannot identify the stage from cleanup error 11 alone.
 
-## D10 clock sweep
+## Historical D10 clock sweep
 
 The d10 diagnostic uses Live opcode `0x18`. Send payload `[0xff, mask]` before Play to enable sweep phases by bit. Mask `7` enables all three, `0` disables them, and `0xff` queries the current mask. The `NSC1` reply carries the mask at byte 8 and a busy flag at byte 9.
 

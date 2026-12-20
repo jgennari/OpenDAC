@@ -1,5 +1,7 @@
 # EchoLab v0.0.1 · first boot experiment
 
+> This is the record of the original Hello diagnostic. The commands below describe the retired build and should be read with that revision's source. [Active builds](build-map.md)
+
 **First USB-powered hardware boot confirmed on 2026-12-16.** The goal is one recognizable screen from a standalone Rust program. No storage, audio, charging, controls, USB or shutdown service runs in this build. A player running it could become unresponsive.
 
 ![Simulated diagnostic screen](hello.png)
@@ -35,7 +37,7 @@ To check the bench backups before building, pass the directory containing both o
 
 ## Replay the reference loader
 
-For an optional offline check with a local [factory package](https://github.com/BlackVllad/ECHO-Firmware-Tool/tree/main/Firmware), set `HELLO_FACTORY` to the path of either [pinned package](loader-compat.md). The 1.5 file is labeled NANO but filed under Echo Mini. The two packages have identical 33,941-byte BOOT sections starting at offset 102. The [reference check](../board/hello/reference.py) verifies the entire file digest and reads the stage in memory using the [Rockchip BOOT format](https://github.com/Rockbox/rockbox/blob/master/utils/rknanoutils/rkboottool/rkboottool.c). It replays the on-disk candidate through the application load routine. No package or loader bytes go into the candidate.
+For an optional offline check with a local [factory package](https://github.com/BlackVllad/ECHO-Firmware-Tool/tree/main/Firmware), set `HELLO_FACTORY` to the path of either [pinned package](loader-compat.md). The 1.5 file is labeled NANO but filed under Echo Mini. The two packages have identical 33,941-byte BOOT sections starting at offset 102. The reference check (historical source: `../board/hello/reference.py`) verifies the entire file digest and reads the stage in memory using the [Rockchip BOOT format](https://github.com/Rockbox/rockbox/blob/master/utils/rknanoutils/rkboottool/rkboottool.c). It replays the on-disk candidate through the application load routine. No package or loader bytes go into the candidate.
 
 ```sh
 HELLO_FACTORY="/path/to/factory.img" PYTHON=target/board-venv/bin/python ./scripts/hello.sh

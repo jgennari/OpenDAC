@@ -389,7 +389,7 @@ fn expected_route_writes(bypass: u32, select: u32, fraction: u32) -> Vec<(u32, u
 fn native_eof_orders_configuration_service_and_restore() {
     for (hz, fraction, ckr) in CLOCK_CASES {
         let (mut session, model) = session();
-        let depth = if cfg!(feature = "audio-engine") {
+        let depth = if cfg!(feature = "audio-engine-output-irq") {
             16
         } else {
             24
@@ -643,7 +643,7 @@ fn admission_requires_qualified_parent_profile_and_live_boundary() {
 fn flac16_admission_requires_audio_engine() {
     for (hz, _, _) in CLOCK_CASES {
         let (mut session, model) = session();
-        if cfg!(feature = "audio-engine") {
+        if cfg!(feature = "audio-engine-output-irq") {
             assert_eq!(
                 Profile::from_stream(info(hz, 16)),
                 Profile::from_stream(info(hz, 24))

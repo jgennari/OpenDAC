@@ -921,12 +921,10 @@ fn main() {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1).peekable();
     let mode = args.next();
-    const LIVE_COMMANDS: &str = "--live-log | --live-loader | --live-health | --live-wake | --live-size | --live-dma | --live-muted-test | --live-muted-stop | --live-rail-once | --live-rail-status | --live-amp-once | --live-amp-status | --live-tone-once | --live-tone-status";
+    const LIVE_COMMANDS: &str =
+        "--live-log | --live-loader | --live-health | --live-size | --live-dma";
     if let Some(
-        mode @ ("--live-log" | "--live-loader" | "--live-health" | "--live-wake" | "--live-size"
-        | "--live-dma" | "--live-muted-test" | "--live-muted-stop" | "--live-rail-once"
-        | "--live-rail-status" | "--live-amp-once" | "--live-amp-status"
-        | "--live-tone-once" | "--live-tone-status"),
+        mode @ ("--live-log" | "--live-loader" | "--live-health" | "--live-size" | "--live-dma"),
     ) = mode.as_deref().and_then(|mode| mode.to_str())
     {
         if args.peek().is_some() {
@@ -934,17 +932,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         return match mode {
             "--live-health" => live::health(),
-            "--live-wake" => live::wake(),
             "--live-size" => live::size(),
             "--live-dma" => live::dma_snapshot(),
-            "--live-muted-test" => live::muted_check(false),
-            "--live-muted-stop" => live::muted_check(true),
-            "--live-rail-once" => live::hardware_test(live::HardwareTest::Rail, true),
-            "--live-rail-status" => live::hardware_test(live::HardwareTest::Rail, false),
-            "--live-amp-once" => live::hardware_test(live::HardwareTest::Amp, true),
-            "--live-amp-status" => live::hardware_test(live::HardwareTest::Amp, false),
-            "--live-tone-once" => live::hardware_test(live::HardwareTest::Tone, true),
-            "--live-tone-status" => live::hardware_test(live::HardwareTest::Tone, false),
             _ => Ok(live::diagnostics(mode == "--live-loader")?),
         };
     }

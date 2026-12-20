@@ -244,9 +244,7 @@ mod tests {
         assert_eq!(power.display(15_570_000, &ui), Display::Bright);
         // Still in the timeout editor. One step restores timeout off.
         assert!(power.input(15_570_000, &mut ui, Event::Rotate(-1)));
-        if crate::test_ui::grouped_menu() {
-            assert!(power.input(15_570_000, &mut ui, Event::Select));
-        }
+        assert!(power.input(15_570_000, &mut ui, Event::Select));
         assert_eq!(ui.next_change_ms(), None);
     }
 

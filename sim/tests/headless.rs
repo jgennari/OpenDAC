@@ -17,21 +17,6 @@ fn live_health_rejects_extra_arguments_before_opening_hid() {
 }
 
 #[test]
-fn live_tone_commands_reject_extra_arguments_before_opening_hid() {
-    for mode in ["--live-tone-once", "--live-tone-status"] {
-        let output = Command::new(env!("CARGO_BIN_EXE_echolab-sim"))
-            .args([mode, "extra"])
-            .output()
-            .unwrap();
-        assert!(!output.status.success());
-        assert!(output.stdout.is_empty());
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("usage: echolab-sim --live-log |"));
-        assert!(stderr.contains("--live-tone-once | --live-tone-status"));
-    }
-}
-
-#[test]
 fn emulator_commands_require_firmware() {
     for args in [
         &["--firmware"][..],

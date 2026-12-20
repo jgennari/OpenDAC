@@ -1,4 +1,4 @@
-"""Offline tests using the local bench transport against memory only."""
+"""Offline tests using an in-memory Loader and synthetic saved slots."""
 from contextlib import redirect_stdout
 from hashlib import sha256
 import io
@@ -216,10 +216,11 @@ class PlayerPreflight(unittest.TestCase):
         self.assertEqual(commands[0][2:], (d.ROOT / "scripts/verify-player-memory.py", self.args.elf))
         self.assertEqual(commands[1][2:], (d.ROOT / "board/image/loader_check.py", raw, self.args.elf,
                                            "--profile", d.PLAYER_PROFILE))
-        self.assertEqual(len(commands), 10)
+        self.assertEqual(len(commands), 11)
         self.assertIn((d.ROOT / "board/hello/live_stop_verify.py", self.args.elf, "--tracks", "32"),
                       [command[2:] for command in commands])
-        self.assertEqual([cmd[-1] for cmd in commands if "--cd" in cmd], ["1100", "2100"])
+        self.assertEqual([cmd[-1] for cmd in commands if "--cd" in cmd], ["1100", "2100", "3200"])
+        self.assertTrue(all(call.kwargs.get("timeout", 0) > 0 for call in run.call_args_list))
         self.assertTrue(all(self.args.elf in command for command in commands))
 
 
@@ -489,6 +490,30 @@ class ChainPreflight(unittest.TestCase):
         self.replay.assert_called_once()
         self.bench.connect.assert_not_called()
 
+    def test_output_irq_replays_the_pinned_destination_with_chained_source_seal(self):
+        self.set_destination(self.native, b"IRQ ELF")
+        self.args.output_irq = True
+        self.args.source_chain_sha256 = d.rollback_seal(
+            self.bench, self.root.resolve(), d.BASELINE_SHA, self.args.primary_sha256)
+        invoked = []
+
+        def run(*args, **kwargs):
+            self.assertEqual(args[3].read_bytes(), b"IRQ ELF")
+            invoked.append((args[2].name, args[3], args[4:]))
+
+        self.run.side_effect = run
+        *_, chain = d.chain_preflight(self.args, "check-native-player")
+        staged = self.loader.call_args.args[0]
+        self.assertEqual(invoked[:2], [("verify-player-memory.py", staged, ()),
+                                      ("live_output_profile_verify.py", staged, ())])
+        self.assertEqual(invoked[2:], [
+            ("live_engine_irq_verify.py", staged, options)
+            for options in (("--codec-irq", "--restart"), ("--codec-irq", "--fault", "unmute"),
+                            ("--codec-irq", "--fault", "stuck"), ("--fault", "irq-readback"))
+        ])
+        self.assertEqual(chain["artifacts"], dict(elf=self.args.elf_sha256, engine=True))
+        self.bench.connect.assert_not_called()
+
     def test_engine_cli_rejects_missing_seal_and_replay_failure_before_deploy(self):
         self.set_destination(self.native, b"engine ELF")
         seal = d.rollback_seal(self.bench, self.root.resolve(), d.BASELINE_SHA,
@@ -565,8 +590,35 @@ class ChainPreflight(unittest.TestCase):
 class Deployment(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.b = d.bench()
-        cls.stock = b'\0' * 504 + b'RKnanoFW' + bytes(cls.b.SLOT_BYTES - 512)
+        slot_bytes = 0xB00000
+        sectors = slot_bytes // 512
+
+        def read_range(rk, lba, count, out, total):
+            if lba < 0 or count < 1 or lba + count > total:
+                raise ValueError("range outside flash")
+            with out.open("wb") as stream:
+                for offset in range(0, count, 16):
+                    stream.write(rk.read(lba + offset, min(16, count - offset)))
+
+        def image(path, digest):
+            data = path.read_bytes()
+            if len(data) != slot_bytes or data[504:512] != b"RKnanoFW":
+                raise ValueError("invalid slot")
+            if sha256(data).hexdigest() != digest:
+                raise ValueError("unexpected slot digest")
+            return data
+
+        def verify_slot(rk, total, directory, stage, lba, expected):
+            out = directory / f"{stage}-{lba}.bin"
+            read_range(rk, lba, sectors, out, total)
+            return image(out, sha256(expected).hexdigest())
+
+        cls.b = SimpleNamespace(
+            PRIMARY=0, SECONDARY=26624, SLOT_SECTORS=sectors, HEADER_SECTORS=16, SECTOR=512,
+            image=image, verify_slot=verify_slot, connect=None, STOCK_SHA=None,
+            loader=SimpleNamespace(read_range=read_range, MAX_PER_CMD=16),
+        )
+        cls.stock = b'\0' * 504 + b'RKnanoFW' + bytes(slot_bytes - 512)
         cls.old = cls.stock[:8192] + b'o' + cls.stock[8193:]
         cls.new = cls.stock[:8192] + b'n' + cls.stock[8193:]
         cls.allowed = {sha256(cls.old).hexdigest()}
@@ -610,39 +662,39 @@ class Deployment(unittest.TestCase):
             self.swap(self.new)
         self.assertEqual(self.flash.writes, [0])
 
-    def test_menu_install_only_boots_and_checks_health(self):
-        mode = "install"
-        live, loader = ("live", 1, 2), ("loader", 1, 3)
+    def test_recovery_uses_loader_without_live_start_or_experiment(self):
+        loader, live = ("loader", 1, 2), ("live", 1, 3)
         bench = MagicMock()
         bench.connect.return_value = (MagicMock(), 983040)
         usb = ModuleType("usb")
         usb.util = ModuleType("usb.util")
         usb.util.dispose_resources = MagicMock()
-        with (tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()),
-              patch.dict(d.sys.modules, {"usb": usb, "usb.util": usb.util}),
-              patch.object(d, "OUT", Path(tmp)), patch.object(d, "current", return_value=live),
-              patch.object(d, "require_device"), patch.object(d, "health", return_value={}),
-              patch.object(d, "transition", side_effect=[loader, live]),
-              patch.object(d, "swap"), patch.object(d, "reset"),
-              patch.object(d, "run") as run,
-              patch.object(d, "check_startup", return_value={}) as startup,
-              patch.object(d, "check_size", return_value={}) as size,
-              patch.object(d, "exercise_sustain") as exercise):
-            d.deploy(bench, mode, self.stock, self.new)
-            run.assert_called_once_with(d.SIM, "--live-loader", timeout=10)
-            startup.assert_called_once_with(menu_screen=True)
-            size.assert_called_once()
-            exercise.assert_not_called()
+        for mode, allowed in (("restore", {d.PROBE, d.GOLD}), ("recover", {d.GOLD, "previous"})):
+            with (self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp,
+                  redirect_stdout(io.StringIO()),
+                  patch.dict(d.sys.modules, {"usb": usb, "usb.util": usb.util}),
+                  patch.object(d, "OUT", Path(tmp)), patch.object(d, "current", return_value=loader),
+                  patch.object(d, "require_device"), patch.object(d, "health") as health,
+                  patch.object(d, "transition", return_value=live),
+                  patch.object(d, "swap") as swap, patch.object(d, "reset"),
+                  patch.object(d, "run") as run,
+                  patch.object(d, "check_startup", return_value={}) as startup):
+                (d.OUT / "verified-primary").write_text("previous")
+                d.deploy(bench, mode, self.stock, self.new)
+                self.assertEqual(swap.call_args.args[-1], allowed)
+                health.assert_not_called()
+                run.assert_not_called()
+                startup.assert_called_once_with()
 
     @patch("deploy.run")
     def test_large_image_requires_all_three_proofs(self, run):
         proof = dict(checksum=0x8db6112e, code=0x2d144975, ram=0x1d843dc5)
         run.return_value.stdout = d.json.dumps(proof)
-        self.assertEqual(d.check_size(), proof)
+        self.assertEqual(d.check_profile_size(d.SIM, d.DMA_PROFILE), proof)
         for key in proof:
             run.return_value.stdout = d.json.dumps({**proof, key: 0})
             with self.assertRaises(RuntimeError):
-                d.check_size()
+                d.check_profile_size(d.SIM, d.DMA_PROFILE)
 
     def test_player_install_requires_explicit_lockout_and_settles_after_disposal(self):
         for profile in ("menu96-flac", d.PLAYER_PROFILE):
@@ -694,7 +746,8 @@ class Deployment(unittest.TestCase):
                 self.assertEqual([call.args for call in events.sleep.call_args_list], [(3,), (1,), (4,)])
 
     def test_diagnostic_installs_rejected_before_usb(self):
-        for mode in ("install-64", d.DMA_INSTALL, d.PLAYER_RESTORE, "install-gain", "install-tone"):
+        for mode in ("check", "install", "check-64", "check-dma64", "install-64",
+                     d.DMA_INSTALL, d.PLAYER_RESTORE, "install-gain", "install-tone"):
             with self.subTest(mode=mode), patch("sys.argv", ["deploy", mode]), \
                     patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as error:
                 d.main()
@@ -705,9 +758,7 @@ class Deployment(unittest.TestCase):
         loader = ("loader", 16, 31)
         booted = ("live", 16, 32)
         flash = self.flash
-        bench = SimpleNamespace(**{key: getattr(self.b, key) for key in
-                                   ("PRIMARY", "SECONDARY", "SLOT_SECTORS", "verify_slot",
-                                    "image", "loader", "write_primary")})
+        bench = SimpleNamespace(**vars(self.b))
         flash.io = SimpleNamespace(dev=object())
         bench.connect = MagicMock(return_value=(flash, 983040))
         usb = ModuleType("usb")
@@ -917,9 +968,9 @@ class Handoff(unittest.TestCase):
     def test_probe_never_accepts_scratch_proof_from_another_profile(self):
         with patch("deploy.run") as run:
             run.return_value.stdout = d.json.dumps(dict(checksum=0x8DB6112E, code=0x2D144975, ram=0))
-            d.check_size(scratch=False)
+            d.check_profile_size(d.SIM, d.DMA_PROFILE, monitor=True)
             with self.assertRaises(RuntimeError):
-                d.check_size()
+                d.check_profile_size(d.SIM, d.DMA_PROFILE)
 
 
 if __name__ == "__main__":

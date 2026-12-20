@@ -1,5 +1,7 @@
 # One-shot GPIO1.4 supply experiment
 
+> The separate analog and amp build commands below are historical. [Active builds](build-map.md)
+
 The owner accepted the risk of a bounded, unloaded experiment on HW 1.0.0. The [production rail policy](rails-policy.md) stays in place. This separate bench image assumes GPIO1.4 controls an external supply based on [stock startup](stock-rails.md) and the [2066 photo](board-evidence.md#owner-photos-and-negative-supply-candidate). It has no rail voltage or impedance feedback. A successful result establishes only digital behavior. The test cannot detect a disconnected supply, a wrong voltage or a short transient.
 
 ## Boundaries

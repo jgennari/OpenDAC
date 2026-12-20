@@ -19,7 +19,7 @@ Python measures the recovery and image unit suites, including synthetic verifier
 
 ## Run locally
 
-Run `./scripts/check.sh` for host formatting, Clippy, workspace tests, embedded library builds and a CLI smoke check. Run `./scripts/lint-board.sh` for release-mode Cortex-M3 binaries and the optional rocker menu. Use the [board instructions](../board/README.md) for instruction-level emulation. All three paths run in the regular GitHub checks.
+Run `./scripts/check.sh` for host formatting, Clippy, tests and a CLI smoke check. Use `./scripts/lint-board.sh` for the two release-mode Cortex-M3 configurations. The regular GitHub checks run linked firmware replays for both players and all deployment test classes. [Board checks](../board/README.md) · [CI configuration](../.github/workflows/check.yml)
 
 [Run coverage on GitHub](https://github.com/jgennari/OpenDAC/actions/workflows/coverage.yml) when reviewing substantial changes. Choose **Run workflow** and open the job summary or download the coverage artifact. The manual job keeps instrumentation and tool installation out of the release path.
 
@@ -34,11 +34,11 @@ target/coverage-venv/bin/python -m pip install coverage==7.18.0 pyelftools==0.32
 PYTHON=target/coverage-venv/bin/python ./scripts/coverage.sh
 ```
 
-The report writes `target/coverage/host.lcov` and `target/coverage/python.data`. Python tests build on a local Hello ELF. The optional loader replay skips when its private fixture is absent.
+The report writes `target/coverage/host.lcov` and `target/coverage/python.data`. The optional Loader replay requires the saved private fixture.
 
 ## Review priorities
 
 1. Check actual OS event delivery, window drawing, audio-device changes and callback timing during a live Mac session. The deterministic tests run without a visible window or audible output.
 2. Keep media removal, invalid descriptors, failed transfers and out-of-bounds emulator writes in the regression suite. The physical SD adapter still needs a reliable media-change signal.
-3. Check compiled sizes after changes to shared rendering. The silent menu has only 204 bytes left in its 16 KiB image on the measured toolchain. The compact playback proof uses 24,380 bytes and remains emulator-only.
-4. Use `cargo audit` when updating the lockfile and `actionlint` when editing workflows. Review pinned GitHub Action revisions during dependency updates. The embedded crates currently depend only on workspace code.
+3. Check compiled sizes after changes to shared rendering. Both active Cortex-M3 builds reserve the final 4 KiB of their 152 KiB RX range.
+4. Use `cargo audit` when updating the lockfile and `actionlint` when editing workflows. Review pinned GitHub Action revisions during dependency updates.

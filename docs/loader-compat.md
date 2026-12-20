@@ -1,5 +1,7 @@
 # Offline loader compatibility
 
+> Keep saved Loader inputs and candidate checks. The initial Hello build command records a retired fixture. [Active builds](build-map.md)
+
 **The corrected one-module slot reaches hello Reset in the two identical NandBoot2 samples.** The previous slot loaded every RX byte but left the loader reading vectors from uninitialized RAM. The only packer change is the empty data destination at file offset `0x218`. It now points at the existing RX vectors. Count, payload, lengths, header, mirror and CLI are unchanged.
 
 ## Reproduce

@@ -216,7 +216,11 @@ fn wait_ready(
 #[cfg(all(target_arch = "arm", target_os = "none"))]
 pub use arm::{HardwareWorker, StartError, prepare_local_rx, start};
 
-#[cfg(all(target_arch = "arm", target_os = "none", feature = "audio-engine"))]
+#[cfg(all(
+    target_arch = "arm",
+    target_os = "none",
+    feature = "audio-engine-output-irq"
+))]
 pub use arm::{CompressedPlan, start_compressed};
 
 #[cfg(all(target_arch = "arm", target_os = "none"))]
@@ -237,7 +241,7 @@ mod arm {
         boot::{park, synchronize_before_release},
         flac::NativeFlac,
     };
-    #[cfg(feature = "audio-engine")]
+    #[cfg(feature = "audio-engine-output-irq")]
     use crate::decode_core::{
         DecodePoll, Decoder, Fault, Status, Stereo,
         mp3::{CoreMp3, OutputPolicy},
@@ -249,13 +253,13 @@ mod arm {
     const CONTEXT_ADDR: u32 = SHARED.start + size_of::<Mailbox>() as u32;
     const CONTEXT: *mut Context = CONTEXT_ADDR as *mut Context;
     const ARENA: *mut Workspace = WORKSPACE.start as *mut Workspace;
-    #[cfg(feature = "audio-engine")]
+    #[cfg(feature = "audio-engine-output-irq")]
     const MP3_ARENA: *mut crate::mp3::Workspace = WORKSPACE.start as *mut crate::mp3::Workspace;
 
-    #[cfg(not(feature = "audio-engine"))]
+    #[cfg(not(feature = "audio-engine-output-irq"))]
     type Codec = StreamInfo;
 
-    #[cfg(feature = "audio-engine")]
+    #[cfg(feature = "audio-engine-output-irq")]
     #[derive(Clone, Copy)]
     enum Codec {
         Flac(StreamInfo),
@@ -266,14 +270,14 @@ mod arm {
         },
     }
 
-    #[cfg(feature = "audio-engine")]
+    #[cfg(feature = "audio-engine-output-irq")]
     #[derive(Clone, Copy)]
     pub struct CompressedPlan {
         codec: Codec,
         size: u32,
     }
 
-    #[cfg(feature = "audio-engine")]
+    #[cfg(feature = "audio-engine-output-irq")]
     impl CompressedPlan {
         pub fn flac(info: StreamInfo, size: u32) -> Result<Self, StartFault> {
             validate_flac(info, size)?;
@@ -345,7 +349,7 @@ mod arm {
         );
     };
 
-    #[cfg(feature = "audio-engine")]
+    #[cfg(feature = "audio-engine-output-irq")]
     const _: () = {
         assert!(size_of::<crate::mp3::Workspace>() as u32 <= WORKSPACE.end - WORKSPACE.start);
         assert!(
@@ -565,12 +569,12 @@ mod arm {
         rx: PreparedRx,
         settle: impl FnMut(),
     ) -> Result<HardwareWorker, StartError> {
-        #[cfg(feature = "audio-engine")]
+        #[cfg(feature = "audio-engine-output-irq")]
         {
             let plan = CompressedPlan::flac(info, size).map_err(refused)?;
             unsafe { start_compressed(plan, rx, settle) }
         }
-        #[cfg(not(feature = "audio-engine"))]
+        #[cfg(not(feature = "audio-engine-output-irq"))]
         {
             validate_flac(info, size).map_err(refused)?;
             unsafe { launch(info, size, rx, settle) }
@@ -582,7 +586,7 @@ mod arm {
     /// # Safety
     /// The caller must meet the exclusivity, clock, RX and retirement
     /// requirements documented on [`start`].
-    #[cfg(feature = "audio-engine")]
+    #[cfg(feature = "audio-engine-output-irq")]
     pub unsafe fn start_compressed(
         plan: CompressedPlan,
         rx: PreparedRx,
@@ -725,9 +729,9 @@ mod arm {
             codec,
             size,
         } = unsafe { CONTEXT.read() };
-        #[cfg(not(feature = "audio-engine"))]
+        #[cfg(not(feature = "audio-engine-output-irq"))]
         let mut decoder = NativeFlac::new(codec, size, unsafe { &mut *ARENA });
-        #[cfg(feature = "audio-engine")]
+        #[cfg(feature = "audio-engine-output-irq")]
         let mut decoder = match codec {
             Codec::Flac(info) => {
                 CompressedDecoder::Flac(NativeFlac::new(info, size, unsafe { &mut *ARENA }))
@@ -748,15 +752,7 @@ mod arm {
                 }
             }
         };
-        #[cfg(all(feature = "live-native", not(feature = "live-native-full")))]
-        let mut meter = unsafe { super::super::timing::Meter::start() };
-        #[cfg(all(feature = "live-native", not(feature = "live-native-full")))]
-        let shared = &worker.shared.timing;
         loop {
-            #[cfg(all(feature = "live-native", not(feature = "live-native-full")))]
-            let status =
-                worker.poll_observed(&mut decoder, |activity| meter.observe(activity, shared));
-            #[cfg(not(all(feature = "live-native", not(feature = "live-native-full"))))]
             let status = worker.poll(&mut decoder);
             if status.is_terminal() {
                 park();
@@ -764,13 +760,13 @@ mod arm {
         }
     }
 
-    #[cfg(feature = "audio-engine")]
+    #[cfg(feature = "audio-engine-output-irq")]
     enum CompressedDecoder<'a> {
         Flac(NativeFlac<'a>),
         Mp3(CoreMp3<'a>),
     }
 
-    #[cfg(feature = "audio-engine")]
+    #[cfg(feature = "audio-engine-output-irq")]
     impl Decoder for CompressedDecoder<'_> {
         fn poll(
             &mut self,

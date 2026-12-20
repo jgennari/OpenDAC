@@ -22,7 +22,7 @@ from live_sd_verify import (
 )
 from live_tools_verify import ToolRegisters
 from live_verify import (
-    CNAK, DOEPCTL0, DOEPTSIZ0, EPENA, FLAC_PROFILES, Live, PAGE, PLAYER_PROFILE, TOP, load_image,
+    CNAK, DOEPCTL0, DOEPTSIZ0, EPENA, Live, PAGE, PLAYER_PROFILE, TOP, load_image,
 )
 from tx_verify import FIFO, I2S, TXDR
 from wake_verify import CODEC_MUX, UC_ARM_REG_PC, check
@@ -266,13 +266,12 @@ def verify(image, *, grouped=False, fault=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("elf", type=Path, help="linked unified Thumb menu ELF")
-    parser.add_argument("--profile", choices=("menu64", *FLAC_PROFILES), default="menu64")
+    parser.add_argument("--profile", choices=(PLAYER_PROFILE,), default=PLAYER_PROFILE)
     args = parser.parse_args()
     try:
         image = load_image(args.elf, profile=args.profile)
-        verify(image, grouped=args.profile == PLAYER_PROFILE)
-        if args.profile == PLAYER_PROFILE:
-            verify(image, grouped=True, fault=True)
+        verify(image, grouped=True)
+        verify(image, grouped=True, fault=True)
     except (ELFError, OSError, ValueError) as error:
         raise SystemExit(f"verification failed: {error}") from error
 

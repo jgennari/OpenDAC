@@ -13,27 +13,27 @@ use echolab_board::{
 };
 use std::task::Poll;
 
-#[cfg(feature = "audio-engine")]
+#[cfg(feature = "audio-engine-output-irq")]
 #[path = "../src/bin/menu/native/render.rs"]
 mod render;
-#[cfg(feature = "audio-engine")]
+#[cfg(feature = "audio-engine-output-irq")]
 #[path = "../src/bin/menu/native/ring.rs"]
 mod ring;
 
-#[cfg(feature = "audio-engine")]
+#[cfg(feature = "audio-engine-output-irq")]
 const RESERVE_FRAMES: usize = (69 * 1024 - 11_532 - 2_048) / 8;
-#[cfg(feature = "audio-engine")]
+#[cfg(feature = "audio-engine-output-irq")]
 type Reserve = [[i32; 2]; RESERVE_FRAMES];
 
 // Record the blocks filled by the firmware renderer. Playback still owns
 // the buffers and programs the DMA registers through the same model.
-#[cfg(feature = "audio-engine")]
+#[cfg(feature = "audio-engine-output-irq")]
 struct Dma {
     playback: Playback<'static, RegistersModel<'static>, Box<dyn FnMut() -> u32>>,
     rendered: Vec<[u32; 2]>,
 }
 
-#[cfg(feature = "audio-engine")]
+#[cfg(feature = "audio-engine-output-irq")]
 impl Dma {
     fn start(&mut self) {
         assert!(self.playback.start());
@@ -304,7 +304,7 @@ fn constant_flac(rate: u32, depth: u8, blocks: u8) -> Vec<u8> {
     out
 }
 
-#[cfg(feature = "audio-engine")]
+#[cfg(feature = "audio-engine-output-irq")]
 #[test]
 fn flac16_matches_source_bits_at_dma_boundary_for_every_native_rate() {
     for rate in [44_100, 48_000, 88_200, 96_000] {
@@ -817,7 +817,7 @@ fn taylor_matches_independent_pcm_at_dma_boundary() {
     assert_recording_matches_reference(&path, &compressed, 44_100);
 }
 
-#[cfg(feature = "audio-engine")]
+#[cfg(feature = "audio-engine-output-irq")]
 #[test]
 #[ignore = "requires local target/fault/gracie.flac and ffmpeg"]
 fn gracie_flac16_matches_independent_pcm_at_dma_boundary() {
@@ -898,7 +898,7 @@ fn gracie_flac16_matches_independent_pcm_at_dma_boundary() {
     );
 }
 
-#[cfg(feature = "audio-engine")]
+#[cfg(feature = "audio-engine-output-irq")]
 #[test]
 fn wav_staging_survives_pause_and_drains_partial_dma_tail() {
     use echolab_board::wav::{PcmRange, PcmSource, PcmStep};

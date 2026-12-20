@@ -2,11 +2,8 @@
 
 use crate::{SAMPLE_RATE, Tone, sine_point};
 
-#[cfg(any(feature = "bench-test", test))]
 mod bench;
-#[cfg(any(feature = "bench-test", test))]
 pub use bench::{BENCH_DURATION_MS, bench_stage_label};
-#[cfg(any(feature = "bench-test", test))]
 use bench::{BENCH_FRAMES, STAGES};
 
 const PEAK: i32 = 3277;
@@ -33,7 +30,6 @@ pub enum Signal {
     Right,
     InPhase,
     AntiPhase,
-    #[cfg(any(feature = "bench-test", test))]
     BenchTest,
 }
 
@@ -41,7 +37,6 @@ impl Signal {
     /// Duration in frames at 48 kHz.
     pub fn frames(self) -> u32 {
         match self {
-            #[cfg(any(feature = "bench-test", test))]
             Self::BenchTest => BENCH_FRAMES,
             Self::Linear | Self::Log => 10 * SAMPLE_RATE,
             _ => 2 * SAMPLE_RATE,
@@ -51,7 +46,6 @@ impl Signal {
     /// Number of source channels. The generator duplicates mono into stereo.
     pub fn channels(self) -> u16 {
         match self {
-            #[cfg(any(feature = "bench-test", test))]
             Self::BenchTest => 2,
             Self::Left | Self::Right | Self::InPhase | Self::AntiPhase => 2,
             _ => 1,
@@ -63,7 +57,6 @@ impl Signal {
 /// and uses the same noise seed, independent of render block size.
 pub struct Generator {
     signal: Signal,
-    #[cfg(any(feature = "bench-test", test))]
     bench_stage: Option<usize>,
     frame: u32,
     sweep_phase: u32,
@@ -78,14 +71,12 @@ pub struct Generator {
 impl Generator {
     /// Returns `None` for oscillator frequencies outside 20–20,000 Hz.
     pub fn new(signal: Signal) -> Option<Self> {
-        #[cfg(any(feature = "bench-test", test))]
         if signal == Signal::BenchTest {
             return Some(Self::start_stage(0));
         }
         Self::new_signal(signal)
     }
 
-    #[cfg(any(feature = "bench-test", test))]
     fn start_stage(index: usize) -> Self {
         let mut generator = Self::new_signal(STAGES[index].signal).unwrap();
         generator.bench_stage = Some(index);
@@ -99,7 +90,6 @@ impl Generator {
         };
         let mut generator = Self {
             signal,
-            #[cfg(any(feature = "bench-test", test))]
             bench_stage: None,
             frame: 0,
             sweep_phase: 0,
@@ -123,7 +113,6 @@ impl Generator {
     /// Fills stereo frames, applying a 10 ms fade at each end and zero-padding
     /// any part of the buffer beyond the signal.
     pub fn render(&mut self, out: &mut [[i16; 2]]) {
-        #[cfg(any(feature = "bench-test", test))]
         if let Some(index) = self.bench_stage {
             self.render_bench(out, index);
             return;
@@ -134,7 +123,6 @@ impl Generator {
         tail.fill([0, 0]);
     }
 
-    #[cfg(any(feature = "bench-test", test))]
     fn render_bench(&mut self, out: &mut [[i16; 2]], mut index: usize) {
         let mut remaining = out;
         while !remaining.is_empty() {

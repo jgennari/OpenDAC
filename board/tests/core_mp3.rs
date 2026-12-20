@@ -170,7 +170,7 @@ fn raw_pv_mpeg1_stereo(mut file: &[u8], sample_rate: u32) -> Vec<Stereo> {
     pcm
 }
 
-#[cfg(feature = "audio-engine")]
+#[cfg(feature = "audio-engine-output-irq")]
 #[test]
 fn tagged_duration_matches_native_and_converted_pcm() {
     // Prefix an MPEG-2 mono Info frame with a count and LAME delay/padding.
@@ -350,7 +350,7 @@ fn vbri_declared_frame_count_keeps_the_first_frame() {
     assert_eq!(decoded, 3 * 1152);
     assert_eq!(expected, Some(decoded));
     assert_eq!(pcm, source[..decoded as usize]);
-    #[cfg(feature = "audio-engine")]
+    #[cfg(feature = "audio-engine-output-irq")]
     assert_eq!(
         mp3::playback_duration(
             &file[offset..offset + mp3::DURATION_PREFIX],
@@ -400,7 +400,7 @@ fn ffmpeg_generated_native_and_lower_rate_streams() {
         let (status, pcm, decoded, expected) = mailbox_decode(&file, rate, policy, 77);
         assert_eq!(status, Status::End);
         assert_eq!(expected, None);
-        #[cfg(feature = "audio-engine")]
+        #[cfg(feature = "audio-engine-output-irq")]
         assert_eq!(
             mp3::playback_duration(&file[..mp3::DURATION_PREFIX], file.len() as u32),
             Some((rate, pcm.len() as u32))

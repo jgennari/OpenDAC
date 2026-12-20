@@ -4,7 +4,6 @@ mod display;
 mod music;
 pub use music::{Directory, LibraryCommand, LibraryView, MusicCommand, Transport};
 
-#[cfg(any(feature = "bench-test", test))]
 use crate::signal::BENCH_DURATION_MS;
 use crate::signal::Signal;
 
@@ -48,15 +47,13 @@ enum Tool {
     Noise,
     Sweep,
     Stereo,
-    #[cfg(any(feature = "bench-test", test))]
     Bench,
     Screen,
-    #[cfg(feature = "usb-menu")]
     Usb,
 }
 
 impl Tool {
-    const ALL: [Self; 8 + cfg!(any(feature = "bench-test", test)) as usize] = [
+    const ALL: [Self; 9] = [
         Self::Music,
         Self::Tone,
         Self::Notes,
@@ -64,7 +61,6 @@ impl Tool {
         Self::Noise,
         Self::Sweep,
         Self::Stereo,
-        #[cfg(any(feature = "bench-test", test))]
         Self::Bench,
         Self::Screen,
     ];
@@ -77,20 +73,9 @@ impl Tool {
             Self::Noise => b"NOISE",
             Self::Sweep => b"SWEEP",
             Self::Stereo => b"STEREO CHECK",
-            Self::Music => {
-                #[cfg(feature = "usb-menu")]
-                {
-                    b"LIBRARY"
-                }
-                #[cfg(not(feature = "usb-menu"))]
-                {
-                    b"MUSIC"
-                }
-            }
-            #[cfg(any(feature = "bench-test", test))]
+            Self::Music => b"LIBRARY",
             Self::Bench => b"BENCH TEST",
             Self::Screen => b"SCREEN TIMEOUT",
-            #[cfg(feature = "usb-menu")]
             Self::Usb => b"USB",
         }
     }
@@ -101,17 +86,12 @@ enum Page {
     Home,
     Tool(Tool),
     TuneWave,
-    #[cfg(feature = "usb-menu")]
     UsbStatus,
-    #[cfg(feature = "usb-menu")]
     Tools,
-    #[cfg(feature = "usb-menu")]
     Settings,
-    #[cfg(feature = "usb-menu")]
     EditSetting,
 }
 
-#[cfg(feature = "usb-menu")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HomeItem {
     Player,
@@ -120,7 +100,6 @@ enum HomeItem {
     Settings,
 }
 
-#[cfg(feature = "usb-menu")]
 const SETTINGS: &[(&[u8], &[&[u8]])] = &[
     (
         b"SCREEN TIMEOUT",
@@ -131,7 +110,6 @@ const SETTINGS: &[(&[u8], &[&[u8]])] = &[
 ];
 
 /// USB function requested by the menu.
-#[cfg(feature = "usb-menu")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum UsbMode {
     #[default]
@@ -140,13 +118,11 @@ pub enum UsbMode {
     File,
 }
 
-#[cfg(feature = "usb-menu")]
 impl UsbMode {
     const ALL: [Self; 3] = [Self::LiveControl, Self::Dac, Self::File];
 }
 
 /// Current state of a USB function, supplied by the host or firmware.
-#[cfg(feature = "usb-menu")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum UsbStatus {
     Active,
@@ -185,15 +161,10 @@ pub struct Ui {
     nano: bool,
     page: Page,
     home_index: usize,
-    #[cfg(feature = "usb-menu")]
     tools_index: usize,
-    #[cfg(feature = "usb-menu")]
     setting: usize,
-    #[cfg(feature = "usb-menu")]
     setting_edit: usize,
-    #[cfg(feature = "usb-menu")]
     auto_advance_off: bool,
-    #[cfg(feature = "usb-menu")]
     volume_limit_index: usize,
     hz: u32,
     coarse: bool,
@@ -203,16 +174,13 @@ pub struct Ui {
     asleep: bool,
     choices: [usize; Tool::ALL.len()],
     pending_play: Option<Signal>,
-    #[cfg(any(feature = "bench-test", test))]
     bench_elapsed: Option<u32>,
     pending_export: Option<Signal>,
     feedback: Option<bool>,
     feedback_ms: u32,
-    #[cfg(feature = "usb-menu")]
     usb: Usb,
 }
 
-#[cfg(feature = "usb-menu")]
 #[derive(Default)]
 struct Usb {
     enabled: bool,
@@ -229,15 +197,10 @@ impl Default for Ui {
             nano: false,
             page: Page::Home,
             home_index: 0,
-            #[cfg(feature = "usb-menu")]
             tools_index: 0,
-            #[cfg(feature = "usb-menu")]
             setting: 0,
-            #[cfg(feature = "usb-menu")]
             setting_edit: 0,
-            #[cfg(feature = "usb-menu")]
             auto_advance_off: false,
-            #[cfg(feature = "usb-menu")]
             volume_limit_index: 3,
             hz: 440,
             coarse: false,
@@ -247,12 +210,10 @@ impl Default for Ui {
             asleep: false,
             choices: [0; Tool::ALL.len()],
             pending_play: None,
-            #[cfg(any(feature = "bench-test", test))]
             bench_elapsed: None,
             pending_export: None,
             feedback: None,
             feedback_ms: 0,
-            #[cfg(feature = "usb-menu")]
             usb: Usb::default(),
         }
     }
@@ -277,7 +238,6 @@ impl Ui {
     /// Translate a physical rocker press on the home list into navigation.
     /// Direct preset and track commands remain available to other callers.
     pub fn rocker_event(&self, event: Event) -> Event {
-        #[cfg(feature = "usb-menu")]
         if matches!(
             self.page,
             Page::Tools | Page::Settings | Page::EditSetting | Page::Tool(Tool::Usb)
@@ -302,7 +262,6 @@ impl Ui {
 
     /// Inputs that keep the current oscillator selected while adjusting pitch or step.
     pub fn tunes_in_place(&self, event: Event) -> bool {
-        #[cfg(feature = "usb-menu")]
         if matches!(
             self.page,
             Page::Home
@@ -319,7 +278,6 @@ impl Ui {
                 self.page,
                 Page::Tool(Tool::Tone | Tool::Notes) | Page::TuneWave
             ),
-            #[cfg(any(feature = "bench-test", test))]
             Event::Previous | Event::Next if self.tool() == Tool::Bench => false,
             Event::Previous | Event::Next => !matches!(
                 self.tool(),
@@ -334,36 +292,25 @@ impl Ui {
     }
 
     fn tool(&self) -> Tool {
-        #[cfg(feature = "usb-menu")]
-        {
-            match self.page {
-                Page::Home => match self.home_item() {
-                    HomeItem::Player => Tool::Music,
-                    HomeItem::Tools => Tool::Tone,
-                    HomeItem::Usb => Tool::Usb,
-                    HomeItem::Settings => Tool::Screen,
-                },
-                Page::Tools => Tool::ALL[self.tools_index + 1],
-                Page::Settings | Page::EditSetting => Tool::Screen,
-                Page::Tool(tool) => tool,
-                Page::TuneWave => Tool::Waveform,
-                Page::UsbStatus => Tool::Usb,
-            }
-        }
-        #[cfg(not(feature = "usb-menu"))]
-        {
-            Tool::ALL[self.home_index]
+        match self.page {
+            Page::Home => match self.home_item() {
+                HomeItem::Player => Tool::Music,
+                HomeItem::Tools => Tool::Tone,
+                HomeItem::Usb => Tool::Usb,
+                HomeItem::Settings => Tool::Screen,
+            },
+            Page::Tools => Tool::ALL[self.tools_index + 1],
+            Page::Settings | Page::EditSetting => Tool::Screen,
+            Page::Tool(tool) => tool,
+            Page::TuneWave => Tool::Waveform,
+            Page::UsbStatus => Tool::Usb,
         }
     }
 
     fn home_len(&self) -> usize {
-        #[cfg(feature = "usb-menu")]
-        return 3 + usize::from(self.usb.enabled);
-        #[cfg(not(feature = "usb-menu"))]
-        Tool::ALL.len()
+        3 + usize::from(self.usb.enabled)
     }
 
-    #[cfg(feature = "usb-menu")]
     fn home_item(&self) -> HomeItem {
         match self.home_index {
             0 => HomeItem::Player,
@@ -374,16 +321,11 @@ impl Ui {
     }
 
     fn tool_list(&self) -> Page {
-        #[cfg(feature = "usb-menu")]
-        return Page::Tools;
-        #[cfg(not(feature = "usb-menu"))]
-        Page::Home
+        Page::Tools
     }
 
-    #[cfg(feature = "usb-menu")]
     const TOOLS_LEN: usize = Tool::ALL.len() - 2;
 
-    #[cfg(feature = "usb-menu")]
     fn settings_len(&self) -> usize {
         if self.music.standalone.is_some() {
             SETTINGS.len()
@@ -392,7 +334,6 @@ impl Ui {
         }
     }
 
-    #[cfg(feature = "usb-menu")]
     fn setting_value(&self) -> usize {
         match self.setting {
             0 => self.timeout_index,
@@ -402,13 +343,9 @@ impl Ui {
     }
 
     fn volume_limit(&self) -> u8 {
-        #[cfg(feature = "usb-menu")]
-        return 25 * (self.volume_limit_index as u8 + 1);
-        #[cfg(not(feature = "usb-menu"))]
-        100
+        25 * (self.volume_limit_index as u8 + 1)
     }
 
-    #[cfg(feature = "usb-menu")]
     fn settings_input(&mut self, event: Event) {
         match (self.page, event) {
             (Page::Settings, Event::Rotate(steps)) => {
@@ -443,7 +380,6 @@ impl Ui {
     }
 
     /// Add USB to Home while preserving the current selection.
-    #[cfg(feature = "usb-menu")]
     pub fn enable_usb(&mut self) {
         if !self.usb.enabled {
             self.home_index += usize::from(self.home_item() == HomeItem::Settings);
@@ -452,19 +388,16 @@ impl Ui {
     }
 
     /// USB function requested by local input. Live Control is the boot default.
-    #[cfg(feature = "usb-menu")]
     pub fn usb_mode(&self) -> UsbMode {
         self.usb.mode
     }
 
     /// Take a confirmed menu selection, including a selection of the current mode.
-    #[cfg(feature = "usb-menu")]
     pub fn take_usb_request(&mut self) -> Option<UsbMode> {
         core::mem::take(&mut self.usb.pending).then_some(self.usb.mode)
     }
 
     /// Synchronize a change made by firmware, returning from the affected status page.
-    #[cfg(feature = "usb-menu")]
     pub fn set_usb_mode(&mut self, mode: UsbMode) {
         if self.usb.mode != mode {
             self.usb.mode = mode;
@@ -477,14 +410,12 @@ impl Ui {
     }
 
     /// Display the current state of the requested USB function.
-    #[cfg(feature = "usb-menu")]
     pub fn set_usb_status(&mut self, mode: UsbMode, status: UsbStatus) {
         if self.usb.mode == mode {
             self.usb.status = status;
         }
     }
 
-    #[cfg(feature = "usb-menu")]
     fn usb_input(&mut self, event: Event) {
         match (self.page, event) {
             (Page::Tool(Tool::Usb), Event::Rotate(detents)) => {
@@ -522,7 +453,6 @@ impl Ui {
     }
 
     fn signal(&self) -> Signal {
-        #[cfg(any(feature = "bench-test", test))]
         if self.tool() == Tool::Bench {
             return Signal::BenchTest;
         }
@@ -549,7 +479,6 @@ impl Ui {
         if self.tool() == Tool::Screen {
             return;
         }
-        #[cfg(any(feature = "bench-test", test))]
         if self.tool() == Tool::Bench {
             return;
         }
@@ -582,7 +511,6 @@ impl Ui {
             return;
         }
 
-        #[cfg(feature = "usb-menu")]
         match self.page {
             Page::Home => {
                 match event {
@@ -609,17 +537,14 @@ impl Ui {
             _ => (),
         }
 
-        #[cfg(feature = "usb-menu")]
         if matches!(self.page, Page::Tool(Tool::Usb) | Page::UsbStatus) {
             return self.usb_input(event);
         }
 
-        if self.music_selected() && !(self.page == Page::Home && matches!(event, Event::Rotate(_)))
-        {
+        if self.music_selected() {
             return self.music_input(event);
         }
 
-        #[cfg(any(feature = "bench-test", test))]
         if self.page == Page::Tool(Tool::Bench) && event != Event::Export {
             self.clear_bench_elapsed();
         }
@@ -630,14 +555,12 @@ impl Ui {
             Event::Back => {
                 self.page = match self.page {
                     Page::TuneWave => Page::Tool(Tool::Waveform),
-                    #[cfg(feature = "usb-menu")]
                     Page::Tools => Page::Home,
                     _ => self.tool_list(),
                 };
             }
             Event::Play if self.tool() != Tool::Screen => {
                 let signal = self.signal();
-                #[cfg(any(feature = "bench-test", test))]
                 if signal == Signal::BenchTest {
                     self.page = Page::Tool(Tool::Bench);
                 }
@@ -656,15 +579,10 @@ impl Ui {
 
     fn rotate(&mut self, detents: i32) {
         match self.page {
-            Page::Home => {
-                self.home_index = wrap_index(self.home_index, detents, self.home_len());
-            }
-            #[cfg(feature = "usb-menu")]
             Page::Tools => {
                 self.tools_index = wrap_index(self.tools_index, detents, Self::TOOLS_LEN)
             }
-            #[cfg(feature = "usb-menu")]
-            Page::Settings | Page::EditSetting => unreachable!(),
+            Page::Home | Page::Settings | Page::EditSetting => unreachable!(),
             Page::Tool(Tool::Tone) | Page::TuneWave => {
                 let hz = i64::from(self.hz) + i64::from(detents) * i64::from(self.tone_step());
                 self.set_hz(hz.clamp(i64::from(MIN_HZ), i64::from(MAX_HZ)) as u32);
@@ -675,14 +593,9 @@ impl Ui {
             Page::Tool(Tool::Notes) => {
                 self.note_index = offset_index(self.note_index, detents, NOTES.len());
             }
-            #[cfg(any(feature = "bench-test", test))]
             Page::Tool(Tool::Bench) => (),
             Page::Tool(Tool::Music) => unreachable!(),
-            #[cfg(feature = "usb-menu")]
-            Page::Tool(Tool::Usb) | Page::UsbStatus => unreachable!(),
-            Page::Tool(Tool::Screen) => {
-                self.timeout_index = offset_index(self.timeout_index, detents, TIMEOUTS.len());
-            }
+            Page::Tool(Tool::Usb | Tool::Screen) | Page::UsbStatus => unreachable!(),
         }
     }
 
@@ -699,11 +612,9 @@ impl Ui {
             Page::Tool(Tool::Notes) => self.hz = NOTES[self.note_index],
             Page::Tool(Tool::Waveform) => self.page = Page::TuneWave,
             Page::Tool(Tool::Music) => unreachable!(),
-            #[cfg(feature = "usb-menu")]
             Page::Tool(Tool::Usb) | Page::UsbStatus => unreachable!(),
-            #[cfg(any(feature = "bench-test", test))]
             Page::Tool(Tool::Bench) => self.page = self.tool_list(),
-            Page::Tool(Tool::Screen | Tool::Noise | Tool::Sweep | Tool::Stereo) => {
+            Page::Tool(Tool::Noise | Tool::Sweep | Tool::Stereo) => {
                 self.page = self.tool_list();
             }
             _ => unreachable!(),
@@ -721,7 +632,6 @@ impl Ui {
         }
     }
 
-    #[cfg(any(feature = "bench-test", test))]
     /// Update the focused Bench Test page from the host's playback clock.
     /// Report zero when output starts and 30,000 ms when it finishes naturally.
     pub fn set_bench_elapsed(&mut self, elapsed_ms: u32) {
@@ -734,19 +644,13 @@ impl Ui {
         }
     }
 
-    #[cfg(any(feature = "bench-test", test))]
     /// Return the Bench Test page to ready after cancellation or output failure.
     pub fn clear_bench_elapsed(&mut self) {
         self.bench_elapsed = None;
     }
 
     fn bench_running(&self) -> bool {
-        #[cfg(any(feature = "bench-test", test))]
-        {
-            self.bench_elapsed.is_some_and(|ms| ms < BENCH_DURATION_MS)
-        }
-        #[cfg(not(any(feature = "bench-test", test)))]
-        false
+        self.bench_elapsed.is_some_and(|ms| ms < BENCH_DURATION_MS)
     }
 
     /// Time until the next visible change, or None when waiting for input.

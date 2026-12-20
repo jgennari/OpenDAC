@@ -5,7 +5,8 @@ usage() {
     cat <<'USAGE'
 Usage: scripts/nano-smoke.sh [static-build-directory [menu-image menu-image ...]]
        scripts/nano-smoke.sh static-build-directory --release v1.2.3
-Defaults: target/web and the existing menu152, menu96 and menu64 ELF builds.
+Defaults: target/web and the linked Virtual Nano player ELF.
+Pass saved firmware images explicitly to exercise historical imports.
 Release mode uses the site's staged firmware assets and needs no local ELF builds.
 Requires Node.js and the Playwright cache initialized by scripts/web-smoke.sh.
 Set WEB_SMOKE_CHROME to use a specific Chrome/Chromium executable.
@@ -23,18 +24,13 @@ if [ "$#" -gt 0 ]; then
     shift
 fi
 if [ "$#" -eq 0 ]; then
-    set -- "$root/target/live-player-verify/thumbv7m-none-eabi/release/menu" \
-        "$root/target/live-flac-verify/thumbv7m-none-eabi/release/menu" \
-        "$root/target/live-menu-verify/thumbv7m-none-eabi/release/menu"
+    set -- "$root/target/live-player-verify/thumbv7m-none-eabi/release/menu"
 fi
 if [ "${1:-}" = --release ]; then
     if [ "$#" -ne 2 ] || [ -z "$2" ]; then
         usage >&2
         exit 2
     fi
-elif [ "$#" -lt 2 ]; then
-    usage >&2
-    exit 2
 fi
 if [ ! -f "$build/index.html" ]; then
     printf 'Nano smoke: missing %s/index.html. Supply a built site.\n' "$build" >&2

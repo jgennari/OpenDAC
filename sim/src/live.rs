@@ -38,21 +38,6 @@ pub(crate) fn diagnostics(loader: bool) -> Result<(), String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn wake() -> Result<(), Box<dyn std::error::Error>> {
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-    {
-        let [ack, power, pcm, class_h, hp, slot] = worker::wake()?;
-        println!(
-            r#"{{"low_ack":{},"power":{power},"pcm":{pcm},"class_h":{class_h},"hp":{hp},"slot_b":{slot}}}"#,
-            ack == 1
-        );
-        Ok(())
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-    Err("OpenDAC Live wake observations are available on macOS, Windows, and Linux".into())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn health() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     {
@@ -92,78 +77,6 @@ pub(crate) fn dma_snapshot() -> Result<(), Box<dyn std::error::Error>> {
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     Err("OpenDAC Live DMA snapshots are available on macOS, Windows, and Linux".into())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn muted_check(stop: bool) -> Result<(), Box<dyn std::error::Error>> {
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-    {
-        use std::io::Write;
-
-        let json = protocol::muted::json(worker::muted_check(stop)?);
-        writeln!(std::io::stdout().lock(), "{json}")?;
-        Ok(())
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-    {
-        let _ = stop;
-        Err("OpenDAC Live muted commands are available on macOS, Windows, and Linux".into())
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-#[derive(Clone, Copy)]
-pub(crate) enum HardwareTest {
-    Rail,
-    Amp,
-    Tone,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl HardwareTest {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Rail => "rail",
-            Self::Amp => "amp",
-            Self::Tone => "tone",
-        }
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn hardware_test(
-    test: HardwareTest,
-    once: bool,
-) -> Result<(), Box<dyn std::error::Error>> {
-    use std::io::Write;
-
-    const NO_STATUS: &str = r#"{"state":null,"error":null}"#;
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-    match worker::hardware_test(test, once) {
-        Ok(status) => {
-            writeln!(std::io::stdout().lock(), "{}", status.json())?;
-            Ok(())
-        }
-        Err(failure) => {
-            let json = failure.status.map(protocol::hardware_test::Status::json);
-            writeln!(
-                std::io::stdout().lock(),
-                "{}",
-                json.as_deref().unwrap_or(NO_STATUS)
-            )?;
-            Err(failure.message.into())
-        }
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-    {
-        let _ = once;
-        writeln!(std::io::stdout().lock(), "{NO_STATUS}")?;
-        Err(format!(
-            "OpenDAC Live {} commands are available on macOS, Windows, and Linux",
-            test.name()
-        )
-        .into())
-    }
 }
 
 /// Native discovery is only polled by the interactive shell. On web this checks for a chooser.

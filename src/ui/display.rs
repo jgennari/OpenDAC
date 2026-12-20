@@ -1,10 +1,6 @@
-#[cfg(not(feature = "usb-menu"))]
-use super::TIMEOUTS;
 use super::{Directory, NOTES, Page, Tool, Transport, Ui, nearest_note};
-#[cfg(feature = "usb-menu")]
 use super::{HomeItem, SETTINGS, UsbMode, UsbStatus};
 use crate::signal::Signal;
-#[cfg(any(feature = "bench-test", test))]
 use crate::signal::{BENCH_DURATION_MS, bench_stage_label};
 
 const WIDTH: usize = 128;
@@ -355,38 +351,20 @@ pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
 
     let tool = ui.tool();
     match ui.page {
-        #[cfg(not(feature = "usb-menu"))]
-        Page::Home => tool_card(frame, ui),
-        #[cfg(feature = "usb-menu")]
         Page::Home => home(frame, ui),
-        #[cfg(feature = "usb-menu")]
         Page::Tools => tool_card(frame, ui),
-        #[cfg(feature = "usb-menu")]
         Page::Settings | Page::EditSetting => settings(frame, ui),
-        #[cfg(feature = "usb-menu")]
         Page::Tool(Tool::Usb) | Page::UsbStatus => usb(frame, ui),
         Page::Tool(Tool::Notes) => {
             header(frame, b"NOTES");
             notes(frame, ui);
             active_tone(frame, ui.hz, true);
         }
-        #[cfg(not(feature = "usb-menu"))]
-        Page::Tool(Tool::Screen) => {
-            header(frame, b"TIMEOUT");
-            timeout(frame, ui);
-        }
         Page::Tool(Tool::Tone) | Page::TuneWave => {
             header(frame, ui.choice().map_or(tool.title(), |(name, _)| name));
             tone(frame, ui);
         }
-        #[cfg(any(feature = "bench-test", test))]
         Page::Tool(Tool::Bench) => bench(frame, ui),
-        // Only the full board menu can open a standalone Library session.
-        #[cfg(any(
-            not(target_os = "none"),
-            not(feature = "board-menu-render"),
-            feature = "standalone-library"
-        ))]
         Page::Tool(Tool::Music) if ui.music.standalone.is_some() => music(frame, ui, ""),
         Page::Tool(Tool::Music) if ui.nano => {
             header(frame, Tool::Music.title());
@@ -397,11 +375,9 @@ pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
             header(frame, Tool::Music.title());
             frame.text(MARGIN, 12, b"NO LIBRARY", 1, true);
         }
-        #[cfg(feature = "usb-menu")]
         Page::Tool(Tool::Screen) => unreachable!(),
         Page::Tool(_) => {
             let title = tool.title();
-            #[cfg(feature = "usb-menu")]
             let title = if tool == Tool::Stereo {
                 b"STEREO"
             } else {
@@ -411,7 +387,6 @@ pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
             details(frame, ui);
             let (name, _) = ui.choice().unwrap();
             frame.text(MARGIN, 10, name, 2, true);
-            #[cfg(feature = "usb-menu")]
             menu_dots(frame, ui.options().len(), ui.choices[tool as usize]);
             footer(
                 frame,
@@ -432,7 +407,6 @@ pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
     }
 }
 
-#[cfg(any(feature = "bench-test", test))]
 fn bench(frame: &mut Framebuffer, ui: &Ui) {
     header(frame, b"BENCH TEST");
     let Some(elapsed) = ui.bench_elapsed else {
@@ -482,20 +456,12 @@ fn active_tone(frame: &mut Framebuffer, hz: u32, with_label: bool) {
 fn details(frame: &mut Framebuffer, ui: &Ui) {
     match ui.tool() {
         Tool::Noise => frame.right_text(0, b"2 SEC"),
-        Tool::Sweep => frame.right_text(
-            0,
-            if cfg!(feature = "usb-menu") {
-                b"20-20K 10S"
-            } else {
-                b"20 TO 20K 10S"
-            },
-        ),
+        Tool::Sweep => frame.right_text(0, b"20-20K 10S"),
         Tool::Stereo => frame.right_text(0, b"1K 2S"),
         _ => active_tone(frame, ui.hz, false),
     }
 }
 
-#[cfg(feature = "usb-menu")]
 fn home(frame: &mut Framebuffer, ui: &Ui) {
     header(frame, b"OPENDAC");
     menu_dots(frame, ui.home_len(), ui.home_index);
@@ -520,7 +486,6 @@ fn home(frame: &mut Framebuffer, ui: &Ui) {
     card_labels(frame, title, subtitle);
 }
 
-#[cfg(feature = "usb-menu")]
 fn settings(frame: &mut Framebuffer, ui: &Ui) {
     let (title, values) = SETTINGS[ui.setting];
     if ui.page == Page::Settings {
@@ -550,16 +515,8 @@ fn player_subtitle(ui: &Ui) -> &'static [u8] {
 }
 
 fn tool_card(frame: &mut Framebuffer, ui: &Ui) {
-    #[cfg(feature = "usb-menu")]
-    {
-        header(frame, b"TOOLS");
-        menu_dots(frame, Ui::TOOLS_LEN, ui.tools_index);
-    }
-    #[cfg(not(feature = "usb-menu"))]
-    {
-        header(frame, b"OPENDAC");
-        menu_dots(frame, ui.home_len(), ui.home_index);
-    }
+    header(frame, b"TOOLS");
+    menu_dots(frame, Ui::TOOLS_LEN, ui.tools_index);
 
     let tool = ui.tool();
     let subtitle: &[u8] = match tool {
@@ -575,7 +532,6 @@ fn tool_card(frame: &mut Framebuffer, ui: &Ui) {
             frame.icon(2, 13, 16, signal_icon(ui.signal()));
             ui.choice().unwrap().0
         }
-        #[cfg(any(feature = "bench-test", test))]
         Tool::Bench => {
             frame.icon(2, 13, 16, &WAVE);
             b"30 SEC SIGNAL TEST"
@@ -588,7 +544,6 @@ fn tool_card(frame: &mut Framebuffer, ui: &Ui) {
             frame.icon(3, 13, 14, &SCREEN);
             b"OLED SETTINGS"
         }
-        #[cfg(feature = "usb-menu")]
         Tool::Usb => {
             usb_icon(frame);
             b"SELECT USB MODE"
@@ -596,10 +551,8 @@ fn tool_card(frame: &mut Framebuffer, ui: &Ui) {
     };
 
     match tool {
-        #[cfg(any(feature = "bench-test", test))]
         Tool::Bench => (),
         Tool::Music | Tool::Screen => (),
-        #[cfg(feature = "usb-menu")]
         Tool::Usb => (),
         Tool::Noise | Tool::Sweep | Tool::Stereo => frame.right_text(
             0,
@@ -621,7 +574,6 @@ fn card_labels(frame: &mut Framebuffer, title: &[u8], subtitle: &[u8]) {
     frame.icon(RIGHT - 4, 14, 4, &CHEVRON);
 }
 
-#[cfg(feature = "usb-menu")]
 fn usb(frame: &mut Framebuffer, ui: &Ui) {
     let (mode, subtitle): (UsbMode, &[u8]) = if ui.page == Page::UsbStatus {
         (
@@ -661,7 +613,6 @@ fn usb(frame: &mut Framebuffer, ui: &Ui) {
     frame.text(25, 24, subtitle, 1, true);
 }
 
-#[cfg(feature = "usb-menu")]
 fn usb_icon(frame: &mut Framebuffer) {
     frame.icon(
         4,
@@ -674,10 +625,7 @@ fn usb_icon(frame: &mut Framebuffer) {
 }
 
 fn menu_dots(frame: &mut Framebuffer, count: usize, selected: usize) {
-    #[cfg(feature = "usb-menu")]
     dots(frame, count, selected, 54, 4);
-    #[cfg(not(feature = "usb-menu"))]
-    dots(frame, count, selected, 47, 4);
 }
 
 fn dots(frame: &mut Framebuffer, count: usize, selected: usize, x: usize, y: usize) {
@@ -1132,19 +1080,6 @@ fn notes(frame: &mut Framebuffer, ui: &Ui) {
     } else {
         footer(frame, b"CLICK SET");
     }
-}
-
-#[cfg(not(feature = "usb-menu"))]
-fn timeout(frame: &mut Framebuffer, ui: &Ui) {
-    let seconds = TIMEOUTS[ui.timeout_index] / 1_000;
-    if seconds == 0 {
-        frame.text(MARGIN, 10, b"ALWAYS ON", 2, true);
-    } else {
-        let mut buffer = [0; 5];
-        let end = frame.text(MARGIN, 10, decimal(seconds, &mut buffer), 2, true);
-        frame.text(end + 2, 16, b"SEC", 1, true);
-    }
-    frame.text(MARGIN, FOOTER_Y, b"CLICK DONE", 1, true);
 }
 
 fn footer(frame: &mut Framebuffer, hint: &[u8]) {

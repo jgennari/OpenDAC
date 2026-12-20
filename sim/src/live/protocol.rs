@@ -7,9 +7,6 @@ use echolab::live::{
 use echolab::ui::{Event, Framebuffer};
 use std::{fmt::Write, time::Duration};
 
-pub(in crate::live) mod hardware_test;
-pub(in crate::live) mod muted;
-
 use echolab::live::diagnostic::{self, Diagnostics};
 
 const DIAGNOSTIC_STATUS_REPLY: u8 = 0x84;
@@ -134,27 +131,7 @@ impl<T: Transport> Session<T> {
         self.exchange_report(|seq| request(seq, command), reply)
     }
 
-    pub(super) fn wake(&mut self) -> Result<[u8; 6], &'static str> {
-        self.exchange_report(
-            |seq| {
-                let mut req = [0; 64];
-                let [lo, hi] = seq.to_le_bytes();
-                req[..4].copy_from_slice(&[1, 7, lo, hi]);
-                req
-            },
-            |report, seq| {
-                let [lo, hi] = seq.to_le_bytes();
-                if report[..5] != [1, 0x87, lo, hi, 1]
-                    || report[5] > 1
-                    || report[11..].iter().any(|&v| v != 0)
-                {
-                    return None;
-                }
-                report[5..11].try_into().ok()
-            },
-        )
-    }
-
+    /// Read the boot proof from a saved image in the pinned deployment chain.
     pub(super) fn size(&mut self) -> Result<SizeReport, &'static str> {
         self.exchange_report(
             |seq| {
@@ -180,6 +157,7 @@ impl<T: Transport> Session<T> {
         )
     }
 
+    /// Read the DMA monitor in the pinned deployment chain.
     pub(super) fn dma_snapshot(&mut self) -> Result<DmaSnapshot, &'static str> {
         let mut pages = [[0; 13]; 3];
         for (page, words) in (0u8..3).zip(&mut pages) {
@@ -215,21 +193,12 @@ impl<T: Transport> Session<T> {
         encode: impl FnOnce(u16) -> Report,
         decode: impl Fn(&Report, u16) -> Option<R>,
     ) -> Result<R, &'static str> {
-        self.exchange_report_with_reads(encode, decode, REPLY_ATTEMPTS)
-    }
-
-    fn exchange_report_with_reads<R>(
-        &mut self,
-        encode: impl FnOnce(u16) -> Report,
-        decode: impl Fn(&Report, u16) -> Option<R>,
-        read_attempts: usize,
-    ) -> Result<R, &'static str> {
         let sequence = self.next_sequence;
         self.next_sequence = sequence.wrapping_add(1);
         self.transport.set_report(&encode(sequence))?;
         // The firmware may still be preparing its reply when the first GET arrives.
         // Retrying only GET ensures an input with an uncertain outcome is never replayed.
-        for attempt in 0..read_attempts {
+        for attempt in 0..REPLY_ATTEMPTS {
             if attempt != 0 {
                 std::thread::sleep(REPLY_DELAY);
             }

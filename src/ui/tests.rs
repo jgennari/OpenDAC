@@ -2,19 +2,13 @@ use super::*;
 use Event::*;
 
 fn focus_tool(ui: &mut Ui, position: i32) {
-    #[cfg(feature = "usb-menu")]
-    {
-        ui.input(Rotate(1));
-        ui.input(Select);
-        ui.input(Rotate(position - 1));
+    for event in [Rotate(1), Select, Rotate(position - 1)] {
+        ui.input(event);
     }
-    #[cfg(not(feature = "usb-menu"))]
-    ui.input(Rotate(position));
 }
 
 fn focus_timeout(ui: &mut Ui) {
     ui.input(Rotate(-1));
-    #[cfg(feature = "usb-menu")]
     ui.input(Select);
 }
 
@@ -25,21 +19,6 @@ fn commit_timeout(ui: &mut Ui) {
     }
 }
 
-fn settings_list() -> Page {
-    #[cfg(feature = "usb-menu")]
-    return Page::Settings;
-    #[cfg(not(feature = "usb-menu"))]
-    Page::Home
-}
-
-fn timeout_page() -> Page {
-    #[cfg(feature = "usb-menu")]
-    return Page::EditSetting;
-    #[cfg(not(feature = "usb-menu"))]
-    Page::Tool(Tool::Screen)
-}
-
-#[cfg(feature = "usb-menu")]
 #[test]
 fn usb_modes_change_on_select_and_back_restores_live_control() {
     let mut ui = Ui::nano();
@@ -93,11 +72,10 @@ fn usb_modes_change_on_select_and_back_restores_live_control() {
     assert_eq!(ui.page, Page::Tool(Tool::Usb));
 }
 
-#[cfg(not(feature = "usb-menu"))]
 #[test]
-fn home_starts_at_music_and_rocker_follows_the_shared_tool_order() {
+fn home_starts_at_player_and_rocker_follows_the_shared_tool_order() {
     let mut expected = Framebuffer::default();
-    expected.text(25, 13, b"MUSIC", 1, true);
+    expected.text(25, 13, b"PLAYER", 1, true);
     expected.text(25, 24, b"SD OFFLINE", 1, true);
     let mut nano = Ui::nano();
     let mut frame = Framebuffer::default();
@@ -109,26 +87,31 @@ fn home_starts_at_music_and_rocker_follows_the_shared_tool_order() {
     }
 
     let mut simulator = Ui::default();
-    for tool in [
-        Tool::Music,
-        Tool::Tone,
-        Tool::Notes,
-        Tool::Waveform,
-        Tool::Noise,
-        Tool::Sweep,
-        Tool::Stereo,
-        Tool::Bench,
-        Tool::Screen,
-        Tool::Music,
-    ] {
-        for ui in [&nano, &simulator] {
-            assert_eq!((ui.page, ui.tool(), ui.hz()), (Page::Home, tool, 440));
+    for ui in [&mut nano, &mut simulator] {
+        for item in [HomeItem::Player, HomeItem::Tools, HomeItem::Settings] {
+            assert_eq!((ui.page, ui.home_item(), ui.hz()), (Page::Home, item, 440));
+            assert_eq!(ui.nano_input(Next), None);
         }
-        assert_eq!(nano.nano_input(Next), None);
-        simulator.input(simulator.rocker_event(Next));
+        assert_eq!(ui.home_item(), HomeItem::Player);
+
+        ui.nano_input(Next);
+        ui.nano_input(Select);
+        for tool in [
+            Tool::Tone,
+            Tool::Notes,
+            Tool::Waveform,
+            Tool::Noise,
+            Tool::Sweep,
+            Tool::Stereo,
+            Tool::Bench,
+        ] {
+            assert_eq!((ui.page, ui.tool(), ui.hz()), (Page::Tools, tool, 440));
+            assert_eq!(ui.nano_input(Next), None);
+        }
+        assert_eq!(ui.tool(), Tool::Tone);
+        assert_eq!(ui.nano_input(Previous), None);
+        assert_eq!(ui.tool(), Tool::Bench);
     }
-    assert_eq!(nano.nano_input(Previous), None);
-    assert_eq!(nano.tool(), Tool::Music);
 }
 
 #[test]
@@ -184,7 +167,7 @@ fn nano_play_returns_the_selected_signal_from_home_and_the_tool() {
                     _ => 2,
                 }
         );
-        if initial == BenchTest || !cfg!(feature = "usb-menu") {
+        if initial == BenchTest {
             ui.nano_input(Back);
         }
         for event in [Select, Rotate(change)] {
@@ -212,7 +195,7 @@ fn screen_timeout_has_no_tone_readout_or_signal_requests() {
     for mut ui in [Ui::nano(), Ui::default()] {
         focus_timeout(&mut ui);
         assert_eq!(ui.tool(), Tool::Screen);
-        for page in [settings_list(), timeout_page()] {
+        for page in [Page::Settings, Page::EditSetting] {
             assert_eq!(ui.page, page);
             let mut before = Framebuffer::default();
             ui.render(&mut before);
@@ -221,7 +204,7 @@ fn screen_timeout_has_no_tone_readout_or_signal_requests() {
                     assert!(!before.pixel(x, y));
                 }
             }
-            if page == timeout_page() {
+            if page == Page::EditSetting {
                 for y in 25..32 {
                     for x in 88..128 {
                         assert!(!before.pixel(x, y));
@@ -249,12 +232,7 @@ fn screen_timeout_has_no_tone_readout_or_signal_requests() {
 fn first_nano_play_after_timeout_only_wakes_the_screen() {
     let mut ui = Ui::nano();
     commit_timeout(&mut ui);
-    #[cfg(feature = "usb-menu")]
     for event in [Back, Rotate(-1), Select, Select] {
-        ui.input(event);
-    }
-    #[cfg(not(feature = "usb-menu"))]
-    for event in [Rotate(2), Select] {
         ui.input(event);
     }
     assert_eq!(ui.page, Page::Tool(Tool::Tone));
@@ -265,28 +243,29 @@ fn first_nano_play_after_timeout_only_wakes_the_screen() {
     assert_eq!(ui.nano_input(Play), Some(Signal::Sine(440)));
 }
 
-#[cfg(not(feature = "usb-menu"))]
 #[test]
-fn home_wraps_and_back_preserves_the_focused_tool() {
+fn menus_wrap_and_back_preserves_the_focused_tool() {
     let mut ui = Ui::default();
     ui.input(Rotate(-1));
     ui.input(Select);
-    assert_eq!(ui.page, Page::Tool(Tool::Screen));
+    assert_eq!(ui.page, Page::Settings);
     ui.input(Back);
-    assert_eq!(ui.page, Page::Home);
+    assert_eq!((ui.page, ui.home_item()), (Page::Home, HomeItem::Settings));
 
-    ui.input(Rotate(2));
-    ui.input(Select);
-    assert_eq!(ui.page, Page::Tool(Tool::Tone));
+    for event in [Rotate(-1), Select, Rotate(1), Select] {
+        ui.input(event);
+    }
+    assert_eq!(ui.page, Page::Tool(Tool::Notes));
     ui.input(Back);
+    assert_eq!((ui.page, ui.tool()), (Page::Tools, Tool::Notes));
     ui.input(Select);
-    assert_eq!(ui.page, Page::Tool(Tool::Tone));
+    assert_eq!(ui.page, Page::Tool(Tool::Notes));
 
     ui.input(Back);
-    let steps = i32::MAX - i32::MAX % Tool::ALL.len() as i32 - 2;
+    let len = Ui::TOOLS_LEN as i32;
+    let steps = i32::MAX - i32::MAX % len - 2;
     ui.input(Rotate(steps));
-    ui.input(Select);
-    assert_eq!(ui.page, Page::Tool(Tool::Screen));
+    assert_eq!(ui.tool(), Tool::Bench);
 }
 
 #[test]
@@ -424,7 +403,7 @@ fn timeout_blanks_the_frame_and_first_button_only_wakes_it() {
     assert_ne!(frame, Framebuffer::default());
 
     commit_timeout(&mut ui);
-    assert_eq!(ui.page, settings_list());
+    assert_eq!(ui.page, Page::Settings);
     ui.tick(14_999);
     ui.render(&mut frame);
     let home = frame.clone();
@@ -573,7 +552,6 @@ fn playback_and_export_are_independent_and_wake_only_when_asleep() {
     ui.input(Next);
     assert_eq!(ui.take_play(), None);
     assert_eq!(ui.take_export(), Some(Signal::Sine(440)));
-    #[cfg(feature = "usb-menu")]
     for event in [
         Back,
         Rotate(1),
@@ -585,10 +563,6 @@ fn playback_and_export_are_independent_and_wake_only_when_asleep() {
         Rotate(-1),
         Select,
     ] {
-        ui.input(event);
-    }
-    #[cfg(not(feature = "usb-menu"))]
-    for event in [Rotate(-2), Select, Rotate(1), Select, Rotate(2)] {
         ui.input(event);
     }
     for event in [Play, Export] {
@@ -776,7 +750,6 @@ fn bench_play_opens_the_tool_and_reports_stage_progress_and_completion() {
 fn bench_progress_keeps_the_screen_awake_until_completion_or_stop() {
     let mut ui = Ui::default();
     commit_timeout(&mut ui);
-    #[cfg(feature = "usb-menu")]
     for event in [Back, Rotate(-1), Select] {
         ui.input(event);
     }
@@ -860,7 +833,6 @@ fn opt_in_uses_home_and_preserves_library_state_and_signal_tools() {
         focus_tool(&mut ui, 1);
         ui.input(Play);
         assert_eq!(ui.take_play(), Some(Signal::Sine(440)));
-        #[cfg(feature = "usb-menu")]
         ui.input(Back);
         ui.input(ui.rocker_event(Previous));
         ui.enable_music();
@@ -1283,7 +1255,7 @@ fn nano_folders_uses_an_sd_picker_and_retries_from_it() {
     ui.input(Select);
     let mut frame = Framebuffer::default();
     ui.render(&mut frame);
-    let dots = if cfg!(feature = "usb-menu") { 54 } else { 47 };
+    let dots = 54;
     assert!(frame.pixel(dots, 2));
     assert!(!frame.pixel(dots + 4, 2));
     assert!(frame.pixel(dots + 4, 4));
@@ -1321,7 +1293,6 @@ fn standalone_stop_uses_the_current_track_position_in_the_visible_list() {
     assert_eq!(ui.music_index(), 3);
 }
 
-#[cfg(feature = "usb-menu")]
 fn assert_dots(ui: &Ui, count: usize, selected: usize) {
     let mut frame = Framebuffer::default();
     ui.render(&mut frame);
@@ -1335,7 +1306,6 @@ fn assert_dots(ui: &Ui, count: usize, selected: usize) {
     }
 }
 
-#[cfg(feature = "usb-menu")]
 #[test]
 fn grouped_home_tools_and_finite_choices_have_local_dots() {
     let mut ui = Ui::nano();
@@ -1397,7 +1367,6 @@ fn grouped_home_tools_and_finite_choices_have_local_dots() {
     assert_eq!(ui.tool(), Tool::Bench);
 }
 
-#[cfg(feature = "usb-menu")]
 #[test]
 fn settings_preview_values_commit_on_click_and_cancel_on_back() {
     let mut ui = Ui::nano();
@@ -1436,7 +1405,6 @@ fn settings_preview_values_commit_on_click_and_cancel_on_back() {
     assert_eq!(ui.music_volume(), 15);
 }
 
-#[cfg(feature = "usb-menu")]
 #[test]
 fn auto_advance_off_stops_at_natural_eof_from_playback_and_browser() {
     for browse in [false, true] {
@@ -1477,7 +1445,6 @@ fn auto_advance_off_stops_at_natural_eof_from_playback_and_browser() {
     }
 }
 
-#[cfg(feature = "usb-menu")]
 #[test]
 fn player_volume_limit_clamps_turns_and_discards_gain_above_the_cap() {
     let mut ui = standalone_folder();

@@ -1,18 +1,12 @@
 """Verify the Live menu's one-shot supply-only rail proof offline in Unicorn."""
 
-import argparse
 from bisect import bisect_left
-from pathlib import Path
 import struct
-import subprocess
-
-from elftools.common.exceptions import ELFError
 
 from id_verify import IdCodec, waveform
-from live_rx_verify import AUDIO_MMIO, DAC_ID, RxBoard, StreamingRxRegisters
-from live_sustain_verify import COMPLETE, FAILED, IDLE, QUEUED, SustainedRxRegisters
-from live_verify import Live, PAGE, TOP, load_image, reference
-from rx_cases import cases
+from live_rx_verify import AUDIO_MMIO, RxBoard, StreamingRxRegisters
+from live_sustain_verify import SustainedRxRegisters
+from live_verify import PAGE
 from tx_verify import I2S
 from wake_verify import (
     CODEC_DATA, CODEC_DIR, CODEC_INPUT, CODEC_MUX, CODEC_REGS, GUARDS,
@@ -20,8 +14,7 @@ from wake_verify import (
     UC_ARM_REG_PC, UC_ARM_REG_PRIMASK, UC_MEM_READ, check,
 )
 
-STATUS, START = range(2)
-TOKEN = b"EchoLab Rail"
+
 POWER_REGISTER, PDN_HP = 0x020000, 0x10
 
 
@@ -52,7 +45,6 @@ TRANSCRIPT = (
 MODE_VERIFIED = 18
 PRE_RISE = 25
 FAULT_TRANSCRIPT = TRANSCRIPT[:PRE_RISE]
-FAULT_ERROR = 8
 
 
 class RailRegisters(SustainedRxRegisters):
@@ -217,86 +209,9 @@ class RailBoard(RxBoard):
         super().access(cpu, kind, address, size, value, user)
 
 
-def rail(live, command, *, payload=b"", reply_opcode=0x88):
-    result = live.exchange(0x08, reply_opcode, bytes((command,)) + payload)
-    if reply_opcode == 0xFF:
-        check(not any(result), f"invalid Error payload: {result.hex()}")
-        return None
-    state, error = result[:2]
-    check(not any(result[2:]), f"invalid rail reply padding: {result.hex()}")
-    return state, error
-
-
 def quiet(board, description):
     # Allow more than the queued Start delay. RxBoard's post-boot MMIO
     # checks reject a rail run whenever no transcript is armed.
     target = board.ticks + 510
     board.wait(lambda: board.ticks >= target, description)
     check(not board.reset_writes, "rail request initiated a reset")
-
-
-def boot(image, rx_host, *, read_status=rail, watermark=False):
-    status, transactions, result, fault = next(case[1:] for case in cases() if case[0] == "no flags")
-    board = RailBoard(image, status, transactions, fault)
-    if watermark:
-        board.cpu.mem_write(TOP - PAGE, b"\xa5" * PAGE)
-    board.wait(lambda: board.menu_started, "100 ms RX proof before menu startup",
-               steps=1, instructions=16_000_000)
-    board.enumerate()
-    board.wait(lambda: board.panel.acks_read == 1, "OLED startup")
-    live = Live(board, dac_id=DAC_ID)
-    revision = live.frame(False, reference(rx_host, *map(str, (status, *result))))
-    live.diagnostics(False, revision, 0)
-    check(read_status(live, STATUS) == (IDLE, 0), "one-shot proof was not idle at boot")
-    return live, revision
-
-
-def run_rail(live, *, fault=False):
-    board = live.board
-    model = RailRegisters(board.rx, fault)
-    model.install_transcript(FAULT_TRANSCRIPT if fault else TRANSCRIPT)
-    board.pending_rail = model
-    check(rail(live, START, payload=TOKEN) == (QUEUED, 0), "Start did not queue the rail proof")
-    board.wait(lambda: model.done, "rail GPIO and codec cleanup", steps=3000, instructions=8192)
-    expected = (FAILED, FAULT_ERROR) if fault else (COMPLETE, 0)
-    check(rail(live, STATUS) == expected, f"rail proof did not reach terminal result {expected}")
-    return expected
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("elf", type=Path, help="thumbv7m-none-eabi menu ELF")
-    parser.add_argument("host", type=Path, help="native menu renderer")
-    parser.add_argument("rx_host", type=Path, help="native hello --features rxproof renderer")
-    args = parser.parse_args()
-    image = load_image(args.elf)
-    live, revision = boot(image, args.rx_host)
-    print("Startup: verified the 100 ms PCM proof, Live framebuffer and idle rail status", flush=True)
-
-    rail(live, START, payload=b"EchoLab RaiL", reply_opcode=0xFF)
-    rail(live, START, payload=TOKEN + b"\x01", reply_opcode=0xFF)
-    quiet(live.board, "invalid rail Start grace period")
-    check(rail(live, STATUS) == (IDLE, 0), "invalid Start changed rail state")
-    print("Start validation: rejected a wrong token and nonzero padding", flush=True)
-
-    result = run_rail(live)
-    check(rail(live, START, payload=TOKEN) == result, "duplicate Start changed rail state")
-    quiet(live.board, "duplicate rail Start grace period")
-    check(rail(live, STATUS) == result, "duplicate Start requeued the rail proof")
-    live.input(b"\x01" + struct.pack("<i", 1))
-    notes = live.frame(False, reference(args.host, "right"), after=revision)
-    live.diagnostics(False, notes, 1)
-    print("Success: verified mode guard, pin timing, powered-down HP, zero TX, cleanup and duplicate rejection",
-          flush=True)
-
-    live, revision = boot(image, args.rx_host)
-    run_rail(live, fault=True)
-    live.diagnostics(False, revision, 0)
-    print("Post-rise failure: verified powered-down HP, zero TX and both pins low after cleanup", flush=True)
-
-
-if __name__ == "__main__":
-    try:
-        main()
-    except (ELFError, OSError, ValueError, subprocess.CalledProcessError) as error:
-        raise SystemExit(f"verification failed: {error}") from error

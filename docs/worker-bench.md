@@ -4,10 +4,12 @@ The linked Thumb-2 image runs the board's `decode_core::Worker::poll` and `Nativ
 
 ## Run offline
 
+Use a saved worker ELF from the original experiment. The standalone worker is a retired build target.
+
 From the repository root, use the local `thumbv7m-none-eabi` Rust target, the `flac` CLI and Python with Unicorn and pyelftools. The defaults use the original `target/hires/88200.flac` and `target/hires/96000.flac`.
 
 ```sh
-target/board-venv/bin/python scripts/bench_native_worker.py
+target/board-venv/bin/python scripts/bench_native_worker.py --elf "$saved_worker_elf"
 ```
 
 The script builds the example with `live-flac`, release optimization level 3 and fat LTO. It uses `CARGO_TARGET_DIR=target/exp-worker-bench`, where it leaves `native_worker.map` and `thumbv7m-none-eabi/release/examples/native_worker`. Use `--elf PATH` to rerun without linking, `--blocks N` to change the four-block window length, or `--read-size BYTES` to change the 512-byte maximum read response. You can pass other fixed-block stereo 24-bit FLAC paths as positional arguments.

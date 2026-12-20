@@ -1,7 +1,7 @@
 //! Opt-in Core A scheduler for native FLAC. The caller owns codec isolation,
 //! clock and pad transitions, the worker lifecycle, and the storage scheduler.
 
-#![cfg(any(feature = "live-flac", not(target_arch = "arm")))]
+#![cfg(any(feature = "live-player", not(target_arch = "arm")))]
 
 use crate::{
     codec::native::{Format, pack_pcm24},
@@ -21,7 +21,7 @@ impl Profile {
     pub fn from_stream(info: StreamInfo) -> Option<Self> {
         // STREAMINFO admits stereo PCM16 and PCM24. The existing native
         // images keep FLAC16 on the legacy route for deployment preflight.
-        if !cfg!(feature = "audio-engine") && info.bits_per_sample() != 24 {
+        if !cfg!(feature = "audio-engine-output-irq") && info.bits_per_sample() != 24 {
             return None;
         }
         Format::from_hz(info.rate).map(Self)

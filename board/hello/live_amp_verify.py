@@ -1,20 +1,11 @@
 """Verify the Live menu's one-shot muted headphone power cycle in Unicorn."""
 
-import argparse
-import math
 from bisect import bisect_left
-from pathlib import Path
+import math
 import struct
-import subprocess
-
-from elftools.common.exceptions import ELFError
 
 from id_verify import IdCodec, waveform
-from live_rail_verify import (
-    COMPLETE, FAILED, IDLE, QUEUED, START, STATUS, RailRegisters, boot,
-    TOKEN as RAIL_TOKEN, TRANSCRIPT as RAIL_TRANSCRIPT, quiet,
-)
-from live_verify import PAGE, TOP, load_image, reference
+from live_rail_verify import RailRegisters, TRANSCRIPT as RAIL_TRANSCRIPT
 from load_verify import MUTE as BOOT_MUTE
 from rx_cases import cases
 from rx_verify import ROUTE_REGS, RxRegisters
@@ -24,13 +15,12 @@ from wake_verify import (
     UC_ARM_REG_PC, UC_ARM_REG_PRIMASK, UC_MEM_READ, check,
 )
 
+
 TONE = False
-TOKEN = b"EchoLab Amps"
 POWER_REG, PCM = 0x020000, 0x090003
 IRQ1, IRQ2, MASK1 = 0x0F0000, 0x0F0001, 0x0F0010
 STEP = 256
 ROUTED_MMIO = ROUTE_REGS - {MUTE_MUX}
-AMP_START_FAULT = 40
 RECOVERY_IRQ2 = 0x08
 
 
@@ -259,112 +249,3 @@ class AmpRegisters(RailRegisters):
             return
         check(self.prefill and self.refilled and not any(self.tx_words)
               and len(self.tx_words) % 2 == 0, "AMP TX was not serviced with silent stereo pairs")
-
-
-def request(live, command, payload=b"", *, opcode=None, reply=None, recovery=b""):
-    opcode = opcode if opcode is not None else (10 if TONE else 9)
-    reply = reply if reply is not None else opcode | 0x80
-    response = live.exchange(opcode, reply, bytes((command,)) + payload)
-    if reply == 0xFF:
-        check(not any(response), f"invalid Error payload: {response.hex()}")
-        return None
-    detail = {46: 1, 51: 0x10, 179: 0x10}.get(response[1], 0)
-    expected = bytes((detail,)) + recovery
-    check(response[2:2 + len(expected)] == expected and not any(response[2 + len(expected):]),
-          f"invalid AMP detail, recovery telemetry or padding: {response.hex()}, "
-          f"expected bytes from offset 2: {expected.hex()} followed by zeros")
-    return tuple(response[:2])
-
-
-def run_amp(live, expected, *, fault=False, recovery=b""):
-    board = live.board
-    model = AmpRegisters(board.rx, fault)
-    board.pending_rail = model
-    check(request(live, START, TOKEN) == (QUEUED, 0), "Start did not queue the AMP proof")
-    board.wait(lambda: model.done, "AMP power cycle and cleanup", steps=30000 if TONE else 12000, instructions=8192)
-    result = request(live, STATUS, recovery=recovery)
-    check(result == expected, f"AMP proof returned {result}, expected {expected}")
-    check(request(live, START, TOKEN, recovery=recovery) == expected,
-          "duplicate Start changed AMP state")
-    quiet(board, "duplicate AMP Start grace period")
-    check(request(live, STATUS, recovery=recovery) == expected, "duplicate Start requeued AMP")
-    stack = board.cpu.mem_read(TOP - PAGE, PAGE)
-    touched = len(stack.lstrip(b"\xa5"))
-    check(0 < touched < PAGE, "stack watermark absent or exhausted")
-    print(f"Stack watermark: {touched} of {PAGE} bytes touched in emulation", flush=True)
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("elf", type=Path, help="thumbv7m-none-eabi menu ELF")
-    parser.add_argument("host", type=Path, help="native menu renderer")
-    parser.add_argument("rx_host", type=Path, help="native hello --features rxproof renderer")
-    parser.add_argument("--legacy-timeout", action="store_true",
-                        help="replay the archived 33716eab bench image only")
-    global TONE, TOKEN
-    parser.add_argument("--tone", action="store_true")
-    args = parser.parse_args()
-    TONE = args.tone
-    if TONE:
-        TOKEN = b"EchoLab 18dB"
-    image = load_image(args.elf)
-    if args.legacy_timeout:
-        for fault in ("legacy-timeout", "legacy-late"):
-            live, revision = boot(image, args.rx_host, read_status=request, watermark=True)
-            run_amp(live, (FAILED, 179), fault=fault)
-            live.diagnostics(False, revision, 0)
-            print(f"{fault}: reproduced state 5, error 179, observed 0x10", flush=True)
-        return
-    live, revision = boot(image, args.rx_host, read_status=request, watermark=True)
-    print("Startup: verified the 100 ms PCM proof, Live framebuffer and idle AMP status", flush=True)
-
-    if TONE:
-        request(live, START, b"EchoLab Tone", reply=0xFF)
-        request(live, START, b"EchoLab 2sec", reply=0xFF)
-        request(live, START, b"EchoLab Amps", opcode=9, reply=0xFF)
-        request(live, START, b"EchoLab Amps", reply=0xFF)
-    request(live, STATUS, opcode=6, reply=0xFF)
-    request(live, STATUS, opcode=7, reply=0xFF)
-    request(live, STATUS, opcode=8, reply=0xFF)
-    request(live, START, RAIL_TOKEN, opcode=8, reply=0xFF)
-    request(live, START, b"EchoLab AmpS", reply=0xFF)
-    request(live, START, TOKEN + b"\x01", reply=0xFF)
-    quiet(live.board, "invalid AMP Start grace period")
-    check(request(live, STATUS) == (IDLE, 0), "invalid Start changed AMP state")
-    print("Start validation: rejected op06–08, a wrong token and nonzero padding", flush=True)
-
-    run_amp(live, (COMPLETE, 0))
-    live.input(b"\x01" + struct.pack("<i", 1))
-    notes = live.frame(False, reference(args.host, "right"), after=revision)
-    live.diagnostics(False, notes, 1)
-    print("Success: verified guarded pin, codec and TX ordering, bounded stereo TX, "
-          "PDN_DONE, cleanup and duplicate rejection", flush=True)
-
-    if TONE:
-        live, revision = boot(image, args.rx_host, read_status=request, watermark=True)
-        run_amp(live, (FAILED, AMP_START_FAULT), fault="unmute",
-                recovery=bytes((1, 9, 2, 0x10, 0x11, 0x11, 0xB6, 0xF6, 0, RECOVERY_IRQ2, 0)))
-        print("Failed unmute readback: verified no tone and immediate remute", flush=True)
-
-    # Bytes 8–15: result, IRQ1 count/first/last/OR, B6, F6, cleanup error.
-    for fault, code, fields in (
-        ("irq", AMP_START_FAULT, (9, 2, 0x10, 0x11, 0x11, 0xB6, 0xF6, 0)),
-        ("stale", 46, (9, 2, 0x14, 0x11, 0x15, 0xB6, 0xF6, 0)),
-        ("late", 51, (9, 1, 0x11, 0x11, 0x11, 0xB6, 0xF6, 0)),
-        ("timeout", 51 | 0x80, (2, 101, 0x10, 0x10, 0x10, 0xB6, 0, 26)),
-        ("late-b6-mismatch", 51 | 0x80, (6, 1, 0x11, 0x11, 0x11, 0xA6, 0, 26)),
-    ):
-        live, revision = boot(image, args.rx_host, read_status=request, watermark=True)
-        recovery = bytes((1, *fields, 0 if fault == "timeout" else RECOVERY_IRQ2, 0))
-        run_amp(live, (FAILED, code), fault=fault, recovery=recovery)
-        live.diagnostics(False, revision, 0)
-        print(f"AMP {fault}: verified latched error {code}, recovery telemetry, "
-              "duplicate Start and guarded teardown", flush=True)
-
-
-
-if __name__ == "__main__":
-    try:
-        main()
-    except (ELFError, OSError, ValueError, subprocess.CalledProcessError) as error:
-        raise SystemExit(f"verification failed: {error}") from error

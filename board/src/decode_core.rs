@@ -7,22 +7,15 @@ use core::{
 };
 
 pub mod boot;
-#[cfg(any(feature = "live-flac", not(target_arch = "arm")))]
+#[cfg(any(feature = "live-player", not(target_arch = "arm")))]
 pub mod flac;
 #[cfg(any(
     test,
-    all(target_arch = "arm", target_os = "none", feature = "live-flac")
+    all(target_arch = "arm", target_os = "none", feature = "live-player")
 ))]
 pub mod hardware;
 #[cfg(feature = "live-player")]
 pub mod mp3;
-#[cfg(all(
-    target_arch = "arm",
-    target_os = "none",
-    feature = "live-native",
-    not(feature = "live-native-full")
-))]
-mod timing;
 
 /// Signed stereo PCM, left-justified in each channel.
 pub type Stereo = [i32; 2];
@@ -123,13 +116,6 @@ pub struct Mailbox {
     input_state: AtomicU8,
     input: UnsafeCell<Input>,
     pcm: [PcmSlot; PCM_SLOTS],
-    #[cfg(all(
-        target_arch = "arm",
-        target_os = "none",
-        feature = "live-native",
-        not(feature = "live-native-full")
-    ))]
-    timing: timing::Shared,
 }
 
 // SAFETY: split creates one non-cloneable endpoint per role. Each endpoint
@@ -150,13 +136,6 @@ impl Mailbox {
                 len: 0,
             }),
             pcm: [const { PcmSlot::new() }; PCM_SLOTS],
-            #[cfg(all(
-                target_arch = "arm",
-                target_os = "none",
-                feature = "live-native",
-                not(feature = "live-native-full")
-            ))]
-            timing: timing::Shared::new(),
         }
     }
 
@@ -165,15 +144,6 @@ impl Mailbox {
         *self.stop.get_mut() = false;
         *self.status.get_mut() = Status::Starting as u8;
         *self.input_state.get_mut() = INPUT_FREE;
-        #[cfg(all(
-            target_arch = "arm",
-            target_os = "none",
-            feature = "live-native",
-            not(feature = "live-native-full")
-        ))]
-        {
-            self.timing = timing::Shared::new();
-        }
         for slot in &mut self.pcm {
             *slot.ready.get_mut() = false;
         }
@@ -219,25 +189,6 @@ pub struct Client<'a> {
 impl Client<'_> {
     pub fn status(&self) -> Status {
         self.shared.status()
-    }
-
-    /// CAL elapsed, work and input wait, in 256-cycle units. All values
-    /// wrap modulo 2^32. Keep the previous sample if publication races.
-    pub fn timing(&self) -> Option<[u32; 3]> {
-        #[cfg(all(
-            target_arch = "arm",
-            target_os = "none",
-            feature = "live-native",
-            not(feature = "live-native-full")
-        ))]
-        return self.shared.timing.snapshot();
-        #[cfg(not(all(
-            target_arch = "arm",
-            target_os = "none",
-            feature = "live-native",
-            not(feature = "live-native-full")
-        )))]
-        None
     }
 
     /// Stop consumes no more input or PCM once acknowledged. Keep the arena
@@ -305,33 +256,16 @@ pub struct Worker<'a> {
     terminal: Option<Status>,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum Activity {
-    Work,
-    InputWait,
-    PcmWait,
-    Done,
-}
-
 impl Worker<'_> {
     /// Run one bounded worker poll. Stop is checked even with a full PCM ring
     /// or an outstanding input request. Terminal publication is the worker's
     /// last mailbox access, and EOF may still have queued PCM to drain.
-    pub fn poll(&mut self, decoder: &mut impl Decoder) -> Status {
-        self.poll_observed(decoder, |_| {})
-    }
-
     #[allow(unsafe_code)]
-    fn poll_observed(
-        &mut self,
-        decoder: &mut impl Decoder,
-        mut observe: impl FnMut(Activity),
-    ) -> Status {
+    pub fn poll(&mut self, decoder: &mut impl Decoder) -> Status {
         if let Some(status) = self.terminal {
             return status;
         }
         if self.shared.stop.load(Ordering::Acquire) {
-            observe(Activity::Done);
             return self.finish(Status::Stopped);
         }
         if self.shared.status() == Status::Starting {
@@ -341,11 +275,9 @@ impl Worker<'_> {
         }
         match self.shared.input_state.load(Ordering::Acquire) {
             INPUT_REQUEST => {
-                observe(Activity::InputWait);
                 return Status::Running;
             }
             INPUT_FAULT => {
-                observe(Activity::Done);
                 return self.finish(Status::SourceFault);
             }
             _ => {}
@@ -353,10 +285,8 @@ impl Worker<'_> {
 
         let slot = &self.shared.pcm[self.next_pcm];
         if slot.ready.load(Ordering::Acquire) {
-            observe(Activity::PcmWait);
             return Status::Running;
         }
-        observe(Activity::Work);
         // SAFETY: this producer owns a free slot until it publishes it. The
         // client cannot access free slots, even while an input read is pending.
         let data = unsafe { &mut *slot.data.get() };
@@ -369,7 +299,6 @@ impl Worker<'_> {
                 self.next_pcm = (self.next_pcm + 1) % PCM_SLOTS;
             }
             result => {
-                observe(Activity::Done);
                 let status = match result {
                     Ok(DecodePoll::End) if self.pending.is_none() => Status::End,
                     Err(Fault::Source) => Status::SourceFault,

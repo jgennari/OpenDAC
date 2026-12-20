@@ -2,20 +2,15 @@
 
 from bisect import bisect_left
 import struct
-import subprocess
 
-from unicorn import UC_HOOK_BLOCK
+from ack_verify import CODEC_DATA, CODEC_DIR, CODEC_INPUT, CODEC_MUX, SDA, Codec
+from unicorn.arm_const import UC_ARM_REG_PC
 
-from ack_verify import (
-    CODEC_DATA, CODEC_DIR, CODEC_INPUT, CODEC_MUX, SCL, SDA, Codec, expected_packets,
-)
 from verify import (
-    DATA, DIR, IMAGE, INPUT, LINES, MUX, PAGE, TOP, VTOR, Registers,
-    UC_ARCH_ARM, UC_CPU_ARM_CORTEX_M3, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE,
-    UC_MEM_READ, UC_MODE_MCLASS, UC_MODE_THUMB, UC_PROT_EXEC, UC_PROT_READ,
-    UC_PROT_WRITE, UC_ARM_REG_PC, UC_ARM_REG_PRIMASK, UC_ARM_REG_SP,
-    Uc, UcError, check,
+    DATA, DIR, IMAGE, INPUT, MUX, Registers, UC_MEM_READ,
+    UC_ARM_REG_PRIMASK, VTOR, check,
 )
+
 
 MUTE_DATA, MUTE_DIR, MUTE_INPUT = 0x40170000, 0x40170004, 0x40170050
 MUTE_MUX, POWER_MUX, CLOCK = 0x50010020, 0x50010040, 0x401800A4
@@ -194,84 +189,3 @@ class WakeRegisters(Registers):
             cpu.mem_write(address, struct.pack("<I", self.read(address)))
         else:
             self.write(address, value)
-
-
-def emulate(image, frame, io, *, instruction_budget=8_000_000):
-    program, reset, idle, _ = image
-    cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
-    cpu.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M3)
-    cpu.mem_map(IMAGE, (len(program) + PAGE - 1) // PAGE * PAGE, UC_PROT_READ | UC_PROT_EXEC)
-    cpu.mem_write(IMAGE, program)
-    cpu.mem_map(TOP - PAGE, PAGE, UC_PROT_READ | UC_PROT_WRITE)
-    for address in (DATA, MUX, CODEC_DATA, VTOR, MUTE_DATA, CLOCK):
-        cpu.mem_map(address & -PAGE, PAGE, UC_PROT_READ | UC_PROT_WRITE)
-    cpu.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, io.access,
-                 begin=IMAGE + len(program), end=0xFFFFFFFF)
-    cpu.hook_add(UC_HOOK_BLOCK, io.block, begin=IMAGE, end=IMAGE + len(program) - 1)
-    cpu.reg_write(UC_ARM_REG_SP, TOP)
-    try:
-        cpu.emu_start(reset, idle - 1, count=instruction_budget)
-        check(cpu.reg_read(UC_ARM_REG_PC) == idle - 1, "idle loop not reached")
-        cpu.emu_start(idle, 0, count=4)
-        check(cpu.reg_read(UC_ARM_REG_PC) == idle - 1, "idle loop did not hold")
-        check(cpu.reg_read(UC_ARM_REG_SP) == TOP and cpu.reg_read(UC_ARM_REG_PRIMASK) == 1,
-              "unexpected final stack or interrupt mask")
-        check(io.display_started and io.values[DIR] & LINES == 0 and io.panel.bits is None,
-              "OLED transfer incomplete or bus not released")
-        expected = expected_packets(frame)
-        check(len(io.panel.packets) == len(expected), "unexpected OLED transaction count")
-        for index, (actual, wanted) in enumerate(zip(io.panel.packets, expected)):
-            check(actual == wanted, f"OLED transaction {index} differs from host reference")
-        check(io.panel.acks_read == sum(map(len, expected)), "incorrect OLED ACK sample count")
-    except (UcError, ValueError) as error:
-        raise ValueError(f"PC {cpu.reg_read(UC_ARM_REG_PC):#x}: {error}") from error
-
-
-def verify(image, host):
-    cases = [
-        (code, label, {}, {"probe": code}) for code, label in enumerate((
-            "ACK", "NACK", "post-wake mux mismatch", "post-wake idle low",
-            "clock timeout", "release fault", "contention",
-        ))
-    ]
-    cases.extend([
-        (3, "delayed idle low", {}, {"late_idle": True}),
-        (8, "GPIO2.2 failed to rise", {}, {"ready_fault": CODEC_INPUT}),
-        (8, "GPIO1.4 failed to hold low", {}, {"ready_fault": MUTE_INPUT}),
-        (0, "ACK with GPIO2.6 clear and unrelated GPIO bits set",
-         {CODEC_DIR: 0x5BA54AA1, CODEC_DATA: 0xA7558A51, MUTE_DIR: 0xA5A5}, {"probe": 0}),
-    ])
-    for bit in range(8, 12):
-        cases.append((2, f"I²C mux mismatch bit {bit}", {CODEC_MUX: 0xA0A5 | (1 << bit)}, {}))
-    for pin, mask in (("SDA", SDA), ("SCL", SCL)):
-        cases.extend([
-            (2, f"{pin} direction mismatch", {CODEC_DIR: HOLD | mask}, {}),
-            (2, f"{pin} latch mismatch", {CODEC_DATA: HOLD | mask}, {}),
-            (3, f"{pin} initially low", {CODEC_INPUT: 0xFF4B & ~mask}, {}),
-        ])
-    for address, mask in GUARDS.items():
-        baseline = {CODEC_DATA: HOLD, CODEC_DIR: HOLD, CODEC_INPUT: 0xFF4B}.get(address, 0)
-        for bit in range(mask.bit_length()):
-            if mask & (1 << bit):
-                cases.append((7, f"pin or clock guard {address:#x} bit {bit}",
-                              {address: baseline | (1 << bit)}, {}))
-    for address in (MUTE_DIR, CODEC_DIR, MUTE_INPUT, CODEC_INPUT):
-        cases.append((8, f"pin failed low-output check {address:#x}", {}, {"arm_fault": address}))
-    for address in CLEANUP_REGS:
-        cases.append((9, f"cleanup readback {address:#x}", {}, {"probe": 0, "cleanup_fault": address}))
-
-    cases.append((9, "cleanup failure after bus timeout", {},
-                  {"probe": 4, "cleanup_fault": CODEC_DATA}))
-
-    frames = {}
-    reverse_bits = bytes(int(f"{byte:08b}"[::-1], 2) for byte in range(256))
-    for code, label, initial, faults in cases:
-        try:
-            if code not in frames:
-                frame = bytes.fromhex(subprocess.check_output([host, str(code)], text=True))
-                check(len(frame) == 512, "need a 512-byte host frame")
-                frames[code] = frame[::-1].translate(reverse_bits)
-            emulate(image, frames[code], WakeRegisters(initial, **faults))
-        except (subprocess.CalledProcessError, ValueError) as error:
-            raise ValueError(f"{label} ({code}): {error}") from error
-        print(f"Wake {label} ({code}): GPIO sequence and 512 OLED frame bytes verified")

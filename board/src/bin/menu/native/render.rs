@@ -1,7 +1,6 @@
 //! Assemble validated PCM chunks into native-rate DMA blocks. Explicit
 //! silence keeps the serializer running across codec setup and teardown.
-#[cfg(not(feature = "live-native-full"))]
-use super::Throughput;
+
 use super::{Dma, RESERVE_FRAMES, Reserve, ring::Ring};
 #[cfg(target_arch = "arm")]
 use echolab_board::i2s::dma::Error;
@@ -20,13 +19,13 @@ struct Marker {
 
 enum Transport {
     Direct(Dma),
-    #[cfg(all(feature = "audio-engine-irq", target_arch = "arm"))]
+    #[cfg(target_arch = "arm")]
     Irq(super::irq::Stream),
 }
 
 pub(super) struct Render {
     dma: Transport,
-    #[cfg(all(feature = "audio-engine-irq", target_arch = "arm"))]
+    #[cfg(target_arch = "arm")]
     irq_snapshot: echolab_board::i2s::dma::chain::rolling::Snapshot,
     staged: &'static mut Staging,
     filled: usize,
@@ -54,7 +53,7 @@ impl Render {
         Self::init(Transport::Direct(dma), staged, reserve, digital_only)
     }
 
-    #[cfg(all(feature = "audio-engine-irq", target_arch = "arm"))]
+    #[cfg(target_arch = "arm")]
     pub(super) fn new_linked(
         irq: super::irq::Stream,
         staged: &'static mut Staging,
@@ -72,7 +71,7 @@ impl Render {
     ) -> Self {
         Self {
             dma,
-            #[cfg(all(feature = "audio-engine-irq", target_arch = "arm"))]
+            #[cfg(target_arch = "arm")]
             irq_snapshot: Default::default(),
             staged,
             filled: 0,
@@ -93,7 +92,7 @@ impl Render {
     pub(super) fn direct(&self) -> &Dma {
         match &self.dma {
             Transport::Direct(dma) => dma,
-            #[cfg(all(feature = "audio-engine-irq", target_arch = "arm"))]
+            #[cfg(target_arch = "arm")]
             Transport::Irq(_) => unreachable!(),
         }
     }
@@ -101,13 +100,13 @@ impl Render {
     fn direct_mut(&mut self) -> &mut Dma {
         match &mut self.dma {
             Transport::Direct(dma) => dma,
-            #[cfg(all(feature = "audio-engine-irq", target_arch = "arm"))]
+            #[cfg(target_arch = "arm")]
             Transport::Irq(_) => unreachable!(),
         }
     }
 
     pub(super) fn state(&self) -> State {
-        #[cfg(all(feature = "audio-engine-irq", target_arch = "arm"))]
+        #[cfg(target_arch = "arm")]
         if let Transport::Irq(irq) = &self.dma {
             return irq.state();
         }
@@ -115,7 +114,7 @@ impl Render {
     }
 
     pub(super) fn underflows(&self) -> u32 {
-        #[cfg(all(feature = "audio-engine-irq", target_arch = "arm"))]
+        #[cfg(target_arch = "arm")]
         if matches!(self.dma, Transport::Irq(_)) {
             use echolab_board::i2s::dma::chain::rolling::Fault;
             return u32::from(
@@ -125,13 +124,13 @@ impl Render {
         self.direct().counters().underflows
     }
 
-    #[cfg(all(feature = "audio-engine-irq", target_arch = "arm"))]
+    #[cfg(target_arch = "arm")]
     pub(super) fn irq_timing(&self) -> u32 {
         self.irq_snapshot.min_fifo << 24 | self.irq_snapshot.peak_ticks
     }
 
     pub(super) fn wire_frames(&self) -> u64 {
-        #[cfg(all(feature = "audio-engine-irq", target_arch = "arm"))]
+        #[cfg(target_arch = "arm")]
         if matches!(self.dma, Transport::Irq(_)) {
             // The open-rate check runs before any real PCM is staged.
             return u64::from(self.irq_snapshot.arms.saturating_sub(1)) * BLOCK_FRAMES as u64;
@@ -141,7 +140,7 @@ impl Render {
 
     #[cfg(target_arch = "arm")]
     pub(super) fn halt_detail(&self) -> u32 {
-        #[cfg(all(feature = "audio-engine-irq", target_arch = "arm"))]
+        #[cfg(target_arch = "arm")]
         if let Transport::Irq(irq) = &self.dma {
             return irq.halt_detail();
         }
@@ -150,14 +149,14 @@ impl Render {
 
     #[cfg(target_arch = "arm")]
     pub(super) fn service_fault_silence(&mut self) -> bool {
-        #[cfg(all(feature = "audio-engine-irq", target_arch = "arm"))]
+        #[cfg(target_arch = "arm")]
         if let Transport::Irq(irq) = &mut self.dma {
             return irq.fault_zeros();
         }
         self.direct_mut().service_fault_silence()
     }
 
-    #[cfg(all(feature = "audio-engine-irq", target_arch = "arm"))]
+    #[cfg(target_arch = "arm")]
     pub(super) fn disarm(&mut self) {
         if let Transport::Irq(irq) = &mut self.dma {
             irq.disarm();
@@ -166,7 +165,7 @@ impl Render {
 
     #[cfg(target_arch = "arm")]
     pub(super) fn abort(&mut self) -> Result<bool, Error> {
-        #[cfg(all(feature = "audio-engine-irq", target_arch = "arm"))]
+        #[cfg(target_arch = "arm")]
         if let Transport::Irq(irq) = &mut self.dma {
             return irq.abort();
         }
@@ -178,7 +177,7 @@ impl Render {
     }
 
     pub(super) fn silence(&mut self) -> Result<(), u8> {
-        #[cfg(all(feature = "audio-engine-irq", target_arch = "arm"))]
+        #[cfg(target_arch = "arm")]
         if let Transport::Irq(irq) = &mut self.dma {
             irq.producer.permit_silence(true);
             return self.irq_tick();
@@ -197,9 +196,8 @@ impl Render {
         eof: bool,
         paused: bool,
         volume: u8,
-        #[cfg(not(feature = "live-native-full"))] throughput: &mut Throughput,
     ) -> Result<bool, u8> {
-        #[cfg(all(feature = "audio-engine-irq", target_arch = "arm"))]
+        #[cfg(target_arch = "arm")]
         let eof = if matches!(self.dma, Transport::Irq(_)) {
             let mut pending = false;
             client.poll_pcm(|pcm| {
@@ -212,33 +210,17 @@ impl Render {
             client.poll_pcm(|pcm| self.push_pcm(pcm));
             eof
         };
-        #[cfg(all(
-            feature = "live-native-full",
-            not(all(feature = "audio-engine-irq", target_arch = "arm"))
-        ))]
+        #[cfg(not(target_arch = "arm"))]
         client.poll_pcm(|pcm| self.push_pcm(pcm));
-        #[cfg(not(feature = "live-native-full"))]
-        {
-            let mut ready = false;
-            client.poll_pcm(|pcm| {
-                ready = true;
-                if !self.reserve.push(pcm) {
-                    return false;
-                }
-                throughput.pcm(pcm.len());
-                true
-            });
-            throughput.pcm_wait(ready, self.heard_pcm && !paused && !eof);
-        }
+
         self.service_pcm(eof, paused, volume)
     }
 
-    #[cfg(feature = "live-native-full")]
     pub(super) fn push_pcm(&mut self, pcm: &[[i32; 2]]) -> bool {
         self.reserve.push(pcm)
     }
 
-    #[cfg(all(feature = "audio-engine", target_arch = "arm"))]
+    #[cfg(target_arch = "arm")]
     pub(super) fn browse_reserve(&self) -> bool {
         self.reserve.free() <= RESERVE_FRAMES / 2
     }
@@ -268,7 +250,7 @@ impl Render {
             }
         }
         self.filled += pcm.len();
-        #[cfg(all(feature = "audio-engine-irq", target_arch = "arm"))]
+        #[cfg(target_arch = "arm")]
         if let Transport::Irq(irq) = &mut self.dma {
             irq.producer.permit_silence(false);
             let final_block = eof && self.reserve.free() == RESERVE_FRAMES;
@@ -287,9 +269,9 @@ impl Render {
         let exhausted = eof && self.filled < BLOCK_FRAMES && pcm.is_empty();
         if self.filled == BLOCK_FRAMES || (exhausted && self.filled != 0) {
             let staged = &self.staged[..self.filled];
-            #[cfg(not(all(feature = "audio-engine-irq", target_arch = "arm")))]
+            #[cfg(not(target_arch = "arm"))]
             let Transport::Direct(dma) = &mut self.dma;
-            #[cfg(all(feature = "audio-engine-irq", target_arch = "arm"))]
+            #[cfg(target_arch = "arm")]
             let Transport::Direct(dma) = &mut self.dma else {
                 unreachable!();
             };
@@ -325,14 +307,14 @@ impl Render {
     }
 
     pub(super) fn tail_complete(&self) -> bool {
-        #[cfg(all(feature = "audio-engine-irq", target_arch = "arm"))]
+        #[cfg(target_arch = "arm")]
         if matches!(self.dma, Transport::Irq(_)) {
             return self.irq_snapshot.idle_retired;
         }
         self.real[0].is_none() && self.wire_frames() >= self.last_pcm_end + BLOCK_FRAMES as u64
     }
 
-    #[cfg(all(feature = "audio-engine-irq", target_arch = "arm"))]
+    #[cfg(target_arch = "arm")]
     fn irq_tick(&mut self) -> Result<(), u8> {
         let Transport::Irq(irq) = &mut self.dma else {
             unreachable!()

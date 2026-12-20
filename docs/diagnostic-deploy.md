@@ -1,12 +1,14 @@
 # Pinned DMA64 diagnostic and exact player restore
 
+The DMA64 monitor is a historical image. These procedures apply to an existing saved monitor candidate, ELF and matching host renderer. The current tree builds the two players. Keep the pinned monitor documents and assets for the saved verification and rollback chain. [Build map](build-map.md)
+
 The DMA64 monitor captures DMA1 and Core B CAL1 at boot, before menu peripheral setup. The transport uses Live DMA opcode `0x10` and CAL opcode `0x14`. `scripts/cal_handoff.py` collects the two CAL1 pages or decodes a saved capture with `--replay`. The deployment postcheck saves the Loader-reset capture in `health.json`. The capture reads inherited DMA and Core B state with audio initialization disabled. The monitor's RX64 RAM result of zero denotes untouched scratch.
 
 The player reference is the pair in `target/hires/install.sh`. Its installed readback is `target/deploy/slots-kjgptr6b/after-0.bin`, with verified primary SHA-256 `dfd4da471f107f97b05361520b41e61066e8bb7d79f629d71acd68970db5bdba`. That readback and candidate are byte-identical. The paired secondary has the stock 1.6.0 SHA-256 `20e597ab1d62c50039f6977c7a7ee7aa4e1e2f7a576cba181810cbffbfbf3a45`. The saved player showed DAC ID `43 13 10`, audio available, Home `584c2f94` and the full RX152 startup proof.
 
 ## Offline verification
 
-The first command uses the verified CAL-capable build staged in a fresh, local directory. Run the commands from the repository root. The pinned check modes read existing artifacts and use temporary staging. They leave the deploy lock, primary record and candidate files untouched. The legacy `check-dma64` command publishes to the shared `target/deploy/menu64.candidate` path. The forward check requires the deploy record to identify the saved player. Use the restore check when the deploy record identifies the monitor.
+The first command uses the verified CAL-capable build staged in a fresh, local directory. Run the commands from the repository root. The pinned check modes read existing artifacts and use temporary staging. They leave the deploy lock, primary record and candidate files untouched. The forward check requires the deploy record to identify the saved player. Use the restore check when the deploy record identifies the monitor.
 
 ```sh
 dma_dir=target/exp-diagnostic-deploy/verified.YC6xdcZV
@@ -41,6 +43,8 @@ player_check() {
 
 player_check check-restore-player
 ```
+
+The recorded `a124de41…` ELF predates active CALB probing. It passed passive DMA1/CAL1, RX64, and Loader checks, then refused the active CALB request in both the original and current verifiers. A later saved CAL-capable monitor passed the active replay. The pinned deployment gate still requires active proof where a CAL transition depends on it. Preserve each artifact with its original evidence and pins.
 
 ## Bench commands
 

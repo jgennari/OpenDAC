@@ -1,6 +1,8 @@
 # EchoLab hello startup · Echo Nano HW 1.0.0 / SW 1.6.0
 
-This is an **offline handoff experiment**. The [hello binary](../board/src/bin/hello.rs)
+> This record describes the retired Hello startup fixture. [Active builds](build-map.md)
+
+This is an **offline handoff experiment**. The hello binary (historical source: `../board/src/bin/hello.rs`)
 starts on one emulated Cortex-M3 and attempts one display update. The linked
 image contains EchoLab code and Rust runtime support. It has no dependency on
 stock routines, a firmware dump, a USB device or a loader service.
@@ -14,7 +16,7 @@ Use the [board prerequisites](../board/README.md) including the Rust
 PYTHON=target/board-venv/bin/python ./board/hello/check.sh
 ```
 
-The [script](../board/hello/check.sh) builds a host reference and the release ELF.
+The script (historical source: `../board/hello/check.sh`) builds a host reference and the release ELF.
 Add `--trace` to print every MMIO store in execution order for each run. To
 check an existing unstripped ELF independently, run
 

@@ -25,9 +25,9 @@ pub fn status(request: &Report) -> Report {
         out.copy_from_slice(&value.to_le_bytes());
     }
     let msp = stack_watermark(0x0300_3000, 0x0300_4000);
-    #[cfg(not(feature = "audio-engine-irq"))]
+    #[cfg(not(feature = "audio-engine-output-irq"))]
     reply[60..].copy_from_slice(&msp.to_le_bytes());
-    #[cfg(feature = "audio-engine-irq")]
+    #[cfg(feature = "audio-engine-output-irq")]
     {
         unsafe extern "C" {
             static __engine_psp_floor: u32;
@@ -43,7 +43,7 @@ pub fn status(request: &Report) -> Report {
     reply
 }
 
-#[cfg_attr(feature = "audio-engine-irq", inline(never))]
+#[cfg_attr(feature = "audio-engine-output-irq", inline(never))]
 fn stack_watermark(mut bottom: usize, top: usize) -> u32 {
     // SAFETY: Reset paints the aligned linker-reserved stacks before Rust starts.
     while bottom < top && unsafe { (bottom as *const u32).read_volatile() } == 0xa5a5_a5a5 {
@@ -61,7 +61,7 @@ use echolab_board::{
 
 use echolab_board::fat::BlockDevice;
 
-#[cfg(feature = "live-native")]
+#[cfg(feature = "audio-engine-output-irq")]
 use super::native::{Player, Scratch, TrackPlan};
 
 use super::{
@@ -70,7 +70,7 @@ use super::{
 };
 use core::cell::RefCell;
 use echolab::ui::MusicCommand;
-#[cfg(not(feature = "audio-engine"))]
+#[cfg(not(feature = "audio-engine-output-irq"))]
 use echolab_board::wav::PcmRange;
 use echolab_board::{
     fat::{Entry, FileCursor, FileStep},
@@ -84,7 +84,7 @@ pub(super) struct Bus {
     last: u32,
     ticks: u32,
     us: u32,
-    #[cfg(feature = "live-flac")]
+
     last_pump: u32,
 }
 impl Bus {
@@ -97,7 +97,7 @@ impl Bus {
             last,
             ticks: 0,
             us: 0,
-            #[cfg(feature = "live-flac")]
+
             last_pump: 0,
         }
     }
@@ -119,7 +119,7 @@ impl Registers for Bus {
         let value = self.read32(0xe000_e018);
         if let Some(shared) = self.pcm {
             self.polls = self.polls.wrapping_add(1);
-            #[cfg(feature = "live-flac")]
+
             {
                 // Check the audio deadline on every SD poll, sharing the
                 // SysTick read with the controller timeout clock.
@@ -135,14 +135,6 @@ impl Registers for Bus {
                     }
                 }
             }
-            #[cfg(not(feature = "live-flac"))]
-            if self.polls & 3 == 0 {
-                let mut pcm = shared.borrow_mut();
-                pcm.pump();
-                if self.polls & 15 == 0 {
-                    pcm.usb.progress();
-                }
-            }
         }
         self.ticks += self.last.wrapping_sub(value) & 0xffffff;
         self.last = value;
@@ -151,9 +143,9 @@ impl Registers for Bus {
         self.us
     }
 }
-#[cfg(not(feature = "live-native"))]
+#[cfg(not(feature = "audio-engine-output-irq"))]
 type Device = OwnedCard<Controller<Bus>>;
-#[cfg(not(feature = "live-native"))]
+#[cfg(not(feature = "audio-engine-output-irq"))]
 struct Disk {
     card: Device,
     sector_zero: u32,
@@ -164,7 +156,7 @@ fn ticks() -> u32 {
     // SAFETY: menu's free-running 24-bit SysTick current value.
     unsafe { (0xe000_e018 as *const u32).read_volatile() }
 }
-#[cfg(not(feature = "live-native"))]
+#[cfg(not(feature = "audio-engine-output-irq"))]
 impl BlockDevice for Disk {
     type Error = sd::Error;
     fn sectors(&self) -> u64 {
@@ -190,17 +182,17 @@ impl BlockDevice for Disk {
 }
 type Volume = OwnedFat32<Disk>;
 
-#[cfg(feature = "live-native")]
+#[cfg(feature = "audio-engine-output-irq")]
 type NativeCard = RefCell<Option<sd::StreamingCard<Controller<Bus>>>>;
 
-#[cfg(feature = "live-native")]
+#[cfg(feature = "audio-engine-output-irq")]
 struct Disk {
     card: &'static NativeCard,
-    #[cfg(feature = "audio-engine")]
+    #[cfg(feature = "audio-engine-output-irq")]
     browsing: core::cell::Cell<bool>,
 }
 
-#[cfg(feature = "live-native")]
+#[cfg(feature = "audio-engine-output-irq")]
 impl BlockDevice for Disk {
     type Error = sd::StreamingError;
 
@@ -221,7 +213,7 @@ impl BlockDevice for Disk {
         let card = slot
             .as_mut()
             .ok_or(sd::StreamingError::Sd(sd::Error::Invalidated))?;
-        #[cfg(feature = "audio-engine")]
+        #[cfg(feature = "audio-engine-output-irq")]
         if self.browsing.get() && card.pending_lba().is_some_and(|pending| pending != lba) {
             card.retire_read()?;
             // Let the scheduler reconsider source priority before another CMD17.
@@ -231,13 +223,13 @@ impl BlockDevice for Disk {
     }
 }
 
-#[cfg(feature = "live-native")]
+#[cfg(feature = "audio-engine-output-irq")]
 #[inline(never)]
 fn install_card(slot: &NativeCard, card: OwnedCard<Controller<Bus>>) {
     *slot.borrow_mut() = Some(sd::StreamingCard::new(card));
 }
 
-#[cfg(feature = "live-native")]
+#[cfg(feature = "audio-engine-output-irq")]
 #[inline(never)]
 fn shutdown_card(slot: &NativeCard) -> Result<(), sd::Error> {
     slot.take()
@@ -246,12 +238,12 @@ fn shutdown_card(slot: &NativeCard) -> Result<(), sd::Error> {
         .power_off_checked()
 }
 
-#[cfg(not(feature = "live-native"))]
+#[cfg(not(feature = "audio-engine-output-irq"))]
 type DiskError = sd::Error;
-#[cfg(feature = "live-native")]
+#[cfg(feature = "audio-engine-output-irq")]
 type DiskError = sd::StreamingError;
 
-#[cfg(not(feature = "live-native"))]
+#[cfg(not(feature = "audio-engine-output-irq"))]
 fn close_volume(volume: Volume) {
     volume.into_device().card.into_host().power_off();
 }
@@ -259,36 +251,31 @@ fn close_volume(volume: Volume) {
 struct Track {
     file: FileCursor,
     header: Header,
-    #[cfg(not(feature = "audio-engine"))]
+    #[cfg(not(feature = "audio-engine-output-irq"))]
     range: Option<PcmRange>,
-    #[cfg(feature = "live-native")]
+    #[cfg(feature = "audio-engine-output-irq")]
     native: Option<TrackPlan>,
-    #[cfg(not(feature = "audio-engine"))]
+    #[cfg(not(feature = "audio-engine-output-irq"))]
     offset: u64,
-    #[cfg(feature = "live-flac")]
+
     format_checked: bool,
-    #[cfg(all(feature = "live-flac", not(feature = "audio-engine")))]
+    #[cfg(not(feature = "audio-engine-output-irq"))]
     flac: Option<echolab_board::flac::Decoder>,
-    #[cfg(all(feature = "live-flac", not(feature = "audio-engine")))]
+    #[cfg(not(feature = "audio-engine-output-irq"))]
     flac_ready: bool,
-    #[cfg(all(feature = "live-player", not(feature = "audio-engine")))]
+    #[cfg(not(feature = "audio-engine-output-irq"))]
     flac_started: Option<u32>,
-    #[cfg(all(
-        feature = "live-player",
-        not(feature = "audio-engine"),
-        any(not(feature = "live-native"), feature = "live-native-full")
-    ))]
+    #[cfg(not(feature = "audio-engine-output-irq"))]
     mp3: Option<echolab_board::mp3::Decoder>,
-    #[cfg(feature = "audio-engine")]
+    #[cfg(feature = "audio-engine-output-irq")]
     mp3_admission: Option<mp3::Admission>,
 }
 struct Media {
-    #[cfg(feature = "live-flac")]
     arena: FlacArena,
     track: Option<Track>,
-    #[cfg(feature = "live-native")]
+    #[cfg(feature = "audio-engine-output-irq")]
     native: Player,
-    #[cfg(feature = "live-native")]
+    #[cfg(feature = "audio-engine-output-irq")]
     native_card: &'static NativeCard,
     queue: Queue,
     stage: [u8; 512],
@@ -298,13 +285,13 @@ struct Media {
 }
 const SCRATCH: usize = 16384;
 const PCM_STATE: usize = SCRATCH - CAP - size_of::<RefCell<Pcm>>();
-#[cfg(feature = "live-native")]
+#[cfg(feature = "audio-engine-output-irq")]
 const MEDIA_LIMIT: usize = PCM_STATE - size_of::<NativeCard>();
-#[cfg(not(feature = "live-native"))]
+#[cfg(not(feature = "audio-engine-output-irq"))]
 const MEDIA_LIMIT: usize = PCM_STATE;
 const _: () = assert!(size_of::<Media>() + 32 <= MEDIA_LIMIT && align_of::<Media>() <= 32);
 const _: () = assert!(PCM_STATE.is_multiple_of(align_of::<RefCell<Pcm>>()));
-#[cfg(feature = "live-native")]
+#[cfg(feature = "audio-engine-output-irq")]
 const _: () = assert!(MEDIA_LIMIT.is_multiple_of(align_of::<NativeCard>()));
 
 #[inline(never)]
@@ -346,15 +333,14 @@ pub struct Slot {
     pub running: bool,
     restore_after_stop: Option<usize>,
     pub start_at: u64,
-    #[cfg(feature = "live-native")]
+    #[cfg(feature = "audio-engine-output-irq")]
     pub native_output_mode: super::native::OutputMode,
-    #[cfg(feature = "live-native")]
+    #[cfg(feature = "audio-engine-output-irq")]
     native_fault: u8,
-    #[cfg(feature = "live-native")]
+    #[cfg(feature = "audio-engine-output-irq")]
     native_remount: bool,
 }
 impl Slot {
-    #[cfg(feature = "live-player")]
     pub fn pcm_reserve(&self, out: &mut [u8]) {
         if let Some(m) = &self.media {
             let p = m.pcm.borrow();
@@ -366,7 +352,7 @@ impl Slot {
             };
             out[2..4].copy_from_slice(&minimum.to_le_bytes());
             out[4..8].copy_from_slice(&p.flac_decode_us.to_le_bytes());
-            #[cfg(not(feature = "live-native"))]
+            #[cfg(not(feature = "audio-engine-output-irq"))]
             {
                 let sd = m.volume.as_ref().map_or(0, |v| v.device().worst);
                 out[8..12].copy_from_slice(&sd.to_le_bytes());
@@ -402,7 +388,7 @@ impl Slot {
             ui.render(frame);
             return;
         }
-        #[cfg(feature = "live-player")]
+
         if self.stats[3] == 3 && ui.music_now_playing() && ui.transport() == Some(Transport::Failed)
         {
             ui.render_music_serviced(frame, "DECODE TOO SLOW", service);
@@ -415,14 +401,6 @@ impl Slot {
         if ui.music_open()
             && let Some(m) = self.media.as_mut()
         {
-            #[cfg(all(feature = "live-native", not(feature = "audio-engine")))]
-            if self.running
-                && m.native.busy()
-                && !matches!(event, Event::Back | Event::Play | Event::Rotate(_))
-            {
-                // Keep native SD and the captured queue dedicated to this track.
-                return true;
-            }
             let playing = ui.music_playing_index();
             let was_now_playing = ui.music_now_playing();
             if event == Event::Select && !was_now_playing {
@@ -434,10 +412,10 @@ impl Slot {
             }
             // A single catalog rebuild can compare 496 pairs of labels.
             // Keep feeding TX inside the sort, including on nested Back.
-            #[cfg(feature = "live-native")]
+            #[cfg(feature = "audio-engine-output-irq")]
             let (paused, volume) = (ui.transport() == Some(Transport::Paused), ui.music_volume());
             match m.player.input_serviced(ui, event, &mut || {
-                #[cfg(feature = "live-native")]
+                #[cfg(feature = "audio-engine-output-irq")]
                 if m.native.busy() {
                     m.native.service(false, paused, volume);
                     return;
@@ -477,16 +455,16 @@ impl Slot {
     #[inline(never)]
     pub fn close(&mut self, ui: &mut Ui, status: Directory) {
         self.due = None;
-        #[cfg(feature = "live-native")]
+        #[cfg(feature = "audio-engine-output-irq")]
         {
             self.native_remount = false;
         }
         if let Some(m) = self.media.as_mut() {
-            #[cfg(not(feature = "live-native"))]
+            #[cfg(not(feature = "audio-engine-output-irq"))]
             if let Some(v) = m.volume.take() {
                 close_volume(v);
             }
-            #[cfg(feature = "live-native")]
+            #[cfg(feature = "audio-engine-output-irq")]
             if m.volume.is_some() {
                 m.volume = None;
                 let _ = shutdown_card(m.native_card);
@@ -497,9 +475,9 @@ impl Slot {
     }
     #[inline(never)]
     fn mount(&mut self, ui: &mut Ui) -> Result<(), sd::Error> {
-        #[cfg(feature = "live-native")]
+        #[cfg(feature = "audio-engine-output-irq")]
         let resume = core::mem::take(&mut self.native_remount);
-        #[cfg(not(feature = "live-native"))]
+        #[cfg(not(feature = "audio-engine-output-irq"))]
         let resume = false;
         if !resume {
             self.close(ui, Directory::Missing);
@@ -532,11 +510,10 @@ impl Slot {
                 macro_rules! fields {
                     ($name:ident,$($field:ident),+)=>{let _=|$name{$($field:_),+}:$name|{};};
                 }
-                #[cfg(not(feature = "live-flac"))]
-                fields!(Media, track, queue, stage, pcm, volume, player);
-                #[cfg(all(feature = "live-flac", not(feature = "live-native")))]
+
+                #[cfg(not(feature = "audio-engine-output-irq"))]
                 fields!(Media, arena, track, queue, stage, pcm, volume, player);
-                #[cfg(feature = "live-native")]
+                #[cfg(feature = "audio-engine-output-irq")]
                 {
                     fields!(
                         Media,
@@ -555,7 +532,7 @@ impl Slot {
                     card.write(RefCell::new(None));
                     (&raw mut (*ptr).native_card).write(&*card);
                 }
-                #[cfg(feature = "live-flac")]
+
                 {
                     (&raw mut (*ptr).arena).write(FlacArena::EMPTY);
                 }
@@ -626,16 +603,16 @@ impl Slot {
             return Err(sd::Error::Removed);
         }
         let mut host = Controller::new(Bus::new(Some(m.pcm)));
-        #[cfg(feature = "live-native")]
+        #[cfg(feature = "audio-engine-output-irq")]
         let prepared = if resume {
             host.prepare_same_card()
         } else {
             host.prepare()
         };
-        #[cfg(not(feature = "live-native"))]
+        #[cfg(not(feature = "audio-engine-output-irq"))]
         let prepared = host.prepare();
         prepared.inspect_err(|_| self.metrics[3] = host.registers().command)?;
-        #[cfg(feature = "live-native")]
+        #[cfg(feature = "audio-engine-output-irq")]
         host.require_checked_retirement();
         self.metrics[0] = 2;
         let card = OwnedCard::init_owned(host, sd::NATIVE_LIMITS).map_err(|(e, h)| {
@@ -644,13 +621,13 @@ impl Slot {
         })?;
         self.metrics[0] = 3;
         self.metrics[1] = card.sectors() as u32;
-        #[cfg(feature = "live-native")]
+        #[cfg(feature = "audio-engine-output-irq")]
         {
             install_card(m.native_card, card);
             Volume::mount_into(
                 Disk {
                     card: m.native_card,
-                    #[cfg(feature = "audio-engine")]
+                    #[cfg(feature = "audio-engine-output-irq")]
                     browsing: core::cell::Cell::new(false),
                 },
                 &mut m.volume,
@@ -663,7 +640,7 @@ impl Slot {
                 }
             })?;
         }
-        #[cfg(not(feature = "live-native"))]
+        #[cfg(not(feature = "audio-engine-output-irq"))]
         Volume::mount_into(
             Disk {
                 card,
@@ -683,7 +660,7 @@ impl Slot {
             }
         })?;
         self.metrics[0] = 4;
-        #[cfg(not(feature = "live-native"))]
+        #[cfg(not(feature = "audio-engine-output-irq"))]
         {
             self.metrics[3] = m.volume.as_ref().unwrap().device().sector_zero;
         }
@@ -717,7 +694,7 @@ impl Slot {
                     sd::Error::BadLength => 8,
                     _ => 9,
                 };
-                #[cfg(feature = "live-native")]
+                #[cfg(feature = "audio-engine-output-irq")]
                 self.close(ui, Directory::Missing);
                 if e != sd::Error::Removed {
                     ui.set_card_status(Directory::Unreadable);
@@ -735,7 +712,7 @@ impl Slot {
             self.close(ui, Directory::Missing);
             return true;
         }
-        #[cfg(not(feature = "live-native"))]
+        #[cfg(not(feature = "audio-engine-output-irq"))]
         {
             self.metrics[2] = v.device().worst;
         }
@@ -760,27 +737,23 @@ impl Slot {
                         .map(|file| Track {
                             file,
                             header: Header::new(),
-                            #[cfg(not(feature = "audio-engine"))]
+                            #[cfg(not(feature = "audio-engine-output-irq"))]
                             range: None,
-                            #[cfg(feature = "live-native")]
+                            #[cfg(feature = "audio-engine-output-irq")]
                             native: None,
-                            #[cfg(not(feature = "audio-engine"))]
+                            #[cfg(not(feature = "audio-engine-output-irq"))]
                             offset: 0,
-                            #[cfg(feature = "live-flac")]
+
                             format_checked: false,
-                            #[cfg(all(feature = "live-flac", not(feature = "audio-engine")))]
+                            #[cfg(not(feature = "audio-engine-output-irq"))]
                             flac: None,
-                            #[cfg(all(feature = "live-flac", not(feature = "audio-engine")))]
+                            #[cfg(not(feature = "audio-engine-output-irq"))]
                             flac_ready: false,
-                            #[cfg(all(feature = "live-player", not(feature = "audio-engine")))]
+                            #[cfg(not(feature = "audio-engine-output-irq"))]
                             flac_started: None,
-                            #[cfg(all(
-                                feature = "live-player",
-                                not(feature = "audio-engine"),
-                                any(not(feature = "live-native"), feature = "live-native-full")
-                            ))]
+                            #[cfg(not(feature = "audio-engine-output-irq"))]
                             mp3: None,
-                            #[cfg(feature = "audio-engine")]
+                            #[cfg(feature = "audio-engine-output-irq")]
                             mp3_admission: None,
                         });
                     if m.track.is_none() {
@@ -827,7 +800,7 @@ fn inserted() -> bool {
     unsafe { ((GPIO0_BASE + GPIO_EXT_PORT_OFFSET) as *const u32).read_volatile() & (1 << 11) == 0 }
 }
 
-#[cfg(feature = "live-native")]
+#[cfg(feature = "audio-engine-output-irq")]
 fn same_insertion() -> bool {
     // SAFETY: mount enabled GPIO0.11's masked removal-edge latch. Read it
     // without clearing so a quick remove/reinsert invalidates saved paths.
@@ -839,11 +812,11 @@ impl Media {
     fn fill(&mut self) -> Result<(), ()> {
         let v = self.volume.as_mut().ok_or(())?;
         let t = self.track.as_mut().ok_or(())?;
-        #[cfg(feature = "live-native")]
+        #[cfg(feature = "audio-engine-output-irq")]
         if t.native.is_some() {
             return Ok(());
         }
-        #[cfg(feature = "live-flac")]
+
         if !t.format_checked {
             let FileStep::Read(n) = v
                 .poll_file(&mut t.file, 0, &mut self.stage[..42])
@@ -854,7 +827,7 @@ impl Media {
             t.format_checked = true;
             if self.stage[..n].starts_with(b"fLaC") {
                 let info = echolab_board::flac::StreamInfo::parse(&self.stage[..n]).ok_or(())?;
-                #[cfg(feature = "audio-engine")]
+                #[cfg(feature = "audio-engine-output-irq")]
                 {
                     let plan = echolab_board::decode_core::hardware::CompressedPlan::flac(
                         info,
@@ -865,28 +838,20 @@ impl Media {
                     t.native = Some(TrackPlan::Compressed(plan, frames));
                     return Ok(());
                 }
-                #[cfg(all(feature = "live-native", not(feature = "audio-engine")))]
-                if echolab_board::native_pipeline::Profile::from_stream(info).is_some() {
-                    t.native = Some(TrackPlan::Flac(info, t.file.byte_len() as u32));
-                    return Ok(());
-                }
-                #[cfg(not(feature = "audio-engine"))]
+
+                #[cfg(not(feature = "audio-engine-output-irq"))]
                 {
                     t.flac = Some(echolab_board::flac::Decoder::new(info));
                 }
             }
-            #[cfg(all(
-                feature = "live-player",
-                not(feature = "audio-engine"),
-                any(not(feature = "live-native"), feature = "live-native-full")
-            ))]
+            #[cfg(not(feature = "audio-engine-output-irq"))]
             if t.flac.is_none()
                 && let Some(start) =
                     echolab_board::mp3::audio_start(&self.stage[..n], t.file.byte_len() as u32)
             {
                 t.mp3 = Some(echolab_board::mp3::Decoder::new(start));
             }
-            #[cfg(feature = "audio-engine")]
+            #[cfg(feature = "audio-engine-output-irq")]
             {
                 t.mp3_admission = mp3::Admission::new(&self.stage[..n], t.file.byte_len() as u32);
                 if t.mp3_admission.is_some() {
@@ -894,7 +859,7 @@ impl Media {
                 }
             }
         }
-        #[cfg(feature = "audio-engine")]
+        #[cfg(feature = "audio-engine-output-irq")]
         if let Some(admission) = &mut t.mp3_admission {
             if let Some((plan, frames)) = admission.poll(v, &mut t.file, &mut self.stage)? {
                 t.native = Some(TrackPlan::Compressed(plan, frames));
@@ -902,19 +867,15 @@ impl Media {
             }
             return Ok(());
         }
-        #[cfg(all(feature = "live-flac", not(feature = "audio-engine")))]
+        #[cfg(not(feature = "audio-engine-output-irq"))]
         if t.flac.is_some() {
             return fill_flac(&mut self.arena, v, t, &mut self.stage, self.pcm);
         }
-        #[cfg(all(
-            feature = "live-player",
-            not(feature = "audio-engine"),
-            any(not(feature = "live-native"), feature = "live-native-full")
-        ))]
+        #[cfg(not(feature = "audio-engine-output-irq"))]
         if let Some(decoder) = &mut t.mp3 {
             return mp3::fill(&mut self.arena, v, &mut t.file, decoder, self.pcm);
         }
-        #[cfg(feature = "audio-engine")]
+        #[cfg(feature = "audio-engine-output-irq")]
         {
             if let Some(range) = t
                 .header
@@ -933,7 +894,7 @@ impl Media {
             }
             Ok(())
         }
-        #[cfg(not(feature = "audio-engine"))]
+        #[cfg(not(feature = "audio-engine-output-irq"))]
         {
             if t.range.is_none() {
                 t.range = t
@@ -973,7 +934,7 @@ impl Media {
         }
     }
 }
-#[cfg(feature = "live-flac")]
+
 unsafe extern "C" {
     static mut __flac_frame: u32;
     static __flac_ring: u32;
@@ -981,14 +942,12 @@ unsafe extern "C" {
     static __flac_end: u32;
 }
 
-#[cfg(feature = "live-flac")]
 struct FlacArena {
     words: usize,
     checking: bool,
     failed: bool,
 }
 
-#[cfg(feature = "live-flac")]
 impl FlacArena {
     const EMPTY: Self = Self {
         words: 0,
@@ -1052,7 +1011,7 @@ impl FlacArena {
     }
 }
 
-#[cfg(all(feature = "live-flac", not(feature = "audio-engine")))]
+#[cfg(not(feature = "audio-engine-output-irq"))]
 #[inline(never)]
 fn fill_flac(
     arena: &mut FlacArena,
@@ -1068,7 +1027,6 @@ fn fill_flac(
         file,
         flac,
         flac_ready: ready,
-        #[cfg(feature = "live-player")]
         flac_started,
         offset: filled,
         ..
@@ -1114,7 +1072,7 @@ fn fill_flac(
     let work = unsafe { &mut *frame };
     pcm.borrow_mut().service_refill()?;
     let mut serviced = ticks();
-    #[cfg(feature = "live-player")]
+
     if decoder.needs_frame() {
         flac_started.get_or_insert(serviced);
     }
@@ -1165,7 +1123,7 @@ fn fill_flac(
         return Ok(());
     }
     let mut p = pcm.borrow_mut();
-    #[cfg(feature = "live-player")]
+
     if let Some(start) = flac_started.take() {
         let us = (start.wrapping_sub(ticks()) & 0xffffff) / 48;
         p.flac_decode_us = p.flac_decode_us.max(us);
@@ -1197,7 +1155,7 @@ fn fill_flac(
     Ok(())
 }
 
-#[cfg(feature = "audio-engine")]
+#[cfg(feature = "audio-engine-output-irq")]
 fn native_file(
     disk: &mut Volume,
     file: &mut FileCursor,
@@ -1212,7 +1170,7 @@ fn native_file(
     }
 }
 
-#[cfg(feature = "audio-engine")]
+#[cfg(feature = "audio-engine-output-irq")]
 fn native_browse(
     disk: &mut Volume,
     folders: &mut Folders,
@@ -1259,7 +1217,7 @@ fn native_browse(
     (dirty, matches!(result, Err(sd::StreamingError::Sd(_))))
 }
 
-#[cfg(feature = "live-native")]
+#[cfg(feature = "audio-engine-output-irq")]
 fn native_stop(ui: &Ui, request: Option<MusicCommand>) -> bool {
     !ui.music_open()
         || ui.music_playing_index().is_none()
@@ -1267,7 +1225,7 @@ fn native_stop(ui: &Ui, request: Option<MusicCommand>) -> bool {
 }
 
 impl Slot {
-    #[cfg(feature = "live-native")]
+    #[cfg(feature = "audio-engine-output-irq")]
     pub fn native_status(&self) -> [u32; 14] {
         let mut status = self.media.as_ref().map_or([0; 14], |m| m.native.status());
         if status[4] == 0 && self.native_fault != 0 {
@@ -1279,26 +1237,19 @@ impl Slot {
         status
     }
 
-    #[cfg(all(feature = "live-native", not(feature = "live-native-full")))]
-    pub fn native_throughput(&self) -> [u32; 14] {
-        self.media
-            .as_ref()
-            .map_or([0; 14], |m| m.native.throughput())
-    }
-
-    #[cfg(feature = "live-native")]
+    #[cfg(feature = "audio-engine-output-irq")]
     pub fn native_quarantined(&self) -> bool {
         self.media
             .as_ref()
             .is_some_and(|m| m.native.status()[0] == 6)
     }
 
-    #[cfg(feature = "live-native")]
+    #[cfg(feature = "audio-engine-output-irq")]
     pub fn native_busy(&self) -> bool {
         self.media.as_ref().is_some_and(|m| m.native.busy())
     }
 
-    #[cfg(feature = "live-native")]
+    #[cfg(feature = "audio-engine-output-irq")]
     #[inline(never)]
     pub fn native_start(&mut self, ui: &mut Ui, now: u64) -> bool {
         if self.running || now < self.start_at || ui.transport() != Some(Transport::Playing) {
@@ -1351,7 +1302,7 @@ impl Slot {
         self.running
     }
 
-    #[cfg(feature = "live-native")]
+    #[cfg(feature = "audio-engine-output-irq")]
     #[inline(never)]
     pub fn native_audio(&mut self, ui: &Ui, stop: bool) {
         let m = self.media.as_mut().unwrap();
@@ -1362,7 +1313,7 @@ impl Slot {
         );
     }
 
-    #[cfg(feature = "live-native")]
+    #[cfg(feature = "audio-engine-output-irq")]
     #[inline(never)]
     pub fn native_service(&mut self, ui: &mut Ui, stop: bool) -> bool {
         let m = self.media.as_mut().unwrap();
@@ -1387,7 +1338,7 @@ impl Slot {
             && m.native.status()[0] == 2
             && let (Some(disk), Some(track)) = (&mut m.volume, &mut m.track)
         {
-            #[cfg(feature = "audio-engine")]
+            #[cfg(feature = "audio-engine-output-irq")]
             if disk.device().browsing.get() {
                 let (dirty, failed) =
                     native_browse(disk, &mut m.player, ui, &mut m.stage, &mut m.native, paused);
@@ -1404,7 +1355,7 @@ impl Slot {
             // Drain the SD FIFO and publish worker input without re-entering
             // menu and USB dispatch per poll. Bound both work and wall time.
             for _ in 0..16 {
-                #[cfg(feature = "audio-engine")]
+                #[cfg(feature = "audio-engine-output-irq")]
                 if matches!(track.native, Some(TrackPlan::Wav(_))) {
                     if !m.native.wav_input(|offset, dst| {
                         native_file(disk, &mut track.file, offset, dst, fat)
@@ -1417,20 +1368,11 @@ impl Slot {
                             .map(|count| count.unwrap_or(0))
                     });
                 }
-                #[cfg(not(feature = "audio-engine"))]
-                m.native.input(|offset, dst| {
-                    match disk.poll_file_cached(&mut track.file, u64::from(offset), dst, fat) {
-                        Ok(FileStep::Read(n)) => Ok(n),
-                        Ok(FileStep::Pending)
-                        | Err(fat::Error::Device(sd::StreamingError::Pending)) => Ok(0),
-                        Err(_) => Err(()),
-                    }
-                });
                 if start.wrapping_sub(ticks()) & 0xffffff >= 96 * 48 {
                     break;
                 }
             }
-            #[cfg(feature = "audio-engine")]
+            #[cfg(feature = "audio-engine-output-irq")]
             {
                 let (dirty, failed) =
                     native_browse(disk, &mut m.player, ui, &mut m.stage, &mut m.native, paused);
@@ -1443,7 +1385,7 @@ impl Slot {
         false
     }
 
-    #[cfg(feature = "live-native")]
+    #[cfg(feature = "audio-engine-output-irq")]
     pub fn native_finish(&mut self, ui: &mut Ui, now: u64) {
         let m = self.media.as_mut().unwrap();
         if self.native_fault == 0xf1 {
@@ -1464,7 +1406,7 @@ impl Slot {
         }
     }
 
-    #[cfg(feature = "live-native")]
+    #[cfg(feature = "audio-engine-output-irq")]
     pub fn native_render(&mut self, ui: &Ui, frame: &mut echolab::ui::Framebuffer, stop: bool) {
         let m = self.media.as_mut().unwrap();
         if !ui.music_open() {
@@ -1479,30 +1421,26 @@ impl Slot {
         });
     }
 
-    #[cfg(not(feature = "audio-engine"))]
+    #[cfg(not(feature = "audio-engine-output-irq"))]
     pub fn prepared(&mut self, ui: &mut Ui, now: u64) -> Option<Shared> {
         if self.running || now < self.start_at || ui.transport() != Some(Transport::Playing) {
             return None;
         }
         let m = self.media.as_mut()?;
         let track = m.track.as_ref()?;
-        #[cfg(feature = "live-flac")]
+
         let frames = if let Some(decoder) = &track.flac {
             decoder.info.output_frames()
         } else {
             track.range.map_or(0, |range| range.frames)
         };
-        #[cfg(all(
-            feature = "live-player",
-            any(not(feature = "live-native"), feature = "live-native-full")
-        ))]
+
         let frames = track
             .mp3
             .as_ref()
             .and_then(echolab_board::mp3::Decoder::duration)
             .unwrap_or(frames);
-        #[cfg(not(feature = "live-flac"))]
-        let frames = track.range?.frames;
+
         let p = m.pcm.borrow();
         if p.end && p.len == 0 {
             ui.music_status(Transport::Failed);
@@ -1518,7 +1456,7 @@ impl Slot {
         self.stats[1] = frames;
         Some(m.pcm)
     }
-    #[cfg(not(feature = "audio-engine"))]
+    #[cfg(not(feature = "audio-engine-output-irq"))]
     #[inline(never)]
     pub fn refill(&mut self, ui: &mut Ui, usb: &mut super::usb::Usb, dirty: &mut bool) -> bool {
         let Some(m) = self.media.as_mut() else {
@@ -1546,7 +1484,7 @@ impl Slot {
         };
         // Stop through the normal fade before a costly high-rate stream
         // empties the queue. EOF must still drain the final samples.
-        #[cfg(feature = "live-player")]
+
         if !end
             && !paused
             && len < 1024 * 4
@@ -1560,7 +1498,7 @@ impl Slot {
         }
         let control_pending = usb.control_pending();
         let limit = if control_pending { cap / 2 } else { cap - 512 };
-        #[cfg(feature = "live-flac")]
+
         let limit = {
             if cap != CAP && control_pending {
                 // A decoded frame may take many visits to finish. Defer for
@@ -1634,9 +1572,5 @@ impl Slot {
     }
 }
 
-#[cfg(all(
-    feature = "live-player",
-    any(not(feature = "live-native"), feature = "live-native-full")
-))]
 #[path = "mp3.rs"]
 mod mp3;

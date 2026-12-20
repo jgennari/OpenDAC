@@ -10,7 +10,7 @@ The [control bus trace](audio-bus.md) identifies GPIO2.13 and GPIO2.12 as SCL an
 
 ## Silent 1 kHz refill benchmark
 
-Run `PYTHON=target/board-venv/bin/python ./scripts/pcm.sh` to build and check the [PCM diagnostic](../board/src/bin/hello/pcm.rs) offline. The separate `pcm` image uses the Hello startup, wheel-left OLED orientation and SysTick. It generates four 480-frame stereo PCM16 buffers in RAM at a nominal 48 kHz, including the attack and an explicit stop fade on block four. It leaves the result on screen. It has no audio peripheral, DMA, card, charging or shutdown driver.
+Run `PYTHON=target/board-venv/bin/python ./scripts/pcm.sh` to build and check the PCM diagnostic (historical source: `../board/src/bin/hello/pcm.rs`) offline. The separate `pcm` image uses the Hello startup, wheel-left OLED orientation and SysTick. It generates four 480-frame stereo PCM16 buffers in RAM at a nominal 48 kHz, including the attack and an explicit stop fade on block four. It leaves the result on screen. It has no audio peripheral, DMA, card, charging or shutdown driver.
 
 - **HASH** should read `D37C3869`. Starting at `811C9DC5`, XOR each successive left and right sample as an unsigned 16-bit word, then multiply by 16777619 modulo 2³². The native and emulated builds must agree.
 - **MAX** reports the largest observed core-cycle count around one fill, including timer overhead and excluding the hash and display. The timer stops after each fill. OVERFLOW invalidates the measurement. At a verified core frequency of F Hz the budget for 10 ms is F/100 cycles. The core frequency at Loader handoff remains unmeasured.
@@ -20,7 +20,7 @@ Run `PYTHON=target/board-venv/bin/python ./scripts/pcm.sh` to build and check th
 
 ## Loader clock and pin snapshot
 
-Run `PYTHON=target/board-venv/bin/python ./scripts/snapshot.sh` for the offline check. The [snapshot image](../board/src/bin/hello/snapshot.rs) reads 15 configuration and GPIO words once before the Hello OLED setup. It does not change clocks, reset lines or audio pins, access the I²C controller, or send a codec command. Installation still replaces the primary application. Read each row from left to right in the wheel-left orientation. Values are low 16 bits unless specified.
+Run `PYTHON=target/board-venv/bin/python ./scripts/snapshot.sh` for the offline check. The snapshot image (historical source: `../board/src/bin/hello/snapshot.rs`) reads 15 configuration and GPIO words once before the Hello OLED setup. It does not change clocks, reset lines or audio pins, access the I²C controller, or send a codec command. Installation still replaces the primary application. Read each row from left to right in the wheel-left orientation. Values are low 16 bits unless specified.
 
 | Row | First | Second | Third | Fourth |
 |---|---|---|---|---|

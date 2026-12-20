@@ -67,7 +67,10 @@ function observeErrors(page, errors, expectedMissing) {
     });
     page.on('crash', () => errors.push('Browser page crashed'));
     page.on('requestfailed', (request) => {
-        errors.push(`Request failed: ${request.url()} (${request.failure()?.errorText})`);
+        const failure = request.failure()?.errorText;
+        // Chromium can abort the body after the fetch handler rejects the expected 404.
+        if (request.url() === expectedMissing && failure === 'net::ERR_ABORTED') return;
+        errors.push(`Request failed: ${request.url()} (${failure})`);
     });
     page.on('response', (response) => {
         if (response.status() >= 400 && new URL(response.url()).pathname !== '/favicon.ico'
@@ -243,7 +246,8 @@ async function smoke(page, url, errors) {
         await page.keyboard.press('ArrowDown');
         const rotated = await stableOled(`firmware ${index} wheel navigation`,
             (frame) => differentOled(home, frame));
-        await page.keyboard.press('Enter');
+        // Queue both browser events together. A long wheel press means Back.
+        await Promise.all([page.keyboard.down('Enter'), page.keyboard.up('Enter')]);
         const selected = await stableOled(`firmware ${index} menu selection`,
             (frame) => differentOled(home, frame) && differentOled(rotated, frame));
         await page.keyboard.press('Escape');
@@ -261,7 +265,7 @@ async function smoke(page, url, errors) {
             failures.push(`Restart disabled for running firmware ${index}`);
         }
     }
-    if (!release) {
+    if (images.length > 1) {
         assert.ok(traces.size >= 2, 'Expected distinct OLED output between the firmware builds');
         console.log(`PASS: Switching firmware produced ${traces.size} distinct OLED traces`);
     }

@@ -1,5 +1,7 @@
 # Firmware size spike
 
+The integrated player section describes the retained Virtual Nano layout. The smaller images and 184/192 KiB experiments below are historical measurements. Their build recipes are retired. [Active builds](build-map.md)
+
 The [muted trial](#64-kib-hardware-trial) verified the `menu64` handoff and a separate 16 KiB scratch region on HW 1.0.0. The integrated player uses a larger opt-in profile. The earlier profiles retain their existing budgets.
 
 ## Integrated player
@@ -8,7 +10,7 @@ The [muted trial](#64-kib-hardware-trial) verified the `menu64` handoff and a se
 
 FLAC and MP3 share the existing codec arena, PCM ring and FAT link cache. USB reserves the first 2 KiB of the codec arena at `0x03010000` while it owns the audio or file-transfer path. The firmware releases local playback and SD ownership before handing off to USB.
 
-Run `./scripts/live-size.sh --player` to build under `target/live-player-verify` and replay WAV, FLAC, MP3 and USB modes on the Thumb ELF. The MP3 build uses a C++ cross-compiler. On macOS the default build uses `clang++` and the `llvm-ar` from Rust's `llvm-tools` component or from `PATH`. The check uses local pinned loader fixtures when available and refreshes the native simulator after verification. To pack and verify a local candidate without a device, use the board Python environment.
+Run `./scripts/live-size.sh --player` to build under `target/live-player-verify` and replay WAV, FLAC, MP3 and USB modes on the Thumb ELF. The MP3 build uses a C++ cross-compiler. On macOS the default build uses `clang++` and the `llvm-ar` from Rust's `llvm-tools` component or from `PATH`. The check uses local pinned loader fixtures when available. To pack and verify a local candidate without a device, use the board Python environment.
 
 ```sh
 elf=target/live-player-verify/thumbv7m-none-eabi/release/menu
@@ -46,7 +48,7 @@ An in-memory extension of the [size probe](../board/image/size_spike.py) used a 
 
 The existing `ECHOLAB_NATIVE_RX_KIB=192` selector also linked an `audio-engine` Thumb ELF (SHA-256 `2a92c4dda0f5abc073a682aff580b5a105423a0bb26728fd781c9c6038127cb2`). The memory verifier checked the single RX segment, proof page at `0x0307f000`, CAL mirror bounds and disjoint runtime reservations. The actual ELF passed both Loader handoffs with 387 sectors each. The offline checks stop at Reset. An expanded hardware qualification would still need to verify bank clocking and ownership, cold boot and recovery, execution from the high proof page, CAL mirror access at speed, and playback and USB behavior. The active 152 KiB build remains the hardware-tested window.
 
-To repeat the linked checks, use the `audio-engine` flags from the [native recipe](../scripts/native-player.sh) with the existing 192 KiB selector. The Loader checks package the ELF in memory.
+The historical linked run used the `audio-engine` flags from the [native recipe](../scripts/native-player.sh) with the existing 192 KiB selector. The Loader checks package the ELF in memory.
 
 ```sh
 export CARGO_TARGET_DIR="$PWD/target/v02/ceiling-build"
@@ -79,7 +81,7 @@ The [linker](../board/hello.ld) and [packer](../board/image/nano.py) retain the 
 
 The Live segment contains 1,024 vector bytes, 26,054 text bytes, 2,960 read-only data bytes, 16 unwind bytes and 2 alignment bytes. That left 2,712 bytes. The sum of separate builds leaves only 1,620 bytes in 48 KiB or 18,004 in 64 KiB. Shared code may shrink a combined link. Missing drivers, clock control, error handling, UI and USB interfaces will add code. Measure that link before choosing a release budget. No compressed decoders are included.
 
-The production linker rejects writable statics. The proposed buffer sum alone would leave only 228 bytes in the synthetic 12 KiB below the current stack. The [player probe](player-size.md#ram) also needs sector scratch space. Allocate and explicitly initialize a verified RAM region outside the stack. Use one PCM output owner across the lab, player and USB modes. Reuse mutually exclusive buffers only after TX has drained and ownership has returned. The separate [128-frame handoff](../board/src/stream/dma.rs) costs 2,048 bytes for two blocks if added alongside the player buffers.
+The production linker rejects writable statics. The proposed buffer sum alone would leave only 228 bytes in the synthetic 12 KiB below the current stack. The [player probe](player-size.md#ram) also needs sector scratch space. Allocate and explicitly initialize a verified RAM region outside the stack. Use one PCM output owner across the lab, player and USB modes. Reuse mutually exclusive buffers only after TX has drained and ownership has returned. The separate 128-frame handoff (historical source: `../board/src/stream/dma.rs`) costs 2,048 bytes for two blocks if added alongside the player buffers.
 
 ## Loader evidence
 
@@ -125,7 +127,7 @@ The [muted buffer test](stream.md#nano-digital-measurements) now uses the first 
 
 ## Reproduce offline
 
-Run `./scripts/live-size.sh` for the muted trial or `./scripts/live-size.sh --menu` for the local controls. Both build and emulate without a Nano. They also replay any local pinned factory loader fixtures. The menu check refreshes the [local native simulator release](../sim/README.md#local-release-refresh) offline. See [deployment](deploy.md#64-kib-images) for packaging and explicit installation.
+The historical scripts built the muted trial and local controls without a Nano and replayed local Factory Loader fixtures. See [saved diagnostic deployment](diagnostic-deploy.md) for the historical monitor workflow.
 
 The original size estimates below use the 32 KiB bench as the baseline.
 

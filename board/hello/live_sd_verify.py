@@ -4,7 +4,6 @@ Usage: python -B board/hello/live_sd_verify.py path/to/menu
 Use the same pyelftools and Unicorn environment as live_verify.py.
 """
 
-import argparse
 from collections import deque
 from io import BytesIO
 from pathlib import Path
@@ -12,13 +11,12 @@ import struct
 import sys
 import wave
 
-from elftools.common.exceptions import ELFError
-from unicorn import UC_HOOK_BLOCK, UC_HOOK_MEM_UNMAPPED, UC_MEM_READ
+from unicorn import UC_HOOK_MEM_UNMAPPED, UC_MEM_READ
 from unicorn.arm_const import UC_ARM_REG_PRIMASK, UC_ARM_REG_SP
 
-from live_rx_verify import DAC_ID, RxBoard, StreamingRxRegisters
+from live_rx_verify import RxBoard, StreamingRxRegisters
 from live_size_verify import map_scratch
-from live_verify import DIR, INPUT, Live, PAGE, TOP, load_image
+from live_verify import DIR, INPUT, PAGE, TOP
 from rx_cases import cases
 from wake_verify import check
 
@@ -202,9 +200,9 @@ class SdRegisters:
 
 
 class SdBoard(RxBoard):
-    def __init__(self, image):
+    def __init__(self, image, *, oled_healthy=False):
         status, transactions, _, fault = next(case[1:] for case in cases() if case[0] == "no flags")
-        super().__init__(image, False, StreamingRxRegisters(status, transactions, fault))
+        super().__init__(image, oled_healthy, StreamingRxRegisters(status, transactions, fault))
         self.sd = SdRegisters()
         self.sd_accesses = 0
         self.lowest_sp = TOP
@@ -305,73 +303,3 @@ def open_sd_folders(live):
     live.input(b"\x02")
     wait_frame(live, "SD Card source", lambda frame: frame.library_tile("SD CARD"))
     live.input(b"\x02")
-
-
-def verify(image):
-    board = SdBoard(image)
-    board.cpu.hook_add(UC_HOOK_BLOCK, board.guard_stack)
-    board.wait(lambda: board.menu_started, "muted boot", steps=1, instructions=16_000_000)
-    board.enumerate()
-    board.wait(lambda: board.panel.acks_read == 1, "OLED startup")
-    live = Live(board, dac_id=DAC_ID, audio=True)
-    wait_frame(live, "Home with Music selected", Frame.legacy_home)
-    check(not board.sd.commands and not board.sd.clock_updates, "SD initialized before entering Music")
-
-    open_sd_folders(live)
-    revision = wait_frame(live, "TEST.WAV in Folders",
-                          lambda frame: library_rows(frame, ("TEST",)))
-    sd = board.sd
-    check(0 in sd.sectors, "Music entry did not read the FAT32 boot sector")
-    check(sd.clock_updates == [(0, 0), (0, 10), (1, 10), (0, 10), (0, 1), (1, 1)],
-          f"unexpected SD clock update sequence {sd.clock_updates}")
-
-    check(ROOT_LBA in sd.sectors, "Folders did not read the FAT32 root directory")
-    check(len(sd.commands) > len(IDENTIFY) and not sd.fifo and not sd.raw,
-          "incomplete SD initialization or sector transfer")
-
-    accesses_before = board.sd_accesses
-    report = live.exchange(17, 0x91)
-    check(report[:4] == b"SD01" and 0 < int.from_bytes(report[56:], "little") < PAGE, f"invalid SD report {report.hex()}")
-    values = struct.unpack_from("<9I", report, 4)
-    expected = (board.values[DIR], *(sd.regs[address] for address in REPORT_REGS[2:]))
-    check(not values[0] & DETECT and values[1:] == expected,
-          f"SD01 register snapshot differs from modeled registers: {values}")
-    check(board.sd_accesses == accesses_before, "SD01 diagnostic accessed SDMMC0")
-    live.diagnostics(False, revision, 3)
-    # Verify that metadata produces distinct labels from the filename.
-    forward = b"\x01" + struct.pack("<i", 1)
-    select, back = b"\x02", b"\x03"
-    for event, label, kind in (
-        (back, "SD CARD", "tile"), (back, "FOLDERS", "tile"),
-        (forward, "FILES", "tile"), (select, "STEREO", "file"),
-        (back, "FILES", "tile"), (forward, "ARTISTS", "tile"),
-        (select, "ECHOLAB", "folder"), (select, "SCOPE", "folder"), (select, "STEREO", "file"),
-        (back, "SCOPE", "folder"), (back, "ECHOLAB", "folder"), (back, "ARTISTS", "tile"),
-        (forward, "ALBUMS", "tile"), (select, "SCOPE", "folder"),
-        (select, "STEREO", "file"), (back, "SCOPE", "folder"), (back, "ALBUMS", "tile"),
-    ):
-        live.input(event)
-        if kind == "tile":
-            wait_frame(live, label, lambda frame: frame.library_tile(label))
-        else:
-            wait_frame(live, label, lambda frame: library_rows(frame, (label,), folders=kind == "folder"))
-    check(not board.reset_writes, "unexpected Loader or reset request")
-    watermark = len(board.cpu.mem_read(TOP - PAGE, PAGE).lstrip(b"\xa5"))
-    used = max(TOP - board.lowest_sp, watermark)
-    check(0 < used <= PAGE, f"invalid stack high-water mark {used}/{PAGE}")
-    print(f"SD01: Music mounted FAT32, Folders showed TEST.WAV, "
-          f"CMD17 LBAs={sd.sectors}, stack={used}/{PAGE} bytes", flush=True)
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("elf", type=Path, help="64 KiB Thumb menu ELF")
-    args = parser.parse_args()
-    try:
-        verify(load_image(args.elf, profile="menu64"))
-    except (ELFError, OSError, ValueError) as error:
-        raise SystemExit(f"verification failed: {error}") from error
-
-
-if __name__ == "__main__":
-    main()

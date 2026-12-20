@@ -20,7 +20,7 @@ from live_sd_verify import (
     wait_frame, wait_player_home,
 )
 from live_verify import (
-    CURRENT, DOEPCTL0, DOEPTSIZ0, EPENA, FLAC_PROFILES, IMAGE, Live, PAGE, PLAYER_PROFILE, TOP, load_image,
+    CURRENT, DOEPCTL0, DOEPTSIZ0, EPENA, IMAGE, Live, PAGE, PLAYER_PROFILE, TOP, load_image,
 )
 from live_wav_verify import BACK, DAC_ID, PLAY, SELECT, WavBoard
 from tx_verify import DEPTH, FIFO as TX_FIFO, XFER
@@ -420,7 +420,7 @@ def verify_cadence(image, sd_us, stop, cd, *, grouped=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("elf", type=Path, help="linked Thumb menu ELF with FLAC support")
-    parser.add_argument("--profile", choices=FLAC_PROFILES, default="menu96-flac")
+    parser.add_argument("--profile", choices=(PLAYER_PROFILE,), default=PLAYER_PROFILE)
     parser.add_argument("--cadence", action="store_true", help="run the opt-in timing probe")
     parser.add_argument("--cd", action="store_true", help="use sustained compressed 44.1 kHz PCM16")
     parser.add_argument("--stop-during-decode", action="store_true", help="inject EP0 Back during refill")

@@ -6,7 +6,7 @@ use core::fmt;
 mod long_name;
 mod stream;
 
-#[cfg(feature = "live-flac")]
+#[cfg(feature = "live-player")]
 pub use stream::FatLinkCache;
 pub use stream::{BoundFile, FileCursor, FileStep, OwnedBoundFile};
 

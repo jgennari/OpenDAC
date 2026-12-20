@@ -286,12 +286,7 @@ mod tests {
     fn timeout_cancels_play_and_the_first_input_only_wakes() {
         let mut player = Playback::new(MockFifo::default());
         let mut ui = crate::test_ui::timeout_editor();
-        let path: &[Event] = if crate::test_ui::grouped_menu() {
-            &[Event::Back, Event::Back, Event::Previous, Event::Select]
-        } else {
-            &[Event::Back, Event::Rotate(2)]
-        };
-        for &event in path {
+        for event in [Event::Back, Event::Back, Event::Previous, Event::Select] {
             player.input(&mut ui, event).unwrap();
         }
         player.input(&mut ui, Event::Play).unwrap();

@@ -1,21 +1,14 @@
 """Verify the menu's one-shot muted RX proof and Live USB handoff in Unicorn."""
 
-import argparse
 from math import sin, tau
-from pathlib import Path
-import subprocess
 
-from elftools.common.exceptions import ELFError
 from unicorn import UC_HOOK_BLOCK
 
-from live_verify import Board, IMAGE, PAGE, VTOR, exercise, load_image, reference
-from rx_cases import cases
+from live_verify import Board, IMAGE, PAGE, VTOR
 from rx_verify import FIFO, I2S, ROUTE_REGS, RxRegisters
 from tx_verify import CTRL, RESET
-from wake_verify import (
-    CLOCK, CODEC_INPUT, CODEC_REGS, GUARDS, MUTE, MUTE_DATA, MUTE_DIR,
-    UC_MEM_READ, check,
-)
+from wake_verify import CLOCK, CODEC_INPUT, CODEC_REGS, GUARDS, MUTE, MUTE_DATA, MUTE_DIR, UC_MEM_READ, check
+
 
 DAC_ID = bytes.fromhex("43 13 10")
 AUDIO_MMIO = ROUTE_REGS | GUARDS.keys() | set(CODEC_REGS)
@@ -124,39 +117,3 @@ class RxBoard(Board):
             check(menu_access or address not in AUDIO_MMIO and not I2S <= address < I2S + PAGE,
                   f"audio MMIO after menu startup at {address:#x}")
         super().access(cpu, kind, address, size, value, user)
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stream", action="store_true", help="verify the 100 ms PCM burst")
-    parser.add_argument("elf", type=Path, help="thumbv7m-none-eabi menu ELF")
-    parser.add_argument("host", type=Path, help="native menu renderer")
-    parser.add_argument("rx_host", type=Path, help="native hello --features rxproof renderer")
-    args = parser.parse_args()
-    image = load_image(args.elf)
-    transcripts = {name: (status, tx, result, fault) for name, status, tx, result, fault in cases()}
-    transcripts["wake clock guard"] = (7, (), (), None)
-    rx_model = StreamingRxRegisters if args.stream else RxRegisters
-    for label in ("no flags", "wake clock guard", "busy"):
-        status, transactions, result, fault = transcripts[label]
-        dac_id = DAC_ID if transactions else None
-        try:
-            board = RxBoard(image, False, rx_model(status, transactions, fault))
-            # The proof counts executed NOPs using block hooks. A Unicorn
-            # instruction slice can stop mid-block and count its tail twice.
-            board.wait(lambda: board.menu_started, "RX proof before menu startup",
-                       steps=1, instructions=16_000_000)
-            print(f"{label}: verified RX MMIO and wake cleanup before SysTick startup", flush=True)
-            exercise(board, args.host, startup=reference(args.rx_host, *map(str, (status, *result))),
-                     dac_id=dac_id)
-            print(f"{label}: verified upright startup frame and "
-                  f"diagnostic ID {dac_id.hex(' ') if dac_id else 'absent'}", flush=True)
-        except (OSError, ValueError, subprocess.CalledProcessError) as error:
-            raise ValueError(f"{label}: {error}") from error
-
-
-if __name__ == "__main__":
-    try:
-        main()
-    except (ELFError, OSError, ValueError, subprocess.CalledProcessError) as error:
-        raise SystemExit(f"verification failed: {error}") from error

@@ -1,7 +1,8 @@
-"""Synthetic slot tests and integration checks when the local hello ELF exists."""
+"""Synthetic slot tests and integration checks against the linked Virtual Nano player."""
 
 from hashlib import sha256
 from io import BytesIO
+import os
 from pathlib import Path
 import stat
 import struct
@@ -11,14 +12,16 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
-from uuid import uuid4
 
 from elftools.elf.elffile import ELFFile
 
 import nano
 
 
-HELLO = nano.TARGET / "thumbv7m-none-eabi/release/hello"
+PLAYER_ELF = Path(os.environ.get(
+    "PLAYER_MEMORY_TEST_ELF", nano.TARGET / "live-player-verify/thumbv7m-none-eabi/release/menu",
+)).resolve()
+PLAYER_AVAILABLE = "PLAYER_MEMORY_TEST_ELF" in os.environ or PLAYER_ELF.is_file()
 
 
 def synthetic():
@@ -248,27 +251,28 @@ class LoaderTests(unittest.TestCase):
                 self.assertEqual(replay(raw, slot, rx, nano.vectors(rx, "menu64")), nano.BASE)
 
 
-@unittest.skipUnless(HELLO.is_file(), "build the thumbv7m release hello ELF first")
-class HelloTests(unittest.TestCase):
+@unittest.skipUnless(PLAYER_AVAILABLE, "build the Virtual Nano player first")
+class PlayerImageTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.raw = HELLO.read_bytes()
+        cls.raw = PLAYER_ELF.read_bytes()
+        cls.profile = nano.PLAYER_PROFILE
         elf = ELFFile(BytesIO(cls.raw))
         cls.ph = next(elf["e_phoff"] + i * elf["e_phentsize"]
                       for i, s in enumerate(elf.iter_segments()) if s["p_type"] == "PT_LOAD")
 
     def test_real_elf(self):
-        rx = nano.elf_rx(self.raw)
+        rx = nano.elf_rx(self.raw, self.profile)
         offset, address, physical, size = struct.unpack_from("<4I", self.raw, self.ph + 4)
         self.assertEqual((address, physical), (0x03050000, 0x03050000))
-        slot = nano.pack(rx)
-        self.assertEqual(nano.unpack(slot), self.raw[offset:offset + size])
-        self.assertEqual(nano.pack(nano.unpack(slot)), slot)
-        self.assertEqual(nano.verify(slot, self.raw), rx)
+        slot = nano.pack(rx, self.profile)
+        self.assertEqual(nano.unpack(slot, self.profile), self.raw[offset:offset + size])
+        self.assertEqual(nano.pack(nano.unpack(slot, self.profile), self.profile), slot)
+        self.assertEqual(nano.verify(slot, self.raw, self.profile), rx)
         damaged = bytearray(slot)
-        damaged[0x400 + size - 1] ^= 1
+        damaged[nano.CODE + size - 1] ^= 1
         with self.assertRaisesRegex(ValueError, "RX differs"):
-            nano.verify(damaged, self.raw)
+            nano.verify(damaged, self.raw, self.profile)
 
     def test_invalid_elf(self):
         for offset in (16, 18, 24, self.ph, self.ph + 8, self.ph + 12,
@@ -276,33 +280,33 @@ class HelloTests(unittest.TestCase):
             with self.subTest(offset=offset), self.assertRaises(ValueError):
                 broken = bytearray(self.raw)
                 broken[offset] ^= 1
-                nano.elf_rx(broken)
+                nano.elf_rx(broken, self.profile)
 
     def test_cli(self):
-        root = nano.TARGET.parent
-        name = f"hello-{uuid4().hex[:16]}"
-        slot = Path("target") / f"{name}.candidate"
-        rx = Path("target") / f"{name}.rx.candidate"
+        folder = Path(self.enterContext(TemporaryDirectory())).resolve()
+        slot = folder / "player.candidate"
+        rx = folder / "player.rx.candidate"
 
         def run(*args, expected=0):
             result = subprocess.run(
-                [sys.executable, "-B", "board/image/nano.py", *args],
-                cwd=root, capture_output=True, text=True,
+                [sys.executable, "-B", "-c",
+                 "import sys; from pathlib import Path; import nano; "
+                 "nano.TARGET = Path(sys.argv.pop(1)); nano.main()",
+                 folder, *args, "--profile", self.profile],
+                cwd=Path(nano.__file__).parent, capture_output=True, text=True,
             )
             self.assertEqual(result.returncode, expected, result.stderr)
             return result
 
-        run("pack", HELLO, "-o", slot)
-        self.addCleanup((root / slot).unlink)
-        self.assertIn("rx_sha256=", run("verify", slot, HELLO).stdout)
-        run("pack", HELLO, "-o", slot, expected=1)
+        run("pack", PLAYER_ELF, "-o", slot)
+        self.assertIn("rx_sha256=", run("verify", slot, PLAYER_ELF).stdout)
+        run("pack", PLAYER_ELF, "-o", slot, expected=1)
         run("unpack", slot, "-o", rx)
-        self.addCleanup((root / rx).unlink)
-        self.assertEqual((root / rx).read_bytes(), nano.elf_rx(self.raw))
-        with (root / slot).open("r+b") as stream:
+        self.assertEqual(rx.read_bytes(), nano.elf_rx(self.raw, self.profile))
+        with slot.open("r+b") as stream:
             stream.seek(-1, 2)
             stream.write(b"\x01")
-        self.assertIn("Rejected", run("verify", slot, HELLO, expected=1).stderr)
+        self.assertIn("Rejected", run("verify", slot, PLAYER_ELF, expected=1).stderr)
 
 
 if __name__ == "__main__":

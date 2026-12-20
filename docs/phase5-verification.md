@@ -1,5 +1,7 @@
 # Phase 5 Live verification
 
+> The first Phase 5 evidence used the retired 64 KiB menu. The offline checker now accepts the linked Virtual Nano player. [Active builds](build-map.md)
+
 The host checker drives Music from Home through the Live HID feature reports and verifies the resulting OLED mirror. It starts from an awake Home with Music highlighted. The default device scenario exercises the empty slot using Select, Rotate and Back. The card scenario opens Folders, checks the first two WAV rows, and finds the first track through Artists → Albums → Tracks. Both scenarios return to Home without starting playback.
 
 ## Reproduce offline
@@ -10,7 +12,7 @@ Use Python 3.10 or later. The tests use the standard library, an in-memory Live 
 python3 -B scripts/phase5_test.py -v
 
 phase5_work=$(mktemp -d)
-cargo build --offline --locked -p echolab-board --bin menu --features live-menu \
+cargo build --offline --locked -p echolab-board --bin menu --features live-player \
     --target-dir "$phase5_work"
 python3 -B scripts/phase5_test.py --native-menu "$phase5_work/debug/menu" -v
 cargo test --offline --locked -p echolab-board --test fat_phase5 --target-dir "$phase5_work"
@@ -18,13 +20,13 @@ cargo test --offline --locked -p echolab-board --test fat_phase5 --target-dir "$
 
 The native renderer check compares actual Home and no-card Music frames. The card and playback scenarios use scripted replies offline. The Rust FAT tests separately exercise fragmented libraries, first PCM reads and the resumable reader.
 
-To exercise this checker against the linked Thumb program, use the existing Unicorn and pyelftools environment and the offline 64 KiB replay:
+To exercise this checker against the linked Thumb program, use the existing Unicorn and pyelftools environment and the 152 KiB Virtual Nano replay:
 
 ```sh
-CARGO_TARGET_DIR="$phase5_work" ./scripts/live-size.sh --menu
+CARGO_TARGET_DIR="$phase5_work" ECHOLAB_REFRESH_SIM=0 ./scripts/live-size.sh --player
 target/board-venv/bin/python -B scripts/phase5_test.py \
     --native-menu "$phase5_work/debug/menu" \
-    --arm-menu "$phase5_work/live-menu-verify/thumbv7m-none-eabi/release/menu" -v
+    --arm-menu "$phase5_work/thumbv7m-none-eabi/release/menu" -v
 ```
 
 The Thumb test uses modeled EP0 for the no-card scenario and checks that navigation stays silent. Its wall-clock time is emulator time.
@@ -59,6 +61,6 @@ Playback additionally requires a successful startup audio capability flag and DA
 
 ## Deploy and runtime gates
 
-Use the existing 64 KiB `live-menu` Loader profile. Its loaded application must fit before the 4 KiB proof page and its writable state must fit the observed 16 KiB scratch window plus the separate 4 KiB stack. Re-measure linked placement, worst-case stack, SD read latency, refill latency and USB service with Music active. Previous Bench proof results cover that workload. The candidate needs bounded read-only SD and a 48 kHz stereo PCM16 output path, with a usable Stop and software Loader return during faults. [Image proof](firmware-size.md#64-kib-hardware-trial), [player budget](player-budget.md), [SD host contract](sd.md)
+The original hardware run used the 64 KiB `live-menu` Loader profile, a 4 KiB proof page, the 16 KiB scratch window and a separate 4 KiB stack. Re-measure linked placement, worst-case stack, SD read latency, refill latency and USB service with Music active. Previous Bench proof results cover that workload. The candidate needs bounded read-only SD and a 48 kHz stereo PCM16 output path, with a usable Stop and software Loader return during faults. [Image proof](firmware-size.md#64-kib-hardware-trial), [player budget](player-budget.md), [SD host contract](sd.md)
 
-The installer expects the verified primary preimage, unchanged stock secondary, same USB port through re-enumeration, full readback and return to Live. The current startup check expects the no-card Home FNV-1a checksum `c491b213`, which matched the native and Thumb replay. A mount that changes the startup subtitle can change this checksum. Preserve `target/usb`, the original stock slot backups, and the known-good ELF and candidate. Software Loader return depends on responsive firmware. [Deploy procedure](deploy.md), [early boot recovery](recovery.md)
+The installer expects the verified primary preimage, unchanged stock secondary, same USB port through re-enumeration, full readback and return to Live. The historical startup check expected the no-card Home FNV-1a checksum `c491b213`, which matched the native and Thumb replay. A mount that changes the startup subtitle can change this checksum. Preserve `target/usb`, the original stock slot backups, and the known-good ELF and candidate. Software Loader return depends on responsive firmware. [Deploy procedure](deploy.md), [early boot recovery](recovery.md)

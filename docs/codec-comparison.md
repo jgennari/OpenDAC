@@ -1,5 +1,7 @@
 # Independent codec verification • December 17, 2026
 
+> This record used a historical gain image. The gain build and replay commands below refer to the original revision. [Active builds](build-map.md)
+
 Objective 2 passed for the offline driver and the independent muted Live build on Nano HW 1.0.0. The external rails and headphone amplifier were simulated only. The physical test kept PDN_HP asserted throughout.
 
 ## Reproduce offline

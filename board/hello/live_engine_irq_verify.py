@@ -17,8 +17,9 @@ from unicorn.arm_const import (
 )
 
 from ack_verify import CODEC_DATA, PINS, SDA
-from live_dma_linked_verify import CTL, LINK, RAW_BLOCK
-from live_dma_trial_verify import BANK, CH5, CLR, CONFIG, DMAC1, DMACR, ENABLE, FIFO, INTSR, RAW_ERR, XFER
+from live_dma_verify import (
+    BANK, CH5, CLR, CONFIG, CTL, DMAC1, DMACR, ENABLE, FIFO, INTSR, LINK, RAW_BLOCK, RAW_ERR, XFER,
+)
 from live_engine_play_verify import Codec, MUTE_DATA, MUTE_DIR, PlaybackBoard
 from live_engine_verify import ROUTE_GATES, SAVED_ROUTE, EngineBoard, EngineSd, browse
 from live_flac_verify import lfn_slot

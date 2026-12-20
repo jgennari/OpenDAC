@@ -64,11 +64,6 @@ pub(super) fn ticks() -> u32 {
     read(VAL)
 }
 
-#[cfg(not(feature = "live-native-full"))]
-pub(super) fn elapsed_us(start: u32) -> u32 {
-    (start.wrapping_sub(ticks()) & MASK).div_ceil(CYCLES_PER_US)
-}
-
 pub(super) fn now_us() -> u32 {
     // Exclusive Core A foreground use only, disjoint from DMA and staging.
     let t = unsafe { &mut (*scratch()).timer };

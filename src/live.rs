@@ -5,7 +5,6 @@
 //! bytes are zero. Replies echo the request's sequence number.
 
 pub mod diagnostic;
-pub mod muted;
 
 use crate::ui::{Event, Framebuffer};
 

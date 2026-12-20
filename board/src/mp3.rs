@@ -120,11 +120,11 @@ impl StreamInfo {
     }
 }
 
-#[cfg(feature = "audio-engine")]
+#[cfg(feature = "audio-engine-output-irq")]
 /// First frame prefix through the longest Xing/LAME gapless fields.
 pub const DURATION_PREFIX: usize = 182;
 
-#[cfg(feature = "audio-engine")]
+#[cfg(feature = "audio-engine-output-irq")]
 /// Source rate and total output frames. Untagged CBR uses the first frame's
 /// bitrate and rounds the byte count to the nearest complete MPEG frame.
 pub fn playback_duration(prefix: &[u8], bytes_left: u32) -> Option<(u32, u32)> {

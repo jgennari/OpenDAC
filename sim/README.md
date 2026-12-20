@@ -30,15 +30,15 @@ cargo run --locked -p echolab-sim
 | Windows | Windows desktop and WASAPI for audio. For the MSVC Rust toolchain, install the Visual Studio C++ build tools and Windows SDK. The workflow targets x86-64 and produces an unsigned executable. |
 | Linux | X11 or XWayland, ALSA for audio and hidraw access for OpenDAC Live. For source builds on Debian or Ubuntu, install a C toolchain, `libasound2-dev`, `libudev-dev` and `pkg-config`. The workflow targets x86-64 on Ubuntu 24.04 and its package requires a compatible glibc. |
 
-The desktop workflows are configured to run tests and headless packaging checks. Desktop audio output and USB device access require separate runtime validation. See the [project guide](../README.md#native-desktop) for building a Finder app and the [release guide](../docs/releases.md) for CI artifacts, tagged packaging, checksums and manual Pages deployment.
+The desktop workflows are configured to run tests and headless packaging checks. Desktop audio output and USB device access require separate runtime validation. See the [project guide](../README.md#native-desktop) for building a Finder app and the [release guide](../docs/releases.md) for CI artifacts, tagged packaging, checksums and Cloudflare deployment.
 
 The **Emulator** target waits for a binary. Click **Open firmware…**, press **F5** or drop a file. Use **F6** to cycle through imported images. Switching back from Live boots the last selected image again.
 
 ### Local release refresh
 
-`scripts/live-size.sh --menu`, `scripts/live-size.sh --flac`, `scripts/live-size.sh --player`, and `scripts/live-package.sh` refresh the native emulator after firmware verification. This also covers `scripts/deploy.sh check` and `scripts/deploy.sh install` through the menu check. The refresh uses cached Cargo dependencies and the workspace lockfile. On macOS it runs `scripts/mac-app.sh --offline` to update and ad-hoc sign `target/release/OpenDAC.app`. On other platforms it builds `target/release/echolab-sim` (`.exe` on Windows). These paths stay under the repository's `target/release` even when the firmware uses a separate `CARGO_TARGET_DIR`. Quit and reopen any running emulator to pick up the new build.
+Run `cargo build --locked --release -p echolab-sim` for a desktop release executable. On macOS, `./scripts/mac-app.sh` builds and ad-hoc signs the Finder app at `target/release/OpenDAC.app`. Add `--offline` to use cached Cargo dependencies. Quit and reopen a running app to pick up a refreshed build.
 
-Plain `cargo build` includes the shared core and emulator. `cargo build --release` updates the executable only. To refresh a Finder bundle directly, run `scripts/mac-app.sh` or add `--offline` to use cached dependencies. A standalone Cortex-M3 Cargo build, the diagnostic-only size checks, and `scripts/web.sh` leave the native release alone. Firmware checks and packaging work without USB. On-device installation still requires an explicit deployment command.
+By default `./scripts/live-size.sh --player` refreshes the local desktop release after verifying the Virtual Nano firmware. Set `ECHOLAB_REFRESH_SIM=0` to skip the desktop build, as CI does. See the [build map](../docs/build-map.md) for the two firmware configurations. Virtual Nano still accepts supported historical firmware images through its file picker.
 
 ## Controls
 

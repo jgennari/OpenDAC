@@ -62,7 +62,7 @@ fn status(fault: u8) -> Result<u8, u8> {
 }
 
 fn start(
-    #[cfg(feature = "live-menu")] tool: &mut super::super::super::ToolPlayback<'_>,
+    tool: &mut super::super::super::ToolPlayback<'_>,
     restore_start: &mut bool,
     hp_possible: &mut bool,
 ) -> Result<(), u8> {
@@ -93,18 +93,12 @@ fn start(
     expect(MUTE, 0xab, START_FAULT)?;
     status(START_FAULT)?;
     expect(IRQ2, 0, START_FAULT)?;
-    #[cfg(feature = "live-tone")]
-    scope_test(
-        #[cfg(feature = "live-menu")]
-        tool,
-    )?;
+
+    scope_test(tool)?;
     Ok(())
 }
 
-#[cfg(feature = "live-tone")]
-fn scope_test(
-    #[cfg(feature = "live-menu")] tool: &mut super::super::super::ToolPlayback<'_>,
-) -> Result<(), u8> {
+fn scope_test(tool: &mut super::super::super::ToolPlayback<'_>) -> Result<(), u8> {
     // -18 dB on both channels. Do not unmute on a failed check.
     for reg in [0x090001, 0x090002] {
         set(reg, 0x24, START_FAULT)?;
@@ -118,7 +112,7 @@ fn scope_test(
     }
     expect(IRQ2, 0, START_FAULT)?;
     // Keep the output muted if Stop or loader reset arrived during setup.
-    #[cfg(feature = "live-menu")]
+
     {
         if (tool.poll)(tool.sent) {
             // A queued cancellation still owes the conservative gain restore.
@@ -132,13 +126,7 @@ fn scope_test(
     }
     // Always attempt immediate remute, even on a failed unmute readback
     // or TX fault. The caller also runs the emergency shutdown on error.
-    let result = set(MUTE, 0xac, START_FAULT).and_then(|()| {
-        #[cfg(feature = "live-menu")]
-        let burst = route::tool_burst(tool);
-        #[cfg(not(feature = "live-menu"))]
-        let burst = route::scope_burst();
-        burst
-    });
+    let result = set(MUTE, 0xac, START_FAULT).and_then(|()| route::tool_burst(tool));
     emergency_write(MUTE, 0xab);
     result?;
     expect(MUTE, 0xab, START_FAULT)?;
@@ -172,16 +160,14 @@ fn status_down(observed: &mut u8, fault: u8) -> Result<u8, u8> {
 }
 
 fn shutdown(
-    #[cfg(feature = "live-menu")] tool: &mut super::super::super::ToolPlayback<'_>,
+    tool: &mut super::super::super::ToolPlayback<'_>,
     asp_down: &mut bool,
     observed: &mut u8,
 ) -> Result<(), u8> {
     write_register::<true>(VENDOR_GATE, 0x99)?;
     write_register::<true>(HP_STOP, 0x21)?;
     set_down(observed, MUTE, 0xab, DOWN_MUTE)?;
-    #[cfg(not(feature = "live-menu"))]
-    wait(MUTE_GUARD)?;
-    #[cfg(feature = "live-menu")]
+
     {
         // Give the host time to read the Stop/Loader acknowledgement with
         // the codec muted and all shutdown guard timings still enforced.
@@ -204,12 +190,7 @@ fn shutdown(
     set_down(observed, POWER, 0xb6, HP_DOWN)?;
     // Tool playback may substitute elapsed time for the missing
     // completion bit. Legacy diagnostics and emergency recovery stay strict.
-    #[cfg(not(feature = "live-menu"))]
-    {
-        wait(PDN_GUARD)?;
-        poll_done(|| status_down(observed, POLL_CLOCK), wait)?;
-    }
-    #[cfg(feature = "live-menu")]
+
     {
         wait(18_750)?; // 100 ms minimum at 48 MHz, keep servicing TX.
         tool.timed = match status_down(observed, POLL_CLOCK)? {
@@ -369,7 +350,7 @@ fn emergency_down(asp_down: &mut bool, timed_out: bool, recovery: &mut AmpRecove
 }
 
 pub(in super::super) fn run(
-    #[cfg(feature = "live-menu")] tool: &mut super::super::super::ToolPlayback<'_>,
+    tool: &mut super::super::super::ToolPlayback<'_>,
     observed: &mut u8,
     recovery: &mut AmpRecovery,
 ) -> Result<(), u8> {
@@ -387,20 +368,8 @@ pub(in super::super) fn run(
             return Err(START_FAULT);
         }
         route::with_tx(|| {
-            let result = start(
-                #[cfg(feature = "live-menu")]
-                tool,
-                &mut restore_start,
-                &mut hp_possible,
-            )
-            .and_then(|()| {
-                shutdown(
-                    #[cfg(feature = "live-menu")]
-                    tool,
-                    &mut asp_down,
-                    observed,
-                )
-            });
+            let result = start(tool, &mut restore_start, &mut hp_possible)
+                .and_then(|()| shutdown(tool, &mut asp_down, observed));
             if result.is_err() {
                 if hp_possible && !asp_down {
                     emergency_down(&mut asp_down, result == Err(DONE_TIMEOUT), recovery);

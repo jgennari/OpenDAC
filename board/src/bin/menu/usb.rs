@@ -7,11 +7,11 @@
 mod control;
 
 use control::Request;
-#[cfg(feature = "live-player")]
+
 #[path = "usb/personality.rs"]
 mod personality;
 use echolab::live::{REPORT_LEN, Report};
-#[cfg(feature = "live-player")]
+
 pub use personality::{Audio, File};
 
 const USB: usize = 0x6008_0000;
@@ -113,7 +113,7 @@ pub struct Usb {
     setup: Option<[u8; 8]>,
     request: Report,
     reply: Report,
-    #[cfg(feature = "live-player")]
+
     alternate: personality::Alternate,
 }
 
@@ -129,7 +129,7 @@ impl Usb {
             setup: None,
             request: [0; REPORT_LEN],
             reply: [0; REPORT_LEN],
-            #[cfg(feature = "live-player")]
+
             alternate: personality::Alternate::new(),
         }
     }
@@ -212,37 +212,35 @@ impl Usb {
         device
     }
 
-    #[cfg(any(feature = "live-menu", feature = "live-buffer64"))]
     pub fn configured(&self) -> bool {
         self.configured
     }
 
     /// A new SETUP can wait in the RX FIFO during an SD block. Once a
     /// control transfer starts, prioritize its handshake before another read.
-    #[cfg(feature = "live-menu")]
     pub fn control_pending(&self) -> bool {
         self.running
             && (self.phase != Phase::Setup || self.setup.is_some() || read(GINTSTS) & RX_READY != 0)
     }
 
-    #[cfg(not(feature = "live-native"))]
+    #[cfg(not(feature = "audio-engine-output-irq"))]
     pub fn poll(&mut self, mut serve: impl FnMut(&[u8; 64]) -> [u8; 64]) {
         self.poll_inner(&mut serve, |_| {});
     }
 
-    #[cfg(feature = "live-native")]
+    #[cfg(feature = "audio-engine-output-irq")]
     pub fn running(&self) -> bool {
         self.running
     }
 
-    #[cfg(feature = "live-native")]
+    #[cfg(feature = "audio-engine-output-irq")]
     pub fn refuse_loader(&mut self) {
         if self.reply[1] == 0x85 {
             self.reply[1] = 0xe5;
         }
     }
 
-    #[cfg(feature = "live-native")]
+    #[cfg(feature = "audio-engine-output-irq")]
     pub fn poll_native(
         &mut self,
         active: bool,
@@ -285,17 +283,17 @@ impl Usb {
         // One control transfer fits in a handful of RX status entries.
         // Bound this work even if the host keeps adding entries.
         // Return to TX between individual control-transfer stages.
-        let budget = if cfg!(feature = "live-buffer64") || native_active {
-            1
-        } else {
-            12
-        };
+        let budget = if native_active { 1 } else { 12 };
         for _ in 0..budget {
             if read(GINTSTS) & RX_READY == 0 {
                 self.advance_after_rx();
                 break;
             }
-            if self.receive(&mut out) {
+            if self.receive(
+                &mut out,
+                #[cfg(not(feature = "audio-engine-output-irq"))]
+                false,
+            ) {
                 self.reply = serve(&self.request);
                 self.status_in();
             }
@@ -324,7 +322,7 @@ impl Usb {
         for register in [DIEPINT0, DIEPINT1, DOEPINT0] {
             write(register, u32::MAX);
         }
-        #[cfg(feature = "live-player")]
+
         self.reset_alternate();
         self.configured = false;
         self.halted = false;
@@ -347,7 +345,6 @@ impl Usb {
     /// During SD polling the filesystem owns the UI. Progress only
     /// transport phases. Leave a completed report in place for poll()
     /// to dispatch exactly once after the sector returns.
-    #[cfg(feature = "live-menu")]
     pub fn progress(&mut self) {
         if !self.running || self.phase == Phase::ReportReceived {
             return;
@@ -358,18 +355,36 @@ impl Usb {
         }
         if status & RX_READY != 0 {
             // Only ReportReceived on entry can yield true.
-            self.receive(|_| {});
+            // Drain alternate endpoint data without staging it on the SD stack.
+            self.receive(
+                |_| {},
+                #[cfg(not(feature = "audio-engine-output-irq"))]
+                true,
+            );
         } else {
             self.advance_after_rx();
         }
     }
-    fn receive(&mut self, _out: impl FnMut(&[u8])) -> bool {
+    fn receive(
+        &mut self,
+        out: impl FnMut(&[u8]),
+        #[cfg(not(feature = "audio-engine-output-irq"))] discard_alternate: bool,
+    ) -> bool {
         let status = read(GRXSTSP);
         let endpoint = status & 0xf;
         let count = ((status >> 4) & 0x7ff) as usize;
         let packet = (status >> 17) & 0xf;
-        #[cfg(feature = "live-player")]
-        if endpoint != 0 && self.receive_alternate(endpoint, packet, count, _out) {
+
+        if endpoint != 0
+            && self.receive_alternate(
+                endpoint,
+                packet,
+                count,
+                out,
+                #[cfg(not(feature = "audio-engine-output-irq"))]
+                discard_alternate,
+            )
+        {
             return false;
         }
         match (endpoint, packet, count) {
@@ -431,7 +446,6 @@ impl Usb {
         write(DIEPINT0, u32::MAX);
         write(DIEPCTL0, SET_NAK);
 
-        #[cfg(feature = "live-player")]
         if self.setup_alternate(setup) {
             return;
         }
@@ -556,7 +570,7 @@ impl Usb {
             return;
         }
         write(DIEPINT0, TRANSFER_DONE);
-        #[cfg(feature = "live-player")]
+
         if self.continue_descriptor() {
             return;
         }

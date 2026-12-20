@@ -1,6 +1,6 @@
+use super::Status;
 use super::display::{INPUT_CAPACITY, INPUT_MAX_AGE, POLL_INTERVAL, READING};
-use super::protocol::{DmaSnapshot, Health, Session, SizeReport, Transport, hardware_test};
-use super::{HardwareTest, Status};
+use super::protocol::{DmaSnapshot, Health, Session, SizeReport, Transport};
 use echolab::live::{REPORT_LEN, Report};
 use echolab::ui::{Event, Framebuffer};
 use echolab_sim::live_identity::is_live_device;
@@ -77,10 +77,6 @@ pub(super) fn diagnostics(loader: bool) -> Result<(), &'static str> {
     }
 }
 
-pub(super) fn wake() -> Result<[u8; 6], &'static str> {
-    Session::new(open()?, 1).wake()
-}
-
 pub(super) fn size() -> Result<SizeReport, &'static str> {
     Session::new(open()?, 1).size()
 }
@@ -105,56 +101,6 @@ pub(super) fn health() -> Result<Health, &'static str> {
             mpsc::RecvTimeoutError::Timeout => "OpenDAC Live health check timed out",
             mpsc::RecvTimeoutError::Disconnected => {
                 "OpenDAC Live health check stopped unexpectedly"
-            }
-        })?
-}
-
-pub(super) fn muted_check(stop: bool) -> Result<echolab::live::muted::Status, String> {
-    // Bound the CLI even if a synchronous HID call stalls.
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let (send, receive) = mpsc::sync_channel(1);
-    thread::Builder::new()
-        .name("opendac-live-muted".into())
-        .spawn(move || {
-            let result = open()
-                .map_err(String::from)
-                .and_then(|device| Session::new(device, 1).muted_check(stop, deadline));
-            let _ = send.send(result);
-        })
-        .map_err(|_| "Could not start the OpenDAC Live muted command")?;
-    receive
-        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-        .map_err(|error| match error {
-            mpsc::RecvTimeoutError::Timeout => super::protocol::muted::TIMEOUT,
-            mpsc::RecvTimeoutError::Disconnected => {
-                "OpenDAC Live muted command stopped unexpectedly"
-            }
-        })?
-}
-
-pub(super) fn hardware_test(
-    test: HardwareTest,
-    once: bool,
-) -> Result<hardware_test::Status, hardware_test::Failure> {
-    // Bound the CLI even if a synchronous HID call stalls.
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let (send, receive) = mpsc::sync_channel(1);
-    let name = test.name();
-    thread::Builder::new()
-        .name(format!("opendac-live-{name}"))
-        .spawn(move || {
-            let result = open()
-                .map_err(hardware_test::Failure::from)
-                .and_then(|device| Session::new(device, 1).hardware_test(test, once, deadline));
-            let _ = send.send(result);
-        })
-        .map_err(|_| format!("Could not start the OpenDAC Live {name} command"))?;
-    receive
-        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-        .map_err(|error| match error {
-            mpsc::RecvTimeoutError::Timeout => test.timeout(),
-            mpsc::RecvTimeoutError::Disconnected => {
-                format!("OpenDAC Live {name} command stopped unexpectedly")
             }
         })?
 }

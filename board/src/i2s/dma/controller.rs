@@ -64,7 +64,7 @@ pub(super) struct Controller<'a, R> {
     clearing: bool,
     linked_tail_end: u32,
     linked_tail_words: u32,
-    #[cfg(feature = "audio-engine-irq")]
+    #[cfg(feature = "audio-engine-output-irq")]
     rolling_suspended: bool,
     fault_zeros: bool,
     halt_detail: HaltDetail,
@@ -85,7 +85,7 @@ enum HaltDetail {
     Underrun = 9,
     Events = 10,
     DmaConfig = 11,
-    #[cfg(feature = "audio-engine-irq")]
+    #[cfg(feature = "audio-engine-output-irq")]
     Terminal = 12,
 }
 
@@ -132,7 +132,7 @@ impl<'a, R: Registers> Controller<'a, R> {
             clearing: false,
             linked_tail_end: 0,
             linked_tail_words: 0,
-            #[cfg(feature = "audio-engine-irq")]
+            #[cfg(feature = "audio-engine-output-irq")]
             rolling_suspended: false,
             fault_zeros: false,
             halt_detail: HaltDetail::None,
@@ -223,7 +223,7 @@ impl<'a, R: Registers> Controller<'a, R> {
         Ok(())
     }
 
-    #[cfg(feature = "audio-engine-irq")]
+    #[cfg(feature = "audio-engine-output-irq")]
     pub(super) fn rolling_retire(
         &mut self,
         end: u32,
@@ -264,7 +264,7 @@ impl<'a, R: Registers> Controller<'a, R> {
         Ok(true)
     }
 
-    #[cfg(feature = "audio-engine-irq")]
+    #[cfg(feature = "audio-engine-output-irq")]
     pub(super) fn rolling_quiesce(&mut self, end: u32, words: u32, wait: bool) -> bool {
         if !self.pending {
             return true;
@@ -291,7 +291,7 @@ impl<'a, R: Registers> Controller<'a, R> {
         self.rolling_retire(end, words, false) == Ok(true) || self.blocked(HaltDetail::Terminal)
     }
 
-    #[cfg(feature = "audio-engine-irq")]
+    #[cfg(feature = "audio-engine-output-irq")]
     pub(super) fn rolling_rearm(&mut self, first: u32, silence: u32) -> Result<usize, Error> {
         self.program(silence, first, CONTROL | LINK, 2, true)
     }
@@ -329,7 +329,7 @@ impl<'a, R: Registers> Controller<'a, R> {
             }
             let fifo = self.words()?;
             if fifo < 8 {
-                return Err(if cfg!(feature = "audio-engine-irq") {
+                return Err(if cfg!(feature = "audio-engine-output-irq") {
                     Error::Deadline
                 } else {
                     Error::Underrun
@@ -359,22 +359,6 @@ impl<'a, R: Registers> Controller<'a, R> {
     pub(super) fn set_chain_terminal(&mut self, source: u32, words: u32) {
         self.linked_tail_end = source + words * 4;
         self.linked_tail_words = words;
-    }
-
-    #[cfg(feature = "live-dma-trial")]
-    pub(super) fn rearm_bench(&mut self, link: u32, silence: u32) -> Result<(), Error> {
-        if !self.owned
-            || self.pending
-            || self.io.read(CH_EN) & 0x3f != 0
-            || self.io.read(XFER) & 7 != 1
-            || self.io.read(DMACR) & REQUEST == 0
-            || self.events_pending()
-        {
-            return Err(Error::Dma);
-        }
-        self.program(silence, link, CONTROL | LINK, 2, true)?;
-        self.set_chain_terminal(silence, WORDS);
-        Ok(())
     }
 
     pub(super) fn start_tx(&mut self) -> Result<(), Error> {

@@ -279,12 +279,12 @@ class Phase5Test(unittest.TestCase):
         try:
             from live_rail_verify import RailBoard, quiet
             from live_size_verify import map_scratch
-            from live_verify import load_image
+            from live_verify import PLAYER_PROFILE, load_image
             from rx_cases import cases
         finally:
             sys.path.remove(str(emulator_path))
 
-        image = load_image(ARM_MENU, profile="menu64")
+        image = load_image(ARM_MENU, profile=PLAYER_PROFILE)
         status, tx, _, error = next(case[1:] for case in cases() if case[0] == "no flags")
         board = RailBoard(image, status, tx, error)
         map_scratch(board)

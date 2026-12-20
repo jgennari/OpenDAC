@@ -7,7 +7,7 @@ env:
 jobs:
   coverage:
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -19,6 +19,7 @@ jobs:
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component llvm-tools-preview --target thumbv7m-none-eabi
           cargo install --locked cargo-llvm-cov --version 0.9.4
+          cargo fetch --locked --target thumbv7m-none-eabi
           python -m venv target/coverage-venv
           target/coverage-venv/bin/python -m pip install coverage==7.18.0 pyelftools==0.32 unicorn==2.1.4
       - name: Measure host Rust and Python unit suites

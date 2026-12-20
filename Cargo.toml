@@ -3,12 +3,6 @@ name = "echolab"
 version = "0.1.0"
 edition = "2024"
 
-[features]
-bench-test = []
-board-menu-render = []
-standalone-library = []
-usb-menu = []
-
 [dependencies]
 
 [workspace]
@@ -16,7 +10,7 @@ members = ["sim", "board"]
 resolver = "3"
 default-members = [".", "sim"]
 
-# Keep the shared menu renderer within the offline 16 KiB Cortex-M3 image.
+# Keep the Cortex-M3 player renderer compact.
 # The desktop decoder and platform audio backend keep normal release settings.
 [profile.release.package.echolab]
 opt-level = "s"

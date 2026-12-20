@@ -8,14 +8,12 @@ The DWC2 model covers polled, slave-mode EP0 transfers. It models FIFO
 words and endpoint completion, with synthetic SysTick and no PHY timing.
 """
 
-import argparse
 from collections import deque
 from pathlib import Path
 import struct
 import subprocess
 import sys
 
-from elftools.common.exceptions import ELFError
 from unicorn import (
     UC_ARCH_ARM, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_READ,
     UC_MODE_MCLASS, UC_MODE_THUMB, UC_PROT_EXEC, UC_PROT_READ, UC_PROT_WRITE,
@@ -27,9 +25,9 @@ from unicorn.arm_const import (
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 from hello.verify import DATA, DIR, IMAGE, INPUT, MUX, PAGE, TOP, VTOR, Registers, check
-from image.nano import PLAYER_PROFILE, elf_rx
+from image import nano
 
-FLAC_PROFILES = ("menu96-flac", PLAYER_PROFILE)
+PLAYER_PROFILE = nano.PLAYER_PROFILE
 
 USB = 0x60080000
 GOTGCTL, GRSTCTL, GINTSTS = 0x000, 0x010, 0x014
@@ -473,70 +471,8 @@ def reference(host, *events):
     return result
 
 
-def exercise(board, host, *, startup=None, dac_id=None):
-    oled_healthy = board.panel.ack
-    board.enumerate()
-    board.wait(lambda: len(board.panel.packets) >= (43 if oled_healthy else 1), "OLED startup")
-    live = Live(board, dac_id=dac_id)
-    home, notes, editor = (reference(host, *events) for events in
-                           ((), ("right",), ("right", "select")))
-    check(len({home, notes, editor}) == 3, "test events must produce distinct frames")
-    initial = live.frame(oled_healthy, home if startup is None else startup)
-    uptime = live.diagnostics(oled_healthy, initial, 0)
-    if startup is not None:
-        check(startup != home, "startup reference matches the menu")
-        check(not any(live.exchange(2, 0xFF, b"\xff")), "invalid input Error payload")
-        target = board.ticks + 510
-        board.wait(lambda: board.ticks >= target, "RX startup frame without input")
-        check(live.frame(oled_healthy, startup) == initial, "RX startup revision changed without input")
-        live.diagnostics(oled_healthy, initial, 0)
-    live.input(b"\x01" + struct.pack("<i", 1))
-    moved = live.frame(oled_healthy, notes, after=initial)
-    check(live.diagnostics(oled_healthy, moved, 1) >= uptime, "diagnostic uptime went backwards")
-    live.input(b"\x02")
-    selected = live.frame(oled_healthy, editor, after=moved)
-    live.input(b"\x03")
-    backed = live.frame(oled_healthy, notes, after=selected)
-    live.input(b"\x01" + struct.pack("<i", -1))
-    returned = live.frame(oled_healthy, home, after=backed)
-    live.diagnostics(oled_healthy, returned, 4)
-    board.wheel_right()
-    final = live.frame(oled_healthy, notes, after=returned)
-    if oled_healthy:
-        board.wait(lambda: len(board.panel.packets) >= 43 + 5 * 16, "last OLED frame")
-        packets = board.panel.packets
-        pixels = b"".join(packet[2:] for packet in packets if packet.startswith(b"\x78\x40"))
-        check(pixels[-512:] == notes[::-1].translate(REVERSE_BITS), "OLED differs from USB mirror")
-    check(not any(live.exchange(3, 0xFF, b"\x10")), "invalid page Error payload")
-    check(live.status(oled_healthy) == final, "malformed page changed current revision")
-    check(board.reset_at is None, "unexpected system reset")
-    print(f"OLED {'ACK' if oled_healthy else 'NACK'}: enumerated HID, mirrored all 512 bytes "
-          "per frame, applied remote input and sampled physical wheel")
-    if not oled_healthy:
-        check(board.panel.packets == [b"\x78"] and board.panel.bits is None
-              and board.panel.acks_read == 1, "unexpected OLED traffic after the address NACK")
-        verify_loader(live, final, 4)
-
-
 def load_image(elf, *, profile="menu"):
-    code = elf_rx(elf.read_bytes(), profile=profile)
+    code = nano.elf_rx(elf.read_bytes(), profile=profile)
     reset, fault = struct.unpack_from("<II", code, 4)
     print(f"Cortex-M3 RX {len(code)} bytes, SP {TOP:#010x}, Reset {reset:#010x}")
     return code, reset, fault
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("elf", type=Path, help="thumbv7m-none-eabi menu ELF")
-    parser.add_argument("host", type=Path, help="matching native menu renderer")
-    args = parser.parse_args()
-    image = load_image(args.elf)
-    for oled_healthy in (True, False):
-        exercise(Board(image, oled_healthy), args.host)
-
-
-if __name__ == "__main__":
-    try:
-        main()
-    except (ELFError, OSError, ValueError, subprocess.CalledProcessError) as error:
-        raise SystemExit(f"verification failed: {error}") from error

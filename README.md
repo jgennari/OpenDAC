@@ -91,7 +91,7 @@ cargo run --locked -p echolab-sim -- --live-log
 cargo run --locked -p echolab-sim -- --live-loader
 ```
 
-`--live-log` streams device diagnostics until interrupted. `--live-loader` explicitly requests an experimental reboot into Rockchip USB Loader. A HID acknowledgement confirms receipt. Verify Loader enumeration separately. Both commands require a connected Nano running the menu firmware. The emulator, PNG snapshots and offline checks run without a Nano. [Firmware build and bench notes](docs/menu.md#build-and-use-live-device) · [Loader return experiment](docs/usb-loader-return.md)
+`--live-log` streams device diagnostics until interrupted. `--live-loader` explicitly requests an experimental reboot into Rockchip USB Loader. A HID acknowledgement confirms receipt. Verify Loader enumeration separately. Both commands require a connected Nano running the menu firmware. The emulator, PNG snapshots and offline checks run without a Nano. [Hardware player build and bench notes](docs/native-player-build.md) · [Loader return experiment](docs/usb-loader-return.md)
 
 ## On the Nano
 
@@ -105,9 +105,7 @@ Open **USB** to choose a mode.
 
 Choosing USB DAC or USB File disconnects the Live mirror. Use the physical Back or Play control to return. USB host enumeration requires hardware.
 
-Run `./scripts/live-size.sh --player` for offline checks and a desktop refresh. The 152 KiB image is experimental. Hardware playback and USB interoperability still need verification. The default installer continues to use the smaller WAV build.
-
-The 64 KiB WAV firmware boots into **Home** with **Music** highlighted. Open **Music → Folders → SD Card** to browse a read-only FAT32 SDHC/SDXC card. If the card is missing, click **SD Card** or press Play after insertion to retry. Use [Live](#live-device) to mirror the running firmware's display. Click a 48 kHz stereo PCM16 WAV file to play. In Now Playing, turn for volume, press Play to pause or resume, use the rocker to skip, click to browse or hold to stop. Artists, Albums and Files scan the card and retain up to 32 WAVs within a shared 1,024-byte text pool. Folders stays available when the index fills. The seven signal tools use direct Play. Screen Timeout is silent. [Scope results and playback limits](docs/phase5.md#wav-on-the-nano)
+The hardware bench uses the separate [codec-output IRQ player](docs/native-player-build.md). The 64 KiB WAV menu is an earlier bench build. Its card browsing, playback and scope results are recorded in [Phase 5](docs/phase5.md).
 
 Our test player is an **Echo Nano HW 1.0.0** originally running **SW 1.6.0**. A standalone Cortex-M3 program drew [Hello, Joey](docs/hello.md) on its OLED. The next build ran the interactive menu. The first try was upside down and took two clicks to move one row. The [calibrated build](docs/menu.md#bench-calibration) passed the same test with the wheel on the left and buttons up.
 
@@ -127,29 +125,11 @@ Our test player is an **Echo Nano HW 1.0.0** originally running **SW 1.6.0**. A 
 
 The [shared core](src) draws a frame in 512 bytes and generates 48 kHz PCM without a heap. The [emulator crate](sim) supplies the case, Thumb interpreter, virtual SD and PCM output for the desktop and web. The [board code](board/README.md) supplies startup, input sampling and the OLED bus.
 
-`cargo build --locked` at the repository root builds the shared core and native emulator. Add `--release` for a release executable. Use explicit package selection for Cortex-M3 builds, as in the example below.
+`cargo build --locked` at the repository root builds the shared core and emulator. Use `./scripts/check.sh` for the host suite. For the two Cortex-M3 builds, use the [Virtual Nano release recipe](docs/releases.md#reproduce-packaging-locally) or the [hardware player recipe](docs/native-player-build.md). Both can be verified offline.
 
-```sh
-# Shared library tests on the host
-cargo test --locked -p echolab
+The v0.2.3 cleanup retires 29 firmware configurations, gives both retained players the same menu and Library renderer, and fixes a stack overrun while browsing folders during Virtual Nano playback. The [build map](docs/build-map.md) lists current recipes and points to the v0.2.2 source for retired bench procedures. For hardware research, start with the [board map](docs/board-map.md), [Loader replay](docs/loader-compat.md) and [audio path](docs/audio-hardware.md).
 
-# Standalone firmware build
-rustup target add thumbv7m-none-eabi
-CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_LTO=true \
-  cargo build --locked --release -p echolab-board --bin offline --target thumbv7m-none-eabi \
-  --config 'profile.release.package.echolab.opt-level="z"'
-
-# Full checks on macOS
-./scripts/check.sh
-```
-
-The menu, FLAC and integrated player checks also refresh the local desktop release offline. On macOS they rebuild and sign the Finder app at `target/release/OpenDAC.app`. See [which commands refresh it](sim/README.md#local-release-refresh).
-
-The [legacy menu verifier](docs/menu.md#reproduce-offline) turns a virtual wheel while the CPU is drawing. It decodes the resulting OLED traffic and compares every frame with the desktop renderer. For the hardware investigation, start with the [board map](docs/board-map.md), [loader replay](docs/loader-compat.md) and [audio path](docs/audio-hardware.md).
-
-The [playback test](board/README.md#from-the-menu-to-the-audio-buffer) follows a fragmented WAV from a simulated SD card to the stereo output buffers. The [input tests](docs/adc.md) cover the rocker and Play button with audio disabled.
-
-The GitHub Actions checks use Rust 1.96.0 and are configured to retain successful desktop packages with SHA-256 checksums and a static web artifact for 14 days. Push a stable version tag such as `v1.2.3` to publish tested desktop emulators and a Virtual Nano player archive to GitHub Releases. The newest release also updates OpenDAC.io with the same firmware. GitHub Pages remains manual. See [release and Pages workflows](docs/releases.md), [Actions checks](https://github.com/jgennari/OpenDAC/actions/workflows/check.yml) and [GitHub Releases](https://github.com/jgennari/OpenDAC/releases).
+The GitHub Actions checks use Rust 1.96.0 and are configured to retain successful desktop packages with SHA-256 checksums and a static web artifact for 14 days. A stable version tag publishes tested desktop emulators and a Virtual Nano player archive to GitHub Releases. The latest tagged release also updates OpenDAC.io through Cloudflare with the same firmware. The v0.2.3 cleanup removes the manual GitHub Pages workflow. [Release workflow guide](docs/releases.md) · [Actions checks](https://github.com/jgennari/OpenDAC/actions/workflows/check.yml) · [GitHub Releases](https://github.com/jgennari/OpenDAC/releases)
 
 Run `./scripts/readme.sh player.bin` to regenerate the emulator captures without opening a window.
 

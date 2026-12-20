@@ -1,5 +1,7 @@
 # Native player size probe
 
+> These measurements used the retired synthetic player-size build. [Active builds](build-map.md)
+
 Run `./scripts/player-size.sh` with the `thumbv7m-none-eabi` target and
 `llvm-tools` component already installed. It builds offline with the workspace
 lockfile, `opt-level=z`, fat LTO, one codegen unit and aborting panics. The five

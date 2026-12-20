@@ -1,21 +1,21 @@
 //! Admit an MPEG stream before arming native playback. Legacy profiles
 //! decode through the foreground PCM FIFO.
-#[cfg(feature = "audio-engine")]
+#[cfg(feature = "audio-engine-output-irq")]
 use super::{FileCursor, Volume};
-#[cfg(feature = "audio-engine")]
+#[cfg(feature = "audio-engine-output-irq")]
 use echolab_board::decode_core::{hardware::CompressedPlan, mp3::OutputPolicy};
-#[cfg(feature = "audio-engine")]
+#[cfg(feature = "audio-engine-output-irq")]
 use echolab_board::fat::FileStep;
-#[cfg(feature = "audio-engine")]
+#[cfg(feature = "audio-engine-output-irq")]
 use echolab_board::mp3::{DURATION_PREFIX, audio_start, playback_duration};
 
-#[cfg(feature = "audio-engine")]
+#[cfg(feature = "audio-engine-output-irq")]
 pub(super) struct Admission {
     filled: usize,
     offset: u32,
 }
 
-#[cfg(feature = "audio-engine")]
+#[cfg(feature = "audio-engine-output-irq")]
 impl Admission {
     pub(super) fn new(prefix: &[u8], size: u32) -> Option<Self> {
         let offset = audio_start(prefix, size)?;
@@ -57,23 +57,21 @@ impl Admission {
     }
 }
 
-#[cfg(not(feature = "audio-engine"))]
+#[cfg(not(feature = "audio-engine-output-irq"))]
 use super::{__flac_fat, __flac_frame, CAP, FlacArena, Shared, Volume, ticks};
-#[cfg(not(feature = "audio-engine"))]
+#[cfg(not(feature = "audio-engine-output-irq"))]
 use echolab_board::{
     fat::{FatLinkCache, FileCursor, FileStep},
     mp3::{Decoder, Invalid, Workspace},
 };
 
-#[cfg(all(feature = "live-native-full", not(feature = "audio-engine")))]
-const FRAME_STEPS: usize = 12;
-#[cfg(all(not(feature = "live-native-full"), not(feature = "audio-engine")))]
+#[cfg(not(feature = "audio-engine-output-irq"))]
 const FRAME_STEPS: usize = 1;
 
-#[cfg(not(feature = "audio-engine"))]
+#[cfg(not(feature = "audio-engine-output-irq"))]
 const _: () = assert!(size_of::<Workspace>() <= 37 * 1024 && align_of::<Workspace>() <= 32);
 
-#[cfg(not(feature = "audio-engine"))]
+#[cfg(not(feature = "audio-engine-output-irq"))]
 #[inline(never)]
 pub(super) fn fill(
     arena: &mut FlacArena,
@@ -120,7 +118,7 @@ pub(super) fn fill(
                         }
                     },
                     if playing {
-                        if cfg!(feature = "live-native-full") {
+                        if cfg!(feature = "audio-engine-output-irq") {
                             96 * 48
                         } else {
                             80 * 48
@@ -156,7 +154,7 @@ pub(super) fn fill(
     // Publish one decoded block without returning to the outer scheduler
     // for every sector-sized group. Keep each write under a FIFO deadline.
     let mut last_usb = ticks();
-    let slice = if cfg!(feature = "live-native-full") {
+    let slice = if cfg!(feature = "audio-engine-output-irq") {
         384
     } else {
         192

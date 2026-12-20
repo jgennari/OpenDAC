@@ -105,17 +105,7 @@ impl Ui {
 
     pub fn music_status(&mut self, status: Transport) {
         if let Some(mut browser) = self.music.standalone.take() {
-            let advance = {
-                #[cfg(feature = "usb-menu")]
-                {
-                    !self.auto_advance_off
-                }
-                #[cfg(not(feature = "usb-menu"))]
-                {
-                    true
-                }
-            };
-            browser.report_status(&mut self.music, status, advance);
+            browser.report_status(&mut self.music, status, !self.auto_advance_off);
             self.music.standalone = Some(browser);
         } else if self.music.now.is_some() {
             self.music.now = Some(status);
@@ -514,7 +504,6 @@ impl Browser {
         }
     }
 
-    #[cfg(feature = "usb-menu")]
     pub(super) fn clamp_volume(&mut self, limit: u8) {
         self.volume = self.volume.min(limit);
     }

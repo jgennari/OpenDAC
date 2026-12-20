@@ -4,18 +4,18 @@ use super::ack;
 use core::cell::RefCell;
 use echolab_board::stream::music::Gain;
 pub type Shared = &'static RefCell<Pcm>;
-#[cfg(not(feature = "live-native"))]
+#[cfg(not(feature = "audio-engine-output-irq"))]
 pub const CAP: usize = 8192;
 // Leave room in the proven 16 KiB scratch for the native player and
 // streaming SD state. Compressed fallback still uses its dedicated ring.
-#[cfg(feature = "live-native")]
+#[cfg(feature = "audio-engine-output-irq")]
 pub const CAP: usize = 4096;
-#[cfg(feature = "live-flac")]
+
 pub const COMPRESSED_CAP: usize = 32768;
 pub struct Pcm {
     pub usb: super::usb::Usb,
     data: &'static mut [u8; CAP],
-    #[cfg(feature = "live-flac")]
+
     compressed_data: Option<&'static mut [u8; COMPRESSED_CAP]>,
     head: usize,
     pub len: usize,
@@ -25,9 +25,9 @@ pub struct Pcm {
     pub paused: bool,
     pub error: u8,
     pub min_words: u32,
-    #[cfg(feature = "live-player")]
+
     pub min_reserve: u16,
-    #[cfg(feature = "live-player")]
+
     pub flac_decode_us: u32,
     gain: Gain,
     last: [i16; 2],
@@ -40,7 +40,7 @@ impl Pcm {
         Self {
             usb: super::usb::Usb::idle(),
             data,
-            #[cfg(feature = "live-flac")]
+
             compressed_data: None,
             head: 0,
             len: 0,
@@ -50,9 +50,9 @@ impl Pcm {
             paused: false,
             error: 0,
             min_words: 32,
-            #[cfg(feature = "live-player")]
+
             min_reserve: u16::MAX,
-            #[cfg(feature = "live-player")]
+
             flac_decode_us: 0,
             gain: Gain::new(15),
             last: [0; 2],
@@ -62,7 +62,6 @@ impl Pcm {
         }
     }
     pub fn reset(&mut self, vol: u8) {
-        #[cfg(feature = "live-flac")]
         {
             self.compressed_data = None;
         }
@@ -74,7 +73,7 @@ impl Pcm {
         self.paused = false;
         self.error = 0;
         self.min_words = 32;
-        #[cfg(feature = "live-player")]
+
         {
             self.min_reserve = u16::MAX;
             self.flac_decode_us = 0;
@@ -85,7 +84,7 @@ impl Pcm {
         self.silence = 0;
         self.stalled = 0;
     }
-    #[cfg(all(feature = "live-flac", not(feature = "audio-engine")))]
+    #[cfg(not(feature = "audio-engine-output-irq"))]
     pub fn enable_compressed(&mut self) {
         if self.compressed_data.is_none() {
             unsafe extern "C" {
@@ -99,7 +98,6 @@ impl Pcm {
     }
 
     pub fn capacity(&self) -> usize {
-        #[cfg(feature = "live-flac")]
         if self.compressed_data.is_some() {
             return COMPRESSED_CAP;
         }
@@ -107,14 +105,13 @@ impl Pcm {
     }
 
     fn data(&mut self) -> &mut [u8] {
-        #[cfg(feature = "live-flac")]
         if let Some(data) = &mut self.compressed_data {
             return &mut data[..];
         }
         &mut self.data[..]
     }
 
-    #[cfg(not(feature = "audio-engine"))]
+    #[cfg(not(feature = "audio-engine-output-irq"))]
     pub fn publish(&mut self, src: &[u8]) {
         let cap = self.capacity();
         let at = (self.head + self.len) & (cap - 1);
@@ -124,7 +121,7 @@ impl Pcm {
         data[..src.len() - n].copy_from_slice(&src[n..]);
         self.len += src.len();
     }
-    #[cfg(all(feature = "live-flac", not(feature = "audio-engine")))]
+    #[cfg(not(feature = "audio-engine-output-irq"))]
     pub fn produce(&mut self, max: usize, output: impl FnOnce(&mut [u8]) -> usize) -> usize {
         let cap = self.capacity();
         let tail = (self.head + self.len) & (cap - 1);
@@ -134,7 +131,7 @@ impl Pcm {
         n
     }
 
-    #[cfg(not(feature = "audio-engine"))]
+    #[cfg(not(feature = "audio-engine-output-irq"))]
     pub fn controls(&mut self, vol: u8, paused: bool) {
         self.gain.set(vol);
         if paused && !self.paused {
@@ -143,7 +140,7 @@ impl Pcm {
         }
         self.paused = paused;
     }
-    #[cfg(not(feature = "audio-engine"))]
+    #[cfg(not(feature = "audio-engine-output-irq"))]
     pub fn drain(&mut self) {
         self.len = 0;
         self.end = true;
@@ -179,13 +176,12 @@ impl Pcm {
         }
         [0; 2]
     }
-    #[cfg(all(feature = "live-flac", not(feature = "audio-engine")))]
+    #[cfg(not(feature = "audio-engine-output-irq"))]
     pub fn service_refill(&mut self) -> Result<(), ()> {
         self.pump();
         if self.error == 0 { Ok(()) } else { Err(()) }
     }
 
-    #[cfg(feature = "live-player")]
     fn feed(&mut self) -> Result<u32, u8> {
         if self.paused || self.fade != 0 || self.len < 64 {
             return ack::feed_music(|| self.frame());
@@ -225,10 +221,8 @@ impl Pcm {
             return false;
         }
         if self.error == 0 {
-            #[cfg(feature = "live-player")]
             let service = self.feed();
-            #[cfg(not(feature = "live-player"))]
-            let service = ack::feed_music(|| self.frame());
+
             match service {
                 Err(e) => self.error = e,
                 Ok(n) => {
@@ -239,7 +233,7 @@ impl Pcm {
                     }
                 }
             }
-            #[cfg(feature = "live-player")]
+
             if !self.paused && !self.end {
                 let reserve = (self.len / 4) as u16;
                 if reserve < self.min_reserve {

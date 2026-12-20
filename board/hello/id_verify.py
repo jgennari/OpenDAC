@@ -2,12 +2,13 @@
 
 from dataclasses import dataclass, field
 import struct
-import subprocess
 
+from ack_verify import SCL
 from wake_verify import (
-    CODEC_DATA, CODEC_DIR, CODEC_INPUT, CODEC_MUX, MUTE_DIR, POWER, SCL, SDA,
-    UC_MEM_READ, WakeRegisters, check, emulate,
+    CODEC_DATA, CODEC_DIR, CODEC_INPUT, CODEC_MUX, SDA,
+    POWER, UC_MEM_READ, check,
 )
+
 
 LINES = SCL | SDA
 DELAY = 256
@@ -172,100 +173,3 @@ class IdCodec:
                   "idle fault was not sampled after the delayed bus recheck")
         check(self.values[CODEC_DIR] == self.initial_dir and not self.initial_dir & LINES,
               "codec directions did not restore to their initial values")
-
-
-def verify(image, host, state=False):
-    normal = (0x43, 0x13, 0x1B)
-    wrong = (0xA5, 0x5A, 0xCF)
-    initial = {CODEC_DIR: 0x5BA54AA1, CODEC_DATA: 0xA7558A51, MUTE_DIR: 0xA5A5}
-    selectors = STATE_SELECTORS if state else ID_SELECTORS
-    if state:
-        normal += (0xFE, 0x00, 0xFF, 0x81)
-        cases = [
-            (0, "HW 1.0.0 wake snapshot", (0x43, 0x13, 0x10, 0xFE, 0x78, 0x78, 0xA8),
-             None, None, {}),
-            (0, "state", normal, None, None, {}),
-            (0, "state with unexpected power", (0x43, 0x13, 0x10, 0x15, 0xA5, 0x5A, 0x3C),
-             None, None, initial),
-            (10, "unexpected first ID byte", (0x42, 0x13, 0x1B), None, None, {}),
-            (10, "unexpected second ID byte", (0x43, 0x12, 0x1B), None, None, {}),
-            (10, "unexpected ID high nibble", (0x43, 0x13, 0x0B), None, None, {}),
-        ]
-    else:
-        cases = [
-            (0, "ID", normal, None, None, {}),
-            (0, "unexpected ID including reserved bits", wrong, None, None, initial),
-        ]
-    for index in range(6 * len(selectors)):
-        cases.append((1, f"NACK on transmitted byte {index + 1}", normal, index, None, {}))
-    for code, name, selector, part in (
-        (3, "idle SDA", 0, 0),
-        (3, "idle SCL", 2, 1),
-        (4, "timeout", 0, 0),
-        (4, "timeout", 2, 1),
-        (5, "release", 2, 1),
-        (6, "contention", 1, 0),
-    ):
-        cases.append((code, name, normal, None, (name, selector, part), {}))
-
-    last = len(selectors) - 1
-    if state:
-        cases.extend([
-            (4, "timeout on final read", normal, None, ("timeout", last, 1), {}),
-            (5, "release fault on final read", normal, None, ("release", last, 1), {}),
-        ])
-    cases.append((9, "wake cleanup fault after timeout", normal, None, ("timeout", last, 1), {}))
-
-    label = "DAC state" if state else "DAC ID"
-    verify_cases(image, host, label, cases, selectors)
-
-
-def verify_mute(image, host):
-    dac_id = (0x43, 0x13, 0x10)
-    before = (0xFE, 0x78, 0x78, 0xA8)
-    after = (0xFE, 0x78, 0x78, 0xAB)
-    write_index = len(STATE_SELECTORS)
-    normal = dac_id + before + (None,) + after
-    cases = [
-        (0, "mute", normal, None, None, {}),
-        (0, "mute with reserved ID bits set", (0x43, 0x13, 0x1F) + normal[3:], None, None, {}),
-    ]
-    for status, name, offset, values in (
-        (10, "ID", 0, dac_id),
-        (11, "state before mute", len(dac_id), before),
-        (12, "state after mute", write_index + 1, after),
-    ):
-        for index, value in enumerate(values, start=offset):
-            mismatch = value ^ (0x10 if status == 10 and index == 2 else 1)
-            data = normal[:index] + (mismatch,) + normal[index + 1:offset + len(values)]
-            cases.append((status, f"unexpected {name} byte {index - offset + 1}", data, None, None, {}))
-
-    for index in range(6 * len(MUTE_SELECTORS)):
-        cases.append((1, f"NACK on transmitted byte {index + 1}", normal, index, None, {}))
-    for location, selector, part in (
-        ("on pre-mute read", write_index - 1, 1),
-        ("on mute write", write_index, 0),
-        ("on final read", len(MUTE_SELECTORS) - 1, 1),
-    ):
-        for status, fault in ((4, "timeout"), (5, "release")):
-            cases.append((status, f"{fault} {location}", normal, None, (fault, selector, part), {}))
-
-    verify_cases(image, host, "DAC mute", cases, MUTE_SELECTORS, dac_id + after)
-
-
-def verify_cases(image, host, label, cases, selectors, success_data=None):
-    frames = {}
-    reverse_bits = bytes(int(f"{byte:08b}"[::-1], 2) for byte in range(256))
-    for status, name, data, nack, fault, initial in cases:
-        try:
-            args = (status,) if status else (status, *(data if success_data is None else success_data))
-            if args not in frames:
-                frame = bytes.fromhex(subprocess.check_output([host, *map(str, args)], text=True))
-                check(len(frame) == 512, "need a 512-byte host frame")
-                frames[args] = frame[::-1].translate(reverse_bits)
-            io = WakeRegisters(initial, probe=0, cleanup_fault=CODEC_DATA if status == 9 else None)
-            io.codec = IdCodec(io, data, nack, fault, selectors)
-            emulate(image, frames[args], io)
-        except (subprocess.CalledProcessError, ValueError) as error:
-            raise ValueError(f"{name} ({status}): {error}") from error
-        print(f"{label} {name} ({status}): GPIO sequence and 512 OLED frame bytes verified")

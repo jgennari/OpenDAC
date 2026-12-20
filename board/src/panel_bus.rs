@@ -124,7 +124,7 @@ pub fn refresh_with<R: Registers>(io: &mut R, frame: &Framebuffer) -> bool {
 /// Refresh a frozen upright Live mirror, rotated for the configured panel.
 /// Each step sends one byte and yields with SCL low or the bus released.
 /// Call finish on every exit before releasing exclusive bus ownership.
-#[cfg(any(feature = "live-buffer64", feature = "live-flac"))]
+#[cfg(feature = "live-player")]
 #[derive(Default)]
 pub struct Refresh {
     packet: usize,
@@ -132,7 +132,7 @@ pub struct Refresh {
     pub bytes: u32,
 }
 
-#[cfg(any(feature = "live-buffer64", feature = "live-flac"))]
+#[cfg(feature = "live-player")]
 impl Refresh {
     pub fn complete(&self) -> bool {
         self.packet == 16
@@ -343,7 +343,7 @@ mod tests {
         }
     }
 
-    #[cfg(any(feature = "live-buffer64", feature = "live-flac"))]
+    #[cfg(feature = "live-player")]
     #[test]
     fn sliced_refresh_matches_an_upright_mirror_on_the_rotated_panel() {
         let frame = Framebuffer::hello();

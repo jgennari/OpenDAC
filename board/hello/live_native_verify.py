@@ -4,14 +4,10 @@ Use the board Python environment with pyelftools and Unicorn, plus flac to
 generate fixtures. The SD card and peripherals are in-memory models.
 """
 
-import argparse
 from dataclasses import dataclass
-from pathlib import Path
 import struct
 import subprocess
-from tempfile import TemporaryDirectory
 
-from elftools.common.exceptions import ELFError
 from elftools.elf.elffile import ELFFile
 from unicorn import (
     UC_ARCH_ARM, UC_ERR_INSN_INVALID, UC_HOOK_BLOCK, UC_HOOK_CODE,
@@ -23,7 +19,7 @@ from unicorn.arm_const import UC_ARM_REG_PC, UC_ARM_REG_SP, UC_ARM_REG_XPSR, UC_
 from live_dma_verify import CAL_CLOCKS, CAL_POWER, CAL_RESETS, CRU, DMAC1, I2S1
 from live_flac_verify import FLAC_ARENA, FLAC_ARENA_END, flac_fixture
 from live_sd_verify import MASKED_REGS, library_rows, open_sd_folders, wait_frame, wait_player_home
-from live_verify import IMAGE, PAGE, PLAYER_PROFILE, TOP, Live, check, load_image
+from live_verify import IMAGE, PAGE, TOP, Live, check
 from live_wav_verify import BACK, DAC_ID, PLAY, WavBoard
 
 CAL_GATE = CRU + 0x80
@@ -448,31 +444,3 @@ def replay(image, path, scenario, mirror=None):
     print(f"{rate} Hz/{bits}-bit {scenario}: NTV1 fault={fault}, detail={result[13]}, "
           f"DMA detail={result[12]}, A watermark={watermark}/{PAGE}, "
           f"{board.stack.report()}{cal_stack}", flush=True)
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("elf", type=Path)
-    parser.add_argument("--profile", default=PLAYER_PROFILE)
-    parser.add_argument("--flac", type=Path, action="append", help="override the synthetic fixtures")
-    parser.add_argument("--bits", type=int, choices=(16, 24), default=24,
-                        help="synthetic fixture depth (16 requires an audio-engine ELF)")
-    parser.add_argument("--scenario", choices=SCENARIOS + ("occupied",), action="append")
-    args = parser.parse_args()
-    image = load_image(args.elf, profile=args.profile)
-    mirror = linked_mirror(args.elf)
-    scenarios = args.scenario or SCENARIOS + (("occupied",) if mirror is not None else ())
-    if "occupied" in scenarios and mirror is None:
-        parser.error("the occupied scenario requires a CAL RX mirror")
-    with TemporaryDirectory() as temp:
-        paths = args.flac or [synthesize(Path(temp), rate, args.bits) for rate in RATES]
-        for path in paths:
-            for scenario in scenarios:
-                replay(image, path, scenario, mirror)
-
-
-if __name__ == "__main__":
-    try:
-        main()
-    except (ELFError, OSError, ValueError, UcError, subprocess.CalledProcessError) as error:
-        raise SystemExit(f"verification failed: {error}") from error

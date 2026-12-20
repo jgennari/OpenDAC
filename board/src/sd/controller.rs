@@ -43,7 +43,7 @@ const FIFO: u32 = SD + 0x200;
 const START: u32 = 1 << 31;
 const UPDATE_CLOCK: u32 = 0x8020_2000;
 const RESET_ALL: u32 = 7;
-#[cfg(any(feature = "live-native", test))]
+#[cfg(any(feature = "audio-engine-output-irq", test))]
 const RETIRE_POLLS: u32 = 1024;
 const RAW_CLEAR: u32 = 0xffff;
 const COMMAND_DONE: u32 = 1 << 2;
@@ -56,9 +56,9 @@ const DATA_FSM_BUSY: u32 = 1 << 10;
 const CLOCK_UPDATE_US: u32 = 5_000;
 const COMMAND_US: u32 = 20_000;
 const DATA_US: u32 = 100_000;
-#[cfg(feature = "live-flac")]
+#[cfg(feature = "live-player")]
 const NATIVE_DATA_SLICE_US: u32 = 90;
-#[cfg(feature = "live-flac")]
+#[cfg(feature = "live-player")]
 const NATIVE_DATA_SLICE_POLLS: usize = 512;
 const IDLE_US: u32 = 100_000;
 const RETRY_US: u32 = 10_000;
@@ -116,11 +116,11 @@ pub struct Controller<R> {
     busy_at: Option<u32>,
     power_up_at: Option<u32>,
     retry_at: Option<u32>,
-    #[cfg(any(feature = "live-native", test))]
+    #[cfg(any(feature = "audio-engine-output-irq", test))]
     checked_retirement: bool,
-    #[cfg(any(feature = "live-native", test))]
+    #[cfg(any(feature = "audio-engine-output-irq", test))]
     retirement_failed: bool,
-    #[cfg(feature = "live-native")]
+    #[cfg(feature = "audio-engine-output-irq")]
     fast_stream: bool,
 }
 
@@ -135,11 +135,11 @@ impl<R: Registers> Controller<R> {
             busy_at: None,
             power_up_at: None,
             retry_at: None,
-            #[cfg(any(feature = "live-native", test))]
+            #[cfg(any(feature = "audio-engine-output-irq", test))]
             checked_retirement: false,
-            #[cfg(any(feature = "live-native", test))]
+            #[cfg(any(feature = "audio-engine-output-irq", test))]
             retirement_failed: false,
-            #[cfg(feature = "live-native")]
+            #[cfg(feature = "audio-engine-output-irq")]
             fast_stream: false,
         }
     }
@@ -158,7 +158,7 @@ impl<R: Registers> Controller<R> {
     }
 
     /// Remount the same insertion. Keep the removal edge latched throughout.
-    #[cfg(any(feature = "live-native", test))]
+    #[cfg(any(feature = "audio-engine-output-irq", test))]
     pub fn prepare_same_card(&mut self) -> Result<(), Error> {
         self.present = true;
         self.prepare_detected()
@@ -169,7 +169,7 @@ impl<R: Registers> Controller<R> {
             return Err(Error::Removed);
         }
 
-        #[cfg(feature = "live-native")]
+        #[cfg(feature = "audio-engine-output-irq")]
         {
             self.fast_stream = false;
         }
@@ -249,12 +249,12 @@ impl<R: Registers> Controller<R> {
     }
 
     /// Use checked retirement on card invalidation in the native session.
-    #[cfg(any(feature = "live-native", test))]
+    #[cfg(any(feature = "audio-engine-output-irq", test))]
     pub fn require_checked_retirement(&mut self) {
         self.checked_retirement = true;
     }
 
-    #[cfg(feature = "live-native")]
+    #[cfg(feature = "audio-engine-output-irq")]
     pub(super) fn start_fast_stream(&mut self) -> Result<(), Error> {
         self.check_ready()?;
         self.check_present()?;
@@ -274,7 +274,7 @@ impl<R: Registers> Controller<R> {
 
     /// Retire SDMMC0 without issuing a command or releasing an active reset.
     /// A failed readback is latched across subsequent retirement calls.
-    #[cfg(any(feature = "live-native", test))]
+    #[cfg(any(feature = "audio-engine-output-irq", test))]
     pub fn power_off_checked(&mut self) -> Result<(), Error> {
         if self.retirement_failed {
             return Err(Error::Invalidated);
@@ -297,7 +297,7 @@ impl<R: Registers> Controller<R> {
         Ok(())
     }
 
-    #[cfg(any(feature = "live-native", test))]
+    #[cfg(any(feature = "audio-engine-output-irq", test))]
     fn retire_hardware(&mut self) -> Result<(), Error> {
         // Only touch the SD bank with both clocks present and reset released.
         // An active CMD17 is canceled by reset. Never try to finish it on Stop.
@@ -539,13 +539,13 @@ impl<R: Registers> Host for Controller<R> {
         }))
     }
 
-    #[cfg(feature = "live-flac")]
+    #[cfg(feature = "live-player")]
     fn poll_data_into(&mut self, out: &mut [u8]) -> Result<Poll<usize>, Error> {
         let room = out.len() / 4;
         let mut dst = out.chunks_exact_mut(4);
-        #[cfg(feature = "live-native")]
+        #[cfg(feature = "audio-engine-output-irq")]
         let fast = self.fast_stream;
-        #[cfg(not(feature = "live-native"))]
+        #[cfg(not(feature = "audio-engine-output-irq"))]
         let fast = false;
         let burst = if fast { 32 } else { 16 };
         let start = if fast { self.regs.now_us() } else { 0 };
@@ -582,7 +582,7 @@ impl<R: Registers> Host for Controller<R> {
     }
 
     fn abort(&mut self) {
-        #[cfg(any(feature = "live-native", test))]
+        #[cfg(any(feature = "audio-engine-output-irq", test))]
         if self.checked_retirement {
             let _ = self.power_off_checked();
             return;

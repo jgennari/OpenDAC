@@ -8,9 +8,8 @@ from pathlib import Path
 from unicorn import UC_MEM_READ
 
 from ack_verify import CODEC_DATA, CODEC_DIR, CODEC_INPUT, CODEC_MUX, PINS, SCL, SDA
-from live_dma_trial_verify import (
-    BANK, CH5, CLR, CONFIG, DMAC1, DMACR, ENABLE, FIFO, INTSR, RAW_TFR, XFER,
-    TrialBoard,
+from live_dma_verify import (
+    BANK, CH5, CLR, CONFIG, CRU, DMAC1, DMACR, ENABLE, FIFO, I2S1, INTSR, RAW_TFR, XFER,
 )
 from live_engine_verify import EngineBoard, FIXTURES, SAVED_ROUTE, browse, engine_thread_bounds
 from live_native_verify import IDLE_CLOCKS, CAL_CLOCKS, linked_mirror, status
@@ -141,8 +140,25 @@ class PlaybackBoard(EngineBoard):
         elif address == CLR:
             check(value == 1 and not self.regs.get(XFER), "TX clear before stop")
             self.fifo = 0
+        elif address in (CRU + 0x20, CRU + 0x84):
+            mask = value >> 16
+            self.regs[address] = (self.regs[address] & ~mask) | (value & mask)
+        elif address == ENABLE:
+            check(value == CH5 << 8, "nonlocal DMA channel write")
+            self.regs[ENABLE] = self.remaining = 0
+        elif DMAC1 + 0x310 <= address <= DMAC1 + 0x330:
+            check(value == CH5 << 8, "nonlocal DMA mask")
+        elif DMAC1 + 0x338 <= address <= DMAC1 + 0x358:
+            check(value == CH5, "nonlocal DMA acknowledgement")
+            self.regs[address - 0x78] = 0
+        elif address == I2S1 + 20:
+            if value & 4:
+                self.underrun = 0
+        elif address in (CRU + 0x54, DMACR, CONFIG, I2S1, I2S1 + 8,
+                         *(BANK + offset for offset in (0, 8, 0x10, 0x18, 0x1C, 0x40, 0x44))):
+            self.regs[address] = value
         else:
-            TrialBoard.peripheral_write(self, address, value)
+            raise ValueError(f"unexpected DMA or I²S write {address:#x} = {value:#x}")
 
     def access(self, cpu, kind, address, size, value, user):
         if not self.native:

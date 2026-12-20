@@ -1,6 +1,6 @@
 //! Native PCM playback session. Core A owns storage service, DMA and the codec.
 use super::native_output::Output;
-#[cfg(feature = "audio-engine")]
+
 use echolab_board::wav::{PcmRange, PcmSource, PcmStep};
 use echolab_board::{
     clocks::playback::{self, Boundary, Rate},
@@ -12,36 +12,26 @@ use echolab_board::{
     panel_bus::Registers,
 };
 
-#[cfg(not(feature = "audio-engine"))]
-use echolab_board::{flac::StreamInfo, native_pipeline::Profile};
-
 #[path = "native/render.rs"]
 mod render;
 #[path = "native/ring.rs"]
 mod ring;
 #[path = "native/source.rs"]
 mod source;
-#[cfg(not(feature = "live-native-full"))]
-#[path = "native/throughput.rs"]
-mod throughput;
+
 #[path = "native/timing.rs"]
 mod timing;
 use render::Render;
-#[cfg(feature = "audio-engine-irq")]
+
 #[path = "native/irq.rs"]
 mod irq;
 
-#[cfg(feature = "audio-engine-irq")]
 #[repr(C)]
 union DmaMemory {
     direct: core::mem::ManuallyDrop<dma::Buffers>,
     linked: core::mem::ManuallyDrop<irq::Storage>,
 }
 
-#[cfg(not(feature = "audio-engine-irq"))]
-type DmaMemory = dma::Buffers;
-#[cfg(not(feature = "live-native-full"))]
-use throughput::Throughput;
 use timing::{Mmio, now_us, settle};
 
 #[repr(C)]
@@ -78,10 +68,6 @@ const _: () = assert!(
         && size_of::<Arena>() <= FAT_OFFSET
 );
 
-#[cfg(not(feature = "audio-engine-irq"))]
-const _: () = assert!(size_of::<Scratch>() == 11_532);
-
-#[cfg(feature = "audio-engine-irq")]
 core::arch::global_asm!(
     ".global __native_irq_scratch_size, __native_irq_storage_size",
     ".set __native_irq_scratch_size, {scratch}",
@@ -120,11 +106,8 @@ const QUIET: Boundary = Boundary {
 
 #[derive(Clone, Copy)]
 pub(super) enum TrackPlan {
-    #[cfg(not(feature = "audio-engine"))]
-    Flac(StreamInfo, u32),
-    #[cfg(feature = "audio-engine")]
     Compressed(hardware::CompressedPlan, u32),
-    #[cfg(feature = "audio-engine")]
+
     Wav(PcmRange),
 }
 
@@ -134,7 +117,7 @@ pub(super) enum OutputMode {
     Direct = 0,
     #[default]
     Digital = 1,
-    #[cfg(feature = "audio-engine-output-irq")]
+
     CodecIrq = 2,
 }
 
@@ -142,7 +125,7 @@ impl OutputMode {
     pub(super) fn from_request(value: u8) -> Self {
         match value {
             0 => Self::Direct,
-            #[cfg(feature = "audio-engine-output-irq")]
+
             2 => Self::CodecIrq,
             _ => Self::Digital,
         }
@@ -158,19 +141,14 @@ pub struct Player {
     output: Option<Output>,
     render: Option<Render>,
     source: Option<source::Source>,
-    #[cfg(feature = "audio-engine")]
+
     wav: Option<(PcmSource, &'static mut [u8; 512])>,
-    #[cfg(feature = "audio-engine")]
+
     generation: u32,
-    #[cfg(feature = "audio-engine")]
+
     wav_eof: bool,
     stats: [u32; 14],
-    #[cfg(not(feature = "live-native-full"))]
-    throughput: Throughput,
-    #[cfg(not(feature = "live-native-full"))]
-    last: u32,
-    #[cfg(not(feature = "live-native-full"))]
-    started: bool,
+
     stopping: bool,
     output_stopped: bool,
     digital_only: bool,
@@ -188,19 +166,14 @@ impl Player {
             output: None,
             render: None,
             source: None,
-            #[cfg(feature = "audio-engine")]
+
             wav: None,
-            #[cfg(feature = "audio-engine")]
+
             generation: 0,
-            #[cfg(feature = "audio-engine")]
+
             wav_eof: false,
             stats: [0; 14],
-            #[cfg(not(feature = "live-native-full"))]
-            throughput: Throughput::new(),
-            #[cfg(not(feature = "live-native-full"))]
-            last: 0,
-            #[cfg(not(feature = "live-native-full"))]
-            started: false,
+
             stopping: false,
             output_stopped: false,
             digital_only: true,
@@ -210,11 +183,6 @@ impl Player {
 
     pub fn status(&self) -> [u32; 14] {
         self.stats
-    }
-
-    #[cfg(not(feature = "live-native-full"))]
-    pub fn throughput(&self) -> [u32; 14] {
-        self.throughput.report()
     }
 
     pub fn busy(&self) -> bool {
@@ -236,20 +204,15 @@ impl Player {
         if self.busy() {
             return Err(1);
         }
-        #[cfg(feature = "audio-engine")]
+
         let generation = self.generation.wrapping_add(1);
         *self = Self::new();
-        #[cfg(feature = "audio-engine")]
+
         {
             self.generation = generation;
         }
         self.digital_only = matches!(mode, OutputMode::Digital);
-        #[cfg(not(feature = "audio-engine"))]
-        {
-            let TrackPlan::Flac(info, _) = plan;
-            self.stats[1] = info.rate;
-            self.stats[3] = info.source_frames().unwrap_or(0).min(u64::from(u32::MAX)) as u32;
-        }
+
         let result = unsafe { self.arm(scratch, plan, mode) };
         if let Err(code) = result {
             self.fault(code);
@@ -268,18 +231,10 @@ impl Player {
         &mut self,
         scratch: *mut Scratch,
         plan: TrackPlan,
-        _mode: OutputMode,
+        mode: OutputMode,
     ) -> Result<(), u8> {
         let digital_only = self.digital_only;
-        #[cfg(not(feature = "audio-engine"))]
-        let (format, dma_rate) = {
-            let TrackPlan::Flac(info, size) = plan;
-            let profile = Profile::from_stream(info)
-                .filter(|_| size > 42)
-                .ok_or(2u8)?;
-            (profile.format(), profile.dma_rate())
-        };
-        #[cfg(feature = "audio-engine")]
+
         let (format, dma_rate) = match plan {
             TrackPlan::Compressed(plan, frames) => {
                 use echolab_board::codec::native::Format;
@@ -319,10 +274,9 @@ impl Player {
 
         let mut clocks =
             playback::Controller::from_idle(unsafe { playback::Mmio::new() }).map_err(|_| 5u8)?;
-        #[cfg(feature = "audio-engine")]
+
         let compressed = matches!(plan, TrackPlan::Compressed(..));
-        #[cfg(not(feature = "audio-engine"))]
-        let compressed = true;
+
         let rx = if compressed {
             Some(
                 unsafe { hardware::prepare_local_rx(handoff) }.map_err(|fault| {
@@ -368,12 +322,6 @@ impl Player {
         };
 
         if let Some(rx) = rx {
-            #[cfg(not(feature = "audio-engine"))]
-            let start = {
-                let TrackPlan::Flac(info, size) = plan;
-                unsafe { hardware::start(info, size, rx, settle) }
-            };
-            #[cfg(feature = "audio-engine")]
             let start = {
                 let TrackPlan::Compressed(plan, _) = plan else {
                     unreachable!();
@@ -397,15 +345,13 @@ impl Player {
         // are of disjoint fields. Core B uses its own workspace and mailbox.
         unsafe { arena.write_bytes(0, 1) };
         timing::rebase();
-        #[cfg(feature = "audio-engine-irq")]
-        let linked = !matches!(_mode, OutputMode::Direct)
+
+        let linked = !matches!(mode, OutputMode::Direct)
             && matches!(plan, TrackPlan::Compressed(..))
             && dma_rate.hz() >= 88_200;
-        #[cfg(not(feature = "audio-engine-irq"))]
-        let linked = false;
+
         // Only one transport borrows the buffer overlay and its MMIO owner.
         let render = if linked {
-            #[cfg(feature = "audio-engine-irq")]
             {
                 unsafe { irq::Stream::attach(&mut (*scratch).io, dma_rate) }.map(|stream| {
                     Render::new_linked(
@@ -416,13 +362,9 @@ impl Player {
                     )
                 })
             }
-            #[cfg(not(feature = "audio-engine-irq"))]
-            unreachable!()
         } else {
-            #[cfg(feature = "audio-engine-irq")]
             let buffers = unsafe { &mut *(*scratch).buffers.direct };
-            #[cfg(not(feature = "audio-engine-irq"))]
-            let buffers = unsafe { &mut (*scratch).buffers };
+
             unsafe {
                 Playback::attach(&mut (*scratch).io, now_us as fn() -> u32, dma_rate, buffers)
             }
@@ -441,18 +383,13 @@ impl Player {
         })?;
         self.render = Some(render);
         match plan {
-            #[cfg(not(feature = "audio-engine"))]
-            TrackPlan::Flac(_, size) => {
-                self.source = Some(source::Source::new(unsafe { &mut (*arena).input }, size));
-            }
-            #[cfg(feature = "audio-engine")]
             TrackPlan::Compressed(plan, _) => {
                 self.source = Some(source::Source::new(
                     unsafe { &mut (*arena).input },
                     plan.size(),
                 ));
             }
-            #[cfg(feature = "audio-engine")]
+
             TrackPlan::Wav(range) => {
                 // WAV owns this part of the unused compressed read-ahead arena.
                 let stage = unsafe { (&mut (*arena).input)[..512].first_chunk_mut().unwrap() };
@@ -476,41 +413,20 @@ impl Player {
         // The mailbox still checks STOP, terminal status and request ownership.
         let stats = &mut self.stats;
         let source = self.source.as_mut().unwrap();
-        #[cfg(not(feature = "live-native-full"))]
-        let throughput = &mut self.throughput;
+
         source.poll(|offset, dst| {
-            #[cfg(not(feature = "live-native-full"))]
-            let start = timing::ticks();
             let result = read(offset, dst);
-            #[cfg(not(feature = "live-native-full"))]
-            let elapsed = timing::elapsed_us(start);
+
             stats[11] = stats[11].saturating_add(1);
-            #[cfg(not(feature = "live-native-full"))]
-            {
-                stats[10] = stats[10].max(elapsed);
-                if let Ok(bytes) = result {
-                    throughput.file_read(bytes);
-                }
-            }
+
             result
         });
-        #[cfg(not(feature = "live-native-full"))]
-        let now = throughput.input_tick(now_us());
+
         let client = self.worker.as_mut().unwrap().client();
-        #[cfg(feature = "live-native-full")]
+
         client.poll_input(|offset, dst| source.deliver(offset, dst));
-        #[cfg(not(feature = "live-native-full"))]
-        client.poll_input(|offset, dst| {
-            let result = source.deliver(offset, dst);
-            if let Ok(bytes) = result {
-                throughput.delivered(bytes);
-                throughput.input_wait(now, bytes);
-            }
-            result
-        });
     }
 
-    #[cfg(feature = "audio-engine")]
     pub(super) fn wav_input(
         &mut self,
         read: impl FnOnce(u64, &mut [u8]) -> Result<Option<usize>, ()>,
@@ -544,7 +460,6 @@ impl Player {
         }
     }
 
-    #[cfg(feature = "audio-engine")]
     pub(super) fn can_browse(&self, paused: bool) -> bool {
         self.stats[0] == PLAYING
             && !self.stopping
@@ -556,30 +471,17 @@ impl Player {
             return;
         }
         self.stopping |= stop;
-        #[cfg(not(feature = "live-native-full"))]
-        let now = {
-            let now = now_us();
-            if self.started && self.last != 0 {
-                self.stats[7] = self.stats[7].max(now.wrapping_sub(self.last));
-            }
-            self.last = now;
-            now
-        };
+
         let result = match self.stats[0] {
             OPENING => self.open(),
-            PLAYING => self.play(
-                #[cfg(not(feature = "live-native-full"))]
-                now,
-                paused,
-                if self.digital_only { 100 } else { volume },
-            ),
+            PLAYING => self.play(paused, if self.digital_only { 100 } else { volume }),
             _ => self.close(),
         };
         if let Some(render) = self.render.as_mut() {
             self.stats[2] = render.frames();
             self.stats[5] = render.submissions;
             self.stats[6] = render.underflows();
-            #[cfg(feature = "audio-engine-irq")]
+
             {
                 self.stats[7] = render.irq_timing();
             }
@@ -640,27 +542,13 @@ impl Player {
                 .as_mut()
                 .unwrap()
                 .start(&mut || render.silence())?;
-            #[cfg(not(feature = "live-native-full"))]
-            {
-                self.started = true;
-            }
         }
         self.stats[0] = if self.stopping { CLOSING } else { PLAYING };
-        #[cfg(not(feature = "live-native-full"))]
-        {
-            self.last = now_us();
-            self.throughput.begin(self.last);
-        }
+
         Ok(())
     }
 
-    fn play(
-        &mut self,
-        #[cfg(not(feature = "live-native-full"))] now: u32,
-        paused: bool,
-        volume: u8,
-    ) -> Result<(), u8> {
-        #[cfg(feature = "audio-engine")]
+    fn play(&mut self, paused: bool, volume: u8) -> Result<(), u8> {
         if let Some((source, _)) = self.wav.as_mut() {
             if self.stopping {
                 source.stop();
@@ -675,18 +563,14 @@ impl Player {
             }
             return Ok(());
         }
-        #[cfg(not(feature = "live-native-full"))]
-        let sample_cal = self.throughput.play_tick(now);
+
         let worker = self.worker.as_mut().unwrap();
         worker.check().map_err(|fault| {
             self.stats[13] = worker_detail(fault);
             10u8
         })?;
         let client = worker.client();
-        #[cfg(not(feature = "live-native-full"))]
-        if sample_cal {
-            self.throughput.cal(client.timing());
-        }
+
         let status = client.status();
         self.stats[8] = status as u32;
         if status.is_terminal() && status != Status::End {
@@ -696,14 +580,7 @@ impl Player {
         if self.stopping {
             client.request_stop();
             self.stats[0] = CLOSING;
-        } else if render.play(
-            client,
-            status == Status::End,
-            paused,
-            volume,
-            #[cfg(not(feature = "live-native-full"))]
-            &mut self.throughput,
-        )? {
+        } else if render.play(client, status == Status::End, paused, volume)? {
             self.stats[0] = CLOSING;
         }
         Ok(())
@@ -761,7 +638,7 @@ impl Player {
         self.output = None;
         self.render = None;
         self.source = None;
-        #[cfg(feature = "audio-engine")]
+
         {
             self.wav = None;
         }
@@ -775,13 +652,11 @@ impl Player {
         if self.stats[0] != STORAGE {
             return;
         }
-        if let Some(worker) = self.worker.as_mut() {
-            #[cfg(not(feature = "live-native-full"))]
-            self.throughput.cal(worker.client().timing());
-            if worker.retire(settle).is_err() {
-                self.quarantine(12);
-                return;
-            }
+        if let Some(worker) = self.worker.as_mut()
+            && worker.retire(settle).is_err()
+        {
+            self.quarantine(12);
+            return;
         }
         self.worker = None;
         if let Some(route) = &self.route
@@ -827,7 +702,6 @@ impl Player {
     }
 
     fn quarantine(&mut self, error: u8) {
-        #[cfg(feature = "audio-engine-irq")]
         if let Some(render) = self.render.as_mut() {
             render.disarm();
         }
@@ -841,7 +715,7 @@ impl Drop for Player {
         if let Some(worker) = self.worker.as_mut() {
             worker.client().request_stop();
         }
-        #[cfg(feature = "audio-engine-irq")]
+
         if let Some(render) = self.render.as_mut() {
             render.disarm();
         }

@@ -1,4 +1,4 @@
-"""Deploy the muted Live menu or preflight the HW 1.0.0 player offline."""
+"""Preflight pinned HW 1.0.0 images and deploy or recover through Loader."""
 import argparse
 import fcntl
 from hashlib import sha256
@@ -15,6 +15,7 @@ import tempfile
 import time
 
 from live_identity import LIVE_IDENTITIES, has_live_descriptors
+from virtual_player import AUDIT_TIMEOUT, PLAYER_PROFILE, replay_scenarios
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "target"
@@ -22,7 +23,6 @@ OUT = TARGET / "deploy"
 SIM = TARGET / "debug/echolab-sim"
 GOLD = "4efaf58857de62b28982348be39ec23640078e917b3a5a291a8aa8f497f45931"
 PROBE = "09892b672aef8d2c278a9b7858c647301efbfb145e844ca8f6d122e37f4a7df3"
-PLAYER_PROFILE = "menu152-player"
 PLAYER_CHECK = "check-" + PLAYER_PROFILE
 PLAYER_INSTALL = "install-player"
 PLAYER_HOME = (0x584C2F94,)
@@ -45,7 +45,7 @@ BASELINE_SHA = "dfd4da471f107f97b05361520b41e61066e8bb7d79f629d71acd68970db5bdba
 BASELINE_ELF_SHA = "049f2572372e7cc825e446f0192bee229bb570ef0f37f8d718847677648be0d2"
 DMA_HOME = 0x08F4A2F9  # Upright CAL-capable monitor framebuffer, verified in replay.
 SIZE_PROOFS = {
-    "menu64": dict(checksum=0x8DB6112E, code=0x2D144975, ram=0x1D843DC5),
+    DMA_PROFILE: dict(checksum=0x8DB6112E, code=0x2D144975, ram=0x1D843DC5),
     "menu96-flac": dict(checksum=0x8DB6112E, code=0x2D17C975, ram=0x2BCC3DC5),
     PLAYER_PROFILE: dict(checksum=0x8DB6112E, code=0x2D16E975, ram=0x99187DC5),
 }
@@ -105,6 +105,34 @@ def run(*args, **opts):
     return subprocess.run(args, cwd=ROOT, check=True, **opts)
 
 
+def write_primary(b, rk, old, new):
+    header_bytes = b.HEADER_SECTORS * b.SECTOR
+    erased = b"\xff" * header_bytes
+    stages = (
+        ("invalidate header", b.PRIMARY, old[:header_bytes], erased),
+        ("write body", b.PRIMARY + b.HEADER_SECTORS, old[header_bytes:], new[header_bytes:]),
+        ("publish header", b.PRIMARY, erased, new[:header_bytes]),
+    )
+    for name, lba, before, after in stages:
+        if (len(before) != len(after) or not before or len(after) % b.SECTOR
+                or not b.PRIMARY <= lba <= b.PRIMARY + b.SLOT_SECTORS - len(after) // b.SECTOR):
+            raise ValueError(f"{name}: range outside primary slot")
+
+    for name, lba, before, after in stages:
+        print(name, flush=True)
+        for offset in range(0, len(after), b.loader.MAX_PER_CMD * b.SECTOR):
+            chunk_lba = lba + offset // b.SECTOR
+            end = offset + b.loader.MAX_PER_CMD * b.SECTOR
+            previous, desired = before[offset:end], after[offset:end]
+            count = len(desired) // b.SECTOR
+            if rk.read(chunk_lba, count) != previous:
+                raise ValueError(f"unexpected preimage at LBA {chunk_lba}")
+            if previous != desired:
+                rk.write(chunk_lba, desired)
+                if rk.read(chunk_lba, count) != desired:
+                    raise ValueError(f"readback mismatch at LBA {chunk_lba}")
+
+
 def swap(b, rk, total, folder, stock, new, allowed, *, device=None):
     # Save the entire preimage before any write, including on an unknown primary.
     b.verify_slot(rk, total, folder, "before", b.SECONDARY, stock)
@@ -117,7 +145,7 @@ def swap(b, rk, total, folder, stock, new, allowed, *, device=None):
     if old != new:
         if device is not None:
             require_device(device)
-        b.write_primary(rk, old, new)
+        write_primary(b, rk, old, new)
         b.verify_slot(rk, total, folder, "after", b.PRIMARY, new)
         b.verify_slot(rk, total, folder, "after", b.SECONDARY, stock)
     print("Primary and stock secondary verified", flush=True)
@@ -155,12 +183,14 @@ def require_cal_transport():
 
 def deploy(b, mode, stock, new, *, expected_live=None, expected_primary=None, previous_profile=None,
            expect_audio_lockout=False, chain=None):
+    diagnostic = mode in (DMA_INSTALL, PLAYER_RESTORE) or chain is not None
+    pinned = mode == PLAYER_INSTALL or diagnostic
+    if not pinned and mode not in ("restore", "recover"):
+        raise ValueError(f"Unsupported deployment mode {mode}")
     record = OUT / "verified-primary"
     allowed = {GOLD}
     if record.exists():
         allowed.add(record.read_text().strip())
-    diagnostic = mode in (DMA_INSTALL, PLAYER_RESTORE) or chain is not None
-    pinned = mode == PLAYER_INSTALL or diagnostic
     sim = SIM
     if pinned:
         if not expected_live or not expected_primary or previous_profile not in SIZE_PROOFS:
@@ -181,7 +211,7 @@ def deploy(b, mode, stock, new, *, expected_live=None, expected_primary=None, pr
     device = current()
     if mode == "restore":
         allowed = {PROBE, GOLD}
-    if mode == "install" or mode.startswith("install-") or mode == PLAYER_RESTORE:
+    if pinned:
         if not device or device[0] != "live":
             raise ValueError("Expected OpenDAC Live or EchoLab Live. Close the app or use restore from Loader.")
         if pinned and device != expected_live:
@@ -207,8 +237,6 @@ def deploy(b, mode, stock, new, *, expected_live=None, expected_primary=None, pr
                 raise RuntimeError(f"Unexpected preinstall Live status: {before}")
             require_device(device)
             before["rx"] = check_profile_size(sim, previous_profile)
-        else:
-            before = health()
         print("Before", before, flush=True)
         require_device(device)
         try:
@@ -280,17 +308,11 @@ def deploy(b, mode, stock, new, *, expected_live=None, expected_primary=None, pr
         info = check_handoff(device, sim)
         info["cal"] = capture_cal()
     else:
-        info = check_startup(menu_screen=mode == "install")
-    if mode in ("install-64", "install", "install-buffer64", "install-matrix64", "install-edit64"):
-        require_device(device)
-        info["rx64"] = check_size()
+        info = check_startup()
     if diagnostic:
         require_device(device)
     print("After", info, flush=True)
     (folder / "health.json").write_text(json.dumps(info, indent=2) + "\n")
-    # Explicit allowlist. Installing a bench variant never arms its experiment.
-    if mode in ("install-sustain", "install-gain", "install-observe", "install-stage"):
-        exercise_sustain(device, folder, info, observe=mode in ("install-observe", "install-stage"))
 
 
 # FNV-1a over the upright 512-byte Home mirror, before any input.
@@ -302,16 +324,12 @@ MENU_READY = (
 )
 
 
-def check_size(*, scratch=True, sim=None):
-    proof = json.loads(run(sim or SIM, "--live-size", timeout=10, stdout=subprocess.PIPE, text=True).stdout)
-    if proof != dict(checksum=0x8DB6112E, code=0x2D144975, ram=0x1D843DC5 if scratch else 0):
-        raise RuntimeError(f"64 KiB startup proof failed: {proof}")
-    return proof
-
-
-def check_profile_size(sim, profile):
+def check_profile_size(sim, profile, *, monitor=False):
+    expected = SIZE_PROOFS[profile]
+    if monitor:
+        expected = {**expected, "ram": 0}
     proof = json.loads(run(sim, "--live-size", timeout=10, stdout=subprocess.PIPE, text=True).stdout)
-    if proof != SIZE_PROOFS[profile]:
+    if proof != expected:
         raise RuntimeError(f"{profile} startup proof failed: {proof}")
     return proof
 
@@ -353,7 +371,7 @@ def check_handoff(device, sim, *, checksum=DMA_HOME):
     if info["dac_id"] is not None or info["flags"] not in (0, 1) or info["checksum"] != checksum:
         raise RuntimeError("Unexpected handoff monitor startup")
     require_device(device)
-    info["rx64"] = check_size(scratch=False, sim=sim)
+    info["rx64"] = check_profile_size(sim, DMA_PROFILE, monitor=True)
     for _ in range(2):
         require_device(device)
         data = json.loads(run(sim, "--live-dma", timeout=10, stdout=subprocess.PIPE, text=True).stdout)
@@ -380,25 +398,14 @@ def replay_loader(elf, profile):
         raise ValueError("Missing local NandBoot2 replay fixture in target/ref")
     for raw in fixtures:
         run(TARGET / "board-venv/bin/python", "-B", ROOT / "board/image/loader_check.py", raw, elf,
-            "--profile", profile)
+            "--profile", profile, timeout=AUDIT_TIMEOUT)
 
 
 def replay_player(elf):
     python = TARGET / "board-venv/bin/python"
-    run(python, "-B", ROOT / "scripts/verify-player-memory.py", elf)
+    run(python, "-B", ROOT / "scripts/verify-player-memory.py", elf, timeout=AUDIT_TIMEOUT)
     replay_loader(elf, PLAYER_PROFILE)
-    for script, options in (
-        ("live_flac_verify.py", ("--profile", PLAYER_PROFILE)),
-        ("live_wav_verify.py", ("--profile", PLAYER_PROFILE)),
-        ("live_flac_verify.py", ("--profile", PLAYER_PROFILE, "--cadence", "--cd", "--sd-us", "1100")),
-        ("live_flac_verify.py", ("--profile", PLAYER_PROFILE, "--cadence", "--cd", "--sd-us", "2100")),
-        ("live_flac_verify.py", ("--profile", PLAYER_PROFILE, "--cadence", "--stop-during-decode",
-                                "--sd-us", "3150")),
-        ("live_stop_verify.py", ("--tracks", "32")),
-        ("live_mp3_verify.py", ()),
-        ("live_usb_modes_verify.py", ()),
-    ):
-        run(python, "-B", ROOT / "board/hello" / script, elf, *options)
+    replay_scenarios(python, elf, run)
 
 
 def frame_checksum(frame):
@@ -423,6 +430,7 @@ def verify_recovery(b):
     if not recovery_elf.exists():
         recovery_elf = TARGET / "live-stream-feature/thumbv7m-none-eabi/release/menu"
     verify_candidate(recovery, recovery_elf, "menu")
+    return recovery
 
 
 def monitor_renderer(b, args, folder):
@@ -500,7 +508,7 @@ def run_native_boot_replay(elf):
                  "sys.path[:0] = sys.argv[1:3]; import deploy; "
                  "print(json.dumps(deploy.offline_native_boot(Path(sys.argv[3]))))",
                  Path(__file__).resolve().parent, ROOT / "board/hello", elf,
-                 timeout=60, stdout=subprocess.PIPE, text=True)
+                 timeout=300, stdout=subprocess.PIPE, text=True)
     return json.loads(result.stdout.splitlines()[-1])
 
 
@@ -509,6 +517,15 @@ def replay_engine(elf):
     for script in ("scripts/verify-engine-pcm.py", "board/hello/live_engine_verify.py",
                    "board/hello/live_engine_play_verify.py"):
         run(python, "-Bu", ROOT / script, elf, timeout=1800)
+
+
+def replay_output_irq(elf):
+    python = TARGET / "board-venv/bin/python"
+    irq = ROOT / "board/hello/live_engine_irq_verify.py"
+    run(python, "-Bu", ROOT / "board/hello/live_output_profile_verify.py", elf, timeout=300)
+    for options in (("--codec-irq", "--restart"), ("--codec-irq", "--fault", "unmute"),
+                    ("--codec-irq", "--fault", "stuck"), ("--fault", "irq-readback")):
+        run(python, "-Bu", irq, elf, *options, timeout=1800)
 
 
 def check_chain_startup(device, sim, proof, *, allow_finished=False):
@@ -630,9 +647,10 @@ def verify_rollback_chain(b, readbacks, rollback, primary, stock, baseline):
 def chain_preflight(args, mode):
     operation = CHAIN_MODES[mode]
     engine = getattr(args, "engine", False)
+    output_irq = getattr(args, "output_irq", False)
     source_pin = getattr(args, "source_chain_sha256", None)
-    if engine and (operation != NATIVE_INSTALL or source_pin is None):
-        raise ValueError("--engine requires a chained native install and --source-chain-sha256")
+    if (engine or output_irq) and (operation != NATIVE_INSTALL or source_pin is None):
+        raise ValueError("Engine replay requires a chained native install and --source-chain-sha256")
     b = bench()
     candidate = b.image(args.candidate, args.candidate_sha256)
     elf_bytes = pinned_file(b, args.elf, args.elf_sha256, "ELF")
@@ -683,7 +701,9 @@ def chain_preflight(args, mode):
             destination = run_native_boot_replay(elf)
             if check_boot_receipt(destination) != "native":
                 raise ValueError("Expected a native boot proof")
-            if engine:
+            if output_irq:
+                replay_output_irq(elf)
+            elif engine:
                 # The engine sends FLAC16 to Core B and WAV through native
                 # DMA. Exercise those routes instead of the legacy decoders.
                 replay_engine(elf)
@@ -702,7 +722,7 @@ def chain_preflight(args, mode):
     artifacts = dict(elf=args.elf_sha256)
     if operation == MONITOR_INSTALL:
         artifacts["host_menu"] = args.host_menu_sha256
-    if engine:
+    if engine or output_irq:
         artifacts["engine"] = True
     return b, stock, candidate, primary, dict(
         parent=parent, rollback=rollback, baseline=baseline, source_seal=source_seal,
@@ -780,47 +800,11 @@ def check_startup(*, menu_screen=False, sim=None, checksums=None):
     return info
 
 
-def exercise_sustain(device, folder, initial, *, observe=False):
-    def snapshot(name):
-        if observe:
-            require_device(device)
-            report = json.loads(run(SIM, "--live-wake", timeout=8, text=True, stdout=subprocess.PIPE).stdout)
-            (folder / (name + "-wake.json")).write_text(json.dumps(report, indent=2) + "\n")
-            print(name, "wake", report, flush=True)
-
-    # Take one exclusive HID session per check. Never retry Start on timeout.
-    require_device(device)
-    result = run("cargo", "test", "--offline", "--locked", "-p", "echolab-sim",
-                 "--test", "live_device", "--", "--ignored", "--nocapture",
-                 "nano_live_round_trip", "--exact", timeout=60, text=True,
-                 stdout=subprocess.PIPE,
-                 env=dict(os.environ, ECHOLAB_LIVE_RX="1", ECHOLAB_LIVE_STOP="1"))
-    (folder / "early-stop.log").write_text(result.stdout)
-    print(result.stdout, flush=True)
-    if "Early stop at " not in result.stdout:
-        raise RuntimeError("Hardware stop test did not run")
-    snapshot("early")
-    require_device(device)
-    result = run(SIM, "--live-muted-test", timeout=10, text=True, stdout=subprocess.PIPE)
-    proof = json.loads(result.stdout)
-    print("Full muted run", proof, flush=True)
-    require_device(device)
-    snapshot("full")
-    final = check_startup()
-    if final["uptime_ms"] <= initial["uptime_ms"]:
-        raise RuntimeError("Live uptime did not advance across the test")
-    (folder / "sustain.json").write_text(json.dumps(
-        dict(initial=initial, proof=proof, final=final), indent=2) + "\n")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", nargs="?", default="check",
-                        choices=["check", "install", "check-restore", "restore", "recover",
-                                 "check-sustain", "check-gain", "check-observe", "check-stage",
-                                 "check-rail", "check-amp", "check-tone", "check-64",
-                                 "check-buffer64", "check-matrix64", "check-edit64", "check-dma64",
-                                 PLAYER_CHECK, PLAYER_INSTALL, *DIAGNOSTIC_MODES, *CHAIN_MODES])
+    parser.add_argument("mode",
+                        choices=["check-restore", "restore", "recover", PLAYER_CHECK,
+                                 PLAYER_INSTALL, *DIAGNOSTIC_MODES, *CHAIN_MODES])
     parser.add_argument("--candidate", type=Path, help="exact destination candidate")
     parser.add_argument("--elf", type=Path, help="matching destination ELF")
     parser.add_argument("--candidate-sha256", type=sha256_arg)
@@ -831,8 +815,11 @@ def main():
     parser.add_argument("--primary-sha256", type=sha256_arg, help="expected current primary SHA-256")
     parser.add_argument("--source-chain-sha256", type=sha256_arg,
                         help="expected rollback chain seal, required for engine and native-origin installs")
-    parser.add_argument("--engine", action="store_true",
-                        help="admit experimental audio-engine on a chained native player install")
+    engines = parser.add_mutually_exclusive_group()
+    engines.add_argument("--engine", action="store_true",
+                         help="replay a saved pre-IRQ engine on a chained native install")
+    engines.add_argument("--output-irq", action="store_true",
+                         help="replay the hardware output IRQ player on a chained native install")
     parser.add_argument("--host-menu", type=Path, help="matching native DMA64 renderer for offline replay")
     parser.add_argument("--host-menu-sha256", type=sha256_arg)
     parser.add_argument("--location-id", type=lambda value: int(value, 0), help="expected Live USB location")
@@ -847,8 +834,9 @@ def main():
     dma = mode in (DMA_CHECK, DMA_INSTALL) or operation == MONITOR_INSTALL
     writes = mode in (PLAYER_INSTALL, DMA_INSTALL, PLAYER_RESTORE) or mode == operation
     diagnostic = mode in DIAGNOSTIC_MODES
-    if args.engine and (operation != NATIVE_INSTALL or args.source_chain_sha256 is None):
-        parser.error("--engine requires check-native-player or install-native-player "
+    if (args.engine or args.output_irq) and (operation != NATIVE_INSTALL or args.source_chain_sha256 is None):
+        selected = "--output-irq" if args.output_irq else "--engine"
+        parser.error(f"{selected} requires check-native-player or install-native-player "
                      "and --source-chain-sha256")
     if args.source_chain_sha256 is not None and not operation:
         parser.error("--source-chain-sha256 requires a chained monitor or native mode")
@@ -905,45 +893,32 @@ def main():
         return
     if any(pinned_inputs):
         parser.error(f"player arguments require {PLAYER_CHECK}")
-    OUT.mkdir(exist_ok=True)
-    with (OUT / "lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def recovery_inputs():
         b = bench()
-        backup = Path((TARGET / "usb/backup-path").read_text().strip())
-        stock = b.image(backup / "slot-0.bin", b.STOCK_SHA)
-        b.image(backup / "slot-26624.bin", b.STOCK_SHA)
-        run("cargo", "build", "--locked", "--offline", "-p", "echolab-sim",
-            "--target-dir", TARGET)
-        large = mode in ("check-64", "check", "install", "check-buffer64",
-                         "check-matrix64", "check-edit64", "check-dma64")
-        if large:
-            profile = "menu64" if mode in ("check", "install") else mode.split("-", 1)[1]
-            variant = "live-menu" if profile == "menu64" else "live-" + profile
-            opts = ["--" + profile[:-2]] if profile != "64" else []
-            with tempfile.TemporaryDirectory(dir=TARGET) as tmp:
-                # The menu check refreshes the native release outside this firmware directory.
-                run(ROOT / "scripts/live-size.sh", *opts, env=dict(os.environ, CARGO_TARGET_DIR=tmp))
-                built = Path(tmp) / (variant + "-verify") / "thumbv7m-none-eabi/release/menu"
-                run(TARGET / "board-venv/bin/python", "-B", ROOT / "scripts/live_package.py",
-                    built, "--profile", "menu64")
-            image = OUT / "menu64.candidate"
-            new = b.image(image, sha256(image.read_bytes()).hexdigest())
-            elf = OUT / "menu64.elf"
-        elif mode not in ("check-restore", "restore", "recover"):
-            opts = ["--" + mode.split("-", 1)[1]] if "-" in mode else []
-            run(ROOT / "scripts/live-package.sh", *opts)
-            image = OUT / "menu.candidate"
-            new = b.image(image, sha256(image.read_bytes()).hexdigest())
-            elf = OUT / "menu.elf"
-        else:
-            new = b.image(TARGET / "live-stream-33532ee2b0ea74ee.candidate", GOLD)
-            elf = OUT / "golden.elf"
-            if not elf.exists():
-                elf = TARGET / "live-stream-feature/thumbv7m-none-eabi/release/menu"
-        verify_candidate(new, elf, "menu64" if large else "menu")
-        print("Verified candidate", sha256(new).hexdigest(), flush=True)
-        if not mode.startswith("check"):
-            deploy(b, mode, stock, new)
+        backup = Path(b.read_file(TARGET / "usb/backup-path", 4096).decode().strip())
+        if not backup.is_absolute():
+            raise ValueError("Expected an absolute stock backup directory")
+        stock = b.image(backup / f"slot-{b.PRIMARY}.bin", b.STOCK_SHA)
+        if b.image(backup / f"slot-{b.SECONDARY}.bin", b.STOCK_SHA) != stock:
+            raise ValueError("Stock backup slots differ")
+        recovery = verify_recovery(b)
+        print("Verified candidate", GOLD, flush=True)
+        return b, stock, recovery
+
+    try:
+        if mode == "check-restore":
+            recovery_inputs()
+            return
+        OUT.mkdir(exist_ok=True)
+        with (OUT / "lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            b, stock, recovery = recovery_inputs()
+            run("cargo", "build", "--locked", "--offline", "-p", "echolab-sim",
+                "--target-dir", TARGET)
+            deploy(b, mode, stock, recovery)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        parser.exit(1, f"{mode} failed: {error}\n")
 
 
 if __name__ == "__main__":

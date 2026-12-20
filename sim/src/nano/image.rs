@@ -256,7 +256,7 @@ mod tests {
         data
     }
 
-    fn slot() -> Vec<u8> {
+    fn slot(profile: &[u8]) -> Vec<u8> {
         let mut data = vec![0; SLOT];
         for (off, value) in [
             (0, 0x0101_2000),
@@ -281,7 +281,7 @@ mod tests {
             put(&mut data, off, value);
         }
         data[0x10..0x18].copy_from_slice(b"Rockchip");
-        data[0x30..0x3c].copy_from_slice(b"EchoLab menu");
+        data[0x30..0x30 + profile.len()].copy_from_slice(profile);
         data[0x1f8..0x200].copy_from_slice(b"RKnanoFW");
         data.copy_within(..0x200, 0x4000);
         data[0x400..0x806].copy_from_slice(&bare());
@@ -290,7 +290,11 @@ mod tests {
 
     #[test]
     fn borrows_rx_from_each_format() {
-        for (data, offset) in [(bare(), 0), (executable(), 0x80), (slot(), 0x400)] {
+        for (data, offset) in [
+            (bare(), 0),
+            (executable(), 0x80),
+            (slot(b"EchoLab menu152-player"), 0x400),
+        ] {
             let result = rx(&data).unwrap();
             assert_eq!(result, bare());
             assert_eq!(result.as_ptr(), data[offset..].as_ptr());
@@ -298,8 +302,37 @@ mod tests {
     }
 
     #[test]
+    fn imports_historical_slot_profiles() {
+        let expected = bare();
+        for profile in [
+            &b"EchoLab hello"[..],
+            b"EchoLab rocker",
+            b"EchoLab probe",
+            b"EchoLab pcm",
+            b"EchoLab snapshot",
+            b"EchoLab ack",
+            b"EchoLab wake",
+            b"EchoLab dacid",
+            b"EchoLab dacstate",
+            b"EchoLab dacmute",
+            b"EchoLab loadtone",
+            b"EchoLab txproof",
+            b"EchoLab rxproof",
+            b"EchoLab menu",
+            b"EchoLab menu64",
+            b"EchoLab menu96-flac",
+        ] {
+            let image = slot(profile);
+            assert_eq!(
+                rx(&image).unwrap_or_else(|error| panic!("{profile:?}: {error}")),
+                expected
+            );
+        }
+    }
+
+    #[test]
     fn accepts_new_payload_bytes_for_same_profile() {
-        let mut data = slot();
+        let mut data = slot(b"EchoLab menu");
         data[0x800..0x802].copy_from_slice(&[0x70, 0x47]);
         assert_eq!(&rx(&data).unwrap()[0x400..0x402], &[0x70, 0x47]);
     }
@@ -349,7 +382,7 @@ mod tests {
 
     #[test]
     fn rejects_malformed_slot_without_panicking() {
-        let mut data = slot();
+        let mut data = slot(b"EchoLab menu");
         for end in [0, HEADER, CODE, 0x806, 0x4200, SLOT - 1] {
             assert!(rx(&data[..end]).is_err());
         }

@@ -1,6 +1,6 @@
 # Read-only Core B handoff
 
-The `live-dma64` diagnostic captures the CAL (Core B) handoff once on Core A, after EchoLab installs its vector table and masks interrupts, before menu setup or the RX64 proof. It uses `core_start::capture_hardware()` for guarded CRU, PMU and GRF reads and reports the result of `Handoff::validate()`. The capture leaves the CAL gate, reset, PMU state and RAM alone. USB queries return the saved observation. [Capture implementation](../board/src/bin/menu/handoff.rs) · [Register evidence and startup prerequisites](core-qualification.md) · [Earlier DMA handoff](dma-audit.md#usb-loader-handoff)
+The `live-dma64` diagnostic captures the CAL (Core B) handoff once on Core A, after EchoLab installs its vector table and masks interrupts, before menu setup or the RX64 proof. It uses `core_start::capture_hardware()` for guarded CRU, PMU and GRF reads and reports the result of `Handoff::validate()`. The capture leaves the CAL gate, reset, PMU state and RAM alone. USB queries return the saved observation. Capture implementation (historical source: `../board/src/bin/menu/handoff.rs`) · [Register evidence and startup prerequisites](core-qualification.md) · [Earlier DMA handoff](dma-audit.md#usb-loader-handoff)
 
 ## Wire format
 

@@ -28,22 +28,29 @@ unsafe extern "C" {
     static mut __scratch: [u32; 4096];
 }
 
-#[cfg(feature = "live-native")]
-include!(concat!(env!("OUT_DIR"), "/live_native_rx.rs"));
+const PAGE: u32 = 0x0307_5000;
 
-#[cfg(not(feature = "live-native"))]
-const PAGE: u32 = if cfg!(feature = "live-player") {
-    0x0307_5000
-} else if cfg!(feature = "live-flac") {
-    0x0306_7000
-} else {
-    0x0305_f000
-};
+#[cfg(feature = "audio-engine-output-irq")]
+core::arch::global_asm!(
+    ".global LIVE_NATIVE_PROBE_PAGE",
+    ".set LIVE_NATIVE_PROBE_PAGE, {page}",
+    ".global __native_worker_start, __native_worker_end, __native_dma_size, __native_wav_ring_size",
+    ".set __native_worker_start, {worker_start}",
+    ".set __native_worker_end, {worker_end}",
+    ".set __native_dma_size, {dma_size}",
+    ".set __native_wav_ring_size, {wav_ring_size}",
+    page = const PAGE,
+    worker_start = const echolab_board::decode_core::hardware::RESERVATION.start,
+    worker_end = const echolab_board::decode_core::hardware::RESERVATION.end,
+    dma_size = const core::mem::size_of::<super::native::Scratch>(),
+    wav_ring_size = const super::pcm::CAP,
+);
+
 const ENTRY: u32 = PAGE + 4088;
 const HASH: u32 = 0x8db6_112e;
 const CODE: u32 = HASH.swap_bytes() ^ ENTRY;
 const SEED: u32 = 0x811c_9dc5;
-#[cfg(any(feature = "live-menu", feature = "live-buffer64"))]
+
 const SCRATCH_HASH: u32 = {
     let mut hash = SEED;
     let mut i = 0;
@@ -61,7 +68,6 @@ fn mix(hash: u32, word: u32) -> u32 {
 pub struct Proof([u32; 3]);
 
 impl Proof {
-    #[cfg(any(feature = "live-menu", feature = "live-buffer64"))]
     pub fn passed(&self) -> bool {
         self.0 == [HASH, CODE, SCRATCH_HASH]
     }
@@ -95,10 +101,6 @@ pub fn run() -> Proof {
     // uses only the two argument registers and returns directly to LR.
     let code = unsafe { high_probe(hash, ENTRY) };
     if code != CODE {
-        return Proof([hash, code, 0]);
-    }
-    // DMA ownership is unknown on this path. Leave all scratch untouched.
-    if cfg!(feature = "live-dma64") {
         return Proof([hash, code, 0]);
     }
     let base = (&raw mut __scratch).cast::<u32>();

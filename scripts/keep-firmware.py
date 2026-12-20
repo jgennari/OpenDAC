@@ -1,6 +1,7 @@
 """Retain each distinct linked menu payload for the local emulator picker."""
 
 from hashlib import sha256
+import os
 from pathlib import Path
 import sys
 
@@ -12,7 +13,7 @@ from image.nano import elf_rx
 def keep(profile, elf):
     rx = elf_rx(elf.read_bytes(), profile)
     digest = sha256(rx).hexdigest()
-    folder = ROOT / "target" / "firmware"
+    folder = Path(os.environ.get("ECHOLAB_FIRMWARE_DIR", ROOT / "target/firmware")).resolve()
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{profile}-{digest[:16]}.bin"
     try:
@@ -21,7 +22,7 @@ def keep(profile, elf):
     except FileExistsError:
         if path.read_bytes() != rx:
             raise SystemExit(f"Different firmware already exists at {path}")
-    print(f"Virtual Nano: {path.relative_to(ROOT)}")
+    print(f"Virtual Nano: {path.relative_to(ROOT) if path.is_relative_to(ROOT) else path}")
 
 
 if __name__ == "__main__":

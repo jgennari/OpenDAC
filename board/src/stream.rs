@@ -1,7 +1,6 @@
 //! Allocation-free 48 kHz stereo PCM and bounded polled I²S TX service.
 
 pub mod control;
-pub mod dma;
 pub mod hardware;
 pub mod music;
 

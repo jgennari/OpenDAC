@@ -3,19 +3,19 @@
 from bisect import bisect_left
 from math import pi, sin
 import struct
-import subprocess
 
+from unicorn import UC_PROT_READ, UC_PROT_WRITE
+
+from verify import PAGE
 from id_verify import DELAY, IdCodec, waveform
-from rx_cases import cases
 from tx_verify import (
     CKR, CLEAR, CLOCK_GUARDS, CLOCKS, CONFIG_POLLS, DEPTH, DMA, FIFO, FRACTION,
-    GATES, GPIO0A, GPIO1A, I2S, INT, MASKS, OPERATING, REVERSE_BITS, ROUTE,
+    GATES, GPIO0A, GPIO1A, I2S, INT, MASKS, OPERATING, ROUTE,
     SELECT, STATUS, TXCR, TXDR, XFER,
 )
 from wake_verify import (
     CLOCK, CODEC_DIR, CODEC_INPUT, GUARDS, MUTE, MUTE_DIR,
-    MUTE_INPUT, PAGE, UC_ARM_REG_PC, UC_ARM_REG_PRIMASK, UC_MEM_READ, UC_PROT_READ,
-    UC_PROT_WRITE, VTOR, WakeRegisters, check, emulate,
+    MUTE_INPUT, UC_ARM_REG_PC, UC_ARM_REG_PRIMASK, UC_MEM_READ, VTOR, WakeRegisters, check,
 )
 
 PAD_MASK = 0xFC
@@ -323,19 +323,3 @@ class RxRegisters(WakeRegisters):
               "TX burst differs from the expected 480 stereo sine frames")
         check(len(self.tx_words) - end >= 32 and not any(self.tx_words[end:]),
               "TX burst lacks sixteen trailing silent frames or contains extra samples")
-
-
-def verify(image, host):
-    frames = {}
-    for name, status, transactions, result, fault in cases():
-        try:
-            args = (status, *result)
-            if args not in frames:
-                frame = bytes.fromhex(subprocess.check_output([host, *map(str, args)], text=True))
-                check(len(frame) == 512, "need a 512-byte host frame")
-                frames[args] = frame[::-1].translate(REVERSE_BITS)
-            io = RxRegisters(status, transactions, fault)
-            emulate(image, frames[args], io, instruction_budget=16_000_000)
-        except (subprocess.CalledProcessError, ValueError) as error:
-            raise ValueError(f"RX proof {name} ({status}): {error}") from error
-        print(f"RX proof {name} ({status}): MMIO, codec waveform, and 512 OLED frame bytes verified")

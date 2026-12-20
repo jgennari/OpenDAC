@@ -57,7 +57,7 @@ def verify(image):
     board.enumerate()
     board.wait(lambda: board.panel.acks_read == 1, 'OLED startup')
     live = wav.Live(board, dac_id=wav.DAC_ID, audio=True)
-    wait_frame(live, 'Home', Frame.legacy_home)
+    wait_frame(live, 'Home', Frame.player_home)
 
     def albums(selected):
         page = ('ALBUM1', 'ALBUM2', 'ALBUM3', 'ALBUM4') if selected < 4 else ('ALBUM5',)
@@ -122,10 +122,10 @@ def verify(image):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("elf", type=Path, help="linked 64 KiB unified Thumb menu ELF")
+    parser.add_argument("elf", type=Path, help="linked 152 KiB Virtual Nano player ELF")
     args = parser.parse_args()
     try:
-        verify(wav.load_image(args.elf, profile="menu64"))
+        verify(wav.load_image(args.elf, profile=wav.PLAYER_PROFILE))
     except (ELFError, OSError, ValueError) as error:
         raise SystemExit(f"verification failed: {error}") from error
 

@@ -973,7 +973,7 @@ mod large_card {
         p.input_serviced(&mut ui, Event::Rotate(64), &mut || calls += 1);
         let pinned = calls;
         assert!(pinned >= 32);
-        #[cfg(feature = "audio-engine")]
+        #[cfg(feature = "audio-engine-output-irq")]
         {
             // The fake disk uses a unit error for a sector that is pending.
             // A deferral must leave the catalog cursor and playback queue usable.

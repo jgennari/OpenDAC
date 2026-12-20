@@ -1,10 +1,8 @@
-//! Link-only Thumb layout probe and offline host decoder benchmark.
+//! Offline host decoder benchmark.
 //! See docs/player-budget.md for the build and fixture commands.
 #![allow(unexpected_cfgs)]
-#![cfg_attr(target_os = "none", no_std)]
-#![cfg_attr(target_os = "none", no_main)]
 
-#[cfg(all(not(target_os = "none"), not(phase5_codec)))]
+#[cfg(not(phase5_codec))]
 fn main() {
     use echolab_board::{
         audio::Frame,
@@ -63,86 +61,12 @@ fn main() {
     );
 }
 
-#[cfg(target_os = "none")]
-mod layout {
-    use core::{hint::black_box, mem::size_of};
-    use echolab::{
-        metadata::{Index, InfoReader, WaveInfo},
-        ui::{Framebuffer, Ui},
-    };
-    use echolab_board::{
-        fat::{DirectoryCursor, Entry, Fat32, FileCursor},
-        i2s::Buffers,
-        library::{INDEX_TEXT_BYTES, INDEX_TRACKS, Player},
-        stream::dma::{BLOCK_FRAMES, Block},
-        wav::WavReader,
-    };
-
-    const MODELED_BYTES: usize = size_of::<Player>()
-        + size_of::<Fat32<'static, ()>>()
-        + size_of::<Ui>()
-        + size_of::<Framebuffer>()
-        + size_of::<[Block; 2]>()
-        + size_of::<[[i16; 2]; BLOCK_FRAMES]>();
-    const _: () = assert!(MODELED_BYTES <= 16 * 1024 - 512);
-
-    #[allow(non_upper_case_globals)]
-    mod types {
-        use super::*;
-
-        // Each ELF symbol's byte length is the Thumb layout of the named type.
-        macro_rules! measure {
-            ($($name:ident: $ty:ty),+ $(,)?) => {
-                $(
-                    #[unsafe(no_mangle)]
-                    pub static $name: [u8; size_of::<$ty>()] = [0; size_of::<$ty>()];
-                )+
-
-                pub fn retain() {
-                    $(black_box(&$name);)+
-                }
-            };
-        }
-
-        measure! {
-            PlayerBytes: Player,
-            ModeledPipelineBytes: [u8; MODELED_BYTES],
-            IndexBytes: Index<INDEX_TRACKS, INDEX_TEXT_BYTES>,
-            InfoReaderBytes: InfoReader,
-            WaveInfoBytes: WaveInfo,
-            UiBytes: Ui,
-            FramebufferBytes: Framebuffer,
-            DirectoryCursorBytes: DirectoryCursor,
-            EntryBytes: Entry,
-            FileCursorBytes: FileCursor,
-            FatBytes: Fat32<'static, ()>,
-            WavBytes: WavReader<&'static [u8]>,
-            MockI2sBufferBytes: Buffers,
-        }
-    }
-
-    #[unsafe(no_mangle)]
-    extern "C" fn Reset() -> ! {
-        types::retain();
-        loop {
-            core::hint::spin_loop();
-        }
-    }
-
-    #[panic_handler]
-    fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
-        loop {
-            core::hint::spin_loop();
-        }
-    }
-}
-
-#[cfg(all(not(target_os = "none"), phase5_codec))]
+#[cfg(phase5_codec)]
 fn main() {
     codec::run();
 }
 
-#[cfg(all(not(target_os = "none"), phase5_codec))]
+#[cfg(phase5_codec)]
 mod codec {
     use std::{
         alloc::{GlobalAlloc, Layout, System},

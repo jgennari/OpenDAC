@@ -336,7 +336,7 @@ impl<H: Host> OwnedCard<H> {
     fn receive(&mut self, lba: u32, out: &mut [u8; 512]) -> Result<(), Error> {
         self.r1(Command::Read(lba))?;
         let mut sector = [0; 512];
-        #[cfg(feature = "live-flac")]
+        #[cfg(feature = "live-player")]
         {
             let mut filled = 0;
             loop {
@@ -355,7 +355,7 @@ impl<H: Host> OwnedCard<H> {
                 filled += n;
             }
         }
-        #[cfg(not(feature = "live-flac"))]
+        #[cfg(not(feature = "live-player"))]
         {
             for bytes in sector.chunks_exact_mut(4) {
                 let Data::Word(word) = self.wait(Phase::Data, H::poll_data)? else {
@@ -436,7 +436,7 @@ pub struct StreamingCard<H> {
     sector: [u8; 512],
 }
 
-#[cfg(feature = "live-native")]
+#[cfg(feature = "audio-engine-output-irq")]
 impl<R: Registers> StreamingCard<Controller<R>> {
     /// Select the 24 MHz native playback clock and bounded CMD17 polling.
     /// Call once after synchronous metadata reads and before the first
@@ -488,7 +488,7 @@ impl<H: Host> StreamingCard<H> {
         }
     }
 
-    #[cfg(any(feature = "live-flac", not(target_arch = "arm")))]
+    #[cfg(any(feature = "live-player", not(target_arch = "arm")))]
     pub(crate) fn enable_streaming(&self) {
         self.streaming.set(true);
     }
@@ -502,13 +502,13 @@ impl<H: Host> StreamingCard<H> {
         self.card.into_host()
     }
 
-    #[cfg(feature = "audio-engine")]
+    #[cfg(feature = "audio-engine-output-irq")]
     pub fn pending_lba(&self) -> Option<u64> {
         self.read.as_ref().map(|read| u64::from(read.lba))
     }
 
     /// Finish a canceled browse read before issuing a different CMD17.
-    #[cfg(feature = "audio-engine")]
+    #[cfg(feature = "audio-engine-output-irq")]
     pub fn retire_read(&mut self) -> Result<(), StreamingError> {
         let Some(read) = self.read.take() else {
             return Ok(());

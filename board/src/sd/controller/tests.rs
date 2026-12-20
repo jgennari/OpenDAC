@@ -168,7 +168,7 @@ fn drains_a_full_sector_even_with_early_dto() {
     assert_eq!(ctl.regs.tries, 2);
     assert_eq!(
         ctl.regs.max_fifo_per_tick,
-        if cfg!(feature = "live-flac") { 16 } else { 1 }
+        if cfg!(feature = "live-player") { 16 } else { 1 }
     );
     assert!(ctl.regs.writes.windows(4).any(|w| {
         w == [
@@ -227,7 +227,7 @@ fn clock_updates_bracket_identification_before_sector_reads() {
     ]));
 }
 
-#[cfg(feature = "live-native")]
+#[cfg(feature = "audio-engine-output-irq")]
 #[test]
 fn native_stream_uses_bypass_and_drains_bounded_bursts() {
     let mut host = ready(128, 0).into_host();
@@ -289,7 +289,7 @@ fn native_stream_uses_bypass_and_drains_bounded_bursts() {
     );
 }
 
-#[cfg(feature = "live-native")]
+#[cfg(feature = "audio-engine-output-irq")]
 #[test]
 fn native_data_slice_yields_partial_progress_across_timer_wrap() {
     let mut host = ready(128, 0).into_host();
@@ -308,7 +308,7 @@ fn native_data_slice_yields_partial_progress_across_timer_wrap() {
     assert_eq!(host.regs.words, 48);
 }
 
-#[cfg(feature = "live-native")]
+#[cfg(feature = "audio-engine-output-irq")]
 #[test]
 fn native_data_polls_refills_until_the_slice_or_iteration_limit() {
     for (tick_us, expected) in [(1, 256), (0, 64)] {
@@ -327,7 +327,7 @@ fn native_data_polls_refills_until_the_slice_or_iteration_limit() {
     }
 }
 
-#[cfg(feature = "live-native")]
+#[cfg(feature = "audio-engine-output-irq")]
 #[test]
 fn native_stream_retires_card_if_bypass_write_does_not_take() {
     let mut host = ready(128, 0).into_host();
@@ -431,7 +431,7 @@ fn native_stop_retires_a_pending_cmd17_before_gating_the_clock() {
     );
 }
 
-#[cfg(feature = "audio-engine")]
+#[cfg(feature = "audio-engine-output-irq")]
 #[test]
 fn canceled_browse_read_drains_before_the_source_reads_a_different_sector() {
     use crate::sd::{StreamingCard, StreamingError};
