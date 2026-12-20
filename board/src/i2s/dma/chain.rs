@@ -198,6 +198,44 @@ impl<'a, R: Registers, C: FnMut() -> u32, const N: usize> Chain<'a, R, C, N> {
         self.arm()
     }
 
+    /// Seal two immutable banks in the diagnostic's four-slot arena.
+    /// Slot 1 is the first bank's terminal source block. Slot 3 is
+    /// the second bank's silent terminator and the seed for both arms.
+    #[cfg(feature = "live-dma-trial")]
+    pub fn submit_bench(&mut self, first_tail_frames: usize) -> Result<(), Error> {
+        if N != 4 || self.entries != 3 || !(1..=BLOCK_FRAMES).contains(&first_tail_frames) {
+            return Err(Error::Configuration);
+        }
+        self.seal()?;
+        self.describe(1, first_tail_frames, 0);
+        self.arm()?;
+        self.controller.set_chain_terminal(
+            self.address + size_of::<Block>() as u32,
+            (first_tail_frames * 2) as u32,
+        );
+        Ok(())
+    }
+
+    /// Acknowledge the first bank and rearm the prebuilt successor while
+    /// the serializer runs. Call only from the exclusive terminal IRQ.
+    #[cfg(feature = "live-dma-trial")]
+    pub fn rollover_bench(&mut self) -> Result<bool, Error> {
+        if self.state != State::Finishing || N != 4 {
+            return Err(Error::Busy);
+        }
+        if self.controller.underrun() {
+            return Err(Error::Underrun);
+        }
+        if !self.controller.complete_chain()? {
+            return Ok(false);
+        }
+        let silence = self.address + (3 * size_of::<Block>()) as u32;
+        self.controller
+            .rearm_bench(self.descriptor_address(2), silence)?;
+        self.since = (self.now_us)();
+        Ok(true)
+    }
+
     /// Copy the prepared descriptor and payload to a host bus model
     /// before executing the same register submit sequence as the target.
     #[cfg(not(target_os = "none"))]

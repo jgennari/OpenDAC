@@ -51,6 +51,21 @@ class DmaLinkedBenchTests(unittest.TestCase):
                     self.assertEqual(result["memory_faults"], faults)
                     self.assertEqual(result["passed"], not faults)
 
+    def test_rolling_report_and_timing_cache(self):
+        report = snapshot_reply(b"TXR2", words=(
+            0, 1, 96000, 1344, 912000, 16, 24, 2, 0, 0, 0, 0, 7, 28_800,
+        ))
+        transport = ScriptedTransport([report])
+        self.assertEqual(capture(Live(transport), 96000, rolling=True), report)
+        self.assertEqual(transport.requests, [
+            struct.pack("<BBHIB55x", 1, 0x16, 0, 96000, 0x52),
+        ])
+        self.assertTrue(decode(report)["passed"])
+        words = (96000, 1, 28801, 30000, 58800, 3, 4, 30002, 30003, 30004, 0xffff00, 28800)
+        trace = decode_snapshot(snapshot_reply(b"TXRW", words=words), "rolling")
+        self.assertEqual((trace["handoff_irq"], trace["stop"], trace["systick_origin"]),
+                         (3, 30004, 0xffff00))
+
     def test_snapshot_reads_are_rate_zero_and_decode_raw_registers(self):
         words = (88200, 0x20, 0x22, 0, 0x100, 0xFFFFFFFF, 0x301DC20,
                  0x301A020, 0x1000, 1, 0x118, 24)

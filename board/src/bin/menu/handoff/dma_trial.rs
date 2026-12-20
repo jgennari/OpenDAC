@@ -135,20 +135,29 @@ impl Snapshots {
     }
 
     #[inline(never)]
-    fn reply(&self, request: &Report, selector: u8) -> Option<Report> {
+    fn reply(&self, request: &Report, selector: u8, rolling_attempted: bool) -> Option<Report> {
         if request[4..8] != [0; 4] {
             return None;
         }
         let (magic, slot) = if selector == 0x44 {
-            (b"TXLD", &self.deadline)
+            (b"TXLD", self.deadline.get())
+        } else if selector == 0x57 {
+            (
+                b"TXRW",
+                if rolling_attempted {
+                    rolling_evidence().get()
+                } else {
+                    [0; 12]
+                },
+            )
         } else {
-            (b"TXLH", &self.halt)
+            (b"TXLH", self.halt.get())
         };
         let mut reply = [0; 64];
         reply[..4].copy_from_slice(&request[..4]);
         reply[1] = 0x96;
         reply[4..8].copy_from_slice(magic);
-        for (dst, word) in reply[8..].chunks_exact_mut(4).zip(slot.get()) {
+        for (dst, word) in reply[8..].chunks_exact_mut(4).zip(slot) {
             dst.copy_from_slice(&word.to_le_bytes());
         }
         Some(reply)
@@ -174,9 +183,29 @@ impl Trial {
     }
 
     pub(super) fn quarantined(&self) -> bool {
-        [self.last.get(), self.last_linked.get()]
-            .iter()
-            .any(|result| result.cleanup >= 2 || result.detail & BAD_MEMORY != 0)
+        [
+            self.last.get(),
+            self.last_linked.get(),
+            self.rolling_result(),
+        ]
+        .iter()
+        .any(|result| result.cleanup >= 2 || result.detail & BAD_MEMORY != 0)
+    }
+
+    fn rolling_attempted(&self) -> bool {
+        self.attempts.get() & 0x30 != 0
+    }
+
+    fn rolling_result(&self) -> ResultWords {
+        if self.rolling_attempted() {
+            // SAFETY: an earlier rolling command initialized the private slot.
+            unsafe { ROLLING_RESULT.read_volatile() }
+        } else {
+            ResultWords {
+                status: IDLE,
+                ..ResultWords::default()
+            }
+        }
     }
 
     #[inline(never)]
@@ -184,20 +213,25 @@ impl Trial {
         if request[..2] != [1, 0x16] || request[9..].iter().any(|&byte| byte != 0) {
             return None;
         }
-        let linked = match request[8] {
-            0 => false,
-            0x4c => true,
-            selector @ (0x44 | 0x48) => return self.snapshots.reply(request, selector),
+        let mode = match request[8] {
+            0 => 0,
+            0x4c => 1,
+            0x52 => 2,
+            selector @ (0x44 | 0x48 | 0x57) => {
+                return self
+                    .snapshots
+                    .reply(request, selector, self.rolling_attempted());
+            }
             _ => return None,
         };
-        let last = if linked {
-            &self.last_linked
-        } else {
-            &self.last
-        };
+        let last = [&self.last, &self.last_linked][mode.min(1)];
         let hz = u32::from_le_bytes(request[4..8].try_into().ok()?);
         let result = if hz == 0 {
-            last.get()
+            if mode == 2 {
+                self.rolling_result()
+            } else {
+                last.get()
+            }
         } else {
             let format = Format::from_hz(hz)?;
             let (bit, rate) = match format {
@@ -205,37 +239,63 @@ impl Trial {
                 Format::Hz88200 => (1, Rate::Hz88200),
                 Format::Hz96000 => (2, Rate::Hz96000),
             };
-            let bit = bit << if linked { 2 } else { 0 };
+            let bit = bit << (2 * mode);
             let mut result = ResultWords {
                 rate: hz,
                 ..ResultWords::default()
             };
             if blocked {
                 result.status = BLOCKED;
-                result.cleanup = self.last.get().cleanup.max(self.last_linked.get().cleanup);
-                result.detail =
-                    (self.last.get().detail | self.last_linked.get().detail) & BAD_MEMORY;
+                for previous in [
+                    self.last.get(),
+                    self.last_linked.get(),
+                    self.rolling_result(),
+                ] {
+                    result.cleanup = result.cleanup.max(previous.cleanup);
+                    result.detail |= previous.detail & BAD_MEMORY;
+                }
             } else if self.attempts.get() & bit != 0 {
                 result.status = REPEATED;
             } else {
                 self.attempts.set(self.attempts.get() | bit);
-                if linked {
+                if mode != 0 {
                     self.snapshots.deadline.set([0; 12]);
                     self.snapshots.halt.set([0; 12]);
                 }
-                run(format, rate, linked, &mut result, &self.snapshots);
-                last.set(result);
+                if mode == 2 {
+                    // SAFETY: the claimed command exclusively initializes the cache.
+                    unsafe { ROLLING_EVIDENCE.write(Cell::new([0; 12])) };
+                }
+                run(format, rate, mode, &mut result, &self.snapshots);
+                if mode == 2 {
+                    // SAFETY: this slot belongs to the standalone foreground
+                    // command and is read only after the command has finished.
+                    unsafe { ROLLING_RESULT.write_volatile(result) };
+                } else {
+                    last.set(result);
+                }
             }
             result
         };
         let mut reply = *request;
         reply[1] = 0x96;
-        reply[4..8].copy_from_slice(if linked { b"TXL2" } else { b"TXD1" });
+        reply[4..8].copy_from_slice([b"TXD1", b"TXL2", b"TXR2"][mode]);
         for (dst, word) in reply[8..].chunks_exact_mut(4).zip(result.words()) {
             dst.copy_from_slice(&word.to_le_bytes());
         }
         Some(reply)
     }
+}
+
+// Separate lazy caches retain the existing startup and CAL scratch layout.
+const ROLLING_RESULT: *mut ResultWords = 0x0300_7240 as *mut ResultWords;
+const ROLLING_EVIDENCE: *mut Cell<[u32; 12]> = 0x0300_7280 as *mut Cell<[u32; 12]>;
+const _: () = assert!(size_of::<ResultWords>() <= 0x40 && size_of::<Cell<[u32; 12]>>() <= 0x80);
+
+fn rolling_evidence() -> &'static Cell<[u32; 12]> {
+    // SAFETY: only the standalone command owns this aligned scratch. Its
+    // contents are all-bit-valid and zeroed on the first claimed attempt.
+    unsafe { &*ROLLING_EVIDENCE }
 }
 
 fn read(address: u32) -> u32 {
@@ -255,7 +315,7 @@ fn ticks_since(start: u32) -> u32 {
 
 #[derive(Default)]
 struct Port {
-    linked: bool,
+    mode: usize,
     arms: u32,
     gap_ticks: u32,
     started_at: Option<u32>,
@@ -268,17 +328,18 @@ struct Port {
     terminal_status_pending: bool,
 }
 
-fn linked_terminal_witness() -> bool {
+fn linked_terminal_witness(first: bool) -> bool {
     if (read(CH_EN) & 0x3f) | read(CH5_LLP) != 0 {
         return false;
     }
     let config = read(CH5_CFG);
+    let (end, words) = linked::terminal(first);
     match config & ((1 << 9) | (1 << 8)) {
         0 => {
             (read(XFER) & 7 == 1)
                 & (read(RAW_BLOCK) & CH5 != 0)
-                & (read(CH5_SAR) == linked::DESCRIPTORS)
-                & (read(CH5_CTL_H) & 0xfff == (BLOCK_FRAMES * 2) as u32)
+                & (read(CH5_SAR) == end)
+                & (read(CH5_CTL_H) & 0xfff == words)
         }
         0x200 | 0x300 => true,
         _ => false,
@@ -286,14 +347,14 @@ fn linked_terminal_witness() -> bool {
 }
 
 impl Registers for Port {
-    #[inline(never)]
+    #[inline(always)]
     fn read(&mut self, address: u32) -> u32 {
         let value = read(address);
         match address {
             FIFO => {
                 let words = value & 0x3f;
                 self.peak = self.peak.max(words);
-                if self.completions == if self.linked { 1 } else { 2 }
+                if self.completions == if self.mode == 1 { 1 } else { 2 }
                     && words == 0
                     && self.emptied_at.is_none()
                 {
@@ -304,7 +365,7 @@ impl Registers for Port {
             INTSR
                 if self.started_at.is_some()
                     && (self.terminal_status_pending
-                        || self.completions < if self.linked { 1 } else { 2 }) =>
+                        || self.completions < if self.mode == 1 { 1 } else { 2 }) =>
             {
                 self.interrupts |= value;
                 self.terminal_status_pending = false;
@@ -314,6 +375,7 @@ impl Registers for Port {
         value
     }
 
+    #[inline(always)]
     fn write(&mut self, address: u32, value: u32) {
         let starting = address == XFER && value == 1 && self.started_at.is_none();
         if starting {
@@ -330,9 +392,9 @@ impl Registers for Port {
             && read(RAW_TFR) & CH5 != 0
             && read(CH_EN) & CH5 == 0
             && read(RAW_ERR) & CH5 == 0
-            && (!self.linked || linked_terminal_witness())
+            && (self.mode == 0 || linked_terminal_witness(self.mode == 2 && self.completions == 0))
         {
-            if self.linked {
+            if self.mode != 0 {
                 self.interrupts |= read(INTSR);
                 self.terminal_status_pending = true;
             }
@@ -341,7 +403,7 @@ impl Registers for Port {
         write(address, value);
         // Forced retirement may start the serializer with the source
         // suspended. Keep that path within its separate halt deadline.
-        if starting && self.linked && read(XFER) & 7 == 1 && read(CH5_CFG) & (1 << 8) == 0 {
+        if starting && self.mode == 1 && read(XFER) & 7 == 1 && read(CH5_CFG) & (1 << 8) == 0 {
             self.gap_ticks = linked::foreground_gap();
         }
     }
@@ -391,7 +453,9 @@ fn expected_ticks(rate: u32, frames: usize) -> u32 {
 }
 
 #[inline(never)]
-fn run(format: Format, rate: Rate, linked: bool, out: &mut ResultWords, snapshots: &Snapshots) {
+fn run(format: Format, rate: Rate, mode: usize, out: &mut ResultWords, snapshots: &Snapshots) {
+    let linked = mode != 0;
+    let rolling = mode == 2;
     // SAFETY: the monitor is on Core A with interrupts masked, CRU accessible,
     // and neither the audio stack nor a Core B trial can run concurrently.
     let handoff = unsafe { core_start::capture_hardware() };
@@ -404,7 +468,7 @@ fn run(format: Format, rate: Rate, linked: bool, out: &mut ResultWords, snapshot
         out.status = PADS;
         return;
     }
-    if (linked && read(VTOR) != MONITOR_VECTORS) || !quiet() {
+    if (linked && read(VTOR) != MONITOR_VECTORS) || !quiet() || (rolling && !linked::irq_quiet()) {
         out.status = BUSY;
         return;
     }
@@ -448,7 +512,7 @@ fn run(format: Format, rate: Rate, linked: bool, out: &mut ResultWords, snapshot
     }
     out.flags |= 2;
     let mut io = Port {
-        linked,
+        mode,
         ..Port::default()
     };
     let saved = match format.configure_i2s(&mut io) {
@@ -469,6 +533,7 @@ fn run(format: Format, rate: Rate, linked: bool, out: &mut ResultWords, snapshot
             &mut io,
             rate,
             elapsed_start,
+            rolling,
             &mut prepared,
             &mut out.detail,
             snapshots,
@@ -477,7 +542,7 @@ fn run(format: Format, rate: Rate, linked: bool, out: &mut ResultWords, snapshot
         transfer(&mut io, rate, elapsed_start)
     };
     out.status = status;
-    if linked && status == 0 {
+    if mode == 1 && status == 0 {
         out.detail = io.gap_ticks;
     }
     out.frames = frames;
@@ -509,7 +574,7 @@ fn run(format: Format, rate: Rate, linked: bool, out: &mut ResultWords, snapshot
     if !payload_ok {
         out.detail |= BAD_PAYLOAD;
     }
-    if linked && io.arms != 0 && !linked::descriptors_ok() {
+    if linked && io.arms != 0 && !linked::descriptors_ok(rolling) {
         out.detail |= BAD_DESCRIPTOR;
     }
     if out.detail & BAD_MEMORY == 0 {
@@ -531,8 +596,9 @@ fn run(format: Format, rate: Rate, linked: bool, out: &mut ResultWords, snapshot
     if out.status == 0
         && (out.flags != 7
             || out.frames != source as u32
-            || out.completions != if linked { 1 } else { 2 }
-            || (linked && (io.arms != 1 || out.detail < linked::GAP_TICKS))
+            || out.completions != if mode == 1 { 1 } else { 2 }
+            || (mode == 1 && (io.arms != 1 || out.detail < linked::GAP_TICKS))
+            || (rolling && io.arms != 2)
             || !(8..=32).contains(&out.prefill)
             || !(out.prefill..=32).contains(&out.peak_fifo)
             || out.raw_error != 0

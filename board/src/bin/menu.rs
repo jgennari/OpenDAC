@@ -179,7 +179,15 @@ mod target {
         .endr
         .zero 16
         .word fault, fault, 0, fault, fault
-        .rept 240
+        .rept 6
+        .word fault
+        .endr
+        .if {dma_irq}
+        .word txr2_irq
+        .else
+        .word fault
+        .endif
+        .rept 233
         .word fault
         .endr
 
@@ -221,6 +229,7 @@ mod target {
     1:  cpsid i
     2:  b 2b
         "#,
+        dma_irq = const cfg!(feature = "live-dma-trial") as u8,
         paint = const cfg!(any(feature="live-buffer64",feature="live-menu")) as u8,
         run = sym run,
     );

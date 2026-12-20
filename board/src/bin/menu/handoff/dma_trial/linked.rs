@@ -3,7 +3,10 @@ use super::{
     BLOCK_FRAMES, CORE_HZ, Error, HALT_LIMIT, LIMIT, MAX_POLLS, Port, Rate, SYSTICK, Snapshots,
     dma_error, read, ticks_since,
 };
+#[path = "rolling.rs"]
+mod rolling;
 use echolab_board::i2s::dma::chain::{Chain, Event, Storage};
+pub(super) use rolling::irq_quiet;
 
 const COUNTS: [usize; 3] = [BLOCK_FRAMES, 401, 463];
 pub(super) const SOURCE_FRAMES: usize = COUNTS[0] + COUNTS[1] + COUNTS[2];
@@ -49,15 +52,27 @@ pub(super) fn payload_ok(prepared: usize) -> bool {
     })
 }
 
-pub(super) fn descriptors_ok() -> bool {
+pub(super) fn terminal(first: bool) -> (u32, u32) {
+    if first {
+        (
+            POOL + ((BLOCK_FRAMES + COUNTS[1]) * 8) as u32,
+            (COUNTS[1] * 2) as u32,
+        )
+    } else {
+        (DESCRIPTORS, (BLOCK_FRAMES * 2) as u32)
+    }
+}
+
+pub(super) fn descriptors_ok(rolling: bool) -> bool {
     // Read back after retirement. CTL_H can carry DONE and a progress
     // count. Status updates are disabled, so the reserved sixth word
     // must still be zero.
     (0..SLOTS as u32).all(|slot| {
         let addr = DESCRIPTORS + slot * DESCRIPTOR_BYTES;
         let last = slot + 1 == SLOTS as u32;
-        let next = if last { 0 } else { addr + DESCRIPTOR_BYTES };
-        let control = if last { 0x0090_9125 } else { 0x1890_9125 };
+        let terminal = last || (rolling && slot == 1);
+        let next = if terminal { 0 } else { addr + DESCRIPTOR_BYTES };
+        let control = if terminal { 0x0090_9125 } else { 0x1890_9125 };
         let count = if last {
             BLOCK_FRAMES
         } else {
@@ -90,6 +105,7 @@ pub(super) fn transfer(
     io: &mut Port,
     rate: Rate,
     start: u32,
+    rolling: bool,
     prepared: &mut usize,
     detail: &mut u32,
     snapshots: &Snapshots,
@@ -121,7 +137,23 @@ pub(super) fn transfer(
             *prepared += 1;
             Ok(())
         });
-    let status = match prepare.and_then(|()| chain.submit()) {
+    let submit = prepare.and_then(|()| {
+        if rolling {
+            chain.submit_bench(COUNTS[1])
+        } else {
+            chain.submit()
+        }
+    });
+    let status = match submit {
+        Ok(()) if rolling => {
+            match rolling::run_irq(&mut chain, rate, start, super::rolling_evidence()) {
+                Ok((frames, gap)) => {
+                    *detail = gap;
+                    return (0, true, frames);
+                }
+                Err(status) => status,
+            }
+        }
         Ok(()) => {
             let mut status = LIMIT;
             for _ in 0..MAX_POLLS {
@@ -143,7 +175,7 @@ pub(super) fn transfer(
     };
 
     let halt_start = read(SYSTICK);
-    if status == LIMIT || status == dma_error(Error::Deadline) {
+    if rolling || status == LIMIT || status == dma_error(Error::Deadline) {
         Snapshots::capture(&snapshots.deadline, rate);
     }
     for _ in 0..MAX_POLLS {

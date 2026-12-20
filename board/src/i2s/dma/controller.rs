@@ -63,6 +63,7 @@ pub(super) struct Controller<'a, R> {
     pending: bool,
     clearing: bool,
     linked_tail_end: u32,
+    linked_tail_words: u32,
     fault_zeros: bool,
     halt_detail: HaltDetail,
 }
@@ -126,6 +127,7 @@ impl<'a, R: Registers> Controller<'a, R> {
             pending: false,
             clearing: false,
             linked_tail_end: 0,
+            linked_tail_words: 0,
             fault_zeros: false,
             halt_detail: HaltDetail::None,
         })
@@ -175,7 +177,7 @@ impl<'a, R: Registers> Controller<'a, R> {
             return Err(Error::Dma);
         }
 
-        self.program(address, 0, CONTROL, WORDS)
+        self.program(address, 0, CONTROL, WORDS, false)
     }
 
     pub(super) fn submit_chain(&mut self, first: u32, silence: u32) -> Result<(), Error> {
@@ -210,12 +212,19 @@ impl<'a, R: Registers> Controller<'a, R> {
         // The first transfer is fetched through LLP. Seed SAR/DAR and count
         // with an in-range silent frame even if the hardware were to use the
         // initial registers before fetching the first descriptor.
-        self.program(silence, first, CONTROL | LINK, 2)?;
-        self.linked_tail_end = silence + WORDS * 4;
+        self.program(silence, first, CONTROL | LINK, 2, false)?;
+        self.set_chain_terminal(silence, WORDS);
         Ok(())
     }
 
-    fn program(&mut self, source: u32, link: u32, control: u32, words: u32) -> Result<(), Error> {
+    fn program(
+        &mut self,
+        source: u32,
+        link: u32,
+        control: u32,
+        words: u32,
+        rearm: bool,
+    ) -> Result<(), Error> {
         self.io.write(SAR, source);
         self.io.write(DAR, TXDR);
         self.io.write(LLP, link);
@@ -234,6 +243,12 @@ impl<'a, R: Registers> Controller<'a, R> {
         {
             return Err(Error::Start);
         }
+        if rearm {
+            self.check_dma()?;
+            if self.underrun() || self.words()? < 8 {
+                return Err(Error::Underrun);
+            }
+        }
         // Publish all source stores before handing the block to the bus master.
         dma_barrier();
         self.pending = true;
@@ -241,11 +256,34 @@ impl<'a, R: Registers> Controller<'a, R> {
         if self.io.read(CH_EN) & BIT == 0 {
             return Err(Error::Start);
         }
-        self.io
-            .write(DMACR, (self.saved_dmacr & !0x1f) | REQUEST | 16);
+        if !rearm {
+            self.io
+                .write(DMACR, (self.saved_dmacr & !0x1f) | REQUEST | 16);
+        }
         if self.io.read(DMACR) & REQUEST == 0 {
             return Err(Error::Start);
         }
+        Ok(())
+    }
+
+    pub(super) fn set_chain_terminal(&mut self, source: u32, words: u32) {
+        self.linked_tail_end = source + words * 4;
+        self.linked_tail_words = words;
+    }
+
+    #[cfg(feature = "live-dma-trial")]
+    pub(super) fn rearm_bench(&mut self, link: u32, silence: u32) -> Result<(), Error> {
+        if !self.owned
+            || self.pending
+            || self.io.read(CH_EN) & 0x3f != 0
+            || self.io.read(XFER) & 7 != 1
+            || self.io.read(DMACR) & REQUEST == 0
+            || self.events_pending()
+        {
+            return Err(Error::Dma);
+        }
+        self.program(silence, link, CONTROL | LINK, 2, true)?;
+        self.set_chain_terminal(silence, WORDS);
         Ok(())
     }
 
@@ -328,7 +366,7 @@ impl<'a, R: Registers> Controller<'a, R> {
             && self.io.read(XFER) & 7 == 1
             && self.io.read(RAW_BLOCK) & BIT != 0
             && self.io.read(SAR) == self.linked_tail_end
-            && self.io.read(CTL_H) & BLOCK_COUNT_MASK == WORDS
+            && self.io.read(CTL_H) & BLOCK_COUNT_MASK == self.linked_tail_words
             && self.io.read(CH_EN) & 0x3f == 0
     }
 
