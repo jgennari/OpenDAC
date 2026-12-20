@@ -315,7 +315,7 @@ impl Framebuffer {
     ) -> usize {
         for &character in label {
             if character != b' ' {
-                for (column, bits) in glyph(character).into_iter().enumerate() {
+                for (column, &bits) in glyph(character).iter().enumerate() {
                     for row in 0..7 {
                         if bits & (1 << row) != 0 {
                             self.fill(x + column * scale, y + row * scale, scale, scale, lit);
@@ -735,12 +735,22 @@ impl Ui {
         rows: [&str; 4],
         mut service: impl FnMut(),
     ) {
+        self.render_music_rows(frame, rows, &mut service);
+    }
+
+    #[inline(never)]
+    fn render_music_rows(
+        &self,
+        frame: &mut Framebuffer,
+        rows: [&str; 4],
+        service: &mut dyn FnMut(),
+    ) {
         frame.bytes.fill(0);
         service();
         if !self.asleep
             && let Some(browser) = &self.music.standalone
         {
-            standalone_music(frame, self, browser, rows, &mut service);
+            standalone_music(frame, self, browser, rows, service);
         }
     }
 
@@ -752,7 +762,7 @@ impl Ui {
         mut service: impl FnMut(),
     ) {
         if !self.music_list_visible() {
-            self.render_music_rows_serviced(frame, [""; 4], service);
+            self.render_music_rows(frame, [""; 4], &mut service);
             return;
         }
         frame.bytes.fill(0);
@@ -818,24 +828,20 @@ fn standalone_music(
         };
         music_text(frame, MARGIN, 8, detail, service);
         let (elapsed, duration) = browser.progress.unwrap_or_default();
-        if music.now == Some(Transport::Playing) {
-            let phase = (elapsed / 400 % 3) as usize;
-            for (i, height) in [[2, 4, 6], [4, 6, 2], [6, 2, 4]][phase]
-                .into_iter()
-                .enumerate()
-            {
-                frame.fill(117 + i * 3, 15 - height, 2, height, true);
-            }
-        } else if music.now == Some(Transport::Paused) {
-            frame.fill(118, 9, 2, 6, true);
-            frame.fill(122, 9, 2, 6, true);
+        let indicator = match music.now {
+            Some(Transport::Playing) => Some((elapsed / 400 % 3) as usize),
+            Some(Transport::Paused) => Some(3),
+            _ => None,
+        };
+        if let Some(indicator) = indicator {
+            frame.icon(117, 9, 8, &TRANSPORT_ICONS[indicator]);
         }
         if browser.volume_ms != 0 {
             let mut buf = [0; 4];
             buf[3] = b'%';
             let len = decimal(u32::from(ui.music_volume()), &mut buf[..3]).len();
             let volume = &buf[3 - len..];
-            music_text(frame, 112 - text_width(volume, 1), 8, volume, service);
+            music_text(frame, 113 - 6 * volume.len(), 8, volume, service);
         }
 
         let width = RIGHT - MARGIN;
@@ -851,25 +857,8 @@ fn standalone_music(
             service();
         }
 
-        let mut time = [0; 8];
-        let position = if browser.progress.is_some() {
-            music_time(elapsed, &mut time)
-        } else {
-            b"--:--"
-        };
-        music_text(frame, MARGIN, FOOTER_Y, position, service);
-        let total = if duration != 0 {
-            music_time(duration, &mut time)
-        } else {
-            b"--:--"
-        };
-        music_text(
-            frame,
-            RIGHT - text_width(total, 1),
-            FOOTER_Y,
-            total,
-            service,
-        );
+        music_clock(frame, browser.progress.map(|p| p.0), false, service);
+        music_clock(frame, (duration != 0).then_some(duration), true, service);
         return;
     }
     if browser.list_open() && music.directory.len() != 0 {
@@ -918,6 +907,14 @@ fn standalone_music(
         frame.text(MARGIN, FOOTER_Y, b"CLICK RETRY", 1, true);
     }
 }
+
+// Three phases of the playback bars, followed by the pause mark.
+const TRANSPORT_ICONS: [[u16; 6]; 4] = [
+    [0x03, 0x03, 0x1b, 0x1b, 0xdb, 0xdb],
+    [0x18, 0x18, 0xd8, 0xd8, 0xdb, 0xdb],
+    [0xc0, 0xc0, 0xc3, 0xc3, 0xdb, 0xdb],
+    [0x66; 6],
+];
 
 fn music_header(frame: &mut Framebuffer, service: &mut dyn FnMut()) {
     music_text(frame, MARGIN, 0, b"LIBRARY", service);
@@ -1013,6 +1010,21 @@ fn music_tail(label: &str, x: usize) -> usize {
     0
 }
 
+#[inline(never)]
+fn music_clock(frame: &mut Framebuffer, ms: Option<u32>, right: bool, service: &mut dyn FnMut()) {
+    let mut time = [0; 8];
+    let text = match ms {
+        Some(ms) => music_time(ms, &mut time),
+        None => b"--:--",
+    };
+    let x = if right {
+        RIGHT + 1 - 6 * text.len()
+    } else {
+        MARGIN
+    };
+    music_text(frame, x, FOOTER_Y, text, service);
+}
+
 // Use cumulative minutes so the two clocks keep their alignment on long tracks.
 fn music_time(ms: u32, buffer: &mut [u8; 8]) -> &[u8] {
     let seconds = ms / 1000 % 60;
@@ -1034,11 +1046,12 @@ fn card_message(directory: Directory) -> &'static [u8] {
 
 fn list_label(name: &str, folder: bool) -> &str {
     if !folder
-        && let Some((stem, ext)) = name.rsplit_once('.')
-        && !stem.is_empty()
-        && ["wav", "flac", "mp3"]
-            .iter()
-            .any(|format| ext.eq_ignore_ascii_case(format))
+        && let Some(dot) = name.as_bytes().iter().rposition(|&byte| byte == b'.')
+        && dot != 0
+        && let Some((stem, ext)) = name.split_at_checked(dot)
+        && (ext.eq_ignore_ascii_case(".wav")
+            || ext.eq_ignore_ascii_case(".flac")
+            || ext.eq_ignore_ascii_case(".mp3"))
     {
         return stem;
     }
@@ -1242,20 +1255,15 @@ const SCREEN: [u16; 15] = [
 
 // Five pixels per row, most significant pixel at the left.
 // Keep one compact table in the RX image, shared by all OLED views.
-fn glyph(character: u8) -> [u8; 5] {
-    const EXTRA: &[u8] = b"!%#,-./z";
-    const FIRST: u8 = b'0';
+fn glyph(character: u8) -> &'static [u8; 5] {
+    const FIRST: u8 = b'!';
     const LAST: u8 = b'Z';
     const LEN: usize = (LAST - FIRST + 1) as usize;
-    const FONT: [[u8; 5]; LEN + EXTRA.len()] = {
-        let mut glyphs = [[0; 5]; LEN + EXTRA.len()];
+    const FONT: [[u8; 5]; LEN + 1] = {
+        let mut glyphs = [[0; 5]; LEN + 1];
         let mut i = 0;
         while i < glyphs.len() {
-            let rows = glyph_rows(if i < LEN {
-                i as u8 + FIRST
-            } else {
-                EXTRA[i - LEN]
-            });
+            let rows = glyph_rows(if i < LEN { i as u8 + FIRST } else { b'z' });
             let mut y = 0;
             while y < 7 {
                 let mut x = 0;
@@ -1269,14 +1277,14 @@ fn glyph(character: u8) -> [u8; 5] {
         }
         glyphs
     };
-    let index = if (FIRST..=LAST).contains(&character) {
-        usize::from(character - FIRST)
-    } else if let Some(i) = EXTRA.iter().position(|&c| c == character) {
-        LEN + i
+    let offset = character.wrapping_sub(FIRST) as usize;
+    if offset < LEN {
+        &FONT[offset]
+    } else if character == b'z' {
+        &FONT[LEN]
     } else {
-        return [0; 5];
-    };
-    FONT[index]
+        &[0; 5]
+    }
 }
 
 const fn glyph_rows(character: u8) -> [u8; 7] {
@@ -1335,7 +1343,7 @@ const fn glyph_rows(character: u8) -> [u8; 7] {
 #[test]
 fn packed_font_preserves_every_glyph() {
     for byte in 0..=u8::MAX {
-        for (x, column) in glyph(byte).into_iter().enumerate() {
+        for (x, &column) in glyph(byte).iter().enumerate() {
             for (y, row) in glyph_rows(byte).into_iter().enumerate() {
                 assert_eq!((column >> y) & 1, (row >> (4 - x)) & 1, "byte {byte}");
             }

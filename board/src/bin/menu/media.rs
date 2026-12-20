@@ -397,6 +397,8 @@ impl Slot {
             return;
         }
 
+        // Throughput failures from the virtual player's polled decoder.
+        #[cfg(not(feature = "audio-engine-output-irq"))]
         if self.stats[3] == 3 && ui.music_now_playing() && ui.transport() == Some(Transport::Failed)
         {
             ui.render_music_serviced(frame, "DECODE TOO SLOW", service);
