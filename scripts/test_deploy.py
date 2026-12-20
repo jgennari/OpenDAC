@@ -311,6 +311,7 @@ class ChainPreflight(unittest.TestCase):
         self.baseline = bytes(0x30) + b"EchoLab menu152-player".ljust(32, b"\0")
         self.updated = self.previous_primary + b"updated"
         self.native = self.baseline + b"native"
+        self.hardware = bytes(0x30) + b"EchoLab menu192-native".ljust(32, b"\0")
         self.root = self.args.readbacks
         self.args.rollback_readbacks = self.root
         self.args.primary_sha256 = sha256(self.previous_primary).hexdigest()
@@ -477,7 +478,7 @@ class ChainPreflight(unittest.TestCase):
         staged = self.loader.call_args.args[0]
         self.assertEqual(invoked, [(name, staged) for name in expected_scripts])
         self.verify.assert_any_call(self.native, staged, d.PLAYER_PROFILE)
-        self.replay_native.assert_called_once_with(staged)
+        self.replay_native.assert_called_once_with(staged, d.PLAYER_PROFILE)
         self.assertEqual(chain["artifacts"], dict(elf=self.args.elf_sha256, engine=True))
         folder = self.save_transition("slots-engine", self.previous_primary, self.native, chain)
         self.args.source_chain_sha256 = d.rollback_seal(
@@ -491,8 +492,9 @@ class ChainPreflight(unittest.TestCase):
         self.bench.connect.assert_not_called()
 
     def test_output_irq_replays_the_pinned_destination_with_chained_source_seal(self):
-        self.set_destination(self.native, b"IRQ ELF")
+        self.set_destination(self.hardware, b"IRQ ELF")
         self.args.output_irq = True
+        self.replay_native.return_value["profile"] = d.HARDWARE_PROFILE
         self.args.source_chain_sha256 = d.rollback_seal(
             self.bench, self.root.resolve(), d.BASELINE_SHA, self.args.primary_sha256)
         invoked = []
@@ -504,14 +506,75 @@ class ChainPreflight(unittest.TestCase):
         self.run.side_effect = run
         *_, chain = d.chain_preflight(self.args, "check-native-player")
         staged = self.loader.call_args.args[0]
-        self.assertEqual(invoked[:2], [("verify-player-memory.py", staged, ()),
-                                      ("live_output_profile_verify.py", staged, ())])
+        profile_args = ("--profile", d.HARDWARE_PROFILE)
+        self.verify.assert_any_call(self.hardware, staged, d.HARDWARE_PROFILE)
+        self.loader.assert_called_once_with(staged, d.HARDWARE_PROFILE)
+        self.replay_native.assert_called_once_with(staged, d.HARDWARE_PROFILE)
+        self.assertEqual(chain["destination_boot"]["profile"], d.HARDWARE_PROFILE)
+        self.assertEqual(invoked[:2], [("verify-player-memory.py", staged, profile_args),
+                                      ("live_output_profile_verify.py", staged, profile_args)])
         self.assertEqual(invoked[2:], [
-            ("live_engine_irq_verify.py", staged, options)
+            ("live_engine_irq_verify.py", staged, profile_args + options)
             for options in (("--codec-irq", "--restart"), ("--codec-irq", "--fault", "unmute"),
                             ("--codec-irq", "--fault", "stuck"), ("--fault", "irq-readback"))
         ])
         self.assertEqual(chain["artifacts"], dict(elf=self.args.elf_sha256, engine=True))
+        self.bench.connect.assert_not_called()
+
+    def test_hardware_replay_must_prove_192_before_irq_scenarios(self):
+        self.set_destination(self.hardware, b"IRQ ELF")
+        self.args.output_irq = True
+        self.args.source_chain_sha256 = d.rollback_seal(
+            self.bench, self.root.resolve(), d.BASELINE_SHA, self.args.primary_sha256)
+        with (patch.object(d, "replay_output_irq") as replay_irq,
+              self.assertRaisesRegex(ValueError, "boot proof differs from destination profile")):
+            d.chain_preflight(self.args, "check-native-player")
+        replay_irq.assert_not_called()
+        self.bench.connect.assert_not_called()
+
+    def test_chain_preserves_legacy_receipt_and_checks_hardware_profile_on_restore(self):
+        self.set_destination(self.native, b"legacy ELF")
+        *_, legacy = d.chain_preflight(self.args, "check-native-player")
+        legacy_folder = self.save_transition("slots-legacy", self.previous_primary,
+                                             self.native, legacy, legacy=True)
+        self.set_destination(self.hardware, b"IRQ ELF")
+        self.args.output_irq = True
+        self.args.source_chain_sha256 = d.rollback_seal(
+            self.bench, legacy_folder.resolve(), sha256(self.previous_primary).hexdigest(),
+            self.args.primary_sha256, legacy["source_seal"],
+            (legacy_folder / "deployment.json").read_bytes())
+        self.replay_native.return_value = {**legacy["destination_boot"], "profile": d.HARDWARE_PROFILE}
+        *_, hardware = d.chain_preflight(self.args, "check-native-player")
+        self.assertNotIn("profile", hardware["source_boot"])
+        self.assertEqual(d.receipt_profile(hardware["source_boot"]), d.PLAYER_PROFILE)
+        folder = self.save_transition("slots-hardware", self.native, self.hardware, hardware)
+
+        self.set_destination(self.baseline, self.baseline_elf)
+        self.args.output_irq = False
+        self.args.source_chain_sha256 = None
+        *_, restore = d.chain_preflight(self.args, "check-restore-native-player")
+        self.assertEqual(d.receipt_profile(restore["source_boot"]), d.HARDWARE_PROFILE)
+        self.assertEqual(restore["destination_boot"]["kind"], "baseline")
+
+        pins = ["--primary-sha256", self.args.primary_sha256,
+                "--rollback-readbacks", str(self.root), "--location-id", "16", "--registry-id", "30"]
+        with (patch("sys.argv", self.argv(d.NATIVE_RESTORE) + pins),
+              patch.object(d, "deploy") as deploy):
+            d.main()
+        self.assertEqual(deploy.call_args.kwargs["previous_profile"], d.HARDWARE_PROFILE)
+
+        path = folder / "deployment.json"
+        original = path.read_text()
+        for profile in (None, d.PLAYER_PROFILE, "menu184-native"):
+            with self.subTest(profile=profile):
+                receipt = d.json.loads(original)
+                if profile is None:
+                    del receipt["boot"]["profile"]
+                else:
+                    receipt["boot"]["profile"] = profile
+                path.write_text(d.json.dumps(receipt))
+                with self.assertRaisesRegex(ValueError, "profile"):
+                    d.chain_preflight(self.args, "check-restore-native-player")
         self.bench.connect.assert_not_called()
 
     def test_engine_cli_rejects_missing_seal_and_replay_failure_before_deploy(self):
@@ -566,6 +629,34 @@ class ChainPreflight(unittest.TestCase):
             self.assertEqual(deploy.call_args.kwargs["expected_live"], ("live", 16, 30))
             self.assertEqual(deploy.call_args.kwargs["expected_primary"], self.args.primary_sha256)
             self.assertEqual(deploy.call_args.kwargs["chain"]["parent"], self.root.resolve())
+
+    def test_live_native_startup_uses_the_profile_from_the_receipt(self):
+        device = ("live", 16, 30)
+        sim = Path("sim")
+        proof = dict(kind="native", checksum=d.PLAYER_HOME[0], status=[0] * 14)
+        with (patch.object(d, "require_device"),
+              patch.object(d, "check_startup", return_value={"flags": 2}),
+              patch.object(d, "run") as run):
+            run.side_effect = [
+                SimpleNamespace(stdout=d.json.dumps(d.SIZE_PROOFS[d.PLAYER_PROFILE])),
+                SimpleNamespace(stdout=d.json.dumps([0] * 14)),
+            ]
+            legacy = d.check_chain_startup(device, sim, proof)
+            self.assertEqual(legacy["rx152"], d.SIZE_PROOFS[d.PLAYER_PROFILE])
+            proof["profile"] = d.HARDWARE_PROFILE
+            run.side_effect = [
+                SimpleNamespace(stdout=d.json.dumps(d.SIZE_PROOFS[d.HARDWARE_PROFILE])),
+                SimpleNamespace(stdout=d.json.dumps([0] * 14)),
+            ]
+            hardware = d.check_chain_startup(device, sim, proof)
+            self.assertEqual(hardware[d.HARDWARE_PROFILE], d.SIZE_PROOFS[d.HARDWARE_PROFILE])
+            run.reset_mock()
+            run.side_effect = [
+                SimpleNamespace(stdout=d.json.dumps(d.SIZE_PROOFS[d.PLAYER_PROFILE])),
+            ]
+            with self.assertRaisesRegex(RuntimeError, "menu192-native startup proof failed"):
+                d.check_chain_startup(device, sim, proof)
+            run.assert_called_once()
 
     def test_native_probes_reject_non_digital_and_unconfirmed_cleanup(self):
         def status(phase, cleanup=0):

@@ -11,7 +11,9 @@ Virtual Nano runs the executable bytes from a local OpenDAC firmware build. The 
 
 Use a trusted local OpenDAC menu build. The loader accepts the linked ARM ELF (including the extensionless Cargo binary named `menu`), raw RX segment (`.bin`) or an OpenDAC single-module slot (`.candidate`). The container and vectors are checked structurally. This does not authenticate the publisher. After successful verification, `scripts/live-size.sh --menu`, `--flac` and `--player` save each distinct RX payload in `target/firmware/`. The filename identifies the build profile and the first 16 hexadecimal digits of the payload’s SHA-256. Rebuilding identical code reuses the existing file. These local files are ignored by Git. Copy any you need to keep before cleaning Cargo output.
 
-Build the integrated player with `./scripts/live-size.sh --player`. From the project root, start the desktop emulator with the linked output.
+Build and verify the Virtual Nano `live-player` (`menu152-player`, 155,648 RX bytes) with `ECHOLAB_REFRESH_SIM=0 ./scripts/live-size.sh --player`. The native `menu192-native` build is for physical bench work. [Build map](build-map.md)
+
+From the project root, start the desktop emulator with the linked Virtual Nano output.
 
 ```sh
 cargo run --locked --release -p echolab-sim -- \

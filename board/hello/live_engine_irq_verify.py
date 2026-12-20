@@ -28,7 +28,7 @@ from live_native_verify import (
     INITIAL_GRF_INTER, Cal, linked_mirror, status, synthesize,
 )
 from live_sd_verify import DTO, FAT_LBA, READ_SINGLE, RX_REQUEST, fixture, library_rows, wait_frame
-from live_verify import CURRENT, IMAGE, PAGE, PLAYER_PROFILE, TOP, check, load_image
+from live_verify import CURRENT, IMAGE, PAGE, PLAYER_PROFILE, TOP, check, load_image, nano
 from live_wav_verify import BACK, PLAY
 
 IRQ = 1 << 6
@@ -623,7 +623,7 @@ class IrqBoard(PlaybackBoard):
 
 
 def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False,
-           stop_fifo_low=False, codec_irq=False, restart=False):
+           stop_fifo_low=False, codec_irq=False, restart=False, profile=PLAYER_PROFILE):
     name = "01 Here" if stop_frames and not restart else "PULSE"
     split = witness_split(elf)
     print(f"Linked DMACR branch outside IT at {split:#010x}", flush=True)
@@ -631,7 +631,7 @@ def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False,
         symbols = ELFFile(source).get_section_by_name(".symtab")
         thread_bounds = tuple(symbols.get_symbol_by_name(name)[0]["st_value"] for name in
                               ("__engine_psp_floor", "__engine_psp_top"))
-    board = IrqBoard(load_image(elf, profile=PLAYER_PROFILE), linked_mirror(elf),
+    board = IrqBoard(load_image(elf, profile=profile), linked_mirror(elf),
                      path, name, fault, thread_bounds, split, cal_cpi, paced_sd, stop_fifo_low,
                      codec_irq)
     live = browse(board, name.upper(), "FLAC", check_output_modes=codec_irq)
@@ -833,9 +833,15 @@ def check_restart(board, live):
     print(f"same-boot restart passed through EOF: {result}", flush=True)
 
 
+def add_profile_argument(parser):
+    parser.add_argument("--profile", choices=nano.PLAYER_RX_LIMITS, default=PLAYER_PROFILE,
+                        help="linked player image profile (default: %(default)s for archived replays)")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("elf", type=Path)
+    add_profile_argument(parser)
     parser.add_argument("--rate", type=int, choices=(88200, 96000), default=96000)
     parser.add_argument("--here", type=Path)
     parser.add_argument("--stop-frames", type=int, default=20480)
@@ -860,7 +866,7 @@ def main():
         stop_frames = args.stop_frames if args.here else 5760 if args.restart else 0
         replay(args.elf, path, stop_frames=stop_frames, fault=args.fault,
                cal_cpi=args.cal_cpi, paced_sd=args.paced_sd, stop_fifo_low=args.stop_fifo_low,
-               codec_irq=args.codec_irq, restart=args.restart)
+               codec_irq=args.codec_irq, restart=args.restart, profile=args.profile)
 
 
 if __name__ == "__main__":

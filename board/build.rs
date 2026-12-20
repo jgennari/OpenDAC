@@ -1,6 +1,5 @@
 fn main() {
     println!("cargo:rerun-if-changed=hello.ld");
-    println!("cargo:rerun-if-env-changed=ECHOLAB_NATIVE_RX_KIB");
     if std::env::var_os("CARGO_FEATURE_LIVE_PLAYER").is_none() {
         return;
     }
@@ -9,15 +8,11 @@ fn main() {
     build_mp3(thumb, hardware);
     if thumb {
         let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+        if hardware {
+            println!("cargo:rustc-link-arg-bin=menu=--defsym=LIVE_NATIVE_RX_KIB=192");
+        }
         println!("cargo:rustc-link-arg-bin=menu=-T{dir}/hello.ld");
         println!("cargo:rustc-link-arg-bin=menu=--defsym=LIVE_PLAYER=1");
-        if hardware {
-            match std::env::var("ECHOLAB_NATIVE_RX_KIB").as_deref() {
-                Err(std::env::VarError::NotPresent) | Ok("152") => (),
-                _ => panic!("the hardware player requires a 152 KiB RX window"),
-            }
-            println!("cargo:rustc-link-arg-bin=menu=--defsym=LIVE_NATIVE_RX_KIB=152");
-        }
     }
 }
 

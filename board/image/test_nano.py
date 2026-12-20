@@ -1,4 +1,4 @@
-"""Synthetic slot tests and integration checks against the linked Virtual Nano player."""
+"""Synthetic slot tests and integration checks against a linked player."""
 
 from hashlib import sha256
 from io import BytesIO
@@ -251,12 +251,12 @@ class LoaderTests(unittest.TestCase):
                 self.assertEqual(replay(raw, slot, rx, nano.vectors(rx, "menu64")), nano.BASE)
 
 
-@unittest.skipUnless(PLAYER_AVAILABLE, "build the Virtual Nano player first")
+@unittest.skipUnless(PLAYER_AVAILABLE, "requires a linked player ELF")
 class PlayerImageTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.raw = PLAYER_ELF.read_bytes()
-        cls.profile = nano.PLAYER_PROFILE
+        cls.profile = os.environ.get("PLAYER_MEMORY_TEST_PROFILE", nano.PLAYER_PROFILE)
         elf = ELFFile(BytesIO(cls.raw))
         cls.ph = next(elf["e_phoff"] + i * elf["e_phentsize"]
                       for i, s in enumerate(elf.iter_segments()) if s["p_type"] == "PT_LOAD")
@@ -273,6 +273,11 @@ class PlayerImageTests(unittest.TestCase):
         damaged[nano.CODE + size - 1] ^= 1
         with self.assertRaisesRegex(ValueError, "RX differs"):
             nano.verify(damaged, self.raw, self.profile)
+
+    def test_player_elf_rejects_other_profiles(self):
+        for profile in nano.PLAYER_RX_LIMITS.keys() - {self.profile}:
+            with self.subTest(profile=profile), self.assertRaises(ValueError):
+                nano.elf_rx(self.raw, profile)
 
     def test_invalid_elf(self):
         for offset in (16, 18, 24, self.ph, self.ph + 8, self.ph + 12,

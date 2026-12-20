@@ -1,6 +1,6 @@
-# Firmware size spike
+# Firmware RX size and limits
 
-The integrated player section describes the retained Virtual Nano layout. The smaller images and 184/192 KiB experiments below are historical measurements. Their build recipes are retired. [Active builds](build-map.md)
+The v0.2.5 build map assigns 192 KiB to the hardware IRQ player and 152 KiB to Virtual Nano. Earlier size probes and their recipes are kept as historical evidence. [Active builds](build-map.md)
 
 The [muted trial](#64-kib-hardware-trial) verified the `menu64` handoff and a separate 16 KiB scratch region on HW 1.0.0. The integrated player uses a larger opt-in profile. The earlier profiles retain their existing budgets.
 
@@ -23,14 +23,14 @@ target/board-venv/bin/python -B board/image/nano.py verify "$candidate" "$elf" \
 
 ## What limits RX size?
 
-**152 KiB is the largest whole-4-KiB RX window that fits within the recorded stock module 0 code span.** EchoLab has booted a 152 KiB player on HW 1.0.0. The largest standalone image checked here is 192 KiB, with a linked ELF layout check and an offline Loader handoff. The maximum usable size on the device remains unmeasured. [Physical trial](native-trials.md) · [Stock memory map](driver-layout.md)
+**152 KiB is the largest whole-4-KiB RX window that fits within the recorded stock module 0 code span.** HW 1.0.0 has booted the 152 KiB player and an isolated 192 KiB standalone IRQ build. The 192 KiB default uses the separately audited SYSRAM1 and CAL reservations below. The maximum usable size on the device remains unmeasured. [Physical trial](native-trials.md) · [Isolated RX192 IRQ spike](#isolated-rx192-irq-spike) · [Stock memory map](driver-layout.md)
 
 | Limit | Evidence |
 | --- | --- |
 | Flash slot | 11 MiB (`0xb00000`). This is storage for the slot container. [Slot format](image.md) |
 | SYSRAM1 address span | 256 KiB at `[0x03050000, 0x03090000)`, eight separately gated 32 KiB blocks. This is the raw contiguous address capacity at the current load base. SYSRAM0 below it contains the application's stack and other workspaces. PMUSRAM above it is a separate bank and power domain. [RKNanoD TRM, Table 12-1](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf#page=261) |
 | Stock M0 bound | 157,412 B at `[0x03050000, 0x030766e4)`. The 152 KiB profile ends at `0x03076000`, leaving 1,764 B inside M0. A 156 KiB window would cross that boundary. The last 4 KiB of the profile are reserved for the high-page proof, leaving 148 KiB for low RX including vectors and read-only data. [Stock memory map](driver-layout.md) · [Linker](../board/hello.ld) |
-| Expanded standalone bound | The existing `menu184-native` and `menu192-native` profiles permit RX through `0x03080000`, leaving the top 64 KiB of SYSRAM1 for Loader margin. The expanded span reaches into stock overlay destinations, including M11. These profiles use a standalone image. [Build selection](../board/build.rs) · [Memory verifier](../scripts/verify-player-memory.py) · [Stock memory map](driver-layout.md) |
+| Expanded standalone bound | `menu192-native` reaches `0x03080000` (exclusive) and leaves the top 64 KiB of SYSRAM1 for Loader margin. Its RX extends 39,196 bytes beyond stock module 0 into stock overlay destinations, including M11. Use the standalone single-module slot layout. [Build selection](../board/build.rs) · [Memory verifier](../scripts/verify-player-memory.py) · [Stock memory map](driver-layout.md) |
 | CAL RX mirror | Native builds copy the whole low RX span up to the proof page at a fixed offset into `[0x01030000, 0x01060000)`, a 192 KiB reservation within the 256 KiB HIGHRAM1 bank. A 192 KiB image mirrors 188 KiB through `0x0105f000`, leaving 4 KiB. A 196 KiB image would mirror 192 KiB and fail the linker's strict end-before-boundary assertion. The CAL vectors, stack, mailbox and writable workspace are separately reserved at `[0x01000000, 0x0100d400)` in HIGHRAM0. [Linker](../board/hello.ld) · [CAL startup](../board/src/decode_core/hardware.rs) |
 
 The pinned NandBoot2 module descriptor stores code size as a little-endian 32-bit byte count, separate from the module count and destination. Both saved copies replay the same loader implementation. Its raw and relocated vector tables both give a Loader SP of `0x03090000`. The app receives SP `0x03004000` only at handoff. In the instrumented 192 KiB linked replay, the Loader's high SP reached `0x0308f9b0` (1,616 B below its start), and Loader instructions also read a word at `0x030880d0`. Filling all of SYSRAM1 would overlap both. The replay stubs storage, cleanup and logging, so the measured footprint covers only the modeled load path. [Slot descriptor](../board/image/nano.py) · [Loader replay](loader-compat.md)
@@ -46,9 +46,9 @@ An in-memory extension of the [size probe](../board/image/size_spike.py) used a 
 | 184 KiB (188,416 B) | `0x0307e000` | 371 |
 | 192 KiB (196,608 B) | `0x03080000` | 387 |
 
-The existing `ECHOLAB_NATIVE_RX_KIB=192` selector also linked an `audio-engine` Thumb ELF (SHA-256 `2a92c4dda0f5abc073a682aff580b5a105423a0bb26728fd781c9c6038127cb2`). The memory verifier checked the single RX segment, proof page at `0x0307f000`, CAL mirror bounds and disjoint runtime reservations. The actual ELF passed both Loader handoffs with 387 sectors each. The offline checks stop at Reset. An expanded hardware qualification would still need to verify bank clocking and ownership, cold boot and recovery, execution from the high proof page, CAL mirror access at speed, and playback and USB behavior. The active 152 KiB build remains the hardware-tested window.
+The historical `ECHOLAB_NATIVE_RX_KIB=192` selector linked an `audio-engine` Thumb ELF (SHA-256 `2a92c4dda0f5abc073a682aff580b5a105423a0bb26728fd781c9c6038127cb2`). The memory verifier checked the single RX segment, proof page at `0x0307f000`, CAL mirror bounds and disjoint runtime reservations. Both offline Loader replays read 387 sectors and stopped at Reset.
 
-The historical linked run used the `audio-engine` flags from the [native recipe](../scripts/native-player.sh) with the existing 192 KiB selector. The Loader checks package the ELF in memory.
+The following historical command requires the source revision with the old selector and `audio-engine` recipe. For current builds use the [hardware IRQ recipe](native-player-build.md). The Loader checks package the ELF in memory.
 
 ```sh
 export CARGO_TARGET_DIR="$PWD/target/v02/ceiling-build"
@@ -67,6 +67,18 @@ for raw in target/ref/NANO_*.img.raw; do
     "$py" -B board/image/loader_check.py "$raw" "$elf" --profile menu192-native
 done
 ```
+
+### Isolated RX192 IRQ spike
+
+The archived spike from commit `2f2b3ab` linked `audio-engine-output-irq` with one 196,608-byte RX segment and a proof page at `0x0307f000`. Low RX ended at `0x03074e88`, leaving 41,336 bytes before the proof page. That margin is a measurement of the archived ELF. The linker, static RAM audit and candidate-to-ELF verification passed. Each pinned Loader replay transferred the full segment and reached Reset after reading 387 sectors. Offline tests passed digital-only startup, codec IRQ playback and same-boot restart.
+
+On the identified HW 1.0.0 bench Nano, installation from the saved RX152 IRQ player yielded a full primary readback matching the RX192 candidate and an unchanged stock secondary. Live returned Player Home, DAC ID `43 13 10`, idle digital-only status and RX192 proof `8db6112e / 2d164975 / b6a03dc5`. A separate no-write Live → USB Loader → Live round trip returned the same proof. The spike result covers a responsive application and USB-powered return to Live. See [physical qualification](deploy.md#rx192-physical-qualification) for outstanding checks.
+
+The local archive is `target/v024/size-spike/current-192/` with source, `result`, `memory.log`, `loader.log`, `irq-restart.log`, `install.log` and `loader-roundtrip.log`. The saved slot pair, receipt and health are in `target/deploy/slots-lugc2aqg/`. The archived ELF SHA-256 is `51740116e3efeb72df346509fd0ee553a6682972c87a351c8a752823df20039c`. The candidate and full primary readback SHA-256 is `70509c8b8240b5fabc8047f2fac55a346cf06fb6ed94f1efd040026b9185246f`.
+
+### v0.2.5 local build comparison
+
+The linked hardware build reproduced the spike's load segment and full candidate byte for byte. The Virtual Nano build reproduced the v0.2.4 UI size-fix Virtual load segment. Both linked memory audits passed. Both saved Loader fixtures reached Reset with each build, transferring 196,608 bytes in 387 sector reads for hardware and 155,648 bytes in 307 for Virtual Nano. The rebuilt ELF has its own digest. Keep the original ELF digest and receipt bytes when verifying the saved deployment chain. The local comparisons are recorded in `target/v025/firmware/pt-load.log`, with build and Loader logs alongside it.
 
 ## Original 32 KiB budget
 

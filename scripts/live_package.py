@@ -16,9 +16,11 @@ sys.path.insert(0, str(ROOT / "board/image"))
 import nano
 from elftools.common.exceptions import ELFError
 
+HARDWARE_PROFILE = "menu192-native"
+
 
 def package(elf, output_dir=nano.TARGET / "deploy"):
-    profile = nano.PLAYER_PROFILE
+    profile = HARDWARE_PROFILE
     backup = Path(nano.read(nano.TARGET / "usb/backup-path", 4096).decode().strip())
     nano.require(backup.is_absolute(), "expected absolute backup directory")
     print(nano.reference(nano.read(backup / "slot-0.bin", nano.SLOT)))
@@ -55,7 +57,7 @@ if __name__ == "__main__":
     try:
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("elf", type=Path)
-        parser.add_argument("--profile", choices=(nano.PLAYER_PROFILE,), default=nano.PLAYER_PROFILE)
+        parser.add_argument("--profile", choices=(HARDWARE_PROFILE,), default=HARDWARE_PROFILE)
         parser.add_argument("--output-dir", type=Path, default=nano.TARGET / "deploy")
         args = parser.parse_args()
         package(args.elf, args.output_dir)

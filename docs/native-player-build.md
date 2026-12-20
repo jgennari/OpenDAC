@@ -1,6 +1,6 @@
 # Hardware IRQ player build
 
-`audio-engine-output-irq` is the hardware bench player for the Echo Nano HW 1.0.0. It uses the 152 KiB `menu152-player` layout and starts in digital-only mode. The separately built Virtual Nano player is the public download. [Build map](build-map.md)
+`audio-engine-output-irq` is the hardware bench player for Echo Nano HW 1.0.0. For v0.2.5 it defaults to the 192 KiB `menu192-native` layout and starts in digital-only mode. The Virtual Nano download uses `live-player` and `menu152-player` (152 KiB). [Build map](build-map.md)
 
 Build the same ELF as CI with Rust 1.96.0, the `thumbv7m-none-eabi` target, Clang/LLVM and cached Cargo dependencies. Set `CARGO_TARGET_DIR` to choose a build directory.
 
@@ -8,10 +8,21 @@ Build the same ELF as CI with Rust 1.96.0, the `thumbv7m-none-eabi` target, Clan
 rustup target add thumbv7m-none-eabi
 rustup component add llvm-tools-preview
 cargo fetch --locked --target thumbv7m-none-eabi
-CARGO_TARGET_DIR=target/hardware-player ./scripts/native-player.sh ci
+export CARGO_TARGET_DIR="$PWD/target/hardware-player"
+export ECHOLAB_REFRESH_SIM=0
+./scripts/native-player.sh ci
 ```
 
-The ELF is at `target/hardware-player/thumbv7m-none-eabi/release/menu` in this example. CI runs the memory verifier and the output-mode, playback, restart and fault replays against that ELF. The playback verifier uses the Rust toolchain’s `llvm-objdump`, plus the `flac` and `ffmpeg` command-line tools. For a local bench candidate use `./scripts/native-player.sh build`, then `./scripts/native-player.sh check` to verify the saved pair without rebuilding. Both use the `package-output-irq/` folder inside the chosen Cargo target directory. It requires the saved `target/ref/NANO_*.img.raw` Loader inputs and Python with pyelftools and Unicorn. [Bench deployment](deploy.md)
+The ELF is at `$CARGO_TARGET_DIR/thumbv7m-none-eabi/release/menu`. CI runs the memory verifier and the output-mode, playback, restart and fault replays against that ELF. The playback verifier uses the Rust toolchain’s `llvm-objdump`, plus the `flac` and `ffmpeg` command-line tools. [Hardware CI job](../.github/workflows/check.yml)
+
+For local bench packaging, use Python with pyelftools and Unicorn, the saved stock reference and the pinned `target/ref/NANO_*.img.raw` Loader inputs.
+
+```sh
+./scripts/native-player.sh build
+./scripts/native-player.sh check
+```
+
+The recipe saves `menu192-native.elf` and `menu192-native.candidate` under `$CARGO_TARGET_DIR/package-output-irq/`. The check reuses the saved pair, audits linked RAM, replays the pinned Loader fixtures and verifies the candidate against its ELF. Keep both reported SHA-256 values for deployment preflight. [Bench deployment](deploy.md)
 
 ## Playback and qualification modes
 
@@ -35,7 +46,7 @@ Both originals lack a STREAMINFO MD5, so the integrity check covers FLAC decodin
 
 ## Core B RAM
 
-The package still has a single 152 KiB RX load in SYSRAM1. Before boosting the APLL, Core A stages low RX from `[0x03050000, 0x03075000)` into the reserved HIGHRAM1 window `[0x01030000, 0x01055000)` while CAL is held in reset. The fixed, page-aligned offset preserves PC-relative code and data references. Absolute references can still use the original image. CAL vectors, stack, mailbox and writable decoder state use a separate HIGHRAM0 reservation.
+The standalone package has one 192 KiB RX load at `[0x03050000, 0x03080000)` in SYSRAM1, with the high proof page at `0x0307f000`. Before boosting the APLL, Core A stages 188 KiB of low RX from `[0x03050000, 0x0307f000)` into `[0x01030000, 0x0105f000)` while CAL is held in reset. The mirror leaves 4 KiB in its HIGHRAM1 reservation. The fixed, page-aligned offset preserves PC-relative code and data references. Absolute references can still use the original image. CAL vectors, stack, mailbox and writable decoder state use a separate HIGHRAM0 reservation. [RX limits and evidence](firmware-size.md#what-limits-rx-size)
 
 Warm resets can leave older bytes in the mirror. Admission checks the idle handoff and SRAM path, compares two scans for activity and confirms CAL reset. A two-word probe checks both mirror boundaries and the corresponding SYSRAM1 and HIGHRAM0 addresses, then verifies restoration. The player reuses an exact copy or replaces stable retained bytes and verifies the copy. These checks assume exclusive ownership after Loader handoff. Observed activity refuses startup with fault 8 and detail 16 before writes or the APLL change. A probe or copy failure reports startup detail 10 and quarantines the attempt.
 

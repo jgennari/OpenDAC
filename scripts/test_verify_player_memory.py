@@ -132,11 +132,15 @@ class LinkedElfTests(unittest.TestCase):
     def setUpClass(cls):
         cls.raw = Path(os.environ["PLAYER_MEMORY_TEST_ELF"]).read_bytes()
         cls.elf = memory.ELFFile(BytesIO(cls.raw))
+        cls.profile = os.environ.get("PLAYER_MEMORY_TEST_PROFILE", memory.PLAYER_PROFILE)
 
     def test_actual_elf_qualifies(self):
-        report = "\n".join(memory.qualify(self.raw))
+        report = "\n".join(memory.qualify(self.raw, self.profile))
         self.assertIn("No writable loaded or allocated sections", report)
-        self.assertIn("RX window remaining 0 B", report)
+        if self.profile in memory.NATIVE_RX_LIMITS:
+            self.assertIn("Expanded standalone RX", report)
+        else:
+            self.assertIn("RX window remaining 0 B", report)
         self.assertIn("Hardware pending", report)
         table = self.elf.get_section_by_name(".symtab")
         if table.get_symbol_by_name("ENGINE_IRQ"):
@@ -157,11 +161,21 @@ class LinkedElfTests(unittest.TestCase):
         else:
             self.assertNotIn("Native PCM reserve", report)
 
+    def test_hardware_cal_mirror_cannot_consume_guard_page(self):
+        table = self.elf.get_section_by_name(".symtab")
+        if (self.profile != memory.HARDWARE_PLAYER_PROFILE or
+                not table.get_symbol_by_name("ENGINE_IRQ")):
+            self.skipTest("requires the 192 KiB IRQ player")
+        modified = self.with_symbol_value("__cal_rx_base", memory.CAL_RX_START + memory.PAGE)
+        self.set_symbol_value(modified, "__cal_rx_end", memory.HIGHRAM1_END)
+        with self.assertRaisesRegex(ValueError, "final guard page"):
+            memory.qualify(modified, self.profile)
+
     def test_high_page_byte_corruption(self):
         modified = bytearray(self.raw)
         modified[self.elf.get_section_by_name(".high_page")["sh_offset"]] ^= 1
         with self.assertRaisesRegex(ValueError, "firmware proof checksum"):
-            memory.qualify(modified)
+            memory.qualify(modified, self.profile)
 
     def test_writable_load_is_rejected(self):
         modified = bytearray(self.raw)
@@ -170,7 +184,7 @@ class LinkedElfTests(unittest.TestCase):
                 break
         struct.pack_into("<I", modified, self.elf["e_phoff"] + index * self.elf["e_phentsize"] + 24, 7)
         with self.assertRaisesRegex(ValueError, "expected RX"):
-            memory.qualify(modified)
+            memory.qualify(modified, self.profile)
 
     def test_allocated_sections_cannot_overlap(self):
         modified = bytearray(self.raw)
@@ -181,19 +195,19 @@ class LinkedElfTests(unittest.TestCase):
         struct.pack_into("<II", modified, self.elf["e_shoff"] + index * self.elf["e_shentsize"] + 12,
                          rodata["sh_addr"], rodata["sh_offset"])
         with self.assertRaisesRegex(ValueError, r"\.rodata overlaps \.ARM\.exidx"):
-            memory.qualify(modified)
+            memory.qualify(modified, self.profile)
 
     def test_real_elf_usb_overlay_drift_is_rejected(self):
         modified = self.with_symbol_value("__usb_work", 0x03019400)
         with self.assertRaisesRegex(ValueError, "USB overlay outside codec workspace"):
-            memory.qualify(modified)
+            memory.qualify(modified, self.profile)
 
     def test_real_elf_native_dma_size_drift_is_rejected(self):
         if not self.elf.get_section_by_name(".symtab").get_symbol_by_name("LIVE_NATIVE_RX_KIB"):
             self.skipTest("requires a native live-player ELF")
         modified = self.with_symbol_value("__native_dma_size", 11_536)
         with self.assertRaisesRegex(ValueError, "unexpected native DMA|rolling scratch symbol disagreement"):
-            memory.qualify(modified)
+            memory.qualify(modified, self.profile)
 
     def test_real_elf_native_input_size_drift_is_rejected(self):
         if not self.elf.get_section_by_name(".symtab").get_symbol_by_name("__native_input_size"):
@@ -202,16 +216,20 @@ class LinkedElfTests(unittest.TestCase):
             with self.subTest(input_bytes=input_bytes):
                 modified = self.with_symbol_value("__native_input_size", input_bytes)
                 with self.assertRaisesRegex(ValueError, "unexpected native input size"):
-                    memory.qualify(modified)
+                    memory.qualify(modified, self.profile)
 
     def with_symbol_value(self, name, value):
         modified = bytearray(self.raw)
+        self.set_symbol_value(modified, name, value)
+        return modified
+
+    def set_symbol_value(self, modified, name, value):
         table = self.elf.get_section_by_name(".symtab")
         for index, symbol in enumerate(table.iter_symbols()):
             if symbol.name == name:
                 struct.pack_into("<I", modified,
                                  table["sh_offset"] + index * table["sh_entsize"] + 4, value)
-                return modified
+                return
         self.fail(f"fixture missing {name}")
 
 

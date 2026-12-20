@@ -24,7 +24,8 @@ except ModuleNotFoundError as error:
         raise
     raise SystemExit("Player memory check requires pyelftools (use the board Python environment).")
 
-from nano import BASE, NATIVE_RX_LIMITS, PLAYER_PROFILE, PLAYER_RX_LIMITS, SP, elf_rx, read, require
+from nano import (BASE, HARDWARE_PLAYER_PROFILE, NATIVE_RX_LIMITS, PLAYER_PROFILE,
+                  PLAYER_RX_LIMITS, SP, elf_rx, read, require)
 
 KIB = 1024
 PAGE = 4 * KIB
@@ -44,6 +45,7 @@ STOCK_M33_DATA = 0x03022FC8  # also the base of the documented M60 overlay
 SYSRAM1_END = 0x03090000  # RKNanoD TRM, table 12-1
 HIGHRAM0_START = 0x01000000
 HIGHRAM0_END = 0x01020000
+CAL_RX_START = 0x01030000
 HIGHRAM1_END = 0x01060000
 EXPANDED_RX_END = 0x03080000  # Leave 64 KiB below the replay's initial loader SP.
 PROOF_HASH = 0x8DB6112E  # menu/size.rs
@@ -195,7 +197,8 @@ def qualify(raw, profile=PLAYER_PROFILE):
     low_end = max(span.end for span in allocated.values() if span != high)
     native_report = []
     stack_report = []
-    if symtab.get_symbol_by_name("ENGINE_IRQ"):
+    irq = bool(symtab.get_symbol_by_name("ENGINE_IRQ"))
+    if irq:
         process = Span("Core A Thread PSP", value("__engine_psp_floor"), value("__engine_psp_top"))
         require(native and value("ENGINE_IRQ") == 1 and
                 (process.start, process.end) == (0x03008000, 0x0300a000),
@@ -228,13 +231,19 @@ def qualify(raw, profile=PLAYER_PROFILE):
             disjoint(native_dma, reserve, input_span, fat)
             input_report = [str(input_span), f"Native compressed input to FAT link cache gap {padding} B"]
         local_report = []
-        if symtab.get_symbol_by_name("__cal_rx_base"):
+        has_mirror = bool(symtab.get_symbol_by_name("__cal_rx_base"))
+        standard_irq = irq and profile == HARDWARE_PLAYER_PROFILE
+        require(not standard_irq or has_mirror, "missing hardware IRQ CAL RX mirror")
+        if has_mirror:
             local = Span("CAL RX mirror", value("__cal_rx_base"), value("__cal_rx_end"))
             source = Span("CAL RX mirror source", value("__cal_rx_source"), value("__cal_rx_limit"))
             require(source.start == rx.start and source.end == high.start
                     and source.size == local.size, "invalid CAL RX mirror source")
-            require(0x01030000 <= local.start < local.end <= HIGHRAM1_END
+            require(CAL_RX_START <= local.start < local.end <= HIGHRAM1_END
                     and (local.start - source.start) % PAGE == 0, "CAL RX mirror outside HIGHRAM1")
+            if standard_irq:
+                require(local.start == CAL_RX_START and local.end == HIGHRAM1_END - PAGE,
+                        "hardware IRQ CAL RX mirror must leave its final guard page")
             disjoint(stack_guard, stack, scratch, arena, codec_guard, rx, worker, local)
             local_report = [str(source), str(local)]
         native_report = [

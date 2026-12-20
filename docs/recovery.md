@@ -22,6 +22,10 @@ The owner reached Loader again from both [menu builds](menu.md#bench-calibration
 
 Before restoring, the primary slot matched the calibrated menu and the secondary matched the original backup. After writing only the primary slot, both full 11 MiB readbacks matched the original SHA-256. The first USB reset returned to Loader and the second brought back both stock USB volumes. Both were ejected without forcing unmount.
 
+## RX192 recovery evidence
+
+The isolated `menu192-native` bench run verified a no-write Live → USB Loader → Live round trip on HW 1.0.0. The archived receipt and both full slot readbacks are in `target/deploy/slots-lugc2aqg/`. Preserve that chain and the pinned RX152 baseline candidate and ELF for native restore. The software-requested transition depends on responsive Live firmware. Record battery cold boot and independent hardware Loader entry separately, with the installed image digest, key sequence, power conditions, enumeration and return to the expected firmware. Recovery from early application failure and interrupted writes remains open. [Isolated spike](firmware-size.md#isolated-rx192-irq-spike) · [RX152 rollback](deploy.md#roll-back-to-the-pinned-rx152-player)
+
 ## Recovery evidence
 
 | Evidence | Implication for this unit |

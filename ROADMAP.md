@@ -67,6 +67,12 @@ The cleanup removes the manual GitHub Pages workflow. The tagged release workflo
 
 Use the full top row for the track title and scroll long titles after a short delay. Show the detected audio format, with bit depth for FLAC and PCM bitrate for WAV, alongside the animated playback bars or pause symbol. Keep elapsed time, duration, progress and brief volume feedback on the 128 × 32 display. Physical display and controls still need a retest. [Now Playing guide](docs/music.md#now-playing)
 
+## v0.2.5 hardware IRQ build
+
+Use `menu192-native` (192 KiB) for the hardware IRQ bench default and `menu152-player` (152 KiB) for Virtual Nano builds and release packaging. Preserve the pinned RX152 restore pair and the existing RX192 deployment receipt chain. [Build map](docs/build-map.md) · [Deployment and rollback](docs/deploy.md)
+
+The isolated RX192 IRQ spike passed linked layout checks, both saved Loader replays, physical install with full slot readback, and a no-write Live → Loader → Live round trip. The v0.2.5 build reproduced the installed candidate byte for byte. Two brief 96 kHz codec IRQ plays passed Stop and same-boot restart on the existing image. Battery cold boot, independent button entry to Loader, sustained playback and fault recovery remain open before physical promotion. [Spike evidence](docs/firmware-size.md#isolated-rx192-irq-spike) · [Physical qualification](docs/deploy.md#rx192-physical-qualification)
+
 ## v0.3.0 dual-core Virtual Nano (planned)
 
 Ship the same `audio-engine-output-irq` RX bytes for desktop Virtual Nano and OpenDAC.io, using the shared Rust simulator in native and WebAssembly builds. The binary must run its own Core A player and Core B decoders against virtual SD and produce audible host playback. The spike confirmed binary identity and reproduced the silent playback failure, then ran the guest through CAL readiness in an isolated prototype. [Dual-core engineering spike](docs/virtual-nano-dual-core.md)

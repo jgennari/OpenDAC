@@ -23,9 +23,9 @@ CI builds on GitHub-hosted ARM64 macOS and x86-64 Windows and Ubuntu. Desktop CI
 
 Create a stable version tag on the reviewed commit. For example, after the commit has reached GitHub, run `git tag -a v1.2.3 -m "OpenDAC v1.2.3" <commit>` and `git push origin refs/tags/v1.2.3`. Use a fresh version. Branches, tag deletions and prerelease tags do not deploy.
 
-The [player packager](../scripts/package-player.py) extracts the 152 KiB RX segment from the same integrated player ELF that passed the device replays. The [site staging step](../scripts/stage-release.py) checks the ZIP checksum, tag, commit, notices and payload hash before adding the exact bytes to the tested web artifact. Browser tests exercise boot, controls, restart and local import after a failed download. The release publishes all four archives and their checksums. OpenDAC.io automatically boots the bundled player. Expand **Firmware & virtual SD** to switch builds.
+The player packager extracts the 152 KiB RX segment from the Virtual Nano ELF checked by the linked firmware replays. The site staging step checks the ZIP checksum, tag, commit, notices and payload hash before adding the exact bytes to the tested web artifact. Browser tests exercise boot, controls, restart and local import after a failed download. The release workflow publishes all four archives and their checksums. OpenDAC.io automatically boots the bundled player. Expand **Firmware & virtual SD** to switch builds. [Player packager](../scripts/package-player.py) · [Site staging script](../scripts/stage-release.py)
 
-**Use player.bin only in Virtual Nano.** No stock image, device installer or flash procedure ships. The player still contains the [private bench USB ID](menu.md). Obtain an assigned identity before shipping firmware for physical use. The separately verified hardware IRQ player stays in bench use.
+**Use player.bin only in Virtual Nano.** The v0.2.5 hardware IRQ default is `menu192-native` (192 KiB) for private bench work. Release packaging uses `live-player` with `menu152-player` (152 KiB). The player still contains the [private bench USB ID](menu.md). Obtain an assigned identity before shipping firmware for physical use. [Build map](build-map.md) · [Physical qualification gates](recovery.md#evidence-needed-to-revisit-the-decision)
 
 ### Cloudflare deployment
 

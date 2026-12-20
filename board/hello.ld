@@ -1,10 +1,11 @@
 /* Synthetic handoff. Only the RX image is loaded. */
 ENTRY(Reset)
+NATIVE_PLAYER = DEFINED(LIVE_NATIVE_RX_KIB);
 MEMORY {
     /* Private runtime code bank. No load segment or other application data. */
     CAL_RX (rx) : ORIGIN = 0x01030000, LENGTH = 192K
     STACK (rw) : ORIGIN = 0x03003000, LENGTH = 4K
-    IMAGE (rx) : ORIGIN = 0x03050000, LENGTH = 152K
+    IMAGE (rx) : ORIGIN = 0x03050000, LENGTH = NATIVE_PLAYER ? 192K : 152K
 }
 PHDRS {
     image PT_LOAD FLAGS(5);
@@ -36,7 +37,10 @@ SECTIONS {
         KEEP(*(.high_page))
     } > IMAGE :image
     ASSERT(SIZEOF(.high_page) == 4096, "missing high page")
-    ASSERT(ORIGIN(IMAGE) + LENGTH(IMAGE) <= 0x030766e4, "player RX exceeds stock M0")
+    ASSERT(NATIVE_PLAYER == DEFINED(ENGINE_IRQ), "RX profile disagrees with IRQ engine")
+    ASSERT(!NATIVE_PLAYER || LIVE_NATIVE_RX_KIB * 1024 == LENGTH(IMAGE), "bad native RX size")
+    ASSERT(NATIVE_PLAYER || ORIGIN(IMAGE) + LENGTH(IMAGE) <= 0x030766e4, "player RX exceeds stock M0")
+    ASSERT(ORIGIN(IMAGE) + LENGTH(IMAGE) + 64K <= 0x03090000, "player RX overlaps SYSRAM1 top guard")
     __scratch = ORIGIN(STACK) + LENGTH(STACK);
     __pcm_blocks = __scratch;
     __pcm_end = __pcm_blocks + 2 * 128 * 8;

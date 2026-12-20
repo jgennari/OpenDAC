@@ -28,6 +28,9 @@ unsafe extern "C" {
     static mut __scratch: [u32; 4096];
 }
 
+#[cfg(feature = "audio-engine-output-irq")]
+const PAGE: u32 = 0x0307_f000;
+#[cfg(not(feature = "audio-engine-output-irq"))]
 const PAGE: u32 = 0x0307_5000;
 
 #[cfg(feature = "audio-engine-output-irq")]

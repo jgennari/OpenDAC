@@ -103,22 +103,26 @@ jobs:
         run: |
           cargo clippy --offline --locked --release --target thumbv7m-none-eabi \
             -p echolab-board --bin menu --features audio-engine-output-irq -- -D warnings
-      - name: Build the 152 KiB codec-output IRQ player
+      - name: Build the 192 KiB codec-output IRQ player
         env:
           CARGO_TARGET_DIR: target/hardware-player
           AR_thumbv7m_none_eabi: llvm-ar
         run: ./scripts/native-player.sh ci
       - name: Verify the hardware IRQ player offline
+        env:
+          PLAYER_MEMORY_TEST_ELF: target/hardware-player/thumbv7m-none-eabi/release/menu
+          PLAYER_MEMORY_TEST_PROFILE: menu192-native
         run: |
-          elf=target/hardware-player/thumbv7m-none-eabi/release/menu
-          python -B scripts/verify-player-memory.py "$elf" --profile menu152-player
-          python -B board/hello/live_output_profile_verify.py "$elf"
+          python -B -m unittest discover -s board/image -v
+          python -B -m unittest discover -s scripts -p test_verify_player_memory.py -v
+          python -B scripts/verify-player-memory.py "$PLAYER_MEMORY_TEST_ELF" --profile "$PLAYER_MEMORY_TEST_PROFILE"
+          python -B board/hello/live_output_profile_verify.py "$PLAYER_MEMORY_TEST_ELF" --profile "$PLAYER_MEMORY_TEST_PROFILE"
       - name: Replay codec IRQ playback, restart, and output faults
         run: |
           elf=target/hardware-player/thumbv7m-none-eabi/release/menu
-          python -Bu board/hello/live_engine_irq_verify.py "$elf" --codec-irq --restart
-          python -Bu board/hello/live_engine_irq_verify.py "$elf" --codec-irq --fault unmute
-          python -Bu board/hello/live_engine_irq_verify.py "$elf" --codec-irq --fault stuck
+          python -Bu board/hello/live_engine_irq_verify.py "$elf" --profile menu192-native --codec-irq --restart
+          python -Bu board/hello/live_engine_irq_verify.py "$elf" --profile menu192-native --codec-irq --fault unmute
+          python -Bu board/hello/live_engine_irq_verify.py "$elf" --profile menu192-native --codec-irq --fault stuck
 
   simulator:
     strategy:

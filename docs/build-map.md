@@ -1,11 +1,13 @@
 # OpenDAC build map
 
-OpenDAC builds two Cortex-M3 firmware images. Each uses a 152 KiB executable and read-only (RX) window, with its final 4 KiB reserved for a boot proof. Both use the shared shipping menu and Library renderer. They use different playback paths and run different tests.
+The v0.2.5 build map has two Cortex-M3 players. Each reserves its final 4 KiB of executable and read-only (RX) memory for a boot proof. Both use the shared menu and Library renderer.
 
-| Build | Purpose | Where it goes |
+| Build | Default RX profile | Where it goes |
 | --- | --- | --- |
-| `live-player` | Virtual Nano. Tests cover WAV, FLAC and MP3 playback, Stop, cross-folder browsing during playback, USB personalities and emulator endurance. | The release workflow extracts `player.bin` from the tested ELF. GitHub Releases and OpenDAC.io serve those same bytes. Use this file only in Virtual Nano. |
-| `audio-engine-output-irq` | Physical Echo Nano bench work. Tests cover the linked memory layout, digital-only startup, codec IRQ playback, Stop, restart and output failures in the offline model. | The CI job verifies its exact linked ELF. The local native player recipe also supports a private candidate and Loader replay against saved bench inputs. |
+| `live-player` | `menu152-player`, 152 KiB | Desktop and web Virtual Nano. The release workflow extracts `player.bin` from the ELF tested for WAV, FLAC, MP3, Stop, browsing during playback and USB personalities. [Virtual Nano](virtual-nano.md) |
+| `audio-engine-output-irq` | `menu192-native`, 192 KiB | Physical Echo Nano bench only. CI checks the linked ELF for memory bounds, digital-only startup, codec IRQ playback, Stop, restart and output faults. Local packaging adds saved Loader replays and a private candidate. [Hardware build](native-player-build.md) |
+
+The hardware default selects the bench build layout. Physical deployment and release qualification have separate gates. See the [isolated RX192 evidence](firmware-size.md#isolated-rx192-irq-spike) and [bench deployment procedure](deploy.md).
 
 The other release executables are OpenDAC's macOS ARM64, Windows x86-64 and Linux x86-64 desktop emulators and its browser WebAssembly build. Development check runs retain desktop packages and the static web artifact for 14 days. A stable tag runs the same checks and produces versioned archives. The release workflow stages the site from the checked artifacts, tests the assembled site, checks archive hashes and tag identity, then publishes and verifies production on Cloudflare. [Checks](../.github/workflows/check.yml) · [Release procedure](releases.md)
 

@@ -27,6 +27,8 @@ PLAYER_CHECK = "check-" + PLAYER_PROFILE
 PLAYER_INSTALL = "install-player"
 PLAYER_HOME = (0x584C2F94,)
 DMA_PROFILE = "menu64"
+HARDWARE_PROFILE = "menu192-native"
+NATIVE_PROFILES = (PLAYER_PROFILE, HARDWARE_PROFILE)
 DMA_CHECK = "check-dma64-pinned"
 DMA_INSTALL = "install-dma64"
 PLAYER_RESTORE = "restore-player"
@@ -48,6 +50,7 @@ SIZE_PROOFS = {
     DMA_PROFILE: dict(checksum=0x8DB6112E, code=0x2D144975, ram=0x1D843DC5),
     "menu96-flac": dict(checksum=0x8DB6112E, code=0x2D17C975, ram=0x2BCC3DC5),
     PLAYER_PROFILE: dict(checksum=0x8DB6112E, code=0x2D16E975, ram=0x99187DC5),
+    HARDWARE_PROFILE: dict(checksum=0x8DB6112E, code=0x2D164975, ram=0xB6A03DC5),
 }
 TOOLS = {
     "live_bench": "31387596425d819d2d948d6df7ea42fc1bbf933798126b2be44706d0cfc61069",
@@ -195,6 +198,8 @@ def deploy(b, mode, stock, new, *, expected_live=None, expected_primary=None, pr
     if pinned:
         if not expected_live or not expected_primary or previous_profile not in SIZE_PROOFS:
             raise ValueError("Pinned deploy requires a Live session and previous primary proof")
+        if chain is None and previous_profile == HARDWARE_PROFILE:
+            raise ValueError("Use a chained transition from the hardware IRQ player")
         if diagnostic and chain is None and (previous_profile != (PLAYER_PROFILE if mode == DMA_INSTALL else DMA_PROFILE)
                            or expect_audio_lockout):
             raise ValueError("Diagnostic deploy requires its exact source profile and handshake")
@@ -468,7 +473,7 @@ def native_status():
         return status
 
 
-def offline_native_boot(elf):
+def offline_native_boot(elf, profile):
     """Replay native Home, size, status and Loader ACK with modeled peripherals."""
     from live_buffer_verify import mirror
     from live_engine_verify import EngineBootBoard, engine_thread_bounds
@@ -477,7 +482,7 @@ def offline_native_boot(elf):
     from phase5_verify import Frame
 
     # Deliberately no file selection, playback, or analog enable in this replay.
-    image = load_image(elf, profile=PLAYER_PROFILE)
+    image = load_image(elf, profile=profile)
     thread_bounds = engine_thread_bounds(elf)
     board = (EngineBootBoard(image, thread_bounds=thread_bounds)
              if thread_bounds is not None else WavBoard(image))
@@ -490,24 +495,24 @@ def offline_native_boot(elf):
         raise ValueError("Expected Player Home in native boot replay")
     live.diagnostics(False, revision, 0)
     proof = live.exchange(0x0C, 0x8C)
-    expected = SIZE_PROOFS[PLAYER_PROFILE]
+    expected = SIZE_PROOFS[profile]
     if proof != struct.pack("<4sIII", b"RX64", expected["checksum"], expected["code"],
                             expected["ram"]).ljust(60, b"\0"):
-        raise ValueError("Native boot replay failed the RX152 proof")
+        raise ValueError(f"Native boot replay failed the {profile} size proof")
     status = decode_native_status(live.exchange(0x14, 0x94))
     verify_digital_only(live.exchange(0x15, 0x95, b"\xff"))
     if thread_bounds is not None:
         board.verify_stack()
     verify_loader(live, revision, 0)
-    return dict(kind="native", checksum=frame_checksum(frame), status=status)
+    return dict(kind="native", checksum=frame_checksum(frame), status=status, profile=profile)
 
 
-def run_native_boot_replay(elf):
+def run_native_boot_replay(elf, profile):
     result = run(TARGET / "board-venv/bin/python", "-B", "-c",
                  "import json, sys; from pathlib import Path; "
                  "sys.path[:0] = sys.argv[1:3]; import deploy; "
-                 "print(json.dumps(deploy.offline_native_boot(Path(sys.argv[3]))))",
-                 Path(__file__).resolve().parent, ROOT / "board/hello", elf,
+                 "print(json.dumps(deploy.offline_native_boot(Path(sys.argv[3]), sys.argv[4])))",
+                 Path(__file__).resolve().parent, ROOT / "board/hello", elf, profile,
                  timeout=300, stdout=subprocess.PIPE, text=True)
     return json.loads(result.stdout.splitlines()[-1])
 
@@ -522,13 +527,16 @@ def replay_engine(elf):
 def replay_output_irq(elf):
     python = TARGET / "board-venv/bin/python"
     irq = ROOT / "board/hello/live_engine_irq_verify.py"
-    run(python, "-Bu", ROOT / "board/hello/live_output_profile_verify.py", elf, timeout=300)
+    profile_args = ("--profile", HARDWARE_PROFILE)
+    run(python, "-Bu", ROOT / "board/hello/live_output_profile_verify.py", elf,
+        *profile_args, timeout=300)
     for options in (("--codec-irq", "--restart"), ("--codec-irq", "--fault", "unmute"),
                     ("--codec-irq", "--fault", "stuck"), ("--fault", "irq-readback")):
-        run(python, "-Bu", irq, elf, *options, timeout=1800)
+        run(python, "-Bu", irq, elf, *profile_args, *options, timeout=1800)
 
 
 def check_chain_startup(device, sim, proof, *, allow_finished=False):
+    profile = PLAYER_PROFILE if proof["kind"] == "baseline" else receipt_profile(proof)
     if proof["kind"] == "monitor":
         return check_handoff(device, sim, checksum=proof["checksum"])
     require_device(device)
@@ -536,7 +544,7 @@ def check_chain_startup(device, sim, proof, *, allow_finished=False):
     if info["flags"] not in (2, 3):
         raise RuntimeError("Unexpected player startup flags")
     require_device(device)
-    info["rx152"] = check_profile_size(sim, PLAYER_PROFILE)
+    info["rx152" if profile == PLAYER_PROFILE else profile] = check_profile_size(sim, profile)
     if proof["kind"] == "native":
         require_device(device)
         result = run(sys.executable, "-B", "-c",
@@ -567,7 +575,7 @@ def image_profile(image):
     return image[0x30:0x50].rstrip(b"\0")
 
 
-def check_boot_receipt(proof):
+def receipt_profile(proof):
     kind = proof.get("kind") if isinstance(proof, dict) else None
     if kind not in ("monitor", "native"):
         raise ValueError("Invalid deployment receipt boot kind")
@@ -575,10 +583,17 @@ def check_boot_receipt(proof):
     if type(checksum) is not int or not 0 <= checksum <= 0xFFFFFFFF:
         raise ValueError("Invalid deployment receipt framebuffer checksum")
     if kind == "native":
+        # Receipts written before the 192 KiB profile identify the 152 KiB player.
+        profile = proof.get("profile", PLAYER_PROFILE)
+        if profile not in NATIVE_PROFILES:
+            raise ValueError("Invalid deployment receipt native profile")
         status = proof.get("status")
         if status != [0] * 14:
             raise ValueError("Invalid deployment receipt native idle proof")
-    return kind
+        return profile
+    if proof.get("profile", DMA_PROFILE) != DMA_PROFILE:
+        raise ValueError("Invalid deployment receipt monitor profile")
+    return DMA_PROFILE
 
 
 def rollback_seal(b, path, source, destination, parent=None, receipt=b""):
@@ -614,8 +629,7 @@ def verify_rollback_chain(b, readbacks, rollback, primary, stock, baseline):
         if not isinstance(receipt, dict) or receipt.get("destination") != primary:
             raise ValueError("Receipt does not match saved destination primary")
         boot = receipt.get("boot")
-        kind = check_boot_receipt(boot)
-        profile = PLAYER_PROFILE if kind == "native" else DMA_PROFILE
+        profile = receipt_profile(boot)
         if image_profile(after) != b"EchoLab " + profile.encode("ascii"):
             raise ValueError("Deployment receipt profile differs from saved primary")
         parent, source = receipt.get("parent"), receipt.get("source")
@@ -688,6 +702,8 @@ def chain_preflight(args, mode):
         elf = folder / "menu.elf"
         elf.write_bytes(elf_bytes)
         profile = DMA_PROFILE if operation == MONITOR_INSTALL else PLAYER_PROFILE
+        if output_irq:
+            profile = HARDWARE_PROFILE
         verify_candidate(candidate, elf, profile)
         if operation == MONITOR_INSTALL:
             renderer, checksum = monitor_renderer(b, args, folder)
@@ -696,11 +712,12 @@ def chain_preflight(args, mode):
                 elf, renderer)
             destination = dict(kind="monitor", checksum=checksum)
         elif operation == NATIVE_INSTALL:
-            run(TARGET / "board-venv/bin/python", "-B", ROOT / "scripts/verify-player-memory.py", elf)
+            run(TARGET / "board-venv/bin/python", "-B", ROOT / "scripts/verify-player-memory.py",
+                elf, "--profile", profile, timeout=AUDIT_TIMEOUT)
             replay_loader(elf, profile)
-            destination = run_native_boot_replay(elf)
-            if check_boot_receipt(destination) != "native":
-                raise ValueError("Expected a native boot proof")
+            destination = run_native_boot_replay(elf, profile)
+            if receipt_profile(destination) != profile:
+                raise ValueError("Native boot proof differs from destination profile")
             if output_irq:
                 replay_output_irq(elf)
             elif engine:
@@ -756,7 +773,9 @@ def player_preflight(args, *, expected_primary=None, mode=PLAYER_CHECK):
         raise ValueError("Expected primary differs from verified saved primary")
     old = b.image(args.readbacks / f"after-{b.PRIMARY}.bin", primary)
     b.image(args.readbacks / f"after-{b.SECONDARY}.bin", b.STOCK_SHA)
-    old_profile = old[0x30:0x50].rstrip(b"\0")
+    old_profile = image_profile(old)
+    if old_profile == b"EchoLab " + HARDWARE_PROFILE.encode("ascii"):
+        raise ValueError("Use a chained transition from the hardware IRQ player")
     if dma and old_profile != b"EchoLab " + PLAYER_PROFILE.encode("ascii"):
         raise ValueError("DMA64 requires a saved integrated player primary")
     if restoring:
@@ -819,7 +838,7 @@ def main():
     engines.add_argument("--engine", action="store_true",
                          help="replay a saved pre-IRQ engine on a chained native install")
     engines.add_argument("--output-irq", action="store_true",
-                         help="replay the hardware output IRQ player on a chained native install")
+                         help=f"replay the {HARDWARE_PROFILE} hardware IRQ player on a chained native install")
     parser.add_argument("--host-menu", type=Path, help="matching native DMA64 renderer for offline replay")
     parser.add_argument("--host-menu-sha256", type=sha256_arg)
     parser.add_argument("--location-id", type=lambda value: int(value, 0), help="expected Live USB location")
@@ -871,8 +890,7 @@ def main():
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     if operation:
                         b, stock, candidate, primary, chain = chain_preflight(args, mode)
-                        source_profile = (PLAYER_PROFILE if chain["source_boot"]["kind"] == "native"
-                                          else DMA_PROFILE)
+                        source_profile = receipt_profile(chain["source_boot"])
                         deploy(b, mode, stock, candidate,
                                expected_live=("live", args.location_id, args.registry_id),
                                expected_primary=primary, previous_profile=source_profile,

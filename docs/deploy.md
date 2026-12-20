@@ -1,6 +1,6 @@
 # Nano bench deployment and recovery
 
-The active hardware firmware is the [codec-output IRQ player](native-player-build.md). The Virtual Nano download is a separate build. Bench commands use exact saved candidates and linked ELFs. The old unpinned install and smaller build commands are retired.
+The v0.2.5 [codec-output IRQ player](native-player-build.md) defaults to `menu192-native` (192 KiB) for the identified hardware bench. Bench commands use exact saved candidates and linked ELFs. The Virtual Nano `menu152-player` download is for emulator use.
 
 For hardware qualification, preserve the original slot backups, golden Live candidate and ELF, pinned baseline player pair, Loader references, and exact source and destination readbacks. These local inputs live outside the source tree. Before running a pinned transition, verify that the expected device and saved primary agree with the full readback. The deployment suite exercises the checks offline using simulated flash. [Saved recovery evidence](recovery.md) · [Saved monitor verification](diagnostic-deploy.md)
 
@@ -8,7 +8,7 @@ The native hardware deployment path uses the exact candidate and ELF from the de
 
 ## Pinned hardware IRQ preflight
 
-For the new IRQ candidate use the native preflight. `rollback_readbacks` is the original saved baseline-to-monitor pair. `readbacks` identifies the current verified primary and the expected rollback history. `source_chain_sha256` is the seal of the reviewed source chain. The offline command replays the exact staged ELF without opening USB.
+Use the `menu192-native.candidate` and matching unstripped ELF from the [hardware build](native-player-build.md), with their reviewed SHA-256 values. `rollback_readbacks` is the original saved baseline-to-monitor directory. `readbacks` is the latest verified readback directory for the source primary. Use its full primary digest, which must agree with `target/deploy/verified-primary`, and the seal of the reviewed chain. The offline preflight replays the exact staged ELF without opening USB.
 
 ```sh
 ./scripts/deploy.sh check-native-player --output-irq \
@@ -18,7 +18,42 @@ For the new IRQ candidate use the native preflight. `rollback_readbacks` is the 
     --primary-sha256 "$primary_sha256" --source-chain-sha256 "$source_chain_sha256"
 ```
 
-A reviewed physical bench transition uses the corresponding `install-native-player` command with the same pins and the expected USB location and registry IDs. Keep the original stock slot pair and the golden Live recovery files. `check-restore` validates the saved recovery pair offline. `restore` and `recover` remain explicit bench operations.
+For the saved spike transition, `target/deploy/slots-lugc2aqg/` holds the RX192 receipt and full readbacks. The RX152 predecessor is `target/deploy/slots-16hs2pmz/`. Offline chain verification accepted the saved RX192 receipt back to the original rollback directory `target/deploy/slots-0lwwr5_f/` and reproduced the destination seal `27d6e099dfe210c2328064a6c6b9d2cad194116dd7fc141e087d037f4ada4ed9`. Preserve the receipt bytes and parent paths because the chain seal includes both. Use current verified readbacks and a matching reviewed seal for each new transition.
+
+Only the designated bench operator runs the physical install. Start from the verified source on the expected USB port, with the jack empty.
+
+```sh
+./scripts/deploy.sh install-native-player --output-irq \
+    --candidate "$candidate" --elf "$elf" \
+    --candidate-sha256 "$candidate_sha256" --elf-sha256 "$elf_sha256" \
+    --readbacks "$readbacks" --rollback-readbacks "$rollback_readbacks" \
+    --primary-sha256 "$primary_sha256" --source-chain-sha256 "$source_chain_sha256" \
+    --location-id "$location_id" --registry-id "$registry_id"
+```
+
+The installer repeats preflight under the deployment lock, checks source Live identity and profile, and verifies the full primary and stock secondary before writing. After the primary write, require full readbacks matching the candidate and the original secondary. After Loader reset, record Player Home `584c2f94`, DAC ID `43 13 10`, audio availability, idle native status and RX192 proof `8db6112e / 2d164975 / b6a03dc5`. Keep the new receipt, chain seal, readbacks and health report together.
+
+## Roll back to the pinned RX152 player
+
+Keep the original stock slot pair, golden Live recovery pair, pinned RX152 baseline candidate and ELF, and their provenance. The pinned native restore targets `target/v02-049f2572372e7c.candidate` and `target/v02-049f2572372e7c.elf`. These saved inputs are distinct from the RX152 IRQ predecessor and the current Virtual Nano build.
+
+```sh
+./scripts/deploy.sh check-restore-native-player \
+    --candidate "$baseline_candidate" --elf "$baseline_elf" \
+    --candidate-sha256 "$baseline_candidate_sha256" --elf-sha256 "$baseline_elf_sha256" \
+    --readbacks "$readbacks" --rollback-readbacks "$rollback_readbacks" \
+    --primary-sha256 "$primary_sha256" --source-chain-sha256 "$source_chain_sha256"
+```
+
+For an authorized physical rollback from responsive native firmware, use `restore-native-player` with the same inputs and both USB IDs. Verify the restored primary, stock secondary and RX152 postboot proof `8db6112e / 2d16e975 / 99187dc5`. `check-restore` separately validates the original backups and golden Live recovery pair offline. If Live fails, preserve the evidence and consult the Loader recovery procedure. [Recovery evidence](recovery.md)
+
+## RX192 physical qualification
+
+The isolated spike on HW 1.0.0 verified the primary write, unchanged stock secondary, USB-powered return to Live and a no-write software-requested Loader round trip. Its evidence is tied to the archived RX192 candidate. For each later run record the unit and Loader identity, ELF and candidate or installed-primary digests, the readback and receipt directory, the power and USB conditions, and the observed proof and result. [Isolated RX192 evidence](firmware-size.md#isolated-rx192-irq-spike)
+
+On December 20, 2026, the device operator checked the saved RX192 chain and Live proof, then ran two short codec IRQ plays of “Here” at 96 kHz on the existing image with USB connected and the jack empty. Firmware reported 38,880 and 25,920 completed source frames at Stop, zero faults, zero underflows and clean timed shutdown in both runs. The second Play started in the same boot. The operator returned to Player Home in digital-only mode with the RX192 proof intact. The run used no flash writes. Local evidence is in `target/v025/device/preflight.log` and `target/v025/device/play.log`.
+
+Battery-only cold boot and independent button entry to Loader are still pending for RX192. Sustained playback through EOF, independent wire timing, audible and electrical behavior, and recovery after an early crash or interrupted write require their own evidence. [Physical playback gates](audio-engine.md#remaining-qualification) · [Recovery gates](recovery.md#evidence-needed-to-revisit-the-decision)
 
 ## Historical integrated player verification
 
