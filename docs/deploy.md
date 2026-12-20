@@ -8,7 +8,7 @@ The native hardware deployment path uses the exact candidate and ELF from the de
 
 ## Pinned hardware IRQ preflight
 
-Use the `menu192-native.candidate` and matching unstripped ELF from the [hardware build](native-player-build.md), with their reviewed SHA-256 values. `rollback_readbacks` is the original saved baseline-to-monitor directory. `readbacks` is the latest verified readback directory for the source primary. Use its full primary digest, which must agree with `target/deploy/verified-primary`, and the seal of the reviewed chain. The offline preflight replays the exact staged ELF without opening USB.
+Use the `opendac-native.candidate` and matching unstripped ELF from the [hardware build](native-player-build.md), with their reviewed SHA-256 values. `rollback_readbacks` is the original saved baseline-to-monitor directory. `readbacks` is the latest verified readback directory for the source primary. Use its full primary digest, which must agree with `target/deploy/verified-primary`, and the seal of the reviewed chain. The offline preflight replays the exact staged ELF without opening USB.
 
 ```sh
 ./scripts/deploy.sh check-native-player --output-irq \

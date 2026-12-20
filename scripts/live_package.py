@@ -17,6 +17,7 @@ import nano
 from elftools.common.exceptions import ELFError
 
 HARDWARE_PROFILE = "menu192-native"
+ARTIFACT_NAME = "opendac-native"
 
 
 def package(elf, output_dir=nano.TARGET / "deploy"):
@@ -32,7 +33,7 @@ def package(elf, output_dir=nano.TARGET / "deploy"):
 
     deploy = output_dir.absolute()
     deploy.mkdir(parents=True, exist_ok=True)
-    files = ((profile + ".elf", raw), (profile + ".candidate", slot))
+    files = ((ARTIFACT_NAME + ".elf", raw), (ARTIFACT_NAME + ".candidate", slot))
     with tempfile.TemporaryDirectory(prefix=".live-package-", dir=deploy) as directory:
         staged = Path(directory)
         for name, data in files:

@@ -31,8 +31,12 @@ fi
 profile=menu192-native
 output="$CARGO_TARGET_DIR/package-output-irq"
 python=${PYTHON:-target/board-venv/bin/python}
-package_elf="$output/$profile.elf"
-candidate="$output/$profile.candidate"
+package_elf="$output/opendac-native.elf"
+candidate="$output/opendac-native.candidate"
+if [ "$action" = check ] && [ ! -e "$package_elf" ] && [ ! -e "$candidate" ]; then
+    package_elf="$output/$profile.elf"
+    candidate="$output/$profile.candidate"
+fi
 
 set -- target/ref/NANO_*.img.raw
 if [ ! -f "$1" ]; then

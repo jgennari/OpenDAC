@@ -4,7 +4,7 @@ The v0.2.5 build map has two Cortex-M3 players. Each reserves its final 4 KiB of
 
 | Build | Default RX profile | Where it goes |
 | --- | --- | --- |
-| `live-player` | `menu152-player`, 152 KiB | Desktop and web Virtual Nano. The release workflow extracts `player.bin` from the ELF tested for WAV, FLAC, MP3, Stop, browsing during playback and USB personalities. [Virtual Nano](virtual-nano.md) |
+| `live-player` | `menu152-player`, 152 KiB | Desktop and web Virtual Nano. The release workflow extracts `opendac-player-TAG.bin` from the ELF tested for WAV, FLAC, MP3, Stop, browsing during playback and USB personalities. [Virtual Nano](virtual-nano.md) |
 | `audio-engine-output-irq` | `menu192-native`, 192 KiB | Physical Echo Nano bench only. CI checks the linked ELF for memory bounds, digital-only startup, codec IRQ playback, Stop, restart and output faults. Local packaging adds saved Loader replays and a private candidate. [Hardware build](native-player-build.md) |
 
 The hardware default selects the bench build layout. Physical deployment and release qualification have separate gates. See the [isolated RX192 evidence](firmware-size.md#isolated-rx192-irq-spike) and [bench deployment procedure](deploy.md).

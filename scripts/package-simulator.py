@@ -31,8 +31,8 @@ def package(version, dist):
 
     target = (ROOT / os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
     env = {**os.environ, "CARGO_TARGET_DIR": str(target)}
-    os_name = {"Darwin": "macOS", "Linux": "Linux", "Windows": "Windows"}[system]
-    stem = f"OpenDAC-{os_name}-{arch}-{version}"
+    os_name = {"Darwin": "macos", "Linux": "linux", "Windows": "windows"}[system]
+    stem = f"opendac-simulator-{os_name}-{arch}-{version}"
     archive = stem + (".tar.gz" if system == "Linux" else ".zip")
     dist.mkdir(parents=True, exist_ok=True)
 
@@ -68,8 +68,10 @@ def package(version, dist):
             run("codesign", "--verify", "--strict", extracted / stem / app.name)
         else:
             run("cargo", "build", "--locked", "--release", "-p", "echolab-sim", env=env)
-            executable = "echolab-sim.exe" if system == "Windows" else "echolab-sim"
-            binary = Path(shutil.copy2(target / "release" / executable, stage))
+            suffix = ".exe" if system == "Windows" else ""
+            executable = target / "release" / ("echolab-sim" + suffix)
+            binary = stage / (stem + suffix)
+            shutil.copy2(executable, binary)
             run(binary, "--help")
             if system == "Linux":
                 with tarfile.open(Path(temp) / archive, "w:gz") as bundle:

@@ -22,7 +22,7 @@ For local bench packaging, use Python with pyelftools and Unicorn, the saved sto
 ./scripts/native-player.sh check
 ```
 
-The recipe saves `menu192-native.elf` and `menu192-native.candidate` under `$CARGO_TARGET_DIR/package-output-irq/`. The check reuses the saved pair, audits linked RAM, replays the pinned Loader fixtures and verifies the candidate against its ELF. Keep both reported SHA-256 values for deployment preflight. [Bench deployment](deploy.md)
+The recipe saves `opendac-native.elf` and `opendac-native.candidate` under `$CARGO_TARGET_DIR/package-output-irq/`. The local check reuses the saved pair, audits linked RAM, replays the pinned Loader fixtures and verifies the candidate against its ELF. Keep both reported SHA-256 values for deployment preflight. [Bench deployment](deploy.md)
 
 ## Playback and qualification modes
 

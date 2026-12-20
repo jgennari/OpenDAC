@@ -4,18 +4,20 @@ The v0.2.3 cleanup covers the two retained player builds, their shared shipping 
 
 A push of a `vMAJOR.MINOR.PATCH` tag starts the [release workflow](../.github/workflows/release.yml). It runs the same two firmware checks, desktop jobs, and browser checks as branch and pull request CI. The reusable checks workflow builds each versioned desktop archive once. The release job downloads those exact artifacts and verifies the checksums before creating a GitHub Release for the existing tag. Protect version tags against changes and restrict who can create them.
 
-| Asset | Format | Runtime requirements |
+The v0.2.5 tag produces these downloads. Later tags replace `v0.2.5` in each name.
+
+| GitHub Release archive | Contents | Runtime requirements |
 | --- | --- | --- |
-| macOS ARM64 | ZIP with `OpenDAC.app` | Apple Silicon. Ad-hoc signed and without Apple notarization. |
-| Windows x86-64 | ZIP with `echolab-sim.exe` | Windows desktop and WASAPI for playback. No Authenticode signature. |
-| Linux x86-64 | TAR.GZ with `echolab-sim` | Built on Ubuntu 24.04. Use a compatible glibc, X11 or XWayland, and ALSA. Live Device uses hidraw and needs permission for the device node. |
-| Virtual Nano player | ZIP with player.bin, latest.json, README and notices | Open in the desktop or web Virtual Nano emulator. |
+| `opendac-simulator-macos-arm64-v0.2.5.zip` | `opendac-simulator-macos-arm64-v0.2.5/OpenDAC.app` | Apple Silicon. Ad-hoc signed and without Apple notarization. |
+| `opendac-simulator-windows-x86_64-v0.2.5.zip` | `opendac-simulator-windows-x86_64-v0.2.5.exe` in the matching folder | Windows desktop and WASAPI for playback. No Authenticode signature. |
+| `opendac-simulator-linux-x86_64-v0.2.5.tar.gz` | `opendac-simulator-linux-x86_64-v0.2.5` in the matching folder | Built on Ubuntu 24.04. Use a compatible glibc, X11 or XWayland, and ALSA. Live Device uses hidraw and needs permission for the device node. |
+| `opendac-player-v0.2.5.zip` | `opendac-player-v0.2.5.bin`, `latest.json`, README and notices | Open in desktop or web Virtual Nano. |
 
 Each archive has a matching `.sha256` file. With both in the same directory, run `sha256sum -c NAME.sha256` on Linux or `shasum -a 256 -c NAME.sha256` on macOS. On Windows, compare `Get-FileHash NAME -Algorithm SHA256` against the hex digest in the sidecar.
 
 ## CI downloads and license review
 
-Open a successful CI run and download the emulator archive for your runner or the static `OpenDAC-web` artifact. The desktop archives and web build include the bundled Liberation font license. The archives and website include [third-party notices](../THIRD_PARTY_NOTICES.md). Regenerate them with `python3 scripts/third_party_notices.py` after dependency changes. The project has no top-level source license. Before distributing builds, review project and asset provenance, the locked dependencies for the target, and which license texts and notices apply.
+Open a successful CI run and download the emulator archive for your runner or the static `opendac-web-TAG` artifact. Tagged Actions runs use the release tag in artifact names, including `opendac-release-site-TAG` for the staged site. Branch and pull request builds use `v0.0.0` for desktop and web artifacts. The desktop archives and web build include the bundled Liberation font license. The archives and website include [third-party notices](../THIRD_PARTY_NOTICES.md). Regenerate them with `python3 scripts/third_party_notices.py` after dependency changes. The project has no top-level source license. Before distributing builds, review project and asset provenance, the locked dependencies for the target, and which license texts and notices apply.
 
 CI builds on GitHub-hosted ARM64 macOS and x86-64 Windows and Ubuntu. Desktop CI runs headless rendering tests. The packager verifies the native build and checks the signature after extracting the Mac ZIP. CI has no attached device and does not exercise desktop sound output or a hardware connection. On Linux, install `libasound2-dev`, `libudev-dev`, and `pkg-config` for CPAL and the `linux-static-hidraw` hidapi backend.
 
@@ -23,9 +25,9 @@ CI builds on GitHub-hosted ARM64 macOS and x86-64 Windows and Ubuntu. Desktop CI
 
 Create a stable version tag on the reviewed commit. For example, after the commit has reached GitHub, run `git tag -a v1.2.3 -m "OpenDAC v1.2.3" <commit>` and `git push origin refs/tags/v1.2.3`. Use a fresh version. Branches, tag deletions and prerelease tags do not deploy.
 
-The player packager extracts the 152 KiB RX segment from the Virtual Nano ELF checked by the linked firmware replays. The site staging step checks the ZIP checksum, tag, commit, notices and payload hash before adding the exact bytes to the tested web artifact. Browser tests exercise boot, controls, restart and local import after a failed download. The release workflow publishes all four archives and their checksums. OpenDAC.io automatically boots the bundled player. Expand **Firmware & virtual SD** to switch builds. [Player packager](../scripts/package-player.py) · [Site staging script](../scripts/stage-release.py)
+The player packager extracts the 152 KiB RX segment from the Virtual Nano ELF checked by the linked firmware replays. The site staging step checks the ZIP checksum, tag, commit, notices and payload hash before adding the exact bytes to the tested web artifact. Browser tests exercise boot, controls, restart and local import after a failed download. The release workflow publishes all four archives and their checksums. OpenDAC.io automatically boots the bundled player at the stable `/firmware/player.bin` URL. Site staging also accepts older `OpenDAC-player-TAG.zip` archives containing `player.bin` or `opendac-player.bin`. Expand **Firmware & virtual SD** to switch builds. [Player packager](../scripts/package-player.py) · [Site staging script](../scripts/stage-release.py)
 
-**Use player.bin only in Virtual Nano.** The v0.2.5 hardware IRQ default is `menu192-native` (192 KiB) for private bench work. Release packaging uses `live-player` with `menu152-player` (152 KiB). The player still contains the [private bench USB ID](menu.md). Obtain an assigned identity before shipping firmware for physical use. [Build map](build-map.md) · [Physical qualification gates](recovery.md#evidence-needed-to-revisit-the-decision)
+**Use `opendac-player-TAG.bin` only in Virtual Nano.** The v0.2.5 hardware IRQ default is `menu192-native` (192 KiB) for private bench work. Tagged CI records the runner-local name `opendac-native-TAG.elf` in the hardware job summary. The public GitHub Release contains the Virtual Nano player and the three simulators. Release packaging uses `live-player` with `menu152-player` (152 KiB). The player still contains the [private bench USB ID](menu.md). Obtain an assigned identity before shipping firmware for physical use. [Build map](build-map.md) · [Physical qualification gates](recovery.md#evidence-needed-to-revisit-the-decision)
 
 ### Cloudflare deployment
 

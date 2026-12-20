@@ -24,35 +24,37 @@ import nano
 
 README = """OpenDAC Player for Virtual Nano
 
-Extract player.bin and load it in Virtual Nano. In the desktop emulator, drag
-player.bin onto the window or launch the emulator with --firmware player.bin.
-In the browser emulator, open Firmware & virtual SD, choose Import…, select player.bin, and click Run.
+Extract {binary} and load it in Virtual Nano. In the desktop emulator, drag
+{binary} onto the window or launch the emulator with --firmware {binary}.
+In the browser emulator, open Firmware & virtual SD, choose Import…, select {binary}, and click Run.
 
-Use these raw Cortex-M3 executable bytes only in Virtual Nano. Keep player.bin
+Use these raw Cortex-M3 executable bytes only in Virtual Nano. Keep {binary}
 off physical devices. Flashing can leave a device unusable.
 
 latest.json records the release tag, source commit, SHA-256 digest and byte
-length of player.bin. The separate .zip.sha256 checks the whole ZIP archive.
+length of {binary}. The separate .zip.sha256 checks the whole ZIP archive.
 See THIRD_PARTY_NOTICES.md and pvmp3/ for third-party license notices.
 """
 
 
-def package(version):
-    rx = nano.elf_rx(nano.read(ELF, 32 << 20), nano.PLAYER_PROFILE)
+def package(version, elf, dist):
+    rx = nano.elf_rx(nano.read(elf, 32 << 20), nano.PLAYER_PROFILE)
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     metadata = {"version": version, "commit": commit, "sha256": sha256(rx).hexdigest(), "size": len(rx)}
-    archive = f"OpenDAC-player-{version}.zip"
+    stem = f"opendac-player-{version}"
+    archive = stem + ".zip"
+    binary = stem + ".bin"
     checksum = archive + ".sha256"
 
-    DIST.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".player-", dir=DIST) as temporary:
+    dist.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".player-", dir=dist) as temporary:
         staging = Path(temporary)
         # Fixed ZIP header timestamps keep repeated packaging of the same inputs stable.
         with ZipFile(staging / archive, "w") as bundle:
             for name, data in (
-                ("player.bin", rx),
+                (binary, rx),
                 ("latest.json", json.dumps(metadata, indent=2) + "\n"),
-                ("README.txt", README),
+                ("README.txt", README.format(binary=binary)),
                 ("THIRD_PARTY_NOTICES.md", (ROOT / "THIRD_PARTY_NOTICES.md").read_bytes()),
                 ("pvmp3/LICENSE", (ROOT / "board/vendor/pvmp3/LICENSE").read_bytes()),
                 ("pvmp3/NOTICE", (ROOT / "board/vendor/pvmp3/NOTICE").read_bytes()),
@@ -61,17 +63,19 @@ def package(version):
         digest = sha256((staging / archive).read_bytes()).hexdigest()
         (staging / checksum).write_bytes(f"{digest}  {archive}\n".encode("ascii"))
         for name in (archive, checksum):
-            (staging / name).replace(DIST / name)
-    print(f"{DIST / archive} RX bytes={len(rx)} sha256={metadata['sha256']}")
+            (staging / name).replace(dist / name)
+    print(f"{dist / archive} RX bytes={len(rx)} sha256={metadata['sha256']}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("version", help="Release tag vMAJOR.MINOR.PATCH")
+    parser.add_argument("--elf", type=Path, default=ELF)
+    parser.add_argument("--dist", type=Path, default=DIST)
     args = parser.parse_args()
     if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", args.version):
         parser.error("expected vMAJOR.MINOR.PATCH")
     try:
-        package(args.version)
+        package(args.version, args.elf, args.dist)
     except (OSError, ValueError, ELFError, struct.error, subprocess.CalledProcessError) as error:
         raise SystemExit(f"Player packaging failed: {error}") from None

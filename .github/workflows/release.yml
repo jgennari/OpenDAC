@@ -29,11 +29,11 @@ jobs:
           node-version: '24'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: release-player
+          name: opendac-player-${{ github.ref_name }}
           path: target/dist
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: OpenDAC-web
+          name: opendac-web-${{ github.ref_name }}
           path: target/web
       - name: Assemble and smoke-test the release site
         id: stage
@@ -46,7 +46,7 @@ jobs:
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: opendac-release-site
+          name: opendac-release-site-${{ github.ref_name }}
           path: target/opendac-release/
           if-no-files-found: error
           retention-days: 14
@@ -60,8 +60,19 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: release-*
-          merge-multiple: true
+          name: opendac-player-${{ github.ref_name }}
+          path: release-assets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: opendac-simulator-macos-arm64-${{ github.ref_name }}
+          path: release-assets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: opendac-simulator-windows-x86_64-${{ github.ref_name }}
+          path: release-assets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: opendac-simulator-linux-x86_64-${{ github.ref_name }}
           path: release-assets
       - name: Verify and publish versioned assets
         working-directory: release-assets
@@ -72,10 +83,10 @@ jobs:
           set -euo pipefail
           version="$GITHUB_REF_NAME"
           assets=(
-            "OpenDAC-macOS-arm64-$version.zip"
-            "OpenDAC-Windows-x86_64-$version.zip"
-            "OpenDAC-Linux-x86_64-$version.tar.gz"
-            "OpenDAC-player-$version.zip"
+            "opendac-simulator-macos-arm64-$version.zip"
+            "opendac-simulator-windows-x86_64-$version.zip"
+            "opendac-simulator-linux-x86_64-$version.tar.gz"
+            "opendac-player-$version.zip"
           )
           notes='Try [OpenDAC in your browser](https://opendac.io/) or download the desktop emulator for Apple Silicon, Windows x86-64 or Linux x86-64. Each archive has a matching SHA-256 checksum. The Mac app is ad-hoc signed without Apple notarization. The Windows executable is unsigned.
 
@@ -167,7 +178,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         if: steps.order.outputs.deploy == 'true'
         with:
-          name: opendac-release-site
+          name: opendac-release-site-${{ github.ref_name }}
           path: target/opendac-public
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         if: steps.order.outputs.deploy == 'true'

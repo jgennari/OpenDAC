@@ -53,6 +53,7 @@ jobs:
           python -B -m unittest discover -s board/image -v
           python -B -m unittest discover -s scripts -p test_power_bench.py -v
           python -B -m unittest discover -s scripts -p test_measure_tone.py -v
+          python -B -m unittest -v test_release_packaging
           python -B -m unittest -v test_verify_player_memory test_player_probe test_cal_handoff test_deploy
       - name: Verify Virtual Nano lifecycle and queue navigation
         run: |
@@ -73,10 +74,10 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: inputs.version != ''
         with:
-          name: release-player
+          name: opendac-player-${{ inputs.version }}
           path: |
-            target/dist/OpenDAC-player-${{ inputs.version }}.zip
-            target/dist/OpenDAC-player-${{ inputs.version }}.zip.sha256
+            target/dist/opendac-player-${{ inputs.version }}.zip
+            target/dist/opendac-player-${{ inputs.version }}.zip.sha256
           if-no-files-found: error
           retention-days: 14
 
@@ -124,17 +125,31 @@ jobs:
           python -Bu board/hello/live_engine_irq_verify.py "$elf" --profile menu192-native --codec-irq --fault unmute
           python -Bu board/hello/live_engine_irq_verify.py "$elf" --profile menu192-native --codec-irq --fault stuck
 
+      - name: Stage the verified hardware ELF for bench use
+        if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          elf="target/hardware-player/opendac-native-$VERSION.elf"
+          cp target/hardware-player/thumbv7m-none-eabi/release/menu "$elf"
+          printf 'Bench ELF staged on this runner: `%s`\n' "$elf" >> "$GITHUB_STEP_SUMMARY"
+
   simulator:
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: macos-15
-            platform: macOS
+            platform: macos-arm64
+            extension: zip
           - os: windows-2025
-            platform: Windows
+            platform: windows-x86_64
+            extension: zip
           - os: ubuntu-24.04
-            platform: Linux
+            platform: linux-x86_64
+            extension: tar.gz
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -162,8 +177,10 @@ jobs:
         run: python scripts/package-simulator.py "$VERSION"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: ${{ inputs.version && 'release' || 'OpenDAC' }}-${{ matrix.platform }}
-          path: target/dist/OpenDAC-${{ matrix.platform }}-*
+          name: opendac-simulator-${{ matrix.platform }}-${{ inputs.version || 'v0.0.0' }}
+          path: |
+            target/dist/opendac-simulator-${{ matrix.platform }}-${{ inputs.version || 'v0.0.0' }}.${{ matrix.extension }}
+            target/dist/opendac-simulator-${{ matrix.platform }}-${{ inputs.version || 'v0.0.0' }}.${{ matrix.extension }}.sha256
           if-no-files-found: error
           retention-days: 14
 
@@ -191,7 +208,7 @@ jobs:
         run: ./scripts/web-smoke.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: OpenDAC-web
+          name: opendac-web-${{ inputs.version || 'v0.0.0' }}
           path: target/web/
           if-no-files-found: error
           retention-days: 14

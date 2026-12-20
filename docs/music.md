@@ -32,7 +32,7 @@ Boot with `Ui::default()` for Home. The integrated player shows Player, and the 
 
 ## Scanning and formats
 
-The desktop and browser emulator present a read-only virtual FAT32 SD card to the firmware. Drop a folder onto the desktop window, use `--firmware player.bin --sd PATH`, or expand **Firmware & virtual SD** on the web. Changing the card restarts the firmware. [Emulator controls](../sim/README.md#music)
+The desktop and browser emulator present a read-only virtual FAT32 SD card to the firmware. Drop a folder onto the desktop window, use `--firmware opendac-player-v0.2.5.bin --sd PATH`, or expand **Firmware & virtual SD** on the web. Changing the card restarts the firmware. [Emulator controls](../sim/README.md#music)
 
 The selected build reads sectors, indexes files and decodes audio. Use the integrated player for WAV, FLAC and MP3. Smaller builds support fewer formats. Browse **Player → Folders → SD Card** or **Music → Folders → SD Card** depending on the build. [Board library](board-library.md) · [MP3 support](board-mp3.md)
 
