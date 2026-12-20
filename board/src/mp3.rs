@@ -62,7 +62,7 @@ impl Header {
         // when an ordinary audio frame carries CRC before its side info.
         let xing = [4 + self.side, 4 + self.side + self.crc]
             .into_iter()
-            .map(|offset| &frame[offset..])
+            .filter_map(|offset| frame.get(offset..))
             .find(|tag| tag.starts_with(b"Xing") || tag.starts_with(b"Info"));
         if let Some(xing) = xing {
             let flags = word(xing, 4).unwrap_or(0);
@@ -110,6 +110,50 @@ struct StreamInfo {
     delay: u32,
     padding: u32,
     skip_header: bool,
+}
+
+impl StreamInfo {
+    fn playable_frames(&self, samples: u32) -> Option<u64> {
+        let total = u64::from(self.count?) * u64::from(samples);
+        let playable = total.saturating_sub(u64::from(self.delay + self.padding));
+        (playable != 0).then_some(playable)
+    }
+}
+
+#[cfg(feature = "audio-engine")]
+/// First frame prefix through the longest Xing/LAME gapless fields.
+pub const DURATION_PREFIX: usize = 182;
+
+#[cfg(feature = "audio-engine")]
+/// Source rate and total output frames. Untagged CBR uses the first frame's
+/// bitrate and rounds the byte count to the nearest complete MPEG frame.
+pub fn playback_duration(prefix: &[u8], bytes_left: u32) -> Option<(u32, u32)> {
+    let header = Header::parse(prefix)?;
+    if bytes_left < header.bytes as u32 {
+        return None;
+    }
+    let prefix = &prefix[..prefix.len().min(header.bytes)];
+    let info = header.stream_info(prefix);
+    let frames = info
+        .as_ref()
+        .and_then(|info| info.playable_frames(header.samples))
+        .unwrap_or_else(|| {
+            let bytes = bytes_left
+                - if info.as_ref().is_some_and(|info| info.skip_header) {
+                    header.bytes as u32
+                } else {
+                    0
+                };
+            let numerator = u64::from(bytes) * u64::from(header.rate);
+            let denominator = u64::from(125 * header.kbps * header.samples);
+            ((numerator + denominator / 2) / denominator) * u64::from(header.samples)
+        });
+    let output = if matches!(header.rate, 44_100 | 48_000) {
+        frames
+    } else {
+        (frames * 48_000).div_ceil(u64::from(header.rate))
+    };
+    Some((header.rate, output.min(u64::from(u32::MAX)) as u32))
 }
 
 fn word(data: &[u8], at: usize) -> Option<u32> {
@@ -392,17 +436,12 @@ impl Decoder {
             self.duration = ((u64::from(size - self.offset) * 384) / u64::from(header.kbps))
                 .min(u64::from(u32::MAX)) as u32;
             if let Some(info) = header.stream_info(&work.input[..want]) {
-                if let Some(count) = info.count.filter(|&n| n != 0) {
-                    let native = u64::from(count) * u64::from(header.samples);
-                    let playable = native.saturating_sub(u64::from(info.delay + info.padding));
-                    if playable != 0 {
-                        self.delay = info.delay;
-                        self.remaining = Some(playable);
-                        self.duration = (playable * 48000)
-                            .div_ceil(u64::from(self.rate))
-                            .min(u64::from(u32::MAX))
-                            as u32;
-                    }
+                if let Some(playable) = info.playable_frames(header.samples) {
+                    self.delay = info.delay;
+                    self.remaining = Some(playable);
+                    self.duration = (playable * 48000)
+                        .div_ceil(u64::from(self.rate))
+                        .min(u64::from(u32::MAX)) as u32;
                 }
                 if info.skip_header {
                     self.consume(want);

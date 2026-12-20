@@ -532,14 +532,28 @@ impl Folders {
         stage: &mut [u8; 512],
         service: &mut dyn FnMut(),
     ) -> bool {
+        self.poll_browse_with(volume, ui, stage, service, |_| false)
+            .unwrap_or(false)
+    }
+
+    #[inline(never)]
+    pub fn poll_browse_with<D: BlockDevice>(
+        &mut self,
+        volume: &mut OwnedFat32<D>,
+        ui: &mut Ui,
+        stage: &mut [u8; 512],
+        service: &mut dyn FnMut(),
+        pending: impl Fn(&fat::Error<D::Error>) -> bool,
+    ) -> Result<bool, fat::Error<D::Error>> {
         if PAGED && self.visible && self.metadata && !ui.music_now_playing() {
             return match self.poll_catalog(volume, ui, stage, service) {
-                Ok(dirty) => dirty,
+                Ok(dirty) => Ok(dirty),
+                Err(e) if pending(&e) => Err(e),
                 Err(_) => {
                     ui.set_music_directory(Directory::Unreadable, false, 0, 0);
                     self.scan.progress.complete = true;
                     self.scan.target = None;
-                    true
+                    Ok(true)
                 }
             };
         }
@@ -549,14 +563,15 @@ impl Folders {
             || self.page.next.is_some()
             || self.page.end
         {
-            return false;
+            return Ok(false);
         }
         match self.read_page(volume, ui, self.page.len, self.page.folders) {
-            Ok(dirty) => dirty,
+            Ok(dirty) => Ok(dirty),
+            Err(e) if pending(&e) => Err(e),
             Err(_) => {
                 self.page.status = Directory::Unreadable;
                 self.publish(ui);
-                true
+                Ok(true)
             }
         }
     }

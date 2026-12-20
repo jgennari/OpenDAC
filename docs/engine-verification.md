@@ -24,7 +24,7 @@ frame count that fits the replay fixture's limit of roughly 32 MiB.
 | `flac16` | Synthetic 44.1 kHz stereo, 8,193 frames | Refuse an incompatible handoff. With a valid handoff, execute the linked Core B startup and retire it after a DMA attach conflict. |
 | `flac24` | Synthetic 96 kHz stereo, 8,193 frames | Refuse a changing RX mirror without switching APLL. Execute and retire the linked worker after a DMA conflict. Quarantine when retirement cannot verify the Core B clock gate. |
 | `wav` | 48 kHz stereo PCM16, 48,000 frames | Reach native DMA attach with Core B held in reset and its RX mirror untouched. Reject a late attach conflict and restore the inherited I²S route and idle clock. |
-| `mp3` | Tagged 44.1 kHz stereo `mp3-pulse.mp3` | Reach native DMA attach through linked Core B startup at 44.1 kHz. Retire the worker and restore the inherited I²S route and idle clock after a conflict. The expected frame count is unknown at admission. |
+| `mp3` | Tagged 44.1 kHz stereo `mp3-pulse.mp3` | Reach native DMA attach through linked Core B startup at 44.1 kHz. Retire the worker and restore the inherited I²S route and idle clock after a conflict. Admission reports 27,342 gapless output frames. |
 
 These scenarios check Live diagnostics, SD transfer cleanup, stack bounds,
 preservation of the terminal result through menu input, and the modeled
@@ -41,9 +41,26 @@ lets the Cortex-M3 model execute the next instruction from the architectural
 state. The card model accepts a second identification transcript after a
 powered-down controller reset, which can occur when Back reopens the library.
 
-## Recorded run
+The paced digital WAV replay exercises codec setup, 24 MHz SD streaming,
+the exact PCM and partial final DMA block, and the silent tail after EOF:
 
-All seven scenarios passed on the 152 KiB engine ELF with SHA-256
+```sh
+target/board-venv/bin/python -B board/hello/live_engine_play_verify.py \
+  "$CARGO_TARGET_DIR/package-engine/menu152-player.elf"
+```
+
+Its 9,617-frame fixture exceeds the PCM reserve. The replay uses unity gain in
+digital-only mode and checks terminal NTV1, CAL parked and clock restoration.
+
+## Recorded runs
+
+The duration and SD arbitration increment passed all seven scenarios on ELF
+SHA-256 `5691f6b0f4b57149b8a6582aa9cc31b8a43215fc023d145e1236ad6f034c799f`.
+It left 4,880 bytes before the RX high page. The linked MP3 admission reported
+27,342 output frames and the WAV admission kept Core B parked. The largest
+observed Core A stack use was 3,688 of 4,096 bytes while browsing.
+
+All seven earlier scenarios also passed on the 152 KiB engine ELF with SHA-256
 `9102b6f9f936fd0aeaf77cb3e496afa2f749c72c8f2a9a010659d6631b83fcd7`.
 The independent build produced byte-identical ELF and candidate files and
 left 6,028 bytes before the RX high page. The FLAC replay measured a peak

@@ -170,6 +170,45 @@ fn raw_pv_mpeg1_stereo(mut file: &[u8], sample_rate: u32) -> Vec<Stereo> {
     pcm
 }
 
+#[cfg(feature = "audio-engine")]
+#[test]
+fn tagged_duration_matches_native_and_converted_pcm() {
+    // Prefix an MPEG-2 mono Info frame with a count and LAME delay/padding.
+    let first = start(MONO) as usize;
+    let tag_bytes = 72_000 * 48 / 22_050;
+    let mut tagged_mono = MONO[..first].to_vec();
+    let mut tag = vec![0; tag_bytes];
+    tag[..4].copy_from_slice(&MONO[first..first + 4]);
+    tag[13..29].copy_from_slice(b"Info\0\0\0\x01\0\0\0\x08LAME");
+    // Delay 576 and padding 672 remove 1,248 samples from the declared 4,608.
+    tag[46..49].copy_from_slice(&[0x24, 0x02, 0xa0]);
+    tagged_mono.extend(tag);
+    tagged_mono.extend_from_slice(&MONO[first..]);
+
+    for (file, rate, expected) in [
+        (PULSE, 44_100, 27_342),
+        (CRC, 44_100, 132_300),
+        (&tagged_mono, 22_050, 7_315),
+    ] {
+        let offset = start(file) as usize;
+        let data = &file[offset..];
+        let prefix = &data[..data.len().min(mp3::DURATION_PREFIX)];
+        let policy = if rate == 44_100 {
+            OutputPolicy::Native
+        } else {
+            OutputPolicy::Convert48k
+        };
+        let (status, pcm, _, tagged) = mailbox_decode(file, rate, policy, 77);
+        assert_eq!(status, Status::End);
+        assert!(tagged.is_some());
+        assert_eq!(
+            mp3::playback_duration(prefix, data.len() as u32),
+            Some((rate, pcm.len() as u32))
+        );
+        assert_eq!(pcm.len(), expected);
+    }
+}
+
 #[test]
 fn native_vbr_and_crc_cbr_match_every_trimmed_pv_sample() {
     for (file, frames) in [(PULSE, 27_342), (CRC, 132_300)] {
@@ -311,6 +350,14 @@ fn vbri_declared_frame_count_keeps_the_first_frame() {
     assert_eq!(decoded, 3 * 1152);
     assert_eq!(expected, Some(decoded));
     assert_eq!(pcm, source[..decoded as usize]);
+    #[cfg(feature = "audio-engine")]
+    assert_eq!(
+        mp3::playback_duration(
+            &file[offset..offset + mp3::DURATION_PREFIX],
+            (file.len() - offset) as u32,
+        ),
+        Some((44_100, 3 * 1152))
+    );
 }
 
 #[test]
@@ -353,6 +400,11 @@ fn ffmpeg_generated_native_and_lower_rate_streams() {
         let (status, pcm, decoded, expected) = mailbox_decode(&file, rate, policy, 77);
         assert_eq!(status, Status::End);
         assert_eq!(expected, None);
+        #[cfg(feature = "audio-engine")]
+        assert_eq!(
+            mp3::playback_duration(&file[..mp3::DURATION_PREFIX], file.len() as u32),
+            Some((rate, pcm.len() as u32))
+        );
         if channels == "1" {
             assert!(pcm.iter().all(|frame| frame[0] == frame[1]));
         }

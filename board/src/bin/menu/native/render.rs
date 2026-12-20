@@ -103,6 +103,11 @@ impl Render {
         self.reserve.push(pcm)
     }
 
+    #[cfg(all(feature = "audio-engine", target_arch = "arm"))]
+    pub(super) fn browse_reserve(&self) -> bool {
+        self.reserve.free() <= RESERVE_FRAMES / 2
+    }
+
     pub(super) fn service_pcm(&mut self, eof: bool, paused: bool, volume: u8) -> Result<bool, u8> {
         if paused && !self.source_drained {
             self.buffered = false;

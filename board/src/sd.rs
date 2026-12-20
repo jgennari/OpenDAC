@@ -428,7 +428,7 @@ pub enum StreamingError {
 
 /// Mount and identify the file synchronously while audio is idle. Native
 /// playback then switches this adapter to bounded CMD17 phase polling.
-/// Reserve the mount for that file until the track ends.
+/// The caller serializes foreground requests to the controller.
 pub struct StreamingCard<H> {
     card: OwnedCard<H>,
     streaming: Cell<bool>,
@@ -500,6 +500,34 @@ impl<H: Host> StreamingCard<H> {
             self.card.invalidate();
         }
         self.card.into_host()
+    }
+
+    #[cfg(feature = "audio-engine")]
+    pub fn pending_lba(&self) -> Option<u64> {
+        self.read.as_ref().map(|read| u64::from(read.lba))
+    }
+
+    /// Finish a canceled browse read before issuing a different CMD17.
+    #[cfg(feature = "audio-engine")]
+    pub fn retire_read(&mut self) -> Result<(), StreamingError> {
+        let Some(read) = self.read.take() else {
+            return Ok(());
+        };
+        self.poll_sector(read)
+    }
+
+    fn poll_sector(&mut self, mut read: SectorRead) -> Result<(), StreamingError> {
+        match self.poll_read(&mut read) {
+            Ok(Poll::Ready(())) => Ok(()),
+            Ok(Poll::Pending) => {
+                self.read = Some(read);
+                Err(StreamingError::Pending)
+            }
+            Err(error) => {
+                self.card.invalidate();
+                Err(StreamingError::Sd(error))
+            }
+        }
     }
 
     fn poll_read(&mut self, read: &mut SectorRead) -> Result<Poll<()>, Error> {
@@ -576,33 +604,20 @@ impl<H: Host> BlockDevice for StreamingCard<H> {
             return Err(StreamingError::Sd(Error::OutOfRange));
         }
         let lba = u32::try_from(lba).map_err(|_| StreamingError::Sd(Error::OutOfRange))?;
-        let mut read = self.read.take().unwrap_or(SectorRead {
+        let read = self.read.take().unwrap_or(SectorRead {
             lba,
             phase: ReadPhase::Idle,
             polls: self.card.polls,
             filled: 0,
         });
-        let result = if read.lba == lba {
-            self.poll_read(&mut read)
-        } else {
-            // The caller abandoned the in-flight request. Its FIFO is not
-            // reusable for a new CMD17 until the card is prepared again.
-            Err(Error::Invalidated)
-        };
-        match result {
-            Ok(Poll::Ready(())) => {
-                *out = self.sector;
-                Ok(())
-            }
-            Ok(Poll::Pending) => {
-                self.read = Some(read);
-                Err(StreamingError::Pending)
-            }
-            Err(error) => {
-                self.card.invalidate();
-                Err(StreamingError::Sd(error))
-            }
+        if read.lba != lba {
+            // A different request cannot claim the existing FIFO.
+            self.card.invalidate();
+            return Err(StreamingError::Sd(Error::Invalidated));
         }
+        self.poll_sector(read)?;
+        *out = self.sector;
+        Ok(())
     }
 }
 

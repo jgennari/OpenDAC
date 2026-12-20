@@ -177,6 +177,8 @@ type NativeCard = RefCell<Option<sd::StreamingCard<Controller<Bus>>>>;
 #[cfg(feature = "live-native")]
 struct Disk {
     card: &'static NativeCard,
+    #[cfg(feature = "audio-engine")]
+    browsing: core::cell::Cell<bool>,
 }
 
 #[cfg(feature = "live-native")]
@@ -196,11 +198,17 @@ impl BlockDevice for Disk {
     }
 
     fn read_sector(&mut self, lba: u64, dst: &mut [u8; 512]) -> Result<(), Self::Error> {
-        self.card
-            .borrow_mut()
+        let mut slot = self.card.borrow_mut();
+        let card = slot
             .as_mut()
-            .ok_or(sd::StreamingError::Sd(sd::Error::Invalidated))?
-            .read_sector(lba, dst)
+            .ok_or(sd::StreamingError::Sd(sd::Error::Invalidated))?;
+        #[cfg(feature = "audio-engine")]
+        if self.browsing.get() && card.pending_lba().is_some_and(|pending| pending != lba) {
+            card.retire_read()?;
+            // Let the scheduler reconsider source priority before another CMD17.
+            return Err(sd::StreamingError::Pending);
+        }
+        card.read_sector(lba, dst)
     }
 }
 
@@ -352,7 +360,7 @@ impl Slot {
         if ui.music_open()
             && let Some(m) = self.media.as_mut()
         {
-            #[cfg(feature = "live-native")]
+            #[cfg(all(feature = "live-native", not(feature = "audio-engine")))]
             if self.running
                 && m.native.busy()
                 && !matches!(event, Event::Back | Event::Play | Event::Rotate(_))
@@ -587,6 +595,8 @@ impl Slot {
             Volume::mount_into(
                 Disk {
                     card: m.native_card,
+                    #[cfg(feature = "audio-engine")]
+                    browsing: core::cell::Cell::new(false),
                 },
                 &mut m.volume,
             )
@@ -831,8 +841,8 @@ impl Media {
         }
         #[cfg(feature = "audio-engine")]
         if let Some(admission) = &mut t.mp3_admission {
-            if let Some(plan) = admission.poll(v, &mut t.file)? {
-                t.native = Some(TrackPlan::Compressed(plan, 0));
+            if let Some((plan, frames)) = admission.poll(v, &mut t.file, &mut self.stage)? {
+                t.native = Some(TrackPlan::Compressed(plan, frames));
                 t.mp3_admission = None;
             }
             return Ok(());
@@ -1147,6 +1157,53 @@ fn native_file(
     }
 }
 
+#[cfg(feature = "audio-engine")]
+fn native_browse(
+    disk: &mut Volume,
+    folders: &mut Folders,
+    ui: &mut Ui,
+    stage: &mut [u8; 512],
+    native: &mut Player,
+    paused: bool,
+) -> (bool, bool) {
+    let volume = ui.music_volume();
+    let eligible = !ui.music_now_playing() && native.can_browse(paused);
+    let pending = || {
+        disk.device()
+            .card
+            .borrow()
+            .as_ref()
+            .and_then(sd::StreamingCard::pending_lba)
+            .is_some()
+    };
+    if !disk.device().browsing.get() && (!eligible || pending()) {
+        return (false, false);
+    }
+    let mut dirty = false;
+    if eligible {
+        disk.device().browsing.set(true);
+        match folders.poll_browse_with(
+            disk,
+            ui,
+            stage,
+            &mut || native.service(false, paused, volume),
+            |err| matches!(err, fat::Error::Device(sd::StreamingError::Pending)),
+        ) {
+            Ok(changed) => dirty = changed,
+            Err(_) => return (false, false),
+        }
+    }
+    // The view may have changed or the PCM reserve may have dropped.
+    // Complete any abandoned directory read before the source uses SD.
+    let device = disk.device();
+    let mut slot = device.card.borrow_mut();
+    let result = slot.as_mut().unwrap().retire_read();
+    device
+        .browsing
+        .set(matches!(result, Err(sd::StreamingError::Pending)));
+    (dirty, matches!(result, Err(sd::StreamingError::Sd(_))))
+}
+
 #[cfg(feature = "live-native")]
 fn native_stop(ui: &Ui, request: Option<MusicCommand>) -> bool {
     !ui.music_open()
@@ -1254,7 +1311,7 @@ impl Slot {
 
     #[cfg(feature = "live-native")]
     #[inline(never)]
-    pub fn native_service(&mut self, ui: &Ui, stop: bool) {
+    pub fn native_service(&mut self, ui: &mut Ui, stop: bool) -> bool {
         let m = self.media.as_mut().unwrap();
         let removed = m.volume.is_some() && !same_insertion();
         if removed && self.native_fault == 0 {
@@ -1271,12 +1328,21 @@ impl Slot {
                 Ok(()) => m.native.storage_idle(),
                 Err(_) => m.native.storage_failed(),
             }
-            return;
+            return false;
         }
         if !stop
             && m.native.status()[0] == 2
             && let (Some(disk), Some(track)) = (&mut m.volume, &mut m.track)
         {
+            #[cfg(feature = "audio-engine")]
+            if disk.device().browsing.get() {
+                let (dirty, failed) =
+                    native_browse(disk, &mut m.player, ui, &mut m.stage, &mut m.native, paused);
+                if failed {
+                    self.native_fault = 0xf2;
+                }
+                return dirty;
+            }
             let fat = (&raw mut __flac_fat).cast::<fat::FatLinkCache>();
             // SAFETY: exclusive native file polling owns this cache after
             // initialization by native_start.
@@ -1287,7 +1353,7 @@ impl Slot {
             for _ in 0..16 {
                 #[cfg(feature = "audio-engine")]
                 if matches!(track.native, Some(TrackPlan::Wav(_))) {
-                    if !m.native.wav_input(&mut m.stage, |offset, dst| {
+                    if !m.native.wav_input(|offset, dst| {
                         native_file(disk, &mut track.file, offset, dst, fat)
                     }) {
                         break;
@@ -1311,7 +1377,17 @@ impl Slot {
                     break;
                 }
             }
+            #[cfg(feature = "audio-engine")]
+            {
+                let (dirty, failed) =
+                    native_browse(disk, &mut m.player, ui, &mut m.stage, &mut m.native, paused);
+                if failed {
+                    self.native_fault = 0xf2;
+                }
+                return dirty;
+            }
         }
+        false
     }
 
     #[cfg(feature = "live-native")]

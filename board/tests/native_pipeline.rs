@@ -898,6 +898,99 @@ fn gracie_flac16_matches_independent_pcm_at_dma_boundary() {
     );
 }
 
+#[cfg(feature = "audio-engine")]
+#[test]
+fn wav_staging_survives_pause_and_drains_partial_dma_tail() {
+    use echolab_board::wav::{PcmRange, PcmSource, PcmStep};
+
+    let frames = 2 * RESERVE_FRAMES + 17;
+    let range = PcmRange {
+        offset: 19,
+        frames: frames as u32,
+    };
+    let expected: Vec<_> = (0..frames)
+        .map(|frame| [frame as i16 + 1, -(frame as i16 + 2)])
+        .collect();
+    let file: Vec<_> = [0; 19]
+        .into_iter()
+        .chain(
+            expected
+                .iter()
+                .flatten()
+                .flat_map(|sample| sample.to_le_bytes()),
+        )
+        .collect();
+
+    let now = Box::leak(Box::new(Cell::new(0)));
+    let blocked = Box::leak(Box::new(Cell::new(false)));
+    let stalled = Box::leak(Box::new(Cell::new(false)));
+    let io = Box::leak(Box::new(RegistersModel::new(now, blocked, stalled, 48_000)));
+    let _restore = Format::Hz48000.configure_i2s(io).unwrap();
+    let buffers = Box::leak(Box::new([[[0; 2]; BLOCK_FRAMES]; 2]));
+    let clock: Box<dyn FnMut() -> u32> = Box::new(|| now.get());
+    let playback =
+        Playback::attach_model(io, clock, dma::Rate::Hz48000, buffers, ADDRESSES).unwrap();
+    let dma = Dma {
+        playback,
+        rendered: Vec::new(),
+    };
+    let staged = Box::leak(Box::new([[0; 2]; BLOCK_FRAMES]));
+    let reserve = Box::leak(Box::new([[0; 2]; RESERVE_FRAMES]));
+    let mut render = render::Render::new(dma, staged, reserve, true);
+    let mut source = PcmSource::new(range, 7);
+    let mut stage = [0; 512];
+    let mut eof = false;
+    let mut drained = false;
+    let mut pause = None;
+    let mut settled_pause_frames = None;
+    for visit in 0..18_000 {
+        let tick = now.get();
+        if pause.is_none() && render.frames() >= BLOCK_FRAMES as u32 {
+            pause = Some(tick + 45_000);
+        }
+        let paused = pause.is_some_and(|until| tick < until);
+        for _ in 0..8 {
+            if eof {
+                break;
+            }
+            eof = source
+                .poll(
+                    &mut stage,
+                    |offset, dst| {
+                        let start = offset as usize;
+                        let count = dst.len().min(512 - start % 512).min(63);
+                        dst[..count].copy_from_slice(&file[start..start + count]);
+                        Ok::<_, ()>(Some(count))
+                    },
+                    |chunk| {
+                        assert_eq!(chunk.generation, 7);
+                        render.push_pcm(chunk.frames)
+                    },
+                )
+                .unwrap()
+                == PcmStep::End;
+        }
+        if paused && pause.unwrap() - tick <= 20_000 {
+            let sent = render.frames();
+            assert_eq!(*settled_pause_frames.get_or_insert(sent), sent);
+        }
+        if render.service_pcm(eof, paused, 100).unwrap() {
+            drained = true;
+            break;
+        }
+        now.set((visit + 1) * SERVICE_US);
+    }
+    assert!(drained);
+    assert!(settled_pause_frames.is_some_and(|n| n < frames as u32));
+    assert_eq!(render.frames(), frames as u32);
+    assert_eq!(render.dma.counters().underflows, 0);
+    let slots: Vec<_> = expected
+        .into_iter()
+        .map(|frame| frame.map(|sample| ((sample as i32) << 14) as u32))
+        .collect();
+    assert_eq!(render.dma.rendered, slots);
+}
+
 fn reference_pcm(path: &Path) -> Vec<u8> {
     let reference = Command::new("ffmpeg")
         .args(["-nostdin", "-v", "error", "-i"])

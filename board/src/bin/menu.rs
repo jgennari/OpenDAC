@@ -945,8 +945,9 @@ mod target {
             let mut phase = 0;
             while self.menu.tools.slot.native_busy() {
                 let t = &mut self.menu.tools;
-                t.slot
-                    .native_service(&t.ui, t.stop || self.loader_at_us.is_some());
+                self.menu.dirty |= t
+                    .slot
+                    .native_service(&mut t.ui, t.stop || self.loader_at_us.is_some());
                 if !t.slot.native_busy() {
                     break;
                 }

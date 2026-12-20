@@ -973,6 +973,26 @@ mod large_card {
         p.input_serviced(&mut ui, Event::Rotate(64), &mut || calls += 1);
         let pinned = calls;
         assert!(pinned >= 32);
+        #[cfg(feature = "audio-engine")]
+        {
+            // The fake disk uses a unit error for a sector that is pending.
+            // A deferral must leave the catalog cursor and playback queue usable.
+            let before = p.progress();
+            removed.set(true);
+            assert_eq!(
+                p.poll_browse_with(
+                    &mut volume,
+                    &mut ui,
+                    &mut [0; 512],
+                    &mut || calls += 1,
+                    |error| matches!(error, echolab_board::fat::Error::Device(())),
+                ),
+                Err(echolab_board::fat::Error::Device(()))
+            );
+            removed.set(false);
+            assert_eq!(p.progress(), before);
+            assert_eq!(ui.music_playing_index(), Some(3));
+        }
         for _ in 0..1000 {
             let before = reads.get();
             p.poll_browse(&mut volume, &mut ui, &mut [0; 512], &mut || calls += 1);

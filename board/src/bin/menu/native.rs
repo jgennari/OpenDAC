@@ -112,7 +112,7 @@ pub struct Player {
     render: Option<Render>,
     source: Option<source::Source>,
     #[cfg(feature = "audio-engine")]
-    wav: Option<PcmSource>,
+    wav: Option<(PcmSource, &'static mut [u8; 512])>,
     #[cfg(feature = "audio-engine")]
     generation: u32,
     #[cfg(feature = "audio-engine")]
@@ -381,7 +381,11 @@ impl Player {
                 ));
             }
             #[cfg(feature = "audio-engine")]
-            TrackPlan::Wav(range) => self.wav = Some(PcmSource::new(range, self.generation)),
+            TrackPlan::Wav(range) => {
+                // WAV owns this part of the unused compressed read-ahead arena.
+                let stage = unsafe { (&mut (*arena).input)[..512].first_chunk_mut().unwrap() };
+                self.wav = Some((PcmSource::new(range, self.generation), stage));
+            }
         }
         self.output = Some(Output::new(format, digital_only));
         if let Err(error) = self.output.as_mut().unwrap().prepare() {
@@ -437,7 +441,6 @@ impl Player {
     #[cfg(feature = "audio-engine")]
     pub(super) fn wav_input(
         &mut self,
-        stage: &mut [u8; 512],
         read: impl FnOnce(u64, &mut [u8]) -> Result<Option<usize>, ()>,
     ) -> bool {
         if self.stopping || self.wav_eof {
@@ -445,7 +448,8 @@ impl Player {
         }
         let generation = self.generation;
         let render = self.render.as_mut().unwrap();
-        let result = self.wav.as_mut().unwrap().poll(
+        let (source, stage) = self.wav.as_mut().unwrap();
+        let result = source.poll(
             stage,
             |offset, dst| {
                 self.stats[11] = self.stats[11].saturating_add(1);
@@ -466,6 +470,13 @@ impl Player {
                 false
             }
         }
+    }
+
+    #[cfg(feature = "audio-engine")]
+    pub(super) fn can_browse(&self, paused: bool) -> bool {
+        self.stats[0] == PLAYING
+            && !self.stopping
+            && (paused || self.render.as_ref().is_some_and(Render::browse_reserve))
     }
 
     pub fn service(&mut self, stop: bool, paused: bool, volume: u8) {
@@ -584,7 +595,7 @@ impl Player {
         volume: u8,
     ) -> Result<(), u8> {
         #[cfg(feature = "audio-engine")]
-        if let Some(source) = self.wav.as_mut() {
+        if let Some((source, _)) = self.wav.as_mut() {
             if self.stopping {
                 source.stop();
                 self.stats[0] = CLOSING;

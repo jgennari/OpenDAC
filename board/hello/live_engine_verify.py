@@ -20,7 +20,10 @@ from live_native_verify import (
     CAL_BIT, CAL_GATE, CAL_RESET, DIGITAL, DMA_ENABLE, GRF_INTER, IDLE_CLOCKS,
     INITIAL_GRF_INTER, ROTATE, NativeBoard, linked_mirror, replay, status, stream_info, synthesize,
 )
-from live_sd_verify import CTRL, PWREN, SD, WAV_LBA, SdRegisters
+from live_sd_verify import (
+    BLKSIZ, BYTCNT, CMDARG, CMD_DONE, CTRL, DTO, PWREN, READ_SINGLE, RX_REQUEST, SD, WAV_LBA,
+    SdRegisters,
+)
 from live_sd_verify import open_sd_folders, wait_frame, wait_player_home
 from live_verify import IMAGE, Live, PAGE, PLAYER_PROFILE, TOP, check, load_image
 from live_wav_verify import BACK, DAC_ID, PLAY, RATE as WAV_RATE, WAV_FRAMES, wav_fixture
@@ -45,6 +48,23 @@ class EngineSd(SdRegisters):
         self.disk = startup.disk
         self.regs.update(startup.regs)
 
+    def command(self, value):
+        # Native source reads switch from /2 to a 24 MHz divider bypass.
+        if value != READ_SINGLE or self.clock_updates[-1:] != [(1, 0)]:
+            return super().command(value)
+        check(self.clock_updates[-3:] == [(0, 1), (0, 0), (1, 0)]
+              and self.card_clock_hz() == 24_000_000 and self.regs.get(PWREN) == 1,
+              "invalid native SD clock transition")
+        check(not self.fifo and not self.raw and self.regs.get(BLKSIZ) == self.regs.get(BYTCNT) == 512,
+              "native CMD17 with pending state or invalid sector size")
+        lba = self.regs[CMDARG]
+        check(lba in self.disk, f"native CMD17 outside the fixture at LBA {lba}")
+        self.sectors.append(lba)
+        self.fifo.extend(struct.unpack("<128I", self.disk[lba]))
+        self.response = (0x900, 0, 0, 0)
+        self.commands.append(value & 63)
+        self.raw |= CMD_DONE | DTO | RX_REQUEST
+
     def write(self, address, value):
         super().write(address, value)
         if address == CTRL:
@@ -68,7 +88,7 @@ class EngineBoard(NativeBoard):
         # the next IT instruction so execution resumes with architectural
         # state. Identify the linked sequence by its opcodes and PMU literal.
         code = image[0]
-        for match in re.finditer(rb"\x01\xbf.\x48\x01\x68\x0a\x91\x40\x68\x04\xbf",
+        for match in re.finditer(rb"\x01\xbf.\x48\x01\x68.\x91\x40\x68\x04\xbf",
                                  code, re.DOTALL):
             load = match.start() + 2
             literal = ((load + 4) & ~3) + code[load] * 4
@@ -213,7 +233,7 @@ def main():
             elif case == "mp3":
                 board = AdmissionBoard(image, mirror, wav=False)
                 verify_dma_refusal(board, browse(board, "PULSE", "MP3"),
-                                   rate=MP3_RATE, frames=0, launches=1)
+                                   rate=MP3_RATE, frames=27_342, launches=1)
 
 
 if __name__ == "__main__":

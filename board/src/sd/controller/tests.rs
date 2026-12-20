@@ -431,6 +431,35 @@ fn native_stop_retires_a_pending_cmd17_before_gating_the_clock() {
     );
 }
 
+#[cfg(feature = "audio-engine")]
+#[test]
+fn canceled_browse_read_drains_before_the_source_reads_a_different_sector() {
+    use crate::sd::{StreamingCard, StreamingError};
+
+    let mut card = StreamingCard::new(ready(128, 0));
+    card.enable_streaming();
+    let mut sector = [0xaa; 512];
+    assert_eq!(
+        card.read_sector(5, &mut sector),
+        Err(StreamingError::Pending)
+    );
+    assert_eq!(card.pending_lba(), Some(5));
+    loop {
+        match card.retire_read() {
+            Err(StreamingError::Pending) => assert_eq!(card.pending_lba(), Some(5)),
+            result => {
+                assert_eq!(result, Ok(()));
+                break;
+            }
+        }
+    }
+    assert_eq!(card.pending_lba(), None);
+    assert_eq!(sector, [0xaa; 512]);
+    while card.read_sector(6, &mut sector) == Err(StreamingError::Pending) {}
+    assert_eq!(card.pending_lba(), None);
+    assert_ne!(sector, [0xaa; 512]);
+}
+
 #[test]
 fn native_retirement_cannot_accept_a_lost_reset_or_gate_write() {
     for lose_reset in [false, true] {

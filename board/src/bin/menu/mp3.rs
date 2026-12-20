@@ -3,19 +3,15 @@
 #[cfg(feature = "audio-engine")]
 use super::{FileCursor, Volume};
 #[cfg(feature = "audio-engine")]
-use echolab_board::decode_core::{
-    Fault,
-    hardware::CompressedPlan,
-    mp3::{HeaderProbe, OutputPolicy},
-};
+use echolab_board::decode_core::{hardware::CompressedPlan, mp3::OutputPolicy};
 #[cfg(feature = "audio-engine")]
 use echolab_board::fat::FileStep;
 #[cfg(feature = "audio-engine")]
-use echolab_board::mp3::audio_start;
+use echolab_board::mp3::{DURATION_PREFIX, audio_start, playback_duration};
 
 #[cfg(feature = "audio-engine")]
 pub(super) struct Admission {
-    probe: HeaderProbe,
+    filled: usize,
     offset: u32,
 }
 
@@ -23,38 +19,41 @@ pub(super) struct Admission {
 impl Admission {
     pub(super) fn new(prefix: &[u8], size: u32) -> Option<Self> {
         let offset = audio_start(prefix, size)?;
-        Some(Self {
-            probe: HeaderProbe::new(offset, size),
-            offset,
-        })
+        Some(Self { filled: 0, offset })
     }
 
     pub(super) fn poll(
         &mut self,
         volume: &mut Volume,
         file: &mut FileCursor,
-    ) -> Result<Option<CompressedPlan>, ()> {
-        let Some(rate) = self
-            .probe
-            .poll(
-                |offset, dst| match volume.poll_file(file, offset.into(), dst) {
-                    Ok(FileStep::Read(0)) => Err(Fault::Decode),
-                    Ok(FileStep::Read(count)) => Ok(count),
-                    Ok(FileStep::Pending) => Ok(0),
-                    Err(_) => Err(Fault::Source),
-                },
+        stage: &mut [u8; 512],
+    ) -> Result<Option<(CompressedPlan, u32)>, ()> {
+        let size = file.byte_len() as u32;
+        let left = size - self.offset;
+        let want = (left as usize).min(DURATION_PREFIX);
+        let n = match volume
+            .poll_file(
+                file,
+                u64::from(self.offset) + self.filled as u64,
+                &mut stage[self.filled..want],
             )
             .map_err(|_| ())?
-        else {
-            return Ok(None);
+        {
+            FileStep::Pending => return Ok(None),
+            FileStep::Read(0) => return Err(()),
+            FileStep::Read(n) => n,
         };
+        self.filled += n;
+        if self.filled < want {
+            return Ok(None);
+        }
+        let (rate, frames) = playback_duration(&stage[..want], left).ok_or(())?;
         let policy = match rate {
             44_100 | 48_000 => OutputPolicy::Native,
             _ => OutputPolicy::Convert48k,
         };
-        CompressedPlan::mp3(self.offset, file.byte_len() as u32, rate, policy)
-            .map(Some)
-            .map_err(|_| ())
+        let plan = CompressedPlan::mp3(self.offset, size, rate, policy).map_err(|_| ())?;
+        Ok(Some((plan, frames)))
     }
 }
 
