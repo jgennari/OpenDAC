@@ -26,7 +26,7 @@ from live_native_verify import (
     CAL_BIT, CAL_CLOCKS, CAL_RESET, DIGITAL, GRF_INTER, HIGH, HIGH_SIZE, IDLE_CLOCKS,
     INITIAL_GRF_INTER, Cal, linked_mirror, status, synthesize,
 )
-from live_sd_verify import DTO, FAT_LBA, READ_SINGLE, RX_REQUEST, fixture, wait_frame
+from live_sd_verify import DTO, FAT_LBA, READ_SINGLE, RX_REQUEST, fixture, library_rows, wait_frame
 from live_verify import CURRENT, IMAGE, PAGE, PLAYER_PROFILE, TOP, check, load_image
 from live_wav_verify import BACK, PLAY
 
@@ -747,7 +747,7 @@ def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False,
           and not board.fifo and not board.queue, f"TX route or FIFO not restored: {restored!r}")
     if sent_back:
         wait_frame(live, f"{name}.FLAC after Back",
-                   lambda frame: frame.library(name.upper()) and frame.text(2, 25, "FLAC"))
+                   lambda frame: library_rows(frame, (name.upper(),)))
     check(not board.sd.fifo and not board.sd.raw and not getattr(board.sd, "pending", ())
           and not board.reset_writes, "cleanup left SD data pending or requested a reset")
     if codec_irq:

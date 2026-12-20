@@ -22,6 +22,21 @@ fn read(path: &str) -> Vec<u8> {
     std::fs::read(root().join(path)).unwrap_or_else(|error| panic!("read {path}: {error}"))
 }
 
+fn player_image() -> Vec<u8> {
+    read(
+        &std::env::var("NANO_RX")
+            .unwrap_or_else(|_| "target/live-player-verify/thumbv7m-none-eabi/release/menu".into()),
+    )
+}
+
+fn list_frame(directory: Directory, index: usize, rows: [&str; 4]) -> Framebuffer {
+    let mut ui = Ui::standalone();
+    ui.set_music_directory(directory, true, index, 1);
+    let mut expected = Framebuffer::default();
+    ui.render_music_rows_serviced(&mut expected, rows, || {});
+    expected
+}
+
 fn wave() -> Vec<u8> {
     // The channels have opposite polarity, with the left channel twice as loud.
     // Both polarities repeat throughout the track, including after a restart.
@@ -116,24 +131,20 @@ fn screens() -> Screens {
         folders: 1,
         tracks: 0,
     });
-    ui.set_music_directory(
+    let album = list_frame(
         Directory::Loaded {
             folders: 1,
             tracks: 0,
         },
-        false,
         0,
-        1,
+        ["ALBUM", "", "", ""],
     );
-    let album = render(&ui, "ALBUM");
     let directory = Directory::Loaded {
         folders: 0,
         tracks: 3,
     };
-    let tracks = std::array::from_fn(|i| {
-        ui.set_music_directory(directory, true, i, 2);
-        render(&ui, TRACKS[i])
-    });
+    let tracks =
+        std::array::from_fn(|i| list_frame(directory, i, ["A-FLAC", "B-WAVE", "C-MP3", ""]));
     let playing = std::array::from_fn(|i| {
         ui.set_music_directory(directory, true, i, 2);
         ui.input(Event::Play);
@@ -178,6 +189,18 @@ fn exact(nano: &Nano, expected: &Framebuffer) -> bool {
     matches_screen(nano, expected, 0..32, 128)
 }
 
+fn await_screen(nano: &mut Nano, expected: &Framebuffer, phase: &str) {
+    // Folder scans publish each discovered entry before the page is complete.
+    for _ in 0..40 {
+        if exact(nano, expected) {
+            return;
+        }
+        step(nano, phase);
+    }
+    show_frame(nano);
+    panic!("{phase}: OLED did not show the expected page");
+}
+
 fn open_album(nano: &mut Nano, refs: &Screens) {
     settle(nano, Event::Select, "open Player");
     assert!(
@@ -188,14 +211,11 @@ fn open_album(nano: &mut Nano, refs: &Screens) {
     settle(nano, Event::Select, "open SD card");
     assert!(exact(nano, &refs.album), "SD root did not list ALBUM");
     settle(nano, Event::Select, "open ALBUM");
-    assert!(
-        exact(nano, &refs.tracks[0]),
-        "ALBUM did not select its FLAC"
-    );
+    await_screen(nano, &refs.tracks[0], "load full ALBUM page");
 }
 
 fn boot(refs: &Screens) -> Nano {
-    let image = read("target/live-player-verify/thumbv7m-none-eabi/release/menu");
+    let image = player_image();
     let mut nano = Nano::load(&image).expect("load linked menu152-player ELF");
     mount(&mut nano, album());
     for _ in 0..16 {
@@ -422,10 +442,7 @@ fn eject_during_play_and_reinsert() {
         "reinserted SD card did not list ALBUM"
     );
     settle(&mut nano, Event::Select, "open reinserted ALBUM");
-    assert!(
-        exact(&nano, &refs.tracks[0]),
-        "reinserted ALBUM did not select its FLAC"
-    );
+    await_screen(&mut nano, &refs.tracks[0], "reload full ALBUM page");
     settle(
         &mut nano,
         Event::Rotate(1),
@@ -495,7 +512,7 @@ fn pause_resumes_before_timed_stop() {
 #[ignore = "requires the existing linked menu152-player ELF and a release build"]
 fn browse_full_catalog_during_playback() {
     use Event::{Back, Play, Rotate, Select};
-    let image = read("target/live-player-verify/thumbv7m-none-eabi/release/menu");
+    let image = player_image();
     let mut nano = Nano::load(&image).unwrap();
     // Sorted, distinct tags force the compact index to compare every pair.
     // Only the first song needs to outlast the navigation sequence.
@@ -520,19 +537,15 @@ fn browse_full_catalog_during_playback() {
     for event in [Select, Rotate(1), Select] {
         settle(&mut nano, event, "Files");
     }
-    let mut ui = Ui::nano();
-    ui.enable_music();
-    ui.input(Select);
-    let mut expect_row = |nano: &Nano, name: &str, folders, tracks, at| {
-        let mut expected = Framebuffer::default();
-        ui.set_music_directory(Directory::Loaded { folders, tracks }, false, at, 1);
-        ui.render_music_serviced(&mut expected, name, || {});
-        if !label(nano, &expected) {
+    let expect_page = |nano: &Nano, rows, folders, tracks, at| {
+        let expected = list_frame(Directory::Loaded { folders, tracks }, at, rows);
+        if !exact(nano, &expected) {
             show_frame(nano);
-            panic!("expected {name}");
+            panic!("expected rows {rows:?} at index {at}");
         }
     };
-    expect_row(&nano, "SONG00", 0, 32, 0);
+    let files = ["SONG00", "SONG01", "SONG02", "SONG03"];
+    expect_page(&nano, files, 0, 32, 0);
     nano.input(Play);
     assert!((0..30).any(|_| signal(&step(&mut nano, "Play")) > 100));
     for _ in 0..5 {
@@ -554,51 +567,63 @@ fn browse_full_catalog_during_playback() {
     for event in [Select, Back, Rotate(1), Select] {
         browse(&mut nano, event);
     }
-    expect_row(&nano, "Artist00", 32, 0, 0);
+    expect_page(
+        &nano,
+        ["Artist00", "Artist01", "Artist02", "Artist03"],
+        32,
+        0,
+        0,
+    );
     browse(&mut nano, Rotate(31));
-    expect_row(&nano, "Artist31", 32, 0, 31);
+    expect_page(
+        &nano,
+        ["Artist28", "Artist29", "Artist30", "Artist31"],
+        32,
+        0,
+        31,
+    );
     for event in [Back, Rotate(1), Select] {
         browse(&mut nano, event);
     }
-    expect_row(&nano, "Unknown Album", 32, 0, 0);
+    expect_page(&nano, ["Unknown Album"; 4], 32, 0, 0);
     for event in [Back, Rotate(-2), Select] {
         browse(&mut nano, event);
     }
-    expect_row(&nano, "SONG00", 0, 32, 0);
+    expect_page(&nano, files, 0, 32, 0);
 }
 
 #[test]
 #[ignore = "requires the existing linked menu152-player ELF and a release build"]
 fn browse_large_card() {
     use Event::{Rotate, Select};
-    let image =
-        read(&std::env::var("NANO_RX").unwrap_or_else(|_| {
-            "target/live-player-verify/thumbv7m-none-eabi/release/menu".into()
-        }));
-    let mut ui = Ui::nano();
-    ui.enable_music();
-    ui.input(Select);
-    let mut row = |nano: &mut Nano, i: usize| {
-        let mut expected = Framebuffer::default();
-        ui.set_music_directory(
+    let image = player_image();
+    let row = |nano: &mut Nano, i: usize| {
+        let labels: [String; 4] = std::array::from_fn(|row| {
+            let row = i / 4 * 4 + row;
+            if row < 805 {
+                format!("W{row:04}")
+            } else {
+                String::new()
+            }
+        });
+        // Both published window sizes (eight folder entries or 32 catalog
+        // entries) align to the four-row OLED page.
+        let expected = list_frame(
             Directory::Loaded {
                 folders: 0,
-                tracks: 8,
+                tracks: 805,
             },
-            false,
-            0,
-            1,
+            i,
+            labels.each_ref().map(String::as_str),
         );
-        let name = format!("W{i:04}");
-        ui.render_music_serviced(&mut expected, &name, || {});
         for _ in 0..40 {
             step(nano, "waiting for page");
-            if label(nano, &expected) {
+            if exact(nano, &expected) {
                 return;
             }
         }
         show_frame(nano);
-        panic!("missing {name}");
+        panic!("missing page {labels:?} with W{i:04} selected");
     };
     for files in [true, false] {
         let mut nano = Nano::load(&image).unwrap();
@@ -612,6 +637,12 @@ fn browse_large_card() {
         settle(&mut nano, Select, "Player");
         settle(&mut nano, if files { Rotate(1) } else { Select }, "source");
         settle(&mut nano, Select, "open");
+        row(&mut nano, 0);
+        settle(&mut nano, Rotate(3), "last row on first display page");
+        row(&mut nano, 3);
+        settle(&mut nano, Rotate(1), "first row on second display page");
+        row(&mut nano, 4);
+        settle(&mut nano, Rotate(-4), "return to first display page");
         row(&mut nano, 0);
         if files {
             for i in 1..=25 {
@@ -635,10 +666,7 @@ fn browse_large_card() {
 #[ignore = "requires the linked menu152-player ELF"]
 fn rocker_moves_one_folder_per_tap_across_pages() {
     use Event::{Back, Next, Previous, Select};
-    let image =
-        read(&std::env::var("NANO_RX").unwrap_or_else(|_| {
-            "target/live-player-verify/thumbv7m-none-eabi/release/menu".into()
-        }));
+    let image = player_image();
     let mut nano = Nano::load(&image).unwrap();
     // Insertion order matches the reported SD directory, including the
     // Josiah/Maggie boundary between the eight-entry page and the partial page.
@@ -668,44 +696,148 @@ fn rocker_moves_one_folder_per_tap_across_pages() {
         settle(&mut nano, Select, phase);
     }
 
-    let expect_folder = |nano: &mut Nano, name: &str| {
-        let mut ui = Ui::standalone();
-        ui.set_music_directory(
+    let expect_folder = |nano: &mut Nano, names: &[&str], at: usize| {
+        let base = at / 4 * 4;
+        let rows = std::array::from_fn(|i| names.get(base + i).copied().unwrap_or(""));
+        let expected = list_frame(
             Directory::Loaded {
-                folders: 1,
+                folders: names.len() as u16,
                 tracks: 0,
             },
-            true,
-            0,
-            1,
+            at,
+            rows,
         );
-        let mut expected = Framebuffer::default();
-        ui.render_music_serviced(&mut expected, name, || {});
         for _ in 0..40 {
-            if label(nano, &expected) {
+            if exact(nano, &expected) {
                 return;
             }
             step(nano, "waiting for folder highlight");
         }
         show_frame(nano);
-        panic!("expected folder {name}");
+        panic!("expected {rows:?} with {} selected", names[at]);
     };
 
-    expect_folder(&mut nano, artists[0]);
-    for artist in &artists[1..] {
+    expect_folder(&mut nano, &artists, 0);
+    for at in 1..artists.len() {
         settle(&mut nano, Next, "Next folder");
-        expect_folder(&mut nano, artist);
+        expect_folder(&mut nano, &artists, at);
     }
     settle(&mut nano, Next, "Next at last folder");
-    expect_folder(&mut nano, artists.last().unwrap());
+    expect_folder(&mut nano, &artists, artists.len() - 1);
 
-    for artist in artists[..artists.len() - 1].iter().rev() {
+    for at in (0..artists.len() - 1).rev() {
         settle(&mut nano, Previous, "Previous folder");
-        expect_folder(&mut nano, artist);
+        expect_folder(&mut nano, &artists, at);
     }
     settle(&mut nano, Previous, "Previous at first folder");
-    expect_folder(&mut nano, artists[0]);
+    expect_folder(&mut nano, &artists, 0);
 
     settle(&mut nano, Back, "Hold wheel to leave the Music folder");
-    expect_folder(&mut nano, "Music");
+    expect_folder(&mut nano, &["Music"], 0);
+}
+
+#[test]
+#[ignore = "requires the linked player ELF and a release build"]
+fn library_cursor_and_selected_marquee() {
+    use Event::{Rotate, Select};
+    let mut nano = Nano::load(&player_image()).unwrap();
+    let long = "A LONG TITLE WITH EXTRA TEXT";
+    let rows = ["FOLDER", long, "B SHORT", ""];
+    let directory = Directory::Loaded {
+        folders: 1,
+        tracks: 2,
+    };
+    mount(
+        &mut nano,
+        vec![
+            ("FOLDER/CHILD.WAV".into(), wave_frames(256)),
+            (format!("{long}.WAV"), wave_frames(256)),
+            ("B SHORT.WAV".into(), wave_frames(256)),
+        ],
+    );
+    nano.run(16_000_000).unwrap();
+    for phase in ["Player", "Folders", "SD Card"] {
+        settle(&mut nano, Select, phase);
+    }
+    let first = list_frame(directory, 0, rows);
+    await_screen(&mut nano, &first, "load folder followed by two file rows");
+    let original = *nano.frame();
+    assert!(original[..5].iter().any(|&column| column != 0));
+    assert!(original[128..133].iter().all(|&column| column == 0));
+    assert!(original[256..261].iter().all(|&column| column == 0));
+    assert_ne!(
+        &original[6..13],
+        &original[134..141],
+        "folder and file icons"
+    );
+    assert_eq!(
+        &original[134..141],
+        &original[262..269],
+        "matching file icons"
+    );
+    assert!(original[384..].iter().all(|&column| column == 0));
+
+    let selected = list_frame(directory, 1, rows);
+    settle(&mut nano, Rotate(1), "select long file");
+    assert!(exact(&nano, &selected));
+    let initial = *nano.frame();
+    // The cursor alone moves immediately. The other labels stay in place.
+    for row in 0..4 {
+        let base = row * 128;
+        assert_eq!(
+            &original[base + 5..base + 128],
+            &initial[base + 5..base + 128]
+        );
+    }
+    assert!(initial[..5].iter().all(|&column| column == 0));
+    assert!(initial[128..133].iter().any(|&column| column != 0));
+    for _ in 0..10 {
+        step(&mut nano, "marquee initial dwell");
+        assert_eq!(*nano.frame(), initial);
+    }
+    let mut changed = false;
+    for _ in 0..54 {
+        step(&mut nano, "marquee advance");
+        let frame = nano.frame();
+        assert_eq!(
+            &frame[..143],
+            &initial[..143],
+            "folder row, cursor or icon moved"
+        );
+        assert_eq!(&frame[256..], &initial[256..], "unselected row moved");
+        if frame[143..256] != initial[143..256] {
+            changed = true;
+            break;
+        }
+    }
+    assert!(changed, "the selected long label never scrolled");
+
+    settle(&mut nano, Rotate(1), "select short file");
+    let short = list_frame(directory, 2, rows);
+    assert!(exact(&nano, &short), "unselected long label did not reset");
+    let still = *nano.frame();
+    for _ in 0..32 {
+        step(&mut nano, "short label idle");
+        assert_eq!(*nano.frame(), still);
+    }
+    settle(&mut nano, Rotate(-1), "reselect long file");
+    assert!(
+        exact(&nano, &selected),
+        "selected long label did not restart at its beginning"
+    );
+
+    let mut moved = false;
+    let repeated = (0..180).any(|_| {
+        step(&mut nano, "marquee repeat");
+        let at_start = *nano.frame() == initial;
+        if !at_start {
+            moved = true;
+        }
+        moved && at_start
+    });
+    assert!(repeated, "the marquee did not return to the beginning");
+    for _ in 0..12 {
+        step(&mut nano, "marquee repeat dwell");
+        assert_eq!(*nano.frame(), initial);
+    }
 }

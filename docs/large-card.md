@@ -2,7 +2,7 @@
 
 ## Browsing on Nano
 
-The integrated player streams the FAT32 directory tree read-only. In Folders, one wheel detent or one Previous/Next tap moves one entry, including across an eight-entry page boundary. Forward movement retains the directory cursor. Returning to a previous page can reread earlier entries. The existing eight-level nesting and 65,536 FAT directory-slot limits still apply.
+The integrated player streams the FAT32 directory tree read-only. In Folders, one wheel detent or one Previous/Next tap moves one entry, including across an eight-entry load boundary. Forward movement retains the directory cursor. Returning to a previous page can reread earlier entries. The existing eight-level nesting and 65,536 FAT directory-slot limits still apply. The v0.2.2 display shows each loaded page in groups of up to four rows. [Library navigation](music.md#library-navigation)
 
 Files, Artists and Albums load one window of up to 32 records or 1,024 bytes of shared label text, whichever fills first. The first record that did not fit is retried when the user scrolls forward. Backward scrolling replays earlier windows. Sorting and grouping apply within each window, so the same artist or album may appear more than once. Scroll at the top level of the chosen view to reach more groups. The index reads only the first sector for tags. Missing fields still fall back to filenames and unknown groups.
 

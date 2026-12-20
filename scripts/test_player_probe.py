@@ -4,17 +4,20 @@ from collections import deque
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
+from pathlib import Path
 import struct
+import tempfile
 import unittest
 from unittest.mock import patch
 
-from phase5_test import BACK, PLAY, RIGHT, SELECT, Replay, library, library_tile, pixels, track
+from phase5_test import BACK, PLAY, RIGHT, SELECT, Replay, library, library_rows, library_tile, pixels, track
 from phase5_verify import Live, VerificationError
-from player_probe import FRAME_LIMIT, PLAY_SECONDS, TRACK_FRAMES, main, run
+from player_probe import FRAME_LIMIT, PLAY_SECONDS, TRACK_FRAMES, load_saved_screen, main, run
 from test_scope_removal import Clock
 
 
-FLAC = library("TEST TRACK", "FLAC")
+FILES_ROWS = (("OTHER FILE", "FILE"), ("TEST TRACK", "FILE"))
+FLAC = library_rows(1, *FILES_ROWS)
 NAVIGATION = [(SELECT, library_tile("FOLDERS", "NO CARD")), (RIGHT, library_tile("FILES")),
               (SELECT, FLAC)]
 STEPS = NAVIGATION + [(PLAY, track("NOW PLAYING", "TEST TRACK")), (BACK, FLAC)]
@@ -115,6 +118,7 @@ class PlayerProbeTest(unittest.TestCase):
             (None, [], {"flags": 0}, 0, "Live audio"),
             (None, [], {"dac": b"\0" * 3}, 0, "DAC"),
             (None, NAVIGATION[:2] + [(SELECT, wrong_pixel)], {}, 3, "exact saved FLAC"),
+            (None, NAVIGATION[:2] + [(SELECT, library_rows(0, *FILES_ROWS))], {}, 3, "exact saved FLAC"),
             (None, NAVIGATION, {"baseline": pcm(0, codec=35)}, 3, "codec=35"),
         ):
             with self.subTest(home=home is not None, error=error):
@@ -124,6 +128,22 @@ class PlayerProbeTest(unittest.TestCase):
                 with self.assertRaisesRegex(VerificationError, error):
                     self.check()
                 self.assertEqual(replay.inputs, count)
+
+    def test_saved_screen_accepts_legacy_and_headerless_captures(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "screen.bin"
+            for screen in (FLAC, library("TEST TRACK", "FLAC")):
+                path.write_bytes(screen)
+                self.assertEqual(load_saved_screen(path), screen)
+                steps = NAVIGATION[:2] + [(SELECT, screen), STEPS[-2], (BACK, screen)]
+                replay = self.probe([pcm(2000), pcm(FRAME_LIMIT)],
+                                    final=pcm(FRAME_LIMIT), steps=steps)
+                run(Live(replay), screen)
+                self.assertEqual(replay.inputs, 5)
+            for screen in (FLAC[:-1], library_rows(0, ("GROUP", "GROUP"))):
+                path.write_bytes(screen)
+                with self.assertRaisesRegex(VerificationError, "Invalid saved FLAC"):
+                    load_saved_screen(path)
 
     def test_unfinished_index_cannot_start_playback(self):
         replay = self.probe()
@@ -226,6 +246,13 @@ class PlayerProbeTest(unittest.TestCase):
         with self.assertRaisesRegex(VerificationError, "exact saved FLAC"):
             run(Live(replay), FLAC, selected_track=True)
         self.assertEqual(replay.inputs, 0)
+
+    def test_wrong_cursor_after_back_blocks_next_cycle(self):
+        steps = STEPS[:-1] + [(BACK, library_rows(0, *FILES_ROWS))]
+        replay = self.probe([pcm(100), pcm(FRAME_LIMIT)], final=pcm(FRAME_LIMIT), steps=steps)
+        with self.assertRaisesRegex(VerificationError, "FLAC browser"):
+            run(Live(replay), FLAC, cycles=2)
+        self.assertEqual(replay.inputs, 5)
 
     def test_late_underrun_records_cleanup_and_final_diagnostics(self):
         replay = self.probe([pcm(85431), pcm(117227)], final=pcm(123260, codec=163, fifo=35))

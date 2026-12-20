@@ -72,21 +72,18 @@ impl Tools {
     }
 
     #[cfg(target_os = "none")]
+    #[inline(never)]
     pub fn advance_ms(&mut self, elapsed: u32) -> bool {
         let asleep = self.ui.asleep();
+        let step = self.ui.music_scroll_step();
         self.ui.tick(elapsed);
         asleep != self.ui.asleep()
+            || (step != self.ui.music_scroll_step() && self.slot.scrolls(&self.ui))
     }
 
     pub fn render(&self, frame: &mut Framebuffer) {
         #[cfg(target_os = "none")]
-        if self.ui.music_open() {
-            // The board always enables its standalone browser in Tools::default.
-            self.ui
-                .render_music_serviced(frame, self.slot.title(&self.ui), || {});
-        } else {
-            self.ui.render(frame);
-        }
+        self.slot.render(&self.ui, frame, &mut || {});
         #[cfg(not(target_os = "none"))]
         self.ui.render(frame);
         if let Some(signal) = self.pending {

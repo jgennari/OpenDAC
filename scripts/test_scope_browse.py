@@ -8,15 +8,15 @@ import struct
 import unittest
 from unittest.mock import patch
 
-from phase5_test import BACK, LEFT, NEXT, PLAY, SELECT, Replay, library, track
+from phase5_test import BACK, LEFT, NEXT, PLAY, SELECT, Replay, library_rows, track
 from phase5_verify import Live, VerificationError
 from scope_browse import BrowseCheck, SECOND_FRAMES, TRACK_FRAMES, main
 from test_scope_removal import Clock
 
 
-ROOT = library("ECHO01", "WAV")
-MUSIC = library("MUSIC", "GROUP")
-ARTISTS = library("GRACIE ABRAMS", "GROUP")
+ROOT_ROWS = (("MUSIC", "GROUP"), ("ECHO01", "FILE"), ("ECHO02", "FILE"))
+ROOT, MUSIC = (library_rows(index, *ROOT_ROWS) for index in (1, 0))
+ARTISTS = library_rows(0, ("GRACIE ABRAMS", "GROUP"))
 FIRST = track("NOW PLAYING", "ECHO01")
 SECOND = track("NOW PLAYING", "ECHO02")
 STEPS = [(PLAY, FIRST), (SELECT, ROOT), (LEFT, MUSIC), (SELECT, ARTISTS),
@@ -123,10 +123,10 @@ class BrowseTest(unittest.TestCase):
 
     def test_mirror_requires_music_then_an_artist_group_then_root_restore(self):
         for index, screen, error in [
-            (2, library("MUSIC", "WAV"), "highlight Music mirror"),
+            (2, library_rows(0, ("MUSIC", "FILE")), "highlight Music mirror"),
             (3, MUSIC, "open Music mirror"),
-            (3, library("OTHER", "GROUP"), "open Music mirror"),
-            (3, library("GRACIE ABRAMS", "WAV"), "open Music mirror"),
+            (3, library_rows(0, ("OTHER", "GROUP")), "open Music mirror"),
+            (3, library_rows(0, ("GRACIE ABRAMS", "FILE")), "open Music mirror"),
             (4, track("PAUSED", "ECHO01"), "reopen Now Playing mirror"),
             (7, ARTISTS, "Stop restored root ECHO01 highlight"),
         ]:
@@ -140,7 +140,7 @@ class BrowseTest(unittest.TestCase):
 
     def test_wrong_start_and_active_pcm_prevent_play(self):
         replay = BrowseReplay()
-        replay.screen = library("ECHO02", "WAV")
+        replay.screen = library_rows(2, *ROOT_ROWS)
         with self.assertRaisesRegex(VerificationError, "ECHO01 highlighted"):
             self.run_check(replay)
         self.assertEqual(replay.inputs, 0)

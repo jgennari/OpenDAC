@@ -39,7 +39,7 @@ cargo test --offline --locked --release -p echolab-sim --test nano_endurance -- 
 PYTHONPATH=scripts python3 -B -m unittest test_player_probe
 ```
 
-The [physical probe](../scripts/player_probe.py) accepts PCM1 shutdown 0 (confirmed) or 1 (timed) only after a successful digital Stop. Each cycle requires advancing frames, the expected input count and track, restored selection, empty queue, clear recovery bytes, no stream fault, DAC identity and continued audio readiness. A shutdown during active playback remains a failure. The optional `--require-pdn-done` makes a timed result fail the diagnostic. The probe defaults to one authorized short cycle. Use `--cycles 100` for the supervised endurance run and `--selected-track` if already on the exact saved Files row. A failure ends the run without a restart.
+The physical probe accepts PCM1 shutdown 0 (confirmed) or 1 (timed) only after a successful digital Stop. Each cycle requires advancing frames, the expected input count and track, restored selection, empty queue, clear recovery bytes, no stream fault, DAC identity and continued audio readiness. A shutdown during active playback remains a failure. The optional `--require-pdn-done` makes a timed result fail the diagnostic. The probe defaults to one short cycle with explicit `--allow-playback`. Use `--cycles 100` for the supervised endurance run and `--selected-track` if the fixture is already highlighted in Files. For the four-row Library, pass the matching reference with `--saved-screen PATH`. A failure ends the run without a restart. [Physical probe](../scripts/player_probe.py) · [Bench procedure](deploy.md#hw-100-integrated-player)
 
 ## Hardware evidence still needed
 

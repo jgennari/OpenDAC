@@ -2,6 +2,8 @@
 
 In v0.2.1, Previous and Next move the highlight by one entry in Music browse lists. In Folders, the same tap crosses the eight-entry FAT page boundary. Now Playing uses the rocker to skip tracks, and holding the wheel still goes Back.
 
+The v0.2.2 display groups four rows at a time and keeps one-entry navigation. OpenDAC Live mirrors the running firmware, so older builds may show only the selected label. [Library navigation](music.md#library-navigation)
+
 ## Reproduced behavior before v0.2.1
 
 The standalone Music browser advanced five rows per rocker tap and clamped at the edge of the loaded window. A further tap crossed the FAT page boundary. Four consecutive Next taps from Gracie reproduced the reported selections.
@@ -15,7 +17,7 @@ The standalone Music browser advanced five rows per rocker tap and clamped at th
 | Next | 1 / 3 | The Head and the Heart |
 | Next again | 1 / 3 | The Head and the Heart |
 
-From Head, Previous landed at absolute rows 8 → 7 → 2 → 0 (Maggie → Josiah → Hozier → Gracie). Three wheel detents from Gracie reached Mumford & Sons. Josiah ends the first window and Maggie starts the second. The OLED draws the selected entry, which explains why the intermediate entries appeared absent. [Saved FAT inventory](../target/sd-inventory/paths.json) · [Rendering](../src/ui/display.rs#L897)
+From Head, Previous landed at absolute rows 8 → 7 → 2 → 0 (Maggie → Josiah → Hozier → Gracie). Three wheel detents from Gracie reached Mumford & Sons. Josiah ends the first window and Maggie starts the second. That build drew only the selected entry, which explains why the intermediate entries appeared absent. [Saved FAT inventory](../target/sd-inventory/paths.json)
 
 ## Input paths
 
@@ -32,4 +34,4 @@ From Head, Previous landed at absolute rows 8 → 7 → 2 → 0 (Maggie → Josi
 
 The standalone library chooser already handles Previous/Next one row at a time. Home, Tools, settings and tone presets have their own mappings. Standalone Now Playing keeps track skip and wrap within the captured queue, with wheel rotation adjusting volume. The experimental native playback guard can suppress rocker commands while the native stream owns the queue on non-engine builds. Preserve that existing policy in this fix. The separate `library::Player` path has different edge rules. Live Music uses `Folders`. [Root and playback handlers](../src/ui/music.rs#L497) · [Menu rocker mapping](../src/ui/mod.rs#L277) · [Native playback guard](../board/src/bin/menu/media.rs#L378) · [Other Player](../board/src/library/player.rs#L908)
 
-The offline Live acceptance clients use wheel rotation for browse steps and use Previous/Next on Now Playing. Their event sequences still apply. The original FAT and virtual OLED traces are under `target/spikes/top-button-navigation/`. Physical rocker timing, WebHID runtime, and taps during an unfinished page load remain for device acceptance.
+The offline Live acceptance clients use wheel rotation for browse steps and Previous/Next on Now Playing. When reading the v0.2.2 list frame, use the row marked by `>` to identify the selection. The original FAT and virtual OLED traces are under `target/spikes/top-button-navigation/`. Physical rocker timing, WebHID runtime, and taps during an unfinished page load remain for device acceptance.

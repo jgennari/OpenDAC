@@ -22,7 +22,7 @@ from unicorn.arm_const import UC_ARM_REG_PC, UC_ARM_REG_SP, UC_ARM_REG_XPSR, UC_
 
 from live_dma_verify import CAL_CLOCKS, CAL_POWER, CAL_RESETS, CRU, DMAC1, I2S1
 from live_flac_verify import FLAC_ARENA, FLAC_ARENA_END, flac_fixture
-from live_sd_verify import MASKED_REGS, open_sd_folders, wait_frame, wait_player_home
+from live_sd_verify import MASKED_REGS, library_rows, open_sd_folders, wait_frame, wait_player_home
 from live_verify import IMAGE, PAGE, PLAYER_PROFILE, TOP, Live, check, load_image
 from live_wav_verify import BACK, DAC_ID, PLAY, WavBoard
 
@@ -387,7 +387,7 @@ def replay(image, path, scenario, mirror=None):
     wait_player_home(live, grouped=True)
     open_sd_folders(live)
     wait_frame(live, "PULSE.FLAC in Folders",
-               lambda frame: frame.library("PULSE") and frame.text(2, 25, "FLAC"))
+               lambda frame: library_rows(frame, ("PULSE",)))
 
     board.phase = "Play"
     board.native = True

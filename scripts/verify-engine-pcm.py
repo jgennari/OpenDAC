@@ -97,7 +97,7 @@ def replay_flac(image, mirror, thread_bounds=None):
           "CAL did not run and retire")
     verify_teardown(board, live)
     wait_frame(live, "PULSE.FLAC after EOF",
-               lambda frame: frame.library("PULSE") and frame.text(2, 25, "FLAC"))
+               lambda frame: frame.selected_library_row("PULSE", "FLAC", legacy=False))
     live.input(BACK)
     wait_frame(live, "SD Card source", lambda frame: frame.library_tile("SD CARD"))
     live.input(BACK)
@@ -105,7 +105,7 @@ def replay_flac(image, mirror, thread_bounds=None):
     live.input(b"\x01" + struct.pack("<i", 1))
     wait_frame(live, "Files", lambda frame: frame.library_tile("FILES"))
     live.input(SELECT)
-    wait_frame(live, "Vorbis title in Files", lambda frame: frame.library("STEREO PULSE"))
+    wait_frame(live, "Vorbis title in Files", lambda frame: frame.selected_library_row("STEREO PULSE", "FLAC", legacy=False))
     watermark = verify_stack_and_storage(board, live)
     print(f"FLAC16: {FRAMES} exact stereo DMA frames through EOF, NTV1 {result}, "
           f"{watermark}", flush=True)
@@ -132,7 +132,7 @@ def replay_wav_stop(image, mirror, thread_bounds=None):
     check(board.releases == board.retires == 0, "WAV started CAL")
     verify_teardown(board, live)
     revision = wait_frame(live, "TEST.WAV after Back",
-                          lambda frame: frame.library("TEST") and frame.text(2, 25, "WAV"))
+                          lambda frame: frame.selected_library_row("TEST", "WAV", legacy=False))
     live.diagnostics(False, revision, 5)
     watermark = verify_stack_and_storage(board, live)
     print(f"WAV Back: {frames}/{WAV_FRAMES} stereo DMA frames, NTV1 {result}, "

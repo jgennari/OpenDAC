@@ -52,7 +52,7 @@ fn stack_watermark(mut bottom: usize, top: usize) -> u32 {
     (top - bottom) as u32
 }
 
-use echolab::ui::{Directory, Event, Transport, Ui};
+use echolab::ui::{Directory, Event, Framebuffer, Transport, Ui};
 use echolab_board::{
     fat::{self, OwnedFat32},
     library::{Folders, Service},
@@ -306,6 +306,36 @@ const _: () = assert!(size_of::<Media>() + 32 <= MEDIA_LIMIT && align_of::<Media
 const _: () = assert!(PCM_STATE.is_multiple_of(align_of::<RefCell<Pcm>>()));
 #[cfg(feature = "live-native")]
 const _: () = assert!(MEDIA_LIMIT.is_multiple_of(align_of::<NativeCard>()));
+
+#[inline(never)]
+fn render_music(
+    ui: &Ui,
+    frame: &mut Framebuffer,
+    media: Option<(&Folders, &Queue)>,
+    service: &mut dyn FnMut(),
+) {
+    let rows = if let Some((player, queue)) = media {
+        if ui.music_now_playing() {
+            let mut rows = [""; 4];
+            if let Some(i) = ui.music_playing_index() {
+                rows[ui.music_index() & 3] = queue.title(player, i);
+            }
+            rows
+        } else {
+            if player.visible
+                && let Some(status) = player.status_row(ui)
+            {
+                ui.render_music_status_serviced(frame, status, service);
+                return;
+            }
+            player.row_labels(ui.music_index(), service)
+        }
+    } else {
+        [""; 4]
+    };
+    ui.render_music_rows_serviced(frame, rows, service);
+}
+
 #[derive(Default)]
 pub struct Slot {
     media: Option<&'static mut Media>,
@@ -359,21 +389,27 @@ impl Slot {
         ]
     }
 
-    pub fn title(&self, ui: &Ui) -> &str {
+    pub fn scrolls(&self, ui: &Ui) -> bool {
+        self.media.as_ref().is_some_and(|m| {
+            m.player.visible
+                && m.player.status_row(ui).is_none()
+                && ui.music_label_overflows(m.player.row_title(ui.music_index()))
+        })
+    }
+
+    pub fn render(&self, ui: &Ui, frame: &mut Framebuffer, service: &mut dyn FnMut()) {
+        if !ui.music_open() {
+            ui.render(frame);
+            return;
+        }
         #[cfg(feature = "live-player")]
         if self.stats[3] == 3 && ui.music_now_playing() && ui.transport() == Some(Transport::Failed)
         {
-            return "DECODE TOO SLOW";
+            ui.render_music_serviced(frame, "DECODE TOO SLOW", service);
+            return;
         }
-        self.media.as_ref().map_or("", |m| {
-            if ui.music_now_playing()
-                && let Some(i) = ui.music_playing_index()
-            {
-                m.queue.title(&m.player, i)
-            } else {
-                m.player.title(ui)
-            }
-        })
+        let media = self.media.as_ref().map(|m| (&m.player, &m.queue));
+        render_music(ui, frame, media, service);
     }
     pub fn input(&mut self, ui: &mut Ui, event: Event, now: u64) -> bool {
         if ui.music_open()
@@ -1435,17 +1471,12 @@ impl Slot {
             ui.render(frame);
             return;
         }
-        let title = if ui.music_now_playing()
-            && let Some(i) = ui.music_playing_index()
-        {
-            m.queue.title(&m.player, i)
-        } else {
-            m.player.title(ui)
-        };
         let stop = stop || native_stop(ui, m.player.request);
         let paused = ui.transport() == Some(Transport::Paused);
         let volume = ui.music_volume();
-        ui.render_music_serviced(frame, title, || m.native.service(stop, paused, volume));
+        render_music(ui, frame, Some((&m.player, &m.queue)), &mut || {
+            m.native.service(stop, paused, volume)
+        });
     }
 
     #[cfg(not(feature = "audio-engine"))]

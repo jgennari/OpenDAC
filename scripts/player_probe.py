@@ -54,10 +54,10 @@ class PlayerPcm(Pcm):
         require(not self.shutdown, f"Unexpected shutdown={self.shutdown} before Stop")
 
 
-def load_saved_screen():
-    pixels = SAVED_SCREEN.read_bytes()
-    require(len(pixels) == 512 and Frame(0, 0, pixels).text(2, 25, "FLAC"),
-            f"Invalid saved FLAC screen at {SAVED_SCREEN}")
+def load_saved_screen(path=SAVED_SCREEN):
+    pixels = path.read_bytes()
+    require(len(pixels) == 512 and Frame(0, 0, pixels).selected_library_row(kind="FLAC"),
+            f"Invalid saved FLAC screen at {path}")
     return pixels
 
 
@@ -189,7 +189,7 @@ def run(live, saved_screen, *, cycles=1, selected_track=False, strict=False):
 
 def play_selected(live, saved_screen, inputs, previous, strict):
     def saved_flac(frame):
-        return frame.pixels == saved_screen and frame.text(2, 25, "FLAC")
+        return frame.pixels == saved_screen and frame.selected_library_row(kind="FLAC")
 
     index = wait_index(live)
     selected = wait_screen(live, "exact saved FLAC screen", saved_flac, previous)
@@ -254,6 +254,9 @@ def main(argv=None):
     parser.add_argument("--cycles", type=int, default=1, help="1–100 short Play/Back cycles")
     parser.add_argument("--selected-track", action="store_true",
                         help="Start on the exact saved Files row instead of Home")
+    parser.add_argument("--saved-screen", type=Path, default=SAVED_SCREEN,
+                        help="Raw 512-byte Files mirror for the known FLAC fixture with its cursor "
+                             "selected. Supply a capture from the current firmware for headerless lists.")
     parser.add_argument("--require-pdn-done", action="store_true",
                         help="Strict diagnostic: fail even a clean timed Stop")
     args = parser.parse_args(argv)
@@ -263,7 +266,7 @@ def main(argv=None):
         parser.error("Live playback requires --allow-playback")
 
     try:
-        saved_screen = load_saved_screen()
+        saved_screen = load_saved_screen(args.saved_screen)
         with HidTransport() as transport:
             run(Live(transport), saved_screen, cycles=args.cycles,
                 selected_track=args.selected_track, strict=args.require_pdn_done)

@@ -50,7 +50,7 @@ def require(condition, message):
 
 
 def selected(frame):
-    return frame.library(TRACK) and frame.text(2, 25, "WAV")
+    return frame.selected_library_row(TRACK, "WAV")
 
 
 def no_card(frame):
@@ -146,17 +146,19 @@ class RemovalCheck:
                 return frame
             start = self.send("move to next Folders row", "rotate", 1)
             old = frame
+            cursor = old.library_cursor()
             frame = self.mirror("next Folders row",
-                                lambda f: self.folder_entry(f) and f.pixels != old.pixels,
-                                start, old.revision)
+                                lambda f: self.folder_entry(f) and (
+                                    f.pixels != old.pixels if cursor is None
+                                    else f.library_cursor() == (cursor + 1) % 4
+                                ), start, old.revision)
         require(selected(frame), "ECHO01.WAV is missing from the first Folders page")
         return frame
 
     @staticmethod
     def folder_entry(frame):
-        return frame.text(2, 0, "LIBRARY") and (
-            frame.text(2, 25, "GROUP") or frame.text(2, 25, "WAV")
-        )
+        return (frame.selected_library_row(kind="GROUP")
+                or frame.selected_library_row(kind="WAV"))
 
     def run(self):
         before = self.live.diagnostics()

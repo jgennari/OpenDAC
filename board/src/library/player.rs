@@ -210,8 +210,12 @@ impl Folder {
         } else {
             self.len
         };
-        self.entries.copy_within(index..self.len, index + 1);
-        self.aliases.copy_within(index..self.len, index + 1);
+        // The page has at most eight entries. Shifting one pair at a time
+        // keeps the small firmware from linking a general overlapping move.
+        for row in (index..self.len).rev() {
+            self.entries[row + 1] = self.entries[row];
+            self.aliases[row + 1] = self.aliases[row];
+        }
         self.entries[index] = Some(entry);
         self.aliases[index] = Name::new(entry.name);
         self.len += 1;

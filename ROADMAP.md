@@ -47,6 +47,12 @@ The starting point was experimental `live-native-full` at `5db519e` (f15, 152 Ki
 
 In the standalone Music browser, each Previous or Next top-button tap steps one row, including across FAT page boundaries. Now Playing keeps Previous and Next as track skips. The linked firmware prototype traversed all 12 fixture rows in both directions, clamped at the ends and returned to the parent on a wheel hold. This is the offline verification for the v0.2.1 fix. [Top-button navigation](docs/top-button-navigation.md)
 
+## v0.2.2 Library lists
+
+Show up to four rows at a time in the standalone Library. Keep one-entry rocker and wheel movement across display groups and loaded windows. Long selected labels scroll after a short delay. [Library navigation](docs/music.md#library-navigation)
+
+Linked firmware tests cover partial pages, scrolling, one-step navigation across folder pages, catalog browsing during playback and returning to Now Playing. Live verification reads the row marked by the cursor. Local builds left 988 bytes free in the 64 KiB menu, 11,240 bytes in Virtual Nano's player and 232 bytes in the hardware IRQ player before their respective proof pages. The release distributes the desktop and web Virtual Nano builds. Physical controls and display timing still need a device retest. [Release checks](docs/releases.md)
+
 ## v0.3.0 dual-core Virtual Nano (planned)
 
 Ship the same `audio-engine-output-irq` RX bytes for desktop Virtual Nano and OpenDAC.io, using the shared Rust simulator in native and WebAssembly builds. The binary must run its own Core A player and Core B decoders against virtual SD and produce audible host playback. The spike confirmed binary identity and reproduced the silent playback failure, then ran the guest through CAL readiness in an isolated prototype. [Dual-core engineering spike](docs/virtual-nano-dual-core.md)

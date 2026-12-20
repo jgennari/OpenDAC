@@ -8,17 +8,18 @@ import struct
 import unittest
 from unittest.mock import patch
 
-from phase5_test import BACK, PLAY, RIGHT, SELECT, Replay, library, library_tile, track
+from phase5_test import BACK, PLAY, RIGHT, SELECT, Replay, library_rows, library_tile, track
 from phase5_verify import Live, VerificationError
 from scope_removal import CARD_DETECT, TRACK_FRAMES, RemovalCheck
 
 
-SELECTED = library("ECHO01", "WAV")
+ROOT_ROWS = (("MUSIC", "GROUP"), ("ECHO01", "FILE"), ("ECHO02", "FILE"))
+SELECTED = library_rows(1, *ROOT_ROWS)
 PLAYING = track("NOW PLAYING", "ECHO01")
 ABSENT = library_tile("FOLDERS", "NO CARD")
 READY = library_tile("FOLDERS")
 SOURCE = library_tile("SD CARD")
-FOLDER = library("MUSIC", "GROUP")
+FOLDER = library_rows(0, *ROOT_ROWS)
 
 
 def pcm(frames, media=0, shutdown=0, codec=0, fifo=0):
@@ -173,10 +174,18 @@ class ScopeRemovalTest(unittest.TestCase):
 
     def test_requires_fixture_before_input(self):
         replay = RemovalReplay()
-        replay.screen = library("ECHO02", "WAV")
+        replay.screen = library_rows(2, *ROOT_ROWS)
         with self.assertRaisesRegex(VerificationError, "waiting for ECHO01 highlighted"):
             self.run_check(replay)
         self.assertEqual(replay.inputs, 0)
+
+    def test_remount_waits_for_cursor_to_move_after_redraw(self):
+        replay = RemovalReplay()
+        same_cursor = library_rows(0, ("USIC", "GROUP"), *ROOT_ROWS[1:])
+        replay.steps[4] = (RIGHT, same_cursor)
+        with self.assertRaisesRegex(VerificationError, "next Folders row"):
+            self.run_check(replay)
+        self.assertEqual(replay.inputs, 5)
 
 
 if __name__ == "__main__":

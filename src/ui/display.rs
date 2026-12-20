@@ -319,9 +319,9 @@ impl Framebuffer {
     ) -> usize {
         for &character in label {
             if character != b' ' {
-                for (row, bits) in glyph(character).into_iter().enumerate() {
-                    for column in 0..5 {
-                        if bits & (0x10 >> column) != 0 {
+                for (column, bits) in glyph(character).into_iter().enumerate() {
+                    for row in 0..7 {
+                        if bits & (1 << row) != 0 {
                             self.fill(x + column * scale, y + row * scale, scale, scale, lit);
                         }
                     }
@@ -683,12 +683,12 @@ fn dots(frame: &mut Framebuffer, count: usize, selected: usize, x: usize, y: usi
 }
 
 pub(super) fn music(frame: &mut Framebuffer, ui: &Ui, name: &str) {
-    frame.bytes.fill(0);
-    let m = &ui.music;
-    if let Some(browser) = &m.standalone {
-        standalone_music(frame, ui, browser, name, &mut || {});
+    if ui.music.standalone.is_some() {
+        ui.render_music_serviced(frame, name, || {});
         return;
     }
+    frame.bytes.fill(0);
+    let m = &ui.music;
     let title: &[u8] = match m.now {
         None => b"LIBRARY",
         Some(Transport::Ready) => b"READY",
@@ -767,6 +767,18 @@ impl Ui {
         &self,
         frame: &mut Framebuffer,
         name: &str,
+        service: impl FnMut(),
+    ) {
+        let mut rows = [""; 4];
+        rows[self.music_index() % 4] = name;
+        self.render_music_rows_serviced(frame, rows, service);
+    }
+
+    /// Draw one aligned page of names, or the selected name on Now Playing.
+    pub fn render_music_rows_serviced(
+        &self,
+        frame: &mut Framebuffer,
+        rows: [&str; 4],
         mut service: impl FnMut(),
     ) {
         frame.bytes.fill(0);
@@ -774,8 +786,33 @@ impl Ui {
         if !self.asleep
             && let Some(browser) = &self.music.standalone
         {
-            standalone_music(frame, self, browser, name, &mut service);
+            standalone_music(frame, self, browser, rows, &mut service);
         }
+    }
+
+    /// Draw a host-supplied status in place of a presented listing.
+    pub fn render_music_status_serviced(
+        &self,
+        frame: &mut Framebuffer,
+        status: &str,
+        mut service: impl FnMut(),
+    ) {
+        if !self.music_list_visible() {
+            self.render_music_rows_serviced(frame, [""; 4], service);
+            return;
+        }
+        frame.bytes.fill(0);
+        music_header(frame, &mut service);
+        music_label(frame, MARGIN, 12, status, 20, &mut service);
+    }
+
+    /// Whether the selected raw name needs a marquee on the visible list.
+    pub fn music_label_overflows(&self, name: &str) -> bool {
+        self.music_list_visible()
+            && music_tail(list_label(
+                name,
+                self.music_index() < self.music.directory.folders(),
+            )) != 0
     }
 }
 
@@ -796,7 +833,7 @@ fn standalone_music(
     frame: &mut Framebuffer,
     ui: &Ui,
     browser: &super::music::Browser,
-    name: &str,
+    rows: [&str; 4],
     service: &mut dyn FnMut(),
 ) {
     let music = &ui.music;
@@ -828,7 +865,7 @@ fn standalone_music(
             let volume = &buf[3 - len..];
             music_text(frame, 108 - text_width(volume, 1), 0, volume, service);
         }
-        let (stem, _) = standalone_track_label(name);
+        let stem = list_label(rows[music.index % 4], false);
         music_label(frame, MARGIN, 12, stem, 20, service);
 
         let width = RIGHT - MARGIN;
@@ -865,9 +902,11 @@ fn standalone_music(
         );
         return;
     }
-    music_text(frame, MARGIN, 0, b"LIBRARY", service);
-    frame.bytes[8 * STRIDE..9 * STRIDE].fill(0xff);
-    service();
+    if browser.list_open() && music.directory.len() != 0 {
+        music_rows(frame, ui, &rows, service);
+        return;
+    }
+    music_header(frame, service);
     if browser.root {
         use super::LibraryView;
         let view = LibraryView::ALL[browser.root_index];
@@ -900,26 +939,83 @@ fn standalone_music(
             };
             music_text(frame, MARGIN, FOOTER_Y, message, service);
         }
-    } else if music.directory.len() == 0 {
+    } else {
         let message = match music.directory {
             Directory::Loaded { .. } => &b"EMPTY LIST"[..],
             directory => card_message(directory),
         };
         frame.text(MARGIN, 12, message, 1, true);
         frame.text(MARGIN, FOOTER_Y, b"CLICK RETRY", 1, true);
-    } else {
-        let folder = music.index < music.directory.folders();
-        let (stem, ext) = if folder {
-            (name, "GROUP")
-        } else {
-            standalone_track_label(name)
-        };
-        music_label(frame, MARGIN, 12, stem, 20, service);
-        music_label(frame, MARGIN, FOOTER_Y, ext, 6, service);
-        if folder {
-            frame.icon(RIGHT - 4, 14, 4, &CHEVRON);
+    }
+}
+
+fn music_header(frame: &mut Framebuffer, service: &mut dyn FnMut()) {
+    music_text(frame, MARGIN, 0, b"LIBRARY", service);
+    frame.bytes[8 * STRIDE..9 * STRIDE].fill(0xff);
+    service();
+}
+
+const LIST_X: usize = 15;
+// The last advance includes a spacer that can fall just past the panel.
+const LIST_ADVANCE: usize = WIDTH - LIST_X + 1;
+
+#[inline(never)]
+fn music_rows(frame: &mut Framebuffer, ui: &Ui, rows: &[&str; 4], service: &mut dyn FnMut()) {
+    let selected = ui.music_index() % 4;
+    let base = ui.music_index() - selected;
+    let folders = ui.music.directory.folders();
+    let step = ui.music_scroll_step() as usize;
+    for (row, &name) in rows.iter().enumerate() {
+        if name.is_empty() {
+            continue;
+        }
+        let y = row * 8;
+        let folder = base + row < folders;
+        frame.icon(
+            6,
+            y,
+            7,
+            if folder {
+                &[0x38, 0x28, 0x7f, 0x41, 0x41, 0x41, 0x7f]
+            } else {
+                &[0x7c, 0x46, 0x5f, 0x51, 0x71, 0x41, 0x7f]
+            },
+        );
+        let label = list_label(name, folder);
+        let mut skip = 0;
+        if row == selected {
+            frame.text(0, y, b">", 1, true);
+            if step != 0 {
+                let tail = music_tail(label);
+                skip = ((step + 3) % (tail + 8)).saturating_sub(3).min(tail);
+            }
+        }
+        service();
+
+        let mut x = LIST_X;
+        let chars = label.bytes().filter(|&byte| music_leading_byte(byte));
+        for (i, byte) in chars.skip(skip).map(music_character).enumerate() {
+            if x + advance(byte, 1) > WIDTH + 1 {
+                break;
+            }
+            x = frame.text(x, y, &[byte], 1, true);
+            if i % 2 == 1 {
+                service();
+            }
         }
     }
+}
+
+fn music_tail(label: &str) -> usize {
+    let mut width = 0;
+    let mut chars = label.bytes().filter(|&byte| music_leading_byte(byte));
+    while let Some(c) = chars.next_back() {
+        width += advance(if c == b'_' { b' ' } else { c }, 1);
+        if width > LIST_ADVANCE {
+            return 1 + chars.count();
+        }
+    }
+    0
 }
 
 // Use cumulative minutes so the two clocks keep their alignment on long tracks.
@@ -941,20 +1037,36 @@ fn card_message(directory: Directory) -> &'static [u8] {
     }
 }
 
-fn standalone_track_label(name: &str) -> (&str, &str) {
-    name.rsplit_once('.')
-        .filter(|&(stem, ext)| {
-            !stem.is_empty()
-                && ["wav", "flac", "mp3"]
-                    .iter()
-                    .any(|format| ext.eq_ignore_ascii_case(format))
-        })
-        .unwrap_or((name, "TRACK"))
+fn list_label(name: &str, folder: bool) -> &str {
+    if !folder
+        && let Some((stem, ext)) = name.rsplit_once('.')
+        && !stem.is_empty()
+        && ["wav", "flac", "mp3"]
+            .iter()
+            .any(|format| ext.eq_ignore_ascii_case(format))
+    {
+        return stem;
+    }
+    name
 }
 
 fn label(frame: &mut Framebuffer, x: usize, y: usize, text: &str, limit: usize) {
     music_label(frame, x, y, text, limit, &mut || {});
 }
+
+// Skip UTF-8 continuation bytes (0x80..=0xbf) so each scalar gets one glyph.
+fn music_leading_byte(byte: u8) -> bool {
+    byte as i8 >= -64
+}
+
+fn music_character(c: u8) -> u8 {
+    match c.to_ascii_uppercase() {
+        c @ (b'A'..=b'Z' | b'0'..=b'9' | b' ' | b'-' | b'.' | b'#') => c,
+        b'_' => b' ',
+        _ => b'?',
+    }
+}
+
 fn music_label(
     frame: &mut Framebuffer,
     x: usize,
@@ -963,15 +1075,11 @@ fn music_label(
     limit: usize,
     service: &mut dyn FnMut(),
 ) {
-    let mut chars = text.chars();
+    let mut chars = text.bytes().filter(|&byte| music_leading_byte(byte));
     let mut bytes = [b' '; 20];
     for byte in bytes.iter_mut().take(limit) {
         let Some(c) = chars.next() else { break };
-        *byte = match c.to_ascii_uppercase() {
-            c @ ('A'..='Z' | '0'..='9' | ' ' | '-' | '.' | '#') => c as u8,
-            '_' => b' ',
-            _ => b'?',
-        };
+        *byte = music_character(c);
     }
     if chars.next().is_some() {
         bytes[limit - 3..limit].fill(b'.');
@@ -1152,27 +1260,41 @@ const SCREEN: [u16; 15] = [
 
 // Five pixels per row, most significant pixel at the left.
 // Keep one compact table in the RX image, shared by all OLED views.
-fn glyph(character: u8) -> [u8; 7] {
-    const FIRST: u8 = b'!';
+fn glyph(character: u8) -> [u8; 5] {
+    const EXTRA: &[u8] = b"!%#,-./z";
+    const FIRST: u8 = b'0';
     const LAST: u8 = b'Z';
     const LEN: usize = (LAST - FIRST + 1) as usize;
-    const FONT: [[u8; 7]; LEN] = {
-        let mut rows = [[0; 7]; LEN];
+    const FONT: [[u8; 5]; LEN + EXTRA.len()] = {
+        let mut glyphs = [[0; 5]; LEN + EXTRA.len()];
         let mut i = 0;
-        while i < rows.len() {
-            rows[i] = glyph_rows(i as u8 + FIRST);
+        while i < glyphs.len() {
+            let rows = glyph_rows(if i < LEN {
+                i as u8 + FIRST
+            } else {
+                EXTRA[i - LEN]
+            });
+            let mut y = 0;
+            while y < 7 {
+                let mut x = 0;
+                while x < 5 {
+                    glyphs[i][x] |= ((rows[y] >> (4 - x)) & 1) << y;
+                    x += 1;
+                }
+                y += 1;
+            }
             i += 1;
         }
-        rows
+        glyphs
     };
-    if character == b'z' {
-        // The unit label "Hz" uses the only lowercase glyph.
-        glyph_rows(b'z')
+    let index = if (FIRST..=LAST).contains(&character) {
+        usize::from(character - FIRST)
+    } else if let Some(i) = EXTRA.iter().position(|&c| c == character) {
+        LEN + i
     } else {
-        FONT.get(character.wrapping_sub(FIRST) as usize)
-            .copied()
-            .unwrap_or_default()
-    }
+        return [0; 5];
+    };
+    FONT[index]
 }
 
 const fn glyph_rows(character: u8) -> [u8; 7] {
@@ -1225,6 +1347,17 @@ const fn glyph_rows(character: u8) -> [u8; 7] {
         b'%' => [25, 26, 2, 4, 8, 11, 19],
         b'#' => [10, 10, 31, 10, 31, 10, 10],
         _ => [0; 7],
+    }
+}
+
+#[test]
+fn packed_font_preserves_every_glyph() {
+    for byte in 0..=u8::MAX {
+        for (x, column) in glyph(byte).into_iter().enumerate() {
+            for (y, row) in glyph_rows(byte).into_iter().enumerate() {
+                assert_eq!((column >> y) & 1, (row >> (4 - x)) & 1, "byte {byte}");
+            }
+        }
     }
 }
 
@@ -1283,12 +1416,8 @@ fn rotation_maps_every_pixel_to_its_opposite_and_back() {
 
 #[test]
 fn standalone_track_labels_preserve_dots_in_metadata_titles() {
-    assert_eq!(
-        standalone_track_label("Mr. Blue Sky"),
-        ("Mr. Blue Sky", "TRACK")
-    );
-    assert_eq!(
-        standalone_track_label("Mr. Blue Sky.WaV"),
-        ("Mr. Blue Sky", "WaV")
-    );
+    assert_eq!(list_label("Mr. Blue Sky", false), "Mr. Blue Sky");
+    assert_eq!(list_label("Mr. Blue Sky.WaV", false), "Mr. Blue Sky");
+    assert_eq!(list_label("Mr. Blue Sky.WaV", true), "Mr. Blue Sky.WaV");
+    assert_eq!(list_label(".flac", false), ".flac");
 }

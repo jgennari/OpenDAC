@@ -15,7 +15,7 @@ def check(live, continuous):
     def mirror(label):
         for _ in range(5):
             frame = live.frame(live.status())
-            if frame and frame.library(label):
+            if frame and frame.selected_library_row(label, "WAV"):
                 return
         raise VerificationError(f"Expected Library with {label} selected")
 

@@ -28,7 +28,7 @@ from live_sd_verify import (
     BLKSIZ, BYTCNT, CMDARG, CMD_DONE, CTRL, DTO, PWREN, READ_SINGLE, RESET, RX_REQUEST, SD, WAV_LBA,
     SdRegisters,
 )
-from live_sd_verify import open_sd_folders, wait_frame, wait_player_home
+from live_sd_verify import library_rows, open_sd_folders, wait_frame, wait_player_home
 from live_verify import IMAGE, Live, PAGE, PLAYER_PROFILE, TOP, check, load_image
 from live_wav_verify import BACK, DAC_ID, PLAY, RATE as WAV_RATE, WAV_FRAMES, WavBoard, wav_fixture
 
@@ -258,7 +258,7 @@ def browse(board, name, extension, *, check_output_modes=False):
     wait_player_home(live, grouped=True)
     open_sd_folders(live)
     wait_frame(live, f"{name}.{extension} in Folders",
-               lambda frame: frame.library(name) and frame.text(2, 25, extension))
+               lambda frame: library_rows(frame, (name,)))
     board.native = True
     return live
 

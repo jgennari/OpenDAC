@@ -17,7 +17,7 @@ from unicorn import UC_HOOK_BLOCK, UC_MEM_READ
 import live_amp_verify as amp
 from live_rx_verify import AUDIO_MMIO, DAC_ID
 from live_sd_verify import (
-    FAT_LBA, MASKED_REGS, ROOT_LBA, WAV_LBA, SdBoard, fixture, open_sd_folders, wait_frame,
+    FAT_LBA, MASKED_REGS, ROOT_LBA, WAV_LBA, SdBoard, fixture, library_rows, open_sd_folders, wait_frame,
     wait_player_home,
 )
 from live_tools_verify import ToolRegisters
@@ -215,7 +215,7 @@ def verify(image, *, grouped=False, fault=False):
     open_sd_folders(live)
 
     def track_row(frame):
-        return frame.library("TEST") and frame.text(2, 25, "WAV")
+        return library_rows(frame, ("TEST",))
 
     wait_frame(live, "TEST.WAV in Folders", track_row)
     check(0 in board.sd.sectors and ROOT_LBA in board.sd.sectors,

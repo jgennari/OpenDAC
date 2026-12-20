@@ -16,7 +16,7 @@ from elftools.common.exceptions import ELFError
 from unicorn import UC_HOOK_BLOCK, UC_MEM_READ, UC_PROT_READ, UC_PROT_WRITE
 
 from live_sd_verify import (
-    CMD, DTO, FAT_LBA, RAW, ROOT_LBA, RX_REQUEST, STATUS, fixture, open_sd_folders,
+    CMD, DTO, FAT_LBA, RAW, ROOT_LBA, RX_REQUEST, STATUS, fixture, library_rows, open_sd_folders,
     wait_frame, wait_player_home,
 )
 from live_verify import (
@@ -179,7 +179,7 @@ def open_track(board, path, *, files=False, grouped=False):
         open_sd_folders(live)
 
     def track_row(frame):
-        return frame.library("PULSE") and frame.text(2, 25, "FLAC")
+        return library_rows(frame, ("PULSE",))
 
     wait_frame(live, f"PULSE.FLAC in {'Files' if files else 'Folders'}", track_row)
     check(0 in board.sd.sectors and ROOT_LBA in board.sd.sectors, "missing FAT32 boot or root read")
@@ -213,7 +213,7 @@ def verify(image, *, grouped=False):
     live.input(b"\x01" + struct.pack("<i", 1))
     wait_frame(live, "Files", lambda frame: frame.library_tile("FILES"))
     live.input(SELECT)
-    wait_frame(live, "Vorbis title in Files", lambda frame: frame.library("STEREO PULSE"))
+    wait_frame(live, "Vorbis title in Files", lambda frame: library_rows(frame, ("STEREO PULSE",)))
     check(not board.sd.fifo and not board.sd.raw and not board.reset_writes,
           "incomplete SD transfer or unexpected reset")
     watermark = len(board.cpu.mem_read(TOP - PAGE, PAGE).lstrip(b"\xa5"))

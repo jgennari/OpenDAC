@@ -574,6 +574,9 @@ impl Ui {
         }
 
         self.idle_ms = 0;
+        if let Some(browser) = &mut self.music.standalone {
+            browser.scroll_ms = 0;
+        }
         if self.asleep {
             self.asleep = false;
             return;
@@ -769,8 +772,12 @@ impl Ui {
             self.asleep = self.idle_ms >= timeout;
         }
 
+        let scroll = self.music_list_visible();
         if let Some(browser) = &mut self.music.standalone {
             browser.volume_ms = browser.volume_ms.saturating_sub(elapsed_ms);
+            if scroll {
+                browser.scroll_ms = browser.scroll_ms.wrapping_add(elapsed_ms);
+            }
         }
         self.feedback_ms = self.feedback_ms.saturating_sub(elapsed_ms);
         if self.feedback_ms == 0 || self.asleep {
@@ -812,11 +819,13 @@ impl Ui {
 }
 
 fn wrap_index(index: usize, steps: i32, len: usize) -> usize {
-    (index as i64 + i64::from(steps)).rem_euclid(len as i64) as usize
+    // Only finite tool and settings menus wrap.
+    let next = index + steps.rem_euclid(len as i32) as usize;
+    if next >= len { next - len } else { next }
 }
 
 pub(crate) fn offset_index(index: usize, detents: i32, len: usize) -> usize {
-    (index as i64 + i64::from(detents)).clamp(0, (len - 1) as i64) as usize
+    index.saturating_add_signed(detents as isize).min(len - 1)
 }
 
 pub(crate) fn nearest_note(hz: u32) -> usize {

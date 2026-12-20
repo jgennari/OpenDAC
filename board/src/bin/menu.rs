@@ -917,7 +917,7 @@ mod target {
                     let changed =
                         t.ui.set_music_progress(t.slot.stats[0] / 48, t.slot.stats[1] / 48);
                     if changed || self.menu.dirty {
-                        t.ui.render_music_serviced(&mut self.frame, t.slot.title(&t.ui), || {
+                        t.slot.render(&t.ui, &mut self.frame, &mut || {
                             pcm.borrow_mut().pump();
                         });
                         self.revision = self.revision.wrapping_add(1);

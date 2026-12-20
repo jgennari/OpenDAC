@@ -58,7 +58,7 @@ def measure(live, session_start, timeout, catalog_timeout, result):
         return frame.library_tile("SD CARD") and frame.blank_footer()
 
     def directory(frame):
-        return frame.library("MUSIC") and frame.text(2, 25, "GROUP")
+        return frame.selected_library_row("MUSIC", "GROUP")
 
     def step(name, event, match, detents=0):
         browser.step(name, event, match, detents)
@@ -91,13 +91,13 @@ def measure(live, session_start, timeout, catalog_timeout, result):
     times["first_directory_ms"] = step("open Folders to Music group", "select", directory)
     times["first_wav_highlight_ms"] = step(
         "highlight ECHO01.WAV", "rotate",
-        lambda f: f.library("ECHO01") and f.text(2, 25, "WAV"), 1,
+        lambda f: f.selected_library_row("ECHO01", "WAV"), 1,
     )
     times["first_wav_from_open_folders_ms"] = round(elapsed_ms(directory_start), 3)
     if not terminal:
         terminal = poll_catalog()
     step("highlight ECHO02.WAV", "rotate",
-         lambda f: f.library("ECHO02") and f.text(2, 25, "WAV"), 1)
+         lambda f: f.selected_library_row("ECHO02", "WAV"), 1)
 
     while not terminal and elapsed_ms(mount_start) < catalog_timeout * 1000:
         terminal = poll_catalog()

@@ -885,6 +885,141 @@ fn assert_frame_rows(first: &Framebuffer, second: &Framebuffer, rows: core::ops:
 }
 
 #[test]
+fn standalone_lists_draw_aligned_mixed_rows_and_skip_missing_labels() {
+    let mut ui = standalone_folder();
+    let rows = [
+        "Northern.WAV",
+        "Blue_Train.FlAc",
+        "Night Mix.MP3",
+        "Last Song.WaV",
+    ];
+    let mut frame = Framebuffer::default();
+    let mut serviced = 0;
+    ui.render_music_rows_serviced(&mut frame, rows, || serviced += 1);
+    assert!(serviced > 4);
+
+    let mut expected = Framebuffer::default();
+    expected.text(0, 8, b">", 1, true);
+    for (row, label) in [
+        b"NORTHERN.WAV".as_slice(),
+        b"BLUE TRAIN",
+        b"NIGHT MIX",
+        b"LAST SONG",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        expected.text(15, row * 8, label, 1, true);
+    }
+    assert!(frame.pixel(6, 2)); // Folder tab joins the full top edge.
+    assert!(!frame.pixel(6, 0));
+    for y in 0..32 {
+        for x in (0..6).chain(13..128) {
+            assert_eq!(frame.pixel(x, y), expected.pixel(x, y), "pixel {x},{y}");
+        }
+    }
+
+    ui.render_with_title(&mut expected, rows[1]);
+    assert_frame_rows(&frame, &expected, 8..16);
+    let blank = Framebuffer::default();
+    assert_frame_rows(&expected, &blank, 0..8);
+    assert_frame_rows(&expected, &blank, 16..32);
+
+    ui.input(Rotate(3));
+    ui.render_music_rows_serviced(&mut frame, ["Another.wav", "", "", ""], || {});
+    assert_frame_rows(&frame, &blank, 8..32);
+    assert!(frame.pixel(0, 0));
+    assert!(frame.pixel(6, 0)); // First row on the second page is a file.
+
+    ui.input(Select);
+    ui.render_music_rows_serviced(&mut frame, ["Another.wav", "", "", ""], || {});
+    ui.render_with_title(&mut expected, "Another.wav");
+    assert_eq!(frame, expected);
+}
+
+#[test]
+fn standalone_marquee_delays_scrolls_to_tail_and_resets() {
+    let mut ui = standalone_folder();
+    let name = "ABCDEFGHIJKLMNOPQRST.WAV";
+    assert!(ui.music_label_overflows(name));
+    assert!(!ui.music_label_overflows("ABCDEFGHIJKLMNOPQRS.WAV"));
+    assert!(ui.music_label_overflows("ABCDEFGHIJKLMNOPQRS雪"));
+    let rows = ["Folder", name, name, ""];
+    let mut head = Framebuffer::default();
+    let mut frame = Framebuffer::default();
+    ui.render_music_rows_serviced(&mut head, rows, || {});
+    ui.tick(1023);
+    assert_eq!(ui.music_scroll_step(), 0);
+    ui.render_music_rows_serviced(&mut frame, rows, || {});
+    assert_eq!(head, frame);
+    ui.tick(1);
+    assert_eq!(ui.music_scroll_step(), 1);
+    ui.render_music_rows_serviced(&mut frame, rows, || {});
+    let mut expected = Framebuffer::default();
+    expected.text(15, 8, b"BCDEFGHIJKLMNOPQRST", 1, true);
+    for y in 8..16 {
+        for x in 0..128 {
+            let pixel = if x < 15 {
+                head.pixel(x, y)
+            } else {
+                expected.pixel(x, y)
+            };
+            assert_eq!(frame.pixel(x, y), pixel, "pixel {x},{y}");
+        }
+    }
+    assert_frame_rows(&frame, &head, 0..8);
+    assert_frame_rows(&frame, &head, 16..32);
+
+    let tail = frame.clone();
+    ui.tick(1_024);
+    ui.render_music_rows_serviced(&mut frame, rows, || {});
+    assert_eq!(tail, frame);
+    ui.tick(256);
+    ui.render_music_rows_serviced(&mut frame, rows, || {});
+    assert_eq!(head, frame);
+    ui.input(Previous);
+    assert_eq!(ui.music_scroll_step(), 0);
+    ui.tick(1024);
+    assert_eq!(ui.music_scroll_step(), 1);
+    ui.set_music_directory(STANDALONE_LIST, false, 1, 11);
+    assert_eq!(ui.music_scroll_step(), 0);
+    ui.input(Select);
+    ui.tick(8_192);
+    assert_eq!(ui.music_scroll_step(), 0);
+    assert!(!ui.music_label_overflows(name));
+}
+
+#[test]
+fn synthetic_music_status_has_a_header_and_honors_sleep() {
+    let mut ui = standalone_folder();
+    let mut frame = Framebuffer::default();
+    ui.render_music_status_serviced(&mut frame, "Loading", || {});
+    let mut expected = Framebuffer::default();
+    expected.text(2, 0, b"LIBRARY", 1, true);
+    for x in 0..128 {
+        expected.set(x, 8, true);
+    }
+    expected.text(2, 12, b"LOADING", 1, true);
+    assert_eq!(frame, expected);
+
+    ui.set_music_directory(Directory::Unreadable, false, 0, 10);
+    ui.render_music_status_serviced(&mut frame, "Loading", || {});
+    ui.render(&mut expected);
+    assert_eq!(frame, expected);
+
+    ui.set_music_directory(STANDALONE_LIST, false, 1, 10);
+    ui.input(Select);
+    ui.render_music_status_serviced(&mut frame, "Loading", || {});
+    ui.render(&mut expected);
+    assert_eq!(frame, expected);
+
+    ui.timeout_index = 1;
+    ui.tick(15_000);
+    ui.render_music_status_serviced(&mut frame, "Loading", || {});
+    assert_eq!(frame, Framebuffer::default());
+}
+
+#[test]
 fn music_progress_tracks_output_and_clears_on_track_or_output_changes() {
     let mut ui = standalone_folder();
     ui.input(Select);

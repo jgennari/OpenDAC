@@ -4,6 +4,8 @@
 
 All trials use the native 64 KiB Home menu. The damaged OLED remains deferred. The menu mirror and controls below use Live HID. No SD write operation is available in the firmware.
 
+The Live procedures below document the Phase 5 WAV bench profiles and their screen labels. For current Library selection in the mirror, follow the [v0.2.2 navigation guide](music.md#library-navigation).
+
 - Primary `99794133…`, local readbacks `target/deploy/slots-jkgy7p_5`. The GPIO0 external port read `03fff7fc` with the card inserted, `03fffffc` removed and `03fff7fc` reinserted. Only GPIO0.11 changed. Direction was input, and the mux selected GPIO. No controller transaction was needed for this check.
 - Primary `b58f27ef…`, local readbacks `target/deploy/slots-djuingo_`. Both slots verified. The secondary matched stock `20e597ab…`. The menu returned over Live with DAC ID 43 13 10 and all RX64 proofs. First health uptime was 1,300 ms. This includes host enumeration and is not a cold boot measurement.
 - SDMMC0 identified 249,737,216 sectors. The Mac reported FAT32 and 249,737,152 sectors for the partition. LBA 0 FNV-1a was `24a3177f` across mounts. Live showed Music, Gracie Abrams, Gregory Alan Isakov, Hozier, Taylor Swift and a second artist page. The Mac directory listing confirmed the folder names. 670 FLAC and 133 MP3 tracks are outside the current decoder. Removal returned to No Card, Retry while absent stayed there, and Retry after reinsertion mounted without a reboot. The owner copied ECHO01.WAV and ECHO02.WAV, both visible on the Nano. The first implementation also displayed AppleDouble sidecars, now filtered.
@@ -101,7 +103,7 @@ The queue records up to eight entries from a folder page or 32 stable catalog sl
 
 **Offline evidence.** The deployment replay queued SET_REPORT after both USB status directions, opened a second folder while the original track continued, verified 1,945 PCM frames, and restored the original folder on Stop. The peak emulated stack was 3,544 bytes. The legacy source, buffer, matrix and edit checks use their own diagnostic builds. The workspace passed 370 tests with two ignored hardware round trips.
 
-**Physical checks outstanding.** Reconfirm the scope setup before running the new firmware with audio. Start in root Folders with ECHO01 highlighted. Run `scripts/scope_browse.py --scope-only` to test the independent queue, `scripts/scope_check.py --scope-only --continuous` for repeated Live frames through automatic advance, and `scripts/scope_removal.py --scope-only --operator-timeout 45` with the owner ready to remove and reinsert the card. Restore the starting highlight between runs. The earlier scope observation and the three earlier USB timeouts belong to the preceding firmware.
+**Pending checks for this Phase 5 build.** Reconfirm the scope setup before playing audio. Start in root Folders with ECHO01 highlighted. Run `scripts/scope_browse.py --scope-only` to test the independent queue, `scripts/scope_check.py --scope-only --continuous` for repeated Live frames through automatic advance, and `scripts/scope_removal.py --scope-only --operator-timeout 45` with the owner ready to remove and reinsert the card. Restore the starting highlight between runs. The earlier scope observation and the three earlier USB timeouts belong to the preceding firmware.
 
 ## Live observations
 

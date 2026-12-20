@@ -7,7 +7,7 @@ import struct
 from unicorn import UC_PROT_READ, UC_PROT_WRITE
 
 from live_flac_verify import CadenceBoard, FIFO_CYCLES, FLAC_ARENA, FLAC_ARENA_END
-from live_sd_verify import FAT_LBA, ROOT_LBA, fixture, open_sd_folders, wait_frame, wait_player_home
+from live_sd_verify import FAT_LBA, ROOT_LBA, fixture, library_rows, open_sd_folders, wait_frame, wait_player_home
 from live_verify import Live, PAGE, PLAYER_PROFILE, TOP, load_image
 from live_wav_verify import BACK, DAC_ID, PLAY, SELECT
 from wake_verify import check
@@ -49,7 +49,7 @@ def verify(image, sd_us, case):
     open_sd_folders(live)
 
     def track_row(frame):
-        return frame.library("PULSE") and frame.text(2, 25, "MP3")
+        return library_rows(frame, ("PULSE",))
 
     wait_frame(live, "PULSE.MP3 in Folders", track_row)
     board.play_requested = True
@@ -99,7 +99,7 @@ def verify(image, sd_us, case):
     live.input(b"\x01" + struct.pack("<i", 1))
     wait_frame(live, "Files", lambda frame: frame.library_tile("FILES"))
     live.input(SELECT)
-    wait_frame(live, "ID3 title in Files", lambda frame: frame.library("MPEG PULSE"))
+    wait_frame(live, "ID3 title in Files", lambda frame: library_rows(frame, ("MPEG PULSE",)))
     print(f"MP3: Folders, tagged catalog, natural EOF, and FIFO checksum {digest:08x}")
 
 

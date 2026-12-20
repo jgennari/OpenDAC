@@ -23,7 +23,7 @@ from rx_cases import cases
 from wake_verify import check
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-from phase5_verify import Frame
+from phase5_verify import Frame, LIBRARY_CURSOR, LIBRARY_ICONS
 
 SD = 0x60020000
 CRU = 0x40180000
@@ -273,6 +273,26 @@ def wait_frame(live, description, predicate):
     raise ValueError(f"{description} did not appear in the Live mirror (last revision {last})")
 
 
+def library_rows(frame, labels, *, selected=0, folders=0):
+    """Match a complete standalone page, including the cursor and blank rows."""
+    for row in range(4):
+        pixels = frame.pixels[row * 128:(row + 1) * 128]
+        if row >= len(labels):
+            if any(pixels):
+                return False
+            continue
+        cursor = LIBRARY_CURSOR + b"\0" if row == selected else bytes(6)
+        icon = LIBRARY_ICONS["GROUP" if row < folders else "FILE"]
+        if pixels[:15] != cursor + icon + bytes(2):
+            return False
+        label = labels[row]
+        end = 15 + sum(4 if char == " " else 6 for char in label)
+        if (not frame.text(15, row * 8, label) or any(pixels[end:])
+                or any(pixel & 0x80 for pixel in pixels[15:end])):
+            return False
+    return True
+
+
 def wait_player_home(live, *, grouped):
     if grouped:
         return wait_frame(live, "Home with Player selected", Frame.player_home)
@@ -299,7 +319,7 @@ def verify(image):
 
     open_sd_folders(live)
     revision = wait_frame(live, "TEST.WAV in Folders",
-                          lambda frame: frame.library("TEST") and frame.text(2, 25, "WAV"))
+                          lambda frame: library_rows(frame, ("TEST",)))
     sd = board.sd
     check(0 in sd.sectors, "Music entry did not read the FAT32 boot sector")
     check(sd.clock_updates == [(0, 0), (0, 10), (1, 10), (0, 10), (0, 1), (1, 1)],
@@ -321,17 +341,20 @@ def verify(image):
     # Verify that metadata produces distinct labels from the filename.
     forward = b"\x01" + struct.pack("<i", 1)
     select, back = b"\x02", b"\x03"
-    for event, label, tile in (
-        (back, "SD CARD", True), (back, "FOLDERS", True),
-        (forward, "FILES", True), (select, "STEREO", False),
-        (back, "FILES", True), (forward, "ARTISTS", True),
-        (select, "ECHOLAB", False), (select, "SCOPE", False), (select, "STEREO", False),
-        (back, "SCOPE", False), (back, "ECHOLAB", False), (back, "ARTISTS", True),
-        (forward, "ALBUMS", True), (select, "SCOPE", False),
-        (select, "STEREO", False), (back, "SCOPE", False), (back, "ALBUMS", True),
+    for event, label, kind in (
+        (back, "SD CARD", "tile"), (back, "FOLDERS", "tile"),
+        (forward, "FILES", "tile"), (select, "STEREO", "file"),
+        (back, "FILES", "tile"), (forward, "ARTISTS", "tile"),
+        (select, "ECHOLAB", "folder"), (select, "SCOPE", "folder"), (select, "STEREO", "file"),
+        (back, "SCOPE", "folder"), (back, "ECHOLAB", "folder"), (back, "ARTISTS", "tile"),
+        (forward, "ALBUMS", "tile"), (select, "SCOPE", "folder"),
+        (select, "STEREO", "file"), (back, "SCOPE", "folder"), (back, "ALBUMS", "tile"),
     ):
         live.input(event)
-        wait_frame(live, label, lambda frame: frame.library_tile(label) if tile else frame.library(label))
+        if kind == "tile":
+            wait_frame(live, label, lambda frame: frame.library_tile(label))
+        else:
+            wait_frame(live, label, lambda frame: library_rows(frame, (label,), folders=kind == "folder"))
     check(not board.reset_writes, "unexpected Loader or reset request")
     watermark = len(board.cpu.mem_read(TOP - PAGE, PAGE).lstrip(b"\xa5"))
     used = max(TOP - board.lowest_sp, watermark)

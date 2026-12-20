@@ -17,12 +17,18 @@ fn advance(nano: &mut Nano, millions: u32) -> u32 {
     fingerprint(nano)
 }
 
+fn player_image(root: &Path) -> Vec<u8> {
+    let path = std::env::var_os("NANO_RX")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| root.join("target/live-player-verify/thumbv7m-none-eabi/release/menu"));
+    std::fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
+}
+
 #[test]
 #[ignore = "requires scripts/live-size.sh --player and a release build for speed"]
 fn linked_player() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let elf = root.join("target/live-player-verify/thumbv7m-none-eabi/release/menu");
-    let mut nano = Nano::load(&std::fs::read(elf).unwrap()).unwrap();
+    let mut nano = Nano::load(&player_image(root)).unwrap();
     // Independent reference from the linked Cortex-M3 Live USB replay.
     let home = advance(&mut nano, 24);
     assert_eq!(home, 0x584c2f94);
@@ -46,8 +52,7 @@ fn linked_player() {
 #[ignore = "requires the linked player and local codec fixtures"]
 fn guest_decodes_virtual_sd() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let elf = std::fs::read(root.join("target/live-player-verify/thumbv7m-none-eabi/release/menu"))
-        .unwrap();
+    let elf = player_image(root);
     for path in [
         "board/hello/fixtures/pulse.flac",
         "board/tests/fixtures/mp3-pulse.mp3",

@@ -55,6 +55,25 @@ FONT = {
     "Y": (17, 17, 10, 4, 4, 4, 4),
     "Z": (31, 1, 2, 4, 8, 16, 31),
     "%": (25, 26, 2, 4, 8, 11, 19),
+    ">": (16, 8, 4, 2, 4, 8, 16),
+    "-": (0, 0, 0, 31, 0, 0, 0),
+    ".": (0, 0, 0, 0, 0, 12, 12),
+    "?": (14, 17, 1, 2, 4, 0, 4),
+    "#": (10, 10, 31, 10, 31, 10, 10),
+}
+
+LIBRARY_FILE_KINDS = ("WAV", "FLAC", "MP3", "TRACK")
+
+
+def glyph_columns(rows, width):
+    return bytes(sum(((bits >> (width - 1 - x)) & 1) << y
+                     for y, bits in enumerate(rows)) for x in range(width))
+
+
+LIBRARY_CURSOR = glyph_columns(FONT[">"], 5)
+LIBRARY_ICONS = {
+    "GROUP": glyph_columns((0x38, 0x28, 0x7f, 0x41, 0x41, 0x41, 0x7f), 7),
+    "FILE": glyph_columns((0x7c, 0x46, 0x5f, 0x51, 0x71, 0x41, 0x7f), 7),
 }
 
 
@@ -106,6 +125,65 @@ class Frame:
 
     def library(self, label):
         return self.text(2, 0, "LIBRARY") and self.text(2, 12, label)
+
+    def library_cursor(self):
+        """Return the page row carrying the sole headerless list cursor."""
+        rows = [self.pixels[start:start + 6] for start in range(0, 512, 128)]
+        cursors = [i for i, pixels in enumerate(rows) if pixels == LIBRARY_CURSOR + b"\0"]
+        if len(cursors) == 1 and all(not any(pixels) or i == cursors[0]
+                                     for i, pixels in enumerate(rows)):
+            return cursors[0]
+        return None
+
+    def selected_library_row(self, label=None, kind=None, *, legacy=True):
+        """Match the selected row using the display title with any audio suffix stripped.
+
+        Headerless lists use one file icon for all formats. The legacy footer
+        distinguishes formats when a specific kind is supplied.
+        """
+        row = self.library_cursor()
+        if row is None:
+            if not legacy or not self.text(2, 0, "LIBRARY"):
+                return False
+            kinds = ("GROUP", "FOLDER", *LIBRARY_FILE_KINDS) if kind is None else (
+                LIBRARY_FILE_KINDS if kind == "FILE" else (kind,)
+            )
+            return any(self.text(2, 25, footer + " ") for footer in kinds) and (
+                label is None or self.text(2, 12, label.rstrip() + " ")
+            )
+
+        page = self.pixels[row * 128:(row + 1) * 128]
+        icon = page[6:13]
+        expected_icon = "GROUP" if kind in ("GROUP", "FOLDER") else "FILE"
+        if icon not in LIBRARY_ICONS.values():
+            return False
+        if kind is not None and icon != LIBRARY_ICONS[expected_icon]:
+            return False
+        if any(page[13:15]):
+            return False
+        if label is None:
+            return True
+
+        x = 15
+        for char in label:
+            if "a" <= char <= "z":
+                char = char.upper()
+            if char == "_":
+                char = " "
+            if char == " ":
+                columns = bytes(4)
+            else:
+                if char not in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.#":
+                    char = "?"
+                columns = glyph_columns(FONT[char], 5) + b"\0"
+            # The final glyph may consume the last column without its spacer.
+            if x + len(columns) > 129:
+                break
+            columns = columns[:128 - x]
+            if page[x:x + len(columns)] != columns:
+                return False
+            x += len(columns)
+        return not any(page[x:])
 
     def library_tile(self, label):
         return self.text(2, 0, "LIBRARY") and self.text(25, 13, label)
@@ -281,13 +359,15 @@ class Acceptance:
             if has_card:
                 self.step("show SD Card source", "select", sd_card, budget=100)
                 self.step("first selectable WAV", "select",
-                          lambda f: f.library(FIRST) and f.text(2, 25, "WAV"), budget=1000)
-                self.step("highlight second WAV", "rotate", lambda f: f.library(SECOND), 1, 100)
-                self.step("highlight first WAV", "rotate", lambda f: f.library(FIRST), -1, 100)
+                          lambda f: f.selected_library_row(FIRST, "WAV"), budget=1000)
+                self.step("highlight second WAV", "rotate",
+                          lambda f: f.selected_library_row(SECOND, "WAV"), 1, 100)
+                self.step("highlight first WAV", "rotate",
+                          lambda f: f.selected_library_row(FIRST, "WAV"), -1, 100)
                 if scenario == "playback":
                     self.playback()
                     self.step("restore first WAV highlight", "rotate",
-                              lambda f: f.library(FIRST), -1, 100)
+                              lambda f: f.selected_library_row(FIRST, "WAV"), -1, 100)
                 self.step("return to SD Card source", "back", sd_card, budget=100)
                 self.step("return to library views", "back", folders, budget=100)
                 self.metadata(folders)
@@ -306,15 +386,15 @@ class Acceptance:
             return frame.library_tile("ARTISTS") and frame.blank_footer()
 
         def artist_group(frame):
-            return frame.library(ARTIST) and frame.text(2, 25, "GROUP")
+            return frame.selected_library_row(ARTIST, "GROUP")
 
         def album_group(frame):
-            return frame.library(ALBUM) and frame.text(2, 25, "GROUP")
+            return frame.selected_library_row(ALBUM, "GROUP")
 
         self.step("highlight Artists for lookup", "rotate", artists_view, 2, 100)
         self.step("first artist", "select", artist_group, budget=1000)
         self.step("artist album", "select", album_group, budget=1000)
-        self.step("album track", "select", lambda f: f.library(FIRST), budget=1000)
+        self.step("album track", "select", lambda f: f.selected_library_row(FIRST, "FILE"), budget=1000)
         self.step("return to artist album", "back", album_group, budget=100)
         self.step("return to artists list", "back", artist_group, budget=100)
         self.step("return to Artists view", "back", artists_view, budget=100)
@@ -331,7 +411,8 @@ class Acceptance:
             self.step("show resumed playback", "play", playing, budget=100)
             self.step("show next track", "next", lambda f: f.track("NOW PLAYING", SECOND) and f.total_time("0:20"))
             cleanup = False  # Do not replay Stop if its outcome is uncertain.
-            self.step("show browser after Stop", "back", lambda f: f.library(SECOND), budget=100)
+            self.step("show browser after Stop", "back",
+                      lambda f: f.selected_library_row(SECOND, "WAV"), budget=100)
         finally:
             if cleanup:
                 try:

@@ -11,7 +11,7 @@ import struct
 from elftools.common.exceptions import ELFError
 
 import live_wav_verify as wav
-from live_sd_verify import FAT_LBA, ROOT_LBA, fixture, open_sd_folders, wait_frame
+from live_sd_verify import FAT_LBA, ROOT_LBA, fixture, library_rows, open_sd_folders, wait_frame
 from phase5_verify import Frame
 from wake_verify import check
 
@@ -25,18 +25,23 @@ def directory(*entries):
 
 
 def nested_fixture():
-    """Move the long WAV into ALBUM1 and give ALBUM2 a distinct track."""
+    """Place two playable folders and three empty folders across two OLED pages."""
     disk = wav.wav_fixture()
     original = disk[ROOT_LBA][:32]
     fat = (bytearray(disk[FAT_LBA]) + bytearray(disk[FAT_LBA + 1])
            + bytearray(disk[FAT_LBA + 2]) + bytearray(512))
     first_album, second_album, other_track = 390, 391, 392
-    for cluster in (first_album, second_album, other_track):
+    empty_albums = (393, 394, 395)
+    for cluster in (first_album, second_album, other_track, *empty_albums):
         struct.pack_into('<I', fat, cluster * 4, 0x0FFFFFFF)
     for i in range(4):
         disk[FAT_LBA + i] = bytes(fat[512 * i:512 * (i + 1)])
     disk[ROOT_LBA] = directory(row(b'ALBUM1     ', first_album),
-                               row(b'ALBUM2     ', second_album))
+                               row(b'ALBUM2     ', second_album),
+                               *(row(f'ALBUM{i}     '.encode(), cluster)
+                                 for i, cluster in enumerate(empty_albums, 3)))
+    for cluster in empty_albums:
+        disk[ROOT_LBA + cluster - 2] = directory()
     disk[ROOT_LBA + first_album - 2] = directory(original)
     other = fixture()[ROOT_LBA + 1]
     size = struct.unpack_from('<I', other, 4)[0] + 8
@@ -54,45 +59,60 @@ def verify(image):
     live = wav.Live(board, dac_id=wav.DAC_ID, audio=True)
     wait_frame(live, 'Home', Frame.legacy_home)
 
-    def label(name, footer=None):
-        wait_frame(live, name, lambda frame:
-            frame.library(name) and (footer is None or frame.text(2, 25, footer)))
+    def albums(selected):
+        page = ('ALBUM1', 'ALBUM2', 'ALBUM3', 'ALBUM4') if selected < 4 else ('ALBUM5',)
+        wait_frame(live, f'ALBUM{selected + 1} selected', lambda frame:
+                   library_rows(frame, page, selected=selected % 4, folders=len(page)))
+
+    def track(name):
+        wait_frame(live, name, lambda frame: library_rows(frame, (name,)))
 
     def now(name):
         wait_frame(live, 'Now Playing ' + name, lambda frame:
                    frame.track('NOW PLAYING', name) and frame.total_time('0:01'))
 
-    select, back, play, right = wav.SELECT, wav.BACK, wav.PLAY, b'\x01' + struct.pack('<i', 1)
+    def rotate(delta):
+        live.input(b'\x01' + struct.pack('<i', delta))
+
+    select, back, play = wav.SELECT, wav.BACK, wav.PLAY
     open_sd_folders(live)
-    label('ALBUM1')
+    albums(0)
+    before_scroll = len(board.sd.sectors)
+    rotate(3)
+    albums(3)
+    rotate(1)
+    albums(4)
+    rotate(-4)
+    albums(0)
+    check(len(board.sd.sectors) == before_scroll, 'OLED page changes issued CMD17')
     live.input(select)
-    label('TEST', 'WAV')
+    track('TEST')
     board.play_requested = True
     live.input(play)
     board.wait(lambda: board.playback is not None and board.playback.first_pcm is not None,
                'first WAV PCM', steps=12000, instructions=8192)
     model = board.playback
     live.input(select)
-    label('TEST', 'WAV')
+    track('TEST')
     live.input(back)
-    label('ALBUM1')
-    live.input(right)
-    label('ALBUM2')
+    albums(0)
+    rotate(1)
+    albums(1)
     before_open = len(board.sd.sectors)
     live.input(select)
-    label('OTHER', 'WAV')
+    track('OTHER')
     check(not model.done and model.active, 'playback stopped while browsing ALBUM2')
     check(second_album_lba in board.sd.sectors[before_open:], 'ALBUM2 was not read during playback')
     live.input(play)
     now('TEST')
     live.input(back)
     board.wait(lambda: model.done, 'WAV teardown', steps=50000, instructions=8192)
-    label('TEST', 'WAV')
+    track('TEST')
     check(not board.sd.fifo and not board.sd.raw and not board.reset_writes,
           'incomplete SD transfer or unexpected reset')
     frames = wav.verify_pcm(model.tx_words, model.first_pcm)
     live.input(back)
-    label('ALBUM1')
+    albums(0)
     used = max(wav.TOP - board.lowest_sp,
                len(board.cpu.mem_read(wav.TOP - wav.PAGE, wav.PAGE).lstrip(b'\xa5')))
     check(0 < used < wav.PAGE, f'stack exhausted or watermark missing: {used}/{wav.PAGE}')

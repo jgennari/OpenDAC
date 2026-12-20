@@ -37,7 +37,7 @@ display, and DMA/FIFO retirement.
 
 ### Browser and playback limits
 
-- Folder pages hold eight visible entries and a one-entry lookahead.
+- Folder pages hold eight loaded entries and a one-entry lookahead.
   Folders precede tracks within each page. Each group uses disk order.
   At the page edge, a further rocker press changes pages while idle.
   Forward paging continues from its cursor while the browser owns it.

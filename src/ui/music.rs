@@ -251,6 +251,7 @@ pub(super) struct Browser {
     queue: Option<Queue>,
     pub now_playing: bool,
     pub volume_ms: u32,
+    pub scroll_ms: u32,
     pub progress: Option<(u32, u32)>,
     volume: u8,
     list: u32,
@@ -269,6 +270,7 @@ impl Default for Browser {
             queue: None,
             now_playing: false,
             volume_ms: 0,
+            scroll_ms: 0,
             progress: None,
             volume: 15,
             list: 0,
@@ -344,6 +346,7 @@ impl Ui {
             return;
         };
         browser.root = false;
+        browser.scroll_ms = 0;
         browser.list = list;
         browser.active_index = browser
             .queue
@@ -389,6 +392,25 @@ impl Ui {
                 .map_or(self.music.now.is_some(), |b| b.now_playing)
     }
 
+    pub(super) fn music_list_visible(&self) -> bool {
+        self.music_open()
+            && !self.asleep
+            && self.music.directory.len() != 0
+            && self
+                .music
+                .standalone
+                .as_ref()
+                .is_some_and(Browser::list_open)
+    }
+
+    /// Marquee clock, advancing every 256 ms after a 1024 ms start delay.
+    pub fn music_scroll_step(&self) -> u32 {
+        self.music
+            .standalone
+            .as_ref()
+            .map_or(0, |browser| (browser.scroll_ms >> 8).saturating_sub(3))
+    }
+
     /// Linear music gain target in percent. The output backend ramps to this value.
     pub fn music_volume(&self) -> u8 {
         self.music.standalone.as_ref().map_or(100, |b| b.volume)
@@ -420,6 +442,10 @@ impl Ui {
 }
 
 impl Browser {
+    pub(super) fn list_open(&self) -> bool {
+        !self.root && !self.now_playing
+    }
+
     fn start_queue_track(&mut self, pending: &mut Option<MusicCommand>) {
         let queue = self.queue.as_mut().unwrap();
         queue.needs_start = false;

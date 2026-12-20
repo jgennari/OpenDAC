@@ -21,12 +21,8 @@ SECOND_FRAMES = 720_000
 ARTIST_FOLDERS = ("GRACIE ABRAMS", "GREGORY ALAN ISAKOV", "HOZIER", "TAYLOR SWIFT")
 
 
-def row(frame, name, kind):
-    return frame.library(name + " ") and frame.text(2, 25, kind + " ")
-
-
 def echo01(frame):
-    return row(frame, TRACK, "WAV")
+    return frame.selected_library_row(TRACK, "WAV")
 
 
 class BrowseCheck:
@@ -121,10 +117,10 @@ class BrowseCheck:
         playing, active = self.play("start ECHO01", "play", TRACK, TRACK_FRAMES, root, idle)
         browser, _ = self.step("click to browse", "select", echo01, playing)
         music, start = self.step("highlight Music", "rotate",
-                                 lambda f: row(f, "MUSIC", "GROUP"), browser, -1)
+                                 lambda f: f.selected_library_row("MUSIC", "GROUP"), browser, -1)
         active = self.active("ECHO01 advancing before folder entry", TRACK_FRAMES, start, active)
         artists, start = self.step("open Music", "select",
-                                   lambda f: any(row(f, name, "GROUP") for name in ARTIST_FOLDERS),
+                                   lambda f: any(f.selected_library_row(name, "GROUP") for name in ARTIST_FOLDERS),
                                    music)
         active = self.active("ECHO01 advancing inside Music", TRACK_FRAMES, start, active)
         playing, start = self.step("reopen Now Playing", "play",

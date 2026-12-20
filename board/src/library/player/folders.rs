@@ -169,7 +169,7 @@ impl Folders {
 
     // A non-playable status row uses the FIFO-serviced label renderer.
     // The empty-directory retry screen draws both lines without servicing TX.
-    fn status_row(&self, ui: &Ui) -> Option<&'static str> {
+    pub fn status_row(&self, ui: &Ui) -> Option<&'static str> {
         if !PAGED {
             return None;
         }
@@ -240,14 +240,33 @@ impl Folders {
             };
             if let Some(status) = self.status_row(ui) {
                 status
-            } else if self.metadata {
-                self.index.title(i)
             } else {
-                self.page.title(i)
+                self.row_title(i)
             }
         } else {
             ""
         }
+    }
+
+    pub fn row_title(&self, index: usize) -> &str {
+        if self.metadata {
+            self.index.title(index)
+        } else {
+            self.page.title(index)
+        }
+    }
+
+    /// Read adjacent names from the published window without advancing the scan.
+    pub fn row_labels(&self, selected: usize, service: &mut dyn FnMut()) -> [&str; 4] {
+        let mut rows = [""; 4];
+        if self.visible {
+            let base = selected & !3;
+            for (row, title) in rows.iter_mut().enumerate() {
+                service();
+                *title = self.row_title(base + row);
+            }
+        }
+        rows
     }
     pub fn input(&mut self, ui: &mut Ui, event: Event) -> Service {
         self.input_serviced(ui, event, &mut || {})
@@ -364,7 +383,7 @@ impl Folders {
             }
             Some(MusicCommand::Up) if path.depth > 0 => {
                 path.depth -= 1;
-                path.place = path.parents[path.depth];
+                core::mem::swap(&mut path.place, &mut path.parents[path.depth]);
                 self.rewind();
                 self.publish(ui);
             }
@@ -802,5 +821,74 @@ impl CatalogScan {
         self.pending = None;
         self.file = None;
         inserted
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn labels_follow_the_published_folder_window() {
+        let mut player = Folders::EMPTY;
+        player.visible = true;
+        for (i, name) in [
+            *b"ALBUM\0\0\0\0\0\0\0",
+            *b"FIRST.WAV\0\0\0",
+            *b"SECOND.WAV\0\0",
+            *b"THIRD.WAV\0\0\0",
+            *b"FOURTH.WAV\0\0",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let entry = if i == 0 {
+                Entry::from_directory(2)
+            } else {
+                Entry::from_file(i as u32 + 2, 100)
+            };
+            player.page.insert(entry);
+            player.page.aliases[i] = Name(name);
+        }
+        assert_eq!(
+            player.row_labels(3, &mut || {}),
+            ["ALBUM", "FIRST.WAV", "SECOND.WAV", "THIRD.WAV"]
+        );
+        assert_eq!(player.row_labels(4, &mut || {}), ["FOURTH.WAV", "", "", ""]);
+        player.visible = false;
+        assert_eq!(player.row_labels(4, &mut || {}), [""; 4]);
+    }
+
+    #[test]
+    fn labels_follow_catalog_group_and_track_order() {
+        let mut player = Folders::EMPTY;
+        player.visible = true;
+        player.metadata = true;
+        for (i, artist, album, title) in [
+            (2, "B", "Records", "Later"),
+            (1, "A", "Album", "First"),
+            (3, "A", "Album", "Second"),
+        ] {
+            player.index.insert_serviced(
+                Entry::from_file(i, 100).file_key(),
+                Tags {
+                    artist,
+                    album,
+                    title,
+                    ..Tags::default()
+                },
+                "TRACK.WAV",
+                &mut || {},
+            );
+        }
+        player.index.open(LibraryView::Artists);
+        assert_eq!(player.row_labels(1, &mut || {}), ["A", "B", "", ""]);
+        player.index.enter(0);
+        assert_eq!(player.row_labels(0, &mut || {}), ["Album", "", "", ""]);
+        player.index.enter(0);
+        assert_eq!(
+            player.row_labels(1, &mut || {}),
+            ["First", "Second", "", ""]
+        );
     }
 }

@@ -9,16 +9,15 @@ import time
 import unittest
 from unittest.mock import patch
 
-from phase5_test import BACK, HOME, RIGHT, SELECT, Replay, library, library_tile
+from phase5_test import BACK, HOME, RIGHT, SELECT, Replay, library, library_rows, library_tile
 from phase5_timing import Catalog, measure
 from phase5_verify import Live, VerificationError
 
 ARM_MENU = None
 READY = library_tile("FOLDERS")
 SOURCE = library_tile("SD CARD")
-MUSIC = library("MUSIC", "GROUP")
-FIRST = library("ECHO01", "WAV")
-SECOND = library("ECHO02", "WAV")
+ROWS = (("MUSIC", "GROUP"), ("ECHO01", "FILE"), ("ECHO02", "FILE"))
+MUSIC, FIRST, SECOND = (library_rows(index, *ROWS) for index in range(3))
 RESTORE = struct.pack("<Bi", 1, -2)
 STEPS = [
     (SELECT, READY), (SELECT, SOURCE), (SELECT, MUSIC), (RIGHT, FIRST), (RIGHT, SECOND),
@@ -106,10 +105,11 @@ class Phase5TimingTest(unittest.TestCase):
         self.assertEqual(result["catalog"]["tracks"], 1)
         self.assertFalse(replay.steps)
 
-    def test_requires_group_footer_and_card_ready(self):
+    def test_requires_selected_group_and_card_ready(self):
         for steps, message in (
             ([(SELECT, library_tile("FOLDERS", "NO CARD"))], "mount from Home"),
             ([(SELECT, READY), (SELECT, SOURCE), (SELECT, library("MUSIC", "WAV"))], "Music group"),
+            ([(SELECT, READY), (SELECT, SOURCE), (SELECT, FIRST)], "Music group"),
         ):
             with self.subTest(message=message):
                 replay = TimingReplay(steps)

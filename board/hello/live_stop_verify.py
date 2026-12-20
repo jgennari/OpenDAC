@@ -16,7 +16,7 @@ from live_flac_verify import (
     CD_AUDIO, FIFO_CYCLES, FIRST_AUDIO_LBA, FLAC_ARENA, FLAC_ARENA_END,
     CadenceBoard, cd_output, expected_slots, lfn_slot,
 )
-from live_sd_verify import FAT_LBA, ROOT_LBA, fixture, wait_frame, wait_player_home
+from live_sd_verify import FAT_LBA, ROOT_LBA, fixture, library_rows, wait_frame, wait_player_home
 from live_verify import Live, PLAYER_PROFILE, load_image
 from live_wav_verify import DAC_ID, PLAY, SELECT
 from wake_verify import check
@@ -75,12 +75,13 @@ def open_files(board, count):
             break
     else:
         raise ValueError("Files index did not complete")
-    wait_frame(live, "first indexed FLAC", pulse_row)
+    wait_frame(live, "first indexed FLAC", lambda frame: pulse_row(frame, count))
     return live
 
 
-def pulse_row(frame):
-    return frame.library("PULSE") and frame.text(2, 25, "FLAC")
+def pulse_row(frame, count):
+    labels = ("PULSE", *(f"ZZZZZZ{index:02d}" for index in range(1, min(count, 4))))
+    return library_rows(frame, labels)
 
 
 def pcm_status(live):
@@ -154,7 +155,7 @@ def run(image, count, expected):
     end = start + 2 * sent
     check(start % 2 == 0 and model.tx_words[start:end] == expected[:2 * sent]
           and not any(model.tx_words[end + 128:]), "unexpected FLAC prefix or Stop fade tail")
-    wait_frame(live, "selected FLAC restored in Files after Back", pulse_row)
+    wait_frame(live, "selected FLAC restored in Files after Back", lambda frame: pulse_row(frame, count))
 
 
 def main():

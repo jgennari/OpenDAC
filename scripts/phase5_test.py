@@ -38,6 +38,21 @@ def library(label, footer=""):
     return pixels((2, 0, "LIBRARY"), (2, 12, label), (2, 25, footer))
 
 
+def library_rows(selected, *rows):
+    icons = {
+        "GROUP": (0x38, 0x28, 0x7f, 0x41, 0x41, 0x41, 0x7f),
+        "FILE": (0x7c, 0x46, 0x5f, 0x51, 0x71, 0x41, 0x7f),
+    }
+    labels = [(15, row * 8, name) for row, (name, _) in enumerate(rows)]
+    oled = bytearray(pixels((0, selected * 8, ">"), *labels))
+    for row, (_, kind) in enumerate(rows):
+        for y, mask in enumerate(icons[kind]):
+            for x in range(7):
+                if mask & (0x40 >> x):
+                    oled[row * 128 + 6 + x] |= 1 << y
+    return bytes(oled)
+
+
 def library_tile(label, footer=""):
     return pixels((2, 0, "LIBRARY"), (25, 13, label), (2, 25, footer))
 
@@ -104,6 +119,38 @@ RIGHT_TWO, LEFT_TWO = struct.pack("<Bi", 1, 2), struct.pack("<Bi", 1, -2)
 
 
 class Phase5Test(unittest.TestCase):
+    def test_library_match_follows_cursor_and_distinguishes_folder_from_file(self):
+        rows = (("MUSIC", "GROUP"), ("ECHO01", "FILE"), ("ECHO02", "FILE"),
+                ("GRACIE ABRAMS", "GROUP"))
+        for selected, (title, kind) in enumerate(rows):
+            with self.subTest(selected=selected):
+                frame = Frame(1, 2, library_rows(selected, *rows))
+                self.assertEqual(frame.library_cursor(), selected)
+                self.assertTrue(frame.selected_library_row(title, kind, legacy=False))
+                self.assertFalse(frame.selected_library_row(title[:-1], kind))
+                for neighbor, _ in rows:
+                    self.assertEqual(frame.selected_library_row(neighbor), neighbor == title)
+                self.assertFalse(frame.selected_library_row(title, "FILE" if kind == "GROUP" else "GROUP"))
+
+        multiple = bytearray(library_rows(0, *rows))
+        multiple[128:133] = multiple[:5]
+        self.assertFalse(Frame(1, 2, multiple).selected_library_row("MUSIC", "GROUP"))
+
+    def test_library_matches_a_full_final_glyph_and_legacy_footer(self):
+        visible = "ABCDEFGHIJKLMNOPQRS"
+        frame = Frame(1, 2, library_rows(0, (visible, "FILE")))
+        self.assertTrue(frame.selected_library_row(visible.lower() + "U", "WAV"))
+        self.assertFalse(frame.selected_library_row(visible.lower()[:-1] + "U", "WAV"))
+
+        frame = Frame(1, 2, library("ECHO01", "WAV"))
+        self.assertTrue(frame.selected_library_row("ECHO01", "WAV"))
+        self.assertFalse(frame.selected_library_row("ECHO01", "FLAC"))
+        self.assertFalse(frame.selected_library_row("ECHO01", "WAV", legacy=False))
+        self.assertTrue(Frame(1, 2, library("ECHO01", "TRACK")).selected_library_row("ECHO01", "FILE"))
+        for screen in (library_tile("FOLDERS", "NO CARD"), library("EMPTY LIST", "CLICK RETRY"),
+                       track("NOW PLAYING", "ECHO01")):
+            self.assertFalse(Frame(1, 2, screen).selected_library_row())
+
     def test_hid_transport_accepts_exact_pairs_and_usage(self):
         hid = MagicMock()
         with patch.dict(sys.modules, {"hid": hid}):
@@ -155,7 +202,7 @@ class Phase5Test(unittest.TestCase):
                 super().set_report(data)
 
         session = Interrupted([(b"\x04", track("NOW PLAYING", "ECHO01"))])
-        session.screen = library("ECHO01")
+        session.screen = library_rows(0, ("ECHO01", "FILE"))
         with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(
                 VerificationError, "PCM1 unavailable"):
             check(Live(session), True)
@@ -179,15 +226,17 @@ class Phase5Test(unittest.TestCase):
     def test_music_navigation_and_opt_in_playback(self):
         folders, source = library_tile("FOLDERS"), library_tile("SD CARD")
         files, artists = library_tile("FILES"), library_tile("ARTISTS")
-        first, second = library(FIRST, "WAV"), library(SECOND, "WAV")
+        rows = ((FIRST, "FILE"), (SECOND, "FILE"))
+        first, second = (library_rows(index, *rows) for index in range(2))
         entry = [(SELECT, folders), (RIGHT, files), (LEFT, folders),
                  (SELECT, source), (SELECT, first), (RIGHT, second), (LEFT, first)]
         play = [(PLAY, track("NOW PLAYING", FIRST)), (PLAY, track("PAUSED", FIRST)),
                 (PLAY, track("NOW PLAYING", FIRST)), (NEXT, track("NOW PLAYING", SECOND)),
                 (BACK, second), (LEFT, first)]
-        artist_group, album_group = library(ARTIST, "GROUP"), library(ALBUM, "GROUP")
+        artist_group = library_rows(0, (ARTIST, "GROUP"))
+        album_group = library_rows(0, (ALBUM, "GROUP"))
         exit_steps = [(BACK, source), (BACK, folders), (RIGHT_TWO, artists), (SELECT, artist_group),
-                      (SELECT, album_group), (SELECT, library(FIRST)), (BACK, album_group),
+                      (SELECT, album_group), (SELECT, first), (BACK, album_group),
                       (BACK, artist_group), (BACK, artists), (LEFT_TWO, folders), (BACK, HOME)]
         self.run_scenario("card", entry + exit_steps)
         self.run_scenario("playback", entry + play + exit_steps, rounds=2)
