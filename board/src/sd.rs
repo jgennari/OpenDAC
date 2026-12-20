@@ -5,7 +5,7 @@ mod controller;
 pub use controller::{Controller, NATIVE_LIMITS, Registers};
 
 use crate::fat::BlockDevice;
-use core::task::Poll;
+use core::{cell::Cell, task::Poll};
 
 const IF_COND: u32 = 0x1aa;
 const VOLTAGE: u32 = 0x00ff_8000;
@@ -124,7 +124,6 @@ pub trait Host {
     fn poll_data(&mut self) -> Result<Poll<Data>, Error>;
     /// Drain available words into the unpublished sector. Ready(0) marks
     /// completion and a positive count is the number of bytes copied.
-    #[cfg(feature = "live-flac")]
     fn poll_data_into(&mut self, out: &mut [u8]) -> Result<Poll<usize>, Error> {
         match self.poll_data()? {
             Poll::Pending => Ok(Poll::Pending),
@@ -159,7 +158,6 @@ impl<H: Host + ?Sized> Host for &mut H {
     fn poll_data(&mut self) -> Result<Poll<Data>, Error> {
         (**self).poll_data()
     }
-    #[cfg(feature = "live-flac")]
     fn poll_data_into(&mut self, out: &mut [u8]) -> Result<Poll<usize>, Error> {
         (**self).poll_data_into(out)
     }
@@ -265,7 +263,13 @@ impl<H: Host> OwnedCard<H> {
     }
 
     fn r1(&mut self, cmd: Command) -> Result<u32, Error> {
-        let status = self.short(cmd)?;
+        Self::checked_r1(self.command(cmd)?, cmd)
+    }
+
+    fn checked_r1(response: Response, cmd: Command) -> Result<u32, Error> {
+        let Response::Short(status) = response else {
+            return Err(Error::BadResponse(cmd));
+        };
         // Bits 31:19 include CARD_IS_LOCKED. Also reject CSD overwrite,
         // WP erase skip, erase reset, switch error and AKE sequence error.
         if status & 0xfff9_a088 != 0 {
@@ -409,6 +413,176 @@ impl<H: Host> BlockDevice for OwnedCard<H> {
             return Err(error);
         }
         Ok(())
+    }
+}
+
+/// Result of a sector read through the opt-in native playback adapter.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StreamingError {
+    /// Retry the same sector. No bytes have been published.
+    Pending,
+    Sd(Error),
+}
+
+/// Mount and identify the file synchronously while audio is idle. Native
+/// playback then switches this adapter to one CMD17 phase per sector poll.
+/// Reserve the mount for that file until the track ends.
+pub struct StreamingCard<H> {
+    card: OwnedCard<H>,
+    streaming: Cell<bool>,
+    read: Option<SectorRead>,
+    sector: [u8; 512],
+}
+
+struct SectorRead {
+    lba: u32,
+    phase: ReadPhase,
+    polls: u32,
+    filled: usize,
+}
+
+#[derive(Clone, Copy)]
+enum ReadPhase {
+    Idle,
+    Response,
+    Data,
+}
+
+impl ReadPhase {
+    fn timeout(self) -> Error {
+        Error::Timeout(match self {
+            Self::Idle => Phase::Idle,
+            Self::Response => Phase::Response,
+            Self::Data => Phase::Data,
+        })
+    }
+}
+
+impl<H: Host> StreamingCard<H> {
+    pub fn new(card: OwnedCard<H>) -> Self {
+        Self {
+            card,
+            streaming: Cell::new(false),
+            read: None,
+            sector: [0; 512],
+        }
+    }
+
+    #[cfg(any(feature = "live-flac", not(target_arch = "arm")))]
+    pub(crate) fn enable_streaming(&self) {
+        self.streaming.set(true);
+    }
+
+    /// Invalidate the card and abort any in-flight read before returning the
+    /// host. For the native controller this also powers off SDMMC0.
+    pub fn shutdown(mut self) -> H {
+        if self.card.sectors != 0 {
+            self.card.invalidate();
+        }
+        self.card.into_host()
+    }
+
+    fn poll_read(&mut self, read: &mut SectorRead) -> Result<Poll<()>, Error> {
+        if read.polls == 0 {
+            return Err(read.phase.timeout());
+        }
+        self.card.ensure_present()?;
+        let result = match read.phase {
+            ReadPhase::Idle => self.card.host.poll_idle().map(|poll| poll.map(|()| 0)),
+            ReadPhase::Response => self.card.host.poll_response().and_then(|poll| match poll {
+                Poll::Ready(response) => {
+                    OwnedCard::<H>::checked_r1(response, Command::Read(read.lba))?;
+                    Ok(Poll::Ready(0))
+                }
+                Poll::Pending => Ok(Poll::Pending),
+            }),
+            ReadPhase::Data => self
+                .card
+                .host
+                .poll_data_into(&mut self.sector[read.filled..]),
+        };
+        self.card.ensure_present()?;
+        let Poll::Ready(count) = result? else {
+            read.polls -= 1;
+            if read.polls == 0 {
+                return Err(read.phase.timeout());
+            }
+            return Ok(Poll::Pending);
+        };
+
+        match read.phase {
+            ReadPhase::Idle => {
+                self.card.host.start(Command::Read(read.lba))?;
+                read.phase = ReadPhase::Response;
+            }
+            ReadPhase::Response => read.phase = ReadPhase::Data,
+            ReadPhase::Data if count == 0 => {
+                if read.filled != self.sector.len() {
+                    return Err(Error::BadLength);
+                }
+                return Ok(Poll::Ready(()));
+            }
+            ReadPhase::Data => {
+                if count > self.sector.len() - read.filled || count % 4 != 0 {
+                    return Err(Error::BadLength);
+                }
+                read.filled += count;
+            }
+        }
+        read.polls = self.card.polls;
+        Ok(Poll::Pending)
+    }
+}
+
+impl<H: Host> BlockDevice for StreamingCard<H> {
+    type Error = StreamingError;
+
+    fn sectors(&self) -> u64 {
+        self.card.sectors()
+    }
+
+    fn check_media(&mut self) -> Result<(), Self::Error> {
+        self.card.check_media().map_err(StreamingError::Sd)
+    }
+
+    fn read_sector(&mut self, lba: u64, out: &mut [u8; 512]) -> Result<(), Self::Error> {
+        if !self.streaming.get() {
+            return self.card.read_sector(lba, out).map_err(StreamingError::Sd);
+        }
+        if self.card.sectors == 0 {
+            return Err(StreamingError::Sd(Error::Invalidated));
+        }
+        if lba >= self.card.sectors {
+            return Err(StreamingError::Sd(Error::OutOfRange));
+        }
+        let lba = u32::try_from(lba).map_err(|_| StreamingError::Sd(Error::OutOfRange))?;
+        let mut read = self.read.take().unwrap_or(SectorRead {
+            lba,
+            phase: ReadPhase::Idle,
+            polls: self.card.polls,
+            filled: 0,
+        });
+        let result = if read.lba == lba {
+            self.poll_read(&mut read)
+        } else {
+            // The caller abandoned the in-flight request. Its FIFO is not
+            // reusable for a new CMD17 until the card is prepared again.
+            Err(Error::Invalidated)
+        };
+        match result {
+            Ok(Poll::Ready(())) => {
+                *out = self.sector;
+                Ok(())
+            }
+            Ok(Poll::Pending) => {
+                self.read = Some(read);
+                Err(StreamingError::Pending)
+            }
+            Err(error) => {
+                self.card.invalidate();
+                Err(StreamingError::Sd(error))
+            }
+        }
     }
 }
 
@@ -773,5 +947,58 @@ mod tests {
         failed_read(|h| h.removed = true, Error::Removed);
         failed_read(|h| h.busy = 3, Error::Timeout(Phase::Idle));
         failed_read(|h| h.pending = 3, Error::Timeout(Phase::Response));
+    }
+
+    #[test]
+    fn streaming_read_publishes_only_after_final_completion() {
+        let mut host = Mock::default();
+        let mut card = StreamingCard::new(Card::init(&mut host, LIMITS).unwrap());
+        card.enable_streaming();
+        let mut out = [0x5a; 512];
+        // Issue CMD17, consume its response, then collect the 128 words.
+        for _ in 0..130 {
+            assert_eq!(card.read_sector(17, &mut out), Err(StreamingError::Pending));
+            assert_eq!(out, [0x5a; 512]);
+        }
+        assert_eq!(card.read_sector(17, &mut out), Ok(()));
+        for (i, byte) in out.iter().enumerate() {
+            assert_eq!(*byte, i as u8);
+        }
+        let host = card.shutdown();
+        assert_eq!(host.reads, 1);
+        assert_eq!(host.aborts, 1);
+    }
+
+    #[test]
+    fn streaming_read_discards_partial_data_on_fault_or_timeout() {
+        for error in [
+            Error::Controller(0x80),
+            Error::Timeout(Phase::Data),
+            Error::Removed,
+        ] {
+            let mut host = Mock::default();
+            let card = Card::init(&mut host, LIMITS).unwrap();
+            match error {
+                Error::Controller(_) => card.host.fault = Some(67),
+                Error::Timeout(_) => card.host.stall = Some(67),
+                Error::Removed => card.host.remove_on_data = Some(67),
+                _ => unreachable!(),
+            }
+            let mut card = StreamingCard::new(card);
+            card.enable_streaming();
+            let mut out = [0x5a; 512];
+            let result = (0..140)
+                .map(|_| card.read_sector(17, &mut out))
+                .find(|result| *result != Err(StreamingError::Pending));
+            assert_eq!(result, Some(Err(StreamingError::Sd(error))));
+            assert_eq!(out, [0x5a; 512]);
+            assert_eq!(
+                card.read_sector(17, &mut out),
+                Err(StreamingError::Sd(Error::Invalidated))
+            );
+            let host = card.shutdown();
+            assert_eq!(host.reads, 1);
+            assert_eq!(host.aborts, 1);
+        }
     }
 }

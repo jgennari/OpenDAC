@@ -9,6 +9,8 @@ pub mod audio_power;
 pub mod clocks;
 pub mod codec;
 pub mod controls;
+pub mod core_start;
+pub mod decode_core;
 pub mod display_power;
 pub mod fat;
 #[cfg(any(feature = "live-flac", not(target_arch = "arm")))]
@@ -18,6 +20,9 @@ pub mod idle;
 pub mod library;
 #[cfg(feature = "live-player")]
 pub mod mp3;
+pub mod native_pipeline;
+#[cfg(any(feature = "live-flac", not(target_arch = "arm")))]
+pub mod native_session;
 pub mod oled;
 pub mod panel_bus;
 pub mod power;

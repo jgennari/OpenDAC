@@ -12,10 +12,28 @@ fn decode_fragmented(
     output_bytes: usize,
 ) -> Result<Vec<[i16; 2]>, Invalid> {
     let info = StreamInfo::parse(data).ok_or(Invalid)?;
-    let mut decoder = Decoder::new(info);
-    let mut work = Box::new(Workspace::ZERO);
     let mut stage = [0; 512];
     let mut result = Vec::new();
+    decode_into(data, sector_bytes, Decoder::new(info), |decoder, work| {
+        let n = decoder.output(work, &mut stage[..output_bytes]);
+        result.extend(stage[..n].chunks_exact(4).map(|p| {
+            [
+                i16::from_le_bytes([p[0], p[1]]),
+                i16::from_le_bytes([p[2], p[3]]),
+            ]
+        }));
+    })?;
+    assert_eq!(result.len(), info.output_frames() as usize);
+    Ok(result)
+}
+
+fn decode_into<const NATIVE: bool>(
+    data: &[u8],
+    sector_bytes: usize,
+    mut decoder: Decoder<NATIVE>,
+    mut drain: impl FnMut(&mut Decoder<NATIVE>, &Workspace),
+) -> Result<(), Invalid> {
+    let mut work = Box::new(Workspace::ZERO);
     loop {
         let i = decoder.offset() as usize;
         let header = data.get(i..i + 4).ok_or(Invalid)?;
@@ -45,16 +63,9 @@ fn decode_fragmented(
                 Ok(n)
             })?;
         }
-        let n = decoder.output(&work, &mut stage[..output_bytes]);
-        result.extend(stage[..n].chunks_exact(4).map(|p| {
-            [
-                i16::from_le_bytes([p[0], p[1]]),
-                i16::from_le_bytes([p[2], p[3]]),
-            ]
-        }));
+        drain(&mut decoder, &work);
     }
-    assert_eq!(result.len(), info.output_frames() as usize);
-    Ok(result)
+    Ok(())
 }
 
 #[test]
@@ -175,12 +186,20 @@ fn crc(bytes: &[u8], polynomial: u16, high_bit: u16) -> u16 {
 }
 
 fn stereo_frame(depth: usize, subframes: impl FnOnce(&mut dyn FnMut(u32, usize))) -> Vec<u8> {
+    stereo_frame_with_mode(depth, 1, subframes)
+}
+
+fn stereo_frame_with_mode(
+    depth: usize,
+    mode: u8,
+    subframes: impl FnOnce(&mut dyn FnMut(u32, usize)),
+) -> Vec<u8> {
     let mut data = REFERENCE[..42].to_vec();
     data[4] = 128; // STREAMINFO is the last metadata block.
     data[8..12].copy_from_slice(&[2, 0, 2, 0]);
     let config = (48_000u64 << 44) | (1 << 41) | ((depth as u64 - 1) << 36) | 512;
     data[18..26].copy_from_slice(&config.to_be_bytes());
-    let mut frame = vec![0xff, 0xf8, 0x9a, 0x10, 0];
+    let mut frame = vec![0xff, 0xf8, 0x9a, mode << 4, 0];
     frame.push(crc(&frame, 7, 128) as u8);
     let mut bit = frame.len() * 8;
     let mut put = |value: u32, count: usize| {
@@ -336,7 +355,7 @@ fn hires_card_samples() {
 
 // Native FLAC verbatim blocks with independent stereo channels. Use odd
 // lengths so that both the FIR and the output clock straddle boundaries.
-fn high_rate(rate: u32, depth: usize, samples: &[[i16; 2]], block: usize) -> Vec<u8> {
+fn high_rate(rate: u32, depth: usize, samples: &[[i32; 2]], block: usize) -> Vec<u8> {
     let mut data = REFERENCE[..42].to_vec();
     data[4] = 128;
     data[8..12].copy_from_slice(&(block as u16).to_be_bytes().repeat(2));
@@ -351,10 +370,7 @@ fn high_rate(rate: u32, depth: usize, samples: &[[i16; 2]], block: usize) -> Vec
         for channel in 0..2 {
             frame.push(2);
             for sample in chunk {
-                frame.extend(sample[channel].to_be_bytes());
-                if depth == 24 {
-                    frame.push(0);
-                }
+                frame.extend(&sample[channel].to_be_bytes()[4 - depth / 8..]);
             }
         }
         frame.extend(crc(&frame, 0x8005, 0x8000).to_be_bytes());
@@ -372,10 +388,11 @@ fn high_rate_filter_preserves_timing_and_rejects_aliases() {
         let samples: Vec<_> = (0..4609)
             .map(|i| {
                 let t = i as f64 / f64::from(rate);
-                [tone(1000., t), tone(33000., t)]
+                [i32::from(tone(1000., t)), i32::from(tone(33000., t))]
             })
             .collect();
-        let data = high_rate(rate, 24, &samples, BLOCK);
+        let wide: Vec<_> = samples.iter().map(|frame| frame.map(|s| s << 8)).collect();
+        let data = high_rate(rate, 24, &wide, BLOCK);
         assert!(index_prefix(&data[..512], data.len() as u32).is_some());
         let pcm = decode_fragmented(&data, 512, 256).unwrap();
         assert_eq!(pcm.len(), (samples.len() * 48000).div_ceil(rate as usize));
@@ -394,7 +411,7 @@ fn high_rate_filter_preserves_timing_and_rejects_aliases() {
 #[test]
 fn high_rate_short_frames_preserve_dc_and_reject_mismatched_headers() {
     for rate in [88200, 96000] {
-        let mut data = high_rate(rate, 24, &[[i16::MAX, i16::MIN]; 33], 16);
+        let mut data = high_rate(rate, 24, &[[i32::from(i16::MAX) << 8, -8388608]; 33], 16);
         assert!(
             decode(&data)
                 .unwrap()
@@ -411,4 +428,150 @@ fn high_rate_short_frames_preserve_dc_and_reject_mismatched_headers() {
     }
     let data = high_rate(192000, 24, &[[0; 2]; 16], 16);
     assert!(index_prefix(&data, data.len() as u32).is_none());
+}
+
+#[test]
+fn native_rate_preserves_all_source_bits_and_frames() {
+    for rate in [88200, 96000] {
+        for depth in [16, 24] {
+            let limit = 1i32 << (depth - 1);
+            let source: Vec<_> = (0..161)
+                .map(|i| [limit - 1 - 257 * i, -limit + 259 * i])
+                .collect();
+            let data = high_rate(rate, depth, &source, 32);
+            let info = StreamInfo::parse(&data).unwrap();
+            assert_eq!(info.rate, rate);
+            assert_eq!(info.bits_per_sample(), depth as u32);
+            assert_eq!(info.source_frames(), Some(source.len() as u64));
+            for fragment in [1, 79, 512] {
+                let mut pos = 0;
+                decode_into(
+                    &data,
+                    fragment,
+                    Decoder::new_native(info),
+                    |decoder, work| {
+                        assert_eq!(decoder.output_i2s32(work, &mut []), 0);
+                        let mut slots = [[1; 2]; 7];
+                        let n = decoder.output_i2s32(work, &mut slots);
+                        for (actual, expected) in slots[..n].iter().zip(&source[pos..pos + n]) {
+                            assert_eq!(*actual, expected.map(|sample| sample << (32 - depth)));
+                        }
+                        assert!(slots[n..].iter().all(|slot| *slot == [1; 2]));
+                        pos += n;
+                    },
+                )
+                .unwrap();
+                assert_eq!(pos, source.len());
+            }
+        }
+    }
+}
+
+#[test]
+fn native_slots_restore_wasted_bits_and_stereo_at_full_depth() {
+    for (mode, channels, wasted, expected) in [
+        (8, [8_388_607, 16_777_215], [0, 0], [8_388_607, -8_388_608]),
+        (9, [-16_777_215, 8_388_607], [0, 0], [-8_388_608, 8_388_607]),
+        (10, [0, 16_777_214], [2, 1], [8_388_607, -8_388_607]),
+        (10, [-1, 16_777_215], [0, 0], [8_388_607, -8_388_608]),
+    ] {
+        let data = stereo_frame_with_mode(24, mode, |put| {
+            for (ch, (sample, wasted)) in channels.into_iter().zip(wasted).enumerate() {
+                let side = if mode == 9 { ch == 0 } else { ch == 1 };
+                put(u32::from(wasted != 0), 8); // Constant subframe.
+                if wasted != 0 {
+                    put(1, wasted);
+                }
+                put((sample >> wasted) as u32, 24 + usize::from(side) - wasted);
+            }
+        });
+        let info = StreamInfo::parse(&data).unwrap();
+        let mut count = 0;
+        decode_into(&data, 19, Decoder::new_native(info), |decoder, work| {
+            let mut slots = [[0; 2]; 17];
+            let n = decoder.output_i2s32(work, &mut slots);
+            assert!(
+                slots[..n]
+                    .iter()
+                    .all(|&frame| frame == expected.map(|x| x << 8))
+            );
+            count += n;
+        })
+        .unwrap();
+        assert_eq!(count, 512);
+    }
+}
+
+#[test]
+fn native_output_withholds_a_corrupt_or_out_of_range_frame() {
+    let mut corrupt = high_rate(96000, 24, &[[257, -257]; 16], 16);
+    *corrupt.last_mut().unwrap() ^= 1;
+    let invalid_stereo = stereo_frame_with_mode(24, 8, |put| {
+        put(0, 8);
+        put(8_388_607, 24);
+        put(0, 8);
+        put(u32::MAX, 25); // Side = -1, which makes right = 8,388,608.
+    });
+    for data in [&corrupt, &invalid_stereo] {
+        let info = StreamInfo::parse(data).unwrap();
+        let result = decode_into(data, 1, Decoder::new_native(info), |decoder, work| {
+            assert_eq!(decoder.output_i2s32(work, &mut [[0; 2]; 16]), 0);
+        });
+        assert_eq!(result, Err(Invalid));
+    }
+}
+
+#[test]
+#[ignore = "requires the two original FLACs in target/hires and libFLAC CLI"]
+fn native_hires_card_samples_match_libflac() {
+    use std::io::{BufReader, Read};
+    use std::process::{Command, Stdio};
+
+    for (rate, expected_frames) in [(88200, 14_985_173), (96000, 16_416_000)] {
+        let path = format!("{}/../target/hires/{rate}.flac", env!("CARGO_MANIFEST_DIR"));
+        let data = std::fs::read(&path).unwrap();
+        let info = StreamInfo::parse(&data).unwrap();
+        assert_eq!(info.rate, rate);
+        assert_eq!(info.bits_per_sample(), 24);
+        assert_eq!(info.source_frames(), Some(expected_frames));
+        let mut reference = Command::new("flac")
+            .args([
+                "--silent",
+                "--decode",
+                "--stdout",
+                "--force-raw-format",
+                "--endian=little",
+                "--sign=signed",
+            ])
+            .arg(path)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut raw = BufReader::new(reference.stdout.take().unwrap());
+        let mut bytes = [0; 127 * 6];
+        let mut slots = [[0; 2]; 127];
+        let mut offset = 0;
+        decode_into(&data, 512, Decoder::new_native(info), |decoder, work| {
+            let n = decoder.output_i2s32(work, &mut slots);
+            let pcm = &mut bytes[..n * 6];
+            raw.read_exact(pcm).unwrap();
+            for (i, (frame, p)) in slots[..n].iter().zip(pcm.chunks_exact(6)).enumerate() {
+                assert_eq!(
+                    *frame,
+                    [
+                        i32::from_le_bytes([0, p[0], p[1], p[2]]),
+                        i32::from_le_bytes([0, p[3], p[4], p[5]]),
+                    ],
+                    "{rate} Hz, source frame {}",
+                    offset + i as u64
+                );
+            }
+            offset += n as u64;
+        })
+        .unwrap();
+        assert_eq!(raw.read(&mut [0]).unwrap(), 0);
+        assert!(reference.wait().unwrap().success());
+        assert_eq!(offset, expected_frames);
+        eprintln!("{rate} Hz: {offset} native frames matched libFLAC");
+    }
 }

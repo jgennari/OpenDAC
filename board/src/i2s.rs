@@ -1,5 +1,6 @@
-//! Offline I²S1 TX simulation. See docs/i2s.md for stock evidence and limits.
-//! No addresses, register programming, interrupts or timing source.
+//! I²S1 TX. The original 48 kHz simulation stays separate from the opt-in DMA backend.
+
+pub mod dma;
 
 use crate::audio::{BUFFER_FRAMES, Frame, SlotBuffer, expand};
 

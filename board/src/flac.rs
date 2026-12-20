@@ -1,4 +1,4 @@
-//! Bounded native FLAC decoder for the Nano's stereo PCM16 output.
+//! Bounded stereo FLAC decoder with native I²S and 48 kHz PCM16 output.
 use echolab::metadata::Tags;
 
 pub const BLOCK: usize = 4608;
@@ -99,9 +99,19 @@ impl StreamInfo {
         })
     }
 
+    /// PCM frame count for the legacy 48 kHz output.
     pub fn output_frames(self) -> u32 {
         let frames = (self.samples * 48000).div_ceil(u64::from(self.rate));
         frames.min(u64::from(u32::MAX)) as u32
+    }
+
+    pub fn bits_per_sample(self) -> u32 {
+        self.bits
+    }
+
+    /// Native stereo frame count when STREAMINFO declares one.
+    pub fn source_frames(self) -> Option<u64> {
+        (self.samples != 0).then_some(self.samples)
     }
 }
 
@@ -194,7 +204,7 @@ fn comments(mut data: &[u8]) -> Tags<'_> {
     tags
 }
 
-pub struct Decoder {
+pub struct Decoder<const NATIVE: bool = false> {
     pub info: StreamInfo,
     input: Input,
     samples: u64,
@@ -214,8 +224,53 @@ pub struct Decoder {
     constant: i32,
 }
 
-impl Decoder {
+impl Decoder<false> {
     pub fn new(info: StreamInfo) -> Self {
+        Self::with_info(info)
+    }
+}
+
+impl Decoder<true> {
+    /// Decode at the source rate and bit depth. Drain frames with
+    /// [Self::output_i2s32] between calls to [Self::step].
+    pub fn new_native(info: StreamInfo) -> Self {
+        Self::with_info(info)
+    }
+
+    /// Write complete stereo frames in left, right order and return the frame
+    /// count. Signed samples occupy bits 31:8 for 24-bit input or 31:16 for
+    /// 16-bit input. Remaining low bits are zero. These are word values for
+    /// 32-bit I²S slots at `info.rate`, with no gain or sample-rate conversion.
+    /// A short destination can be drained across calls. The unwritten
+    /// destination tail stays intact.
+    pub fn output_i2s32(&mut self, work: &Workspace, dst: &mut [[i32; 2]]) -> usize {
+        if self.state != State::Output {
+            return 0;
+        }
+        let [left, right] = &work.pcm;
+        let start = HISTORY + self.i;
+        let n = dst.len().min(self.block - self.i);
+        let shift = 32 - self.info.bits;
+        for (frame, (&l, &r)) in dst
+            .iter_mut()
+            .zip(left[start..start + n].iter().zip(&right[start..start + n]))
+        {
+            *frame = [l << shift, r << shift];
+        }
+        self.i += n;
+        if self.i == self.block {
+            self.state = if self.final_block {
+                State::Done
+            } else {
+                State::Header
+            };
+        }
+        n
+    }
+}
+
+impl<const NATIVE: bool> Decoder<NATIVE> {
+    fn with_info(info: StreamInfo) -> Self {
         Self {
             info,
             input: Input::new(),
@@ -301,7 +356,7 @@ impl Decoder {
                     self.samples,
                     self.frame,
                 )?;
-                if self.info.rate > 48000 && self.frame != 0 {
+                if !NATIVE && self.info.rate > 48000 && self.frame != 0 {
                     for plane in &mut work.pcm {
                         plane.copy_within(self.block..self.block + HISTORY, 0);
                     }
@@ -392,12 +447,11 @@ impl Decoder {
                     return Err(Invalid);
                 }
                 self.i = 0;
-                self.state = if self.info.rate <= 48000
+                self.state = if (NATIVE || self.info.rate <= 48000 && self.info.bits == 16)
                     && self.mode == 1
-                    && self.info.bits == 16
                     && self.wasted == [0; 2]
                 {
-                    // Independent samples already have the PCM16 range.
+                    // Independent samples already have the output range.
                     State::Output
                 } else {
                     State::Convert
@@ -448,7 +502,7 @@ impl Decoder {
 
     fn convert(&mut self, pcm: &mut [[i32; PLANE]; 2]) -> Result<()> {
         let [left, right] = pcm.each_mut().map(|plane| &mut plane[HISTORY..]);
-        let shift = self.info.bits - 16;
+        let shift = if NATIVE { 0 } else { self.info.bits - 16 };
         let limit = 1 << (self.info.bits - 1);
         let end = (self.i + STEP_SAMPLES).min(self.block);
         for (l, r) in left[self.i..end].iter_mut().zip(&mut right[self.i..end]) {
@@ -471,7 +525,9 @@ impl Decoder {
         }
         self.i = end;
         if end == self.block {
-            if self.info.rate > 48000 {
+            if NATIVE {
+                self.i = 0;
+            } else if self.info.rate > 48000 {
                 for plane in pcm {
                     if self.frame == 1 {
                         let first = plane[HISTORY];
@@ -495,7 +551,9 @@ impl Decoder {
     pub fn finished(&self) -> bool {
         self.state == State::Done
     }
+}
 
+impl Decoder<false> {
     /// Emit little-endian PCM16 at 48 kHz. 44.1 kHz interpolation carries the
     /// fractional phase and the previous sample across FLAC frame boundaries.
     /// High rates emit at most 16 frames per call to bound FIR work between

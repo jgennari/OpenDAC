@@ -1,6 +1,7 @@
 //! CS43131 control transactions and offline setup model. See docs/codec.md.
 
 pub mod gain;
+pub mod native;
 pub mod receiver;
 pub mod shutdown;
 pub mod startup;

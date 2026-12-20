@@ -1,4 +1,6 @@
-//! Offline clock policy. Profiles describe workload capacity, with no clock rates.
+//! Workload clock policy and an opt-in Nano playback clock controller.
+
+pub mod playback;
 
 /// Each profile can service the workloads of the profiles below it.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
