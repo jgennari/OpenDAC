@@ -44,6 +44,7 @@ STOCK_M33_DATA = 0x03022FC8  # also the base of the documented M60 overlay
 SYSRAM1_END = 0x03090000  # RKNanoD TRM, table 12-1
 HIGHRAM0_START = 0x01000000
 HIGHRAM0_END = 0x01020000
+HIGHRAM1_END = 0x01060000
 EXPANDED_RX_END = 0x03080000  # Leave 64 KiB below the replay's initial loader SP.
 PROOF_HASH = 0x8DB6112E  # menu/size.rs
 
@@ -202,8 +203,19 @@ def qualify(raw, profile=PLAYER_PROFILE):
             input_span = Span("Native compressed input", reserve.end, reserve.end + input_bytes)
             disjoint(native_dma, reserve, input_span, fat)
             input_report = [str(input_span), f"Native compressed input to FAT link cache gap {padding} B"]
+        local_report = []
+        if symtab.get_symbol_by_name("__cal_rx_base"):
+            local = Span("CAL RX mirror", value("__cal_rx_base"), value("__cal_rx_end"))
+            source = Span("CAL RX mirror source", value("__cal_rx_source"), value("__cal_rx_limit"))
+            require(source.start == rx.start and source.end == high.start
+                    and source.size == local.size, "invalid CAL RX mirror source")
+            require(0x01030000 <= local.start < local.end <= HIGHRAM1_END
+                    and (local.start - source.start) % PAGE == 0, "CAL RX mirror outside HIGHRAM1")
+            disjoint(stack_guard, stack, scratch, arena, codec_guard, rx, worker, local)
+            local_report = [str(source), str(local)]
         native_report = [
             str(worker),
+            *local_report,
             str(native_dma),
             f"{reserve}, {frames:,} stereo PCM24 frames at {NATIVE_PCM_FRAME_BYTES} B/frame",
             *input_report,

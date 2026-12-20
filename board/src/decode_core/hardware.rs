@@ -1,6 +1,7 @@
 //! NanoD CAL worker for stereo PCM24 FLAC at 88.2 and 96 kHz.
 //!
-//! The loader image supplies executable code and read-only data in SYSRAM1.
+//! The loader image supplies code and constants in SYSRAM1. Core A mirrors
+//! low RX to HIGHRAM1 before releasing CAL.
 //! HIGHRAM0 contains the reset image, CAL stack and writable worker state.
 
 use core::ops::Range;
@@ -47,6 +48,7 @@ pub enum StartFault {
     Format,
     Handoff(Refusal),
     SramReadback(u32),
+    SramOccupied(u32),
     Hardware(WorkerFault),
     Timeout,
 }
@@ -57,6 +59,7 @@ impl StartFault {
             Self::Format => 1,
             Self::Handoff(reason) => 2 + reason as u32,
             Self::SramReadback(_) => 10,
+            Self::SramOccupied(_) => 16,
             Self::Hardware(WorkerFault::Retired) => 11,
             Self::Hardware(WorkerFault::Reset(_)) => 12,
             Self::Hardware(WorkerFault::Gate(_)) => 13,
@@ -82,6 +85,9 @@ fn preflight(io: &mut impl ReadRegisters) -> Result<u32, StartFault> {
         Err(Refusal::ClockProfile) => {}
         Ok(()) => return Err(StartFault::Handoff(Refusal::ClockProfile)),
         Err(fault) => return Err(StartFault::Handoff(fault)),
+    }
+    if handoff.resets[1] & 2 != 0 {
+        return Err(StartFault::Handoff(Refusal::MemoryPathGatedOrReset));
     }
     if handoff.apll != [0x4020, 0x9441, 1]
         || handoff.mode & 0x3f01 != 1
@@ -208,7 +214,7 @@ fn wait_ready(
 }
 
 #[cfg(all(target_arch = "arm", target_os = "none"))]
-pub use arm::{HardwareWorker, StartError, start};
+pub use arm::{HardwareWorker, StartError, prepare_local_rx, start};
 
 #[cfg(all(target_arch = "arm", target_os = "none"))]
 #[allow(unsafe_code)]
@@ -346,13 +352,110 @@ mod arm {
         }
     }
 
+    /// Proof that this track staged the CAL image under reset at idle clocks.
+    pub struct PreparedRx(());
+
+    /// Validate the idle Loader handoff and stage the mirror with CAL held reset.
+    ///
+    /// # Safety
+    /// The caller must exclusively own the mirror, CAL, both SRAM interfaces,
+    /// the APLL and the bridge through launch and retirement. CAL_RX is
+    /// uninitialized application RAM after Loader hands control to Core A.
+    /// The activity check is supplemental. Never call while Loader or another
+    /// processor owns this RAM.
+    pub unsafe fn prepare_local_rx(handoff: Handoff) -> Result<PreparedRx, StartFault> {
+        handoff.validate().map_err(StartFault::Handoff)?;
+        if handoff.resets[1] & 2 != 0 {
+            return Err(StartFault::Handoff(Refusal::MemoryPathGatedOrReset));
+        }
+        let source = &raw const __cal_rx_source as u32;
+        let limit = &raw const __cal_rx_limit as u32;
+        let base = &raw mut __cal_rx_base as u32;
+        let end = base + (limit - source);
+        let delta = source - base;
+        let read = |address: u32| unsafe { read_volatile(address as *const u32) };
+        let write = |address: u32, value| unsafe { write_volatile(address as *mut u32, value) };
+
+        // SRAM is retained across warm resets and may contain an older image.
+        // Check for unexpected writers before touching even the probe words.
+        let mut sample = 0u32;
+        let mut mirrored = true;
+        for address in (base..end).step_by(4) {
+            let word = read(address);
+            sample = sample.rotate_left(5).wrapping_add(word);
+            mirrored &= word == read(address + delta);
+        }
+        synchronize_before_release();
+        let mut repeat = 0u32;
+        for address in (base..end).step_by(4) {
+            repeat = repeat.rotate_left(5).wrapping_add(read(address));
+        }
+        if sample != repeat || read(RESET) & CAL == 0 {
+            return Err(StartFault::SramOccupied(base));
+        }
+
+        // Probe the final two words. Compare the corresponding SYSRAM and
+        // HIGHRAM0 positions and the words just outside both ends of the
+        // reservation. Restore the original probe words before returning.
+        let last = end - 4;
+        let first = last - 4;
+        let aliases = [
+            base - 4,
+            end,
+            limit - 8,
+            limit - 4,
+            VECTOR_BASE + (first & 0x1ffff),
+            VECTOR_BASE + (last & 0x1ffff),
+        ];
+        let guards = aliases.map(read);
+        let originals = [read(first), read(last)];
+        let first_probe = !originals[0];
+        let mut last_probe = originals[1] ^ 0x5aa5_5aa5;
+        if last_probe == first_probe {
+            last_probe ^= 1;
+        }
+        write(first, first_probe);
+        write(last, last_probe);
+        synchronize_before_release();
+        let good =
+            read(first) == first_probe && read(last) == last_probe && aliases.map(read) == guards;
+        write(first, originals[0]);
+        write(last, originals[1]);
+        synchronize_before_release();
+        if !good
+            || read(first) != originals[0]
+            || read(last) != originals[1]
+            || aliases.map(read) != guards
+        {
+            return Err(StartFault::SramReadback(first));
+        }
+
+        if !mirrored {
+            for address in (base..end).step_by(4) {
+                write(address, read(address + delta));
+            }
+            synchronize_before_release();
+            for address in (base..end).step_by(4) {
+                if read(address) != read(address + delta) {
+                    return Err(StartFault::SramReadback(address));
+                }
+            }
+        }
+        if aliases.map(read) != guards {
+            return Err(StartFault::SramReadback(base));
+        }
+        Ok(PreparedRx(()))
+    }
+
     /// Launch Core B under the already-settled 192 MHz playback profile.
     ///
     /// # Safety
     ///
     /// Core A must exclusively own CAL, the shared fabric configuration and
-    /// RESERVATION. Both cores need coherent normal memory there and SYSRAM1
-    /// RX must contain the worker, its callees and its read-only data. Keep
+    /// RESERVATION and the HIGHRAM1 RX mirror. Both cores need coherent
+    /// normal memory there. Low SYSRAM1 RX must contain the worker, its
+    /// callees and its read-only data and support execution at a fixed delta.
+    /// Preserve the original RX for absolute references. Keep
     /// the admitted clocks and power/fabric configuration until CAL retires.
     /// The settle callback must wait at least 5 µs without accessing these
     /// resources. Drop the previous client before reinitializing or
@@ -362,6 +465,7 @@ mod arm {
     pub unsafe fn start(
         info: StreamInfo,
         size: u32,
+        _rx: PreparedRx,
         settle: impl FnMut(),
     ) -> Result<HardwareWorker, StartError> {
         let refused = |fault| StartError {
@@ -413,18 +517,31 @@ mod arm {
     // These shims are defined by boot.rs. Emit the same BootImage layout
     // directly to HIGHRAM to avoid materializing it on Core A's 4 KiB stack.
     unsafe extern "C" {
+        static __cal_rx_source: u32;
+        static __cal_rx_limit: u32;
+        static mut __cal_rx_base: u32;
         fn echolab_decode_core_reset() -> !;
         fn echolab_decode_core_fault() -> !;
     }
 
     unsafe fn stage(info: StreamInfo, size: u32) -> Result<Client<'static>, StartFault> {
-        let vectors = Vectors {
+        let mut vectors = Vectors {
             reset: echolab_decode_core_reset as *const () as u32,
             fault: echolab_decode_core_fault as *const () as u32,
             entry: worker_entry as *const () as u32,
             context: CONTEXT_ADDR,
         };
         vectors.validate()?;
+        let source = &raw const __cal_rx_source as u32;
+        let limit = &raw const __cal_rx_limit as u32;
+        let destination = &raw mut __cal_rx_base as u32;
+        let delta = source - destination;
+        for pc in [&mut vectors.reset, &mut vectors.fault, &mut vectors.entry] {
+            if !(source..limit).contains(pc) {
+                return Err(StartFault::Handoff(Refusal::InvalidImage));
+            }
+            *pc -= delta;
+        }
         let word_count = size_of::<BootImage>() / size_of::<u32>();
         unsafe {
             write_volatile(STACK.start as *mut u32, STACK_GUARD);
@@ -468,8 +585,17 @@ mod arm {
             size,
         } = unsafe { CONTEXT.read() };
         let mut decoder = NativeFlac::new(info, size, unsafe { &mut *ARENA });
+        #[cfg(all(feature = "live-native", not(feature = "live-native-full")))]
+        let mut meter = unsafe { super::super::timing::Meter::start() };
+        #[cfg(all(feature = "live-native", not(feature = "live-native-full")))]
+        let shared = &worker.shared.timing;
         loop {
-            if worker.poll(&mut decoder).is_terminal() {
+            #[cfg(all(feature = "live-native", not(feature = "live-native-full")))]
+            let status =
+                worker.poll_observed(&mut decoder, |activity| meter.observe(activity, shared));
+            #[cfg(not(all(feature = "live-native", not(feature = "live-native-full"))))]
+            let status = worker.poll(&mut decoder);
+            if status.is_terminal() {
                 park();
             }
         }

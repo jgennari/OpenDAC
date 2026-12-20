@@ -153,6 +153,7 @@ struct Soc {
     regs: BTreeMap<u32, u32>,
     writes: Vec<(u32, u32)>,
     drop_at: [usize; 2],
+    latched_fraction: u32,
 }
 
 impl Soc {
@@ -177,6 +178,7 @@ impl Soc {
             ]),
             writes: Vec::new(),
             drop_at: [0; 2],
+            latched_fraction: 0x0bb8_ea60,
         }
     }
 }
@@ -197,6 +199,15 @@ impl Registers for Soc {
         } else {
             value
         };
+        // The bus register reports every write. The divider only latches a
+        // changed word with its mux selected and source running.
+        if register == FRAC
+            && value != self.read(FRAC)
+            && self.read(SEL) & 0x0300 == 0x0100
+            && self.read(GATES) & 2 == 0
+        {
+            self.latched_fraction = value;
+        }
         self.regs.insert(register, value);
     }
 }
@@ -232,19 +243,20 @@ fn applies_exact_clock_dividers_and_restores_after_shutdown() {
             let mut soc = Soc::stopped(parent);
             let initial = soc.regs.clone();
             let restore = format.configure_i2s_for_rate(&mut soc, parent).unwrap();
-            assert_eq!(
-                soc.writes,
-                [
-                    (GATES, 0x000f_0004),
-                    (FRAC, fraction),
-                    (SEL, 0x937f_0100 | prescale),
-                    (CKR, 0x0001_3f3f),
-                    (TX, 0x401f),
-                ]
-            );
+            let expected = [
+                (GATES, 0x000f_0006),
+                (SEL, 0x937f_0200 | prescale),
+                (FRAC, fraction << 1),
+                (GATES, 0x000f_0004),
+                (CKR, 0x0001_3f3f),
+                (TX, 0x401f),
+                (SEL, 0x937f_0100 | prescale),
+                (FRAC, fraction),
+            ];
+            assert_eq!(soc.writes, expected);
             assert_eq!(soc.regs[&GATES], 0xf4);
             let ck = soc.regs[&CKR];
-            let fraction = soc.regs[&FRAC];
+            assert_eq!(soc.latched_fraction, fraction);
             let source = apll * u64::from(fraction >> 16);
             let divisor = u64::from((soc.regs[&SEL] & 0x7f) + 1)
                 * u64::from(fraction & 0xffff)
@@ -256,10 +268,20 @@ fn applies_exact_clock_dividers_and_restores_after_shutdown() {
 
             soc.regs.insert(0x4003_001c, 1);
             assert_eq!(restore.restore(&mut soc), Err(ClockError::Busy));
-            assert_eq!(soc.writes.len(), 5);
+            assert_eq!(soc.writes.len(), expected.len());
             soc.regs.remove(&0x4003_001c);
             restore.restore(&mut soc).unwrap();
             assert_eq!(soc.regs, initial);
+            assert_eq!(soc.latched_fraction, fraction);
+
+            // An inherited fractional route must regain its active ratio,
+            // including a denominator too large to double for staging.
+            soc.regs.insert(SEL, 0x8107);
+            let initial = soc.regs.clone();
+            let restore = format.configure_i2s_for_rate(&mut soc, parent).unwrap();
+            restore.restore(&mut soc).unwrap();
+            assert_eq!(soc.regs, initial);
+            assert_eq!(soc.latched_fraction, initial[&FRAC]);
         }
     }
 }
@@ -298,7 +320,7 @@ fn clock_preflight_refuses_active_or_unverified_hardware_and_rolls_back() {
                 );
                 assert!(soc.writes.is_empty());
             }
-            for index in 1..=5 {
+            for index in 1..=8 {
                 let mut soc = Soc::stopped(parent);
                 let initial = soc.regs.clone();
                 soc.drop_at = [index, 0];
@@ -310,7 +332,7 @@ fn clock_preflight_refuses_active_or_unverified_hardware_and_rolls_back() {
             }
 
             let mut soc = Soc::stopped(parent);
-            soc.drop_at = [5, 7]; // Setup TXCR write and rollback CKR write.
+            soc.drop_at = [6, 13]; // Setup TXCR and rollback CKR.
             assert_eq!(
                 format.configure_i2s_for_rate(&mut soc, parent),
                 Err(ClockError::Restore)
@@ -327,10 +349,10 @@ fn clock_preflight_refuses_active_or_unverified_hardware_and_rolls_back() {
 
             let apll1 = soc.regs.insert(CRU + 4, 0).unwrap();
             assert_eq!(restore.restore(&mut soc), Err(ClockError::ParentClock));
-            assert_eq!(soc.writes.len(), 5);
+            assert_eq!(soc.writes.len(), 8);
             soc.regs.insert(CRU + 4, apll1);
 
-            soc.drop_at = [6, 0]; // TXCR write during restore.
+            soc.drop_at = [14, 0]; // TXCR write during restore.
             assert_eq!(restore.restore(&mut soc), Err(ClockError::Restore));
             restore.restore(&mut soc).unwrap();
         }
@@ -349,7 +371,7 @@ fn controller_and_native_route_share_registers_through_boost_and_idle_restore() 
         other_clients_ready: true,
     };
 
-    for (format, _, fraction) in CLOCK_CASES {
+    for (format, _, fraction) in CLOCK_CASES.into_iter().rev().chain(CLOCK_CASES) {
         controller
             .set_rate(Rate::Playback, boundary, |rate| {
                 rate == Some(Rate::Playback)
@@ -368,6 +390,7 @@ fn controller_and_native_route_share_registers_through_boost_and_idle_restore() 
             let restore = format.configure_i2s_for_rate(&mut *soc, parent).unwrap();
             assert_eq!(soc.regs[&SEL], 0x0103);
             assert_eq!(soc.regs[&FRAC], fraction);
+            assert_eq!(soc.latched_fraction, fraction);
             let mut codec = Codec::muted();
             format.configure_codec(&mut codec).unwrap();
             let rate_code = match format {

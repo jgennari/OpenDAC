@@ -56,6 +56,10 @@ const DATA_FSM_BUSY: u32 = 1 << 10;
 const CLOCK_UPDATE_US: u32 = 5_000;
 const COMMAND_US: u32 = 20_000;
 const DATA_US: u32 = 100_000;
+#[cfg(feature = "live-flac")]
+const NATIVE_DATA_SLICE_US: u32 = 90;
+#[cfg(feature = "live-flac")]
+const NATIVE_DATA_SLICE_POLLS: usize = 512;
 const IDLE_US: u32 = 100_000;
 const RETRY_US: u32 = 10_000;
 const POWER_UP_US: u32 = 1_100_000;
@@ -116,6 +120,8 @@ pub struct Controller<R> {
     checked_retirement: bool,
     #[cfg(any(feature = "live-native", test))]
     retirement_failed: bool,
+    #[cfg(feature = "live-native")]
+    fast_stream: bool,
 }
 
 impl<R: Registers> Controller<R> {
@@ -133,6 +139,8 @@ impl<R: Registers> Controller<R> {
             checked_retirement: false,
             #[cfg(any(feature = "live-native", test))]
             retirement_failed: false,
+            #[cfg(feature = "live-native")]
+            fast_stream: false,
         }
     }
 
@@ -161,6 +169,10 @@ impl<R: Registers> Controller<R> {
             return Err(Error::Removed);
         }
 
+        #[cfg(feature = "live-native")]
+        {
+            self.fast_stream = false;
+        }
         self.regs.write32(BUS_GATE, 1 << 27);
         self.regs.write32(CARD_GATE, 1 << 24);
         self.regs.write32(CLOCK_SELECT, OSC_CLOCK_SELECT);
@@ -240,6 +252,24 @@ impl<R: Registers> Controller<R> {
     #[cfg(any(feature = "live-native", test))]
     pub fn require_checked_retirement(&mut self) {
         self.checked_retirement = true;
+    }
+
+    #[cfg(feature = "live-native")]
+    pub(super) fn start_fast_stream(&mut self) -> Result<(), Error> {
+        self.check_ready()?;
+        self.check_present()?;
+        self.raw()?;
+        if self.request != Request::Idle || !self.idle_status()? {
+            return Err(Error::Invalidated);
+        }
+        // RKNanoD TRM §10.4.2: zero bypasses the divider. SDMMC0 already
+        // uses the independent 24 MHz crystal, within SD default speed.
+        self.set_clock(0)?;
+        if self.regs.read32(CLKDIV) & 0xff != 0 {
+            return Err(Error::Invalidated);
+        }
+        self.fast_stream = true;
+        Ok(())
     }
 
     /// Retire SDMMC0 without issuing a command or releasing an active reset.
@@ -373,6 +403,17 @@ impl<R: Registers> Controller<R> {
         }
         Ok(true)
     }
+
+    #[cold]
+    fn wait_bootstrap_idle(&mut self) -> Result<(), Error> {
+        for _ in 0..SETUP_POLLS {
+            self.check_present()?;
+            if self.poll_idle()?.is_ready() {
+                return self.check_present();
+            }
+        }
+        Err(Error::Timeout(Phase::Idle))
+    }
 }
 
 impl<R: Registers> Host for Controller<R> {
@@ -418,8 +459,16 @@ impl<R: Registers> Host for Controller<R> {
     fn start(&mut self, command: Command) -> Result<(), Error> {
         self.check_ready()?;
         self.check_present()?;
-        if self.request != Request::Idle || !self.idle_status()? {
+        if self.request != Request::Idle {
             return Err(Error::Invalidated);
+        }
+        if !self.idle_status()? {
+            if command != Command::Idle {
+                return Err(Error::Invalidated);
+            }
+            // After re-enabling the identification clock, DAT0 can become
+            // busy between the initial idle poll and submission of CMD0.
+            self.wait_bootstrap_idle()?;
         }
         self.raw()?;
         // Clear just completion and FIFO-service events. A racing fault
@@ -494,10 +543,33 @@ impl<R: Registers> Host for Controller<R> {
     fn poll_data_into(&mut self, out: &mut [u8]) -> Result<Poll<usize>, Error> {
         let room = out.len() / 4;
         let mut dst = out.chunks_exact_mut(4);
-        self.poll_data_words(16, room, |word| {
-            dst.next().unwrap().copy_from_slice(&word.to_le_bytes());
-        })
-        .map(|result| result.map(|words| words * 4))
+        #[cfg(feature = "live-native")]
+        let fast = self.fast_stream;
+        #[cfg(not(feature = "live-native"))]
+        let fast = false;
+        let burst = if fast { 32 } else { 16 };
+        let start = if fast { self.regs.now_us() } else { 0 };
+        let mut words = 0;
+        for _ in 0..NATIVE_DATA_SLICE_POLLS {
+            match self.poll_data_words(burst, room - words, |word| {
+                dst.next().unwrap().copy_from_slice(&word.to_le_bytes());
+            })? {
+                Poll::Ready(0) => return Ok(Poll::Ready(0)),
+                Poll::Ready(count) => words += count,
+                Poll::Pending if words == 0 => return Ok(Poll::Pending),
+                Poll::Pending => (),
+            }
+            // The full FIFO stalls the wire. In native mode, keep draining
+            // across refills, then validate DTO on the next call after the tail.
+            if !fast
+                || words == room
+                || self.request == Request::Read(128)
+                || self.regs.now_us().wrapping_sub(start) >= NATIVE_DATA_SLICE_US
+            {
+                break;
+            }
+        }
+        Ok(Poll::Ready(words * 4))
     }
 
     fn finish_init(&mut self) -> Result<(), Error> {

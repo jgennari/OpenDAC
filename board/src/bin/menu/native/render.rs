@@ -1,5 +1,7 @@
 //! Assemble validated Core B chunks into native-rate DMA blocks. Explicit
 //! silence keeps the serializer running across codec setup and teardown.
+#[cfg(not(feature = "live-native-full"))]
+use super::Throughput;
 use super::{Dma, RESERVE_FRAMES, Reserve, ring::Ring};
 use echolab_board::{
     codec::native::pack_pcm24,
@@ -76,8 +78,23 @@ impl Render {
         eof: bool,
         paused: bool,
         volume: u8,
+        #[cfg(not(feature = "live-native-full"))] throughput: &mut Throughput,
     ) -> Result<bool, u8> {
+        #[cfg(feature = "live-native-full")]
         client.poll_pcm(|pcm| self.reserve.push(pcm));
+        #[cfg(not(feature = "live-native-full"))]
+        {
+            let mut ready = false;
+            client.poll_pcm(|pcm| {
+                ready = true;
+                if !self.reserve.push(pcm) {
+                    return false;
+                }
+                throughput.pcm(pcm.len());
+                true
+            });
+            throughput.pcm_wait(ready, self.heard_pcm && !paused && !eof);
+        }
         if paused && !self.source_drained {
             self.buffered = false;
             self.heard_pcm = false;

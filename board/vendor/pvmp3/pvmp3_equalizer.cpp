@@ -1,3 +1,4 @@
+/* OpenDAC modification: NANO_MP3_FLAT_ONLY omits unused EQ presets and keeps the flat path. */
 /* ------------------------------------------------------------------
  * Copyright (C) 1998-2009 PacketVideo
  *
@@ -111,6 +112,7 @@
 ; Variable declaration - defined here and used outside this module
 ----------------------------------------------------------------------------*/
 
+#ifndef NANO_MP3_FLAT_ONLY
 const int32 equalizerTbl[8][SUBBANDS_NUMBER] =
 {
     /*  FLAT */
@@ -306,6 +308,7 @@ const int32 equalizerTbl[8][SUBBANDS_NUMBER] =
         Qmf31(LEVEL__0__dB)
     }
 };
+#endif
 
 /*----------------------------------------------------------------------------
 ; EXTERNAL FUNCTION REFERENCES
@@ -327,7 +330,11 @@ void pvmp3_equalizer(int32 *circ_buffer,
                      int32 *work_buff)
 {
 
+#ifndef NANO_MP3_FLAT_ONLY
     if (equalizerType == flat)
+#else
+    (void)equalizerType;
+#endif
     {
         for (int32 band = 0; band < FILTERBANK_BANDS; band += 2)
         {
@@ -364,6 +371,7 @@ void pvmp3_equalizer(int32 *circ_buffer,
             }
         }
     }
+#ifndef NANO_MP3_FLAT_ONLY
     else
     {
         const int32 *pt_equalizer = equalizerTbl[equalizerType&7];
@@ -408,6 +416,7 @@ void pvmp3_equalizer(int32 *circ_buffer,
 
         }
     }
+#endif
 }
 
 

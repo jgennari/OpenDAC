@@ -23,7 +23,9 @@ type Shared = Rc<RefCell<Model>>;
 
 struct Model {
     events: Vec<&'static str>,
+    route_writes: Vec<(u32, u32)>,
     regs: BTreeMap<u32, u32>,
+    latched_fraction: u32,
     allowed: bool,
     boundary: Boundary,
     boost: bool,
@@ -41,6 +43,7 @@ impl Default for Model {
     fn default() -> Self {
         Self {
             events: Vec::new(),
+            route_writes: Vec::new(),
             regs: BTreeMap::from([
                 (CRU, 0x4020),
                 (CRU + 4, 0x9501),
@@ -53,6 +56,7 @@ impl Default for Model {
                 (GATE, 0xf2),
                 (FRAC, 0x1234),
             ]),
+            latched_fraction: 0x1234,
             allowed: true,
             boundary: Boundary {
                 audio_stopped: true,
@@ -83,14 +87,26 @@ impl Registers for Regs {
     fn write(&mut self, reg: u32, val: u32) {
         let mut m = self.0.borrow_mut();
         assert!(!m.events.contains(&"quarantine"), "MMIO after quarantine");
+        if matches!(reg, SELECT | GATE | FRAC) {
+            m.route_writes.push((reg, val));
+        }
         if reg == FRAC {
-            m.events.push(if val == 0x1234 {
-                "restore route"
-            } else {
-                "configure route"
-            });
+            let source_gated = m.regs[&GATE] & 2 != 0;
+            let route = m.regs[&SELECT] & 0x0300;
             if val == 0x1234 && m.route_write_fails {
                 return;
+            }
+            if route == 0x0100 && !source_gated && val != m.regs[&FRAC] {
+                m.latched_fraction = val;
+                m.events.push("configure route");
+            } else {
+                assert_eq!(route, 0x0200);
+                assert!(source_gated);
+                m.events.push(if val == 0x1234 {
+                    "restore route"
+                } else {
+                    "stage route"
+                });
             }
         }
         if reg == TXCR && val != 0 && m.route_config_fails {
@@ -339,9 +355,24 @@ fn info(rate: u32, bits: u8) -> StreamInfo {
     StreamInfo::parse(&header).unwrap()
 }
 
+fn expected_route_writes(bypass: u32, select: u32, fraction: u32) -> Vec<(u32, u32)> {
+    let fractional = select & 0x0300 == 0x0100;
+    let mut writes = vec![
+        (GATE, 0x000f_0006),
+        (SELECT, 0x937f_0000 | bypass),
+        (FRAC, if fractional { fraction << 1 } else { fraction }),
+        (GATE, 0x000f_0004),
+        (SELECT, 0x937f_0000 | select),
+    ];
+    if fractional {
+        writes.push((FRAC, fraction));
+    }
+    writes
+}
+
 #[test]
 fn native_eof_orders_configuration_service_and_restore() {
-    for hz in [88_200, 96_000] {
+    for (hz, fraction) in [(88_200, 0x0093_0271), (96_000, 0x0020_007d)] {
         let (mut session, model) = session();
         session.start(info(hz, 24), 100, Rate::Idle).unwrap();
         assert_eq!(session.poll(), Progress::Track(pipeline::Progress::Running));
@@ -355,12 +386,20 @@ fn native_eof_orders_configuration_service_and_restore() {
         assert_eq!(session.poll(), Progress::Complete(end));
         drop(session);
         let model = model.borrow();
+        assert_eq!(model.regs[&SELECT], 0x8007);
         assert_eq!(model.regs[&FRAC], 0x1234);
+        assert_eq!(model.regs[&GATE], 0xf2);
+        assert_eq!(model.latched_fraction, fraction);
+        let mut writes = expected_route_writes(0x0200, 0x0100, fraction);
+        writes.extend(expected_route_writes(0x0200, 0x8007, 0x1234));
+        writes.push((GATE, 0x000f_0002));
+        assert_eq!(model.route_writes, writes);
         assert_eq!(
             model.events,
             [
                 "qualification",
                 "boundary",
+                "stage route",
                 "configure route",
                 "prepare codec",
                 "arm track",
@@ -672,12 +711,22 @@ fn original_recording_profiles_enter_the_isolated_session() {
 
 #[test]
 fn boosted_route_restores_before_the_pll_and_retains_snapshot_on_failure() {
-    for (hz, fraction) in [(88_200, (147 << 16) | 625), (96_000, (32 << 16) | 125)] {
+    for (hz, fraction) in [(88_200, 0x0093_0271), (96_000, 0x0020_007d)] {
         let (mut session, model) = session();
         model.borrow_mut().boost = true;
         session.start(info(hz, 24), 100, Rate::Playback).unwrap();
-        assert_eq!(model.borrow().regs[&SELECT], 0x0103);
-        assert_eq!(model.borrow().regs[&FRAC], fraction);
+        {
+            let m = model.borrow();
+            assert_eq!(m.regs[&SELECT], 0x0103);
+            assert_eq!(m.regs[&FRAC], fraction);
+            assert_eq!(m.latched_fraction, fraction);
+            assert_eq!(m.regs[&GATE], 0xf4);
+            assert_eq!(
+                m.route_writes,
+                expected_route_writes(0x0203, 0x0103, fraction)
+            );
+        }
+        model.borrow_mut().route_writes.clear();
         session.request_stop();
         let outcome = Outcome::Track(pipeline::Outcome::Stopped);
         assert_eq!(session.poll(), Progress::Cleaning(outcome));
@@ -687,12 +736,25 @@ fn boosted_route_restores_before_the_pll_and_retains_snapshot_on_failure() {
             Progress::CleanupFault(outcome, CleanupError::I2s(ClockError::Restore))
         );
         assert_eq!(model.borrow().regs[&(CRU + 4)], 0x9441);
+        let mut restored_writes = expected_route_writes(0x0203, 0x8007, 0x1234);
+        restored_writes.push((GATE, 0x000f_0002));
+        assert_eq!(model.borrow().route_writes, restored_writes[..3]);
+        model.borrow_mut().route_writes.clear();
+        let retry_event = model.borrow().events.len();
         model.borrow_mut().route_write_fails = false;
         session.retry_cleanup();
         assert_eq!(session.poll(), Progress::Complete(outcome));
         let m = model.borrow();
         assert_eq!(m.regs[&SELECT], 0x8007);
+        assert_eq!(m.regs[&FRAC], 0x1234);
+        assert_eq!(m.regs[&GATE], 0xf2);
         assert_eq!(m.regs[&(CRU + 4)], 0x9501);
+        assert_eq!(m.route_writes, restored_writes);
+        assert!(m.events[retry_event..].starts_with(&[
+            "boundary",
+            "restore route",
+            "switch clock",
+        ]));
         assert_eq!(m.events.last(), Some(&"verify timing"));
     }
 }

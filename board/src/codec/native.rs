@@ -14,7 +14,10 @@ const CLKGATE1: u32 = CRU + 0x84;
 const CLKGATE8: u32 = CRU + 0xa0;
 const SOFTRST0: u32 = CRU + 0xc0;
 const CLOCK_SELECT_MASK: u32 = 0x937f;
+const CLOCK_ROUTE_MASK: u32 = 0x0300;
+const FRACTIONAL_ROUTE: u32 = 0x0100;
 const CLOCK_GATE_MASK: u32 = 0xf;
+const MCLK_GATED: u32 = 4;
 
 const I2S1: u32 = 0x4003_0000;
 const TXCR: u32 = I2S1;
@@ -49,6 +52,20 @@ impl Format {
 
     pub const fn bit_clock(self) -> u32 {
         self.sample_rate() * 64
+    }
+
+    /// CLKSEL3 and FRACDIV1 fields for the APLL fractional route.
+    pub const fn i2s_clock_words(self, parent: Rate) -> (u32, u32) {
+        let fraction = match self {
+            // 48 MHz × 147/625 = 11.2896 MHz, then /2 for BCLK.
+            Self::Hz88200 => (147 << 16) | 625,
+            // 48 MHz × 32/125 = 12.288 MHz, then /2 for BCLK.
+            Self::Hz96000 => (32 << 16) | 125,
+        };
+        (
+            FRACTIONAL_ROUTE | parent.i2s1_divider_field() as u32,
+            fraction,
+        )
     }
 
     /// Use after the existing crystal-ready/clock-switch sequence and before
@@ -100,38 +117,17 @@ impl Format {
         check_idle(io)?;
 
         let saved = ClockRestore::read(io, parent);
-        let fraction = match self {
-            // 48 MHz × 147/625 = 11.2896 MHz, then /2 for BCLK.
-            Self::Hz88200 => (147 << 16) | 625,
-            // 48 MHz × 32/125 = 12.288 MHz, then /2 for BCLK.
-            Self::Hz96000 => (32 << 16) | 125,
-        };
+        let (select, fraction) = self.i2s_clock_words(parent);
         let native = ClockRestore {
             parent,
-            // TRM Figure 3-2 and CLKSEL3: SoC PLL, prescale before FRACDIV1,
-            // select the fractional branch. Both profiles feed it 48 MHz.
-            select: 0x0100 | u32::from(parent.i2s1_divider_field()),
+            select,
             fraction,
-            gates: 4,
+            gates: MCLK_GATED,
             tx: 0x401f,
             clock: 0x0001_3f3f,
         };
 
-        masked_write(io, CLKGATE1, CLOCK_GATE_MASK, native.gates);
-        if io.read(CLKGATE1) & CLOCK_GATE_MASK != native.gates {
-            masked_write(io, CLKGATE1, CLOCK_GATE_MASK, saved.gates);
-            return if io.read(CLKGATE1) & CLOCK_GATE_MASK == saved.gates {
-                Err(ClockError::Readback)
-            } else {
-                Err(ClockError::Restore)
-            };
-        }
-        io.write(FRACDIV1, native.fraction);
-        masked_write(io, CLKSEL3, CLOCK_SELECT_MASK, native.select);
-        io.write(CKR, native.clock);
-        io.write(TXCR, native.tx);
-
-        if ClockRestore::read(io, parent) != native {
+        if !native.apply(io) {
             saved.restore(io).map_err(|_| ClockError::Restore)?;
             return Err(ClockError::Readback);
         }
@@ -184,15 +180,58 @@ impl ClockRestore {
     pub fn restore<R: Registers>(&self, io: &mut R) -> Result<(), ClockError> {
         check_parent(io, self.parent)?;
         check_idle(io)?;
-        io.write(TXCR, self.tx);
-        io.write(CKR, self.clock);
-        masked_write(io, CLKSEL3, CLOCK_SELECT_MASK, self.select);
-        io.write(FRACDIV1, self.fraction);
-        masked_write(io, CLKGATE1, CLOCK_GATE_MASK, self.gates);
-        if Self::read(io, self.parent) != *self {
+        if !self.apply(io) {
             return Err(ClockError::Restore);
         }
         Ok(())
+    }
+
+    fn apply<R: Registers>(&self, io: &mut R) -> bool {
+        // Keep pad MCLK gated and park the mux on the 12 MHz bypass.
+        let bypass = 0x0200 | u32::from(self.parent.i2s1_divider_field());
+        masked_write(io, CLKGATE1, CLOCK_GATE_MASK, MCLK_GATED | 2);
+        if io.read(CLKGATE1) & CLOCK_GATE_MASK != MCLK_GATED | 2 {
+            return false;
+        }
+        masked_write(io, CLKSEL3, CLOCK_SELECT_MASK, bypass);
+        if io.read(CLKSEL3) & CLOCK_SELECT_MASK != bypass {
+            return false;
+        }
+        let fractional = self.select & CLOCK_ROUTE_MASK == FRACTIONAL_ROUTE;
+        let staged = if !fractional {
+            self.fraction
+        } else if self.fraction != 0 && self.fraction & 0x8000_8000 == 0 {
+            self.fraction << 1
+        } else {
+            // A saved divider word may have fields too wide to double.
+            self.fraction ^ (1 << 16)
+        };
+        io.write(FRACDIV1, staged);
+        if io.read(FRACDIV1) != staged {
+            return false;
+        }
+        masked_write(io, CLKGATE1, CLOCK_GATE_MASK, MCLK_GATED);
+        if io.read(CLKGATE1) & CLOCK_GATE_MASK != MCLK_GATED {
+            return false;
+        }
+        io.write(CKR, self.clock);
+        io.write(TXCR, self.tx);
+        masked_write(io, CLKSEL3, CLOCK_SELECT_MASK, self.select);
+        // FRACDIV1 readback changes even on bypass. The divider latches a
+        // changed word with the fractional mux selected and source running.
+        if fractional {
+            if io.read(CLKSEL3) & CLOCK_SELECT_MASK != self.select {
+                return false;
+            }
+            io.write(FRACDIV1, self.fraction);
+            if io.read(FRACDIV1) != self.fraction {
+                return false;
+            }
+        }
+        if self.gates != MCLK_GATED {
+            masked_write(io, CLKGATE1, CLOCK_GATE_MASK, self.gates);
+        }
+        Self::read(io, self.parent) == *self
     }
 }
 

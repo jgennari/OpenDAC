@@ -110,7 +110,7 @@ pub enum Error {
 }
 
 /// Each method must return promptly. Report controller faults even if completion
-/// is also signaled. No poll may wait internally for a future event.
+/// is also signaled. Polls yield while awaiting a command or data phase.
 pub trait Host {
     /// False on absence or any latched media change since setup.
     fn present(&mut self) -> bool;
@@ -124,6 +124,7 @@ pub trait Host {
     fn poll_data(&mut self) -> Result<Poll<Data>, Error>;
     /// Drain available words into the unpublished sector. Ready(0) marks
     /// completion and a positive count is the number of bytes copied.
+    /// Once data is available, a host may drain refills in a bounded slice.
     fn poll_data_into(&mut self, out: &mut [u8]) -> Result<Poll<usize>, Error> {
         match self.poll_data()? {
             Poll::Pending => Ok(Poll::Pending),
@@ -426,13 +427,31 @@ pub enum StreamingError {
 }
 
 /// Mount and identify the file synchronously while audio is idle. Native
-/// playback then switches this adapter to one CMD17 phase per sector poll.
+/// playback then switches this adapter to bounded CMD17 phase polling.
 /// Reserve the mount for that file until the track ends.
 pub struct StreamingCard<H> {
     card: OwnedCard<H>,
     streaming: Cell<bool>,
     read: Option<SectorRead>,
     sector: [u8; 512],
+}
+
+#[cfg(feature = "live-native")]
+impl<R: Registers> StreamingCard<Controller<R>> {
+    /// Select the 24 MHz native playback clock and bounded CMD17 polling.
+    /// Call once after synchronous metadata reads and before the first
+    /// native source read. A clock setup failure invalidates the mount.
+    pub fn start_native_streaming(&mut self) -> Result<(), Error> {
+        if self.streaming.get() || self.card.sectors == 0 {
+            return Err(Error::Invalidated);
+        }
+        if let Err(error) = self.card.host.start_fast_stream() {
+            self.card.invalidate();
+            return Err(error);
+        }
+        self.enable_streaming();
+        Ok(())
+    }
 }
 
 struct SectorRead {

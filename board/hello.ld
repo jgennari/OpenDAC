@@ -1,6 +1,8 @@
 /* Synthetic handoff. Only the RX image is loaded. */
 ENTRY(Reset)
 MEMORY {
+    /* Private runtime code bank. No load segment or other application data. */
+    CAL_RX (rx) : ORIGIN = 0x01030000, LENGTH = 192K
     STACK (rw) : ORIGIN = 0x03003000, LENGTH = 4K
     IMAGE (rx) : ORIGIN = 0x03050000, LENGTH = DEFINED(LIVE_PLAYER) ? 152K : (DEFINED(LIVE_FLAC) ? 96K : (DEFINED(LIVE_64) ? 64K : (DEFINED(LIVE_MENU) ? 32K : 16K)))
 }
@@ -23,6 +25,15 @@ SECTIONS {
     .text : { *(.text .text.*) } > IMAGE :image
     .rodata : { *(.rodata .rodata.*) } > IMAGE :image
     .ARM.exidx : { *(.ARM.exidx*) } > IMAGE :image
+
+    /* CAL stages a duplicate of low RX at a fixed delta. Its PC-relative
+       calls, literals and tables keep their original layout. No extra load. */
+    __cal_rx_source = ORIGIN(IMAGE);
+    __cal_rx_limit = ORIGIN(IMAGE) + LENGTH(IMAGE) - 4096;
+    __cal_rx_base = ORIGIN(CAL_RX);
+    __cal_rx_end = __cal_rx_base + (__cal_rx_limit - __cal_rx_source);
+    ASSERT(__cal_rx_end < ORIGIN(CAL_RX) + LENGTH(CAL_RX), "CAL RX copy exceeds HIGHRAM1")
+    ASSERT((__cal_rx_base - __cal_rx_source) % 4096 == 0, "CAL RX copy changes alignment")
 
     /* Only the opt-in proof fills the last page. Ordinary images stay compact. */
     .high_page ORIGIN(IMAGE) + LENGTH(IMAGE) - 4096 : {

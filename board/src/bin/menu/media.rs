@@ -1086,6 +1086,13 @@ impl Slot {
         status
     }
 
+    #[cfg(all(feature = "live-native", not(feature = "live-native-full")))]
+    pub fn native_throughput(&self) -> [u32; 14] {
+        self.media
+            .as_ref()
+            .map_or([0; 14], |m| m.native.throughput())
+    }
+
     #[cfg(feature = "live-native")]
     pub fn native_quarantined(&self) -> bool {
         self.media
@@ -1144,8 +1151,12 @@ impl Slot {
                 // SAFETY: the initialized FAT cache is disjoint from native DMA
                 // scratch. Clear its keys because the cache belongs to this mount.
                 unsafe { &mut *fat }.clear();
-                if let Some(card) = m.native_card.borrow().as_ref() {
-                    echolab_board::native_pipeline::enable_sd_streaming(card);
+                if m.native_card
+                    .borrow_mut()
+                    .as_mut()
+                    .is_none_or(|card| card.start_native_streaming().is_err())
+                {
+                    self.native_fault = 0xf2;
                 }
             }
             Err(fault) => self.native_fault = fault,
@@ -1177,7 +1188,7 @@ impl Slot {
         if removed && self.native_fault == 0 {
             self.native_fault = 0xf1;
         }
-        let stop = stop || removed || native_stop(ui, m.player.request);
+        let stop = stop || self.native_fault != 0 || native_stop(ui, m.player.request);
         let paused = ui.transport() == Some(Transport::Paused);
         let volume = ui.music_volume();
         m.native.service(stop, paused, volume);
@@ -1190,21 +1201,31 @@ impl Slot {
             }
             return;
         }
-        if !stop && let (Some(disk), Some(track)) = (&mut m.volume, &mut m.track) {
-            m.native.input(|offset, dst| {
-                let fat = (&raw mut __flac_fat).cast::<fat::FatLinkCache>();
-                // SAFETY: exclusive native file polling owns this cache after
-                // initialization by native_start.
-                let fat = unsafe { &mut *fat };
-                match disk.poll_file_cached(&mut track.file, u64::from(offset), dst, fat) {
-                    Ok(FileStep::Read(n)) => Ok(n),
-                    Ok(FileStep::Pending)
-                    | Err(fat::Error::Device(sd::StreamingError::Pending)) => Ok(0),
-                    Err(_) => Err(()),
+        if !stop
+            && m.native.status()[0] == 2
+            && let (Some(disk), Some(track)) = (&mut m.volume, &mut m.track)
+        {
+            let fat = (&raw mut __flac_fat).cast::<fat::FatLinkCache>();
+            // SAFETY: exclusive native file polling owns this cache after
+            // initialization by native_start.
+            let fat = unsafe { &mut *fat };
+            let start = ticks();
+            // Drain the SD FIFO and publish worker input without re-entering
+            // menu and USB dispatch per poll. Bound both work and wall time.
+            for _ in 0..16 {
+                m.native.input(|offset, dst| {
+                    match disk.poll_file_cached(&mut track.file, u64::from(offset), dst, fat) {
+                        Ok(FileStep::Read(n)) => Ok(n),
+                        Ok(FileStep::Pending)
+                        | Err(fat::Error::Device(sd::StreamingError::Pending)) => Ok(0),
+                        Err(_) => Err(()),
+                    }
+                });
+                if start.wrapping_sub(ticks()) & 0xffffff >= 96 * 48 {
+                    break;
                 }
-            });
+            }
         }
-        m.native.service(stop, paused, volume);
     }
 
     #[cfg(feature = "live-native")]

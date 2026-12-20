@@ -16,6 +16,9 @@ const STEP_SAMPLES: usize = 32;
 const PREDICT_SAMPLES: usize = 16;
 const FAST_PREDICT_SAMPLES: usize = 48;
 const STEP_INPUT_BYTES: u32 = 48;
+// Core B has no foreground audio servicing between polls.
+const NATIVE_STEP_SAMPLES: usize = 128;
+const NATIVE_STEP_INPUT_BYTES: usize = 256;
 
 #[repr(C)]
 pub struct Workspace {
@@ -401,10 +404,21 @@ impl DecoderCore {
             }
             State::Constant | State::Verbatim | State::Predict => {
                 let pcm = &mut work.pcm[self.channel][HISTORY..][..self.block];
-                let end = (self.i + STEP_SAMPLES).min(self.block);
+                let end = (self.i
+                    + if native {
+                        NATIVE_STEP_SAMPLES
+                    } else {
+                        STEP_SAMPLES
+                    })
+                .min(self.block);
                 // Bound both predictor work (including zero-bit residuals)
                 // and byte-at-a-time CRC work between audio service points.
-                let stop_at = bits.input.at + STEP_INPUT_BYTES as usize;
+                let stop_at = bits.input.at
+                    + if native {
+                        NATIVE_STEP_INPUT_BYTES
+                    } else {
+                        STEP_INPUT_BYTES as usize
+                    };
                 match self.state {
                     State::Constant => {
                         pcm[self.i..end].fill(self.constant);
@@ -419,7 +433,11 @@ impl DecoderCore {
                     _ => {
                         // Stop at partition boundaries. Only use the scalar
                         // fallback when the fast path could not consume a code.
-                        let fast_end = (self.i + FAST_PREDICT_SAMPLES).min(self.block);
+                        let fast_end = if native {
+                            end
+                        } else {
+                            (self.i + FAST_PREDICT_SAMPLES).min(self.block)
+                        };
                         if self.i == self.predictor.end {
                             self.predictor.partition(&mut bits)?;
                         }
@@ -532,7 +550,13 @@ impl DecoderCore {
         let [left, right] = pcm.each_mut().map(|plane| &mut plane[HISTORY..]);
         let shift = if native { 0 } else { info.bits - 16 };
         let limit = 1 << (info.bits - 1);
-        let end = (self.i + STEP_SAMPLES).min(self.block);
+        let end = (self.i
+            + if native {
+                NATIVE_STEP_SAMPLES
+            } else {
+                STEP_SAMPLES
+            })
+        .min(self.block);
         for (l, r) in left[self.i..end].iter_mut().zip(&mut right[self.i..end]) {
             let l0 = *l << self.wasted[0];
             let r0 = *r << self.wasted[1];
@@ -1015,7 +1039,7 @@ impl Predictor {
         } else {
             4
         };
-        if i < history_len || self.rice >= 15 || self.zeros != 0 {
+        if i < history_len || self.rice == (1 << self.rice_bits) - 1 || self.zeros != 0 {
             return Ok(i);
         }
         let input = &mut *bits.input;
@@ -1034,7 +1058,7 @@ impl Predictor {
         } else {
             input.cache << (32 - available)
         };
-        for dst in &mut pcm[start..end] {
+        'samples: for dst in &mut pcm[start..end] {
             if available < 16 {
                 let Some((pair, rest)) = bytes.split_first_chunk::<2>() else {
                     break;
@@ -1043,11 +1067,24 @@ impl Predictor {
                 bytes = rest;
                 available += 16;
             }
-            let quotient = cache.leading_zeros();
+            let quotient = loop {
+                let quotient = cache.leading_zeros();
+                if quotient + 1 + k <= available {
+                    break quotient;
+                }
+                // One extra byte can complete a Rice2 code without growing
+                // the reservoir past 31 bits. Longer codes use the fallback.
+                if available >= 24 {
+                    break 'samples;
+                }
+                let Some((&byte, rest)) = bytes.split_first() else {
+                    break 'samples;
+                };
+                available += 8;
+                cache |= u32::from(byte) << (32 - available);
+                bytes = rest;
+            };
             let width = quotient + 1 + k;
-            if width > available {
-                break;
-            }
             let remainder = (cache >> (32 - width)) & mask;
             *dst = Bits::unfold((quotient << k) | remainder);
             i += 1;

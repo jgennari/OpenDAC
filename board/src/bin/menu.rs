@@ -956,9 +956,9 @@ mod target {
                     self.usb.refuse_loader();
                 }
                 self.poll_usb();
-                self.native_audio();
                 let now = self.menu.now_us;
-                if now >= next_controls {
+                let controls_due = now >= next_controls;
+                if controls_due {
                     next_controls = now + 1000;
                     let pins = Menu::pins();
                     self.menu.poll_keys(pins, false);
@@ -985,6 +985,9 @@ mod target {
                     self.native_audio();
                 }
                 if let Some(transfer) = &mut panel {
+                    if !controls_due {
+                        continue;
+                    }
                     let mut pins = NativePanel {
                         stop: self.menu.tools.stop || self.loader_at_us.is_some(),
                         tools: &mut self.menu.tools,
@@ -1144,14 +1147,24 @@ mod target {
                     return reply;
                 }
                 #[cfg(feature = "live-native")]
-                if request[..2] == [1, 0x14] && request[4..].iter().all(|&b| b == 0) {
+                if request[0] == 1
+                    && (request[1] == 0x14
+                        || (cfg!(not(feature = "live-native-full")) && request[1] == 0x17))
+                    && request[4..].iter().all(|&b| b == 0)
+                {
                     let mut reply = *request;
-                    reply[1] = 0x94;
-                    reply[4..8].copy_from_slice(b"NTV1");
-                    for (word, value) in reply[8..]
-                        .chunks_exact_mut(4)
-                        .zip(self.menu.tools.slot.native_status())
-                    {
+                    reply[1] |= 0x80;
+                    let slot = &self.menu.tools.slot;
+                    #[cfg(feature = "live-native-full")]
+                    let (magic, words) = (b"NTV1", slot.native_status());
+                    #[cfg(not(feature = "live-native-full"))]
+                    let (magic, words) = if request[1] == 0x14 {
+                        (b"NTV1", slot.native_status())
+                    } else {
+                        (b"NTM1", slot.native_throughput())
+                    };
+                    reply[4..8].copy_from_slice(magic);
+                    for (word, value) in reply[8..].chunks_exact_mut(4).zip(words) {
                         word.copy_from_slice(&value.to_le_bytes());
                     }
                     return reply;

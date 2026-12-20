@@ -27,6 +27,7 @@ extern "C" unsigned nano_mp3_decode(void *state, const uint8_t *input, unsigned 
     decoder.inputBufferMaxLength = bytes;
     decoder.outputFrameSize = 2304;
     decoder.crcEnabled = 1;
+    decoder.equalizerType = flat;
     NanoMp3Service service{checkpoint, context, period};
     auto code = pvmp3_framedecoder(&decoder, state, service);
     if (code != NO_DECODING_ERROR || decoder.num_channels < 1 || decoder.num_channels > 2)

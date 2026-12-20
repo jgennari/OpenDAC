@@ -47,7 +47,8 @@ The 128 and 192 kbps MP3 tests each delivered 144,000 stereo frames over three s
 - [x] Record the [USB Loader Core B register state](docs/cal-handoff.md#usb-loader-result-on-hw-100) on HW 1.0.0. Reset was asserted and the high memory domain powered.
 - [x] Complete the [bounded CAL handshake and disconnected-pad DMA trials](docs/native-trials.md) on the Nano after USB Loader boot. The monitor reported restored state after the handshake and after finite silent TX at both programmed rates.
 - [ ] Qualify runtime Core B retirement and SRAM ownership, DMA sample visibility, and boosted clock transitions under SD and UI load.
-- [ ] Sustain both high-rate recordings in real time on the Nano and verify teardown. Native FLAC mode is experimental. The [96 kHz digital-only trial](docs/native-trials.md#integrated-player) underflowed and entered quarantine.
+- [x] Complete the full 96 kHz stereo 24-bit FLAC recording with CAL code in HIGHRAM1. D8, f9 and f11 each reached EOF at 16,416,000 frames with zero underflows, zero cleanup error and timed shutdown. [Native trials](docs/native-trials.md#integrated-player)
+- [x] Verify 88.2 kHz startup, cadence and EOF on the USB-powered Nano. F11 passed 88.2 → 96 → 88.2 kHz with Back between plays and then completed 14,985,173 frames at 88.2 kHz with zero underflows. [Native trials](docs/native-trials.md#integrated-player)
 - [x] [Retest Files → Artists → Albums → Files](docs/large-card.md#hardware-retest) during playback with the original card and a full first window.
 - [ ] Repeat the digital lifecycle on HW 1.0.0. Measure both output channels for transients and residual DC, and measure idle power.
 - [ ] Verify natural EOF, full album playback, additional cards, stack margin and battery cold boot.
@@ -173,7 +174,7 @@ Integrate [battery and power policy](docs/power.md), display timeout, charging b
 
 Preserve the objective 2 and 3 regression checks. Use one audio engine for objectives 4 and 5. Require all six objectives and the outstanding electrical qualification for the proposed first standalone release.
 
-**Next task.** Reserve and verify the Core B reset page and shared marker memory for a non-audio probe. Confirm probe startup and retirement before using the playback profile. Record the [electrical measurements](docs/shutdown-v02.md#hardware-evidence-still-needed) before headphone qualification. Keep the working Loader path and defer OLED checks until replacement hardware arrives.
+**Next task.** Repeat native rate switching on battery and across cold boots. Stress Stop, restart, CAL retirement and Loader recovery on more cards and tracks. Record the [electrical measurements](docs/shutdown-v02.md#hardware-evidence-still-needed) before headphone qualification. Keep the working Loader path and defer OLED checks until replacement hardware arrives.
 
 **DMA qualification in parallel.** Model a bounded DMAC1 memory-to-memory transfer from each PCM block to a disjoint guarded scratch region. Verify master addressing, memory ordering, channel-local masks and acknowledgement, stale completion, timeout and halt. Retain ownership on uncertain halt. Once the [offline gates](docs/dma-audit.md#verification-gates) pass, test both sources on the Nano with TX and analog output off. Recheck live ownership immediately before claiming any channel. Keep polled TX and the current analog limits. A supervised battery cold start remains separate.
 

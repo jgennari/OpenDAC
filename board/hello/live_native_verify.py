@@ -5,14 +5,17 @@ generate fixtures. The SD card and peripherals are in-memory models.
 """
 
 import argparse
+from dataclasses import dataclass
 from pathlib import Path
 import struct
 import subprocess
 from tempfile import TemporaryDirectory
 
 from elftools.common.exceptions import ELFError
+from elftools.elf.elffile import ELFFile
 from unicorn import (
     UC_ARCH_ARM, UC_ERR_INSN_INVALID, UC_HOOK_BLOCK, UC_HOOK_CODE,
+    UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE,
     UC_MEM_READ, UC_MODE_MCLASS, UC_MODE_THUMB, Uc, UcError,
 )
 from unicorn.arm_const import UC_ARM_REG_PC, UC_ARM_REG_SP, UC_ARM_REG_XPSR, UC_CPU_ARM_CORTEX_M3
@@ -28,6 +31,11 @@ CAL_RESET = CAL_RESETS[2]
 CAL_STATUS, CPU_ID = 0x500100E4, 0x500100FC
 CAL_BIT = 4
 HIGH, HIGH_SIZE = 0x01000000, 0xE000
+HIGHRAM0_SIZE = 0x20000
+GRF_INTER, HIGHRAM_RESPONSE = 0x500100C4, 0xC000
+INITIAL_GRF_INTER = 0x4001
+SYSTICK_CTRL, SYSTICK_LOAD, SYSTICK_VAL = 0xE000E010, 0xE000E014, 0xE000E018
+SYSTICK_MASK = 0xFFFFFF
 CAL_BOTTOM, CAL_TOP = HIGH + PAGE, HIGH + 3 * PAGE
 DMA_ENABLE = DMAC1 + 0x3A0
 IDLE_CLOCKS = (0x4020, 0x9501, 1, 1, 0x0330)
@@ -36,6 +44,36 @@ SCENARIOS = ("handoff", "timeout", "dma-busy", "quarantine")
 FRAMES = 8193
 ROTATE = b"\x01" + struct.pack("<i", 1)
 DIGITAL = b"NTC1\x01\x00" + bytes(54)
+FOREIGN_RAM = b"occupied"
+
+
+@dataclass(frozen=True)
+class Mirror:
+    source: int
+    base: int
+    end: int
+
+    @property
+    def size(self):
+        return self.end - self.base
+
+    def guards(self):
+        mask = HIGHRAM0_SIZE - 1
+        return (self.base - 4, self.end,
+                HIGH + ((self.end - 8) & mask), HIGH + ((self.end - 4) & mask))
+
+
+def linked_mirror(path):
+    with path.open("rb") as source:
+        symbols = ELFFile(source).get_section_by_name(".symtab")
+        if symbols is None or not symbols.get_symbol_by_name("__cal_rx_base"):
+            return None
+        values = [symbols.get_symbol_by_name(name)[0]["st_value"] for name in
+                  ("__cal_rx_source", "__cal_rx_base", "__cal_rx_end")]
+        mirror = Mirror(*values)
+        check(mirror.source == IMAGE and 0x01030000 <= mirror.base < mirror.end < 0x01060000
+              and (mirror.base | mirror.end) % PAGE == 0, "invalid linked CAL mirror")
+        return mirror
 
 
 def synthesize(directory, rate):
@@ -77,6 +115,7 @@ class BlockSlices:
         self.cpu = cpu
         self.stack = stack
         self.remaining = 0
+        self.halfwords = 0
         self.emu_start = cpu.emu_start
         cpu.hook_add(UC_HOOK_BLOCK, self.block)
         cpu.emu_start = self.start
@@ -85,6 +124,7 @@ class BlockSlices:
         if self.remaining <= 0:
             cpu.emu_stop()
         self.remaining -= size // 2
+        self.halfwords += size // 2
 
     def start(self, begin, end, *, count):
         self.remaining = count
@@ -135,23 +175,60 @@ class Stack:
 class Cal:
     """Execute the linked CAL reset vector against a coherent RAM snapshot."""
 
-    def __init__(self, image, arm):
+    def __init__(self, image, arm, mirror=None):
         code, _, _ = image
         self.cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
         self.cpu.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M3)
         self.cpu.mem_map(IMAGE, (len(code) + PAGE - 1) // PAGE * PAGE)
-        self.cpu.mem_write(IMAGE, code)
+        self.cpu.mem_write(IMAGE, bytes(arm.mem_read(IMAGE, len(code))))
+        if mirror is not None:
+            staged = bytes(arm.mem_read(mirror.base, mirror.size))
+            running = bytes(arm.mem_read(mirror.source, mirror.size))
+            check(staged == running, "CAL mirror differs from running Core A RX")
+            self.cpu.mem_map(mirror.base, mirror.size)
+            self.cpu.mem_write(mirror.base, staged)
+            self.cpu.hook_add(UC_HOOK_BLOCK, self.check_pc, user_data=mirror)
         self.cpu.mem_map(0, PAGE)
         self.cpu.mem_write(0, bytes(arm.mem_read(HIGH, PAGE)))
         self.cpu.mem_map(HIGH, HIGH_SIZE)
         self.cpu.mem_map(CPU_ID & -PAGE, PAGE)
+        self.cpu.mem_map(SYSTICK_CTRL & -PAGE, PAGE)
+        self.systick = {SYSTICK_CTRL: 0, SYSTICK_LOAD: 0}
+        self.systick_origin = 0
+        self.cpu.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, self.systick_access,
+                          begin=SYSTICK_CTRL, end=SYSTICK_VAL)
         self.cpu.mem_write(CPU_ID, struct.pack("<I", 1))
         sp, self.entry, fault = struct.unpack("<III", arm.mem_read(HIGH, 12))
         self.fault = fault & ~1
         check(sp == CAL_TOP and self.entry & 1 and fault & 1, "invalid staged CAL vectors")
         self.cpu.reg_write(UC_ARM_REG_SP, sp)
         self.stack = Stack(self.cpu, CAL_BOTTOM, CAL_TOP, lambda: "CAL")
-        BlockSlices(self.cpu, self.stack)
+        self.slices = BlockSlices(self.cpu, self.stack)
+
+    def check_pc(self, _cpu, pc, size, mirror):
+        check(mirror.base <= pc and pc + size <= mirror.end,
+              f"CAL fetched unmirrored code at {pc:#010x}")
+
+    def systick_access(self, cpu, kind, address, size, value, _user):
+        # Nominal progress for telemetry only. Thumb halfwords are not cycles.
+        check(size == 4, "non-word CAL SysTick access")
+        ticks = self.slices.halfwords
+        if kind == UC_MEM_READ:
+            if address == SYSTICK_VAL:
+                value = 0
+                if self.systick[SYSTICK_CTRL] & 1:
+                    reload = self.systick[SYSTICK_LOAD]
+                    value = (self.systick_origin - ticks) % (reload + 1)
+            else:
+                value = self.systick[address]
+            cpu.mem_write(address, struct.pack("<I", value))
+        elif address == SYSTICK_VAL:
+            self.systick_origin = ticks
+        elif address == SYSTICK_LOAD:
+            self.systick[address] = value & SYSTICK_MASK
+        else:
+            check(value in (0, 5), f"unexpected CAL SysTick control {value:#x}")
+            self.systick[address] = value
 
     def run(self, arm):
         self.cpu.mem_write(HIGH, bytes(arm.mem_read(HIGH, HIGH_SIZE)))
@@ -163,21 +240,36 @@ class Cal:
 
 
 class NativeBoard(WavBoard):
-    def __init__(self, image, path, scenario):
+    def __init__(self, image, path, scenario, mirror=None):
         super().__init__(image)
         self.image = image
+        self.mirror = mirror
         self.scenario = scenario
         self.phase = "reset"
         self.stack = Stack(self.cpu, TOP - PAGE, TOP, lambda: self.phase)
         BlockSlices(self.cpu, self.stack)
         self.cpu.mem_map(FLAC_ARENA, FLAC_ARENA_END - FLAC_ARENA)
-        for base, size in ((HIGH, HIGH_SIZE), (DMAC1, PAGE)):
+        for base, size in ((HIGH, HIGHRAM0_SIZE), (DMAC1, PAGE)):
             self.cpu.mem_map(base, size)
+        if mirror is not None:
+            self.cpu.mem_map(mirror.base - PAGE, mirror.size + 2 * PAGE)
+            for index, address in enumerate(mirror.guards(), 1):
+                self.cpu.mem_write(address, struct.pack("<I", index * 0x11111111))
+            # Retained, nonzero SRAM is normal after a reset. Separately
+            # simulate an active writer between the two admission scans.
+            self.cpu.mem_write(mirror.base + 256, FOREIGN_RAM)
+            if scenario == "occupied":
+                def change_ram(cpu, *_):
+                    cpu.mem_write(mirror.base + 256, b"changing")
+                self.cpu.hook_add(UC_HOOK_MEM_READ, change_ram,
+                                  begin=mirror.end - 4, end=mirror.end - 1)
         self.sd.disk, _ = flac_fixture(path)
         self.regs = dict(zip(CAL_CLOCKS, IDLE_CLOCKS))
         self.regs.update({CRU + 0x18: 0x0100, CAL_GATE: CAL_BIT,
                           CAL_RESET: 0 if scenario == "handoff" else CAL_BIT})
         self.regs.update(dict.fromkeys((*CAL_POWER, CPU_ID, CAL_STATUS), 0))
+        if mirror is not None:
+            self.regs[GRF_INTER] = INITIAL_GRF_INTER
         self.cal = None
         self.releases = 0
         self.retires = 0
@@ -216,6 +308,9 @@ class NativeBoard(WavBoard):
                     new &= ~CAL_BIT  # CAL gate restoration cannot be confirmed.
                 self.regs[address] = new
                 if address == CRU + 4:
+                    if self.mirror is not None:
+                        check(self.regs[GRF_INTER] & HIGHRAM_RESPONSE == HIGHRAM_RESPONSE,
+                              "HIGHRAM response cycles missing during APLL transition")
                     self.clock_rates.append(new)
                 if address == CAL_GATE and old & CAL_BIT and not new & CAL_BIT:
                     self.phase = "CAL arm"
@@ -226,9 +321,17 @@ class NativeBoard(WavBoard):
                     else:
                         self.releases += 1
                         if self.scenario in ("dma-busy", "quarantine"):
-                            self.cal = Cal(self.image, cpu)
+                            self.cal = Cal(self.image, cpu, self.mirror)
                         self.phase = "CAL ready wait"
                 return
+        elif address == GRF_INTER and self.mirror is not None and not reading:
+            mask = value >> 16
+            check(mask == HIGHRAM_RESPONSE, f"unexpected HIGHRAM response mask {mask:#x}")
+            if value & mask != mask:
+                check(self.regs[CAL_RESET] & CAL_BIT and self.regs[CRU + 4] == 0x9501,
+                      "HIGHRAM timing restored before CAL reset and idle APLL")
+            self.regs[address] = (self.regs[address] & ~mask) | (value & mask)
+            return
         elif address in self.regs or I2S1 <= address < I2S1 + PAGE or DMAC1 <= address < DMAC1 + PAGE:
             if reading:
                 if address == CAL_STATUS and self.cal is not None and not self.regs[CAL_RESET] & CAL_BIT:
@@ -256,9 +359,9 @@ def status(live):
     return struct.unpack_from("<14I", data, 4)
 
 
-def replay(image, path, scenario):
+def replay(image, path, scenario, mirror=None):
     rate, frames = stream_info(path)
-    board = NativeBoard(image, path, scenario)
+    board = NativeBoard(image, path, scenario, mirror)
     board.wait(lambda: board.menu_started, "linked ARM Reset", steps=1, instructions=16_000_000)
     board.phase = "USB and browse"
     board.enumerate()
@@ -283,18 +386,29 @@ def replay(image, path, scenario):
         result = status(live)
         if result[0] in (4, 5, 6):
             break
-    fault, detail = {"handoff": (3, 0), "timeout": (8, 15),
+    fault, detail = {"handoff": (3, 0), "occupied": (8, 16), "timeout": (8, 15),
                      "dma-busy": (9, 0), "quarantine": (9, 0)}[scenario]
     quarantined = scenario == "quarantine"
     check(result[:5] == (6 if quarantined else 5, rate, 0, frames, fault)
           and result[9] == (12 if quarantined else 0)
           and result[13] == detail, f"{rate} {scenario}: unexpected NTV1 {result}")
     check(len(board.sd.sectors) > before, "Play did not read SD metadata")
-    expected_releases = int(scenario != "handoff")
+    expected_releases = int(scenario not in ("handoff", "occupied"))
     check(board.releases == board.retires == expected_releases, "CAL reset sequence mismatch")
     clocks = (0x4020, 0x9441, 1, 1, 0x0333) if quarantined else IDLE_CLOCKS
     check(tuple(board.regs[address] for address in CAL_CLOCKS) == clocks,
           "unexpected APLL after CAL cleanup")
+    if mirror is not None:
+        expected_grf = (INITIAL_GRF_INTER | HIGHRAM_RESPONSE) if quarantined else INITIAL_GRF_INTER
+        check(board.regs[GRF_INTER] == expected_grf, "unexpected HIGHRAM response-cycle state")
+        for index, address in enumerate(mirror.guards(), 1):
+            check(board.cpu.mem_read(address, 4) == struct.pack("<I", index * 0x11111111),
+                  f"CAL guard changed at {address:#010x}")
+    if scenario == "occupied":
+        expected = bytes(256) + b"changing" + bytes(mirror.size - 264)
+        check(board.cpu.mem_read(mirror.base, mirror.size) == expected,
+              "occupied CAL mirror was written")
+        check(not board.clock_rates, "occupied CAL mirror changed the APLL")
     if expected_releases:
         transitions = [0x9441] if quarantined else [0x9441, 0x9501]
         check(board.clock_rates == transitions and bool(board.regs[CAL_GATE] & CAL_BIT) != quarantined,
@@ -329,14 +443,18 @@ def main():
     parser.add_argument("elf", type=Path)
     parser.add_argument("--profile", default=PLAYER_PROFILE)
     parser.add_argument("--flac", type=Path, action="append", help="override the synthetic fixtures")
-    parser.add_argument("--scenario", choices=SCENARIOS, action="append")
+    parser.add_argument("--scenario", choices=SCENARIOS + ("occupied",), action="append")
     args = parser.parse_args()
     image = load_image(args.elf, profile=args.profile)
+    mirror = linked_mirror(args.elf)
+    scenarios = args.scenario or SCENARIOS + (("occupied",) if mirror is not None else ())
+    if "occupied" in scenarios and mirror is None:
+        parser.error("the occupied scenario requires a CAL RX mirror")
     with TemporaryDirectory() as temp:
         paths = args.flac or [synthesize(Path(temp), rate) for rate in RATES]
         for path in paths:
-            for scenario in args.scenario or SCENARIOS:
-                replay(image, path, scenario)
+            for scenario in scenarios:
+                replay(image, path, scenario, mirror)
 
 
 if __name__ == "__main__":

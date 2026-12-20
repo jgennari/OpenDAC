@@ -7,7 +7,10 @@ mod io;
 #[path = "native_output/tests.rs"]
 mod tests;
 
-use echolab_board::codec::{ADDRESS, gain::BENCH_VOLUME, native::Format, receiver, shutdown::Io};
+use echolab_board::{
+    clocks::playback::Rate,
+    codec::{ADDRESS, gain::BENCH_VOLUME, native::Format, receiver, shutdown::Io},
+};
 use io::{Bus, GPIO1A, read, write};
 
 const POWER: u32 = 0x020000;
@@ -357,12 +360,13 @@ impl Output {
         if !i2s_accessible() {
             return Err(ROUTE);
         }
-        let fraction = match self.format {
-            Format::Hz88200 => (147 << 16) | 625,
-            Format::Hz96000 => (32 << 16) | 125,
+        let parent = match read(0x4018_0014) & 7 {
+            0 => Rate::Idle,
+            3 => Rate::Playback,
+            _ => return Err(ROUTE),
         };
-        let div = read(0x4018_0014) & 7;
-        if read(0x4018_0020) & 0x937f != (0x0100 | div)
+        let (select, fraction) = self.format.i2s_clock_words(parent);
+        if read(0x4018_0020) & 0x937f != select
             || read(0x4018_0054) != fraction
             || read(0x4018_0084) & 0xf != 4
             || read(I2S) != 0x401f

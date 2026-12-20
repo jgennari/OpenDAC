@@ -8,6 +8,7 @@ use echolab_board::{
     flac::StreamInfo,
     i2s::dma::{self, Playback, State},
     native_pipeline::{Profile, Staging},
+    panel_bus::Registers,
 };
 
 #[path = "native/render.rs"]
@@ -16,9 +17,14 @@ mod render;
 mod ring;
 #[path = "native/source.rs"]
 mod source;
+#[cfg(not(feature = "live-native-full"))]
+#[path = "native/throughput.rs"]
+mod throughput;
 #[path = "native/timing.rs"]
 mod timing;
 use render::Render;
+#[cfg(not(feature = "live-native-full"))]
+use throughput::Throughput;
 use timing::{Mmio, now_us, settle};
 
 #[repr(C)]
@@ -66,6 +72,15 @@ const QUARANTINE: u32 = 6;
 const STORAGE: u32 = 7;
 const SHUTDOWN_TIMED: u32 = 1 << 31;
 
+const GRF_INTER: u32 = 0x5001_00c4;
+const HIGHRAM_RESPONSE: u32 = 3 << 14;
+
+fn ram_timing(value: u32) -> bool {
+    Mmio.write(GRF_INTER, HIGHRAM_RESPONSE << 16 | value);
+    echolab_board::decode_core::boot::synchronize_before_release();
+    Mmio.read(GRF_INTER) & HIGHRAM_RESPONSE == value
+}
+
 const QUIET: Boundary = Boundary {
     audio_stopped: true,
     storage_idle: true,
@@ -75,13 +90,19 @@ const QUIET: Boundary = Boundary {
 
 pub struct Player {
     clocks: Option<Clocks>,
+    saved_ram_timing: u16,
+    pacing_start: u32,
     route: Option<ClockRestore>,
     worker: Option<hardware::HardwareWorker>,
     output: Option<Output>,
     render: Option<Render>,
     source: Option<source::Source>,
     stats: [u32; 14],
+    #[cfg(not(feature = "live-native-full"))]
+    throughput: Throughput,
+    #[cfg(not(feature = "live-native-full"))]
     last: u32,
+    #[cfg(not(feature = "live-native-full"))]
     started: bool,
     stopping: bool,
     output_stopped: bool,
@@ -93,13 +114,19 @@ impl Player {
     pub const fn new() -> Self {
         Self {
             clocks: None,
+            saved_ram_timing: 0,
+            pacing_start: 0,
             route: None,
             worker: None,
             output: None,
             render: None,
             source: None,
             stats: [0; 14],
+            #[cfg(not(feature = "live-native-full"))]
+            throughput: Throughput::new(),
+            #[cfg(not(feature = "live-native-full"))]
             last: 0,
+            #[cfg(not(feature = "live-native-full"))]
             started: false,
             stopping: false,
             output_stopped: false,
@@ -110,6 +137,11 @@ impl Player {
 
     pub fn status(&self) -> [u32; 14] {
         self.stats
+    }
+
+    #[cfg(not(feature = "live-native-full"))]
+    pub fn throughput(&self) -> [u32; 14] {
+        self.throughput.report()
     }
 
     pub fn busy(&self) -> bool {
@@ -163,7 +195,11 @@ impl Player {
             .ok_or(2u8)?;
         let arena = timing::arena();
         let arena_scratch = unsafe { &raw mut (*arena).scratch };
-        if scratch != arena_scratch || unsafe { capture_hardware() }.validate().is_err() {
+        if scratch != arena_scratch {
+            return Err(3);
+        }
+        let handoff = unsafe { capture_hardware() };
+        if handoff.validate().is_err() {
             return Err(3);
         }
         let scratch = arena_scratch;
@@ -173,6 +209,20 @@ impl Player {
 
         let mut clocks =
             playback::Controller::from_idle(unsafe { playback::Mmio::new() }).map_err(|_| 5u8)?;
+        let rx = unsafe { hardware::prepare_local_rx(handoff) }.map_err(|fault| {
+            self.stats[13] = fault.code();
+            if matches!(fault, hardware::StartFault::SramReadback(_)) {
+                self.stats[0] = QUARANTINE;
+            }
+            8u8
+        })?;
+        self.saved_ram_timing = (Mmio.read(GRF_INTER) & HIGHRAM_RESPONSE) as u16;
+        if !ram_timing(HIGHRAM_RESPONSE) {
+            if !ram_timing(self.saved_ram_timing.into()) {
+                self.stats[0] = QUARANTINE;
+            }
+            return Err(6);
+        }
         if clocks
             .set_rate(Rate::Playback, QUIET, timing::verify)
             .is_err()
@@ -180,6 +230,8 @@ impl Player {
             if clocks.confirmed().is_none() {
                 self.stats[0] = QUARANTINE;
                 self.clocks = Some(clocks);
+            } else if !ram_timing(self.saved_ram_timing.into()) {
+                self.stats[0] = QUARANTINE;
             }
             return Err(6);
         }
@@ -196,7 +248,7 @@ impl Player {
             }
         };
 
-        match unsafe { hardware::start(info, size, settle) } {
+        match unsafe { hardware::start(info, size, rx, settle) } {
             Ok(worker) => self.worker = Some(worker),
             Err(mut error) => {
                 self.stats[13] = error.fault.code();
@@ -244,28 +296,42 @@ impl Player {
         if self.stats[0] != PLAYING || self.stopping {
             return;
         }
-        let worker = self.worker.as_mut().unwrap();
-        if let Err(fault) = worker.check() {
-            self.stats[13] = worker_detail(fault);
-            self.fault(10);
-            self.stopping = true;
-            return;
-        }
-        let start = now_us();
+        // play() validates CAL before each bounded foreground input burst.
+        // The mailbox still checks STOP, terminal status and request ownership.
         let stats = &mut self.stats;
         let source = self.source.as_mut().unwrap();
-        worker
-            .client()
-            .poll_input(|offset, dst| source.deliver(offset, dst));
+        #[cfg(not(feature = "live-native-full"))]
+        let throughput = &mut self.throughput;
         source.poll(|offset, dst| {
+            #[cfg(not(feature = "live-native-full"))]
+            let start = timing::ticks();
             let result = read(offset, dst);
+            #[cfg(not(feature = "live-native-full"))]
+            let elapsed = timing::elapsed_us(start);
             stats[11] = stats[11].saturating_add(1);
-            stats[10] = stats[10].max(now_us().wrapping_sub(start));
+            #[cfg(not(feature = "live-native-full"))]
+            {
+                stats[10] = stats[10].max(elapsed);
+                if let Ok(bytes) = result {
+                    throughput.file_read(bytes);
+                }
+            }
             result
         });
-        worker
-            .client()
-            .poll_input(|offset, dst| source.deliver(offset, dst));
+        #[cfg(not(feature = "live-native-full"))]
+        let now = throughput.input_tick(now_us());
+        let client = self.worker.as_mut().unwrap().client();
+        #[cfg(feature = "live-native-full")]
+        client.poll_input(|offset, dst| source.deliver(offset, dst));
+        #[cfg(not(feature = "live-native-full"))]
+        client.poll_input(|offset, dst| {
+            let result = source.deliver(offset, dst);
+            if let Ok(bytes) = result {
+                throughput.delivered(bytes);
+                throughput.input_wait(now, bytes);
+            }
+            result
+        });
     }
 
     pub fn service(&mut self, stop: bool, paused: bool, volume: u8) {
@@ -283,14 +349,23 @@ impl Player {
             return;
         }
         self.stopping |= stop;
-        let now = now_us();
-        if self.started && self.last != 0 {
-            self.stats[7] = self.stats[7].max(now.wrapping_sub(self.last));
-        }
-        self.last = now;
+        #[cfg(not(feature = "live-native-full"))]
+        let now = {
+            let now = now_us();
+            if self.started && self.last != 0 {
+                self.stats[7] = self.stats[7].max(now.wrapping_sub(self.last));
+            }
+            self.last = now;
+            now
+        };
         let result = match self.stats[0] {
             OPENING => self.open(),
-            PLAYING => self.play(paused, if self.digital_only { 100 } else { volume }),
+            PLAYING => self.play(
+                #[cfg(not(feature = "live-native-full"))]
+                now,
+                paused,
+                if self.digital_only { 100 } else { volume },
+            ),
             _ => self.close(),
         };
         if let Some(render) = self.render.as_mut() {
@@ -329,24 +404,66 @@ impl Player {
             return Ok(());
         }
         if !self.stopping {
+            // A matching divider readback does not prove the active LRCK.
+            // Compare equal DMA boundaries after the initial FIFO prefill
+            // while the codec is still muted. Continue servicing USB.
+            const _: () = assert!(dma::BLOCK_FRAMES == 480);
+            let frames = render.dma.counters().frames;
+            if frames < 480 {
+                return Ok(());
+            }
+            if self.pacing_start == 0 {
+                self.pacing_start = now_us() | 1;
+            }
+            if frames < 5 * 480 {
+                return Ok(());
+            }
+            let elapsed = now_us().wrapping_sub(self.pacing_start);
+            let expected = if self.stats[1] == 88_200 {
+                21_769
+            } else {
+                20_000
+            };
+            if elapsed.abs_diff(expected) > 500 {
+                self.stats[13] = elapsed;
+                return Err(25);
+            }
             self.output
                 .as_mut()
                 .unwrap()
                 .start(&mut || render.silence())?;
-            self.started = true;
+            #[cfg(not(feature = "live-native-full"))]
+            {
+                self.started = true;
+            }
         }
         self.stats[0] = if self.stopping { CLOSING } else { PLAYING };
-        self.last = now_us();
+        #[cfg(not(feature = "live-native-full"))]
+        {
+            self.last = now_us();
+            self.throughput.begin(self.last);
+        }
         Ok(())
     }
 
-    fn play(&mut self, paused: bool, volume: u8) -> Result<(), u8> {
+    fn play(
+        &mut self,
+        #[cfg(not(feature = "live-native-full"))] now: u32,
+        paused: bool,
+        volume: u8,
+    ) -> Result<(), u8> {
+        #[cfg(not(feature = "live-native-full"))]
+        let sample_cal = self.throughput.play_tick(now);
         let worker = self.worker.as_mut().unwrap();
         worker.check().map_err(|fault| {
             self.stats[13] = worker_detail(fault);
             10u8
         })?;
         let client = worker.client();
+        #[cfg(not(feature = "live-native-full"))]
+        if sample_cal {
+            self.throughput.cal(client.timing());
+        }
         let status = client.status();
         self.stats[8] = status as u32;
         if status.is_terminal() && status != Status::End {
@@ -356,7 +473,14 @@ impl Player {
         if self.stopping {
             client.request_stop();
             self.stats[0] = CLOSING;
-        } else if render.play(client, status == Status::End, paused, volume)? {
+        } else if render.play(
+            client,
+            status == Status::End,
+            paused,
+            volume,
+            #[cfg(not(feature = "live-native-full"))]
+            &mut self.throughput,
+        )? {
             self.stats[0] = CLOSING;
         }
         Ok(())
@@ -424,11 +548,13 @@ impl Player {
         if self.stats[0] != STORAGE {
             return;
         }
-        if let Some(worker) = self.worker.as_mut()
-            && worker.retire(settle).is_err()
-        {
-            self.quarantine(12);
-            return;
+        if let Some(worker) = self.worker.as_mut() {
+            #[cfg(not(feature = "live-native-full"))]
+            self.throughput.cal(worker.client().timing());
+            if worker.retire(settle).is_err() {
+                self.quarantine(12);
+                return;
+            }
         }
         self.worker = None;
         if let Some(route) = &self.route
@@ -443,6 +569,10 @@ impl Player {
                 || clocks.set_rate(Rate::Idle, QUIET, timing::verify).is_err())
         {
             self.quarantine(14);
+            return;
+        }
+        if self.clocks.is_some() && !ram_timing(self.saved_ram_timing.into()) {
+            self.quarantine(16);
             return;
         }
         self.clocks = None;

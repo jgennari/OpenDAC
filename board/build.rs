@@ -259,6 +259,10 @@ fn build_mp3() {
             decoder.file(path);
         }
     }
+    if std::env::var_os("CARGO_FEATURE_LIVE_NATIVE_FULL").is_some() {
+        // The Nano bridge only uses flat EQ. Keep the same synthesis kernels.
+        decoder.define("NANO_MP3_FLAT_ONLY", None);
+    }
     decoder.compile("nano_mp3");
     kernels.compile("nano_mp3_hot");
     if let Some(synthesis) = synthesis {

@@ -1,6 +1,6 @@
 # Native-rate Nano trials
 
-Native 88.2 and 96 kHz FLAC playback is experimental. The HW 1.0.0 monitor passed the bounded CAL and DMA trials below. The separate integrated player run failed in digital-only mode.
+On the USB-powered HW 1.0.0 Nano, the f11 full build played both stereo 24-bit FLAC originals through EOF at the intended cadence. Both directions of rate switching passed. The headphone jack was empty. These results cover firmware timing and completion, not analog fidelity.
 
 ## USB Loader monitor
 
@@ -11,22 +11,47 @@ These trials cover a marker publication and finite silent TX. Battery cold boot,
 
 ## Integrated player
 
-In `target/launch/anchor1.log`, the experimental player opened the 96 kHz recording with digital-only mode enabled. Live status reported 4,320 completed source frames out of 16,416,000, one underflow (fault 23), and a maximum observed service gap of 13,359 µs. The player entered quarantine (state 6) with DMA abort error 11, leaving teardown unconfirmed. Live diagnostics remained readable.
+The local originals are `target/hires/96000.flac` (16,416,000 stereo frames) and `target/hires/88200.flac` (14,985,173 frames). The player trials below ran on HW 1.0.0. The digital-only checks used a muted output. Full-track tests with analog output enabled used an empty headphone jack.
 
-The local originals in `target/hires/88200.flac` and `target/hires/96000.flac` are stereo 24-bit FLAC. Sustained playback of both originals under SD and UI load remains unqualified, along with stop and recovery, on-wire sample capture, and analog output. [Native session](native-session.md) · [Modeled playback](native-pipeline.md) · [Playback clocks](playback-clocks.md)
+| Build | Result | Local evidence under `target/launch/` |
+| --- | --- | --- |
+| First integrated run | 96 kHz starved after 4,320 completed frames and quarantined on DMA abort error 11. | `anchor1.log` |
+| f3 (`62f9646`) | Both rates starved at 9,120 completed frames with fault 23, one underflow and cleanup error 0. | `f3anchor.log`, `f3cold.log` |
+| d4 | Both rates repeated the 9,120-frame failure. The meter reported about 20.0k and 21.2k accepted frames/s at 96 and 88.2 kHz respectively, with about 84 ms of observed PCM mailbox emptiness. | `d4anchor.log`, `d4cold.log` |
+| d5 | The 96 kHz time series ended at the same fault. Paired live CAL and Core A deltas imply about 191 MHz, with 93.6% of the sampled CAL elapsed delta spent on worker work and 3.6% waiting for input. | `d5series.log` |
+| d6 | The first localized build refused the retained mirror contents at 96 kHz (fault 8, startup detail 16, zero DMA submissions). Its admission required a zero or exact-current mirror. | `d6anchor.log` |
+| d7 | After admitting stable retained SRAM and staging CAL code locally, the 96 kHz run completed 1,017,120 frames (10.6 s of source audio). Back returned to the library in phase 4 with zero fault, underflows and cleanup error. | `d7anchor.log` |
+| d8 diagnostic | The full 96 kHz track finished in phase 4 with all 16,416,000 frames, zero fault, underflows and cleanup error, and a timed shutdown. The cold 88.2 kHz selection failed muted startup with fault 25 and zero source PCM. | `d8whole.log`, `d8cold.log` |
+| f9 full | The full 96 kHz track finished in phase 4 with all 16,416,000 frames, zero fault, underflows and cleanup error, and a timed shutdown. The cold 88.2 kHz selection failed muted startup with fault 25 and zero source PCM. | `f9whole.log`, `f9cold.log` |
+| d10 diagnostic, sweep enabled | The 88.2 kHz run completed 293,760 frames (3.33 s of source audio) before Back, finishing in phase 4 with zero fault, underflows and cleanup error. | `d10sweep.log` |
+| d10 diagnostic, sweep disabled | The next selection at 96 kHz quarantined in phase 6 with zero source PCM, fault 24 and DMA abort timeout 11. | `d10nosweep.log` |
+| f11 full, muted | After boot, 88.2 → 96 → 88.2 kHz played 496,320, 472,800 and 435,840 frames before Back. Each passed the silent cadence check and ended in phase 4 with no fault, underflow or cleanup error. | `f11cold.log`, `f11switch.log` |
+| f11 full, analog enabled | 88.2 kHz completed 14,985,173 frames, then 96 kHz completed 16,416,000. Both advanced automatically. Back stopped the next track. Returning to 88.2 kHz and stopping again succeeded. All three native runs recorded phase 4, zero faults, underflows and cleanup errors, and timed shutdown. | `f11whole.log`, `f11anchor.log`, `f11return.log` |
+
+The verified f11 candidate SHA-256 was `2d841b32eaa9a928930b1ba6300673b9fb7c6d3f8db550e0ad0b3ff52981dc40`. The full build recipe reproduced the flashed bytes. Timed shutdown records the fallback path, without a hardware power-down acknowledgement.
+
+The d7 DMA frame counter advanced at roughly 96,000 frames/s with 88,200 Hz selected, including on an 88.2 kHz repeat (`d7cold.log`, `d7cold2.log`). The d8 and f9 cadence guard measured 20,016 µs and 4,975 µs respectively over 1,920 silent frames at 88.2 kHz. Those intervals imply about 95.9 and 385.9 kframes/s against the expected 21,769 µs at 88.2 kHz. [Playback clocks](playback-clocks.md)
+
+D10's sweep used zero samples, disconnected pads and disabled DMA while testing I²S FIFO cadence. The nominal 88.2 kHz settings measured about 114 µs per ten frames in all three phases. The d8-style boosted /4 route measured 454 µs in phases 1 and 2. During subsequent 88.2 kHz playback, the host samples from 0.40 to 3.51 s show 274,080 more completed frames, about 88.1 kframes/s. The disabled-sweep run used a different rate and followed the swept run. The pair leaves the effect of the sweep on startup unresolved. Absolute LRCK and BCLK, sample alignment, battery cold boot and analog output still require measurement. [Clock sweep and status interface](native-player-build.md#d10-clock-sweep)
+
+F11 feeds the divider at 48 MHz for both rates (192 MHz / 4 during playback). It stages an equivalent doubled ratio on bypass and writes 147/625 or 32/125 after selecting the running fractional source. Register readback alone failed to distinguish a stale effective rate. Before unmuting, the player checks 1,920 silent frames against 21,769 or 20,000 µs with a 500 µs tolerance. This checks the DMA cadence. LRCK, jitter and the analog signal still need external measurement.
+
+The offline d6 replay matched 18,432 stereo frames at 96 kHz against libFLAC, with observed CAL instruction fetches in the mirror. The d7 startup replay exercised refusal on changing mirror contents and launch with stable retained SRAM through a modeled DMA-busy cleanup. [Build and memory checks](native-player-build.md)
 
 ## Offline replay
 
 ```sh
 python3 -B scripts/cal_probe.py --replay target/launch/cal-live.json
 python3 -B scripts/dma_trial.py --replay target/launch/dma-live.json
+target/board-venv/bin/python -B board/hello/live_native_verify.py \
+    target/launch/d7/menu.elf --scenario occupied --scenario dma-busy
 ```
 
-## Revised player awaiting hardware retest
+## Buffering and source replay
 
-The [full 152 KiB build](native-player-build.md) retains MP3, USB DAC and USB File. The revised player uses 2,048 bytes of compressed read-ahead and a 7,134-frame stereo PCM reserve (74.3 ms at 96 kHz). It waits for prefill before starting the music. Once the output is isolated, the DMA controller gives an in-flight silent block time to finish before attempting suspension. Any failed retirement still blocks resource reuse. The new status detail identifies the last failed retirement check.
+The [full 152 KiB build](native-player-build.md) retains MP3, USB DAC and USB File. The native player uses 2,048 bytes of compressed read-ahead and a 7,134-frame stereo PCM reserve (74.3 ms at 96 kHz). It waits for prefill before starting the music. Once the output is isolated, the DMA controller gives an in-flight silent block time to finish before attempting suspension. Any failed retirement still blocks resource reuse. The status detail identifies the last failed retirement check.
 
-The [source replay](../board/tests/native_source_replay.rs) uses the CAL decoder and mailbox with one worker poll every 16 µs and fixed latency per sector. At 1,200 µs per sector, both full recordings had zero modeled frame deficit with read-ahead. The 96 kHz recording had a 448,982-frame deficit without it. The decoded frame counts and PCM hashes agreed in both cases. At 1,600 µs per sector even the revised model fell behind on both recordings. This comparison isolates scheduling effects. It does not measure the card, USB traffic, physical clock rates or analog output.
+The [source replay](../board/tests/native_source_replay.rs) uses the CAL decoder and mailbox with one worker poll every 16 µs and fixed latency per sector. At 1,200 µs per sector, both full recordings had zero modeled frame deficit with read-ahead. The 96 kHz recording had a 448,982-frame deficit without it. The decoded frame counts and PCM hashes agreed in both cases. At 1,600 µs per sector the model with read-ahead fell behind on both recordings. This comparison isolates scheduling effects under the model’s fixed delays.
 
 With the two local recordings available, run the comparison from the repository root.
 
@@ -36,4 +61,4 @@ cargo test --locked -p echolab-board --features live-player --release --test nat
 
 ## MP3 regression on the full experimental build
 
-The compact build ran out of buffered PCM on the 192 kbps CRC fixture. The full native variant now batches up to twelve decoder input steps, checks for USB control work between reads, doubles the PCM publication slice from 192 to 384 and optimizes the synthesis kernel for speed. The linked ARM replay at a modeled 1,100 µs CMD17 delay produced all 144,000 frames at both 128 and 192 kbps. The FIFO checksums were `56028559` and `90406d5f` respectively. Both completed without a missed deadline, but the 192 kbps run reached just two FIFO words. This is a regression check, not a supported maximum bitrate. The full image left 688 bytes before the high proof page.
+The compact build ran out of buffered PCM on the 192 kbps CRC fixture. The full native variant now batches up to twelve decoder input steps, checks for USB control work between reads, doubles the PCM publication slice from 192 to 384 and optimizes the synthesis kernel for speed. The linked ARM replay at a modeled 1,100 µs CMD17 delay produced all 144,000 frames at both 128 and 192 kbps. The FIFO checksums were `56028559` and `90406d5f` respectively. The f9 linked replay reported zero missed deadlines and a three-word FIFO minimum at 192 kbps (`target/launch/f9mp3.log`). The f9 full image left 628 bytes before the high proof page. F11 reproduced both checksums with zero missed deadlines and a two-word FIFO minimum at 192 kbps (`target/launch/f11mp3.log`).
