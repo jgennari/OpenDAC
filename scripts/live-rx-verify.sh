@@ -21,13 +21,12 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/$feature-verify"
 export CARGO_PROFILE_RELEASE_OPT_LEVEL=s CARGO_PROFILE_RELEASE_LTO=true
 cargo build --offline --locked --release -p echolab-board --bin hello --features rxproof
 cargo build --offline --locked --release -p echolab-board --bin menu --features "$feature"
-# Fit the gain, stage, rail and amplifier diagnostics in their 32 KiB slot.
+# Fit the stage, rail and amplifier diagnostics in their 32 KiB slot.
 thumb_menu() {
     cargo build --offline --locked --release -p echolab-board --bin menu --features "$feature" \
         --target thumbv7m-none-eabi "$@"
 }
 case "$feature" in
-    live-gain) thumb_menu --config 'profile.release.package.echolab.opt-level="z"' ;;
     live-stage|live-rail|live-amp) CARGO_PROFILE_RELEASE_OPT_LEVEL=z thumb_menu --config 'profile.release.package.echolab.opt-level="z"' ;;
     *) thumb_menu ;;
 esac

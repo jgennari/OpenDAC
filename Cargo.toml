@@ -5,7 +5,8 @@ edition = "2024"
 
 [features]
 bench-test = []
-legacy-menu-render = []
+board-menu-render = []
+standalone-library = []
 usb-menu = []
 
 [dependencies]

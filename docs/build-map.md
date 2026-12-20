@@ -51,7 +51,7 @@ Both failing menus draw through `Menu::render` → `Ui::render` → the shared d
 
 Evidence in the checkout is in `target/v022/job156298655574.log` (analog) and `target/v022/job156298655697.log` (diagnostics), lines 288–320. [Board render call](../board/src/bin/menu.rs) · [Shared UI dispatch](../src/ui/mod.rs) · [Display renderer](../src/ui/display.rs)
 
-For v0.2.2, the legacy Thumb builds omit the unreachable standalone Library dispatch. The rocker image now uses 12,140 of 16,384 bytes. The gain build uses the smaller `z` setting for shared code and fits in 32,472 of 32,768 bytes. Both memory limits and both CI checks remain in place.
+For v0.2.2, the board enables the standalone Library renderer only in `live-menu` and its descendants. Small Thumb diagnostics omit the unreachable dispatch branch. This also keeps the later amplifier check in budget. The gain and amp builds now use 29,652 and 29,492 bytes respectively in their 32 KiB slots. The original size limits, build settings and checks remain in place.
 
 ## Why main and tags repeat so much
 

@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-echolab = { path = ".." }
+echolab = { path = "..", features = ["board-menu-render"] }
 
 [build-dependencies]
 cc = "=1.11.3"
@@ -41,12 +41,12 @@ live-native-full = ["live-native"]
 audio-engine = ["live-native-full"]
 audio-engine-irq = ["audio-engine"]
 audio-engine-output-irq = ["audio-engine-irq"]
-live-menu = ["live-64", "live-tone", "echolab/bench-test"]
+live-menu = ["live-64", "live-tone", "echolab/bench-test", "echolab/standalone-library"]
 live-observe = ["live-gain"]
 live-stock = ["live-gain"]
 txproof = []
 pcm = []
 snapshot = []
 rocker = []
-legacy-menu = ["echolab/legacy-menu-render"]
+legacy-menu = []
 probe = ["rocker", "legacy-menu"]
