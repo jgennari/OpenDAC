@@ -30,6 +30,8 @@ const CLR: u32 = I2S1 + 0x20;
 /// Stereo signed 24-bit source samples in two 32-bit I²S words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
+    Hz44100,
+    Hz48000,
     Hz88200,
     Hz96000,
 }
@@ -37,6 +39,8 @@ pub enum Format {
 impl Format {
     pub const fn from_hz(hz: u32) -> Option<Self> {
         match hz {
+            44_100 => Some(Self::Hz44100),
+            48_000 => Some(Self::Hz48000),
             88_200 => Some(Self::Hz88200),
             96_000 => Some(Self::Hz96000),
             _ => None,
@@ -45,6 +49,8 @@ impl Format {
 
     pub const fn sample_rate(self) -> u32 {
         match self {
+            Self::Hz44100 => 44_100,
+            Self::Hz48000 => 48_000,
             Self::Hz88200 => 88_200,
             Self::Hz96000 => 96_000,
         }
@@ -54,13 +60,23 @@ impl Format {
         self.sample_rate() * 64
     }
 
+    /// Divide the family clock by four at base rate and two at double rate.
+    /// Both TX and RX use 64 bit clocks per stereo frame.
+    pub const fn i2s_ckr(self) -> u32 {
+        if self.sample_rate() <= 48_000 {
+            0x0003_3f3f
+        } else {
+            0x0001_3f3f
+        }
+    }
+
     /// CLKSEL3 and FRACDIV1 fields for the APLL fractional route.
     pub const fn i2s_clock_words(self, parent: Rate) -> (u32, u32) {
         let fraction = match self {
-            // 48 MHz × 147/625 = 11.2896 MHz, then /2 for BCLK.
-            Self::Hz88200 => (147 << 16) | 625,
-            // 48 MHz × 32/125 = 12.288 MHz, then /2 for BCLK.
-            Self::Hz96000 => (32 << 16) | 125,
+            // 48 MHz × 147/625 = 11.2896 MHz before CKR.
+            Self::Hz44100 | Self::Hz88200 => (147 << 16) | 625,
+            // 48 MHz × 32/125 = 12.288 MHz before CKR.
+            Self::Hz48000 | Self::Hz96000 => (32 << 16) | 125,
         };
         (
             FRACTIONAL_ROUTE | parent.i2s1_divider_field() as u32,
@@ -81,6 +97,8 @@ impl Format {
         // DS1155F2 Table 4-6, existing 22.5792 MHz direct XTAL and 64 SCLKs
         // per frame. External BCLK remains the clock in ASP slave mode.
         let (numerator, denominator, rate) = match self {
+            Self::Hz44100 => (1, 8, 1),
+            Self::Hz48000 => (20, 147, 2),
             Self::Hz88200 => (1, 4, 3),
             Self::Hz96000 => (40, 147, 4),
         };
@@ -124,7 +142,7 @@ impl Format {
             fraction,
             gates: MCLK_GATED,
             tx: 0x401f,
-            clock: 0x0001_3f3f,
+            clock: self.i2s_ckr(),
         };
 
         if !native.apply(io) {

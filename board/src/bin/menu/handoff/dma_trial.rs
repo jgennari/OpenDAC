@@ -129,6 +129,7 @@ impl Trial {
         } else {
             let format = Format::from_hz(hz)?;
             let (bit, rate) = match format {
+                Format::Hz44100 | Format::Hz48000 => return None,
                 Format::Hz88200 => (1, Rate::Hz88200),
                 Format::Hz96000 => (2, Rate::Hz96000),
             };

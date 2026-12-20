@@ -18,6 +18,7 @@ pub fn expand_24(frame: [i32; 2]) -> [u32; 2] {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Rate {
+    Hz44100,
     Hz48000,
     Hz88200,
     Hz96000,
@@ -26,6 +27,7 @@ pub enum Rate {
 impl Rate {
     pub const fn hz(self) -> u32 {
         match self {
+            Self::Hz44100 => 44_100,
             Self::Hz48000 => 48_000,
             Self::Hz88200 => 88_200,
             Self::Hz96000 => 96_000,

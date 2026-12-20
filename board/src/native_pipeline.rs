@@ -31,6 +31,8 @@ impl Profile {
 
     pub const fn dma_rate(self) -> dma::Rate {
         match self.0 {
+            Format::Hz44100 => dma::Rate::Hz44100,
+            Format::Hz48000 => dma::Rate::Hz48000,
             Format::Hz88200 => dma::Rate::Hz88200,
             Format::Hz96000 => dma::Rate::Hz96000,
         }

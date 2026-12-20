@@ -1,8 +1,8 @@
-use std::{cell::Cell, collections::BTreeMap, fs, process::Command, time::Instant};
+use std::{cell::Cell, collections::BTreeMap, fs, path::Path, process::Command, time::Instant};
 
 use echolab_board::{
     clocks::playback::{self as clocks, Boundary},
-    codec::{ADDRESS, shutdown::Io},
+    codec::{ADDRESS, native::Format, shutdown::Io},
     decode_core::{Mailbox, Status, flac::NativeFlac},
     fat::{DirectoryStep, OwnedFat32},
     flac::{StreamInfo, Workspace},
@@ -216,16 +216,23 @@ fn crc(bytes: &[u8], poly: u16, high: u16) -> u16 {
     })
 }
 
-fn small_flac(blocks: u8) -> Vec<u8> {
+fn small_flac(rate: u32, blocks: u8) -> Vec<u8> {
+    let rate_code = match rate {
+        44_100 => 9,
+        48_000 => 10,
+        88_200 => 1,
+        96_000 => 11,
+        hz => panic!("unexpected test rate {hz}"),
+    };
     // 512 samples per frame and two constant 24-bit subframes. Vary both
     // channel data and low bits across the frame boundaries.
     let mut out = Vec::from(*b"fLaC\x80\0\0\x22");
     out.extend([2, 0, 2, 0, 0, 0, 0, 0, 0, 0]);
-    let config = (96_000u64 << 44) | (1 << 41) | (23 << 36) | (u64::from(blocks) * 512);
+    let config = (u64::from(rate) << 44) | (1 << 41) | (23 << 36) | (u64::from(blocks) * 512);
     out.extend(config.to_be_bytes());
     out.extend([0; 16]);
     for index in 0..blocks {
-        let mut frame = vec![0xff, 0xf8, 0x9b, 0x1c, index];
+        let mut frame = vec![0xff, 0xf8, 0x90 | rate_code, 0x1c, index];
         frame.push(crc(&frame, 7, 128) as u8);
         frame.extend([0, 0x80, 0, index, 0, 0x7f, 0xff, 255 - index]);
         frame.extend(crc(&frame, 0x8005, 0x8000).to_be_bytes());
@@ -251,6 +258,39 @@ fn run(
 ) -> (dma::Counters, usize) {
     let info = StreamInfo::parse(data).unwrap();
     let profile = Profile::from_stream(info).unwrap();
+    let (format, dma_rate, rate_code, fraction, ckr) = match info.rate {
+        44_100 => (
+            Format::Hz44100,
+            dma::Rate::Hz44100,
+            1,
+            0x0093_0271,
+            0x0003_3f3f,
+        ),
+        48_000 => (
+            Format::Hz48000,
+            dma::Rate::Hz48000,
+            2,
+            0x0020_007d,
+            0x0003_3f3f,
+        ),
+        88_200 => (
+            Format::Hz88200,
+            dma::Rate::Hz88200,
+            3,
+            0x0093_0271,
+            0x0001_3f3f,
+        ),
+        96_000 => (
+            Format::Hz96000,
+            dma::Rate::Hz96000,
+            4,
+            0x0020_007d,
+            0x0001_3f3f,
+        ),
+        hz => panic!("unexpected native rate {hz}"),
+    };
+    assert_eq!(profile.format(), format);
+    assert_eq!(profile.dma_rate(), dma_rate);
     assert_eq!(profile.dma_rate().hz(), info.rate);
     let now = Cell::new(0);
     let blocked = Cell::new(false);
@@ -259,18 +299,9 @@ fn run(
     let restore = profile.format().configure_i2s(&mut io).unwrap();
     let mut codec = MutedCodec::new();
     profile.format().configure_codec(&mut codec).unwrap();
-    assert_eq!(
-        codec.regs[&0x01000b],
-        if info.rate == 88_200 { 3 } else { 4 }
-    );
-    assert_eq!(
-        io.get(CRU + 0x54),
-        if info.rate == 88_200 {
-            (147 << 16) | 625
-        } else {
-            (32 << 16) | 125
-        }
-    );
+    assert_eq!(codec.regs[&0x01000b], rate_code);
+    assert_eq!(io.get(CRU + 0x54), fraction);
+    assert_eq!(io.get(I2S + 8), ckr);
 
     let buffers: &'static mut Buffers = Box::leak(Box::new([[[0; 2]; BLOCK_FRAMES]; 2]));
     let transport = Playback::attach_model(
@@ -420,38 +451,40 @@ fn dma_arena_rejects_misalignment_overlap_and_out_of_range_addresses() {
 
 #[test]
 fn real_modules_cover_eof_stop_and_faults() {
-    let short = small_flac(1);
-    let mut count = 0;
-    let (counters, submitted) = run(&short, Scenario::Eof, |words| {
-        assert!(
-            words
-                .iter()
-                .all(|&frame| frame == [0xe000_0000, 0x1fff_ffc0])
-        );
-        count += words.len();
-    });
-    assert_eq!(count, 512);
-    assert_eq!(counters.frames, 512);
-    assert_eq!(counters.underflows, 0);
-    assert_eq!(submitted, 3); // Full, partial, and silent guard.
+    for rate in [44_100, 48_000, 88_200, 96_000] {
+        let short = small_flac(rate, 1);
+        let mut count = 0;
+        let (counters, submitted) = run(&short, Scenario::Eof, |words| {
+            assert!(
+                words
+                    .iter()
+                    .all(|&frame| frame == [0xe000_0000, 0x1fff_ffc0])
+            );
+            count += words.len();
+        });
+        assert_eq!(count, 512);
+        assert_eq!(counters.frames, 512);
+        assert_eq!(counters.underflows, 0);
+        assert_eq!(submitted, 3); // Full, partial, and silent guard.
 
-    // Corrupt the first frame CRC. The decoder must not publish that frame.
-    let mut corrupt = short.clone();
-    *corrupt.last_mut().unwrap() ^= 1;
-    for (source, scenario) in [
-        (&short, Scenario::ReadFault),
-        (&corrupt, Scenario::CorruptFrame),
-    ] {
-        let (counters, submitted) = run(source, scenario, |_| panic!("unvalidated PCM"));
-        assert_eq!(counters.frames, 0);
-        assert_eq!(submitted, 0);
-    }
-    let longer = small_flac(8);
-    for scenario in [Scenario::Stop, Scenario::Halt, Scenario::Starve] {
-        let (counters, submitted) = run(&longer, scenario, |_| {});
-        assert_eq!(counters.underflows, u32::from(scenario == Scenario::Starve));
-        if matches!(scenario, Scenario::Stop | Scenario::Halt) {
-            assert_eq!(submitted, 1, "Stop must suppress rearm");
+        // Corrupt the first frame CRC. The decoder must not publish that frame.
+        let mut corrupt = short.clone();
+        *corrupt.last_mut().unwrap() ^= 1;
+        for (source, scenario) in [
+            (&short, Scenario::ReadFault),
+            (&corrupt, Scenario::CorruptFrame),
+        ] {
+            let (counters, submitted) = run(source, scenario, |_| panic!("unvalidated PCM"));
+            assert_eq!(counters.frames, 0);
+            assert_eq!(submitted, 0);
+        }
+        let longer = small_flac(rate, 8);
+        for scenario in [Scenario::Stop, Scenario::Halt, Scenario::Starve] {
+            let (counters, submitted) = run(&longer, scenario, |_| {});
+            assert_eq!(counters.underflows, u32::from(scenario == Scenario::Starve));
+            if matches!(scenario, Scenario::Stop | Scenario::Halt) {
+                assert_eq!(submitted, 1, "Stop must suppress rearm");
+            }
         }
     }
 }
@@ -591,7 +624,7 @@ impl Host for StallingSd<'_> {
 
 #[test]
 fn sd_data_stall_allows_dma_rearm_while_cmd17_is_pending() {
-    let data = small_flac(72);
+    let data = small_flac(96_000, 72);
     let info = StreamInfo::parse(&data).unwrap();
     let profile = Profile::from_stream(info).unwrap();
     let now = Cell::new(0);
@@ -678,38 +711,60 @@ fn both_originals_match_independent_pcm_at_dma_boundary() {
     for rate in [88_200, 96_000] {
         let path = root.join(format!("{rate}.flac"));
         let compressed = fs::read(&path).unwrap();
-        let reference = Command::new("ffmpeg")
-            .args(["-nostdin", "-v", "error", "-i"])
-            .arg(&path)
-            .args(["-f", "s32le", "-acodec", "pcm_s32le", "-"])
-            .output()
-            .unwrap();
-        assert!(
-            reference.status.success(),
-            "{}",
-            String::from_utf8_lossy(&reference.stderr)
-        );
-        let mut frames = 0;
-        let start = Instant::now();
-        let (counters, submitted) = run(&compressed, Scenario::Eof, |words| {
-            for frame in words {
-                let bytes = &reference.stdout[frames * 8..][..8];
-                let expected = std::array::from_fn(|channel| {
-                    (i32::from_le_bytes(bytes[channel * 4..][..4].try_into().unwrap()) >> 2) as u32
-                });
-                assert_eq!(*frame, expected, "{rate} Hz frame {frames}");
-                frames += 1;
-            }
-        });
-        let elapsed = start.elapsed().as_secs_f64();
-        assert_eq!(frames * 8, reference.stdout.len());
-        assert_eq!(counters.frames, frames as u64);
-        assert_eq!(submitted, frames.div_ceil(BLOCK_FRAMES) + 1);
-        assert_eq!(counters.underflows, 0);
-        let duration = frames as f64 / f64::from(rate);
-        println!(
-            "{rate} Hz: {frames} frames, {submitted} DMA blocks, {duration:.3}s audio in {elapsed:.3}s host ({:.1}× real time)",
-            duration / elapsed
-        );
+        assert_recording_matches_reference(&path, &compressed, rate);
     }
+}
+
+#[test]
+#[ignore = "requires local target/fault/taylor.flac and ffmpeg"]
+fn taylor_matches_independent_pcm_at_dma_boundary() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/fault/taylor.flac");
+    let compressed = match fs::read(&path) {
+        Ok(data) => data,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("skipping missing fixture {}", path.display());
+            return;
+        }
+        Err(error) => panic!("failed to read {}: {error}", path.display()),
+    };
+    let info = StreamInfo::parse(&compressed).unwrap();
+    assert_eq!(info.rate, 44_100);
+    assert_eq!(info.source_frames(), Some(7_525_720));
+    assert_recording_matches_reference(&path, &compressed, 44_100);
+}
+
+fn assert_recording_matches_reference(path: &Path, compressed: &[u8], rate: u32) {
+    let reference = Command::new("ffmpeg")
+        .args(["-nostdin", "-v", "error", "-i"])
+        .arg(path)
+        .args(["-f", "s32le", "-acodec", "pcm_s32le", "-"])
+        .output()
+        .unwrap();
+    assert!(
+        reference.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reference.stderr)
+    );
+    let mut frames = 0;
+    let start = Instant::now();
+    let (counters, submitted) = run(compressed, Scenario::Eof, |words| {
+        for frame in words {
+            let bytes = &reference.stdout[frames * 8..][..8];
+            let expected = std::array::from_fn(|channel| {
+                (i32::from_le_bytes(bytes[channel * 4..][..4].try_into().unwrap()) >> 2) as u32
+            });
+            assert_eq!(*frame, expected, "{rate} Hz frame {frames}");
+            frames += 1;
+        }
+    });
+    let elapsed = start.elapsed().as_secs_f64();
+    assert_eq!(frames * 8, reference.stdout.len());
+    assert_eq!(counters.frames, frames as u64);
+    assert_eq!(submitted, frames.div_ceil(BLOCK_FRAMES) + 1);
+    assert_eq!(counters.underflows, 0);
+    let duration = frames as f64 / f64::from(rate);
+    println!(
+        "{rate} Hz: {frames} frames, {submitted} DMA blocks, {duration:.3}s audio in {elapsed:.3}s host ({:.1}× real time)",
+        duration / elapsed
+    );
 }

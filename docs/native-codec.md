@@ -1,13 +1,15 @@
-# Native 88.2 and 96 kHz PCM on the Nano
+# Native stereo PCM24 on the Nano
 
-The opt-in [native setup](../board/src/codec/native.rs) programs a muted CS43131 receiver and a stopped RKNanoD I²S1. It covers stereo 24-bit source samples carried in two 32-bit I²S words. The player still uses its existing 48 kHz setup.
+The opt-in [native setup](../board/src/codec/native.rs) programs a muted CS43131 receiver and a stopped RKNanoD I²S1. It covers stereo 24-bit source samples carried in two 32-bit I²S words. The experimental player selects this route for supported 24-bit stereo FLAC. The regular PCM16 path continues to use 48 kHz.
 
 | Source rate | CS43131 rate at 0x01000b | ASP N/M at 22.5792 MHz | SoC fractional divider from 48 MHz | I²S1 bit clock |
 | --- | --- | --- | --- | --- |
+| 44,100 Hz | 01 | 1/8 | 147/625 | 2,822,400 Hz |
+| 48,000 Hz | 02 | 20/147 | 32/125 | 3,072,000 Hz |
 | 88,200 Hz | 03 | 1/4 | 147/625 | 5,644,800 Hz |
 | 96,000 Hz | 04 | 40/147 | 32/125 | 6,144,000 Hz |
 
-DS1155F2 Table 4-6 gives the receiver ratios and §7.1.7 gives the rate codes. Both rates support the existing direct 22.5792 MHz crystal path and clock-input ASP. RKNanoD TRM Fig. 3-2 and §§3.6–3.7 place the I²S1 prescaler before the fractional divider. It divides by one with the 48 MHz idle APLL or by four with the 192 MHz playback APLL. Chapter 13 specifies CKR `0x00013f3f` for a divide by two and a 64-clock frame. TXCR `0x401f` uses the existing MSB-first normal I²S framing with 32-bit words. The divider arithmetic predicts the same nominal frequencies under both profiles. [CS43131 datasheet](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf) · [RKNanoD TRM](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf)
+DS1155F2 Table 4-6 gives the receiver ratios and §7.1.7 gives the rate codes. All four rates support the existing direct 22.5792 MHz crystal path and clock-input ASP. RKNanoD TRM Fig. 3-2 and §§3.6–3.7 place the I²S1 prescaler before the fractional divider. It divides by one with the 48 MHz idle APLL or by four with the 192 MHz playback APLL. CKR uses `0x00033f3f` at 44.1/48 kHz and `0x00013f3f` at 88.2/96 kHz for divisors of four and two respectively and a 64-clock frame. TXCR `0x401f` uses the existing MSB-first normal I²S framing with 32-bit words. The divider arithmetic predicts the same nominal frequencies under both profiles. [CS43131 datasheet](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf) · [RKNanoD TRM](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf)
 
 In the digest-verified 1.6.0 reference slot, M0+1564a selects rate code 03 at +156d6 for 88.2 kHz and 04 at +15720 for 96 kHz. It writes the stock 32-bit channel sizes before branching on the rate. M0+6700–676c returns CKR `0x00013f3f` for both. The Nano's muted 48 kHz route already uses the SoC fractional-divider branch with the MCLK output gated. The new rates use the same branch while the DAC runs on its own crystal. [Stock codec analysis](codec.md) · [Stock I²S analysis and muted bench evidence](i2s.md)
 
@@ -21,10 +23,10 @@ In the digest-verified 1.6.0 reference slot, M0+1564a selects rate code 03 at +1
 
 ## Verification and remaining gates
 
-The register tests cover exact nominal divisors for both formats under both profiles, abort on codec I/O and readback faults, entry-state rejection, clock rollback and restore, and equivalent PCM16/native level with retained source precision. The composed test runs the clock controller and the native route on one register bank from idle through boost and back. The local recording test reads both files' FLAC STREAMINFO and exercises the matching setup under both parent profiles in the mock register banks. The 88.2 kHz file has 14,985,173 frames and the 96 kHz file has 16,416,000 frames. Both are stereo PCM24 sources.
+The register tests cover exact nominal divisors for all four formats under both profiles, abort on codec I/O and readback faults, entry-state rejection, clock rollback and restore, and equivalent PCM16/native level with retained source precision. The composed test runs the clock controller and the native route on one register bank from idle through boost and back. The local recording test reads both files' FLAC STREAMINFO and exercises the matching setup under both parent profiles in the mock register banks. The 88.2 kHz file has 14,985,173 frames and the 96 kHz file has 16,416,000 frames. Both are stereo PCM24 sources.
 
 ```sh
 CARGO_TARGET_DIR=target/exp-rate-pair cargo test --offline --locked -p echolab-board --test native_codec -- --include-ignored
 ```
 
-Firmware integration still needs a verified isolation backend and an authoritative transport lifecycle shared with DMA and the clock owner. Hardware qualification needs measured LRCK/BCLK, serial data alignment and ASP status at both rates, followed by output level and mute/stop checks. The previous 48 kHz shutdown retest used the timed fallback, so fresh physical power-down completion remains open. Decoder throughput, refill headroom, and high-rate end-to-end playback remain separate checks. [48 kHz shutdown evidence](player-stop.md)
+Firmware integration still needs a verified isolation backend and an authoritative transport lifecycle shared with DMA and the clock owner. Hardware qualification needs measured LRCK/BCLK, serial data alignment and ASP status at all four rates, followed by output level and mute/stop checks. The previous 48 kHz shutdown retest used the timed fallback, so fresh physical power-down completion remains open. Decoder throughput, refill headroom, and high-rate end-to-end playback remain separate checks. [48 kHz shutdown evidence](player-stop.md)

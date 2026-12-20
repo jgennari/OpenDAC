@@ -1,7 +1,7 @@
 # Checked native FLAC session
 
 [`native_session::Session`](../board/src/native_session.rs) is an opt-in Core A
-orchestrator for an isolated digital trial of stereo PCM24 at 88.2 or 96 kHz.
+orchestrator for an isolated digital trial of stereo PCM24 at 44.1, 48, 88.2 or 96 kHz.
 The shipped Live Player retains its existing playback path. The session
 keeps the headphone stage down, the PCM path manually muted, and analog
 output isolated for the entire trial.
@@ -19,7 +19,7 @@ output isolated for the entire trial.
    route. For a qualified boosted backend, use `Format::configure_i2s_for_rate`
    with `Rate::Playback` in `Board::configure_boosted_i2s`. The route divides
    the 48 MHz Loader APLL by one or the 192 MHz playback APLL by four,
-   giving the fractional divider 48 MHz for either native sample rate.
+   giving the fractional divider 48 MHz for each native sample rate.
    Use `ClockRestore::restore` in `Board::restore_boosted_i2s` under the
    same APLL profile. The backend prepares the CS43131 through the
    verified crystal-ready and direct-clock checks at power byte `0xf6`.
@@ -77,7 +77,8 @@ output isolated for the entire trial.
 - **Clock and route.** Qualify the 192 MHz profile and the rate-aware I²S
   route on Nano. Verify both APLL transitions, dependent clocks and
   watchdog/SysTick time accounting. Measure 64 clocks per frame, LRCK at
-  88.2 and 96 kHz, and BCLK at 5.6448 and 6.144 MHz respectively, including
+  44.1, 48, 88.2 and 96 kHz, and BCLK at 2.8224, 3.072, 5.6448 and 6.144 MHz
+  respectively, including
   fractional clock quality and two 32-bit slots. [Playback clocks](playback-clocks.md)
 - **DMA and scheduling.** Confirm exclusive DMAC1/request 2 ownership
   and linker-reserved coherent SYSRAM0 DMA buffers. Pass the guarded memory

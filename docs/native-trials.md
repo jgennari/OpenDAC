@@ -38,6 +38,20 @@ F11 feeds the divider at 48 MHz for both rates (192 MHz / 4 during playback). It
 
 The offline d6 replay matched 18,432 stereo frames at 96 kHz against libFLAC, with observed CAL instruction fetches in the mirror. The d7 startup replay exercised refusal on changing mirror contents and launch with stable retained SRAM through a modeled DMA-busy cleanup. [Build and memory checks](native-player-build.md)
 
+## Base-rate PCM24 regression
+
+On f11, the 44.1 kHz stereo PCM24 file with 7,525,720 samples per channel still took the foreground conversion path to 48 kHz PCM16. The original report stopped at 85,263 output frames. A fresh USB boot reproduced the failure at 105,325 frames without a preceding native session. PCM1 reported media 2, software queue error 41, codec 0 and timed shutdown. The worst observed times to produce a decoded block were 119,310 and 117,283 µs. Each 4,608-sample block represents 104,490 µs of music. These measurements include storage and foreground scheduling. They cannot isolate SD latency or decoder execution time. See local logs `target/launch/gracie-fault.log` and `target/launch/taylor1.log`.
+
+F15 routes supported 24-bit stereo files to Core B at 44.1, 48, 88.2 and 96 kHz. Clock setup and route validation share the same CKR selection. The 16-bit FLAC path still produces 48 kHz PCM16. On the experimental image, **all four native rates boot muted** until explicitly enabled for a monitored analog test.
+
+On the USB-powered Nano, f15 completed the entire 44.1 kHz file with analog output enabled and the headphone jack empty. It delivered 7,525,720 of 7,525,720 frames, recorded zero underflows, faults and cleanup errors, used timed shutdown and advanced to MP3. The next 16-bit 44.1 kHz selection played for 16 seconds before Back with 4,439 frames of minimum reserve. A separate 24-bit 48 kHz recording passed muted startup and an analog-enabled run through 445,920 frames before Back. See `f15whole.log`, `f15gracie.log` and `f15hoz48.log` under `target/launch/`. The 152 KiB full build had 580 bytes of RX margin. Its verified candidate SHA-256 was `428fcb2c22bbd8678eddc91d8f583495937aa8ce1abe904bd99b2f473e799c1b`.
+
+The optional local regression uses the 31,966,941-byte file at `target/fault/taylor.flac`. With FFmpeg installed, the following test compares the full recording at the modeled DMA boundary. The original file is outside version control.
+
+```sh
+cargo test --locked -p echolab-board --release --features live-player --test native_pipeline taylor_matches_independent_pcm_at_dma_boundary -- --ignored
+```
+
 ## Offline replay
 
 ```sh

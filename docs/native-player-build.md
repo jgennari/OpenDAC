@@ -22,7 +22,7 @@ Build runs the linked memory audit and the pinned NandBoot2 handoff checks, pack
 
 ## Playback and qualification modes
 
-Native playback selects stereo 24-bit FLAC at 88,200 or 96,000 Hz from the local SD library. Both experimental builds boot in Live Control with native digital-only mode selected. Digital-only still drives I²S to the codec while keeping PCM muted and the headphone stage down. The separate USB DAC mode accepts 48 kHz PCM16, and USB File exposes the card read-only. See [USB modes](usb-modes.md) and [native session](native-session.md).
+Native playback selects stereo 24-bit FLAC at 44,100, 48,000, 88,200 or 96,000 Hz from the local SD library. Both experimental builds boot in Live Control with native digital-only mode selected. Digital-only still drives I²S to the codec while keeping PCM muted and the headphone stage down. The separate USB DAC mode accepts 48 kHz PCM16, and USB File exposes the card read-only. See [USB modes](usb-modes.md) and [native session](native-session.md).
 
 CALB is the separate Core B bring-up probe. The monitor's TXD1 trial sends finite silent blocks with disconnected I²S pads. It uses the inherited 48 MHz parent. The integrated player streams real FLAC with the boosted APLL profile, so the monitor checks and the offline package checks do not qualify sustained playback, native clock measurements, or output behavior. See [Core B qualification](core-qualification.md), [CAL handoff](cal-handoff.md), [DMA trial](dma-trial.md), and [native trial results](native-trials.md).
 
@@ -63,7 +63,7 @@ The read-only NTV1 query uses opcode `0x14` and zero padding from byte 4. Reply 
 | 9–11 | Cleanup error, longest input service in µs, input service calls |
 | 12–13 | DMA or renderer detail, worker or startup detail (word 13 holds the measured interval in µs on fault 25, and bit 31 marks timed shutdown on a finished session) |
 
-The muted startup cadence guard compares DMA completions four blocks apart (1,920 silent stereo frames). It expects 21,769 µs at 88.2 kHz and 20,000 µs at 96 kHz, with a tolerance of 500 µs. Fault 25 reports a mismatch before source PCM playback.
+The muted startup cadence guard compares DMA completions four blocks apart (1,920 silent stereo frames). It expects 43,537 µs at 44.1 kHz, 40,000 µs at 48 kHz, 21,768 µs at 88.2 kHz and 20,000 µs at 96 kHz, with a tolerance of 500 µs. Fault 25 reports a mismatch before source PCM playback.
 
 Only `live-native` answers the read-only NTM1 query, opcode `0x17` with zero padding from byte 4. Reply `0x97` carries `NTM1` at bytes 4–7 and fourteen little-endian `u32` words from byte 8.
 

@@ -18,6 +18,14 @@ const SELECT: u32 = CRU + 0x20;
 const GATE: u32 = CRU + 0x84;
 const FRAC: u32 = CRU + 0x54;
 const TXCR: u32 = 0x4003_0000;
+const CKR: u32 = TXCR + 8;
+
+const CLOCK_CASES: [(u32, u32, u32); 4] = [
+    (44_100, 0x0093_0271, 0x0003_3f3f),
+    (48_000, 0x0020_007d, 0x0003_3f3f),
+    (88_200, 0x0093_0271, 0x0001_3f3f),
+    (96_000, 0x0020_007d, 0x0001_3f3f),
+];
 
 type Shared = Rc<RefCell<Model>>;
 
@@ -289,9 +297,16 @@ where
 
     fn arm_track(&mut self, profile: Profile, info: StreamInfo, _: u32) -> Result<T, ()> {
         assert_eq!(profile.format().sample_rate(), info.rate);
+        assert_eq!(profile.dma_rate().hz(), info.rate);
         assert_eq!(
             self.codec.regs[&0x01000b],
-            if info.rate == 88_200 { 3 } else { 4 }
+            match info.rate {
+                44_100 => 1,
+                48_000 => 2,
+                88_200 => 3,
+                96_000 => 4,
+                hz => panic!("unexpected native rate {hz}"),
+            }
         );
         self.model.borrow_mut().events.push("arm track");
         if self.model.borrow().arm_fails {
@@ -372,9 +387,10 @@ fn expected_route_writes(bypass: u32, select: u32, fraction: u32) -> Vec<(u32, u
 
 #[test]
 fn native_eof_orders_configuration_service_and_restore() {
-    for (hz, fraction) in [(88_200, 0x0093_0271), (96_000, 0x0020_007d)] {
+    for (hz, fraction, ckr) in CLOCK_CASES {
         let (mut session, model) = session();
         session.start(info(hz, 24), 100, Rate::Idle).unwrap();
+        assert_eq!(model.borrow().regs[&CKR], ckr);
         assert_eq!(session.poll(), Progress::Track(pipeline::Progress::Running));
         assert!(session.poll_input(|offset, dst| {
             assert_eq!((offset, dst.len()), (42, 10));
@@ -569,10 +585,12 @@ fn drop_quarantines_an_active_track_without_running_destructors() {
 fn admission_requires_qualified_parent_profile_and_live_boundary() {
     let (mut session, model) = session();
     let native = info(88_200, 24);
-    assert_eq!(
-        session.start(info(88_200, 16), 100, Rate::Idle),
-        Err(StartError::Format)
-    );
+    for (hz, _, _) in CLOCK_CASES {
+        assert_eq!(
+            session.start(info(hz, 16), 100, Rate::Idle),
+            Err(StartError::Format)
+        );
+    }
     assert_eq!(
         session.start(native, 41, Rate::Idle),
         Err(StartError::Format)
@@ -711,13 +729,14 @@ fn original_recording_profiles_enter_the_isolated_session() {
 
 #[test]
 fn boosted_route_restores_before_the_pll_and_retains_snapshot_on_failure() {
-    for (hz, fraction) in [(88_200, 0x0093_0271), (96_000, 0x0020_007d)] {
+    for (hz, fraction, ckr) in CLOCK_CASES {
         let (mut session, model) = session();
         model.borrow_mut().boost = true;
         session.start(info(hz, 24), 100, Rate::Playback).unwrap();
         {
             let m = model.borrow();
             assert_eq!(m.regs[&SELECT], 0x0103);
+            assert_eq!(m.regs[&CKR], ckr);
             assert_eq!(m.regs[&FRAC], fraction);
             assert_eq!(m.latched_fraction, fraction);
             assert_eq!(m.regs[&GATE], 0xf4);

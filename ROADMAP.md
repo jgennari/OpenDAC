@@ -48,6 +48,7 @@ The 128 and 192 kbps MP3 tests each delivered 144,000 stereo frames over three s
 - [x] Complete the [bounded CAL handshake and disconnected-pad DMA trials](docs/native-trials.md) on the Nano after USB Loader boot. The monitor reported restored state after the handshake and after finite silent TX at both programmed rates.
 - [ ] Qualify runtime Core B retirement and SRAM ownership, DMA sample visibility, and boosted clock transitions under SD and UI load.
 - [x] Complete the full 96 kHz stereo 24-bit FLAC recording with CAL code in HIGHRAM1. D8, f9 and f11 each reached EOF at 16,416,000 frames with zero underflows, zero cleanup error and timed shutdown. [Native trials](docs/native-trials.md#integrated-player)
+- [x] Route supported 24-bit stereo 44.1 and 48 kHz FLAC through Core B in the experimental native player. The failing 44.1 kHz file completed all 7,525,720 frames. A 48 kHz file passed a short playback and Stop test. [Hardware regression](docs/native-trials.md#base-rate-pcm24-regression)
 - [x] Verify 88.2 kHz startup, cadence and EOF on the USB-powered Nano. F11 passed 88.2 → 96 → 88.2 kHz with Back between plays and then completed 14,985,173 frames at 88.2 kHz with zero underflows. [Native trials](docs/native-trials.md#integrated-player)
 - [x] [Retest Files → Artists → Albums → Files](docs/large-card.md#hardware-retest) during playback with the original card and a full first window.
 - [ ] Repeat the digital lifecycle on HW 1.0.0. Measure both output channels for transients and residual DC, and measure idle power.

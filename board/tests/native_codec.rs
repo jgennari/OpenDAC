@@ -84,10 +84,13 @@ impl Io for Codec {
 }
 
 #[test]
-fn both_rates_program_only_muted_framing_and_keep_levels() {
-    for (format, numerator, denominator, rate) in
-        [(Format::Hz88200, 1, 4, 3), (Format::Hz96000, 40, 147, 4)]
-    {
+fn all_rates_program_only_muted_framing_and_keep_levels() {
+    for (format, numerator, denominator, rate) in [
+        (Format::Hz44100, 1, 8, 1),
+        (Format::Hz48000, 20, 147, 2),
+        (Format::Hz88200, 1, 4, 3),
+        (Format::Hz96000, 40, 147, 4),
+    ] {
         let mut codec = Codec::muted();
         let initial = codec.regs.clone();
         format.configure_codec(&mut codec).unwrap();
@@ -228,9 +231,11 @@ impl playback::Registers for ClockBank<'_> {
     }
 }
 
-const CLOCK_CASES: [(Format, u32, u32); 2] = [
-    (Format::Hz88200, 5_644_800, 0x0093_0271),
-    (Format::Hz96000, 6_144_000, 0x0020_007d),
+const CLOCK_CASES: [(Format, u32, u32, u32); 4] = [
+    (Format::Hz44100, 2_822_400, 0x0093_0271, 0x0003_3f3f),
+    (Format::Hz48000, 3_072_000, 0x0020_007d, 0x0003_3f3f),
+    (Format::Hz88200, 5_644_800, 0x0093_0271, 0x0001_3f3f),
+    (Format::Hz96000, 6_144_000, 0x0020_007d, 0x0001_3f3f),
 ];
 
 #[test]
@@ -239,7 +244,7 @@ fn applies_exact_clock_dividers_and_restores_after_shutdown() {
         (Rate::Idle, 48_000_000, 0),
         (Rate::Playback, 192_000_000, 3),
     ] {
-        for (format, bclk, fraction) in CLOCK_CASES {
+        for (format, bclk, fraction, ckr) in CLOCK_CASES {
             let mut soc = Soc::stopped(parent);
             let initial = soc.regs.clone();
             let restore = format.configure_i2s_for_rate(&mut soc, parent).unwrap();
@@ -248,7 +253,7 @@ fn applies_exact_clock_dividers_and_restores_after_shutdown() {
                 (SEL, 0x937f_0200 | prescale),
                 (FRAC, fraction << 1),
                 (GATES, 0x000f_0004),
-                (CKR, 0x0001_3f3f),
+                (CKR, ckr),
                 (TX, 0x401f),
                 (SEL, 0x937f_0100 | prescale),
                 (FRAC, fraction),
@@ -264,6 +269,7 @@ fn applies_exact_clock_dividers_and_restores_after_shutdown() {
             assert_eq!(u64::from(bclk) * divisor, source);
             assert_eq!(format.bit_clock(), bclk);
             assert_eq!(format.sample_rate() * ((ck & 0xff) + 1), bclk);
+            assert_eq!(Format::from_hz(bclk / 64), Some(format));
             assert_eq!(format.sample_rate() * (((ck >> 8) & 0xff) + 1), bclk);
 
             soc.regs.insert(0x4003_001c, 1);
@@ -304,7 +310,7 @@ fn clock_preflight_refuses_active_or_unverified_hardware_and_rolls_back() {
         (0x4003_0010, 1 << 8, ClockError::Busy),
     ];
     for (parent, wrong) in [(Rate::Idle, Rate::Playback), (Rate::Playback, Rate::Idle)] {
-        for (format, _, _) in CLOCK_CASES {
+        for (format, _, _, _) in CLOCK_CASES {
             let mut soc = Soc::stopped(parent);
             assert_eq!(
                 format.configure_i2s_for_rate(&mut soc, wrong),
@@ -371,7 +377,7 @@ fn controller_and_native_route_share_registers_through_boost_and_idle_restore() 
         other_clients_ready: true,
     };
 
-    for (format, _, fraction) in CLOCK_CASES.into_iter().rev().chain(CLOCK_CASES) {
+    for (format, _, fraction, ckr) in CLOCK_CASES.into_iter().rev().chain(CLOCK_CASES) {
         controller
             .set_rate(Rate::Playback, boundary, |rate| {
                 rate == Some(Rate::Playback)
@@ -389,11 +395,14 @@ fn controller_and_native_route_share_registers_through_boost_and_idle_restore() 
             assert_eq!(soc.writes.len(), before_writes);
             let restore = format.configure_i2s_for_rate(&mut *soc, parent).unwrap();
             assert_eq!(soc.regs[&SEL], 0x0103);
+            assert_eq!(soc.regs[&CKR], ckr);
             assert_eq!(soc.regs[&FRAC], fraction);
             assert_eq!(soc.latched_fraction, fraction);
             let mut codec = Codec::muted();
             format.configure_codec(&mut codec).unwrap();
             let rate_code = match format {
+                Format::Hz44100 => 1,
+                Format::Hz48000 => 2,
                 Format::Hz88200 => 3,
                 Format::Hz96000 => 4,
             };
@@ -411,7 +420,6 @@ fn controller_and_native_route_share_registers_through_boost_and_idle_restore() 
 
 #[test]
 fn native_slot_level_matches_pcm16_and_retains_low_source_bits() {
-    assert_eq!(Format::from_hz(48_000), None);
     assert_eq!(Format::from_hz(192_000), None);
     for sample in [i16::MIN, -123, -1, 0, 1, 123, i16::MAX] {
         assert_eq!(

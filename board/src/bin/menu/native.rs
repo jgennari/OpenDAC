@@ -419,11 +419,8 @@ impl Player {
                 return Ok(());
             }
             let elapsed = now_us().wrapping_sub(self.pacing_start);
-            let expected = if self.stats[1] == 88_200 {
-                21_769
-            } else {
-                20_000
-            };
+            // Four complete blocks at the validated native stream rate.
+            let expected = 1_920_000_000 / self.stats[1];
             if elapsed.abs_diff(expected) > 500 {
                 self.stats[13] = elapsed;
                 return Err(25);

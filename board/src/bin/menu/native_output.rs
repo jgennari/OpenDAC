@@ -370,7 +370,7 @@ impl Output {
             || read(0x4018_0054) != fraction
             || read(0x4018_0084) & 0xf != 4
             || read(I2S) != 0x401f
-            || read(I2S + 8) != 0x0001_3f3f
+            || read(I2S + 8) != self.format.i2s_ckr()
             || read(I2S + 0x1c) & 7 != u32::from(running)
         {
             return Err(ROUTE);

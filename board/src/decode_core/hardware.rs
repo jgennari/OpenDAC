@@ -1,4 +1,4 @@
-//! NanoD CAL worker for stereo PCM24 FLAC at 88.2 and 96 kHz.
+//! NanoD CAL worker for stereo PCM24 FLAC at 44.1, 48, 88.2 and 96 kHz.
 //!
 //! The loader image supplies code and constants in SYSRAM1. Core A mirrors
 //! low RX to HIGHRAM1 before releasing CAL.
@@ -478,7 +478,7 @@ mod arm {
             },
             recovery: None,
         };
-        if !matches!(info.rate, 88_200 | 96_000) || info.bits_per_sample() != 24 || size <= 42 {
+        if crate::native_pipeline::Profile::from_stream(info).is_none() || size <= 42 {
             return Err(refused(StartFault::Format));
         }
         let mut io = Mmio(settle);
