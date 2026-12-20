@@ -72,9 +72,11 @@ case "$feature" in
             --target thumbv7m-none-eabi --config 'profile.release.package.echolab.opt-level="z"'
         ;;
     live-menu)
-        # Apply the RX64 Home size setting to the shared crate's package override too.
-        firmware_cargo build --offline --locked --release -p echolab-board --bin menu --features "$feature" \
-            --target thumbv7m-none-eabi --config 'profile.release.package.echolab.opt-level="z"'
+        # Keep the production Thumb menu below the reserved RX64 high page.
+        firmware_cargo rustc --offline --locked --release -p echolab-board --bin menu --features "$feature" \
+            --target thumbv7m-none-eabi --config 'profile.release.package.echolab.opt-level="z"' -- \
+            -C llvm-args=-inline-threshold=10 -C llvm-args=-unroll-threshold=12 \
+            -C llvm-args=-enable-machine-outliner=always -C link-arg=--icf=safe
         ;;
     *)
         firmware_cargo build --offline --locked --release -p echolab-board --bin menu --features "$feature" \

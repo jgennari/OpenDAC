@@ -107,6 +107,45 @@ jobs:
           for mode in rocker probe pcm snapshot ack wake dacid dacstate dacmute loadtone txproof rxproof; do
             "./scripts/$mode.sh"
           done
+  hardware-player:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - name: Prepare the ARM build and offline firmware model
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target thumbv7m-none-eabi
+          python -m pip install pyelftools==0.32 unicorn==2.1.4
+          cargo fetch --locked --target thumbv7m-none-eabi
+      - name: Build the 152 KiB codec-output IRQ player
+        env:
+          CARGO_TARGET_DIR: target/hardware-player
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: s
+          CARGO_PROFILE_RELEASE_LTO: 'true'
+          ECHOLAB_NATIVE_RX_KIB: '152'
+          AR_thumbv7m_none_eabi: llvm-ar
+          RUSTFLAGS: -Cllvm-args=-inline-threshold=10 -Cllvm-args=-unroll-threshold=12 -Cllvm-args=-enable-machine-outliner=always
+        # Match native-player.sh build --engine-output-irq. The CI build
+        # only needs the ELF and has no stock NAND reference images.
+        run: |
+          cargo rustc --offline --locked --release -p echolab-board --bin menu \
+            --features audio-engine-output-irq --target thumbv7m-none-eabi \
+            --config 'profile.release.package.echolab.opt-level="z"' \
+            --config 'profile.release.package.echolab-board.opt-level=3' -- \
+            -C opt-level=z -C link-arg=--icf=safe
+      - name: Verify the hardware IRQ player offline
+        run: |
+          elf=target/hardware-player/thumbv7m-none-eabi/release/menu
+          python -B scripts/verify-player-memory.py "$elf" --profile menu152-player
+          python -B board/hello/live_output_profile_verify.py "$elf"
+
   simulator:
     strategy:
       fail-fast: false

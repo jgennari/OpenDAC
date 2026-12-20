@@ -287,10 +287,11 @@ impl Render {
         let exhausted = eof && self.filled < BLOCK_FRAMES && pcm.is_empty();
         if self.filled == BLOCK_FRAMES || (exhausted && self.filled != 0) {
             let staged = &self.staged[..self.filled];
-            let dma = match &mut self.dma {
-                Transport::Direct(dma) => dma,
-                #[cfg(all(feature = "audio-engine-irq", target_arch = "arm"))]
-                Transport::Irq(_) => unreachable!(),
+            #[cfg(not(all(feature = "audio-engine-irq", target_arch = "arm")))]
+            let Transport::Direct(dma) = &mut self.dma;
+            #[cfg(all(feature = "audio-engine-irq", target_arch = "arm"))]
+            let Transport::Direct(dma) = &mut self.dma else {
+                unreachable!();
             };
             let count = dma.refill_slots(|block| {
                 block[..staged.len()].copy_from_slice(staged);
