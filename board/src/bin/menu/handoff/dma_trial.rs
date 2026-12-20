@@ -1,4 +1,4 @@
-//! One bounded, disconnected-pad DMAC1 TX trial per native rate per boot.
+//! Bounded, disconnected-pad direct and finite LLP TX trials.
 use core::cell::Cell;
 
 use echolab::live::Report;
@@ -8,6 +8,9 @@ use echolab_board::{
     i2s::dma::{BLOCK_FRAMES, Buffers, Error, Playback, Rate, State},
     panel_bus::Registers,
 };
+
+#[path = "dma_trial/linked.rs"]
+mod linked;
 
 const CRU: u32 = 0x4018_0000;
 const GRF: u32 = 0x5001_0000;
@@ -21,7 +24,11 @@ const RAW_TFR: u32 = DMA + 0x2c0;
 const RAW_ERR: u32 = DMA + 0x2e0;
 const CH_EN: u32 = DMA + 0x3a0;
 const CH5: u32 = 1 << 5;
+const CH5_CFG: u32 = DMA + 5 * 0x58 + 0x40;
+const CH5_LLP: u32 = DMA + 5 * 0x58 + 0x10;
 const SYSTICK: u32 = 0xe000_e018;
+const VTOR: u32 = 0xe000_ed08;
+const MONITOR_VECTORS: u32 = 0x0305_0000;
 const TICK_MASK: u32 = 0xff_ffff;
 const CORE_HZ: u32 = 48_000_000;
 const MAX_POLLS: usize = 65_536;
@@ -46,6 +53,10 @@ const ROUTE: u32 = 7;
 const MEMORY: u32 = 8;
 const LIMIT: u32 = 9;
 const EVIDENCE: u32 = 10;
+const BAD_GUARD: u32 = 1 << 31;
+const BAD_PAYLOAD: u32 = 1 << 30;
+const BAD_DESCRIPTOR: u32 = 1 << 29;
+const BAD_MEMORY: u32 = BAD_GUARD | BAD_PAYLOAD | BAD_DESCRIPTOR;
 
 #[derive(Clone, Copy, Default)]
 struct ResultWords {
@@ -89,16 +100,19 @@ impl ResultWords {
 pub(super) struct Trial {
     attempts: Cell<u8>,
     last: Cell<ResultWords>,
+    last_linked: Cell<ResultWords>,
 }
 
 impl Trial {
     pub(super) fn new() -> Self {
+        let idle = ResultWords {
+            status: IDLE,
+            ..ResultWords::default()
+        };
         Self {
             attempts: Cell::new(0),
-            last: Cell::new(ResultWords {
-                status: IDLE,
-                ..ResultWords::default()
-            }),
+            last: Cell::new(idle),
+            last_linked: Cell::new(idle),
         }
     }
 
@@ -107,25 +121,29 @@ impl Trial {
     }
 
     pub(super) fn quarantined(&self) -> bool {
-        self.last.get().cleanup >= 2
+        [self.last.get(), self.last_linked.get()]
+            .iter()
+            .any(|result| result.cleanup >= 2 || result.detail & BAD_MEMORY != 0)
     }
 
     #[inline(never)]
-    pub(super) fn reply(&self, request: &Report, blocked_by_cal: bool) -> Option<Report> {
-        // The dispatcher gives this guard first refusal before the generic
-        // diagnostic handler can schedule a software reset into Loader.
-        if request[..2] == [1, 0x05] && self.quarantined() {
-            let mut rejected = [0; 64];
-            rejected[..4].copy_from_slice(&request[..4]);
-            rejected[1] = 0xff;
-            return Some(rejected);
-        }
-        if request[..2] != [1, 0x16] || request[8..].iter().any(|&byte| byte != 0) {
+    pub(super) fn reply(&self, request: &Report, blocked: bool) -> Option<Report> {
+        if request[..2] != [1, 0x16] || request[9..].iter().any(|&byte| byte != 0) {
             return None;
         }
+        let linked = match request[8] {
+            0 => false,
+            0x4c => true,
+            _ => return None,
+        };
+        let last = if linked {
+            &self.last_linked
+        } else {
+            &self.last
+        };
         let hz = u32::from_le_bytes(request[4..8].try_into().ok()?);
         let result = if hz == 0 {
-            self.last.get()
+            last.get()
         } else {
             let format = Format::from_hz(hz)?;
             let (bit, rate) = match format {
@@ -133,25 +151,28 @@ impl Trial {
                 Format::Hz88200 => (1, Rate::Hz88200),
                 Format::Hz96000 => (2, Rate::Hz96000),
             };
+            let bit = bit << if linked { 2 } else { 0 };
             let mut result = ResultWords {
                 rate: hz,
                 ..ResultWords::default()
             };
-            if blocked_by_cal || self.quarantined() {
+            if blocked {
                 result.status = BLOCKED;
-                result.cleanup = self.last.get().cleanup;
+                result.cleanup = self.last.get().cleanup.max(self.last_linked.get().cleanup);
+                result.detail =
+                    (self.last.get().detail | self.last_linked.get().detail) & BAD_MEMORY;
             } else if self.attempts.get() & bit != 0 {
                 result.status = REPEATED;
             } else {
                 self.attempts.set(self.attempts.get() | bit);
-                run(format, rate, &mut result);
-                self.last.set(result);
+                run(format, rate, linked, &mut result);
+                last.set(result);
             }
             result
         };
         let mut reply = *request;
         reply[1] = 0x96;
-        reply[4..8].copy_from_slice(b"TXD1");
+        reply[4..8].copy_from_slice(if linked { b"TXL2" } else { b"TXD1" });
         for (dst, word) in reply[8..].chunks_exact_mut(4).zip(result.words()) {
             dst.copy_from_slice(&word.to_le_bytes());
         }
@@ -176,6 +197,9 @@ fn ticks_since(start: u32) -> u32 {
 
 #[derive(Default)]
 struct Port {
+    linked: bool,
+    arms: u32,
+    gap_ticks: u32,
     started_at: Option<u32>,
     emptied_at: Option<u32>,
     prefill: u32,
@@ -183,42 +207,68 @@ struct Port {
     completions: u32,
     errors: u32,
     interrupts: u32,
+    terminal_status_pending: bool,
 }
 
 impl Registers for Port {
+    #[inline(never)]
     fn read(&mut self, address: u32) -> u32 {
         let value = read(address);
         match address {
             FIFO => {
                 let words = value & 0x3f;
                 self.peak = self.peak.max(words);
-                if self.completions == 2 && words == 0 && self.emptied_at.is_none() {
+                if self.completions == if self.linked { 1 } else { 2 }
+                    && words == 0
+                    && self.emptied_at.is_none()
+                {
                     self.emptied_at = Some(read(SYSTICK));
                 }
             }
             RAW_ERR => self.errors |= value,
-            INTSR if self.started_at.is_some() && self.completions < 2 => self.interrupts |= value,
+            INTSR
+                if self.started_at.is_some()
+                    && (self.terminal_status_pending
+                        || self.completions < if self.linked { 1 } else { 2 }) =>
+            {
+                self.interrupts |= value;
+                self.terminal_status_pending = false;
+            }
             _ => {}
         }
         value
     }
 
     fn write(&mut self, address: u32, value: u32) {
-        if address == XFER && value == 1 && self.started_at.is_none() {
+        let starting = address == XFER && value == 1 && self.started_at.is_none();
+        if starting {
             self.prefill = self.read(FIFO) & 0x3f;
             self.started_at = Some(read(SYSTICK));
         }
-        // Controller clears events at submit, release and cleanup. A raw TFR
-        // together with CHEN clear witnesses a completed programmed block.
+        if address == CH_EN && value == (CH5 << 8) | CH5 {
+            self.arms += 1;
+        }
+        // The controller clears events at submit, retirement, and cleanup.
+        // Require all terminal conditions for the linked witness.
         if address == DMA + 0x338
             && value == CH5
             && read(RAW_TFR) & CH5 != 0
             && read(CH_EN) & CH5 == 0
             && read(RAW_ERR) & CH5 == 0
+            && (!self.linked || (read(CH5_LLP) == 0 && read(CH5_CFG) & (1 << 9) != 0))
         {
+            if self.linked {
+                self.interrupts |= read(INTSR);
+                self.terminal_status_pending = true;
+            }
             self.completions += 1;
         }
         write(address, value);
+        // Forced retirement may start the serializer with the source
+        // suspended. Keep that path within its separate halt deadline.
+        if starting && self.linked && read(XFER) & 7 == 1 && read(CH5_CFG) & (1 << 8) == 0 {
+            self.gap_ticks = linked::foreground_gap();
+        }
     }
 }
 
@@ -251,23 +301,22 @@ fn quiet() -> bool {
         && read(INTSR) & 2 == 0
 }
 
-fn guards() -> impl Iterator<Item = u32> {
+fn guards(low: u32, high: u32) -> impl Iterator<Item = u32> {
     (0..32)
         .step_by(4)
-        .flat_map(|offset| [LOW + offset, HIGH + offset])
+        .flat_map(move |offset| [low + offset, high + offset])
 }
 
-fn memory_ok() -> bool {
-    guards().all(|addr| read(addr) == CANARY ^ addr)
-        && (POOL..HIGH).step_by(4).all(|addr| read(addr) == 0)
+fn zeroed(pool: u32, high: u32) -> bool {
+    (pool..high).step_by(4).all(|addr| read(addr) == 0)
 }
 
-fn expected_ticks(rate: u32) -> u32 {
-    ((2 * BLOCK_FRAMES) as u64 * u64::from(CORE_HZ) / u64::from(rate)) as u32
+fn expected_ticks(rate: u32, frames: usize) -> u32 {
+    (frames as u64 * u64::from(CORE_HZ) / u64::from(rate)) as u32
 }
 
 #[inline(never)]
-fn run(format: Format, rate: Rate, out: &mut ResultWords) {
+fn run(format: Format, rate: Rate, linked: bool, out: &mut ResultWords) {
     // SAFETY: the monitor is on Core A with interrupts masked, CRU accessible,
     // and neither the audio stack nor a Core B trial can run concurrently.
     let handoff = unsafe { core_start::capture_hardware() };
@@ -280,24 +329,40 @@ fn run(format: Format, rate: Rate, out: &mut ResultWords) {
         out.status = PADS;
         return;
     }
-    if !quiet() {
+    if (linked && read(VTOR) != MONITOR_VECTORS) || !quiet() {
         out.status = BUSY;
         return;
     }
     out.flags = 1;
 
+    let (pool, high) = if linked {
+        (linked::POOL, linked::HIGH)
+    } else {
+        (POOL, HIGH)
+    };
+    let guards = || guards(pool - 32, high);
+    let guards_ok = || guards().all(|addr| read(addr) == CANARY ^ addr);
     for addr in guards() {
         write(addr, CANARY ^ addr);
     }
-    for addr in (POOL..HIGH).step_by(4) {
+    for addr in (pool..high).step_by(4) {
         write(addr, 0);
     }
-    if !memory_ok() {
+    if !guards_ok() {
+        out.detail |= BAD_GUARD;
+    }
+    if !zeroed(pool, high) {
+        out.detail |= BAD_PAYLOAD;
+    }
+    if out.detail != 0 {
         out.status = MEMORY;
         return;
     }
     out.flags |= 2;
-    let mut io = Port::default();
+    let mut io = Port {
+        linked,
+        ..Port::default()
+    };
     let saved = match format.configure_i2s(&mut io) {
         Ok(saved) => saved,
         Err(error) => {
@@ -310,8 +375,16 @@ fn run(format: Format, rate: Rate, out: &mut ResultWords) {
         }
     };
     let elapsed_start = read(SYSTICK);
-    let (status, halted, frames) = transfer(&mut io, rate, elapsed_start);
+    let mut prepared = 0;
+    let (status, halted, frames) = if linked {
+        linked::transfer(&mut io, rate, elapsed_start, &mut prepared, &mut out.detail)
+    } else {
+        transfer(&mut io, rate, elapsed_start)
+    };
     out.status = status;
+    if linked && status == 0 {
+        out.detail = io.gap_ticks;
+    }
     out.frames = frames;
     out.prefill = io.prefill;
     out.peak_fifo = io.peak;
@@ -327,19 +400,41 @@ fn run(format: Format, rate: Rate, out: &mut ResultWords) {
         out.cleanup = 2;
         return;
     }
-    if memory_ok() {
+    if !guards_ok() {
+        out.detail |= BAD_GUARD;
+    }
+    let payload_ok = if linked {
+        linked::payload_ok(prepared)
+    } else {
+        zeroed(pool, high)
+    };
+    if !payload_ok {
+        out.detail |= BAD_PAYLOAD;
+    }
+    if linked && io.arms != 0 && !linked::descriptors_ok() {
+        out.detail |= BAD_DESCRIPTOR;
+    }
+    if out.detail & BAD_MEMORY == 0 {
         out.flags |= 4;
+    } else if out.status == 0 {
+        out.status = MEMORY;
     }
     if !pads_disconnected() || saved.restore(&mut io).is_err() {
         out.cleanup = 3;
         return;
     }
     out.cleanup = 1;
-    let expected = expected_ticks(out.rate);
+    let source = if linked {
+        linked::SOURCE_FRAMES
+    } else {
+        BLOCK_FRAMES
+    };
+    let expected = expected_ticks(out.rate, source + BLOCK_FRAMES);
     if out.status == 0
         && (out.flags != 7
-            || out.frames != BLOCK_FRAMES as u32
-            || out.completions != 2
+            || out.frames != source as u32
+            || out.completions != if linked { 1 } else { 2 }
+            || (linked && (io.arms != 1 || out.detail < linked::GAP_TICKS))
             || !(8..=32).contains(&out.prefill)
             || !(out.prefill..=32).contains(&out.peak_fifo)
             || out.raw_error != 0

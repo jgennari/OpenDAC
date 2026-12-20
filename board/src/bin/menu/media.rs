@@ -43,7 +43,7 @@ use echolab_board::{
 use echolab_board::fat::BlockDevice;
 
 #[cfg(feature = "live-native")]
-use super::native::{Player, Scratch};
+use super::native::{Player, Scratch, TrackPlan};
 
 use super::{
     pcm::{CAP, Pcm, Shared},
@@ -51,10 +51,13 @@ use super::{
 };
 use core::cell::RefCell;
 use echolab::ui::MusicCommand;
+#[cfg(not(feature = "audio-engine"))]
+use echolab_board::wav::PcmRange;
 use echolab_board::{
     fat::{Entry, FileCursor, FileStep},
-    wav::{Header, PcmRange},
+    wav::Header,
 };
+
 pub(super) struct Bus {
     pcm: Option<Shared>,
     polls: u8,
@@ -229,23 +232,28 @@ fn close_volume(volume: Volume) {
 struct Track {
     file: FileCursor,
     header: Header,
+    #[cfg(not(feature = "audio-engine"))]
     range: Option<PcmRange>,
     #[cfg(feature = "live-native")]
-    native: Option<echolab_board::flac::StreamInfo>,
+    native: Option<TrackPlan>,
+    #[cfg(not(feature = "audio-engine"))]
     offset: u64,
     #[cfg(feature = "live-flac")]
     format_checked: bool,
-    #[cfg(feature = "live-flac")]
+    #[cfg(all(feature = "live-flac", not(feature = "audio-engine")))]
     flac: Option<echolab_board::flac::Decoder>,
-    #[cfg(feature = "live-flac")]
+    #[cfg(all(feature = "live-flac", not(feature = "audio-engine")))]
     flac_ready: bool,
-    #[cfg(feature = "live-player")]
+    #[cfg(all(feature = "live-player", not(feature = "audio-engine")))]
     flac_started: Option<u32>,
     #[cfg(all(
         feature = "live-player",
+        not(feature = "audio-engine"),
         any(not(feature = "live-native"), feature = "live-native-full")
     ))]
     mp3: Option<echolab_board::mp3::Decoder>,
+    #[cfg(feature = "audio-engine")]
+    mp3_admission: Option<mp3::Admission>,
 }
 struct Media {
     #[cfg(feature = "live-flac")]
@@ -687,23 +695,28 @@ impl Slot {
                         .map(|file| Track {
                             file,
                             header: Header::new(),
+                            #[cfg(not(feature = "audio-engine"))]
                             range: None,
                             #[cfg(feature = "live-native")]
                             native: None,
+                            #[cfg(not(feature = "audio-engine"))]
                             offset: 0,
                             #[cfg(feature = "live-flac")]
                             format_checked: false,
-                            #[cfg(feature = "live-flac")]
+                            #[cfg(all(feature = "live-flac", not(feature = "audio-engine")))]
                             flac: None,
-                            #[cfg(feature = "live-flac")]
+                            #[cfg(all(feature = "live-flac", not(feature = "audio-engine")))]
                             flac_ready: false,
-                            #[cfg(feature = "live-player")]
+                            #[cfg(all(feature = "live-player", not(feature = "audio-engine")))]
                             flac_started: None,
                             #[cfg(all(
                                 feature = "live-player",
+                                not(feature = "audio-engine"),
                                 any(not(feature = "live-native"), feature = "live-native-full")
                             ))]
                             mp3: None,
+                            #[cfg(feature = "audio-engine")]
+                            mp3_admission: None,
                         });
                     if m.track.is_none() {
                         ui.music_status(Transport::Failed);
@@ -776,15 +789,30 @@ impl Media {
             t.format_checked = true;
             if self.stage[..n].starts_with(b"fLaC") {
                 let info = echolab_board::flac::StreamInfo::parse(&self.stage[..n]).ok_or(())?;
-                #[cfg(feature = "live-native")]
-                if echolab_board::native_pipeline::Profile::from_stream(info).is_some() {
-                    t.native = Some(info);
+                #[cfg(feature = "audio-engine")]
+                {
+                    let plan = echolab_board::decode_core::hardware::CompressedPlan::flac(
+                        info,
+                        t.file.byte_len() as u32,
+                    )
+                    .map_err(|_| ())?;
+                    let frames = info.source_frames().unwrap_or(0).min(u64::from(u32::MAX)) as u32;
+                    t.native = Some(TrackPlan::Compressed(plan, frames));
                     return Ok(());
                 }
-                t.flac = Some(echolab_board::flac::Decoder::new(info));
+                #[cfg(all(feature = "live-native", not(feature = "audio-engine")))]
+                if echolab_board::native_pipeline::Profile::from_stream(info).is_some() {
+                    t.native = Some(TrackPlan::Flac(info, t.file.byte_len() as u32));
+                    return Ok(());
+                }
+                #[cfg(not(feature = "audio-engine"))]
+                {
+                    t.flac = Some(echolab_board::flac::Decoder::new(info));
+                }
             }
             #[cfg(all(
                 feature = "live-player",
+                not(feature = "audio-engine"),
                 any(not(feature = "live-native"), feature = "live-native-full")
             ))]
             if t.flac.is_none()
@@ -793,20 +821,37 @@ impl Media {
             {
                 t.mp3 = Some(echolab_board::mp3::Decoder::new(start));
             }
+            #[cfg(feature = "audio-engine")]
+            {
+                t.mp3_admission = mp3::Admission::new(&self.stage[..n], t.file.byte_len() as u32);
+                if t.mp3_admission.is_some() {
+                    return Ok(());
+                }
+            }
         }
-        #[cfg(feature = "live-flac")]
+        #[cfg(feature = "audio-engine")]
+        if let Some(admission) = &mut t.mp3_admission {
+            if let Some(plan) = admission.poll(v, &mut t.file)? {
+                t.native = Some(TrackPlan::Compressed(plan, 0));
+                t.mp3_admission = None;
+            }
+            return Ok(());
+        }
+        #[cfg(all(feature = "live-flac", not(feature = "audio-engine")))]
         if t.flac.is_some() {
             return fill_flac(&mut self.arena, v, t, &mut self.stage, self.pcm);
         }
         #[cfg(all(
             feature = "live-player",
+            not(feature = "audio-engine"),
             any(not(feature = "live-native"), feature = "live-native-full")
         ))]
         if let Some(decoder) = &mut t.mp3 {
             return mp3::fill(&mut self.arena, v, &mut t.file, decoder, self.pcm);
         }
-        if t.range.is_none() {
-            t.range = t
+        #[cfg(feature = "audio-engine")]
+        {
+            if let Some(range) = t
                 .header
                 .poll(t.file.byte_len(), |offset, dst| {
                     match v.poll_file(&mut t.file, offset, dst)? {
@@ -814,32 +859,53 @@ impl Media {
                         FileStep::Pending => Ok(None),
                     }
                 })
-                .map_err(|_| ())?;
-            return Ok(());
-        }
-        let range = t.range.ok_or(())?;
-        let left = u64::from(range.frames) * 4 - t.offset;
-        if left == 0 {
-            self.pcm.borrow_mut().end = true;
-            return Ok(());
-        }
-        if self.pcm.borrow().len > CAP - 512 {
-            return Ok(());
-        }
-        let n = left.min(512) as usize;
-        if let FileStep::Read(n) = v
-            .poll_file(&mut t.file, range.offset + t.offset, &mut self.stage[..n])
-            .map_err(|_| ())?
-        {
-            if n == 0 {
-                return Err(());
+                .map_err(|_| ())?
+            {
+                if range.frames == 0 {
+                    return Err(());
+                }
+                t.native = Some(TrackPlan::Wav(range));
             }
-            let mut p = self.pcm.borrow_mut();
-            p.publish(&self.stage[..n]);
-            t.offset += n as u64;
-            p.end = n as u64 == left;
+            Ok(())
         }
-        Ok(())
+        #[cfg(not(feature = "audio-engine"))]
+        {
+            if t.range.is_none() {
+                t.range = t
+                    .header
+                    .poll(t.file.byte_len(), |offset, dst| {
+                        match v.poll_file(&mut t.file, offset, dst)? {
+                            FileStep::Read(n) => Ok::<_, fat::Error<DiskError>>(Some(n)),
+                            FileStep::Pending => Ok(None),
+                        }
+                    })
+                    .map_err(|_| ())?;
+                return Ok(());
+            }
+            let range = t.range.ok_or(())?;
+            let left = u64::from(range.frames) * 4 - t.offset;
+            if left == 0 {
+                self.pcm.borrow_mut().end = true;
+                return Ok(());
+            }
+            if self.pcm.borrow().len > CAP - 512 {
+                return Ok(());
+            }
+            let n = left.min(512) as usize;
+            if let FileStep::Read(n) = v
+                .poll_file(&mut t.file, range.offset + t.offset, &mut self.stage[..n])
+                .map_err(|_| ())?
+            {
+                if n == 0 {
+                    return Err(());
+                }
+                let mut p = self.pcm.borrow_mut();
+                p.publish(&self.stage[..n]);
+                t.offset += n as u64;
+                p.end = n as u64 == left;
+            }
+            Ok(())
+        }
     }
 }
 #[cfg(feature = "live-flac")]
@@ -921,7 +987,7 @@ impl FlacArena {
     }
 }
 
-#[cfg(feature = "live-flac")]
+#[cfg(all(feature = "live-flac", not(feature = "audio-engine")))]
 #[inline(never)]
 fn fill_flac(
     arena: &mut FlacArena,
@@ -1066,6 +1132,21 @@ fn fill_flac(
     Ok(())
 }
 
+#[cfg(feature = "audio-engine")]
+fn native_file(
+    disk: &mut Volume,
+    file: &mut FileCursor,
+    offset: u64,
+    dst: &mut [u8],
+    fat: &mut fat::FatLinkCache,
+) -> Result<Option<usize>, ()> {
+    match disk.poll_file_cached(file, offset, dst, fat) {
+        Ok(FileStep::Read(n)) => Ok(Some(n)),
+        Ok(FileStep::Pending) | Err(fat::Error::Device(sd::StreamingError::Pending)) => Ok(None),
+        Err(_) => Err(()),
+    }
+}
+
 #[cfg(feature = "live-native")]
 fn native_stop(ui: &Ui, request: Option<MusicCommand>) -> bool {
     !ui.music_open()
@@ -1114,11 +1195,7 @@ impl Slot {
         let Some(m) = self.media.as_mut() else {
             return false;
         };
-        let Some((info, bytes)) = m
-            .track
-            .as_ref()
-            .and_then(|t| t.native.map(|info| (info, t.file.byte_len() as u32)))
-        else {
+        let Some(plan) = m.track.as_ref().and_then(|t| t.native) else {
             return false;
         };
         self.native_fault = 0;
@@ -1138,13 +1215,8 @@ impl Slot {
         // reset dropped its old ring, and the scheduler excludes decoder, USB
         // personalities and other output owners until native cleanup succeeds.
         match unsafe {
-            m.native.start(
-                scratch,
-                info,
-                bytes,
-                !self.native_audible,
-                ui.music_volume(),
-            )
+            m.native
+                .start(scratch, plan, !self.native_audible, ui.music_volume())
         } {
             Ok(()) => {
                 let fat = (&raw mut __flac_fat).cast::<fat::FatLinkCache>();
@@ -1213,6 +1285,20 @@ impl Slot {
             // Drain the SD FIFO and publish worker input without re-entering
             // menu and USB dispatch per poll. Bound both work and wall time.
             for _ in 0..16 {
+                #[cfg(feature = "audio-engine")]
+                if matches!(track.native, Some(TrackPlan::Wav(_))) {
+                    if !m.native.wav_input(&mut m.stage, |offset, dst| {
+                        native_file(disk, &mut track.file, offset, dst, fat)
+                    }) {
+                        break;
+                    }
+                } else {
+                    m.native.input(|offset, dst| {
+                        native_file(disk, &mut track.file, offset.into(), dst, fat)
+                            .map(|count| count.unwrap_or(0))
+                    });
+                }
+                #[cfg(not(feature = "audio-engine"))]
                 m.native.input(|offset, dst| {
                     match disk.poll_file_cached(&mut track.file, u64::from(offset), dst, fat) {
                         Ok(FileStep::Read(n)) => Ok(n),
@@ -1269,6 +1355,7 @@ impl Slot {
         ui.render_music_serviced(frame, title, || m.native.service(stop, paused, volume));
     }
 
+    #[cfg(not(feature = "audio-engine"))]
     pub fn prepared(&mut self, ui: &mut Ui, now: u64) -> Option<Shared> {
         if self.running || now < self.start_at || ui.transport() != Some(Transport::Playing) {
             return None;
@@ -1307,6 +1394,7 @@ impl Slot {
         self.stats[1] = frames;
         Some(m.pcm)
     }
+    #[cfg(not(feature = "audio-engine"))]
     #[inline(never)]
     pub fn refill(&mut self, ui: &mut Ui, usb: &mut super::usb::Usb, dirty: &mut bool) -> bool {
         let Some(m) = self.media.as_mut() else {

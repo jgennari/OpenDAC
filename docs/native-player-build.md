@@ -7,22 +7,29 @@ From the repository root, run the opt-in recipe for the Nano's local native FLAC
 ./scripts/native-player.sh check
 ./scripts/native-player.sh build --full
 ./scripts/native-player.sh check --full
+./scripts/native-player.sh build --engine
+./scripts/native-player.sh check --engine
 ```
 
 Use a Rust toolchain with the `thumbv7m-none-eabi` target and the locked Cargo dependencies already cached. The recipe uses `target/board-venv/bin/python` with pyelftools and Unicorn. Set `PYTHON` to an absolute interpreter path to use a different environment. It reads saved `target/ref/NANO_*.img.raw` Loader references and the pinned stock `slot-0.bin` from the absolute directory recorded in `target/usb/backup-path`. These inputs are local files.
 
-Both variants use the `menu152-player` profile. The default `live-native` build includes throughput diagnostics and omits MP3. `--full` selects `live-native-full`, which includes MP3 and uses tighter LLVM inlining and unrolling thresholds, machine outlining, and safe identical code folding to fit. Use the existing release build and package entry points for the release player.
+All three variants use the `menu152-player` profile. The default `live-native` build includes throughput diagnostics and omits MP3. `--full` selects `live-native-full`, which includes MP3 and uses tighter LLVM inlining and unrolling thresholds, machine outlining, and safe identical code folding to fit. The offline experimental `--engine` variant selects `audio-engine`, which includes `live-native-full` and uses the same compiler and linker options as `--full`. Use the existing release build and package entry points for the release player.
 
-| Variant | Directory under `target/launch/build-recipe` | Outputs |
+Set `CARGO_TARGET_DIR` to use a separate build and package root. The default is `target/launch/build-recipe`. Use the same root for build and check.
+
+| Variant | Directory under `CARGO_TARGET_DIR` | Outputs |
 | --- | --- | --- |
 | Default | `package/` | `menu152-player.elf`, `menu152-player.candidate` |
 | Full | `package-full/` | `menu152-player.elf`, `menu152-player.candidate` |
+| Engine | `package-engine/` | `menu152-player.elf`, `menu152-player.candidate` |
 
 Build runs the linked memory audit and the pinned NandBoot2 handoff checks, packages the Live ELF, prints file SHA-256 values, and checks the candidate against its ELF. Check repeats the memory audit, Loader handoff checks and candidate comparison on the saved pair without rebuilding. The Loader model checks the loaded RX bytes, stack pointer, vector-table address and reset target. It stops at the application entry.
 
+The existing Live deployment preflight replays 16-bit FLAC through the legacy Core A FIFO path. Engine routes supported stereo 16-bit FLAC through Core B and native DMA, which requires a playback replay that models that route. The offline `--engine` check covers the image and Loader handoff. It provides no playback or deployment qualification.
+
 ## Playback and qualification modes
 
-Native playback selects stereo 24-bit FLAC at 44,100, 48,000, 88,200 or 96,000 Hz from the local SD library. Both experimental builds boot in Live Control with native digital-only mode selected. Digital-only still drives I²S to the codec while keeping PCM muted and the headphone stage down. The separate USB DAC mode accepts 48 kHz PCM16, and USB File exposes the card read-only. See [USB modes](usb-modes.md) and [native session](native-session.md).
+Native playback selects stereo 24-bit FLAC at 44,100, 48,000, 88,200 or 96,000 Hz from the local SD library. Engine also selects stereo 16-bit FLAC at those rates. All three experimental builds boot in Live Control with native digital-only mode selected. Digital-only still drives I²S to the codec while keeping PCM muted and the headphone stage down. The separate USB DAC mode accepts 48 kHz PCM16, and USB File exposes the card read-only. See [USB modes](usb-modes.md) and [native session](native-session.md).
 
 CALB is the separate Core B bring-up probe. The monitor's TXD1 trial sends finite silent blocks with disconnected I²S pads. It uses the inherited 48 MHz parent. The integrated player streams real FLAC with the boosted APLL profile, so the monitor checks and the offline package checks do not qualify sustained playback, native clock measurements, or output behavior. See [Core B qualification](core-qualification.md), [CAL handoff](cal-handoff.md), [DMA trial](dma-trial.md), and [native trial results](native-trials.md).
 

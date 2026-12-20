@@ -97,20 +97,39 @@ impl Handoff {
         }
     }
 
-    pub fn reply(&self, request: &Report) -> Option<Report> {
-        self.state.reply(request)
+    pub fn reply(&self, request: &Report, loader_pending: bool) -> Option<Report> {
+        self.state.reply(request, loader_pending)
+    }
+
+    pub fn quarantined(&self) -> bool {
+        self.state.quarantined()
     }
 }
 
 impl State {
+    fn quarantined(&self) -> bool {
+        #[cfg(feature = "live-dma-trial")]
+        return self.quarantined.get() || self.dma_trial.quarantined();
+        #[cfg(not(feature = "live-dma-trial"))]
+        false
+    }
+
     #[inline(never)]
-    fn reply(&self, request: &Report) -> Option<Report> {
+    fn reply(&self, request: &Report, loader_pending: bool) -> Option<Report> {
+        if request[..2] == [1, 0x05] && self.quarantined() {
+            let mut rejected = [0; 64];
+            rejected[..4].copy_from_slice(&request[..4]);
+            rejected[1] = 0xff;
+            return Some(rejected);
+        }
         if request[..2] == [1, 0x15]
             && request[4..8] == *b"CALB"
             && request[8..].iter().all(|&b| b == 0)
         {
             let mut words = [0; 14];
-            if self.probe_used.replace(true) {
+            if loader_pending {
+                words[0] = 17;
+            } else if self.probe_used.replace(true) {
                 words[0] = 16;
             } else {
                 #[cfg(feature = "live-dma-trial")]
@@ -125,9 +144,9 @@ impl State {
             return Some(cal_probe::reply(request, words));
         }
         #[cfg(feature = "live-dma-trial")]
-        if (request[..2] == [1, 0x16]
-            || (request[..2] == [1, 0x05] && self.dma_trial.quarantined()))
-            && let Some(reply) = self.dma_trial.reply(request, self.quarantined.get())
+        if let Some(reply) = self
+            .dma_trial
+            .reply(request, loader_pending || self.quarantined())
         {
             return Some(reply);
         }

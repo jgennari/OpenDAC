@@ -4,6 +4,7 @@
 use crate::audio::{BUFFER_FRAMES, Frame, SlotBuffer, expand};
 use crate::panel_bus::Registers;
 
+pub mod chain;
 mod controller;
 use controller::{Controller, Halt};
 

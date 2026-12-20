@@ -389,7 +389,12 @@ fn expected_route_writes(bypass: u32, select: u32, fraction: u32) -> Vec<(u32, u
 fn native_eof_orders_configuration_service_and_restore() {
     for (hz, fraction, ckr) in CLOCK_CASES {
         let (mut session, model) = session();
-        session.start(info(hz, 24), 100, Rate::Idle).unwrap();
+        let depth = if cfg!(feature = "audio-engine") {
+            16
+        } else {
+            24
+        };
+        session.start(info(hz, depth), 100, Rate::Idle).unwrap();
         assert_eq!(model.borrow().regs[&CKR], ckr);
         assert_eq!(session.poll(), Progress::Track(pipeline::Progress::Running));
         assert!(session.poll_input(|offset, dst| {
@@ -585,12 +590,6 @@ fn drop_quarantines_an_active_track_without_running_destructors() {
 fn admission_requires_qualified_parent_profile_and_live_boundary() {
     let (mut session, model) = session();
     let native = info(88_200, 24);
-    for (hz, _, _) in CLOCK_CASES {
-        assert_eq!(
-            session.start(info(hz, 16), 100, Rate::Idle),
-            Err(StartError::Format)
-        );
-    }
     assert_eq!(
         session.start(native, 41, Rate::Idle),
         Err(StartError::Format)
@@ -638,6 +637,25 @@ fn admission_requires_qualified_parent_profile_and_live_boundary() {
             .iter()
             .all(|e| matches!(*e, "qualification" | "boundary"))
     );
+}
+
+#[test]
+fn flac16_admission_requires_audio_engine() {
+    for (hz, _, _) in CLOCK_CASES {
+        let (mut session, model) = session();
+        if cfg!(feature = "audio-engine") {
+            assert_eq!(
+                Profile::from_stream(info(hz, 16)),
+                Profile::from_stream(info(hz, 24))
+            );
+        } else {
+            assert_eq!(
+                session.start(info(hz, 16), 100, Rate::Idle),
+                Err(StartError::Format)
+            );
+            assert!(model.borrow().events.is_empty());
+        }
+    }
 }
 
 #[test]

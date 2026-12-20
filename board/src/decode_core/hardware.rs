@@ -1,4 +1,4 @@
-//! NanoD CAL worker for stereo PCM24 FLAC at 44.1, 48, 88.2 and 96 kHz.
+//! NanoD CAL worker for FLAC and, with audio-engine, MPEG Layer III.
 //!
 //! The loader image supplies code and constants in SYSRAM1. Core A mirrors
 //! low RX to HIGHRAM1 before releasing CAL.
@@ -216,6 +216,9 @@ fn wait_ready(
 #[cfg(all(target_arch = "arm", target_os = "none"))]
 pub use arm::{HardwareWorker, StartError, prepare_local_rx, start};
 
+#[cfg(all(target_arch = "arm", target_os = "none", feature = "audio-engine"))]
+pub use arm::{CompressedPlan, start_compressed};
+
 #[cfg(all(target_arch = "arm", target_os = "none"))]
 #[allow(unsafe_code)]
 mod arm {
@@ -234,6 +237,11 @@ mod arm {
         boot::{park, synchronize_before_release},
         flac::NativeFlac,
     };
+    #[cfg(feature = "audio-engine")]
+    use crate::decode_core::{
+        DecodePoll, Decoder, Fault, Status, Stereo,
+        mp3::{CoreMp3, OutputPolicy},
+    };
 
     const CPU_ID: u32 = 0x5001_00fc;
     const STACK_GUARD: u32 = 0x4361_6c42;
@@ -241,10 +249,89 @@ mod arm {
     const CONTEXT_ADDR: u32 = SHARED.start + size_of::<Mailbox>() as u32;
     const CONTEXT: *mut Context = CONTEXT_ADDR as *mut Context;
     const ARENA: *mut Workspace = WORKSPACE.start as *mut Workspace;
+    #[cfg(feature = "audio-engine")]
+    const MP3_ARENA: *mut crate::mp3::Workspace = WORKSPACE.start as *mut crate::mp3::Workspace;
+
+    #[cfg(not(feature = "audio-engine"))]
+    type Codec = StreamInfo;
+
+    #[cfg(feature = "audio-engine")]
+    #[derive(Clone, Copy)]
+    enum Codec {
+        Flac(StreamInfo),
+        Mp3 {
+            audio_offset: u32,
+            source_hz: u32,
+            policy: OutputPolicy,
+        },
+    }
+
+    #[cfg(feature = "audio-engine")]
+    #[derive(Clone, Copy)]
+    pub struct CompressedPlan {
+        codec: Codec,
+        size: u32,
+    }
+
+    #[cfg(feature = "audio-engine")]
+    impl CompressedPlan {
+        pub fn flac(info: StreamInfo, size: u32) -> Result<Self, StartFault> {
+            validate_flac(info, size)?;
+            Ok(Self {
+                codec: Codec::Flac(info),
+                size,
+            })
+        }
+
+        pub fn mp3(
+            audio_offset: u32,
+            size: u32,
+            expected_source_hz: u32,
+            policy: OutputPolicy,
+        ) -> Result<Self, StartFault> {
+            let supported = match expected_source_hz {
+                44_100 | 48_000 => true,
+                8_000 | 11_025 | 12_000 | 16_000 | 22_050 | 24_000 | 32_000 => {
+                    policy == OutputPolicy::Convert48k
+                }
+                _ => false,
+            };
+            if size.saturating_sub(audio_offset) < 4 || !supported {
+                return Err(StartFault::Format);
+            }
+            Ok(Self {
+                codec: Codec::Mp3 {
+                    audio_offset,
+                    source_hz: expected_source_hz,
+                    policy,
+                },
+                size,
+            })
+        }
+
+        pub const fn output_hz(self) -> u32 {
+            match self.codec {
+                Codec::Flac(info) => info.rate,
+                Codec::Mp3 {
+                    source_hz,
+                    policy: OutputPolicy::Native,
+                    ..
+                } => source_hz,
+                Codec::Mp3 {
+                    policy: OutputPolicy::Convert48k,
+                    ..
+                } => 48_000,
+            }
+        }
+
+        pub const fn size(self) -> u32 {
+            self.size
+        }
+    }
 
     struct Context {
         worker: Worker<'static>,
-        info: StreamInfo,
+        codec: Codec,
         size: u32,
     }
 
@@ -255,6 +342,16 @@ mod arm {
             WORKSPACE
                 .start
                 .is_multiple_of(align_of::<Workspace>() as u32)
+        );
+    };
+
+    #[cfg(feature = "audio-engine")]
+    const _: () = {
+        assert!(size_of::<crate::mp3::Workspace>() as u32 <= WORKSPACE.end - WORKSPACE.start);
+        assert!(
+            WORKSPACE
+                .start
+                .is_multiple_of(align_of::<crate::mp3::Workspace>() as u32)
         );
     };
 
@@ -465,10 +562,44 @@ mod arm {
     pub unsafe fn start(
         info: StreamInfo,
         size: u32,
-        _rx: PreparedRx,
+        rx: PreparedRx,
         settle: impl FnMut(),
     ) -> Result<HardwareWorker, StartError> {
-        let refused = |fault| StartError {
+        #[cfg(feature = "audio-engine")]
+        {
+            let plan = CompressedPlan::flac(info, size).map_err(refused)?;
+            unsafe { start_compressed(plan, rx, settle) }
+        }
+        #[cfg(not(feature = "audio-engine"))]
+        {
+            validate_flac(info, size).map_err(refused)?;
+            unsafe { launch(info, size, rx, settle) }
+        }
+    }
+
+    /// Launch a validated compressed plan with the same reservation as FLAC.
+    ///
+    /// # Safety
+    /// The caller must meet the exclusivity, clock, RX and retirement
+    /// requirements documented on [`start`].
+    #[cfg(feature = "audio-engine")]
+    pub unsafe fn start_compressed(
+        plan: CompressedPlan,
+        rx: PreparedRx,
+        settle: impl FnMut(),
+    ) -> Result<HardwareWorker, StartError> {
+        unsafe { launch(plan.codec, plan.size, rx, settle) }
+    }
+
+    fn validate_flac(info: StreamInfo, size: u32) -> Result<(), StartFault> {
+        if crate::native_pipeline::Profile::from_stream(info).is_none() || size <= 42 {
+            return Err(StartFault::Format);
+        }
+        Ok(())
+    }
+
+    fn refused(fault: StartFault) -> StartError {
+        StartError {
             fault,
             cleanup: match fault {
                 StartFault::Handoff(reason) if reason != Refusal::ClockProfile => {
@@ -477,10 +608,15 @@ mod arm {
                 _ => Ok(()),
             },
             recovery: None,
-        };
-        if crate::native_pipeline::Profile::from_stream(info).is_none() || size <= 42 {
-            return Err(refused(StartFault::Format));
         }
+    }
+
+    unsafe fn launch(
+        codec: Codec,
+        size: u32,
+        _rx: PreparedRx,
+        settle: impl FnMut(),
+    ) -> Result<HardwareWorker, StartError> {
         let mut io = Mmio(settle);
         let original_gate = preflight(&mut io).map_err(refused)?;
         let mut reservation = Reservation {
@@ -492,7 +628,7 @@ mod arm {
         let result = (|| {
             ungate(&mut io, original_gate).map_err(StartFault::Hardware)?;
             // The verified reset gives Core A exclusive access to CAL SRAM.
-            let client = unsafe { stage(info, size)? };
+            let client = unsafe { stage(codec, size)? };
             reservation.staged = true;
             release(&mut io).map_err(StartFault::Hardware)?;
             wait_ready(&mut io, || client.status())?;
@@ -524,7 +660,7 @@ mod arm {
         fn echolab_decode_core_fault() -> !;
     }
 
-    unsafe fn stage(info: StreamInfo, size: u32) -> Result<Client<'static>, StartFault> {
+    unsafe fn stage(codec: Codec, size: u32) -> Result<Client<'static>, StartFault> {
         let mut vectors = Vectors {
             reset: echolab_decode_core_reset as *const () as u32,
             fault: echolab_decode_core_fault as *const () as u32,
@@ -560,7 +696,8 @@ mod arm {
                 return Err(StartFault::SramReadback(STACK.start));
             }
 
-            // Workspace is composed entirely of integer arrays.
+            // Clear the shared codec reservation in place. Both workspaces
+            // accept all-zero bytes and only the selected type is borrowed.
             write_bytes(ARENA, 0, 1);
             // Mailbox contains integer arrays, bools, their atomic forms
             // and UnsafeCells. Zero is valid for each field. Split sets
@@ -568,7 +705,11 @@ mod arm {
             // temporary on the Core A stack.
             write_bytes(MAILBOX, 0, 1);
             let (client, worker) = (&mut *MAILBOX).split(size);
-            CONTEXT.write(Context { worker, info, size });
+            CONTEXT.write(Context {
+                worker,
+                codec,
+                size,
+            });
             synchronize_before_release();
             Ok(client)
         }
@@ -581,10 +722,32 @@ mod arm {
         // The vector shim acquires Core A's staged writes before branching.
         let Context {
             mut worker,
-            info,
+            codec,
             size,
         } = unsafe { CONTEXT.read() };
-        let mut decoder = NativeFlac::new(info, size, unsafe { &mut *ARENA });
+        #[cfg(not(feature = "audio-engine"))]
+        let mut decoder = NativeFlac::new(codec, size, unsafe { &mut *ARENA });
+        #[cfg(feature = "audio-engine")]
+        let mut decoder = match codec {
+            Codec::Flac(info) => {
+                CompressedDecoder::Flac(NativeFlac::new(info, size, unsafe { &mut *ARENA }))
+            }
+            Codec::Mp3 {
+                audio_offset,
+                source_hz,
+                policy,
+            } => {
+                match CoreMp3::new(audio_offset, size, source_hz, policy, unsafe {
+                    &mut *MP3_ARENA
+                }) {
+                    Ok(decoder) => CompressedDecoder::Mp3(decoder),
+                    Err(_) => {
+                        worker.finish(Status::DecodeFault);
+                        park();
+                    }
+                }
+            }
+        };
         #[cfg(all(feature = "live-native", not(feature = "live-native-full")))]
         let mut meter = unsafe { super::super::timing::Meter::start() };
         #[cfg(all(feature = "live-native", not(feature = "live-native-full")))]
@@ -597,6 +760,26 @@ mod arm {
             let status = worker.poll(&mut decoder);
             if status.is_terminal() {
                 park();
+            }
+        }
+    }
+
+    #[cfg(feature = "audio-engine")]
+    enum CompressedDecoder<'a> {
+        Flac(NativeFlac<'a>),
+        Mp3(CoreMp3<'a>),
+    }
+
+    #[cfg(feature = "audio-engine")]
+    impl Decoder for CompressedDecoder<'_> {
+        fn poll(
+            &mut self,
+            read: impl FnMut(u32, &mut [u8]) -> Result<usize, Fault>,
+            pcm: &mut [Stereo],
+        ) -> Result<DecodePoll, Fault> {
+            match self {
+                Self::Flac(decoder) => decoder.poll(read, pcm),
+                Self::Mp3(decoder) => decoder.poll(read, pcm),
             }
         }
     }

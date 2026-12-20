@@ -45,7 +45,8 @@ pub(super) const FIFO_EMPTY: u32 = 1 << 9;
 
 // Stock M0 +0x9b62 direct path and the configuration at 0x03005b2c.
 // CTL.INT_EN generates raw completion. All five channel IRQ outputs are masked.
-const CONTROL: u32 = 0x0090_9125;
+pub(super) const CONTROL: u32 = 0x0090_9125;
+pub(super) const LINK: u32 = (1 << 28) | (1 << 27);
 const CONFIG: u32 = 0x0000_0840;
 const DEST_CONFIG: u32 = 0x0000_1007;
 const WORDS: u32 = (BLOCK_FRAMES * 2) as u32;
@@ -84,6 +85,7 @@ enum HaltDetail {
 pub(super) enum Halt {
     Passive,
     MutedDrain,
+    LinkedMutedDrain,
 }
 
 impl<'a, R: Registers> Controller<'a, R> {
@@ -169,13 +171,63 @@ impl<'a, R: Registers> Controller<'a, R> {
             return Err(Error::Dma);
         }
 
-        self.io.write(SAR, address);
+        self.program(address, 0, CONTROL, WORDS)
+    }
+
+    pub(super) fn submit_chain(&mut self, first: u32, silence: u32) -> Result<(), Error> {
+        // Recheck immediately before claiming registers, even if prefill took
+        // a while. Require the inherited channel interrupt masks to be quiet.
+        let snapshot = Controller::attach(&mut *self.io)?;
+        if self.owned
+            || snapshot.saved_dma_cfg != self.saved_dma_cfg
+            || snapshot.saved_dmacr != self.saved_dmacr
+            || snapshot.saved_intcr != self.saved_intcr
+            || (0..5).any(|event| self.io.read(MASK_TFR + event * 8) & BIT != 0)
+        {
+            return Err(Error::Busy);
+        }
+
+        self.owned = true;
+        for event in 0..5 {
+            let mask = MASK_TFR + event * 8;
+            self.io.write(mask, WE);
+            if self.io.read(mask) & BIT != 0 {
+                return Err(Error::Start);
+            }
+        }
+        self.clear_events();
+        if self.events_pending() {
+            return Err(Error::Dma);
+        }
+        self.io.write(DMA_CFG, 1);
+        if self.io.read(DMA_CFG) & 1 == 0 {
+            return Err(Error::Start);
+        }
+        // The first transfer is fetched through LLP. Seed SAR/DAR and count
+        // with an in-range silent frame even if the hardware were to use the
+        // initial registers before fetching the first descriptor.
+        self.program(silence, first, CONTROL | LINK, 2)
+    }
+
+    fn program(&mut self, source: u32, link: u32, control: u32, words: u32) -> Result<(), Error> {
+        self.io.write(SAR, source);
         self.io.write(DAR, TXDR);
-        self.io.write(LLP, 0);
-        self.io.write(CTL, CONTROL);
-        self.io.write(CTL_H, WORDS);
+        self.io.write(LLP, link);
+        self.io.write(CTL, control);
+        self.io.write(CTL_H, words);
         self.io.write(CFG, CONFIG);
         self.io.write(CFG_H, DEST_CONFIG);
+        if link != 0
+            && (self.io.read(SAR) != source
+                || self.io.read(DAR) != TXDR
+                || self.io.read(LLP) != link
+                || self.io.read(CTL) != control
+                || self.io.read(CTL_H) != words
+                || self.io.read(CFG) & !FIFO_EMPTY != CONFIG
+                || self.io.read(CFG_H) != DEST_CONFIG)
+        {
+            return Err(Error::Start);
+        }
         // Publish all source stores before handing the block to the bus master.
         dma_barrier();
         self.pending = true;
@@ -218,12 +270,44 @@ impl<'a, R: Registers> Controller<'a, R> {
         Ok(())
     }
 
+    pub(super) fn check_chain_prefill(&mut self) -> Result<(), Error> {
+        self.check_dma()?;
+        // The silent tail alone is bigger than the I²S FIFO. A sound chain
+        // cannot terminate before switching on the serializer.
+        if self.io.read(CH_EN) & 0x3f != BIT || self.io.read(RAW_TFR) & BIT != 0 {
+            return Err(Error::Dma);
+        }
+        Ok(())
+    }
+
     pub(super) fn complete(&mut self) -> Result<bool, Error> {
         let enabled = self.io.read(CH_EN) & BIT != 0;
         self.check_dma()?;
         if enabled || self.io.read(RAW_TFR) & BIT == 0 {
             return Ok(false);
         }
+        self.release();
+        Ok(true)
+    }
+
+    pub(super) fn complete_chain(&mut self) -> Result<bool, Error> {
+        let terminal = self.io.read(RAW_TFR) & BIT != 0;
+        let channels = self.io.read(CH_EN) & 0x3f;
+        self.check_dma()?;
+        if channels & !BIT != 0 {
+            return Err(Error::Busy);
+        }
+        // These registers are sampled separately. Keep the sticky event and
+        // the arena owned while any terminal condition is pending. The
+        // caller bounds this by the overall transfer deadline.
+        if !terminal
+            || channels & BIT != 0
+            || self.io.read(LLP) != 0
+            || self.io.read(CFG) & FIFO_EMPTY == 0
+        {
+            return Ok(false);
+        }
+        self.check_dma()?;
         self.release();
         Ok(true)
     }
@@ -271,10 +355,8 @@ impl<'a, R: Registers> Controller<'a, R> {
             return self.blocked(HaltDetail::Underrun);
         }
         self.clear_events();
-        for event in 0..5 {
-            if self.io.read(RAW_TFR + event * 8) & BIT != 0 {
-                return self.blocked(HaltDetail::Events);
-            }
+        if self.events_pending() {
+            return self.blocked(HaltDetail::Events);
         }
         self.io.write(DMA_CFG, self.saved_dma_cfg);
         if self.io.read(DMA_CFG) & 1 != self.saved_dma_cfg {
@@ -290,8 +372,10 @@ impl<'a, R: Registers> Controller<'a, R> {
     fn retire(&mut self, halt: Halt) -> bool {
         if self.pending {
             let enabled = self.io.read(CH_EN) & BIT != 0;
-            let finished =
-                !enabled && self.io.read(RAW_TFR) & BIT != 0 && self.io.read(RAW_ERR) & BIT == 0;
+            let finished = !matches!(halt, Halt::LinkedMutedDrain)
+                && !enabled
+                && self.io.read(RAW_TFR) & BIT != 0
+                && self.io.read(RAW_ERR) & BIT == 0;
             if !finished {
                 if enabled {
                     self.io.write(CFG, CONFIG | SUSPEND);
@@ -305,7 +389,7 @@ impl<'a, R: Registers> Controller<'a, R> {
                     // TX starts. Let the serializer consume what is already
                     // queued, with the DMA source suspended and no new rearm.
                     if enabled
-                        && matches!(halt, Halt::MutedDrain)
+                        && matches!(halt, Halt::MutedDrain | Halt::LinkedMutedDrain)
                         && self.io.read(XFER) & 7 == 0
                         && self.io.read(DMACR) & REQUEST != 0
                     {
@@ -369,6 +453,10 @@ impl<'a, R: Registers> Controller<'a, R> {
         for event in 0..5 {
             self.io.write(CLEAR_TFR + event * 8, BIT);
         }
+    }
+
+    fn events_pending(&mut self) -> bool {
+        (0..5).any(|event| self.io.read(RAW_TFR + event * 8) & BIT != 0)
     }
 }
 

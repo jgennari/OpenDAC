@@ -1,4 +1,5 @@
-//! Adapter for the board's native signed, left-justified I²S slot words.
+//! Core B adapter for FLAC16 and FLAC24. The mailbox carries signed stereo
+//! PCM left-justified in 32 bits, regardless of the source depth.
 
 use crate::flac::{Decoder as FlacDecoder, Invalid, StreamInfo, Workspace};
 

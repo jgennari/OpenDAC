@@ -83,6 +83,8 @@ fn mono_cbr_duplicates_channels_and_rejects_truncation() {
     assert!(pcm.len() > 6_720 && pcm.len().abs_diff(duration as usize) < 6);
     assert!(pcm.iter().all(|&[left, right]| left == right));
     assert!(pcm.iter().any(|&[left, _]| left > 8000));
+    assert_eq!(pcm.len(), 10_032);
+    assert_eq!(pcm_checksum(&pcm), 0x31dca4e5);
     assert_eq!(decode(&MONO[..MONO.len() - 5]), Err(Invalid));
     assert_eq!(audio_start(b"ID3\x04\0\0\xff\0\0\0", 1000), None);
     assert_eq!(audio_start(b"ID3\x04\0\0\0\0\0\x20", 20), None);

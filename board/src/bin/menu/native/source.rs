@@ -1,4 +1,4 @@
-//! Core A read-ahead for the sequential FLAC frame stream.
+//! Core A read-ahead for the sequential compressed audio stream.
 pub(super) const BYTES: usize = 2048;
 
 pub(super) struct Source {

@@ -76,19 +76,22 @@ def linked_mirror(path):
         return mirror
 
 
-def synthesize(directory, rate):
+def synthesize(directory, rate, bits=24):
     """Generate several compressed frames and a one-sample final block."""
     pcm = bytearray()
     for index in range(FRAMES):
-        left = ((index * 913) % 65521 - 32760) * 41
-        right = ((index * 331) % 32749 - 16374) * 53
-        pcm.extend(left.to_bytes(3, "little", signed=True))
-        pcm.extend(right.to_bytes(3, "little", signed=True))
-    path = directory / f"{rate}.flac"
+        left = (index * 913) % 65521 - 32760
+        right = (index * 331) % 32749 - 16374
+        if bits == 24:
+            left *= 41
+            right *= 53
+        pcm.extend(left.to_bytes(bits // 8, "little", signed=True))
+        pcm.extend(right.to_bytes(bits // 8, "little", signed=True))
+    path = directory / f"{rate}-{bits}.flac"
     subprocess.run(
         ["flac", "--silent", "--no-padding", "--no-seektable", "--blocksize=4096",
          "--force-raw-format", "--endian=little", "--sign=signed", "--channels=2",
-         "--bps=24", f"--sample-rate={rate}", "-o", str(path), "-"],
+         f"--bps={bits}", f"--sample-rate={rate}", "-o", str(path), "-"],
         input=pcm, check=True,
     )
     return path
@@ -101,11 +104,12 @@ def stream_info(path):
           and header[5:8] == b"\x00\x00\x22", "expected a FLAC STREAMINFO header")
     packed = int.from_bytes(header[18:26], "big")
     rate, channels, bits = packed >> 44, ((packed >> 41) & 7) + 1, ((packed >> 36) & 31) + 1
-    check(rate in RATES and channels == 2 and bits == 24, "expected native stereo PCM24 FLAC")
+    check(rate in RATES and channels == 2 and bits in (16, 24),
+          "expected native stereo PCM16 or PCM24 FLAC")
     frames = packed & ((1 << 36) - 1)
     check(0 < frames <= 0xffffffff, "expected a known 32-bit frame count")
     check(path.stat().st_size <= 65524 * 512, "FLAC exceeds the replay FAT fixture capacity")
-    return rate, frames
+    return rate, bits, frames
 
 
 class BlockSlices:
@@ -360,7 +364,7 @@ def status(live):
 
 
 def replay(image, path, scenario, mirror=None):
-    rate, frames = stream_info(path)
+    rate, bits, frames = stream_info(path)
     board = NativeBoard(image, path, scenario, mirror)
     board.wait(lambda: board.menu_started, "linked ARM Reset", steps=1, instructions=16_000_000)
     board.phase = "USB and browse"
@@ -391,7 +395,7 @@ def replay(image, path, scenario, mirror=None):
     quarantined = scenario == "quarantine"
     check(result[:5] == (6 if quarantined else 5, rate, 0, frames, fault)
           and result[9] == (12 if quarantined else 0)
-          and result[13] == detail, f"{rate} {scenario}: unexpected NTV1 {result}")
+          and result[13] == detail, f"{rate}/{bits} {scenario}: unexpected NTV1 {result}")
     check(len(board.sd.sectors) > before, "Play did not read SD metadata")
     expected_releases = int(scenario not in ("handoff", "occupied"))
     check(board.releases == board.retires == expected_releases, "CAL reset sequence mismatch")
@@ -433,7 +437,7 @@ def replay(image, path, scenario, mirror=None):
     watermark = len(board.cpu.mem_read(TOP - PAGE, PAGE).lstrip(b"\xa5"))
     check(0 < watermark < PAGE, f"A stack watermark exhausted: {watermark}/{PAGE}")
     cal_stack = f", {board.cal.stack.report()}" if board.cal is not None else ""
-    print(f"{rate} Hz {scenario}: NTV1 fault={fault}, detail={result[13]}, "
+    print(f"{rate} Hz/{bits}-bit {scenario}: NTV1 fault={fault}, detail={result[13]}, "
           f"DMA detail={result[12]}, A watermark={watermark}/{PAGE}, "
           f"{board.stack.report()}{cal_stack}", flush=True)
 
@@ -443,6 +447,8 @@ def main():
     parser.add_argument("elf", type=Path)
     parser.add_argument("--profile", default=PLAYER_PROFILE)
     parser.add_argument("--flac", type=Path, action="append", help="override the synthetic fixtures")
+    parser.add_argument("--bits", type=int, choices=(16, 24), default=24,
+                        help="synthetic fixture depth (16 requires an audio-engine ELF)")
     parser.add_argument("--scenario", choices=SCENARIOS + ("occupied",), action="append")
     args = parser.parse_args()
     image = load_image(args.elf, profile=args.profile)
@@ -451,7 +457,7 @@ def main():
     if "occupied" in scenarios and mirror is None:
         parser.error("the occupied scenario requires a CAL RX mirror")
     with TemporaryDirectory() as temp:
-        paths = args.flac or [synthesize(Path(temp), rate) for rate in RATES]
+        paths = args.flac or [synthesize(Path(temp), rate, args.bits) for rate in RATES]
         for path in paths:
             for scenario in scenarios:
                 replay(image, path, scenario, mirror)

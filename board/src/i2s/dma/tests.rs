@@ -11,6 +11,8 @@ struct Model {
     registers: BTreeMap<u32, u32>,
     writes: Vec<(u32, u32)>,
     may_clear: bool,
+    reject_write: Option<u32>,
+    update_on_read: Option<(u32, u32, u32)>,
     may_issue_clear: bool,
     may_clear_underrun: bool,
     may_clear_dma_error: bool,
@@ -28,6 +30,8 @@ impl Model {
             registers: BTreeMap::from([(TXCR, 0x401f), (CKR, 0x0003_3f3f), (DMACR, 0x001f_0007)]),
             writes: Vec::new(),
             may_clear: true,
+            reject_write: None,
+            update_on_read: None,
             may_issue_clear: true,
             may_clear_underrun: true,
             may_clear_dma_error: true,
@@ -75,12 +79,23 @@ struct Port<'a>(&'a RefCell<Model>);
 
 impl Registers for Port<'_> {
     fn read(&mut self, register: u32) -> u32 {
-        self.0.borrow().get(register)
+        let mut hw = self.0.borrow_mut();
+        let value = hw.get(register);
+        if let Some((trigger, address, next)) = hw.update_on_read
+            && register == trigger
+        {
+            hw.update_on_read = None;
+            hw.set(address, next);
+        }
+        value
     }
 
     fn write(&mut self, register: u32, value: u32) {
         let mut hw = self.0.borrow_mut();
         hw.writes.push((register, value));
+        if hw.reject_write == Some(register) {
+            return;
+        }
         match register {
             CH_EN => {
                 assert_eq!(value & 0xff00, WE);
@@ -113,9 +128,18 @@ impl Registers for Port<'_> {
                 let preserved = hw.get(RAW_TFR) & !value;
                 hw.set(RAW_TFR, preserved);
             }
-            r if r == CLEAR_TFR + 4 * 8 && hw.may_clear_dma_error => {
-                let preserved = hw.get(RAW_ERR) & !value;
-                hw.set(RAW_ERR, preserved);
+            r if (CLEAR_TFR + 8..=CLEAR_TFR + 4 * 8).contains(&r) => {
+                assert_eq!(value, BIT);
+                let raw = RAW_TFR + (r - CLEAR_TFR);
+                if raw != RAW_ERR || hw.may_clear_dma_error {
+                    let preserved = hw.get(raw) & !value;
+                    hw.set(raw, preserved);
+                }
+            }
+            r if (MASK_TFR..=MASK_TFR + 4 * 8).contains(&r) => {
+                assert_eq!(value, WE);
+                let preserved = hw.get(r) & !BIT;
+                hw.set(r, preserved);
             }
             DMA_CFG if value == 0 && !hw.may_restore_dma => {}
             CLR => {
@@ -518,7 +542,7 @@ fn programs_stock_direct_path_and_hands_off_in_order() {
         assert_eq!(hw.get(DMACR), 0x001f_0110);
         assert_eq!(hw.get(RAW_TFR), 1);
         assert_eq!(hw.get(XFER), 0);
-        assert!((0..5).all(|event| hw.get(MASK_TFR + event * 8) == WE));
+        assert!((0..5).all(|event| hw.writes.contains(&(MASK_TFR + event * 8, WE))));
     }
     hw.borrow_mut().set(FIFOLR, 16);
     assert_eq!(playback.service(), Ok(Progress::Pending));
@@ -838,5 +862,402 @@ fn real_24_bit_slot_handoff() {
                 underflows: 0
             }
         );
+    }
+}
+
+mod linked {
+    use super::*;
+    use crate::i2s::dma::chain::{Chain, Event, Storage};
+
+    const DESCRIPTORS: u32 = FIRST + (3 * size_of::<Block>()) as u32;
+    const OTHER: u32 = BIT >> 1;
+    const TERMINAL: [(u32, u32); 4] = [
+        (RAW_TFR, BIT | OTHER),
+        (CH_EN, 0),
+        (LLP, 0),
+        (CFG, 0x0840 | FIFO_EMPTY),
+    ];
+
+    fn attach<'a, 'hw>(
+        io: &'a mut Port<'hw>,
+        clock: &'a Cell<u32>,
+    ) -> Chain<'a, Port<'hw>, impl FnMut() -> u32 + 'a, 3> {
+        Chain::attach_model(
+            io,
+            move || clock.get(),
+            Rate::Hz96000,
+            Box::leak(Box::new(Storage::new())),
+            FIRST,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn validates_entire_aligned_arena_before_touching_mmio() {
+        struct NoMmio;
+        impl Registers for NoMmio {
+            fn read(&mut self, _: u32) -> u32 {
+                panic!("invalid arenas must be rejected before MMIO");
+            }
+            fn write(&mut self, _: u32, _: u32) {
+                panic!("invalid arenas must be rejected before MMIO");
+            }
+        }
+        let end = crate::memory::SYSRAM0.end;
+        for address in [FIRST + 1, 0, end - 4, u32::MAX - 3] {
+            assert!(matches!(
+                Chain::attach_model(
+                    &mut NoMmio,
+                    || 0,
+                    Rate::Hz96000,
+                    Box::leak(Box::new(Storage::<3>::new())),
+                    address,
+                ),
+                Err(Error::Memory)
+            ));
+        }
+        assert!(matches!(
+            Chain::attach_model(
+                &mut NoMmio,
+                || 0,
+                Rate::Hz96000,
+                Box::leak(Box::new(Storage::<1>::new())),
+                FIRST,
+            ),
+            Err(Error::Memory)
+        ));
+        assert_eq!(align_of::<Storage<3>>(), 4);
+        assert_eq!(size_of::<Storage<3>>(), 3 * (size_of::<Block>() + 24));
+    }
+
+    #[test]
+    fn publishes_exact_forward_descriptors_and_one_silent_tail() {
+        let hw = RefCell::new(Model::new());
+        let mut io = Port(&hw);
+        let clock = Cell::new(u32::MAX - 10);
+        let mut chain = attach(&mut io, &clock);
+        assert_eq!(chain.submit(), Err(Error::Configuration));
+        assert_eq!(
+            chain.refill_slots(|_| BLOCK_FRAMES + 1),
+            Err(Error::Configuration)
+        );
+        assert_eq!(
+            chain.refill_slots(|block| {
+                block.fill([99, 99]);
+                0
+            }),
+            Ok(0)
+        );
+        assert_eq!(
+            chain.refill_slots(|block| {
+                block[0] = [1, 2];
+                1
+            }),
+            Ok(1)
+        );
+        assert_eq!(
+            chain.refill_slots(|block| {
+                block[0] = [3, 4];
+                2
+            }),
+            Ok(2)
+        );
+        assert_eq!(
+            chain.refill_slots(|_| panic!("no spare audio entry")),
+            Err(Error::Busy)
+        );
+        for event in 0..5 {
+            hw.borrow_mut().set(RAW_TFR + event * 8, BIT | OTHER);
+            hw.borrow_mut().set(MASK_TFR + event * 8, OTHER);
+        }
+
+        let mut descriptors = Vec::new();
+        chain
+            .submit_model(|address, descriptor, frames| {
+                assert!(hw.borrow().writes.is_empty());
+                descriptors.push((address, descriptor, frames.to_vec()));
+            })
+            .unwrap();
+        assert_eq!(descriptors.len(), 3);
+        for (index, (address, descriptor, frames)) in descriptors.iter().enumerate() {
+            assert_eq!(*address, DESCRIPTORS + index as u32 * 24);
+            assert_eq!(descriptor[0], FIRST + (index * size_of::<Block>()) as u32);
+            assert_eq!(descriptor[1], TXDR);
+            assert_eq!(descriptor[2], if index == 2 { 0 } else { address + 24 });
+            assert_eq!(
+                descriptor[3],
+                if index == 2 { CONTROL } else { CONTROL | LINK }
+            );
+            assert_eq!(descriptor[4], [2, 4, BLOCK_FRAMES as u32 * 2][index]);
+            assert_eq!(descriptor[5], 0);
+            assert_eq!(frames.len() * 2, descriptor[4] as usize);
+        }
+        assert_eq!(descriptors[0].2, [[1, 2]]);
+        assert_eq!(descriptors[1].2, [[3, 4], [0, 0]]);
+        assert!(descriptors[2].2.iter().all(|frame| *frame == [0, 0]));
+
+        assert_eq!(
+            chain.refill_slots(|_| panic!("reachable storage")),
+            Err(Error::Busy)
+        );
+        assert_eq!(chain.submit(), Err(Error::Busy));
+        {
+            let mut hw = hw.borrow_mut();
+            assert_eq!(hw.get(LLP), DESCRIPTORS);
+            assert_eq!(hw.get(CTL), CONTROL | LINK);
+            assert_eq!(hw.get(CTL_H), 2);
+            for event in 0..5 {
+                assert_eq!(hw.get(RAW_TFR + event * 8), OTHER);
+                assert_eq!(hw.get(MASK_TFR + event * 8), OTHER);
+            }
+            hw.set(FIFOLR, 7);
+        }
+        assert_eq!(chain.poll(), Ok(Event::Pending));
+        assert_eq!(hw.borrow().get(XFER), 0);
+        hw.borrow_mut().set(FIFOLR, 16);
+        assert_eq!(chain.poll(), Ok(Event::Pending));
+
+        // An intermediate block event is neither acknowledged nor a credit.
+        hw.borrow_mut().set(RAW_TFR + 8, BIT | OTHER);
+        clock.set(450);
+        assert_eq!(chain.poll(), Ok(Event::Pending));
+        assert_eq!(chain.state(), State::Finishing);
+        assert_eq!(hw.borrow().get(RAW_TFR + 8), BIT | OTHER);
+
+        {
+            let mut hw = hw.borrow_mut();
+            hw.set(LLP, 0);
+            hw.set(CH_EN, 0);
+            hw.set(RAW_TFR, BIT | OTHER);
+        }
+        assert_eq!(chain.poll(), Ok(Event::Pending));
+        assert_eq!(chain.state(), State::Finishing);
+        assert_eq!(hw.borrow().get(RAW_TFR), BIT | OTHER);
+        hw.borrow_mut().set(CFG, 0x0840 | FIFO_EMPTY);
+        assert_eq!(chain.poll(), Ok(Event::Pending));
+        assert_eq!(chain.state(), State::Draining);
+        assert_eq!(hw.borrow().get(RAW_TFR), OTHER);
+        assert_eq!(hw.borrow().get(XFER), 1);
+        hw.borrow_mut().set(FIFOLR, 0);
+        assert_eq!(chain.poll(), Ok(Event::Pending));
+        clock.set(472);
+        assert_eq!(chain.poll(), Ok(Event::Complete { frames: 3 }));
+        assert_eq!(chain.poll(), Ok(Event::Pending));
+        assert_eq!(chain.state(), State::Stopped);
+        let hw = hw.borrow();
+        assert_eq!(hw.get(XFER), 0);
+        assert_eq!(hw.get(DMACR), 0x001f_0007);
+        assert_eq!(hw.get(DMA_CFG), 0);
+        assert_eq!(
+            hw.writes
+                .iter()
+                .filter(|write| **write == (CH_EN, WE | BIT))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn refuses_a_foreign_claim_or_uncleared_event_before_enabling() {
+        for (r, value, refuses_without_writes) in [
+            (CH_EN, OTHER, true),
+            (MASK_TFR, BIT, true),
+            (RAW_ERR, BIT, false),
+        ] {
+            let hw = RefCell::new(Model::new());
+            let mut io = Port(&hw);
+            let clock = Cell::new(0);
+            let mut chain = attach(&mut io, &clock);
+            chain.refill_slots(|_| 1).unwrap();
+            hw.borrow_mut().set(r, value);
+            hw.borrow_mut().may_clear_dma_error = false;
+            assert_eq!(
+                chain.submit(),
+                Err(if refuses_without_writes {
+                    Error::Busy
+                } else {
+                    Error::Dma
+                })
+            );
+            assert!(chain.fault().is_some());
+            assert_eq!(hw.borrow().writes.is_empty(), refuses_without_writes);
+            assert!(
+                !hw.borrow()
+                    .writes
+                    .iter()
+                    .any(|&(r, _)| r == CH_EN || r == XFER)
+            );
+        }
+    }
+
+    #[test]
+    fn terminal_signals_can_arrive_in_different_orders() {
+        // Each condition is observed first and last in one schedule.
+        for first in 0..TERMINAL.len() {
+            let hw = RefCell::new(Model::new());
+            let mut io = Port(&hw);
+            let clock = Cell::new(0);
+            let mut chain = attach(&mut io, &clock);
+            chain.refill_slots(|_| 1).unwrap();
+            chain.submit().unwrap();
+            hw.borrow_mut().set(FIFOLR, 16);
+            assert_eq!(chain.poll(), Ok(Event::Pending));
+            let writes = hw.borrow().writes.len();
+            for (index, &(register, value)) in
+                TERMINAL.iter().cycle().skip(first).take(4).enumerate()
+            {
+                hw.borrow_mut().set(register, value);
+                clock.set(5_000 + index as u32);
+                assert_eq!(chain.poll(), Ok(Event::Pending));
+                if index < 3 {
+                    assert_eq!(chain.state(), State::Finishing);
+                    assert_eq!(chain.submit(), Err(Error::Busy));
+                    assert_eq!(hw.borrow().writes.len(), writes);
+                }
+            }
+            assert_eq!(chain.state(), State::Draining);
+            assert_eq!(hw.borrow().get(RAW_TFR), OTHER);
+        }
+    }
+
+    #[test]
+    fn incomplete_terminal_observation_hits_the_transfer_deadline() {
+        let hw = RefCell::new(Model::new());
+        let mut io = Port(&hw);
+        let clock = Cell::new(u32::MAX - 20);
+        let mut chain = attach(&mut io, &clock);
+        chain.refill_slots(|_| 1).unwrap();
+        chain.submit().unwrap();
+        hw.borrow_mut().set(FIFOLR, 16);
+        assert_eq!(chain.poll(), Ok(Event::Pending));
+        let start = clock.get();
+        hw.borrow_mut().set(RAW_TFR, BIT);
+        clock.set(start.wrapping_add(7_010));
+        assert_eq!(chain.poll(), Ok(Event::Pending));
+        clock.set(start.wrapping_add(7_011)); // 481 frames at 96 kHz plus 2 ms.
+        assert_eq!(chain.poll(), Err(Error::Deadline));
+        assert_eq!(hw.borrow().get(RAW_TFR), BIT);
+        assert_eq!(hw.borrow().get(CH_EN), BIT);
+        assert_eq!(hw.borrow().get(XFER), 1);
+        assert_eq!(
+            chain.refill_slots(|_| panic!("arena remains owned")),
+            Err(Error::Busy)
+        );
+    }
+
+    #[test]
+    fn terminal_transition_and_error_between_register_samples() {
+        let hw = RefCell::new(Model::new());
+        let mut io = Port(&hw);
+        let clock = Cell::new(0);
+        let mut chain = attach(&mut io, &clock);
+        chain.refill_slots(|_| 1).unwrap();
+        chain.submit().unwrap();
+        hw.borrow_mut().set(FIFOLR, 16);
+        assert_eq!(chain.poll(), Ok(Event::Pending));
+        {
+            let mut hw = hw.borrow_mut();
+            for (register, value) in TERMINAL {
+                hw.set(register, value);
+            }
+            hw.set(CH_EN, BIT);
+            // Clear CH_EN just after the CPU samples its old enabled state.
+            hw.update_on_read = Some((CH_EN, CH_EN, 0));
+        }
+        assert_eq!(chain.poll(), Ok(Event::Pending));
+        assert_eq!(chain.state(), State::Finishing);
+        assert_eq!(hw.borrow().get(RAW_TFR), BIT | OTHER);
+        // A DMA error arrives after the initial error sample, as the final
+        // FIFO-empty bit is read. It still wins over terminal completion.
+        hw.borrow_mut().update_on_read = Some((CFG, RAW_ERR, BIT));
+        assert_eq!(chain.poll(), Err(Error::Dma));
+        assert_eq!(chain.fault(), Some(Error::Dma));
+        assert_eq!(hw.borrow().get(RAW_TFR), BIT | OTHER);
+        assert_eq!(hw.borrow().get(XFER), 1);
+    }
+
+    #[test]
+    fn prefill_cancel_keeps_requests_until_fifo_empty_and_can_quarantine() {
+        for drains in [false, true] {
+            let hw = RefCell::new(Model::new());
+            let mut io = Port(&hw);
+            let clock = Cell::new(0);
+            let mut chain = attach(&mut io, &clock);
+            chain.refill_slots(|_| 1).unwrap();
+            chain.submit().unwrap();
+            assert_eq!(chain.stop(), Ok(false));
+            assert_eq!(hw.borrow().get(CFG) & SUSPEND, SUSPEND);
+            assert_eq!(hw.borrow().get(XFER), 1);
+            assert_ne!(hw.borrow().get(DMACR) & REQUEST, 0);
+
+            clock.set(1_999);
+            assert_eq!(chain.stop(), Ok(false));
+            clock.set(2_000);
+            if drains {
+                hw.borrow_mut().drain_prefill();
+                assert_eq!(chain.stop(), Ok(true));
+                assert_eq!(chain.state(), State::Stopped);
+                assert_eq!(hw.borrow().get(CH_EN), 0);
+                assert_eq!(hw.borrow().get(XFER), 0);
+            } else {
+                assert_eq!(chain.stop(), Err(Error::Halt));
+                assert_eq!(chain.halt_detail(), 3);
+                assert_eq!(chain.fault(), Some(Error::Halt));
+                let writes = hw.borrow().writes.len();
+                hw.borrow_mut().drain_prefill();
+                assert_eq!(chain.stop(), Err(Error::Halt));
+                assert_eq!(chain.submit(), Err(Error::Busy));
+                assert_eq!(hw.borrow().writes.len(), writes);
+                assert_eq!(hw.borrow().get(CH_EN), BIT);
+            }
+        }
+    }
+
+    #[test]
+    fn refused_channel_programming_never_arms_and_stop_restores_configuration() {
+        let hw = RefCell::new(Model::new());
+        let mut io = Port(&hw);
+        let clock = Cell::new(0);
+        let mut chain = attach(&mut io, &clock);
+        chain.refill_slots(|_| 1).unwrap();
+        hw.borrow_mut().reject_write = Some(LLP);
+        assert_eq!(chain.submit(), Err(Error::Start));
+        assert_eq!(chain.stop(), Ok(true));
+        assert_eq!(chain.fault(), Some(Error::Start));
+        assert_eq!(chain.submit(), Err(Error::Busy));
+        let hw = hw.borrow();
+        assert!(
+            !hw.writes
+                .iter()
+                .any(|&(r, _)| r == CH_EN || r == XFER || r == DMACR)
+        );
+        assert_eq!(hw.get(DMA_CFG), 0);
+    }
+
+    #[test]
+    fn faults_on_late_terminal_observation_and_retains_first_error_on_failed_stop() {
+        let hw = RefCell::new(Model::new());
+        let mut io = Port(&hw);
+        let clock = Cell::new(0);
+        let mut chain = attach(&mut io, &clock);
+        chain.refill_slots(|_| 1).unwrap();
+        chain.submit().unwrap();
+        hw.borrow_mut().set(FIFOLR, 16);
+        assert_eq!(chain.poll(), Ok(Event::Pending));
+        {
+            let mut hw = hw.borrow_mut();
+            hw.set(CH_EN, 0);
+            hw.set(LLP, 0);
+            hw.set(CFG, 0x0840 | FIFO_EMPTY);
+            hw.set(RAW_TFR, BIT);
+            hw.set(INTSR, 2);
+            hw.may_clear_underrun = false;
+        }
+        assert_eq!(chain.poll(), Err(Error::Underrun));
+        assert_eq!(chain.stop(), Ok(false));
+        clock.set(2_000);
+        assert_eq!(chain.stop(), Err(Error::Halt));
+        assert_eq!(chain.fault(), Some(Error::Underrun));
+        assert_eq!(chain.halt_detail(), 9);
     }
 }

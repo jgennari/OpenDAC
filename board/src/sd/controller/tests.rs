@@ -317,7 +317,10 @@ fn native_data_polls_refills_until_the_slice_or_iteration_limit() {
         host.regs.tick_us = Some(tick_us);
         host.regs.refill_delay_us = 25;
         host.start(Command::Read(123)).unwrap();
-        host.poll_response().unwrap();
+        assert_eq!(
+            host.poll_response(),
+            Ok(Poll::Ready(Response::Short(0x900)))
+        );
         let mut out = [0xff; 512];
         assert_eq!(host.poll_data_into(&mut out), Ok(Poll::Ready(expected)));
         assert_eq!(out[expected], 0xff);

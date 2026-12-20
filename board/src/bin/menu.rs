@@ -767,7 +767,7 @@ mod target {
             self.menu.advance_clock();
         }
 
-        #[cfg(feature = "live-menu")]
+        #[cfg(all(feature = "live-menu", not(feature = "audio-engine")))]
         #[inline(never)]
         fn run_music(&mut self) {
             use echolab::ui::Transport;
@@ -1233,7 +1233,7 @@ mod target {
                     return reply;
                 }
                 #[cfg(feature = "live-dma64")]
-                if let Some(reply) = self.handoff.reply(request) {
+                if let Some(reply) = self.handoff.reply(request, self.loader_at_us.is_some()) {
                     return reply;
                 }
                 #[cfg(feature = "live-edit64")]
@@ -1593,6 +1593,7 @@ mod target {
                     dev.menu.dirty |= t.slot.poll(&mut t.ui, dev.menu.now_us, t.ready);
                     #[cfg(feature = "live-native")]
                     dev.run_native_music();
+                    #[cfg(not(feature = "audio-engine"))]
                     dev.run_music();
                     media_deadline = dev.menu.now_us + 3000;
                 }
@@ -1601,7 +1602,13 @@ mod target {
             #[cfg(all(feature = "live-sustain", not(feature = "live-amp")))]
             dev.run_muted();
             if dev.loader_at_us.is_some_and(|at| dev.menu.now_us >= at) {
-                enter_loader();
+                #[cfg(feature = "live-dma64")]
+                if dev.handoff.quarantined() {
+                    dev.loader_at_us = None;
+                }
+                if dev.loader_at_us.is_some() {
+                    enter_loader();
+                }
             }
             if dev.menu.dirty {
                 update_panel(&mut dev, false);

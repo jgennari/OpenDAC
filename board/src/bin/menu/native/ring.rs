@@ -1,4 +1,4 @@
-//! Foreground-owned ring of validated, left-justified stereo PCM24.
+//! Foreground-owned ring of validated, left-justified stereo PCM.
 type Frame = [i32; 2];
 
 pub(super) struct Ring<'a, const N: usize> {
@@ -20,7 +20,7 @@ impl<'a, const N: usize> Ring<'a, N> {
         N - self.len
     }
 
-    /// A mailbox chunk stays published until all of it has been copied.
+    /// The producer retains the entire chunk if there is insufficient space.
     pub(super) fn push(&mut self, pcm: &[Frame]) -> bool {
         if pcm.len() > self.free() {
             return false;

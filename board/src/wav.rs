@@ -4,6 +4,9 @@
 
 use echolab::SAMPLE_RATE;
 
+mod pcm;
+pub use pcm::{PcmChunk, PcmSource, PcmStep};
+
 pub trait ReadAt {
     type Error;
 

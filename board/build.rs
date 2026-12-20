@@ -144,6 +144,7 @@ core::arch::global_asm!(
 /// Build the Apache-licensed fixed-point decoder for firmware and host replay.
 fn build_mp3() {
     let dir = "vendor/pvmp3";
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_AUDIO_ENGINE");
     let mut decoder = cc::Build::new();
     decoder
         .cpp(true)
@@ -170,6 +171,17 @@ fn build_mp3() {
             decoder.compiler("clang++");
         }
         decoder.flag("-mcpu=cortex-m3").flag("-mthumb");
+        if std::env::var_os("CARGO_FEATURE_AUDIO_ENGINE").is_some() {
+            // CAL executes a fixed-delta copy of RX. Keep address-taken
+            // functions such as Huffman and CRC dispatch relative to that
+            // copy. Clang's driver rejects -fropi in C++ mode, so select
+            // its backend relocation model for this freestanding decoder.
+            decoder
+                .flag("-Xclang")
+                .flag("-mrelocation-model")
+                .flag("-Xclang")
+                .flag("ropi");
+        }
         // Darwin's ar/ranlib cannot index ARM ELF objects.
         let host = std::env::var("HOST").unwrap();
         if host.ends_with("-apple-darwin")

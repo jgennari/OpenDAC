@@ -1,17 +1,80 @@
-//! Use the compressed-audio arena and publish bounded PCM slices to the FIFO.
+//! Admit an MPEG stream before arming native playback. Legacy profiles
+//! decode through the foreground PCM FIFO.
+#[cfg(feature = "audio-engine")]
+use super::{FileCursor, Volume};
+#[cfg(feature = "audio-engine")]
+use echolab_board::decode_core::{
+    Fault,
+    hardware::CompressedPlan,
+    mp3::{HeaderProbe, OutputPolicy},
+};
+#[cfg(feature = "audio-engine")]
+use echolab_board::fat::FileStep;
+#[cfg(feature = "audio-engine")]
+use echolab_board::mp3::audio_start;
+
+#[cfg(feature = "audio-engine")]
+pub(super) struct Admission {
+    probe: HeaderProbe,
+    offset: u32,
+}
+
+#[cfg(feature = "audio-engine")]
+impl Admission {
+    pub(super) fn new(prefix: &[u8], size: u32) -> Option<Self> {
+        let offset = audio_start(prefix, size)?;
+        Some(Self {
+            probe: HeaderProbe::new(offset, size),
+            offset,
+        })
+    }
+
+    pub(super) fn poll(
+        &mut self,
+        volume: &mut Volume,
+        file: &mut FileCursor,
+    ) -> Result<Option<CompressedPlan>, ()> {
+        let Some(rate) = self
+            .probe
+            .poll(
+                |offset, dst| match volume.poll_file(file, offset.into(), dst) {
+                    Ok(FileStep::Read(0)) => Err(Fault::Decode),
+                    Ok(FileStep::Read(count)) => Ok(count),
+                    Ok(FileStep::Pending) => Ok(0),
+                    Err(_) => Err(Fault::Source),
+                },
+            )
+            .map_err(|_| ())?
+        else {
+            return Ok(None);
+        };
+        let policy = match rate {
+            44_100 | 48_000 => OutputPolicy::Native,
+            _ => OutputPolicy::Convert48k,
+        };
+        CompressedPlan::mp3(self.offset, file.byte_len() as u32, rate, policy)
+            .map(Some)
+            .map_err(|_| ())
+    }
+}
+
+#[cfg(not(feature = "audio-engine"))]
 use super::{__flac_fat, __flac_frame, CAP, FlacArena, Shared, Volume, ticks};
+#[cfg(not(feature = "audio-engine"))]
 use echolab_board::{
     fat::{FatLinkCache, FileCursor, FileStep},
     mp3::{Decoder, Invalid, Workspace},
 };
 
-#[cfg(feature = "live-native-full")]
+#[cfg(all(feature = "live-native-full", not(feature = "audio-engine")))]
 const FRAME_STEPS: usize = 12;
-#[cfg(not(feature = "live-native-full"))]
+#[cfg(all(not(feature = "live-native-full"), not(feature = "audio-engine")))]
 const FRAME_STEPS: usize = 1;
 
+#[cfg(not(feature = "audio-engine"))]
 const _: () = assert!(size_of::<Workspace>() <= 37 * 1024 && align_of::<Workspace>() <= 32);
 
+#[cfg(not(feature = "audio-engine"))]
 #[inline(never)]
 pub(super) fn fill(
     arena: &mut FlacArena,

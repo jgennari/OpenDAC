@@ -14,6 +14,8 @@ pub mod flac;
     all(target_arch = "arm", target_os = "none", feature = "live-flac")
 ))]
 pub mod hardware;
+#[cfg(feature = "live-player")]
+pub mod mp3;
 #[cfg(all(
     target_arch = "arm",
     target_os = "none",
@@ -22,6 +24,7 @@ pub mod hardware;
 ))]
 mod timing;
 
+/// Signed stereo PCM, left-justified in each channel.
 pub type Stereo = [i32; 2];
 pub const INPUT_BYTES: usize = 1024;
 pub const PCM_FRAMES: usize = 128;
@@ -49,7 +52,7 @@ pub enum DecodePoll {
 pub trait Decoder {
     /// Do a bounded amount of work. Reads can return zero while pending.
     /// Retry a pending read with the same offset and length before advancing
-    /// to other input. Only validated, native stereo samples may be published.
+    /// to other input. Publish only validated stereo PCM at the selected output rate.
     fn poll(
         &mut self,
         read: impl FnMut(u32, &mut [u8]) -> Result<usize, Fault>,

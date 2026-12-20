@@ -1,15 +1,19 @@
-//! Native FLAC session. Core A owns storage service, DMA and the codec.
+//! Native PCM playback session. Core A owns storage service, DMA and the codec.
 use super::native_output::Output;
+#[cfg(feature = "audio-engine")]
+use echolab_board::wav::{PcmRange, PcmSource, PcmStep};
 use echolab_board::{
     clocks::playback::{self, Boundary, Rate},
     codec::native::ClockRestore,
     core_start::capture_hardware,
     decode_core::{Status, hardware},
-    flac::StreamInfo,
     i2s::dma::{self, Playback, State},
-    native_pipeline::{Profile, Staging},
+    native_pipeline::Staging,
     panel_bus::Registers,
 };
+
+#[cfg(not(feature = "audio-engine"))]
+use echolab_board::{flac::StreamInfo, native_pipeline::Profile};
 
 #[path = "native/render.rs"]
 mod render;
@@ -88,6 +92,16 @@ const QUIET: Boundary = Boundary {
     other_clients_ready: true,
 };
 
+#[derive(Clone, Copy)]
+pub(super) enum TrackPlan {
+    #[cfg(not(feature = "audio-engine"))]
+    Flac(StreamInfo, u32),
+    #[cfg(feature = "audio-engine")]
+    Compressed(hardware::CompressedPlan, u32),
+    #[cfg(feature = "audio-engine")]
+    Wav(PcmRange),
+}
+
 pub struct Player {
     clocks: Option<Clocks>,
     saved_ram_timing: u16,
@@ -97,6 +111,12 @@ pub struct Player {
     output: Option<Output>,
     render: Option<Render>,
     source: Option<source::Source>,
+    #[cfg(feature = "audio-engine")]
+    wav: Option<PcmSource>,
+    #[cfg(feature = "audio-engine")]
+    generation: u32,
+    #[cfg(feature = "audio-engine")]
+    wav_eof: bool,
     stats: [u32; 14],
     #[cfg(not(feature = "live-native-full"))]
     throughput: Throughput,
@@ -121,6 +141,12 @@ impl Player {
             output: None,
             render: None,
             source: None,
+            #[cfg(feature = "audio-engine")]
+            wav: None,
+            #[cfg(feature = "audio-engine")]
+            generation: 0,
+            #[cfg(feature = "audio-engine")]
+            wav_eof: false,
             stats: [0; 14],
             #[cfg(not(feature = "live-native-full"))]
             throughput: Throughput::new(),
@@ -157,19 +183,28 @@ impl Player {
     pub unsafe fn start(
         &mut self,
         scratch: *mut Scratch,
-        info: StreamInfo,
-        size: u32,
+        plan: TrackPlan,
         digital_only: bool,
         _volume: u8,
     ) -> Result<(), u8> {
         if self.busy() {
             return Err(1);
         }
+        #[cfg(feature = "audio-engine")]
+        let generation = self.generation.wrapping_add(1);
         *self = Self::new();
-        self.stats[1] = info.rate;
+        #[cfg(feature = "audio-engine")]
+        {
+            self.generation = generation;
+        }
         self.digital_only = digital_only;
-        self.stats[3] = info.source_frames().unwrap_or(0).min(u64::from(u32::MAX)) as u32;
-        let result = unsafe { self.arm(scratch, info, size, digital_only) };
+        #[cfg(not(feature = "audio-engine"))]
+        {
+            let TrackPlan::Flac(info, _) = plan;
+            self.stats[1] = info.rate;
+            self.stats[3] = info.source_frames().unwrap_or(0).min(u64::from(u32::MAX)) as u32;
+        }
+        let result = unsafe { self.arm(scratch, plan, digital_only) };
         if let Err(code) = result {
             self.fault(code);
             if self.stats[0] != QUARANTINE {
@@ -186,13 +221,41 @@ impl Player {
     unsafe fn arm(
         &mut self,
         scratch: *mut Scratch,
-        info: StreamInfo,
-        size: u32,
+        plan: TrackPlan,
         digital_only: bool,
     ) -> Result<(), u8> {
-        let profile = Profile::from_stream(info)
-            .filter(|_| size > 42)
-            .ok_or(2u8)?;
+        #[cfg(not(feature = "audio-engine"))]
+        let (format, dma_rate) = {
+            let TrackPlan::Flac(info, size) = plan;
+            let profile = Profile::from_stream(info)
+                .filter(|_| size > 42)
+                .ok_or(2u8)?;
+            (profile.format(), profile.dma_rate())
+        };
+        #[cfg(feature = "audio-engine")]
+        let (format, dma_rate) = match plan {
+            TrackPlan::Compressed(plan, frames) => {
+                use echolab_board::codec::native::Format;
+                let (format, rate) = match plan.output_hz() {
+                    44_100 => (Format::Hz44100, dma::Rate::Hz44100),
+                    48_000 => (Format::Hz48000, dma::Rate::Hz48000),
+                    88_200 => (Format::Hz88200, dma::Rate::Hz88200),
+                    96_000 => (Format::Hz96000, dma::Rate::Hz96000),
+                    _ => return Err(2),
+                };
+                self.stats[1] = rate.hz();
+                self.stats[3] = frames;
+                (format, rate)
+            }
+            TrackPlan::Wav(range) => {
+                self.stats[1] = PcmSource::RATE_HZ;
+                self.stats[3] = range.frames;
+                (
+                    echolab_board::codec::native::Format::Hz48000,
+                    dma::Rate::Hz48000,
+                )
+            }
+        };
         let arena = timing::arena();
         let arena_scratch = unsafe { &raw mut (*arena).scratch };
         if scratch != arena_scratch {
@@ -209,13 +272,23 @@ impl Player {
 
         let mut clocks =
             playback::Controller::from_idle(unsafe { playback::Mmio::new() }).map_err(|_| 5u8)?;
-        let rx = unsafe { hardware::prepare_local_rx(handoff) }.map_err(|fault| {
-            self.stats[13] = fault.code();
-            if matches!(fault, hardware::StartFault::SramReadback(_)) {
-                self.stats[0] = QUARANTINE;
-            }
-            8u8
-        })?;
+        #[cfg(feature = "audio-engine")]
+        let compressed = matches!(plan, TrackPlan::Compressed(..));
+        #[cfg(not(feature = "audio-engine"))]
+        let compressed = true;
+        let rx = if compressed {
+            Some(
+                unsafe { hardware::prepare_local_rx(handoff) }.map_err(|fault| {
+                    self.stats[13] = fault.code();
+                    if matches!(fault, hardware::StartFault::SramReadback(_)) {
+                        self.stats[0] = QUARANTINE;
+                    }
+                    8u8
+                })?,
+            )
+        } else {
+            None
+        };
         self.saved_ram_timing = (Mmio.read(GRF_INTER) & HIGHRAM_RESPONSE) as u16;
         if !ram_timing(HIGHRAM_RESPONSE) {
             if !ram_timing(self.saved_ram_timing.into()) {
@@ -237,7 +310,6 @@ impl Player {
         }
         self.clocks = Some(clocks);
 
-        let format = profile.format();
         self.route = match format.configure_i2s_for_rate(&mut Mmio, Rate::Playback) {
             Ok(route) => Some(route),
             Err(error) => {
@@ -248,14 +320,28 @@ impl Player {
             }
         };
 
-        match unsafe { hardware::start(info, size, rx, settle) } {
-            Ok(worker) => self.worker = Some(worker),
-            Err(mut error) => {
-                self.stats[13] = error.fault.code();
-                if error.cleanup.is_err() && error.retry_retire(settle).is_err() {
-                    self.quarantine(12);
+        if let Some(rx) = rx {
+            #[cfg(not(feature = "audio-engine"))]
+            let start = {
+                let TrackPlan::Flac(info, size) = plan;
+                unsafe { hardware::start(info, size, rx, settle) }
+            };
+            #[cfg(feature = "audio-engine")]
+            let start = {
+                let TrackPlan::Compressed(plan, _) = plan else {
+                    unreachable!();
+                };
+                unsafe { hardware::start_compressed(plan, rx, settle) }
+            };
+            match start {
+                Ok(worker) => self.worker = Some(worker),
+                Err(mut error) => {
+                    self.stats[13] = error.fault.code();
+                    if error.cleanup.is_err() && error.retry_retire(settle).is_err() {
+                        self.quarantine(12);
+                    }
+                    return Err(8);
                 }
-                return Err(8);
             }
         }
 
@@ -268,7 +354,7 @@ impl Player {
             Playback::attach(
                 &mut (*scratch).io,
                 now_us as fn() -> u32,
-                profile.dma_rate(),
+                dma_rate,
                 &mut (*scratch).buffers,
             )
         }
@@ -282,7 +368,21 @@ impl Player {
             unsafe { &mut (*arena).reserve },
             digital_only,
         ));
-        self.source = Some(source::Source::new(unsafe { &mut (*arena).input }, size));
+        match plan {
+            #[cfg(not(feature = "audio-engine"))]
+            TrackPlan::Flac(_, size) => {
+                self.source = Some(source::Source::new(unsafe { &mut (*arena).input }, size));
+            }
+            #[cfg(feature = "audio-engine")]
+            TrackPlan::Compressed(plan, _) => {
+                self.source = Some(source::Source::new(
+                    unsafe { &mut (*arena).input },
+                    plan.size(),
+                ));
+            }
+            #[cfg(feature = "audio-engine")]
+            TrackPlan::Wav(range) => self.wav = Some(PcmSource::new(range, self.generation)),
+        }
         self.output = Some(Output::new(format, digital_only));
         if let Err(error) = self.output.as_mut().unwrap().prepare() {
             self.fault(error);
@@ -332,6 +432,40 @@ impl Player {
             }
             result
         });
+    }
+
+    #[cfg(feature = "audio-engine")]
+    pub(super) fn wav_input(
+        &mut self,
+        stage: &mut [u8; 512],
+        read: impl FnOnce(u64, &mut [u8]) -> Result<Option<usize>, ()>,
+    ) -> bool {
+        if self.stopping || self.wav_eof {
+            return false;
+        }
+        let generation = self.generation;
+        let render = self.render.as_mut().unwrap();
+        let result = self.wav.as_mut().unwrap().poll(
+            stage,
+            |offset, dst| {
+                self.stats[11] = self.stats[11].saturating_add(1);
+                read(offset, dst)
+            },
+            |chunk| chunk.generation == generation && render.push_pcm(chunk.frames),
+        );
+        match result {
+            Ok(PcmStep::Progress | PcmStep::Pending) => true,
+            Ok(PcmStep::End) => {
+                self.wav_eof = true;
+                false
+            }
+            Ok(PcmStep::Backpressure | PcmStep::Stopped) => false,
+            Ok(PcmStep::Faulted) | Err(_) => {
+                self.fault(26);
+                self.stopping = true;
+                false
+            }
+        }
     }
 
     pub fn service(&mut self, stop: bool, paused: bool, volume: u8) {
@@ -449,6 +583,21 @@ impl Player {
         paused: bool,
         volume: u8,
     ) -> Result<(), u8> {
+        #[cfg(feature = "audio-engine")]
+        if let Some(source) = self.wav.as_mut() {
+            if self.stopping {
+                source.stop();
+                self.stats[0] = CLOSING;
+            } else if self
+                .render
+                .as_mut()
+                .unwrap()
+                .service_pcm(self.wav_eof, paused, volume)?
+            {
+                self.stats[0] = CLOSING;
+            }
+            return Ok(());
+        }
         #[cfg(not(feature = "live-native-full"))]
         let sample_cal = self.throughput.play_tick(now);
         let worker = self.worker.as_mut().unwrap();
@@ -535,6 +684,10 @@ impl Player {
         self.output = None;
         self.render = None;
         self.source = None;
+        #[cfg(feature = "audio-engine")]
+        {
+            self.wav = None;
+        }
         self.stats[0] = STORAGE;
         Ok(())
     }

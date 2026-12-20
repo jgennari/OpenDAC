@@ -1,4 +1,4 @@
-//! MPEG Layer III streaming from a bounded buffer into stereo PCM16 at 48 kHz.
+//! Bounded MPEG Layer III streaming with native and legacy 48 kHz PCM output.
 
 use echolab::metadata::Tags;
 
@@ -137,6 +137,11 @@ pub fn audio_start(prefix: &[u8], size: u32) -> Option<u32> {
         let header = Header::parse(prefix)?;
         (size >= header.bytes as u32).then_some(0)
     }
+}
+
+pub(crate) fn first_header_rate(header: &[u8; 4], bytes_left: u32) -> Option<u32> {
+    let header = Header::parse(header)?;
+    (header.bytes as u32 <= bytes_left).then_some(header.rate)
 }
 
 /// Read complete ID3v2.3/2.4 text frames in the catalog's first sector.
@@ -285,6 +290,7 @@ pub struct Decoder {
     offset: u32,
     filled: usize,
     rate: u32,
+    expected_rate: u32,
     duration: u32,
     block: usize,
     start: usize,
@@ -303,6 +309,7 @@ impl Decoder {
             offset,
             filled: 0,
             rate: 0,
+            expected_rate: 0,
             duration: 0,
             block: 0,
             start: 0,
@@ -313,6 +320,13 @@ impl Decoder {
             remaining: None,
             final_block: false,
             done: false,
+        }
+    }
+
+    pub(crate) const fn at_rate(offset: u32, expected_rate: u32) -> Self {
+        Self {
+            expected_rate,
+            ..Self::new(offset)
         }
     }
 
@@ -370,6 +384,9 @@ impl Decoder {
         }
         let header = Header::parse(&work.input).ok_or(Invalid)?;
         if self.rate == 0 {
+            if self.expected_rate != 0 && self.expected_rate != header.rate {
+                return Err(Invalid);
+            }
             native::reset(work);
             self.rate = header.rate;
             self.duration = ((u64::from(size - self.offset) * 384) / u64::from(header.kbps))
@@ -419,6 +436,33 @@ impl Decoder {
     fn consume(&mut self, bytes: usize) {
         self.offset += bytes as u32;
         self.filled = 0;
+    }
+
+    /// Query immediately after a frame step, before draining any of its PCM.
+    pub(crate) fn native_frame_counts(&self) -> (usize, Option<u64>) {
+        (self.block, self.remaining)
+    }
+
+    pub(crate) fn output_native(&mut self, work: &Workspace, dst: &mut [[i32; 2]]) -> usize {
+        let count = dst.len().min(self.block);
+        if count == 0 {
+            return 0;
+        }
+        let first = self.start * self.channels;
+        let end = first + count * self.channels;
+        for (samples, frame) in work.pcm[first..end]
+            .chunks_exact(self.channels)
+            .zip(&mut dst[..count])
+        {
+            *frame = [
+                i32::from(samples[0]) << 16,
+                i32::from(samples[self.channels - 1]) << 16,
+            ];
+        }
+        self.start += count;
+        self.block -= count;
+        self.done = self.final_block && self.block == 0;
+        count
     }
 
     #[inline(never)]

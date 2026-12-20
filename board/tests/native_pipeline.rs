@@ -13,6 +13,57 @@ use echolab_board::{
 };
 use std::task::Poll;
 
+#[cfg(feature = "audio-engine")]
+#[path = "../src/bin/menu/native/render.rs"]
+mod render;
+#[cfg(feature = "audio-engine")]
+#[path = "../src/bin/menu/native/ring.rs"]
+mod ring;
+
+#[cfg(feature = "audio-engine")]
+const RESERVE_FRAMES: usize = (69 * 1024 - 11_532 - 2_048) / 8;
+#[cfg(feature = "audio-engine")]
+type Reserve = [[i32; 2]; RESERVE_FRAMES];
+
+// Record the blocks filled by the firmware renderer. Playback still owns
+// the buffers and programs the DMA registers through the same model.
+#[cfg(feature = "audio-engine")]
+struct Dma {
+    playback: Playback<'static, RegistersModel<'static>, Box<dyn FnMut() -> u32>>,
+    rendered: Vec<[u32; 2]>,
+}
+
+#[cfg(feature = "audio-engine")]
+impl Dma {
+    fn start(&mut self) {
+        assert!(self.playback.start());
+    }
+
+    fn state(&self) -> dma::State {
+        self.playback.state()
+    }
+
+    fn enqueue_silence(&mut self) -> usize {
+        self.playback.enqueue_silence()
+    }
+
+    fn refill_slots(&mut self, fill: impl FnOnce(&mut dma::Block) -> usize) -> usize {
+        self.playback.refill_slots(|block| {
+            let frames = fill(block);
+            self.rendered.extend_from_slice(&block[..frames]);
+            frames
+        })
+    }
+
+    fn counters(&self) -> dma::Counters {
+        self.playback.counters()
+    }
+
+    fn service_latched(&mut self) -> Result<dma::Progress, dma::Error> {
+        self.playback.service_latched()
+    }
+}
+
 const CRU: u32 = 0x4018_0000;
 const I2S: u32 = 0x4003_0000;
 const DMAC: u32 = 0x6000_0000;
@@ -217,6 +268,10 @@ fn crc(bytes: &[u8], poly: u16, high: u16) -> u16 {
 }
 
 fn small_flac(rate: u32, blocks: u8) -> Vec<u8> {
+    constant_flac(rate, 24, blocks)
+}
+
+fn constant_flac(rate: u32, depth: u8, blocks: u8) -> Vec<u8> {
     let rate_code = match rate {
         44_100 => 9,
         48_000 => 10,
@@ -224,21 +279,50 @@ fn small_flac(rate: u32, blocks: u8) -> Vec<u8> {
         96_000 => 11,
         hz => panic!("unexpected test rate {hz}"),
     };
-    // 512 samples per frame and two constant 24-bit subframes. Vary both
+    // 512 samples per frame and two constant subframes. Vary both
     // channel data and low bits across the frame boundaries.
     let mut out = Vec::from(*b"fLaC\x80\0\0\x22");
     out.extend([2, 0, 2, 0, 0, 0, 0, 0, 0, 0]);
-    let config = (u64::from(rate) << 44) | (1 << 41) | (23 << 36) | (u64::from(blocks) * 512);
+    let config = (u64::from(rate) << 44)
+        | (1 << 41)
+        | (u64::from(depth - 1) << 36)
+        | (u64::from(blocks) * 512);
     out.extend(config.to_be_bytes());
     out.extend([0; 16]);
     for index in 0..blocks {
-        let mut frame = vec![0xff, 0xf8, 0x90 | rate_code, 0x1c, index];
+        let depth_code = if depth == 16 { 8 } else { 12 };
+        let mut frame = vec![0xff, 0xf8, 0x90 | rate_code, 0x10 | depth_code, index];
         frame.push(crc(&frame, 7, 128) as u8);
-        frame.extend([0, 0x80, 0, index, 0, 0x7f, 0xff, 255 - index]);
+        if depth == 16 {
+            frame.extend([0, 0x80, index, 0, 0x7f, 255 - index]);
+        } else {
+            frame.extend([0, 0x80, 0, index, 0, 0x7f, 0xff, 255 - index]);
+        }
         frame.extend(crc(&frame, 0x8005, 0x8000).to_be_bytes());
         out.extend(frame);
     }
     out
+}
+
+#[cfg(feature = "audio-engine")]
+#[test]
+fn flac16_matches_source_bits_at_dma_boundary_for_every_native_rate() {
+    for rate in [44_100, 48_000, 88_200, 96_000] {
+        let data = constant_flac(rate, 16, 5);
+        let mut frames = 0usize;
+        let (counters, submitted) = run(&data, Scenario::Eof, |words| {
+            for &frame in words {
+                let block = (frames / 512) as i32;
+                let source = [i32::from(i16::MIN) + block, i32::from(i16::MAX) - block];
+                assert_eq!(frame, source.map(|sample| (sample << 14) as u32));
+                frames += 1;
+            }
+        });
+        assert_eq!(frames, 5 * 512);
+        assert_eq!(counters.frames, frames as u64);
+        assert_eq!(submitted, frames.div_ceil(BLOCK_FRAMES) + 1);
+        assert_eq!(counters.underflows, 0);
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -733,7 +817,88 @@ fn taylor_matches_independent_pcm_at_dma_boundary() {
     assert_recording_matches_reference(&path, &compressed, 44_100);
 }
 
-fn assert_recording_matches_reference(path: &Path, compressed: &[u8], rate: u32) {
+#[cfg(feature = "audio-engine")]
+#[test]
+#[ignore = "requires local target/fault/gracie.flac and ffmpeg"]
+fn gracie_flac16_matches_independent_pcm_at_dma_boundary() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/fault/gracie.flac");
+    let compressed = fs::read(&path).unwrap();
+    let info = StreamInfo::parse(&compressed).unwrap();
+    assert_eq!(info.rate, 44_100);
+    assert_eq!(info.bits_per_sample(), 16);
+    assert_eq!(info.source_frames(), Some(7_262_976));
+    let reference = reference_pcm(&path);
+    let profile = Profile::from_stream(info).unwrap();
+    let now: &'static Cell<u32> = Box::leak(Box::new(Cell::new(0)));
+    let blocked = Box::leak(Box::new(Cell::new(false)));
+    let stalled = Box::leak(Box::new(Cell::new(false)));
+    let io = Box::leak(Box::new(RegistersModel::new(
+        now, blocked, stalled, info.rate,
+    )));
+    let _clock_restore = profile.format().configure_i2s(io).unwrap();
+    let buffers = Box::leak(Box::new([[[0; 2]; BLOCK_FRAMES]; 2]));
+    let clock: Box<dyn FnMut() -> u32> = Box::new(|| now.get());
+    let playback =
+        Playback::attach_model(io, clock, profile.dma_rate(), buffers, ADDRESSES).unwrap();
+    let dma = Dma {
+        playback,
+        rendered: Vec::new(),
+    };
+    let staged = Box::leak(Box::new([[0; 2]; BLOCK_FRAMES]));
+    let reserve = Box::leak(Box::new([[0; 2]; RESERVE_FRAMES]));
+    let mut render = render::Render::new(dma, staged, reserve, true);
+    let size = compressed.len() as u32;
+    let mut workspace = Box::new(Workspace::ZERO);
+    let mut decoder = NativeFlac::new(info, size, &mut workspace);
+    let mut mailbox = Mailbox::new();
+    let (mut client, mut worker) = mailbox.split(size);
+
+    let start = Instant::now();
+    let expected_frames = info.source_frames().unwrap();
+    let blocks = expected_frames.div_ceil(BLOCK_FRAMES as u64);
+    let max_us = blocks * u64::from(block_us(info.rate).next_multiple_of(SERVICE_US)) + 500_000;
+    let mut drained = false;
+    while u64::from(now.get()) <= max_us {
+        for _ in 0..8 {
+            let state = worker.poll(&mut decoder);
+            assert!(matches!(state, Status::Running | Status::End));
+            client.poll_input(|offset, dst| {
+                let offset = offset as usize;
+                let count = dst
+                    .len()
+                    .min(512 - offset % 512)
+                    .min(compressed.len() - offset);
+                dst[..count].copy_from_slice(&compressed[offset..][..count]);
+                Ok::<_, ()>(count)
+            });
+        }
+        let eof = client.status() == Status::End;
+        if render.play(&mut client, eof, false, 100).unwrap() {
+            drained = true;
+            break;
+        }
+        now.set(now.get() + SERVICE_US);
+    }
+    assert!(drained, "firmware renderer did not complete");
+    assert_eq!(u64::from(render.frames()), expected_frames);
+    assert_eq!(render.dma.counters().underflows, 0);
+    assert_eq!(render.dma.rendered.len() * 8, reference.len());
+    for (index, (frame, bytes)) in render
+        .dma
+        .rendered
+        .iter()
+        .zip(reference.chunks_exact(8))
+        .enumerate()
+    {
+        assert_eq!(*frame, reference_frame(bytes), "44.1 kHz frame {index}");
+    }
+    println!(
+        "44.1 kHz/16-bit: {expected_frames} frames through firmware Render in {:.3}s host",
+        start.elapsed().as_secs_f64()
+    );
+}
+
+fn reference_pcm(path: &Path) -> Vec<u8> {
     let reference = Command::new("ffmpeg")
         .args(["-nostdin", "-v", "error", "-i"])
         .arg(path)
@@ -745,20 +910,28 @@ fn assert_recording_matches_reference(path: &Path, compressed: &[u8], rate: u32)
         "{}",
         String::from_utf8_lossy(&reference.stderr)
     );
+    reference.stdout
+}
+
+fn reference_frame(bytes: &[u8]) -> [u32; 2] {
+    std::array::from_fn(|channel| {
+        (i32::from_le_bytes(bytes[channel * 4..][..4].try_into().unwrap()) >> 2) as u32
+    })
+}
+
+fn assert_recording_matches_reference(path: &Path, compressed: &[u8], rate: u32) {
+    let reference = reference_pcm(path);
     let mut frames = 0;
     let start = Instant::now();
     let (counters, submitted) = run(compressed, Scenario::Eof, |words| {
         for frame in words {
-            let bytes = &reference.stdout[frames * 8..][..8];
-            let expected = std::array::from_fn(|channel| {
-                (i32::from_le_bytes(bytes[channel * 4..][..4].try_into().unwrap()) >> 2) as u32
-            });
-            assert_eq!(*frame, expected, "{rate} Hz frame {frames}");
+            let bytes = &reference[frames * 8..][..8];
+            assert_eq!(*frame, reference_frame(bytes), "{rate} Hz frame {frames}");
             frames += 1;
         }
     });
     let elapsed = start.elapsed().as_secs_f64();
-    assert_eq!(frames * 8, reference.stdout.len());
+    assert_eq!(frames * 8, reference.len());
     assert_eq!(counters.frames, frames as u64);
     assert_eq!(submitted, frames.div_ceil(BLOCK_FRAMES) + 1);
     assert_eq!(counters.underflows, 0);

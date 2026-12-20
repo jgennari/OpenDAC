@@ -1,24 +1,30 @@
 #!/bin/sh
 # Build or check the 152 KiB native player using only local files.
 set -eu
-usage="Usage: $0 [build|check] [--full]"
+usage="Usage: $0 [build|check] [--full|--engine]"
 case "$#:${1:-}:${2:-}" in
-    0::|1:build:|1:check:|2:build:--full|2:check:--full) ;;
+    0::|1:build:|1:check:|2:build:--full|2:check:--full|2:build:--engine|2:check:--engine) ;;
     1:-h:|1:--help:) echo "$usage"; exit 0 ;;
     *) echo "$usage" >&2; exit 2 ;;
 esac
 action=${1:-build}
 
 cd "$(dirname "$0")/.."
-export CARGO_TARGET_DIR=target/launch/build-recipe
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target/launch/build-recipe}"
 profile=menu152-player
 target=thumbv7m-none-eabi
 output="$CARGO_TARGET_DIR/package"
 feature=live-native
-if [ "${2:-}" = --full ]; then
-    feature=live-native-full
-    output="$CARGO_TARGET_DIR/package-full"
-fi
+case "${2:-}" in
+    --full)
+        feature=live-native-full
+        output="$CARGO_TARGET_DIR/package-full"
+        ;;
+    --engine)
+        feature=audio-engine
+        output="$CARGO_TARGET_DIR/package-engine"
+        ;;
+esac
 python=${PYTHON:-target/board-venv/bin/python}
 package_elf="$output/$profile.elf"
 candidate="$output/$profile.candidate"
@@ -41,7 +47,7 @@ build_menu() {
 
 elf="$package_elf"
 if [ "$action" = build ]; then
-    if [ "$feature" = live-native-full ]; then
+    if [ "$feature" != live-native ]; then
         # Match the 152 KiB full fit recipe across the target crates.
         RUSTFLAGS='-Cllvm-args=-inline-threshold=15 -Cllvm-args=-unroll-threshold=20 -Cllvm-args=-enable-machine-outliner=always' \
             build_menu -C link-arg=--icf=safe

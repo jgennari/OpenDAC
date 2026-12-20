@@ -85,7 +85,7 @@ impl Pcm {
         self.silence = 0;
         self.stalled = 0;
     }
-    #[cfg(feature = "live-flac")]
+    #[cfg(all(feature = "live-flac", not(feature = "audio-engine")))]
     pub fn enable_compressed(&mut self) {
         if self.compressed_data.is_none() {
             unsafe extern "C" {
@@ -114,6 +114,7 @@ impl Pcm {
         &mut self.data[..]
     }
 
+    #[cfg(not(feature = "audio-engine"))]
     pub fn publish(&mut self, src: &[u8]) {
         let cap = self.capacity();
         let at = (self.head + self.len) & (cap - 1);
@@ -123,7 +124,7 @@ impl Pcm {
         data[..src.len() - n].copy_from_slice(&src[n..]);
         self.len += src.len();
     }
-    #[cfg(feature = "live-flac")]
+    #[cfg(all(feature = "live-flac", not(feature = "audio-engine")))]
     pub fn produce(&mut self, max: usize, output: impl FnOnce(&mut [u8]) -> usize) -> usize {
         let cap = self.capacity();
         let tail = (self.head + self.len) & (cap - 1);
@@ -133,6 +134,7 @@ impl Pcm {
         n
     }
 
+    #[cfg(not(feature = "audio-engine"))]
     pub fn controls(&mut self, vol: u8, paused: bool) {
         self.gain.set(vol);
         if paused && !self.paused {
@@ -141,6 +143,7 @@ impl Pcm {
         }
         self.paused = paused;
     }
+    #[cfg(not(feature = "audio-engine"))]
     pub fn drain(&mut self) {
         self.len = 0;
         self.end = true;
@@ -176,7 +179,7 @@ impl Pcm {
         }
         [0; 2]
     }
-    #[cfg(feature = "live-flac")]
+    #[cfg(all(feature = "live-flac", not(feature = "audio-engine")))]
     pub fn service_refill(&mut self) -> Result<(), ()> {
         self.pump();
         if self.error == 0 { Ok(()) } else { Err(()) }

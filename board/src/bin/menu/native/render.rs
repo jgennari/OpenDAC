@@ -1,4 +1,4 @@
-//! Assemble validated Core B chunks into native-rate DMA blocks. Explicit
+//! Assemble validated PCM chunks into native-rate DMA blocks. Explicit
 //! silence keeps the serializer running across codec setup and teardown.
 #[cfg(not(feature = "live-native-full"))]
 use super::Throughput;
@@ -81,7 +81,7 @@ impl Render {
         #[cfg(not(feature = "live-native-full"))] throughput: &mut Throughput,
     ) -> Result<bool, u8> {
         #[cfg(feature = "live-native-full")]
-        client.poll_pcm(|pcm| self.reserve.push(pcm));
+        client.poll_pcm(|pcm| self.push_pcm(pcm));
         #[cfg(not(feature = "live-native-full"))]
         {
             let mut ready = false;
@@ -95,6 +95,15 @@ impl Render {
             });
             throughput.pcm_wait(ready, self.heard_pcm && !paused && !eof);
         }
+        self.service_pcm(eof, paused, volume)
+    }
+
+    #[cfg(feature = "live-native-full")]
+    pub(super) fn push_pcm(&mut self, pcm: &[[i32; 2]]) -> bool {
+        self.reserve.push(pcm)
+    }
+
+    pub(super) fn service_pcm(&mut self, eof: bool, paused: bool, volume: u8) -> Result<bool, u8> {
         if paused && !self.source_drained {
             self.buffered = false;
             self.heard_pcm = false;
@@ -111,7 +120,7 @@ impl Render {
         let target = i32::from(volume.min(100)) * 128 / 100;
         for (out, &frame) in self.staged[self.filled..].iter_mut().zip(pcm) {
             if target == 128 && self.gain == 128 {
-                // Core B has already left-justified each PCM24 sample.
+                // Sources have already left-justified their samples.
                 *out = frame.map(|sample| (sample >> 2) as u32);
             } else {
                 self.gain += (target - self.gain).signum();

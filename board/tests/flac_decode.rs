@@ -363,7 +363,13 @@ fn high_rate(rate: u32, depth: usize, samples: &[[i32; 2]], block: usize) -> Vec
         (u64::from(rate) << 44) | (1 << 41) | ((depth as u64 - 1) << 36) | samples.len() as u64;
     data[18..26].copy_from_slice(&config.to_be_bytes());
     for (number, chunk) in samples.chunks(block).enumerate() {
-        let code = if rate == 88200 { 1 } else { 11 };
+        let code = match rate {
+            44_100 => 9,
+            48_000 => 10,
+            88_200 => 1,
+            96_000 => 11,
+            _ => 0, // Use STREAMINFO to exercise invalid advertised rates.
+        };
         let mut frame = vec![0xff, 0xf8, 0x70 | code, 0x10, number as u8];
         frame.extend((chunk.len() as u16 - 1).to_be_bytes());
         frame.push(crc(&frame, 7, 128) as u8);
@@ -432,7 +438,7 @@ fn high_rate_short_frames_preserve_dc_and_reject_mismatched_headers() {
 
 #[test]
 fn native_rate_preserves_all_source_bits_and_frames() {
-    for rate in [88200, 96000] {
+    for rate in [44_100, 48_000, 88_200, 96_000] {
         for depth in [16, 24] {
             let limit = 1i32 << (depth - 1);
             let source: Vec<_> = (0..161)
