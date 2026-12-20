@@ -5,6 +5,11 @@ use echolab_board::{
     mp3::{Decoder, Invalid, Workspace},
 };
 
+#[cfg(feature = "live-native-full")]
+const FRAME_STEPS: usize = 12;
+#[cfg(not(feature = "live-native-full"))]
+const FRAME_STEPS: usize = 1;
+
 const _: () = assert!(size_of::<Workspace>() <= 37 * 1024 && align_of::<Workspace>() <= 32);
 
 #[inline(never)]
@@ -31,29 +36,55 @@ pub(super) fn fill(
         let mut last_usb = ticks();
         let playing = pcm.borrow().active;
         let size = file.byte_len() as u32;
-        decoder
-            .step(
-                work,
-                size,
-                |offset, dst| match volume
-                    .poll_file_cached(file, u64::from(offset), dst, fat)
-                    .map_err(|_| Invalid)?
-                {
-                    FileStep::Pending => Ok(0),
-                    FileStep::Read(n) => Ok(n),
-                },
-                if playing { 80 * 48 } else { u32::MAX },
-                || {
-                    let mut p = pcm.borrow_mut();
-                    p.pump();
-                    let now = ticks();
-                    if (last_usb.wrapping_sub(now) & 0xffffff) >= 300 * 48 {
-                        p.usb.progress();
-                        last_usb = now;
-                    }
-                },
-            )
-            .map_err(|_| ())?;
+        // Batch bounded FAT and byte-copy steps to avoid a full menu visit
+        // between small pieces of the same frame.
+        for _ in 0..FRAME_STEPS {
+            if !decoder.needs_frame() {
+                break;
+            }
+            let mut read = false;
+            decoder
+                .step(
+                    work,
+                    size,
+                    |offset, dst| {
+                        read = true;
+                        match volume
+                            .poll_file_cached(file, u64::from(offset), dst, fat)
+                            .map_err(|_| Invalid)?
+                        {
+                            FileStep::Pending => Ok(0),
+                            FileStep::Read(n) => Ok(n),
+                        }
+                    },
+                    if playing {
+                        if cfg!(feature = "live-native-full") {
+                            96 * 48
+                        } else {
+                            80 * 48
+                        }
+                    } else {
+                        u32::MAX
+                    },
+                    || {
+                        let mut p = pcm.borrow_mut();
+                        p.pump();
+                        let now = ticks();
+                        if (last_usb.wrapping_sub(now) & 0xffffff) >= 300 * 48 {
+                            p.usb.progress();
+                            last_usb = now;
+                        }
+                    },
+                )
+                .map_err(|_| ())?;
+            if FRAME_STEPS > 1 && read {
+                let mut p = pcm.borrow_mut();
+                p.service_refill()?;
+                if p.usb.control_pending() {
+                    return Ok(());
+                }
+            }
+        }
     }
     let mut p = pcm.borrow_mut();
     p.service_refill()?;
@@ -63,8 +94,13 @@ pub(super) fn fill(
     // Publish one decoded block without returning to the outer scheduler
     // for every sector-sized group. Keep each write under a FIFO deadline.
     let mut last_usb = ticks();
+    let slice = if cfg!(feature = "live-native-full") {
+        384
+    } else {
+        192
+    };
     for _ in 0..80 {
-        let n = p.produce(192, |dst| decoder.output(work, dst));
+        let n = p.produce(slice, |dst| decoder.output(work, dst));
         if n == 0 || decoder.needs_frame() || decoder.finished() {
             break;
         }

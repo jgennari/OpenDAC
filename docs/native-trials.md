@@ -33,3 +33,7 @@ With the two local recordings available, run the comparison from the repository 
 ```sh
 cargo test --locked -p echolab-board --features live-player --release --test native_source_replay -- --ignored --nocapture
 ```
+
+## MP3 regression on the full experimental build
+
+The compact build ran out of buffered PCM on the 192 kbps CRC fixture. The full native variant now batches up to twelve decoder input steps, checks for USB control work between reads, doubles the PCM publication slice from 192 to 384 and optimizes the synthesis kernel for speed. The linked ARM replay at a modeled 1,100 µs CMD17 delay produced all 144,000 frames at both 128 and 192 kbps. The FIFO checksums were `56028559` and `90406d5f` respectively. Both completed without a missed deadline, but the 192 kbps run reached just two FIFO words. This is a regression check, not a supported maximum bitrate. The full image left 688 bytes before the high proof page.

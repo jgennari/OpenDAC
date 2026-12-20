@@ -211,6 +211,16 @@ fn build_mp3() {
     if std::env::var("TARGET").as_deref() == Ok("thumbv7m-none-eabi") {
         decoder.flag_if_supported("-Oz");
     }
+    // The integrated native menu needs extra MP3 throughput while retaining
+    // the compact kernels used by the legacy player.
+    let mut synthesis = (std::env::var("TARGET").as_deref() == Ok("thumbv7m-none-eabi")
+        && std::env::var_os("CARGO_FEATURE_LIVE_NATIVE_FULL").is_some())
+    .then(|| {
+        let mut build = kernels.clone();
+        build.opt_level(3);
+        build
+    });
+
     let mut files = std::fs::read_dir(dir)
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -222,7 +232,11 @@ fn build_mp3() {
             continue;
         }
         let name = path.file_name().unwrap().to_str().unwrap();
-        if matches!(
+        if let Some(synthesis) = &mut synthesis
+            && name == "pvmp3_poly_phase_synthesis.cpp"
+        {
+            synthesis.file(path);
+        } else if matches!(
             name,
             "pvmp3_alias_reduction.cpp"
                 | "pvmp3_dct_16.cpp"
@@ -247,4 +261,7 @@ fn build_mp3() {
     }
     decoder.compile("nano_mp3");
     kernels.compile("nano_mp3_hot");
+    if let Some(synthesis) = synthesis {
+        synthesis.compile("nano_mp3_synthesis");
+    }
 }
