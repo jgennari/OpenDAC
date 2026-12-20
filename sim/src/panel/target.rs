@@ -1,4 +1,6 @@
 use super::*;
+use crate::live::Status;
+use echolab::live::{FLAG_AUDIO_AVAILABLE, FLAG_OLED_HEALTHY};
 
 const SELECTOR: [f32; 4] = [108., BUTTON_Y, 160., 34.];
 const MENU: [f32; 4] = [108., BUTTON_Y + 40., 252., 87.];
@@ -14,6 +16,7 @@ pub struct Target {
     pub live: bool,
     pub available: bool,
     pub open: bool,
+    pub status: Option<Status>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -88,14 +91,36 @@ impl Panel {
             (true, false) => ("USB disconnected", 0xa26327, 0xf6ebdc, 0x784514),
             (false, false) => ("Nano disconnected", 0x788492, 0xeaedf1, MUTED),
         };
-        let width = status
-            .chars()
-            .map(|ch| font.metrics(ch, 12.).advance_width)
-            .sum::<f32>()
-            + 33.;
-        c.desktop_shape(&rounded([280., HEADER_Y - 13., width, 26.], 13.), wash);
-        c.desktop_shape(&PathBuilder::from_circle(293., HEADER_Y, 3.5).unwrap(), dot);
-        c.label(font, status, (303., HEADER_Y + 4.), 12., text, false);
+        let mut x = 280.;
+        let mut pill = |label: &str, dot, wash, text| {
+            let width = label
+                .chars()
+                .map(|ch| font.metrics(ch, 12.).advance_width)
+                .sum::<f32>()
+                + 33.;
+            c.desktop_shape(&rounded([x, HEADER_Y - 13., width, 26.], 13.), wash);
+            c.desktop_shape(
+                &PathBuilder::from_circle(x + 13., HEADER_Y, 3.5).unwrap(),
+                dot,
+            );
+            c.label(font, label, (x + 23., HEADER_Y + 4.), 12., text, false);
+            x += width + 8.;
+        };
+        pill(status, dot, wash, text);
+        match target.status {
+            Some(Status::Connected(flags)) if target.available => {
+                for (flag, label) in [
+                    (FLAG_OLED_HEALTHY, "OLED unavailable"),
+                    (FLAG_AUDIO_AVAILABLE, "Audio unavailable"),
+                ] {
+                    if flags & flag == 0 {
+                        pill(label, 0xa26327, 0xf6ebdc, 0x784514);
+                    }
+                }
+            }
+            Some(Status::Message(message)) => pill(message, 0x788492, 0xeaedf1, MUTED),
+            _ => {}
+        }
 
         #[cfg(not(target_arch = "wasm32"))]
         if !target.live && !target.open {
@@ -196,6 +221,34 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn hardware_warnings_follow_usb_and_fit_before_loader_errors() {
+        let panel = Panel::new(1, Orientation::default());
+        let device = panel.draw_live(&Framebuffer::default(), 0, None, true, Loader::QueueFailed);
+        let draw = |flags| {
+            panel.draw_target(
+                device.clone(),
+                Target {
+                    live: true,
+                    available: true,
+                    open: false,
+                    status: Some(Status::Connected(flags)),
+                },
+            )
+        };
+        let healthy = draw(FLAG_AUDIO_AVAILABLE | FLAG_OLED_HEALTHY);
+        let both = draw(0);
+        let sample = |image: &Pixmap, x| image.pixel(x, HEADER_Y as u32 - 9);
+        assert_eq!(sample(&both, 320), sample(&healthy, 320));
+        for flag in [FLAG_AUDIO_AVAILABLE, FLAG_OLED_HEALTHY] {
+            let one = draw(flag);
+            assert_ne!(sample(&one, 460), sample(&healthy, 460));
+            assert_eq!(sample(&one, 620), sample(&healthy, 620));
+        }
+        assert_ne!(sample(&both, 620), sample(&healthy, 620));
+        assert_eq!(sample(&both, 710), sample(&healthy, 710));
     }
 
     #[test]

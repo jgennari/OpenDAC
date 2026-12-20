@@ -1,6 +1,6 @@
-use super::HardwareTest;
-use super::display::{INPUT_CAPACITY, INPUT_MAX_AGE, POLL_INTERVAL, READING, device_status};
+use super::display::{INPUT_CAPACITY, INPUT_MAX_AGE, POLL_INTERVAL, READING};
 use super::protocol::{DmaSnapshot, Health, Session, SizeReport, Transport, hardware_test};
+use super::{HardwareTest, Status};
 use echolab::live::{REPORT_LEN, Report};
 use echolab::ui::{Event, Framebuffer};
 use echolab_sim::live_identity::is_live_device;
@@ -16,7 +16,7 @@ const WAITING: &str = "Connect OpenDAC Live over USB";
 
 #[derive(Default)]
 pub(super) struct Snapshot {
-    pub(super) status: Option<&'static str>,
+    pub(super) status: Option<Status>,
     pub(super) input: Option<Arc<mpsc::SyncSender<Command>>>,
     pub(super) frame: Option<Framebuffer>,
 }
@@ -214,7 +214,7 @@ fn run(shared: Mailbox) {
         };
         if let Some(shared) = shared.upgrade() {
             *shared.lock().unwrap() = Snapshot {
-                status: Some(status),
+                status: Some(Status::Message(status)),
                 ..Snapshot::default()
             };
         }
@@ -311,9 +311,9 @@ fn connected(
                 }
             }
             if snapshot.input.is_some() {
-                snapshot.status = Some(device_status(flags));
+                snapshot.status = Some(Status::Connected(flags));
             } else if !has_frame {
-                snapshot.status = Some(READING);
+                snapshot.status = Some(Status::Message(READING));
             }
         }
         let next_poll = Instant::now() + POLL_INTERVAL;
@@ -424,7 +424,7 @@ mod tests {
             let shared = Arc::new(Mutex::new(Snapshot::default()));
             let device = LoaderTransport {
                 live: RefCell::new(Live {
-                    status: "",
+                    status: Status::Message(""),
                     shared: shared.clone(),
                     input: None,
                 }),

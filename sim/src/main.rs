@@ -40,7 +40,7 @@ trait LiveTransport {
     fn send(&mut self, event: Event);
     fn request_loader(&mut self) -> bool;
     fn poll(&mut self) -> Option<Framebuffer>;
-    fn status(&self) -> &str;
+    fn status(&self) -> live::Status;
     fn connected(&self) -> bool;
 }
 
@@ -54,7 +54,7 @@ impl LiveTransport for live::Live {
     fn poll(&mut self) -> Option<Framebuffer> {
         self.poll()
     }
-    fn status(&self) -> &str {
+    fn status(&self) -> live::Status {
         self.status()
     }
     fn connected(&self) -> bool {
@@ -65,7 +65,7 @@ impl LiveTransport for live::Live {
 struct LiveSession {
     transport: Box<dyn LiveTransport>,
     frame: Framebuffer,
-    status: String,
+    status: live::Status,
     connected: bool,
     loader: Loader,
     next_poll: Instant,
@@ -75,7 +75,7 @@ struct LiveSession {
 impl LiveSession {
     fn new(transport: Box<dyn LiveTransport>, now: Instant) -> Self {
         Self {
-            status: transport.status().to_owned(),
+            status: transport.status(),
             connected: transport.connected(),
             loader: Loader::Ready,
             transport,
@@ -96,7 +96,7 @@ impl LiveSession {
         self.connected = connected;
         let status = self.transport.status();
         if self.status != status {
-            self.status = status.to_owned();
+            self.status = status;
             changed = true;
         }
         if !connected {
@@ -221,11 +221,9 @@ impl Desktop {
     }
     fn redraw(&mut self) {
         self.image = None;
-        let live_status = self.input.live.as_ref().map(|live| live.status.as_str());
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let firmware_status = self.input.firmware.status();
-            let status = firmware_status.as_deref().or(live_status);
+            let status = self.input.firmware.status();
             let title = status.map_or_else(
                 || "OpenDAC".to_owned(),
                 |status| format!("OpenDAC — {status}"),
@@ -236,7 +234,10 @@ impl Desktop {
         }
         #[cfg(target_arch = "wasm32")]
         web_shell::show_status(
-            live_status,
+            self.input.live.as_ref().map(|live| match live.status {
+                live::Status::Message(message) => message,
+                live::Status::Connected(flags) => live::device_status(flags),
+            }),
             self.input.firmware.error(),
             self.input.firmware.active_index(),
         );
@@ -358,6 +359,10 @@ impl DesktopInput {
                 .as_ref()
                 .map_or(self.device_available, |live| live.connected),
             open: self.target_open,
+            status: self.live.as_ref().and_then(|live| {
+                (live.loader != Loader::Confirming && !cfg!(target_arch = "wasm32"))
+                    .then_some(live.status)
+            }),
         }
     }
 

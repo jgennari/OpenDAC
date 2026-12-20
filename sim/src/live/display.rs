@@ -1,4 +1,4 @@
-use echolab::live::{FLAG_AUDIO_AVAILABLE, FLAG_OLED_HEALTHY, FRAME_LEN, PAGE_LEN, Reply};
+use echolab::live::{FRAME_LEN, PAGE_LEN, Reply};
 use std::time::Duration;
 
 pub(super) const POLL_INTERVAL: Duration = Duration::from_millis(33);
@@ -9,7 +9,9 @@ pub(super) const INVALID_REPLY: &str = "OpenDAC Live sent an invalid USB reply";
 pub(super) const REPLY_ATTEMPTS: usize = 3;
 pub(super) const REPLY_DELAY: Duration = Duration::from_millis(2);
 
-pub(super) fn device_status(flags: u8) -> &'static str {
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn device_status(flags: u8) -> &'static str {
+    use echolab::live::{FLAG_AUDIO_AVAILABLE, FLAG_OLED_HEALTHY};
     match (
         flags & FLAG_OLED_HEALTHY != 0,
         flags & FLAG_AUDIO_AVAILABLE != 0,

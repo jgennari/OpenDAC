@@ -1,6 +1,7 @@
+use super::Status;
 use super::display::{
     FrameRead, INPUT_CAPACITY, INPUT_MAX_AGE, INVALID_REPLY, POLL_INTERVAL, READING,
-    REPLY_ATTEMPTS, REPLY_DELAY, device_status, input_ack, status_fields,
+    REPLY_ATTEMPTS, REPLY_DELAY, input_ack, status_fields,
 };
 use echolab::live::{
     Command, PAGE_COUNT, REPORT_LEN, Reply, Report, USB_PID, USB_USAGE, USB_USAGE_PAGE, USB_VID,
@@ -33,7 +34,7 @@ thread_local! {
 }
 
 struct Snapshot {
-    status: &'static str,
+    status: Status,
     active: bool,
     connected: bool,
     frame: Option<Framebuffer>,
@@ -42,7 +43,7 @@ struct Snapshot {
 
 impl Snapshot {
     fn stop(&mut self, status: &'static str) {
-        self.status = status;
+        self.status = Status::Message(status);
         self.active = false;
         self.connected = false;
         self.frame = None;
@@ -55,7 +56,7 @@ pub(crate) struct Live(Rc<RefCell<Snapshot>>);
 impl Live {
     fn with_status(status: &'static str) -> Self {
         Self(Rc::new(RefCell::new(Snapshot {
-            status,
+            status: Status::Message(status),
             active: false,
             connected: false,
             frame: None,
@@ -78,7 +79,7 @@ impl Live {
         self.0.borrow_mut().frame.take()
     }
 
-    pub(crate) fn status(&self) -> &str {
+    pub(crate) fn status(&self) -> Status {
         self.0.borrow().status
     }
 
@@ -160,7 +161,7 @@ async fn run(
     if property(&device, "opened").and_then(|value| value.as_bool()) != Some(false) {
         return Err("OpenDAC Live is already open");
     }
-    state.borrow_mut().status = "Opening OpenDAC Live…";
+    state.borrow_mut().status = Status::Message("Opening OpenDAC Live…");
     drop(state);
 
     let connection = Connection::new(hid, device, shared.clone())?;
@@ -172,7 +173,7 @@ async fn run(
         )
         .await?;
     if let Some(state) = active(shared) {
-        state.borrow_mut().status = READING;
+        state.borrow_mut().status = Status::Message(READING);
     }
     let mut session = Session {
         window,
@@ -293,7 +294,7 @@ impl Session<'_> {
                     state.connected = true;
                 }
                 if state.connected {
-                    state.status = device_status(flags);
+                    state.status = Status::Connected(flags);
                 }
             }
             drop(state);

@@ -81,7 +81,7 @@ To launch the native app directly into Live Device, run the following.
 cargo run --locked -p echolab-sim -- --live
 ```
 
-Connection details appear in the native window title or the browser's status area. Once connected, the panel mirrors the Nano's screen, including when no physical OLED is attached. Use the wheel, rocker and play button on the panel, or the corresponding keyboard controls above. **R** changes the panel orientation. Choose **Emulator** to return to local mode.
+Connection details and hardware warnings appear beside the native target selector or the browser's status area. Once connected, the panel mirrors the Nano's screen, including when no physical OLED is attached. Use the wheel, rocker and play button on the panel, or the corresponding keyboard controls above. **R** changes the panel orientation. Choose **Emulator** to return to local mode.
 
 In OpenDAC Live mode, inputs go to the Nano. Return to **Emulator** for local playback and music folder selection.
 
@@ -89,7 +89,7 @@ In OpenDAC Live mode, inputs go to the Nano. Return to **Emulator** for local pl
 
 With Live Device connected, click **Boot to Loader** and then **Confirm Loader**. Choose **Cancel** to keep using the Nano. This sends a reboot request over the current USB connection and leaves both firmware slots unchanged.
 
-The window title reports whether the Nano acknowledged the request. The mirror disconnects while Loader is active and reconnects when OpenDAC Live starts again. Before using a flashing tool, [verify Loader separately](../docs/usb-loader-return.md) even if the request timed out.
+The status beside the target selector reports whether the Nano acknowledged the request. The mirror disconnects while Loader is active and reconnects when OpenDAC Live starts again. Before using a flashing tool, [verify Loader separately](../docs/usb-loader-return.md) even if the request timed out.
 
 ### Standalone desktop USB commands
 

@@ -25,11 +25,11 @@ impl LiveTransport for Rc<RefCell<Device>> {
     fn poll(&mut self) -> Option<Framebuffer> {
         self.borrow_mut().frame.take()
     }
-    fn status(&self) -> &str {
+    fn status(&self) -> live::Status {
         if self.connected() {
-            "Connected"
+            live::Status::Connected(3)
         } else {
-            "Disconnected"
+            live::Status::Message("Disconnected")
         }
     }
     fn connected(&self) -> bool {
@@ -449,7 +449,7 @@ fn disconnect_clears_the_mirror_and_cancels_pending_input() {
     assert!(input.tick(now + LIVE_POLL_INTERVAL));
     let live = input.live.as_ref().unwrap();
     assert_eq!(live.frame, Framebuffer::default());
-    assert_eq!(live.status, "Disconnected");
+    assert_eq!(live.status, live::Status::Message("Disconnected"));
     assert!(input.pressed.is_none());
     key(&mut input, now, ArrowRight, ElementState::Pressed);
 

@@ -13,6 +13,8 @@ use std::sync::{Arc, Mutex, mpsc};
     target_arch = "wasm32"
 ))]
 mod display;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use display::device_status;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod protocol;
 #[cfg(target_arch = "wasm32")]
@@ -179,9 +181,15 @@ pub(crate) fn device_available() -> bool {
     false
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Status {
+    Message(&'static str),
+    Connected(u8),
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct Live {
-    status: &'static str,
+    status: Status,
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     shared: Arc<Mutex<worker::Snapshot>>,
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -194,18 +202,18 @@ impl Live {
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         {
             let mut live = Self {
-                status: "Looking for OpenDAC Live over USB…",
+                status: Status::Message("Looking for OpenDAC Live over USB…"),
                 shared: Arc::new(Mutex::new(worker::Snapshot::default())),
                 input: None,
             };
             if worker::start(Arc::downgrade(&live.shared)).is_err() {
-                live.status = "Could not start USB connection";
+                live.status = Status::Message("Could not start USB connection");
             }
             live
         }
         #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
         Self {
-            status: "OpenDAC Live is available on macOS, Windows, and Linux",
+            status: Status::Message("OpenDAC Live is available on macOS, Windows, and Linux"),
         }
     }
 
@@ -226,7 +234,7 @@ impl Live {
             && Arc::ptr_eq(input, current)
             && input.try_send(worker::Command::Loader).is_ok()
         {
-            self.status = "Requesting USB Loader…";
+            self.status = Status::Message("Requesting USB Loader…");
             self.input = None;
             snapshot.status = Some(self.status);
             snapshot.input = None;
@@ -247,7 +255,7 @@ impl Live {
         None
     }
 
-    pub(crate) fn status(&self) -> &str {
+    pub(crate) fn status(&self) -> Status {
         self.status
     }
 
@@ -271,7 +279,7 @@ mod tests {
     fn loader_request_only_queues_once_on_the_cached_connection() {
         let shared = Arc::new(Mutex::new(worker::Snapshot::default()));
         let mut live = Live {
-            status: "",
+            status: Status::Message(""),
             shared: shared.clone(),
             input: None,
         };
@@ -300,7 +308,7 @@ mod tests {
         assert!(live.request_loader());
         live.poll();
         assert!(!live.connected());
-        assert_eq!(live.status(), "Requesting USB Loader…");
+        assert_eq!(live.status(), Status::Message("Requesting USB Loader…"));
         assert!(!live.request_loader());
         assert!(matches!(receiver.try_recv(), Ok(worker::Command::Loader)));
         assert!(matches!(
