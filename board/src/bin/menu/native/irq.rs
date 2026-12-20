@@ -23,6 +23,7 @@ const MASK_TFR: u32 = 0x6000_0310;
 const MASK_ERR: u32 = 0x6000_0330;
 const CH: u32 = 1 << 5;
 const WE: u32 = CH << 8;
+const CLEANUP_US: u32 = 2_000;
 
 pub(super) struct Stream {
     pub producer: Producer<Mmio>,
@@ -47,7 +48,7 @@ impl Stream {
             at: 0,
             arms: 0,
             fault: 0,
-            limit: 1_920_000_000u32.div_ceil(rate.hz()) + 2_000,
+            limit: 1_920_000_000u32.div_ceil(rate.hz()) + CLEANUP_US,
             owned_irq: false,
         })
     }
@@ -116,18 +117,32 @@ impl Stream {
         if self.owned_irq {
             return Err(Error::Halt);
         }
-        if self.state != State::Aborting {
-            self.at = now_us();
+        let now = now_us();
+        match self.state {
+            State::Finishing => {
+                self.at = now;
+                self.state = State::Draining;
+            }
+            State::Draining | State::Aborting => {}
+            _ => {
+                self.at = now;
+                self.state = State::Aborting;
+            }
+        }
+        if self.state == State::Draining && now.wrapping_sub(self.at) >= self.limit {
+            self.at = now;
             self.state = State::Aborting;
         }
-        if unsafe { self.producer.halt() } {
+        // IRQ can no longer rearm. Leave TX and requests live so the
+        // finite arm can retire before forcing a suspended FIFO drain.
+        if unsafe { self.producer.halt(self.state == State::Draining) } {
             return if stack_guards_ok() && self.producer.guards_ok() {
                 Ok(true)
             } else {
                 Err(Error::Halt)
             };
         }
-        if now_us().wrapping_sub(self.at) >= 2_000 {
+        if self.state == State::Aborting && now_us().wrapping_sub(self.at) >= CLEANUP_US {
             return Err(Error::Halt);
         }
         Ok(false)

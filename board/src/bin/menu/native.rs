@@ -530,16 +530,6 @@ impl Player {
     }
 
     pub fn service(&mut self, stop: bool, paused: bool, volume: u8) {
-        if self.stats[0] == QUARANTINE {
-            if let Some(render) = self.render.as_mut() {
-                if render.state() == State::Fault {
-                    render.service_fault_silence();
-                } else {
-                    let _ = render.silence();
-                }
-            }
-            return;
-        }
         if !matches!(self.stats[0], OPENING | PLAYING | CLOSING) {
             return;
         }
@@ -815,6 +805,10 @@ impl Player {
     }
 
     fn quarantine(&mut self, error: u8) {
+        #[cfg(feature = "audio-engine-irq")]
+        if let Some(render) = self.render.as_mut() {
+            render.disarm();
+        }
         self.stats[9] = u32::from(error);
         self.stats[0] = QUARANTINE;
     }

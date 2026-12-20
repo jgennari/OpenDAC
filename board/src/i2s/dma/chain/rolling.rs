@@ -333,12 +333,13 @@ impl<R: Registers + 'static> Producer<R> {
     /// Keep IRQ delivery closed and satisfy isolation and lifetime conditions
     /// from [super::Chain::stop]. Call only after prefill was attempted.
     #[allow(unsafe_code)]
-    pub unsafe fn halt(&mut self) -> bool {
+    pub unsafe fn halt(&mut self, wait: bool) -> bool {
         let irq = unsafe { &mut *(*self.storage).irq.get() };
         // Attempt the exact rolling witness before generic stop can suspend.
         // A failing proof never gives foreground a bank credit.
         let terminal = self.shared().terminal(self.address, irq.attempted);
-        irq.controller.rolling_quiesce(terminal.end, terminal.words)
+        irq.controller
+            .rolling_quiesce(terminal.end, terminal.words, wait)
             && irq.controller.halt(Halt::LinkedMutedDrain)
     }
 
@@ -348,7 +349,8 @@ impl<R: Registers + 'static> Producer<R> {
     pub unsafe fn fault_zeros(&mut self) -> bool {
         let irq = unsafe { &mut *(*self.storage).irq.get() };
         let terminal = self.shared().terminal(self.address, irq.attempted);
-        irq.controller.rolling_quiesce(terminal.end, terminal.words)
+        irq.controller
+            .rolling_quiesce(terminal.end, terminal.words, false)
             && irq.controller.feed_fault_zeros()
     }
 

@@ -19,10 +19,13 @@ from unicorn.arm_const import (
 from live_dma_linked_verify import CTL, LINK, RAW_BLOCK
 from live_dma_trial_verify import BANK, CH5, CLR, CONFIG, DMAC1, DMACR, ENABLE, FIFO, INTSR, RAW_ERR, XFER
 from live_engine_play_verify import PlaybackBoard
-from live_engine_verify import EngineBoard, EngineSd, browse
+from live_engine_verify import ROUTE_GATES, SAVED_ROUTE, EngineBoard, EngineSd, browse
 from live_flac_verify import lfn_slot
-from live_native_verify import CAL_BIT, CAL_CLOCKS, CAL_RESET, HIGH, HIGH_SIZE, IDLE_CLOCKS, Cal, linked_mirror, status, synthesize
-from live_sd_verify import DTO, FAT_LBA, READ_SINGLE, RX_REQUEST, fixture
+from live_native_verify import (
+    CAL_BIT, CAL_CLOCKS, CAL_RESET, DIGITAL, GRF_INTER, HIGH, HIGH_SIZE, IDLE_CLOCKS,
+    INITIAL_GRF_INTER, Cal, linked_mirror, status, synthesize,
+)
+from live_sd_verify import DTO, FAT_LBA, READ_SINGLE, RX_REQUEST, fixture, wait_frame
 from live_verify import CURRENT, IMAGE, PAGE, PLAYER_PROFILE, TOP, check, load_image
 from live_wav_verify import BACK, PLAY
 
@@ -31,6 +34,8 @@ VECTOR = 22
 ISER, ICER, ISPR, ICPR, IABR = 0xE000E100, 0xE000E180, 0xE000E200, 0xE000E280, 0xE000E300
 MASK_TFR, MASK_ERR = DMAC1 + 0x310, DMAC1 + 0x330
 RAW_TFR = DMAC1 + 0x2C0
+CH_CFG = BANK + 0x40
+SUSPEND, FIFO_EMPTY = 1 << 8, 1 << 9
 RETURN = 0x0fff0000  # Hooked exception-return sentinel; no firmware executes here.
 FRAME = 480
 HZ = 48_000_000
@@ -97,6 +102,11 @@ class PacedSd(EngineSd):
         self.pending = deque()
         self.word_at = 0
 
+    def reset_transfer(self):
+        super().reset_transfer()
+        self.pending.clear()
+        self.word_at = 0
+
     def command(self, value):
         check(not self.pending, "new command before preceding SD payload")
         super().command(value)
@@ -155,7 +165,8 @@ class PacedCal(Cal):
 
 
 class IrqBoard(PlaybackBoard):
-    def __init__(self, image, mirror, path, name, fault, thread_bounds, split, cal_cpi, paced_sd):
+    def __init__(self, image, mirror, path, name, fault, thread_bounds, split, cal_cpi, paced_sd,
+                 stop_fifo_low=False):
         # Reuse the linked CAL, SD and GPIO-I²C models. Supply the whole FAT
         # image directly because 01 Here exceeds the small fixture geometry.
         super().__init__(image, mirror)
@@ -191,6 +202,10 @@ class IrqBoard(PlaybackBoard):
         self.cal_paced = False
         self.cycle = 0
         self.fault_mode = fault
+        self.stop_fifo_low = stop_fifo_low
+        self.stop_active_words = None
+        self.stop_suspended = False
+        self.stop_terminal = False
         self.stalls = 0
         self.stall_until = 0
         self.ever_underrun = False
@@ -379,7 +394,7 @@ class IrqBoard(PlaybackBoard):
         if self.terminal is not None and self.fifo <= 16 and self.demand_at is None:
             self.demand_at = self.cycle
         if (not self.regs.get(ENABLE) or not self.regs[DMACR] & 0x100 or self.fifo > 16
-                or self.regs[BANK + 0x40] & 0x100):
+                or self.regs[CH_CFG] & SUSPEND):
             return
         if self.terminal is not None:
             self.acceptance.append(self.cycle - self.terminal)
@@ -406,6 +421,8 @@ class IrqBoard(PlaybackBoard):
         self.regs[BANK] = self.offset
         self.regs[ENABLE] = 0
         self.regs[RAW_TFR] = CH5
+        if self.stop_active_words is not None:
+            self.stop_terminal = True
         self.terminal = self.cycle
         self.demand_at = self.cycle if self.fifo <= 16 else None
         self.words_announced += self.arm_words
@@ -421,6 +438,11 @@ class IrqBoard(PlaybackBoard):
             self.regs[ISER] |= value
         elif address == ICER:
             check(value == IRQ, "unrelated NVIC disable")
+            if self.stop_fifo_low and self.running and self.regs[ENABLE] & CH5:
+                check(self.regs[BANK + 0x10] == 0
+                      and not any(self.cpu.mem_read(self.offset, self.remaining * 4)),
+                      "shutdown disarmed an active arm containing source PCM")
+                self.stop_active_words = self.remaining
             self.regs[ISER] &= ~value
         elif address == ICPR:
             check(value == IRQ, "unrelated NVIC pending clear")
@@ -455,6 +477,11 @@ class IrqBoard(PlaybackBoard):
             if self.running:
                 self.cal_paced = True
             self.regs[XFER] = value
+        elif address == CH_CFG:
+            if (self.stop_active_words is not None and self.regs.get(ENABLE, 0) & CH5
+                    and value & SUSPEND):
+                self.stop_suspended = True
+            super().peripheral_write(address, value)
         elif address == CLR:
             self.queue.clear()
             super().peripheral_write(address, value)
@@ -507,10 +534,8 @@ class IrqBoard(PlaybackBoard):
                     self.rearm_sample = (self.cycle, value)
             elif address == INTSR:
                 value = self.underrun
-            elif address == BANK + 0x40 and value & 0x100:
-                # Natural completion is FIFO_EMPTY-low; simulated
-                # software suspend drains the DMAC's internal FIFO.
-                value |= 1 << 9
+            elif address == CH_CFG and value & SUSPEND and not self.stop_suspended:
+                value |= FIFO_EMPTY
         else:
             # The inherited polled fixture asserts PRIMASK only in its
             # Python callback. Keep exception delivery in pace_and_deliver.
@@ -523,7 +548,7 @@ class IrqBoard(PlaybackBoard):
         cpu.mem_write(address, struct.pack("<I", value))
 
 
-def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False):
+def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False, stop_fifo_low=False):
     name = "01 Here" if stop_frames else "PULSE"
     split = witness_split(elf)
     print(f"Linked DMACR branch outside IT at {split:#010x}", flush=True)
@@ -532,7 +557,7 @@ def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False):
         thread_bounds = tuple(symbols.get_symbol_by_name(name)[0]["st_value"] for name in
                               ("__engine_psp_floor", "__engine_psp_top"))
     board = IrqBoard(load_image(elf, profile=PLAYER_PROFILE), linked_mirror(elf),
-                     path, name, fault, thread_bounds, split, cal_cpi, paced_sd)
+                     path, name, fault, thread_bounds, split, cal_cpi, paced_sd, stop_fifo_low)
     live = browse(board, name.upper(), "FLAC")
     print(f"{name} selected via linked menu", flush=True)
     board.phase = "Play"
@@ -541,6 +566,7 @@ def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False):
 
     board.wait(lambda: board.running or board.phase == "cleanup", "TX startup", steps=2048, instructions=4096)
     print(f"TX started={board.running}; phase={board.phase}", flush=True)
+    sent_back = False
     for _ in range(96):
         target = board.cycle + 2_400_000
         board.wait(lambda: board.cycle >= target or board.phase == "cleanup", "paced playback", steps=2048, instructions=4096)
@@ -548,8 +574,15 @@ def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False):
         if result[0] in (4, 5, 6):
             break
         if stop_frames and result[2] >= stop_frames:
+            check(result[0] == 2 and board.running, "track reached Stop threshold outside playback")
+            sent_back = True
             live.input(BACK)
             for _ in range(16):
+                # USB transactions alone do not guarantee time for a DMA
+                # bank boundary, the silent tail and storage retirement.
+                target = board.cycle + HZ // 100
+                board.wait(lambda: not board.running or board.cycle >= target,
+                           "paced Stop", steps=2048, instructions=4096)
                 result = status(live)
                 if result[0] in (4, 5, 6):
                     break
@@ -558,6 +591,16 @@ def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False):
           f"IRQ MSP peak {board.irq_peak}/{PAGE} B, "
           f"PSP incl exception frame {board.psp_peak}/{board.thread_top - board.thread_bottom} B, "
           f"{board.stack.report()}", flush=True)
+    if stop_fifo_low:
+        # The device reported halt gate 3. Exercise an active silent arm
+        # whose FIFO_EMPTY stays low if software suspends it. Unsuspended
+        # DMA still progresses to its normal, FIFO_EMPTY-low terminal.
+        print(f"Stop: active words at disarm={board.stop_active_words}, "
+              f"suspended={board.stop_suspended}, natural terminal={board.stop_terminal}, "
+              f"CH_EN={board.regs.get(ENABLE, 0):#x}, "
+              f"CFG={board.regs.get(CH_CFG, 0):#x}, RAW_TFR={board.regs.get(RAW_TFR, 0):#x}",
+              flush=True)
+        check(board.stop_active_words, "Stop coverage missed the active silent arm")
     if fault != "irq-readback":
         check(0 < board.irq_peak < PAGE and
               0 < board.psp_peak < board.thread_top - board.thread_bottom,
@@ -585,16 +628,33 @@ def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False):
         return
     if result[4]:
         print(f"first terminal bus samples: {board.first_witness}", flush=True)
-    check(result[:2] == (4, board.rate) and result[4] == result[6] == result[12] == 0, str(result))
-    check(result[2] >= stop_frames if stop_frames else result[2] == board.total, "wrong source count")
+    check(result[:2] == (4, board.rate) and result[4] == result[6] == result[9] == result[12] == 0,
+          str(result))
+    if stop_fifo_low:
+        check(board.stop_terminal and not board.stop_suspended,
+              "Stop did not naturally retire the active silent arm")
+    check(result[3] == board.total and (sent_back and stop_frames <= result[2] < board.total
+          if stop_frames else result[2] == board.total), "wrong source count")
     check(not board.ever_underrun and board.stalls >= 4 and min(board.fifo_margins) > 0
           and min(board.rearm_fifo) >= 8 and max(board.rearm_latency) <= 25 * 48
           and max(board.demand_latency) <= 25 * 48,
           f"rollover timing: underrun={board.ever_underrun}, "
           f"minimum FIFO margin={min(board.fifo_margins, default=0)} cycles")
     check(board.releases == board.retires == 1 and closed and not board.regs[ENABLE] and not board.running
-          and tuple(board.regs[a] for a in CAL_CLOCKS) == IDLE_CLOCKS,
+          and tuple(board.regs[a] for a in CAL_CLOCKS) == IDLE_CLOCKS
+          and board.regs[GRF_INTER] == INITIAL_GRF_INTER,
           "cleanup leaked CAL, DMA delivery or clocks")
+    restored = {address: board.regs[address] for address in SAVED_ROUTE}
+    restored[ROUTE_GATES] &= 0xf
+    check(restored == SAVED_ROUTE and board.regs[DMACR] == 0x001f0000
+          and not board.fifo and not board.queue, f"TX route or FIFO not restored: {restored!r}")
+    if sent_back:
+        wait_frame(live, f"{name}.FLAC after Back",
+                   lambda frame: frame.library(name.upper()) and frame.text(2, 25, "FLAC"))
+    check(not board.sd.fifo and not board.sd.raw and not getattr(board.sd, "pending", ())
+          and not board.reset_writes, "cleanup left SD data pending or requested a reset")
+    check(live.exchange(0x15, 0x95, b"\xff") == DIGITAL and status(live) == result,
+          "cleanup left output busy or replaced the terminal report")
     sd = live.exchange(17, 0x91, b"\x01")
     msp, psp = struct.unpack_from("<2I", sd, 52)
     check(sd[:4] == b"SD01" and 0 < msp < PAGE and 0 < psp < board.thread_top - board.thread_bottom,
@@ -643,12 +703,16 @@ def main():
     parser.add_argument("--cal-cpi", type=int, choices=(2, 3), default=2,
                         help="modeled CAL cycles per Thumb halfword")
     parser.add_argument("--paced-sd", action="store_true", help="pace native SD payload at one-bit 24 MHz")
+    parser.add_argument("--stop-fifo-low", action="store_true",
+                        help="keep FIFO_EMPTY low if shutdown suspends the active silent arm")
     args = parser.parse_args()
+    if args.fault and args.stop_fifo_low:
+        parser.error("--stop-fifo-low requires the nominal playback path")
     print(f"ELF SHA-256 {sha256(args.elf.read_bytes()).hexdigest()}", flush=True)
     with TemporaryDirectory() as directory:
         path = args.here or synthesize(Path(directory), args.rate)
         replay(args.elf, path, stop_frames=args.stop_frames if args.here else 0, fault=args.fault,
-               cal_cpi=args.cal_cpi, paced_sd=args.paced_sd)
+               cal_cpi=args.cal_cpi, paced_sd=args.paced_sd, stop_fifo_low=args.stop_fifo_low)
 
 
 if __name__ == "__main__":

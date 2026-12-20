@@ -64,6 +64,8 @@ pub(super) struct Controller<'a, R> {
     clearing: bool,
     linked_tail_end: u32,
     linked_tail_words: u32,
+    #[cfg(feature = "audio-engine-irq")]
+    rolling_suspended: bool,
     fault_zeros: bool,
     halt_detail: HaltDetail,
 }
@@ -83,6 +85,8 @@ enum HaltDetail {
     Underrun = 9,
     Events = 10,
     DmaConfig = 11,
+    #[cfg(feature = "audio-engine-irq")]
+    Terminal = 12,
 }
 
 #[derive(Clone, Copy)]
@@ -128,6 +132,8 @@ impl<'a, R: Registers> Controller<'a, R> {
             clearing: false,
             linked_tail_end: 0,
             linked_tail_words: 0,
+            #[cfg(feature = "audio-engine-irq")]
+            rolling_suspended: false,
             fault_zeros: false,
             halt_detail: HaltDetail::None,
         })
@@ -259,16 +265,30 @@ impl<'a, R: Registers> Controller<'a, R> {
     }
 
     #[cfg(feature = "audio-engine-irq")]
-    pub(super) fn rolling_quiesce(&mut self, end: u32, words: u32) -> bool {
+    pub(super) fn rolling_quiesce(&mut self, end: u32, words: u32, wait: bool) -> bool {
         if !self.pending {
             return true;
         }
-        if self.io.read(CH_EN) & 0x3f == BIT {
-            return self.retire(Halt::LinkedMutedDrain);
+        if wait && !self.rolling_suspended && self.wait_for_natural_drain() {
+            return false;
+        }
+        let channels = self.io.read(CH_EN) & 0x3f;
+        if channels & !BIT != 0 {
+            return self.blocked(HaltDetail::Channel);
+        }
+        if self.rolling_suspended || channels == BIT {
+            // Once forced cleanup begins, a falling CH_EN cannot establish
+            // natural retirement. Keep checking the suspended FIFO instead.
+            self.rolling_suspended = true;
+            if !self.suspend_and_disable(channels == BIT, true, true) {
+                return false;
+            }
+            self.release();
+            return true;
         }
         // Natural EOF or starvation can leave an underrun after proof.
         // Never substitute the direct path's permissive RAW_TFR recovery.
-        self.rolling_retire(end, words, false) == Ok(true) || self.blocked(HaltDetail::DmaFifo)
+        self.rolling_retire(end, words, false) == Ok(true) || self.blocked(HaltDetail::Terminal)
     }
 
     #[cfg(feature = "audio-engine-irq")]
@@ -512,40 +532,38 @@ impl<'a, R: Registers> Controller<'a, R> {
                 && !enabled
                 && self.io.read(RAW_TFR) & BIT != 0
                 && self.io.read(RAW_ERR) & BIT == 0;
-            if !finished {
-                if enabled {
-                    self.linked_tail_end = 0;
-                    self.io.write(CFG, CONFIG | SUSPEND);
-                }
-                let config = self.io.read(CFG);
-                if enabled && config & SUSPEND == 0 {
-                    return self.blocked(HaltDetail::Suspend);
-                }
-                if config & FIFO_EMPTY == 0 {
-                    // During prefill the sink can stop requesting data before
-                    // TX starts. Let the serializer consume what is already
-                    // queued, with the DMA source suspended and no new rearm.
-                    if enabled
-                        && matches!(halt, Halt::MutedDrain | Halt::LinkedMutedDrain)
-                        && self.io.read(XFER) & 7 == 0
-                        && self.io.read(DMACR) & REQUEST != 0
-                    {
-                        // Wait for hardware progress on a later poll. If the
-                        // write failed, retry within the same abort deadline.
-                        let _ = self.start_tx();
-                    }
-                    return self.blocked(HaltDetail::DmaFifo);
-                }
-                if enabled {
-                    self.io.write(CH_EN, WE);
-                }
-                if self.io.read(CH_EN) & BIT != 0 {
-                    return self.blocked(HaltDetail::Channel);
-                }
+            if !finished
+                && !self.suspend_and_disable(enabled, enabled, !matches!(halt, Halt::Passive))
+            {
+                return false;
             }
             self.release();
         }
         true
+    }
+
+    fn suspend_and_disable(&mut self, enabled: bool, require_suspend: bool, muted: bool) -> bool {
+        if enabled {
+            self.linked_tail_end = 0;
+            self.io.write(CFG, CONFIG | SUSPEND);
+        }
+        let config = self.io.read(CFG);
+        if require_suspend && config & SUSPEND == 0 {
+            return self.blocked(HaltDetail::Suspend);
+        }
+        if config & FIFO_EMPTY == 0 {
+            // During isolated prefill, start TX to consume words already
+            // queued while the DMA source remains suspended.
+            if enabled && muted && self.io.read(XFER) & 7 == 0 && self.io.read(DMACR) & REQUEST != 0
+            {
+                let _ = self.start_tx();
+            }
+            return self.blocked(HaltDetail::DmaFifo);
+        }
+        if enabled {
+            self.io.write(CH_EN, WE);
+        }
+        self.io.read(CH_EN) & BIT == 0 || self.blocked(HaltDetail::Channel)
     }
 
     pub(super) fn feed_fault_zeros(&mut self) -> bool {

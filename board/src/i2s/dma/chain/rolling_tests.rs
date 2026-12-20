@@ -4,33 +4,45 @@ extern crate std;
 
 use super::*;
 use crate::i2s::dma::controller::{
-    BIT, CFG, CH_EN, CKR, CLEAR_TFR, CTL_H, FIFO_EMPTY, FIFOLR, LLP, MASK_TFR, RAW_BLOCK, RAW_TFR,
-    SAR, SUSPEND, TXCR,
+    BIT, CFG, CH_EN, CKR, CLEAR_TFR, CTL_H, DMACR, FIFO_EMPTY, FIFOLR, LLP, MASK_TFR, RAW_BLOCK,
+    RAW_TFR, REQUEST, SAR, SUSPEND, TXCR, XFER,
 };
-use core::{cell::RefCell, mem::MaybeUninit};
+use core::{
+    cell::{Cell, RefCell},
+    mem::MaybeUninit,
+};
 use std::{boxed::Box, collections::BTreeMap, rc::Rc};
 
 const BASE: u32 = 0x0301_0000;
 const PCM: Block = [[0x1234_0000, 0xfedc_0000]; BLOCK_FRAMES];
 
 #[derive(Clone, Default)]
-struct Mmio(Rc<RefCell<BTreeMap<u32, u32>>>);
+struct Mmio {
+    registers: Rc<RefCell<BTreeMap<u32, u32>>>,
+    stall_on_suspend: Rc<Cell<bool>>,
+}
 
 impl Mmio {
     fn set(&self, key: u32, value: u32) {
-        self.0.borrow_mut().insert(key, value);
+        self.registers.borrow_mut().insert(key, value);
     }
 }
 
 impl Registers for Mmio {
     fn read(&mut self, addr: u32) -> u32 {
-        self.0.borrow().get(&addr).copied().unwrap_or_default()
+        self.registers
+            .borrow()
+            .get(&addr)
+            .copied()
+            .unwrap_or_default()
     }
 
     fn write(&mut self, addr: u32, value: u32) {
         match addr {
             CH_EN => self.set(addr, value & BIT),
-            CFG if value & SUSPEND != 0 => self.set(addr, value | FIFO_EMPTY),
+            CFG if value & SUSPEND != 0 && !self.stall_on_suspend.get() => {
+                self.set(addr, value | FIFO_EMPTY);
+            }
             MASK_TFR..=0x6000_0330 => self.set(addr, value & BIT),
             CLEAR_TFR..=0x6000_0358 => self.set(RAW_TFR + addr - CLEAR_TFR, 0),
             0x4003_0020 => {
@@ -49,7 +61,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn start() -> Self {
+    fn prefill() -> Self {
         let mut storage = Box::new_uninit();
         let io = Mmio::default();
         io.set(TXCR, 0x401f);
@@ -59,13 +71,18 @@ impl Fixture {
                 .unwrap()
         };
         unsafe { producer.prefill().unwrap() };
-        io.set(FIFOLR, 16);
-        assert_eq!(unsafe { producer.start_when_ready() }, Ok(true));
         Self {
             _storage: storage,
             producer,
             io,
         }
+    }
+
+    fn start() -> Self {
+        let mut f = Self::prefill();
+        f.io.set(FIFOLR, 16);
+        assert_eq!(unsafe { f.producer.start_when_ready() }, Ok(true));
+        f
     }
 
     fn bank(&mut self) {
@@ -75,8 +92,13 @@ impl Fixture {
     }
 
     fn complete(&mut self, fifo: u32, word_adjustment: u32) -> bool {
+        self.complete_without_irq(fifo, word_adjustment);
+        unsafe { Storage::interrupt_at(self.producer.storage, BASE, || 0) }
+    }
+
+    fn complete_without_irq(&self, fifo: u32, word_adjustment: u32) {
         let s = self.producer.shared();
-        let current = unsafe { (*s.irq.get()).active };
+        let current = unsafe { (*s.irq.get()).attempted };
         let terminal = s.terminal(BASE, current);
         self.io.set(CH_EN, 0);
         self.io.set(LLP, 0);
@@ -86,7 +108,26 @@ impl Fixture {
         self.io.set(CTL_H, terminal.words - word_adjustment);
         self.io.set(RAW_BLOCK, BIT);
         self.io.set(RAW_TFR, BIT);
-        unsafe { Storage::interrupt_at(self.producer.storage, BASE, || 0) }
+    }
+
+    fn halt_clocked_tail(&mut self) {
+        self.io.stall_on_suspend.set(true);
+        let before = self.producer.snapshot();
+        assert!(!unsafe { self.producer.halt(true) });
+        assert_eq!(self.io.read(CFG) & SUSPEND, 0);
+        assert_eq!(self.io.read(CH_EN), BIT);
+        assert_eq!(self.io.read(DMACR) & REQUEST, REQUEST);
+        assert_eq!(self.io.read(XFER), 1);
+        self.complete_without_irq(16, 0);
+        assert_eq!(self.io.read(CFG) & FIFO_EMPTY, 0);
+        assert!(unsafe { self.producer.halt(true) });
+        let after = self.producer.snapshot();
+        assert_eq!(after.retired, before.retired);
+        assert_eq!(after.arms, before.arms);
+        assert_eq!(self.io.read(DMACR) & REQUEST, 0);
+        assert_eq!(self.io.read(XFER), 0);
+        assert_eq!(self.io.read(FIFOLR), 0);
+        assert_eq!(self.io.read(RAW_TFR), 0);
     }
 }
 
@@ -124,7 +165,7 @@ fn credits_rollover_in_order_and_keep_eof_tail_out_of_pcm_count() {
     assert!(!f.producer.snapshot().eof_drained);
     assert!(f.complete(16, 0));
     assert!(f.producer.snapshot().eof_drained);
-    assert!(unsafe { f.producer.halt() });
+    f.halt_clocked_tail();
 }
 
 #[test]
@@ -142,7 +183,7 @@ fn refuses_underrun_starvation_and_wrong_terminal_without_returning_credit() {
         assert_eq!(f.producer.snapshot().fault, expected);
         assert_eq!(f.producer.snapshot().retired, 0);
         assert_eq!(f.producer.refill(&PCM, false), 0);
-        assert_eq!(unsafe { f.producer.halt() }, adjustment == 0);
+        assert_eq!(unsafe { f.producer.halt(false) }, adjustment == 0);
     }
     let mut f = Fixture::start();
     f.bank();
@@ -153,6 +194,8 @@ fn refuses_underrun_starvation_and_wrong_terminal_without_returning_credit() {
     assert!(!f.complete(16, 0));
     assert_eq!(f.producer.snapshot().fault, Fault::Starved as u32);
     assert_eq!(f.producer.snapshot().retired, 1440);
+    assert!(unsafe { f.producer.halt(false) });
+    assert_eq!(f.producer.snapshot().fault, Fault::Starved as u32);
 }
 
 #[test]
@@ -181,6 +224,39 @@ fn stop_and_pause_exit_on_silence_and_halt_before_bank_reuse() {
     assert_eq!(f.producer.snapshot().retired, 2880);
     assert!(f.complete(16, 0));
     assert!(f.producer.snapshot().idle_retired);
-    assert!(unsafe { f.producer.halt() });
+    f.halt_clocked_tail();
     assert!(f.producer.guards_ok());
+}
+
+#[test]
+fn forced_cleanup_requires_verified_suspend_and_empty_fifo_after_channel_falls() {
+    let mut f = Fixture::start();
+    f.io.stall_on_suspend.set(true);
+    assert!(!unsafe { f.producer.halt(false) });
+    assert_ne!(f.io.read(CFG) & SUSPEND, 0);
+    // Even a perfect terminal image cannot replace the forced drain witness.
+    f.complete_without_irq(16, 0);
+    assert!(!unsafe { f.producer.halt(true) });
+    f.io.set(CFG, 0x840 | SUSPEND);
+    assert!(!unsafe { f.producer.halt(true) });
+    assert_eq!(f.io.read(DMACR) & REQUEST, REQUEST);
+    assert_eq!(f.io.read(XFER), 1);
+    f.io.set(CFG, 0x840 | SUSPEND | FIFO_EMPTY);
+    assert!(unsafe { f.producer.halt(false) });
+}
+
+#[test]
+fn prefill_abort_drains_with_requests_live_before_disabling() {
+    let mut f = Fixture::prefill();
+    f.io.stall_on_suspend.set(true);
+    assert_eq!(f.io.read(XFER), 0);
+    assert!(!unsafe { f.producer.halt(false) });
+    assert_eq!(f.io.read(CH_EN), BIT);
+    assert_eq!(f.io.read(CFG) & SUSPEND, SUSPEND);
+    assert_eq!(f.io.read(DMACR) & REQUEST, REQUEST);
+    assert_eq!(f.io.read(XFER), 1);
+    f.io.stall_on_suspend.set(false);
+    assert!(unsafe { f.producer.halt(false) });
+    assert_eq!(f.io.read(CH_EN) | f.io.read(DMACR) | f.io.read(XFER), 0);
+    assert_eq!(f.producer.snapshot().arms, 0);
 }

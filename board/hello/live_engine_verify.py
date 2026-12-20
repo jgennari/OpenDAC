@@ -25,7 +25,7 @@ from live_native_verify import (
     INITIAL_GRF_INTER, ROTATE, NativeBoard, linked_mirror, replay, status, stream_info, synthesize,
 )
 from live_sd_verify import (
-    BLKSIZ, BYTCNT, CMDARG, CMD_DONE, CTRL, DTO, PWREN, READ_SINGLE, RX_REQUEST, SD, WAV_LBA,
+    BLKSIZ, BYTCNT, CMDARG, CMD_DONE, CTRL, DTO, PWREN, READ_SINGLE, RESET, RX_REQUEST, SD, WAV_LBA,
     SdRegisters,
 )
 from live_sd_verify import open_sd_folders, wait_frame, wait_player_home
@@ -153,8 +153,15 @@ class EngineSd(SdRegisters):
         self.commands.append(value & 63)
         self.raw |= CMD_DONE | DTO | RX_REQUEST
 
+    def reset_transfer(self):
+        self.fifo.clear()
+        self.raw = 0
+
     def write(self, address, value):
         super().write(address, value)
+        if address == RESET and value == 0x00020002:
+            # Checked retirement cancels active CMD17 via CRU reset.
+            self.reset_transfer()
         if address == CTRL:
             # Back can reopen a library after native teardown. Accept a new
             # identification sequence only after a powered-down host reset.
