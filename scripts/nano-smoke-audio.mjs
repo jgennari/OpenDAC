@@ -201,21 +201,15 @@ function measure(capture, mark) {
     let heard = 0;
     const crossings = [0, 0];
     let expectedRendered = active[0][8];
-    let repeatedTimestamps = 0;
-    for (const [index, row] of active.entries()) {
+    let maxClockSkewFrames = 0;
+    for (const row of active) {
         const [frame, count, left, leftCrossings, right, rightCrossings, , , rendered] = row;
-        // Count actual samples in the worklet before postMessage. Chromium
-        // sometimes reports the previous quantum's currentFrame twice and
-        // catches up on the very next callback. Require both neighbors and
-        // uninterrupted sample counts before treating this as clock jitter.
+        // The worklet numbers each rendered sample before postMessage.
+        // Count dropped or duplicated samples independently of currentFrame,
+        // which can briefly repeat and catch up across several callbacks.
         missing += Math.abs(rendered - expectedRendered);
         expectedRendered = rendered + count;
-        if (index > 0 && frame === expectedFrame - count
-            && frame === active[index - 1][0] && active[index + 1]?.[0] === expectedFrame + count) {
-            repeatedTimestamps++;
-        } else {
-            missing += Math.abs(frame - expectedFrame);
-        }
+        maxClockSkewFrames = Math.max(maxClockSkewFrames, Math.abs(frame - expectedFrame));
         expectedFrame += count;
         if (left > audible && right > audible) {
             heard += count;
@@ -229,7 +223,8 @@ function measure(capture, mark) {
         crossings[1] += rightCrossings;
     }
     const begin = active[0][0] / rate;
-    const end = expectedFrame / rate;
+    const endFrame = active.at(-1)[0] + active.at(-1)[1];
+    const end = endFrame / rate;
     const scheduled = capture.queue.filter(([, start]) => start > begin && start < end);
     const longestZero = active.slice(1, -1)
         .reduce((longest, row) => Math.max(longest, row[6], row[7]), 0);
@@ -254,7 +249,8 @@ function measure(capture, mark) {
         maxZeroMs: longestZero * 1000 / rate,
         outputUnderruns: underruns,
         missingCaptureFrames: missing,
-        repeatedTimestamps,
+        maxClockSkewFrames,
+        clockDriftFrames: endFrame - expectedFrame,
         scheduledBuffers: scheduled.length,
         queueGaps,
         minReserveMs: Number.isFinite(minReserve) ? minReserve * 1000 : null,
@@ -354,6 +350,7 @@ export async function verifyAudio(page, fixtures, { home, waitFor, stableOled, r
                     assert.equal(metrics.outputUnderruns, 0, 'Audio destination underruns');
                     assert.ok(metrics.maxZeroMs <= 1, 'Sub-quantum audio destination dropout');
                     assert.equal(metrics.missingCaptureFrames, 0, 'Chrome capture discontinuity');
+                    assert.equal(metrics.clockDriftFrames, 0, 'Audio clock and rendered sample count diverged');
                     assert.equal(metrics.queueGaps, 0, 'Web Audio source queue underruns');
                     if (metrics.scheduledBuffers > 0) assert.ok(metrics.minReserveMs > 0, 'Audio source queue ran dry');
                 } else {
