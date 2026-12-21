@@ -36,9 +36,11 @@ The **Emulator** target waits for a binary. Click **Open firmware…**, press **
 
 ### Local release refresh
 
-Run `cargo build --locked --release -p echolab-sim` for a desktop release executable. On macOS, `./scripts/mac-app.sh` builds and ad-hoc signs the Finder app at `target/release/OpenDAC.app`. Add `--offline` to use cached Cargo dependencies. Quit and reopen a running app to pick up a refreshed build.
+Run `./scripts/build-dist.sh` from the repository root to refresh all local artifacts in `target/dist/`, including the Finder app at `target/dist/OpenDAC.app` on macOS and the web emulator with bundled player firmware. Add `--verify` for exhaustive firmware, browser and simulator checks. The fast default replaces `target/dist/` atomically and records the source commit, dirty state, timings and checksums in `target/dist/manifest.json`; see [AGENTS.md](../AGENTS.md) and the [build map](../docs/build-map.md#local-build-output).
 
-By default `./scripts/live-size.sh --player` refreshes the local desktop release after verifying the Virtual Nano firmware. Set `ECHOLAB_REFRESH_SIM=0` to skip the desktop build, as CI does. See the [build map](../docs/build-map.md) for the two firmware configurations. Virtual Nano still accepts supported historical firmware images through its file picker.
+`target/release/` remains Cargo's build directory. `cargo build --locked --release -p echolab-sim` builds a desktop release executable there, and `./scripts/mac-app.sh` builds and ad-hoc signs `target/release/OpenDAC.app`. Add `--offline` to use cached Cargo dependencies. Quit and reopen a running app to pick up a refreshed build. Do not copy files out of `target/release/` by hand; use `build-dist.sh` for the current bundle.
+
+By default `./scripts/live-size.sh --player` refreshes the local desktop release after verifying the Virtual Nano firmware. Set `ECHOLAB_REFRESH_SIM=0` to skip the desktop build, as CI does; `--player-build` builds the linked ELF without the verification replays. See the [build map](../docs/build-map.md) for the two firmware configurations. Virtual Nano still accepts supported historical firmware images through its file picker.
 
 ## Controls
 

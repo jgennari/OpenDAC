@@ -11,6 +11,26 @@ The hardware default selects the bench build layout. Physical deployment and rel
 
 The other release executables are OpenDAC's macOS ARM64, Windows x86-64 and Linux x86-64 desktop emulators and its browser WebAssembly build. Development check runs retain desktop packages and the static web artifact for 14 days. A stable tag runs the same checks and produces versioned archives. The release workflow stages the site from the checked artifacts, tests the assembled site, checks archive hashes and tag identity, then publishes and verifies production on Cloudflare. [Checks](../.github/workflows/check.yml) · [Release procedure](releases.md)
 
+## Local build output
+
+Run `./scripts/build-dist.sh` from the repository root to build every local artifact into one fresh directory. It stages the result and replaces `target/dist/` atomically only after the requested steps succeed:
+
+```text
+target/dist/
+  OpenDAC.app (macOS), OpenDAC (Linux), or OpenDAC.exe (Windows)
+  firmware/
+    player.bin
+    opendac-native.elf
+    opendac-native.candidate   # only when private local reference inputs exist
+  web/
+  archives/
+  manifest.json
+```
+
+The default build is fast and records `verification.status = "not-run"`. Run `./scripts/build-dist.sh --verify` to add the exhaustive Virtual Nano replays, hardware memory/output/IRQ replays, simulator clippy and release tests, and browser/nano smoke tests. `manifest.json` records the source commit, dirty state, version, host, build duration, step timings, checksums and verification status. Local builds default to version `v0.0.0`; `--version vMAJOR.MINOR.PATCH` overrides it for release reproduction.
+
+`web/` is staged with `scripts/stage-release.py` so it includes the freshly packaged player firmware and stable `firmware/player.bin` matches the archive member and `web/firmware/player.bin`. Hardware outputs are private bench files and are never part of the web or public archive outputs. Windows and Linux simulator archives are still produced by CI on their own hosts. See [AGENTS.md](../AGENTS.md) for the routine build and verification expectations.
+
 ## v0.2.3 cleanup
 
 The previous workflow linked 31 distinct Thumb configurations. Only one supplied public firmware. The two supplied v0.2.2 main job logs showed link overflows in the unpublished 32 KiB gain build (228 bytes) and 16 KiB legacy rocker build (288 bytes). Both called the shared display renderer, so Library growth reached these images even though they never opened the Library. The older workflow also compiled a second default Live menu ELF, repeated host builds and refreshed the desktop emulator in firmware jobs that did not ship it.

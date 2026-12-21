@@ -1,6 +1,7 @@
 """Check tagged archive names and compatibility with older player archives."""
 
 from hashlib import sha256
+import json
 from pathlib import Path
 import runpy
 import tarfile
@@ -116,3 +117,52 @@ class ReleasePackagingTest(unittest.TestCase):
                 else:
                     with ZipFile(archive) as bundle:
                         self.assertEqual(bundle.read(f"{stem}/{stem}.exe"), fixture.read_bytes())
+
+    def test_local_dist_manifest(self):
+        manifest_module = runpy.run_path(str(SCRIPTS / "dist_manifest.py"))
+        tree = self.root / "bundle"
+        (tree / "firmware").mkdir(parents=True)
+        (tree / "firmware/player.bin").write_bytes(RX)
+        (tree / "web/pkg").mkdir(parents=True)
+        (tree / "web/pkg/app.wasm").write_bytes(b"wasm fixture")
+        steps = self.root / "steps.tsv"
+        steps.write_text(
+            "web\tpassed\t2.5\n"
+            "hardware-candidate\tskipped\t0\tlocal reference files unavailable\n"
+        )
+        checks = self.root / "checks.tsv"
+        checks.write_text("hardware-memory\tpassed\t4\n")
+
+        manifest = manifest_module["write_manifest"](
+            tree,
+            version="v0.0.0",
+            commit=COMMIT,
+            dirty=True,
+            started=1_700_000_000.0,
+            finished=1_700_000_012.5,
+            steps_file=steps,
+            checks_file=checks,
+            verification_status="passed",
+        )
+        disk = json.loads((tree / "manifest.json").read_text())
+        self.assertEqual(disk, manifest)
+        self.assertEqual(disk["schema"], 1)
+        self.assertEqual(disk["version"], "v0.0.0")
+        self.assertEqual(disk["commit"], COMMIT)
+        self.assertTrue(disk["dirty"])
+        self.assertEqual(disk["duration_seconds"], 12.5)
+        self.assertEqual(disk["verification"], {
+            "status": "passed",
+            "checks": [{"name": "hardware-memory", "status": "passed", "duration_seconds": 4.0}],
+        })
+        self.assertEqual(disk["steps"], [
+            {"name": "web", "status": "passed", "duration_seconds": 2.5},
+            {"name": "hardware-candidate", "status": "skipped", "duration_seconds": 0.0,
+             "note": "local reference files unavailable"},
+        ])
+        self.assertEqual(disk["artifacts"], [
+            {"path": "firmware/player.bin", "bytes": len(RX),
+             "sha256": sha256(RX).hexdigest()},
+            {"path": "web/pkg/app.wasm", "bytes": len(b"wasm fixture"),
+             "sha256": sha256(b"wasm fixture").hexdigest()},
+        ])

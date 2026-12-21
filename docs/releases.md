@@ -43,6 +43,17 @@ An emulator pass does not establish hardware compatibility, flash safety, or rec
 
 Run from the repository root with Rust 1.96.0 and Python 3.12. Linux also needs the system packages above. These commands build into `target/` and require no device.
 
+For a complete local bundle, use the single entry point:
+
+```sh
+./scripts/build-dist.sh           # fast artifact build
+./scripts/build-dist.sh --verify  # add exhaustive firmware, browser and simulator verification
+```
+
+It stages all local artifacts and atomically replaces `target/dist/` with the stable host app/binary, `firmware/player.bin`, `firmware/opendac-native.elf` (and `.candidate` when private reference inputs exist), `web/` with the freshly bundled player, `archives/` and `manifest.json`. Local builds use version `v0.0.0` with the commit recorded in the manifest; pass `--version vMAJOR.MINOR.PATCH` to reproduce a release version. Windows and Linux simulator archives still come from their own CI runners. See [AGENTS.md](../AGENTS.md) and the [build map](build-map.md#local-build-output).
+
+The individual packagers remain available when rebuilding one artifact:
+
 ```sh
 python3 scripts/package-simulator.py v0.1.0
 rustup target add thumbv7m-none-eabi
@@ -53,7 +64,7 @@ CARGO_TARGET_DIR=target/live-player-verify PYTHON=target/release-venv/bin/python
 target/release-venv/bin/python -B scripts/package-player.py v0.1.0
 ```
 
-On Windows, run the emulator command with `python`. The firmware emulator and packager use a POSIX shell. The player packager reads the ELF under `target/live-player-verify/` and writes the archive to `target/dist/`. Pass `vMAJOR.MINOR.PATCH` for the artifact version. Compare each archive with the checksum from the same build.
+On Windows, run the emulator command with `python`. The firmware emulator and packager use a POSIX shell. The player packager reads the ELF under `target/live-player-verify/` and writes the archive to `target/dist/`. Pass `vMAJOR.MINOR.PATCH` for the artifact version. Compare each archive with the checksum from the same build. Direct packagers can leave older files in `target/dist/`; `scripts/build-dist.sh` replaces the whole directory cleanly.
 
 ## Static web build and BrowserQA
 
