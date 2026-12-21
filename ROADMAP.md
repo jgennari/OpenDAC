@@ -15,7 +15,7 @@ Track the [migration and verification evidence](docs/cleanup.md). Preserve playb
 - [x] Centralize [player memory limits](docs/firmware/player-layout.md) and preserve compatibility with saved images.
 - [x] Rename [firmware interfaces](docs/firmware/player-build.md) and retire obsolete build profiles.
 - [x] Migrate [OpenDAC build names](docs/development/build-identity.md) and add a [regression check](docs/development/cleanup-guard.md).
-- [ ] Verify host, firmware, desktop and browser behavior on the integrated commit.
+- [x] Verify [host, firmware, desktop and browser behavior](docs/cleanup.md#verified-distribution) on the integrated commit.
 
 ## Next hardware check
 
