@@ -21,7 +21,7 @@ For both pad samples, bit 0 is GPIO1.4 and bit 1 is GPIO2.2. The two reads are s
 
 ## Implementation
 
-The [Thumb code](../../board/research/usb_capture.S) redirects M0+4174 and +419c through the original callees without extending the stack. It shortens three resident diagnostic strings at +22df8, +22ec8 and +22f24 to empty strings and reuses their storage. M10's string index 2 pointer at slot offset 0x549dc now addresses the resident 20-byte UTF-16LE descriptor. The capture adds no SD writes or custom USB requests.
+The [Thumb code](research/usb_capture.S) redirects M0+4174 and +419c through the original callees without extending the stack. It shortens three resident diagnostic strings at +22df8, +22ec8 and +22f24 to empty strings and reuses their storage. M10's string index 2 pointer at slot offset 0x549dc now addresses the resident 20-byte UTF-16LE descriptor. The capture adds no SD writes or custom USB requests.
 
 Offline checks replay both local loader copies, run the stock M10 product selection through its copy call for five request lengths, and compare 32 startup runs against the uninstrumented call sequence. The error injection changes the first simulated transfer return, leaving the simulated register contents unchanged. These checks cover selected paths only.
 
@@ -38,7 +38,7 @@ If the same 225 MHz cache applied at M0+19238(80), the delay loop would run 6,00
 
 ## DAC readback and USB teardown probe
 
-The second builder (historical script, removed in v0.3.0) starts from the same unmodified slot. Its [Thumb code](../../board/research/usb_readback.S) reuses the three diagnostic string regions above and shortens the SafePoweroff diagnostic message at M0+233b0. It leaves the setting and its logic alone. This build replaces the ET fields. Decode the raw string with the reader (historical script, removed in v0.3.0) because the product name contains private-use characters.
+The second builder (historical script, removed in v0.3.0) starts from the same unmodified slot. Its [Thumb code](research/usb_readback.S) reuses the three diagnostic string regions above and shortens the SafePoweroff diagnostic message at M0+233b0. It leaves the setting and its logic alone. This build replaces the ET fields. Decode the raw string with the reader (historical script, removed in v0.3.0) because the product name contains private-use characters.
 
 ```sh
   "$(cat target/usb/backup-path)/slot-0.bin"
@@ -68,7 +68,7 @@ The last teardown byte was 00 in both boots. Both pads sampled low at all four p
 
 ## First falling latch writes
 
-The shutdown builder (historical script, removed in v0.3.0) verifies the installed 1.6.0 backup, then builds a separate candidate. It reuses the three original log strings and the recording sensitivity, safe power-off and bitrate messages. The [probe](../../board/research/usb_shutdown.S) arms at the first M0+419c. Its replacement for M0+8fde performs the original store, compares old and new latch words and records the first 1-to-0 change for GPIO1.4 and GPIO2.2 separately. Repeated requests for an already low latch are ignored. The common GPIO path gains instructions, with 16 additional stack bytes on matching falls. Two sequential pad reads follow the store. There is no extra DAC traffic.
+The shutdown builder (historical script, removed in v0.3.0) verifies the installed 1.6.0 backup, then builds a separate candidate. It reuses the three original log strings and the recording sensitivity, safe power-off and bitrate messages. The [probe](research/usb_shutdown.S) arms at the first M0+419c. Its replacement for M0+8fde performs the original store, compares old and new latch words and records the first 1-to-0 change for GPIO1.4 and GPIO2.2 separately. Repeated requests for an already low latch are ignored. The common GPIO path gains instructions, with 16 additional stack bytes on matching falls. Two sequential pad reads follow the store. There is no extra DAC traffic.
 
 ```sh
   "$(cat target/usb/backup-path)/slot-0.bin"
@@ -99,7 +99,7 @@ The timing builder (historical script, removed in v0.3.0) creates two stock-deri
   "$(cat target/usb/backup-path)/slot-0.bin"
 ```
 
-The [shims](../../board/research/usb_timing.S) enable the Cortex-M3 DWT cycle counter before the mask write and take the starting count on return from M0+3e6c (020000=10). They leave SysTick alone. They sample before the tail request for 020000=40, after the M33+2fd4 GPIO2.2 low call, and after the M0+19b0c GPIO1.4 low call. After the first GPIO1.4 sample the probe restores DWT_CTRL and DEMCR. It never resets the count. The two GPIO observations are call returns, without an independent check of pad or rail voltage. The baseline includes instrumentation and any interrupt overhead. The time conversion assumes the core ran at the cached MHz throughout, with no clock stoppage. The cache is checked at both ends. The probe subtracts counts modulo 2³² and rejects elapsed counts of 2²⁴ or more at finish, changes in whole MHz and stock write errors. A full 2³²-cycle interval would be ambiguous. The pre-40 time field uses 64-cycle bins and is omitted if the first GPIO timestamp cannot rule out truncation.
+The [shims](research/usb_timing.S) enable the Cortex-M3 DWT cycle counter before the mask write and take the starting count on return from M0+3e6c (020000=10). They leave SysTick alone. They sample before the tail request for 020000=40, after the M33+2fd4 GPIO2.2 low call, and after the M0+19b0c GPIO1.4 low call. After the first GPIO1.4 sample the probe restores DWT_CTRL and DEMCR. It never resets the count. The two GPIO observations are call returns, without an independent check of pad or rail voltage. The baseline includes instrumentation and any interrupt overhead. The time conversion assumes the core ran at the cached MHz throughout, with no clock stoppage. The cache is checked at both ends. The probe subtracts counts modulo 2³² and rejects elapsed counts of 2²⁴ or more at finish, changes in whole MHz and stock write errors. A full 2³²-cycle interval would be ambiguous. The pre-40 time field uses 64-cycle bins and is omitted if the first GPIO timestamp cannot rule out truncation.
 
 P samples once after unmasking and before the power request, then after the stock F0000 write and before the 40 request. Both selector and receive returns must succeed. A clear bit followed by a set bit is evidence of a fresh event during that interval. A clear second sample cannot exclude a later event. This run changes bus timing and may consume pending status. Neither run measures a full power-button shutdown.
 

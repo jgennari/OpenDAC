@@ -70,7 +70,7 @@ under device timing.
 
 ## Cortex-M3 memory and library capacity (5C)
 
-These are compiler layouts from the [Thumb link probe](../../board/examples/phase5_budget.rs)
+These are compiler layouts from the [historical Thumb link probe](https://github.com/jgennari/OpenDAC/blob/6115dc2a2f8d97db8aa4e430ebb67b31b5df0479/board/examples/phase5_budget.rs)
 with Rust 1.96.0. The probe reports object sizes through ELF symbols. It does
 not measure stack high-water marks or a complete linked standalone image.
 
@@ -256,4 +256,4 @@ build.
 
 ## Historical fixture generation
 
-**Removed in v0.3.0.** The Python fixture generator that made the Phase 5 budget WAV/FLAC/MP3 files is no longer in the tree. The size tables and measurements above remain as historical evidence. The Rust host probes and codec models are still exercised by `cargo test --offline --locked --workspace`; use the [current build map](../build-map.md) for active artifacts.
+**Removed in v0.3.0.** The Python fixture generator that made the Phase 5 budget WAV/FLAC/MP3 files is no longer in the tree. The size tables and measurements above remain as historical evidence. The [historical benchmark source](https://github.com/jgennari/OpenDAC/blob/6115dc2a2f8d97db8aa4e430ebb67b31b5df0479/board/examples/phase5_budget.rs) retains the standalone Symphonia comparison. The [current board WAV benchmark](../cleanup-research.md#host-checks) takes a local fixture. See the [build map](../build-map.md) for active firmware artifacts.

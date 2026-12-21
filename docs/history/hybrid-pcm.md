@@ -33,7 +33,7 @@ each equal to `round(127 × sin(2π × (i mod 32) / 32)) << 17`. The signed
 8-bit table fits inside the retired conversion code. The words have peak
 magnitude `0x00FE0000`, about −42.2 dBFS on the signed 32-bit scale.
 A 32-frame period corresponds to 1,500 Hz at 48 kHz and 1,378.125 Hz at
-44.1 kHz. The prototype uses the stock stream's sample rate. [Thumb overlay](../../board/research/hybrid_pcm.S)
+44.1 kHz. The prototype uses the stock stream's sample rate. [Thumb overlay](research/hybrid_pcm.S)
 
 ### Phase continuity
 

@@ -55,7 +55,7 @@ The volume shares one 512-byte sector cache across directory slots, file data an
 
 ```sh
 cargo test --offline --locked -p echolab-board --lib fat::
-cargo test --offline --locked --release -p echolab-board --test fat_phase5 -- --nocapture --test-threads=1
+cargo test --offline --locked --release -p echolab-board --test fat_library -- --nocapture --test-threads=1
 cargo check --offline --locked -p echolab-board --lib --target thumbv7m-none-eabi
 cargo clippy --offline --locked -p echolab-board --lib --tests -- -D warnings
 cargo clippy --offline --locked -p echolab-board --lib --target thumbv7m-none-eabi -- -D warnings
@@ -65,7 +65,7 @@ The generated sectors exercise both mount layouts, active FAT selection, directo
 
 ## Synthetic performance
 
-The optimized host test in [board/tests/fat_phase5.rs](../../board/tests/fat_phase5.rs) generates sparse FAT32 sectors in memory. The selected 8 MiB WAV spans 16,384 one-sector clusters and the FAT links jump across sectors. The large directory contains 4,096 entries across 256 nonadjacent clusters. The table reports one single-threaded run. Read counts are deterministic for this fixture. Timings include synthetic sector generation and test assertions and vary by host.
+The optimized host test in [board/tests/fat_library.rs](../../board/tests/fat_library.rs) generates sparse FAT32 sectors in memory. The selected 8 MiB WAV spans 16,384 one-sector clusters and the FAT links jump across sectors. The large directory contains 4,096 entries across 256 nonadjacent clusters. The table reports one single-threaded run. Read counts are deterministic for this fixture. Timings include synthetic sector generation and test assertions and vary by host.
 
 | Operation | 16 entries | 4,096 entries |
 |---|---:|---:|

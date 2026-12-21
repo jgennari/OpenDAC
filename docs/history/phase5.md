@@ -120,7 +120,7 @@ The standalone UI and simulator open silently to Music, with Folders highlighted
 
 - `cargo test --workspace --offline --locked` passed in the merged workspace with 401 tests and 2 ignored hardware round-trip tests. The headless OLED smoke command also produced a 128 × 32 PNG. Host coverage includes the headless Music flow, playback with modeled output, controls and cursor restoration, bounded tag parsing, FAT cycles, and card replacement.
 - Formatting, strict workspace Clippy with all targets and all profiles in `scripts/lint-board.sh` passed after integration. The fixed-size queue snapshot has a local exception for `large_enum_variant` because the board has no heap.
-- The optimized 4,096-entry fragmented FAT fixture made its first entry available after 2 sector reads and completed after 768. Opening the selected WAV by its entry reached the first PCM in 2 additional reads, compared with 16,642 for the eager diagnostic path on the same large fixture. These are synthetic host measurements. [Fixture and tests](../../board/tests/fat_phase5.rs)
+- The optimized 4,096-entry fragmented FAT fixture made its first entry available after 2 sector reads and completed after 768. Opening the selected WAV by its entry reached the first PCM in 2 additional reads, compared with 16,642 for the eager diagnostic path on the same large fixture. These are synthetic host measurements. [Fixture and tests](../../board/tests/fat_library.rs)
 - Both embedded libraries compiled for `thumbv7m-none-eabi` with Rust 1.96.0. The size-optimized Thumb images below linked with LTO. The spans include alignment padding and exclude non-loadable ELF metadata.
 
 | Diagnostic build | Loaded span | Remaining image space |
