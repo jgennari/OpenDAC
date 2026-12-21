@@ -168,7 +168,7 @@ trap 'rm -rf -- "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 # Only the bench code and its fixtures are needed. All writes go to this
 # private checkout or the new receipt, even when reading main's saved data.
-pinned_git archive --output="$work/source.tar" "$pin" board/hello board/image scripts
+pinned_git archive --output="$work/source.tar" "$pin" board/hello board/image board/tests/fixtures scripts
 tar -xf "$work/source.tar" -C "$work"
 rm "$work/source.tar"
 cd "$work"
