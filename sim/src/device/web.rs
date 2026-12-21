@@ -3,12 +3,12 @@ use super::display::{
     FrameRead, INPUT_CAPACITY, INPUT_MAX_AGE, INVALID_REPLY, POLL_INTERVAL, READING,
     REPLY_ATTEMPTS, REPLY_DELAY, input_ack, status_fields,
 };
-use echolab::live::{
+use echolab::device_protocol::{
     Command, PAGE_COUNT, REPORT_LEN, Reply, Report, USB_PID, USB_USAGE, USB_USAGE_PAGE, USB_VID,
     framebuffer, reply, request,
 };
 use echolab::ui::{Event, Framebuffer};
-use echolab_sim::live_identity::is_live_product;
+use echolab_sim::device_identity::is_control_product;
 use js_sys::{Array, DataView, Function, Object, Promise, Reflect, Uint8Array};
 use std::{
     cell::{Cell, RefCell},
@@ -21,9 +21,9 @@ use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_time::Instant;
 
 const UNAVAILABLE: &str = "WebHID is unavailable in this browser context";
-const DISCONNECTED: &str = "OpenDAC Live disconnected · Connect again to resume";
-const WRONG_DEVICE: &str = "Selected device is not OpenDAC Live";
-const CHOOSER_FAILED: &str = "Could not request OpenDAC Live access · Check browser permissions";
+const DISCONNECTED: &str = "OpenDAC Nano disconnected · Connect again to resume";
+const WRONG_DEVICE: &str = "Selected device is not an OpenDAC Nano";
+const CHOOSER_FAILED: &str = "Could not request OpenDAC Nano access · Check browser permissions";
 
 type Mailbox = Weak<RefCell<Snapshot>>;
 type Result<T> = std::result::Result<T, &'static str>;
@@ -51,9 +51,9 @@ impl Snapshot {
     }
 }
 
-pub(crate) struct Live(Rc<RefCell<Snapshot>>);
+pub(crate) struct Device(Rc<RefCell<Snapshot>>);
 
-impl Live {
+impl Device {
     fn with_status(status: &'static str) -> Self {
         Self(Rc::new(RefCell::new(Snapshot {
             status: Status::Message(status),
@@ -99,9 +99,9 @@ fn browser_hid() -> Option<(web_sys::Window, JsValue)> {
     Some((window, hid))
 }
 
-pub(crate) fn connect_web() -> Live {
+pub(crate) fn connect_web() -> Device {
     let Some((window, hid)) = browser_hid() else {
-        return Live::with_status(UNAVAILABLE);
+        return Device::with_status(UNAVAILABLE);
     };
 
     let filters = Array::new();
@@ -120,11 +120,11 @@ pub(crate) fn connect_web() -> Live {
 
     // Call requestDevice under the original browser activation, before spawning anything.
     let Some(chooser) = call_promise(&hid, "requestDevice", &[options.into()]) else {
-        return Live::with_status(CHOOSER_FAILED);
+        return Device::with_status(CHOOSER_FAILED);
     };
-    let live = Live::with_status("Choose OpenDAC Live in the browser…");
-    live.0.borrow_mut().active = true;
-    let shared = Rc::downgrade(&live.0);
+    let device = Device::with_status("Choose OpenDAC Nano in the browser…");
+    device.0.borrow_mut().active = true;
+    let shared = Rc::downgrade(&device.0);
     spawn_local(async move {
         let result = run(&window, hid, chooser, &shared).await;
         if let Err(status) = result
@@ -133,7 +133,7 @@ pub(crate) fn connect_web() -> Live {
             state.borrow_mut().stop(status);
         }
     });
-    live
+    device
 }
 
 async fn run(
@@ -151,17 +151,17 @@ async fn run(
         return Ok(());
     };
     let device = match devices.length() {
-        0 => return Err("No OpenDAC Live selected"),
+        0 => return Err("No OpenDAC Nano selected"),
         1 => devices.get(0),
-        _ => return Err("Select just one OpenDAC Live device"),
+        _ => return Err("Select just one OpenDAC Nano"),
     };
-    if !is_live_device(&device) {
+    if !is_control_device(&device) {
         return Err(WRONG_DEVICE);
     }
     if property(&device, "opened").and_then(|value| value.as_bool()) != Some(false) {
-        return Err("OpenDAC Live is already open");
+        return Err("OpenDAC Nano is already open");
     }
-    state.borrow_mut().status = Status::Message("Opening OpenDAC Live…");
+    state.borrow_mut().status = Status::Message("Opening OpenDAC Nano…");
     drop(state);
 
     let connection = Connection::new(hid, device, shared.clone())?;
@@ -169,7 +169,7 @@ async fn run(
         .invoke(
             "open",
             &[],
-            "Could not open OpenDAC Live · Check browser and USB permissions",
+            "Could not open OpenDAC Nano · Check browser and USB permissions",
         )
         .await?;
     if let Some(state) = active(shared) {
@@ -210,7 +210,7 @@ impl Connection {
             "addEventListener",
             &["disconnect".into(), disconnect.as_ref().clone()],
         )
-        .ok_or("Could not monitor OpenDAC Live disconnects")?;
+        .ok_or("Could not monitor OpenDAC Nano disconnects")?;
         Ok(Self {
             hid,
             device,
@@ -233,19 +233,19 @@ impl Connection {
         self.invoke(
             "sendFeatureReport",
             &[0.into(), payload.into()],
-            "OpenDAC Live WebHID write failed",
+            "OpenDAC Nano WebHID write failed",
         )
         .await?;
         Ok(())
     }
 
     async fn get_report(&self) -> Result<Report> {
-        let invalid = "OpenDAC Live sent an invalid WebHID report";
+        let invalid = "OpenDAC Nano sent an invalid WebHID report";
         let view = self
             .invoke(
                 "receiveFeatureReport",
                 &[0.into()],
-                "OpenDAC Live WebHID read failed",
+                "OpenDAC Nano WebHID read failed",
             )
             .await?
             .dyn_into::<DataView>()
@@ -371,15 +371,15 @@ async fn delay(window: &web_sys::Window, duration: Duration) -> Result<()> {
     });
     JsFuture::from(promise)
         .await
-        .map_err(|_| "Could not schedule OpenDAC Live polling")?;
+        .map_err(|_| "Could not schedule OpenDAC Nano polling")?;
     Ok(())
 }
 
-fn is_live_device(device: &JsValue) -> bool {
+fn is_control_device(device: &JsValue) -> bool {
     // WebHID exposes the product name and descriptor, but no manufacturer or bus.
     number_is(device, "vendorId", USB_VID)
         && number_is(device, "productId", USB_PID)
-        && is_live_product(
+        && is_control_product(
             property(device, "productName")
                 .and_then(|value| value.as_string())
                 .as_deref(),

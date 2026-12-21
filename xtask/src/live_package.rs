@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const ARTIFACT_NAME: &str = "opendac-native";
-pub const LIVE_IDENTITIES: &[(&str, &str)] =
+pub const DEVICE_IDENTITIES: &[(&str, &str)] =
     &[("OpenDAC", "OpenDAC Live"), ("EchoLab", "EchoLab Live")];
 
 fn descriptor(value: &str) -> Vec<u8> {
@@ -26,20 +26,20 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
             .any(|window| window == needle)
 }
 
-pub fn has_live_descriptors(image: &[u8]) -> bool {
-    let manufacturers: Vec<&str> = LIVE_IDENTITIES
+pub fn has_device_descriptors(image: &[u8]) -> bool {
+    let manufacturers: Vec<&str> = DEVICE_IDENTITIES
         .iter()
         .filter(|(name, _)| contains(image, &descriptor(name)))
         .map(|(name, _)| *name)
         .collect();
-    let products: Vec<&str> = LIVE_IDENTITIES
+    let products: Vec<&str> = DEVICE_IDENTITIES
         .iter()
         .filter(|(_, name)| contains(image, &descriptor(name)))
         .map(|(_, name)| *name)
         .collect();
     manufacturers.len() == 1
         && products.len() == 1
-        && LIVE_IDENTITIES.contains(&(manufacturers[0], products[0]))
+        && DEVICE_IDENTITIES.contains(&(manufacturers[0], products[0]))
 }
 
 #[cfg(unix)]
@@ -95,7 +95,7 @@ pub fn package(elf: &Path, output_dir: &Path, root: &Path) -> Result<PathBuf, St
     let rx = elf_rx(&raw, profile)?;
     let slot = pack(&rx, profile)?;
     let rx = verify(&slot, &raw, profile)?;
-    require(has_live_descriptors(&rx), "missing Live USB identity")?;
+    require(has_device_descriptors(&rx), "missing USB control identity")?;
 
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     let deploy = absolute_lexical(output_dir, &cwd);
@@ -189,17 +189,17 @@ pub fn cli(args: &[String]) -> i32 {
         index += 1;
     }
     if profile != HARDWARE_PLAYER_PROFILE {
-        eprintln!("Live packaging failed: unknown profile");
+        eprintln!("live-package failed: unknown profile");
         return 1;
     }
     let Some(elf) = elf else {
-        eprintln!("Live packaging failed: missing elf");
+        eprintln!("live-package failed: missing elf");
         return 1;
     };
     let root = root_dir();
     let output_dir = output_dir.unwrap_or_else(|| root.join("target/deploy"));
     if let Err(error) = package(Path::new(&elf), &output_dir, &root) {
-        eprintln!("Live packaging failed: {error}");
+        eprintln!("live-package failed: {error}");
         return 1;
     }
     0

@@ -29,7 +29,7 @@ fn player_image(root: &Path) -> Vec<u8> {
 fn linked_player() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let mut nano = Nano::load(&player_image(root)).unwrap();
-    // Independent reference from the linked Cortex-M3 Live USB replay.
+    // Independent reference from the linked Cortex-M3 USB control replay.
     let home = advance(&mut nano, 24);
     assert_eq!(home, 0x584c2f94);
     nano.input(Event::Rotate(1));

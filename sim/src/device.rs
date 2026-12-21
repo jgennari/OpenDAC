@@ -1,4 +1,4 @@
-//! Host transports for OpenDAC Live.
+//! Host transports for the OpenDAC Nano.
 
 #[cfg(not(target_arch = "wasm32"))]
 use echolab::ui::{Event, Framebuffer};
@@ -22,7 +22,7 @@ mod web;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod worker;
 #[cfg(target_arch = "wasm32")]
-pub(crate) use web::{Live, connect_web};
+pub(crate) use web::{Device, connect_web};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn diagnostics(loader: bool) -> Result<(), String> {
@@ -33,7 +33,7 @@ pub(crate) fn diagnostics(loader: bool) -> Result<(), String> {
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         let _ = loader;
-        Err("OpenDAC Live diagnostics are available on macOS, Windows, and Linux".into())
+        Err("OpenDAC Nano diagnostics are available on macOS, Windows, and Linux".into())
     }
 }
 
@@ -48,7 +48,7 @@ pub(crate) fn health() -> Result<(), Box<dyn std::error::Error>> {
         Ok(())
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-    Err("OpenDAC Live health checks are available on macOS, Windows, and Linux".into())
+    Err("OpenDAC Nano health checks are available on macOS, Windows, and Linux".into())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -62,7 +62,7 @@ pub(crate) fn size() -> Result<(), Box<dyn std::error::Error>> {
         Ok(())
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-    Err("OpenDAC Live size reports are available on macOS, Windows, and Linux".into())
+    Err("OpenDAC Nano size reports are available on macOS, Windows, and Linux".into())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -76,7 +76,7 @@ pub(crate) fn dma_snapshot() -> Result<(), Box<dyn std::error::Error>> {
         Ok(())
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-    Err("OpenDAC Live DMA snapshots are available on macOS, Windows, and Linux".into())
+    Err("OpenDAC Nano DMA snapshots are available on macOS, Windows, and Linux".into())
 }
 
 /// Native discovery is only polled by the interactive shell. On web this checks for a chooser.
@@ -101,7 +101,7 @@ pub(crate) enum Status {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) struct Live {
+pub(crate) struct Device {
     status: Status,
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     shared: Arc<Mutex<worker::Snapshot>>,
@@ -110,23 +110,23 @@ pub(crate) struct Live {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-impl Live {
+impl Device {
     pub(crate) fn new() -> Self {
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         {
-            let mut live = Self {
-                status: Status::Message("Looking for OpenDAC Live over USB…"),
+            let mut device = Self {
+                status: Status::Message("Looking for an OpenDAC Nano over USB…"),
                 shared: Arc::new(Mutex::new(worker::Snapshot::default())),
                 input: None,
             };
-            if worker::start(Arc::downgrade(&live.shared)).is_err() {
-                live.status = Status::Message("Could not start USB connection");
+            if worker::start(Arc::downgrade(&device.shared)).is_err() {
+                device.status = Status::Message("Could not start USB connection");
             }
-            live
+            device
         }
         #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
         Self {
-            status: Status::Message("OpenDAC Live is available on macOS, Windows, and Linux"),
+            status: Status::Message("Connected Device is available on macOS, Windows, and Linux"),
         }
     }
 
@@ -191,20 +191,20 @@ mod tests {
     #[test]
     fn loader_request_only_queues_once_on_the_cached_connection() {
         let shared = Arc::new(Mutex::new(worker::Snapshot::default()));
-        let mut live = Live {
+        let mut device = Device {
             status: Status::Message(""),
             shared: shared.clone(),
             input: None,
         };
-        assert!(!live.request_loader());
+        assert!(!device.request_loader());
 
         let (old, old_receiver) = mpsc::sync_channel(1);
         shared.lock().unwrap().input = Some(Arc::new(old));
-        live.poll();
+        device.poll();
 
         let (current, receiver) = mpsc::sync_channel(1);
         shared.lock().unwrap().input = Some(Arc::new(current));
-        assert!(!live.request_loader());
+        assert!(!device.request_loader());
         assert!(matches!(
             old_receiver.try_recv(),
             Err(mpsc::TryRecvError::Empty)
@@ -214,15 +214,15 @@ mod tests {
             Err(mpsc::TryRecvError::Empty)
         ));
 
-        live.poll();
-        live.send(Event::Play);
-        assert!(!live.request_loader());
+        device.poll();
+        device.send(Event::Play);
+        assert!(!device.request_loader());
         assert!(matches!(receiver.try_recv(), Ok(worker::Command::Input(_))));
-        assert!(live.request_loader());
-        live.poll();
-        assert!(!live.connected());
-        assert_eq!(live.status(), Status::Message("Requesting USB Loader…"));
-        assert!(!live.request_loader());
+        assert!(device.request_loader());
+        device.poll();
+        assert!(!device.connected());
+        assert_eq!(device.status(), Status::Message("Requesting USB Loader…"));
+        assert!(!device.request_loader());
         assert!(matches!(receiver.try_recv(), Ok(worker::Command::Loader)));
         assert!(matches!(
             receiver.try_recv(),

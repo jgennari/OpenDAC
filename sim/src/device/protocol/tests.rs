@@ -1,5 +1,5 @@
 use super::*;
-use echolab::live::{FLAG_OLED_HEALTHY, PAGE_COUNT, serve};
+use echolab::device_protocol::{FLAG_OLED_HEALTHY, PAGE_COUNT, serve};
 use std::cell::{Cell, RefCell};
 
 struct Fake {
@@ -26,7 +26,7 @@ impl Default for Fake {
         Self {
             frame: Framebuffer::hello(),
             revision: Cell::new(42),
-            response: Cell::new([0; echolab::live::REPORT_LEN]),
+            response: Cell::new([0; echolab::device_protocol::REPORT_LEN]),
             fixed_response: None,
             dma_responses: None,
             stale: Cell::new(None),
@@ -115,7 +115,7 @@ fn size_reply() -> Report {
 }
 
 #[test]
-fn live_size_sends_one_zero_padded_request_and_prints_unsigned_values() {
+fn device_size_sends_one_zero_padded_request_and_prints_unsigned_values() {
     let device = Fake {
         fixed_response: Some(size_reply()),
         ..Fake::default()
@@ -131,7 +131,7 @@ fn live_size_sends_one_zero_padded_request_and_prints_unsigned_values() {
 }
 
 #[test]
-fn live_size_rejects_invalid_header_magic_and_padding_without_resending() {
+fn device_size_rejects_invalid_header_magic_and_padding_without_resending() {
     for offset in (0..8).chain([20, REPORT_LEN - 1]) {
         let mut response = size_reply();
         response[offset] ^= 1;
@@ -141,7 +141,7 @@ fn live_size_rejects_invalid_header_magic_and_padding_without_resending() {
         };
         assert_eq!(
             Session::new(&device, 0x1234).size(),
-            Err("OpenDAC Live sent an invalid USB reply"),
+            Err("OpenDAC Nano sent an invalid USB reply"),
             "accepted invalid byte at offset {offset}"
         );
         assert_eq!(device.requests.borrow().len(), 1);
@@ -174,7 +174,7 @@ fn dma_replies(sequence: u16) -> [Report; 3] {
 }
 
 #[test]
-fn live_dma_requests_all_pages_and_prints_ordered_unsigned_fields() {
+fn device_dma_requests_all_pages_and_prints_ordered_unsigned_fields() {
     let device = Fake {
         dma_responses: Some(dma_replies(u16::MAX)),
         ..Fake::default()
@@ -200,7 +200,7 @@ fn live_dma_requests_all_pages_and_prints_ordered_unsigned_fields() {
 }
 
 #[test]
-fn live_dma_rejects_invalid_headers_on_every_page_without_resending() {
+fn device_dma_rejects_invalid_headers_on_every_page_without_resending() {
     for page in 0..3 {
         for offset in 0..12 {
             let mut replies = dma_replies(0x1234);
@@ -211,7 +211,7 @@ fn live_dma_rejects_invalid_headers_on_every_page_without_resending() {
             };
             assert_eq!(
                 Session::new(&device, 0x1234).dma_snapshot(),
-                Err("OpenDAC Live sent an invalid USB reply"),
+                Err("OpenDAC Nano sent an invalid USB reply"),
                 "accepted invalid byte at page {page}, offset {offset}"
             );
             assert_eq!(device.requests.borrow().len(), page + 1);
@@ -221,7 +221,7 @@ fn live_dma_rejects_invalid_headers_on_every_page_without_resending() {
 }
 
 #[test]
-fn live_dma_rejects_nonzero_reserved_words_on_page_two() {
+fn device_dma_rejects_nonzero_reserved_words_on_page_two() {
     for offset in (24..REPORT_LEN).step_by(4) {
         let mut replies = dma_replies(1);
         replies[2][offset + 3] = 0x80;
@@ -231,7 +231,7 @@ fn live_dma_rejects_nonzero_reserved_words_on_page_two() {
         };
         assert_eq!(
             Session::new(&device, 1).dma_snapshot(),
-            Err("OpenDAC Live sent an invalid USB reply"),
+            Err("OpenDAC Nano sent an invalid USB reply"),
             "accepted nonzero reserved word at offset {offset}"
         );
         assert_eq!(device.requests.borrow().len(), 3);
@@ -240,7 +240,7 @@ fn live_dma_rejects_nonzero_reserved_words_on_page_two() {
 }
 
 #[test]
-fn live_health_reads_two_diagnostics_and_checksums_every_page() {
+fn device_health_reads_two_diagnostics_and_checksums_every_page() {
     let mut bytes = [0; FRAME_LEN];
     bytes[FRAME_LEN - 1] = 0x80;
     let device = Fake {
@@ -269,7 +269,7 @@ fn live_health_reads_two_diagnostics_and_checksums_every_page() {
 }
 
 #[test]
-fn live_health_rejects_equal_or_decreasing_uptime() {
+fn device_health_rejects_equal_or_decreasing_uptime() {
     for second in [100, 99] {
         let device = Fake {
             uptime_samples: [100, second],
@@ -277,13 +277,13 @@ fn live_health_rejects_equal_or_decreasing_uptime() {
         };
         assert_eq!(
             Session::new(&device, 1).health(),
-            Err("OpenDAC Live uptime did not increase")
+            Err("OpenDAC Nano uptime did not increase")
         );
     }
 }
 
 #[test]
-fn live_health_rejects_invalid_protocol_in_either_diagnostic_or_the_last_page() {
+fn device_health_rejects_invalid_protocol_in_either_diagnostic_or_the_last_page() {
     let last_page = u16::from(PAGE_COUNT) + 2;
     for invalid_seq in [1, last_page, last_page + 1] {
         let device = Fake {
@@ -292,19 +292,19 @@ fn live_health_rejects_invalid_protocol_in_either_diagnostic_or_the_last_page() 
         };
         assert_eq!(
             Session::new(&device, 1).health(),
-            Err("OpenDAC Live sent an invalid USB reply")
+            Err("OpenDAC Nano sent an invalid USB reply")
         );
         assert_eq!(device.requests.borrow().len(), usize::from(invalid_seq));
     }
 }
 
 #[test]
-fn live_health_rejects_a_frame_that_changes_during_capture() {
+fn device_health_rejects_a_frame_that_changes_during_capture() {
     let device = Fake::default();
     device.change_at_page.set(Some(PAGE_COUNT - 1));
     assert_eq!(
         Session::new(&device, 1).health(),
-        Err("OpenDAC Live display changed during the health check")
+        Err("OpenDAC Nano display changed during the health check")
     );
 }
 
@@ -335,7 +335,7 @@ fn loader_rejects_a_status_payload_in_place_of_reset_acknowledgement() {
     let mut session = Session::new(&device, 7);
     assert_eq!(
         session.loader(),
-        Err("OpenDAC Live did not acknowledge the loader request")
+        Err("OpenDAC Nano did not acknowledge the loader request")
     );
     assert_eq!(device.requests.borrow().len(), 2);
 }
@@ -382,7 +382,7 @@ fn rejects_a_reply_for_the_wrong_page_even_with_the_right_sequence() {
     device.wrong_page.set(true);
     assert_eq!(
         Session::new(&device, 1).refresh(),
-        Err("OpenDAC Live sent an invalid display page")
+        Err("OpenDAC Nano sent an invalid display page")
     );
 }
 

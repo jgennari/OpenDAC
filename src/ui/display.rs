@@ -594,14 +594,14 @@ fn usb(frame: &mut Framebuffer, ui: &Ui) {
     } else {
         let mode = UsbMode::ALL[ui.usb.index];
         let subtitle: &[u8] = match mode {
-            UsbMode::LiveControl => b"REMOTE CONTROL",
+            UsbMode::Control => b"REMOTE CONTROL",
             UsbMode::Dac => b"COMPUTER AUDIO",
             UsbMode::File => b"SD CARD ACCESS",
         };
         (mode, subtitle)
     };
     let (title, width, icon): (&[u8], usize, &[u16]) = match mode {
-        UsbMode::LiveControl => (b"LIVE CONTROL", 14, &SCREEN),
+        UsbMode::Control => (b"USB CONTROL", 14, &SCREEN),
         UsbMode::Dac => (b"USB DAC", 16, &WAVE),
         UsbMode::File => (b"USB FILE", 12, &FILE_ICON),
     };

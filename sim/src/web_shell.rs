@@ -70,9 +70,9 @@ fn show_text(document: &Document, id: &str, text: &str) {
     }
 }
 
-pub(super) fn show_status(live: Option<&str>, nano: Option<&str>, nano_index: Option<usize>) {
+pub(super) fn show_status(device: Option<&str>, nano: Option<&str>, nano_index: Option<usize>) {
     let document = document();
-    for (id, status) in [("live-status", live), ("nano-status", nano)] {
+    for (id, status) in [("device-status", device), ("nano-status", nano)] {
         show_text(&document, id, status.unwrap_or_default());
     }
     if let Some(canvas) = document.get_element_by_id("echolab") {
@@ -86,7 +86,7 @@ pub(super) fn show_status(live: Option<&str>, nano: Option<&str>, nano_index: Op
             if canvas.has_attribute("data-nano-index") {
                 let _ = canvas.remove_attribute("data-nano-index");
             }
-            if live.is_some() { "live" } else { "idle" }
+            if device.is_some() { "device" } else { "idle" }
         };
         if canvas.get_attribute("data-mode").as_deref() != Some(mode) {
             let _ = canvas.set_attribute("data-mode", mode);

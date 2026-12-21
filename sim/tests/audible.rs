@@ -1,5 +1,5 @@
-//! Linked audible playback and Live EP0 control for the dual-core Nano model.
-use echolab::live::{Command, FLAG_AUDIO_AVAILABLE, FLAG_OLED_HEALTHY, Reply};
+//! Linked audible playback and EP0 USB control for the dual-core Nano model.
+use echolab::device_protocol::{Command, FLAG_AUDIO_AVAILABLE, FLAG_OLED_HEALTHY, Reply};
 use echolab::ui::Event;
 use echolab_sim::nano::{CodecEvent, HostAudio, Nano};
 use std::path::{Path, PathBuf};
@@ -56,12 +56,12 @@ impl HostCapture {
     }
 }
 
-fn boot_live(elf: &[u8], media: Vec<(String, Vec<u8>)>) -> Nano {
+fn boot_device(elf: &[u8], media: Vec<(String, Vec<u8>)>) -> Nano {
     let mut nano = Nano::load(elf).unwrap();
     if !media.is_empty() {
         nano.mount(media).unwrap();
     }
-    nano.live_enumerate().unwrap();
+    nano.device_enumerate().unwrap();
     nano.run(16_000_000).unwrap();
     nano.drain();
     nano.drain_wire();
@@ -69,16 +69,16 @@ fn boot_live(elf: &[u8], media: Vec<(String, Vec<u8>)>) -> Nano {
     nano
 }
 
-fn live_input(nano: &mut Nano, seq: u16, event: Event) {
+fn device_input(nano: &mut Nano, seq: u16, event: Event) {
     assert_eq!(
-        nano.live_command(seq, Command::Input(event)).unwrap(),
+        nano.device_command(seq, Command::Input(event)).unwrap(),
         Reply::Ack
     );
 }
 
 fn select_track(nano: &mut Nano, seq_base: u16, instructions_per_step: u32) {
     for step in 0..3 {
-        live_input(nano, seq_base + step, Event::Select);
+        device_input(nano, seq_base + step, Event::Select);
         nano.run(instructions_per_step).unwrap();
         nano.drain();
         nano.drain_wire();
@@ -249,7 +249,7 @@ fn wait_terminal(
 ) -> [u32; 14] {
     for _ in 0..max {
         capture.advance(nano, 500_000);
-        let status = nano.live_ntv1(*seq).unwrap();
+        let status = nano.device_ntv1(*seq).unwrap();
         capture.drain(nano);
         *seq = seq.wrapping_add(1);
         if matches!(status[0], 4..=6) {
@@ -261,28 +261,28 @@ fn wait_terminal(
 
 #[test]
 #[ignore = "requires a linked audio-engine-output-irq ELF in NANO_RX and a release build"]
-fn live_ep0_enumerates_and_ntc1_modes_round_trip() {
+fn device_ep0_enumerates_and_ntc1_modes_round_trip() {
     let elf = player_elf();
     let mut nano = Nano::load(&elf).unwrap();
-    nano.live_enumerate().unwrap();
-    assert_eq!(nano.live_ntc1(1, None).unwrap(), (2, 0));
-    assert_eq!(nano.live_ntc1(2, Some(2)).unwrap(), (2, 0));
-    assert_eq!(nano.live_ntc1(3, None).unwrap(), (2, 0));
-    assert_eq!(nano.live_ntc1(4, Some(1)).unwrap(), (2, 1));
-    assert_eq!(nano.live_ntc1(5, None).unwrap(), (2, 0));
-    assert_eq!(nano.live_ntc1(6, Some(0)).unwrap(), (2, 1));
-    assert_eq!(nano.live_ntc1(7, None).unwrap(), (2, 0));
-    assert_eq!(nano.live_ntc1(8, Some(2)).unwrap(), (2, 0));
+    nano.device_enumerate().unwrap();
+    assert_eq!(nano.device_ntc1(1, None).unwrap(), (2, 0));
+    assert_eq!(nano.device_ntc1(2, Some(2)).unwrap(), (2, 0));
+    assert_eq!(nano.device_ntc1(3, None).unwrap(), (2, 0));
+    assert_eq!(nano.device_ntc1(4, Some(1)).unwrap(), (2, 1));
+    assert_eq!(nano.device_ntc1(5, None).unwrap(), (2, 0));
+    assert_eq!(nano.device_ntc1(6, Some(0)).unwrap(), (2, 1));
+    assert_eq!(nano.device_ntc1(7, None).unwrap(), (2, 0));
+    assert_eq!(nano.device_ntc1(8, Some(2)).unwrap(), (2, 0));
     nano.run(24_000_000).unwrap();
     nano.drain();
-    let diag = nano.live_diagnostics(20).unwrap();
+    let diag = nano.device_diagnostics(20).unwrap();
     assert_ne!(diag.flags & FLAG_OLED_HEALTHY, 0);
     assert_ne!(diag.flags & FLAG_AUDIO_AVAILABLE, 0);
-    // Live input events round-trip through the control endpoint.
-    let before = nano.live_diagnostics(21).unwrap();
-    live_input(&mut nano, 22, Event::Rotate(1));
+    // USB control input events round-trip through the control endpoint.
+    let before = nano.device_diagnostics(21).unwrap();
+    device_input(&mut nano, 22, Event::Rotate(1));
     nano.run(200_000).unwrap();
-    let after = nano.live_diagnostics(23).unwrap();
+    let after = nano.device_diagnostics(23).unwrap();
     assert_eq!(after.inputs, before.inputs.wrapping_add(1));
     assert_ne!(after.revision, before.revision);
 }
@@ -293,32 +293,32 @@ fn linked_mode2_wav_direct_playback_restart_and_guards() {
     let elf = player_elf();
     let frames = 9_617;
     let (wav, source) = wav_fixture(frames);
-    let mut nano = boot_live(&elf, vec![("TEST.wav".into(), wav)]);
+    let mut nano = boot_device(&elf, vec![("TEST.wav".into(), wav)]);
     let mut seq = 100;
     select_track(&mut nano, seq, 5_000_000);
     seq += 10;
-    assert_eq!(nano.live_ntc1(seq, Some(2)).unwrap(), (2, 0));
+    assert_eq!(nano.device_ntc1(seq, Some(2)).unwrap(), (2, 0));
     seq += 1;
     nano.clear_codec_events();
     nano.set_host_muted(false);
     let wire_base = nano.wire_words();
     let mut capture = HostCapture::new();
-    live_input(&mut nano, seq, Event::Play);
+    device_input(&mut nano, seq, Event::Play);
     seq += 1;
     // Busy mode changes are rejected while playback is active.
     let mut saw_busy = false;
     let mut status;
     for _ in 0..80 {
         capture.advance(&mut nano, 200_000);
-        status = nano.live_ntv1(seq).unwrap();
+        status = nano.device_ntv1(seq).unwrap();
         capture.drain(&mut nano);
         seq += 1;
         if status[0] == 2 {
-            assert_eq!(nano.live_ntc1(seq, Some(1)).unwrap(), (2, 1));
+            assert_eq!(nano.device_ntc1(seq, Some(1)).unwrap(), (2, 1));
             seq += 1;
-            assert_eq!(nano.live_ntc1(seq, Some(0)).unwrap(), (2, 1));
+            assert_eq!(nano.device_ntc1(seq, Some(0)).unwrap(), (2, 1));
             seq += 1;
-            assert_eq!(nano.live_ntc1(seq, None).unwrap(), (2, 0));
+            assert_eq!(nano.device_ntc1(seq, None).unwrap(), (2, 0));
             seq += 1;
             saw_busy = true;
             break;
@@ -412,13 +412,13 @@ fn linked_mode2_wav_direct_playback_restart_and_guards() {
     // visible until the new session transitions out of FINISHED.
     nano.clear_codec_events();
     let mut second = HostCapture::new();
-    live_input(&mut nano, seq, Event::Play);
+    device_input(&mut nano, seq, Event::Play);
     seq += 1;
     let mut status = [0u32; 14];
     let mut started = false;
     for _ in 0..120 {
         second.advance(&mut nano, 200_000);
-        status = nano.live_ntv1(seq).unwrap();
+        status = nano.device_ntv1(seq).unwrap();
         second.drain(&mut nano);
         seq += 1;
         if status[0] != 4 {
@@ -439,9 +439,9 @@ fn linked_mode2_wav_direct_playback_restart_and_guards() {
     assert_eq!(second.ended, 1);
     verify_source_wire(&second.wire, &expected_wire, "WAV restart");
     assert_eq!(status[2], frames as u32);
-    assert_eq!(nano.live_ntc1(seq, Some(1)).unwrap(), (2, 1));
+    assert_eq!(nano.device_ntc1(seq, Some(1)).unwrap(), (2, 1));
     seq += 1;
-    assert_eq!(nano.live_ntc1(seq, None).unwrap(), (2, 0));
+    assert_eq!(nano.device_ntc1(seq, None).unwrap(), (2, 0));
 }
 
 #[test]
@@ -450,16 +450,16 @@ fn linked_mode2_high_rate_96k_irq_matches_reference() {
     let elf = player_elf();
     let frames = 19_200usize;
     let (source, expected_wire) = expected_high_rate(frames);
-    let mut nano = boot_live(&elf, vec![("AUDIBLE.flac".into(), AUDIBLE96_FLAC.to_vec())]);
+    let mut nano = boot_device(&elf, vec![("AUDIBLE.flac".into(), AUDIBLE96_FLAC.to_vec())]);
     let mut seq = 300;
     select_track(&mut nano, seq, 5_000_000);
     seq += 10;
-    assert_eq!(nano.live_ntc1(seq, Some(2)).unwrap(), (2, 0));
+    assert_eq!(nano.device_ntc1(seq, Some(2)).unwrap(), (2, 0));
     seq += 1;
     nano.clear_codec_events();
     nano.set_host_muted(false);
     let mut capture = HostCapture::new();
-    live_input(&mut nano, seq, Event::Play);
+    device_input(&mut nano, seq, Event::Play);
     seq += 1;
     let status = wait_terminal(&mut nano, &mut capture, &mut seq, 240);
     eprintln!(
@@ -522,9 +522,9 @@ fn linked_mode2_high_rate_96k_irq_matches_reference() {
     assert!(events[asp_down].cycles - events[hp_down].cycles >= 100_000 * 48);
     assert_eq!(events[unmute].host_frames, 0);
     assert_eq!(events[mute].host_frames, (capture.pcm.len() / 2) as u64);
-    assert_eq!(nano.live_ntc1(seq, Some(1)).unwrap(), (2, 1));
+    assert_eq!(nano.device_ntc1(seq, Some(1)).unwrap(), (2, 1));
     seq += 1;
-    assert_eq!(nano.live_ntc1(seq, None).unwrap(), (2, 0));
+    assert_eq!(nano.device_ntc1(seq, None).unwrap(), (2, 0));
 }
 
 #[test]
@@ -532,17 +532,17 @@ fn linked_mode2_high_rate_96k_irq_matches_reference() {
 fn linked_mode2_unmute_readback_fault_retires_silent() {
     let elf = player_elf();
     let (wav, _) = wav_fixture(9_617);
-    let mut nano = boot_live(&elf, vec![("TEST.wav".into(), wav)]);
+    let mut nano = boot_device(&elf, vec![("TEST.wav".into(), wav)]);
     let mut seq = 500;
     select_track(&mut nano, seq, 5_000_000);
     seq += 10;
-    assert_eq!(nano.live_ntc1(seq, Some(2)).unwrap(), (2, 0));
+    assert_eq!(nano.device_ntc1(seq, Some(2)).unwrap(), (2, 0));
     seq += 1;
     nano.clear_codec_events();
     nano.set_host_muted(false);
     nano.set_unmute_readback_fault(true);
     let mut capture = HostCapture::new();
-    live_input(&mut nano, seq, Event::Play);
+    device_input(&mut nano, seq, Event::Play);
     seq += 1;
     let status = wait_terminal(&mut nano, &mut capture, &mut seq, 160);
     eprintln!(
@@ -603,23 +603,23 @@ fn linked_mode2_unmute_readback_fault_retires_silent() {
 #[ignore = "requires a linked audio-engine-output-irq ELF in NANO_RX and a release build"]
 fn linked_mode2_stuck_dma_quarantines_and_mutes() {
     let elf = player_elf();
-    let mut nano = boot_live(&elf, vec![("AUDIBLE.flac".into(), AUDIBLE96_FLAC.to_vec())]);
+    let mut nano = boot_device(&elf, vec![("AUDIBLE.flac".into(), AUDIBLE96_FLAC.to_vec())]);
     let mut seq = 700;
     select_track(&mut nano, seq, 5_000_000);
     seq += 10;
-    assert_eq!(nano.live_ntc1(seq, Some(2)).unwrap(), (2, 0));
+    assert_eq!(nano.device_ntc1(seq, Some(2)).unwrap(), (2, 0));
     seq += 1;
     nano.clear_codec_events();
     nano.set_host_muted(false);
     let mut capture = HostCapture::new();
-    live_input(&mut nano, seq, Event::Play);
+    device_input(&mut nano, seq, Event::Play);
     seq += 1;
     let mut injected = false;
     let mut status = [0u32; 14];
     let mut terminal = false;
     for _ in 0..240 {
         capture.advance(&mut nano, 250_000);
-        status = nano.live_ntv1(seq).unwrap();
+        status = nano.device_ntv1(seq).unwrap();
         capture.drain(&mut nano);
         seq += 1;
         if !injected && status[0] == 2 && nano.codec_unmuted() && !capture.pcm.is_empty() {
@@ -670,13 +670,13 @@ fn linked_mode2_stuck_dma_quarantines_and_mutes() {
         (capture.pcm.len() / 2) as u64,
         "host audio leaked after fault mute"
     );
-    assert_eq!(nano.live_ntc1(seq, Some(1)).unwrap(), (2, 1));
-    assert_eq!(nano.live_ntc1(seq + 1, None).unwrap(), (2, 0));
+    assert_eq!(nano.device_ntc1(seq, Some(1)).unwrap(), (2, 1));
+    assert_eq!(nano.device_ntc1(seq + 1, None).unwrap(), (2, 0));
     assert!(!nano.codec_unmuted());
     let mut retry = HostCapture::new();
-    live_input(&mut nano, seq + 2, Event::Play);
+    device_input(&mut nano, seq + 2, Event::Play);
     retry.advance(&mut nano, 10_000_000);
-    let locked = nano.live_ntv1(seq + 3).unwrap();
+    let locked = nano.device_ntv1(seq + 3).unwrap();
     retry.drain(&mut nano);
     assert_eq!(
         &locked[..5],
@@ -699,16 +699,16 @@ fn linked_mode2_44k1_direct_and_88k2_irq_rates() {
         ("AUDIBLE.flac", AUDIBLE88_FLAC, 12_000usize, 88_200u32),
     ] {
         let (source, expected_wire) = expected_high_rate(frames);
-        let mut nano = boot_live(&elf, vec![(name.into(), data.to_vec())]);
+        let mut nano = boot_device(&elf, vec![(name.into(), data.to_vec())]);
         let mut seq = 900;
         select_track(&mut nano, seq, 5_000_000);
         seq += 10;
-        assert_eq!(nano.live_ntc1(seq, Some(2)).unwrap(), (2, 0));
+        assert_eq!(nano.device_ntc1(seq, Some(2)).unwrap(), (2, 0));
         seq += 1;
         nano.clear_codec_events();
         nano.set_host_muted(false);
         let mut capture = HostCapture::new();
-        live_input(&mut nano, seq, Event::Play);
+        device_input(&mut nano, seq, Event::Play);
         seq += 1;
         let status = wait_terminal(&mut nano, &mut capture, &mut seq, 240);
         eprintln!(
@@ -744,6 +744,6 @@ fn linked_mode2_44k1_direct_and_88k2_irq_rates() {
         } else {
             assert_eq!(status[7], 0);
         }
-        assert_eq!(nano.live_ntc1(seq, Some(1)).unwrap(), (2, 1));
+        assert_eq!(nano.device_ntc1(seq, Some(1)).unwrap(), (2, 1));
     }
 }

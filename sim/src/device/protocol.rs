@@ -1,13 +1,13 @@
 use super::display::{
     FrameRead, INVALID_REPLY, REPLY_ATTEMPTS, REPLY_DELAY, input_ack, status_fields,
 };
-use echolab::live::{
+use echolab::device_protocol::{
     Command, FRAME_LEN, PAGE_COUNT, REPORT_LEN, Reply, Report, framebuffer, reply, request,
 };
 use echolab::ui::{Event, Framebuffer};
 use std::{fmt::Write, time::Duration};
 
-use echolab::live::diagnostic::{self, Diagnostics};
+use echolab::device_protocol::diagnostic::{self, Diagnostics};
 
 const DIAGNOSTIC_STATUS_REPLY: u8 = 0x84;
 const LOADER_ACK: u8 = 0x85;
@@ -228,7 +228,7 @@ impl<T: Transport> Session<T> {
                 None
             }
         })
-        .map_err(|_| "OpenDAC Live did not acknowledge the loader request")
+        .map_err(|_| "OpenDAC Nano did not acknowledge the loader request")
     }
 
     pub(super) fn input(&mut self, event: Event) -> Result<(), &'static str> {
@@ -241,13 +241,13 @@ impl<T: Transport> Session<T> {
         let (revision, flags) = self.status()?;
         let bytes = self
             .read_frame(revision)?
-            .ok_or("OpenDAC Live display changed during the health check")?;
+            .ok_or("OpenDAC Nano display changed during the health check")?;
         let last = self.diagnostics()?;
         if last.uptime_ms <= first.uptime_ms {
-            return Err("OpenDAC Live uptime did not increase");
+            return Err("OpenDAC Nano uptime did not increase");
         }
         if (last.revision, last.flags) != (revision, flags) {
-            return Err("OpenDAC Live diagnostics did not match the display snapshot");
+            return Err("OpenDAC Nano diagnostics did not match the display snapshot");
         }
         let checksum = bytes.iter().fold(0x811c9dc5u32, |hash, &byte| {
             (hash ^ u32::from(byte)).wrapping_mul(0x01000193)

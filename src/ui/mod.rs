@@ -113,13 +113,13 @@ const SETTINGS: &[(&[u8], &[&[u8]])] = &[
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum UsbMode {
     #[default]
-    LiveControl,
+    Control,
     Dac,
     File,
 }
 
 impl UsbMode {
-    const ALL: [Self; 3] = [Self::LiveControl, Self::Dac, Self::File];
+    const ALL: [Self; 3] = [Self::Control, Self::Dac, Self::File];
 }
 
 /// Current state of a USB function, supplied by the host or firmware.
@@ -387,7 +387,7 @@ impl Ui {
         }
     }
 
-    /// USB function requested by local input. Live Control is the boot default.
+    /// USB function requested by local input. USB Control is the boot default.
     pub fn usb_mode(&self) -> UsbMode {
         self.usb.mode
     }
@@ -428,7 +428,7 @@ impl Ui {
             }
             (Page::Tool(Tool::Usb), Event::Back) => self.page = Page::Home,
             (Page::UsbStatus, Event::Back | Event::Play) => {
-                self.set_usb_mode(UsbMode::LiveControl);
+                self.set_usb_mode(UsbMode::Control);
                 self.usb.pending = false;
                 self.page = Page::Tool(Tool::Usb);
             }

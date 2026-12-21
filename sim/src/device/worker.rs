@@ -1,9 +1,9 @@
 use super::Status;
 use super::display::{INPUT_CAPACITY, INPUT_MAX_AGE, POLL_INTERVAL, READING};
 use super::protocol::{DmaSnapshot, Health, Session, SizeReport, Transport};
-use echolab::live::{REPORT_LEN, Report};
+use echolab::device_protocol::{REPORT_LEN, Report};
 use echolab::ui::{Event, Framebuffer};
-use echolab_sim::live_identity::is_live_device;
+use echolab_sim::device_identity::is_control_device;
 use hidapi::{DeviceInfo, HidApi, HidDevice};
 use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::thread;
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(750);
 const LOG_INTERVAL: Duration = Duration::from_millis(250);
 const LOG_HEARTBEAT: Duration = Duration::from_secs(5);
-const WAITING: &str = "Connect OpenDAC Live over USB";
+const WAITING: &str = "Connect an OpenDAC Nano over USB";
 
 #[derive(Default)]
 pub(super) struct Snapshot {
@@ -44,7 +44,7 @@ type Mailbox = Weak<Mutex<Snapshot>>;
 
 pub(super) fn start(shared: Mailbox) -> std::io::Result<()> {
     thread::Builder::new()
-        .name("opendac-live-usb".into())
+        .name("opendac-device-usb".into())
         .spawn(move || run(shared))?;
     Ok(())
 }
@@ -53,7 +53,7 @@ pub(super) fn diagnostics(loader: bool) -> Result<(), &'static str> {
     if loader {
         let mut session = Session::new(open()?, 1);
         session.loader()?;
-        println!("OpenDAC Live acknowledged the loader request");
+        println!("OpenDAC Nano acknowledged the loader request");
         return Ok(());
     }
 
@@ -89,18 +89,18 @@ pub(super) fn health() -> Result<Health, &'static str> {
     // HID feature calls are synchronous. Bound the CLI even if one stalls.
     let (send, receive) = mpsc::sync_channel(1);
     thread::Builder::new()
-        .name("opendac-live-health".into())
+        .name("opendac-device-health".into())
         .spawn(move || {
             let result = open().and_then(|device| Session::new(device, 1).health());
             let _ = send.send(result);
         })
-        .map_err(|_| "Could not start the OpenDAC Live health check")?;
+        .map_err(|_| "Could not start the OpenDAC Nano health check")?;
     receive
         .recv_timeout(Duration::from_secs(5))
         .map_err(|error| match error {
-            mpsc::RecvTimeoutError::Timeout => "OpenDAC Live health check timed out",
+            mpsc::RecvTimeoutError::Timeout => "OpenDAC Nano health check timed out",
             mpsc::RecvTimeoutError::Disconnected => {
-                "OpenDAC Live health check stopped unexpectedly"
+                "OpenDAC Nano health check stopped unexpectedly"
             }
         })?
 }
@@ -173,16 +173,16 @@ fn run(shared: Mailbox) {
 static HID_MANAGER: Mutex<()> = Mutex::new(());
 
 fn identify(api: &HidApi) -> Result<&DeviceInfo, &'static str> {
-    let mut matches = api.device_list().filter(|info| is_live_device(info));
+    let mut matches = api.device_list().filter(|info| is_control_device(info));
     let info = matches.next().ok_or(WAITING)?;
     if matches.any(|other| other.path() != info.path()) {
-        return Err("Connect just one OpenDAC Live device");
+        return Err("Connect just one OpenDAC Nano");
     }
     Ok(info)
 }
 
 /// Return the last scan immediately. Coalesce requests if macOS is slow,
-/// and sleep between requests (in particular, while Live owns the device).
+/// and sleep between requests (in particular, while the device session owns the connection).
 pub(super) fn device_available() -> bool {
     use std::sync::{
         OnceLock,
@@ -218,14 +218,14 @@ fn open() -> Result<HidDevice, &'static str> {
     let info = identify(&api)?;
     let device = info.open_device(&api).map_err(|_| {
         #[cfg(target_os = "linux")]
-        return "Could not open OpenDAC Live over USB · Check hidraw permissions";
+        return "Could not open OpenDAC Nano over USB · Check hidraw permissions";
         #[cfg(not(target_os = "linux"))]
-        "Could not open OpenDAC Live over USB"
+        "Could not open OpenDAC Nano over USB"
     })?;
     let opened = device
         .get_device_info()
         .map_err(|_| "Could not identify the USB device")?;
-    if !is_live_device(&opened) {
+    if !is_control_device(&opened) {
         return Err("USB device identity changed while connecting");
     }
     Ok(device)
@@ -279,7 +279,7 @@ fn connected(
                 Command::Input(_) => {}
                 Command::Loader => {
                     let status = match session.loader() {
-                        Ok(()) => "Loader request acknowledged · Waiting for OpenDAC Live",
+                        Ok(()) => "Loader request acknowledged · Waiting for OpenDAC Nano",
                         Err(error) => error,
                     };
                     return Ok(ConnectionEnd::Loader(status));
@@ -296,16 +296,16 @@ impl Transport for HidDevice {
         let mut buffer = [0; REPORT_LEN + 1];
         buffer[1..].copy_from_slice(report);
         self.send_feature_report(&buffer)
-            .map_err(|_| "OpenDAC Live USB write failed")
+            .map_err(|_| "OpenDAC Nano USB write failed")
     }
 
     fn get_report(&self) -> Result<Report, &'static str> {
         let mut buffer = [0; REPORT_LEN + 1];
         let count = self
             .get_feature_report(&mut buffer)
-            .map_err(|_| "OpenDAC Live USB read failed")?;
+            .map_err(|_| "OpenDAC Nano USB read failed")?;
         if count != buffer.len() || buffer[0] != 0 {
-            return Err("OpenDAC Live sent an invalid USB report");
+            return Err("OpenDAC Nano sent an invalid USB report");
         }
         Ok(buffer[1..].try_into().unwrap())
     }
@@ -314,14 +314,16 @@ impl Transport for HidDevice {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::live::Live;
-    use echolab::live::{Command as ProtocolCommand, PAGE_COUNT, diagnostic, request, serve};
+    use crate::device::Device;
+    use echolab::device_protocol::{
+        Command as ProtocolCommand, PAGE_COUNT, diagnostic, request, serve,
+    };
     use std::cell::{Cell, RefCell};
 
     const SECOND_STATUS_SEQUENCE: u16 = 2 + PAGE_COUNT as u16;
 
     struct LoaderTransport {
-        live: RefCell<Live>,
+        device: RefCell<Device>,
         acknowledge: bool,
         requests: RefCell<Vec<Report>>,
         response: Cell<Report>,
@@ -333,9 +335,9 @@ mod tests {
             let seq = u16::from_le_bytes([report[2], report[3]]);
             if seq == SECOND_STATUS_SEQUENCE {
                 assert_eq!(*report, request(seq, ProtocolCommand::Status));
-                let mut live = self.live.borrow_mut();
-                assert!(live.poll().is_some());
-                assert!(live.request_loader());
+                let mut device = self.device.borrow_mut();
+                assert!(device.poll().is_some());
+                assert!(device.request_loader());
             }
 
             let response = if *report == diagnostic::loader_request(seq) && !self.acknowledge {
@@ -363,13 +365,13 @@ mod tests {
         for (acknowledge, expected_status) in [
             (
                 true,
-                "Loader request acknowledged · Waiting for OpenDAC Live",
+                "Loader request acknowledged · Waiting for OpenDAC Nano",
             ),
-            (false, "OpenDAC Live did not acknowledge the loader request"),
+            (false, "OpenDAC Nano did not acknowledge the loader request"),
         ] {
             let shared = Arc::new(Mutex::new(Snapshot::default()));
             let device = LoaderTransport {
-                live: RefCell::new(Live {
+                device: RefCell::new(Device {
                     status: Status::Message(""),
                     shared: shared.clone(),
                     input: None,

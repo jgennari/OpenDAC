@@ -13,7 +13,7 @@ struct Device {
     accept_loader: bool,
 }
 
-impl LiveTransport for Rc<RefCell<Device>> {
+impl DeviceTransport for Rc<RefCell<Device>> {
     fn send(&mut self, event: Event) {
         self.borrow_mut().inputs.push(event);
     }
@@ -25,11 +25,11 @@ impl LiveTransport for Rc<RefCell<Device>> {
     fn poll(&mut self) -> Option<Framebuffer> {
         self.borrow_mut().frame.take()
     }
-    fn status(&self) -> live::Status {
+    fn status(&self) -> device::Status {
         if self.connected() {
-            live::Status::Connected(3)
+            device::Status::Connected(3)
         } else {
-            live::Status::Message("Disconnected")
+            device::Status::Message("Disconnected")
         }
     }
     fn connected(&self) -> bool {
@@ -53,7 +53,7 @@ fn route(input: &mut DesktopInput, now: Instant, event: WindowEvent) -> WindowRe
 }
 
 #[test]
-fn cli_firmware_paths_boot_and_cycle_with_live_available() {
+fn cli_firmware_paths_boot_and_cycle_with_device_available() {
     let folder = std::env::temp_dir().join(format!("echolab-nano-ui-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let first = folder.join("menu");
@@ -96,7 +96,7 @@ fn cli_firmware_paths_boot_and_cycle_with_live_available() {
     key(&mut input, now, KeyCode::ArrowRight, ElementState::Pressed);
     assert_eq!(input.firmware.running.as_ref().unwrap().steps, 1);
     let device = Rc::new(RefCell::new(Device::default()));
-    input.enter_live(Box::new(device), now);
+    input.enter_device(Box::new(device), now);
     assert!(input.firmware.running.is_none());
     input.enter_emulator(now);
     assert!(input.firmware.status().unwrap().contains("1 of 2"));
@@ -104,7 +104,7 @@ fn cli_firmware_paths_boot_and_cycle_with_live_available() {
 
 const SELECTOR: (f64, f64) = (130., 39.);
 const EMULATOR: (f64, f64) = (130., 84.);
-const NANO: (f64, f64) = (130., 124.);
+const DEVICE: (f64, f64) = (130., 124.);
 const BOOT: (f64, f64) = (998., 32.);
 const CONFIRM: (f64, f64) = (848., 32.);
 
@@ -162,10 +162,10 @@ fn usb_presence_only_enables_explicit_nano_selection() {
     assert!(!input.poll_device(now, || false));
     click(&mut input, now, SELECTOR);
     assert!(input.target().open);
-    move_mouse(&mut input, now, NANO);
+    move_mouse(&mut input, now, DEVICE);
     assert_eq!(input.cursor_icon(), CursorIcon::Default);
-    assert!(!click(&mut input, now, NANO).open_live);
-    assert!(input.live.is_none());
+    assert!(!click(&mut input, now, DEVICE).open_device);
+    assert!(input.device.is_none());
 
     let plugged = now + DEVICE_POLL_INTERVAL;
     assert!(
@@ -175,49 +175,49 @@ fn usb_presence_only_enables_explicit_nano_selection() {
     );
     assert!(input.poll_device(plugged, || true));
     assert!(input.target().available);
-    assert!(!click(&mut input, plugged, NANO).open_live);
-    assert!(input.live.is_none());
+    assert!(!click(&mut input, plugged, DEVICE).open_device);
+    assert!(input.device.is_none());
 
     click(&mut input, plugged, SELECTOR);
-    move_mouse(&mut input, plugged, NANO);
-    assert!(!mouse(&mut input, plugged, Pressed).open_live);
+    move_mouse(&mut input, plugged, DEVICE);
+    assert!(!mouse(&mut input, plugged, Pressed).open_device);
     move_mouse(&mut input, plugged, EMULATOR);
-    assert!(!mouse(&mut input, plugged, Released).open_live);
+    assert!(!mouse(&mut input, plugged, Released).open_device);
     assert!(input.target().open);
 
-    move_mouse(&mut input, plugged, NANO);
+    move_mouse(&mut input, plugged, DEVICE);
     mouse(&mut input, plugged, Pressed);
     let unplugged = plugged + DEVICE_POLL_INTERVAL;
     assert!(input.poll_device(unplugged, || false));
-    assert!(!mouse(&mut input, unplugged, Released).open_live);
-    assert!(input.live.is_none());
+    assert!(!mouse(&mut input, unplugged, Released).open_device);
+    assert!(input.device.is_none());
 
     let restored = unplugged + DEVICE_POLL_INTERVAL;
     assert!(input.poll_device(restored, || true));
-    assert!(click(&mut input, restored, NANO).open_live);
+    assert!(click(&mut input, restored, DEVICE).open_device);
     assert!(!input.target().open);
 
     let device = Rc::new(RefCell::new(Device::default()));
-    input.enter_live(Box::new(device.clone()), restored);
-    assert!(input.target().live);
+    input.enter_device(Box::new(device.clone()), restored);
+    assert!(input.target().device_selected);
     assert!(!input.target().available);
     assert!(
         !input.poll_device(restored + DEVICE_POLL_INTERVAL, || panic!(
-            "active live session"
+            "active device session"
         ))
     );
     device.borrow_mut().connected = true;
-    let connected = restored + LIVE_POLL_INTERVAL;
+    let connected = restored + DEVICE_FRAME_POLL_INTERVAL;
     assert!(input.tick(connected));
     assert!(input.target().available);
     device.borrow_mut().connected = false;
-    let disconnected = connected + LIVE_POLL_INTERVAL;
+    let disconnected = connected + DEVICE_FRAME_POLL_INTERVAL;
     assert!(input.tick(disconnected));
-    assert!(input.target().live);
+    assert!(input.target().device_selected);
     assert!(!input.target().available);
     click(&mut input, disconnected, SELECTOR);
     click(&mut input, disconnected, EMULATOR);
-    assert!(!input.target().live);
+    assert!(!input.target().device_selected);
 }
 
 #[test]
@@ -252,21 +252,21 @@ fn loader_requires_a_separate_confirmation_click_and_queues_once() {
         accept_loader: true,
         ..Device::default()
     }));
-    input.enter_live(Box::new(device.clone()), now);
+    input.enter_device(Box::new(device.clone()), now);
     assert_eq!(input.cursor_icon(), CursorIcon::Pointer);
     mouse(&mut input, now, Pressed);
     move_mouse(&mut input, now, CONFIRM);
     mouse(&mut input, now, Released);
-    assert_eq!(input.live.as_ref().unwrap().loader, Loader::Ready);
+    assert_eq!(input.device.as_ref().unwrap().loader, Loader::Ready);
     click(&mut input, now, BOOT);
-    assert_eq!(input.live.as_ref().unwrap().loader, Loader::Confirming);
+    assert_eq!(input.device.as_ref().unwrap().loader, Loader::Confirming);
     mouse(&mut input, now, Released);
     assert_eq!(device.borrow().loader_requests, 0);
     click(&mut input, now, BOOT);
-    assert_eq!(input.live.as_ref().unwrap().loader, Loader::Ready);
+    assert_eq!(input.device.as_ref().unwrap().loader, Loader::Ready);
     click(&mut input, now, BOOT);
     click(&mut input, now, CONFIRM);
-    assert_eq!(input.live.as_ref().unwrap().loader, Loader::Requested);
+    assert_eq!(input.device.as_ref().unwrap().loader, Loader::Requested);
     assert_eq!(input.cursor_icon(), CursorIcon::Default);
     for point in [CONFIRM, BOOT, CONFIRM] {
         click(&mut input, now, point);
@@ -285,38 +285,38 @@ fn loader_confirmation_cancels_on_escape_focus_loss_and_disconnect() {
         accept_loader: true,
         ..Device::default()
     }));
-    input.enter_live(Box::new(device.clone()), now);
+    input.enter_device(Box::new(device.clone()), now);
     click(&mut input, now, BOOT);
     key(&mut input, now, Escape, Pressed);
     click(&mut input, now, CONFIRM);
-    assert_eq!(input.live.as_ref().unwrap().loader, Loader::Ready);
+    assert_eq!(input.device.as_ref().unwrap().loader, Loader::Ready);
     click(&mut input, now, BOOT);
     route(&mut input, now, WindowEvent::Focused(false));
     click(&mut input, now, CONFIRM);
-    assert_eq!(input.live.as_ref().unwrap().loader, Loader::Ready);
+    assert_eq!(input.device.as_ref().unwrap().loader, Loader::Ready);
     click(&mut input, now, BOOT);
     move_mouse(&mut input, now, CONFIRM);
     mouse(&mut input, now, Pressed);
     device.borrow_mut().connected = false;
     mouse(&mut input, now, Released); // Before the next scheduled poll.
-    assert_eq!(input.live.as_ref().unwrap().loader, Loader::Ready);
-    assert!(input.tick(now + LIVE_POLL_INTERVAL));
-    click(&mut input, now + LIVE_POLL_INTERVAL, BOOT);
+    assert_eq!(input.device.as_ref().unwrap().loader, Loader::Ready);
+    assert!(input.tick(now + DEVICE_FRAME_POLL_INTERVAL));
+    click(&mut input, now + DEVICE_FRAME_POLL_INTERVAL, BOOT);
     assert_eq!(input.cursor_icon(), CursorIcon::Default);
     device.borrow_mut().connected = true;
-    let reconnected = now + 2 * LIVE_POLL_INTERVAL;
+    let reconnected = now + 2 * DEVICE_FRAME_POLL_INTERVAL;
     assert!(input.tick(reconnected));
     click(&mut input, reconnected, CONFIRM);
-    assert_eq!(input.live.as_ref().unwrap().loader, Loader::Ready);
+    assert_eq!(input.device.as_ref().unwrap().loader, Loader::Ready);
     click(&mut input, reconnected, BOOT);
     move_mouse(&mut input, reconnected, CONFIRM);
     mouse(&mut input, reconnected, Pressed);
     device.borrow_mut().connected = false;
-    assert!(input.tick(reconnected + LIVE_POLL_INTERVAL));
-    assert_eq!(input.live.as_ref().unwrap().loader, Loader::Ready);
+    assert!(input.tick(reconnected + DEVICE_FRAME_POLL_INTERVAL));
+    assert_eq!(input.device.as_ref().unwrap().loader, Loader::Ready);
     assert!(input.pressed.is_none());
     device.borrow_mut().connected = true;
-    let reconnected = reconnected + 2 * LIVE_POLL_INTERVAL;
+    let reconnected = reconnected + 2 * DEVICE_FRAME_POLL_INTERVAL;
     assert!(input.tick(reconnected));
     mouse(&mut input, reconnected, Released);
     assert_eq!(device.borrow().loader_requests, 0);
@@ -331,21 +331,21 @@ fn rejected_loader_request_requires_fresh_confirmation() {
         connected: true,
         ..Device::default()
     }));
-    input.enter_live(Box::new(device.clone()), now);
+    input.enter_device(Box::new(device.clone()), now);
     click(&mut input, now, BOOT);
     click(&mut input, now, CONFIRM);
-    assert_eq!(input.live.as_ref().unwrap().loader, Loader::QueueFailed);
+    assert_eq!(input.device.as_ref().unwrap().loader, Loader::QueueFailed);
     click(&mut input, now, CONFIRM);
     click(&mut input, now, BOOT);
     assert_eq!(device.borrow().loader_requests, 1);
     device.borrow_mut().accept_loader = true;
     click(&mut input, now, CONFIRM);
-    assert_eq!(input.live.as_ref().unwrap().loader, Loader::Requested);
+    assert_eq!(input.device.as_ref().unwrap().loader, Loader::Requested);
     assert_eq!(device.borrow().loader_requests, 2);
 }
 
 #[test]
-fn live_keyboard_mouse_and_hold_route_to_the_device() {
+fn device_keyboard_mouse_and_hold_route_to_the_device() {
     use ElementState::{Pressed, Released};
     let now = Instant::now();
     let mut input = DesktopInput::new(now);
@@ -354,12 +354,12 @@ fn live_keyboard_mouse_and_hold_route_to_the_device() {
         frame: Some(Framebuffer::hello()),
         ..Device::default()
     }));
-    input.enter_live(Box::new(device.clone()), now);
+    input.enter_device(Box::new(device.clone()), now);
     assert!(input.tick(now));
-    assert_eq!(input.live.as_ref().unwrap().frame, Framebuffer::hello());
+    assert_eq!(input.device.as_ref().unwrap().frame, Framebuffer::hello());
     assert_eq!(
         input.wait(),
-        ControlFlow::WaitUntil(now + LIVE_POLL_INTERVAL)
+        ControlFlow::WaitUntil(now + DEVICE_FRAME_POLL_INTERVAL)
     );
 
     key(&mut input, now, ArrowRight, Pressed);
@@ -425,10 +425,10 @@ fn live_keyboard_mouse_and_hold_route_to_the_device() {
     );
 
     key(&mut input, now + input::HOLD, KeyL, Pressed);
-    assert!(input.live.is_some());
+    assert!(input.device.is_some());
     click(&mut input, now + input::HOLD, SELECTOR);
     click(&mut input, now + input::HOLD, EMULATOR);
-    assert!(input.live.is_none());
+    assert!(input.device.is_none());
     key(&mut input, now + input::HOLD, ArrowRight, Pressed);
     assert_eq!(device.borrow().inputs.len(), 7);
 }
@@ -442,29 +442,29 @@ fn disconnect_clears_the_mirror_and_cancels_pending_input() {
         frame: Some(Framebuffer::hello()),
         ..Device::default()
     }));
-    input.enter_live(Box::new(device.clone()), now);
+    input.enter_device(Box::new(device.clone()), now);
     assert!(input.tick(now));
     key(&mut input, now, Enter, ElementState::Pressed);
     device.borrow_mut().connected = false;
-    assert!(input.tick(now + LIVE_POLL_INTERVAL));
-    let live = input.live.as_ref().unwrap();
-    assert_eq!(live.frame, Framebuffer::default());
-    assert_eq!(live.status, live::Status::Message("Disconnected"));
+    assert!(input.tick(now + DEVICE_FRAME_POLL_INTERVAL));
+    let session = input.device.as_ref().unwrap();
+    assert_eq!(session.frame, Framebuffer::default());
+    assert_eq!(session.status, device::Status::Message("Disconnected"));
     assert!(input.pressed.is_none());
     key(&mut input, now, ArrowRight, ElementState::Pressed);
 
     device.borrow_mut().connected = true;
-    assert!(input.tick(now + 2 * LIVE_POLL_INTERVAL));
+    assert!(input.tick(now + 2 * DEVICE_FRAME_POLL_INTERVAL));
     key(&mut input, now, Enter, ElementState::Released);
     assert!(device.borrow().inputs.is_empty());
     device.borrow_mut().frame = Some(Framebuffer::hello());
-    assert!(input.tick(now + 3 * LIVE_POLL_INTERVAL));
-    assert_eq!(input.live.as_ref().unwrap().frame, Framebuffer::hello());
+    assert!(input.tick(now + 3 * DEVICE_FRAME_POLL_INTERVAL));
+    assert_eq!(input.device.as_ref().unwrap().frame, Framebuffer::hello());
 }
 
 fn connected_input(now: Instant) -> DesktopInput {
     let mut input = DesktopInput::new(now);
-    input.enter_live(
+    input.enter_device(
         Box::new(Rc::new(RefCell::new(Device {
             connected: true,
             ..Device::default()
@@ -549,7 +549,7 @@ fn desktop_keyboard_respects_modifiers_and_repeat_policy() {
     for (state, repeat) in [(Pressed, false), (Pressed, true), (Released, false)] {
         keyboard_event(&mut input, now, ArrowRight, state, repeat);
     }
-    assert_eq!(input.live.as_ref().unwrap().steps, 2);
+    assert_eq!(input.device.as_ref().unwrap().steps, 2);
     let mut response = WindowResponse::default();
     input.key(
         PhysicalKey::Code(ArrowRight),
@@ -560,7 +560,7 @@ fn desktop_keyboard_respects_modifiers_and_repeat_policy() {
         &mut response,
     );
     assert!(!response.redraw);
-    assert_eq!(input.live.as_ref().unwrap().steps, 2);
+    assert_eq!(input.device.as_ref().unwrap().steps, 2);
 }
 
 #[test]
@@ -623,30 +623,30 @@ fn desktop_mouse_drag_captures_outside_wheel_and_scroll_resets() {
         )
         .redraw
     );
-    assert_eq!(input.live.as_ref().unwrap().steps, -1);
+    assert_eq!(input.device.as_ref().unwrap().steps, -1);
     route(&mut input, now, line(-0.75, Moved));
     route(&mut input, now, cursor(500., 258.));
     assert!(!route(&mut input, now, line(-2., Moved)).redraw);
     route(&mut input, now, cursor(113., 258.));
     assert!(!route(&mut input, now, line(-0.75, Moved)).redraw);
-    let before_drag = input.live.as_ref().unwrap().steps;
+    let before_drag = input.device.as_ref().unwrap().steps;
     route(&mut input, now, mouse_event(MouseButton::Left, Pressed));
     let dragged = route(&mut input, now, cursor(500., 274.));
     assert_eq!(dragged.cursor, Some(CursorIcon::Default));
     assert!(dragged.redraw);
-    assert_eq!(input.live.as_ref().unwrap().steps, 1);
+    assert_eq!(input.device.as_ref().unwrap().steps, 1);
     assert_eq!(
         input.wait(),
-        ControlFlow::WaitUntil(now + LIVE_POLL_INTERVAL)
+        ControlFlow::WaitUntil(now + DEVICE_FRAME_POLL_INTERVAL)
     );
-    let after_drag = input.live.as_ref().unwrap().steps;
+    let after_drag = input.device.as_ref().unwrap().steps;
     assert_ne!(after_drag, before_drag);
     route(
         &mut input,
         now + input::HOLD,
         mouse_event(MouseButton::Left, Released),
     );
-    assert_eq!(input.live.as_ref().unwrap().steps, after_drag);
+    assert_eq!(input.device.as_ref().unwrap().steps, after_drag);
 }
 
 #[test]

@@ -8,7 +8,7 @@ unsafe extern "C" {
 
 const _: () = assert!(size_of::<usb::Audio>() <= 2048 && align_of::<usb::Audio>() <= 32);
 
-impl LiveMenu {
+impl DeviceMenu {
     fn usb_selected(&self, mode: UsbMode) -> bool {
         self.menu.tools.ui.usb_mode() == mode
     }
@@ -26,19 +26,19 @@ impl LiveMenu {
         }
     }
 
-    fn show_live_status(&mut self) {
+    fn show_control_status(&mut self) {
         let status = if self.usb.operational() {
             UsbStatus::Active
         } else {
             UsbStatus::Error
         };
-        self.usb_status(UsbMode::LiveControl, status);
+        self.usb_status(UsbMode::Control, status);
     }
 
     #[inline(never)]
     fn switch_usb(&mut self) {
         let mode = self.menu.tools.ui.usb_mode();
-        if mode == UsbMode::LiveControl || self.loader_at_us.is_some() {
+        if mode == UsbMode::Control || self.loader_at_us.is_some() {
             self.usb_switch_at_us = None;
             return;
         }
@@ -65,13 +65,13 @@ impl LiveMenu {
             match mode {
                 UsbMode::Dac => self.usb_dac(),
                 UsbMode::File => self.usb_file(),
-                UsbMode::LiveControl => {}
+                UsbMode::Control => {}
             }
         }
         self.disconnect_usb();
         self.usb = usb::Usb::new();
-        self.menu.tools.ui.set_usb_mode(UsbMode::LiveControl);
-        self.show_live_status();
+        self.menu.tools.ui.set_usb_mode(UsbMode::Control);
+        self.show_control_status();
     }
 
     #[inline(never)]

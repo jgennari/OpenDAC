@@ -1,5 +1,5 @@
 //! Linked Virtual Nano boot proof, damaged-OLED and Tools lifecycle checks.
-use echolab::live::{Command, FLAG_AUDIO_AVAILABLE, FLAG_OLED_HEALTHY, Reply, Report};
+use echolab::device_protocol::{Command, FLAG_AUDIO_AVAILABLE, FLAG_OLED_HEALTHY, Reply, Report};
 use echolab::ui::Event;
 use echolab_sim::nano::Nano;
 use std::path::{Path, PathBuf};
@@ -58,7 +58,7 @@ fn fnv_bytes(bytes: &[u8]) -> u32 {
 
 fn boot(elf: &[u8]) -> Nano {
     let mut nano = Nano::load(elf).unwrap();
-    nano.live_enumerate().unwrap();
+    nano.device_enumerate().unwrap();
     nano.run(16_000_000).unwrap();
     nano.drain();
     nano.drain_wire();
@@ -75,15 +75,15 @@ fn request(opcode: u8, seq: u16, payload: u8) -> Report {
     report
 }
 
-fn live_input(nano: &mut Nano, seq: u16, event: Event) {
+fn device_input(nano: &mut Nano, seq: u16, event: Event) {
     assert_eq!(
-        nano.live_command(seq, Command::Input(event)).unwrap(),
+        nano.device_command(seq, Command::Input(event)).unwrap(),
         Reply::Ack
     );
 }
 
 fn proof(nano: &mut Nano, seq: u16) -> Report {
-    nano.live_exchange(&request(0x0c, seq, 0)).unwrap()
+    nano.device_exchange(&request(0x0c, seq, 0)).unwrap()
 }
 
 fn expected_proof(elf: &[u8]) -> (u32, u32, u32) {
@@ -100,7 +100,7 @@ fn expected_proof(elf: &[u8]) -> (u32, u32, u32) {
 
 #[test]
 #[ignore = "requires a linked audio-engine-output-irq ELF in NANO_RX and a release build"]
-fn linked_boot_proof_and_live_request_guards() {
+fn linked_boot_proof_and_device_request_guards() {
     let elf = player_elf();
     let (digest, leaf, ram) = expected_proof(&elf);
     let mut nano = boot(&elf);
@@ -114,7 +114,7 @@ fn linked_boot_proof_and_live_request_guards() {
     assert_eq!(u32_at(&reply, 16), ram);
     assert!(reply[20..].iter().all(|&byte| byte == 0));
 
-    let diag = nano.live_diagnostics(0x25).unwrap();
+    let diag = nano.device_diagnostics(0x25).unwrap();
     assert_ne!(diag.flags & FLAG_OLED_HEALTHY, 0);
     assert_ne!(diag.flags & FLAG_AUDIO_AVAILABLE, 0);
     assert_eq!(diag.dac_id, Some([0x43, 0x13, 0x10]));
@@ -122,13 +122,15 @@ fn linked_boot_proof_and_live_request_guards() {
     // Malformed input, page and proof requests return error reports and do
     // not mutate the frame or accept an input.
     for (seq, opcode, payload) in [(0x26u16, 2u8, 0xffu8), (0x27, 3, 0x10), (0x28, 12, 0x01)] {
-        let response = nano.live_exchange(&request(opcode, seq, payload)).unwrap();
+        let response = nano
+            .device_exchange(&request(opcode, seq, payload))
+            .unwrap();
         assert_eq!(response[0], 1, "malformed opcode {opcode}");
         assert_eq!(response[1], 0xff, "malformed opcode {opcode}");
         assert_eq!(&response[2..4], &seq.to_le_bytes());
         assert!(response[4..].iter().all(|&byte| byte == 0));
     }
-    let after = nano.live_diagnostics(0x29).unwrap();
+    let after = nano.device_diagnostics(0x29).unwrap();
     assert_eq!(after.revision, diag.revision);
     assert_eq!(after.inputs, diag.inputs);
     assert_eq!(after.flags, diag.flags);
@@ -143,7 +145,7 @@ fn linked_damaged_oled_boot_rejects_audio_and_keeps_controls() {
     damaged[offset + size - 1] ^= 1;
     let mut raw = Nano::load(&damaged).unwrap();
     raw.set_oled_acknowledge(false);
-    raw.live_enumerate().unwrap();
+    raw.device_enumerate().unwrap();
     raw.run(16_000_000).unwrap();
     raw.drain();
     raw.drain_wire();
@@ -157,7 +159,7 @@ fn linked_damaged_oled_boot_rejects_audio_and_keeps_controls() {
     assert_eq!(u32_at(&reply, 12), 0);
     assert_eq!(u32_at(&reply, 16), 0);
 
-    let diag = nano.live_diagnostics(0x32).unwrap();
+    let diag = nano.device_diagnostics(0x32).unwrap();
     assert_eq!(diag.flags & (FLAG_OLED_HEALTHY | FLAG_AUDIO_AVAILABLE), 0);
     assert!(diag.uptime_ms > 0);
     assert!(
@@ -172,11 +174,11 @@ fn linked_damaged_oled_boot_rejects_audio_and_keeps_controls() {
         .into_iter()
         .enumerate()
     {
-        live_input(&mut nano, 0x40 + step as u16, event);
+        device_input(&mut nano, 0x40 + step as u16, event);
         nano.run(500_000).unwrap();
     }
-    let before = nano.live_diagnostics(0x44).unwrap();
-    live_input(&mut nano, 0x45, Event::Play);
+    let before = nano.device_diagnostics(0x44).unwrap();
+    device_input(&mut nano, 0x45, Event::Play);
     nano.run(8_000_000).unwrap();
     assert!(nano.drain_wire().iter().all(|&word| word == 0));
     assert!(
@@ -185,7 +187,7 @@ fn linked_damaged_oled_boot_rejects_audio_and_keeps_controls() {
             .all(|event| !(event.register == 0x090003 && event.value == 0xac)),
         "damaged boot unmuted the codec"
     );
-    let after = nano.live_diagnostics(0x46).unwrap();
+    let after = nano.device_diagnostics(0x46).unwrap();
     assert_eq!(after.inputs, before.inputs.wrapping_add(1));
     assert_eq!(after.flags & (FLAG_OLED_HEALTHY | FLAG_AUDIO_AVAILABLE), 0);
 }
@@ -257,7 +259,7 @@ fn linked_tools_timed_stop_restart_and_fault_lockout() {
     let mut nano = boot(&elf);
     let mut seq = 0x51;
     for event in [Event::Rotate(1), Event::Select, Event::Select] {
-        live_input(&mut nano, seq, event);
+        device_input(&mut nano, seq, event);
         seq += 1;
         nano.run(500_000).unwrap();
     }
@@ -270,7 +272,7 @@ fn linked_tools_timed_stop_restart_and_fault_lockout() {
     for pass in ["first", "same-boot restart"] {
         nano.clear_codec_events();
         nano.drain_wire();
-        live_input(&mut nano, seq, Event::Play);
+        device_input(&mut nano, seq, Event::Play);
         seq += 1;
         let mut started = false;
         for _ in 0..120 {
@@ -282,7 +284,7 @@ fn linked_tools_timed_stop_restart_and_fault_lockout() {
         }
         assert!(started, "{pass}: Tools did not reach active PCM");
         assert!(nano.codec_unmuted());
-        live_input(&mut nano, seq, Event::Play);
+        device_input(&mut nano, seq, Event::Play);
         seq += 1;
         await_silence(&mut nano, pass);
         let _ = codec_shutdown_events(&nano);
@@ -305,7 +307,7 @@ fn linked_tools_timed_stop_restart_and_fault_lockout() {
     nano.set_unmute_readback_fault(true);
     nano.clear_codec_events();
     nano.drain_wire();
-    live_input(&mut nano, seq, Event::Play);
+    device_input(&mut nano, seq, Event::Play);
     seq += 1;
     let mut failed = false;
     for _ in 0..200 {
@@ -327,7 +329,7 @@ fn linked_tools_timed_stop_restart_and_fault_lockout() {
     assert!(failed, "unmute readback fault did not retire to mute");
     nano.run(2_000_000).unwrap();
     assert!(nano.drain_wire().iter().all(|&word| word == 0));
-    let diag = nano.live_diagnostics(seq).unwrap();
+    let diag = nano.device_diagnostics(seq).unwrap();
     seq += 1;
     assert_eq!(
         diag.flags & FLAG_AUDIO_AVAILABLE,
@@ -336,7 +338,7 @@ fn linked_tools_timed_stop_restart_and_fault_lockout() {
     );
     nano.set_unmute_readback_fault(false);
     nano.clear_codec_events();
-    live_input(&mut nano, seq, Event::Play);
+    device_input(&mut nano, seq, Event::Play);
     seq += 1;
     nano.run(8_000_000).unwrap();
     assert!(

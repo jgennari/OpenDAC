@@ -130,7 +130,7 @@ function configureFirmware(wasm) {
         const bytes = await readReleaseFirmware(expectedVersion);
         const value = registerFirmware(expectedVersion, bytes);
         version.value = value;
-        if (canvas.dataset.mode !== "live") {
+        if (canvas.dataset.mode !== "device") {
           wasm.select_nano_firmware(Number(value));
         }
       } catch (error) {

@@ -5,7 +5,7 @@
     target_os = "linux",
     target_arch = "wasm32"
 ))]
-pub mod live_identity;
+pub mod device_identity;
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod native_audio;

@@ -275,10 +275,10 @@ fn attachment_does_not_touch_busy_hardware_and_failed_start_flushes() {
 }
 
 #[test]
-fn live_commands_drive_the_register_adapter_and_drain_on_stop() {
+fn device_commands_drive_the_register_adapter_and_drain_on_stop() {
     use crate::stream::control::Playback;
     use echolab::{
-        live,
+        device_protocol,
         ui::{Event, Framebuffer},
     };
 
@@ -288,9 +288,12 @@ fn live_commands_drive_the_register_adapter_and_drain_on_stop() {
     let mut player = Playback::new(I2s1::attach(&mut port, || clock.get()).unwrap());
     let mut ui = crate::test_ui::sine_tone_card();
     let input = |seq, event| {
-        let request = live::request(seq, live::Command::Input(event));
-        let (response, event) = live::serve(&request, &Framebuffer::default(), 0, 0);
-        assert_eq!(live::reply(&response, seq), Some(live::Reply::Ack));
+        let request = device_protocol::request(seq, device_protocol::Command::Input(event));
+        let (response, event) = device_protocol::serve(&request, &Framebuffer::default(), 0, 0);
+        assert_eq!(
+            device_protocol::reply(&response, seq),
+            Some(device_protocol::Reply::Ack)
+        );
         event.unwrap()
     };
     for (seq, event) in [(1, Event::Select), (2, Event::Next), (3, Event::Play)] {

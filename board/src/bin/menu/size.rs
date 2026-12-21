@@ -1,6 +1,6 @@
 //! Check the entire final RX page before calling the Thumb leaf in its last
 //! eight bytes. Keep the USB and Loader paths in low memory on failure.
-use echolab::live::Report;
+use echolab::device_protocol::Report;
 
 core::arch::global_asm!(
     r#"

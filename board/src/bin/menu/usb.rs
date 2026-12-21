@@ -10,7 +10,7 @@ use control::Request;
 
 #[path = "usb/personality.rs"]
 mod personality;
-use echolab::live::{REPORT_LEN, Report};
+use echolab::device_protocol::{REPORT_LEN, Report};
 
 pub use personality::{Audio, File};
 

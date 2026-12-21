@@ -1,5 +1,5 @@
-//! Read-only SD handoff state for Live. Available even if the mount fails.
-use echolab::live::Report;
+//! Read-only SD handoff state for USB control. Available even if the mount fails.
+use echolab::device_protocol::Report;
 use echolab_board::registers::{GPIO_EXT_PORT_OFFSET, GPIO0_BASE};
 
 pub fn status(request: &Report) -> Report {
@@ -360,7 +360,7 @@ impl Slot {
         }
     }
 
-    /// Live reads the last published state without advancing the filesystem.
+    /// USB control reads the last published state without advancing the filesystem.
     pub fn index_progress(&self) -> [u32; 5] {
         let Some(m) = self.media.as_ref().filter(|m| m.volume.is_some()) else {
             return [0; 5];

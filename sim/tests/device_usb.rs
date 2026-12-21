@@ -1,16 +1,16 @@
 //! macOS check for the hardware player. Connect one Nano running the player,
-//! leave it on Home with Player highlighted, and close other Live clients.
+//! leave it on Home with Player highlighted, and close other device clients.
 //!
-//! cargo test -p echolab-sim --test live_device -- --ignored --nocapture
+//! cargo test -p echolab-sim --test device_usb -- --ignored --nocapture
 
 #![cfg(target_os = "macos")]
 
-use echolab::live::{
+use echolab::device_protocol::{
     Command, FLAG_AUDIO_AVAILABLE, FRAME_LEN, PAGE_LEN, REPORT_LEN, Reply, Report, USB_PID,
     USB_VID, diagnostic, framebuffer, reply, request,
 };
 use echolab::ui::{Event, Framebuffer, Ui};
-use echolab_sim::live_identity::is_live_device;
+use echolab_sim::device_identity::is_control_device;
 use hidapi::{HidApi, HidDevice};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -78,7 +78,7 @@ impl Bench {
 
     fn try_capture(&mut self, previous_revision: Option<u32>) -> Option<Snapshot> {
         let Reply::Status { revision, flags } = self.command(Command::Status) else {
-            panic!("expected Live status reply");
+            panic!("expected USB control status reply");
         };
         if Some(revision) == previous_revision {
             return None;
@@ -91,7 +91,7 @@ impl Bench {
                 bytes: page,
             } = self.command(Command::Page(index as u8))
             else {
-                panic!("expected Live page reply for chunk {index}");
+                panic!("expected USB control page reply for chunk {index}");
             };
             assert_eq!(usize::from(page_index), index, "wrong display chunk");
             if page_revision != revision {
@@ -130,17 +130,17 @@ fn render(ui: &Ui, rocker_fault: bool) -> Framebuffer {
 
 #[test]
 #[ignore = "requires a physical Nano running the hardware player"]
-fn nano_live_round_trip() {
+fn nano_device_round_trip() {
     let api = HidApi::new().expect("enumerate USB HID devices");
     let devices: Vec<_> = api
         .device_list()
-        .filter(|info| is_live_device(info))
+        .filter(|info| is_control_device(info))
         .collect();
-    assert_eq!(devices.len(), 1, "connect exactly one OpenDAC Live device");
-    let device = devices[0].open_device(&api).expect("open OpenDAC Live");
+    assert_eq!(devices.len(), 1, "connect exactly one OpenDAC Nano");
+    let device = devices[0].open_device(&api).expect("open the OpenDAC Nano");
     let info = device.get_device_info().expect("read opened USB identity");
     assert!(
-        is_live_device(&info),
+        is_control_device(&info),
         "opened device identity did not match"
     );
     println!("{USB_VID:04x}:{USB_PID:04x} {info:?}");

@@ -1,7 +1,7 @@
 //! Release packaging, staging, and manifest checks.
 
 use echolab_xtask::json;
-use echolab_xtask::live_package::{LIVE_IDENTITIES, has_live_descriptors};
+use echolab_xtask::live_package::{DEVICE_IDENTITIES, has_device_descriptors};
 use echolab_xtask::manifest::{ManifestOptions, iso_time, write_manifest};
 use echolab_xtask::nano::{PLAYER_PROFILE, player_rx_limit};
 use echolab_xtask::package_player::{README, package_rx};
@@ -438,8 +438,8 @@ fn local_dist_manifest() {
 }
 
 #[test]
-fn live_usb_identity_matching() {
-    for (manufacturer, product) in LIVE_IDENTITIES {
+fn device_usb_identity_matching() {
+    for (manufacturer, product) in DEVICE_IDENTITIES {
         let mut image = Vec::new();
         for value in [*manufacturer, *product] {
             let encoded: Vec<u8> = value.encode_utf16().flat_map(u16::to_le_bytes).collect();
@@ -447,7 +447,7 @@ fn live_usb_identity_matching() {
             image.push(3);
             image.extend_from_slice(&encoded);
         }
-        assert!(has_live_descriptors(&image));
+        assert!(has_device_descriptors(&image));
     }
     let mut mixed = Vec::new();
     for value in ["OpenDAC", "EchoLab Live"] {
@@ -456,8 +456,8 @@ fn live_usb_identity_matching() {
         mixed.push(3);
         mixed.extend_from_slice(&encoded);
     }
-    assert!(!has_live_descriptors(&mixed));
-    assert!(!has_live_descriptors(b"no descriptors"));
+    assert!(!has_device_descriptors(&mixed));
+    assert!(!has_device_descriptors(b"no descriptors"));
 }
 
 #[test]

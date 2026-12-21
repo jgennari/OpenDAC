@@ -1,7 +1,7 @@
 //! Linked `audio-engine-output-irq` playback through the dual-core Nano model.
 //! These tests are pure Rust. They require a release ELF built with the
 //! `audio-engine-output-irq` feature (set `NANO_RX` or use the local target).
-use echolab::live::{Command, PAGE_COUNT, Reply};
+use echolab::device_protocol::{Command, PAGE_COUNT, Reply};
 use echolab::ui::Event;
 use echolab_sim::nano::Nano;
 use std::path::{Path, PathBuf};
@@ -62,8 +62,8 @@ fn boot_and_select_track(elf: &[u8], name: &str, data: Vec<u8>) -> Nano {
             wire.len()
         );
     }
-    nano.live_enumerate().unwrap();
-    assert_eq!(nano.live_ntc1(1, None).unwrap(), (2, 0));
+    nano.device_enumerate().unwrap();
+    assert_eq!(nano.device_ntc1(1, None).unwrap(), (2, 0));
     for _ in 0..3 {
         nano.input(Event::Select);
         for _ in 0..5 {
@@ -168,7 +168,7 @@ fn verify_eof(nano: &mut Nano, row: [u8; 512], rate: u32, frames: usize, name: &
         row,
         "{name}: EOF did not restore library row"
     );
-    let status = nano.live_ntv1(2).unwrap();
+    let status = nano.device_ntv1(2).unwrap();
     assert_eq!(
         &status[..5],
         &[4, rate, frames as u32, frames as u32, 0],
@@ -480,7 +480,7 @@ fn linked_irq_pause_back_and_same_boot_restart() {
     while nano.cycles() - back_start < 48_000_000 * 2 {
         back_wire.extend(run_instructions(&mut nano, 1_000_000));
     }
-    let status = nano.live_ntv1(100).unwrap();
+    let status = nano.device_ntv1(100).unwrap();
     back_wire.extend(nano.drain_wire());
     assert_eq!(status[0], 4, "Back failed to retire: {status:?}");
     assert_eq!(status[1], 96_000);
@@ -510,12 +510,12 @@ fn linked_irq_pause_back_and_same_boot_restart() {
         track_frame,
         "Back did not restore library row"
     );
-    // Confirm the same complete revision via the guest Live interface.
+    // Confirm the same complete revision via the guest USB control interface.
     let mut mirror = Vec::new();
     let mut frame_revision = None;
     for index in 0..PAGE_COUNT {
         let reply = nano
-            .live_command(101 + u16::from(index), Command::Page(index))
+            .device_command(101 + u16::from(index), Command::Page(index))
             .unwrap();
         let Reply::Page {
             revision,
@@ -523,7 +523,7 @@ fn linked_irq_pause_back_and_same_boot_restart() {
             bytes,
         } = reply
         else {
-            panic!("missing Live framebuffer page {index}: {reply:?}");
+            panic!("missing USB control framebuffer page {index}: {reply:?}");
         };
         assert_eq!(page, index);
         assert_eq!(revision, *frame_revision.get_or_insert(revision));
@@ -656,19 +656,19 @@ fn linked_irq_full_volume_restart_matches_ffmpeg() {
     for _ in 0..16 {
         run(&mut nano, 1_000_000);
     }
-    nano.live_enumerate().unwrap();
+    nano.device_enumerate().unwrap();
     let mut seq = 1;
-    assert_eq!(nano.live_ntc1(seq, None).unwrap(), (2, 0));
+    assert_eq!(nano.device_ntc1(seq, None).unwrap(), (2, 0));
     let send = |nano: &mut Nano, seq: &mut u16, event| {
         *seq += 1;
         assert_eq!(
-            nano.live_command(*seq, Command::Input(event)).unwrap(),
+            nano.device_command(*seq, Command::Input(event)).unwrap(),
             Reply::Ack
         );
     };
     let status = |nano: &mut Nano, seq: &mut u16| {
         *seq += 1;
-        nano.live_ntv1(*seq).unwrap()
+        nano.device_ntv1(*seq).unwrap()
     };
     for _ in 0..3 {
         send(&mut nano, &mut seq, Event::Select);

@@ -1,15 +1,15 @@
-//! In-process DWC2 device endpoint 0 and Live host transactions.
+//! In-process DWC2 device endpoint 0 and USB control host transactions.
 //!
 //! The controller follows the general slave-mode EP0 semantics used by the
-//! linked menu and the in-process Live protocol tests.
+//! linked menu and the in-process USB control protocol tests.
 //! It models the RX status FIFO, SETUP/OUT/IN stages, dedicated or shared TX
 //! FIFO availability, completion interrupts and the host-side setup/OUT/IN
 //! handshake. The `Nano` methods below advance guest time between observables
-//! so tests and headless callers can enumerate and exchange Live reports.
+//! so tests and headless callers can enumerate and exchange USB control reports.
 
 use std::collections::{BTreeMap, VecDeque};
 
-use echolab::live::{self, Command, Reply, Report, diagnostic::Diagnostics};
+use echolab::device_protocol::{self, Command, Reply, Report, diagnostic::Diagnostics};
 
 const USB_BASE: u32 = 0x6008_0000;
 const PAGE: u32 = 0x1000;
@@ -392,7 +392,7 @@ impl super::Nano {
             if response.len() > length as usize {
                 return Err(format!("{label}: oversized response"));
             }
-            if response.len() == live::REPORT_LEN && response.len() < length as usize {
+            if response.len() == device_protocol::REPORT_LEN && response.len() < length as usize {
                 self.usb_wait(
                     |board| board.usb().in_ready(),
                     &format!("{label} IN terminator"),
@@ -446,11 +446,11 @@ impl super::Nano {
         )
     }
 
-    /// Reset, enumerate and configure the emulated Live USB device.
+    /// Reset, enumerate and configure the emulated USB control device.
     ///
-    /// This follows the transaction and descriptor checks in the Live EP0
+    /// This follows the transaction and descriptor checks in the USB control EP0
     /// tests, including malformed SET_REPORT stall recovery.
-    pub fn live_enumerate(&mut self) -> Result<(), String> {
+    pub fn device_enumerate(&mut self) -> Result<(), String> {
         // Wait for firmware to clear the initial soft disconnect.
         self.usb_wait(|board| !board.usb().soft_disconnected(), "USB attach")?;
         self.board.usb().signal_bus_reset();
@@ -556,59 +556,68 @@ impl super::Nano {
             )?;
         }
         let recovery = self.usb_control(0xa1, 1, 0x0300, 0, 65, None)?;
-        if recovery != vec![0; live::REPORT_LEN] {
+        if recovery != vec![0; device_protocol::REPORT_LEN] {
             return Err("GET_REPORT did not recover after malformed request".into());
         }
         Ok(())
     }
 
-    /// Send one 64-byte Live feature report with SET_REPORT.
-    pub fn live_send(&mut self, report: &Report) -> Result<(), String> {
-        self.usb_control(0x21, 9, 0x0300, 0, live::REPORT_LEN as u16, Some(report))?;
+    /// Send one 64-byte USB control feature report with SET_REPORT.
+    pub fn device_send(&mut self, report: &Report) -> Result<(), String> {
+        self.usb_control(
+            0x21,
+            9,
+            0x0300,
+            0,
+            device_protocol::REPORT_LEN as u16,
+            Some(report),
+        )?;
         Ok(())
     }
 
-    /// Read one 64-byte Live feature report with GET_REPORT.
-    pub fn live_receive(&mut self) -> Result<Report, String> {
-        let bytes = self.usb_control(0xa1, 1, 0x0300, 0, live::REPORT_LEN as u16, None)?;
+    /// Read one 64-byte USB control feature report with GET_REPORT.
+    pub fn device_receive(&mut self) -> Result<Report, String> {
+        let bytes =
+            self.usb_control(0xa1, 1, 0x0300, 0, device_protocol::REPORT_LEN as u16, None)?;
         bytes
             .try_into()
             .map_err(|_| "GET_REPORT returned an unexpected length".to_string())
     }
 
-    /// Exchange one raw 64-byte Live report through SET_REPORT/GET_REPORT.
-    pub fn live_exchange(&mut self, request: &Report) -> Result<Report, String> {
-        self.live_send(request)?;
-        self.live_receive()
+    /// Exchange one raw 64-byte USB control report through SET_REPORT/GET_REPORT.
+    pub fn device_exchange(&mut self, request: &Report) -> Result<Report, String> {
+        self.device_send(request)?;
+        self.device_receive()
     }
 
-    /// Send a typed Live command and decode its reply.
-    pub fn live_command(&mut self, seq: u16, command: Command) -> Result<Reply, String> {
-        let response = self.live_exchange(&live::request(seq, command))?;
-        live::reply(&response, seq).ok_or_else(|| "invalid Live reply".to_string())
+    /// Send a typed USB control command and decode its reply.
+    pub fn device_command(&mut self, seq: u16, command: Command) -> Result<Reply, String> {
+        let response = self.device_exchange(&device_protocol::request(seq, command))?;
+        device_protocol::reply(&response, seq)
+            .ok_or_else(|| "invalid USB control reply".to_string())
     }
 
-    /// Read Live status diagnostics with the version-1 diagnostic request.
-    pub fn live_diagnostics(&mut self, seq: u16) -> Result<Diagnostics, String> {
-        let response = self.live_exchange(&live::diagnostic::request(seq))?;
-        live::diagnostic::decode(&response, seq)
-            .ok_or_else(|| "invalid Live diagnostics reply".to_string())
+    /// Read USB control status diagnostics with the version-1 diagnostic request.
+    pub fn device_diagnostics(&mut self, seq: u16) -> Result<Diagnostics, String> {
+        let response = self.device_exchange(&device_protocol::diagnostic::request(seq))?;
+        device_protocol::diagnostic::decode(&response, seq)
+            .ok_or_else(|| "invalid USB control diagnostics reply".to_string())
     }
 
     /// Query or change NTC1 output mode. `None` queries without changing mode.
     /// Returns `(mode, status)` where status 1 means busy/rejected.
-    pub fn live_ntc1(&mut self, seq: u16, request: Option<u8>) -> Result<(u8, u8), String> {
-        let response = self.live_exchange(&ntc1_request(seq, request))?;
+    pub fn device_ntc1(&mut self, seq: u16, request: Option<u8>) -> Result<(u8, u8), String> {
+        let response = self.device_exchange(&ntc1_request(seq, request))?;
         parse_ntc1(&response, seq)
     }
 
     /// Read the fourteen NTV1 status words.
-    pub fn live_ntv1(&mut self, seq: u16) -> Result<[u32; 14], String> {
-        let mut report = [0; live::REPORT_LEN];
+    pub fn device_ntv1(&mut self, seq: u16) -> Result<[u32; 14], String> {
+        let mut report = [0; device_protocol::REPORT_LEN];
         report[0] = 1;
         report[1] = 0x14;
         report[2..4].copy_from_slice(&seq.to_le_bytes());
-        let response = self.live_exchange(&report)?;
+        let response = self.device_exchange(&report)?;
         if response[0] != 1
             || response[1] != 0x94
             || response[2..4] != seq.to_le_bytes()
@@ -625,7 +634,7 @@ impl super::Nano {
 }
 
 fn ntc1_request(seq: u16, request: Option<u8>) -> Report {
-    let mut report = [0; live::REPORT_LEN];
+    let mut report = [0; device_protocol::REPORT_LEN];
     report[0] = 1;
     report[1] = 0x15;
     report[2..4].copy_from_slice(&seq.to_le_bytes());
@@ -676,8 +685,8 @@ fn check_hid_report(report: &[u8]) -> Result<(), String> {
             0xa0 => {
                 if (usage_page, usage, value, collections)
                     != (
-                        Some(live::USB_USAGE_PAGE.into()),
-                        Some(live::USB_USAGE.into()),
+                        Some(device_protocol::USB_USAGE_PAGE.into()),
+                        Some(device_protocol::USB_USAGE.into()),
                         1,
                         0,
                     )
@@ -690,7 +699,7 @@ fn check_hid_report(report: &[u8]) -> Result<(), String> {
                 if collections != 1
                     || cursor >= report.len()
                     || report_size != Some(8)
-                    || report_count != Some(live::REPORT_LEN as u32)
+                    || report_count != Some(device_protocol::REPORT_LEN as u32)
                     || value & 0x07 != 0x02
                 {
                     return Err("expected a 64-byte data/variable/absolute feature".into());
@@ -722,7 +731,7 @@ fn hex(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
 
-    // Direct controller state-machine checks mirror the Live transaction
+    // Direct controller state-machine checks mirror the USB control transaction
     // oracle without requiring a guest firmware image.
     #[test]
     fn controller_ep0_setup_in_out_and_status_pipeline() {
@@ -806,7 +815,7 @@ mod tests {
         assert!(request[5..].iter().all(|&byte| byte == 0));
         assert_eq!(&ntc1_request(7, Some(2))[4..5], &[2]);
         for (mode, status) in [(1, 0), (2, 0), (0, 0), (2, 1), (1, 1)] {
-            let mut reply = [0; live::REPORT_LEN];
+            let mut reply = [0; device_protocol::REPORT_LEN];
             reply[0] = 1;
             reply[1] = 0x95;
             reply[2..4].copy_from_slice(&0x1234u16.to_le_bytes());

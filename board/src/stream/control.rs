@@ -7,7 +7,7 @@ use echolab::{
 
 use super::{Fifo, ServiceError, State, Stream};
 
-/// Generated-signal playback for both USB Live and physical controls.
+/// Generated-signal playback for both USB control and physical controls.
 /// The caller owns the UI, display, and transmitter configuration.
 pub struct Playback<F> {
     stream: Stream<F>,
@@ -29,7 +29,7 @@ impl<F: Fifo> Playback<F> {
         self.stream.state()
     }
 
-    /// Apply one physical event or the event returned by `live::serve`.
+    /// Apply one physical event or the event returned by `device_protocol::serve`.
     /// Route every event through here so Play is consumed in the same call.
     pub fn input(&mut self, ui: &mut Ui, event: Event) -> Result<(), F::Error> {
         let event = ui.rocker_event(event);
@@ -118,7 +118,7 @@ mod tests {
 
     use std::collections::VecDeque;
 
-    use echolab::{SAMPLE_RATE, Tone, live, ui::Framebuffer};
+    use echolab::{SAMPLE_RATE, Tone, device_protocol, ui::Framebuffer};
 
     use super::*;
     use crate::{
@@ -166,10 +166,13 @@ mod tests {
         }
     }
 
-    fn live_input(player: &mut Playback<MockFifo>, ui: &mut Ui, seq: u16, event: Event) {
-        let request = live::request(seq, live::Command::Input(event));
-        let (response, event) = live::serve(&request, &Framebuffer::default(), 0, 0);
-        assert_eq!(live::reply(&response, seq), Some(live::Reply::Ack));
+    fn device_input(player: &mut Playback<MockFifo>, ui: &mut Ui, seq: u16, event: Event) {
+        let request = device_protocol::request(seq, device_protocol::Command::Input(event));
+        let (response, event) = device_protocol::serve(&request, &Framebuffer::default(), 0, 0);
+        assert_eq!(
+            device_protocol::reply(&response, seq),
+            Some(device_protocol::Reply::Ack)
+        );
         player.input(ui, event.unwrap()).unwrap();
         assert_eq!(ui.take_play(), None);
     }
@@ -220,15 +223,15 @@ mod tests {
     }
 
     #[test]
-    fn usb_live_play_reaches_sustained_pcm_then_physical_retune_and_usb_stop() {
+    fn usb_control_play_reaches_sustained_pcm_then_physical_retune_and_usb_stop() {
         let mut player = Playback::new(MockFifo::default());
         let mut ui = crate::test_ui::sine_tone_card();
-        live_input(&mut player, &mut ui, 1, Event::Select);
-        live_input(&mut player, &mut ui, 2, Event::Next);
+        device_input(&mut player, &mut ui, 1, Event::Select);
+        device_input(&mut player, &mut ui, 2, Event::Next);
         assert_eq!(ui.hz(), 1000);
         assert_eq!(player.service(usize::MAX), Ok(0));
 
-        live_input(&mut player, &mut ui, 3, Event::Play);
+        device_input(&mut player, &mut ui, 3, Event::Play);
         prime(&mut player);
         check_sine(&mut player, 1000, 2 * SAMPLE_RATE + 1);
 
@@ -238,7 +241,7 @@ mod tests {
         prime(&mut player);
         check_sine(&mut player, 2000, FADE_FRAMES * 2);
 
-        live_input(&mut player, &mut ui, 4, Event::Play);
+        device_input(&mut player, &mut ui, 4, Event::Play);
         drain(&mut player);
         assert_eq!(player.service(usize::MAX), Ok(0));
         assert_eq!(player.stream.fifo.starts, 2);

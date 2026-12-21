@@ -1,10 +1,15 @@
 use std::process::Command;
 
 #[test]
-fn live_health_rejects_extra_arguments_before_opening_hid() {
+fn device_commands_reject_extra_arguments_before_opening_hid() {
     for args in [
-        &["--live-health", "extra"][..],
-        &["--music", "music", "--live-health"][..],
+        &["--device", "extra"][..],
+        &["--device-log", "extra"],
+        &["--device-loader", "extra"],
+        &["--device-health", "extra"],
+        &["--device-size", "extra"],
+        &["--device-dma", "extra"],
+        &["--music", "--device-health"],
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_echolab-sim"))
             .args(args)

@@ -1,4 +1,4 @@
-import { smokeLive } from './web-smoke-live.mjs';
+import { smokeDevice } from './web-smoke-device.mjs';
 import assert from 'node:assert/strict';
 import { createReadStream } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
@@ -188,7 +188,7 @@ try {
         args: ['--mute-audio'],
     });
     const url = `http://127.0.0.1:${server.address().port}${mount}`;
-    for (const scenario of [smoke, (page, url) => smokeLive(page, url, panelGeometry)]) {
+    for (const scenario of [smoke, (page, url) => smokeDevice(page, url, panelGeometry)]) {
         const page = await browser.newPage({
             // Exercise the initial header with the OLED below the viewport.
             viewport: { width: 1280, height: scenario === smoke ? 560 : 720 },

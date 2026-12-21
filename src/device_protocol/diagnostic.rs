@@ -1,4 +1,4 @@
-//! Diagnostic feature reports use the common four-byte Live header.
+//! Diagnostic feature reports use the common four-byte device protocol header.
 //!
 //! Requests use opcode 0x04 for status or 0x05 for loader reset. Status has
 //! no payload. Loader reset has the exact ASCII payload `EchoLab Loader`

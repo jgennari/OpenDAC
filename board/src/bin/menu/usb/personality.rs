@@ -20,14 +20,14 @@ const ODD_FRAME: u32 = 1 << 29;
 const ISO: u32 = ACTIVE | (1 << 18) | audio::PACKET as u32;
 const BULK: u32 = ACTIVE | (2 << 18) | 64;
 
-// bcdDevice separates these descriptors from the existing Live interface.
+// bcdDevice separates these descriptors from the USB control interface.
 // The three modes share EchoLab's VID/PID and use distinct product strings.
 const DAC_DEVICE: [u8; 18] = device(2);
 const FILE_DEVICE: [u8; 18] = device(3);
 
 const fn device(revision: u8) -> [u8; 18] {
-    let [vid_lo, vid_hi] = echolab::live::USB_VID.to_le_bytes();
-    let [pid_lo, pid_hi] = echolab::live::USB_PID.to_le_bytes();
+    let [vid_lo, vid_hi] = echolab::device_protocol::USB_VID.to_le_bytes();
+    let [pid_lo, pid_hi] = echolab::device_protocol::USB_PID.to_le_bytes();
     [
         18, 1, 0, 2, 0, 0, 0, 64, vid_lo, vid_hi, pid_lo, pid_hi, revision, 1, 1, 2, 0, 1,
     ]
@@ -50,7 +50,7 @@ pub(super) struct Alternate {
 impl Alternate {
     pub(super) const fn new() -> Self {
         Self {
-            mode: UsbMode::LiveControl,
+            mode: UsbMode::Control,
             stream: false,
             epoch: 0,
             descriptor_tail: &[],
@@ -83,8 +83,8 @@ impl Usb {
         self.running && read(0) & (1 << 19) != 0
     }
 
-    pub fn is_live(&self) -> bool {
-        self.alternate.mode == UsbMode::LiveControl
+    pub fn is_control(&self) -> bool {
+        self.alternate.mode == UsbMode::Control
     }
 
     pub fn operational(&self) -> bool {
@@ -93,7 +93,7 @@ impl Usb {
 
     pub(super) fn reset_alternate(&mut self) {
         self.alternate.descriptor_tail = &[];
-        if self.alternate.mode == UsbMode::LiveControl {
+        if self.alternate.mode == UsbMode::Control {
             return;
         }
         let mode = self.alternate.mode;
@@ -120,7 +120,7 @@ impl Usb {
     pub(super) fn setup_alternate(&mut self, setup: [u8; 8]) -> bool {
         self.alternate.descriptor_tail = &[];
         let mode = self.alternate.mode;
-        if mode == UsbMode::LiveControl {
+        if mode == UsbMode::Control {
             return false;
         }
         let [kind, req, vl, vh, il, ih, ll, lh] = setup;

@@ -356,7 +356,7 @@ verify_rust_hardware() {
     else
         record_skip "$checks_file" hardware-candidate "local reference files unavailable"
     fi
-    run_check hardware-rust-output linked_hardware_test audible live_ep0_enumerates_and_ntc1_modes_round_trip
+    run_check hardware-rust-output linked_hardware_test audible device_ep0_enumerates_and_ntc1_modes_round_trip
     run_check hardware-rust-irq-restart linked_hardware_test dual_core linked_irq_pause_back_and_same_boot_restart
     run_check hardware-rust-irq-unmute linked_hardware_test audible linked_mode2_unmute_readback_fault_retires_silent
     run_check hardware-rust-irq-stuck linked_hardware_test audible linked_mode2_stuck_dma_quarantines_and_mutes

@@ -270,7 +270,7 @@ impl Panel {
         }
         c.image
     }
-    pub fn draw_live(
+    pub fn draw_nano(
         &self,
         frame: &Framebuffer,
         steps: i32,
@@ -314,7 +314,7 @@ mod tests {
         for orientation in [Orientation::WheelLeft, Orientation::WheelRight] {
             let panel = Panel::new(1, orientation);
             let draw = |connected, loader| {
-                panel.draw_live(&Framebuffer::default(), 0, None, connected, loader)
+                panel.draw_nano(&Framebuffer::default(), 0, None, connected, loader)
             };
             let offline = draw(false, Loader::Ready);
             let ready = draw(true, Loader::Ready);

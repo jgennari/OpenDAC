@@ -1,4 +1,4 @@
-use echolab::live::{
+use echolab::device_protocol::{
     REPORT_LEN, USB_MANUFACTURER, USB_PID, USB_PRODUCT, USB_USAGE, USB_USAGE_PAGE, USB_VID,
 };
 

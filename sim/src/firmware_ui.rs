@@ -1,5 +1,5 @@
 use echolab::{
-    live::framebuffer,
+    device_protocol::framebuffer,
     ui::{Event, Framebuffer},
 };
 use echolab_sim::nano::Nano;

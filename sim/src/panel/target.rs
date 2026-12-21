@@ -1,11 +1,11 @@
 use super::*;
-use crate::live::Status;
-use echolab::live::{FLAG_AUDIO_AVAILABLE, FLAG_OLED_HEALTHY};
+use crate::device::Status;
+use echolab::device_protocol::{FLAG_AUDIO_AVAILABLE, FLAG_OLED_HEALTHY};
 
 const SELECTOR: [f32; 4] = [108., BUTTON_Y, 160., 34.];
 const MENU: [f32; 4] = [108., BUTTON_Y + 40., 252., 87.];
 const EMULATOR: [f32; 4] = [114., MENU[1] + 6., 240., 35.];
-const NANO: [f32; 4] = [114., MENU[1] + 45., 240., 35.];
+const DEVICE: [f32; 4] = [114., MENU[1] + 45., 240., 35.];
 #[cfg(not(target_arch = "wasm32"))]
 const OPEN_FIRMWARE: [f32; 4] = [932., BUTTON_Y, 132., 34.];
 const INK: u32 = 0x263646;
@@ -13,7 +13,7 @@ const MUTED: u32 = 0x535e69;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Target {
-    pub live: bool,
+    pub device_selected: bool,
     pub available: bool,
     pub open: bool,
     pub status: Option<Status>,
@@ -25,7 +25,7 @@ pub enum TargetHit {
     Emulator,
     #[cfg(not(target_arch = "wasm32"))]
     OpenFirmware,
-    Nano,
+    Device,
 }
 
 pub fn target_hit((x, y): (f32, f32), target: Target) -> Option<TargetHit> {
@@ -33,15 +33,15 @@ pub fn target_hit((x, y): (f32, f32), target: Target) -> Option<TargetHit> {
         (left..left + width).contains(&x) && (top..top + height).contains(&y)
     };
     #[cfg(not(target_arch = "wasm32"))]
-    if !target.live && !target.open && inside(OPEN_FIRMWARE) {
+    if !target.device_selected && !target.open && inside(OPEN_FIRMWARE) {
         return Some(TargetHit::OpenFirmware);
     }
     if inside(SELECTOR) {
         Some(TargetHit::Toggle)
     } else if target.open && inside(EMULATOR) {
         Some(TargetHit::Emulator)
-    } else if target.open && target.available && inside(NANO) {
-        Some(TargetHit::Nano)
+    } else if target.open && target.available && inside(DEVICE) {
+        Some(TargetHit::Device)
     } else {
         None
     }
@@ -62,8 +62,8 @@ impl Panel {
         c.desktop_shape(&rounded([x + 1., y + 1., w - 2., h - 2.], 7.), fill);
         c.label(
             font,
-            if target.live {
-                "OpenDAC Nano"
+            if target.device_selected {
+                "Connected Device"
             } else {
                 "Emulator"
             },
@@ -79,7 +79,7 @@ impl Panel {
         };
         c.desktop_mark(&[(245., edge), (250., point), (255., edge)], MUTED);
 
-        let (status, dot, wash, text) = match (target.live, target.available) {
+        let (status, dot, wash, text) = match (target.device_selected, target.available) {
             (true, true) => ("USB connected", 0x18745e, 0xe2f2eb, 0x185344),
             (false, true) if cfg!(target_arch = "wasm32") => {
                 ("WebHID available", 0x18745e, 0xe2f2eb, 0x185344)
@@ -123,7 +123,7 @@ impl Panel {
         }
 
         #[cfg(not(target_arch = "wasm32"))]
-        if !target.live && !target.open {
+        if !target.device_selected && !target.open {
             c.desktop_shape(&rounded(OPEN_FIRMWARE, 8.), 0x263646);
             c.label(
                 font,
@@ -140,8 +140,13 @@ impl Panel {
             c.desktop_shape(&rounded(MENU, 9.), 0xc3ccd7);
             c.desktop_shape(&rounded([109., MENU[1] + 1., 250., 85.], 8.), 0xffffff);
             for (bounds, name, selected, enabled) in [
-                (EMULATOR, "Emulator", !target.live, true),
-                (NANO, "OpenDAC Nano", target.live, target.available),
+                (EMULATOR, "Emulator", !target.device_selected, true),
+                (
+                    DEVICE,
+                    "Connected Device",
+                    target.device_selected,
+                    target.available,
+                ),
             ] {
                 let [x, y, _, _] = bounds;
                 let ink = if enabled { INK } else { MUTED };
@@ -177,7 +182,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nano_selection_requires_an_open_menu_and_usb_availability() {
+    fn device_selection_requires_an_open_menu_and_usb_availability() {
         let selector = (130., 30.);
         let emulator = (130., 85.);
         let nano = (130., 124.);
@@ -189,7 +194,7 @@ mod tests {
         assert_eq!(target_hit(emulator, target), Some(TargetHit::Emulator));
         assert_eq!(target_hit(nano, target), None);
         target.available = true;
-        assert_eq!(target_hit(nano, target), Some(TargetHit::Nano));
+        assert_eq!(target_hit(nano, target), Some(TargetHit::Device));
         assert_eq!(target_hit((130., 105.), target), None);
         target.open = false;
         assert_eq!(target_hit(nano, target), None);
@@ -215,7 +220,7 @@ mod tests {
             target_hit(
                 button,
                 Target {
-                    live: true,
+                    device_selected: true,
                     ..target
                 }
             ),
@@ -226,12 +231,12 @@ mod tests {
     #[test]
     fn hardware_warnings_follow_usb_and_fit_before_loader_errors() {
         let panel = Panel::new(1, Orientation::default());
-        let device = panel.draw_live(&Framebuffer::default(), 0, None, true, Loader::QueueFailed);
+        let device = panel.draw_nano(&Framebuffer::default(), 0, None, true, Loader::QueueFailed);
         let draw = |flags| {
             panel.draw_target(
                 device.clone(),
                 Target {
-                    live: true,
+                    device_selected: true,
                     available: true,
                     open: false,
                     status: Some(Status::Connected(flags)),
@@ -255,7 +260,7 @@ mod tests {
     fn menu_overlays_each_device_orientation_at_render_scale() {
         for orientation in [Orientation::WheelLeft, Orientation::WheelRight] {
             let panel = Panel::new(2, orientation);
-            let device = panel.draw_live(&Framebuffer::default(), 0, None, false, Loader::Ready);
+            let device = panel.draw_nano(&Framebuffer::default(), 0, None, false, Loader::Ready);
             let default = panel.draw_target(device.clone(), Target::default());
             let open = panel.draw_target(
                 device,

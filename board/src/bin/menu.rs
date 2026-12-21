@@ -75,7 +75,7 @@ fn print_frame(frame: Framebuffer) {
 mod target {
     use super::*;
 
-    use echolab::live;
+    use echolab::device_protocol;
 
     use echolab::ui::Event;
 
@@ -366,12 +366,12 @@ mod target {
                         return;
                     }
 
-                    let exit_usb = self.tools.ui.usb_mode() != UsbMode::LiveControl
+                    let exit_usb = self.tools.ui.usb_mode() != UsbMode::Control
                         && matches!(event, Event::Back | Event::Play);
                     self.tools.input(event, self.now_us);
 
                     if exit_usb {
-                        self.tools.ui.set_usb_mode(UsbMode::LiveControl);
+                        self.tools.ui.set_usb_mode(UsbMode::Control);
                     }
                     self.dirty = true;
                 }
@@ -497,7 +497,7 @@ mod target {
         }
     }
 
-    struct LiveMenu {
+    struct DeviceMenu {
         proof: size::Proof,
 
         menu: Menu,
@@ -513,7 +513,7 @@ mod target {
         dac_id: Option<[u8; 3]>,
     }
 
-    impl LiveMenu {
+    impl DeviceMenu {
         #[inline(never)]
         fn run_tool(&mut self) {
             if self.menu.now_us < self.menu.tools.start_us {
@@ -849,7 +849,7 @@ mod target {
         }
 
         fn poll_usb(&mut self) {
-            if !self.usb.is_live() {
+            if !self.usb.is_control() {
                 return;
             }
 
@@ -858,7 +858,7 @@ mod target {
             let native_active = self.menu.tools.slot.native_busy();
             #[cfg(feature = "audio-engine-output-irq")]
             let defer_reset = native_active && !self.menu.tools.slot.native_quarantined();
-            let serve = |request: &live::Report| {
+            let serve = |request: &device_protocol::Report| {
                 if let Some(reply) = self.proof.reply(request) {
                     return reply;
                 }
@@ -970,18 +970,18 @@ mod target {
                 }
 
                 let flags = if self.oled_healthy {
-                    live::FLAG_OLED_HEALTHY
+                    device_protocol::FLAG_OLED_HEALTHY
                 } else {
                     0
                 };
 
                 let flags = flags
                     | if self.menu.tools.ready {
-                        live::FLAG_AUDIO_AVAILABLE
+                        device_protocol::FLAG_AUDIO_AVAILABLE
                     } else {
                         0
                     };
-                let diagnostics = live::diagnostic::Diagnostics {
+                let diagnostics = device_protocol::diagnostic::Diagnostics {
                     uptime_ms: (self.menu.now_us / 1000) as u32,
                     inputs: self.inputs,
                     revision: self.revision,
@@ -990,7 +990,7 @@ mod target {
                     dac_id: self.dac_id,
                 };
                 if let Some((reply, enter_loader)) =
-                    live::diagnostic::response(request, diagnostics)
+                    device_protocol::diagnostic::response(request, diagnostics)
                 {
                     if enter_loader {
                         #[cfg(feature = "audio-engine-output-irq")]
@@ -1009,7 +1009,8 @@ mod target {
                     }
                     return reply;
                 }
-                let (reply, event) = live::serve(request, &self.frame, self.revision, flags);
+                let (reply, event) =
+                    device_protocol::serve(request, &self.frame, self.revision, flags);
                 if let Some(event) = event {
                     self.menu.tools.input(event, self.menu.now_us);
                     self.menu.dirty = true;
@@ -1024,7 +1025,7 @@ mod target {
         }
     }
 
-    impl Registers for LiveMenu {
+    impl Registers for DeviceMenu {
         fn read(&mut self, address: u32) -> u32 {
             self.menu.read(address)
         }
@@ -1057,13 +1058,13 @@ mod target {
     }
 
     #[inline(never)]
-    fn initialize() -> LiveMenu {
+    fn initialize() -> DeviceMenu {
         let (ready, dac_id) = ack::menu_ready();
 
         let proof = size::run();
 
         let ready = ready && proof.passed();
-        let dev = LiveMenu {
+        let dev = DeviceMenu {
             proof,
 
             menu: start(),
@@ -1089,7 +1090,7 @@ mod target {
 
         {
             dev.menu.tools.ui.enable_usb();
-            dev.show_live_status();
+            dev.show_control_status();
         }
 
         dev
@@ -1147,7 +1148,7 @@ mod target {
     // Keep the second framebuffer off the stack during PCM service.
 
     #[inline(never)]
-    fn update_panel(dev: &mut LiveMenu, initial: bool) {
+    fn update_panel(dev: &mut DeviceMenu, initial: bool) {
         let mut panel_frame = dev.frame.clone();
         if initial {
             panel_frame.rotate_180();

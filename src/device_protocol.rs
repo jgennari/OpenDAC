@@ -1,4 +1,4 @@
-//! OpenDAC Live exchanges 64-byte unnumbered HID feature reports.
+//! USB control exchanges 64-byte unnumbered HID feature reports.
 //!
 //! Each report starts with protocol version 1, an opcode, and a little-endian
 //! sequence number. The opcode determines the payload length. All trailing

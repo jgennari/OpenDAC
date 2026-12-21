@@ -46,7 +46,7 @@ impl Tools {
         if let Some(signal) = self.ui.nano_input(event)
             && self.ready
         {
-            // Finish the Live input ACK before blocking on codec startup.
+            // Finish the USB control input ACK before blocking on codec startup.
             self.start_us = now + 20_000;
             self.pending = Some(signal);
         }

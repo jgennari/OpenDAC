@@ -909,7 +909,7 @@ impl Player {
         Ok(())
     }
 
-    /// Route both physical and Live Music events here so page-edge and Back
+    /// Route both physical and USB control music events here so page-edge and Back
     /// handling stay in sync with the UI. Works with no mounted card.
     pub fn input<D: BlockDevice>(
         &mut self,

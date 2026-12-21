@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-export async function smokeLive(page, url, panelGeometry) {
+export async function smokeDevice(page, url, panelGeometry) {
     await page.addInitScript(() => {
       const log = globalThis.hidLog = { choices: [], opens: [], closes: [], requests: [], reads: [], errors: [] };
 
@@ -82,9 +82,9 @@ export async function smokeLive(page, url, panelGeometry) {
     await page.waitForFunction(() => ['idle', 'nano'].includes(document.querySelector('#echolab').dataset.mode));
     await canvas.scrollIntoViewIfNeeded();
     const statusIs = (expected) => page.waitForFunction(
-      (text) => document.querySelector('#live-status').textContent.includes(text), expected
+      (text) => document.querySelector('#device-status').textContent.includes(text), expected
     ).catch(async (error) => {
-      const actual = await page.locator('#live-status').textContent();
+      const actual = await page.locator('#device-status').textContent();
       throw new Error(`Expected "${expected}", got "${actual}"`, { cause: error });
     });
     const clickScene = async (x, y) => {
@@ -107,21 +107,22 @@ export async function smokeLive(page, url, panelGeometry) {
 
     await page.evaluate(() => { hidMode = 'wrong'; });
     await connect();
-    await statusIs('Selected device is not OpenDAC Live');
+    await statusIs('Selected device is not an OpenDAC Nano');
     assert.deepEqual((await reads()).opens, []);
     assert.deepEqual((await reads()).requests, []);
     await emulator();
 
     await page.evaluate(() => { hidMode = 'unrelated'; });
     await connect();
-    await statusIs('Selected device is not OpenDAC Live');
+    await statusIs('Selected device is not an OpenDAC Nano');
     assert.deepEqual((await reads()).opens, []);
     assert.deepEqual((await reads()).requests, []);
     await emulator();
 
     await page.evaluate(() => { hidMode = 'first'; });
     await connect();
-    await statusIs('OpenDAC Live connected');
+    await statusIs('OpenDAC Nano connected');
+    assert.equal(await canvas.getAttribute('data-mode'), 'device');
     const pages = (log, label) => log.requests.filter(r => r.label === label && r.op === 3).map(r => r.index);
     const indices = Array.from({ length: 16 }, (_, i) => i);
     assert.deepEqual(pages(await reads(), 'first valid'), [...indices.slice(0, 8), ...indices]);
@@ -153,9 +154,9 @@ export async function smokeLive(page, url, panelGeometry) {
 
     await page.evaluate(() => { hidMode = 'second'; });
     await connect();
-    await statusIs('OpenDAC Live connected');
+    await statusIs('OpenDAC Nano connected');
     assert.deepEqual(writes(await reads(), 'second valid'), []);
     assert.deepEqual(pages(await reads(), 'second valid'), [...indices.slice(0, 8), ...indices]);
     assert.deepEqual((await reads()).errors, []);
-    console.log('PASS: Mocked Live HID chooser, identity rejection, OLED reads, input retry, disconnect, and legacy reconnect');
+    console.log('PASS: Mocked device HID chooser, identity rejection, OLED reads, input retry, disconnect, and legacy reconnect');
 }

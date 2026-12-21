@@ -1,7 +1,7 @@
 #![deny(unsafe_code)]
+mod device;
 mod firmware_ui;
 mod input;
-mod live;
 #[cfg(target_os = "macos")]
 mod macos_window;
 mod nano_sound;
@@ -34,27 +34,27 @@ use winit::{
 };
 
 const DEVICE_POLL_INTERVAL: Duration = Duration::from_millis(500);
-const LIVE_POLL_INTERVAL: Duration = Duration::from_millis(32);
+const DEVICE_FRAME_POLL_INTERVAL: Duration = Duration::from_millis(32);
 
-trait LiveTransport {
+trait DeviceTransport {
     fn send(&mut self, event: Event);
     fn request_loader(&mut self) -> bool;
     fn poll(&mut self) -> Option<Framebuffer>;
-    fn status(&self) -> live::Status;
+    fn status(&self) -> device::Status;
     fn connected(&self) -> bool;
 }
 
-impl LiveTransport for live::Live {
+impl DeviceTransport for device::Device {
     fn send(&mut self, event: Event) {
         self.send(event);
     }
     fn request_loader(&mut self) -> bool {
-        live::Live::request_loader(self)
+        device::Device::request_loader(self)
     }
     fn poll(&mut self) -> Option<Framebuffer> {
         self.poll()
     }
-    fn status(&self) -> live::Status {
+    fn status(&self) -> device::Status {
         self.status()
     }
     fn connected(&self) -> bool {
@@ -62,18 +62,18 @@ impl LiveTransport for live::Live {
     }
 }
 
-struct LiveSession {
-    transport: Box<dyn LiveTransport>,
+struct DeviceSession {
+    transport: Box<dyn DeviceTransport>,
     frame: Framebuffer,
-    status: live::Status,
+    status: device::Status,
     connected: bool,
     loader: Loader,
     next_poll: Instant,
     steps: i32,
 }
 
-impl LiveSession {
-    fn new(transport: Box<dyn LiveTransport>, now: Instant) -> Self {
+impl DeviceSession {
+    fn new(transport: Box<dyn DeviceTransport>, now: Instant) -> Self {
         Self {
             status: transport.status(),
             connected: transport.connected(),
@@ -89,7 +89,7 @@ impl LiveSession {
         if now < self.next_poll {
             return false;
         }
-        self.next_poll = now + LIVE_POLL_INTERVAL;
+        self.next_poll = now + DEVICE_FRAME_POLL_INTERVAL;
         let frame = self.transport.poll();
         let connected = self.transport.connected();
         let mut changed = self.connected != connected;
@@ -193,17 +193,17 @@ impl Desktop {
         }
         let image = self.image.get_or_insert_with(|| {
             let pressed = self.input.pressed.as_ref().map(|p| p.control);
-            let image = if let Some(live) = &self.input.live {
-                self.panel.draw_live(
-                    &live.frame,
-                    live.steps,
+            let image = if let Some(device) = &self.input.device {
+                self.panel.draw_nano(
+                    &device.frame,
+                    device.steps,
                     pressed,
-                    live.connected,
-                    live.loader,
+                    device.connected,
+                    device.loader,
                 )
             } else if let Some(guest) = &self.input.firmware.running {
                 self.panel
-                    .draw_live(&guest.frame, guest.steps, pressed, false, Loader::Ready)
+                    .draw_nano(&guest.frame, guest.steps, pressed, false, Loader::Ready)
             } else {
                 self.panel.draw_empty(self.input.firmware.error())
             };
@@ -234,10 +234,13 @@ impl Desktop {
         }
         #[cfg(target_arch = "wasm32")]
         web_shell::show_status(
-            self.input.live.as_ref().map(|live| match live.status {
-                live::Status::Message(message) => message,
-                live::Status::Connected(flags) => live::device_status(flags),
-            }),
+            self.input
+                .device
+                .as_ref()
+                .map(|device| match device.status {
+                    device::Status::Message(message) => message,
+                    device::Status::Connected(flags) => device::device_status(flags),
+                }),
             self.input.firmware.error(),
             self.input.firmware.active_index(),
         );
@@ -251,7 +254,7 @@ struct WindowResponse {
     cursor: Option<CursorIcon>,
     draw: bool,
     exit: bool,
-    open_live: bool,
+    open_device: bool,
     #[cfg(not(target_arch = "wasm32"))]
     open_firmware: bool,
 }
@@ -262,7 +265,7 @@ struct DesktopInput {
     pressed: Option<Press>,
     scroll: f32,
     modified: bool,
-    live: Option<LiveSession>,
+    device: Option<DeviceSession>,
     firmware: Firmware,
     device_available: bool,
     next_device_poll: Instant,
@@ -280,7 +283,7 @@ impl DesktopInput {
             pressed: None,
             scroll: 0.,
             modified: false,
-            live: None,
+            device: None,
             firmware: Firmware::default(),
             device_available: false,
             next_device_poll: now,
@@ -290,19 +293,19 @@ impl DesktopInput {
             touch_id: None,
         }
     }
-    fn enter_live(&mut self, transport: Box<dyn LiveTransport>, now: Instant) {
+    fn enter_device(&mut self, transport: Box<dyn DeviceTransport>, now: Instant) {
         self.firmware.leave();
-        self.live = Some(LiveSession::new(transport, now));
+        self.device = Some(DeviceSession::new(transport, now));
         self.target_open = false;
         self.cancel_gesture();
     }
     fn firmware_selected(&mut self) {
-        self.live = None;
+        self.device = None;
         self.target_open = false;
         self.cancel_gesture();
     }
     fn enter_emulator(&mut self, now: Instant) {
-        self.live = None;
+        self.device = None;
         self.firmware.resume(now);
         self.next_device_poll = now;
         self.target_open = false;
@@ -353,26 +356,26 @@ impl DesktopInput {
     }
     fn target(&self) -> Target {
         Target {
-            live: self.live.is_some(),
+            device_selected: self.device.is_some(),
             available: self
-                .live
+                .device
                 .as_ref()
-                .map_or(self.device_available, |live| live.connected),
+                .map_or(self.device_available, |device| device.connected),
             open: self.target_open,
-            status: self.live.as_ref().and_then(|live| {
-                (live.loader != Loader::Confirming && !cfg!(target_arch = "wasm32"))
-                    .then_some(live.status)
+            status: self.device.as_ref().and_then(|device| {
+                (device.loader != Loader::Confirming && !cfg!(target_arch = "wasm32"))
+                    .then_some(device.status)
             }),
         }
     }
 
     fn poll_device(&mut self, now: Instant, available: impl FnOnce() -> bool) -> bool {
-        if self.live.is_some() || now < self.next_device_poll {
+        if self.device.is_some() || now < self.next_device_poll {
             return false;
         }
         self.next_device_poll = now + DEVICE_POLL_INTERVAL;
         let previous = std::mem::replace(&mut self.device_available, available());
-        if !self.device_available && self.target_pressed == Some(TargetHit::Nano) {
+        if !self.device_available && self.target_pressed == Some(TargetHit::Device) {
             self.target_pressed = None;
         }
         previous != self.device_available
@@ -404,11 +407,11 @@ impl DesktopInput {
                             self.cancel_gesture();
                             self.target_open = !was_open;
                         }
-                        TargetHit::Emulator if self.live.is_some() => self.enter_emulator(now),
+                        TargetHit::Emulator if self.device.is_some() => self.enter_emulator(now),
                         #[cfg(not(target_arch = "wasm32"))]
                         TargetHit::OpenFirmware => response.open_firmware = true,
-                        TargetHit::Nano if self.device_available && self.live.is_none() => {
-                            response.open_live = true;
+                        TargetHit::Device if self.device_available && self.device.is_none() => {
+                            response.open_device = true;
                         }
                         _ => {}
                     }
@@ -431,17 +434,17 @@ impl DesktopInput {
         self.scroll = 0.;
     }
     fn cancel_loader(&mut self) -> bool {
-        if let Some(live) = &mut self.live
-            && live.loader == Loader::Confirming
+        if let Some(device) = &mut self.device
+            && device.loader == Loader::Confirming
         {
-            live.loader = Loader::Ready;
+            device.loader = Loader::Ready;
             self.cancel_gesture();
             return true;
         }
         false
     }
     fn controls_available(&self) -> bool {
-        self.live.as_ref().is_some_and(|live| live.connected)
+        self.device.as_ref().is_some_and(|device| device.connected)
             || self
                 .firmware
                 .running
@@ -449,14 +452,14 @@ impl DesktopInput {
                 .is_some_and(|guest| guest.deadline().is_some())
     }
     fn dispatch(&mut self, event: Event) {
-        if let Some(live) = &mut self.live {
-            if !live.connected || event == Event::Export {
+        if let Some(device) = &mut self.device {
+            if !device.connected || event == Event::Export {
                 return;
             }
             if let Event::Rotate(steps) = event {
-                live.steps = live.steps.wrapping_add(steps);
+                device.steps = device.steps.wrapping_add(steps);
             }
-            live.transport.send(event);
+            device.transport.send(event);
         } else if let Some(guest) = &mut self.firmware.running {
             guest.input(event);
         }
@@ -466,9 +469,9 @@ impl DesktopInput {
             return None;
         }
         if !cfg!(target_arch = "wasm32")
-            && let Some(live) = &self.live
-            && live.connected
-            && let Some(control) = live.loader.hit(self.cursor)
+            && let Some(device) = &self.device
+            && device.connected
+            && let Some(control) = device.loader.hit(self.cursor)
         {
             return Some(control);
         }
@@ -506,8 +509,8 @@ impl DesktopInput {
                     return true;
                 }
                 if matches!(p.control, Control::BootLoader | Control::CancelLoader) {
-                    if let Some(live) = &mut self.live {
-                        live.loader_click(p.control);
+                    if let Some(device) = &mut self.device {
+                        device.loader_click(p.control);
                     }
                 } else if let Some(event) = p.release(now) {
                     self.dispatch(event);
@@ -592,10 +595,10 @@ impl DesktopInput {
         response.redraw = true;
     }
     fn tick(&mut self, now: Instant) -> bool {
-        let mut redraw = if let Some(live) = &mut self.live {
-            let was_connected = live.connected;
-            let changed = live.poll(now);
-            if was_connected != live.connected {
+        let mut redraw = if let Some(device) = &mut self.device {
+            let was_connected = device.connected;
+            let changed = device.poll(now);
+            if was_connected != device.connected {
                 self.cancel_gesture();
             }
             changed
@@ -610,8 +613,8 @@ impl DesktopInput {
     }
     fn wait(&self) -> ControlFlow {
         let button = self.pressed.as_ref().and_then(Press::deadline);
-        if let Some(live) = &self.live {
-            let deadline = button.into_iter().fold(live.next_poll, Instant::min);
+        if let Some(device) = &self.device {
+            let deadline = button.into_iter().fold(device.next_poll, Instant::min);
             return ControlFlow::WaitUntil(deadline);
         }
         if let Some(guest) = &self.firmware.running {
@@ -662,7 +665,7 @@ impl DesktopInput {
             redraw: self.tick(now),
             ..WindowResponse::default()
         };
-        if response.redraw && self.live.is_some() {
+        if response.redraw && self.device.is_some() {
             response.cursor = Some(self.cursor_icon());
         }
         match event {
@@ -678,7 +681,7 @@ impl DesktopInput {
             #[cfg(not(target_arch = "wasm32"))]
             WindowEvent::DroppedFile(path)
                 if firmware_ui::local::is_audio(&path)
-                    || (self.live.is_none() && path.is_dir()) =>
+                    || (self.device.is_none() && path.is_dir()) =>
             {
                 let append = !path.is_dir();
                 self.load_firmware_media(&[path], append, now);
@@ -776,7 +779,7 @@ impl DesktopInput {
 struct App {
     desktop: Option<Desktop>,
     #[cfg(not(target_arch = "wasm32"))]
-    start_live: bool,
+    start_device: bool,
     #[cfg(not(target_arch = "wasm32"))]
     firmware_paths: Vec<PathBuf>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -791,9 +794,9 @@ impl ApplicationHandler<AppEvent> for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         let d = self.desktop.get_or_insert_with(|| Desktop::new(el));
         #[cfg(not(target_arch = "wasm32"))]
-        if std::mem::take(&mut self.start_live) {
+        if std::mem::take(&mut self.start_device) {
             d.input
-                .enter_live(Box::new(live::Live::new()), Instant::now());
+                .enter_device(Box::new(device::Device::new()), Instant::now());
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -830,14 +833,14 @@ impl ApplicationHandler<AppEvent> for App {
     }
     fn exiting(&mut self, _: &ActiveEventLoop) {
         if let Some(d) = &mut self.desktop {
-            d.input.live = None;
+            d.input.device = None;
             d.input.firmware.leave();
         }
     }
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         if let Some(d) = &mut self.desktop {
             let now = Instant::now();
-            let device_changed = d.input.poll_device(now, live::device_available);
+            let device_changed = d.input.poll_device(now, device::device_available);
             if d.input.tick(now) || device_changed {
                 d.redraw();
                 d.window.set_cursor(d.input.cursor_icon());
@@ -850,7 +853,7 @@ impl ApplicationHandler<AppEvent> for App {
                     ControlFlow::Poll => ControlFlow::Poll,
                 };
             };
-            if d.input.live.is_none() {
+            if d.input.device.is_none() {
                 wake_by(d.input.next_device_poll);
             }
             #[cfg(target_os = "macos")]
@@ -869,7 +872,7 @@ impl ApplicationHandler<AppEvent> for App {
             d.window.request_redraw();
         }
         let now = Instant::now();
-        let device_changed = d.input.poll_device(now, live::device_available);
+        let device_changed = d.input.poll_device(now, device::device_available);
         let response = d.input.window_event(
             event,
             now,
@@ -882,17 +885,17 @@ impl ApplicationHandler<AppEvent> for App {
         {
             d.input.load_firmware_path(&path, Instant::now());
         }
-        if response.open_live {
+        if response.open_device {
             #[cfg(target_arch = "wasm32")]
-            let transport = live::connect_web();
+            let transport = device::connect_web();
             #[cfg(not(target_arch = "wasm32"))]
-            let transport = live::Live::new();
-            d.input.enter_live(Box::new(transport), now);
+            let transport = device::Device::new();
+            d.input.enter_device(Box::new(transport), now);
         }
         if response.redraw || device_changed {
             d.redraw();
         }
-        if device_changed || response.open_live {
+        if device_changed || response.open_device {
             d.window.set_cursor(d.input.cursor_icon());
         } else if let Some(cursor) = response.cursor {
             d.window.set_cursor(cursor);
@@ -925,28 +928,30 @@ fn main() {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1).peekable();
     let mode = args.next();
-    const LIVE_COMMANDS: &str =
-        "--live-log | --live-loader | --live-health | --live-size | --live-dma";
+    const DEVICE_COMMANDS: &str =
+        "--device-log | --device-loader | --device-health | --device-size | --device-dma";
     if let Some(
-        mode @ ("--live-log" | "--live-loader" | "--live-health" | "--live-size" | "--live-dma"),
+        mode @ ("--device-log" | "--device-loader" | "--device-health" | "--device-size"
+        | "--device-dma"),
     ) = mode.as_deref().and_then(|mode| mode.to_str())
     {
         if args.peek().is_some() {
-            return Err(format!("usage: echolab-sim {LIVE_COMMANDS}").into());
+            return Err(format!("usage: echolab-sim {DEVICE_COMMANDS}").into());
         }
         return match mode {
-            "--live-health" => live::health(),
-            "--live-size" => live::size(),
-            "--live-dma" => live::dma_snapshot(),
-            _ => Ok(live::diagnostics(mode == "--live-loader")?),
+            "--device-health" => device::health(),
+            "--device-size" => device::size(),
+            "--device-dma" => device::dma_snapshot(),
+            _ => Ok(device::diagnostics(mode == "--device-loader")?),
         };
     }
     let usage = format!(
-        "usage: echolab-sim [--live | {LIVE_COMMANDS} | --firmware PATH [PATH ...] [--sd PATH]... | --snapshot|--oled FIRMWARE PATH.png [select|back|prev|next|play|rotate|SIGNED_STEPS]...]"
+        "usage: echolab-sim [--device | {DEVICE_COMMANDS} | --firmware PATH [PATH ...] [--sd PATH]... | --snapshot|--oled FIRMWARE PATH.png [select|back|prev|next|play|rotate|SIGNED_STEPS]...]"
     );
-    let (start_live, firmware_paths, sd_paths) = match mode.as_ref().and_then(|arg| arg.to_str()) {
+    let (start_device, firmware_paths, sd_paths) = match mode.as_ref().and_then(|arg| arg.to_str())
+    {
         None if mode.is_none() => (false, vec![], vec![]),
-        Some("--live") if args.peek().is_none() => (true, vec![], vec![]),
+        Some("--device") if args.peek().is_none() => (true, vec![], vec![]),
         Some("--firmware") => {
             let (images, media) = firmware_ui::local::cli_paths(args)?;
             (false, images, media)
@@ -960,7 +965,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     EventLoop::new()?.run_app(&mut App {
         desktop: None,
-        start_live,
+        start_device,
         firmware_paths,
         sd_paths,
     })?;
@@ -1000,10 +1005,10 @@ fn snapshot(
         nano.run(5_000_000)?;
         nano.drain();
     }
-    let frame = echolab::live::framebuffer(nano.frame());
+    let frame = echolab::device_protocol::framebuffer(nano.frame());
     let image = if mode == "--snapshot" {
         let panel = Panel::new(2, orientation);
-        let image = panel.draw_live(&frame, steps, None, false, Loader::Ready);
+        let image = panel.draw_nano(&frame, steps, None, false, Loader::Ready);
         panel.draw_target(image, Target::default())
     } else {
         let mut img = tiny_skia::Pixmap::new(128, 32).unwrap();

@@ -20,10 +20,10 @@ fn commit_timeout(ui: &mut Ui) {
 }
 
 #[test]
-fn usb_modes_change_on_select_and_back_restores_live_control() {
+fn usb_modes_change_on_select_and_back_restores_usb_control() {
     let mut ui = Ui::nano();
     assert_eq!(ui.tool(), Tool::Music);
-    assert_eq!(ui.usb_mode(), UsbMode::LiveControl);
+    assert_eq!(ui.usb_mode(), UsbMode::Control);
     assert_eq!(ui.take_usb_request(), None);
     ui.nano_input(Rotate(-1));
     assert_eq!(ui.tool(), Tool::Screen);
@@ -35,31 +35,31 @@ fn usb_modes_change_on_select_and_back_restores_live_control() {
     assert_eq!(ui.page, Page::Tool(Tool::Usb));
     ui.nano_input(Select);
     assert_eq!(ui.page, Page::UsbStatus);
-    assert_eq!(ui.usb_mode(), UsbMode::LiveControl);
-    assert_eq!(ui.take_usb_request(), Some(UsbMode::LiveControl));
+    assert_eq!(ui.usb_mode(), UsbMode::Control);
+    assert_eq!(ui.take_usb_request(), Some(UsbMode::Control));
     assert_eq!(ui.take_usb_request(), None);
-    ui.set_usb_status(UsbMode::LiveControl, UsbStatus::Connected);
+    ui.set_usb_status(UsbMode::Control, UsbStatus::Connected);
     ui.nano_input(Back);
     assert_eq!(ui.usb.status, UsbStatus::Connected);
 
     ui.nano_input(Next);
-    assert_eq!(ui.usb_mode(), UsbMode::LiveControl);
+    assert_eq!(ui.usb_mode(), UsbMode::Control);
     assert_eq!(ui.take_usb_request(), None);
     ui.nano_input(Select);
     assert_eq!(ui.usb_mode(), UsbMode::Dac);
     assert_eq!(ui.take_usb_request(), Some(UsbMode::Dac));
-    ui.set_usb_status(UsbMode::LiveControl, UsbStatus::Error);
+    ui.set_usb_status(UsbMode::Control, UsbStatus::Error);
     assert_eq!(ui.usb.status, UsbStatus::Waiting);
     ui.set_usb_status(UsbMode::Dac, UsbStatus::Active);
     assert_eq!(ui.usb.status, UsbStatus::Active);
     assert_eq!(ui.nano_input(Play), None);
     assert_eq!(ui.page, Page::Tool(Tool::Usb));
-    assert_eq!(ui.usb_mode(), UsbMode::LiveControl);
+    assert_eq!(ui.usb_mode(), UsbMode::Control);
 
     ui.nano_input(Rotate(i32::MAX));
     ui.nano_input(Select);
     assert_eq!(ui.usb_mode(), UsbMode::File);
-    ui.set_usb_mode(UsbMode::LiveControl);
+    ui.set_usb_mode(UsbMode::Control);
     assert_eq!(ui.page, Page::Tool(Tool::Usb));
     assert_eq!(ui.take_usb_request(), None);
     ui.nano_input(Back);
@@ -68,8 +68,31 @@ fn usb_modes_change_on_select_and_back_restores_live_control() {
     ui.nano_input(Select);
     assert_eq!(ui.usb_mode(), UsbMode::File);
     ui.nano_input(Back);
-    assert_eq!(ui.usb_mode(), UsbMode::LiveControl);
+    assert_eq!(ui.usb_mode(), UsbMode::Control);
     assert_eq!(ui.page, Page::Tool(Tool::Usb));
+}
+
+#[test]
+fn usb_control_labels_fit_the_oled_card() {
+    let mut ui = Ui::nano();
+    ui.enable_usb();
+    ui.nano_input(Rotate(-2));
+    assert_eq!(ui.tool(), Tool::Usb);
+    ui.nano_input(Select);
+
+    let mut actual = Framebuffer::default();
+    ui.render(&mut actual);
+    let mut expected = Framebuffer::default();
+    let title_end = expected.text(25, 13, b"USB CONTROL", 1, true);
+    let subtitle_end = expected.text(25, 24, b"REMOTE CONTROL", 1, true);
+
+    // The card chevron begins at x=122. The last glyph row is y=30.
+    assert!(title_end <= 122 && subtitle_end <= 122);
+    for y in 13..31 {
+        for x in 25..122 {
+            assert_eq!(actual.pixel(x, y), expected.pixel(x, y), "({x}, {y})");
+        }
+    }
 }
 
 #[test]
@@ -1140,8 +1163,8 @@ fn now_playing_details_and_volume_fit_beside_the_pause_indicator() {
 }
 
 #[test]
-fn standalone_boots_silently_and_live_navigation_preserves_library_cursor() {
-    use crate::live::{Command, request, serve};
+fn standalone_boots_silently_and_device_navigation_preserves_library_cursor() {
+    use crate::device_protocol::{Command, request, serve};
 
     let mut ui = Ui::standalone();
     let mut frame = Framebuffer::default();

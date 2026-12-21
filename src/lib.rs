@@ -1,7 +1,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-pub mod live;
+pub mod device_protocol;
 pub mod metadata;
 pub mod signal;
 pub mod ui;
