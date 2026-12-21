@@ -8,18 +8,7 @@ scratch window even before accounting for the rest of the firmware.
 
 ## Linked live-player memory qualification
 
-Build the standalone `menu152-player` ELF and check it with the Rust
-`echolab-xtask` memory checker. The build below uses the current
-[`live-size.sh`](../../scripts/live-size.sh) player build, which writes under
-`target/live-player-verify`.
-
-```sh
-CARGO_TARGET_DIR=target/live-player-verify ECHOLAB_REFRESH_SIM=0 \
-  ./scripts/live-size.sh --player-build
-elf=target/live-player-verify/thumbv7m-none-eabi/release/menu
-cargo run --offline --locked --quiet -p echolab-xtask -- verify-memory "$elf" --profile menu152-player
-PLAYER_MEMORY_TEST_ELF="$elf" cargo test --offline --locked -p echolab-xtask memory
-```
+The historical measurements below use the v0.3.0 Virtual Nano player. Follow the [current player recipe](../cleanup-recipe.md) to build and check a new image.
 
 The [checker](../../xtask/src/memory.rs) reads the unstripped ELF.
 It verifies the Cortex-M3 loader contract, disjoint allocated sections,

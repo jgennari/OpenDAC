@@ -125,15 +125,15 @@ Our test player is an **Echo Nano HW 1.0.0** originally running **SW 1.6.0**. A 
 
 ## Build and test
 
-The [shared core](src) draws a frame in 512 bytes and generates 48 kHz PCM without a heap. The [emulator crate](sim) supplies the case, Thumb interpreter, virtual SD and PCM output for the desktop and web. The [board code](board/README.md) supplies startup, input sampling and the OLED bus.
+The [shared core](src) draws a frame in 512 bytes and generates 48 kHz PCM without a heap. The [emulator](sim) supplies the case, virtual SD and PCM output for desktop and web. It shares a [Thumb interpreter](thumb) with the [offline Loader check](docs/cleanup-loader.md). The [board code](board/README.md) supplies startup, input sampling and the OLED bus.
 
 `cargo build --locked` at the repository root builds the shared core and emulator. Use `./scripts/check.sh` for the host suite. For the two Cortex-M3 builds, use the [Virtual Nano release recipe](docs/releases.md#reproduce-packaging-locally) or the [hardware player recipe](docs/firmware/native-player-build.md). Both can be verified offline.
 
 Run `./scripts/build-dist.sh` to build every local artifact into the single `target/dist/` directory, and `./scripts/build-dist.sh --verify` for exhaustive firmware, browser and simulator verification. See [AGENTS.md](AGENTS.md) and the [local build output](docs/build-map.md#local-build-output).
 
-The v0.2.3 cleanup retires 29 firmware configurations, gives both retained players the same menu and Library renderer, and fixes a stack overrun while browsing folders during Virtual Nano playback. The [build map](docs/build-map.md) lists current recipes and points to the v0.2.2 source for retired bench procedures. For hardware research, start with the [board map](docs/hardware/board-map.md), [Loader replay](docs/history/loader-compat.md) and [audio path](docs/hardware/audio-hardware.md).
+Use the [player recipe](docs/cleanup-recipe.md) to build a single target. Run `./scripts/player.sh virtual check` to test Virtual Nano or `./scripts/player.sh hardware build --elf-only` to compile the private hardware image without a saved backup. The [hardware checks](docs/deploy.md) use local fixtures. Keep hardware images and replay receipts private. See the [documentation index](docs/README.md) for the board map, audio path and earlier bench results.
 
-The GitHub Actions checks use Rust 1.96.0 and are configured to retain successful desktop packages with SHA-256 checksums and a static web artifact for 14 days. A stable version tag publishes tested desktop emulators and a Virtual Nano player archive to GitHub Releases. The latest tagged release also updates OpenDAC.io through Cloudflare with the same firmware. The v0.2.3 cleanup removes the manual GitHub Pages workflow. [Release workflow guide](docs/releases.md) · [Actions checks](https://github.com/jgennari/OpenDAC/actions/workflows/check.yml) · [GitHub Releases](https://github.com/jgennari/OpenDAC/releases)
+The GitHub Actions checks use Rust 1.96.0 and are configured to retain successful desktop packages with SHA-256 checksums and a static web artifact for 14 days. A stable version tag publishes tested desktop emulators and a Virtual Nano player archive to GitHub Releases. The latest tagged release also updates OpenDAC.io through Cloudflare with the same firmware. [Release workflow guide](docs/releases.md) · [Actions checks](https://github.com/jgennari/OpenDAC/actions/workflows/check.yml) · [GitHub Releases](https://github.com/jgennari/OpenDAC/releases)
 
 Run `./scripts/readme.sh player.bin` to regenerate the emulator captures without opening a window.
 

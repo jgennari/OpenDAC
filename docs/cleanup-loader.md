@@ -39,5 +39,5 @@ For both saved references, the installed backup and both the previous and
 rebuilt 192 KiB native ELFs matched the pinned v0.2.7 verifier's PC, SP, VTOR, RX length,
 sector count and descriptor lengths. The installed backup read 341 sectors
 for a 157,412-byte RX payload. The candidate read 387 sectors for a
-196,608-byte RX payload. See [Loader compatibility](loader-compat.md) for the
+196,608-byte RX payload. See [Loader compatibility](history/loader-compat.md) for the
 handoff addresses and background.
