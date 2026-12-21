@@ -9,8 +9,8 @@ use std::process::Command;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const PROFILE: &str = crate::nano::HARDWARE_PLAYER_PROFILE;
-const ELF: &str = "firmware/opendac-native.elf";
-const RECEIPT: &str = "firmware/opendac-native.replay.json";
+const ELF: &str = "firmware/opendac-hardware.elf";
+const RECEIPT: &str = "firmware/opendac-hardware.replay.json";
 const SCENARIOS: [(&str, &str, &str); 4] = [
     (
         "hardware-output",

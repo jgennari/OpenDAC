@@ -13,11 +13,11 @@ echolab = { path = ".." }
 cc = "=1.11.3"
 
 [[bin]]
-name = "menu"
-path = "src/bin/menu.rs"
-required-features = ["live-player"]
+name = "player"
+path = "src/bin/player.rs"
+required-features = ["player"]
 
 [features]
-live-player = []
-audio-engine-output-irq = ["live-player"]
+player = []
+audio-engine-output-irq = ["player"]
 bench-gain = ["audio-engine-output-irq"]

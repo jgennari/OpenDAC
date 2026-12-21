@@ -1,6 +1,9 @@
 //! Synthetic slot tests and integration checks against linked players.
 
-use echolab::nano_layout::{Target, compatibility};
+use echolab::nano_layout::Target;
+use echolab::nano_layout::compatibility::{
+    self, DIAGNOSTIC_FLAC_RX96, DIAGNOSTIC_RX32, DIAGNOSTIC_RX64,
+};
 use echolab_xtask::nano::*;
 use std::fs;
 
@@ -117,14 +120,14 @@ fn loader_vectors_and_unused_descriptors() {
 }
 
 #[test]
-fn menu_identity() {
+fn saved_32_kib_slot_identity() {
     let rx = synthetic();
-    let menu = saved_slot(&rx, "menu");
-    assert_eq!(&menu[48..60], b"EchoLab menu");
-    assert_eq!(unpack(&menu, "menu").unwrap(), rx);
-    assert!(unpack(&menu, "hello").is_err());
+    let diagnostic = saved_slot(&rx, DIAGNOSTIC_RX32);
+    assert_eq!(&diagnostic[48..60], b"EchoLab menu");
+    assert_eq!(unpack(&diagnostic, DIAGNOSTIC_RX32).unwrap(), rx);
+    assert!(unpack(&diagnostic, "hello").is_err());
     let hello = saved_slot(&rx, "hello");
-    assert!(unpack(&hello, "menu").is_err());
+    assert!(unpack(&hello, DIAGNOSTIC_RX32).is_err());
     assert!(pack(&rx, "invalid").is_err());
 }
 
@@ -161,21 +164,21 @@ fn max_rx() {
 }
 
 #[test]
-fn live_menu_has_its_own_rx_limit() {
+fn saved_32_kib_slot_has_its_own_rx_limit() {
     let base = synthetic();
     let rx = ljust(&base, 32 * 1024);
-    let slot = saved_slot(&rx, "menu");
-    assert_eq!(unpack(&slot, "menu").unwrap(), rx);
+    let slot = saved_slot(&rx, DIAGNOSTIC_RX32);
+    assert_eq!(unpack(&slot, DIAGNOSTIC_RX32).unwrap(), rx);
     let mut too_big = rx.clone();
     too_big.extend_from_slice(&[0, 0]);
-    assert!(unpack(&saved_slot(&too_big, "menu"), "menu").is_err());
+    assert!(unpack(&saved_slot(&too_big, DIAGNOSTIC_RX32), DIAGNOSTIC_RX32).is_err());
 }
 
 #[test]
-fn menu64_round_trip_and_mirror_at_limit() {
+fn saved_64_kib_slot_round_trip_and_mirror_at_limit() {
     let rx = ljust(&synthetic(), 65536);
-    let slot = saved_slot(&rx, "menu64");
-    assert_eq!(unpack(&slot, "menu64").unwrap(), rx);
+    let slot = saved_slot(&rx, DIAGNOSTIC_RX64);
+    assert_eq!(unpack(&slot, DIAGNOSTIC_RX64).unwrap(), rx);
     let (layout_rx, mirror) = layout(&slot, 1).unwrap();
     assert_eq!(layout_rx, rx);
     assert_eq!(mirror, 0x14000);
@@ -197,26 +200,26 @@ fn menu64_round_trip_and_mirror_at_limit() {
     let mut damaged = slot.clone();
     damaged[0x141FF] ^= 1;
     assert!(
-        unpack(&damaged, "menu64")
+        unpack(&damaged, DIAGNOSTIC_RX64)
             .unwrap_err()
             .contains("mirror mismatch")
     );
 }
 
 #[test]
-fn menu64_bounds() {
+fn saved_64_kib_slot_bounds() {
     let rx = ljust(&synthetic(), (32 * 1024) + 2);
-    let slot = saved_slot(&rx, "menu64");
-    assert_eq!(unpack(&slot, "menu64").unwrap(), rx);
+    let slot = saved_slot(&rx, DIAGNOSTIC_RX64);
+    assert_eq!(unpack(&slot, DIAGNOSTIC_RX64).unwrap(), rx);
     assert!(
-        unpack(&slot, "menu")
+        unpack(&slot, DIAGNOSTIC_RX32)
             .unwrap_err()
             .contains("invalid diagnostic size")
     );
     for size in [65535usize, 65538] {
         let bad = ljust(&synthetic(), size);
         assert!(
-            unpack(&saved_slot(&bad, "menu64"), "menu64")
+            unpack(&saved_slot(&bad, DIAGNOSTIC_RX64), DIAGNOSTIC_RX64)
                 .unwrap_err()
                 .contains("invalid diagnostic size")
         );
@@ -226,18 +229,21 @@ fn menu64_bounds() {
 #[test]
 fn flac_profile_ceiling_and_legacy_rejection() {
     let rx = ljust(&synthetic(), 96 * 1024);
-    let slot = saved_slot(&rx, "menu96-flac");
-    assert_eq!(unpack(&slot, "menu96-flac").unwrap(), rx);
+    let slot = saved_slot(&rx, DIAGNOSTIC_FLAC_RX96);
+    assert_eq!(unpack(&slot, DIAGNOSTIC_FLAC_RX96).unwrap(), rx);
     assert_eq!(layout(&slot, 1).unwrap().1, 0x1c000);
     let mut too_big = rx.clone();
     too_big.extend_from_slice(&[0, 0]);
     assert!(
-        unpack(&saved_slot(&too_big, "menu96-flac"), "menu96-flac")
-            .unwrap_err()
-            .contains("invalid diagnostic size")
+        unpack(
+            &saved_slot(&too_big, DIAGNOSTIC_FLAC_RX96),
+            DIAGNOSTIC_FLAC_RX96
+        )
+        .unwrap_err()
+        .contains("invalid diagnostic size")
     );
     assert!(
-        unpack(&slot, "menu64")
+        unpack(&slot, DIAGNOSTIC_RX64)
             .unwrap_err()
             .contains("invalid diagnostic size")
     );
@@ -404,13 +410,15 @@ fn bounded_read_rejects_oversize() {
 #[test]
 fn optional_real_player_images() {
     let root = echolab_xtask::util::root_dir();
-    let live = std::env::var("PLAYER_MEMORY_TEST_ELF")
+    let elf = std::env::var("PLAYER_MEMORY_TEST_ELF")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| echolab_xtask::player::Target::Virtual.default_elf(&root));
+        .unwrap_or_else(|_| {
+            echolab_xtask::player::default_elf(echolab::nano_layout::Target::Virtual, &root)
+        });
     let profile =
         std::env::var("PLAYER_MEMORY_TEST_PROFILE").unwrap_or_else(|_| PLAYER_PROFILE.to_string());
-    if live.is_file() {
-        let raw = fs::read(&live).unwrap();
+    if elf.is_file() {
+        let raw = fs::read(&elf).unwrap();
         let rx = elf_rx(&raw, &profile).unwrap();
         let slot = if PROFILES.contains(&profile.as_str()) {
             pack(&rx, &profile).unwrap()
@@ -426,6 +434,9 @@ fn optional_real_player_images() {
                 .unwrap_err()
                 .contains("RX differs")
         );
+        if is_native_profile(&profile) {
+            check_hardware_marker_rejection(&raw);
+        }
         for other in [
             PLAYER_PROFILE,
             HARDWARE_PLAYER_PROFILE,
@@ -452,12 +463,75 @@ fn optional_real_player_images() {
             assert!(elf_rx(&broken, &profile).is_err(), "offset {offset}");
         }
     }
-    let hardware = echolab_xtask::player::Target::Hardware.default_elf(&root);
+    let hardware =
+        echolab_xtask::player::default_elf(echolab::nano_layout::Target::Hardware, &root);
     if hardware.is_file() {
         let raw = fs::read(&hardware).unwrap();
         let rx = elf_rx(&raw, HARDWARE_PLAYER_PROFILE).unwrap();
         let slot = pack(&rx, HARDWARE_PLAYER_PROFILE).unwrap();
         assert_eq!(verify(&slot, &raw, HARDWARE_PLAYER_PROFILE).unwrap(), rx);
+        check_hardware_marker_rejection(&raw);
+    }
+}
+
+fn check_hardware_marker_rejection(raw: &[u8]) {
+    let elf = echolab_xtask::elf::Elf::parse(raw).unwrap();
+    let symbols = &elf.symtab.as_ref().unwrap().symbols;
+    let rx = symbols
+        .iter()
+        .find(|s| s.name.ends_with("_RX_KIB"))
+        .unwrap();
+    let proof = symbols
+        .iter()
+        .find(|s| s.name.ends_with("_PROBE_PAGE"))
+        .unwrap();
+    let profile = HARDWARE_PLAYER_PROFILE;
+    let mut mixed = raw.to_vec();
+    let symtab = elf.section_by_name(".symtab").unwrap();
+    let strtab = &elf.sections[symtab.link as usize];
+    let name_start = strtab.offset as usize + word_at(raw, rx.entry_offset) as usize;
+    let foreign = if rx.name.starts_with("PLAYER_") {
+        b"LIVE_PLAYER".as_slice() // cleanup-guard: allow legacy rejection fixture
+    } else {
+        b"PLAYER_PROFILE".as_slice()
+    };
+    mixed[name_start..name_start + rx.name.len()].fill(0);
+    mixed[name_start..name_start + foreign.len()].copy_from_slice(foreign);
+    assert!(
+        elf_rx(&mixed, profile)
+            .unwrap_err()
+            .contains("mixed player linker marker families")
+    );
+
+    for marker in [rx, proof] {
+        let mut wrong_value = raw.to_vec();
+        put_word(&mut wrong_value, marker.entry_offset + 4, marker.value + 1);
+        assert!(
+            elf_rx(&wrong_value, profile)
+                .unwrap_err()
+                .contains(&marker.name)
+        );
+
+        let mut undefined = raw.to_vec();
+        undefined[marker.entry_offset + 14..marker.entry_offset + 16].fill(0);
+        assert!(
+            elf_rx(&undefined, profile)
+                .unwrap_err()
+                .contains(&marker.name)
+        );
+
+        let mut duplicate = raw.to_vec();
+        let alias = symbols.iter().find(|s| s.name == "high_probe").unwrap();
+        put_word(
+            &mut duplicate,
+            alias.entry_offset,
+            word_at(raw, marker.entry_offset),
+        );
+        assert!(
+            elf_rx(&duplicate, profile)
+                .unwrap_err()
+                .contains(&marker.name)
+        );
     }
 }
 

@@ -4,7 +4,7 @@ use echolab::ui::Event;
 
 // Keep the 64 KiB WAV diagnostic image on its original single catalog.
 // The integrated Nano player and host tests stream additional windows.
-pub(super) const PAGED: bool = cfg!(any(feature = "live-player", not(target_os = "none")));
+pub(super) const PAGED: bool = cfg!(any(feature = "player", not(target_os = "none")));
 
 #[derive(Clone, Copy)]
 pub struct FolderPlaceSnapshot {
@@ -485,8 +485,8 @@ impl Folders {
         self.poll_catalog(volume, ui, stage, &mut || {})
     }
 
-    #[cfg_attr(feature = "live-player", inline(never))]
-    #[cfg_attr(not(feature = "live-player"), inline(always))]
+    #[cfg_attr(feature = "player", inline(never))]
+    #[cfg_attr(not(feature = "player"), inline(always))]
     fn poll_catalog<D: BlockDevice>(
         &mut self,
         volume: &mut OwnedFat32<D>,
@@ -615,7 +615,7 @@ impl Folders {
         folders: usize,
     ) -> Result<bool, fat::Error<D::Error>> {
         self.page
-            .poll(volume, &mut self.work, cfg!(feature = "live-player"))?;
+            .poll(volume, &mut self.work, cfg!(feature = "player"))?;
         if PAGED && self.page.next.is_some() {
             self.scan.after_next = self.work.cursor.as_ref().unwrap().position();
         }
@@ -758,7 +758,7 @@ impl CatalogScan {
     ) {
         let entry = *entry;
         self.positions[self.depth] = work.cursor.as_ref().unwrap().position();
-        if !visible_entry(entry, cfg!(feature = "live-player")) {
+        if !visible_entry(entry, cfg!(feature = "player")) {
             return;
         }
         if entry.is_dir() {
@@ -790,13 +790,13 @@ impl CatalogScan {
         let alias = Name::new(entry.name);
         let mut inserted = false;
         let tags = Tags::checked_wave_prefix(stage, entry.size);
-        #[cfg(feature = "live-player")]
+        #[cfg(feature = "player")]
         let tags = if flac_entry(*entry) {
             crate::flac::index_prefix(stage, entry.size)
         } else {
             tags
         };
-        #[cfg(feature = "live-player")]
+        #[cfg(feature = "player")]
         let tags = if mp3_entry(*entry) {
             crate::mp3::index_prefix(stage, entry.size)
         } else {

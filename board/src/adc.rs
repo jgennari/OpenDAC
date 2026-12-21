@@ -1,4 +1,4 @@
-//! Channel 1 key ladder for the optional menu diagnostic. See docs/adc.md.
+//! Channel 1 key ladder for the optional player diagnostic. See docs/adc.md.
 
 use echolab::ui::Event;
 

@@ -336,7 +336,7 @@ impl<H: Host> OwnedCard<H> {
     fn receive(&mut self, lba: u32, out: &mut [u8; 512]) -> Result<(), Error> {
         self.r1(Command::Read(lba))?;
         let mut sector = [0; 512];
-        #[cfg(feature = "live-player")]
+        #[cfg(feature = "player")]
         {
             let mut filled = 0;
             loop {
@@ -355,7 +355,7 @@ impl<H: Host> OwnedCard<H> {
                 filled += n;
             }
         }
-        #[cfg(not(feature = "live-player"))]
+        #[cfg(not(feature = "player"))]
         {
             for bytes in sector.chunks_exact_mut(4) {
                 let Data::Word(word) = self.wait(Phase::Data, H::poll_data)? else {
@@ -488,7 +488,7 @@ impl<H: Host> StreamingCard<H> {
         }
     }
 
-    #[cfg(any(feature = "live-player", not(target_arch = "arm")))]
+    #[cfg(any(feature = "player", not(target_arch = "arm")))]
     pub(crate) fn enable_streaming(&self) {
         self.streaming.set(true);
     }

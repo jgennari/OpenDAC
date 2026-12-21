@@ -145,7 +145,7 @@ pub fn refresh_with<R: Registers>(io: &mut R, frame: &Framebuffer) -> bool {
 /// Refresh a frozen upright OLED mirror, rotated for the configured panel.
 /// Each step sends one byte and yields with SCL low or the bus released.
 /// Call finish on every exit before releasing exclusive bus ownership.
-#[cfg(feature = "live-player")]
+#[cfg(feature = "player")]
 #[derive(Default)]
 pub struct Refresh {
     packet: usize,
@@ -153,7 +153,7 @@ pub struct Refresh {
     pub bytes: u32,
 }
 
-#[cfg(feature = "live-player")]
+#[cfg(feature = "player")]
 impl Refresh {
     pub fn complete(&self) -> bool {
         self.packet == 16
@@ -364,7 +364,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "live-player")]
+    #[cfg(feature = "player")]
     #[test]
     fn sliced_refresh_matches_an_upright_mirror_on_the_rotated_panel() {
         let frame = Framebuffer::hello();

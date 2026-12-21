@@ -14,13 +14,13 @@ use echolab_board::{
 use std::task::Poll;
 
 #[cfg(feature = "audio-engine-output-irq")]
-#[path = "../src/bin/menu/native/render.rs"]
+#[path = "../src/bin/player/native/render.rs"]
 mod render;
 #[cfg(feature = "audio-engine-output-irq")]
-#[path = "../src/bin/menu/native/ring.rs"]
+#[path = "../src/bin/player/native/ring.rs"]
 mod ring;
 #[cfg(feature = "audio-engine-output-irq")]
-#[path = "../src/bin/menu/native/volume.rs"]
+#[path = "../src/bin/player/native/volume.rs"]
 mod volume;
 
 #[cfg(feature = "audio-engine-output-irq")]

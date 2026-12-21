@@ -168,7 +168,7 @@ fn drains_a_full_sector_even_with_early_dto() {
     assert_eq!(ctl.regs.tries, 2);
     assert_eq!(
         ctl.regs.max_fifo_per_tick,
-        if cfg!(feature = "live-player") { 16 } else { 1 }
+        if cfg!(feature = "player") { 16 } else { 1 }
     );
     assert!(ctl.regs.writes.windows(4).any(|w| {
         w == [
@@ -193,7 +193,7 @@ fn clock_updates_bracket_identification_before_sector_reads() {
     let mut card = ready(128, 0);
     card.read_sector(123, &mut [0; 512]).unwrap();
     let ctl = card.into_host();
-    let (selector, identify_divider) = if cfg!(feature = "live-player") {
+    let (selector, identify_divider) = if cfg!(feature = "player") {
         (0x009f_0080, 30)
     } else {
         (0x009f_0082, 10)

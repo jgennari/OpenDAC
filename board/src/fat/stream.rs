@@ -1,12 +1,12 @@
 //! Detached, bounded file access for the browser scheduler.
 
 use super::{BlockDevice, Entry, Error, OwnedFat32, ReadAt};
-#[cfg(feature = "live-player")]
+#[cfg(feature = "player")]
 use super::{Sector, dword, read};
 
 /// Mount-local FAT sectors for forward audio reads. The data sector and
 /// Floyd's two FAT positions can stay cached independently.
-#[cfg(feature = "live-player")]
+#[cfg(feature = "player")]
 #[repr(C)]
 pub struct FatLinkCache {
     keys: [u64; 2],
@@ -14,7 +14,7 @@ pub struct FatLinkCache {
     replace: usize,
 }
 
-#[cfg(feature = "live-player")]
+#[cfg(feature = "player")]
 impl FatLinkCache {
     pub fn clear(&mut self) {
         self.keys = [0; 2];
@@ -129,7 +129,7 @@ impl<D: BlockDevice> OwnedFat32<D> {
         self.poll_file_using(cursor, offset, dst, Self::next)
     }
 
-    #[cfg(feature = "live-player")]
+    #[cfg(feature = "player")]
     pub fn poll_file_cached(
         &mut self,
         cursor: &mut FileCursor,

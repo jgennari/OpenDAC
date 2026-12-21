@@ -256,7 +256,7 @@ fn empty_range_ends_and_overflowing_range_never_reads() {
     assert_eq!(terminal_poll(&mut source, &mut stage), PcmStep::Faulted);
 }
 
-// Exercise the complete SD, FAT, menu, WAV, and DMA refill path in memory.
+// Exercise the complete SD, FAT, player, WAV, and DMA refill path in memory.
 mod fragmented_card {
     use core::task::Poll;
     use echolab::ui::{Event, Framebuffer, Transport, Ui};
@@ -526,7 +526,7 @@ mod fragmented_card {
     }
 
     #[test]
-    fn menu_to_fragmented_wav_through_sd_and_fat() {
+    fn player_to_fragmented_wav_through_sd_and_fat() {
         playback(false);
     }
 

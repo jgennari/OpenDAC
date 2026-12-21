@@ -5,8 +5,8 @@ offline, run the replay against a linked standard `hardware` ELF.
 
 ```sh
 replay_dir=$(mktemp -d target/replay.XXXXXXXX)
-scripts/bench-verify.sh replay --elf target/dist/firmware/opendac-native.elf \
-  --receipt "$replay_dir/opendac-native.replay.json"
+scripts/bench-verify.sh replay --elf target/dist/firmware/opendac-hardware.elf \
+  --receipt "$replay_dir/opendac-hardware.replay.json"
 ```
 
 The four scenarios run the linked guest in the Rust dual-core simulator. They

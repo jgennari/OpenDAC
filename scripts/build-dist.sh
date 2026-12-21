@@ -159,8 +159,8 @@ checks_file="$meta_dir/checks.tsv"
 : > "$steps_file"
 : > "$checks_file"
 player_elf=$(CARGO_TARGET_DIR= ./scripts/player.sh virtual path)
-hardware_elf="$staging/firmware/opendac-native.elf"
-candidate="$staging/firmware/opendac-native.candidate"
+hardware_elf="$staging/firmware/opendac-hardware.elf"
+candidate="$staging/firmware/opendac-hardware.candidate"
 
 # Give each worker a process group so cleanup can stop Cargo and browser children.
 # The worker's commands inherit its group. The parent keeps its foreground
@@ -298,7 +298,7 @@ have_hardware_candidate_prereqs() {
 }
 
 build_hardware_candidate() {
-    xtask live-package "$hardware_elf" --profile hardware --output-dir "$staging/firmware"
+    xtask package-hardware "$hardware_elf" --profile hardware --output-dir "$staging/firmware"
     test -s "$candidate"
 }
 
@@ -329,9 +329,9 @@ build_simulator() {
 }
 
 verify_hardware_clippy() {
-    CARGO_TARGET_DIR="$root/target/hardware-player" \
+    CARGO_TARGET_DIR="$root/target/player/hardware" \
         cargo clippy --offline --locked --release --target thumbv7m-none-eabi \
-        -p echolab-board --bin menu --features audio-engine-output-irq -- -D warnings
+        -p echolab-board --bin player --features audio-engine-output-irq -- -D warnings
 }
 
 verify_hardware_memory() {
@@ -381,7 +381,7 @@ run_bench_check() {
 
 verify_bench() {
     local name bench_state
-    local receipt="$staging/firmware/opendac-native.replay.json"
+    local receipt="$staging/firmware/opendac-hardware.replay.json"
     run_bench_check hardware-bench-loader loader
     local replay_check=hardware-bench-replay
     if [ "${REUSE_HARDWARE_REPLAY:-0}" = 1 ]; then

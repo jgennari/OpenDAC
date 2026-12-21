@@ -1,9 +1,9 @@
 //! Release packaging, staging, and manifest checks.
 
 use echolab_xtask::json;
-use echolab_xtask::live_package::{DEVICE_IDENTITIES, has_device_descriptors};
 use echolab_xtask::manifest::{ManifestOptions, iso_time, write_manifest};
 use echolab_xtask::nano::{PLAYER_PROFILE, player_rx_limit};
+use echolab_xtask::package_hardware::{DEVICE_IDENTITIES, has_device_descriptors};
 use echolab_xtask::package_player::{README, package_rx};
 use echolab_xtask::package_simulator::package_with;
 use echolab_xtask::sha256::digest;

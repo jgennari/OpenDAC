@@ -1,6 +1,6 @@
 /* Synthetic handoff. Only the RX image is loaded. */
 ENTRY(Reset)
-NATIVE_PLAYER = DEFINED(LIVE_NATIVE_RX_KIB);
+NATIVE_PLAYER = DEFINED(PLAYER_NATIVE_RX_KIB);
 MEMORY {
     /* Private runtime code bank. No load segment or other application data. */
     CAL_RX (rx) : ORIGIN = LAYOUT_CAL_RX_BASE, LENGTH = LAYOUT_HIGHRAM1_END - LAYOUT_CAL_RX_BASE
@@ -38,7 +38,7 @@ SECTIONS {
     } > IMAGE :image
     ASSERT(SIZEOF(.high_page) == LAYOUT_PAGE, "missing high page")
     ASSERT(NATIVE_PLAYER == DEFINED(ENGINE_IRQ), "RX profile disagrees with IRQ engine")
-    ASSERT(!NATIVE_PLAYER || LIVE_NATIVE_RX_KIB * 1024 == LENGTH(IMAGE), "bad native RX size")
+    ASSERT(!NATIVE_PLAYER || PLAYER_NATIVE_RX_KIB * 1024 == LENGTH(IMAGE), "bad native RX size")
     ASSERT(!DEFINED(LAYOUT_STOCK_WINDOW) || ORIGIN(IMAGE) + LENGTH(IMAGE) <= LAYOUT_STOCK_M0_END, "player RX exceeds stock M0")
     ASSERT(ORIGIN(IMAGE) + LENGTH(IMAGE) + LAYOUT_SYSRAM1_GUARD_BYTES <= LAYOUT_SYSRAM1_END, "player RX overlaps SYSRAM1 top guard")
     __scratch = ORIGIN(STACK) + LENGTH(STACK);
@@ -67,7 +67,7 @@ SECTIONS {
         && __engine_psp_top - __engine_psp_floor == LAYOUT_PROCESS_STACK_BYTES
         && (__engine_psp_top & 7) == 0), "bad IRQ player process stack")
 
-    ASSERT(!DEFINED(LIVE_NATIVE_PROBE_PAGE) || LIVE_NATIVE_PROBE_PAGE == ADDR(.high_page), "native proof page mismatch")
+    ASSERT(!DEFINED(PLAYER_NATIVE_PROBE_PAGE) || PLAYER_NATIVE_PROBE_PAGE == ADDR(.high_page), "native proof page mismatch")
 
     .data : { *(.data .data.*) } > STACK :NONE
     .bss (NOLOAD) : { *(.bss .bss.* COMMON) } > STACK :NONE

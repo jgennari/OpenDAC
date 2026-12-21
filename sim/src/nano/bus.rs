@@ -1,4 +1,4 @@
-//! Virtual Nano memory map and the peripherals used by the linked menu.
+//! Virtual Nano memory map and the peripherals used by the linked player.
 
 use std::collections::BTreeMap;
 

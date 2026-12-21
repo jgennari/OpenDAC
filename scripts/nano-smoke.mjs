@@ -349,13 +349,13 @@ async function smoke(page, url, errors, fixtures) {
     const selectedVersion = await version.inputValue();
     const optionCount = await version.locator('option').count();
     await input.setInputFiles({
-        name: 'invalid-menu.elf',
+        name: 'invalid-player.elf',
         mimeType: 'application/octet-stream',
         buffer: Buffer.from('This is not a Nano firmware image.'),
     });
     const errorMessage = await waitFor('invalid firmware rejected', async () => {
         const message = (await firmwareError.textContent()) || (await readStatus());
-        return message.includes('invalid-menu.elf') && message.replace('invalid-menu.elf', '')
+        return message.includes('invalid-player.elf') && message.replace('invalid-player.elf', '')
             .match(/invalid|could not load|unsupported|unrecognized|too (short|small)|expected/i) && message;
     }, { allowFirmwareError: true });
     assert.equal(await mode(), 'nano');

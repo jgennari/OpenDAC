@@ -1,4 +1,4 @@
-//! RKNanoD full-speed USB device, serviced by the menu's foreground loop.
+//! RKNanoD full-speed USB device, serviced by the player's foreground loop.
 //!
 //! TRM chapters 2–4 and 14 cover the clock gates, PHY and 16-bit UTMI bus.
 //! The OTG core uses the Synopsys DWC2 device registers and slave-mode FIFOs.
@@ -267,7 +267,7 @@ impl Usb {
         let mut out = out;
         let status = read(GINTSTS);
         if status & BUS_RESET != 0 {
-            // The menu observes BUS_RESET and stops native playback. Leave
+            // The player observes BUS_RESET and stops native playback. Leave
             // the reset pending until then to keep its FIFO waits off that path.
             if defer_reset {
                 return;
@@ -614,7 +614,7 @@ fn read(offset: usize) -> u32 {
 }
 
 fn write(offset: usize, value: u32) {
-    // SAFETY: the foreground menu exclusively owns this controller.
+    // SAFETY: the foreground player exclusively owns this controller.
     unsafe { ((USB + offset) as *mut u32).write_volatile(value) };
 }
 

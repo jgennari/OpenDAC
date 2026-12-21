@@ -74,7 +74,7 @@ impl Source {
 
 fn visible_entry(entry: Entry, flac: bool) -> bool {
     let music = entry.is_dir() || playable(entry) || flac && flac_entry(entry);
-    #[cfg(feature = "live-player")]
+    #[cfg(feature = "player")]
     let music = music || flac && mp3_entry(entry);
     music && entry.attributes & 6 == 0 && !entry.long_name().is_some_and(|s| s.starts_with('.'))
 }
@@ -88,7 +88,7 @@ fn flac_entry(entry: Entry) -> bool {
             }))
 }
 
-#[cfg(feature = "live-player")]
+#[cfg(feature = "player")]
 fn mp3_entry(entry: Entry) -> bool {
     !entry.is_dir()
         && (&entry.name.as_bytes()[8..] == b"MP3"

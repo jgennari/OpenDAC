@@ -4,35 +4,35 @@
 use echolab::ui::Framebuffer;
 
 #[cfg(target_os = "none")]
-#[path = "menu/size.rs"]
+#[path = "player/size.rs"]
 mod size;
 
 #[cfg(target_os = "none")]
-#[path = "hello/ack.rs"]
-mod ack;
+#[path = "player/dac_control.rs"]
+mod dac_control;
 
 #[cfg(all(target_os = "none", feature = "audio-engine-output-irq"))]
-#[path = "menu/native.rs"]
+#[path = "player/native.rs"]
 mod native;
 #[cfg(all(target_os = "none", feature = "audio-engine-output-irq"))]
-#[path = "menu/native_output.rs"]
+#[path = "player/native_output.rs"]
 mod native_output;
 
 #[cfg(target_os = "none")]
-#[path = "menu/usb.rs"]
+#[path = "player/usb.rs"]
 mod usb;
 
-#[path = "menu/tools.rs"]
+#[path = "player/tools.rs"]
 mod tools;
 
 #[cfg(target_os = "none")]
-#[path = "menu/media.rs"]
+#[path = "player/media.rs"]
 mod media;
 #[cfg(target_os = "none")]
-#[path = "menu/pcm.rs"]
+#[path = "player/pcm.rs"]
 mod pcm;
 #[cfg(target_os = "none")]
-#[path = "menu/queue.rs"]
+#[path = "player/queue.rs"]
 mod queue;
 
 #[cfg(not(target_os = "none"))]
@@ -84,7 +84,7 @@ mod target {
     use echolab_board::panel_bus::{Registers, refresh_with, show_with};
     use echolab_board::registers::{GPIO_EXT_PORT_OFFSET, GPIO2_BASE};
 
-    // hello.ld emits SP and Reset. Cover the architectural maximum of 240 IRQs.
+    // player.ld emits SP and Reset. Cover the architectural maximum of 240 IRQs.
     // Privileged Thread entry. No Rust prologue until MSP and VTOR are in place.
     core::arch::global_asm!(
         r#"
@@ -134,7 +134,7 @@ mod target {
         blo 3b
         .if {engine_irq}
         ldr r1, =__engine_psp_top
-        sub.w r0, r1, #8192
+        sub.w r0, r1, #{process_stack_bytes}
     4:  str r2, [r0], #4
         cmp r0, r1
         blo 4b
@@ -158,6 +158,7 @@ mod target {
     2:  b 2b
         "#,
         engine_irq = const cfg!(feature = "audio-engine-output-irq") as u8,
+        process_stack_bytes = const echolab::nano_layout::PROCESS_STACK_BYTES,
         run = sym run,
     );
 
@@ -528,7 +529,7 @@ mod target {
             self.menu.tools.active = true;
             self.menu.tools.stop = false;
             let mut recovery = [0; 11];
-            let (fault, frames, _) = ack::play_tool(signal, &mut recovery, |_| {
+            let (fault, frames, _) = dac_control::play_tool(signal, &mut recovery, |_| {
                 self.menu.advance_clock();
                 self.poll_usb();
                 self.menu.poll_tx_keys();
@@ -563,7 +564,7 @@ mod target {
 
             let mut panel: Option<echolab_board::panel_bus::Refresh> = None;
             let mut recovery = [0; 11];
-            let (fault, timed) = ack::play_music(&mut recovery, |active| {
+            let (fault, timed) = dac_control::play_music(&mut recovery, |active| {
                 let now = self.menu.now_us;
                 self.menu.advance_clock();
                 if active {
@@ -1059,7 +1060,7 @@ mod target {
 
     #[inline(never)]
     fn initialize() -> DeviceMenu {
-        let (ready, dac_id) = ack::menu_ready();
+        let (ready, dac_id) = dac_control::probe_ready();
 
         let proof = size::run();
 
@@ -1096,7 +1097,7 @@ mod target {
         dev
     }
 
-    include!("menu/usb/modes.rs");
+    include!("player/usb/modes.rs");
 
     extern "C" fn run() -> bool {
         let mut dev = initialize();

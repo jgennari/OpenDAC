@@ -56,9 +56,9 @@ const DATA_FSM_BUSY: u32 = 1 << 10;
 const CLOCK_UPDATE_US: u32 = 5_000;
 const COMMAND_US: u32 = 20_000;
 const DATA_US: u32 = 100_000;
-#[cfg(feature = "live-player")]
+#[cfg(feature = "player")]
 const NATIVE_DATA_SLICE_US: u32 = 90;
-#[cfg(feature = "live-player")]
+#[cfg(feature = "player")]
 const NATIVE_DATA_SLICE_POLLS: usize = 512;
 const IDLE_US: u32 = 100_000;
 const RETRY_US: u32 = 10_000;
@@ -67,17 +67,13 @@ const SETUP_POLLS: u32 = 1_000_000;
 
 // CLKSEL7[7] selects the 24 MHz crystal and [4:0] divides by the field plus one.
 // The upper halfword masks writes to just those fields.
-const OSC_CLOCK_SELECT: u32 = if cfg!(feature = "live-player") {
+const OSC_CLOCK_SELECT: u32 = if cfg!(feature = "player") {
     0x009f_0080 // 24 MHz / 1
 } else {
     0x009f_0082 // 24 MHz / 3
 };
 // CLKDIV divides by twice its value, giving 400 kHz with either source rate.
-const IDENTIFY_DIVIDER: u32 = if cfg!(feature = "live-player") {
-    30
-} else {
-    10
-};
+const IDENTIFY_DIVIDER: u32 = if cfg!(feature = "player") { 30 } else { 10 };
 
 /// Pair with the controller's elapsed-time checks. Poll counts provide a
 /// second bound if the adapter's timer stops advancing.
@@ -86,7 +82,7 @@ pub const NATIVE_LIMITS: Limits = Limits {
     attempts: 112,
 };
 
-/// Platform adapter for aligned, ordered 32-bit accesses. The menu must own
+/// Platform adapter for aligned, ordered 32-bit accesses. The player must own
 /// SDMMC0 and GPIO0.11 exclusively and serialize GPIO0 register RMW with any
 /// other GPIO0 users. Controller 1 and interrupt delivery are left alone.
 pub trait Registers {
@@ -539,7 +535,7 @@ impl<R: Registers> Host for Controller<R> {
         }))
     }
 
-    #[cfg(feature = "live-player")]
+    #[cfg(feature = "player")]
     fn poll_data_into(&mut self, out: &mut [u8]) -> Result<Poll<usize>, Error> {
         let room = out.len() / 4;
         let mut dst = out.chunks_exact_mut(4);
@@ -577,7 +573,7 @@ impl<R: Registers> Host for Controller<R> {
         if !self.idle_status()? {
             return Err(Error::Timeout(Phase::Idle));
         }
-        // 12 MHz for live-player, 4 MHz otherwise. Keep one-bit, default-speed signaling.
+        // 12 MHz for player, 4 MHz otherwise. Keep one-bit, default-speed signaling.
         self.set_clock(1)
     }
 

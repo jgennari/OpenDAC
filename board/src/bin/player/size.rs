@@ -41,8 +41,8 @@ const PAGE: u32 = TARGET.proof_page();
 
 #[cfg(feature = "audio-engine-output-irq")]
 core::arch::global_asm!(
-    ".global LIVE_NATIVE_PROBE_PAGE",
-    ".set LIVE_NATIVE_PROBE_PAGE, {page}",
+    ".global PLAYER_NATIVE_PROBE_PAGE",
+    ".set PLAYER_NATIVE_PROBE_PAGE, {page}",
     ".global __native_worker_start, __native_worker_end, __native_dma_size, __native_wav_ring_size",
     ".set __native_worker_start, {worker_start}",
     ".set __native_worker_end, {worker_end}",

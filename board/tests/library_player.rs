@@ -807,7 +807,7 @@ fn full_catalog_services_audio_through_group_navigation() {
     }
 }
 
-#[path = "../src/bin/menu/queue.rs"]
+#[path = "../src/bin/player/queue.rs"]
 mod menu_queue;
 
 mod large_card {

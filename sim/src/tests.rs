@@ -56,7 +56,8 @@ fn route(input: &mut DesktopInput, now: Instant, event: WindowEvent) -> WindowRe
 fn cli_firmware_paths_boot_and_cycle_with_device_available() {
     let folder = std::env::temp_dir().join(format!("echolab-nano-ui-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
-    let first = folder.join("menu");
+    let first = folder.join("player");
+    assert!(firmware_ui::local::is_image(&folder.join("menu")));
     let second = folder.join("other.bin");
     let mut rx = vec![0; 0x404];
     for (index, word) in rx[..0x400].chunks_exact_mut(4).enumerate() {
@@ -653,7 +654,7 @@ fn desktop_mouse_drag_captures_outside_wheel_and_scroll_resets() {
 fn focus_loss_mutes_a_running_firmware_session() {
     let folder = std::env::temp_dir().join(format!("echolab-nano-focus-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
-    let path = folder.join("menu");
+    let path = folder.join("player");
     let mut rx = vec![0; 0x404];
     for (index, word) in rx[..0x400].chunks_exact_mut(4).enumerate() {
         let value: u32 = match index {

@@ -631,7 +631,9 @@ pub mod local {
         !path.is_dir()
             && match extension(path).as_deref() {
                 Some("elf" | "bin" | "candidate") => true,
-                None => path.file_name().is_some_and(|name| name == "menu"),
+                None => path.file_name().is_some_and(|name| {
+                    name == "player" || name == "menu" // cleanup-guard: allow legacy reader
+                }),
                 _ => false,
             }
     }
@@ -656,7 +658,7 @@ pub mod local {
                 let path = PathBuf::from(arg);
                 if !is_image(&path) {
                     return Err(format!(
-                        "{}: expected .elf, .bin, .candidate or menu",
+                        "{}: expected .elf, .bin, .candidate or player",
                         path.display()
                     ));
                 }

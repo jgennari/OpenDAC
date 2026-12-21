@@ -35,7 +35,6 @@ pub const EXPANDED_RX_END: u64 = layout::HARDWARE_RX_END as u64;
 pub const PROOF_HASH: u32 = 0x8DB6_112E;
 
 pub const SYMBOLS: &[&str] = &[
-    "LIVE_PLAYER",
     "__stack_floor",
     "__scratch",
     "__pcm_blocks",
@@ -117,8 +116,8 @@ pub fn runtime_layout(
     wav_bytes: u64,
 ) -> Result<Vec<Span>, String> {
     require(
-        symbol(symbols, "LIVE_PLAYER")? == 1,
-        "missing live-player profile marker",
+        symbol(symbols, "PLAYER_PROFILE")? == 1,
+        "missing player profile marker",
     )?;
     let stack = Span::new("Stack", symbol(symbols, "__stack_floor")?, sp)?;
     let scratch_start = symbol(symbols, "__scratch")?;
@@ -145,7 +144,7 @@ pub fn runtime_layout(
     )?;
     require(
         arena.start == layout::CODEC_BASE as u64 && arena.end == codec_guard.start,
-        "codec arena moved outside the live-player layout",
+        "codec arena moved outside the player layout",
     )?;
 
     let wav_ring = Span::new("WAV PCM ring", scratch.end - wav_bytes, scratch.end)?;
@@ -298,6 +297,11 @@ pub fn qualify(raw: &[u8], profile: &str) -> Result<Vec<String>, String> {
         "expected unstripped linker symbols",
     )?;
     let mut symbols = BTreeMap::new();
+    let [profile_marker, rx_marker, _] = crate::nano::player_markers(&elf)?;
+    symbols.insert(
+        "PLAYER_PROFILE".to_string(),
+        checked_value(&elf, profile_marker)?,
+    );
     for name in SYMBOLS {
         symbols.insert((*name).to_string(), checked_value(&elf, name)?);
     }
@@ -364,7 +368,7 @@ pub fn qualify(raw: &[u8], profile: &str) -> Result<Vec<String>, String> {
         "high-page bytes fail the firmware proof checksum",
     )?;
 
-    let native = elf.has_symbol("LIVE_NATIVE_RX_KIB");
+    let native = elf.has_symbol(rx_marker);
     let wav_bytes = if native {
         checked_value(&elf, "__native_wav_ring_size")?
     } else {
@@ -437,11 +441,6 @@ pub fn qualify(raw: &[u8], profile: &str) -> Result<Vec<String>, String> {
         ];
     }
     if native {
-        require(
-            checked_value(&elf, "LIVE_NATIVE_RX_KIB")? * KIB == rx.size()
-                && checked_value(&elf, "LIVE_NATIVE_PROBE_PAGE")? == high.start,
-            "native proof layout disagreement",
-        )?;
         let worker = Span::new(
             "Native CAL worker reservation",
             checked_value(&elf, "__native_worker_start")?,
@@ -633,7 +632,7 @@ pub fn qualify(raw: &[u8], profile: &str) -> Result<Vec<String>, String> {
             commas_i64(STOCK_M33_DATA as i64 - codec_guard.end as i64)
         ),
         "Boot proof uses all scratch before Media, PCM state and WAV ring take ownership.".to_string(),
-        "The diagnostic DMA pool is inactive in live-player and aliases the scratch prefix.".to_string(),
+        "The diagnostic DMA pool is inactive in player and aliases the scratch prefix.".to_string(),
         "FLAC and MP3 share frame, compressed ring and FAT reservations one track at a time.".to_string(),
         "USB DAC and File share the frame prefix after local playback and SD close.".to_string(),
         "Hardware pending: standalone loader/cold boot, exclusive SRAM ownership and physical aliasing, stack high-water under real playback and USB, and SD/USB/I²S deadline margins.".to_string(),

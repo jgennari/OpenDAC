@@ -252,6 +252,31 @@ pub fn unpack(slot: &[u8], profile: &str) -> Result<Vec<u8>, String> {
     Ok(rx)
 }
 
+pub(crate) const PLAYER_MARKERS: [&str; 3] = [
+    "PLAYER_PROFILE",
+    "PLAYER_NATIVE_RX_KIB",
+    "PLAYER_NATIVE_PROBE_PAGE",
+];
+
+const LEGACY_PLAYER_MARKERS: [&str; 3] = [
+    "LIVE_PLAYER",            // cleanup-guard: allow legacy reader
+    "LIVE_NATIVE_RX_KIB",     // cleanup-guard: allow legacy reader
+    "LIVE_NATIVE_PROBE_PAGE", // cleanup-guard: allow legacy reader
+];
+
+pub(crate) fn player_markers(elf: &Elf<'_>) -> Result<[&'static str; 3], String> {
+    let current = PLAYER_MARKERS.iter().any(|name| elf.has_symbol(name));
+    let legacy = LEGACY_PLAYER_MARKERS
+        .iter()
+        .any(|name| elf.has_symbol(name));
+    require(!(current && legacy), "mixed player linker marker families")?;
+    Ok(if legacy {
+        LEGACY_PLAYER_MARKERS
+    } else {
+        PLAYER_MARKERS
+    })
+}
+
 pub fn elf_rx(raw: &[u8], profile: &str) -> Result<Vec<u8>, String> {
     let limit = image_limit(profile)?;
     let elf = Elf::parse(raw)?;
@@ -326,16 +351,14 @@ pub fn elf_rx(raw: &[u8], profile: &str) -> Result<Vec<u8>, String> {
                     && segment.section_in_segment(high)
             });
         require(valid, &format!("expected player high page at {page:#010x}"))?;
-        if is_native_profile(profile) {
+        let [_, rx_kib, probe_page] = player_markers(&elf)?;
+        if is_native_profile(profile) || elf.has_symbol(rx_kib) || elf.has_symbol(probe_page) {
             let symtab = elf.section_by_name(".symtab");
             require(
                 symtab.is_some_and(|section| section.kind == SHT_SYMTAB),
                 "expected native RX linker symbols",
             )?;
-            for (name, value) in [
-                ("LIVE_NATIVE_RX_KIB", size as u32 / layout::KIB),
-                ("LIVE_NATIVE_PROBE_PAGE", page),
-            ] {
+            for (name, value) in [(rx_kib, size as u32 / layout::KIB), (probe_page, page)] {
                 let matches = elf.symbols_named(name);
                 require(
                     matches.len() == 1 && matches[0].shndx == SHN_ABS && matches[0].value == value,

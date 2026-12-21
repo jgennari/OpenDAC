@@ -1,13 +1,13 @@
 // Exercise the same parser, descriptors and PCM queue the firmware uses.
-#![cfg(feature = "live-player")]
+#![cfg(feature = "player")]
 
 #[allow(dead_code)]
-#[path = "../src/bin/menu/usb/audio.rs"]
+#[path = "../src/bin/player/usb/audio.rs"]
 mod audio;
 #[allow(dead_code)]
-#[path = "../src/bin/menu/usb/bot.rs"]
+#[path = "../src/bin/player/usb/bot.rs"]
 mod bot;
-#[path = "../src/bin/menu/usb/control.rs"]
+#[path = "../src/bin/player/usb/control.rs"]
 mod control;
-#[path = "../src/bin/menu/usb/descriptors.rs"]
+#[path = "../src/bin/player/usb/descriptors.rs"]
 mod descriptors;

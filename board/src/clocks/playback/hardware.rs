@@ -44,7 +44,7 @@ impl Registers for Mmio {
     fn wait_for_lock_settling(&mut self) {
         // The verified slow path clocks the system core at up to 24 MHz.
         // One or more cycles per iteration gives at least 1,500 ref cycles
-        // without using the temporarily slower menu SysTick timebase.
+        // without using the temporarily slower player SysTick timebase.
         // SAFETY: this bounded loop uses only a scratch register and flags.
         unsafe {
             core::arch::asm!(

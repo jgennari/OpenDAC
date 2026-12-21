@@ -162,7 +162,7 @@ from `sim/web/fonts/LICENSE`.
 
 ## Nano firmware MP3 decoder
 
-The `live-player` firmware includes OpenDAC's adaptation of the PacketVideo
+The `player` firmware includes OpenDAC's adaptation of the PacketVideo
 OpenCore MP3 decoder, vendored from microMP3. The Apache License 2.0
 is reproduced in [96](#notice-96) from `board/vendor/pvmp3/LICENSE`. The upstream
 attribution and OpenDAC modification notice are reproduced in [97](#notice-97)

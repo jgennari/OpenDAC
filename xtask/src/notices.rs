@@ -517,7 +517,7 @@ pub fn render(root: &Path) -> Result<Vec<u8>, String> {
         String::new(),
         "## Nano firmware MP3 decoder".into(),
         String::new(),
-        "The `live-player` firmware includes OpenDAC's adaptation of the PacketVideo".into(),
+        "The `player` firmware includes OpenDAC's adaptation of the PacketVideo".into(),
         "OpenCore MP3 decoder, vendored from microMP3. The Apache License 2.0".into(),
         format!("is reproduced in {mp3_license} from `{mp3_dir}/LICENSE`. The upstream"),
         format!("attribution and OpenDAC modification notice are reproduced in {mp3_notice}"),

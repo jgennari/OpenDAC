@@ -1,14 +1,15 @@
 //! Offline build and check recipes for the linked Cortex-M3 player.
 
-use crate::live_package::{self, ARTIFACT_NAME};
-use crate::nano::{self, HARDWARE_PLAYER_PROFILE, PLAYER_PROFILE, SLOT};
+use crate::nano::{self, SLOT};
+use crate::package_hardware::{self, ARTIFACT_NAME};
 use crate::util::{read_bounded, root_dir};
+use echolab::nano_layout::Target;
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const TARGET: &str = "thumbv7m-none-eabi";
-const BIN: &str = "menu";
+const BIN: &str = "player";
 const FEATURES: &str = "audio-engine-output-irq";
 const RUSTFLAGS: &str = "-Cllvm-args=-inline-threshold=10 -Cllvm-args=-unroll-threshold=12 -Cllvm-args=-enable-machine-outliner=always";
 
@@ -17,34 +18,12 @@ const USAGE: &str = "usage: player virtual <build|check|path>
        player hardware build --elf-only
 ";
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Target {
-    Virtual,
-    Hardware,
+fn default_dir(target: Target, root: &Path) -> PathBuf {
+    root.join("target/player").join(target.profile())
 }
 
-impl Target {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Virtual => "virtual",
-            Self::Hardware => "hardware",
-        }
-    }
-
-    fn default_dir(self, root: &Path) -> PathBuf {
-        root.join("target/player").join(self.name())
-    }
-
-    pub fn default_elf(self, root: &Path) -> PathBuf {
-        linked_elf(&self.default_dir(root))
-    }
-
-    fn profile(self) -> &'static str {
-        match self {
-            Self::Virtual => PLAYER_PROFILE,
-            Self::Hardware => HARDWARE_PLAYER_PROFILE,
-        }
-    }
+pub fn default_elf(target: Target, root: &Path) -> PathBuf {
+    linked_elf(&default_dir(target, root))
 }
 
 fn linked_elf(dir: &Path) -> PathBuf {
@@ -55,7 +34,7 @@ fn linked_elf(dir: &Path) -> PathBuf {
 pub fn test_image() -> PathBuf {
     env::var_os("NANO_RX")
         .map(PathBuf::from)
-        .unwrap_or_else(|| Target::Virtual.default_elf(&root_dir()))
+        .unwrap_or_else(|| default_elf(Target::Virtual, &root_dir()))
 }
 
 struct Recipe {
@@ -71,7 +50,7 @@ impl Recipe {
         let dir = env::var_os("CARGO_TARGET_DIR")
             .filter(|dir| !dir.is_empty())
             .map(|dir| root.join(dir))
-            .unwrap_or_else(|| target.default_dir(&root));
+            .unwrap_or_else(|| default_dir(target, &root));
         Self {
             target,
             root,
@@ -162,7 +141,7 @@ impl Recipe {
         run(&mut self.compiler())?;
         if self.target == Target::Hardware && !elf_only {
             self.verify_memory(elf)?;
-            live_package::package(elf, &self.package_dir(), &self.root)?;
+            package_hardware::package(elf, &self.package_dir(), &self.root)?;
             self.verify_candidate()?;
         }
         Ok(())
@@ -323,19 +302,24 @@ pub fn cli(args: &[String]) -> i32 {
         print!("{USAGE}");
         return 0;
     }
-    let (target, action, option) = match args.as_slice() {
-        ["virtual", action @ ("build" | "check" | "path")] => (Target::Virtual, *action, ""),
-        ["hardware"] => (Target::Hardware, "build", ""),
-        [
-            "hardware",
-            action @ ("build" | "check" | "bench-check" | "path"),
-        ] => (Target::Hardware, *action, ""),
-        [
-            "hardware",
-            action @ ("build" | "check" | "bench-check" | "path"),
-            "--bench-gain",
-        ] => (Target::Hardware, *action, "--bench-gain"),
-        ["hardware", "build", "--elf-only"] => (Target::Hardware, "build", "--elf-only"),
+    let [profile, options @ ..] = args.as_slice() else {
+        eprint!("{USAGE}");
+        return 2;
+    };
+    let (target, action, option) = match (Target::from_profile(profile), options) {
+        (Some(target), [action @ ("build" | "check" | "path")]) => (target, *action, ""),
+        (Some(Target::Hardware), []) => (Target::Hardware, "build", ""),
+        (Some(Target::Hardware), ["bench-check"]) => (Target::Hardware, "bench-check", ""),
+        (
+            Some(Target::Hardware),
+            [
+                action @ ("build" | "check" | "bench-check" | "path"),
+                "--bench-gain",
+            ],
+        ) => (Target::Hardware, *action, "--bench-gain"),
+        (Some(Target::Hardware), ["build", "--elf-only"]) => {
+            (Target::Hardware, "build", "--elf-only")
+        }
         _ => {
             eprint!("{USAGE}");
             return 2;

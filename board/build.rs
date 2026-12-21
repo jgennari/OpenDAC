@@ -1,10 +1,10 @@
 use echolab::nano_layout::{self as layout, Target};
 
 fn main() {
-    println!("cargo:rerun-if-changed=hello.ld");
+    println!("cargo:rerun-if-changed=player.ld");
     println!("cargo:rerun-if-env-changed=ECHOLAB_VIRTUAL_NANO_IRQ");
     println!("cargo:rustc-check-cfg=cfg(virtual_nano_irq)");
-    if std::env::var_os("CARGO_FEATURE_LIVE_PLAYER").is_none() {
+    if std::env::var_os("CARGO_FEATURE_PLAYER").is_none() {
         return;
     }
     let hardware = std::env::var_os("CARGO_FEATURE_AUDIO_ENGINE_OUTPUT_IRQ").is_some();
@@ -43,20 +43,20 @@ fn main() {
             ("LAYOUT_PROCESS_STACK_TOP", layout::PROCESS_STACK_TOP),
             ("LAYOUT_PROCESS_STACK_BYTES", layout::PROCESS_STACK_BYTES),
         ] {
-            println!("cargo:rustc-link-arg-bin=menu=--defsym={name}={value}");
+            println!("cargo:rustc-link-arg-bin=player=--defsym={name}={value}");
         }
         if target == Target::Virtual {
-            println!("cargo:rustc-link-arg-bin=menu=--defsym=LAYOUT_STOCK_WINDOW=1");
+            println!("cargo:rustc-link-arg-bin=player=--defsym=LAYOUT_STOCK_WINDOW=1");
         }
         if hardware {
             let kib = target.rx_bytes() / layout::KIB;
-            println!("cargo:rustc-link-arg-bin=menu=--defsym=LIVE_NATIVE_RX_KIB={kib}");
+            println!("cargo:rustc-link-arg-bin=player=--defsym=PLAYER_NATIVE_RX_KIB={kib}");
         }
         if virtual_nano {
             println!("cargo:rustc-cfg=virtual_nano_irq");
         }
-        println!("cargo:rustc-link-arg-bin=menu=-T{dir}/hello.ld");
-        println!("cargo:rustc-link-arg-bin=menu=--defsym=LIVE_PLAYER=1");
+        println!("cargo:rustc-link-arg-bin=player=-T{dir}/player.ld");
+        println!("cargo:rustc-link-arg-bin=player=--defsym=PLAYER_PROFILE=1");
     }
 }
 
@@ -141,7 +141,7 @@ fn build_mp3(thumb: bool, hardware: bool) {
     if thumb {
         decoder.flag_if_supported("-Oz");
     }
-    // The integrated native menu needs extra MP3 throughput while retaining
+    // The integrated native player needs extra MP3 throughput while retaining
     // the compact kernels used by Virtual Nano.
     let mut synthesis = (thumb && hardware).then(|| {
         let mut build = kernels.clone();

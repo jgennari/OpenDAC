@@ -1,6 +1,6 @@
 //! Single foreground PCM queue. SD polling can drain published samples while
 //! the reader owns a separate 512-byte staging buffer.
-use super::ack;
+use super::dac_control;
 use core::cell::RefCell;
 use echolab_board::stream::music::Gain;
 pub type Shared = &'static RefCell<Pcm>;
@@ -184,7 +184,7 @@ impl Pcm {
 
     fn feed(&mut self) -> Result<u32, u8> {
         if self.paused || self.fade != 0 || self.len < 64 {
-            return ack::feed_music(|| self.frame());
+            return dac_control::feed_music(|| self.frame());
         }
         let data = if let Some(data) = &self.compressed_data {
             &data[..]
@@ -195,7 +195,7 @@ impl Pcm {
         let mut head = self.head;
         let gain = &mut self.gain;
         let mut last = self.last;
-        let result = ack::feed_music(|| {
+        let result = dac_control::feed_music(|| {
             // SAFETY: both linker-owned rings are word-aligned, and both
             // the head and the queued frames are always multiples of four.
             // At least 16 frames were queued, enough to fill the entire FIFO.

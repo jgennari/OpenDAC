@@ -5,7 +5,7 @@ use echolab_board::{
 };
 use std::{fs, path::Path};
 
-#[path = "../src/bin/menu/native/source.rs"]
+#[path = "../src/bin/player/native/source.rs"]
 mod source;
 
 const POLL_US: u64 = 16;

@@ -1,4 +1,4 @@
-//! Regression tests for the live-player memory checker.
+//! Regression tests for the player memory checker.
 
 use echolab_xtask::memory::*;
 use std::collections::BTreeMap;
@@ -8,7 +8,7 @@ use std::process::Command;
 
 fn symbols() -> BTreeMap<String, u64> {
     [
-        ("LIVE_PLAYER", 1u64),
+        ("PLAYER_PROFILE", 1u64),
         ("__stack_floor", 0x0300_3000),
         ("__scratch", 0x0300_4000),
         ("__pcm_blocks", 0x0300_4000),
@@ -125,7 +125,7 @@ fn native_input_size_drift_is_rejected() {
 #[test]
 fn overlaps_and_profile_drift() {
     for (name, value, expected) in [
-        ("LIVE_PLAYER", 0u64, "profile marker"),
+        ("PLAYER_PROFILE", 0u64, "profile marker"),
         ("__stack_floor", 0x0300_2FFC, "guard page overlaps Stack"),
         ("__scratch", 0x0300_3FFC, "Stack overlaps Scratch"),
         ("__flac_frame", 0x0300_7FE0, "Scratch overlaps Codec arena"),
@@ -187,13 +187,15 @@ fn non_elf_exits_with_failure() {
 #[test]
 fn optional_linked_elfs_qualify() {
     let root = echolab_xtask::util::root_dir();
-    let live = std::env::var("PLAYER_MEMORY_TEST_ELF")
+    let elf = std::env::var("PLAYER_MEMORY_TEST_ELF")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| echolab_xtask::player::Target::Virtual.default_elf(&root));
+        .unwrap_or_else(|_| {
+            echolab_xtask::player::default_elf(echolab::nano_layout::Target::Virtual, &root)
+        });
     let profile =
         std::env::var("PLAYER_MEMORY_TEST_PROFILE").unwrap_or_else(|_| "virtual".to_string());
-    if Path::new(&live).is_file() {
-        let raw = fs::read(&live).unwrap();
+    if Path::new(&elf).is_file() {
+        let raw = fs::read(&elf).unwrap();
         let report = qualify(&raw, &profile).unwrap().join("\n");
         assert!(report.contains("No writable loaded or allocated sections"));
         if profile != "virtual" {
@@ -203,7 +205,8 @@ fn optional_linked_elfs_qualify() {
         }
         assert!(report.contains("Hardware pending"));
     }
-    let hardware = echolab_xtask::player::Target::Hardware.default_elf(&root);
+    let hardware =
+        echolab_xtask::player::default_elf(echolab::nano_layout::Target::Hardware, &root);
     if hardware.is_file() {
         let raw = fs::read(&hardware).unwrap();
         let report = qualify(&raw, "hardware").unwrap().join("\n");

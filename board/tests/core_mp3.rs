@@ -1,4 +1,4 @@
-#![cfg(feature = "live-player")]
+#![cfg(feature = "player")]
 
 use echolab_board::decode_core::mp3::{CoreMp3, HeaderProbe, OutputPolicy};
 use echolab_board::decode_core::{

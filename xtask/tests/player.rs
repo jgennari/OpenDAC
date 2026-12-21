@@ -23,10 +23,12 @@ fn assert_path(output: Output, expected: &Path) {
 
 #[test]
 fn paths_use_the_same_defaults_as_rust_consumers() {
-    use echolab_xtask::player::Target;
+    use echolab::nano_layout::Target;
+    use echolab_xtask::player::default_elf;
     let root = echolab_xtask::util::root_dir();
-    for (target, name) in [(Target::Virtual, "virtual"), (Target::Hardware, "hardware")] {
-        let expected = target.default_elf(&root);
+    for target in [Target::Virtual, Target::Hardware] {
+        let name = target.profile();
+        let expected = default_elf(target, &root);
         assert!(expected.starts_with(root.join("target/player").join(name)));
         assert_path(player(&[name, "path"], None), &expected);
     }
@@ -35,7 +37,9 @@ fn paths_use_the_same_defaults_as_rust_consumers() {
 #[test]
 fn bench_gain_does_not_share_the_standard_linked_elf() {
     let target = echolab_xtask::util::root_dir().join("target/override directory");
-    let suffix = Path::new("thumbv7m-none-eabi").join("release").join("menu");
+    let suffix = Path::new("thumbv7m-none-eabi")
+        .join("release")
+        .join("player");
     assert_path(
         player(&["hardware", "path"], Some("target/override directory")),
         &target.join(&suffix),

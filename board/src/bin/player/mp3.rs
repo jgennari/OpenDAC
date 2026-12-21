@@ -96,7 +96,7 @@ pub(super) fn fill(
         let mut last_usb = ticks();
         let playing = pcm.borrow().active;
         let size = file.byte_len() as u32;
-        // Batch bounded FAT and byte-copy steps to avoid a full menu visit
+        // Batch bounded FAT and byte-copy steps to avoid a full foreground pass
         // between small pieces of the same frame.
         for _ in 0..FRAME_STEPS {
             if !decoder.needs_frame() {

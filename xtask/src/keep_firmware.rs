@@ -1,4 +1,4 @@
-//! Retain each distinct linked menu payload for the local emulator picker.
+//! Retain each distinct linked player payload for the local emulator picker.
 
 use crate::nano::{PLAYER_PROFILE, elf_rx, require};
 use crate::sha256::digest;

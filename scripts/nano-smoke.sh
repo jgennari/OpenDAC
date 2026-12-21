@@ -3,7 +3,7 @@ set -eu
 
 usage() {
     cat <<'USAGE'
-Usage: scripts/nano-smoke.sh [static-build-directory [menu-image menu-image ...]]
+Usage: scripts/nano-smoke.sh [static-build-directory [player-image player-image ...]]
        scripts/nano-smoke.sh static-build-directory --release v1.2.3
 Defaults: target/web and the linked Virtual Nano player ELF.
 Pass saved firmware images explicitly to exercise historical imports.

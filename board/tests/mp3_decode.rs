@@ -1,4 +1,4 @@
-#![cfg(feature = "live-player")]
+#![cfg(feature = "player")]
 
 use echolab_board::mp3::{Decoder, Invalid, Workspace, audio_start, index_prefix};
 

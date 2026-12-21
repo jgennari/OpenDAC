@@ -36,7 +36,7 @@ are preserved.
 - Run `./scripts/web.sh` followed by `./scripts/web-smoke.sh` for Chromium
   coverage of the mocked WebHID chooser, compatible product names, and
   disconnect and reconnect behavior.
-- With a local linked menu ELF, run `NANO_RX=PATH cargo test --release --locked
+- With a local linked player ELF, run `NANO_RX=PATH cargo test --release --locked
   -p echolab-sim --test audible device_ep0_enumerates_and_ntc1_modes_round_trip
   -- --ignored --exact` to check USB enumeration and control transactions in
   Virtual Nano. This simulation provides digital protocol coverage.

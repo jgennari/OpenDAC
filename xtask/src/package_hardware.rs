@@ -6,7 +6,7 @@ use crate::util::{absolute_lexical, read_bounded, root_dir, unique_temp_dir};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const ARTIFACT_NAME: &str = "opendac-native";
+pub const ARTIFACT_NAME: &str = "opendac-hardware";
 pub const DEVICE_IDENTITIES: &[(&str, &str)] =
     &[("OpenDAC", "OpenDAC Live"), ("EchoLab", "EchoLab Live")];
 
@@ -104,7 +104,7 @@ pub fn package(elf: &Path, output_dir: &Path, root: &Path) -> Result<PathBuf, St
         (format!("{ARTIFACT_NAME}.elf"), raw),
         (format!("{ARTIFACT_NAME}.candidate"), slot),
     ];
-    let temporary = unique_temp_dir(&deploy, ".live-package-")?;
+    let temporary = unique_temp_dir(&deploy, ".package-hardware-")?;
     let result = (|| -> Result<(), String> {
         for (name, data) in &files {
             fs::write(temporary.join(name), data).map_err(|error| error.to_string())?;
@@ -154,7 +154,7 @@ pub fn cli(args: &[String]) -> i32 {
                 match args.get(index) {
                     Some(value) => value.clone(),
                     None => {
-                        eprintln!("live-package: --profile requires a value");
+                        eprintln!("package-hardware: --profile requires a value");
                         return 2;
                     }
                 }
@@ -168,38 +168,38 @@ pub fn cli(args: &[String]) -> i32 {
                 match args.get(index) {
                     Some(value) => value.clone(),
                     None => {
-                        eprintln!("live-package: --output-dir requires a value");
+                        eprintln!("package-hardware: --output-dir requires a value");
                         return 2;
                     }
                 }
             };
             output_dir = Some(PathBuf::from(value));
         } else if arg == "-h" || arg == "--help" {
-            println!("usage: live-package <elf> [--profile hardware] [--output-dir PATH]");
+            println!("usage: package-hardware <elf> [--profile hardware] [--output-dir PATH]");
             return 0;
         } else if arg.starts_with('-') {
-            eprintln!("live-package: unknown option {arg}");
+            eprintln!("package-hardware: unknown option {arg}");
             return 2;
         } else if elf.is_none() {
             elf = Some(arg.clone());
         } else {
-            eprintln!("live-package: unexpected argument {arg}");
+            eprintln!("package-hardware: unexpected argument {arg}");
             return 2;
         }
         index += 1;
     }
     if profile != HARDWARE_PLAYER_PROFILE {
-        eprintln!("live-package failed: unknown profile");
+        eprintln!("package-hardware failed: unknown profile");
         return 1;
     }
     let Some(elf) = elf else {
-        eprintln!("live-package failed: missing elf");
+        eprintln!("package-hardware failed: missing elf");
         return 1;
     };
     let root = root_dir();
     let output_dir = output_dir.unwrap_or_else(|| root.join("target/deploy"));
     if let Err(error) = package(Path::new(&elf), &output_dir, &root) {
-        eprintln!("live-package failed: {error}");
+        eprintln!("package-hardware failed: {error}");
         return 1;
     }
     0

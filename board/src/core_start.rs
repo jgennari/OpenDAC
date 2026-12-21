@@ -22,7 +22,7 @@ pub const HIGH_RESERVATION: Range<u32> = VECTOR_BASE..VECTOR_BASE + 0x1000;
 /// Descending stack in the second half of the reserved page.
 pub const STACK: Range<u32> = VECTOR_BASE + 0x800..HIGH_RESERVATION.end;
 /// Standalone probe's line inside the CPU-tested scratch window. Reserve
-/// against menu, DMA and loader use throughout the attempt.
+/// against player, DMA and loader use throughout the attempt.
 pub const MARKER_LINE: Range<u32> = 0x0300_7fe0..0x0300_8000;
 
 const _: () = assert!(VECTOR_BASE + core::mem::size_of::<BootImage>() as u32 <= STACK.start);

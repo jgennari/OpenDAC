@@ -33,7 +33,7 @@ pub enum Progress {
     Underflow,
 }
 
-/// Reserve separately from the menu stack. Both arrays are fully overwritten
+/// Reserve separately from the player stack. Both arrays are fully overwritten
 /// before use, so the same storage can serve successive tracks.
 #[repr(C)]
 pub struct Buffers {

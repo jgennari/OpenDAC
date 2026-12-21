@@ -72,12 +72,13 @@ fn candidate(data: &[u8]) -> Result<&[u8], String> {
     let label = &data[0x30..0x50];
     let name = label.split(|&byte| byte == 0).next().unwrap_or_default();
     let virtual_slot = name == Target::Virtual.slot_label().as_bytes();
+    let historical_profile = name.strip_prefix(b"EchoLab ");
     let limit = if virtual_slot {
         Target::Virtual.rx_bytes() as usize
-    } else if name == compatibility::VIRTUAL_SLOT_LABEL.as_bytes() {
+    } else if historical_profile == Some(compatibility::VIRTUAL_PROFILE.as_bytes()) {
         compatibility::VIRTUAL_RX_BYTES as usize
     } else {
-        name.strip_prefix(b"EchoLab ")
+        historical_profile
             .and_then(compatibility::diagnostic_rx_limit)
             .ok_or("unsupported Nano slot profile")?
     };
@@ -301,7 +302,7 @@ mod tests {
         for (data, offset) in [
             (bare(), 0),
             (executable(), 0x80),
-            (slot(compatibility::VIRTUAL_SLOT_LABEL.as_bytes()), 0x400),
+            (slot(b"EchoLab menu152-player"), 0x400),
         ] {
             let result = rx(&data).unwrap();
             assert_eq!(result, bare());

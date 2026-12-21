@@ -1,7 +1,7 @@
 //! In-process DWC2 device endpoint 0 and USB control host transactions.
 //!
 //! The controller follows the general slave-mode EP0 semantics used by the
-//! linked menu and the in-process USB control protocol tests.
+//! linked player and the in-process USB control protocol tests.
 //! It models the RX status FIFO, SETUP/OUT/IN stages, dedicated or shared TX
 //! FIFO availability, completion interrupts and the host-side setup/OUT/IN
 //! handshake. The `Nano` methods below advance guest time between observables

@@ -8,8 +8,8 @@ commands:\n\
   player <virtual|hardware> ...\n\
   verify-memory <elf> [--profile PROFILE]\n\
   verify-loader --elf PATH [--data DIR]\n\
-  live-package <elf> [--profile hardware] [--output-dir PATH]\n\
   verify-replay --elf PATH --receipt PATH [--reuse DIST] [--timings PATH]\n\
+  package-hardware <elf> [--profile hardware] [--output-dir PATH]\n\
   package-player <version> [--elf PATH] [--dist PATH]\n\
   verify-player <version> <commit> [--dist PATH] [--output PATH]\n\
   package-simulator <version> [--dist PATH]\n\
@@ -39,7 +39,7 @@ fn main() {
         "nano" => echolab_xtask::nano::cli(rest),
         "verify-memory" => echolab_xtask::memory::cli(rest),
         "verify-loader" => echolab_xtask::loader::cli(rest),
-        "live-package" => echolab_xtask::live_package::cli(rest),
+        "package-hardware" => echolab_xtask::package_hardware::cli(rest),
         "package-player" => echolab_xtask::package_player::cli(rest),
         "verify-player" => echolab_xtask::stage_release::verify_cli(rest),
         "package-simulator" => echolab_xtask::package_simulator::cli(rest),

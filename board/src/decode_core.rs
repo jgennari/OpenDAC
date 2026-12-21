@@ -18,14 +18,11 @@ pub fn virtual_wait(us: u32) {
 }
 
 pub mod boot;
-#[cfg(any(feature = "live-player", not(target_arch = "arm")))]
+#[cfg(any(feature = "player", not(target_arch = "arm")))]
 pub mod flac;
-#[cfg(any(
-    test,
-    all(target_arch = "arm", target_os = "none", feature = "live-player")
-))]
+#[cfg(any(test, all(target_arch = "arm", target_os = "none", feature = "player")))]
 pub mod hardware;
-#[cfg(feature = "live-player")]
+#[cfg(feature = "player")]
 pub mod mp3;
 
 /// Signed stereo PCM, left-justified in each channel.

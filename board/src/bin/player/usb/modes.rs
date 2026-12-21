@@ -112,10 +112,10 @@ impl DeviceMenu {
                 let mut idle_since = self.menu.now_us;
                 let mut packet = audio.packets();
                 let mut stalls = 0;
-                let (power_fault, _) = ack::play_music(&mut [0; 11], |active| {
+                let (power_fault, _) = dac_control::play_music(&mut [0; 11], |active| {
                     self.menu.advance_clock();
                     if active {
-                        match ack::feed_music(|| audio.sample()) {
+                        match dac_control::feed_music(|| audio.sample()) {
                             Ok(words) => {
                                 stalls = if words >= 31 { stalls + 1 } else { 0 };
                                 if stalls >= 20_000 {

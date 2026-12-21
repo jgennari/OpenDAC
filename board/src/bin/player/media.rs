@@ -153,7 +153,7 @@ struct Disk {
     reads: u32,
 }
 fn ticks() -> u32 {
-    // SAFETY: menu's free-running 24-bit SysTick current value.
+    // SAFETY: player's free-running 24-bit SysTick current value.
     unsafe { (0xe000_e018 as *const u32).read_volatile() }
 }
 #[cfg(not(feature = "audio-engine-output-irq"))]
@@ -802,7 +802,7 @@ impl Slot {
                     TrackPlan::Wav(_) => MusicFormat::WavPcm16Stereo48k,
                     TrackPlan::Compressed(plan, _) => plan.music_format(),
                 });
-                // Give the idle menu one pass to publish the source detail
+                // Give the idle player one pass to publish the source detail
                 // before the paced OLED refresh takes over during playback.
                 self.start_at = self.start_at.max(now + 1);
                 return true;
@@ -1173,7 +1173,7 @@ fn fill_flac(
         let mut remaining = 512;
         while remaining != 0 {
             // High-rate output returns bounded slices. Pump between them
-            // without returning to the outer menu loop for every slice.
+            // without returning to the foreground loop for every slice.
             let n = p.produce(remaining.min(256), |dst| decoder.output(work, dst));
             p.end = decoder.finished();
             let now = ticks();
@@ -1422,7 +1422,7 @@ impl Slot {
             let fat = unsafe { &mut *fat };
             let start = ticks();
             // Drain the SD FIFO and publish worker input without re-entering
-            // menu and USB dispatch per poll. Bound both work and wall time.
+            // UI and USB dispatch per poll. Bound both work and wall time.
             for _ in 0..16 {
                 #[cfg(feature = "audio-engine-output-irq")]
                 if matches!(track.native, Some(TrackPlan::Wav(_))) {

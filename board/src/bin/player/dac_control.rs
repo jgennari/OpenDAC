@@ -1,20 +1,20 @@
 //! GPIO diagnostics for the DAC control bus.
 
-#[path = "ack/wake.rs"]
+#[path = "dac_control/wake.rs"]
 mod wake;
 
-#[path = "ack/route.rs"]
+#[path = "dac_control/route.rs"]
 mod route;
 
-#[path = "ack/id.rs"]
+#[path = "dac_control/id.rs"]
 mod id;
 
 type Reading = [u8; 4];
 
-// The unified menu renders Home, so retain the raw startup result instead
+// The player renders Home, so retain the raw startup result instead
 // of constructing two 512-byte diagnostic frames to compare on the stack.
 #[inline(never)]
-pub fn menu_ready() -> (bool, Option<[u8; 3]>) {
+pub fn probe_ready() -> (bool, Option<[u8; 3]>) {
     let mut dac_id = None;
     let result = wake::run_with_id(&mut dac_id);
     (dac_id.is_some() && result == Ok([0; 4]), dac_id)

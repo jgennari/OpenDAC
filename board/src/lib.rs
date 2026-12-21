@@ -13,15 +13,15 @@ pub mod core_start;
 pub mod decode_core;
 pub mod display_power;
 pub mod fat;
-#[cfg(any(feature = "live-player", not(target_arch = "arm")))]
+#[cfg(any(feature = "player", not(target_arch = "arm")))]
 pub mod flac;
 pub mod i2s;
 pub mod idle;
 pub mod library;
-#[cfg(feature = "live-player")]
+#[cfg(feature = "player")]
 pub mod mp3;
 pub mod native_pipeline;
-#[cfg(any(feature = "live-player", not(target_arch = "arm")))]
+#[cfg(any(feature = "player", not(target_arch = "arm")))]
 pub mod native_session;
 pub mod oled;
 pub mod panel_bus;

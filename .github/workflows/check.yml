@@ -59,9 +59,9 @@ jobs:
           cargo test --offline --locked -p echolab -p echolab-board
           cargo test --offline --locked -p echolab-board --example codec_trace
           cargo test --offline --locked -p echolab-board --features audio-engine-output-irq
-          cargo test --offline --locked -p echolab-board --features live-player \
+          cargo test --offline --locked -p echolab-board --features player \
             --test flac_decode --test mp3_decode --test usb_personalities
-          cargo test --offline --locked -p echolab-board --lib --features live-player sd::
+          cargo test --offline --locked -p echolab-board --lib --features player sd::
       - name: Test recovery, packaging, and bench tooling
         run: |
           cargo test --offline --locked -p echolab-xtask
@@ -87,7 +87,7 @@ jobs:
       - name: Lint the Virtual Nano player
         run: |
           cargo clippy --offline --locked --release --target thumbv7m-none-eabi \
-            -p echolab-board --bin menu --features audio-engine-output-irq -- -D warnings
+            -p echolab-board --bin player --features audio-engine-output-irq -- -D warnings
       - name: Build the 152 KiB IRQ player for Virtual Nano
         run: |
           ./scripts/player.sh virtual build
@@ -200,7 +200,7 @@ jobs:
       - name: Lint the hardware-only player code
         run: |
           cargo clippy --offline --locked --release --target thumbv7m-none-eabi \
-            -p echolab-board --bin menu --features audio-engine-output-irq -- -D warnings
+            -p echolab-board --bin player --features audio-engine-output-irq -- -D warnings
       - name: Build the 192 KiB codec-output IRQ player
         run: |
           ./scripts/player.sh hardware build --elf-only

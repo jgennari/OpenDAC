@@ -29,7 +29,7 @@ in the [build map](build-map.md).
 
 ## Module boundaries
 
-- [Media](../board/src/bin/menu/media.rs) connects the SD bus, FAT mount,
+- [Media](../board/src/bin/player/media.rs) connects the SD bus, FAT mount,
   scratch arena and track admission to the player and output. Splitting out
   its hardware adapters would cross the shared card lifetime and scratch
   layout. The existing queue, PCM, and MP3 modules already own distinct
@@ -44,7 +44,7 @@ in the [build map](build-map.md).
 - [Display](../src/ui/display.rs) packs the framebuffer and renders views.
   The [font module](../src/ui/display/font.rs) keeps the glyph table and
   its exhaustive packing test together.
-- [Menu](../board/src/bin/menu.rs) wires boot, hardware input, USB, and the
+- [Player](../board/src/bin/player.rs) wires boot, hardware input, USB, and the
   foreground service loop. Device ordering spans those responsibilities.
 
 ## Firmware feature audit
@@ -58,11 +58,11 @@ feature and adds private gain and digital-only route controls. The build
 entry points and layout checks are listed in the [build map](build-map.md)
 and [bench build guide](firmware/hardware-player-build.md).
 
-Standalone `live-player` still compiles the non-IRQ target path. It runs
+Standalone `player` still compiles the non-IRQ target path. It runs
 foreground PCM and local FLAC/MP3 decode, with different SD and USB
-polling. CI exercises `live-player` alone for SD, FLAC, MP3, and USB host
+polling. CI exercises `player` alone for SD, FLAC, MP3, and USB host
 checks, and the [board lint script](../scripts/lint-board.sh) checks both
-Thumb configurations. Host rendering of the menu also uses `live-player`.
+Thumb configurations. Host rendering of the menu also uses `player`.
 Release packaging takes the linked IRQ image. Some helpers used by the
 foreground player also serve the active signal tools, and shared USB
 personality code serves both configurations. Removing the non-IRQ path

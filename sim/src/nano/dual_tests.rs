@@ -643,7 +643,7 @@ fn linked_core_b_serves_requests_and_publishes_pcm() {
     let mut released = false;
     for _ in 0..40 {
         if let Err(error) = nano.run(500_000) {
-            panic!("linked menu failed before CAL release: {error}");
+            panic!("linked player failed before CAL release: {error}");
         }
         nano.drain();
         let reset = peek_board(&mut nano, RESET);

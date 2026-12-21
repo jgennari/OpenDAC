@@ -1,7 +1,7 @@
 //! Opt-in Core A scheduler for native FLAC. The caller owns codec isolation,
 //! clock and pad transitions, the worker lifecycle, and the storage scheduler.
 
-#![cfg(any(feature = "live-player", not(target_arch = "arm")))]
+#![cfg(any(feature = "player", not(target_arch = "arm")))]
 
 use crate::{
     codec::native::{Format, pack_pcm24},

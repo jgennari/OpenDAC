@@ -1,6 +1,6 @@
 //! Host regressions for the native player's sequential FLAC source.
 
-#[path = "../src/bin/menu/native/source.rs"]
+#[path = "../src/bin/player/native/source.rs"]
 mod source;
 
 use source::{BYTES, Source};
