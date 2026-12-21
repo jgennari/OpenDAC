@@ -1,6 +1,12 @@
 # OpenDAC v0.3.1 cleanup
 
-The [roadmap](../ROADMAP.md) tracks this migration. Start from `a90bdd8`. Keep public Virtual Nano images separate from hardware images, Loader references, backups and replay receipts. Retain private samples locally for regression checks.
+The [roadmap](../ROADMAP.md) tracks this migration. Keep public Virtual Nano images separate from hardware images, Loader references, backups and replay receipts.
+
+## Comparison with a90bdd8
+
+The baseline Virtual Nano image had SHA-256 `b50b8ddaf848ef00d88435788c480c18d82481fb3a1330b0292db4560863f96d`. Its sustained FLAC test reproduced all 10,243,548 frames. The first distribution check failed on desktop restart after Stop. The same executable and image passed the standalone desktop test after concurrent build load dropped, with a 393 ms onset, 30 seconds of audio and zero underruns. The original bundle did not complete verification.
+
+The baseline build skipped the old private checks without its interpreter environment. Running those checks separately allowed a comparison against saved inputs. For both saved NandBoot2 images, the Rust interpreter and the earlier verifier agreed on the PC, SP, VTOR, RX length, sector count and descriptor lengths at both handoffs. The installed slot used 341 sector reads and the hardware image used 387. The Rust tools accepted the saved ELF and candidate as hardware, rejected them as virtual, and rejected a truncated ELF.
 
 ## Acceptance checks
 

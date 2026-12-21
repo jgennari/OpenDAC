@@ -6,13 +6,13 @@
 
 Track the [migration and verification evidence](docs/cleanup.md). Preserve playback behavior, recovery inputs and the boundary between public and private artifacts.
 
-- [ ] Record baseline builds, regression fixtures and verification results.
+- [x] Record [baseline builds and regression results](docs/cleanup.md#comparison-with-a90bdd8).
 - [x] Verify [release archives](docs/cleanup-archive.md) in Rust.
 - [x] Rename [connected device controls](docs/cleanup-device.md) and organize [research](docs/cleanup-research.md) and [documentation](docs/README.md).
 - [x] Share the Thumb interpreter with [offline Loader verification](docs/cleanup-loader.md).
 - [x] Unify [player builds](docs/cleanup-recipe.md) in Rust.
 - [ ] Replace private playback replays with Rust. Remove the Python dependency.
-- [ ] Centralize player memory limits and preserve compatibility with saved images.
+- [x] Centralize [player memory limits](docs/cleanup-layout.md) and preserve compatibility with saved images.
 - [ ] Rename firmware interfaces and retire obsolete configurations.
 - [ ] Finish OpenDAC naming and guard against regressions.
 - [ ] Verify host, firmware, desktop and browser behavior on the integrated commit.
