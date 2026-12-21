@@ -39,7 +39,7 @@ union DmaMemory {
 
 use timing::{Mmio, now_us, settle};
 
-#[repr(C, align(8))]
+#[repr(C)]
 pub struct Scratch {
     buffers: DmaMemory,
     staged: Staging,
@@ -65,12 +65,19 @@ struct Arena {
     input: [u8; source::BYTES],
 }
 
+// The linker places the arena at CODEC_BASE. Align Live inside the byte
+// workspace without adding padding to the DMA scratch or moving the input.
+const LIVE_ALIGN: usize = align_of::<Live>();
+const INPUT_OFFSET: usize = core::mem::offset_of!(Arena, input);
+const LIVE_OFFSET: usize = INPUT_OFFSET.next_multiple_of(LIVE_ALIGN) - INPUT_OFFSET;
+
 const _: () = assert!(
-    core::mem::offset_of!(Scratch, buffers) == 0
+    (opendac::nano_layout::CODEC_BASE as usize).is_multiple_of(LIVE_ALIGN)
+        && LIVE_OFFSET + size_of::<Live>() <= source::BYTES
+        && core::mem::offset_of!(Scratch, buffers) == 0
         && core::mem::offset_of!(Arena, scratch) == 0
         && core::mem::offset_of!(Arena, reserve) == size_of::<Scratch>()
-        && core::mem::offset_of!(Arena, input) == size_of::<Scratch>() + size_of::<Reserve>()
-        && core::mem::offset_of!(Arena, input).is_multiple_of(align_of::<Live>())
+        && INPUT_OFFSET == size_of::<Scratch>() + size_of::<Reserve>()
         && size_of::<Arena>() <= FAT_OFFSET
 );
 
@@ -434,11 +441,9 @@ impl Player {
             }
             TrackPlan::Tool(signal) => {
                 // Tools own the otherwise unused decoder input workspace.
-                const _: () = assert!(
-                    size_of::<Live>() <= source::BYTES
-                        && align_of::<Live>() <= align_of::<Scratch>()
-                );
-                let live = unsafe { &raw mut (*arena).input }.cast::<Live>();
+                // SAFETY: the input workspace contains the aligned Live slot.
+                let live = unsafe { (&raw mut (*arena).input).cast::<u8>().add(LIVE_OFFSET) }
+                    .cast::<Live>();
                 let generator = tool.unwrap();
                 // SAFETY: the arena has been proven and no other source uses it.
                 unsafe { live.write(generator) };
