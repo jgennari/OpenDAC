@@ -466,13 +466,31 @@ impl CliError {
     }
 }
 
+const USAGE: &str = "usage: nano <pack|unpack|verify|reference> ...
+  pack <elf> [--profile virtual|hardware] [-o PATH]
+  unpack <slot> [--profile PROFILE] [-o PATH]
+  verify <slot> <elf> [--profile PROFILE]
+  reference
+
+The default profile is virtual. Unpack and verify also accept historical profiles.
+";
+
 fn run_cli(args: &[String]) -> Result<(), CliError> {
     let Some(action) = args.first().map(String::as_str) else {
         return Err(CliError {
             code: 2,
-            message: "usage: nano <pack|unpack|verify|reference> ...\n".into(),
+            message: USAGE.into(),
         });
     };
+    if matches!(action, "-h" | "--help")
+        || (action == "reference"
+            && args
+                .get(1)
+                .is_some_and(|arg| matches!(arg.as_str(), "-h" | "--help")))
+    {
+        print!("{USAGE}");
+        return Ok(());
+    }
     let target = target_dir();
     if action == "reference" {
         let backup_text = read_bounded(&target.join("usb/backup-path"), 4096)
@@ -504,9 +522,9 @@ fn run_cli(args: &[String]) -> Result<(), CliError> {
                     message: "nano: --profile requires a value\n".into(),
                 })?
             };
-            if !PROFILES.contains(&value.as_str())
-                && !(matches!(action, "unpack" | "verify") && image_limit(&value).is_ok())
-            {
+            let valid_profile = PROFILES.contains(&value.as_str())
+                || (matches!(action, "unpack" | "verify") && image_limit(&value).is_ok());
+            if !valid_profile {
                 return Err(CliError {
                     code: 2,
                     message: format!("nano: invalid profile {value:?}\n"),
@@ -527,7 +545,7 @@ fn run_cli(args: &[String]) -> Result<(), CliError> {
             };
             output = Some(PathBuf::from(value));
         } else if !options_done && (arg == "-h" || arg == "--help") {
-            println!("usage: nano <pack|unpack|verify|reference> [--profile virtual|hardware] ...");
+            print!("{USAGE}");
             return Ok(());
         } else {
             positionals.push(arg.clone());

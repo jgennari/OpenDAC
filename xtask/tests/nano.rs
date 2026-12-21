@@ -6,6 +6,7 @@ use opendac::nano_layout::compatibility::{
 };
 use opendac_xtask::nano::*;
 use std::fs;
+use std::process::{Command, Output};
 
 fn synthetic() -> Vec<u8> {
     let mut words = vec![0x0300_4000u32];
@@ -268,6 +269,40 @@ fn stable_player_profiles_reject_wrong_targets_and_sizes() {
     }
 }
 
+fn nano_cli(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_opendac-xtask"))
+        .arg("nano")
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn cli_help_names_writable_profiles_and_default() {
+    let result = nano_cli(&["--help"]);
+    assert!(result.status.success());
+    let help = String::from_utf8(result.stdout).unwrap();
+    assert!(help.contains("pack <elf> [--profile virtual|hardware]"));
+    assert!(help.contains("default profile is virtual"));
+    assert!(help.contains("Unpack and verify also accept historical profiles"));
+}
+
+#[test]
+fn cli_allows_historical_profiles_only_for_readers() {
+    for profile in [compatibility::HARDWARE_PROFILE, DIAGNOSTIC_RX64] {
+        for (action, error) in [
+            ("pack", "invalid profile"),
+            ("unpack", "missing slot"),
+            ("verify", "expected slot and elf"),
+        ] {
+            let result = nano_cli(&[action, "--profile", profile]);
+            assert_eq!(result.status.code(), Some(2));
+            let stderr = String::from_utf8(result.stderr).unwrap();
+            assert!(stderr.contains(error), "{action} {profile}: {stderr}");
+        }
+    }
+}
+
 fn replace_slot_label(slot: &mut [u8], label: &str) {
     let mirror = word_at(slot, 500) as usize;
     for offset in [0, mirror] {
@@ -436,13 +471,17 @@ fn optional_real_player_images() {
         if is_native_profile(&profile) {
             check_hardware_marker_rejection(&raw);
         }
-        for other in [
-            PLAYER_PROFILE,
-            HARDWARE_PLAYER_PROFILE,
-            compatibility::EARLY_HARDWARE_PROFILE,
+        for profiles in [
+            &[PLAYER_PROFILE, compatibility::VIRTUAL_PROFILE][..],
+            &[HARDWARE_PLAYER_PROFILE, compatibility::HARDWARE_PROFILE],
+            &[compatibility::EARLY_HARDWARE_PROFILE],
         ] {
-            if other != profile {
-                assert!(elf_rx(&raw, other).is_err(), "accepted {other}");
+            for &other in profiles {
+                if profiles.contains(&profile.as_str()) {
+                    assert_eq!(elf_rx(&raw, other).unwrap(), rx, "{other}");
+                } else {
+                    assert!(elf_rx(&raw, other).is_err(), "accepted {other}");
+                }
             }
         }
         let ph = first_load_offset(&raw);
