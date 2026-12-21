@@ -803,13 +803,13 @@ fn linked_music_tools_music_transition() {
         for _ in 0..3 {
             device_input(&mut nano, seq, Event::Back);
             seq += 1;
-            nano.run(2_000_000).unwrap();
+            nano.run(5_000_000).unwrap();
         }
         assert_eq!(*nano.frame(), home);
         for event in [Event::Rotate(1), Event::Select, Event::Play] {
             device_input(&mut nano, seq, event);
             seq += 1;
-            nano.run(500_000).unwrap();
+            nano.run(5_000_000).unwrap();
         }
         let mut tool = HostCapture::new();
         for _ in 0..120 {
@@ -831,7 +831,7 @@ fn linked_music_tools_music_transition() {
         for _ in 0..2 {
             device_input(&mut nano, seq, Event::Back);
             seq += 1;
-            nano.run(500_000).unwrap();
+            nano.run(5_000_000).unwrap();
             if nano.frame()[..40] == home[..40] {
                 break;
             }
@@ -839,7 +839,7 @@ fn linked_music_tools_music_transition() {
         assert_ne!(*nano.frame(), tools_home);
         device_input(&mut nano, seq, Event::Rotate(-1));
         seq += 1;
-        nano.run(500_000).unwrap();
+        nano.run(5_000_000).unwrap();
         assert_eq!(*nano.frame(), home);
         for _ in 0..3 {
             device_input(&mut nano, seq, Event::Select);

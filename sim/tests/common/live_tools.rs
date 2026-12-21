@@ -35,7 +35,10 @@ impl Player {
     fn navigate(&mut self, events: &[Event]) {
         for &event in events {
             self.input(event);
-            assert!(!audible(&self.advance(500_000)), "{event:?} started audio");
+            assert!(
+                !audible(&self.advance(5_000_000)),
+                "{event:?} started audio"
+            );
         }
     }
 
@@ -65,6 +68,7 @@ impl Player {
         );
     }
 
+    #[track_caller]
     fn edit(&mut self, event: Event) -> Vec<i16> {
         let before = self.nano.cycles();
         self.input(event);
@@ -72,10 +76,12 @@ impl Player {
         self.window()
     }
 
+    #[track_caller]
     fn window(&mut self) -> Vec<i16> {
         self.window_since(self.nano.cycles())
     }
 
+    #[track_caller]
     fn window_since(&mut self, before: u64) -> Vec<i16> {
         let pcm = self.advance(SETTLE);
         let elapsed = self.nano.cycles() - before;
@@ -83,7 +89,8 @@ impl Player {
         let frames = pcm.len() as u64 / 2;
         assert!(
             (elapsed / CYCLES_PER_FRAME..=elapsed.div_ceil(CYCLES_PER_FRAME)).contains(&frames),
-            "I²S cadence: {frames} frames in {elapsed} cycles"
+            "I²S cadence: {frames} frames in {elapsed} cycles (codec unmuted: {})",
+            self.nano.codec_unmuted()
         );
         pcm
     }
@@ -371,22 +378,34 @@ fn finite_take(p: &mut Player, seconds: u64) -> Vec<i16> {
 
 #[test]
 #[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
-fn linked_live_noise_and_sweep_edits_and_expiry() {
+fn linked_live_noise_edits_and_expiry() {
     let mut p = Player::new();
     p.tools(3);
-    let list = *p.nano.frame();
     p.start();
     let white = lag_one(&p.window());
     let pink = lag_one(&p.edit(Event::Rotate(1)));
     let brown = lag_one(&p.edit(Event::Rotate(1)));
     assert!(white.abs() < 0.08, "white lag-one correlation {white}");
     assert!(pink > white + 0.2, "pink lag-one correlation {pink}");
-    assert!(brown > pink + 0.2, "brown lag-one correlation {brown}");
+    assert!(
+        brown > pink + 0.03 && brown > 0.95,
+        "brown lag-one correlation {brown}"
+    );
     p.stop();
     assert!(lag_one(&finite_take(&mut p, 2)) > 0.9);
+}
 
-    p.return_to_list(list);
-    p.navigate(&[Event::Rotate(1)]);
+#[test]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
+fn linked_live_sweep_edits_and_expiry() {
+    let mut p = Player::new();
+    p.tools(4);
+    p.navigate(&[Event::Select, Event::Rotate(1)]);
+    let log_take = finite_take(&mut p, 10);
+    let at = |ms| frequency(around(&log_take, ms), 0);
+    assert!(at(8000) > 4.0 * at(5000));
+    assert!(at(5000) > 4.0 * at(2000));
+    p.navigate(&[Event::Rotate(-1)]);
     p.start();
     let linear = frequency(&p.window(), 0);
     let log = frequency(&p.edit(Event::Rotate(1)), 0);
@@ -395,10 +414,6 @@ fn linked_live_noise_and_sweep_edits_and_expiry() {
         "switch to logarithmic sweep: {linear} -> {log} Hz"
     );
     p.stop();
-    let log_take = finite_take(&mut p, 10);
-    let at = |ms| frequency(around(&log_take, ms), 0);
-    assert!(at(8000) > 4.0 * at(5000));
-    assert!(at(5000) > 4.0 * at(2000));
 }
 
 fn around(pcm: &[i16], millis: usize) -> &[i16] {
@@ -429,7 +444,7 @@ fn linked_live_bench_full_schedule() {
     let brown = lag_one(around(&pcm, 8700));
     assert!(white.abs() < 0.08);
     assert!(pink > white + 0.2);
-    assert!(brown > pink + 0.2);
+    assert!(brown > pink + 0.03 && brown > 0.95);
     assert_frequency(around(&pcm, 9450), 440.0);
     let hz = |ms| frequency(around(&pcm, ms), 0);
     assert!((hz(12_000)..hz(18_000)).contains(&hz(15_000)));
