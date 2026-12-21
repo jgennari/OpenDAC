@@ -1,6 +1,6 @@
 # Verify and measure a stereo scope capture
 
-`echolab-xtask measure-tone` analyzes a saved capture for [Objective 3](../ROADMAP.md#3-prove-controlled-analog-output--complete-for-live-bench-use). The verification below uses synthetic waveforms. Objective 4 carries forward electrical qualification and measurement of both channels. [Analog evidence](analog-evidence.md)
+`echolab-xtask measure-tone` analyzes a saved capture for [signal tool qualification](../ROADMAP.md#signal-tools). The verification below uses synthetic waveforms. Objective 4 carries forward electrical qualification and measurement of both channels. [Analog evidence](analog-evidence.md)
 
 ## Generate the v0.2.6 stimuli
 

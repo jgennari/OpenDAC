@@ -1,6 +1,6 @@
 # Nano DMA audit
 
-**Objective 4, streaming.** Keep polled I²S1 TX on the Nano. The RKNanoD TRM and the saved stock 1.6.0 image identify a credible DMAC1 transmit path. EchoLab has a two-block software handoff and a CPU-tested scratch window. DMA access to that window, exclusive ownership after native handoff, and worst-case refill and rearm latency remain open. The controller mapping uses local offline fixtures. The [USB Loader handoff](#usb-loader-handoff) records a separate native Nano trial. [Roadmap](../ROADMAP.md#4-deliver-the-pocket-audio-lab--local-bench-working-streaming-and-electrical-qualification-open)
+**Objective 4, streaming.** Keep polled I²S1 TX on the Nano. The RKNanoD TRM and the saved stock 1.6.0 image identify a credible DMAC1 transmit path. EchoLab has a two-block software handoff and a CPU-tested scratch window. DMA access to that window, exclusive ownership after native handoff, and worst-case refill and rearm latency remain open. The controller mapping uses local offline fixtures. The [USB Loader handoff](#usb-loader-handoff) records a separate native Nano trial. [Roadmap](../ROADMAP.md#signal-tools)
 
 ## Controller and request mapping
 

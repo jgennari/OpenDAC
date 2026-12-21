@@ -1,6 +1,6 @@
 # Virtual Nano dual-core firmware
 
-Virtual Nano and the staged OpenDAC.io site load the exact 152 KiB `audio-engine-output-irq` RX image in ELF, candidate and raw form. The same engine is compiled as `menu152-player` with `ECHOLAB_VIRTUAL_NANO_IRQ=1` for Virtual Nano and as `menu192-native` for the hardware bench. The shared Rust simulator runs both guest cores on one timeline, produces guest wire PCM and admits audible host output. [v0.3.0 roadmap](../ROADMAP.md#v030-dual-core-virtual-nano) tracks the implementation and offline evidence.
+Virtual Nano and the staged OpenDAC.io site load the exact 152 KiB `audio-engine-output-irq` RX image in ELF, candidate and raw form. The same engine is compiled as `menu152-player` with `ECHOLAB_VIRTUAL_NANO_IRQ=1` for Virtual Nano and as `menu192-native` for the hardware bench. The shared Rust simulator runs both guest cores on one timeline, produces guest wire PCM and admits audible host output. The [roadmap](../ROADMAP.md#verified-baseline) summarizes the verified baseline and remaining work.
 
 ## Implemented status
 
