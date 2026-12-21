@@ -159,6 +159,15 @@ pub(super) fn service() -> Result<(), u8> {
     Ok(())
 }
 
+#[cfg(feature = "audio-engine-output-irq")]
+pub(super) fn tool_burst(playback: &mut super::ToolPlayback<'_>) -> Result<(), u8> {
+    while !(playback.poll)(1) {
+        super::target::delay();
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "audio-engine-output-irq"))]
 /// Queue stereo slots at the guarded 48 kHz clock and drain with silence.
 pub(super) fn tool_burst(playback: &mut super::ToolPlayback<'_>) -> Result<(), u8> {
     let Some(generator) = playback.generator.as_mut() else {

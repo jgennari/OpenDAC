@@ -24,6 +24,7 @@ pub fn probe_ready() -> (bool, Option<[u8; 3]>) {
 /// Stop by returning true. It must return promptly to keep the I²S FIFO fed.
 /// Returns the status code, source frames queued and whether codec shutdown
 /// used the timed fallback.
+#[cfg(not(feature = "audio-engine-output-irq"))]
 #[inline(never)]
 pub fn play_tool(
     signal: opendac::signal::Signal,
@@ -46,11 +47,24 @@ pub fn play_tool(
 }
 
 struct ToolPlayback<'a> {
+    #[cfg(not(feature = "audio-engine-output-irq"))]
     generator: Option<opendac::signal::Generator>,
+    #[cfg(not(feature = "audio-engine-output-irq"))]
     frames: u32,
+    #[cfg(not(feature = "audio-engine-output-irq"))]
     sent: u32,
     timed: bool,
     poll: &'a mut dyn FnMut(u32) -> bool,
+}
+
+impl ToolPlayback<'_> {
+    fn poll_idle(&mut self) -> bool {
+        #[cfg(feature = "audio-engine-output-irq")]
+        let sent = 0;
+        #[cfg(not(feature = "audio-engine-output-irq"))]
+        let sent = self.sent;
+        (self.poll)(sent)
+    }
 }
 
 /// Recovery extension at bytes 7 through 17 of a live AMP reply.
@@ -143,8 +157,11 @@ pub fn play_music(
     mut callback: impl FnMut(bool) -> bool,
 ) -> (u8, bool) {
     let mut playback = ToolPlayback {
+        #[cfg(not(feature = "audio-engine-output-irq"))]
         generator: None,
+        #[cfg(not(feature = "audio-engine-output-irq"))]
         frames: 0,
+        #[cfg(not(feature = "audio-engine-output-irq"))]
         sent: 0,
         timed: false,
         poll: &mut |active| callback(active != 0),

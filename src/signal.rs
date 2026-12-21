@@ -3,8 +3,10 @@
 use crate::{SAMPLE_RATE, Tone, sine_point};
 
 mod bench;
+mod live;
 pub use bench::{BENCH_DURATION_MS, bench_stage_label};
 use bench::{BENCH_FRAMES, STAGES};
+pub use live::Live;
 
 const PEAK: i32 = 3277;
 const FADE_FRAMES: u32 = SAMPLE_RATE / 100;
@@ -12,6 +14,10 @@ const CHECK_HZ: u32 = 1000;
 const MIN_HZ: u32 = 20;
 const MAX_HZ: u32 = 20_000;
 const HZ_SCALE: u64 = 1 << 24;
+const SWEEP_LAST: u32 = 10 * SAMPLE_RATE - 1;
+const SWEEP_SPAN: u64 = (MAX_HZ - MIN_HZ) as u64 * HZ_SCALE;
+const LINEAR_STEP: u64 = SWEEP_SPAN / SWEEP_LAST as u64;
+const LINEAR_REMAINDER: u32 = (SWEEP_SPAN % SWEEP_LAST as u64) as u32;
 const PINK_ROWS: usize = 11;
 
 /// A finite test signal. Oscillator frequencies are in hertz.
@@ -62,6 +68,8 @@ pub struct Generator {
     sweep_phase: u32,
     tone: Tone,
     log_hz: u64,
+    linear_hz: u64,
+    linear_remainder: u32,
     random: u32,
     pink_rows: [i32; PINK_ROWS],
     pink_sum: i32,
@@ -95,6 +103,8 @@ impl Generator {
             sweep_phase: 0,
             tone: Tone::new(hz)?,
             log_hz: u64::from(MIN_HZ) * HZ_SCALE,
+            linear_hz: u64::from(MIN_HZ) * HZ_SCALE,
+            linear_remainder: 0,
             random: 0x91e1_0da5,
             pink_rows: [0; PINK_ROWS],
             pink_sum: 0,
@@ -113,72 +123,74 @@ impl Generator {
     /// Fills stereo frames, applying a 10 ms fade at each end and zero-padding
     /// any part of the buffer beyond the signal.
     pub fn render(&mut self, out: &mut [[i16; 2]]) {
-        if let Some(index) = self.bench_stage {
-            self.render_bench(out, index);
-            return;
-        }
-        let count = out.len().min((self.signal.frames() - self.frame) as usize);
-        let (active, tail) = out.split_at_mut(count);
-        self.render_segment(active, self.signal.frames());
-        tail.fill([0, 0]);
-    }
-
-    fn render_bench(&mut self, out: &mut [[i16; 2]], mut index: usize) {
-        let mut remaining = out;
-        while !remaining.is_empty() {
-            let Some(stage) = STAGES.get(index) else {
-                remaining.fill([0, 0]);
-                break;
-            };
-            let count = remaining.len().min((stage.frames - self.frame) as usize);
-            let (active, tail) = remaining.split_at_mut(count);
-            self.render_segment(active, stage.frames);
-            remaining = tail;
-            if self.frame == stage.frames {
-                index += 1;
-                if index < STAGES.len() {
-                    *self = Self::start_stage(index);
-                } else {
-                    self.bench_stage = Some(index);
-                }
-            }
-        }
-    }
-
-    fn render_segment(&mut self, out: &mut [[i16; 2]], total: u32) {
         for frame in out {
-            let last = total - 1;
-            let sample = self.sample(last);
-            let gain = self.frame.min(last - self.frame).min(FADE_FRAMES);
-            let sample = (sample * gain as i32 / FADE_FRAMES as i32) as i16;
-            *frame = match self.signal {
-                Signal::Left => [sample, 0],
-                Signal::Right => [0, sample],
-                Signal::AntiPhase => [sample, -sample],
-                _ => [sample, sample],
+            *frame = self
+                .next_frame(Some(self.signal.frames()))
+                .map(|sample| sample as i16);
+        }
+    }
+
+    fn next_frame(&mut self, mut total: Option<u32>) -> [i32; 2] {
+        if let Some(index) = self.bench_stage {
+            let Some(stage) = STAGES.get(index) else {
+                return [0; 2];
             };
-            self.frame += 1;
+            if self.frame == stage.frames {
+                let next = index + 1;
+                if next == STAGES.len() {
+                    self.bench_stage = Some(next);
+                    return [0; 2];
+                }
+                *self = Self::start_stage(next);
+            }
+            total = Some(STAGES[self.bench_stage.unwrap()].frames);
+        }
+        let last = total.map_or(u32::MAX, |frames| frames - 1);
+        if self.frame > last {
+            return [0; 2];
+        }
+        let sample = self.sample(last);
+        // Live playback applies its own startup ramp for sustained signals.
+        let sample = if total.is_some() {
+            let gain = self.frame.min(last - self.frame).min(FADE_FRAMES);
+            sample * gain as i32 / FADE_FRAMES as i32
+        } else {
+            sample
+        };
+        self.frame = self.frame.saturating_add(1);
+        match self.signal {
+            Signal::Left => [sample, 0],
+            Signal::Right => [0, sample],
+            Signal::AntiPhase => [sample, -sample],
+            _ => [sample, sample],
         }
     }
 
     fn sample(&mut self, last: u32) -> i32 {
         let phase = self.sweep_phase;
-        let step = match self.signal {
-            Signal::Linear => {
-                let span = u64::from(MAX_HZ - MIN_HZ) * HZ_SCALE;
-                phase_step(
-                    u64::from(MIN_HZ) * HZ_SCALE + span * u64::from(self.frame) / u64::from(last),
-                )
+        // Maintain both sweep cursors so changing ramp shape preserves time.
+        let log_hz = self.log_hz;
+        let linear_hz = self.linear_hz;
+        if matches!(self.signal, Signal::Linear | Signal::Log) {
+            // Carry the remainder to reproduce the reference quotient without
+            // a software 64-bit division on every 48 kHz sample.
+            self.linear_hz += LINEAR_STEP;
+            self.linear_remainder += LINEAR_REMAINDER;
+            if self.linear_remainder >= SWEEP_LAST {
+                self.linear_remainder -= SWEEP_LAST;
+                self.linear_hz += 1;
             }
+            // Q40 increment for a ratio of 1000^(1 / (480000 - 1)).
+            self.log_hz += (log_hz * 15_823_391 + (1 << 39)) >> 40;
+        }
+        let step = match self.signal {
+            Signal::Linear => phase_step(linear_hz),
             Signal::Log => {
-                // Q40 increment for a ratio of 1000^(1 / (480000 - 1)).
-                const LOG_INCREMENT: u64 = 15_823_391;
                 let hz = if self.frame == last {
                     u64::from(MAX_HZ) * HZ_SCALE
                 } else {
-                    self.log_hz
+                    log_hz
                 };
-                self.log_hz += (self.log_hz * LOG_INCREMENT + (1 << 39)) >> 40;
                 phase_step(hz)
             }
             Signal::White => return self.noise() * PEAK / 32_768,
@@ -240,8 +252,12 @@ impl Generator {
 }
 
 fn phase_step(hz: u64) -> u32 {
-    // Frequency is Q24 and phase is Q32.
-    (((hz << 8) + u64::from(SAMPLE_RATE / 2)) / u64::from(SAMPLE_RATE)) as u32
+    // (256 * hz + 24_000) / 48_000 == (2 * hz + 187) / 375.
+    // Split the latter dividend into two digits for hardware u32 division.
+    let numerator = hz * 2 + 187;
+    let high = (numerator >> 16) as u32;
+    let low = numerator as u32 & 0xffff;
+    ((high / 375) << 16) + (((high % 375) << 16) + low) / 375
 }
 
 fn sine(phase: u32) -> i32 {

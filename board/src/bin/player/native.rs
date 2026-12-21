@@ -1,6 +1,7 @@
 //! Native PCM playback session. Core A owns storage service, DMA and the codec.
 use super::native_output::{EMERGENCY_MUTE_FAILED, Output};
 
+use opendac::signal::{Live, Signal};
 use opendac_board::wav::{PcmRange, PcmSource, PcmStep};
 use opendac_board::{
     clocks::playback::{self, Boundary, Rate},
@@ -38,7 +39,7 @@ union DmaMemory {
 
 use timing::{Mmio, now_us, settle};
 
-#[repr(C)]
+#[repr(C, align(8))]
 pub struct Scratch {
     buffers: DmaMemory,
     staged: Staging,
@@ -69,6 +70,7 @@ const _: () = assert!(
         && core::mem::offset_of!(Arena, scratch) == 0
         && core::mem::offset_of!(Arena, reserve) == size_of::<Scratch>()
         && core::mem::offset_of!(Arena, input) == size_of::<Scratch>() + size_of::<Reserve>()
+        && core::mem::offset_of!(Arena, input).is_multiple_of(align_of::<Live>())
         && size_of::<Arena>() <= FAT_OFFSET
 );
 
@@ -113,6 +115,7 @@ pub(super) enum TrackPlan {
     Compressed(hardware::CompressedPlan, u32),
 
     Wav(PcmRange),
+    Tool(Signal),
 }
 
 #[repr(u8)]
@@ -168,6 +171,7 @@ pub struct Player {
     source: Option<source::Source>,
 
     wav: Option<(PcmSource, &'static mut [u8; 512])>,
+    tool: Option<(&'static mut Live, Signal)>,
 
     generation: u32,
 
@@ -194,6 +198,7 @@ impl Player {
             source: None,
 
             wav: None,
+            tool: None,
 
             generation: 0,
 
@@ -262,6 +267,7 @@ impl Player {
     ) -> Result<(), u8> {
         let digital_only = self.digital_only;
 
+        let mut tool = None;
         let (format, dma_rate) = match plan {
             TrackPlan::Compressed(plan, frames) => {
                 use opendac_board::codec::native::Format;
@@ -279,6 +285,15 @@ impl Player {
             TrackPlan::Wav(range) => {
                 self.stats[1] = PcmSource::RATE_HZ;
                 self.stats[3] = range.frames;
+                (
+                    opendac_board::codec::native::Format::Hz48000,
+                    dma::Rate::Hz48000,
+                )
+            }
+            TrackPlan::Tool(signal) => {
+                tool = Some(Live::new(signal).ok_or(2u8)?);
+                self.stats[1] = opendac::SAMPLE_RATE;
+                self.stats[3] = signal.live_frames().unwrap_or(0);
                 (
                     opendac_board::codec::native::Format::Hz48000,
                     dma::Rate::Hz48000,
@@ -373,9 +388,10 @@ impl Player {
         unsafe { arena.write_bytes(0, 1) };
         timing::rebase();
 
-        let linked = mode.allows_linked_dma()
-            && matches!(plan, TrackPlan::Compressed(..))
-            && dma_rate.hz() >= 88_200;
+        let linked = matches!(plan, TrackPlan::Tool(_))
+            || mode.allows_linked_dma()
+                && matches!(plan, TrackPlan::Compressed(..))
+                && dma_rate.hz() >= 88_200;
 
         // Only one transport borrows the buffer overlay and its MMIO owner.
         let render = if linked {
@@ -415,6 +431,18 @@ impl Player {
                 // WAV owns this part of the unused compressed read-ahead arena.
                 let stage = unsafe { (&mut (*arena).input)[..512].first_chunk_mut().unwrap() };
                 self.wav = Some((PcmSource::new(range, self.generation), stage));
+            }
+            TrackPlan::Tool(signal) => {
+                // Tools own the otherwise unused decoder input workspace.
+                const _: () = assert!(
+                    size_of::<Live>() <= source::BYTES
+                        && align_of::<Live>() <= align_of::<Scratch>()
+                );
+                let live = unsafe { &raw mut (*arena).input }.cast::<Live>();
+                let generator = tool.unwrap();
+                // SAFETY: the arena has been proven and no other source uses it.
+                unsafe { live.write(generator) };
+                self.tool = Some((unsafe { &mut *live }, signal));
             }
         }
         self.output = Some(Output::new(format, digital_only));
@@ -515,6 +543,13 @@ impl Player {
         self.volume.bench_request(code, percent, now_us())
     }
 
+    pub(super) fn service_tool(&mut self, desired: Signal, stop: bool, paused: bool, volume: u8) {
+        if let Some((_, current)) = &mut self.tool {
+            *current = desired;
+        }
+        self.service(stop, paused, volume);
+    }
+
     pub fn service(&mut self, stop: bool, paused: bool, volume: u8) {
         if !matches!(self.stats[0], OPENING | PLAYING | CLOSING) {
             return;
@@ -607,6 +642,48 @@ impl Player {
     }
 
     fn play(&mut self, paused: bool, volume: u8) -> Result<(), u8> {
+        if let Some((generator, desired)) = &mut self.tool {
+            let render = self.render.as_mut().unwrap();
+            if !self.digital_only
+                && !self.stopping
+                && self.volume.muted()
+                && let Some(value) = self.volume.update(volume, now_us())
+            {
+                // Clear any in-flight tail while muted, then clock only
+                // permanent zeros through the checked unmute transaction.
+                render.silence()?;
+                if !render.tail_complete() {
+                    return Ok(());
+                }
+                self.output.as_mut().unwrap().set_volume(
+                    value,
+                    &mut self.stats[13],
+                    &mut || render.silence(),
+                )?;
+                self.volume.applied(value, now_us());
+            }
+            let mut service = || render.service_tool(generator, *desired, paused, self.stopping);
+            let mut finished = service()?;
+            if !finished
+                && !self.digital_only
+                && !self.stopping
+                && let Some(value) = self.volume.update(volume, now_us())
+            {
+                self.output.as_mut().unwrap().set_volume(
+                    value,
+                    &mut self.stats[13],
+                    &mut || {
+                        finished |= service()?;
+                        Ok(())
+                    },
+                )?;
+                self.volume.applied(value, now_us());
+            }
+            if finished {
+                self.stats[0] = CLOSING;
+            }
+            return Ok(());
+        }
         if self.stopping {
             if let Some((source, _)) = self.wav.as_mut() {
                 source.stop();
@@ -725,6 +802,7 @@ impl Player {
         self.output = None;
         self.render = None;
         self.source = None;
+        self.tool = None;
 
         {
             self.wav = None;

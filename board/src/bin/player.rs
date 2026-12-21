@@ -3,6 +3,10 @@
 
 use opendac::ui::Framebuffer;
 
+#[cfg(virtual_nano_irq)]
+#[path = "player/memory.rs"]
+mod memory;
+
 #[cfg(target_os = "none")]
 #[path = "player/size.rs"]
 mod size;
@@ -476,7 +480,7 @@ mod target {
                 self.low_writes += 1;
                 if self.low_writes == 4 {
                     self.low_writes = 0;
-                    self.tools.slot.native_audio(&self.tools.ui, self.stop);
+                    self.tools.native_audio(self.stop);
                 }
             }
         }
@@ -515,6 +519,7 @@ mod target {
     }
 
     impl DeviceMenu {
+        #[cfg(not(feature = "audio-engine-output-irq"))]
         #[inline(never)]
         fn run_tool(&mut self) {
             if self.menu.now_us < self.menu.tools.start_us {
@@ -692,17 +697,33 @@ mod target {
 
         #[cfg(feature = "audio-engine-output-irq")]
         #[inline(never)]
-        fn run_native_music(&mut self) {
+        fn run_native(&mut self) {
             use opendac_board::panel_bus::Refresh;
             if self.loader_at_us.is_some() || !self.menu.tools.ready {
                 return;
             }
             let t = &mut self.menu.tools;
             t.stop = false;
-            let before = t.ui.transport();
-            if !t.slot.native_start(&mut t.ui, self.menu.now_us) {
-                self.menu.dirty |= t.ui.transport() != before;
-                return;
+            let tool = t.pending;
+            if let Some(signal) = tool {
+                if self.menu.now_us < t.start_us {
+                    return;
+                }
+                match t.slot.native_tool_start(signal) {
+                    Ok(false) => return,
+                    Ok(true) => t.active = true,
+                    Err(fault) => {
+                        t.finish(signal, 0, fault);
+                        self.menu.dirty = true;
+                        return;
+                    }
+                }
+            } else {
+                let before = t.ui.transport();
+                if !t.slot.native_start(&mut t.ui, self.menu.now_us) {
+                    self.menu.dirty |= t.ui.transport() != before;
+                    return;
+                }
             }
             // Publish the detected format immediately, before the first paced refresh.
             self.menu.dirty = true;
@@ -718,9 +739,18 @@ mod target {
                 #[cfg(virtual_nano_irq)]
                 self.menu.tools.slot.wait_for_service();
                 let t = &mut self.menu.tools;
-                self.menu.dirty |= t
-                    .slot
-                    .native_service(&mut t.ui, t.stop || self.loader_at_us.is_some());
+                let stop = t.stop || self.loader_at_us.is_some();
+                if tool.is_some() {
+                    t.native_audio(stop);
+                    if t.slot.native_quarantined() {
+                        if self.loader_at_us.take().is_some() {
+                            self.usb.refuse_loader();
+                        }
+                        break;
+                    }
+                } else {
+                    self.menu.dirty |= t.slot.native_service(&mut t.ui, stop);
+                }
                 if !t.slot.native_busy() {
                     break;
                 }
@@ -780,20 +810,29 @@ mod target {
                     next_refresh = now + 400_000;
                     let t = &mut self.menu.tools;
                     let status = t.slot.native_status();
-                    let rate = status[1].max(1);
-                    let millis = |frames: u32| {
-                        // Native rates are 88.2 or 96 kHz. Scale the
-                        // remainder separately to keep this in 32 bits.
-                        (frames / rate) * 1000 + (frames % rate) * 1000 / rate
+                    let changed = if let Some(signal) = tool {
+                        if signal == opendac::signal::Signal::BenchTest {
+                            t.ui.set_bench_elapsed(status[2] / 48);
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        let rate = status[1].max(1);
+                        let millis =
+                            |frames: u32| (frames / rate) * 1000 + (frames % rate) * 1000 / rate;
+                        t.ui.set_music_progress(millis(status[2]), millis(status[3]))
                     };
-                    let changed =
-                        t.ui.set_music_progress(millis(status[2]), millis(status[3]));
                     if changed || self.menu.dirty {
-                        t.slot.native_render(
-                            &t.ui,
-                            &mut self.frame,
-                            t.stop || self.loader_at_us.is_some(),
-                        );
+                        if tool.is_some() {
+                            t.render(&mut self.frame);
+                        } else {
+                            t.slot.native_render(
+                                &t.ui,
+                                &mut self.frame,
+                                t.stop || self.loader_at_us.is_some(),
+                            );
+                        }
                         self.revision = self.revision.wrapping_add(1);
                         self.menu.dirty = false;
                         if self.oled_healthy {
@@ -818,7 +857,13 @@ mod target {
 
             sar::music_sample(&mut phase, true);
             let t = &mut self.menu.tools;
-            t.slot.native_finish(&mut t.ui, self.menu.now_us);
+            if let Some(signal) = tool {
+                let status = t.slot.native_status();
+                t.slot.running = false;
+                t.finish(signal, status[2], status[4] as u8);
+            } else {
+                t.slot.native_finish(&mut t.ui, self.menu.now_us);
+            }
             self.menu.dirty = true;
             self.menu.advance_clock();
         }
@@ -826,8 +871,7 @@ mod target {
         #[cfg(feature = "audio-engine-output-irq")]
         fn native_audio(&mut self) {
             let t = &mut self.menu.tools;
-            t.slot
-                .native_audio(&t.ui, t.stop || self.loader_at_us.is_some());
+            t.native_audio(t.stop || self.loader_at_us.is_some());
         }
 
         fn check_usb_stop(&mut self) {
@@ -1110,6 +1154,13 @@ mod target {
             dev.menu.poll();
             dev.poll_usb();
 
+            #[cfg(feature = "audio-engine-output-irq")]
+            if dev.menu.tools.slot.native_quarantined() {
+                if dev.menu.dirty {
+                    update_panel(&mut dev, false);
+                }
+                continue;
+            }
             dev.switch_usb();
 
             {
@@ -1123,11 +1174,12 @@ mod target {
                     // mount or prefill. Bound the delay even on USB disconnect.
                     dev.menu.dirty |= t.slot.poll(&mut t.ui, dev.menu.now_us, t.ready);
                     #[cfg(feature = "audio-engine-output-irq")]
-                    dev.run_native_music();
+                    dev.run_native();
                     #[cfg(not(feature = "audio-engine-output-irq"))]
                     dev.run_music();
                     media_deadline = dev.menu.now_us + 3000;
                 }
+                #[cfg(not(feature = "audio-engine-output-irq"))]
                 dev.run_tool();
             }
 

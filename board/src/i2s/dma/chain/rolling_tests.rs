@@ -260,3 +260,26 @@ fn prefill_abort_drains_with_requests_live_before_disabling() {
     assert_eq!(f.io.read(CH_EN) | f.io.read(DMACR) | f.io.read(XFER), 0);
     assert_eq!(f.producer.snapshot().arms, 0);
 }
+
+#[test]
+fn live_pause_uses_a_clocked_block_without_retiring_source_frames() {
+    let mut f = Fixture::start();
+    let zeros = [[0; 2]; BLOCK_FRAMES];
+    f.producer.refill_live(&PCM, BLOCK_FRAMES, false);
+    f.producer.refill_live(&zeros, 0, false);
+    f.producer.permit_silence(false);
+    assert!(f.complete(16, 0));
+    assert!(f.complete(16, 0));
+    assert_eq!(f.producer.snapshot().retired, BLOCK_FRAMES as u32);
+    assert!(!f.producer.snapshot().idle_retired);
+    assert_eq!(f.io.read(LLP), descriptor_address::<Mmio>(BASE, 1, 0));
+    f.producer.refill_live(&PCM, BLOCK_FRAMES, false);
+    assert!(f.complete(16, 0));
+    assert_eq!(f.producer.snapshot().retired, BLOCK_FRAMES as u32);
+    assert!(!f.producer.snapshot().eof_drained);
+    f.producer.refill_live(&zeros, 0, true);
+    assert!(f.complete(16, 0));
+    assert_eq!(f.producer.snapshot().retired, 2 * BLOCK_FRAMES as u32);
+    assert!(f.complete(16, 0));
+    assert!(f.producer.snapshot().eof_drained);
+}

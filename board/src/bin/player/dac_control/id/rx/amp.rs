@@ -114,7 +114,7 @@ fn scope_test(tool: &mut super::super::super::ToolPlayback<'_>) -> Result<(), u8
     // Keep the output muted if Stop or loader reset arrived during setup.
 
     {
-        if (tool.poll)(tool.sent) {
+        if tool.poll_idle() {
             // A queued cancellation still owes the conservative gain restore.
             for reg in [0x090001, 0x090002] {
                 set(reg, 0x78, START_FAULT)?;
@@ -174,7 +174,7 @@ fn shutdown(
         for remaining in (0..MUTE_GUARD).rev() {
             route::service()?;
             if remaining % 32 == 0 {
-                (tool.poll)(tool.sent);
+                tool.poll_idle();
             }
             delay();
         }

@@ -301,6 +301,27 @@ impl Render {
         Ok(self.source_drained && self.real[0].is_none() && self.tail_complete())
     }
 
+    #[cfg(target_arch = "arm")]
+    pub(super) fn service_tool(
+        &mut self,
+        generator: &mut opendac::signal::Live,
+        desired: opendac::signal::Signal,
+        paused: bool,
+        stop: bool,
+    ) -> Result<bool, u8> {
+        let Transport::Irq(irq) = &mut self.dma else {
+            unreachable!()
+        };
+        if irq.producer.available() {
+            let (count, eof) = generator.render(desired, paused, stop, self.staged);
+            irq.producer.refill_live(self.staged, count, eof);
+            self.source_drained = eof;
+        }
+        irq.producer.permit_silence(false);
+        self.irq_tick()?;
+        Ok(self.source_drained && self.irq_snapshot.eof_drained)
+    }
+
     pub(super) fn tail_complete(&self) -> bool {
         #[cfg(target_arch = "arm")]
         if matches!(self.dma, Transport::Irq(_)) {

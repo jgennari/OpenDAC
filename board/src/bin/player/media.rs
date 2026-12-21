@@ -498,16 +498,8 @@ impl Slot {
         }
     }
     #[inline(never)]
-    fn mount(&mut self, ui: &mut Ui) -> Result<(), sd::Error> {
-        #[cfg(feature = "audio-engine-output-irq")]
-        let resume = core::mem::take(&mut self.native_remount);
-        #[cfg(not(feature = "audio-engine-output-irq"))]
-        let resume = false;
-        if !resume {
-            self.close(ui, Directory::Missing);
-        }
-        self.metrics = [1, 0, 0, 0];
-        let m = self.media.get_or_insert_with(|| {
+    fn ensure_media<'a>(media: &'a mut Option<&'static mut Media>) -> &'a mut Media {
+        media.get_or_insert_with(|| {
             unsafe extern "C" {
                 static mut __scratch: [u32; 4096];
             }
@@ -621,7 +613,20 @@ impl Slot {
                 (&raw mut (*player).index).write(opendac_board::library::Compact::EMPTY);
                 &mut *ptr
             }
-        });
+        })
+    }
+
+    #[inline(never)]
+    fn mount(&mut self, ui: &mut Ui) -> Result<(), sd::Error> {
+        #[cfg(feature = "audio-engine-output-irq")]
+        let resume = core::mem::take(&mut self.native_remount);
+        #[cfg(not(feature = "audio-engine-output-irq"))]
+        let resume = false;
+        if !resume {
+            self.close(ui, Directory::Missing);
+        }
+        self.metrics = [1, 0, 0, 0];
+        let m = Self::ensure_media(&mut self.media);
         // HW 1.0.0 hands off GPIO0.11 as a GPIO input, high when empty.
         if !inserted() {
             return Err(sd::Error::Removed);
@@ -801,6 +806,7 @@ impl Slot {
                 ui.set_music_format(match plan {
                     TrackPlan::Wav(_) => MusicFormat::WavPcm16Stereo48k,
                     TrackPlan::Compressed(plan, _) => plan.music_format(),
+                    TrackPlan::Tool(_) => unreachable!(),
                 });
                 // Give the idle player one pass to publish the source detail
                 // before the paced OLED refresh takes over during playback.
@@ -1363,12 +1369,52 @@ impl Slot {
             ui.set_music_format(match plan {
                 TrackPlan::Wav(_) => MusicFormat::WavPcm16Stereo48k,
                 TrackPlan::Compressed(plan, _) => plan.music_format(),
+                TrackPlan::Tool(_) => unreachable!(),
             });
         } else {
             m.track = None;
             ui.music_status(Transport::Failed);
         }
         self.running
+    }
+
+    #[cfg(feature = "audio-engine-output-irq")]
+    pub fn native_tool_start(&mut self, signal: opendac::signal::Signal) -> Result<bool, u8> {
+        let m = Self::ensure_media(&mut self.media);
+        self.native_fault = 0;
+        let result = (|| {
+            if !m.arena.poll().map_err(|_| 0xf0u8)? {
+                return Ok(false);
+            }
+            // No storage operation may overlap the APLL transition.
+            if m.volume.take().is_some() {
+                shutdown_card(m.native_card).map_err(|_| 0xf2u8)?;
+                self.native_remount = true;
+            }
+            let scratch = (&raw mut __flac_frame).cast::<Scratch>();
+            // SAFETY: checked arena; the foreground owns all competing clients.
+            unsafe {
+                m.native
+                    .start(scratch, TrackPlan::Tool(signal), self.native_output_mode)
+            }?;
+            Ok(true)
+        })();
+        if let Err(fault) = result {
+            self.native_fault = fault;
+            if !m.native.busy() {
+                return Err(fault);
+            }
+        }
+        self.running = m.native.busy();
+        Ok(self.running)
+    }
+
+    #[cfg(feature = "audio-engine-output-irq")]
+    pub fn native_tool_audio(&mut self, ui: &Ui, signal: opendac::signal::Signal, stop: bool) {
+        let m = self.media.as_mut().unwrap();
+        m.native
+            .service_tool(signal, stop, ui.live_tool_paused(), ui.music_volume());
+        m.native.storage_idle();
     }
 
     #[cfg(feature = "audio-engine-output-irq")]

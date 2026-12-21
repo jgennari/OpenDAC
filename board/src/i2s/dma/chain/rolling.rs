@@ -191,19 +191,44 @@ impl<R: Registers + 'static> Producer<R> {
     /// A short block is accepted only as the final block of EOF.
     #[allow(unsafe_code)]
     pub fn refill(&mut self, pcm: &[[u32; 2]], eof: bool) -> usize {
-        if self.eof
-            || pcm.is_empty()
+        if pcm.is_empty()
             || pcm.len() > BLOCK_FRAMES
             || (pcm.len() < BLOCK_FRAMES && !eof)
-            || self.shared().ready[self.bank].load(Acquire) != FREE
-            || self.shared().fault.load(Acquire) != 0
+            || !self.available()
         {
             return 0;
         }
+        self.write_block(pcm, pcm.len(), eof, eof || self.blocks + 1 == BLOCKS);
+        pcm.len()
+    }
+
+    pub fn available(&self) -> bool {
+        !self.eof
+            && self.shared().ready[self.bank].load(Acquire) == FREE
+            && self.shared().fault.load(Acquire) == 0
+    }
+
+    /// Live sources publish one block per bank to bound the control delay.
+    /// A pause publishes a full zero block with no source frames retired.
+    pub fn refill_live(&mut self, pcm: &Block, frames: usize, eof: bool) {
+        debug_assert!(self.blocks == 0 && frames <= BLOCK_FRAMES);
+        if !self.available() {
+            return;
+        }
+        if eof && frames == 0 {
+            self.publish(true);
+        } else {
+            let wire = if eof { frames } else { BLOCK_FRAMES };
+            self.write_block(&pcm[..wire], frames, eof, true);
+        }
+    }
+
+    #[allow(unsafe_code)]
+    fn write_block(&mut self, pcm: &[[u32; 2]], frames: usize, eof: bool, publish: bool) {
         let entry = self.blocks;
         let block =
             bank_address::<R>(self.address, self.bank) + (entry * size_of::<Block>()) as u32;
-        let next = if !eof && entry + 1 == BLOCKS {
+        let next = if publish && !eof {
             0
         } else {
             descriptor_address::<R>(self.address, self.bank, entry + 1)
@@ -222,12 +247,11 @@ impl<R: Registers + 'static> Producer<R> {
                 .write_volatile(describe(block, next, pcm.len()));
         }
         self.blocks += 1;
-        self.frames += pcm.len();
+        self.frames += frames;
         self.last = pcm.len();
-        if eof || self.blocks == BLOCKS {
+        if publish {
             self.publish(eof);
         }
-        pcm.len()
     }
 
     /// Finish an exactly aligned stream, including the empty stream. A
@@ -443,7 +467,7 @@ impl<R: Registers + 'static> Storage<R> {
         }
 
         let zero = address + offset_of!(Self, silence) as u32;
-        let send_pcm = start_pcm && next_frames != 0;
+        let send_pcm = start_pcm && (next_frames != 0 || next & EOF == 0);
         irq.attempted = if send_pcm { irq.next } else { SILENCE };
         let first = if send_pcm {
             descriptor_address::<R>(address, irq.next, 0)
