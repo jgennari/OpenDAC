@@ -14,7 +14,7 @@ rustup target add wasm32-unknown-unknown
 npx --yes http-server target/web -p 8000 -a 127.0.0.1
 ```
 
-The [release site](https://opendac.io/) boots the latest bundled firmware automatically. On [localhost:8000](http://localhost:8000/), expand **Firmware & virtual SD**, import an image and choose **Run**. Click the emulator to focus it before using keyboard shortcuts. [Web build and hosting guide](web/README.md)
+The [release site](https://opendac.io/) boots the latest bundled firmware automatically. On [localhost:8000](http://localhost:8000/), use **Firmware** below the emulator to import an image, then choose **Run**. Click the emulator to focus it before using keyboard shortcuts. [Web build and hosting guide](web/README.md)
 
 ## Native desktop
 
@@ -121,7 +121,7 @@ cargo run --locked -p opendac-sim -- --device-loader
 
 ## Music
 
-Drop an audio folder on the desktop window, or add files under **Firmware & virtual SD** in the browser. Mounting media reboots the firmware. Browse **Player → Folders → SD Card**. See [virtual SD support](../docs/development/music.md#scanning-and-formats).
+Drop an audio folder on the desktop window, or add files under **Virtual SD card** below the browser emulator. Mounting media reboots the firmware. Browse **Player → Folders → SD Card**. See [virtual SD support](../docs/development/music.md#scanning-and-formats).
 
 Starting with v0.2.1 player firmware, tap Previous or Next once per entry in Music lists, including across folder pages. On Now Playing, those buttons skip tracks.
 

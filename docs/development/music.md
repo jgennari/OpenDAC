@@ -34,7 +34,7 @@ Boot with `Ui::default()` for Home. The integrated player shows Player, and the 
 
 ## Scanning and formats
 
-The desktop and browser emulator present a read-only virtual FAT32 SD card to the firmware. Drop a folder onto the desktop window, use `--firmware opendac-player-TAG.bin --sd PATH`, or expand **Firmware & virtual SD** on the web. Changing the card restarts the firmware. [Emulator controls](../../sim/README.md#music)
+The desktop and browser emulator present a read-only virtual FAT32 SD card to the firmware. Drop a folder onto the desktop window, use `--firmware opendac-player-TAG.bin --sd PATH`, or use the **Virtual SD card** controls below the web emulator. Changing the card restarts the firmware. [Emulator controls](../../sim/README.md#music)
 
 The Virtual Nano release uses the 152 KiB `virtual` build of `audio-engine-output-irq` for WAV, FLAC and MP3. Smaller historical builds support fewer formats. Browse **Player → Folders → SD Card** or **Music → Folders → SD Card** depending on the build. For the hardware bench build’s admitted formats and DMA routes, see [Hardware IRQ player](../firmware/hardware-player-build.md#playback-and-qualification-modes). [Board library](../firmware/board-library.md) · [MP3 support](../firmware/board-mp3.md)
 

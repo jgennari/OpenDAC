@@ -143,9 +143,6 @@ function configureFirmware(wasm) {
     }, releaseError);
   }
 
-  document.querySelector('a[href="#firmware-panel"]').addEventListener("click", () => {
-    byId("firmware-panel").open = true;
-  });
   firmwareImport.addEventListener("click", () => firmwareFiles.click());
   firmwareFiles.addEventListener("change", () => {
     const files = Array.from(firmwareFiles.files);

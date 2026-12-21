@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- [x] Present Echo Nano firmware first on OpenDAC.io, with visible firmware and virtual SD controls and keyboard help in the [browser emulator toolbar](sim/web/README.md#use-the-emulator).
+
 ## v0.3.2 — Live Signal Tools
 
 - [x] Move [Tools](docs/firmware/live-tools.md) to the player's IRQ output with live edits, pause, resume, Stop and shared volume limits. [Virtual Nano checks](docs/verification/live-tools.md)

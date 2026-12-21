@@ -236,8 +236,7 @@ async function smoke(page, url, errors, fixtures) {
     }
 
     await page.goto(url, { waitUntil: 'load' });
-    const panel = page.locator('#firmware-panel');
-    assert.equal(await panel.evaluate((details) => details.open), false);
+    await page.locator('#firmware-import').waitFor({ state: 'visible' });
     if (release) {
         assert.equal(await page.locator('meta[name="opendac-firmware"]').getAttribute('content'), release);
         await waitFor(`automatic firmware boot for ${release}`, async () => {
@@ -250,13 +249,11 @@ async function smoke(page, url, errors, fixtures) {
         const tags = label.match(/v[\w.+-]+/g) ?? [];
         assert.ok(tags.includes(release), `Unexpected selected firmware option: ${label}`);
         assert.equal(await selected.getAttribute('value'), '0');
-        assert.equal(await panel.evaluate((details) => details.open), false);
-        console.log(`PASS: ${release} booted with firmware controls collapsed`);
+        console.log(`PASS: ${release} booted with firmware controls visible`);
     } else {
         await waitFor('idle emulator', async () => await mode() === 'idle');
     }
 
-    await panel.locator('summary').click({ force: true });
     await waitFor('firmware import enabled', async () => {
         assert.equal(await firmwareError.textContent(), '', 'Firmware imports must be available');
         return page.locator('#firmware-import').isEnabled();
@@ -417,9 +414,8 @@ async function smokeUnavailableRelease(browser, url, errors, missing) {
         await page.goto(url, { waitUntil: 'load' });
         const releaseError = page.locator('#firmware-release-error');
         await page.waitForFunction(() => document.querySelector('#firmware-release-error').textContent.trim());
-        assert.ok(await releaseError.isVisible(), 'Release error must be visible with controls collapsed');
-        assert.equal(await page.locator('#firmware-panel').evaluate((details) => details.open), false);
-        await page.locator('#firmware-panel summary').click({ force: true });
+        assert.ok(await releaseError.isVisible(), 'Release error must be visible');
+        assert.ok(await page.locator('#firmware-import').isVisible(), 'Local firmware import must be visible');
         const error = await releaseError.textContent();
         assert.ok(requested, `Browser never requested the ${description}`);
         assert.match(error, missing ? /player\.bin.*HTTP 404/i : /SHA-256 mismatch/i);

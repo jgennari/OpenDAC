@@ -260,7 +260,7 @@ impl Panel {
         );
         c.centered_label(&self.1, "No firmware loaded", 229., 26., 0x263646);
         let prompt = if cfg!(target_arch = "wasm32") {
-            "Choose a binary in Nano firmware & virtual SD."
+            "Import a binary under Firmware below the emulator, then choose Run."
         } else {
             "Open or drop a Nano firmware binary to start the emulator."
         };
@@ -279,6 +279,7 @@ impl Panel {
         loader: Loader,
     ) -> Pixmap {
         let mut c = self.draw_controls(frame, steps, pressed);
+        // On the web, the HTML toolbar covers this footer without changing panel geometry.
         c.shortcuts(&self.1);
         c.label(
             &self.1,

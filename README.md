@@ -26,7 +26,7 @@ rustup target add wasm32-unknown-unknown
 npx --yes http-server target/web -p 8000 -a 127.0.0.1
 ```
 
-[OpenDAC.io](https://opendac.io/) starts the latest bundled release automatically. Expand **Firmware & virtual SD** to change versions or add audio files. For a [local build](http://localhost:8000/) without bundled firmware, import a binary and choose **Run**. Click the panel to focus it. Use the arrow keys to turn the wheel, **Enter** to select, **Esc** to go back, **Space** to play or pause, and **R** to rotate. [Web guide](sim/web/README.md)
+[OpenDAC.io](https://opendac.io/) starts the latest bundled release automatically. Use **Firmware** and **Virtual SD card** below the emulator to change versions or add audio files. For a [local build](http://localhost:8000/) without bundled firmware, import a binary and choose **Run**. Open **Keyboard controls** at the bottom right of the emulator for shortcuts. Focus the emulator before using them. Run `./scripts/web-smoke.sh` after building to test it in Chromium. [Web guide](sim/web/README.md)
 
 ### Native desktop
 

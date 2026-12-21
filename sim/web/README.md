@@ -25,18 +25,22 @@ relative, so the same output also works at a subpath.
 ## Use the emulator
 
 Click the wheel to select, drag or scroll it to turn, and hold it to go back.
-Focus the emulator to use arrow keys, Enter, Esc, Space, brackets, and R.
+Open **Keyboard controls** in the bottom toolbar for shortcuts. Focus the
+emulator before using them.
 Press Play to enable emulated audio.
 
-Expand **Firmware & virtual SD** to import an ARM ELF, Nano slot image such
+Use **Firmware** below the emulator to import an ARM ELF, Nano slot image such
 as `menu.candidate`, or raw Nano RX binary up to 32 MiB. Select an image and
 choose **Run**, or use **Restart** to reboot the active image.
 
-Add up to 64 MiB of WAV, MP3 or FLAC files to the virtual SD card. **Choose
+Use **Virtual SD card** to add up to 64 MiB of WAV, MP3 or FLAC files. **Choose
 audio files** puts files at the card root. **Choose audio folder** keeps
 subfolders and skips other formats. Importing or clearing the card replaces it
 and reboots the active firmware. Firmware and audio imports stay in the current
 tab and are discarded on reload.
+
+Run `./scripts/web-smoke.sh` after building to check desktop and touch layouts,
+keyboard help, and emulator startup in Chromium.
 
 CI marks release pages with the `opendac-firmware` meta tag and serves
 `firmware/latest.json` and `firmware/player.bin` alongside them. The browser

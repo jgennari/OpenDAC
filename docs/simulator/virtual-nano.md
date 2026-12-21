@@ -24,7 +24,7 @@ cargo run --locked --release -p opendac-sim -- \
 
 On desktop, drag a firmware file into the window. You can also pass multiple paths after `--firmware`. The last valid file starts first. **F5** opens the file picker and **F6** cycles through imported versions. On Mac keyboards you may need to hold Fn. Drop an audio folder or add `--sd PATH` to the launch command.
 
-The [browser emulator](../../sim/web/README.md) boots the release after checking its checksum. Expand **Firmware & virtual SD** to import other builds. Choose a version and click **Run**. Use **Restart** for a fresh boot. Files stay in the tab until reload.
+The [browser emulator](../../sim/web/README.md) boots the release after checking its checksum. Use **Firmware** below the emulator to import other builds. Choose a version and click **Run**. Use **Restart** for a fresh boot. Files stay in the tab until reload.
 
 Mounting a virtual SD card restarts the guest. The emulator builds a read-only FAT32 volume from the selected WAV, FLAC and MP3 files. The firmware reads sectors and decodes the audio. Press Play to enable host output. The host plays the guest’s stereo I²S samples through the modeled codec attenuation/mute state (a new session starts at no more than 15%) and mutes on focus loss. No physical DAC or SD card is needed.
 

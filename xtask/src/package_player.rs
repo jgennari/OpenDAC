@@ -13,7 +13,7 @@ pub const README: &str = r#"OpenDAC Player for Virtual Nano
 
 Extract {binary} and load it in Virtual Nano. In the desktop emulator, drag
 {binary} onto the window or launch the emulator with --firmware {binary}.
-In the browser emulator, open Firmware & virtual SD, choose Import…, select {binary}, and click Run.
+Under Firmware below the browser emulator, choose Import…, select {binary}, and click Run.
 
 Use these raw Cortex-M3 executable bytes only in Virtual Nano. Keep {binary}
 off physical devices. Flashing can leave a device unusable.

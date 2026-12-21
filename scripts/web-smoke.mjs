@@ -152,10 +152,12 @@ async function smoke(page, url, errors) {
         scroll: window.scrollY,
         focused: document.activeElement === document.querySelector('#opendac'),
         headerVisible: document.querySelector('.site-header').getBoundingClientRect().top >= 0,
-        firmwareOpen: document.querySelector('#firmware-panel').open,
     }));
-    assert.deepEqual(startup, { scroll: 0, focused: false, headerVisible: true, firmwareOpen: false },
-        'The emulator must leave the header visible and firmware controls collapsed at startup');
+    assert.deepEqual(startup, { scroll: 0, focused: false, headerVisible: true },
+        'The emulator must leave the header visible at startup');
+    assert.equal(await page.getByRole('navigation', { name: 'Main navigation' })
+        .getByRole('link', { name: 'GitHub' }).getAttribute('href'), 'https://github.com/jgennari/OpenDAC');
+    await checkEmulatorControls(page, canvas);
     assert.equal(await page.locator('#firmware-release-error').textContent(), '');
     if (release) {
         await waitFor(`automatic firmware boot for ${release}`,
@@ -177,6 +179,36 @@ async function smoke(page, url, errors) {
         : 'PASS: WebAssembly instantiated and waited for a firmware image');
 }
 
+async function checkEmulatorControls(page, canvas) {
+    const keyboard = page.locator('.toolbar summary');
+    const keys = page.locator('.key-list');
+    assert.ok(await page.locator('#firmware-import').isVisible());
+    assert.ok(await page.locator('#nano-sd-import').isVisible());
+    assert.equal(await keys.isVisible(), false);
+    const panel = await canvas.boundingBox();
+    const summary = await keyboard.boundingBox();
+    const toolbar = await page.locator('.toolbar').boundingBox();
+    const wheel = await page.locator('#wheel-hint').boundingBox();
+    assert.ok(Math.abs(panel.height - panel.width * 516 / 1120) < 1,
+        'The canvas should keep its native aspect ratio');
+    assert.ok(Math.abs(toolbar.y - (panel.y + panel.height * 438 / 516)) < 1,
+        'The toolbar should overlay the canvas footer');
+    assert.ok(toolbar.y + toolbar.height >= panel.y + panel.height - 1,
+        'The toolbar should cover the full footer');
+    assert.ok(summary.x >= wheel.x + wheel.width && summary.y >= toolbar.y,
+        'Keyboard controls should sit to the right of the wheel hint');
+    if (page.viewportSize().width < 480) {
+        await keyboard.tap();
+    } else {
+        await keyboard.press('Enter');
+    }
+    assert.ok(await keys.isVisible());
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth === window.innerWidth),
+        'Expanded keyboard controls should fit the viewport');
+    await keyboard.click();
+    assert.equal(await keys.isVisible(), false);
+}
+
 let server;
 let browser;
 try {
@@ -188,12 +220,12 @@ try {
         args: ['--mute-audio'],
     });
     const url = `http://127.0.0.1:${server.address().port}${mount}`;
-    for (const scenario of [smoke, (page, url) => smokeDevice(page, url, panelGeometry)]) {
-        const page = await browser.newPage({
-            // Exercise the initial header with the OLED below the viewport.
-            viewport: { width: 1280, height: scenario === smoke ? 560 : 720 },
-            deviceScaleFactor: 1,
-        });
+    for (const [scenario, viewport, hasTouch] of [
+        [smoke, { width: 1280, height: 560 }, false],
+        [smoke, { width: 360, height: 740 }, true],
+        [(page, url) => smokeDevice(page, url, panelGeometry), { width: 1280, height: 720 }, false],
+    ]) {
+        const page = await browser.newPage({ viewport, hasTouch, isMobile: hasTouch, deviceScaleFactor: 1 });
         page.setDefaultTimeout(timeout);
         const errors = [];
         observeErrors(page, errors);
