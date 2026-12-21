@@ -17,7 +17,7 @@ Run the verifier on the exact unstripped `menu192-native` ELF you intend to qual
 ./scripts/bench-verify.sh replay --elf "$elf" --receipt "$staging/firmware/opendac-native.replay.json"
 ```
 
-The Loader check verifies the pinned installed slot and replays every saved `ref/NANO_*.img.raw` against the stock backup and the supplied ELF up to Reset. The replay command requires the standard route 2 build. It verifies idle output profile, IRQ restart, unmute fault and stuck output before writing a private receipt. Keep the receipt with its matching ELF and local bundle manifest.
+The Loader check verifies the pinned installed slot and replays every saved `ref/NANO_*.img.raw` against the stock backup and the supplied ELF up to Reset. The replay command requires the standard route 2 build. It runs the idle output profile, IRQ restart, unmute fault and stuck output checks in parallel with up to four workers. All four must pass before it writes a private receipt. Keep the receipt with its matching ELF and local bundle manifest.
 
 The optional verifier needs Python 3.12 or later with `pyelftools==0.32` and `unicorn==2.1.4`. It can use the existing sibling bench venv or an interpreter selected with `PYTHON`. The receipt run also uses `flac`, `ffmpeg` and Rust’s `llvm-tools-preview`. Exit 77 means prerequisites were unavailable. A rejected input or failure in a replay exits with an error. Both checks run offline using saved files and simulated devices.
 

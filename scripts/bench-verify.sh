@@ -231,15 +231,32 @@ PYREPLAY
     echo "Reused matching private hardware replay"
     exit 0
 fi
-printf '==> hardware-output\n'
-run_python board/hello/live_output_profile_verify.py "$elf" --profile "$profile"
-irq_replay() {
-    run_python board/hello/live_engine_irq_verify.py "$elf" --profile "$profile" --codec-irq "$@"
-}
-printf '==> hardware-irq-restart\n'
-irq_replay --restart
-printf '==> hardware-irq-unmute\n'
-irq_replay --fault unmute
-printf '==> hardware-irq-stuck\n'
-irq_replay --fault stuck
+# Reuse the pinned scheduler's bounded parallelism and fail-fast process
+# group cleanup. Only run the scenarios covered by the replay identity.
+run_python - "$elf" "$profile" "${BENCH_TIMINGS:-$work/timings.tsv}" <<'PYPARALLEL'
+import runpy
+import signal
+import sys
+from scripts import hardware_replay as replay
+
+def interrupted(signum, _frame):
+    raise SystemExit(128 + signum)
+
+for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+    signal.signal(sig, interrupted)
+
+runner = runpy.run_path("scripts/verify-dist.py")
+elf, profile, timings = sys.argv[1:]
+
+def check(name, script, *options):
+    command = (sys.executable, "-EsBu", "board/hello/" + script, elf, "--profile", profile, *options)
+    return runner["Check"](name, command)
+
+output, *irq_names = replay.CHECK_NAMES
+checks = [check(name, "live_engine_irq_verify.py", "--codec-irq", *args)
+          for name, args in zip(irq_names, replay.SHARED_IRQ_SCENARIOS, strict=True)]
+checks.append(check(output, "live_output_profile_verify.py"))
+with open(timings, "x") as records:
+    runner["run_checks"](checks, records)
+PYPARALLEL
 run_python scripts/hardware_replay.py publish --elf "$elf" --identity "$identity" --receipt "$receipt"

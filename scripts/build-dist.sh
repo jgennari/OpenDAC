@@ -390,7 +390,8 @@ verify_bench() {
     if [ "${REUSE_HARDWARE_REPLAY:-0}" = 1 ]; then
         replay_check=hardware-bench-replay-reused
     fi
-    run_bench_check "$replay_check" replay --receipt "$receipt"
+    local timings="$meta_dir/hardware-replays.tsv"
+    BENCH_TIMINGS="$timings" run_bench_check "$replay_check" replay --receipt "$receipt"
     if [ "$replay_check" = hardware-bench-replay-reused ] && [ "$bench_state" != passed ]; then
         return 1
     fi
@@ -399,6 +400,10 @@ verify_bench() {
         return 1
     fi
 
+    if [ "$bench_state" = passed ] && [ "$replay_check" = hardware-bench-replay ]; then
+        cat "$timings" >> "$checks_file"
+        return
+    fi
     # These names are the legacy installer's receipt contract. The aggregate
     # check records the elapsed time for the four pinned replay scenarios.
     for name in hardware-output hardware-irq-restart hardware-irq-unmute hardware-irq-stuck; do
