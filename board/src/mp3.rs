@@ -245,21 +245,12 @@ pub fn index_prefix(prefix: &[u8], size: u32) -> Option<Tags<'_>> {
             b"TPE1" => tags.artist = value,
             b"TALB" => tags.album = value,
             b"TPE2" => tags.album_artist = value,
-            b"TRCK" => tags.track = id3_number(value),
-            b"TPOS" => tags.disc = id3_number(value),
+            b"TRCK" => tags.track = opendac::metadata::track_number(value),
+            b"TPOS" => tags.disc = opendac::metadata::track_number(value),
             _ => {}
         }
     }
     Some(tags)
-}
-
-#[inline(never)]
-fn id3_number(value: &str) -> Option<u16> {
-    value
-        .split_once('/')
-        .map_or(value, |(first, _)| first)
-        .parse()
-        .ok()
 }
 
 #[repr(C, align(8))]

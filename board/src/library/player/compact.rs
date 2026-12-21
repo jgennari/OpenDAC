@@ -11,6 +11,60 @@ const SLOTS: usize = 32;
 const PINNED: usize = if super::folders::PAGED { SLOTS } else { 0 };
 const NONE: u8 = 0;
 const TEXT_BYTES: usize = 1024;
+const DUPLICATE: u8 = 1;
+const SAME_FILE: u8 = 2;
+const SAME_FOLDER: u8 = 4;
+const SAME_TOP: u8 = 8;
+pub(super) const HINT_BYTES: usize = 16;
+pub(super) type AliasStem = [u8; 8];
+
+#[derive(Clone, Copy)]
+pub(super) struct HintNames {
+    pub filename: AliasStem,
+    pub folder: AliasStem,
+    pub top_folder: AliasStem,
+}
+
+impl HintNames {
+    pub const EMPTY: Self = Self {
+        filename: [0; 8],
+        folder: [0; 8],
+        top_folder: [0; 8],
+    };
+
+    #[inline(never)]
+    fn conflicts(&self, other: &Self) -> u8 {
+        DUPLICATE
+            | (if self.filename == other.filename {
+                SAME_FILE
+            } else {
+                0
+            })
+            | (if self.folder == other.folder || self.folder == other.top_folder {
+                SAME_FOLDER
+            } else {
+                0
+            })
+            | (if self.top_folder == other.top_folder || self.top_folder == other.folder {
+                SAME_TOP
+            } else {
+                0
+            })
+    }
+}
+
+#[inline(never)]
+pub(super) fn alias_stem(name: crate::fat::ShortName) -> AliasStem {
+    let mut stem = [0; 8];
+    let chars = name.as_bytes()[..8]
+        .iter()
+        .copied()
+        .filter(|b| matches!(b, b'A'..=b'Z' | b'0'..=b'9' | b'&' | b'-'));
+    for (dst, src) in stem.iter_mut().zip(chars) {
+        *dst = src;
+    }
+    stem
+}
 
 #[derive(Clone, Copy)]
 struct Record {
@@ -18,6 +72,7 @@ struct Record {
     title: u16,
     artist: u16,
     album: u16,
+    conflicts: u8,
     number: u32,
 }
 
@@ -27,6 +82,7 @@ impl Record {
         title: 0,
         artist: 0,
         album: 0,
+        conflicts: 0,
         number: 0,
     };
 }
@@ -46,6 +102,7 @@ pub struct Compact {
     files: [FileKey; PINNED],
     titles: [[u8; 16]; PINNED],
     entries: [Record; SLOTS],
+    names: [HintNames; PINNED],
     text: [u8; TEXT_BYTES],
     used: u16,
     len: u8,
@@ -62,6 +119,7 @@ impl Compact {
         files: [FileKey::EMPTY; PINNED],
         titles: [[0; 16]; PINNED],
         entries: [Record::EMPTY; SLOTS],
+        names: [HintNames::EMPTY; PINNED],
         text: [0; TEXT_BYTES],
         used: 0,
         len: 0,
@@ -127,7 +185,7 @@ impl Compact {
 
     #[cfg(test)]
     fn insert(&mut self, file: FileKey, tags: Tags<'_>, filename: &str) -> bool {
-        self.insert_serviced(file, tags, filename, &mut || {})
+        self.insert_serviced(file, tags, filename, HintNames::EMPTY, &mut || {})
     }
 
     pub(super) fn insert_serviced(
@@ -135,6 +193,7 @@ impl Compact {
         file: FileKey,
         tags: Tags<'_>,
         filename: &str,
+        names: HintNames,
         service: &mut dyn FnMut(),
     ) -> bool {
         let slot = usize::from(self.len);
@@ -155,11 +214,23 @@ impl Compact {
         };
         let disc = tags.disc.unwrap_or(1).max(1);
         let track = tags.track.unwrap_or(0).wrapping_sub(1);
+        let mut conflicts = 0;
+        if super::folders::PAGED {
+            for other in 0..slot {
+                service();
+                if title == self.entries[other].title {
+                    conflicts |= names.conflicts(&self.names[other]);
+                    self.entries[other].conflicts |= self.names[other].conflicts(&names);
+                }
+            }
+            self.names[slot] = names;
+        }
         self.entries[slot] = Record {
             file,
             title,
             artist,
             album,
+            conflicts,
             number: (u32::from(disc) << 16) | u32::from(track),
         };
         self.len += 1;
@@ -326,6 +397,48 @@ impl Compact {
         core::str::from_utf8(bytes).unwrap_or("")
     }
 
+    pub(super) fn hint(&self, index: usize, out: &mut [u8; HINT_BYTES]) -> usize {
+        if !super::folders::PAGED || self.groups() {
+            return 0;
+        }
+        let Some(slot) = self.row(index) else {
+            return 0;
+        };
+        let flags = self.record(slot).conflicts;
+        if flags == 0 {
+            return 0;
+        }
+
+        let names = self.names[usize::from(slot - 1)];
+        let use_folder = flags & SAME_FILE != 0 || names.filename[0] == 0;
+        let same_folder = flags & SAME_FOLDER != 0;
+        let same_top = flags & SAME_TOP != 0;
+        let stem = if !use_folder {
+            &names.filename
+        } else if same_folder && !same_top {
+            &names.top_folder
+        } else {
+            &names.folder
+        };
+        let mut len = 0;
+        if use_folder {
+            if same_folder && same_top || stem[0] == 0 {
+                // Slot numbers distinguish aliases that look the same or
+                // have no supported characters.
+                out[..4].copy_from_slice(&[b'#', b'0' + slot / 10, b'0' + slot % 10, b' ']);
+                len = 4;
+            }
+            if stem[0] == 0 {
+                return 3;
+            }
+            out[len..len + 4].copy_from_slice(b"DIR ");
+            len += 4;
+        }
+        let stem_len = stem.iter().position(|&b| b == 0).unwrap_or(stem.len());
+        out[len..len + stem_len].copy_from_slice(&stem[..stem_len]);
+        len + stem_len
+    }
+
     pub fn track(&self, index: usize) -> Option<usize> {
         if self.groups() {
             return None;
@@ -438,7 +551,7 @@ fn fallback<'a>(value: &'a str, missing: &'a str) -> &'a str {
     if value.is_empty() { missing } else { value }
 }
 
-const _: () = assert!(core::mem::size_of::<Compact>() <= 1712 + 768);
+const _: () = assert!(core::mem::size_of::<Compact>() <= 1712 + 768 + 768);
 
 #[cfg(test)]
 mod tests {
@@ -503,6 +616,39 @@ mod tests {
         assert_eq!(index.position(selected), Some(31));
         let entry = index.entry(31).unwrap();
         assert_eq!((entry.first_cluster(), entry.size), (9, 100));
+    }
+
+    #[test]
+    fn coincident_short_path_hints_use_stable_slot_numbers() {
+        let mut index = Compact::EMPTY;
+        let names = HintNames {
+            filename: *b"SAMEFILE",
+            folder: *b"SAMELEAF",
+            top_folder: *b"SAMEROOT",
+        };
+        for (slot, track) in [(1, 2), (2, 1)] {
+            assert!(index.insert_serviced(
+                Entry::from_file(slot + 9, 100).file_key(),
+                Tags {
+                    title: "Shared",
+                    track: Some(track),
+                    ..Tags::default()
+                },
+                "SameFile.wav",
+                names,
+                &mut || {},
+            ));
+        }
+        let mut hint = [0; HINT_BYTES];
+        index.open(LibraryView::Albums);
+        assert_eq!(index.hint(0, &mut hint), 0);
+        index.enter(0);
+        let len = index.hint(0, &mut hint);
+        assert_eq!(&hint[..len], b"#02 DIR SAMELEAF");
+        let len = index.hint(1, &mut hint);
+        assert_eq!(&hint[..len], b"#01 DIR SAMELEAF");
+        assert_eq!(index.entry(0).unwrap().first_cluster(), 11);
+        assert_eq!(index.entry(1).unwrap().first_cluster(), 10);
     }
 
     #[test]

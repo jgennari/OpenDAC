@@ -301,6 +301,7 @@ fn render_music(
     media: Option<(&Folders, &Queue)>,
     service: &mut dyn FnMut(),
 ) {
+    let mut buffers = [[0; Folders::LABEL_BYTES]; 4];
     let rows = if let Some((player, queue)) = media {
         if ui.music_now_playing() {
             let mut rows = [""; 4];
@@ -315,7 +316,15 @@ fn render_music(
                 ui.render_music_status_serviced(frame, status, service);
                 return;
             }
-            player.row_labels(ui.music_index(), service)
+            let mut rows = [""; 4];
+            if player.visible {
+                let base = ui.music_index() & !3;
+                for (i, (row, buffer)) in rows.iter_mut().zip(&mut buffers).enumerate() {
+                    service();
+                    *row = player.display_row(base + i, buffer);
+                }
+            }
+            rows
         }
     } else {
         [""; 4]
@@ -377,17 +386,16 @@ impl Slot {
 
     pub fn scrolls(&self, ui: &Ui) -> bool {
         self.media.as_ref().is_some_and(|m| {
-            let title = if ui.music_now_playing() {
-                let Some(i) = ui.music_playing_index() else {
-                    return false;
-                };
-                m.queue.title(&m.player, i)
+            if ui.music_now_playing() {
+                ui.music_playing_index()
+                    .is_some_and(|i| ui.music_label_overflows(m.queue.title(&m.player, i)))
             } else if m.player.visible && m.player.status_row(ui).is_none() {
-                m.player.row_title(ui.music_index())
+                let index = ui.music_index();
+                let mut buffer = [0; Folders::LABEL_BYTES];
+                ui.music_label_overflows(m.player.display_row(index, &mut buffer))
             } else {
-                return false;
-            };
-            ui.music_label_overflows(title)
+                false
+            }
         })
     }
 

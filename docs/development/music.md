@@ -22,6 +22,16 @@ The four-row Library introduced in v0.2.2 keeps the **Folders**, **Files**, **Ar
 
 Turn the wheel one detent or tap Previous or Next to move one entry. Crossing the fourth visible row shows the next group of up to four. The integrated player loads folder pages of eight entries and catalog windows of up to 32 records, subject to the shared label space. Each loaded window can span several display groups. Click to open a group or play a track. Hold the wheel to go Back. [Loading and playback limits](../history/large-card.md#browsing-on-nano) · [Rocker history](../history/top-button-navigation.md)
 
+### Duplicate titles
+
+In **Files** and the track lists under **Albums** and **Artists**, identical catalog titles in the same loaded window get a hint at the start of the row. For example, two tracks tagged “Lullaby” can show `TAKE1 LULLABY` and `TAKE2 LULLABY`. If the filename stems coincide, the player uses a folder alias, such as `DIR LIVE LULLABY` and `DIR STUDIO LULLABY`. The hint is visible on the first draw and moves with the title when the selected row scrolls.
+
+The hints use the stems of FAT's short aliases so they fit even when the original filenames and paths are long. The player checks the containing folder and can use the top-level folder if containing-folder aliases coincide. It keeps letters, digits, hyphens and ampersands in those hints. If the stored folder aliases still coincide, the player adds a number such as `#02 DIR ALBUM LULLABY`. A number alone covers an empty usable alias. The number is the track's slot in that catalog window.
+
+Matching uses the stored catalog title. The player compares records across the current window, even when the displayed album shows only some of those tracks. Titles unique in the window show their usual label. Folder browsing and Now Playing keep their existing labels. Ordering, selection and the captured playback queue use the original metadata and file keys.
+
+The index still holds up to 32 records and 1,024 bytes of interned tags per window. Hint aliases use a separate fixed 24 bytes per record and 72 bytes for directory breadcrumbs. They require no additional card reads. Longer paths sharing both retained folder aliases use a numbered hint. Duplicate detection is local to the loaded window.
+
 ## Firmware integration
 
 Boot with `Ui::default()` for Home. The integrated player shows Player, and the legacy firmware shows Music. Call `ui.enable_music()` during setup to attach the library command interface, then publish mount state with `ui.set_card_status(status)`. The opt-in also works with `Ui::nano()`, which retains the Nano signal-tool controls. Before opt-in, Music stays offline. `Ui::standalone()` still opens directly to the library for player model tests.
@@ -41,3 +51,16 @@ The Virtual Nano release uses the 152 KiB `virtual` build of `audio-engine-outpu
 ## Offline validation
 
 Build the 152 KiB player with `./scripts/player.sh virtual build`, then run `./scripts/player.sh virtual check` or use the [Virtual Nano tests](../simulator/virtual-nano.md#offline-regression) to check the modeled OLED, controls and virtual SD decoding. Use the [hardware build replays](../firmware/hardware-player-build.md) for the native control and playback paths. Electrical qualification remains pending. [Stereo scope procedure](../verification/measure-tone.md) · [Physical qualification](../history/pinned-deploy.md#rx192-physical-qualification)
+
+### Duplicate-title verification
+
+Run these from the repository root.
+
+```sh
+cargo test --offline --locked -p opendac-board --features audio-engine-output-irq --test library_player
+cargo test --offline --locked -p opendac-board --lib library::player
+./scripts/player.sh virtual build
+cargo test --offline --locked --release -p opendac-sim --test nano_endurance duplicate_catalog_titles -- --ignored
+```
+
+The board tests cover numbered aliases, window eviction and queue restoration. The linked simulator test compares OLED pixels for filename hints, identical long basenames under different paths, the selected row and a unique title.

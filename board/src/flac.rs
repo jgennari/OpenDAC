@@ -184,10 +184,9 @@ fn comments(mut data: &[u8]) -> Tags<'_> {
         else {
             continue;
         };
-        let value = value.trim();
-        if value.is_empty() || value.chars().any(char::is_control) {
+        let Some(value) = opendac::metadata::clean_text_tag(value) else {
             continue;
-        }
+        };
         for (name, dest) in [
             ("TITLE", &mut tags.title),
             ("ARTIST", &mut tags.artist),
@@ -204,12 +203,7 @@ fn comments(mut data: &[u8]) -> Tags<'_> {
             ("DISCNUMBER", &mut tags.disc),
         ] {
             if dest.is_none() && key.eq_ignore_ascii_case(name) {
-                *dest = value
-                    .split_once('/')
-                    .map_or(value, |(first, _)| first)
-                    .parse()
-                    .ok()
-                    .filter(|&n| n > 0);
+                *dest = opendac::metadata::track_number(value).filter(|&n| n > 0);
                 break;
             }
         }

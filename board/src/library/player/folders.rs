@@ -2,6 +2,8 @@
 use super::*;
 use opendac::ui::Event;
 
+use super::compact::{AliasStem, HINT_BYTES, HintNames, alias_stem};
+
 // Keep the 64 KiB WAV diagnostic image on its original single catalog.
 // The integrated Nano player and host tests stream additional windows.
 pub(super) const PAGED: bool = cfg!(any(feature = "player", not(target_os = "none")));
@@ -49,6 +51,9 @@ pub struct Folders {
     pub request: Option<MusicCommand>,
 }
 impl Folders {
+    // One 255-byte catalog title, the longest hint and a separating space.
+    pub const LABEL_BYTES: usize = 255 + HINT_BYTES + 1;
+
     pub const EMPTY: Self = Self {
         origin: [FolderPlaceSnapshot {
             cluster: 0,
@@ -268,6 +273,24 @@ impl Folders {
         }
         rows
     }
+    pub fn display_row<'a>(
+        &'a self,
+        index: usize,
+        buffer: &'a mut [u8; Self::LABEL_BYTES],
+    ) -> &'a str {
+        let title = self.row_title(index);
+        if !self.metadata {
+            return title;
+        }
+        let len = self.index.hint(index, buffer.first_chunk_mut().unwrap());
+        if len == 0 {
+            return title;
+        }
+        buffer[len] = b' ';
+        buffer[len + 1..][..title.len()].copy_from_slice(title.as_bytes());
+        core::str::from_utf8(&buffer[..len + 1 + title.len()]).unwrap_or(title)
+    }
+
     pub fn input(&mut self, ui: &mut Ui, event: Event) -> Service {
         self.input_serviced(ui, event, &mut || {})
     }
@@ -653,6 +676,9 @@ pub struct CatalogScan {
     target: Option<i32>,
     positions: [DirectoryPosition; MAX_DEPTH + 1],
     depth: usize,
+    // Root has an empty stem. Traversal and catalog replay refill deeper
+    // breadcrumbs before visiting the files that refer to them.
+    folders: [AliasStem; if PAGED { MAX_DEPTH + 1 } else { 0 }],
     pending: Option<Entry>,
     file: Option<FileCursor>,
     progress: IndexProgress,
@@ -668,6 +694,7 @@ impl CatalogScan {
         target: None,
         positions: [DirectoryPosition::EMPTY; MAX_DEPTH + 1],
         depth: 0,
+        folders: [[0; 8]; if PAGED { MAX_DEPTH + 1 } else { 0 }],
         pending: None,
         file: None,
         progress: IndexProgress {
@@ -768,6 +795,9 @@ impl CatalogScan {
                     .is_ok()
             {
                 self.depth += 1;
+                if PAGED {
+                    self.folders[self.depth] = alias_stem(entry.name);
+                }
                 self.positions[self.depth] = work.cursor.as_ref().unwrap().position();
                 self.progress.folders += 1;
             } else {
@@ -789,25 +819,37 @@ impl CatalogScan {
         }
         let alias = Name::new(entry.name);
         let mut inserted = false;
-        let tags = Tags::checked_wave_prefix(stage, entry.size);
-        #[cfg(feature = "player")]
-        let tags = if flac_entry(*entry) {
-            crate::flac::index_prefix(stage, entry.size)
-        } else {
-            tags
-        };
-        #[cfg(feature = "player")]
-        let tags = if mp3_entry(*entry) {
-            crate::mp3::index_prefix(stage, entry.size)
-        } else {
-            tags
+        let tags = 'format: {
+            #[cfg(feature = "player")]
+            {
+                if mp3_entry(*entry) {
+                    break 'format crate::mp3::index_prefix(stage, entry.size);
+                }
+                if flac_entry(*entry) {
+                    break 'format crate::flac::index_prefix(stage, entry.size);
+                }
+            }
+            break 'format Tags::checked_wave_prefix(stage, entry.size);
         };
         if let Some(tags) = tags {
             let title = entry.long_name().unwrap_or_else(|| alias.text());
             if PAGED {
                 service();
             }
-            inserted = index.insert_serviced(entry.file_key(), tags, title, service);
+            let names = if PAGED {
+                HintNames {
+                    filename: alias_stem(entry.name),
+                    folder: self.folders[self.depth],
+                    top_folder: if self.depth == 0 {
+                        [0; 8]
+                    } else {
+                        self.folders[1]
+                    },
+                }
+            } else {
+                HintNames::EMPTY
+            };
+            inserted = index.insert_serviced(entry.file_key(), tags, title, names, service);
             self.progress.tracks += usize::from(inserted);
             if !inserted {
                 // Keep the first file of the next window. The shared sector
@@ -878,6 +920,7 @@ mod tests {
                     ..Tags::default()
                 },
                 "TRACK.WAV",
+                HintNames::EMPTY,
                 &mut || {},
             );
         }

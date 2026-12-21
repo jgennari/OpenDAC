@@ -46,10 +46,9 @@ impl WaveInfo {
         let Ok(text) = core::str::from_utf8(&bytes[..end]) else {
             return;
         };
-        let text = text.trim();
-        if text.is_empty() || text.chars().any(char::is_control) {
+        let Some(text) = super::clean_text_tag(text) else {
             return;
-        }
+        };
         match field {
             Field::Title => self.title.set_first(text),
             Field::Artist => self.artist.set_first(text),
@@ -386,10 +385,9 @@ impl<'a> Tags<'a> {
                 else {
                     continue;
                 };
-                let value = value.trim();
-                if value.is_empty() || value.chars().any(char::is_control) {
+                let Some(value) = super::clean_text_tag(value) else {
                     continue;
-                }
+                };
                 match Field::from_id(id) {
                     Some(Field::Title) if tags.title.is_empty() => tags.title = value,
                     Some(Field::Artist) if tags.artist.is_empty() => tags.artist = value,

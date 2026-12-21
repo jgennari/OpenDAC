@@ -953,6 +953,61 @@ mod large_card {
     }
 
     #[test]
+    fn duplicate_title_hints_follow_the_catalog_window_and_queue_restore() {
+        let (reads, removed) = (Cell::new(0), Cell::new(false));
+        let mut disk = Disk::new(&reads, &removed);
+        populate(&mut disk, 34, false);
+        // Replace tags on two tracks in the first window and one in the
+        // second. The hint must expire when these peers leave the window.
+        let duplicate = "A long shared title that cannot fit on the OLED";
+        for i in [0, 1, 2, 32] {
+            let first = BASE + i as u32;
+            let size = disk.wave(first, 1, duplicate, "Solo", "Artist", 1);
+            let alias = match i {
+                0 => b"A&B!    WAV",
+                2 => b"!!!!    WAV",
+                32 => b"F0000032WAV",
+                _ => b"F0000001WAV",
+            };
+            disk.dir_entry(2, i, alias, first, size);
+        }
+
+        let mut volume = Fat32::mount(&mut disk).unwrap();
+        let (mut p, mut ui) = open(1);
+        let mut buffer = [0; Folders::LABEL_BYTES];
+        settle(&mut p, &mut ui, &mut volume, &reads);
+        assert_eq!(p.display_row(0, &mut buffer), format!("A&B {duplicate}"));
+        assert_eq!(
+            p.display_row(1, &mut buffer),
+            format!("F0000001 {duplicate}")
+        );
+        assert_eq!(p.display_row(2, &mut buffer), format!("#03 {duplicate}"));
+        assert_eq!(p.display_row(3, &mut buffer), "T0003");
+
+        p.input(&mut ui, Event::Rotate(1));
+        assert_eq!(p.input(&mut ui, Event::Select), Service::Flush);
+        // SAFETY: Queue's all-zero state is its documented initialization.
+        let mut q: menu_queue::Queue = unsafe { core::mem::zeroed() };
+        q.capture(&mut p);
+        p.request.take();
+        p.input(&mut ui, Event::Select);
+        p.input(&mut ui, Event::Rotate(31));
+        settle(&mut p, &mut ui, &mut volume, &reads);
+        assert_eq!(p.display_row(0, &mut buffer), duplicate);
+        assert_eq!(p.entry(0).unwrap().first_cluster(), BASE + 32);
+        assert_eq!(q.key(&p, 1).0, BASE + 1);
+
+        q.restore(&mut p, &mut ui, 1);
+        settle(&mut p, &mut ui, &mut volume, &reads);
+        assert_eq!(ui.music_index(), 1);
+        assert_eq!(
+            p.display_row(ui.music_index(), &mut buffer),
+            format!("F0000001 {duplicate}")
+        );
+        assert_eq!(p.entry(ui.music_index()).unwrap().first_cluster(), BASE + 1);
+    }
+
+    #[test]
     fn menu_queue_keeps_keys_titles_and_restore_position_while_catalog_moves() {
         let (reads, removed) = (Cell::new(0), Cell::new(false));
         let mut disk = Disk::new(&reads, &removed);

@@ -876,6 +876,58 @@ fn browse_full_catalog_during_playback() {
 
 #[test]
 #[ignore = "requires the existing linked Virtual Nano ELF and a release build"]
+fn duplicate_catalog_titles_have_visible_file_and_folder_hints() {
+    use Event::{Rotate, Select};
+
+    let mut nano = Nano::load(&player_image()).unwrap();
+    let tagged_wave = |title: &[u8; 6]| {
+        let mut wav = wave_frames(256);
+        let info = [b"LIST\x12\0\0\0INFOINAM\x06\0\0\0".as_slice(), title].concat();
+        wav.splice(36..36, info);
+        let size = (wav.len() - 8) as u32;
+        wav[4..8].copy_from_slice(&size.to_le_bytes());
+        wav
+    };
+    let leaf = "An identically named album with a long directory name";
+    let filename = "An identically named track with a long filename.wav";
+    mount(
+        &mut nano,
+        vec![
+            ("ALT.WAV".into(), tagged_wave(b"Shared")),
+            (format!("LIVE/{leaf}/{filename}"), tagged_wave(b"Shared")),
+            (format!("STUDIO/{leaf}/{filename}"), tagged_wave(b"Shared")),
+            ("SOLO.WAV".into(), tagged_wave(b"Unique")),
+        ],
+    );
+    nano.run(16_000_000).unwrap();
+    for event in [Select, Rotate(1), Select] {
+        settle(&mut nano, event, "Files");
+    }
+    let directory = Directory::Loaded {
+        folders: 0,
+        tracks: 4,
+    };
+    let rows = [
+        "ALT Shared",
+        "DIR LIVE Shared",
+        "DIR STUDIO Shared",
+        "Unique",
+    ];
+    await_screen(
+        &mut nano,
+        &list_frame(directory, 0, rows),
+        "duplicate titles",
+    );
+    settle(&mut nano, Rotate(2), "select the studio track");
+    await_screen(
+        &mut nano,
+        &list_frame(directory, 2, rows),
+        "selected studio track",
+    );
+}
+
+#[test]
+#[ignore = "requires the existing linked Virtual Nano ELF and a release build"]
 fn browse_large_card() {
     use Event::{Rotate, Select};
     let image = player_image();
