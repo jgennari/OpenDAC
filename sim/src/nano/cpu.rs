@@ -2,6 +2,7 @@
 
 use super::Bus;
 
+mod cal;
 mod narrow;
 mod wide;
 
@@ -77,36 +78,36 @@ impl Cpu {
             return self.exception_entry(bus, number);
         }
         let address = self.pc();
-        let first = bus.read(address, 2)? as u16;
-        let second = if first >= 0xe800 {
-            Some(bus.read(address.wrapping_add(2), 2)? as u16)
-        } else {
-            None
-        };
-        self.cycles = instruction_cycles(first, second);
-        self.registers[PC] = address.wrapping_add(if second.is_some() { 4 } else { 2 });
-
-        let in_it = self.it != 0;
-        if in_it {
-            let execute = self.condition(self.it >> 4);
-            self.it = if self.it & 7 == 0 {
-                0
-            } else {
-                (self.it & 0xe0) | ((self.it << 1) & 0x1f)
-            };
-            if !execute {
+        let first = bus.fetch16(address)?;
+        if first < 0xe800 {
+            self.cycles = u32::from(NARROW_CYCLES[usize::from(first >> 9)]);
+            self.registers[PC] = address.wrapping_add(2);
+            let in_it = self.it != 0;
+            if in_it && !self.advance_it() {
                 return Ok(());
             }
+            self.narrow(bus, address, first, in_it)
+                .map_err(|error| instruction_error(address, first, None, &error))
+        } else {
+            let second = bus.fetch16(address.wrapping_add(2))?;
+            self.cycles = 2;
+            self.registers[PC] = address.wrapping_add(4);
+            if self.it != 0 && !self.advance_it() {
+                return Ok(());
+            }
+            self.wide(bus, address, first, second)
+                .map_err(|error| instruction_error(address, first, Some(second), &error))
         }
+    }
 
-        match second {
-            Some(second) => self.wide(bus, address, first, second).map_err(|error| {
-                format!("Thumb instruction at {address:#010x} ({first:04x} {second:04x}): {error}")
-            }),
-            None => self.narrow(bus, address, first, in_it).map_err(|error| {
-                format!("Thumb instruction at {address:#010x} ({first:04x}): {error}")
-            }),
-        }
+    fn advance_it(&mut self) -> bool {
+        let execute = self.condition(self.it >> 4);
+        self.it = if self.it & 7 == 0 {
+            0
+        } else {
+            (self.it & 0xe0) | ((self.it << 1) & 0x1f)
+        };
+        execute
     }
 
     fn reg(&self, register: usize, address: u32) -> u32 {
@@ -236,12 +237,7 @@ impl Cpu {
         address: u32,
     ) -> Result<(), String> {
         if access.load {
-            let value = bus.read(location, access.size)?;
-            let value = match (access.signed, access.size) {
-                (true, 1) => sign_extend(value & 0xff, 8),
-                (true, 2) => sign_extend(value & 0xffff, 16),
-                _ => value,
-            };
+            let value = access.read(bus, location)?;
             if register == PC {
                 return self.exchange(bus, value);
             }
@@ -284,10 +280,10 @@ impl Cpu {
             start
         };
         let mut target = None;
-        for register in 0..16 {
-            if list & (1 << register) == 0 {
-                continue;
-            }
+        let mut remaining = list;
+        while remaining != 0 {
+            let register = remaining.trailing_zeros() as usize;
+            remaining &= remaining - 1;
             if mode.load {
                 let value = bus.read(location, 4)?;
                 if register == PC {
@@ -336,6 +332,7 @@ impl Cpu {
         (1 << 24) | (u32::from(self.it & 3) << 25) | (u32::from(self.it & 0xfc) << 8)
     }
 
+    #[cold]
     fn exception_entry(&mut self, bus: &mut impl Bus, number: u32) -> Result<(), String> {
         let psp = self.uses_psp();
         let sp = self.reg(SP, 0);
@@ -375,6 +372,7 @@ impl Cpu {
         Ok(())
     }
 
+    #[cold]
     fn exception_return(&mut self, bus: &mut impl Bus, target: u32) -> Result<(), String> {
         let psp = target & 4 != 0;
         let frame = if psp { self.psp } else { self.registers[SP] };
@@ -419,6 +417,16 @@ struct Access {
 }
 
 impl Access {
+    #[inline]
+    fn read(self, bus: &mut impl Bus, location: u32) -> Result<u32, String> {
+        let value = bus.read(location, self.size)?;
+        Ok(match (self.signed, self.size) {
+            (true, 1) => (value as i8 as i32) as u32,
+            (true, 2) => (value as i16 as i32) as u32,
+            _ => value,
+        })
+    }
+
     fn new(load: bool, size: u32) -> Self {
         Self {
             load,
@@ -442,34 +450,28 @@ struct Multiple {
     writeback: bool,
 }
 
-/// Approximate Cortex-M3 core cycles: sixteen-bit data-processing and branch
-/// instructions take one cycle, while narrow memory operations and all
-/// thirty-two-bit wide instructions take two. The simulator still consumes the
-/// same wall-clock cycle budget per `Nano::run` unit as the earlier fixed
-/// two-cycle model.
-fn instruction_cycles(first: u16, second: Option<u16>) -> u32 {
-    if second.is_some() {
-        2
-    } else {
-        match first >> 12 {
-            0x4 => {
-                if first & 0xf800 == 0x4800 {
-                    2
-                } else {
-                    1
-                }
-            }
-            0x5..=0x9 => 2,
-            0xb => {
-                if (0xb400..=0xb5ff).contains(&first) || (0xbc00..=0xbdff).contains(&first) {
-                    2
-                } else {
-                    1
-                }
-            }
-            0xc => 2,
+/// Approximate Cortex-M3 core cycles per 512 encodings. Narrow memory
+/// instructions have a two-cycle charge. Other narrow instructions take one.
+const NARROW_CYCLES: [u8; 128] = {
+    let mut cycles = [1; 128];
+    let mut group = 0;
+    while group < cycles.len() {
+        cycles[group] = match group << 9 {
+            0x4800..=0x9fff | 0xb400 | 0xbc00 | 0xc000..=0xcfff => 2,
             _ => 1,
+        };
+        group += 1;
+    }
+    cycles
+};
+
+#[cold]
+fn instruction_error(address: u32, first: u16, second: Option<u16>, error: &str) -> String {
+    match second {
+        Some(second) => {
+            format!("Thumb instruction at {address:#010x} ({first:04x} {second:04x}): {error}")
         }
+        None => format!("Thumb instruction at {address:#010x} ({first:04x}): {error}"),
     }
 }
 
@@ -593,6 +595,60 @@ mod tests {
 
     fn frame_word(bus: &TestBus, frame: u32, index: u32) -> u32 {
         bus.get32(frame + index * 4)
+    }
+
+    #[test]
+    fn thumb_fetch_width_it_cycles_and_low_register_transfers() {
+        let mut bus = TestBus::new();
+        let data = CODE + 0x100;
+        let mut cpu = Cpu::new(BASE + 0x8000, CODE);
+        cpu.registers[1] = data;
+        bus.put16(CODE, 0x20ff); // movs r0, #255
+        bus.put16(CODE + 2, 0xbf08); // it eq
+        bus.put16(CODE + 4, 0xffff); // unsupported wide instruction, skipped
+        bus.put16(CODE + 6, 0xffff);
+        bus.put16(CODE + 8, 0x7048); // strb r0, [r1, #1]
+        bus.put16(CODE + 10, 0x784a); // ldrb r2, [r1, #1]
+
+        cpu.step(&mut bus).unwrap();
+        assert_eq!(
+            (cpu.pc(), cpu.cycles(), cpu.registers[0]),
+            (CODE + 2, 1, 255)
+        );
+        cpu.step(&mut bus).unwrap();
+        assert_eq!((cpu.pc(), cpu.cycles(), cpu.it), (CODE + 4, 1, 8));
+        cpu.step(&mut bus).unwrap();
+        assert_eq!((cpu.pc(), cpu.cycles(), cpu.it), (CODE + 8, 2, 0));
+        cpu.exclusive = Some((data, 4));
+        cpu.step(&mut bus).unwrap();
+        assert_eq!(
+            (cpu.pc(), cpu.cycles(), cpu.exclusive),
+            (CODE + 10, 2, None)
+        );
+        assert_eq!(bus.get32(data), 0xff00);
+        cpu.step(&mut bus).unwrap();
+        assert_eq!(
+            (cpu.pc(), cpu.cycles(), cpu.registers[2]),
+            (CODE + 12, 2, 255)
+        );
+
+        // A halfword fetch failure does not commit the PC or cycle charge.
+        let final_halfword = BASE + RAM_SIZE as u32 - 2;
+        bus.put16(final_halfword, 0xf000);
+        cpu.set_pc(final_halfword);
+        cpu.cycles = 1;
+        assert!(
+            cpu.step(&mut bus)
+                .unwrap_err()
+                .contains("read outside test RAM")
+        );
+        assert_eq!((cpu.pc(), cpu.cycles()), (final_halfword, 1));
+        bus.put16(final_halfword, 0x2012); // Replace with movs r0, #18.
+        cpu.step(&mut bus).unwrap();
+        assert_eq!(
+            (cpu.pc(), cpu.cycles(), cpu.registers[0]),
+            (final_halfword + 2, 1, 18)
+        );
     }
 
     #[test]

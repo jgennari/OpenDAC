@@ -116,6 +116,7 @@ fn matches_screen(
 struct Screens {
     album: Framebuffer,
     missing: Framebuffer,
+    mounted: Framebuffer,
     tracks: [Framebuffer; 3],
     playing: [Framebuffer; 3],
     failed: Framebuffer,
@@ -135,6 +136,7 @@ fn screens() -> Screens {
         folders: 1,
         tracks: 0,
     });
+    let mounted = render(&ui, "");
     let album = list_frame(
         Directory::Loaded {
             folders: 1,
@@ -163,6 +165,7 @@ fn screens() -> Screens {
     Screens {
         album,
         missing,
+        mounted,
         tracks,
         playing,
         failed,
@@ -206,8 +209,10 @@ fn await_screen(nano: &mut Nano, expected: &Framebuffer, phase: &str) {
 
 fn open_album(nano: &mut Nano, refs: &Screens) {
     settle(nano, Event::Select, "open Player");
+    // The mounted image can finish probing the card before Player opens.
+    // Both references require the entire Folders screen to match.
     assert!(
-        exact(nano, &refs.missing),
+        exact(nano, &refs.missing) || exact(nano, &refs.mounted),
         "Player did not show Folders before opening SD"
     );
     settle(nano, Event::Select, "open Folders");
@@ -279,7 +284,7 @@ fn play_album(nano: &mut Nano, refs: &Screens, phase: &str) {
     let mut wave = [0; 2];
     let mut browser_at = None;
     let mut first_screen = [None; 3];
-    let mut format_seen = [false; 3];
+    let mut first_format = [None; 3];
     let mut first_signal = [None; 3];
     let mut last_signal = [None; 3];
     let mut frames = [0; 3];
@@ -303,7 +308,9 @@ fn play_album(nano: &mut Nano, refs: &Screens, phase: &str) {
             );
             seen = i + 1;
             first_screen[i].get_or_insert(at);
-            format_seen[i] |= label(nano, &refs.playing[i]);
+            if matches_screen(nano, &refs.playing[i], 8..15, 89) {
+                first_format[i].get_or_insert(at);
+            }
             frames[i] += pcm.len() / 2;
             let count = signal(&pcm);
             audible[i] += count;
@@ -322,7 +329,8 @@ fn play_album(nano: &mut Nano, refs: &Screens, phase: &str) {
         }
     }
     eprintln!(
-        "{phase}: Now Playing steps={first_screen:?}, first/last signal steps={first_signal:?}/{last_signal:?}, \
+        "{phase}: Now Playing steps={first_screen:?}, first format steps={first_format:?}, \
+         first/last signal steps={first_signal:?}/{last_signal:?}, \
          captured stereo frames={frames:?}, signal frames={audible:?}, WAV polarity counts={wave:?}, \
          browser return step={browser_at:?} (1M instructions per step)"
     );
@@ -334,11 +342,12 @@ fn play_album(nano: &mut Nano, refs: &Screens, phase: &str) {
         "{phase}: no EOF return to the MP3 browser row within {ALBUM_STEPS}M instructions \
          (Now Playing tracks: {seen}/3, FLAC/WAV/MP3 signal frames: {audible:?})"
     );
-    for (name, (count, showed_format)) in
-        TRACKS.into_iter().zip(audible.into_iter().zip(format_seen))
+    for (name, (count, format_at)) in TRACKS
+        .into_iter()
+        .zip(audible.into_iter().zip(first_format))
     {
         assert!(
-            showed_format,
+            format_at.is_some(),
             "{phase}: {name} did not show its source format"
         );
         assert!(
@@ -369,8 +378,8 @@ fn mixed_album_auto_advances_and_restarts() {
     play_album(&mut nano, &refs, "second album pass");
     assert_eq!(
         nano.suppressed_power_downs(),
-        1,
-        "resume and Stop should complete one codec power-down"
+        TRACKS.len() as u32,
+        "each track on the replay should complete one timed codec power-down"
     );
 }
 
@@ -1153,10 +1162,16 @@ fn now_playing_scrolls_long_title_and_resets_on_next() {
 
     ui.tick(1024);
     ui.render_with_title(&mut expected, title);
-    assert!((0..42).any(|_| {
+    // The format is visible before playback starts. Allow for startup
+    // and a full paced refresh before sampling the scrolled title.
+    let scrolled = (0..62).any(|_| {
         step(&mut nano, "scroll long title");
         matches_screen(&nano, &expected, 0..15, 116)
-    }));
+    });
+    if !scrolled {
+        show_frame(&nano);
+    }
+    assert!(scrolled, "Now Playing did not show the scrolled title");
 
     ui.input(Event::Next);
     ui.render_with_title(&mut expected, "B SHORT");

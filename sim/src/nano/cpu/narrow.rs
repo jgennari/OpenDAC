@@ -16,15 +16,15 @@ impl Cpu {
         let a = self.registers[low];
         let b = self.registers[middle];
         let flags = !in_it;
-        match op >> 12 {
-            0 | 1 if op & 0x1800 != 0x1800 => {
+        match op >> 11 {
+            0..=2 => {
                 let (value, carry) = self.shift(b, op >> 11, u32::from((op >> 6) & 31), true);
-                self.set(low, value);
+                self.registers[low] = value;
                 if flags {
                     self.logic_flags(value, carry);
                 }
             }
-            1 => {
+            3 => {
                 let operand = if op & 0x400 != 0 {
                     high as u32
                 } else {
@@ -37,27 +37,20 @@ impl Cpu {
                     subtract,
                     flags,
                 );
-                self.set(low, value);
+                self.registers[low] = value;
             }
-            2 | 3 => {
-                let lhs = self.registers[rd8];
-                let result = match (op >> 11) & 3 {
-                    0 => {
-                        if flags {
-                            self.nz(imm8);
-                        }
-                        imm8
-                    }
-                    1 => {
-                        self.add(lhs, !imm8, true, true);
-                        return Ok(());
-                    }
-                    2 => self.add(lhs, imm8, false, flags),
-                    _ => self.add(lhs, !imm8, true, flags),
-                };
-                self.set(rd8, result);
+            4 => {
+                if flags {
+                    self.nz(imm8);
+                }
+                self.registers[rd8] = imm8;
             }
-            4 if op & 0xfc00 == 0x4000 => {
+            5 => {
+                self.add(self.registers[rd8], !imm8, true, true);
+            }
+            6 => self.registers[rd8] = self.add(self.registers[rd8], imm8, false, flags),
+            7 => self.registers[rd8] = self.add(self.registers[rd8], !imm8, true, flags),
+            8 if op & 0x400 == 0 => {
                 let operation = (op >> 6) & 15;
                 let value = match operation {
                     0 => a & b,
@@ -68,7 +61,7 @@ impl Cpu {
                         if flags {
                             self.logic_flags(value, carry);
                         }
-                        self.set(low, value);
+                        self.registers[low] = value;
                         return Ok(());
                     }
                     5 => self.add(a, b, self.c, flags),
@@ -91,9 +84,9 @@ impl Cpu {
                 if flags {
                     self.nz(value);
                 }
-                self.set(low, value);
+                self.registers[low] = value;
             }
-            4 if op & 0xfc00 == 0x4400 => {
+            8 => {
                 let rd = usize::from((op & 7) | ((op >> 4) & 8));
                 let rm = usize::from((op >> 3) & 15);
                 let lhs = self.reg(rd, address);
@@ -112,11 +105,11 @@ impl Cpu {
                     }
                 }
             }
-            4 => {
+            9 => {
                 let location = (self.reg(PC, address) & !3).wrapping_add(imm8 * 4);
-                self.transfer(bus, Access::new(true, 4), rd8, location, address)?;
+                self.low_transfer(bus, Access::new(true, 4), rd8, location)?;
             }
-            5 => {
+            10 | 11 => {
                 let location = b.wrapping_add(self.registers[high]);
                 let access = match (op >> 9) & 7 {
                     0 => Access::new(false, 4),
@@ -128,37 +121,25 @@ impl Cpu {
                     6 => Access::new(true, 1),
                     _ => Access::signed(2),
                 };
-                self.transfer(bus, access, low, location, address)?;
+                self.low_transfer(bus, access, low, location)?;
             }
-            6..=8 => {
-                let size = match op >> 12 {
-                    6 => 4,
-                    7 => 1,
-                    _ => 2,
-                };
-                let location = b.wrapping_add(u32::from((op >> 6) & 31) * size);
-                self.transfer(
-                    bus,
-                    Access::new(op & 0x800 != 0, size),
-                    low,
-                    location,
-                    address,
-                )?;
-            }
-            9 => {
+            12 | 13 => self.narrow_immediate_transfer::<4>(bus, op, low, b)?,
+            14 | 15 => self.narrow_immediate_transfer::<1>(bus, op, low, b)?,
+            16 | 17 => self.narrow_immediate_transfer::<2>(bus, op, low, b)?,
+            18 | 19 => {
                 let location = self.reg(SP, address).wrapping_add(imm8 * 4);
-                self.transfer(bus, Access::new(op & 0x800 != 0, 4), rd8, location, address)?;
+                self.low_transfer(bus, Access::new(op & 0x800 != 0, 4), rd8, location)?;
             }
-            10 => {
+            20 | 21 => {
                 let base = if op & 0x800 != 0 {
                     self.reg(SP, address)
                 } else {
                     self.reg(PC, address) & !3
                 };
-                self.set(rd8, base.wrapping_add(imm8 * 4));
+                self.registers[rd8] = base.wrapping_add(imm8 * 4);
             }
-            11 => self.misc_narrow(bus, address, op, low, middle)?,
-            12 => {
+            22 | 23 => self.misc_narrow(bus, address, op, low, middle)?,
+            24 | 25 => {
                 let load = op & 0x800 != 0;
                 self.multiple(
                     bus,
@@ -172,7 +153,7 @@ impl Cpu {
                     },
                 )?;
             }
-            13 => {
+            26 | 27 => {
                 let condition = ((op >> 8) & 15) as u8;
                 match condition {
                     14 => return Err("undefined instruction".into()),
@@ -187,7 +168,7 @@ impl Cpu {
                     _ => {}
                 }
             }
-            14 => self.set(
+            28 => self.set(
                 PC,
                 self.reg(PC, address)
                     .wrapping_add(sign_extend(u32::from(op & 0x7ff) << 1, 12)),
@@ -195,6 +176,34 @@ impl Cpu {
             _ => return Err("unsupported 16-bit instruction".into()),
         }
         Ok(())
+    }
+
+    #[inline(always)]
+    fn narrow_immediate_transfer<const SIZE: u32>(
+        &mut self,
+        bus: &mut impl Bus,
+        op: u16,
+        register: usize,
+        base: u32,
+    ) -> Result<(), String> {
+        let location = base.wrapping_add(u32::from((op >> 6) & 31) * SIZE);
+        self.low_transfer(bus, Access::new(op & 0x800 != 0, SIZE), register, location)
+    }
+
+    #[inline(always)]
+    fn low_transfer(
+        &mut self,
+        bus: &mut impl Bus,
+        access: Access,
+        register: usize,
+        location: u32,
+    ) -> Result<(), String> {
+        if access.load {
+            self.registers[register] = access.read(bus, location)?;
+            Ok(())
+        } else {
+            self.store(bus, location, access.size, self.registers[register])
+        }
     }
 
     fn misc_narrow(

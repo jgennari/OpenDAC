@@ -187,6 +187,21 @@ impl Dmac {
         true
     }
 
+    /// Direct playback polls for retirement and must have time to reach
+    /// service before the residual serializer FIFO runs dry. Resume the
+    /// firmware two FIFO lengths ahead of the last request.
+    pub(super) fn needs_service(&self) -> bool {
+        !self.active || (!self.linked && self.remaining <= 64)
+    }
+
+    pub(super) fn prefetch_pending(&self) -> bool {
+        self.stuck_pending || (!self.source_done && self.fifo.len() < BURST)
+    }
+
+    pub(super) fn active(&self) -> bool {
+        self.active
+    }
+
     /// The level-triggered channel event output after masking.
     pub(super) fn level(&self) -> bool {
         (0..EVENTS).any(|event| self.raw[event] & self.mask[event] & BIT != 0)

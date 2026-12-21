@@ -712,6 +712,10 @@ mod target {
 
             let mut phase = 0;
             while self.menu.tools.slot.native_busy() {
+                // Poll at least once per 128-frame decoder publication even at
+                // 96 kHz, and resume sooner on DMA retirement or an IRQ.
+                #[cfg(virtual_nano_irq)]
+                self.menu.tools.slot.wait_for_service();
                 let t = &mut self.menu.tools;
                 self.menu.dirty |= t
                     .slot
@@ -761,9 +765,15 @@ mod target {
                         tools: &mut self.menu.tools,
                         low_writes: 0,
                     };
-                    self.oled_healthy = transfer.step(&mut pins, &self.frame);
-                    if transfer.complete() || !self.oled_healthy {
-                        panel = None;
+                    // The virtual I²C shifter accepts a short burst between
+                    // control polls. Keep physical transfers at one byte.
+                    let burst = if cfg!(virtual_nano_irq) { 16 } else { 1 };
+                    for _ in 0..burst {
+                        self.oled_healthy = transfer.step(&mut pins, &self.frame);
+                        if transfer.complete() || !self.oled_healthy {
+                            panel = None;
+                            break;
+                        }
                     }
                 } else if self.menu.dirty || now >= next_refresh {
                     next_refresh = now + 400_000;
@@ -792,7 +802,17 @@ mod target {
                 }
             }
             if let Some(mut transfer) = panel {
-                self.oled_healthy &= transfer.finish(&mut PanelPins);
+                // Back can render the library while teardown is still in progress.
+                // The idle renderer compares against this mirror and will skip
+                // an identical frame, so finish publishing it before returning.
+                #[cfg(virtual_nano_irq)]
+                while self.oled_healthy && !transfer.complete() {
+                    self.oled_healthy = transfer.step(&mut PanelPins, &self.frame);
+                }
+                #[cfg(not(virtual_nano_irq))]
+                {
+                    self.oled_healthy &= transfer.finish(&mut PanelPins);
+                }
             }
 
             sar::music_sample(&mut phase, true);
@@ -1114,6 +1134,12 @@ mod target {
             }
             if dev.menu.dirty {
                 update_panel(&mut dev, false);
+            }
+            // Idle between input scans. Virtual DMA retirement and IRQs
+            // wake us early, including direct DMA with its IRQ masked.
+            #[cfg(virtual_nano_irq)]
+            if dev.menu.tools.ui.transport() != Some(echolab::ui::Transport::Playing) {
+                echolab_board::decode_core::virtual_wait(500);
             }
         }
     }

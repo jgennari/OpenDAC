@@ -789,9 +789,22 @@ impl Slot {
             }
         }
         if m.track.is_some() {
+            #[cfg(virtual_nano_irq)]
+            let needs_format = m.track.as_ref().is_some_and(|track| track.native.is_none());
             if ui.transport() == Some(Transport::Playing) && m.fill().is_err() {
                 m.track = None;
                 ui.music_status(Transport::Failed);
+                return true;
+            }
+            #[cfg(virtual_nano_irq)]
+            if needs_format && let Some(plan) = m.track.as_ref().and_then(|track| track.native) {
+                ui.set_music_format(match plan {
+                    TrackPlan::Wav(_) => MusicFormat::WavPcm16Stereo48k,
+                    TrackPlan::Compressed(plan, _) => plan.music_format(),
+                });
+                // Give the idle menu one pass to publish the source detail
+                // before the paced OLED refresh takes over during playback.
+                self.start_at = self.start_at.max(now + 1);
                 return true;
             }
             return false;
@@ -1008,7 +1021,8 @@ impl FlacArena {
         if self.words == WORDS {
             return Ok(true);
         }
-        let end = (self.words + 128).min(WORDS);
+        let batch = if cfg!(virtual_nano_irq) { 1024 } else { 128 };
+        let end = (self.words + batch).min(WORDS);
         for i in self.words..end {
             let pattern = 0x6c61_4300 ^ i as u32;
             // SAFETY: raw accesses to the linker-owned, checked allocation.
@@ -1287,6 +1301,17 @@ impl Slot {
         self.media.as_ref().is_some_and(|m| m.native.busy())
     }
 
+    #[cfg(virtual_nano_irq)]
+    pub fn wait_for_service(&self) {
+        // Refill promptly during prebuffer and starvation. A healthy reserve
+        // permits a longer sleep, still within the 1 ms control interval.
+        let buffered = self
+            .media
+            .as_ref()
+            .is_some_and(|m| m.native.can_browse(false));
+        echolab_board::decode_core::virtual_wait(if buffered { 750 } else { 120 });
+    }
+
     #[cfg(feature = "audio-engine-output-irq")]
     #[inline(never)]
     pub fn native_start(&mut self, ui: &mut Ui, now: u64) -> bool {
@@ -1334,6 +1359,7 @@ impl Slot {
         }
         self.running = m.native.busy();
         if self.running {
+            #[cfg(not(virtual_nano_irq))]
             ui.set_music_format(match plan {
                 TrackPlan::Wav(_) => MusicFormat::WavPcm16Stereo48k,
                 TrackPlan::Compressed(plan, _) => plan.music_format(),

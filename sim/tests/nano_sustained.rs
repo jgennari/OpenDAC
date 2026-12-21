@@ -10,7 +10,15 @@ use std::{
 const FRAMES: usize = 11_149_440; // 232.28 s at 48 kHz, matching the physical track.
 const INPUT: usize = FRAMES * 147 / 160; // Same duration at the 44.1 kHz source rate.
 const OUTPUT_FRAMES: usize = INPUT; // Native-rate playback emits every source frame.
-const STEP: u32 = 384_000; // 16 ms native simulator tick (705 or 706 frames at 44.1 kHz).
+const STEP: u32 = 384_000; // 16 ms of guest CPU budget.
+const SYSTEM_HZ: u64 = 48_000_000;
+
+// A capture can start between serializer edges. Use the elapsed board
+// cycles, which also include peripheral stalls outside the CPU budget.
+fn cadence(cycles: u64, rate: u64) -> std::ops::RangeInclusive<u64> {
+    let frames = cycles * rate;
+    frames / SYSTEM_HZ..=frames.div_ceil(SYSTEM_HZ)
+}
 
 fn source() -> Vec<[i16; 2]> {
     let mut noise = 44100u32;
@@ -73,13 +81,6 @@ fn encode(pcm: &[[i16; 2]]) -> Vec<u8> {
     })
 }
 
-// Calculate the expected unity-gain 44.1 kHz I²S capture from the original
-// PCM alone. The digital-only IRQ path shifts 16-bit source samples into the
-// top of the 32-bit wire slot; drain() observes the top 16 bits.
-fn expected(src: &[[i16; 2]], n: usize) -> [i16; 2] {
-    src[n].map(|sample| sample >> 2)
-}
-
 #[test]
 #[ignore = "requires flac, NANO_RX and a release build"]
 fn sustained_flac() {
@@ -99,23 +100,23 @@ fn sustained_flac() {
     nano.drain();
     nano.input(Event::Play);
     let start = Instant::now();
-    let first = (0..OUTPUT_FRAMES)
-        .find(|&i| expected(&src, i) != [0, 0])
-        .unwrap();
+    let first = (0..OUTPUT_FRAMES).find(|&i| src[i] != [0, 0]).unwrap();
     let mut offset = None;
     let mut frames = 0;
     let mut count: usize = 0;
     let mut restored = 0;
     for tick in 0..(OUTPUT_FRAMES / 705 + 300) {
+        let before = nano.cycles();
         nano.run(STEP).unwrap();
         let pcm = nano.drain();
         assert!(pcm.len().is_multiple_of(2));
         // Empty FIFO intervals produce no samples in the emulator. Verify
         // cadence separately so even a gap followed by correct PCM fails.
-        if frames > 0 && frames + 706 <= OUTPUT_FRAMES {
-            let tick_frames = pcm.len() / 2;
+        let expected_frames = cadence(nano.cycles() - before, 44_100);
+        if frames > 0 && frames + *expected_frames.end() as usize <= OUTPUT_FRAMES {
+            let tick_frames = pcm.len() as u64 / 2;
             assert!(
-                (705..=706).contains(&tick_frames),
+                expected_frames.contains(&tick_frames),
                 "I²S gap at tick {tick}: {tick_frames} frames"
             );
         }
@@ -129,9 +130,9 @@ fn sustained_flac() {
                 frames = first;
             }
             if offset.is_some() && frames < OUTPUT_FRAMES {
+                // The signed high half of each 32-bit slot is the original PCM16 sample.
                 assert_eq!(
-                    pair,
-                    expected(&src, frames),
+                    pair, src[frames],
                     "mismatch at stereo frame {frames}, tick {tick}"
                 );
                 frames += 1;
@@ -193,25 +194,39 @@ fn check_local_flac(folder: &str, prepared: bool) {
         }
         nano.drain();
         nano.input(Event::Play);
-        let mut active = false;
+        let output_rate = if prepared { 48_000 } else { rate };
+        let mut active_since = None;
+        let mut elapsed = 0;
         let mut frames = 0;
         for _ in 0..1500 {
+            let before = nano.cycles();
             nano.run(STEP).unwrap();
             let pcm = nano.drain();
-            if active {
-                if pcm.len() != 2 * 768 {
-                    break;
+            assert!(pcm.len().is_multiple_of(2));
+            let Some(start) = active_since else {
+                if pcm.iter().any(|s| s.unsigned_abs() > 1) {
+                    active_since = Some(nano.cycles());
                 }
-                frames += 768;
-                if frames == 48000 * 10 {
-                    break;
-                }
-            } else {
-                active = pcm.iter().any(|s| s.unsigned_abs() > 1);
+                continue;
+            };
+
+            let captured = pcm.len() as u64 / 2;
+            let next_elapsed = nano.cycles() - start;
+            let next_frames = frames + captured;
+            if !cadence(nano.cycles() - before, output_rate).contains(&captured)
+                || !cadence(next_elapsed, output_rate).contains(&next_frames)
+            {
+                eprintln!("{rate} Hz: interrupted after {elapsed} cycles with {captured} frames");
+                break;
+            }
+            frames = next_frames;
+            elapsed = next_elapsed;
+            if elapsed >= SYSTEM_HZ * 10 {
+                break;
             }
         }
-        eprintln!("{rate} Hz: {frames} continuous output frames after first signal");
-        if frames != 48000 * 10 {
+        eprintln!("{rate} Hz: {frames} output frames in {elapsed} cycles after first signal");
+        if elapsed < SYSTEM_HZ * 10 {
             failures.push(rate);
         }
     }

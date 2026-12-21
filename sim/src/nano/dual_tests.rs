@@ -340,6 +340,52 @@ fn per_core_systick_is_independent_and_advances_between_reads() {
 }
 
 #[test]
+fn virtual_wait_preserves_both_clocks_and_respects_run_budget() {
+    const WAIT: u32 = 0x5001_0ff0;
+    let mut nano = load_loop();
+    let mut b = Asm::default();
+    b.mov32(0, WAIT).movs(1, 100).str(1, 0, 0);
+    b.mov32(2, SHARED).str(1, 2, 0);
+    b.b_to(b.0.len());
+    stage_core_b(&mut nano, &b);
+    release_cal(&mut nano);
+    playback_clocks(&mut nano);
+    poke_board(&mut nano, SYSTICK + 0x14, 4095);
+    poke_board(&mut nano, SYSTICK + 0x10, 5);
+    poke_board(&mut nano, WAIT, 200);
+    let pc = nano.cpu.pc();
+    nano.run(32).unwrap();
+    assert_eq!(nano.cycles(), 64);
+    assert_eq!(nano.cpu.pc(), pc);
+    assert_eq!(peek_board(&mut nano, SYSTICK + 0x18), 4096 - 64);
+    assert_eq!(peek_high(&mut nano, SHARED), 0);
+    nano.run(40).unwrap();
+    assert_eq!(nano.cpu.pc(), pc);
+    assert_eq!(peek_high(&mut nano, SHARED), 100);
+    nano.run(28).unwrap();
+    assert_eq!(nano.cycles(), 200);
+    assert_eq!(nano.board.sleep, [0, 0]);
+}
+
+#[test]
+fn reset_cancels_cal_wait_and_clock_gating_pauses_it() {
+    let mut nano = load_loop();
+    let mut b = Asm::default();
+    b.mov32(0, 0x5001_0ff0).movs(1, 200).str(1, 0, 0);
+    b.b_to(b.0.len());
+    stage_core_b(&mut nano, &b);
+    release_cal(&mut nano);
+    nano.run(32).unwrap();
+    let pending = nano.board.sleep[1];
+    assert!(pending > 0);
+    poke_board(&mut nano, GATE, (CAL << 16) | CAL);
+    nano.run(256).unwrap();
+    assert_eq!(nano.board.sleep[1], pending);
+    assert_cal_reset(&mut nano);
+    assert_eq!(nano.board.sleep[1], 0);
+}
+
+#[test]
 fn missing_ack_and_fault_paths_report_through_cal_status() {
     let mut nano = load_loop();
     let mut park = Asm::default();

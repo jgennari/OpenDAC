@@ -23,6 +23,8 @@ const LINES: u32 = SDA | SCL;
 // M0+182fa calls M4+2 with 1. Reuse the iteration count as uncalibrated
 // spacing on every edge, including time for released lines to rise.
 fn delay() {
+    // The virtual GPIO lines settle immediately. Still clock and ACK each bit.
+    #[cfg(not(virtual_nano_irq))]
     for i in 0..22 {
         core::hint::black_box(i);
     }
@@ -49,6 +51,25 @@ impl<R: Registers> Bus<'_, R> {
     }
 
     fn byte(&mut self, byte: u8) -> Result<(), ()> {
+        // The virtual bus can shift a single byte in one transaction.
+        // Keep START, STOP, per-byte ACK and the page protocol unchanged.
+        #[cfg(virtual_nano_irq)]
+        #[allow(unsafe_code)]
+        {
+            const SHIFT: *mut u32 = 0x5001_0ff4 as *mut u32;
+            // SAFETY: aligned virtual-only register. Other emulators use
+            // the regular GPIO sequence unless they advertise the shifter.
+            unsafe {
+                if SHIFT.read_volatile() >> 16 == 0x4932 {
+                    SHIFT.write_volatile(u32::from(byte));
+                    return if SHIFT.read_volatile() & 1 != 0 {
+                        Ok(())
+                    } else {
+                        Err(())
+                    };
+                }
+            }
+        }
         for bit in (0..8).rev() {
             self.drive_low(SDA, byte & (1 << bit) == 0);
             self.drive_low(SCL, false);

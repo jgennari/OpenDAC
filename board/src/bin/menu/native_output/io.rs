@@ -135,9 +135,12 @@ fn wait_ticks(ticks: u32) -> Result<(), u8> {
     let start = read(TICKS);
     // A stalled timer cannot hang with the codec or DMA exclusively owned.
     for _ in 0..ticks {
-        if elapsed(start) >= ticks {
+        let spent = elapsed(start);
+        if spent >= ticks {
             return Ok(());
         }
+        #[cfg(virtual_nano_irq)]
+        echolab_board::decode_core::virtual_wait((ticks - spent) / 48);
     }
     Err(TIMER)
 }
@@ -316,6 +319,11 @@ impl Io for Bus<'_> {
             if elapsed(start) >= ticks {
                 return Ok(());
             }
+            #[cfg(virtual_nano_irq)]
+            echolab_board::decode_core::virtual_wait(
+                (ticks.saturating_sub(elapsed(start)) / 48).min(500),
+            );
+            #[cfg(not(virtual_nano_irq))]
             wait_ticks(5 * 48)?;
         }
         Err(TIMER)

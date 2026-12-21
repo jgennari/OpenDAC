@@ -1,6 +1,7 @@
 //! Linked `audio-engine-output-irq` playback through the dual-core Nano model.
 //! These tests are pure Rust. They require a release ELF built with the
 //! `audio-engine-output-irq` feature (set `NANO_RX` or use the local target).
+use echolab::live::{Command, PAGE_COUNT, Reply};
 use echolab::ui::Event;
 use echolab_sim::nano::Nano;
 use std::path::{Path, PathBuf};
@@ -21,51 +22,9 @@ const HIGH88_FLAC: &[u8] = include_bytes!(concat!(
     "/src/nano/testdata/high88.flac"
 ));
 
-// Sparse PCM checks from an independent FFmpeg decode of mp3-pulse.mp3.
-const MP3_CHECK: &[(usize, usize, i16)] = &[
-    (0, 0, 130),
-    (0, 1, 13),
-    (1, 0, 1001),
-    (1, 1, 706),
-    (100, 0, -229),
-    (100, 1, 180),
-    (500, 0, -1316),
-    (500, 1, 930),
-    (1200, 0, -2599),
-    (1200, 1, -2110),
-    (2400, 0, -5361),
-    (2400, 1, -4056),
-    (4000, 0, -8347),
-    (4000, 1, -6189),
-    (6000, 0, -10714),
-    (6000, 1, -7836),
-    (8000, 0, -11392),
-    (8000, 1, -8084),
-    (10000, 0, -10641),
-    (10000, 1, -6893),
-    (12000, 0, -8820),
-    (12000, 1, -4468),
-    (14000, 0, -6484),
-    (14000, 1, -1224),
-    (16000, 0, -4279),
-    (16000, 1, 2233),
-    (18000, 0, -2455),
-    (18000, 1, 5250),
-    (20000, 0, -982),
-    (20000, 1, 7396),
-    (22000, 0, -15),
-    (22000, 1, 8204),
-    (24000, 0, 1023),
-    (24000, 1, 7511),
-    (26000, 0, 2254),
-    (26000, 1, 5448),
-    (27000, 0, 3151),
-    (27000, 1, 4035),
-    (27340, 0, -11782),
-    (27340, 1, 7781),
-    (27341, 0, -10053),
-    (27341, 1, 6794),
-];
+fn reference(name: &str) -> Vec<u8> {
+    read_fixture(&format!("sim/src/nano/testdata/{name}"))
+}
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -77,7 +36,9 @@ fn root() -> PathBuf {
 fn player_elf() -> Vec<u8> {
     let path = std::env::var_os("NANO_RX")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root().join("target/m2-hw/thumbv7m-none-eabi/release/menu"));
+        .unwrap_or_else(|| {
+            root().join("target/live-player-verify/thumbv7m-none-eabi/release/menu")
+        });
     std::fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
 }
 
@@ -94,8 +55,15 @@ fn boot_and_select_track(elf: &[u8], name: &str, data: Vec<u8>) -> Nano {
     let mut nano = Nano::load(elf).unwrap();
     nano.mount(vec![(name.into(), data)]).unwrap();
     for _ in 0..16 {
-        assert!(run_instructions(&mut nano, 1_000_000).len() <= 4096);
+        let wire = run_instructions(&mut nano, 1_000_000);
+        assert!(
+            wire.len() <= 4096,
+            "boot emitted {} wire words in one slice",
+            wire.len()
+        );
     }
+    nano.live_enumerate().unwrap();
+    assert_eq!(nano.live_ntc1(1, None).unwrap(), (2, 0));
     for _ in 0..3 {
         nano.input(Event::Select);
         for _ in 0..5 {
@@ -185,15 +153,93 @@ fn verify_exact_wire(wire: &[u32], expected: &[u32], context: &str) {
         wire[..begin].iter().all(|&word| word == 0),
         "{context}: startup wire was not silent"
     );
-    assert_eq!(
-        &wire[begin..end],
-        expected,
-        "{context}: source PCM differs from the independent reference"
-    );
+    for (index, (actual, expected)) in wire[begin..end].iter().zip(expected).enumerate() {
+        assert_eq!(actual, expected, "{context}: wire slot {index}");
+    }
     assert!(
         wire[end..].iter().all(|&word| word == 0),
         "{context}: non-silent words after source credit"
     );
+}
+
+fn verify_eof(nano: &mut Nano, row: [u8; 512], rate: u32, frames: usize, name: &str) {
+    assert_eq!(
+        *nano.frame(),
+        row,
+        "{name}: EOF did not restore library row"
+    );
+    let status = nano.live_ntv1(2).unwrap();
+    assert_eq!(
+        &status[..5],
+        &[4, rate, frames as u32, frames as u32, 0],
+        "{name}: terminal NTV1 {status:?}"
+    );
+    assert_eq!(status[6], 0, "{name}: source underflow");
+    assert_eq!(status[9], 0, "{name}: shutdown fault");
+    assert_eq!(status[7] != 0, rate >= 88_200, "{name}: IRQ telemetry");
+}
+
+/// Decode the pinned FFmpeg output as native PCM, then apply the documented
+/// linear interpolation for rates the Nano plays at 48 kHz.
+fn mp3_reference(name: &str, channels: usize, source_rate: usize) -> Vec<i16> {
+    let bytes = reference(&format!("{name}.s16le"));
+    assert!(bytes.len().is_multiple_of(channels * 2));
+    let pcm: Vec<_> = bytes
+        .chunks_exact(2)
+        .map(|sample| i32::from(i16::from_le_bytes(sample.try_into().unwrap())))
+        .collect();
+    let output_rate = if source_rate == 44_100 {
+        44_100
+    } else {
+        48_000
+    };
+    let input_frames = pcm.len() / channels;
+    let output_frames = (input_frames * output_rate).div_ceil(source_rate);
+    (0..output_frames)
+        .flat_map(|frame| {
+            let phase = frame * source_rate;
+            let at = phase / output_rate;
+            let next = (at + 1).min(input_frames - 1);
+            let fraction = (phase % output_rate) as i32;
+            [0, channels - 1].map(|channel| {
+                let a = pcm[at * channels + channel];
+                let b = pcm[next * channels + channel];
+                (a + (b - a) * fraction / output_rate as i32) as i16
+            })
+        })
+        .collect()
+}
+
+fn verify_mp3_wire<'a>(wire: &'a [u32], expected: &[i16], name: &str) -> &'a [u32] {
+    let begin = wire.iter().position(|&word| word != 0).expect(name) & !1;
+    let end = begin + expected.len();
+    assert!(wire.len() >= end + 960, "{name}: short MP3 silent tail");
+    assert!(wire[..begin].iter().all(|&word| word == 0));
+    assert!(wire[end..].iter().all(|&word| word == 0));
+    assert_ne!(&expected[..2], &[0, 0], "{name}: ambiguous MP3 start");
+
+    // Match the linked VBR check's 3-LSB bound at every native slot.
+    // The separate board decoder tests apply their 1-LSB RMS limit to the
+    // sustained CRC fixtures after conversion to 48 kHz.
+    for (index, (&word, &expected)) in wire[begin..end].iter().zip(expected).enumerate() {
+        assert_eq!(word & 0xffff, 0, "{name}: PCM16 wire slot {index}");
+        let actual = (word as i32) >> 16;
+        let error = actual - i32::from(expected);
+        assert!(
+            error.abs() <= 3,
+            "{name}: slot {index}, {actual} vs {expected}"
+        );
+    }
+    &wire[begin..end]
+}
+
+fn flac_reference(name: &str) -> Vec<u32> {
+    let bytes = reference(&format!("{name}.s32le"));
+    assert!(bytes.len().is_multiple_of(8));
+    bytes
+        .chunks_exact(4)
+        .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
+        .collect()
 }
 
 fn high_expected() -> Vec<u32> {
@@ -252,20 +298,18 @@ fn linked_direct_flac_pulse_48k_matches_reference() {
     let track_frame = *nano.frame();
     nano.input(Event::Play);
     let wire = play_collect(&mut nano, 120);
-    assert_eq!(
-        *nano.frame(),
+    verify_eof(
+        &mut nano,
         track_frame,
-        "EOF did not restore library row"
+        48_000,
+        PULSE_WORDS / 2,
+        "48 kHz FLAC16",
     );
-    let begin = wire
-        .iter()
-        .position(|&word| word != 0)
-        .expect("missing signal")
-        & !1;
+    let expected = flac_reference("pulse");
+    assert_eq!(expected.len(), PULSE_WORDS);
+    verify_exact_wire(&wire, &expected, "pulse");
+    let begin = source_begin(&wire, &expected);
     let end = begin + PULSE_WORDS;
-    assert!(wire.len() >= end + 960);
-    assert!(wire[..begin].iter().all(|&word| word == 0));
-    assert!(wire[end..].iter().all(|&word| word == 0));
     assert_eq!(fnv_wire(&wire[begin..end]), PULSE_FNV, "48 kHz FLAC16 PCM");
 }
 
@@ -281,19 +325,18 @@ fn linked_direct_flac24_44k1_matches_reference() {
     let track_frame = *nano.frame();
     nano.input(Event::Play);
     let wire = play_collect(&mut nano, 120);
-    assert_eq!(
-        *nano.frame(),
+    verify_eof(
+        &mut nano,
         track_frame,
-        "EOF did not restore library row"
+        44_100,
+        FLAC24_44K1_WORDS / 2,
+        "44.1 kHz FLAC24",
     );
-    let begin = wire
-        .iter()
-        .position(|&word| word != 0)
-        .expect("missing signal")
-        & !1;
+    let expected = flac_reference("stereo-44k1-24");
+    assert_eq!(expected.len(), FLAC24_44K1_WORDS);
+    verify_exact_wire(&wire, &expected, "stereo-44k1-24");
+    let begin = source_begin(&wire, &expected);
     let end = begin + FLAC24_44K1_WORDS;
-    assert!(wire.len() >= end + 960);
-    assert!(wire[end..].iter().all(|&word| word == 0));
     assert_eq!(
         fnv_wire(&wire[begin..end]),
         FLAC24_44K1_FNV,
@@ -313,28 +356,10 @@ fn linked_direct_mp3_44k1_matches_reference() {
     let track_frame = *nano.frame();
     nano.input(Event::Play);
     let wire = play_collect(&mut nano, 120);
-    assert_eq!(
-        *nano.frame(),
-        track_frame,
-        "EOF did not restore library row"
-    );
-    let begin = wire
-        .iter()
-        .position(|&word| word != 0)
-        .expect("missing signal")
-        & !1;
-    let end = begin + MP3_FRAMES * 2;
-    assert!(wire.len() >= end + 960, "short MP3 silent tail");
-    assert!(wire[..begin].iter().all(|&word| word == 0));
-    assert!(wire[end..].iter().all(|&word| word == 0));
-    for &(frame, channel, expected) in MP3_CHECK {
-        let word = wire[begin + frame * 2 + channel];
-        let actual = ((word as i32) >> 16) as i16;
-        assert!(
-            (i32::from(actual) - i32::from(expected)).abs() <= 3,
-            "MP3 frame {frame} channel {channel}: {actual} vs {expected}"
-        );
-    }
+    let expected = mp3_reference("mp3-pulse", 2, 44_100);
+    assert_eq!(expected.len(), MP3_FRAMES * 2);
+    verify_eof(&mut nano, track_frame, 44_100, MP3_FRAMES, "MP3 VBR");
+    verify_mp3_wire(&wire, &expected, "MP3 VBR");
 }
 
 #[test]
@@ -346,10 +371,12 @@ fn linked_wav_48k_matches_synthesized_pcm() {
     let track_frame = *nano.frame();
     nano.input(Event::Play);
     let wire = play_collect(&mut nano, 160);
-    assert_eq!(
-        *nano.frame(),
+    verify_eof(
+        &mut nano,
         track_frame,
-        "EOF did not restore library row"
+        48_000,
+        expected.len() / 2,
+        "48 kHz WAV PCM16",
     );
     verify_exact_wire(&wire, &expected, "48 kHz WAV PCM16");
 }
@@ -367,11 +394,7 @@ fn linked_irq_high_rate_flac_96k_and_88k2_match_reference() {
         let track_frame = *nano.frame();
         nano.input(Event::Play);
         let wire = play_collect(&mut nano, 220);
-        assert_eq!(
-            *nano.frame(),
-            track_frame,
-            "{name}: EOF did not restore library row"
-        );
+        verify_eof(&mut nano, track_frame, rate, HIGH_FRAMES, name);
         verify_exact_wire(&wire, &expected, name);
         assert!(
             wire.len() >= 200_000,
@@ -450,16 +473,66 @@ fn linked_irq_pause_back_and_same_boot_restart() {
         }
     }
     assert!(started);
+    let back_start = nano.cycles();
     nano.input(Event::Back);
-    for _ in 0..60 {
-        let chunk = run_instructions(&mut nano, 1_000_000);
-        back_wire.extend(chunk);
+    // The wheel hold becomes Back at 550 ms. Allow the 575 ms simulated
+    // gesture to release and the codec's timed shutdown to finish.
+    while nano.cycles() - back_start < 48_000_000 * 2 {
+        back_wire.extend(run_instructions(&mut nano, 1_000_000));
     }
+    let status = nano.live_ntv1(100).unwrap();
+    back_wire.extend(nano.drain_wire());
+    assert_eq!(status[0], 4, "Back failed to retire: {status:?}");
+    assert_eq!(status[1], 96_000);
+    assert!(
+        status[2] > 0 && status[2] < HIGH_FRAMES as u32,
+        "Back must stop before EOF: {status:?}"
+    );
+    assert_eq!(status[3], HIGH_FRAMES as u32);
+    assert_eq!(
+        (status[4], status[6], status[9]),
+        (0, 0, 0),
+        "Back fault: {status:?}"
+    );
+    assert_ne!(status[7], 0, "missing linked IRQ timing");
     assert!(back_wire.iter().any(|&word| word != 0));
+    assert!(
+        back_wire
+            .iter()
+            .rev()
+            .take_while(|&&word| word == 0)
+            .count()
+            >= 960
+    );
+
     assert_eq!(
         *nano.frame(),
         track_frame,
         "Back did not restore library row"
+    );
+    // Confirm the same complete revision via the guest Live interface.
+    let mut mirror = Vec::new();
+    let mut frame_revision = None;
+    for index in 0..PAGE_COUNT {
+        let reply = nano
+            .live_command(101 + u16::from(index), Command::Page(index))
+            .unwrap();
+        let Reply::Page {
+            revision,
+            index: page,
+            bytes,
+        } = reply
+        else {
+            panic!("missing Live framebuffer page {index}: {reply:?}");
+        };
+        assert_eq!(page, index);
+        assert_eq!(revision, *frame_revision.get_or_insert(revision));
+        mirror.extend(bytes);
+    }
+    assert_eq!(mirror, track_frame, "Back did not restore library row");
+    assert!(
+        nano.drain_wire().iter().all(|&word| word == 0),
+        "wire active after Back"
     );
     // Same-boot restart: the selected track is still current after Back.
     nano.input(Event::Play);
@@ -470,51 +543,91 @@ fn linked_irq_pause_back_and_same_boot_restart() {
 // (TX checksums 0x56028559 and 0x90406d5f) remain covered by
 // board/tests/mp3_decode.rs. The linked IRQ player trims the LAME
 // delay/padding to 132300 frames and runs the digital-only default at unity
-// gain, so its exact TX slices have these independent FNV-1a checksums.
+// gain. Keep the exact TX checksums alongside the full independent PCM comparison.
 #[test]
 #[ignore = "requires a linked audio-engine-output-irq ELF in NANO_RX and a release build"]
 fn linked_direct_mp3_crc_fixtures_match_trimmed_reference() {
     let elf = player_elf();
-    for (name, path, checksum) in [
-        (
-            "mp3-crc-128.mp3",
-            "board/tests/fixtures/mp3-crc-128.mp3",
-            0x3043_116fu32,
-        ),
-        (
-            "mp3-crc-192.mp3",
-            "board/tests/fixtures/mp3-crc-192.mp3",
-            0x97ca_0e38u32,
-        ),
-    ] {
-        let mut nano = boot_and_select_track(&elf, "PULSE.mp3", read_fixture(path));
+    for (name, checksum) in [("mp3-crc-128", 0x3043_116f), ("mp3-crc-192", 0x97ca_0e38)] {
+        let data = read_fixture(&format!("board/tests/fixtures/{name}.mp3"));
+        let mut nano = boot_and_select_track(&elf, "PULSE.mp3", data);
         let track_frame = *nano.frame();
         nano.input(Event::Play);
         let wire = play_collect(&mut nano, 500);
+        let expected = mp3_reference(name, 2, 44_100);
+        assert_eq!(expected.len(), 132_300 * 2);
+        verify_eof(&mut nano, track_frame, 44_100, 132_300, name);
+        let samples = verify_mp3_wire(&wire, &expected, name);
         assert_eq!(
-            *nano.frame(),
-            track_frame,
-            "{name}: EOF did not restore library row"
-        );
-        let begin = wire
-            .iter()
-            .position(|&word| word != 0)
-            .unwrap_or_else(|| panic!("{name}: missing MP3 signal"))
-            & !1;
-        let end = begin + 132_300 * 2;
-        assert!(wire.len() >= end + 960, "{name}: short MP3 silent tail");
-        assert!(
-            wire[..begin].iter().all(|&word| word == 0),
-            "{name}: startup wire was not silent"
-        );
-        assert!(
-            wire[end..].iter().all(|&word| word == 0),
-            "{name}: non-silent words after MP3 EOF"
-        );
-        assert_eq!(
-            fnv32_wire(&wire[begin..end]),
+            fnv32_wire(samples),
             checksum,
             "{name}: trimmed MP3 TX checksum"
         );
+    }
+}
+
+fn verify_linked_mp3_rate(rate: usize, channels: usize) {
+    let elf = player_elf();
+    let name = format!("mp3-{rate}");
+    let expected = mp3_reference(&name, channels, rate);
+    let mut nano = boot_and_select_track(&elf, "PULSE.mp3", reference(&format!("{name}.mp3")));
+    let track_frame = *nano.frame();
+    nano.input(Event::Play);
+    let wire = play_collect(&mut nano, 160);
+    verify_eof(&mut nano, track_frame, 48_000, expected.len() / 2, &name);
+    let samples = verify_mp3_wire(&wire, &expected, &name);
+    if channels == 1 {
+        assert!(
+            samples.chunks_exact(2).all(|pair| pair[0] == pair[1]),
+            "{name}: mono duplication"
+        );
+    }
+}
+
+macro_rules! linked_mp3_rates {
+    ($($name:ident: $rate:literal, $channels:literal;)*) => {
+        $(
+            #[test]
+            #[ignore = "requires a linked audio-engine-output-irq ELF in NANO_RX and a release build"]
+            fn $name() {
+                verify_linked_mp3_rate($rate, $channels);
+            }
+        )*
+    };
+}
+
+linked_mp3_rates! {
+    linked_mp3_rate_48000: 48_000, 2;
+    linked_mp3_rate_8000: 8_000, 1;
+    linked_mp3_rate_11025: 11_025, 1;
+    linked_mp3_rate_12000: 12_000, 1;
+    linked_mp3_rate_16000: 16_000, 1;
+    linked_mp3_rate_22050: 22_050, 1;
+    linked_mp3_rate_24000: 24_000, 1;
+    linked_mp3_rate_32000: 32_000, 1;
+}
+
+#[test]
+#[ignore = "requires a linked audio-engine-output-irq ELF in NANO_RX and a release build"]
+fn linked_flac_remaining_rate_and_precision_pairs_match_reference() {
+    let elf = player_elf();
+    let frames = 4097;
+    for (rate, bits) in [(44_100, 16), (48_000, 24), (88_200, 16), (96_000, 16)] {
+        let name = format!("flac-{rate}-{bits}.flac");
+        let expected: Vec<_> = (0..frames as i32)
+            .flat_map(|i| {
+                [
+                    (i * 197 + 761) % 8009 - 4004,
+                    (i * 421 + 1201) % 5011 - 2505,
+                ]
+                .map(|sample| (sample << (32 - bits)) as u32)
+            })
+            .collect();
+        let mut nano = boot_and_select_track(&elf, "PULSE.flac", reference(&name));
+        let track_frame = *nano.frame();
+        nano.input(Event::Play);
+        let wire = play_collect(&mut nano, 150);
+        verify_eof(&mut nano, track_frame, rate, frames, &name);
+        verify_exact_wire(&wire, &expected, &name);
     }
 }

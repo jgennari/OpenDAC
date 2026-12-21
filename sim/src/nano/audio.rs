@@ -257,6 +257,18 @@ impl Audio {
         }
     }
 
+    /// Stop cooperative waits at the next serializer beat so request
+    /// backpressure, descriptor updates and IRQ delivery stay ordered.
+    pub(super) fn until_slot(&self) -> u32 {
+        if self.transfer & TX_ENABLE == 0 || self.clock_num == 0 || self.clock_den == 0 {
+            return u32::MAX;
+        }
+        self.clock_den
+            .saturating_sub(self.phase)
+            .div_ceil(self.clock_num)
+            .clamp(1, u64::from(u32::MAX)) as u32
+    }
+
     /// Advance the serializer by a number of 48 MHz system cycles.
     pub(super) fn advance(&mut self, cycles: u64) {
         self.elapsed_cycles = self.elapsed_cycles.saturating_add(cycles);

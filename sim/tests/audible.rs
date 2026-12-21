@@ -14,7 +14,9 @@ fn root() -> PathBuf {
 fn player_elf() -> Vec<u8> {
     let path = std::env::var_os("NANO_RX")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root().join("target/m3-hw/thumbv7m-none-eabi/release/menu"));
+        .unwrap_or_else(|| {
+            root().join("target/live-player-verify/thumbv7m-none-eabi/release/menu")
+        });
     std::fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
 }
 
@@ -128,7 +130,8 @@ fn attenuation_gain(code: u8) -> i32 {
 }
 
 fn apply_gain(sample: i16, gain: i32) -> i16 {
-    ((i32::from(sample) * gain + 0x4000) >> 15).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
+    ((i32::from(sample) * gain + 0x4000) >> 15).clamp(i32::from(i16::MIN), i32::from(i16::MAX))
+        as i16
 }
 
 fn unmute_code(value: u8) -> bool {
@@ -144,7 +147,8 @@ fn expected_host_pcm(source: &[[i16; 2]], events: &[CodecEvent], captured: &[i16
     let start = captured
         .chunks_exact(2)
         .position(|pair| pair != [0, 0])
-        .unwrap_or(total);
+        .expect("no audible stereo source PCM");
+    assert!(start + source.len() <= total, "short audible source");
     let mut volume_a = 0x78u8;
     let mut volume_b = 0x78u8;
     let mut mute = 0xa8u8;
@@ -205,31 +209,36 @@ const AUDIBLE96_FLAC: &[u8] = include_bytes!(concat!(
     "/src/nano/testdata/audible96.flac"
 ));
 
-fn high_source(frames: usize) -> Vec<[i16; 2]> {
-    (0..frames)
-        .map(|frame| {
-            if frame % 240 < 120 {
-                [(1_000_000i32 >> 8) as i16, (-500_000i32 >> 8) as i16]
-            } else {
-                [(-1_000_000i32 >> 8) as i16, (500_000i32 >> 8) as i16]
-            }
-        })
-        .collect()
-}
-
 fn expected_high_rate(frames: usize) -> (Vec<[i16; 2]>, Vec<u32>) {
-    let source = high_source(frames);
-    let wire = (0..frames)
-        .flat_map(|frame| {
-            let (left, right) = if frame % 240 < 120 {
-                (1_000_000i32, -500_000i32)
-            } else {
-                (-1_000_000i32, 500_000i32)
-            };
-            [(left << 8) as u32, (right << 8) as u32]
-        })
+    let pcm = (0..frames).map(|frame| {
+        if frame % 240 < 120 {
+            [1_000_000i32, -500_000i32]
+        } else {
+            [-1_000_000i32, 500_000i32]
+        }
+    });
+    let source = pcm
+        .clone()
+        .map(|pair| pair.map(|sample| (sample >> 8) as i16))
+        .collect();
+    let wire = pcm
+        .flat_map(|pair| pair.map(|sample| (sample << 8) as u32))
         .collect();
     (source, wire)
+}
+
+fn verify_source_wire(wire: &[u32], expected: &[u32], name: &str) {
+    let start = wire.iter().position(|&word| word != 0).expect(name) & !1;
+    let end = start + expected.len();
+    assert!(wire.len() >= end + 960, "{name}: missing silent tail");
+    assert!(wire[..start].iter().all(|&word| word == 0));
+    for (index, (actual, expected)) in wire[start..end].iter().zip(expected).enumerate() {
+        assert_eq!(actual, expected, "{name}: wire slot {index}");
+    }
+    assert!(
+        wire[end..].iter().all(|&word| word == 0),
+        "{name}: post-source signal"
+    );
 }
 
 fn wait_terminal(
@@ -330,6 +339,7 @@ fn linked_mode2_wav_direct_playback_restart_and_guards() {
     assert_eq!(status[0], 4, "WAV playback failed: {status:?}");
     assert_eq!(status[1], 48_000);
     assert_eq!(status[2], frames as u32);
+    assert_eq!(status[3], frames as u32);
     assert_eq!(status[4], 0);
     assert_ne!(
         status[13] & (1 << 31),
@@ -346,8 +356,12 @@ fn linked_mode2_wav_direct_playback_restart_and_guards() {
         capture.pcm, expected,
         "admitted host PCM differs from the codec-gated WAV"
     );
-    // Wire capture remains separately observable and matches the same source.
-    assert!(!capture.wire.is_empty());
+    let expected_wire: Vec<_> = source
+        .iter()
+        .flatten()
+        .map(|&sample| (i32::from(sample) << 16) as u32)
+        .collect();
+    verify_source_wire(&capture.wire, &expected_wire, "WAV EOF");
 
     let events = nano.codec_events();
     let unmute = events
@@ -417,7 +431,13 @@ fn linked_mode2_wav_direct_playback_restart_and_guards() {
     assert!(started, "restart did not start a new session: {status:?}");
     assert_eq!(status[0], 4, "restart failed: {status:?}");
     let expected = expected_host_pcm(&source, nano.codec_events(), &second.pcm);
-    assert_eq!(second.pcm, expected, "restart did not replay gated source PCM");
+    assert_eq!(
+        second.pcm, expected,
+        "restart did not replay gated source PCM"
+    );
+    assert_eq!(second.rates, vec![48_000]);
+    assert_eq!(second.ended, 1);
+    verify_source_wire(&second.wire, &expected_wire, "WAV restart");
     assert_eq!(status[2], frames as u32);
     assert_eq!(nano.live_ntc1(seq, Some(1)).unwrap(), (2, 1));
     seq += 1;
@@ -467,17 +487,9 @@ fn linked_mode2_high_rate_96k_irq_matches_reference() {
         capture.pcm, expected_host,
         "admitted 96 kHz host PCM differs from the codec-gated reference"
     );
-    let wire_start = capture
-        .wire
-        .windows(expected_wire.len())
-        .position(|window| window == expected_wire.as_slice())
-        .expect("96 kHz wire PCM differs from the unity reference");
-    assert!(capture.wire[..wire_start].iter().all(|&word| word == 0));
-    assert!(
-        capture.wire[wire_start + expected_wire.len()..]
-            .iter()
-            .all(|&word| word == 0)
-    );
+    verify_source_wire(&capture.wire, &expected_wire, "96 kHz FLAC");
+    assert_ne!(status[7], 0, "missing linked IRQ timing telemetry");
+    assert_eq!((status[6], status[9]), (0, 0), "unclean IRQ retirement");
 
     // The linked IRQ session still follows the codec guard sequence.
     let events = nano.codec_events();
@@ -660,6 +672,22 @@ fn linked_mode2_stuck_dma_quarantines_and_mutes() {
     );
     assert_eq!(nano.live_ntc1(seq, Some(1)).unwrap(), (2, 1));
     assert_eq!(nano.live_ntc1(seq + 1, None).unwrap(), (2, 0));
+    assert!(!nano.codec_unmuted());
+    let mut retry = HostCapture::new();
+    live_input(&mut nano, seq + 2, Event::Play);
+    retry.advance(&mut nano, 10_000_000);
+    let locked = nano.live_ntv1(seq + 3).unwrap();
+    retry.drain(&mut nano);
+    assert_eq!(
+        &locked[..5],
+        &status[..5],
+        "Play escaped transport quarantine"
+    );
+    assert_eq!(locked[9], status[9]);
+    assert!(
+        retry.pcm.is_empty(),
+        "Play admitted host audio after quarantine"
+    );
 }
 
 #[test]
@@ -695,26 +723,14 @@ fn linked_mode2_44k1_direct_and_88k2_irq_rates() {
         assert_eq!(status[4], 0);
         assert_eq!(capture.rates, vec![rate]);
         assert_eq!(capture.ended, 1);
-        assert!(
-            capture.wire.len() as u32 >= frames as u32 * 2,
-            "{rate} Hz wire too short"
-        );
         let expected_host = expected_host_pcm(&source, nano.codec_events(), &capture.pcm);
         assert_eq!(
             capture.pcm, expected_host,
             "{rate} Hz host PCM differs from the codec-gated reference"
         );
-        let wire_start = capture
-            .wire
-            .windows(expected_wire.len())
-            .position(|window| window == expected_wire.as_slice())
-            .unwrap_or_else(|| panic!("{rate} Hz wire PCM mismatch"));
-        assert!(capture.wire[..wire_start].iter().all(|&word| word == 0));
-        assert!(
-            capture.wire[wire_start + expected_wire.len()..]
-                .iter()
-                .all(|&word| word == 0)
-        );
+        verify_source_wire(&capture.wire, &expected_wire, &format!("{rate} Hz FLAC"));
+        assert_eq!(status[3], frames as u32);
+        assert_eq!((status[6], status[9]), (0, 0), "unclean retirement");
         // The high-rate profile is the IRQ path, which reports IRQ timing
         // telemetry; the 44.1 kHz profile uses direct DMA.
         let events = nano.codec_events();

@@ -44,6 +44,7 @@ const CRU_GATE0: u32 = CRU + 0x80;
 const CRU_RESET3: u32 = CRU + 0xcc;
 const CAL: u32 = 1 << 2;
 const CAL_STATUS: u32 = 0x5001_00e4;
+const PANEL_SHIFT: u32 = 0x5001_0ff4;
 const CPU_ID: u32 = 0x5001_00fc;
 const GRF_INTER: u32 = 0x5001_00c4;
 const INITIAL_GRF_INTER: u32 = 0x4001;
@@ -78,6 +79,11 @@ pub struct Board {
     timer: Timer,
     cal_timer: Timer,
     cal_status: u32,
+    cal_reset: bool,
+    cal_gated: bool,
+    cal_rate: u32,
+    // Remaining wait on each local clock, A cycles and B steps.
+    pub(super) sleep: [u32; 2],
     exclusives: [Option<(u32, u32)>; 2],
     cycles: u64,
     adc_control: u32,
@@ -120,6 +126,10 @@ impl Board {
             timer: Timer::default(),
             cal_timer: Timer::default(),
             cal_status: 0,
+            cal_reset: true,
+            cal_gated: true,
+            cal_rate: 1,
+            sleep: [0; 2],
             exclusives: [None; 2],
             cycles: 0,
             adc_control: 0,
@@ -168,8 +178,28 @@ impl Board {
         let Board {
             dmac, ram, audio, ..
         } = self;
-        dmac.advance(ram, audio);
-        self.latch_irq();
+        if dmac.active()
+            && (audio.queue_level() <= (audio.dma_control() & 31) as usize
+                || dmac.prefetch_pending())
+        {
+            dmac.advance(ram, audio);
+            self.latch_irq();
+        }
+    }
+
+    pub(super) fn idle_cycles(&mut self, budget: u32) -> u32 {
+        if self.sleep[0] == 0 {
+            return 0;
+        }
+        if self.nvic.best_pending().is_some()
+            || (self.audio.tx_running() && self.dmac.needs_service())
+        {
+            self.sleep[0] = 0;
+            return 0;
+        }
+        let cycles = self.sleep[0].min(budget).min(self.audio.until_slot());
+        self.sleep[0] -= cycles;
+        cycles
     }
 
     fn latch_irq(&mut self) {
@@ -211,8 +241,9 @@ impl Board {
     }
 
     /// Advance the calculation core's own clock by one guest instruction.
-    pub(super) fn step_core_b(&mut self) {
-        self.cal_timer.tick(CYCLES_PER_INSTRUCTION);
+    pub(super) fn step_core_b(&mut self, instructions: u32) {
+        self.cal_timer
+            .tick(CYCLES_PER_INSTRUCTION * u64::from(instructions));
     }
 
     /// Advance card detection and other slice-granularity peripherals.
@@ -226,14 +257,18 @@ impl Board {
     }
 
     pub(super) fn cal_active(&self) -> bool {
-        self.register(CRU_GATE0) & CAL == 0 && self.register(CRU_RESET3) & CAL == 0
+        !self.cal_gated && !self.cal_reset
     }
 
     pub(super) fn cal_reset_asserted(&self) -> bool {
-        self.register(CRU_RESET3) & CAL != 0
+        self.cal_reset
     }
 
     pub(super) fn cal_steps_per_core_a(&self) -> u32 {
+        self.cal_rate
+    }
+
+    fn clock_multiplier(&self) -> u32 {
         let mode = self.register(CRU + 0x10);
         let pll = self.register(CRU + 0x04) & 0xffff;
         let select = self.register(CRU + 0x14) & 0xffff;
@@ -277,6 +312,9 @@ impl Board {
     }
 
     fn note_write(&mut self, address: u32, bytes: u32) {
+        if self.exclusives == [None, None] {
+            return;
+        }
         let address = self.canonical_exclusive_address(address);
         let current = self.core.index();
         self.exclusives[current] = None;
@@ -303,6 +341,10 @@ impl Board {
     }
 
     fn mmio_read(&mut self, address: u32) -> Result<u32, String> {
+        if address == PANEL_SHIFT {
+            let ack = self.panel.sample(LINES) == panel::SCL;
+            return Ok(0x4932_0000 | u32::from(ack));
+        }
         if address == CPU_ID {
             return Ok(match self.core {
                 Core::A => 0,
@@ -352,6 +394,35 @@ impl Board {
     }
 
     fn mmio_write(&mut self, address: u32, value: u32) -> Result<(), String> {
+        // Virtual-only cooperative yield. The deadline is in 48 MHz ticks,
+        // even on the accelerated CAL clock. DMA and both SysTicks continue.
+        if address == 0x5001_0ff0 {
+            let delay = value.min(48_000);
+            match self.core {
+                Core::A => self.sleep[0] = delay,
+                Core::B => self.sleep[1] = delay * self.cal_steps_per_core_a() / 2,
+            }
+            return Ok(());
+        }
+        if address == PANEL_SHIFT {
+            if self.register(OLED_MUX) & 15 == 0 && self.gpio0_lines() & panel::SCL == 0 {
+                // Retain open-drain signaling and the controller's ninth-bit ACK.
+                for bit in (0..8).rev() {
+                    let data = if value & (1 << bit) == 0 {
+                        0
+                    } else {
+                        panel::SDA
+                    };
+                    self.panel.edge(data, data | panel::SCL);
+                    self.panel.edge(data | panel::SCL, data);
+                }
+                self.panel.edge(panel::SDA, LINES);
+                self.panel.edge(LINES, panel::SDA);
+                self.registers
+                    .insert(GPIO0_DIR, self.register(GPIO0_DIR) & !panel::SDA);
+            }
+            return Ok(());
+        }
         if self.audio.write(address, value) {
             if matches!(address, 0x4003_0000 | 0x4003_0008) {
                 self.refresh_audio_clock();
@@ -408,12 +479,20 @@ impl Board {
                 let mask = value >> 16;
                 let new = (old & !mask) | (value & mask);
                 self.registers.insert(address, new);
+                if address == CRU_GATE0 {
+                    self.cal_gated = new & CAL != 0;
+                }
+                if address == CRU_RESET3 {
+                    self.cal_reset = new & CAL != 0;
+                }
                 if address == CRU_RESET3 && new & CAL != 0 {
+                    self.sleep[1] = 0;
                     self.cal_timer = Timer::default();
                     self.cal_status = 0;
                     self.exclusives[Core::B.index()] = None;
                 }
                 if (CRU..=CRU + 0x20).contains(&address) || address == CRU + 0x54 {
+                    self.cal_rate = self.clock_multiplier();
                     self.refresh_audio_clock();
                 }
             }
@@ -447,10 +526,26 @@ fn access_size(address: u32, size: u32) -> Result<usize, String> {
     }
 }
 
+#[inline]
+fn memory_write(dest: &mut [u8], value: u32) {
+    match dest.len() {
+        4 => dest.copy_from_slice(&value.to_le_bytes()),
+        2 => dest.copy_from_slice(&(value as u16).to_le_bytes()),
+        1 => dest[0] = value as u8,
+        _ => unreachable!("access_size checked the width"),
+    }
+}
+
+#[inline]
 fn memory_read(memory: &[u8], offset: usize, size: usize) -> Option<u32> {
-    let mut word = [0; 4];
-    word[..size].copy_from_slice(memory.get(offset..offset + size)?);
-    Some(u32::from_le_bytes(word))
+    match size {
+        4 => Some(u32::from_le_bytes(
+            memory.get(offset..offset + 4)?.try_into().ok()?,
+        )),
+        2 => Some(u16::from_le_bytes(memory.get(offset..offset + 2)?.try_into().ok()?) as u32),
+        1 => Some(u32::from(*memory.get(offset)?)),
+        _ => None,
+    }
 }
 
 fn overlaps(address: u32, bytes: u32, reserved: u32, reserved_bytes: u32) -> bool {
@@ -462,6 +557,29 @@ fn overlaps(address: u32, bytes: u32, reserved: u32, reserved_bytes: u32) -> boo
 }
 
 impl Bus for Board {
+    fn cal_data(&mut self) -> Option<&mut [u8]> {
+        if self.core == Core::B && self.exclusives == [None, None] {
+            Some(&mut self.high)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    fn fetch16(&mut self, address: u32) -> Result<u16, String> {
+        let bytes = if (IMAGE_BASE..IMAGE_END).contains(&address) {
+            self.rx.get((address - IMAGE_BASE) as usize..)
+        } else if (HIGH_BASE..HIGH_BASE + HIGH_BYTES as u32).contains(&address) {
+            self.high.get((address - HIGH_BASE) as usize..)
+        } else {
+            None
+        };
+        if let Some([a, b, ..]) = bytes {
+            return Ok(u16::from_le_bytes([*a, *b]));
+        }
+        self.read(address, 2).map(|v| v as u16)
+    }
+
     fn read(&mut self, address: u32, size: u32) -> Result<u32, String> {
         let bytes = access_size(address, size)?;
         if let Some(offset) = self.high_offset(address) {
@@ -492,7 +610,7 @@ impl Bus for Board {
                 .high
                 .get_mut(offset..offset + bytes)
                 .ok_or_else(|| format!("access across HIGHRAM at {address:#010x}"))?;
-            dest.copy_from_slice(&value.to_le_bytes()[..bytes]);
+            memory_write(dest, value);
             return Ok(());
         }
         if (RAM_BASE..IMAGE_BASE).contains(&address) {
@@ -501,7 +619,7 @@ impl Bus for Board {
                 .ram
                 .get_mut(offset..offset + bytes)
                 .ok_or_else(|| format!("Nano write crosses SYSRAM0 at {address:#010x}"))?;
-            dest.copy_from_slice(&value.to_le_bytes()[..bytes]);
+            memory_write(dest, value);
             return Ok(());
         }
         if (IMAGE_BASE..IMAGE_END).contains(&address) {
@@ -534,7 +652,6 @@ impl Bus for Board {
         if self.core != Core::A {
             return None;
         }
-        self.latch_irq();
         self.nvic.best_pending()
     }
 

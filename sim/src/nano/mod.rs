@@ -15,6 +15,14 @@ pub use audio::HostAudio;
 pub use codec::CodecEvent;
 
 trait Bus {
+    fn cal_data(&mut self) -> Option<&mut [u8]> {
+        None
+    }
+
+    fn fetch16(&mut self, address: u32) -> Result<u16, String> {
+        self.read(address, 2).map(|v| v as u16)
+    }
+
     fn read(&mut self, address: u32, size: u32) -> Result<u32, String>;
     fn write(&mut self, address: u32, size: u32, value: u32) -> Result<(), String>;
 
@@ -94,16 +102,22 @@ impl Nano {
         while self.cycle_budget > 0 {
             let mut slice = 0u32;
             while self.cycle_budget > 0 && slice < 64 {
-                self.board.set_core(bus::Core::A);
-                let pc = self.cpu.pc();
-                let result = self.cpu.step(&mut self.board);
-                let cycles = self.cpu.cycles();
-                self.board.set_core(bus::Core::A);
+                let mut cycles = self
+                    .board
+                    .idle_cycles(self.cycle_budget.min(i64::from(u32::MAX)) as u32);
+                if cycles == 0 {
+                    let pc = self.cpu.pc();
+                    self.cpu
+                        .step(&mut self.board)
+                        .map_err(|err| format!("Nano at {pc:#010x}: {err}"))?;
+                    cycles = self.cpu.cycles();
+                }
                 self.board.advance_core_a(cycles);
                 self.cycle_budget -= i64::from(cycles);
-                self.sync_cal()?;
-                self.run_cal(cycles)?;
-                result.map_err(|err| format!("Nano at {pc:#010x}: {err}"))?;
+                if self.cal.is_some() || !self.board.cal_reset_asserted() || self.cal_halted {
+                    self.sync_cal()?;
+                    self.run_cal(cycles)?;
+                }
                 slice += 1;
             }
             self.board.tick_peripherals(slice);
@@ -142,7 +156,7 @@ impl Nano {
         if !self.board.cal_active() || self.cal_halted {
             return Ok(());
         }
-        let Some(mut cal) = self.cal.take() else {
+        let Some(cal) = self.cal.as_mut() else {
             return Ok(());
         };
         self.cal_ticks = self.cal_ticks.saturating_add(
@@ -152,31 +166,39 @@ impl Nano {
         );
         let steps = self.cal_ticks / 2;
         self.cal_ticks %= 2;
+        let mut remaining = steps;
         let fault_vector = self.cal_fault_vector;
-        let mut faulted = false;
-        for _ in 0..steps {
-            if !self.board.cal_active() {
-                break;
+        while remaining != 0 && self.board.cal_active() {
+            if self.board.sleep[1] != 0 {
+                let skipped = remaining.min(self.board.sleep[1]);
+                self.board.sleep[1] -= skipped;
+                self.board.step_core_b(skipped);
+                remaining -= skipped;
+                continue;
             }
             self.board.set_core(bus::Core::B);
-            self.board.step_core_b();
-            let result = cal.step(&mut self.board);
-            if result.is_err() || (fault_vector != 0 && (cal.pc() & !1) == fault_vector) {
-                faulted = true;
+            // Gate loop fusion on a long enough uninterrupted CAL window.
+            // A branch into the guest fault vector must remain observable.
+            if remaining >= 7 && cal.pc().abs_diff(fault_vector) > 512 {
+                let executed = cal.run_cal_block(&mut self.board, remaining);
+                if executed != 0 {
+                    self.board.step_core_b(executed);
+                    remaining -= executed;
+                    continue;
+                }
+            }
+            self.board.step_core_b(1);
+            remaining -= 1;
+            if cal.step(&mut self.board).is_err()
+                || (fault_vector != 0 && (cal.pc() & !1) == fault_vector)
+            {
+                self.board.fault_cal();
+                self.cal_halted = true;
+                self.cal = None;
                 break;
             }
         }
         self.board.set_core(bus::Core::A);
-        if faulted {
-            self.board.fault_cal();
-            self.cal_halted = true;
-        } else if self.board.cal_reset_asserted() {
-            self.cal = None;
-            self.cal_halted = false;
-            self.cal_fault_vector = 0;
-        } else {
-            self.cal = Some(cal);
-        }
         Ok(())
     }
 
