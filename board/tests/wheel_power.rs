@@ -1,7 +1,7 @@
 //! Compare candidate input schedules using the calibrated encoder.
 //! Synthetic GPIO state changes are independent of the sampling clock.
-use echolab::ui::Event;
-use echolab_board::controls::{Controls, Inputs};
+use opendac::ui::Event;
+use opendac_board::controls::{Controls, Inputs};
 
 const DETENTS: u64 = 12;
 

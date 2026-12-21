@@ -1,7 +1,7 @@
 //! Orthographic front elevation. Hardware geometry is in mm relative to the
 //! top left of the extrusion. Desktop controls and hits use logical pixels.
-use echolab::ui::Framebuffer;
 use fontdue::Font;
+use opendac::ui::Framebuffer;
 use tiny_skia::*;
 
 mod chassis;

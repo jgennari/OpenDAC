@@ -1,4 +1,4 @@
-use echolab_board::{
+use opendac_board::{
     fat::{BlockDevice, DirectoryStep, Error, Fat32, FileStep},
     wav::WavReader,
 };
@@ -205,9 +205,9 @@ fn fragmented_library_pages_and_startup() {
     }
     println!(
         "Entry={} DirectoryCursor={} FileCursor={}",
-        size_of::<echolab_board::fat::Entry>(),
-        size_of::<echolab_board::fat::DirectoryCursor>(),
-        size_of::<echolab_board::fat::FileCursor>()
+        size_of::<opendac_board::fat::Entry>(),
+        size_of::<opendac_board::fat::DirectoryCursor>(),
+        size_of::<opendac_board::fat::FileCursor>()
     );
 }
 

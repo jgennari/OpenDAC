@@ -1,4 +1,4 @@
-use echolab::device_protocol::{
+use opendac::device_protocol::{
     REPORT_LEN, USB_MANUFACTURER, USB_PID, USB_PRODUCT, USB_USAGE, USB_USAGE_PAGE, USB_VID,
 };
 

@@ -203,7 +203,7 @@ pub fn cli(args: &[String]) -> i32 {
     }
     let root = root_dir();
     let elf = elf.unwrap_or_else(|| {
-        crate::player::default_elf(echolab::nano_layout::Target::Virtual, &root)
+        crate::player::default_elf(opendac::nano_layout::Target::Virtual, &root)
     });
     let dist = dist.unwrap_or_else(|| root.join("target/dist"));
     if let Err(error) = package(&version, &elf, &dist, &root) {

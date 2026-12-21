@@ -4,5 +4,5 @@ set -eu
 cd "$(dirname "$0")/.."
 for feature in player audio-engine-output-irq; do
     cargo clippy --locked --release --target thumbv7m-none-eabi \
-        -p echolab -p echolab-board --lib --bin player --features "$feature" -- -D warnings
+        -p opendac -p opendac-board --lib --bin player --features "$feature" -- -D warnings
 done

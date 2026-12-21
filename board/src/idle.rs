@@ -1,6 +1,6 @@
 //! Offline idle planning for a service loop. See docs/firmware/idle.md for the wait contract.
 
-use echolab::ui::Ui;
+use opendac::ui::Ui;
 
 use crate::{
     controls::{Controls, Wake},
@@ -101,7 +101,7 @@ mod tests {
         controls::Inputs,
         power::{State, Supply},
     };
-    use echolab::ui::Event;
+    use opendac::ui::Event;
 
     const VERIFIED: WakeSupport = WakeSupport {
         input_edges: true,

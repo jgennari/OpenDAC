@@ -5,7 +5,7 @@ use std::{
     ops::Range,
 };
 
-use echolab_board::{
+use opendac_board::{
     i2s::dma::{BLOCK_FRAMES, Block, Error, Playback, Rate, chain},
     panel_bus::Registers,
 };

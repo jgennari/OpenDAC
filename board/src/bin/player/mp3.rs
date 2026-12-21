@@ -3,11 +3,11 @@
 #[cfg(feature = "audio-engine-output-irq")]
 use super::{FileCursor, Volume};
 #[cfg(feature = "audio-engine-output-irq")]
-use echolab_board::decode_core::{hardware::CompressedPlan, mp3::OutputPolicy};
+use opendac_board::decode_core::{hardware::CompressedPlan, mp3::OutputPolicy};
 #[cfg(feature = "audio-engine-output-irq")]
-use echolab_board::fat::FileStep;
+use opendac_board::fat::FileStep;
 #[cfg(feature = "audio-engine-output-irq")]
-use echolab_board::mp3::{DURATION_PREFIX, audio_start, playback_duration};
+use opendac_board::mp3::{DURATION_PREFIX, audio_start, playback_duration};
 
 #[cfg(feature = "audio-engine-output-irq")]
 pub(super) struct Admission {
@@ -60,7 +60,7 @@ impl Admission {
 #[cfg(not(feature = "audio-engine-output-irq"))]
 use super::{__flac_fat, __flac_frame, CAP, FlacArena, Shared, Volume, ticks};
 #[cfg(not(feature = "audio-engine-output-irq"))]
-use echolab_board::{
+use opendac_board::{
     fat::{FatLinkCache, FileCursor, FileStep},
     mp3::{Decoder, Invalid, Workspace},
 };

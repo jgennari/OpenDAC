@@ -92,9 +92,11 @@ pub fn read_trials(
         if source != "mock" && source != "recorded" {
             return Err(format!("{location}: source must be mock or recorded"));
         }
-        if firmware != "stock" && firmware != "echolab" {
-            return Err(format!("{location}: firmware must be stock or echolab"));
-        }
+        let firmware_key = match firmware {
+            "stock" => "stock",
+            "opendac" | "echolab" => "opendac",
+            _ => return Err(format!("{location}: firmware must be stock or opendac")),
+        };
         if values[SUPPLY] != "battery" || values[STATUS] != "complete" {
             return Err(format!(
                 "{location}: trial must be complete and battery-only"
@@ -133,11 +135,6 @@ pub fn read_trials(
             ));
         }
 
-        let firmware_key: &'static str = if firmware == "stock" {
-            "stock"
-        } else {
-            "echolab"
-        };
         let build_id = values[BUILD_ID].to_string();
         match builds.get(firmware_key) {
             Some(existing) if existing != &build_id => {
@@ -161,15 +158,15 @@ pub fn read_trials(
 
     if pairs.len() as u64 != expected_pairs || pairs.values().any(|trials| trials.len() != 2) {
         return Err(
-            "incomplete campaign: expected one stock and one EchoLab trial per pair".into(),
+            "incomplete campaign: expected one stock and one OpenDAC trial per pair".into(),
         );
     }
     let stock_build = builds.get("stock").expect("complete campaign has stock");
-    let echo_build = builds
-        .get("echolab")
-        .expect("complete campaign has echolab");
-    if stock_build == echo_build {
-        return Err("stock and EchoLab must have distinct build IDs".into());
+    let opendac_build = builds
+        .get("opendac")
+        .expect("complete campaign has opendac");
+    if stock_build == opendac_build {
+        return Err("stock and OpenDAC must have distinct build IDs".into());
     }
 
     let mut runtimes = Vec::new();
@@ -177,8 +174,8 @@ pub fn read_trials(
     for pair in 1..=expected_pairs {
         let trials = pairs.get(&pair).expect("pair completeness checked above");
         let (stock_position, stock_seconds) = trials["stock"];
-        let (echo_position, echo_seconds) = trials["echolab"];
-        if stock_position == echo_position {
+        let (opendac_position, opendac_seconds) = trials["opendac"];
+        if stock_position == opendac_position {
             return Err(format!("pair {pair}: duplicate trial position"));
         }
         if pair % 2 == 0 && previous_stock_position == Some(stock_position) {
@@ -188,7 +185,7 @@ pub fn read_trials(
             ));
         }
         previous_stock_position = Some(stock_position);
-        runtimes.push((stock_seconds, echo_seconds));
+        runtimes.push((stock_seconds, opendac_seconds));
     }
     let source = campaign.expect("complete campaign has rows").remove(0);
     Ok((source, runtimes))
@@ -201,17 +198,17 @@ pub fn summary(source: &str, runtimes: &[(u64, u64)]) -> String {
     } else {
         out.push_str("RECORDED DATA — operator-supplied runtimes\n");
     }
-    out.push_str("Pair  Stock (s)  EchoLab (s)  EchoLab minus stock (s)\n");
+    out.push_str("Pair  Stock (s)  OpenDAC (s)  OpenDAC minus stock (s)\n");
     let mut deltas: Vec<i128> = Vec::new();
-    for (index, (stock, echolab)) in runtimes.iter().enumerate() {
-        let delta = *echolab as i128 - *stock as i128;
+    for (index, (stock, opendac)) in runtimes.iter().enumerate() {
+        let delta = *opendac as i128 - *stock as i128;
         deltas.push(delta);
         let signed = format!("{delta:+}");
         out.push_str(&format!(
             "{:>4}  {:>9}  {:>11}  {:>23}\n",
             index + 1,
             stock,
-            echolab,
+            opendac,
             signed
         ));
     }
@@ -445,7 +442,7 @@ mod tests {
             2,
         );
         check_rejected(&change("supply", "usb", 1), "complete and battery-only", 2);
-        check_rejected(&change("firmware", "other", 1), "stock or echolab", 2);
+        check_rejected(&change("firmware", "other", 1), "stock or opendac", 2);
         for value in ["0", "-1", "1.5", "NaN", "Inf", "1e2"] {
             check_rejected(&change("seconds", value, 1), "invalid pair", 2);
         }

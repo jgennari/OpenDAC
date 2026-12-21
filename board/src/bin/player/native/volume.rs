@@ -1,8 +1,8 @@
 //! Foreground policy for the CS43131 volume registers.
 
 #[cfg(feature = "bench-gain")]
-use echolab_board::codec::gain::BENCH_IRQ_PLAYER_LOUDEST;
-use echolab_board::codec::gain::{IRQ_PLAYER_QUIETEST, irq_player_attenuation};
+use opendac_board::codec::gain::BENCH_IRQ_PLAYER_LOUDEST;
+use opendac_board::codec::gain::{IRQ_PLAYER_QUIETEST, irq_player_attenuation};
 const STEP: u8 = 4; // At most 2 dB louder per update
 const INTERVAL_US: u32 = 20_000;
 
@@ -117,7 +117,7 @@ mod tests {
     #[test]
     #[cfg(feature = "bench-gain")]
     fn bench_curve_adds_25_half_db_steps_after_rounding() {
-        use echolab_board::codec::gain::player_attenuation;
+        use opendac_board::codec::gain::player_attenuation;
 
         let volume = Volume::new();
         assert_eq!(volume.target(0), None);

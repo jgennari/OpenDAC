@@ -1,4 +1,4 @@
-use echolab_board::stream::music::Gain;
+use opendac_board::stream::music::Gain;
 
 pub(super) const PACKET: usize = 196;
 const CAPACITY: usize = 256;

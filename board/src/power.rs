@@ -1,7 +1,7 @@
 //! Offline player policy. All outputs are intentions, never register operations.
 //! See docs/firmware/power.md for the limits of the stock battery and shutdown evidence.
 
-use echolab::ui::{Event, Ui};
+use opendac::ui::{Event, Ui};
 
 /// One observation per service pass. USB presence says nothing about charge status.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

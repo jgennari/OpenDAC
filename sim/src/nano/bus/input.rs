@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use echolab::ui::Event;
+use opendac::ui::Event;
 
 const PLAY: u32 = 1 << 1;
 const SELECT: u32 = 1 << 5;

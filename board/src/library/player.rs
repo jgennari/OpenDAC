@@ -1,4 +1,4 @@
-use echolab::{
+use opendac::{
     metadata::{Album, Index, IndexError, InfoReader, PathId, Tags, Track},
     ui::{Directory, LibraryCommand, LibraryView, MusicCommand, Transport, Ui},
 };
@@ -380,7 +380,7 @@ impl Catalog {
                 }
             });
             match result {
-                Ok(false) | Err(echolab::metadata::InfoError::Source(TagError::Pending)) => {
+                Ok(false) | Err(opendac::metadata::InfoError::Source(TagError::Pending)) => {
                     self.tag = Some(tag);
                 }
                 Ok(true) => {
@@ -391,7 +391,7 @@ impl Catalog {
                         .unwrap_or_default();
                     self.insert(tag.source, tag.file, tags);
                 }
-                Err(echolab::metadata::InfoError::Source(TagError::Fat(
+                Err(opendac::metadata::InfoError::Source(TagError::Fat(
                     error @ fat::Error::Device(_),
                 ))) => return Err(error),
                 Err(_) => {
@@ -693,7 +693,7 @@ struct Gain {
 
 impl Gain {
     const SCALE: i32 = 32_768;
-    const RAMP: i32 = echolab::SAMPLE_RATE as i32 / 100;
+    const RAMP: i32 = opendac::SAMPLE_RATE as i32 / 100;
     const SILENT: Self = Self {
         current: 0,
         target: 0,
@@ -915,9 +915,9 @@ impl Player {
         &mut self,
         volume: Option<&mut OwnedFat32<D>>,
         ui: &mut Ui,
-        event: echolab::ui::Event,
+        event: opendac::ui::Event,
     ) -> Result<Service, Error<D::Error>> {
-        use echolab::ui::Event;
+        use opendac::ui::Event;
         let browsing = !ui.asleep() && !ui.music_now_playing();
         let index = ui.music_index();
         ui.input(event);

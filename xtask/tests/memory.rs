@@ -1,6 +1,6 @@
 //! Regression tests for the player memory checker.
 
-use echolab_xtask::memory::*;
+use opendac_xtask::memory::*;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -168,12 +168,12 @@ fn high_page_must_end_at_rx_end() {
 
 #[test]
 fn non_elf_exits_with_failure() {
-    let root = std::env::temp_dir().join(format!("echolab-xtask-memory-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("opendac-xtask-memory-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     let invalid = root.join("invalid.elf");
     fs::write(&invalid, b"not an ELF").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_echolab-xtask"))
+    let output = Command::new(env!("CARGO_BIN_EXE_opendac-xtask"))
         .arg("verify-memory")
         .arg(&invalid)
         .output()
@@ -186,11 +186,11 @@ fn non_elf_exits_with_failure() {
 
 #[test]
 fn optional_linked_elfs_qualify() {
-    let root = echolab_xtask::util::root_dir();
+    let root = opendac_xtask::util::root_dir();
     let elf = std::env::var("PLAYER_MEMORY_TEST_ELF")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|_| {
-            echolab_xtask::player::default_elf(echolab::nano_layout::Target::Virtual, &root)
+            opendac_xtask::player::default_elf(opendac::nano_layout::Target::Virtual, &root)
         });
     let profile =
         std::env::var("PLAYER_MEMORY_TEST_PROFILE").unwrap_or_else(|_| "virtual".to_string());
@@ -206,7 +206,7 @@ fn optional_linked_elfs_qualify() {
         assert!(report.contains("Hardware pending"));
     }
     let hardware =
-        echolab_xtask::player::default_elf(echolab::nano_layout::Target::Hardware, &root);
+        opendac_xtask::player::default_elf(opendac::nano_layout::Target::Hardware, &root);
     if hardware.is_file() {
         let raw = fs::read(&hardware).unwrap();
         let report = qualify(&raw, "hardware").unwrap().join("\n");

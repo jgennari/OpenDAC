@@ -1,5 +1,5 @@
 //! Playback order survives changes to the visible folder or catalog view.
-use echolab_board::library::{Folders, PAGE_ENTRIES};
+use opendac_board::library::{Folders, PAGE_ENTRIES};
 
 #[derive(Clone, Copy)]
 struct FolderTrack {
@@ -60,7 +60,7 @@ impl Queue {
         }
     }
 
-    pub fn restore(&self, player: &mut Folders, ui: &mut echolab::ui::Ui, i: usize) {
+    pub fn restore(&self, player: &mut Folders, ui: &mut opendac::ui::Ui, i: usize) {
         if self.catalog {
             player.restore_catalog(ui, self.slots[i]);
         } else {

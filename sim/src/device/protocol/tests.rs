@@ -1,5 +1,5 @@
 use super::*;
-use echolab::device_protocol::{FLAG_OLED_HEALTHY, PAGE_COUNT, serve};
+use opendac::device_protocol::{FLAG_OLED_HEALTHY, PAGE_COUNT, serve};
 use std::cell::{Cell, RefCell};
 
 struct Fake {
@@ -26,7 +26,7 @@ impl Default for Fake {
         Self {
             frame: Framebuffer::hello(),
             revision: Cell::new(42),
-            response: Cell::new([0; echolab::device_protocol::REPORT_LEN]),
+            response: Cell::new([0; opendac::device_protocol::REPORT_LEN]),
             fixed_response: None,
             dma_responses: None,
             stale: Cell::new(None),

@@ -1,5 +1,5 @@
 const status = document.querySelector("#startup-status");
-const canvas = document.querySelector("#echolab");
+const canvas = document.querySelector("#opendac");
 const controls = new Set([
   "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", "NumpadEnter",
   "Space", "Escape", "Backspace", "BracketLeft", "BracketRight", "KeyR",
@@ -239,7 +239,7 @@ function configureFirmware(wasm) {
 }
 
 try {
-  const wasm = await import("./pkg/echolab_sim.js");
+  const wasm = await import("./pkg/opendac_sim.js");
   await wasm.default();
   status.textContent = "";
   configureFirmware(wasm);

@@ -106,7 +106,7 @@ fn prepare_receiver() -> Result<(), u8> {
 }
 
 fn configure() -> Result<(), u8> {
-    for &(reg, value) in echolab_board::codec::FORMAT {
+    for &(reg, value) in opendac_board::codec::FORMAT {
         checked(reg, value, 23)?;
     }
     checked(0x01000b, 2, 23)?;

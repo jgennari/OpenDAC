@@ -4,10 +4,10 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
-use echolab_xtask::util::unique_temp_dir;
+use opendac_xtask::util::unique_temp_dir;
 
 fn run(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_echolab-xtask"))
+    Command::new(env!("CARGO_BIN_EXE_opendac-xtask"))
         .arg("verify-loader")
         .args(args)
         .output()

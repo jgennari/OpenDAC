@@ -4,7 +4,7 @@ use crate::oled::{Brightness, StockProfile, Transport};
 use crate::registers::{
     GPIO_EXT_PORT_OFFSET, GPIO_SWPORT_DDR_OFFSET, GPIO_SWPORT_DR_OFFSET, GPIO0_BASE,
 };
-use echolab::ui::Framebuffer;
+use opendac::ui::Framebuffer;
 
 /// Ordered 32-bit register accesses. The caller must exclude competing GPIO0 writers.
 pub trait Registers {

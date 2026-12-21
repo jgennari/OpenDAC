@@ -2,7 +2,7 @@
 //!
 //! No pin, reset, power or timing setup. There is no default panel profile.
 
-use echolab::ui::Framebuffer;
+use opendac::ui::Framebuffer;
 
 /// Seven-bit address. The stock writer puts 0x78 on the wire for writes.
 pub const ADDRESS: u8 = 0x3c;
@@ -101,7 +101,7 @@ mod tests {
     extern crate std;
 
     use super::*;
-    use echolab::ui::Ui;
+    use opendac::ui::Ui;
     use std::vec::Vec;
 
     #[derive(Default)]

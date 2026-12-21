@@ -87,4 +87,4 @@ fi
 
 [ ! -L "$root/target" ] || fail "expected a local target directory"
 cd "$root"
-exec cargo run --offline --locked --quiet -p echolab-xtask -- "$@"
+exec cargo run --offline --locked --quiet -p opendac-xtask -- "$@"

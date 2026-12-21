@@ -1,5 +1,5 @@
 //! One simulated CS43131 across gain staging, isolated HP startup and shutdown.
-use echolab_board::codec::{
+use opendac_board::codec::{
     ADDRESS, gain,
     shutdown::{Io, Shutdown, State},
     startup,

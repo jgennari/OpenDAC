@@ -77,7 +77,7 @@ case "$host_arch" in
 esac
 
 xtask() {
-    cargo run --offline --locked --quiet --target-dir "$root/target" -p echolab-xtask -- "$@"
+    cargo run --offline --locked --quiet --target-dir "$root/target" -p opendac-xtask -- "$@"
 }
 
 commit=$(git rev-parse HEAD)
@@ -245,19 +245,19 @@ build_player_elf() {
 }
 
 verify_player() {
-    cargo test --offline --locked -p echolab-board --features audio-engine-output-irq \
+    cargo test --offline --locked -p opendac-board --features audio-engine-output-irq \
         --test flac_decode --test mp3_decode --test usb_personalities
-    cargo test --offline --locked -p echolab-board --lib --features audio-engine-output-irq sd::
+    cargo test --offline --locked -p opendac-board --lib --features audio-engine-output-irq sd::
     xtask verify-memory "$player_elf"
     xtask keep-firmware virtual "$player_elf"
 
     export NANO_RX="$player_elf"
-    cargo test --offline --locked --release -p echolab-sim \
+    cargo test --offline --locked --release -p opendac-sim \
         --test dual_core --test audible --test nano --test nano_endurance --test lifecycle -- \
         --ignored
-    cargo test --offline --locked --release -p echolab-sim --lib \
+    cargo test --offline --locked --release -p opendac-sim --lib \
         nano::dual_tests::linked_core_b_serves_requests_and_publishes_pcm -- --ignored --exact
-    cargo test --offline --locked --release -p echolab-sim --test nano_sustained \
+    cargo test --offline --locked --release -p opendac-sim --test nano_sustained \
         sustained_flac -- --ignored --exact --nocapture
 }
 
@@ -319,11 +319,11 @@ build_simulator() {
             rm -rf "$unpack"
             ;;
         Linux)
-            cp "$root/target/release/echolab-sim" "$staging/OpenDAC"
+            cp "$root/target/release/opendac-sim" "$staging/OpenDAC"
             chmod +x "$staging/OpenDAC"
             ;;
         Windows)
-            cp "$root/target/release/echolab-sim.exe" "$staging/OpenDAC.exe"
+            cp "$root/target/release/opendac-sim.exe" "$staging/OpenDAC.exe"
             ;;
     esac
 }
@@ -331,7 +331,7 @@ build_simulator() {
 verify_hardware_clippy() {
     CARGO_TARGET_DIR="$root/target/player/hardware" \
         cargo clippy --offline --locked --release --target thumbv7m-none-eabi \
-        -p echolab-board --bin player --features audio-engine-output-irq -- -D warnings
+        -p opendac-board --bin player --features audio-engine-output-irq -- -D warnings
 }
 
 verify_hardware_memory() {
@@ -344,7 +344,7 @@ verify_hardware_candidate() {
 
 linked_hardware_test() {
     local test=$1 filter=$2
-    NANO_RX="$hardware_elf" cargo test --offline --locked --release -p echolab-sim \
+    NANO_RX="$hardware_elf" cargo test --offline --locked --release -p opendac-sim \
         --test "$test" "$filter" -- --ignored --exact
 }
 
@@ -437,13 +437,13 @@ prepare_rollback() {
 verify_host_and_web() {
     run_check web-browser ./scripts/web-smoke.sh "$staging/web"
     run_check web-rollback-fixture prepare_rollback
-    run_check simulator-clippy cargo clippy --offline --locked -p echolab-sim --all-targets -- -D warnings
-    run_check simulator-tests cargo test --offline --locked --release -p echolab-sim
+    run_check simulator-clippy cargo clippy --offline --locked -p opendac-sim --all-targets -- -D warnings
+    run_check simulator-tests cargo test --offline --locked --release -p opendac-sim
 }
 
 verify_native_realtime() {
-    NANO_RX="$staging/firmware/player.bin" cargo test --offline --locked --release -p echolab-sim \
-        --bin echolab-sim tests::native_running_audio_realtime -- --ignored --exact --nocapture
+    NANO_RX="$staging/firmware/player.bin" cargo test --offline --locked --release -p opendac-sim \
+        --bin opendac-sim tests::native_running_audio_realtime -- --ignored --exact --nocapture
 }
 
 verify_nano_smoke() {

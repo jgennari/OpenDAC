@@ -1,4 +1,4 @@
-use echolab::device_protocol::{FRAME_LEN, PAGE_LEN, Reply};
+use opendac::device_protocol::{FRAME_LEN, PAGE_LEN, Reply};
 use std::time::Duration;
 
 pub(super) const POLL_INTERVAL: Duration = Duration::from_millis(33);
@@ -11,7 +11,7 @@ pub(super) const REPLY_DELAY: Duration = Duration::from_millis(2);
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn device_status(flags: u8) -> &'static str {
-    use echolab::device_protocol::{FLAG_AUDIO_AVAILABLE, FLAG_OLED_HEALTHY};
+    use opendac::device_protocol::{FLAG_AUDIO_AVAILABLE, FLAG_OLED_HEALTHY};
     match (
         flags & FLAG_OLED_HEALTHY != 0,
         flags & FLAG_AUDIO_AVAILABLE != 0,

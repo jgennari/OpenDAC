@@ -142,7 +142,7 @@ function observeErrors(page, errors) {
 async function smoke(page, url, errors) {
     await page.addInitScript(observeBrowser);
     await page.goto(url, { waitUntil: 'load' });
-    const canvas = page.locator('canvas#echolab');
+    const canvas = page.locator('canvas#opendac');
     await canvas.waitFor();
     await waitFor('WebAssembly instantiation',
         () => page.evaluate(() => globalThis.openDacWasmInstances), errors);
@@ -150,7 +150,7 @@ async function smoke(page, url, errors) {
     const release = await page.evaluate(() => document.querySelector('meta[name="opendac-firmware"]')?.content);
     const startup = await page.evaluate(() => ({
         scroll: window.scrollY,
-        focused: document.activeElement === document.querySelector('#echolab'),
+        focused: document.activeElement === document.querySelector('#opendac'),
         headerVisible: document.querySelector('.site-header').getBoundingClientRect().top >= 0,
         firmwareOpen: document.querySelector('#firmware-panel').open,
     }));

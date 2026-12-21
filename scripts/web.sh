@@ -14,10 +14,10 @@ else
     fi
 fi
 
-CARGO_TARGET_DIR="$PWD/target" cargo build --locked --release -p echolab-sim --target wasm32-unknown-unknown
+CARGO_TARGET_DIR="$PWD/target" cargo build --locked --release -p opendac-sim --target wasm32-unknown-unknown
 mkdir -p target/web/pkg
-"$bindgen" --target web --no-typescript --out-dir target/web/pkg --out-name echolab_sim \
-    target/wasm32-unknown-unknown/release/echolab-sim.wasm
+"$bindgen" --target web --no-typescript --out-dir target/web/pkg --out-name opendac_sim \
+    target/wasm32-unknown-unknown/release/opendac-sim.wasm
 cp sim/web/index.html sim/web/app.js sim/web/nano-worker.js sim/web/style.css target/web/
 cp THIRD_PARTY_NOTICES.md target/web/THIRD_PARTY_NOTICES.txt
 cp sim/web/fonts/LICENSE target/web/LIBERATION-FONTS-LICENSE.txt

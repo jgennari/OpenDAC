@@ -49,12 +49,12 @@ mod test_ui;
 
 #[cfg(test)]
 mod tests {
-    use echolab::ui::{Framebuffer, Ui};
+    use opendac::ui::{Framebuffer, Ui};
 
     /// Offline comparison fixture over one 1 kHz cycle and the rendered OLED.
     fn marker_for(frame: &Framebuffer) -> u32 {
         let mut samples = [0; 48];
-        echolab::Tone::new(1000).unwrap().render(&mut samples);
+        opendac::Tone::new(1000).unwrap().render(&mut samples);
         samples
             .iter()
             .flat_map(|sample| sample.to_le_bytes())
@@ -66,7 +66,7 @@ mod tests {
 
     #[test]
     fn marker_includes_home_pixels() {
-        assert_eq!(echolab::SAMPLE_RATE, 48_000);
+        assert_eq!(opendac::SAMPLE_RATE, 48_000);
         let mut frame = Framebuffer::default();
         let blank = marker_for(&frame);
         // Fixed PCM fixture followed by 4096 dark pixels, independent of UI design.

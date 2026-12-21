@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use echolab::device_protocol::{self, Command, Reply, Report, diagnostic::Diagnostics};
+use opendac::device_protocol::{self, Command, Reply, Report, diagnostic::Diagnostics};
 
 const USB_BASE: u32 = 0x6008_0000;
 const PAGE: u32 = 0x1000;

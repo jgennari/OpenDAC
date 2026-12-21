@@ -2,8 +2,8 @@
 //! See docs/cleanup-research.md for the run command and measurement limits.
 
 fn main() {
-    use echolab::SAMPLE_RATE;
-    use echolab_board::{
+    use opendac::SAMPLE_RATE;
+    use opendac_board::{
         audio::Frame,
         wav::{ReadAt, WavReader},
     };
@@ -29,7 +29,7 @@ fn main() {
         .nth(1)
         .expect("usage: decoder_benchmark <48 kHz stereo PCM16 WAV>");
     let input = std::fs::read(path).unwrap();
-    let info = echolab::metadata::read_wave_info(input.len() as u64, |offset, dst| {
+    let info = opendac::metadata::read_wave_info(input.len() as u64, |offset, dst| {
         Slice(&input).read_at(offset, dst)
     })
     .unwrap();

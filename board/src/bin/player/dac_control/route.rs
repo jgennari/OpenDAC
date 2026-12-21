@@ -1,7 +1,7 @@
 //! Muted PCM on I²S1A during the codec status read.
 #![cfg(target_os = "none")]
 
-use echolab_board::registers::{GPIO_SWPORT_DDR_OFFSET, GPIO1_BASE};
+use opendac_board::registers::{GPIO_SWPORT_DDR_OFFSET, GPIO1_BASE};
 
 const CRU: usize = 0x4018_0000;
 const CLKSEL3: usize = CRU + 0x20;

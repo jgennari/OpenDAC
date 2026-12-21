@@ -1,6 +1,6 @@
 # Nano player layout and profiles
 
-The `echolab::nano_layout` module defines the two current player layouts.
+The `opendac::nano_layout` module defines the two current player layouts.
 The board build passes its selected layout to the linker, and the firmware
 derives the startup proof address from the final RX page. The offline verifier
 checks the actual load segment, symbols, sections and proof bytes. The browser
@@ -14,14 +14,14 @@ gets the public RX capacity from its generated WASM bindings.
 
 Build the virtual variant with `./scripts/player.sh virtual build` or the
 hardware variant with `./scripts/player.sh hardware build --elf-only`. For offline verification, pass `--profile virtual` or `--profile hardware` to
-`cargo run --offline --locked -p echolab-xtask -- verify-memory ELF` and
+`cargo run --offline --locked -p opendac-xtask -- verify-memory ELF` and
 `nano verify SLOT ELF`. New candidates written by `nano pack` use the
-permanent `EchoLab virtual` or `EchoLab hardware` slot label.
+permanent `OpenDAC virtual` or `OpenDAC hardware` slot label.
 
-Saved slots and ELFs remain readable. The two current profiles recognize the
-immediately preceding slot labels when the sizes match. Use the saved profile
-name explicitly for a retired image, including diagnostic slots and the
-earlier hardware capacity. Those names and their original capacities live in
+The two current profiles accept the older EchoLab labels and earlier profile
+labels when the sizes match. Use the saved profile name explicitly for a
+retired image, including diagnostic slots and the earlier hardware capacity.
+Those names and their original capacities live in
 `src/nano_layout/compatibility.rs`. Recovery inputs still use the stock slot
 format described in [recovery](recovery.md).
 

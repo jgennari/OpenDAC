@@ -1,5 +1,5 @@
 [package]
-name = "echolab"
+name = "opendac"
 version = "0.1.0"
 edition = "2024"
 
@@ -12,5 +12,5 @@ default-members = [".", "sim"]
 
 # Keep the Cortex-M3 player renderer compact.
 # The desktop decoder and platform audio backend keep normal release settings.
-[profile.release.package.echolab]
+[profile.release.package.opendac]
 opt-level = "s"

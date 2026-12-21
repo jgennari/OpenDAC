@@ -1,7 +1,7 @@
 //! Offline endurance checks for the linked Nano player. All inputs and outputs are virtual.
-//! Run with `cargo test --offline --locked --release -p echolab-sim --test nano_endurance -- --ignored --nocapture`.
-use echolab::ui::{Directory, Event, Framebuffer, MusicFormat, Ui};
-use echolab_sim::nano::Nano;
+//! Run with `cargo test --offline --locked --release -p opendac-sim --test nano_endurance -- --ignored --nocapture`.
+use opendac::ui::{Directory, Event, Framebuffer, MusicFormat, Ui};
+use opendac_sim::nano::Nano;
 use std::path::{Path, PathBuf};
 
 const STEP: u32 = 1_000_000;
@@ -28,7 +28,7 @@ fn read(path: &str) -> Vec<u8> {
 }
 
 fn player_image() -> Vec<u8> {
-    let path = echolab_xtask::player::test_image();
+    let path = opendac_xtask::player::test_image();
     std::fs::read(root().join(&path))
         .unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
 }
@@ -159,7 +159,7 @@ fn screens() -> Screens {
         frame
     });
     ui.input(Event::Play);
-    ui.music_status(echolab::ui::Transport::Failed);
+    ui.music_status(opendac::ui::Transport::Failed);
     let failed = render(&ui, "");
     Screens {
         album,

@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 fn player(args: &[&str], target_dir: Option<&str>) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_echolab-xtask"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_opendac-xtask"));
     command
         .arg("player")
         .args(args)
@@ -23,9 +23,9 @@ fn assert_path(output: Output, expected: &Path) {
 
 #[test]
 fn paths_use_the_same_defaults_as_rust_consumers() {
-    use echolab::nano_layout::Target;
-    use echolab_xtask::player::default_elf;
-    let root = echolab_xtask::util::root_dir();
+    use opendac::nano_layout::Target;
+    use opendac_xtask::player::default_elf;
+    let root = opendac_xtask::util::root_dir();
     for target in [Target::Virtual, Target::Hardware] {
         let name = target.profile();
         let expected = default_elf(target, &root);
@@ -36,7 +36,7 @@ fn paths_use_the_same_defaults_as_rust_consumers() {
 
 #[test]
 fn bench_gain_does_not_share_the_standard_linked_elf() {
-    let target = echolab_xtask::util::root_dir().join("target/override directory");
+    let target = opendac_xtask::util::root_dir().join("target/override directory");
     let suffix = Path::new("thumbv7m-none-eabi")
         .join("release")
         .join("player");

@@ -1,4 +1,4 @@
-use echolab_sim::nano::{CodecEvent, Nano};
+use opendac_sim::nano::{CodecEvent, Nano};
 
 pub const PINNED_FRAMES: u32 = 8_193;
 pub const PINNED_FLAC: &[u8] = include_bytes!("../../src/nano/testdata/replay-96000-24.flac");

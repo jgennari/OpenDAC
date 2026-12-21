@@ -52,24 +52,24 @@ jobs:
           cargo fetch --locked --target x86_64-unknown-linux-gnu
       - name: Lint and test shared Rust and board models
         env:
-          ECHOLAB_TEST_MP3_FFMPEG: ffmpeg
+          OPENDAC_TEST_MP3_FFMPEG: ffmpeg
         run: |
-          cargo clippy --offline --locked -p echolab -p echolab-board --all-targets -- -D warnings
-          cargo clippy --offline --locked -p echolab-board --all-targets --features audio-engine-output-irq -- -D warnings
-          cargo test --offline --locked -p echolab -p echolab-board
-          cargo test --offline --locked -p echolab-board --example codec_trace
-          cargo test --offline --locked -p echolab-board --features audio-engine-output-irq
-          cargo test --offline --locked -p echolab-board --features player \
+          cargo clippy --offline --locked -p opendac -p opendac-board --all-targets -- -D warnings
+          cargo clippy --offline --locked -p opendac-board --all-targets --features audio-engine-output-irq -- -D warnings
+          cargo test --offline --locked -p opendac -p opendac-board
+          cargo test --offline --locked -p opendac-board --example codec_trace
+          cargo test --offline --locked -p opendac-board --features audio-engine-output-irq
+          cargo test --offline --locked -p opendac-board --features player \
             --test flac_decode --test mp3_decode --test usb_personalities
-          cargo test --offline --locked -p echolab-board --lib --features player sd::
+          cargo test --offline --locked -p opendac-board --lib --features player sd::
       - name: Test recovery, packaging, and bench tooling
         run: |
-          cargo test --offline --locked -p echolab-xtask
+          cargo test --offline --locked -p opendac-xtask
           ./scripts/dac-size.sh
 
   virtual-firmware:
     env:
-      ECHOLAB_VIRTUAL_NANO_IRQ: '1'
+      OPENDAC_VIRTUAL_NANO_IRQ: '1'
       AR_thumbv7m_none_eabi: llvm-ar
     needs: fast-lint
     runs-on: ubuntu-24.04
@@ -87,16 +87,16 @@ jobs:
       - name: Lint the Virtual Nano player
         run: |
           cargo clippy --offline --locked --release --target thumbv7m-none-eabi \
-            -p echolab-board --bin player --features audio-engine-output-irq -- -D warnings
-      - name: Build the 152 KiB IRQ player for Virtual Nano
+            -p opendac-board --bin player --features audio-engine-output-irq -- -D warnings
+      - name: Build the IRQ player for Virtual Nano
         run: |
           ./scripts/player.sh virtual build
           elf=$(./scripts/player.sh virtual path)
           echo "VIRTUAL_ELF=$elf" >> "$GITHUB_ENV"
       - name: Qualify and package the linked Virtual Nano player
         run: |
-          cargo run --offline --locked --quiet -p echolab-xtask -- verify-memory "$VIRTUAL_ELF"
-          cargo run --offline --locked --quiet -p echolab-xtask -- package-player "$VERSION" \
+          cargo run --offline --locked --quiet -p opendac-xtask -- verify-memory "$VIRTUAL_ELF"
+          cargo run --offline --locked --quiet -p opendac-xtask -- package-player "$VERSION" \
             --elf "$VIRTUAL_ELF" --dist target/ci-player
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -139,14 +139,14 @@ jobs:
       - name: Verify the linked Virtual Nano image
         env:
           PLAYER_MEMORY_TEST_ELF: ${{ env.VIRTUAL_ELF }}
-        run: cargo test --offline --locked -p echolab-xtask
+        run: cargo test --offline --locked -p opendac-xtask
       - name: Replay Virtual Nano playback, shutdown, and USB modes
         env:
           NANO_RX: ${{ env.VIRTUAL_ELF }}
         run: |
-          cargo test --offline --locked --release -p echolab-sim \
+          cargo test --offline --locked --release -p opendac-sim \
             --test dual_core --test audible --test lifecycle -- --ignored
-          cargo test --offline --locked --release -p echolab-sim --lib \
+          cargo test --offline --locked --release -p opendac-sim --lib \
             nano::dual_tests::linked_core_b_serves_requests_and_publishes_pcm -- --ignored --exact
 
   virtual-endurance:
@@ -176,9 +176,9 @@ jobs:
         env:
           NANO_RX: ${{ env.VIRTUAL_ELF }}
         run: |
-          cargo test --offline --locked --release -p echolab-sim \
+          cargo test --offline --locked --release -p opendac-sim \
             --test nano --test nano_endurance -- --ignored
-          cargo test --offline --locked --release -p echolab-sim --test nano_sustained \
+          cargo test --offline --locked --release -p opendac-sim --test nano_sustained \
             sustained_flac -- --ignored --exact --nocapture
 
   hardware-player:
@@ -200,8 +200,8 @@ jobs:
       - name: Lint the hardware-only player code
         run: |
           cargo clippy --offline --locked --release --target thumbv7m-none-eabi \
-            -p echolab-board --bin player --features audio-engine-output-irq -- -D warnings
-      - name: Build the 192 KiB codec-output IRQ player
+            -p opendac-board --bin player --features audio-engine-output-irq -- -D warnings
+      - name: Build the codec-output IRQ player for Nano hardware
         run: |
           ./scripts/player.sh hardware build --elf-only
           elf=$(./scripts/player.sh hardware path)
@@ -211,13 +211,13 @@ jobs:
           PLAYER_MEMORY_TEST_ELF: ${{ env.HARDWARE_ELF }}
           PLAYER_MEMORY_TEST_PROFILE: hardware
         run: |
-          cargo test --offline --locked -p echolab-xtask
-          cargo run --offline --locked --quiet -p echolab-xtask -- verify-memory "$PLAYER_MEMORY_TEST_ELF" --profile "$PLAYER_MEMORY_TEST_PROFILE"
+          cargo test --offline --locked -p opendac-xtask
+          cargo run --offline --locked --quiet -p opendac-xtask -- verify-memory "$PLAYER_MEMORY_TEST_ELF" --profile "$PLAYER_MEMORY_TEST_PROFILE"
       - name: Replay hardware output and codec IRQ scenarios
         env:
           NANO_RX: ${{ env.HARDWARE_ELF }}
         run: |
-          cargo test --offline --locked --release -p echolab-sim \
+          cargo test --offline --locked --release -p opendac-sim \
             --test audible --test dual_core -- --ignored
 
   simulator:
@@ -256,26 +256,26 @@ jobs:
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
           cargo fetch --locked --target host-tuple
       - name: Lint emulator
-        run: cargo clippy --locked -p echolab-sim --all-targets -- -D warnings
+        run: cargo clippy --locked -p opendac-sim --all-targets -- -D warnings
       - name: Verify and extract the release player
         shell: bash
         run: |
           commit="$(git rev-parse HEAD)"
-          cargo run --offline --locked --quiet -p echolab-xtask -- verify-player "$VERSION" "$commit" \
+          cargo run --offline --locked --quiet -p opendac-xtask -- verify-player "$VERSION" "$commit" \
             --dist target/ci-player --output target/ci-player/player.bin
       - name: Test emulator
-        run: cargo test --offline --locked --release -p echolab-sim
+        run: cargo test --offline --locked --release -p opendac-sim
       - name: Verify real-time Virtual Nano audio through the native callback
         env:
           NANO_RX: ${{ github.workspace }}/target/ci-player/player.bin
         run: >
-          cargo test --offline --locked --release -p echolab-sim --bin echolab-sim
+          cargo test --offline --locked --release -p opendac-sim --bin opendac-sim
           tests::native_running_audio_realtime -- --ignored --exact --nocapture
       - name: Boot and navigate using the packaged Virtual Nano RX
-        run: cargo run --offline --locked --release -p echolab-sim -- --oled target/ci-player/player.bin target/ci-player/desktop.png select
+        run: cargo run --offline --locked --release -p opendac-sim -- --oled target/ci-player/player.bin target/ci-player/desktop.png select
       - name: Smoke-test and package emulator
         shell: bash
-        run: cargo run --offline --locked --quiet -p echolab-xtask -- package-simulator "$VERSION" --dist target/ci-simulator
+        run: cargo run --offline --locked --quiet -p opendac-xtask -- package-simulator "$VERSION" --dist target/ci-simulator
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: opendac-simulator-${{ matrix.platform }}-${{ inputs.version || 'v0.0.0' }}
@@ -303,7 +303,7 @@ jobs:
           cargo fetch --locked
       - name: Build the static emulator
         run: |
-          cargo run --offline --locked --quiet -p echolab-xtask -- third-party-notices --check
+          cargo run --offline --locked --quiet -p opendac-xtask -- third-party-notices --check
           RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=$HOME=/build --remap-path-prefix=$GITHUB_WORKSPACE=/build/source" ./scripts/web.sh
           cmp sim/web/fonts/LICENSE target/web/LIBERATION-FONTS-LICENSE.txt
       - name: Smoke-test the emulator without bundled firmware
@@ -363,7 +363,7 @@ jobs:
         run: |
           set -euo pipefail
           commit="$(git rev-parse HEAD)"
-          cargo run --offline --locked --quiet -p echolab-xtask -- stage-release "$VERSION" "$commit" \
+          cargo run --offline --locked --quiet -p opendac-xtask -- stage-release "$VERSION" "$commit" \
             --dist target/ci-player --public target/opendac-release
           ./scripts/web-smoke.sh target/opendac-release
           ./scripts/nano-smoke.sh target/opendac-release --release "$VERSION"

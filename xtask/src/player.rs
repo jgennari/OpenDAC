@@ -3,7 +3,7 @@
 use crate::nano::{self, SLOT};
 use crate::package_hardware::{self, ARTIFACT_NAME};
 use crate::util::{read_bounded, root_dir};
-use echolab::nano_layout::Target;
+use opendac::nano_layout::Target;
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -92,19 +92,19 @@ impl Recipe {
         };
         let board_opt = match self.target {
             Target::Virtual => {
-                command.env("ECHOLAB_VIRTUAL_NANO_IRQ", "1");
+                command.env("OPENDAC_VIRTUAL_NANO_IRQ", "1");
                 let mut flags = env::var_os("RUSTFLAGS").unwrap_or_default();
                 if !flags.is_empty() {
                     flags.push(" ");
                 }
                 flags.push(RUSTFLAGS);
                 command.env("RUSTFLAGS", flags);
-                "profile.release.package.echolab-board.opt-level=\"z\""
+                "profile.release.package.opendac-board.opt-level=\"z\""
             }
             Target::Hardware => {
-                command.env_remove("ECHOLAB_VIRTUAL_NANO_IRQ");
+                command.env_remove("OPENDAC_VIRTUAL_NANO_IRQ");
                 command.env("RUSTFLAGS", RUSTFLAGS);
-                "profile.release.package.echolab-board.opt-level=3"
+                "profile.release.package.opendac-board.opt-level=3"
             }
         };
         command
@@ -117,7 +117,7 @@ impl Recipe {
                 "--locked",
                 "--release",
                 "-p",
-                "echolab-board",
+                "opendac-board",
                 "--bin",
                 BIN,
                 "--features",
@@ -125,7 +125,7 @@ impl Recipe {
                 "--target",
                 TARGET,
                 "--config",
-                "profile.release.package.echolab.opt-level=\"z\"",
+                "profile.release.package.opendac.opt-level=\"z\"",
                 "--config",
                 board_opt,
                 "--",
@@ -213,7 +213,7 @@ impl Recipe {
                     "--offline",
                     "--locked",
                     "-p",
-                    "echolab-board",
+                    "opendac-board",
                     "--features",
                     FEATURES,
                 ])
@@ -261,11 +261,11 @@ impl Recipe {
                     "--locked",
                     "--release",
                     "-p",
-                    "echolab-sim",
+                    "opendac-sim",
                 ])
                 .args(args))?;
         }
-        if env::var_os("ECHOLAB_REFRESH_SIM").as_deref() != Some("0".as_ref()) {
+        if env::var_os("OPENDAC_REFRESH_SIM").as_deref() != Some("0".as_ref()) {
             run(Command::new("sh")
                 .current_dir(&self.root)
                 .arg("./scripts/refresh-native-sim.sh"))?;

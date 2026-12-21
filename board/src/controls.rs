@@ -1,6 +1,6 @@
 //! Offline Echo Nano controls. See docs/firmware/controls.md for wiring evidence and assumptions.
 
-use echolab::ui::Event;
+use opendac::ui::Event;
 
 const DEBOUNCE_US: u64 = 10_000;
 const HOLD_US: u64 = 550_000;
@@ -182,7 +182,7 @@ impl Controls {
 mod tests {
     use super::*;
     use Event::*;
-    use echolab::ui::Ui;
+    use opendac::ui::Ui;
 
     const UP: Inputs = Inputs {
         a: false,

@@ -3,8 +3,8 @@
 
 use super::{Dma, RESERVE_FRAMES, Reserve, ring::Ring};
 #[cfg(target_arch = "arm")]
-use echolab_board::i2s::dma::Error;
-use echolab_board::{
+use opendac_board::i2s::dma::Error;
+use opendac_board::{
     decode_core::{Client, PCM_FRAMES},
     i2s::dma::{BLOCK_FRAMES, Progress, State},
     native_pipeline::Staging,
@@ -25,7 +25,7 @@ enum Transport {
 pub(super) struct Render {
     dma: Transport,
     #[cfg(target_arch = "arm")]
-    irq_snapshot: echolab_board::i2s::dma::chain::rolling::Snapshot,
+    irq_snapshot: opendac_board::i2s::dma::chain::rolling::Snapshot,
     staged: &'static mut Staging,
     filled: usize,
     reserve: Ring<'static, RESERVE_FRAMES>,
@@ -106,7 +106,7 @@ impl Render {
     pub(super) fn underflows(&self) -> u32 {
         #[cfg(target_arch = "arm")]
         if matches!(self.dma, Transport::Irq(_)) {
-            use echolab_board::i2s::dma::chain::rolling::Fault;
+            use opendac_board::i2s::dma::chain::rolling::Fault;
             return u32::from(
                 self.error == Fault::Starved as u32 || self.error == Error::Underrun as u32 + 1,
             );

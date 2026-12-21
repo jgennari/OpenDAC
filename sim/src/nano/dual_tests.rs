@@ -618,7 +618,7 @@ fn linked_core_b_serves_requests_and_publishes_pcm() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap();
-    let path = echolab_xtask::player::test_image();
+    let path = opendac_xtask::player::test_image();
     let elf =
         std::fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
     let file = std::fs::read(root.join("board/tests/fixtures/pulse.flac")).unwrap();
@@ -633,13 +633,13 @@ fn linked_core_b_serves_requests_and_publishes_pcm() {
         nano.drain();
     }
     for _ in 0..3 {
-        nano.input(echolab::ui::Event::Select);
+        nano.input(opendac::ui::Event::Select);
         for _ in 0..5 {
             nano.run(1_000_000).unwrap();
             nano.drain();
         }
     }
-    nano.input(echolab::ui::Event::Play);
+    nano.input(opendac::ui::Event::Play);
     let mut released = false;
     for _ in 0..40 {
         if let Err(error) = nano.run(500_000) {

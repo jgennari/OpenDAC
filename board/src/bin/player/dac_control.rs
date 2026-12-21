@@ -26,11 +26,11 @@ pub fn probe_ready() -> (bool, Option<[u8; 3]>) {
 /// used the timed fallback.
 #[inline(never)]
 pub fn play_tool(
-    signal: echolab::signal::Signal,
+    signal: opendac::signal::Signal,
     recovery: &mut AmpRecovery,
     mut poll: impl FnMut(u32) -> bool,
 ) -> (u8, u32, bool) {
-    let Some(generator) = echolab::signal::Generator::new(signal) else {
+    let Some(generator) = opendac::signal::Generator::new(signal) else {
         return (route::CONFIG, 0, false);
     };
     let mut playback = ToolPlayback {
@@ -46,7 +46,7 @@ pub fn play_tool(
 }
 
 struct ToolPlayback<'a> {
-    generator: Option<echolab::signal::Generator>,
+    generator: Option<opendac::signal::Generator>,
     frames: u32,
     sent: u32,
     timed: bool,
@@ -57,7 +57,7 @@ struct ToolPlayback<'a> {
 pub type AmpRecovery = [u8; 11];
 
 mod target {
-    use echolab_board::registers::{
+    use opendac_board::registers::{
         GPIO_EXT_PORT_OFFSET, GPIO_SWPORT_DDR_OFFSET, GPIO_SWPORT_DR_OFFSET, GPIO2_BASE,
     };
 

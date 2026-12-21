@@ -1,6 +1,6 @@
 use super::*;
 use crate::device::Status;
-use echolab::device_protocol::{FLAG_AUDIO_AVAILABLE, FLAG_OLED_HEALTHY};
+use opendac::device_protocol::{FLAG_AUDIO_AVAILABLE, FLAG_OLED_HEALTHY};
 
 const SELECTOR: [f32; 4] = [108., BUTTON_Y, 160., 34.];
 const MENU: [f32; 4] = [108., BUTTON_Y + 40., 252., 87.];

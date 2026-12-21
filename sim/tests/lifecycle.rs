@@ -1,10 +1,10 @@
 //! Linked Virtual Nano boot proof, damaged-OLED and Tools lifecycle checks.
-use echolab::device_protocol::{Command, FLAG_AUDIO_AVAILABLE, FLAG_OLED_HEALTHY, Reply, Report};
-use echolab::ui::Event;
-use echolab_sim::nano::Nano;
+use opendac::device_protocol::{Command, FLAG_AUDIO_AVAILABLE, FLAG_OLED_HEALTHY, Reply, Report};
+use opendac::ui::Event;
+use opendac_sim::nano::Nano;
 
 fn player_elf() -> Vec<u8> {
-    let path = echolab_xtask::player::test_image();
+    let path = opendac_xtask::player::test_image();
     std::fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
 }
 

@@ -1,14 +1,14 @@
-use echolab::nano_layout::{self as layout, Target};
+use opendac::nano_layout::{self as layout, Target};
 
 fn main() {
     println!("cargo:rerun-if-changed=player.ld");
-    println!("cargo:rerun-if-env-changed=ECHOLAB_VIRTUAL_NANO_IRQ");
+    println!("cargo:rerun-if-env-changed=OPENDAC_VIRTUAL_NANO_IRQ");
     println!("cargo:rustc-check-cfg=cfg(virtual_nano_irq)");
     if std::env::var_os("CARGO_FEATURE_PLAYER").is_none() {
         return;
     }
     let hardware = std::env::var_os("CARGO_FEATURE_AUDIO_ENGINE_OUTPUT_IRQ").is_some();
-    let virtual_nano = hardware && std::env::var_os("ECHOLAB_VIRTUAL_NANO_IRQ").is_some();
+    let virtual_nano = hardware && std::env::var_os("OPENDAC_VIRTUAL_NANO_IRQ").is_some();
     let thumb = std::env::var("TARGET").as_deref() == Ok("thumbv7m-none-eabi");
     build_mp3(thumb, hardware);
     if thumb {
@@ -50,7 +50,7 @@ fn main() {
         }
         if hardware {
             let kib = target.rx_bytes() / layout::KIB;
-            println!("cargo:rustc-link-arg-bin=player=--defsym=PLAYER_NATIVE_RX_KIB={kib}");
+            println!("cargo:rustc-link-arg-bin=player=--defsym=PLAYER_RX_KIB={kib}");
         }
         if virtual_nano {
             println!("cargo:rustc-cfg=virtual_nano_irq");

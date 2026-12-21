@@ -8,7 +8,7 @@ use opendac_thumb::{Bus, Cpu};
 
 use crate::{nano, sha256, util};
 
-const USAGE: &str = "usage: echolab-xtask verify-loader --elf PATH [--data DIR]";
+const USAGE: &str = "usage: opendac-xtask verify-loader --elf PATH [--data DIR]";
 const RAW_HASH: &str = "54ae844a83e21a02008d040801001f02177127efd8c2fc18b05b8ef5c6f76366";
 const RAW_SIZE: usize = 18432;
 const SECTOR: usize = 512;

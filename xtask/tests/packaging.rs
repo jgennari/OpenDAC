@@ -1,14 +1,14 @@
 //! Release packaging, staging, and manifest checks.
 
-use echolab_xtask::json;
-use echolab_xtask::manifest::{ManifestOptions, iso_time, write_manifest};
-use echolab_xtask::nano::{PLAYER_PROFILE, player_rx_limit};
-use echolab_xtask::package_hardware::{DEVICE_IDENTITIES, has_device_descriptors};
-use echolab_xtask::package_player::{README, package_rx};
-use echolab_xtask::package_simulator::package_with;
-use echolab_xtask::sha256::digest;
-use echolab_xtask::stage_release::{ASSETS, MARKER, stage};
-use echolab_xtask::zip::{inflate, read_zip, write_zip};
+use opendac_xtask::json;
+use opendac_xtask::manifest::{ManifestOptions, iso_time, write_manifest};
+use opendac_xtask::nano::{PLAYER_PROFILE, player_rx_limit};
+use opendac_xtask::package_hardware::{DEVICE_IDENTITIES, has_device_descriptors};
+use opendac_xtask::package_player::{README, package_rx};
+use opendac_xtask::package_simulator::package_with;
+use opendac_xtask::sha256::digest;
+use opendac_xtask::stage_release::{ASSETS, MARKER, stage};
+use opendac_xtask::zip::{inflate, read_zip, write_zip};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -19,7 +19,7 @@ const COMMIT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PLAYER: &str = "opendac-player-v0.2.5";
 
 fn temp_root(name: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!("echolab-xtask-{name}-{}", std::process::id()));
+    let path = std::env::temp_dir().join(format!("opendac-xtask-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&path);
     fs::create_dir_all(&path).unwrap();
     path
@@ -40,7 +40,7 @@ fn assert_checksum(dist: &Path, archive: &str) {
 #[test]
 fn player_verification_and_staging() {
     let root = temp_root("staging");
-    let repo = echolab_xtask::util::root_dir();
+    let repo = opendac_xtask::util::root_dir();
     let dist = root.join("dist");
     let web = root.join("web");
     let public = root.join("site");
@@ -117,7 +117,7 @@ fn player_verification_and_staging() {
             .contains(&format!("content=\"{VERSION}\""))
     );
 
-    let verification = Command::new(env!("CARGO_BIN_EXE_echolab-xtask"))
+    let verification = Command::new(env!("CARGO_BIN_EXE_opendac-xtask"))
         .args(["verify-player", VERSION, COMMIT, "--dist"])
         .arg(&dist)
         .output()
@@ -140,7 +140,7 @@ fn player_verification_and_staging() {
 }
 
 fn verify_player(version: &str, commit: &str, dist: &Path, output: &Path) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_echolab-xtask"))
+    Command::new(env!("CARGO_BIN_EXE_opendac-xtask"))
         .args(["verify-player", version, commit, "--dist"])
         .arg(dist)
         .arg("--output")
@@ -161,7 +161,7 @@ fn write_player_fixture(dist: &Path, name: &str, bytes: &[u8]) {
 #[test]
 fn rejects_invalid_player_archives_before_extracting() {
     let root = temp_root("verify-player");
-    let repo = echolab_xtask::util::root_dir();
+    let repo = opendac_xtask::util::root_dir();
     let dist = root.join("dist");
     let output = root.join("player.bin");
     let public = root.join("site");
@@ -251,7 +251,7 @@ fn rejects_invalid_player_archives_before_extracting() {
 #[test]
 fn linux_and_windows_simulator_names() {
     let root = temp_root("simulator");
-    let repo = echolab_xtask::util::root_dir();
+    let repo = opendac_xtask::util::root_dir();
     let dist = root.join("dist");
     let target = root.join("cargo");
     fs::create_dir_all(target.join("release")).unwrap();
@@ -259,7 +259,7 @@ fn linux_and_windows_simulator_names() {
         ("Linux", "x86_64", "", ".tar.gz", true),
         ("Windows", "AMD64", ".exe", ".zip", false),
     ] {
-        let fixture = target.join(format!("release/echolab-sim{suffix}"));
+        let fixture = target.join(format!("release/opendac-sim{suffix}"));
         fs::write(&fixture, b"simulator fixture").unwrap();
         #[cfg(unix)]
         {
@@ -274,7 +274,7 @@ fn linux_and_windows_simulator_names() {
                     .map(|arg| arg.to_string_lossy().into_owned())
                     .collect();
                 calls.push((program.to_string(), recorded.clone()));
-                if program.ends_with("echolab-sim") || program.ends_with("echolab-sim.exe") {
+                if program.ends_with("opendac-sim") || program.ends_with("opendac-sim.exe") {
                     assert_eq!(recorded, vec!["--help".to_string()]);
                 }
                 Ok(String::new())

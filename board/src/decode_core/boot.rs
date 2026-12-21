@@ -56,26 +56,26 @@ mod arm {
     core::arch::global_asm!(
         ".section .text.decode_core_reset, \"ax\"",
         ".thumb",
-        ".global echolab_decode_core_reset",
+        ".global opendac_decode_core_reset",
         ".thumb_func",
-        "echolab_decode_core_reset:",
+        "opendac_decode_core_reset:",
         "cpsid i",
         "dmb sy",
         "movs r0, #0",
         "ldr.w r1, [r0, #1024]",
         "ldr.w r0, [r0, #1028]",
         "bx r1",
-        ".global echolab_decode_core_fault",
+        ".global opendac_decode_core_fault",
         ".thumb_func",
-        "echolab_decode_core_fault:",
+        "opendac_decode_core_fault:",
         "cpsid i",
         "1: wfi",
         "b 1b",
     );
 
     unsafe extern "C" {
-        fn echolab_decode_core_reset() -> !;
-        fn echolab_decode_core_fault() -> !;
+        fn opendac_decode_core_reset() -> !;
+        fn opendac_decode_core_fault() -> !;
     }
 
     /// Build a reset image for a real reset-vector fetch on Core B. The entry
@@ -87,8 +87,8 @@ mod arm {
     ) -> Result<BootImage, InvalidBootImage> {
         BootImage::new(
             stack_top,
-            echolab_decode_core_reset as *const () as u32,
-            echolab_decode_core_fault as *const () as u32,
+            opendac_decode_core_reset as *const () as u32,
+            opendac_decode_core_fault as *const () as u32,
             entry as *const () as u32,
             context,
         )

@@ -1,6 +1,6 @@
 #![cfg(feature = "player")]
 
-use echolab_board::mp3::{Decoder, Invalid, Workspace, audio_start, index_prefix};
+use opendac_board::mp3::{Decoder, Invalid, Workspace, audio_start, index_prefix};
 
 const PULSE: &[u8] = include_bytes!("fixtures/mp3-pulse.mp3");
 const MONO: &[u8] = include_bytes!("fixtures/mp3-mono.mp3");
@@ -134,7 +134,7 @@ fn crc_protected_cbr_tracks_match_host_goldens_and_fifo_words() {
         assert_eq!(pcm_checksum(&pcm), raw_hash);
         assert_eq!(fifo_checksum(&pcm), (4, fifo_hash));
 
-        if let Some(ffmpeg) = std::env::var_os("ECHOLAB_TEST_MP3_FFMPEG") {
+        if let Some(ffmpeg) = std::env::var_os("OPENDAC_TEST_MP3_FFMPEG") {
             verify_independent(&ffmpeg, name, &pcm);
         }
     }

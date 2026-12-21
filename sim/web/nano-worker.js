@@ -1,4 +1,4 @@
-import init, { NanoWorker } from "./pkg/echolab_sim.js";
+import init, { NanoWorker } from "./pkg/opendac_sim.js";
 
 const slices = new MessageChannel();
 let nano;

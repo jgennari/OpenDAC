@@ -28,7 +28,7 @@ if [ ! -f "$build/index.html" ]; then
 fi
 
 version=1.62.1
-cache=${XDG_CACHE_HOME:-"$HOME/.cache"}/echolab-web-smoke/playwright-$version
+cache=${XDG_CACHE_HOME:-"$HOME/.cache"}/opendac-web-smoke/playwright-$version
 module="$cache/node_modules/playwright"
 if [ ! -f "$module/index.mjs" ]; then
     npm install --prefix "$cache" --no-save --no-package-lock --no-audit --no-fund "playwright@$version"

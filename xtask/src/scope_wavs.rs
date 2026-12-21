@@ -34,7 +34,7 @@ pub fn track(
     let mut info = b"INFO".to_vec();
     for (tag, value) in [
         (b"INAM".as_slice(), utf8z(&name)),
-        (b"IART".as_slice(), utf8z("EchoLab")),
+        (b"IART".as_slice(), utf8z("OpenDAC")),
         (b"IPRD".as_slice(), utf8z("Scope")),
         (b"ITRK".as_slice(), utf8z(&number.to_string())),
     ] {
@@ -96,7 +96,7 @@ pub fn cli(args: &[String]) -> i32 {
         eprintln!("scope-wavs: cannot determine home directory");
         return 1;
     };
-    let folder = home.join("Downloads").join("EchoLab-Scope");
+    let folder = home.join("Downloads").join("OpenDAC-Scope");
     match fs::create_dir(&folder) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists && folder.is_dir() => {}

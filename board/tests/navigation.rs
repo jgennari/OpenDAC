@@ -1,7 +1,7 @@
 //! Feed raw wheel captures through the shared menus and capture both OLED layouts.
-use echolab::ui::{Framebuffer, Ui};
-use echolab_board::controls::{Controls, Inputs};
-use echolab_board::oled::{ADDRESS, StockProfile, Transport};
+use opendac::ui::{Framebuffer, Ui};
+use opendac_board::controls::{Controls, Inputs};
+use opendac_board::oled::{ADDRESS, StockProfile, Transport};
 
 #[derive(Default)]
 struct Capture(Vec<u8>);

@@ -1,9 +1,9 @@
 //! Nano execution in a dedicated worker, with WebAudio on the window thread.
 
 use super::*;
-use echolab::SAMPLE_RATE;
-use echolab_sim::nano::HostAudio;
 use js_sys::{Array, Int16Array, Uint8Array};
+use opendac::SAMPLE_RATE;
+use opendac_sim::nano::HostAudio;
 use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure, prelude::wasm_bindgen};
 use web_sys::{

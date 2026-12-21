@@ -11,9 +11,9 @@ still checks modeled codec transactions.
 ## Host checks
 
 ```sh
-cargo test --offline --locked --release -p echolab-board --test fat_library -- --nocapture --test-threads=1
-cargo run --offline --locked --release -p echolab-board --example decoder_benchmark -- /path/to/stereo-48k-pcm16.wav
-cargo test --offline --locked -p echolab-board --example codec_trace
+cargo test --offline --locked --release -p opendac-board --test fat_library -- --nocapture --test-threads=1
+cargo run --offline --locked --release -p opendac-board --example decoder_benchmark -- /path/to/stereo-48k-pcm16.wav
+cargo test --offline --locked -p opendac-board --example codec_trace
 ./scripts/dac-size.sh
 ```
 
@@ -52,7 +52,7 @@ in the [build map](build-map.md).
 `audio-engine-output-irq` selects the active player for both the public
 152 KiB Virtual Nano image and the private 192 KiB physical bench image.
 Both use the IRQ transport, Core B FLAC/MP3 decode, and Core A WAV and
-output service. `ECHOLAB_VIRTUAL_NANO_IRQ` selects the Virtual Nano linker
+output service. `OPENDAC_VIRTUAL_NANO_IRQ` selects the Virtual Nano linker
 layout and target-specific behavior. `bench-gain` builds on the IRQ
 feature and adds private gain and digital-only route controls. The build
 entry points and layout checks are listed in the [build map](build-map.md)

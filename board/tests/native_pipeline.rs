@@ -1,6 +1,6 @@
 use std::{cell::Cell, collections::BTreeMap, fs, path::Path, process::Command, time::Instant};
 
-use echolab_board::{
+use opendac_board::{
     clocks::playback::{self as clocks, Boundary},
     codec::{ADDRESS, native::Format, shutdown::Io},
     decode_core::{Mailbox, Status, flac::NativeFlac},
@@ -521,7 +521,7 @@ fn dma_arena_rejects_misalignment_overlap_and_out_of_range_addresses() {
     for addresses in [
         [ADDRESSES[0] + 1, ADDRESSES[1]],
         [ADDRESSES[0], ADDRESSES[0] + alignment],
-        [ADDRESSES[0], echolab_board::memory::SYSRAM0.end - alignment],
+        [ADDRESSES[0], opendac_board::memory::SYSRAM0.end - alignment],
     ] {
         let buffers = Box::leak(Box::new([[[0; 2]; BLOCK_FRAMES]; 2]));
         let result = Playback::attach_model(
@@ -908,7 +908,7 @@ fn gracie_flac16_matches_independent_pcm_at_dma_boundary() {
 #[cfg(feature = "audio-engine-output-irq")]
 #[test]
 fn wav_staging_survives_pause_and_drains_partial_dma_tail() {
-    use echolab_board::wav::{PcmRange, PcmSource, PcmStep};
+    use opendac_board::wav::{PcmRange, PcmSource, PcmStep};
 
     let frames = 2 * RESERVE_FRAMES + 17;
     let range = PcmRange {

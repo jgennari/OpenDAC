@@ -79,7 +79,7 @@ pub const FORMAT: &[(u32, u8)] = &[
 
 // Separate M0+1564a(48000) call repeats both channel writes.
 const RATE: &[(u32, u8)] = &[(0x05000a, 7), (0x05000b, 15), (0x01000b, 2)];
-const _: () = assert!(echolab::SAMPLE_RATE == 48_000);
+const _: () = assert!(opendac::SAMPLE_RATE == 48_000);
 
 // Three ID and two power reads, plus a write and a two-part read per entry.
 const TRANSFERS: usize = 5 * 2 + 3 * (MUTE.len() + FORMAT.len() + RATE.len());

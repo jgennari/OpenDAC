@@ -7,4 +7,4 @@ unset CARGO_BUILD_TARGET CARGO_PROFILE_RELEASE_OPT_LEVEL CARGO_PROFILE_RELEASE_L
 if [ "$(uname -s)" = Darwin ]; then
     exec ./scripts/mac-app.sh --offline
 fi
-exec cargo build --offline --locked --release -p echolab-sim
+exec cargo build --offline --locked --release -p opendac-sim

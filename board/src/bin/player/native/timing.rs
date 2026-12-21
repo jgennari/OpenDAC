@@ -1,5 +1,5 @@
 use super::{Arena, FAT_OFFSET, Scratch};
-use echolab_board::{clocks::playback::Rate, panel_bus::Registers};
+use opendac_board::{clocks::playback::Rate, panel_bus::Registers};
 
 const CTRL: u32 = 0xe000_e010;
 const LOAD: u32 = CTRL + 4;
@@ -89,7 +89,7 @@ pub(super) fn settle() {
 }
 
 pub(super) fn audio_idle() -> bool {
-    use echolab_board::registers::{GPIO_EXT_PORT_OFFSET, GPIO1_BASE, GPIO2_BASE};
+    use opendac_board::registers::{GPIO_EXT_PORT_OFFSET, GPIO1_BASE, GPIO2_BASE};
 
     // Same clock/reset guards as the DMA and codec backends, before touching
     // either peripheral. Handoff capture has already checked the GRF bus.

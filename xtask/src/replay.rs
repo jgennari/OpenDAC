@@ -56,7 +56,7 @@ fn build_tests(root: &Path) -> Result<BTreeMap<String, PathBuf>, String> {
             "--locked",
             "--release",
             "-p",
-            "echolab-sim",
+            "opendac-sim",
             "--test",
             "audible",
             "--test",

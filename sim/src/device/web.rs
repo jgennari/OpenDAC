@@ -3,13 +3,13 @@ use super::display::{
     FrameRead, INPUT_CAPACITY, INPUT_MAX_AGE, INVALID_REPLY, POLL_INTERVAL, READING,
     REPLY_ATTEMPTS, REPLY_DELAY, input_ack, status_fields,
 };
-use echolab::device_protocol::{
+use js_sys::{Array, DataView, Function, Object, Promise, Reflect, Uint8Array};
+use opendac::device_protocol::{
     Command, PAGE_COUNT, REPORT_LEN, Reply, Report, USB_PID, USB_USAGE, USB_USAGE_PAGE, USB_VID,
     framebuffer, reply, request,
 };
-use echolab::ui::{Event, Framebuffer};
-use echolab_sim::device_identity::is_control_product;
-use js_sys::{Array, DataView, Function, Object, Promise, Reflect, Uint8Array};
+use opendac::ui::{Event, Framebuffer};
+use opendac_sim::device_identity::is_control_product;
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,

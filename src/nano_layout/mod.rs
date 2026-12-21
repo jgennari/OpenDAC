@@ -51,8 +51,8 @@ impl Target {
 
     pub const fn slot_label(self) -> &'static str {
         match self {
-            Self::Virtual => "EchoLab virtual",
-            Self::Hardware => "EchoLab hardware",
+            Self::Virtual => "OpenDAC virtual",
+            Self::Hardware => "OpenDAC hardware",
         }
     }
 

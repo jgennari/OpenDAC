@@ -1,8 +1,8 @@
 //! Native PCM playback session. Core A owns storage service, DMA and the codec.
 use super::native_output::{EMERGENCY_MUTE_FAILED, Output};
 
-use echolab_board::wav::{PcmRange, PcmSource, PcmStep};
-use echolab_board::{
+use opendac_board::wav::{PcmRange, PcmSource, PcmStep};
+use opendac_board::{
     clocks::playback::{self, Boundary, Rate},
     codec::native::ClockRestore,
     core_start::capture_hardware,
@@ -97,7 +97,7 @@ const HIGHRAM_RESPONSE: u32 = 3 << 14;
 
 fn ram_timing(value: u32) -> bool {
     Mmio.write(GRF_INTER, HIGHRAM_RESPONSE << 16 | value);
-    echolab_board::decode_core::boot::synchronize_before_release();
+    opendac_board::decode_core::boot::synchronize_before_release();
     Mmio.read(GRF_INTER) & HIGHRAM_RESPONSE == value
 }
 
@@ -264,7 +264,7 @@ impl Player {
 
         let (format, dma_rate) = match plan {
             TrackPlan::Compressed(plan, frames) => {
-                use echolab_board::codec::native::Format;
+                use opendac_board::codec::native::Format;
                 let (format, rate) = match plan.output_hz() {
                     44_100 => (Format::Hz44100, dma::Rate::Hz44100),
                     48_000 => (Format::Hz48000, dma::Rate::Hz48000),
@@ -280,7 +280,7 @@ impl Player {
                 self.stats[1] = PcmSource::RATE_HZ;
                 self.stats[3] = range.frames;
                 (
-                    echolab_board::codec::native::Format::Hz48000,
+                    opendac_board::codec::native::Format::Hz48000,
                     dma::Rate::Hz48000,
                 )
             }
@@ -341,7 +341,7 @@ impl Player {
         self.route = match format.configure_i2s_for_rate(&mut Mmio, Rate::Playback) {
             Ok(route) => Some(route),
             Err(error) => {
-                if error == echolab_board::codec::native::ClockError::Restore {
+                if error == opendac_board::codec::native::ClockError::Restore {
                     self.stats[0] = QUARANTINE;
                 }
                 return Err(7);

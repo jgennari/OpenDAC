@@ -1,8 +1,8 @@
-use echolab::{
+use opendac::{
     device_protocol::framebuffer,
     ui::{Event, Framebuffer},
 };
-use echolab_sim::nano::Nano;
+use opendac_sim::nano::Nano;
 use web_time::{Duration, Instant};
 
 use crate::nano_sound::NanoSound;
@@ -16,7 +16,7 @@ const BOARD_CYCLES_PER_MS: u64 = 48_000;
 // the guest first admits PCM. Bound this even if Play does not start a track.
 const STARTUP_CYCLES: u64 = 2_000 * BOARD_CYCLES_PER_MS;
 const MAX_CATCH_UP: Duration = Duration::from_millis(32);
-const QUEUE_TARGET: usize = echolab::SAMPLE_RATE as usize * 225 / 1000;
+const QUEUE_TARGET: usize = opendac::SAMPLE_RATE as usize * 225 / 1000;
 
 pub type Media = Vec<(String, Vec<u8>)>;
 
@@ -523,7 +523,7 @@ impl Firmware {
     pub fn mount(&mut self, media: Media, now: Instant) -> Result<(), String> {
         #[cfg(target_arch = "wasm32")]
         if !media.is_empty() {
-            echolab_sim::nano::validate_sd(media.clone())?;
+            opendac_sim::nano::validate_sd(media.clone())?;
         }
         if self.running.is_some()
             && let Some(index) = self.selected

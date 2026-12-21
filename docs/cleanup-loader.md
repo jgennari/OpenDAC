@@ -3,7 +3,7 @@
 From the repository root, run this with a linked `hardware` ELF.
 
 ```sh
-cargo run --offline --locked --quiet -p echolab-xtask -- \
+cargo run --offline --locked --quiet -p opendac-xtask -- \
   verify-loader --elf PATH [--data DIR]
 ```
 
@@ -29,10 +29,10 @@ The command uses no network, Python, Unicorn, or vendor build tools and writes
 no slot or receipt.
 
 ```sh
-cargo test --offline --locked -p echolab-xtask --test loader
+cargo test --offline --locked -p opendac-xtask --test loader
 cargo test --offline --locked -p opendac-thumb
 OPENDAC_LOADER_TEST_DATA=DIR OPENDAC_LOADER_TEST_ELF=PATH \
-  cargo test --offline --locked -p echolab-xtask --test loader -- --ignored
+  cargo test --offline --locked -p opendac-xtask --test loader -- --ignored
 ```
 
 For both saved references, the installed backup and both the previous and

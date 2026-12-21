@@ -11,9 +11,9 @@ mod viewport;
 mod web_shell;
 use viewport::Viewport;
 
-use echolab::ui::{Event, Framebuffer};
 use firmware_ui::Firmware;
 use input::{Press, Source};
+use opendac::ui::{Event, Framebuffer};
 use panel::{Control, Loader, Orientation, Panel, Target, TargetHit, target_hit};
 #[cfg(not(target_arch = "wasm32"))]
 use panel::{HEIGHT, WIDTH};
@@ -936,7 +936,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ) = mode.as_deref().and_then(|mode| mode.to_str())
     {
         if args.peek().is_some() {
-            return Err(format!("usage: echolab-sim {DEVICE_COMMANDS}").into());
+            return Err(format!("usage: opendac-sim {DEVICE_COMMANDS}").into());
         }
         return match mode {
             "--device-health" => device::health(),
@@ -946,7 +946,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
     }
     let usage = format!(
-        "usage: echolab-sim [--device | {DEVICE_COMMANDS} | --firmware PATH [PATH ...] [--sd PATH]... | --snapshot|--oled FIRMWARE PATH.png [select|back|prev|next|play|rotate|SIGNED_STEPS]...]"
+        "usage: opendac-sim [--device | {DEVICE_COMMANDS} | --firmware PATH [PATH ...] [--sd PATH]... | --snapshot|--oled FIRMWARE PATH.png [select|back|prev|next|play|rotate|SIGNED_STEPS]...]"
     );
     let (start_device, firmware_paths, sd_paths) = match mode.as_ref().and_then(|arg| arg.to_str())
     {
@@ -979,7 +979,7 @@ fn snapshot(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let image = args.next().ok_or("missing firmware path")?;
     let path = args.next().ok_or("missing output PNG path")?;
-    let mut nano = echolab_sim::nano::Nano::load(&std::fs::read(image)?)?;
+    let mut nano = opendac_sim::nano::Nano::load(&std::fs::read(image)?)?;
     let mut orientation = Orientation::default();
     let mut steps = 0i32;
     // Allow the same boot and debounce budgets as the linked-player test.
@@ -1005,7 +1005,7 @@ fn snapshot(
         nano.run(5_000_000)?;
         nano.drain();
     }
-    let frame = echolab::device_protocol::framebuffer(nano.frame());
+    let frame = opendac::device_protocol::framebuffer(nano.frame());
     let image = if mode == "--snapshot" {
         let panel = Panel::new(2, orientation);
         let image = panel.draw_nano(&frame, steps, None, false, Loader::Ready);

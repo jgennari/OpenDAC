@@ -1,9 +1,9 @@
 [package]
-name = "echolab-xtask"
+name = "opendac-xtask"
 version = "0.1.0"
 edition = "2024"
 publish = false
 
 [dependencies]
-echolab = { path = ".." }
+opendac = { path = ".." }
 opendac-thumb = { path = "../thumb" }

@@ -1,11 +1,11 @@
-use echolab_board::clocks::playback::{self, Boundary, Controller, Rate};
-use echolab_board::codec::{
+use opendac_board::clocks::playback::{self, Boundary, Controller, Rate};
+use opendac_board::codec::{
     ADDRESS, FORMAT,
     native::{ClockError, Format, pack_pcm24},
     receiver::Error,
     shutdown::Io,
 };
-use echolab_board::panel_bus::Registers;
+use opendac_board::panel_bus::Registers;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io::Read;

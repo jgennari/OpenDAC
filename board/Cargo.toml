@@ -1,15 +1,15 @@
 [package]
-name = "echolab-board"
+name = "opendac-board"
 version = "0.1.0"
 edition = "2024"
 publish = false
 autobins = false
 
 [dependencies]
-echolab = { path = ".." }
+opendac = { path = ".." }
 
 [build-dependencies]
-echolab = { path = ".." }
+opendac = { path = ".." }
 cc = "=1.11.3"
 
 [[bin]]

@@ -7,7 +7,8 @@ mod io;
 #[path = "native_output/tests.rs"]
 mod tests;
 
-use echolab_board::{
+use io::{Bus, GPIO1A, read, write};
+use opendac_board::{
     clocks::playback::Rate,
     codec::{
         ADDRESS,
@@ -17,7 +18,6 @@ use echolab_board::{
         shutdown::Io,
     },
 };
-use io::{Bus, GPIO1A, read, write};
 
 const POWER: u32 = 0x020000;
 const MUTE: u32 = 0x090003;

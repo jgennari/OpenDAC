@@ -1,6 +1,6 @@
 //! Route shared UI events to a polled board stream.
 
-use echolab::{
+use opendac::{
     signal::Signal,
     ui::{Event, Ui},
 };
@@ -118,7 +118,7 @@ mod tests {
 
     use std::collections::VecDeque;
 
-    use echolab::{SAMPLE_RATE, Tone, device_protocol, ui::Framebuffer};
+    use opendac::{SAMPLE_RATE, Tone, device_protocol, ui::Framebuffer};
 
     use super::*;
     use crate::{

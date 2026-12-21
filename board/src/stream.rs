@@ -5,7 +5,7 @@ pub mod hardware;
 pub mod music;
 
 use crate::audio::{Frame, expand};
-use echolab::{
+use opendac::{
     SAMPLE_RATE,
     signal::{Generator, Signal},
 };
@@ -323,7 +323,7 @@ impl<F: Fifo> Stream<F> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use echolab::Tone;
+    use opendac::Tone;
 
     #[derive(Default)]
     struct Mock {

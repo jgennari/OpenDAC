@@ -313,8 +313,8 @@ mod arm {
             })
         }
 
-        pub const fn music_format(self) -> echolab::ui::MusicFormat {
-            use echolab::ui::MusicFormat;
+        pub const fn music_format(self) -> opendac::ui::MusicFormat {
+            use opendac::ui::MusicFormat;
             match self.codec {
                 Codec::Flac(info) => info.music_format(),
                 Codec::Mp3 { .. } => MusicFormat::Mp3,
@@ -668,14 +668,14 @@ mod arm {
         static __cal_rx_source: u32;
         static __cal_rx_limit: u32;
         static mut __cal_rx_base: u32;
-        fn echolab_decode_core_reset() -> !;
-        fn echolab_decode_core_fault() -> !;
+        fn opendac_decode_core_reset() -> !;
+        fn opendac_decode_core_fault() -> !;
     }
 
     unsafe fn stage(codec: Codec, size: u32) -> Result<Client<'static>, StartFault> {
         let mut vectors = Vectors {
-            reset: echolab_decode_core_reset as *const () as u32,
-            fault: echolab_decode_core_fault as *const () as u32,
+            reset: opendac_decode_core_reset as *const () as u32,
+            fault: opendac_decode_core_fault as *const () as u32,
             entry: worker_entry as *const () as u32,
             context: CONTEXT_ADDR,
         };

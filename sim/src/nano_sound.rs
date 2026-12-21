@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-const RATE: u32 = echolab::SAMPLE_RATE;
+const RATE: u32 = opendac::SAMPLE_RATE;
 // Both backends keep scheduler jitter below the buffer limit while leaving
 // room for the last guest quantum and resampler tail.
 const MAX_FRAMES: usize = RATE as usize / 4;
@@ -386,7 +386,7 @@ impl TestCallback {
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod backend {
     use super::native_buffer::Buffer;
-    use echolab_sim::DesktopSound;
+    use opendac_sim::DesktopSound;
     use std::sync::Arc;
 
     pub(super) struct Output {
@@ -427,7 +427,7 @@ mod backend {
 #[cfg(target_arch = "wasm32")]
 mod backend {
     use super::{MAX_FRAMES, PREFILL_FRAMES, RATE};
-    use echolab_sim::DesktopSound;
+    use opendac_sim::DesktopSound;
     use wasm_bindgen::{JsCast, JsValue, closure::Closure};
     use wasm_bindgen_futures::{JsFuture, spawn_local};
     use web_sys::{

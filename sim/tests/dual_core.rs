@@ -1,9 +1,9 @@
 //! Linked `audio-engine-output-irq` playback through the dual-core Nano model.
 //! These tests are pure Rust. They require a release ELF built with the
 //! `audio-engine-output-irq` feature (set `NANO_RX` or use the local target).
-use echolab::device_protocol::{Command, PAGE_COUNT, Reply};
-use echolab::ui::Event;
-use echolab_sim::nano::Nano;
+use opendac::device_protocol::{Command, PAGE_COUNT, Reply};
+use opendac::ui::Event;
+use opendac_sim::nano::Nano;
 use std::path::{Path, PathBuf};
 
 #[path = "common/replay.rs"]
@@ -37,7 +37,7 @@ fn root() -> PathBuf {
 }
 
 fn player_elf() -> Vec<u8> {
-    let path = echolab_xtask::player::test_image();
+    let path = opendac_xtask::player::test_image();
     std::fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
 }
 

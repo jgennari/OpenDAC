@@ -56,7 +56,7 @@ export async function installCapture(page, moduleURL) {
         const monitor = window.nanoSmokeAudio = { contexts: [], inputs: {}, errors: [] };
         for (const event of ['keydown', 'blur']) {
             window.addEventListener(event, (input) => {
-                if (input.isTrusted && input.target.id === 'echolab') {
+                if (input.isTrusted && input.target.id === 'opendac') {
                     monitor.inputs[input.code ?? event] = {
                         wall: performance.now(),
                         time: monitor.contexts.at(-1)?.context.currentTime,
@@ -276,7 +276,7 @@ async function quietAfter(page, waitFor, mark, label) {
 }
 
 export async function verifyAudio(page, fixtures, { home, waitFor, stableOled, readOled, select }) {
-    const canvas = page.locator('#echolab');
+    const canvas = page.locator('#opendac');
     const restart = page.locator('#firmware-restart');
     const failures = [];
     const volumePixels = (frame) => frame && Array.from({ length: 7 }, (_, row) => {

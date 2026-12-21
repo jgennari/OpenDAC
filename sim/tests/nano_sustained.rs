@@ -1,6 +1,6 @@
 //! Full-length, offline Virtual Nano playback. No USB or host audio device.
-use echolab::ui::Event;
-use echolab_sim::nano::Nano;
+use opendac::ui::Event;
+use opendac_sim::nano::Nano;
 use std::{
     io::Write,
     process::{Command, Stdio},
@@ -84,7 +84,7 @@ fn encode(pcm: &[[i16; 2]]) -> Vec<u8> {
 #[test]
 #[ignore = "requires flac, a linked player and a release build"]
 fn sustained_flac() {
-    let rx = std::fs::read(echolab_xtask::player::test_image()).unwrap();
+    let rx = std::fs::read(opendac_xtask::player::test_image()).unwrap();
     let mut nano = Nano::load(&rx).unwrap();
     let src = source();
     let file = encode(&src);
@@ -168,13 +168,13 @@ fn local_high_rate_playback() {
 }
 
 #[test]
-#[ignore = "requires a linked player and copies made by `echolab-xtask prepare-nano-flac` in NANO_COPIES"]
+#[ignore = "requires a linked player and copies made by `opendac-xtask prepare-nano-flac` in NANO_COPIES"]
 fn local_prepared_playback() {
     check_local_flac("NANO_COPIES", true);
 }
 
 fn check_local_flac(folder: &str, prepared: bool) {
-    let image = std::fs::read(echolab_xtask::player::test_image()).unwrap();
+    let image = std::fs::read(opendac_xtask::player::test_image()).unwrap();
     let dir = std::path::PathBuf::from(std::env::var_os(folder).expect("set recording directory"));
     let mut failures = vec![];
     for rate in [88200, 96000] {

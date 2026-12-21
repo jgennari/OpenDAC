@@ -1,8 +1,8 @@
 //! Host-only coverage of legacy slots and the shared PCM source contract.
 use std::{cell::Cell, collections::VecDeque};
 
-use echolab_board::audio::{BUFFER_FRAMES, MockConsumer};
-use echolab_board::wav::{Error, Header, PcmRange, PcmSource, PcmStep, ReadAt, WavReader};
+use opendac_board::audio::{BUFFER_FRAMES, MockConsumer};
+use opendac_board::wav::{Error, Header, PcmRange, PcmSource, PcmStep, ReadAt, WavReader};
 
 struct File(Vec<u8>);
 
@@ -259,8 +259,8 @@ fn empty_range_ends_and_overflowing_range_never_reads() {
 // Exercise the complete SD, FAT, player, WAV, and DMA refill path in memory.
 mod fragmented_card {
     use core::task::Poll;
-    use echolab::ui::{Event, Framebuffer, Transport, Ui};
-    use echolab_board::{
+    use opendac::ui::{Event, Framebuffer, Transport, Ui};
+    use opendac_board::{
         audio::{BUFFER_FRAMES, SlotBuffer},
         fat::Fat32,
         i2s::{Buffers, MockDma, Progress, State, Tx},

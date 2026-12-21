@@ -1,5 +1,5 @@
 //! Bounded stereo FLAC decoder with native I²S and 48 kHz PCM16 output.
-use echolab::metadata::Tags;
+use opendac::metadata::Tags;
 
 pub const BLOCK: usize = 4608;
 // A complete channel prelude with 12 warmup samples and 12 LPC coefficients
@@ -112,8 +112,8 @@ impl StreamInfo {
         self.bits
     }
 
-    pub const fn music_format(self) -> echolab::ui::MusicFormat {
-        use echolab::ui::MusicFormat;
+    pub const fn music_format(self) -> opendac::ui::MusicFormat {
+        use opendac::ui::MusicFormat;
         if self.bits == 24 {
             MusicFormat::Flac24
         } else {

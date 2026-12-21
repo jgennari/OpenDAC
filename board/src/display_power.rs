@@ -1,7 +1,7 @@
 //! Offline OLED update planning for a configured panel. See docs/display-power.md.
 
 use crate::{oled::Brightness, power::Display};
-use echolab::ui::Framebuffer;
+use opendac::ui::Framebuffer;
 
 /// Logical operations for an offline executor. A flush writes all four pages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,7 +98,7 @@ impl DisplayPower {
 mod tests {
     use super::*;
     use crate::power::{Power, State, Step};
-    use echolab::ui::{Event, Ui};
+    use opendac::ui::{Event, Ui};
 
     use Action::*;
     use Brightness::{Level0, Level2};

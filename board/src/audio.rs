@@ -1,13 +1,13 @@
 //! Offline 48 kHz PCM path. Digital attenuation and zero samples make no
 //! guarantees about analog mute, routing or listening level.
 
-use echolab::signal::{Generator, Signal};
+use opendac::signal::{Generator, Signal};
 
 /// Left, right in playback order.
 pub type Frame = [i16; 2];
 /// One 10 ms refill at 48 kHz.
-pub const BUFFER_FRAMES: usize = (echolab::SAMPLE_RATE / 100) as usize;
-const FADE_FRAMES: u32 = echolab::SAMPLE_RATE / 100;
+pub const BUFFER_FRAMES: usize = (opendac::SAMPLE_RATE / 100) as usize;
+const FADE_FRAMES: u32 = opendac::SAMPLE_RATE / 100;
 
 struct Take {
     generator: Generator,

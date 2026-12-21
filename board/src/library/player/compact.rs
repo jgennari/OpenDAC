@@ -1,6 +1,6 @@
 //! Bounded card-wide metadata and the sorted rows for the current view.
 use core::cmp::Ordering;
-use echolab::{
+use opendac::{
     metadata::Tags,
     ui::{Directory, LibraryView},
 };

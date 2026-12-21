@@ -1,13 +1,13 @@
 use super::display::{
     FrameRead, INVALID_REPLY, REPLY_ATTEMPTS, REPLY_DELAY, input_ack, status_fields,
 };
-use echolab::device_protocol::{
+use opendac::device_protocol::{
     Command, FRAME_LEN, PAGE_COUNT, REPORT_LEN, Reply, Report, framebuffer, reply, request,
 };
-use echolab::ui::{Event, Framebuffer};
+use opendac::ui::{Event, Framebuffer};
 use std::{fmt::Write, time::Duration};
 
-use echolab::device_protocol::diagnostic::{self, Diagnostics};
+use opendac::device_protocol::diagnostic::{self, Diagnostics};
 
 const DIAGNOSTIC_STATUS_REPLY: u8 = 0x84;
 const LOADER_ACK: u8 = 0x85;

@@ -1,7 +1,7 @@
 //! Command-line coverage for the offline audio and bench analyzers.
 
-use echolab_xtask::json;
-use echolab_xtask::util::unique_temp_dir;
+use opendac_xtask::json;
+use opendac_xtask::util::unique_temp_dir;
 use std::f64::consts::TAU;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -22,7 +22,7 @@ impl Drop for TempDir {
 }
 
 fn xtask(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_echolab-xtask"))
+    Command::new(env!("CARGO_BIN_EXE_opendac-xtask"))
         .args(args)
         .output()
         .unwrap()
@@ -54,7 +54,7 @@ fn power_rows() -> Vec<Vec<String>> {
             "complete", "100",
         ],
         [
-            "mock", "2", "1", "echolab", "build-b", "nano", "cell", "loop", "bench", "battery",
+            "mock", "2", "1", "opendac", "build-b", "nano", "cell", "loop", "bench", "battery",
             "complete", "87",
         ],
     ];

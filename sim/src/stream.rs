@@ -1,5 +1,5 @@
 //! Host PCM buffer format and sample-rate conversion.
-use echolab::SAMPLE_RATE;
+use opendac::SAMPLE_RATE;
 
 pub const FRAMES: usize = SAMPLE_RATE as usize / 100;
 pub type Block = [[i16; 2]; FRAMES];

@@ -1,5 +1,5 @@
 //! Open-drain CS43131 bus over the stock GPIO pins, with TX service between bits.
-use echolab_board::{
+use opendac_board::{
     codec::{ADDRESS, shutdown::Io},
     registers::{GPIO_EXT_PORT_OFFSET, GPIO1_BASE, GPIO2_BASE},
 };
@@ -140,7 +140,7 @@ fn wait_ticks(ticks: u32) -> Result<(), u8> {
             return Ok(());
         }
         #[cfg(virtual_nano_irq)]
-        echolab_board::decode_core::virtual_wait((ticks - spent) / 48);
+        opendac_board::decode_core::virtual_wait((ticks - spent) / 48);
     }
     Err(TIMER)
 }
@@ -320,7 +320,7 @@ impl Io for Bus<'_> {
                 return Ok(());
             }
             #[cfg(virtual_nano_irq)]
-            echolab_board::decode_core::virtual_wait(
+            opendac_board::decode_core::virtual_wait(
                 (ticks.saturating_sub(elapsed(start)) / 48).min(500),
             );
             #[cfg(not(virtual_nano_irq))]

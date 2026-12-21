@@ -56,7 +56,7 @@ if [ -n "${NANO_SMOKE_ROLLBACK:-}" ] && [ ! -s "$NANO_SMOKE_ROLLBACK" ]; then
 fi
 
 version=1.62.1
-module=${XDG_CACHE_HOME:-"$HOME/.cache"}/echolab-web-smoke/playwright-$version/node_modules/playwright
+module=${XDG_CACHE_HOME:-"$HOME/.cache"}/opendac-web-smoke/playwright-$version/node_modules/playwright
 if [ ! -f "$module/index.mjs" ]; then
     printf 'Nano smoke: Playwright cache missing. Initialize it with scripts/web-smoke.sh.\n' >&2
     exit 2

@@ -1,7 +1,7 @@
 //! macOS AudioToolbox binding, scoped to interleaved stereo PCM.
 //! ABI from AudioQueue.h and CoreAudioTypes.h in the macOS SDK.
 use crate::stream::{Block, FRAMES};
-use echolab::SAMPLE_RATE;
+use opendac::SAMPLE_RATE;
 use std::{
     ffi::c_void,
     ptr::{null, null_mut},

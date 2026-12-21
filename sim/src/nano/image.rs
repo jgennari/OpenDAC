@@ -1,6 +1,6 @@
 //! Decode the Nano firmware image formats used by the emulator.
 
-use echolab::nano_layout::{
+use opendac::nano_layout::{
     RX_BASE as BASE, SLOT_BYTES as SLOT, SLOT_CODE_OFFSET as CODE, SLOT_HEADER_BYTES as HEADER,
     STACK_TOP as STACK, Target, VECTORS_BYTES, compatibility,
 };
@@ -10,7 +10,7 @@ const MAX_RX: usize = Target::Hardware.rx_bytes() as usize;
 const ELF_MAGIC: &[u8] = b"\x7fELF";
 
 /// Return the borrowed RX payload linked at 0x03050000. Accepts a canonical
-/// EchoLab Nano slot, a single-load ARM ELF32 executable, or bare RX bytes.
+/// Nano slot, a single-load ARM ELF32 executable, or bare RX bytes.
 /// Validation is structural. Callers must select firmware they trust.
 pub fn rx(data: &[u8]) -> Result<&[u8], String> {
     if data.starts_with(ELF_MAGIC) {
@@ -71,7 +71,8 @@ fn candidate(data: &[u8]) -> Result<&[u8], String> {
     }
     let label = &data[0x30..0x50];
     let name = label.split(|&byte| byte == 0).next().unwrap_or_default();
-    let virtual_slot = name == Target::Virtual.slot_label().as_bytes();
+    let virtual_slot = name == Target::Virtual.slot_label().as_bytes()
+        || name == compatibility::previous_slot_label(Target::Virtual).as_bytes();
     let historical_profile = name.strip_prefix(b"EchoLab ");
     let limit = if virtual_slot {
         Target::Virtual.rx_bytes() as usize
@@ -312,13 +313,14 @@ mod tests {
 
     #[test]
     fn accepts_only_virtual_slots_for_active_players() {
-        let virtual_label = Target::Virtual.slot_label().as_bytes();
         let virtual_size = Target::Virtual.rx_bytes() as usize;
         let hardware_size = Target::Hardware.rx_bytes() as usize;
-        let image = slot_with_size(virtual_label, virtual_size);
-        assert_eq!(rx(&image).unwrap().len(), virtual_size);
-        assert!(rx(&slot(virtual_label)).is_err());
-        assert!(rx(&slot_with_size(virtual_label, hardware_size)).is_err());
+        for virtual_label in [b"OpenDAC virtual", b"EchoLab virtual"] {
+            let image = slot_with_size(virtual_label, virtual_size);
+            assert_eq!(rx(&image).unwrap().len(), virtual_size);
+            assert!(rx(&slot(virtual_label)).is_err());
+            assert!(rx(&slot_with_size(virtual_label, hardware_size)).is_err());
+        }
         assert!(
             rx(&slot_with_size(
                 Target::Hardware.slot_label().as_bytes(),

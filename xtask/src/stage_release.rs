@@ -15,8 +15,8 @@ pub const ASSETS: &[&str] = &[
     "nano-worker.js",
     "THIRD_PARTY_NOTICES.txt",
     "LIBERATION-FONTS-LICENSE.txt",
-    "pkg/echolab_sim.js",
-    "pkg/echolab_sim_bg.wasm",
+    "pkg/opendac_sim.js",
+    "pkg/opendac_sim_bg.wasm",
 ];
 pub const MARKER: &str = "<!-- RELEASE_FIRMWARE -->";
 

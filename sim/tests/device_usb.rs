@@ -1,17 +1,17 @@
 //! macOS check for the hardware player. Connect one Nano running the player,
 //! leave it on Home with Player highlighted, and close other device clients.
 //!
-//! cargo test -p echolab-sim --test device_usb -- --ignored --nocapture
+//! cargo test -p opendac-sim --test device_usb -- --ignored --nocapture
 
 #![cfg(target_os = "macos")]
 
-use echolab::device_protocol::{
+use hidapi::{HidApi, HidDevice};
+use opendac::device_protocol::{
     Command, FLAG_AUDIO_AVAILABLE, FRAME_LEN, PAGE_LEN, REPORT_LEN, Reply, Report, USB_PID,
     USB_VID, diagnostic, framebuffer, reply, request,
 };
-use echolab::ui::{Event, Framebuffer, Ui};
-use echolab_sim::device_identity::is_control_device;
-use hidapi::{HidApi, HidDevice};
+use opendac::ui::{Event, Framebuffer, Ui};
+use opendac_sim::device_identity::is_control_device;
 use std::thread;
 use std::time::{Duration, Instant};
 

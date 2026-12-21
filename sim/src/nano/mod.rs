@@ -1,6 +1,6 @@
 //! Execute the Nano's Thumb image against an isolated model of the board.
 #![forbid(unsafe_code)]
-use echolab::ui::Event;
+use opendac::ui::Event;
 use opendac_thumb::{Bus, Cpu};
 
 mod audio;

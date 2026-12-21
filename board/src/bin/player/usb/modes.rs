@@ -1,4 +1,4 @@
-use echolab::ui::{UsbMode, UsbStatus};
+use opendac::ui::{UsbMode, UsbStatus};
 
 unsafe extern "C" {
     // The linker shares this with the FLAC frame arena. Slot::close drops the
@@ -57,7 +57,7 @@ impl DeviceMenu {
         self.usb_switch_at_us = None;
         self.menu.tools.cancel();
         let t = &mut self.menu.tools;
-        t.slot.close(&mut t.ui, echolab::ui::Directory::Missing);
+        t.slot.close(&mut t.ui, opendac::ui::Directory::Missing);
         self.disconnect_usb();
         self.usb_status(mode, UsbStatus::Waiting);
         update_panel(self, false);

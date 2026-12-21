@@ -481,7 +481,7 @@ impl Volume {
         let root_lba = FAT_START + self.fat_sectors;
         match lba {
             0 => {
-                sector[..11].copy_from_slice(b"\xeb\x58\x90ECHOLAB ");
+                sector[..11].copy_from_slice(b"\xeb\x58\x90OPENDAC ");
                 put16(&mut sector, 11, SECTOR_SIZE as u16);
                 sector[13] = 1; // Sectors per cluster.
                 put16(&mut sector, 14, FAT_START as u16);
@@ -493,7 +493,7 @@ impl Volume {
                 put16(&mut sector, 48, 0xffff);
                 put16(&mut sector, 50, 0xffff);
                 sector[66] = 0x29;
-                sector[71..90].copy_from_slice(b"ECHOLAB SD FAT32   ");
+                sector[71..90].copy_from_slice(b"OPENDAC SD FAT32   ");
                 put16(&mut sector, 510, 0xaa55);
             }
             FAT_START.. if lba < root_lba => {

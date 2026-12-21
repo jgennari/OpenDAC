@@ -4,7 +4,7 @@ Run from the repository root with the expected release tag and full lowercase
 source commit SHA. The ZIP and its checksum sidecar must be in the same directory.
 
 ```sh
-cargo run --offline --locked -p echolab-xtask -- verify-player v0.3.1 "$(git rev-parse HEAD)" \
+cargo run --offline --locked -p opendac-xtask -- verify-player v0.3.1 "$(git rev-parse HEAD)" \
   --dist target/ci-player --output target/ci-player/player.bin
 ```
 

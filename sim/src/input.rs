@@ -1,5 +1,5 @@
 use super::panel::Control;
-use echolab::ui::Event;
+use opendac::ui::Event;
 use web_time::{Duration, Instant};
 use winit::keyboard::KeyCode;
 

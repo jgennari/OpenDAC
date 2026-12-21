@@ -1,4 +1,4 @@
-use echolab_board::flac::{BLOCK, Decoder, Invalid, StreamInfo, Workspace, index_prefix};
+use opendac_board::flac::{BLOCK, Decoder, Invalid, StreamInfo, Workspace, index_prefix};
 
 const REFERENCE: &[u8] = include_bytes!("fixtures/stereo-44k1-24.flac");
 

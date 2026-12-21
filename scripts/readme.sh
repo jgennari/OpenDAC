@@ -2,8 +2,8 @@
 # Render the README from the same firmware image, without opening an audio device.
 set -eu
 cd "$(dirname "$0")/.."
-cargo build --locked --release -p echolab-sim
-sim="${CARGO_TARGET_DIR:-target}/release/echolab-sim"
+cargo build --locked --release -p opendac-sim
+sim="${CARGO_TARGET_DIR:-target}/release/opendac-sim"
 image=${1:-$(CARGO_TARGET_DIR= ./scripts/player.sh virtual path)}
 mkdir -p docs/simulator/screens
 "$sim" --snapshot "$image" docs/simulator/emulator.png 1 select 4 select 1

@@ -1,7 +1,7 @@
 //! One short, guarded reproduction of the first stock pin transition.
 //! The electrical roles of these two pins remain unconfirmed.
 use super::target::{DIRECTION, LATCH, PADS, check_bus, delay, read};
-use echolab_board::registers::{GPIO_EXT_PORT_OFFSET, GPIO_SWPORT_DDR_OFFSET, GPIO1_BASE};
+use opendac_board::registers::{GPIO_EXT_PORT_OFFSET, GPIO_SWPORT_DDR_OFFSET, GPIO1_BASE};
 
 const DIR1: u32 = GPIO1_BASE + GPIO_SWPORT_DDR_OFFSET;
 const PAD1: u32 = GPIO1_BASE + GPIO_EXT_PORT_OFFSET;

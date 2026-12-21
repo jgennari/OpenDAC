@@ -184,7 +184,7 @@ pub fn package_with(
                 "lipo",
                 &[
                     "-archs".into(),
-                    app.join("Contents/MacOS/echolab-sim").into_os_string(),
+                    app.join("Contents/MacOS/opendac-sim").into_os_string(),
                 ],
                 &[],
             )?
@@ -255,11 +255,11 @@ pub fn package_with(
         } else {
             runner(
                 "cargo",
-                &os_args(&["build", "--locked", "--release", "-p", "echolab-sim"]),
+                &os_args(&["build", "--locked", "--release", "-p", "opendac-sim"]),
                 &envs,
             )?;
             let suffix = if system == "Windows" { ".exe" } else { "" };
-            let executable = target.join(format!("release/echolab-sim{suffix}"));
+            let executable = target.join(format!("release/opendac-sim{suffix}"));
             let binary = stage.join(format!("{stem}{suffix}"));
             copy_file(&executable, &binary)?;
             runner(&binary.to_string_lossy(), &os_args(&["--help"]), &[])?;

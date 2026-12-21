@@ -11,13 +11,13 @@ fn device_commands_reject_extra_arguments_before_opening_hid() {
         &["--device-dma", "extra"],
         &["--music", "--device-health"],
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_echolab-sim"))
+        let output = Command::new(env!("CARGO_BIN_EXE_opendac-sim"))
             .args(args)
             .output()
             .unwrap();
         assert!(!output.status.success());
         assert!(output.stdout.is_empty());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("usage: echolab-sim"));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("usage: opendac-sim"));
     }
 }
 
@@ -30,7 +30,7 @@ fn emulator_commands_require_firmware() {
         &["--diagnostics"],
         &["--music", "music"],
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_echolab-sim"))
+        let output = Command::new(env!("CARGO_BIN_EXE_opendac-sim"))
             .args(args)
             .output()
             .unwrap();

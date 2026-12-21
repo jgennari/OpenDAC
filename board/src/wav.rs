@@ -2,7 +2,7 @@
 //! Offsets are relative to a single file. The source handles sector boundaries
 //! and maps file fragments to their physical locations.
 
-use echolab::SAMPLE_RATE;
+use opendac::SAMPLE_RATE;
 
 mod pcm;
 pub use pcm::{PcmChunk, PcmSource, PcmStep};

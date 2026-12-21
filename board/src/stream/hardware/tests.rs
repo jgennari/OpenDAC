@@ -1,7 +1,7 @@
 extern crate std;
 
 use core::cell::{Cell, RefCell};
-use echolab::{SAMPLE_RATE, signal::Signal};
+use opendac::{SAMPLE_RATE, signal::Signal};
 use std::collections::VecDeque;
 use std::vec::Vec;
 
@@ -277,7 +277,7 @@ fn attachment_does_not_touch_busy_hardware_and_failed_start_flushes() {
 #[test]
 fn device_commands_drive_the_register_adapter_and_drain_on_stop() {
     use crate::stream::control::Playback;
-    use echolab::{
+    use opendac::{
         device_protocol,
         ui::{Event, Framebuffer},
     };

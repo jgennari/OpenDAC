@@ -14,7 +14,7 @@ foreground path. The recipes use `audio-engine-output-irq` for IRQ output.
 ```
 
 Run the hardware check after packaging with
-`cargo run --offline --locked -p echolab-xtask -- package-hardware ELF --output-dir target/player/hardware/package-output-irq`.
+`cargo run --offline --locked -p opendac-xtask -- package-hardware ELF --output-dir target/player/hardware/package-output-irq`.
 Packaging requires the local stock backup and writes `opendac-hardware.elf`
 and `opendac-hardware.candidate`. Keep those files and the
 `opendac-hardware.replay.json` receipt private. See the

@@ -1,4 +1,4 @@
-use echolab::{
+use opendac::{
     signal::Signal,
     ui::{Event, Framebuffer, Ui},
 };
@@ -62,7 +62,7 @@ impl Tools {
         self.ready &= fault == 0;
         if signal == Signal::BenchTest && frames == signal.frames() && fault == 0 {
             self.ui
-                .set_bench_elapsed(echolab::signal::BENCH_DURATION_MS);
+                .set_bench_elapsed(opendac::signal::BENCH_DURATION_MS);
         }
     }
 

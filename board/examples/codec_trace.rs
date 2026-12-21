@@ -1,5 +1,5 @@
 //! Offline only. Emit one line per operation for codec trace comparisons.
-use echolab_board::{
+use opendac_board::{
     codec::{
         ADDRESS, gain,
         receiver::{self, Settings},

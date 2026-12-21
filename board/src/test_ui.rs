@@ -1,4 +1,4 @@
-use echolab::ui::{Event, Ui};
+use opendac::ui::{Event, Ui};
 
 pub(crate) fn sine_tone_card() -> Ui {
     let mut ui = Ui::default();

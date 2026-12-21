@@ -1,7 +1,7 @@
 use std::{cell::Cell, collections::BTreeMap, time::Instant};
 
-use echolab::ui::{Directory, Event, Transport, Ui};
-use echolab_board::{
+use opendac::ui::{Directory, Event, Transport, Ui};
+use opendac_board::{
     audio::{BUFFER_FRAMES, SlotBuffer},
     fat::{BlockDevice, Fat32},
     i2s::{Buffers, MockDma, Progress, Tx},
@@ -522,7 +522,7 @@ fn sustained_fragmented_stream_with_objective_four_buffers() {
                         last: block == 309
                     }
                 );
-                Ok::<_, echolab_board::library::Error<()>>(BUFFER_FRAMES)
+                Ok::<_, opendac_board::library::Error<()>>(BUFFER_FRAMES)
             })
             .unwrap()
         );
@@ -687,7 +687,7 @@ fn deep_requested_folder_and_catalog_resume_without_rereading_audio() {
 
 #[test]
 fn production_catalog_resumes_after_folder_priority_and_reuses_nested_tracks() {
-    use echolab_board::library::Folders;
+    use opendac_board::library::Folders;
 
     let (reads, removed) = (Cell::new(0), Cell::new(false));
     let mut disk = Disk::new(&reads, &removed);
@@ -763,7 +763,7 @@ fn production_catalog_resumes_after_folder_priority_and_reuses_nested_tracks() {
 
 #[test]
 fn full_catalog_services_audio_through_group_navigation() {
-    use echolab_board::library::Folders;
+    use opendac_board::library::Folders;
 
     let (reads, removed) = (Cell::new(0), Cell::new(false));
     let mut disk = Disk::new(&reads, &removed);
@@ -812,7 +812,7 @@ mod menu_queue;
 
 mod large_card {
     use super::*;
-    use echolab_board::library::Folders;
+    use opendac_board::library::Folders;
 
     const BASE: u32 = 1024;
 
@@ -985,9 +985,9 @@ mod large_card {
                     &mut ui,
                     &mut [0; 512],
                     &mut || calls += 1,
-                    |error| matches!(error, echolab_board::fat::Error::Device(())),
+                    |error| matches!(error, opendac_board::fat::Error::Device(())),
                 ),
-                Err(echolab_board::fat::Error::Device(()))
+                Err(opendac_board::fat::Error::Device(()))
             );
             removed.set(false);
             assert_eq!(p.progress(), before);

@@ -10,7 +10,7 @@ pub fn is_control_product(product: Option<&str>) -> bool {
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub fn is_control_device(info: &hidapi::DeviceInfo) -> bool {
-    use echolab::device_protocol::{USB_PID, USB_USAGE, USB_USAGE_PAGE, USB_VID};
+    use opendac::device_protocol::{USB_PID, USB_USAGE, USB_USAGE_PAGE, USB_VID};
 
     matches!(info.bus_type(), hidapi::BusType::Usb)
         && info.vendor_id() == USB_VID

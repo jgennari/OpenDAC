@@ -38,7 +38,7 @@ pub fn keep(profile: &str, elf: &Path) -> Result<PathBuf, String> {
     let raw = read_bounded(elf, 32 << 20)?;
     let rx = elf_rx(&raw, profile)?;
     let root = resolve_path(&root_dir());
-    let folder = match std::env::var_os("ECHOLAB_FIRMWARE_DIR") {
+    let folder = match std::env::var_os("OPENDAC_FIRMWARE_DIR") {
         Some(value) => resolve_path(Path::new(&value)),
         None => resolve_path(&root.join("target/firmware")),
     };

@@ -1,6 +1,6 @@
 use crate::firmware_ui::Media;
-use echolab_sim::nano;
 use js_sys::{Array, Uint8Array};
+use opendac_sim::nano;
 use std::cell::RefCell;
 use wasm_bindgen::{JsCast, prelude::*};
 use web_sys::{Document, HtmlCanvasElement};
@@ -43,7 +43,7 @@ fn document() -> Document {
 
 pub(super) fn window_attributes() -> WindowAttributes {
     let canvas = document()
-        .get_element_by_id("echolab")
+        .get_element_by_id("opendac")
         .and_then(|element| element.dyn_into::<HtmlCanvasElement>().ok())
         .expect("OpenDAC canvas");
     Window::default_attributes()
@@ -75,7 +75,7 @@ pub(super) fn show_status(device: Option<&str>, nano: Option<&str>, nano_index: 
     for (id, status) in [("device-status", device), ("nano-status", nano)] {
         show_text(&document, id, status.unwrap_or_default());
     }
-    if let Some(canvas) = document.get_element_by_id("echolab") {
+    if let Some(canvas) = document.get_element_by_id("opendac") {
         let mode = if let Some(index) = nano_index {
             let index = index.to_string();
             if canvas.get_attribute("data-nano-index").as_deref() != Some(&index) {
@@ -96,7 +96,7 @@ pub(super) fn show_status(device: Option<&str>, nano: Option<&str>, nano_index: 
 
 pub(super) fn show_sd_result(count: usize, result: Result<(), String>) {
     let document = document();
-    if let Some(canvas) = document.get_element_by_id("echolab") {
+    if let Some(canvas) = document.get_element_by_id("opendac") {
         let count = count.to_string();
         if canvas.get_attribute("data-nano-sd-count").as_deref() != Some(&count) {
             let _ = canvas.set_attribute("data-nano-sd-count", &count);
@@ -118,7 +118,7 @@ pub(super) fn show_sd_result(count: usize, result: Result<(), String>) {
 
 #[wasm_bindgen]
 pub fn virtual_player_rx_bytes() -> u32 {
-    echolab::nano_layout::Target::Virtual.rx_bytes()
+    opendac::nano_layout::Target::Virtual.rx_bytes()
 }
 
 #[wasm_bindgen]

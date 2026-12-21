@@ -1,5 +1,5 @@
 //! Browser audio context for Nano PCM playback.
-use echolab::SAMPLE_RATE;
+use opendac::SAMPLE_RATE;
 use std::cell::RefCell;
 use wasm_bindgen::JsValue;
 use web_sys::{AudioContext, AudioContextOptions, AudioContextState};

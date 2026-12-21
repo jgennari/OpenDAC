@@ -1,5 +1,5 @@
 //! Offline throughput sensitivity model using the real CAL decoder and mailbox.
-use echolab_board::{
+use opendac_board::{
     decode_core::{Mailbox, Status, flac::NativeFlac},
     flac::{StreamInfo, Workspace},
 };

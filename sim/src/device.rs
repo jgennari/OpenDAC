@@ -1,7 +1,7 @@
 //! Host transports for the OpenDAC Nano.
 
 #[cfg(not(target_arch = "wasm32"))]
-use echolab::ui::{Event, Framebuffer};
+use opendac::ui::{Event, Framebuffer};
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use std::sync::{Arc, Mutex, mpsc};

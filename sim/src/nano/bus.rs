@@ -2,11 +2,11 @@
 
 use std::collections::BTreeMap;
 
-use echolab::nano_layout::{
+use opendac::nano_layout::{
     HIGHRAM0_END, HIGHRAM0_START as HIGH_BASE, HIGHRAM1_END, RX_BASE as IMAGE_BASE, SYSRAM0_START,
     SYSRAM1_END as IMAGE_END,
 };
-use echolab::ui::Event;
+use opendac::ui::Event;
 
 use super::{Bus, audio::Audio, dma::Dmac, sd::Sd, usb::Controller as UsbController};
 

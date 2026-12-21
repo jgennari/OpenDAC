@@ -1,6 +1,6 @@
 //! Bounded MPEG Layer III streaming with native and legacy 48 kHz PCM output.
 
-use echolab::metadata::Tags;
+use opendac::metadata::Tags;
 
 const NATIVE_SAMPLES: usize = 1152 * 2;
 const MAX_FRAME: usize = 1441;

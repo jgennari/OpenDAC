@@ -7,7 +7,7 @@ use crate::nano::{
 };
 use crate::sha256::digest;
 use crate::util::{commas, commas_i64, read_bounded};
-use echolab::nano_layout::{self as layout, compatibility};
+use opendac::nano_layout::{self as layout, compatibility};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::path::Path;

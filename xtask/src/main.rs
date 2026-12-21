@@ -1,7 +1,7 @@
 //! OpenDAC workspace task runner.
 
 fn usage() -> &'static str {
-    "usage: echolab-xtask <command> [options]\n\
+    "usage: opendac-xtask <command> [options]\n\
 \n\
 commands:\n\
   nano <pack|unpack|verify|reference> ...\n\
@@ -35,33 +35,33 @@ fn main() {
     };
     let rest = &args[1..];
     let code = match command {
-        "player" => echolab_xtask::player::cli(rest),
-        "nano" => echolab_xtask::nano::cli(rest),
-        "verify-memory" => echolab_xtask::memory::cli(rest),
-        "verify-loader" => echolab_xtask::loader::cli(rest),
-        "package-hardware" => echolab_xtask::package_hardware::cli(rest),
-        "package-player" => echolab_xtask::package_player::cli(rest),
-        "verify-player" => echolab_xtask::stage_release::verify_cli(rest),
-        "package-simulator" => echolab_xtask::package_simulator::cli(rest),
-        "stage-release" => echolab_xtask::stage_release::cli(rest),
-        "dist-manifest" => echolab_xtask::manifest::cli(rest),
-        "third-party-notices" => echolab_xtask::notices::cli(rest),
-        "recovery" => echolab_xtask::recovery::cli(rest),
-        "verify-replay" => echolab_xtask::replay::cli(rest),
-        "coverage-summary" => echolab_xtask::coverage::cli(rest),
-        "keep-firmware" => echolab_xtask::keep_firmware::cli(rest),
-        "bench-power" => echolab_xtask::power_bench::cli(rest),
-        "measure-tone" => echolab_xtask::measure_tone::cli(rest),
-        "check-i2s-capture" => echolab_xtask::check_i2s_capture::cli(rest),
-        "audio-baseline" => echolab_xtask::audio_baseline::cli(rest),
-        "scope-wavs" => echolab_xtask::scope_wavs::cli(rest),
-        "prepare-nano-flac" => echolab_xtask::prepare_nano_flac::cli(rest),
+        "player" => opendac_xtask::player::cli(rest),
+        "nano" => opendac_xtask::nano::cli(rest),
+        "verify-memory" => opendac_xtask::memory::cli(rest),
+        "verify-loader" => opendac_xtask::loader::cli(rest),
+        "package-hardware" => opendac_xtask::package_hardware::cli(rest),
+        "package-player" => opendac_xtask::package_player::cli(rest),
+        "verify-player" => opendac_xtask::stage_release::verify_cli(rest),
+        "package-simulator" => opendac_xtask::package_simulator::cli(rest),
+        "stage-release" => opendac_xtask::stage_release::cli(rest),
+        "dist-manifest" => opendac_xtask::manifest::cli(rest),
+        "third-party-notices" => opendac_xtask::notices::cli(rest),
+        "recovery" => opendac_xtask::recovery::cli(rest),
+        "verify-replay" => opendac_xtask::replay::cli(rest),
+        "coverage-summary" => opendac_xtask::coverage::cli(rest),
+        "keep-firmware" => opendac_xtask::keep_firmware::cli(rest),
+        "bench-power" => opendac_xtask::power_bench::cli(rest),
+        "measure-tone" => opendac_xtask::measure_tone::cli(rest),
+        "check-i2s-capture" => opendac_xtask::check_i2s_capture::cli(rest),
+        "audio-baseline" => opendac_xtask::audio_baseline::cli(rest),
+        "scope-wavs" => opendac_xtask::scope_wavs::cli(rest),
+        "prepare-nano-flac" => opendac_xtask::prepare_nano_flac::cli(rest),
         "-h" | "--help" | "help" => {
             print!("{}", usage());
             0
         }
         other => {
-            eprintln!("echolab-xtask: unknown command {other:?}");
+            eprintln!("opendac-xtask: unknown command {other:?}");
             eprint!("{}", usage());
             2
         }

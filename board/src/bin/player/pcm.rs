@@ -2,7 +2,7 @@
 //! the reader owns a separate 512-byte staging buffer.
 use super::dac_control;
 use core::cell::RefCell;
-use echolab_board::stream::music::Gain;
+use opendac_board::stream::music::Gain;
 pub type Shared = &'static RefCell<Pcm>;
 #[cfg(not(feature = "audio-engine-output-irq"))]
 pub const CAP: usize = 8192;

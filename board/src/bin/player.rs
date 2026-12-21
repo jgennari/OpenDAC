@@ -1,7 +1,7 @@
 #![cfg_attr(target_os = "none", no_std)]
 #![cfg_attr(target_os = "none", no_main)]
 
-use echolab::ui::Framebuffer;
+use opendac::ui::Framebuffer;
 
 #[cfg(target_os = "none")]
 #[path = "player/size.rs"]
@@ -37,7 +37,7 @@ mod queue;
 
 #[cfg(not(target_os = "none"))]
 fn main() {
-    use echolab::ui::Event;
+    use opendac::ui::Event;
 
     let mut tools = tools::Tools::default();
     for arg in std::env::args().skip(1) {
@@ -75,14 +75,14 @@ fn print_frame(frame: Framebuffer) {
 mod target {
     use super::*;
 
-    use echolab::device_protocol;
+    use opendac::device_protocol;
 
-    use echolab::ui::Event;
+    use opendac::ui::Event;
 
-    use echolab_board::adc::Ladder;
-    use echolab_board::controls::{Controls, Inputs};
-    use echolab_board::panel_bus::{Registers, refresh_with, show_with};
-    use echolab_board::registers::{GPIO_EXT_PORT_OFFSET, GPIO2_BASE};
+    use opendac_board::adc::Ladder;
+    use opendac_board::controls::{Controls, Inputs};
+    use opendac_board::panel_bus::{Registers, refresh_with, show_with};
+    use opendac_board::registers::{GPIO_EXT_PORT_OFFSET, GPIO2_BASE};
 
     // player.ld emits SP and Reset. Cover the architectural maximum of 240 IRQs.
     // Privileged Thread entry. No Rust prologue until MSP and VTOR are in place.
@@ -158,7 +158,7 @@ mod target {
     2:  b 2b
         "#,
         engine_irq = const cfg!(feature = "audio-engine-output-irq") as u8,
-        process_stack_bytes = const echolab::nano_layout::PROCESS_STACK_BYTES,
+        process_stack_bytes = const opendac::nano_layout::PROCESS_STACK_BYTES,
         run = sym run,
     );
 
@@ -544,7 +544,7 @@ mod target {
         #[cfg(not(feature = "audio-engine-output-irq"))]
         #[inline(never)]
         fn run_music(&mut self) {
-            use echolab::ui::Transport;
+            use opendac::ui::Transport;
             let t = &mut self.menu.tools;
             if self.loader_at_us.is_some() || !t.ready {
                 return;
@@ -562,7 +562,7 @@ mod target {
             let mut stopping = false;
             let mut refresh = 0;
 
-            let mut panel: Option<echolab_board::panel_bus::Refresh> = None;
+            let mut panel: Option<opendac_board::panel_bus::Refresh> = None;
             let mut recovery = [0; 11];
             let (fault, timed) = dac_control::play_music(&mut recovery, |active| {
                 let now = self.menu.now_us;
@@ -693,7 +693,7 @@ mod target {
         #[cfg(feature = "audio-engine-output-irq")]
         #[inline(never)]
         fn run_native_music(&mut self) {
-            use echolab_board::panel_bus::Refresh;
+            use opendac_board::panel_bus::Refresh;
             if self.loader_at_us.is_some() || !self.menu.tools.ready {
                 return;
             }
@@ -1115,7 +1115,7 @@ mod target {
             {
                 let t = &mut dev.menu.tools;
                 if dev.loader_at_us.is_some() {
-                    t.slot.close(&mut t.ui, echolab::ui::Directory::Missing);
+                    t.slot.close(&mut t.ui, opendac::ui::Directory::Missing);
                 } else if dev.proof.passed()
                     && (!dev.usb.control_pending() || dev.menu.now_us >= media_deadline)
                 {
@@ -1140,8 +1140,8 @@ mod target {
             // Idle between input scans. Virtual DMA retirement and IRQs
             // wake us early, including direct DMA with its IRQ masked.
             #[cfg(virtual_nano_irq)]
-            if dev.menu.tools.ui.transport() != Some(echolab::ui::Transport::Playing) {
-                echolab_board::decode_core::virtual_wait(500);
+            if dev.menu.tools.ui.transport() != Some(opendac::ui::Transport::Playing) {
+                opendac_board::decode_core::virtual_wait(500);
             }
         }
     }

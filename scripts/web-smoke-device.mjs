@@ -76,10 +76,10 @@ export async function smokeDevice(page, url, panelGeometry) {
     });
 
     await page.goto(url);
-    const canvas = page.locator('canvas#echolab');
+    const canvas = page.locator('canvas#opendac');
     await canvas.waitFor();
     await page.locator('#firmware-import:enabled').waitFor({ state: 'attached' });
-    await page.waitForFunction(() => ['idle', 'nano'].includes(document.querySelector('#echolab').dataset.mode));
+    await page.waitForFunction(() => ['idle', 'nano'].includes(document.querySelector('#opendac').dataset.mode));
     await canvas.scrollIntoViewIfNeeded();
     const statusIs = (expected) => page.waitForFunction(
       (text) => document.querySelector('#device-status').textContent.includes(text), expected

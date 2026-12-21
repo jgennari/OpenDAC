@@ -4,7 +4,7 @@
 
 use super::timing::{self, Mmio, now_us, ticks};
 use core::arch::asm;
-use echolab_board::{
+use opendac_board::{
     i2s::dma::{
         Error, Rate, State,
         chain::rolling::{Fault, Producer, Snapshot},
@@ -12,7 +12,7 @@ use echolab_board::{
     panel_bus::Registers,
 };
 
-pub(super) type Storage = echolab_board::i2s::dma::chain::rolling::Storage<Mmio>;
+pub(super) type Storage = opendac_board::i2s::dma::chain::rolling::Storage<Mmio>;
 
 const IRQ: u32 = 1 << 6;
 const ISER: u32 = 0xe000_e100;

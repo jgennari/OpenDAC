@@ -1,7 +1,7 @@
 //! Check the entire final RX page before calling the Thumb leaf in its last
 //! eight bytes. Keep the USB and Loader paths in low memory on failure.
-use echolab::device_protocol::Report;
-use echolab::nano_layout::{PAGE as PAGE_BYTES, PROBE_LEAF_BYTES, SCRATCH_BYTES, Target};
+use opendac::device_protocol::Report;
+use opendac::nano_layout::{PAGE as PAGE_BYTES, PROBE_LEAF_BYTES, SCRATCH_BYTES, Target};
 
 const SCRATCH_WORDS: usize = SCRATCH_BYTES as usize / size_of::<u32>();
 
@@ -41,16 +41,16 @@ const PAGE: u32 = TARGET.proof_page();
 
 #[cfg(feature = "audio-engine-output-irq")]
 core::arch::global_asm!(
-    ".global PLAYER_NATIVE_PROBE_PAGE",
-    ".set PLAYER_NATIVE_PROBE_PAGE, {page}",
+    ".global PLAYER_PROBE_PAGE",
+    ".set PLAYER_PROBE_PAGE, {page}",
     ".global __native_worker_start, __native_worker_end, __native_dma_size, __native_wav_ring_size",
     ".set __native_worker_start, {worker_start}",
     ".set __native_worker_end, {worker_end}",
     ".set __native_dma_size, {dma_size}",
     ".set __native_wav_ring_size, {wav_ring_size}",
     page = const PAGE,
-    worker_start = const echolab_board::decode_core::hardware::RESERVATION.start,
-    worker_end = const echolab_board::decode_core::hardware::RESERVATION.end,
+    worker_start = const opendac_board::decode_core::hardware::RESERVATION.start,
+    worker_end = const opendac_board::decode_core::hardware::RESERVATION.end,
     dma_size = const core::mem::size_of::<super::native::Scratch>(),
     wav_ring_size = const super::pcm::CAP,
 );

@@ -1,10 +1,10 @@
 #![cfg(feature = "player")]
 
-use echolab_board::decode_core::mp3::{CoreMp3, HeaderProbe, OutputPolicy};
-use echolab_board::decode_core::{
+use opendac_board::decode_core::mp3::{CoreMp3, HeaderProbe, OutputPolicy};
+use opendac_board::decode_core::{
     DecodePoll, Decoder, Fault, INPUT_BYTES, Mailbox, PCM_FRAMES, Status, Stereo,
 };
-use echolab_board::mp3::{self, Workspace};
+use opendac_board::mp3::{self, Workspace};
 
 const PULSE: &[u8] = include_bytes!("fixtures/mp3-pulse.mp3");
 const MONO: &[u8] = include_bytes!("fixtures/mp3-mono.mp3");
@@ -365,7 +365,7 @@ fn ffmpeg_generated_native_and_lower_rate_streams() {
     use std::io::Write;
     use std::process::{Command, Stdio};
 
-    let Some(ffmpeg) = std::env::var_os("ECHOLAB_TEST_MP3_FFMPEG") else {
+    let Some(ffmpeg) = std::env::var_os("OPENDAC_TEST_MP3_FFMPEG") else {
         return;
     };
     for rate in [

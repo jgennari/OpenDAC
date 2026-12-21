@@ -6,7 +6,7 @@ use crate::{
     i2s::{self, Buffers, MockDma, Progress, Tx},
 };
 
-pub const BLOCK_US: u64 = BUFFER_FRAMES as u64 * 1_000_000 / echolab::SAMPLE_RATE as u64;
+pub const BLOCK_US: u64 = BUFFER_FRAMES as u64 * 1_000_000 / opendac::SAMPLE_RATE as u64;
 
 /// Absolute times are monotonic microseconds. Poll and expiry intervals are
 /// caller policy, independent of the UI and its idle timers.

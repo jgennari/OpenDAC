@@ -8,7 +8,7 @@ pub use audio::Audio;
 pub use file::File;
 
 use super::*;
-use echolab::ui::UsbMode;
+use opendac::ui::UsbMode;
 
 const DSTS: usize = 0x808;
 const AUDIO_OUT: usize = DOEPCTL0 + 0x40;
@@ -21,13 +21,13 @@ const ISO: u32 = ACTIVE | (1 << 18) | audio::PACKET as u32;
 const BULK: u32 = ACTIVE | (2 << 18) | 64;
 
 // bcdDevice separates these descriptors from the USB control interface.
-// The three modes share EchoLab's VID/PID and use distinct product strings.
+// The three modes share OpenDAC's VID/PID and use distinct product strings.
 const DAC_DEVICE: [u8; 18] = device(2);
 const FILE_DEVICE: [u8; 18] = device(3);
 
 const fn device(revision: u8) -> [u8; 18] {
-    let [vid_lo, vid_hi] = echolab::device_protocol::USB_VID.to_le_bytes();
-    let [pid_lo, pid_hi] = echolab::device_protocol::USB_PID.to_le_bytes();
+    let [vid_lo, vid_hi] = opendac::device_protocol::USB_VID.to_le_bytes();
+    let [pid_lo, pid_hi] = opendac::device_protocol::USB_PID.to_le_bytes();
     [
         18, 1, 0, 2, 0, 0, 0, 64, vid_lo, vid_hi, pid_lo, pid_hi, revision, 1, 1, 2, 0, 1,
     ]

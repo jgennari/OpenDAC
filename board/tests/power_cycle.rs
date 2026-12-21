@@ -1,6 +1,6 @@
 //! One synthetic service loop. These timestamps exercise policy, not device timing.
-use echolab::ui::{Framebuffer, Ui};
-use echolab_board::{
+use opendac::ui::{Framebuffer, Ui};
+use opendac_board::{
     audio::SlotBuffer,
     audio_power::{AudioPower, BLOCK_US, MockOutput, State as AudioState, Timing},
     clocks::{self, Constraints, Decision, Demand, Profile, QualifiedPath},

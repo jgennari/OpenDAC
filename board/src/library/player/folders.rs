@@ -1,6 +1,6 @@
 //! Folder-first scheduler for the integrated RX64 image.
 use super::*;
-use echolab::ui::Event;
+use opendac::ui::Event;
 
 // Keep the 64 KiB WAV diagnostic image on its original single catalog.
 // The integrated Nano player and host tests stream additional windows.

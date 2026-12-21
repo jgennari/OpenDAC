@@ -1,6 +1,6 @@
 //! Read-only SD handoff state for USB control. Available even if the mount fails.
-use echolab::device_protocol::Report;
-use echolab_board::registers::{GPIO_EXT_PORT_OFFSET, GPIO0_BASE};
+use opendac::device_protocol::Report;
+use opendac_board::registers::{GPIO_EXT_PORT_OFFSET, GPIO0_BASE};
 
 pub fn status(request: &Report) -> Report {
     const CRU: u32 = 0x4018_0000;
@@ -52,14 +52,14 @@ fn stack_watermark(mut bottom: usize, top: usize) -> u32 {
     (top - bottom) as u32
 }
 
-use echolab::ui::{Directory, Event, Framebuffer, Transport, Ui};
-use echolab_board::{
+use opendac::ui::{Directory, Event, Framebuffer, Transport, Ui};
+use opendac_board::{
     fat::{self, OwnedFat32},
     library::{Folders, Service},
     sd::{self, Controller, OwnedCard, Registers},
 };
 
-use echolab_board::fat::BlockDevice;
+use opendac_board::fat::BlockDevice;
 
 #[cfg(feature = "audio-engine-output-irq")]
 use super::native::{Player, Scratch, TrackPlan};
@@ -69,10 +69,10 @@ use super::{
     queue::Queue,
 };
 use core::cell::RefCell;
-use echolab::ui::{MusicCommand, MusicFormat};
+use opendac::ui::{MusicCommand, MusicFormat};
 #[cfg(not(feature = "audio-engine-output-irq"))]
-use echolab_board::wav::PcmRange;
-use echolab_board::{
+use opendac_board::wav::PcmRange;
+use opendac_board::{
     fat::{Entry, FileCursor, FileStep},
     wav::Header,
 };
@@ -260,13 +260,13 @@ struct Track {
 
     format_checked: bool,
     #[cfg(not(feature = "audio-engine-output-irq"))]
-    flac: Option<echolab_board::flac::Decoder>,
+    flac: Option<opendac_board::flac::Decoder>,
     #[cfg(not(feature = "audio-engine-output-irq"))]
     flac_ready: bool,
     #[cfg(not(feature = "audio-engine-output-irq"))]
     flac_started: Option<u32>,
     #[cfg(not(feature = "audio-engine-output-irq"))]
-    mp3: Option<echolab_board::mp3::Decoder>,
+    mp3: Option<opendac_board::mp3::Decoder>,
     #[cfg(feature = "audio-engine-output-irq")]
     mp3_admission: Option<mp3::Admission>,
 }
@@ -526,11 +526,11 @@ impl Slot {
                 (&raw mut (*ptr).stage).write_bytes(0, 1);
                 (&raw mut (*ptr).volume).write(None);
                 // Field writes avoid a 4 KiB stack temporary or a 4 KiB RX literal.
-                use echolab_board::library::{
+                use opendac_board::library::{
                     DirectoryOwner, FolderPlace, MAX_DEPTH, Name, PAGE_ENTRIES,
                 };
                 // Keep the initialization checklist exhaustive when storage evolves.
-                use echolab_board::library::{DirectoryWork, Folder, FolderPath};
+                use opendac_board::library::{DirectoryWork, Folder, FolderPath};
                 macro_rules! fields {
                     ($name:ident,$($field:ident),+)=>{let _=|$name{$($field:_),+}:$name|{};};
                 }
@@ -617,8 +617,8 @@ impl Slot {
                 (&raw mut (*player).visible).write(false);
                 (&raw mut (*player).request).write(None);
                 (&raw mut (*player).metadata).write(false);
-                (&raw mut (*player).scan).write(echolab_board::library::CatalogScan::EMPTY);
-                (&raw mut (*player).index).write(echolab_board::library::Compact::EMPTY);
+                (&raw mut (*player).scan).write(opendac_board::library::CatalogScan::EMPTY);
+                (&raw mut (*player).index).write(opendac_board::library::Compact::EMPTY);
                 &mut *ptr
             }
         });
@@ -863,10 +863,10 @@ impl Media {
             };
             t.format_checked = true;
             if self.stage[..n].starts_with(b"fLaC") {
-                let info = echolab_board::flac::StreamInfo::parse(&self.stage[..n]).ok_or(())?;
+                let info = opendac_board::flac::StreamInfo::parse(&self.stage[..n]).ok_or(())?;
                 #[cfg(feature = "audio-engine-output-irq")]
                 {
-                    let plan = echolab_board::decode_core::hardware::CompressedPlan::flac(
+                    let plan = opendac_board::decode_core::hardware::CompressedPlan::flac(
                         info,
                         t.file.byte_len() as u32,
                     )
@@ -878,15 +878,15 @@ impl Media {
 
                 #[cfg(not(feature = "audio-engine-output-irq"))]
                 {
-                    t.flac = Some(echolab_board::flac::Decoder::new(info));
+                    t.flac = Some(opendac_board::flac::Decoder::new(info));
                 }
             }
             #[cfg(not(feature = "audio-engine-output-irq"))]
             if t.flac.is_none()
                 && let Some(start) =
-                    echolab_board::mp3::audio_start(&self.stage[..n], t.file.byte_len() as u32)
+                    opendac_board::mp3::audio_start(&self.stage[..n], t.file.byte_len() as u32)
             {
-                t.mp3 = Some(echolab_board::mp3::Decoder::new(start));
+                t.mp3 = Some(opendac_board::mp3::Decoder::new(start));
             }
             #[cfg(feature = "audio-engine-output-irq")]
             {
@@ -997,7 +997,7 @@ impl FlacArena {
     // The native bench profile requires exclusive CPU ownership at handoff.
     #[inline(never)]
     fn poll(&mut self) -> Result<bool, ()> {
-        const FRAME: usize = size_of::<echolab_board::flac::Workspace>();
+        const FRAME: usize = size_of::<opendac_board::flac::Workspace>();
         const RING: usize = super::pcm::COMPRESSED_CAP;
         const FAT: usize = 2 * 1024;
         const WORDS: usize = (FRAME + RING + FAT) / 4;
@@ -1104,7 +1104,7 @@ fn fill_flac(
         return Ok(());
     }
     drop(p);
-    let frame = (&raw mut __flac_frame).cast::<echolab_board::flac::Workspace>();
+    let frame = (&raw mut __flac_frame).cast::<opendac_board::flac::Workspace>();
     // SAFETY: FlacArena proved and initialized the linker allocation. Only
     // this foreground function accesses the workspace as a typed object.
     let work = unsafe { &mut *frame };
@@ -1133,13 +1133,13 @@ fn fill_flac(
                 read_this_step = true;
                 pcm.borrow_mut()
                     .service_refill()
-                    .map_err(|_| echolab_board::flac::Invalid)?;
+                    .map_err(|_| opendac_board::flac::Invalid)?;
                 match volume
                     .poll_file_cached(file, u64::from(offset), dst, fat)
-                    .map_err(|_| echolab_board::flac::Invalid)?
+                    .map_err(|_| opendac_board::flac::Invalid)?
                 {
                     FileStep::Pending => Ok(0),
-                    FileStep::Read(0) => Err(echolab_board::flac::Invalid),
+                    FileStep::Read(0) => Err(opendac_board::flac::Invalid),
                     FileStep::Read(n) => Ok(n),
                 }
             })
@@ -1309,7 +1309,7 @@ impl Slot {
             .media
             .as_ref()
             .is_some_and(|m| m.native.can_browse(false));
-        echolab_board::decode_core::virtual_wait(if buffered { 400 } else { 60 });
+        opendac_board::decode_core::virtual_wait(if buffered { 400 } else { 60 });
     }
 
     #[cfg(feature = "audio-engine-output-irq")]
@@ -1476,7 +1476,7 @@ impl Slot {
     }
 
     #[cfg(feature = "audio-engine-output-irq")]
-    pub fn native_render(&mut self, ui: &Ui, frame: &mut echolab::ui::Framebuffer, stop: bool) {
+    pub fn native_render(&mut self, ui: &Ui, frame: &mut opendac::ui::Framebuffer, stop: bool) {
         let m = self.media.as_mut().unwrap();
         if !ui.music_open() {
             ui.render(frame);
@@ -1507,7 +1507,7 @@ impl Slot {
         let frames = track
             .mp3
             .as_ref()
-            .and_then(echolab_board::mp3::Decoder::duration)
+            .and_then(opendac_board::mp3::Decoder::duration)
             .unwrap_or(frames);
 
         let p = m.pcm.borrow();
@@ -1585,7 +1585,7 @@ impl Slot {
                 && track
                     .flac
                     .as_ref()
-                    .is_some_and(echolab_board::flac::Decoder::needs_frame)
+                    .is_some_and(opendac_board::flac::Decoder::needs_frame)
             {
                 cap
             } else {

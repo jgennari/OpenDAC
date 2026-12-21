@@ -1,5 +1,5 @@
-use echolab::SAMPLE_RATE;
-use echolab::signal::{Generator, Signal};
+use opendac::SAMPLE_RATE;
+use opendac::signal::{Generator, Signal};
 
 const SIGNALS: [Signal; 13] = [
     Signal::Sine(1000),

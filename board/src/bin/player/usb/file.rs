@@ -4,7 +4,7 @@ mod bot;
 use super::*;
 use crate::media::Bus;
 use bot::{Action, Command, MEDIUM_ERROR, Sense};
-use echolab_board::{
+use opendac_board::{
     fat::BlockDevice,
     sd::{Controller, Limits, OwnedCard},
 };

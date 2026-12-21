@@ -1,10 +1,10 @@
 use super::Status;
 use super::display::{INPUT_CAPACITY, INPUT_MAX_AGE, POLL_INTERVAL, READING};
 use super::protocol::{DmaSnapshot, Health, Session, SizeReport, Transport};
-use echolab::device_protocol::{REPORT_LEN, Report};
-use echolab::ui::{Event, Framebuffer};
-use echolab_sim::device_identity::is_control_device;
 use hidapi::{DeviceInfo, HidApi, HidDevice};
+use opendac::device_protocol::{REPORT_LEN, Report};
+use opendac::ui::{Event, Framebuffer};
+use opendac_sim::device_identity::is_control_device;
 use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -193,7 +193,7 @@ pub(super) fn device_available() -> bool {
     let scan = SCAN.get_or_init(|| {
         let (send, receive) = mpsc::sync_channel(1);
         if let Err(error) = thread::Builder::new()
-            .name("echolab-discovery".into())
+            .name("opendac-discovery".into())
             .spawn(move || {
                 while receive.recv().is_ok() {
                     let Ok(_guard) = HID_MANAGER.lock() else {
@@ -315,7 +315,7 @@ impl Transport for HidDevice {
 mod tests {
     use super::*;
     use crate::device::Device;
-    use echolab::device_protocol::{
+    use opendac::device_protocol::{
         Command as ProtocolCommand, PAGE_COUNT, diagnostic, request, serve,
     };
     use std::cell::{Cell, RefCell};

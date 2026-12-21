@@ -81,7 +81,7 @@ impl Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use echolab::ui::Ui;
+    use opendac::ui::Ui;
 
     #[test]
     fn every_native_pixel_survives_scaling() {

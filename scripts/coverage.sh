@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")/.."
 root=$(pwd)
 xtask() {
-    cargo run --offline --locked --quiet --target-dir "$root/target" -p echolab-xtask -- "$@"
+    cargo run --offline --locked --quiet --target-dir "$root/target" -p opendac-xtask -- "$@"
 }
 out="$PWD/target/coverage"
 mkdir -p "$out"

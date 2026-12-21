@@ -4,7 +4,7 @@ use cpal::{
     Device, FromSample, SampleFormat, SizedSample, StreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
-use echolab::SAMPLE_RATE;
+use opendac::SAMPLE_RATE;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering::Relaxed},

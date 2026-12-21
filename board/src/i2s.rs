@@ -6,7 +6,7 @@ use crate::audio::{BUFFER_FRAMES, Frame, SlotBuffer, expand};
 
 /// Direct block length in 32-bit source transfers, including silence padding.
 pub const BLOCK_WORDS: usize = BUFFER_FRAMES * 2;
-const _: () = assert!(echolab::SAMPLE_RATE == 48_000 && BLOCK_WORDS <= 0xff8);
+const _: () = assert!(opendac::SAMPLE_RATE == 48_000 && BLOCK_WORDS <= 0xff8);
 
 /// One outstanding block. A mock observes the slots synchronously and tracks
 /// completion separately. Halt forgets any outstanding work and pending events.
@@ -178,7 +178,7 @@ impl<'a, D: MockDma> Tx<'a, D> {
 mod tests {
     use super::*;
     use crate::audio::Pipeline;
-    use echolab::signal::Signal;
+    use opendac::signal::Signal;
 
     #[derive(Default)]
     struct Probe {

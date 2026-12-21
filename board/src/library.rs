@@ -5,7 +5,7 @@ use crate::{
     fat::{self, BlockDevice, Fat32, File, ShortName},
     wav::{self, WavReader},
 };
-use echolab::ui::{Directory, MusicCommand, Transport, Ui};
+use opendac::ui::{Directory, MusicCommand, Transport, Ui};
 
 pub const MAX_ENTRIES: usize = 64;
 pub const MAX_DEPTH: usize = 8;
@@ -264,7 +264,7 @@ impl<D: BlockDevice> Stream<'_, '_, D> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use echolab::ui::Event::*;
+    use opendac::ui::Event::*;
 
     // Sparse superfloppy. Root is cluster 2, folder 3, stereo file 4 -> 5.
     struct Disk {

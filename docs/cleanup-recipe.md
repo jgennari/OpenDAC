@@ -7,7 +7,7 @@ for MP3.
 
 ```sh
 ./scripts/player.sh virtual build
-ECHOLAB_REFRESH_SIM=0 ./scripts/player.sh virtual check
+OPENDAC_REFRESH_SIM=0 ./scripts/player.sh virtual check
 ./scripts/player.sh hardware build --elf-only
 ./scripts/player.sh hardware
 ./scripts/player.sh hardware check
@@ -18,7 +18,7 @@ Virtual builds link a 152 KiB RX image under `target/player/virtual/` for
 Virtual Nano. The check audits linked memory, retains the RX in
 `target/firmware/`, and runs board tests and linked simulator replays. It
 requires `flac` for the sustained replay and refreshes the desktop simulator
-after success unless `ECHOLAB_REFRESH_SIM=0`.
+after success unless `OPENDAC_REFRESH_SIM=0`.
 
 Hardware builds link a 192 KiB RX image under `target/player/hardware/`. The
 standard build uses codec IRQ route 2.
@@ -38,7 +38,9 @@ to print the linked ELF location. `CARGO_TARGET_DIR` overrides the recipe's
 output directory, relative to the repository root if given as a relative
 path. Standalone simulator tests default to the standard Virtual Nano ELF and
 accept an explicit image through `NANO_RX`. Pass `--elf` to
-`echolab-xtask package-player` to package from a custom directory.
+`opendac-xtask package-player` to package from a custom directory.
 
-Both standard recipes were built offline. The packaged Virtual Nano RX and
-standard hardware candidate matched the saved baseline byte for byte.
+Before the Cargo package rename, both standard recipes produced byte-for-byte
+matches with the saved baseline. After the rename, both Thumb ELFs passed
+memory qualification. The rebuilt Virtual Nano RX has a new checksum, and
+packaging the saved ELF still reproduces the saved RX byte for byte.

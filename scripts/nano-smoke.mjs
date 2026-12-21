@@ -94,7 +94,7 @@ async function watchForFirmwareBoot(page) {
     await page.addInitScript(() => {
         window.nanoSmokeBooted = false;
         new MutationObserver((records) => {
-            if (records.some(({ target, oldValue }) => target.id === 'echolab'
+            if (records.some(({ target, oldValue }) => target.id === 'opendac'
                 && (oldValue === 'nano' || target.dataset.mode === 'nano'))) {
                 window.nanoSmokeBooted = true;
             }
@@ -108,7 +108,7 @@ async function watchForFirmwareBoot(page) {
 }
 
 async function assertFirmwareIdle(page) {
-    const canvas = page.locator('#echolab');
+    const canvas = page.locator('#opendac');
     assert.equal(await canvas.getAttribute('data-mode'), 'idle');
     assert.equal(await canvas.getAttribute('data-nano-index'), null);
     assert.equal(await page.evaluate(() => window.nanoSmokeBooted), false, 'Firmware booted before Run was clicked');
@@ -150,7 +150,7 @@ async function readOled(page, canvas) {
 // Read the rendered software canvas in one browser round trip when timing controls.
 function readCanvasOled(page) {
     return page.evaluate(() => {
-        const canvas = document.querySelector('#echolab');
+        const canvas = document.querySelector('#opendac');
         const { width, height } = canvas;
         const scale = Math.min(width / 1120, height / 516);
         const x = Math.floor((width - 1120 * scale) / 2 + 330 * scale);
@@ -187,7 +187,7 @@ function differentOled(before, after) {
 }
 
 async function smoke(page, url, errors, fixtures) {
-    const canvas = page.locator('#echolab');
+    const canvas = page.locator('#opendac');
     const input = page.locator('#firmware-files');
     const version = page.locator('#firmware-version');
     const run = page.locator('#firmware-run');
@@ -428,7 +428,7 @@ async function smokeUnavailableRelease(browser, url, errors, missing) {
         assert.match(await page.locator('#firmware-version option:checked').textContent(), /player\.bin/);
         await assertFirmwareIdle(page);
         await run.click();
-        await page.waitForFunction(() => document.querySelector('#echolab').dataset.mode === 'nano');
+        await page.waitForFunction(() => document.querySelector('#opendac').dataset.mode === 'nano');
         assert.deepEqual(errors, []);
         console.log(`PASS: Local player.bin import and Run worked after the ${description}`);
     } finally {

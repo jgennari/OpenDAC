@@ -33,7 +33,7 @@ npx --yes http-server target/web -p 8000 -a 127.0.0.1
 With Rust and Cargo installed, run this from the repository root on macOS, Windows or Linux. See the [platform requirements](sim/README.md#native-desktop) for build tools and runtime dependencies.
 
 ```sh
-cargo run --locked -p echolab-sim
+cargo run --locked -p opendac-sim
 ```
 
 Choose **Open firmware…** or drop a Nano binary onto the window. You can extract `player.bin` from the [latest player release](https://github.com/jgennari/OpenDAC/releases/latest). Drop an audio folder to mount it as a virtual SD card and restart the firmware.
@@ -65,7 +65,7 @@ open target/release/OpenDAC.app
 ```
 
 ```sh
-cargo run --locked -p echolab-sim -- --firmware player.bin --sd "$HOME/Music"
+cargo run --locked -p opendac-sim -- --firmware player.bin --sd "$HOME/Music"
 ```
 
 </details>
@@ -79,7 +79,7 @@ Connect a bench Nano running the OpenDAC player firmware with a USB data cable. 
 Connected Device uses the shared USB test ID `1209:0001` for private bench use. Loader controls and standalone USB commands require the native build. To launch the native app in Connected Device mode, run the following. [pid.codes test PID](https://pid.codes/1209/0001/)
 
 ```sh
-cargo run --locked -p echolab-sim -- --device
+cargo run --locked -p opendac-sim -- --device
 ```
 
 To reboot the connected Nano over USB, click **Boot to Loader** and then **Confirm Loader**. This works with the OLED disconnected and leaves both firmware slots unchanged. The window waits for the device to reconnect.
@@ -87,8 +87,8 @@ To reboot the connected Nano over USB, click **Boot to Loader** and then **Confi
 Close the Connected Device window before using either standalone command.
 
 ```sh
-cargo run --locked -p echolab-sim -- --device-log
-cargo run --locked -p echolab-sim -- --device-loader
+cargo run --locked -p opendac-sim -- --device-log
+cargo run --locked -p opendac-sim -- --device-loader
 ```
 
 `--device-log` streams device diagnostics until interrupted. `--device-loader` explicitly requests an experimental reboot into Rockchip USB Loader. A HID acknowledgement confirms receipt. Verify Loader enumeration separately. Both commands require a connected Nano running the menu firmware. The emulator, PNG snapshots and offline checks run without a Nano. [Hardware player build and bench notes](docs/firmware/hardware-player-build.md) · [Loader return experiment](docs/firmware/usb-loader-return.md)
@@ -134,6 +134,8 @@ Run `./scripts/build-dist.sh` to build every local artifact into the single `tar
 Use the [player recipe](docs/cleanup-recipe.md) to build a single target. Run `./scripts/player.sh virtual check` to test Virtual Nano or `./scripts/player.sh hardware build --elf-only` to compile the private hardware image without a saved backup. The [hardware checks](docs/deploy.md) use local fixtures. Keep hardware images and replay receipts private. See the [documentation index](docs/README.md) for the board map, audio path and earlier bench results.
 
 The GitHub Actions checks use Rust 1.96.0 and are configured to retain successful desktop packages with SHA-256 checksums and a static web artifact for 14 days. A stable version tag publishes tested desktop emulators and a Virtual Nano player archive to GitHub Releases. The latest tagged release also updates OpenDAC.io through Cloudflare with the same firmware. [Release workflow guide](docs/releases.md) · [Actions checks](https://github.com/jgennari/OpenDAC/actions/workflows/check.yml) · [GitHub Releases](https://github.com/jgennari/OpenDAC/releases)
+
+See the [OpenDAC build identity](docs/cleanup-identity.md) for Cargo package names and saved firmware compatibility.
 
 Run `./scripts/readme.sh player.bin` to regenerate the emulator captures without opening a window.
 

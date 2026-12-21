@@ -54,7 +54,7 @@ fn route(input: &mut DesktopInput, now: Instant, event: WindowEvent) -> WindowRe
 
 #[test]
 fn cli_firmware_paths_boot_and_cycle_with_device_available() {
-    let folder = std::env::temp_dir().join(format!("echolab-nano-ui-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("opendac-nano-ui-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let first = folder.join("player");
     assert!(firmware_ui::local::is_image(&folder.join("menu")));
@@ -652,7 +652,7 @@ fn desktop_mouse_drag_captures_outside_wheel_and_scroll_resets() {
 
 #[test]
 fn focus_loss_mutes_a_running_firmware_session() {
-    let folder = std::env::temp_dir().join(format!("echolab-nano-focus-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("opendac-nano-focus-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let path = folder.join("player");
     let mut rx = vec![0; 0x404];
@@ -683,14 +683,14 @@ fn focus_loss_mutes_a_running_firmware_session() {
 #[test]
 #[ignore = "real-time qualification requires a linked player ELF and a release build"]
 fn native_running_audio_realtime() {
-    use echolab::SAMPLE_RATE;
+    use opendac::SAMPLE_RATE;
     use std::{f64::consts::TAU, thread};
     const TONE_SECONDS: usize = 30;
     const RATE: usize = SAMPLE_RATE as usize;
     const TONE_FRAMES: usize = RATE * TONE_SECONDS;
     const FREQUENCIES: [usize; 2] = [997, 1499];
 
-    let path = echolab_xtask::player::test_image();
+    let path = opendac_xtask::player::test_image();
     let firmware = std::fs::read(path).unwrap();
     let mut wav = Vec::with_capacity(44 + TONE_FRAMES * 4);
     wav.extend(b"RIFF");
@@ -709,7 +709,7 @@ fn native_running_audio_realtime() {
             wav.extend(&((phase.sin() * 24_000.0) as i16).to_le_bytes());
         }
     }
-    let mut nano = echolab_sim::nano::Nano::load(&firmware).unwrap();
+    let mut nano = opendac_sim::nano::Nano::load(&firmware).unwrap();
     nano.mount(vec![("tone.wav".into(), wav)]).unwrap();
 
     let now = Instant::now();

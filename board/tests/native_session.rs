@@ -1,4 +1,4 @@
-use echolab_board::{
+use opendac_board::{
     clocks::playback::{self, Boundary, Controller, Rate},
     codec::{
         native::{ClockError, ClockRestore},
@@ -710,7 +710,7 @@ fn running_calculation_core_blocks_admission_before_any_writes() {
     assert_eq!(
         session.start(info(96_000, 24), 100, Rate::Idle),
         Err(StartError::CoreHandoff(
-            echolab_board::core_start::Refusal::CoreAlreadyReleased
+            opendac_board::core_start::Refusal::CoreAlreadyReleased
         ))
     );
     assert_eq!(model.borrow().events, ["qualification", "boundary"]);

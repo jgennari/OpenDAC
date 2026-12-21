@@ -52,3 +52,10 @@ pub const fn previous_profile(target: Target) -> &'static str {
         Target::Hardware => HARDWARE_PROFILE,
     }
 }
+
+pub const fn previous_slot_label(target: Target) -> &'static str {
+    match target {
+        Target::Virtual => "EchoLab virtual",
+        Target::Hardware => "EchoLab hardware",
+    }
+}

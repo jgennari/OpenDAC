@@ -1,10 +1,10 @@
 //! Synthetic slot tests and integration checks against linked players.
 
-use echolab::nano_layout::Target;
-use echolab::nano_layout::compatibility::{
+use opendac::nano_layout::Target;
+use opendac::nano_layout::compatibility::{
     self, DIAGNOSTIC_FLAC_RX96, DIAGNOSTIC_RX32, DIAGNOSTIC_RX64,
 };
-use echolab_xtask::nano::*;
+use opendac_xtask::nano::*;
 use std::fs;
 
 fn synthetic() -> Vec<u8> {
@@ -72,7 +72,7 @@ fn saved_slot(rx: &[u8], profile: &str) -> Vec<u8> {
     slot[0x1f8..TABLE].copy_from_slice(b"RKnanoFW");
     slot.copy_within(..TABLE, mirror);
     slot[CODE..CODE + rx.len()].copy_from_slice(rx);
-    replace_slot_label(&mut slot, profile);
+    replace_slot_label(&mut slot, &format!("EchoLab {profile}"));
     slot
 }
 
@@ -258,10 +258,8 @@ fn stable_player_profiles_reject_wrong_targets_and_sizes() {
         let profile = target.profile();
         let rx = ljust(&synthetic(), target.rx_bytes() as usize);
         let slot = pack(&rx, profile).unwrap();
-        assert_eq!(
-            &slot[0x30..0x30 + target.slot_label().len()],
-            target.slot_label().as_bytes(),
-        );
+        let label = format!("OpenDAC {profile}");
+        assert_eq!(&slot[0x30..0x30 + label.len()], label.as_bytes());
         assert_eq!(unpack(&slot, profile).unwrap(), rx);
         assert!(pack(&rx, other.profile()).is_err());
         assert!(unpack(&slot, other.profile()).is_err());
@@ -270,9 +268,8 @@ fn stable_player_profiles_reject_wrong_targets_and_sizes() {
     }
 }
 
-fn replace_slot_label(slot: &mut [u8], profile: &str) {
+fn replace_slot_label(slot: &mut [u8], label: &str) {
     let mirror = word_at(slot, 500) as usize;
-    let label = format!("EchoLab {profile}");
     for offset in [0, mirror] {
         slot[offset + 0x30..offset + 0x50].fill(0);
         slot[offset + 0x30..offset + 0x30 + label.len()].copy_from_slice(label.as_bytes());
@@ -285,7 +282,9 @@ fn saved_player_slots_remain_readable() {
         let rx = ljust(&synthetic(), target.rx_bytes() as usize);
         let mut slot = pack(&rx, target.profile()).unwrap();
         let previous = compatibility::previous_profile(target);
-        replace_slot_label(&mut slot, previous);
+        replace_slot_label(&mut slot, &format!("EchoLab {}", target.profile()));
+        assert_eq!(unpack(&slot, target.profile()).unwrap(), rx);
+        replace_slot_label(&mut slot, &format!("EchoLab {previous}"));
         assert_eq!(unpack(&slot, previous).unwrap(), rx);
         assert_eq!(unpack(&slot, target.profile()).unwrap(), rx);
         let mirror = word_at(&slot, 500) as usize;
@@ -361,7 +360,7 @@ fn reference_is_pinned() {
 
 #[test]
 fn output_boundary() {
-    let root = std::env::temp_dir().join(format!("echolab-xtask-emit-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("opendac-xtask-emit-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let target = root.join("target");
     fs::create_dir_all(&target).unwrap();
@@ -390,30 +389,30 @@ fn output_boundary() {
 
 #[test]
 fn bounded_read_rejects_oversize() {
-    let root = std::env::temp_dir().join(format!("echolab-xtask-read-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("opendac-xtask-read-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     let path = root.join("input");
     fs::write(&path, b"abc").unwrap();
-    assert_eq!(echolab_xtask::util::read_bounded(&path, 3).unwrap(), b"abc");
+    assert_eq!(opendac_xtask::util::read_bounded(&path, 3).unwrap(), b"abc");
     assert!(
-        echolab_xtask::util::read_bounded(&path, 2)
+        opendac_xtask::util::read_bounded(&path, 2)
             .unwrap_err()
             .contains("bounded regular file")
     );
     let dir = root.join("dir");
     fs::create_dir(&dir).unwrap();
-    assert!(echolab_xtask::util::read_bounded(&dir, 2).is_err());
+    assert!(opendac_xtask::util::read_bounded(&dir, 2).is_err());
     let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn optional_real_player_images() {
-    let root = echolab_xtask::util::root_dir();
+    let root = opendac_xtask::util::root_dir();
     let elf = std::env::var("PLAYER_MEMORY_TEST_ELF")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|_| {
-            echolab_xtask::player::default_elf(echolab::nano_layout::Target::Virtual, &root)
+            opendac_xtask::player::default_elf(opendac::nano_layout::Target::Virtual, &root)
         });
     let profile =
         std::env::var("PLAYER_MEMORY_TEST_PROFILE").unwrap_or_else(|_| PLAYER_PROFILE.to_string());
@@ -464,7 +463,7 @@ fn optional_real_player_images() {
         }
     }
     let hardware =
-        echolab_xtask::player::default_elf(echolab::nano_layout::Target::Hardware, &root);
+        opendac_xtask::player::default_elf(opendac::nano_layout::Target::Hardware, &root);
     if hardware.is_file() {
         let raw = fs::read(&hardware).unwrap();
         let rx = elf_rx(&raw, HARDWARE_PLAYER_PROFILE).unwrap();
@@ -475,7 +474,7 @@ fn optional_real_player_images() {
 }
 
 fn check_hardware_marker_rejection(raw: &[u8]) {
-    let elf = echolab_xtask::elf::Elf::parse(raw).unwrap();
+    let elf = opendac_xtask::elf::Elf::parse(raw).unwrap();
     let symbols = &elf.symtab.as_ref().unwrap().symbols;
     let rx = symbols
         .iter()

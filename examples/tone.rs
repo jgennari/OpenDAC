@@ -1,4 +1,4 @@
-use echolab::{SAMPLE_RATE, Tone};
+use opendac::{SAMPLE_RATE, Tone};
 use std::io::{self, Write};
 
 fn main() -> io::Result<()> {

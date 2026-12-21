@@ -4,7 +4,7 @@ use crate::elf::{EM_ARM, ET_EXEC, Elf, SHF_ALLOC, SHF_WRITE, SHN_ABS, SHT_NOBITS
 use crate::sha256::digest;
 use crate::util::{absolute_lexical, read_bounded, root_dir};
 
-use echolab::nano_layout::{self as layout, Target, compatibility};
+use opendac::nano_layout::{self as layout, Target, compatibility};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -99,20 +99,12 @@ pub fn vectors(rx: &[u8], profile: &str) -> Result<u32, String> {
     Ok(reset)
 }
 
-pub fn header(end: usize, profile: &str) -> Result<([u8; TABLE], u32), String> {
-    image_limit(profile)?;
+fn header(end: usize, label: &str) -> ([u8; TABLE], u32) {
     let mut h = [0u8; TABLE];
     put_u16(&mut h, 0, 0x2000);
     put_u16(&mut h, 2, 0x0101);
     put_u32(&mut h, 0xC, 0x7654_3210);
     h[0x10..0x18].copy_from_slice(b"Rockchip");
-    let historical_label;
-    let label = if let Some(target) = Target::from_profile(profile) {
-        target.slot_label()
-    } else {
-        historical_label = format!("EchoLab {profile}");
-        &historical_label
-    };
     h[0x30..0x30 + label.len()].copy_from_slice(label.as_bytes());
     put_u32(&mut h, 0x50, 4);
     for offset in [0x54, 0x5C, 0x64] {
@@ -125,15 +117,15 @@ pub fn header(end: usize, profile: &str) -> Result<([u8; TABLE], u32), String> {
     let mirror = ((end + 0x3FFF) & !0x3FFF) as u32;
     put_u32(&mut h, 0x1F4, mirror);
     h[0x1F8..0x200].copy_from_slice(b"RKnanoFW");
-    Ok((h, mirror))
+    (h, mirror)
 }
 
 pub fn pack(rx: &[u8], profile: &str) -> Result<Vec<u8>, String> {
-    require(PROFILES.contains(&profile), "unknown writable profile")?;
-    canonical_slot(rx, profile)
+    let target = Target::from_profile(profile).ok_or("unknown writable profile")?;
+    canonical_slot(rx, profile, target.slot_label())
 }
 
-fn canonical_slot(rx: &[u8], profile: &str) -> Result<Vec<u8>, String> {
+fn canonical_slot(rx: &[u8], profile: &str, label: &str) -> Result<Vec<u8>, String> {
     vectors(rx, profile)?;
     if let Some(target) = Target::from_profile(profile) {
         require(
@@ -143,7 +135,7 @@ fn canonical_slot(rx: &[u8], profile: &str) -> Result<Vec<u8>, String> {
     }
     let mut slot = vec![0u8; SLOT];
     let end = (CODE + rx.len() + 3) & !3;
-    let (h, mirror) = header(end, profile)?;
+    let (h, mirror) = header(end, label);
     slot[..TABLE].copy_from_slice(&h);
     slot[mirror as usize..mirror as usize + TABLE].copy_from_slice(&h);
     put_u32(&mut slot, TABLE, BASE);
@@ -232,31 +224,34 @@ pub fn layout(slot: &[u8], expected_count: u32) -> Result<(Vec<u8>, u32), String
 
 pub fn unpack(slot: &[u8], profile: &str) -> Result<Vec<u8>, String> {
     let (rx, _) = layout(slot, 1)?;
-    let label_profile = Target::from_profile(profile)
-        .map(compatibility::previous_profile)
-        .filter(|previous| {
-            slot[0x30..0x50].split(|&b| b == 0).next()
-                == Some(format!("EchoLab {previous}").as_bytes())
-        })
-        .unwrap_or(profile);
-    if let Some(target) = Target::from_profile(profile) {
-        require(
-            rx.len() == target.rx_bytes() as usize,
-            "incorrect player RX size",
-        )?;
-    }
+    let label = slot[0x30..0x50]
+        .split(|&byte| byte == 0)
+        .next()
+        .unwrap_or_default();
+    let historical_label;
+    let expected_label = if let Some(target) = Target::from_profile(profile) {
+        let previous_label = compatibility::previous_slot_label(target);
+        historical_label = format!("EchoLab {}", compatibility::previous_profile(target));
+        if label == previous_label.as_bytes() {
+            previous_label
+        } else if label == historical_label.as_bytes() {
+            &historical_label
+        } else {
+            target.slot_label()
+        }
+    } else {
+        historical_label = format!("EchoLab {profile}");
+        &historical_label
+    };
     require(
-        canonical_slot(&rx, label_profile)? == slot,
+        canonical_slot(&rx, profile, expected_label)? == slot,
         &format!("noncanonical {profile} slot"),
     )?;
     Ok(rx)
 }
 
-pub(crate) const PLAYER_MARKERS: [&str; 3] = [
-    "PLAYER_PROFILE",
-    "PLAYER_NATIVE_RX_KIB",
-    "PLAYER_NATIVE_PROBE_PAGE",
-];
+pub(crate) const PLAYER_MARKERS: [&str; 3] =
+    ["PLAYER_PROFILE", "PLAYER_RX_KIB", "PLAYER_PROBE_PAGE"];
 
 const LEGACY_PLAYER_MARKERS: [&str; 3] = [
     "LIVE_PLAYER",            // cleanup-guard: allow legacy reader

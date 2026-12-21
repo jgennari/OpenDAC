@@ -1,6 +1,6 @@
 //! Offline end-to-end check with the linked player. Never opens HID or an audio device.
-use echolab::ui::Event;
-use echolab_sim::nano::Nano;
+use opendac::ui::Event;
+use opendac_sim::nano::Nano;
 
 fn fingerprint(nano: &Nano) -> u32 {
     nano.frame().iter().fold(0x811c9dc5_u32, |h, &byte| {
@@ -17,7 +17,7 @@ fn advance(nano: &mut Nano, millions: u32) -> u32 {
 }
 
 fn player_image() -> Vec<u8> {
-    let path = echolab_xtask::player::test_image();
+    let path = opendac_xtask::player::test_image();
     std::fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
 }
 

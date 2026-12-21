@@ -1,13 +1,13 @@
 //! Linked audible playback and EP0 USB control for the dual-core Nano model.
-use echolab::device_protocol::{Command, FLAG_AUDIO_AVAILABLE, FLAG_OLED_HEALTHY, Reply};
-use echolab::ui::Event;
-use echolab_sim::nano::{CodecEvent, HostAudio, Nano};
+use opendac::device_protocol::{Command, FLAG_AUDIO_AVAILABLE, FLAG_OLED_HEALTHY, Reply};
+use opendac::ui::Event;
+use opendac_sim::nano::{CodecEvent, HostAudio, Nano};
 
 #[path = "common/replay.rs"]
 mod replay;
 
 fn player_elf() -> Vec<u8> {
-    let path = echolab_xtask::player::test_image();
+    let path = opendac_xtask::player::test_image();
     std::fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
 }
 
