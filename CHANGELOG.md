@@ -15,3 +15,33 @@
 - Build the Virtual Nano and hardware players with a shared Rust build tool. Use `./scripts/player.sh virtual build` or `./scripts/player.sh hardware build --elf-only`. Player names no longer encode memory limits.
 - Verify player archives, replay saved Loaders and check hardware playback recordings in Rust. These checks no longer require Python or Unicorn.
 - Find build, verification and recovery instructions in the reorganized documentation.
+
+## v0.3.0
+
+### Dual-core Virtual Nano
+
+- The desktop emulator and OpenDAC.io now run both Nano cores. One core manages playback while the other decodes tracks from the virtual SD card.
+- Audio processing runs independently of screen refresh. Both emulators buffer stereo output so drawing the display no longer sets the playback pace.
+- New playback checks cover audio continuity, pause, restart and the end of a track. The release checks also verify that the previous player still loads.
+
+## v0.2.5
+
+### Download names
+
+- Desktop archives now use `opendac-simulator-<platform>-<version>`. The player archive is `opendac-player-v0.2.5.zip`. Update download scripts that match the older `OpenDAC-` filenames.
+- Extract `opendac-player-v0.2.5.bin` to load this version in Virtual Nano. The public player stays at 152 KiB. The larger hardware build is separate and private.
+
+## v0.2.4
+
+### Now Playing
+
+- Track titles use the full top row of the display. Long titles scroll after a short delay.
+- The display shows the detected audio format, including bit depth for FLAC and PCM bitrate for WAV. Animated bars indicate playback and switch to a pause symbol when paused.
+- Elapsed time, track duration, progress and brief volume feedback remain visible on the compact display.
+
+## v0.2.3
+
+### Playback and firmware cleanup
+
+- Fixed a stack overrun found when Virtual Nano played tracks across folders. Automated checks now replay this scenario on the built player.
+- The virtual and hardware players now share the code that draws the menu and Library screens. Retired 29 diagnostic build configurations while preserving support for existing emulator imports.
