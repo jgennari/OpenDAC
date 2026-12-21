@@ -1,6 +1,6 @@
 //! Retain each distinct linked menu payload for the local emulator picker.
 
-use crate::nano::elf_rx;
+use crate::nano::{PLAYER_PROFILE, elf_rx, require};
 use crate::sha256::digest;
 use crate::util::{read_bounded, resolve_path, root_dir};
 use std::fs::{self, OpenOptions};
@@ -31,6 +31,10 @@ pub fn keep_rx(profile: &str, rx: &[u8], folder: &Path) -> Result<PathBuf, Strin
 }
 
 pub fn keep(profile: &str, elf: &Path) -> Result<PathBuf, String> {
+    require(
+        profile == PLAYER_PROFILE,
+        "keep-firmware requires the virtual profile",
+    )?;
     let raw = read_bounded(elf, 32 << 20)?;
     let rx = elf_rx(&raw, profile)?;
     let root = resolve_path(&root_dir());
@@ -52,7 +56,7 @@ pub fn display_path(path: &Path) -> String {
 pub fn cli(args: &[String]) -> i32 {
     match args {
         [arg] if arg == "-h" || arg == "--help" => {
-            println!("usage: keep-firmware <profile> <elf>");
+            println!("usage: keep-firmware virtual <elf>");
             0
         }
         [profile, elf] => match keep(profile, Path::new(elf)) {
@@ -89,13 +93,13 @@ mod tests {
     fn keeps_distinct_firmware_and_rejects_conflicts() {
         let folder = unique_temp_dir(&std::env::temp_dir(), "keep-firmware-").unwrap();
         let rx = b"firmware bytes";
-        let path = keep_rx("menu152-player", rx, &folder).unwrap();
+        let path = keep_rx(PLAYER_PROFILE, rx, &folder).unwrap();
         assert_eq!(fs::read(&path).unwrap(), rx);
         assert!(
             path.file_name()
                 .unwrap()
                 .to_string_lossy()
-                .starts_with("menu152-player-")
+                .starts_with("virtual-")
         );
         assert!(
             path.file_name()
@@ -103,10 +107,10 @@ mod tests {
                 .to_string_lossy()
                 .ends_with(".bin")
         );
-        assert_eq!(keep_rx("menu152-player", rx, &folder).unwrap(), path);
+        assert_eq!(keep_rx(PLAYER_PROFILE, rx, &folder).unwrap(), path);
 
         fs::write(&path, b"different").unwrap();
-        let error = keep_rx("menu152-player", rx, &folder).unwrap_err();
+        let error = keep_rx(PLAYER_PROFILE, rx, &folder).unwrap_err();
         assert!(
             error.contains("Different firmware already exists"),
             "{error}"

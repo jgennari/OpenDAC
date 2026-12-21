@@ -1,3 +1,5 @@
+use echolab::nano_layout::{self as layout, Target};
+
 fn main() {
     println!("cargo:rerun-if-changed=hello.ld");
     println!("cargo:rerun-if-env-changed=ECHOLAB_VIRTUAL_NANO_IRQ");
@@ -11,8 +13,43 @@ fn main() {
     build_mp3(thumb, hardware);
     if thumb {
         let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+        let target = if hardware && !virtual_nano {
+            Target::Hardware
+        } else {
+            Target::Virtual
+        };
+        for (name, value) in [
+            ("LAYOUT_RX_BASE", layout::RX_BASE),
+            ("LAYOUT_RX_BYTES", target.rx_bytes()),
+            ("LAYOUT_PAGE", layout::PAGE),
+            ("LAYOUT_VECTORS_BYTES", layout::VECTORS_BYTES),
+            ("LAYOUT_STACK_FLOOR", layout::STACK_FLOOR),
+            ("LAYOUT_STACK_TOP", layout::STACK_TOP),
+            ("LAYOUT_SCRATCH_BYTES", layout::SCRATCH_BYTES),
+            ("LAYOUT_CAL_RX_BASE", layout::CAL_RX_BASE),
+            ("LAYOUT_HIGHRAM1_END", layout::HIGHRAM1_END),
+            ("LAYOUT_STOCK_M0_END", layout::STOCK_M0_END),
+            ("LAYOUT_SYSRAM1_END", layout::SYSRAM1_END),
+            ("LAYOUT_SYSRAM1_GUARD_BYTES", layout::SYSRAM1_GUARD_BYTES),
+            ("LAYOUT_CODEC_BASE", layout::CODEC_BASE),
+            ("LAYOUT_CODEC_FRAME_BYTES", layout::CODEC_FRAME_BYTES),
+            (
+                "LAYOUT_COMPRESSED_RING_BYTES",
+                layout::COMPRESSED_RING_BYTES,
+            ),
+            ("LAYOUT_FAT_BYTES", layout::FAT_BYTES),
+            ("LAYOUT_USB_BYTES", layout::USB_BYTES),
+            ("LAYOUT_PROCESS_STACK_FLOOR", layout::PROCESS_STACK_FLOOR),
+            ("LAYOUT_PROCESS_STACK_TOP", layout::PROCESS_STACK_TOP),
+            ("LAYOUT_PROCESS_STACK_BYTES", layout::PROCESS_STACK_BYTES),
+        ] {
+            println!("cargo:rustc-link-arg-bin=menu=--defsym={name}={value}");
+        }
+        if target == Target::Virtual {
+            println!("cargo:rustc-link-arg-bin=menu=--defsym=LAYOUT_STOCK_WINDOW=1");
+        }
         if hardware {
-            let kib = if virtual_nano { 152 } else { 192 };
+            let kib = target.rx_bytes() / layout::KIB;
             println!("cargo:rustc-link-arg-bin=menu=--defsym=LIVE_NATIVE_RX_KIB={kib}");
         }
         if virtual_nano {

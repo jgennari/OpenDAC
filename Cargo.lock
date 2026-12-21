@@ -406,6 +406,7 @@ dependencies = [
 name = "echolab-xtask"
 version = "0.1.0"
 dependencies = [
+ "echolab",
  "opendac-thumb",
 ]
 

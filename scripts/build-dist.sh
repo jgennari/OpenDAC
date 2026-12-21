@@ -249,7 +249,7 @@ verify_player() {
         --test flac_decode --test mp3_decode --test usb_personalities
     cargo test --offline --locked -p echolab-board --lib --features audio-engine-output-irq sd::
     xtask verify-memory "$player_elf"
-    xtask keep-firmware menu152-player "$player_elf"
+    xtask keep-firmware virtual "$player_elf"
 
     export NANO_RX="$player_elf"
     cargo test --offline --locked --release -p echolab-sim \
@@ -298,7 +298,7 @@ have_hardware_candidate_prereqs() {
 }
 
 build_hardware_candidate() {
-    xtask live-package "$hardware_elf" --profile menu192-native --output-dir "$staging/firmware"
+    xtask live-package "$hardware_elf" --profile hardware --output-dir "$staging/firmware"
     test -s "$candidate"
 }
 
@@ -335,11 +335,11 @@ verify_hardware_clippy() {
 }
 
 verify_hardware_memory() {
-    xtask verify-memory "$hardware_elf" --profile menu192-native
+    xtask verify-memory "$hardware_elf" --profile hardware
 }
 
 verify_hardware_candidate() {
-    xtask nano verify "$candidate" "$hardware_elf" --profile menu192-native
+    xtask nano verify "$candidate" "$hardware_elf" --profile hardware
 }
 
 linked_hardware_test() {

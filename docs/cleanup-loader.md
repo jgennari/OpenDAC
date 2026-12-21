@@ -1,6 +1,6 @@
 # Offline NandBoot2 Loader verification
 
-From the repository root, run this with a linked `menu192-native` ELF.
+From the repository root, run this with a linked `hardware` ELF.
 
 ```sh
 cargo run --offline --locked --quiet -p echolab-xtask -- \

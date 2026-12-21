@@ -1,13 +1,16 @@
 //! Check the entire final RX page before calling the Thumb leaf in its last
 //! eight bytes. Keep the USB and Loader paths in low memory on failure.
 use echolab::device_protocol::Report;
+use echolab::nano_layout::{PAGE as PAGE_BYTES, PROBE_LEAF_BYTES, SCRATCH_BYTES, Target};
+
+const SCRATCH_WORDS: usize = SCRATCH_BYTES as usize / size_of::<u32>();
 
 core::arch::global_asm!(
     r#"
     .pushsection .high_page,"ax",%progbits
     .balign 4
     .set i64word, 0x64000000
-    .rept 1022
+    .rept {proof_words}
         .word i64word
         .set i64word, i64word + 1
     .endr
@@ -20,21 +23,21 @@ high_probe:
     bx lr
     nop
     .popsection
-    "#
+    "#,
+    proof_words = const (PAGE_BYTES - PROBE_LEAF_BYTES) / size_of::<u32>() as u32,
 );
 
 unsafe extern "C" {
     fn high_probe(checksum: u32, address: u32) -> u32;
-    static mut __scratch: [u32; 4096];
+    static mut __scratch: [u32; SCRATCH_WORDS];
 }
 
-const PAGE: u32 = if cfg!(virtual_nano_irq) {
-    0x0307_5000
-} else if cfg!(feature = "audio-engine-output-irq") {
-    0x0307_f000
+const TARGET: Target = if cfg!(feature = "audio-engine-output-irq") && !cfg!(virtual_nano_irq) {
+    Target::Hardware
 } else {
-    0x0307_5000
+    Target::Virtual
 };
+const PAGE: u32 = TARGET.proof_page();
 
 #[cfg(feature = "audio-engine-output-irq")]
 core::arch::global_asm!(
@@ -52,7 +55,7 @@ core::arch::global_asm!(
     wav_ring_size = const super::pcm::CAP,
 );
 
-const ENTRY: u32 = PAGE + 4088;
+const ENTRY: u32 = PAGE + PAGE_BYTES - PROBE_LEAF_BYTES;
 const HASH: u32 = 0x8db6_112e;
 const CODE: u32 = HASH.swap_bytes() ^ ENTRY;
 const SEED: u32 = 0x811c_9dc5;
@@ -60,7 +63,7 @@ const SEED: u32 = 0x811c_9dc5;
 const SCRATCH_HASH: u32 = {
     let mut hash = SEED;
     let mut i = 0;
-    while i < 4096 {
+    while i < SCRATCH_WORDS as u32 {
         hash = (hash ^ (CODE ^ i)).wrapping_mul(0x0100_0193);
         i += 1;
     }
@@ -95,7 +98,7 @@ impl Proof {
 #[inline(never)]
 pub fn run() -> Proof {
     let mut hash = SEED;
-    for offset in 0..4096 {
+    for offset in 0..PAGE_BYTES {
         // SAFETY: the linker reserves the last page of the loaded RX segment.
         let byte = unsafe { ((PAGE + offset) as *const u8).read_volatile() };
         hash = mix(hash, byte.into());
@@ -114,10 +117,10 @@ pub fn run() -> Proof {
     // SAFETY: exclusive boot-time ownership of the aligned 16 KiB above
     // the descending stack. No DMA or interrupt accesses this interval.
     unsafe {
-        for i in 0..4096 {
+        for i in 0..SCRATCH_WORDS {
             base.add(i).write_volatile(code ^ i as u32);
         }
-        for i in 0..4096 {
+        for i in 0..SCRATCH_WORDS {
             ram = mix(ram, base.add(i).read_volatile());
             base.add(i).write_volatile(0);
         }

@@ -207,7 +207,7 @@ jobs:
       - name: Verify the hardware memory layout and image
         env:
           PLAYER_MEMORY_TEST_ELF: ${{ env.HARDWARE_ELF }}
-          PLAYER_MEMORY_TEST_PROFILE: menu192-native
+          PLAYER_MEMORY_TEST_PROFILE: hardware
         run: |
           cargo test --offline --locked -p echolab-xtask
           cargo run --offline --locked --quiet -p echolab-xtask -- verify-memory "$PLAYER_MEMORY_TEST_ELF" --profile "$PLAYER_MEMORY_TEST_PROFILE"

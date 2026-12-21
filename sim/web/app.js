@@ -24,7 +24,7 @@ async function fetchFirmwareAsset(name) {
   return response;
 }
 
-async function readReleaseFirmware(expectedVersion) {
+async function readReleaseFirmware(expectedVersion, virtualRxBytes) {
   if (!/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(expectedVersion)) {
     throw new Error("The page has an invalid firmware version.");
   }
@@ -40,7 +40,7 @@ async function readReleaseFirmware(expectedVersion) {
   }
   if (typeof release.commit !== "string" || !/^[0-9a-f]{40}$/.test(release.commit)
       || typeof release.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(release.sha256)
-      || release.size !== 152 * 1024) {
+      || release.size !== virtualRxBytes) {
     throw new Error("The firmware manifest has an invalid commit, SHA-256 or size.");
   }
   const image = await fetchFirmwareAsset("player.bin");
@@ -127,7 +127,7 @@ function configureFirmware(wasm) {
     await runCommand(async () => {
       status.textContent = "Loading latest firmware…";
       try {
-        const bytes = await readReleaseFirmware(expectedVersion);
+        const bytes = await readReleaseFirmware(expectedVersion, wasm.virtual_player_rx_bytes());
         const value = registerFirmware(expectedVersion, bytes);
         version.value = value;
         if (canvas.dataset.mode !== "device") {

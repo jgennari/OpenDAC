@@ -1,13 +1,12 @@
 //! Decode the Nano firmware image formats used by the emulator.
 
-const BASE: u32 = 0x0305_0000;
-const STACK: u32 = 0x0300_4000;
-const VECTORS: usize = 0x400;
-const MAX_RX: usize = 192 * 1024;
-const MENU152_RX: usize = 152 * 1024;
-const SLOT: usize = 0xb0_0000;
-const HEADER: usize = 0x200;
-const CODE: usize = 0x400;
+use echolab::nano_layout::{
+    RX_BASE as BASE, SLOT_BYTES as SLOT, SLOT_CODE_OFFSET as CODE, SLOT_HEADER_BYTES as HEADER,
+    STACK_TOP as STACK, Target, VECTORS_BYTES, compatibility,
+};
+
+const VECTORS: usize = VECTORS_BYTES as usize;
+const MAX_RX: usize = Target::Hardware.rx_bytes() as usize;
 const ELF_MAGIC: &[u8] = b"\x7fELF";
 
 /// Return the borrowed RX payload linked at 0x03050000. Accepts a canonical
@@ -72,18 +71,20 @@ fn candidate(data: &[u8]) -> Result<&[u8], String> {
     }
     let label = &data[0x30..0x50];
     let name = label.split(|&byte| byte == 0).next().unwrap_or_default();
-    let limit = match name {
-        b"EchoLab menu152-player" => MENU152_RX,
-        b"EchoLab menu96-flac" => 96 * 1024,
-        b"EchoLab menu64" => 64 * 1024,
-        b"EchoLab menu" => 32 * 1024,
-        b"EchoLab hello" | b"EchoLab rocker" | b"EchoLab probe" | b"EchoLab pcm"
-        | b"EchoLab snapshot" | b"EchoLab ack" | b"EchoLab wake" | b"EchoLab dacid"
-        | b"EchoLab dacstate" | b"EchoLab dacmute" | b"EchoLab loadtone" | b"EchoLab txproof"
-        | b"EchoLab rxproof" => 16 * 1024,
-        _ => return Err("unsupported Nano slot profile".into()),
+    let virtual_slot = name == Target::Virtual.slot_label().as_bytes();
+    let limit = if virtual_slot {
+        Target::Virtual.rx_bytes() as usize
+    } else if name == compatibility::VIRTUAL_SLOT_LABEL.as_bytes() {
+        compatibility::VIRTUAL_RX_BYTES as usize
+    } else {
+        name.strip_prefix(b"EchoLab ")
+            .and_then(compatibility::diagnostic_rx_limit)
+            .ok_or("unsupported Nano slot profile")?
     };
     let size = word(data, 0x210)? as usize;
+    if virtual_slot && size != limit {
+        return Err("invalid virtual player RX size".into());
+    }
     let payload = checked_slice(data, CODE, size)?;
     vectors(payload, limit)?;
 
@@ -258,6 +259,12 @@ mod tests {
     }
 
     fn slot(profile: &[u8]) -> Vec<u8> {
+        slot_with_size(profile, bare().len())
+    }
+
+    fn slot_with_size(profile: &[u8], size: usize) -> Vec<u8> {
+        let end = (CODE + size + 3) & !3;
+        let mirror = (end + 0x3fff) & !0x3fff;
         let mut data = vec![0; SLOT];
         for (off, value) in [
             (0, 0x0101_2000),
@@ -267,15 +274,15 @@ mod tests {
             (0x5c, 0x200),
             (0x64, 0x200),
             (0x6c, 0x200),
-            (0x70, 0x608),
+            (0x70, (end - HEADER) as u32),
             (0x19c, 1),
-            (0x1f4, 0x4000),
+            (0x1f4, mirror as u32),
             (0x200, BASE),
             (0x204, 1),
             (0x208, BASE + 0x200),
             (0x20c, BASE),
-            (0x210, 0x406),
-            (0x214, BASE + 0x608),
+            (0x210, size as u32),
+            (0x214, BASE + (end - HEADER) as u32),
             (0x218, BASE),
             (0x220, STACK),
         ] {
@@ -284,7 +291,7 @@ mod tests {
         data[0x10..0x18].copy_from_slice(b"Rockchip");
         data[0x30..0x30 + profile.len()].copy_from_slice(profile);
         data[0x1f8..0x200].copy_from_slice(b"RKnanoFW");
-        data.copy_within(..0x200, 0x4000);
+        data.copy_within(..HEADER, mirror);
         data[0x400..0x806].copy_from_slice(&bare());
         data
     }
@@ -294,12 +301,30 @@ mod tests {
         for (data, offset) in [
             (bare(), 0),
             (executable(), 0x80),
-            (slot(b"EchoLab menu152-player"), 0x400),
+            (slot(compatibility::VIRTUAL_SLOT_LABEL.as_bytes()), 0x400),
         ] {
             let result = rx(&data).unwrap();
             assert_eq!(result, bare());
             assert_eq!(result.as_ptr(), data[offset..].as_ptr());
         }
+    }
+
+    #[test]
+    fn accepts_only_virtual_slots_for_active_players() {
+        let virtual_label = Target::Virtual.slot_label().as_bytes();
+        let virtual_size = Target::Virtual.rx_bytes() as usize;
+        let hardware_size = Target::Hardware.rx_bytes() as usize;
+        let image = slot_with_size(virtual_label, virtual_size);
+        assert_eq!(rx(&image).unwrap().len(), virtual_size);
+        assert!(rx(&slot(virtual_label)).is_err());
+        assert!(rx(&slot_with_size(virtual_label, hardware_size)).is_err());
+        assert!(
+            rx(&slot_with_size(
+                Target::Hardware.slot_label().as_bytes(),
+                hardware_size
+            ))
+            .is_err()
+        );
     }
 
     #[test]

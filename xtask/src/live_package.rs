@@ -175,7 +175,7 @@ pub fn cli(args: &[String]) -> i32 {
             };
             output_dir = Some(PathBuf::from(value));
         } else if arg == "-h" || arg == "--help" {
-            println!("usage: live-package <elf> [--profile menu192-native] [--output-dir PATH]");
+            println!("usage: live-package <elf> [--profile hardware] [--output-dir PATH]");
             return 0;
         } else if arg.starts_with('-') {
             eprintln!("live-package: unknown option {arg}");

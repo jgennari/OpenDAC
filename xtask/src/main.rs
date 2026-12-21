@@ -8,7 +8,7 @@ commands:\n\
   player <virtual|hardware> ...\n\
   verify-memory <elf> [--profile PROFILE]\n\
   verify-loader --elf PATH [--data DIR]\n\
-  live-package <elf> [--profile menu192-native] [--output-dir PATH]\n\
+  live-package <elf> [--profile hardware] [--output-dir PATH]\n\
   package-player <version> [--elf PATH] [--dist PATH]\n\
   verify-player <version> <commit> [--dist PATH] [--output PATH]\n\
   package-simulator <version> [--dist PATH]\n\

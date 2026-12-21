@@ -2,34 +2,36 @@
 
 use crate::elf::{Elf, SHF_ALLOC, SHN_UNDEF, SHT_SYMTAB};
 use crate::nano::{
-    BASE, HARDWARE_PLAYER_PROFILE, PLAYER_PROFILE, SP, elf_rx, is_native_profile, require,
+    BASE, HARDWARE_PLAYER_PROFILE, PLAYER_PROFILE, SP, elf_rx, is_native_profile,
+    is_player_profile, require,
 };
 use crate::sha256::digest;
 use crate::util::{commas, commas_i64, read_bounded};
+use echolab::nano_layout::{self as layout, compatibility};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::path::Path;
 
-pub const KIB: u64 = 1024;
-pub const PAGE: u64 = 4 * KIB;
-pub const SCRATCH_BYTES: u64 = 16 * KIB;
+pub const KIB: u64 = layout::KIB as u64;
+pub const PAGE: u64 = layout::PAGE as u64;
+pub const SCRATCH_BYTES: u64 = layout::SCRATCH_BYTES as u64;
 pub const WAV_RING_BYTES: u64 = 8 * KIB;
 pub const SCRATCH_MIN_GAP: u64 = 32;
-pub const FRAME_BYTES: u64 = 37 * KIB;
-pub const COMPRESSED_RING_BYTES: u64 = 32 * KIB;
-pub const FAT_BYTES: u64 = 2 * KIB;
-pub const USB_BYTES: u64 = 2 * KIB;
+pub const FRAME_BYTES: u64 = layout::CODEC_FRAME_BYTES as u64;
+pub const COMPRESSED_RING_BYTES: u64 = layout::COMPRESSED_RING_BYTES as u64;
+pub const FAT_BYTES: u64 = layout::FAT_BYTES as u64;
+pub const USB_BYTES: u64 = layout::USB_BYTES as u64;
 pub const NATIVE_DMA_BYTES: u64 = 11_532;
 pub const NATIVE_INPUT_BYTES: u64 = 2 * KIB;
 pub const NATIVE_PCM_FRAME_BYTES: u64 = 8;
-pub const STOCK_M0_END: u64 = 0x0307_66E4;
-pub const STOCK_M33_DATA: u64 = 0x0302_2FC8;
-pub const SYSRAM1_END: u64 = 0x0309_0000;
-pub const HIGHRAM0_START: u64 = 0x0100_0000;
-pub const HIGHRAM0_END: u64 = 0x0102_0000;
-pub const CAL_RX_START: u64 = 0x0103_0000;
-pub const HIGHRAM1_END: u64 = 0x0106_0000;
-pub const EXPANDED_RX_END: u64 = 0x0308_0000;
+pub const STOCK_M0_END: u64 = layout::STOCK_M0_END as u64;
+pub const STOCK_M33_DATA: u64 = layout::STOCK_M33_DATA as u64;
+pub const SYSRAM1_END: u64 = layout::SYSRAM1_END as u64;
+pub const HIGHRAM0_START: u64 = layout::HIGHRAM0_START as u64;
+pub const HIGHRAM0_END: u64 = layout::HIGHRAM0_END as u64;
+pub const CAL_RX_START: u64 = layout::CAL_RX_BASE as u64;
+pub const HIGHRAM1_END: u64 = layout::HIGHRAM1_END as u64;
+pub const EXPANDED_RX_END: u64 = layout::HARDWARE_RX_END as u64;
 pub const PROOF_HASH: u32 = 0x8DB6_112E;
 
 pub const SYMBOLS: &[&str] = &[
@@ -131,14 +133,18 @@ pub fn runtime_layout(
         SP as u64 - 2 * PAGE,
         SP as u64 - PAGE,
     )?;
-    let codec_guard = Span::new("Codec page tail", 0x0302_1C00, 0x0302_2000)?;
+    let codec_guard = Span::new(
+        "Codec page tail",
+        layout::CODEC_END as u64,
+        layout::CODEC_PAGE_END as u64,
+    )?;
     disjoint(&[&stack_guard, &stack, &scratch, &arena, &codec_guard, rx])?;
     require(
         stack.size() == PAGE && scratch.start == sp && sp == SP as u64,
         "expected 4 KiB descending stack immediately below scratch",
     )?;
     require(
-        arena.start == 0x0301_0000 && arena.end == codec_guard.start,
+        arena.start == layout::CODEC_BASE as u64 && arena.end == codec_guard.start,
         "codec arena moved outside the live-player layout",
     )?;
 
@@ -327,7 +333,9 @@ pub fn qualify(raw: &[u8], profile: &str) -> Result<Vec<String>, String> {
     let vectors = allocated.iter().find(|span| span.name == ".vectors");
     let vector_symbol = symbol(&symbols, "__vectors")?;
     let vectors_ok = vectors.is_some_and(|vectors| {
-        vectors.start == vector_symbol && vector_symbol == BASE as u64 && vectors.size() == 1024
+        vectors.start == vector_symbol
+            && vector_symbol == BASE as u64
+            && vectors.size() == layout::VECTORS_BYTES as u64
     });
     require(vectors_ok, "unexpected linked vector table")?;
     let sp = u32::from_le_bytes([rx_bytes[0], rx_bytes[1], rx_bytes[2], rx_bytes[3]]) as u64;
@@ -342,7 +350,7 @@ pub fn qualify(raw: &[u8], profile: &str) -> Result<Vec<String>, String> {
         .ok_or("missing .high_page section")?;
     let high = allocated[high_pos].clone();
     require(
-        symbol(&symbols, "high_probe")? == ((high.end - 8) | 1),
+        symbol(&symbols, "high_probe")? == ((high.end - layout::PROBE_LEAF_BYTES as u64) | 1),
         "unexpected Thumb high_probe entry",
     )?;
     let mut checksum = 0x811C_9DC5u32;
@@ -397,7 +405,11 @@ pub fn qualify(raw: &[u8], profile: &str) -> Result<Vec<String>, String> {
         require(
             native
                 && checked_value(&elf, "ENGINE_IRQ")? == 1
-                && (process.start, process.end) == (0x0300_8000, 0x0300_A000),
+                && (process.start, process.end)
+                    == (
+                        layout::PROCESS_STACK_FLOOR as u64,
+                        layout::PROCESS_STACK_TOP as u64,
+                    ),
             "unexpected IRQ player process stack",
         )?;
         let vector22 = u32::from_le_bytes([
@@ -490,7 +502,11 @@ pub fn qualify(raw: &[u8], profile: &str) -> Result<Vec<String>, String> {
         };
         let mut local_report = Vec::new();
         let has_mirror = elf.has_symbol("__cal_rx_base");
-        let standard_irq = irq && profile == HARDWARE_PLAYER_PROFILE;
+        let standard_irq = irq
+            && matches!(
+                profile,
+                HARDWARE_PLAYER_PROFILE | compatibility::HARDWARE_PROFILE
+            );
         require(
             !standard_irq || has_mirror,
             "missing hardware IRQ CAL RX mirror",
@@ -522,7 +538,9 @@ pub fn qualify(raw: &[u8], profile: &str) -> Result<Vec<String>, String> {
             )?;
             if standard_irq {
                 require(
-                    local.start == CAL_RX_START && local.end == HIGHRAM1_END - PAGE,
+                    local.start == CAL_RX_START
+                        && local.end == CAL_RX_START + (high.start - rx.start)
+                        && local.end <= HIGHRAM1_END - PAGE,
                     "hardware IRQ CAL RX mirror must leave its final guard page",
                 )?;
             }
@@ -642,18 +660,13 @@ pub fn cli(args: &[String]) -> i32 {
                     }
                 }
             };
-            if !matches!(
-                value.as_str(),
-                "menu152-player" | "menu184-native" | "menu192-native"
-            ) {
+            if !is_player_profile(&value) {
                 eprintln!("verify-memory: invalid profile {value:?}");
                 return 2;
             }
             profile = value;
         } else if arg == "-h" || arg == "--help" {
-            println!(
-                "usage: verify-memory <elf> [--profile menu152-player|menu184-native|menu192-native]"
-            );
+            println!("usage: verify-memory <elf> [--profile virtual|hardware]");
             return 0;
         } else if arg.starts_with('-') {
             eprintln!("verify-memory: unknown option {arg}");

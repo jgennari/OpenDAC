@@ -1,11 +1,12 @@
 //! Exact fusions of hot Thumb loops in the CAL firmware. Recognition depends
 //! on instruction encodings, including relative branches, rather than symbols.
 
+use crate::nano_layout::{CAL_RX_BASE, HIGHRAM0_START as HIGH, RX_BASE, SYSRAM1_END, Target};
+
 use super::{Bus, Cpu, LR, PC, SP};
 
-const RX: std::ops::Range<u32> = 0x0305_0000..0x0309_0000;
-const MIRROR: std::ops::Range<u32> = 0x0103_0000..0x0105_f000;
-const HIGH: u32 = 0x0100_0000;
+const RX: std::ops::Range<u32> = RX_BASE..SYSRAM1_END;
+const MIRROR: std::ops::Range<u32> = CAL_RX_BASE..Target::Hardware.cal_rx_end();
 
 impl Cpu {
     /// Execute up to `max_steps` guest instructions while CAL runs alone.

@@ -223,7 +223,7 @@ fn open_album(nano: &mut Nano, refs: &Screens) {
 
 fn boot(refs: &Screens) -> Nano {
     let image = player_image();
-    let mut nano = Nano::load(&image).expect("load linked menu152-player ELF");
+    let mut nano = Nano::load(&image).expect("load linked Virtual Nano ELF");
     mount(&mut nano, album());
     for _ in 0..16 {
         step(&mut nano, "boot");
@@ -362,7 +362,7 @@ fn play_album(nano: &mut Nano, refs: &Screens, phase: &str) {
 }
 
 #[test]
-#[ignore = "requires the existing linked menu152-player ELF and a release build"]
+#[ignore = "requires the existing linked Virtual Nano ELF and a release build"]
 fn mixed_album_auto_advances_and_restarts() {
     let refs = screens();
     let mut nano = boot(&refs);
@@ -401,7 +401,7 @@ fn start_wav(nano: &mut Nano, refs: &Screens, phase: &str) -> usize {
 }
 
 #[test]
-#[ignore = "requires the existing linked menu152-player ELF and a release build"]
+#[ignore = "requires the existing linked Virtual Nano ELF and a release build"]
 fn manual_stop_and_restart() {
     let refs = screens();
     let mut nano = boot(&refs);
@@ -442,7 +442,7 @@ fn manual_stop_and_restart() {
 }
 
 #[test]
-#[ignore = "requires the existing linked menu152-player ELF and a release build"]
+#[ignore = "requires the existing linked Virtual Nano ELF and a release build"]
 fn eject_during_play_and_reinsert() {
     let refs = screens();
     let mut nano = boot(&refs);
@@ -500,7 +500,7 @@ fn eject_during_play_and_reinsert() {
 }
 
 #[test]
-#[ignore = "requires the existing linked menu152-player ELF and a release build"]
+#[ignore = "requires the existing linked Virtual Nano ELF and a release build"]
 fn cross_folder_browse_during_playback_and_stop_restores_origin() {
     use Event::{Back, Play, Rotate, Select};
     let mut nano = Nano::load(&player_image()).unwrap();
@@ -777,7 +777,7 @@ fn pause_resumes_before_timed_stop() {
 }
 
 #[test]
-#[ignore = "requires the existing linked menu152-player ELF and a release build"]
+#[ignore = "requires the existing linked Virtual Nano ELF and a release build"]
 fn browse_full_catalog_during_playback() {
     use Event::{Back, Play, Rotate, Select};
     let image = player_image();
@@ -875,7 +875,7 @@ fn browse_full_catalog_during_playback() {
 }
 
 #[test]
-#[ignore = "requires the existing linked menu152-player ELF and a release build"]
+#[ignore = "requires the existing linked Virtual Nano ELF and a release build"]
 fn browse_large_card() {
     use Event::{Rotate, Select};
     let image = player_image();
@@ -945,7 +945,7 @@ fn browse_large_card() {
 }
 
 #[test]
-#[ignore = "requires the linked menu152-player ELF"]
+#[ignore = "requires the linked Virtual Nano ELF"]
 fn rocker_moves_one_folder_per_tap_across_pages() {
     use Event::{Back, Next, Previous, Select};
     let image = player_image();

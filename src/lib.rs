@@ -3,6 +3,7 @@
 
 pub mod device_protocol;
 pub mod metadata;
+pub mod nano_layout;
 pub mod signal;
 pub mod ui;
 

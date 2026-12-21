@@ -1,7 +1,7 @@
 //! Package the verified OpenDAC player build for Virtual Nano.
 
 use crate::json::quote;
-use crate::nano::{PLAYER_PROFILE, elf_rx};
+use crate::nano::{PLAYER_PROFILE, elf_rx, player_rx_limit, require};
 use crate::sha256::digest;
 use crate::util::{read_bounded, root_dir, unique_temp_dir};
 use crate::zip::{ZipEntry, write_zip};
@@ -49,6 +49,10 @@ pub fn package_rx(
     dist: &Path,
     root: &Path,
 ) -> Result<PathBuf, String> {
+    require(
+        Some(rx.len()) == player_rx_limit(PLAYER_PROFILE),
+        "expected virtual player RX size",
+    )?;
     let metadata = format!(
         "{{\n  \"version\": {},\n  \"commit\": {},\n  \"sha256\": {},\n  \"size\": {}\n}}\n",
         quote(version),

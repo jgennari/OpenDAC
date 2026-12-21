@@ -4,59 +4,35 @@ use crate::elf::{EM_ARM, ET_EXEC, Elf, SHF_ALLOC, SHF_WRITE, SHN_ABS, SHT_NOBITS
 use crate::sha256::digest;
 use crate::util::{absolute_lexical, read_bounded, root_dir};
 
+use echolab::nano_layout::{self as layout, Target, compatibility};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-pub const SLOT: usize = 0xB0_0000;
+pub const SLOT: usize = layout::SLOT_BYTES;
 pub const FACTORY: &str = "20e597ab1d62c50039f6977c7a7ee7aa4e1e2f7a576cba181810cbffbfbf3a45";
-pub const BASE: u32 = 0x0305_0000;
-pub const SP: u32 = 0x0300_4000;
-pub const PLAYER_PROFILE: &str = "menu152-player";
-pub const HARDWARE_PLAYER_PROFILE: &str = "menu192-native";
-pub const LIMIT: usize = 0x4000;
-pub const MENU_LIMIT: usize = 0x8000;
-pub const MENU64_LIMIT: usize = 0x10000;
-pub const MENU96_FLAC_LIMIT: usize = 0x18000;
-pub const TABLE: usize = 0x200;
-pub const CODE: usize = 0x400;
-pub const VECTORS_SIZE: usize = 0x400;
+pub const BASE: u32 = layout::RX_BASE;
+pub const SP: u32 = layout::STACK_TOP;
+pub const PLAYER_PROFILE: &str = Target::Virtual.profile();
+pub const HARDWARE_PLAYER_PROFILE: &str = Target::Hardware.profile();
+pub const TABLE: usize = layout::SLOT_HEADER_BYTES;
+pub const CODE: usize = layout::SLOT_CODE_OFFSET;
+pub const VECTORS_SIZE: usize = layout::VECTORS_BYTES as usize;
 
-pub const PROFILES: &[&str] = &[
-    "hello",
-    "menu",
-    "menu64",
-    "menu96-flac",
-    "menu152-player",
-    "menu184-native",
-    "menu192-native",
-    "rocker",
-    "probe",
-    "pcm",
-    "snapshot",
-    "ack",
-    "wake",
-    "dacid",
-    "dacstate",
-    "dacmute",
-    "loadtone",
-    "txproof",
-    "rxproof",
-];
+pub const PROFILES: &[&str] = &[PLAYER_PROFILE, HARDWARE_PLAYER_PROFILE];
 
 pub fn native_rx_limit(profile: &str) -> Option<usize> {
-    match profile {
-        "menu184-native" => Some(184 * 1024),
-        HARDWARE_PLAYER_PROFILE => Some(192 * 1024),
-        _ => None,
+    if matches!(profile, PLAYER_PROFILE | compatibility::VIRTUAL_PROFILE) {
+        return None;
     }
+    player_rx_limit(profile)
 }
 
 pub fn player_rx_limit(profile: &str) -> Option<usize> {
-    match profile {
-        PLAYER_PROFILE => Some(152 * 1024),
-        other => native_rx_limit(other),
-    }
+    Target::from_profile(profile)
+        .map(Target::rx_bytes)
+        .or_else(|| compatibility::player_rx_bytes(profile))
+        .map(|bytes| bytes as usize)
 }
 
 pub fn is_native_profile(profile: &str) -> bool {
@@ -68,13 +44,9 @@ pub fn is_player_profile(profile: &str) -> bool {
 }
 
 pub fn image_limit(profile: &str) -> Result<usize, String> {
-    require(PROFILES.contains(&profile), "unknown profile")?;
-    Ok(match profile {
-        "menu" => MENU_LIMIT,
-        "menu64" => MENU64_LIMIT,
-        "menu96-flac" => MENU96_FLAC_LIMIT,
-        other => player_rx_limit(other).unwrap_or(LIMIT),
-    })
+    player_rx_limit(profile)
+        .or_else(|| compatibility::diagnostic_rx_limit(profile.as_bytes()))
+        .ok_or_else(|| "unknown profile".to_string())
 }
 
 pub fn require(condition: bool, reason: &str) -> Result<(), String> {
@@ -128,13 +100,19 @@ pub fn vectors(rx: &[u8], profile: &str) -> Result<u32, String> {
 }
 
 pub fn header(end: usize, profile: &str) -> Result<([u8; TABLE], u32), String> {
-    require(PROFILES.contains(&profile), "unknown profile")?;
+    image_limit(profile)?;
     let mut h = [0u8; TABLE];
     put_u16(&mut h, 0, 0x2000);
     put_u16(&mut h, 2, 0x0101);
     put_u32(&mut h, 0xC, 0x7654_3210);
     h[0x10..0x18].copy_from_slice(b"Rockchip");
-    let label = format!("EchoLab {profile}");
+    let historical_label;
+    let label = if let Some(target) = Target::from_profile(profile) {
+        target.slot_label()
+    } else {
+        historical_label = format!("EchoLab {profile}");
+        &historical_label
+    };
     h[0x30..0x30 + label.len()].copy_from_slice(label.as_bytes());
     put_u32(&mut h, 0x50, 4);
     for offset in [0x54, 0x5C, 0x64] {
@@ -151,7 +129,18 @@ pub fn header(end: usize, profile: &str) -> Result<([u8; TABLE], u32), String> {
 }
 
 pub fn pack(rx: &[u8], profile: &str) -> Result<Vec<u8>, String> {
+    require(PROFILES.contains(&profile), "unknown writable profile")?;
+    canonical_slot(rx, profile)
+}
+
+fn canonical_slot(rx: &[u8], profile: &str) -> Result<Vec<u8>, String> {
     vectors(rx, profile)?;
+    if let Some(target) = Target::from_profile(profile) {
+        require(
+            rx.len() == target.rx_bytes() as usize,
+            "incorrect player RX size",
+        )?;
+    }
     let mut slot = vec![0u8; SLOT];
     let end = (CODE + rx.len() + 3) & !3;
     let (h, mirror) = header(end, profile)?;
@@ -243,8 +232,21 @@ pub fn layout(slot: &[u8], expected_count: u32) -> Result<(Vec<u8>, u32), String
 
 pub fn unpack(slot: &[u8], profile: &str) -> Result<Vec<u8>, String> {
     let (rx, _) = layout(slot, 1)?;
+    let label_profile = Target::from_profile(profile)
+        .map(compatibility::previous_profile)
+        .filter(|previous| {
+            slot[0x30..0x50].split(|&b| b == 0).next()
+                == Some(format!("EchoLab {previous}").as_bytes())
+        })
+        .unwrap_or(profile);
+    if let Some(target) = Target::from_profile(profile) {
+        require(
+            rx.len() == target.rx_bytes() as usize,
+            "incorrect player RX size",
+        )?;
+    }
     require(
-        pack(&rx, profile)? == slot,
+        canonical_slot(&rx, label_profile)? == slot,
         &format!("noncanonical {profile} slot"),
     )?;
     Ok(rx)
@@ -315,11 +317,11 @@ pub fn elf_rx(raw: &[u8], profile: &str) -> Result<Vec<u8>, String> {
     require(in_text, "vector outside .text")?;
     if let Some(limit) = player_rx_limit(profile) {
         let high = elf.label_high_page();
-        let page = BASE + limit as u32 - 4096;
+        let page = layout::proof_page(limit as u32);
         let valid = size == limit
             && high.is_some_and(|high| {
                 high.addr == page
-                    && high.size == 4096
+                    && high.size == layout::PAGE
                     && high.flags == 6
                     && segment.section_in_segment(high)
             });
@@ -331,7 +333,7 @@ pub fn elf_rx(raw: &[u8], profile: &str) -> Result<Vec<u8>, String> {
                 "expected native RX linker symbols",
             )?;
             for (name, value) in [
-                ("LIVE_NATIVE_RX_KIB", (size / 1024) as u32),
+                ("LIVE_NATIVE_RX_KIB", size as u32 / layout::KIB),
                 ("LIVE_NATIVE_PROBE_PAGE", page),
             ] {
                 let matches = elf.symbols_named(name);
@@ -465,7 +467,7 @@ fn run_cli(args: &[String]) -> Result<(), CliError> {
         println!("{}", reference(&slot).map_err(CliError::rejected)?);
         return Ok(());
     }
-    let mut profile = "hello".to_string();
+    let mut profile = PLAYER_PROFILE.to_string();
     let mut output: Option<PathBuf> = None;
     let mut positionals = Vec::new();
     let mut index = 1;
@@ -484,7 +486,9 @@ fn run_cli(args: &[String]) -> Result<(), CliError> {
                     message: "nano: --profile requires a value\n".into(),
                 })?
             };
-            if !PROFILES.contains(&value.as_str()) {
+            if !PROFILES.contains(&value.as_str())
+                && !(matches!(action, "unpack" | "verify") && image_limit(&value).is_ok())
+            {
                 return Err(CliError {
                     code: 2,
                     message: format!("nano: invalid profile {value:?}\n"),
@@ -505,7 +509,7 @@ fn run_cli(args: &[String]) -> Result<(), CliError> {
             };
             output = Some(PathBuf::from(value));
         } else if !options_done && (arg == "-h" || arg == "--help") {
-            println!("usage: nano <pack|unpack|verify|reference> [--profile PROFILE] ...");
+            println!("usage: nano <pack|unpack|verify|reference> [--profile virtual|hardware] ...");
             return Ok(());
         } else {
             positionals.push(arg.clone());
@@ -532,7 +536,7 @@ fn run_cli(args: &[String]) -> Result<(), CliError> {
                 "round trip failed",
             )
             .map_err(CliError::rejected)?;
-            let output = output.unwrap_or_else(|| target.join("hello.candidate"));
+            let output = output.unwrap_or_else(|| target.join(format!("{profile}.candidate")));
             let line = emit(&output, &slot, &target).map_err(CliError::rejected)?;
             println!("{line}");
             print_summary(&profile, &rx);
@@ -550,7 +554,7 @@ fn run_cli(args: &[String]) -> Result<(), CliError> {
             }
             let slot = read_bounded(Path::new(slot_path), SLOT).map_err(CliError::rejected)?;
             let rx = unpack(&slot, &profile).map_err(CliError::rejected)?;
-            let output = output.unwrap_or_else(|| target.join("hello.rx.candidate"));
+            let output = output.unwrap_or_else(|| target.join(format!("{profile}.rx.candidate")));
             let line = emit(&output, &rx, &target).map_err(CliError::rejected)?;
             println!("{line}");
             print_summary(&profile, &rx);

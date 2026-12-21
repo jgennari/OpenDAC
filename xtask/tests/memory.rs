@@ -27,14 +27,7 @@ fn symbols() -> BTreeMap<String, u64> {
 fn check_layout(symbols: &BTreeMap<String, u64>, wav_bytes: u64) -> Result<Vec<Span>, String> {
     let rx = Span::new("RX image", 0x0305_0000, 0x0307_6000).unwrap();
     let high = Span::new("High page", 0x0307_5000, 0x0307_6000).unwrap();
-    runtime_layout(
-        symbols,
-        0x0300_4000,
-        &rx,
-        &high,
-        "menu152-player",
-        wav_bytes,
-    )
+    runtime_layout(symbols, 0x0300_4000, &rx, &high, "virtual", wav_bytes)
 }
 
 fn span<'a>(spans: &'a [Span], name: &str) -> &'a Span {
@@ -169,8 +162,7 @@ fn overlaps_and_profile_drift() {
 fn high_page_must_end_at_rx_end() {
     let rx = Span::new("RX image", 0x0305_0000, 0x0307_6000).unwrap();
     let high = Span::new("High page", 0x0307_4FFC, 0x0307_5FFC).unwrap();
-    let error =
-        runtime_layout(&symbols(), 0x0300_4000, &rx, &high, "menu152-player", 8192).unwrap_err();
+    let error = runtime_layout(&symbols(), 0x0300_4000, &rx, &high, "virtual", 8192).unwrap_err();
     assert!(error.contains("last RX page"), "{error}");
 }
 
@@ -198,13 +190,13 @@ fn optional_linked_elfs_qualify() {
     let live = std::env::var("PLAYER_MEMORY_TEST_ELF")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|_| echolab_xtask::player::Target::Virtual.default_elf(&root));
-    let profile = std::env::var("PLAYER_MEMORY_TEST_PROFILE")
-        .unwrap_or_else(|_| "menu152-player".to_string());
+    let profile =
+        std::env::var("PLAYER_MEMORY_TEST_PROFILE").unwrap_or_else(|_| "virtual".to_string());
     if Path::new(&live).is_file() {
         let raw = fs::read(&live).unwrap();
         let report = qualify(&raw, &profile).unwrap().join("\n");
         assert!(report.contains("No writable loaded or allocated sections"));
-        if profile != "menu152-player" {
+        if profile != "virtual" {
             assert!(report.contains("Expanded standalone RX"));
         } else {
             assert!(report.contains("RX window remaining 0 B"));
@@ -214,7 +206,7 @@ fn optional_linked_elfs_qualify() {
     let hardware = echolab_xtask::player::Target::Hardware.default_elf(&root);
     if hardware.is_file() {
         let raw = fs::read(&hardware).unwrap();
-        let report = qualify(&raw, "menu192-native").unwrap().join("\n");
+        let report = qualify(&raw, "hardware").unwrap().join("\n");
         assert!(report.contains("Core A Thread PSP: [0x03008000, 0x0300a000) (8,192 B)"));
         assert!(report.contains("Native PCM reserve: [0x0301798c, 0x03020bfc)"));
         assert!(report.contains("4,686 stereo PCM24 frames"));

@@ -2,6 +2,10 @@
 
 use std::collections::BTreeMap;
 
+use echolab::nano_layout::{
+    HIGHRAM0_END, HIGHRAM0_START as HIGH_BASE, HIGHRAM1_END, RX_BASE as IMAGE_BASE, SYSRAM0_START,
+    SYSRAM1_END as IMAGE_END,
+};
 use echolab::ui::Event;
 
 use super::{Bus, audio::Audio, dma::Dmac, sd::Sd, usb::Controller as UsbController};
@@ -16,13 +20,10 @@ use nvic::Nvic;
 use panel::{LINES, Panel};
 use timer::Timer;
 
-pub(super) const RAM_BASE: u32 = 0x0300_0000;
-const IMAGE_BASE: u32 = 0x0305_0000;
-const IMAGE_END: u32 = 0x0309_0000;
+pub(super) const RAM_BASE: u32 = SYSRAM0_START;
 const RAM_BYTES: usize = (IMAGE_BASE - RAM_BASE) as usize;
-const HIGH_BASE: u32 = 0x0100_0000;
-const HIGH_BYTES: usize = 0x0006_0000;
-const HIGH_ALIAS_BYTES: u32 = 0x0002_0000;
+const HIGH_BYTES: usize = (HIGHRAM1_END - HIGH_BASE) as usize;
+const HIGH_ALIAS_BYTES: u32 = HIGHRAM0_END - HIGH_BASE;
 const GPIO0: u32 = 0x4016_0000;
 const GPIO0_DIR: u32 = GPIO0 + 4;
 const GPIO0_INTEN: u32 = GPIO0 + 0x30;

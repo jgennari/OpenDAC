@@ -117,6 +117,11 @@ pub(super) fn show_sd_result(count: usize, result: Result<(), String>) {
 }
 
 #[wasm_bindgen]
+pub fn virtual_player_rx_bytes() -> u32 {
+    echolab::nano_layout::Target::Virtual.rx_bytes()
+}
+
+#[wasm_bindgen]
 pub fn load_nano_firmware(name: String, bytes: Uint8Array) -> Result<(), JsValue> {
     let bytes = bytes.to_vec();
     nano::validate(&bytes).map_err(|error| JsValue::from_str(&error))?;

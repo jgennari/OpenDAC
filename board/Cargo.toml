@@ -9,6 +9,7 @@ autobins = false
 echolab = { path = ".." }
 
 [build-dependencies]
+echolab = { path = ".." }
 cc = "=1.11.3"
 
 [[bin]]

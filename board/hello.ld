@@ -3,9 +3,9 @@ ENTRY(Reset)
 NATIVE_PLAYER = DEFINED(LIVE_NATIVE_RX_KIB);
 MEMORY {
     /* Private runtime code bank. No load segment or other application data. */
-    CAL_RX (rx) : ORIGIN = 0x01030000, LENGTH = 192K
-    STACK (rw) : ORIGIN = 0x03003000, LENGTH = 4K
-    IMAGE (rx) : ORIGIN = 0x03050000, LENGTH = NATIVE_PLAYER ? (LIVE_NATIVE_RX_KIB * 1024) : 152K
+    CAL_RX (rx) : ORIGIN = LAYOUT_CAL_RX_BASE, LENGTH = LAYOUT_HIGHRAM1_END - LAYOUT_CAL_RX_BASE
+    STACK (rw) : ORIGIN = LAYOUT_STACK_FLOOR, LENGTH = LAYOUT_STACK_TOP - LAYOUT_STACK_FLOOR
+    IMAGE (rx) : ORIGIN = LAYOUT_RX_BASE, LENGTH = LAYOUT_RX_BYTES
 }
 PHDRS {
     image PT_LOAD FLAGS(5);
@@ -18,7 +18,7 @@ SECTIONS {
         LONG(Reset)
         KEEP(*(.exceptions))
     } > IMAGE :image
-    ASSERT(SIZEOF(.vectors) == 1024 && (__vectors & 1023) == 0, "invalid vector table")
+    ASSERT(SIZEOF(.vectors) == LAYOUT_VECTORS_BYTES && (__vectors & (LAYOUT_VECTORS_BYTES - 1)) == 0, "invalid vector table")
     .text : { *(.text .text.*) } > IMAGE :image
     .rodata : { *(.rodata .rodata.*) } > IMAGE :image
     .ARM.exidx : { *(.ARM.exidx*) } > IMAGE :image
@@ -26,45 +26,45 @@ SECTIONS {
     /* CAL stages a duplicate of low RX at a fixed delta. Its PC-relative
        calls, literals and tables keep their original layout. No extra load. */
     __cal_rx_source = ORIGIN(IMAGE);
-    __cal_rx_limit = ORIGIN(IMAGE) + LENGTH(IMAGE) - 4096;
+    __cal_rx_limit = ORIGIN(IMAGE) + LENGTH(IMAGE) - LAYOUT_PAGE;
     __cal_rx_base = ORIGIN(CAL_RX);
     __cal_rx_end = __cal_rx_base + (__cal_rx_limit - __cal_rx_source);
     ASSERT(__cal_rx_end < ORIGIN(CAL_RX) + LENGTH(CAL_RX), "CAL RX copy exceeds HIGHRAM1")
-    ASSERT((__cal_rx_base - __cal_rx_source) % 4096 == 0, "CAL RX copy changes alignment")
+    ASSERT((__cal_rx_base - __cal_rx_source) % LAYOUT_PAGE == 0, "CAL RX copy changes alignment")
 
     /* The startup proof occupies the final page. */
-    .high_page ORIGIN(IMAGE) + LENGTH(IMAGE) - 4096 : {
+    .high_page ORIGIN(IMAGE) + LENGTH(IMAGE) - LAYOUT_PAGE : {
         KEEP(*(.high_page))
     } > IMAGE :image
-    ASSERT(SIZEOF(.high_page) == 4096, "missing high page")
+    ASSERT(SIZEOF(.high_page) == LAYOUT_PAGE, "missing high page")
     ASSERT(NATIVE_PLAYER == DEFINED(ENGINE_IRQ), "RX profile disagrees with IRQ engine")
     ASSERT(!NATIVE_PLAYER || LIVE_NATIVE_RX_KIB * 1024 == LENGTH(IMAGE), "bad native RX size")
-    ASSERT(NATIVE_PLAYER || ORIGIN(IMAGE) + LENGTH(IMAGE) <= 0x030766e4, "player RX exceeds stock M0")
-    ASSERT(ORIGIN(IMAGE) + LENGTH(IMAGE) + 64K <= 0x03090000, "player RX overlaps SYSRAM1 top guard")
+    ASSERT(!DEFINED(LAYOUT_STOCK_WINDOW) || ORIGIN(IMAGE) + LENGTH(IMAGE) <= LAYOUT_STOCK_M0_END, "player RX exceeds stock M0")
+    ASSERT(ORIGIN(IMAGE) + LENGTH(IMAGE) + LAYOUT_SYSRAM1_GUARD_BYTES <= LAYOUT_SYSRAM1_END, "player RX overlaps SYSRAM1 top guard")
     __scratch = ORIGIN(STACK) + LENGTH(STACK);
     __pcm_blocks = __scratch;
     __pcm_end = __pcm_blocks + 2 * 128 * 8;
-    ASSERT((__pcm_blocks & 31) == 0 && __pcm_end <= __scratch + 16K, "bad PCM pool")
-    ASSERT(__scratch + 16K <= ORIGIN(IMAGE), "scratch overlaps RX")
+    ASSERT((__pcm_blocks & 31) == 0 && __pcm_end <= __scratch + LAYOUT_SCRATCH_BYTES, "bad PCM pool")
+    ASSERT(__scratch + LAYOUT_SCRATCH_BYTES <= ORIGIN(IMAGE), "scratch overlaps RX")
 
     /* FLAC workspace in SYSRAM0. No loaded or zero-init segment. */
-    __flac_frame = 0x03010000;
-    __flac_ring = __flac_frame + 37K;
-    __flac_fat = __flac_ring + 32K;
-    __flac_end = __flac_fat + 2K;
-    ASSERT((__flac_frame & 31) == 0 && __flac_frame >= __scratch + 16K && __flac_end <= ORIGIN(IMAGE), "bad FLAC workspace")
+    __flac_frame = LAYOUT_CODEC_BASE;
+    __flac_ring = __flac_frame + LAYOUT_CODEC_FRAME_BYTES;
+    __flac_fat = __flac_ring + LAYOUT_COMPRESSED_RING_BYTES;
+    __flac_end = __flac_fat + LAYOUT_FAT_BYTES;
+    ASSERT((__flac_frame & 31) == 0 && __flac_frame >= __scratch + LAYOUT_SCRATCH_BYTES && __flac_end <= ORIGIN(IMAGE), "bad FLAC workspace")
 
     /* USB personalities and the local decoder never own the codec arena together. */
     __usb_work = __flac_frame;
-    ASSERT((__usb_work & 31) == 0 && __usb_work + 2K <= __flac_ring, "bad USB workspace")
+    ASSERT((__usb_work & 31) == 0 && __usb_work + LAYOUT_USB_BYTES <= __flac_ring, "bad USB workspace")
 
     /* The IRQ player uses PSP for Thread mode and the vector's MSP for
        exceptions. The existing CAL marker abuts this range from below. */
-    PROVIDE(__engine_psp_floor = 0x03008000);
-    PROVIDE(__engine_psp_top = 0x0300a000);
-    ASSERT(!DEFINED(ENGINE_IRQ) || (__engine_psp_floor >= __scratch + 16K
+    PROVIDE(__engine_psp_floor = LAYOUT_PROCESS_STACK_FLOOR);
+    PROVIDE(__engine_psp_top = LAYOUT_PROCESS_STACK_TOP);
+    ASSERT(!DEFINED(ENGINE_IRQ) || (__engine_psp_floor >= __scratch + LAYOUT_SCRATCH_BYTES
         && __engine_psp_top <= __flac_frame
-        && __engine_psp_top - __engine_psp_floor == 8K
+        && __engine_psp_top - __engine_psp_floor == LAYOUT_PROCESS_STACK_BYTES
         && (__engine_psp_top & 7) == 0), "bad IRQ player process stack")
 
     ASSERT(!DEFINED(LIVE_NATIVE_PROBE_PAGE) || LIVE_NATIVE_PROBE_PAGE == ADDR(.high_page), "native proof page mismatch")

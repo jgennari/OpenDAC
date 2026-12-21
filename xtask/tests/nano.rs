@@ -1,5 +1,6 @@
 //! Synthetic slot tests and integration checks against linked players.
 
+use echolab::nano_layout::{Target, compatibility};
 use echolab_xtask::nano::*;
 use std::fs;
 
@@ -36,10 +37,46 @@ fn put_word(data: &mut [u8], offset: usize, value: u32) {
     data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }
 
+// Encode a saved slot independently of the active writer. Deliberately permits
+// malformed lengths so the compatibility reader's checks can be exercised.
+fn saved_slot(rx: &[u8], profile: &str) -> Vec<u8> {
+    let mut slot = vec![0; SLOT];
+    let end = (CODE + rx.len() + 3) & !3;
+    let mirror = (end + 0x3fff) & !0x3fff;
+    for (offset, value) in [
+        (0, 0x0101_2000),
+        (0xc, 0x7654_3210),
+        (0x50, 4),
+        (0x54, 0x200),
+        (0x5c, 0x200),
+        (0x64, 0x200),
+        (0x6c, 0x200),
+        (0x70, (end - TABLE) as u32),
+        (0x19c, 1),
+        (0x1f4, mirror as u32),
+        (0x200, BASE),
+        (0x204, 1),
+        (0x208, BASE + 0x200),
+        (0x20c, BASE),
+        (0x210, rx.len() as u32),
+        (0x214, BASE + (end - TABLE) as u32),
+        (0x218, BASE),
+        (0x220, SP),
+    ] {
+        put_word(&mut slot, offset, value);
+    }
+    slot[0x10..0x18].copy_from_slice(b"Rockchip");
+    slot[0x1f8..TABLE].copy_from_slice(b"RKnanoFW");
+    slot.copy_within(..TABLE, mirror);
+    slot[CODE..CODE + rx.len()].copy_from_slice(rx);
+    replace_slot_label(&mut slot, profile);
+    slot
+}
+
 #[test]
 fn round_trip_and_layout() {
     let rx = synthetic();
-    let slot = pack(&rx, "hello").unwrap();
+    let slot = saved_slot(&rx, "hello");
     assert_eq!(unpack(&slot, "hello").unwrap(), rx);
     assert_eq!(slot.len(), 11 * 1024 * 1024);
     assert_eq!(&slot[504..512], b"RKnanoFW");
@@ -71,7 +108,7 @@ fn round_trip_and_layout() {
 
 #[test]
 fn loader_vectors_and_unused_descriptors() {
-    let slot = pack(&synthetic(), "hello").unwrap();
+    let slot = saved_slot(&synthetic(), "hello");
     assert!(slot[0x228..0x268].iter().all(|&byte| byte == 0));
     assert_eq!(word_at(&slot, 0x218), BASE);
     let mut old = slot.clone();
@@ -82,11 +119,11 @@ fn loader_vectors_and_unused_descriptors() {
 #[test]
 fn menu_identity() {
     let rx = synthetic();
-    let menu = pack(&rx, "menu").unwrap();
+    let menu = saved_slot(&rx, "menu");
     assert_eq!(&menu[48..60], b"EchoLab menu");
     assert_eq!(unpack(&menu, "menu").unwrap(), rx);
     assert!(unpack(&menu, "hello").is_err());
-    let hello = pack(&rx, "hello").unwrap();
+    let hello = saved_slot(&rx, "hello");
     assert!(unpack(&hello, "menu").is_err());
     assert!(pack(&rx, "invalid").is_err());
 }
@@ -94,12 +131,13 @@ fn menu_identity() {
 #[test]
 fn diagnostic_profiles_are_distinct() {
     let rx = synthetic();
-    for profile in PROFILES {
-        let slot = pack(&rx, profile).unwrap();
+    for &(profile, _) in compatibility::DIAGNOSTIC_PROFILES {
+        assert!(pack(&rx, profile).is_err());
+        let slot = saved_slot(&rx, profile);
         let label = format!("EchoLab {profile}");
         assert_eq!(&slot[48..48 + label.len()], label.as_bytes());
         assert_eq!(unpack(&slot, profile).unwrap(), rx);
-        for other in PROFILES {
+        for &(other, _) in compatibility::DIAGNOSTIC_PROFILES {
             if profile != other {
                 assert!(
                     unpack(&slot, other).is_err(),
@@ -114,42 +152,29 @@ fn diagnostic_profiles_are_distinct() {
 fn max_rx() {
     let base = synthetic();
     let rx = ljust(&base, 16384);
-    let slot = pack(&rx, "hello").unwrap();
+    let slot = saved_slot(&rx, "hello");
     assert_eq!(word_at(&slot, 500), 0x8000);
     assert_eq!(unpack(&slot, "hello").unwrap(), rx);
     let mut too_big = rx.clone();
-    too_big.push(0);
-    assert!(pack(&too_big, "hello").is_err());
+    too_big.extend_from_slice(&[0, 0]);
+    assert!(unpack(&saved_slot(&too_big, "hello"), "hello").is_err());
 }
 
 #[test]
 fn live_menu_has_its_own_rx_limit() {
     let base = synthetic();
-    let rx = ljust(&base, MENU_LIMIT);
-    let slot = pack(&rx, "menu").unwrap();
+    let rx = ljust(&base, 32 * 1024);
+    let slot = saved_slot(&rx, "menu");
     assert_eq!(unpack(&slot, "menu").unwrap(), rx);
     let mut too_big = rx.clone();
     too_big.extend_from_slice(&[0, 0]);
-    assert!(pack(&too_big, "menu").is_err());
-    for profile in PROFILES {
-        if !matches!(
-            *profile,
-            "menu"
-                | "menu64"
-                | "menu96-flac"
-                | "menu152-player"
-                | "menu184-native"
-                | "menu192-native"
-        ) {
-            assert!(pack(&rx, profile).is_err(), "{profile}");
-        }
-    }
+    assert!(unpack(&saved_slot(&too_big, "menu"), "menu").is_err());
 }
 
 #[test]
 fn menu64_round_trip_and_mirror_at_limit() {
     let rx = ljust(&synthetic(), 65536);
-    let slot = pack(&rx, "menu64").unwrap();
+    let slot = saved_slot(&rx, "menu64");
     assert_eq!(unpack(&slot, "menu64").unwrap(), rx);
     let (layout_rx, mirror) = layout(&slot, 1).unwrap();
     assert_eq!(layout_rx, rx);
@@ -180,8 +205,8 @@ fn menu64_round_trip_and_mirror_at_limit() {
 
 #[test]
 fn menu64_bounds() {
-    let rx = ljust(&synthetic(), MENU_LIMIT + 2);
-    let slot = pack(&rx, "menu64").unwrap();
+    let rx = ljust(&synthetic(), (32 * 1024) + 2);
+    let slot = saved_slot(&rx, "menu64");
     assert_eq!(unpack(&slot, "menu64").unwrap(), rx);
     assert!(
         unpack(&slot, "menu")
@@ -191,7 +216,7 @@ fn menu64_bounds() {
     for size in [65535usize, 65538] {
         let bad = ljust(&synthetic(), size);
         assert!(
-            pack(&bad, "menu64")
+            unpack(&saved_slot(&bad, "menu64"), "menu64")
                 .unwrap_err()
                 .contains("invalid diagnostic size")
         );
@@ -200,14 +225,14 @@ fn menu64_bounds() {
 
 #[test]
 fn flac_profile_ceiling_and_legacy_rejection() {
-    let rx = ljust(&synthetic(), MENU96_FLAC_LIMIT);
-    let slot = pack(&rx, "menu96-flac").unwrap();
+    let rx = ljust(&synthetic(), 96 * 1024);
+    let slot = saved_slot(&rx, "menu96-flac");
     assert_eq!(unpack(&slot, "menu96-flac").unwrap(), rx);
     assert_eq!(layout(&slot, 1).unwrap().1, 0x1c000);
     let mut too_big = rx.clone();
     too_big.extend_from_slice(&[0, 0]);
     assert!(
-        pack(&too_big, "menu96-flac")
+        unpack(&saved_slot(&too_big, "menu96-flac"), "menu96-flac")
             .unwrap_err()
             .contains("invalid diagnostic size")
     );
@@ -219,28 +244,63 @@ fn flac_profile_ceiling_and_legacy_rejection() {
 }
 
 #[test]
-fn player_profile_ceiling_and_legacy_rejection() {
-    let rx = ljust(&synthetic(), 152 * 1024);
-    let slot = pack(&rx, "menu152-player").unwrap();
-    assert_eq!(unpack(&slot, "menu152-player").unwrap(), rx);
-    assert_eq!(layout(&slot, 1).unwrap().1, 0x28000);
-    let mut too_big = rx.clone();
-    too_big.extend_from_slice(&[0, 0]);
-    assert!(
-        pack(&too_big, "menu152-player")
-            .unwrap_err()
-            .contains("invalid diagnostic size")
+fn stable_player_profiles_reject_wrong_targets_and_sizes() {
+    for (target, other) in [
+        (Target::Virtual, Target::Hardware),
+        (Target::Hardware, Target::Virtual),
+    ] {
+        let profile = target.profile();
+        let rx = ljust(&synthetic(), target.rx_bytes() as usize);
+        let slot = pack(&rx, profile).unwrap();
+        assert_eq!(
+            &slot[0x30..0x30 + target.slot_label().len()],
+            target.slot_label().as_bytes(),
+        );
+        assert_eq!(unpack(&slot, profile).unwrap(), rx);
+        assert!(pack(&rx, other.profile()).is_err());
+        assert!(unpack(&slot, other.profile()).is_err());
+        assert!(pack(&rx[..rx.len() - 2], profile).is_err());
+        assert!(pack(&rx, compatibility::previous_profile(target)).is_err());
+    }
+}
+
+fn replace_slot_label(slot: &mut [u8], profile: &str) {
+    let mirror = word_at(slot, 500) as usize;
+    let label = format!("EchoLab {profile}");
+    for offset in [0, mirror] {
+        slot[offset + 0x30..offset + 0x50].fill(0);
+        slot[offset + 0x30..offset + 0x30 + label.len()].copy_from_slice(label.as_bytes());
+    }
+}
+
+#[test]
+fn saved_player_slots_remain_readable() {
+    for target in [Target::Virtual, Target::Hardware] {
+        let rx = ljust(&synthetic(), target.rx_bytes() as usize);
+        let mut slot = pack(&rx, target.profile()).unwrap();
+        let previous = compatibility::previous_profile(target);
+        replace_slot_label(&mut slot, previous);
+        assert_eq!(unpack(&slot, previous).unwrap(), rx);
+        assert_eq!(unpack(&slot, target.profile()).unwrap(), rx);
+        let mirror = word_at(&slot, 500) as usize;
+        slot[mirror + 0x30] ^= 1;
+        assert!(unpack(&slot, target.profile()).is_err());
+    }
+
+    // The retired smaller hardware profile still requires explicit selection.
+    let profile = compatibility::EARLY_HARDWARE_PROFILE;
+    let bytes = ljust(&synthetic(), 184 * 1024);
+    let slot = saved_slot(&bytes, profile);
+    assert_eq!(
+        unpack(&slot, compatibility::EARLY_HARDWARE_PROFILE).unwrap(),
+        bytes
     );
-    assert!(
-        unpack(&slot, "menu96-flac")
-            .unwrap_err()
-            .contains("invalid diagnostic size")
-    );
+    assert!(unpack(&slot, HARDWARE_PLAYER_PROFILE).is_err());
 }
 
 #[test]
 fn invalid_slot() {
-    let slot = pack(&synthetic(), "hello").unwrap();
+    let slot = saved_slot(&synthetic(), "hello");
     for offset in [
         0x10usize, 0x1F8, 0x1F4, 0x4000, 0x6C, 0x70, 0x200, 0x204, 0x208, 0x20C, 0x210, 0x214,
         0x218, 0x21C, 0x220, 0x224, 0x400, 0x404, 0x408, 0x41C, 0x900,
@@ -260,7 +320,7 @@ fn invalid_slot() {
 
 #[test]
 fn consistent_but_invalid_headers() {
-    let slot = pack(&synthetic(), "hello").unwrap();
+    let slot = saved_slot(&synthetic(), "hello");
     for (offset, value) in [
         (0x10usize, 0u32),
         (0x70, 0xFFFF_FFFF),
@@ -280,13 +340,16 @@ fn bad_reset() {
     for reset in [0x0305_0009u32, 0x0305_0400, 0x0305_0403, 0xFFFF_FFFF] {
         let mut rx = synthetic();
         put_word(&mut rx, 4, reset);
-        assert!(pack(&rx, "hello").is_err(), "reset {reset:#x}");
+        assert!(
+            unpack(&saved_slot(&rx, "hello"), "hello").is_err(),
+            "reset {reset:#x}"
+        );
     }
 }
 
 #[test]
 fn reference_is_pinned() {
-    let slot = pack(&synthetic(), "hello").unwrap();
+    let slot = saved_slot(&synthetic(), "hello");
     assert!(reference(&slot).unwrap_err().contains("SHA-256"));
 }
 
@@ -349,7 +412,11 @@ fn optional_real_player_images() {
     if live.is_file() {
         let raw = fs::read(&live).unwrap();
         let rx = elf_rx(&raw, &profile).unwrap();
-        let slot = pack(&rx, &profile).unwrap();
+        let slot = if PROFILES.contains(&profile.as_str()) {
+            pack(&rx, &profile).unwrap()
+        } else {
+            saved_slot(&rx, &profile)
+        };
         assert_eq!(unpack(&slot, &profile).unwrap(), raw_rx(&raw, &profile));
         assert_eq!(verify(&slot, &raw, &profile).unwrap(), rx);
         let mut damaged = slot.clone();
@@ -359,7 +426,11 @@ fn optional_real_player_images() {
                 .unwrap_err()
                 .contains("RX differs")
         );
-        for other in ["menu152-player", "menu184-native", "menu192-native"] {
+        for other in [
+            PLAYER_PROFILE,
+            HARDWARE_PLAYER_PROFILE,
+            compatibility::EARLY_HARDWARE_PROFILE,
+        ] {
             if other != profile {
                 assert!(elf_rx(&raw, other).is_err(), "accepted {other}");
             }

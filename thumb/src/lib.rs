@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 
 mod cpu;
+#[path = "../../src/nano_layout/mod.rs"]
+pub mod nano_layout;
 
 pub use cpu::Cpu;
 
