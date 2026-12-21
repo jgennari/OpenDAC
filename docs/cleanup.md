@@ -8,6 +8,14 @@ The baseline Virtual Nano image had SHA-256 `b50b8ddaf848ef00d88435788c480c18d82
 
 The baseline build skipped the old private checks without its interpreter environment. Running those checks separately allowed a comparison against saved inputs. For both saved NandBoot2 images, the Rust interpreter and the earlier verifier agreed on the PC, SP, VTOR, RX length, sector count and descriptor lengths at both handoffs. The installed slot used 341 sector reads and the hardware image used 387. The Rust tools accepted the saved ELF and candidate as hardware, rejected them as virtual, and rejected a truncated ELF.
 
+## Results on macOS arm64
+
+`./scripts/check.sh` passed with Clippy warnings treated as errors. The two private [Loader tests](cleanup-loader.md) passed separately on saved and rebuilt hardware ELFs. The [archive verifier](verification/player-archive.md) recovered the original Virtual Nano player byte for byte from a repackaged baseline ELF. Packaging the hardware ELF as a public player failed. A truncated ELF and the Virtual Nano ELF both failed hardware replay without creating a receipt.
+
+The rebuilt Virtual Nano player has SHA-256 `7012e33a97f4e9520dce6a9f850bf8e03d6e76b2fcbd3256086d122edcb7d319`. Its linked [player check](development/player-recipe.md) reproduced all 10,243,548 FLAC frames. The hardware and private gain-sweep recipes each verified their own candidate against the corresponding ELF.
+
+Both the historical verifier and the Rust [playback checks](verification/hardware-replay.md) passed idle output, restart, failed unmute and stuck DMA scenarios on the saved hardware ELF. The rebuilt hardware player completed the same four scenarios. On the short 96 kHz fixture, the Rust model observed [102 DMA rollovers and five stalls](verification/rollover.md) with both builds. The unmute and stuck-DMA cases reported fault codes 67 and 24 respectively. Timing observations depend on the simulator's scheduling model.
+
 ## Acceptance checks
 
 1. Exercise both targets before and after the migration. Verify the linked layout, last executable page, boot, decode, pause, restart, EOF and fault handling. Compare old and new inputs and reject cross-target packages.
