@@ -128,6 +128,7 @@ fn source_inputs(root: &Path) -> Result<BTreeMap<String, String>, String> {
         "sim/src/nano/testdata/restart-96000-24.flac",
         "sim/src/nano/testdata/restart-96000-24.s32le",
         "sim/src/nano/testdata/audible96.flac",
+        "sim/src/nano/testdata/replay-96000-24.flac",
         "xtask/src/replay.rs",
         "xtask/src/memory.rs",
         "xtask/src/elf.rs",

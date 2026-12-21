@@ -4,13 +4,13 @@ Run the three pinned playback tests against a locally saved hardware player ELF.
 Set `NANO_RX` to its absolute path and run from the repository root.
 
 ```sh
-export NANO_RX=/absolute/path/to/opendac-native.elf
+export NANO_RX=/absolute/path/to/opendac-hardware.elf
 export CARGO_BUILD_JOBS=2
-cargo test --release -p echolab-sim --test dual_core \
+cargo test --release -p opendac-sim --test dual_core \
   linked_irq_full_volume_restart_matches_ffmpeg -- --ignored --exact --nocapture
-cargo test --release -p echolab-sim --test audible \
+cargo test --release -p opendac-sim --test audible \
   linked_mode2_unmute_readback_fault_retires_silent -- --ignored --exact --nocapture
-cargo test --release -p echolab-sim --test audible \
+cargo test --release -p opendac-sim --test audible \
   linked_mode2_stuck_dma_quarantines_and_mutes -- --ignored --exact --nocapture
 ```
 
