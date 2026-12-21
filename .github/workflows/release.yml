@@ -14,45 +14,8 @@ jobs:
     with:
       version: ${{ github.ref_name }}
 
-  stage:
-    needs: checks
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    outputs:
-      commit: ${{ steps.stage.outputs.commit }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '24'
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: opendac-player-${{ github.ref_name }}
-          path: target/dist
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: opendac-web-${{ github.ref_name }}
-          path: target/web
-      - name: Assemble and smoke-test the release site
-        id: stage
-        run: |
-          set -euo pipefail
-          commit="$(git rev-parse HEAD)"
-          python3 scripts/stage-release.py "$GITHUB_REF_NAME" "$commit"
-          ./scripts/web-smoke.sh target/opendac-release
-          ./scripts/nano-smoke.sh target/opendac-release --release "$GITHUB_REF_NAME"
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: opendac-release-site-${{ github.ref_name }}
-          path: target/opendac-release/
-          if-no-files-found: error
-          retention-days: 14
-
   publish:
-    needs: stage
+    needs: checks
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -78,7 +41,7 @@ jobs:
         working-directory: release-assets
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPECTED_COMMIT: ${{ needs.stage.outputs.commit }}
+          EXPECTED_COMMIT: ${{ needs.checks.outputs.commit }}
         run: |
           set -euo pipefail
           version="$GITHUB_REF_NAME"
@@ -107,7 +70,7 @@ jobs:
             --title "OpenDAC $version" --generate-notes --notes "$notes" "${upload[@]}"
 
   deploy:
-    needs: [stage, publish]
+    needs: [checks, publish]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:
@@ -120,13 +83,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.stage.outputs.commit }}
+          ref: ${{ needs.checks.outputs.commit }}
           persist-credentials: false
       - name: Check production release order
         id: order
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPECTED_COMMIT: ${{ needs.stage.outputs.commit }}
+          EXPECTED_COMMIT: ${{ needs.checks.outputs.commit }}
         run: |
           set -euo pipefail
           remote_commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)"

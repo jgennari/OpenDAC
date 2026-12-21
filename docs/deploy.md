@@ -33,6 +33,12 @@ Only the designated bench operator runs the physical install. Start from the ver
 
 The installer repeats preflight under the deployment lock, checks source Live identity and profile, and verifies the full primary and stock secondary before writing. After the primary write, require full readbacks matching the candidate and the original secondary. After Loader reset, record Player Home `584c2f94`, DAC ID `43 13 10`, audio availability, idle native status and RX192 proof `8db6112e / 2d164975 / b6a03dc5`. Keep the new receipt, chain seal, readbacks and health report together.
 
+### Reuse local hardware replays
+
+Add `--reuse-hardware-replay` to the standard `install-native-player --output-irq` command to reuse the output-profile, IRQ restart, unmute and stuck-output replays from a successful local `./scripts/build-dist.sh --verify`. The installer checks the private receipt at `target/dist/firmware/opendac-native.replay.json` against the bundle manifest, staged ELF, replay inputs and tool identities. If the receipt is missing or fails validation, the installer runs those replays again.
+
+The install still replays volume lifecycle, IRQ readback, gain readback and gain-bus NACK, and runs its candidate, memory, Loader, source chain, device and readback checks. Use fresh replay with `check-native-player` and with the private `--bench-gain` image.
+
 ### Native output on boot
 
 The standard IRQ build selects codec IRQ route 2 at idle boot with the headphone stage down until Play. NTC1 reports the selected route and NTV1 reports transport and cleanup state. The boot replay checks both replies, modeled muted startup and absence of audio MMIO after startup through Loader handoff. Physical headphone rail state and output voltage require bench measurements.

@@ -17,6 +17,7 @@ target/dist/
     player.bin
     opendac-native.elf
     opendac-native.candidate   # only when private local reference files exist
+    opendac-native.replay.json # added by --verify
   web/
   archives/
   manifest.json
@@ -32,7 +33,9 @@ Do not hand-copy files into `target/dist/`. Do not treat `target/release/` as ou
 ./scripts/build-dist.sh --verify
 ```
 
-Run `--verify` when changing firmware code, build recipes, linker or memory layout, playback/IRQ paths, or before release or bench use. It adds the exhaustive Virtual Nano replays, hardware memory/output/IRQ replays, simulator clippy and release tests, and browser/nano smoke tests. The default build is intentionally fast so it can run after routine artifact-affecting changes; it records `verification.status = "not-run"` until verified separately.
+Run `--verify` when changing firmware code, build recipes, linker or memory layout, playback/IRQ paths, or before release or bench use. It runs independent verification groups in parallel, including Virtual Nano replays, hardware Clippy and memory/output/IRQ checks, simulator Clippy and release tests, and browser and Nano smoke tests. The default build is fast and records `verification.status = "not-run"`.
+
+Successful local verification includes the private receipt `firmware/opendac-native.replay.json` in the bundle. The standard IRQ installer can opt in to reusing matching replays with `--reuse-hardware-replay`. See [deployment](docs/deploy.md#reuse-local-hardware-replays).
 
 `./scripts/check.sh` remains the development host suite. Use targeted `cargo test` commands for narrow changes, and still run `./scripts/build-dist.sh` before handoff whenever built artifacts change. Documentation-only changes do not require rebuilding `target/dist/`.
 
@@ -49,7 +52,7 @@ Run `--verify` when changing firmware code, build recipes, linker or memory layo
 
 ## Hardware outputs are private
 
-`firmware/opendac-native.elf` is always built with the CI hardware recipe. `firmware/opendac-native.candidate` is packaged only when the private saved reference inputs (`target/ref/NANO_*.img.raw`, `target/usb/backup-path` and its backup `slot-0.bin`) and pyelftools are present; otherwise the manifest records the step as skipped. Keep both hardware files for bench work only and out of public website/release assets.
+`firmware/opendac-native.elf` is always built with the CI hardware recipe. `firmware/opendac-native.candidate` is packaged only when the private saved reference inputs (`target/ref/NANO_*.img.raw`, `target/usb/backup-path` and its backup `slot-0.bin`) and pyelftools are present. Otherwise the manifest records the step as skipped. Keep the hardware ELF, candidate and replay receipt for bench work only and out of public website and release assets.
 
 ## References
 

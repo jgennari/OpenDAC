@@ -34,6 +34,14 @@ The IRQ renderer passes left-justified PCM to direct and linked DMA at unity gai
 
 Muted CS43131 setup uses `BENCH_VOLUME` (120, −60 dB). At startup and after Pause, the renderer sends silence and holds queued source frames until the codec confirms unmute at code 145, the first live ramp setting. A failed update attempts emergency mute and faults the player. If both mute attempts fail verification, the player quarantines immediately.
 
+## v0.2.7 unmute timing
+
+An update that unmutes the codec has a 30 ms allowance for the gain and unmute transfers together. Steady updates and emergency mute retain their 15 ms allowance. Gain and unmute readbacks must succeed before the renderer releases source PCM. NTV1 word 13 distinguishes the two paths that report fault 63. [Codec update detail](#codec-update-detail)
+
+The linked regression in `board/hello/live_engine_irq_verify.py` uses `--unmute-delay-ms 10` to add 10 ms to the nominal 11 ms unmute and check that it succeeds. Use `--fault unmute-deadline` to check deadline expiry and cleanup. Results are pending.
+
+Physical validation remains pending. Replay “01. Here” at the normal starting volume and through the 0% to 1% transition, with and without Live polling. Check advancing source frames, zero faults and underruns, clean Stop and same-boot restart. [Regression record](../ROADMAP.md#v027-headphone-unmute-regression)
+
 ## v0.2.6 validation
 
 The standard linked replay covers route 2 startup, Stop, restart, and output faults. The archived results below describe earlier builds. The earlier quarter-scale budget15 builds allow 15 ms per live codec I/O attempt while servicing TX. The ELF identities in `target/bench026/logs/` match the builds used for these offline results.
@@ -106,11 +114,29 @@ The read-only NTV1 query uses opcode `0x14` and zero padding from byte 4. Reply 
 | 4–6 | First fault, DMA submission count, DMA underflows |
 | 7–8 | Maximum main service gap in µs, Core B worker status |
 | 9–11 | Cleanup error, longest input service in µs, input service calls |
-| 12–13 | DMA or renderer detail, worker or startup detail (word 13 holds the measured interval in µs on fault 25, and bit 31 marks timed shutdown on a finished session) |
+| 12 | DMA or renderer detail |
+| 13 | Worker, startup or codec update detail. Fault 25 records the measured startup interval in µs. Bit 31 marks timed shutdown on a finished session. |
 
 NTV1 phase 6 with word 9 equal to 72 means emergency mute could not be verified after two attempts. Word 4 preserves the first fault, either 72 if returned directly by the codec or the earlier transport fault. The player retains headphone-stage ownership and blocks route changes.
 
 The muted startup cadence guard compares DMA completions four blocks apart (1,920 silent stereo frames). It expects 43,537 µs at 44.1 kHz, 40,000 µs at 48 kHz, 21,768 µs at 88.2 kHz and 20,000 µs at 96 kHz, with a tolerance of 500 µs. Fault 25 reports a mismatch before source PCM playback.
+
+### Codec update detail
+
+Decode NTV1 word 13 as a codec update when bit 30 is set.
+
+| Bits | Meaning |
+| --- | --- |
+| 31 | Reserved for shutdown timing |
+| 30 | Codec update marker |
+| 29 | Whole-update deadline expired |
+| 27–24 | Transfer index. Gain write, select and read are 1–3. Unmute write, select and read are 4–6. |
+| 23–16 | Original fault code |
+| 15–0 | Elapsed update time in µs, capped at 65,535 |
+
+Both timeout paths keep fault 63 in word 4. Bit 29 distinguishes the whole-update deadline from a transfer-level timer failure. A successful unmute records zero for the transfer and fault fields.
+
+### Historical native timing
 
 The retired `live-native` firmware answered the read-only NTM1 query, opcode `0x17` with zero padding from byte 4. Reply `0x97` carries `NTM1` at bytes 4–7 and fourteen little-endian `u32` words from byte 8.
 

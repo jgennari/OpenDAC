@@ -52,7 +52,11 @@ BENCH_VOLUME = 120
 MIN_GAIN, BENCH_MAX_GAIN = 145, 61
 LINKED_PLAY, LINKED_MUTE, FAULT_MUTE = 0xec, 0xef, 0xcf
 EMERGENCY_MUTE_FAILED = 72
-AUDIBLE_FAULTS = ("unmute", "gain-readback", "gain-bus-nack", "stuck")
+CODEC_TIMER = 63
+TIMED_SHUTDOWN, CODEC_UPDATE, UPDATE_DEADLINE = 1 << 31, 1 << 30, 1 << 29
+OLD_UPDATE_US, UNMUTE_UPDATE_US = 15_000, 30_000
+EMERGENCY_MUTE_US = 15_000
+AUDIBLE_FAULTS = ("unmute", "unmute-deadline", "gain-readback", "gain-bus-nack", "stuck")
 TRANSPORT_FAULTS = ("witness", "late", "irq-readback")
 
 
@@ -66,8 +70,22 @@ def muted(value):
     return bool(value & MUTE_BITS)
 
 
+def verify_codec_detail(detail, *, transfer=0, fault=0, deadline=False, timed=True):
+    expected = (TIMED_SHUTDOWN if timed else 0) | CODEC_UPDATE
+    expected |= (UPDATE_DEADLINE if deadline else 0) | (transfer << 24) | (fault << 16)
+    check((detail & 0xffff0000) == expected and detail & 0xffff,
+          f"unexpected codec update detail {detail:#010x}, expected flags {expected:#010x}")
+    return detail & 0xffff
+
+
+def verify_codec_success(detail, *, legacy_curve):
+    if legacy_curve and detail == TIMED_SHUTDOWN:
+        return
+    check(verify_codec_detail(detail) < UNMUTE_UPDATE_US, "first unmute exceeded its budget")
+
+
 class OutputCodec(Codec):
-    def __init__(self, board, fault, *, audible=True, legacy_curve=False):
+    def __init__(self, board, fault, *, audible=True, legacy_curve=False, unmute_delay_ms=0):
         super().__init__()
         self.board = board
         self.fault = fault
@@ -84,6 +102,15 @@ class OutputCodec(Codec):
         self.gain_fault_armed = False
         self.bus_nack = False
         self.nacks = []
+        self.unmute_delay = unmute_delay_ms * (HZ // 1000)
+        # Put two thirds of the modeled delay before the unmute write so
+        # the deadline case also retains the existing emergency-mute bound.
+        self.gain_delay = self.unmute_delay * 2 // 3
+        self.delay_until = 0
+        self.delayed_gain_at = None
+        self.delayed_read_at = None
+        self.verified_at = None
+        self.emergency_verified_at = None
 
     def attenuation(self, percent):
         return attenuation(percent, legacy_curve=self.legacy_curve)
@@ -104,6 +131,16 @@ class OutputCodec(Codec):
             return
         register = int.from_bytes(self.packet[1:4], "big") if stop and len(self.packet) == 6 else None
         register_read = self.active and self.packet[:1] == b"\x67"
+        complete_read = stop and register_read and self.phase >= 19
+        # Pause foreground progress before gain readback and with the final
+        # unmute read in flight. Keep real DMA IRQ delivery and CAL pacing
+        # active, and leave the SysTick reads and codec bits unmodified.
+        if (self.delayed_gain_at is not None and self.delayed_read_at is None
+                and register_read and self.selected == MUTE
+                and self.registers[MUTE] == LINKED_PLAY
+                and self.phase == 8 and old & SCL and not new & SCL):
+            self.delayed_read_at = self.board.cycle
+            self.delay_until = self.board.cycle + self.unmute_delay - self.gain_delay
         bad_read = register_read and (
             (self.fault == "unmute" and self.selected == MUTE
              and self.registers[MUTE] == LINKED_PLAY)
@@ -120,11 +157,16 @@ class OutputCodec(Codec):
             self.registers[self.selected] = actual
             if not self.active:
                 self.gain_fault_armed = False
-        elif stop and register_read and self.selected == VOLUME_A:
+        elif complete_read and self.selected == VOLUME_A:
             self.gain_checked = True
-        elif (stop and register_read and self.selected == MUTE
+        elif (complete_read and self.selected == MUTE
               and self.registers[MUTE] == LINKED_PLAY):
             self.unmute_verified = True
+            if self.verified_at is None:
+                self.verified_at = self.board.cycle
+        elif (complete_read and self.selected == MUTE and self.registers[MUTE] == FAULT_MUTE
+              and self.emergency_verified_at is None):
+            self.emergency_verified_at = self.board.cycle
         if register is None:
             return
         value = self.registers[register]
@@ -148,6 +190,9 @@ class OutputCodec(Codec):
             if not self.gains:
                 check(self.registers[MUTE] == LINKED_MUTE and value == MIN_GAIN,
                       "first live gain write skipped muted minimum attenuation")
+                if self.unmute_delay:
+                    self.delayed_gain_at = board.cycle
+                    self.delay_until = board.cycle + self.gain_delay
             self.gains.append(value)
             self.gain_cycles.append(board.cycle)
             self.gain_checked = False
@@ -164,6 +209,35 @@ class OutputCodec(Codec):
                 check(self.gains == [MIN_GAIN] and not any(board.wire),
                       "startup unmute skipped quiet gain or lost source PCM before unmute")
             self.unmutes.append(gain)
+            self.unmute_verified = False
+
+    def verify_delayed_unmute(self, detail, *, deadline):
+        transfer, fault = (6, CODEC_TIMER) if deadline else (0, 0)
+        elapsed_us = verify_codec_detail(detail, transfer=transfer, fault=fault,
+                                        deadline=deadline, timed=not deadline)
+        check(self.delayed_gain_at is not None and self.delayed_read_at is not None,
+              "delay did not cover both gain and final unmute readback")
+        if deadline:
+            check(UNMUTE_UPDATE_US <= elapsed_us < 40_000
+                  and self.verified_at is None,
+                  f"unmute readback deadline escaped its bound: {detail:#010x}")
+            emergency = next(cycle for reg, value, cycle, _, _ in self.events
+                             if (reg, value) == (MUTE, FAULT_MUTE))
+            # The write must start recovery promptly. Its separate bounded
+            # write/select/read sequence has a 15 ms firmware budget.
+            check(self.emergency_verified_at is not None
+                  and self.delay_until < emergency < self.delay_until + HZ // 200
+                  and emergency < self.emergency_verified_at
+                  < self.delay_until + EMERGENCY_MUTE_US * (HZ // 1_000_000),
+                  f"emergency mute write/readback exceeded its bound after cycle {self.delay_until}: "
+                  f"write {emergency}, readback {self.emergency_verified_at}")
+        else:
+            check(OLD_UPDATE_US < elapsed_us < UNMUTE_UPDATE_US
+                  and self.verified_at is not None and self.verified_at > self.delay_until
+                  and self.verified_at - self.delayed_gain_at > OLD_UPDATE_US * (HZ // 1_000_000),
+                  f"first unmute did not complete after the old deadline: {detail:#010x}")
+        print(f"First unmute: {elapsed_us} µs, transfer {transfer}, fault {fault}, "
+              f"deadline={deadline}", flush=True)
 
     def verify_shutdown(self, failed_unmute):
         events = self.events
@@ -320,7 +394,7 @@ class PacedCal(Cal):
 
 class IrqBoard(PlaybackBoard):
     def __init__(self, image, mirror, path, name, fault, thread_bounds, split, cal_cpi, paced_sd,
-                 stop_fifo_low=False, codec_irq=False, legacy_curve=False):
+                 stop_fifo_low=False, codec_irq=False, legacy_curve=False, unmute_delay_ms=0):
         # Reuse the linked CAL, SD and GPIO-I²C models. Supply the whole FAT
         # image directly because 01 Here exceeds the small fixture geometry.
         super().__init__(image, mirror)
@@ -358,7 +432,8 @@ class IrqBoard(PlaybackBoard):
         self.fault_mode = fault
         self.loss_cycle = None
         self.loss_arms = None
-        self.codec = OutputCodec(self, fault, audible=codec_irq, legacy_curve=legacy_curve)
+        self.codec = OutputCodec(self, fault, audible=codec_irq, legacy_curve=legacy_curve,
+                                 unmute_delay_ms=unmute_delay_ms)
         self.stop_fifo_low = stop_fifo_low
         self.stop_active_words = None
         self.stop_suspended = False
@@ -425,9 +500,10 @@ class IrqBoard(PlaybackBoard):
             self.delivery = "return"
             cpu.emu_stop()
             return
-        if (self.saved is None and self.stall_until > self.cycle
-                and not self.irq_pending()):
-            while self.cycle < self.stall_until and not self.irq_pending():
+        if (self.saved is None
+                and (self.stall_until > self.cycle or self.codec.delay_until > self.cycle)):
+            stall_until = max(self.stall_until, self.codec.delay_until)
+            while self.cycle < stall_until and not self.irq_pending():
                 self.cycle += 32
                 self.advance()
         if (self.saved is None and self.irq_pending()
@@ -906,12 +982,13 @@ def exercise_bench_gain(board, live):
 
 def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False,
            stop_fifo_low=False, codec_irq=False, restart=False, volume_lifecycle=False,
-           legacy_routes=False, qualified_boot=False, bench_gain=False, profile=PLAYER_PROFILE):
+           legacy_routes=False, qualified_boot=False, bench_gain=False, profile=PLAYER_PROFILE,
+           unmute_delay_ms=0, real_track=False):
     legacy_curve = legacy_routes or qualified_boot or bench_gain
     standard = not legacy_curve
     codec_irq |= standard or qualified_boot or (bench_gain and fault not in TRANSPORT_FAULTS)
     boot_mode = CODEC_IRQ if standard or qualified_boot else DIGITAL
-    name = "01 Here" if stop_frames and not restart else "PULSE"
+    name = "01 Here" if real_track else "PULSE"
     split = witness_split(elf)
     print(f"Linked DMACR branch outside IT at {split:#010x}", flush=True)
     with elf.open("rb") as source:
@@ -920,7 +997,7 @@ def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False,
                               ("__engine_psp_floor", "__engine_psp_top"))
     board = IrqBoard(load_image(elf, profile=profile), linked_mirror(elf),
                      path, name, fault, thread_bounds, split, cal_cpi, paced_sd, stop_fifo_low,
-                     codec_irq, legacy_curve)
+                     codec_irq, legacy_curve, unmute_delay_ms)
     live = browse(board, name.upper(), "FLAC", check_output_modes=codec_irq and boot_mode == DIGITAL,
                   boot_mode=boot_mode,
                   before_browse=set_volume_limit if volume_lifecycle else None)
@@ -1015,11 +1092,19 @@ def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False,
         check(live.exchange(0x15, 0x95, b"\x01") == CODEC_IRQ_REJECTED,
               "quarantine allowed a mode change")
         return
-    if fault == "unmute":
-        check(result[0] == 5 and result[2] == 0 and result[4] == 67
-              and result[9] == 0 and closed and not board.running and not board.regs[ENABLE],
+    if fault in ("unmute", "unmute-deadline"):
+        deadline = fault == "unmute-deadline"
+        expected_fault = CODEC_TIMER if deadline else 67
+        check(result[:5] == (5, board.rate, 0, board.total, expected_fault)
+              and result[6] == result[9] == result[12] == 0 and not board.ever_underrun,
               "failed unmute did not retire cleanly")
         board.codec.verify_shutdown(failed_unmute=True)
+        verify_retirement(board, closed)
+        verify_storage_idle(board)
+        if deadline:
+            board.codec.verify_delayed_unmute(result[13], deadline=True)
+        elif standard or result[13] & CODEC_UPDATE:
+            verify_codec_detail(result[13], transfer=6, fault=expected_fault, timed=False)
         return
     if fault == "gain-readback":
         check(board.codec.fault_at is not None
@@ -1073,23 +1158,18 @@ def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False,
           and max(board.demand_latency) <= 25 * 48,
           f"rollover timing: underrun={board.ever_underrun}, "
           f"minimum FIFO margin={min(board.fifo_margins, default=0)} cycles")
-    check(board.releases == board.retires == 1 and closed and not board.regs[ENABLE] and not board.running
-          and tuple(board.regs[a] for a in CAL_CLOCKS) == IDLE_CLOCKS
-          and board.regs[GRF_INTER] == INITIAL_GRF_INTER,
-          "cleanup leaked CAL, DMA delivery or clocks")
-    restored = {address: board.regs[address] for address in SAVED_ROUTE}
-    restored[ROUTE_GATES] &= 0xf
-    check(restored == SAVED_ROUTE and board.regs[DMACR] == 0x001f0000
-          and not board.fifo and not board.queue, f"TX route or FIFO not restored: {restored!r}")
+    verify_retirement(board, closed)
     if sent_back:
         wait_frame(live, f"{name}.FLAC after Back",
                    lambda frame: library_rows(frame, (name.upper(),)))
-    check(not board.sd.fifo and not board.sd.raw and not getattr(board.sd, "pending", ())
-          and not board.reset_writes, "cleanup left SD data pending or requested a reset")
+    verify_storage_idle(board)
     if codec_irq:
         board.codec.verify_shutdown(failed_unmute=False)
         board.codec.verify_ramp()
-        check(result[13] == 1 << 31, "timed HP shutdown was not reported")
+        if unmute_delay_ms:
+            board.codec.verify_delayed_unmute(result[13], deadline=False)
+        else:
+            verify_codec_success(result[13], legacy_curve=legacy_curve)
     if bench_gain:
         idle = bench_gain_reply(live)
         check(idle[:2] == (0xff, 0xff) and idle[3:] == (0, 2),
@@ -1123,6 +1203,22 @@ def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False,
         check_restart(board, live, path, full_volume=standard)
 
 
+def verify_retirement(board, closed):
+    check(board.releases == board.retires == 1 and closed and not board.regs[ENABLE] and not board.running
+          and tuple(board.regs[a] for a in CAL_CLOCKS) == IDLE_CLOCKS
+          and board.regs[GRF_INTER] == INITIAL_GRF_INTER,
+          "cleanup leaked CAL, DMA delivery or clocks")
+    restored = {address: board.regs[address] for address in SAVED_ROUTE}
+    restored[ROUTE_GATES] &= 0xf
+    check(restored == SAVED_ROUTE and board.regs[DMACR] == 0x001f0000
+          and not board.fifo and not board.queue, f"TX route or FIFO not restored: {restored!r}")
+
+
+def verify_storage_idle(board):
+    check(not board.sd.fifo and not board.sd.raw and not getattr(board.sd, "pending", ())
+          and not board.reset_writes, "cleanup left SD data pending or requested a reset")
+
+
 def check_restart(board, live, path, *, full_volume):
     # Keep the same CPU, SD, and Live session. The CS43131 returns to
     # reset defaults when WAKE drops. Clear only the replay's capture state.
@@ -1154,10 +1250,11 @@ def check_restart(board, live, path, *, full_volume):
             break
     check(result[:5] == (4, board.rate, board.total, board.total, 0)
           and result[6] == result[9] == result[12] == 0
-          and result[13] == 1 << 31 and any(board.wire) and not board.ever_underrun
+          and any(board.wire) and not board.ever_underrun
           and board.releases == board.retires == 2 and not board.regs[ENABLE]
           and not board.running and not board.regs[ISER] and not board.regs[ISPR],
           f"same-boot codec IRQ restart did not retire: {result}")
+    verify_codec_success(result[13], legacy_curve=board.codec.legacy_curve)
     board.codec.verify_shutdown(failed_unmute=False)
     board.codec.verify_ramp()
     verify_wire_pcm(board, path, board.total)
@@ -1174,9 +1271,12 @@ def main():
     parser.add_argument("elf", type=Path)
     add_profile_argument(parser)
     parser.add_argument("--rate", type=int, choices=(88200, 96000), default=96000)
-    parser.add_argument("--here", type=Path)
-    parser.add_argument("--stop-frames", type=int, default=20480)
+    parser.add_argument("--here", type=Path, help="replay a local copy of 01 Here.flac")
+    parser.add_argument("--stop-frames", type=int, default=20480,
+                        help="stop the local track after at least this many source frames")
     parser.add_argument("--fault", choices=(*TRANSPORT_FAULTS, *AUDIBLE_FAULTS))
+    parser.add_argument("--unmute-delay-ms", type=int,
+                        help="delay the first gain write and unmute readback by this total duration")
     parser.add_argument("--codec-irq", action="store_true",
                         help="select route 2 on a legacy or bench build; standard hardware already uses route 2")
     variants = parser.add_mutually_exclusive_group()
@@ -1195,9 +1295,18 @@ def main():
     parser.add_argument("--stop-fifo-low", action="store_true",
                         help="keep FIFO_EMPTY low if shutdown suspends the active silent arm")
     args = parser.parse_args()
+    if args.here and args.stop_frames <= 0:
+        parser.error("--here requires a positive --stop-frames threshold")
     standard = not (args.legacy_routes or args.qualified_boot or args.bench_gain)
     args.codec_irq |= (standard or args.qualified_boot
                        or (args.bench_gain and args.fault not in TRANSPORT_FAULTS))
+    if args.fault == "unmute-deadline":
+        if args.unmute_delay_ms is not None or not standard:
+            parser.error("--fault unmute-deadline uses a fixed delay and requires the standard route")
+        args.unmute_delay_ms = 25
+    elif args.unmute_delay_ms is not None:
+        if not standard or args.fault or not 8 <= args.unmute_delay_ms <= 14:
+            parser.error("--unmute-delay-ms requires nominal standard playback and a delay of 8–14 ms")
     if args.restart and (not args.codec_irq or args.fault or args.here):
         parser.error("--restart requires nominal --codec-irq playback of the synthetic clip")
     if args.fault in AUDIBLE_FAULTS and not args.codec_irq:
@@ -1226,7 +1335,8 @@ def main():
                cal_cpi=args.cal_cpi, paced_sd=args.paced_sd, stop_fifo_low=args.stop_fifo_low,
                codec_irq=args.codec_irq, restart=args.restart, volume_lifecycle=args.volume_lifecycle,
                legacy_routes=args.legacy_routes, qualified_boot=args.qualified_boot,
-               bench_gain=args.bench_gain, profile=args.profile)
+               bench_gain=args.bench_gain, profile=args.profile,
+               unmute_delay_ms=args.unmute_delay_ms or 0, real_track=args.here is not None)
 
 
 if __name__ == "__main__":

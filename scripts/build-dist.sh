@@ -135,18 +135,16 @@ else
     echo "$$" > "$lock_dir/pid"
 fi
 
-meta_dir=$(mktemp -d "$root/target/.dist-meta.XXXXXX")
-staging=$(mktemp -d "$root/target/.dist-staging.XXXXXX")
-old_dist="$root/target/.dist-old.$$"
-steps_file="$meta_dir/steps.tsv"
-checks_file="$meta_dir/checks.tsv"
-: > "$steps_file"
-: > "$checks_file"
-hardware_candidate=no
+verify_pid=""
 
 cleanup() {
     local code=$?
-    trap - EXIT INT TERM
+    trap - EXIT
+    trap '' INT TERM
+    if [ -n "$verify_pid" ]; then
+        kill -TERM "$verify_pid" 2>/dev/null || true
+        wait "$verify_pid" || true
+    fi
     if [ -n "${staging:-}" ] && [ -d "$staging" ]; then
         rm -rf "$staging"
     fi
@@ -160,12 +158,20 @@ cleanup() {
             rm -rf "$old_dist"
         fi
     fi
-    if [ -n "${lock_dir:-}" ] && [ -d "$lock_dir" ]; then
-        rm -rf "$lock_dir"
-    fi
+    rm -rf "$lock_dir"
     exit "$code"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+meta_dir=$(mktemp -d "$root/target/.dist-meta.XXXXXX")
+staging=$(mktemp -d "$root/target/.dist-staging.XXXXXX")
+old_dist="$root/target/.dist-old.$$"
+steps_file="$meta_dir/steps.tsv"
+checks_file="$meta_dir/checks.tsv"
+: > "$steps_file"
+: > "$checks_file"
 
 run_build_step() {
     local name=$1
@@ -203,7 +209,7 @@ run_check() {
 }
 
 build_web() {
-    "$PYTHON" -B scripts/third_party_notices.py --check
+    "$PYTHON" -B scripts/third_party_notices.py --check || return
     ./scripts/web.sh
 }
 
@@ -212,15 +218,8 @@ build_player_elf() {
         ./scripts/live-size.sh --player-build
 }
 
-verify_player() {
-    ECHOLAB_REFRESH_SIM=0 \
-        CARGO_TARGET_DIR="$root/target/live-player-verify" \
-        PYTHON="$PYTHON" \
-        ./scripts/live-size.sh --player
-}
-
 package_player() {
-    mkdir -p "$staging/archives"
+    mkdir -p "$staging/archives" || return
     "$PYTHON" -B scripts/package-player.py "$version" \
         --elf "$root/target/live-player-verify/thumbv7m-none-eabi/release/menu" \
         --dist "$staging/archives"
@@ -230,14 +229,14 @@ stage_web() {
     "$PYTHON" -B scripts/stage-release.py "$version" "$commit" \
         --web "$root/target/web" \
         --dist "$staging/archives" \
-        --public "$staging/web"
-    mkdir -p "$staging/firmware"
+        --public "$staging/web" || return
+    mkdir -p "$staging/firmware" || return
     cp "$staging/web/firmware/player.bin" "$staging/firmware/player.bin"
 }
 
 build_hardware_elf() {
-    CARGO_TARGET_DIR="$root/target/hardware-player" ./scripts/native-player.sh ci
-    mkdir -p "$staging/firmware"
+    CARGO_TARGET_DIR="$root/target/hardware-player" ./scripts/native-player.sh ci || return
+    mkdir -p "$staging/firmware" || return
     cp "$root/target/hardware-player/thumbv7m-none-eabi/release/menu" \
        "$staging/firmware/opendac-native.elf"
 }
@@ -259,29 +258,29 @@ have_hardware_candidate_prereqs() {
 
 build_hardware_candidate() {
     "$PYTHON" -B scripts/live_package.py \
-        "$root/target/hardware-player/thumbv7m-none-eabi/release/menu" \
+        "$staging/firmware/opendac-native.elf" \
         --profile menu192-native \
-        --output-dir "$staging/firmware"
-    hardware_candidate=yes
+        --output-dir "$meta_dir/hardware-package" || return
+    mv "$meta_dir/hardware-package/opendac-native.candidate" "$staging/firmware/"
 }
 
 build_simulator() {
-    mkdir -p "$staging/archives"
+    mkdir -p "$staging/archives" || return
     CARGO_TARGET_DIR="$root/target" \
         "$PYTHON" -B scripts/package-simulator.py "$version" \
-        --dist "$staging/archives"
+        --dist "$staging/archives" || return
     case "$host_system" in
         Darwin)
             local archive="$staging/archives/opendac-simulator-macos-${host_arch}-${version}.zip"
             local unpack="$staging/.host-unpack"
-            mkdir -p "$unpack"
-            ditto -x -k "$archive" "$unpack"
+            mkdir -p "$unpack" || return
+            ditto -x -k "$archive" "$unpack" || return
             mv "$unpack/opendac-simulator-macos-${host_arch}-${version}/OpenDAC.app" \
-               "$staging/OpenDAC.app"
+               "$staging/OpenDAC.app" || return
             rm -rf "$unpack"
             ;;
         Linux)
-            cp "$root/target/release/echolab-sim" "$staging/OpenDAC"
+            cp "$root/target/release/echolab-sim" "$staging/OpenDAC" || return
             chmod +x "$staging/OpenDAC"
             ;;
         Windows)
@@ -290,66 +289,19 @@ build_simulator() {
     esac
 }
 
-verify_hardware_memory() {
-    "$PYTHON" -B scripts/verify-player-memory.py \
-        "$root/target/hardware-player/thumbv7m-none-eabi/release/menu" \
-        --profile menu192-native
-}
-
-verify_hardware_output() {
-    "$PYTHON" -B board/hello/live_output_profile_verify.py \
-        "$root/target/hardware-player/thumbv7m-none-eabi/release/menu" \
-        --profile menu192-native
-}
-
-verify_hardware_irq_restart() {
-    "$PYTHON" -Bu board/hello/live_engine_irq_verify.py \
-        "$root/target/hardware-player/thumbv7m-none-eabi/release/menu" \
-        --profile menu192-native --codec-irq --restart
-}
-
-verify_hardware_irq_unmute() {
-    "$PYTHON" -Bu board/hello/live_engine_irq_verify.py \
-        "$root/target/hardware-player/thumbv7m-none-eabi/release/menu" \
-        --profile menu192-native --codec-irq --fault unmute
-}
-
-verify_hardware_irq_stuck() {
-    "$PYTHON" -Bu board/hello/live_engine_irq_verify.py \
-        "$root/target/hardware-player/thumbv7m-none-eabi/release/menu" \
-        --profile menu192-native --codec-irq --fault stuck
-}
-
-verify_hardware_candidate() {
-    "$PYTHON" -B board/image/nano.py verify \
-        "$staging/firmware/opendac-native.candidate" \
-        "$root/target/hardware-player/thumbv7m-none-eabi/release/menu" \
-        --profile menu192-native
-}
-
-verify_simulator_clippy() {
-    CARGO_TARGET_DIR="$root/target" cargo clippy --locked -p echolab-sim --all-targets -- -D warnings
-}
-
-verify_simulator_tests() {
-    CARGO_TARGET_DIR="$root/target" cargo test --locked --release -p echolab-sim
-}
-
-verify_web_smoke() {
-    ./scripts/web-smoke.sh "$staging/web"
-}
-
-verify_nano_smoke() {
-    ./scripts/nano-smoke.sh "$staging/web" --release "$version"
+verify_hardware_clippy() {
+    CARGO_TARGET_DIR="$root/target/hardware-player" \
+        cargo clippy --offline --locked --release --target thumbv7m-none-eabi \
+        -p echolab-board --bin menu --features audio-engine-output-irq -- -D warnings
 }
 
 build_started=$(date +%s)
+if [ "$verify" -eq 1 ]; then
+    run_check hardware-clippy verify_hardware_clippy
+fi
 
 run_build_step web build_web
 run_build_step player-build build_player_elf
-if [ "$verify" -eq 1 ]; then
-    run_check virtual-nano verify_player
-fi
 run_build_step player-package package_player
 run_build_step web-stage stage_web
 run_build_step hardware-elf build_hardware_elf
@@ -361,18 +313,21 @@ fi
 run_build_step simulator build_simulator
 
 if [ "$verify" -eq 1 ]; then
-    run_check hardware-memory verify_hardware_memory
-    run_check hardware-output verify_hardware_output
-    run_check hardware-irq-restart verify_hardware_irq_restart
-    run_check hardware-irq-unmute verify_hardware_irq_unmute
-    run_check hardware-irq-stuck verify_hardware_irq_stuck
-    if [ "$hardware_candidate" = yes ]; then
-        run_check hardware-candidate verify_hardware_candidate
+    hardware_elf="$staging/firmware/opendac-native.elf"
+    hardware_identity="$meta_dir/hardware-replay-identity.json"
+    "$PYTHON" -B scripts/hardware_replay.py capture \
+        --elf "$hardware_elf" --identity "$hardware_identity"
+    "$PYTHON" -B scripts/verify-dist.py "$staging" "$checks_file" "$version" &
+    verify_pid=$!
+    verify_status=0
+    wait "$verify_pid" || verify_status=$?
+    verify_pid=""
+    if [ "$verify_status" -ne 0 ]; then
+        exit "$verify_status"
     fi
-    run_check simulator-clippy verify_simulator_clippy
-    run_check simulator-tests verify_simulator_tests
-    run_check web-browser verify_web_smoke
-    run_check web-firmware verify_nano_smoke
+    "$PYTHON" -B scripts/hardware_replay.py publish \
+        --elf "$hardware_elf" --identity "$hardware_identity" \
+        --receipt "$staging/firmware/opendac-native.replay.json"
 fi
 
 build_finished=$(date +%s)

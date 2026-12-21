@@ -117,7 +117,8 @@ impl Output {
         self.stopped = false;
         self.claimed = true;
         io::claim()?;
-        let mut io = Bus(&mut || Ok(()));
+        let mut idle = || Ok(());
+        let mut io = Bus::new(&mut idle);
         expect(&mut io, 0x010000, 0x43)?;
         expect(&mut io, 0x010001, 0x13)?;
         if reg(&mut io, 0x010002)? & 0xf0 != 0x10 {
@@ -182,7 +183,7 @@ impl Output {
             return Err(STATE);
         }
         self.prepared = false; // Consume startup even if a write only partially succeeds.
-        let mut io = Bus(service);
+        let mut io = Bus::new(service);
         let result = self.start_muted(&mut io);
         if result.is_err() && self.hp_attempted {
             self.volume = Volume::Faulted;
@@ -248,15 +249,24 @@ impl Output {
     pub fn set_volume(
         &mut self,
         attenuation: Option<u8>,
+        detail: &mut u32,
         service: &mut dyn FnMut() -> Result<(), u8>,
     ) -> Result<(), u8> {
         if self.digital_only || !self.hp_attempted || self.stopped {
             return Err(STATE);
         }
-        let result = io::bounded(service, |bus| self.volume.update(bus, attenuation));
+        let unmute = self.volume == Volume::Muted && attenuation.is_some();
+        // Unmute performs two complete write/readback sequences while TX
+        // carries silence. Keep the shorter bound for a single live write.
+        let limit = if unmute { io::UNMUTE_US } else { io::UPDATE_US };
+        let (result, update_detail) =
+            io::bounded(limit, service, |bus| self.volume.update(bus, attenuation));
+        if result.is_err() || (unmute && *detail == 0) {
+            *detail = update_detail;
+        }
         if result.is_err() {
             self.volume = Volume::Faulted;
-            emergency_mute(&mut Bus(service))?;
+            emergency_mute(&mut Bus::new(service))?;
         }
         result
     }
@@ -278,7 +288,7 @@ impl Output {
             } else {
                 service
             };
-            let mut io = Bus(service);
+            let mut io = Bus::new(service);
             let result = self.stop_codec(&mut io);
             if result.is_err() && self.hp_attempted {
                 self.volume = Volume::Faulted;
@@ -297,7 +307,7 @@ impl Output {
     pub fn mute_fault(&mut self, service: &mut dyn FnMut()) -> Result<(), u8> {
         if self.hp_attempted && !self.stopped {
             self.volume = Volume::Faulted;
-            emergency_mute(&mut Bus(&mut || {
+            emergency_mute(&mut Bus::new(&mut || {
                 service();
                 Ok(())
             }))?;
@@ -361,7 +371,8 @@ impl Output {
             pad_mux(0)?;
         }
         if self.codec_dirty {
-            let mut io = Bus(&mut || Ok(()));
+            let mut idle = || Ok(());
+            let mut io = Bus::new(&mut idle);
             let power = reg(&mut io, POWER)?;
             if !matches!(power, 0xf6 | 0xfe) {
                 return Err(SHUTDOWN);
@@ -376,7 +387,7 @@ impl Output {
         }
         if self.rail_possible {
             io::rail(false);
-            Bus(&mut || Ok(())).wait_us(22_000)?;
+            Bus::new(&mut || Ok(())).wait_us(22_000)?;
             io::awake(false)?;
         }
         io::release()?;
@@ -504,7 +515,10 @@ fn emergency_mute(io: &mut Bus<'_>) -> Result<(), u8> {
     mute_with_retry(|service_tx| {
         let service: &mut dyn FnMut() -> Result<(), u8> =
             if service_tx { io.0 } else { &mut || Ok(()) };
-        io::bounded(service, |io| set(io, MUTE, FAULT_MUTE))
+        io::bounded(io::EMERGENCY_MUTE_US, service, |io| {
+            set(io, MUTE, FAULT_MUTE)
+        })
+        .0
     })
 }
 

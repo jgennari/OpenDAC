@@ -524,11 +524,49 @@ class ChainPreflight(unittest.TestCase):
                                       ("live_output_profile_verify.py", staged, profile_args)])
         self.assertCountEqual(invoked[2:], [
             ("live_engine_irq_verify.py", staged, profile_args + options)
-            for options in (("--restart",), ("--volume-lifecycle",), ("--fault", "unmute"),
-                            ("--fault", "stuck"), ("--fault", "irq-readback"),
+            for options in (("--codec-irq", "--restart"), ("--volume-lifecycle",),
+                            ("--codec-irq", "--fault", "unmute"),
+                            ("--codec-irq", "--fault", "stuck"), ("--fault", "irq-readback"),
                             ("--fault", "gain-readback"), ("--fault", "gain-bus-nack"))
         ])
         self.assertEqual(chain["artifacts"], dict(elf=self.args.elf_sha256, engine=True))
+        self.bench.connect.assert_not_called()
+
+    def test_explicit_local_reuse_preserves_fresh_install_checks(self):
+        self.set_destination(self.hardware, b"IRQ ELF")
+        self.args.output_irq = self.args.reuse_hardware_replay = True
+        self.args.source_chain_sha256 = d.rollback_seal(
+            self.bench, self.root.resolve(), d.BASELINE_SHA, self.args.primary_sha256)
+        self.replay_native.return_value.update(profile=d.HARDWARE_PROFILE, output_route=d.CODEC_IRQ_OUTPUT)
+        for eligible in (True, False):
+            with self.subTest(eligible=eligible), patch.object(
+                    d, "reuse_local_hardware_replay", return_value=eligible) as reuse:
+                self.run.reset_mock()
+                self.loader.reset_mock()
+                self.replay_native.reset_mock()
+                d.chain_preflight(self.args, d.NATIVE_INSTALL)
+                staged = self.loader.call_args.args[0]
+                self.verify.assert_any_call(self.hardware, staged, d.HARDWARE_PROFILE)
+                self.loader.assert_called_once_with(staged, d.HARDWARE_PROFILE)
+                self.replay_native.assert_called_once_with(
+                    staged, d.HARDWARE_PROFILE, expected_output_route=d.CODEC_IRQ_OUTPUT)
+                reuse.assert_called_once_with(staged)
+                invoked = [(call.args[2].name, call.args[6:]) for call in self.run.call_args_list]
+                expected = [
+                    ("verify-player-memory.py", ()),
+                    ("live_engine_irq_verify.py", ("--volume-lifecycle",)),
+                    ("live_engine_irq_verify.py", ("--fault", "irq-readback")),
+                    ("live_engine_irq_verify.py", ("--fault", "gain-readback")),
+                    ("live_engine_irq_verify.py", ("--fault", "gain-bus-nack")),
+                ]
+                if not eligible:
+                    expected += [
+                        ("live_output_profile_verify.py", ()),
+                        ("live_engine_irq_verify.py", ("--codec-irq", "--restart")),
+                        ("live_engine_irq_verify.py", ("--codec-irq", "--fault", "unmute")),
+                        ("live_engine_irq_verify.py", ("--codec-irq", "--fault", "stuck")),
+                    ]
+                self.assertCountEqual(invoked, expected)
         self.bench.connect.assert_not_called()
 
     def test_hardware_replay_must_prove_192_before_irq_scenarios(self):

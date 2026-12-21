@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 
+from hardware_replay import PROFILE as HARDWARE_PROFILE, SHARED_IRQ_SCENARIOS
 from live_identity import LIVE_IDENTITIES, has_live_descriptors
 from virtual_player import AUDIT_TIMEOUT, PLAYER_PROFILE, replay_scenarios
 
@@ -28,7 +29,6 @@ PLAYER_CHECK = "check-" + PLAYER_PROFILE
 PLAYER_INSTALL = "install-player"
 PLAYER_HOME = (0x584C2F94,)
 DMA_PROFILE = "menu64"
-HARDWARE_PROFILE = "menu192-native"
 NATIVE_PROFILES = (PLAYER_PROFILE, HARDWARE_PROFILE)
 DIGITAL_OUTPUT = 1
 CODEC_IRQ_OUTPUT = 2
@@ -541,7 +541,20 @@ def replay_engine(elf):
         run(python, "-Bu", ROOT / script, elf, timeout=1800)
 
 
-def replay_output_irq(elf, *, bench_gain=False):
+def reuse_local_hardware_replay(elf):
+    try:
+        run(TARGET / "board-venv/bin/python", "-B", ROOT / "scripts/hardware_replay.py",
+            "check", "--elf", elf, timeout=90, capture_output=True, text=True)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        detail = getattr(error, "stderr", None) or str(error)
+        print(f"Running fresh checks because local hardware replay is unavailable ({detail.strip()})",
+              flush=True)
+        return False
+    print("Reusing verified local output profile, IRQ restart, unmute and stuck replays", flush=True)
+    return True
+
+
+def replay_output_irq(elf, *, bench_gain=False, reuse_verified=False):
     python = TARGET / "board-venv/bin/python"
     irq = ROOT / "board/hello/live_engine_irq_verify.py"
     profile_args = ("--profile", HARDWARE_PROFILE)
@@ -549,17 +562,19 @@ def replay_output_irq(elf, *, bench_gain=False):
     def replay(options):
         run(python, "-Bu", irq, elf, *profile_args, *options, timeout=1800)
 
-    boot_args = ("--bench-gain",) if bench_gain else ()
-    run(python, "-Bu", ROOT / "board/hello/live_output_profile_verify.py", elf,
-        *profile_args, *boot_args, timeout=300)
+    if bench_gain or not reuse_verified:
+        boot_args = ("--bench-gain",) if bench_gain else ()
+        run(python, "-Bu", ROOT / "board/hello/live_output_profile_verify.py", elf,
+            *profile_args, *boot_args, timeout=300)
     if bench_gain:
         scenarios = (("--bench-gain", "--restart"), ("--bench-gain", "--fault", "unmute"),
                      ("--bench-gain", "--fault", "stuck"),
                      ("--bench-gain", "--fault", "irq-readback"), ("--bench-gain",))
     else:
-        scenarios = (("--restart",), ("--volume-lifecycle",), ("--fault", "unmute"),
-                     ("--fault", "stuck"), ("--fault", "irq-readback"),
+        scenarios = (("--volume-lifecycle",), ("--fault", "irq-readback"),
                      ("--fault", "gain-readback"), ("--fault", "gain-bus-nack"))
+        if not reuse_verified:
+            scenarios = tuple(("--codec-irq", *options) for options in SHARED_IRQ_SCENARIOS) + scenarios
     failures = []
     with ThreadPoolExecutor(max_workers=5) as pool:
         futures = [(options, pool.submit(replay, options)) for options in scenarios]
@@ -713,9 +728,12 @@ def chain_preflight(args, mode):
     engine = getattr(args, "engine", False)
     output_irq = getattr(args, "output_irq", False)
     bench_gain = getattr(args, "bench_gain", False)
+    reuse_replay = getattr(args, "reuse_hardware_replay", False)
     source_pin = getattr(args, "source_chain_sha256", None)
     if bench_gain and (not output_irq or operation != NATIVE_INSTALL):
         raise ValueError("--bench-gain requires --output-irq and a chained native install")
+    if reuse_replay and (mode != NATIVE_INSTALL or not output_irq or bench_gain):
+        raise ValueError("--reuse-hardware-replay requires a standard --output-irq install")
     if (engine or output_irq) and (operation != NATIVE_INSTALL or source_pin is None):
         raise ValueError("Engine replay requires a chained native install and --source-chain-sha256")
     b = bench()
@@ -775,7 +793,8 @@ def chain_preflight(args, mode):
             if destination.get("output_route", DIGITAL_OUTPUT) != expected_route:
                 raise ValueError(f"Native boot proof differs from destination output route {expected_route}")
             if output_irq:
-                replay_output_irq(elf, bench_gain=bench_gain)
+                replay_output_irq(elf, bench_gain=bench_gain,
+                                  reuse_verified=reuse_replay and reuse_local_hardware_replay(elf))
             elif engine:
                 # The engine sends FLAC16 to Core B and WAV through native
                 # DMA. Exercise those routes instead of the legacy decoders.
@@ -897,6 +916,8 @@ def main():
                          help=f"replay the {HARDWARE_PROFILE} route-2 IRQ player on a chained native install")
     parser.add_argument("--bench-gain", action="store_true",
                         help="require the bench gain sweep replay with --output-irq")
+    parser.add_argument("--reuse-hardware-replay", action="store_true",
+                        help="reuse matching standard IRQ checks from the verified local distribution")
     parser.add_argument("--host-menu", type=Path, help="matching native DMA64 renderer for offline replay")
     parser.add_argument("--host-menu-sha256", type=sha256_arg)
     parser.add_argument("--location-id", type=lambda value: int(value, 0), help="expected Live USB location")
@@ -913,6 +934,8 @@ def main():
     diagnostic = mode in DIAGNOSTIC_MODES
     if args.bench_gain and (not args.output_irq or operation != NATIVE_INSTALL):
         parser.error("--bench-gain requires --output-irq and check-native-player or install-native-player")
+    if args.reuse_hardware_replay and (mode != NATIVE_INSTALL or not args.output_irq or args.bench_gain):
+        parser.error("--reuse-hardware-replay requires a standard --output-irq install")
     if (args.engine or args.output_irq) and (operation != NATIVE_INSTALL or args.source_chain_sha256 is None):
         selected = "--output-irq" if args.output_irq else "--engine"
         parser.error(f"{selected} requires check-native-player or install-native-player "

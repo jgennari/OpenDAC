@@ -87,6 +87,18 @@ The v0.2.5 player booted digital-only and needed a Live command to select codec 
 - [x] Install the standard v0.2.6 image and verify both full flash readbacks. The Nano returned to Player Home idle on route 2. [Install record](docs/deploy.md#rx192-physical-qualification)
 - [ ] Check headphone playback after USB reset and battery cold boot, same-boot rate changes, sustained playback and fault recovery. The archived RX192 spike and v0.2.5 playback logs document earlier images. [Physical evidence and recovery](docs/deploy.md#rx192-physical-qualification)
 
+## v0.2.7 headphone unmute regression
+
+On v0.2.6 hardware, Mumford & Sons’ “01. Here” (96 kHz FLAC) reported Audio Error with and without the desktop Live app polling. Both attempts ended with NTV1 fault 63, 126 DMA submissions, zero completed source frames and zero underruns. At 0% volume the track advanced through 136,800 frames. Raising the wheel to 1% reproduced fault 63. Cleanup succeeded.
+
+- [x] Distinguish the whole-update deadline from a per-edge timer failure in NTV1 word 13. Both paths retain fault 63. The detail records the elapsed time and failing transfer, or the elapsed time of the first successful unmute. [Telemetry layout](docs/native-player-build.md#codec-update-detail)
+- [x] Allow 30 ms for verified unmute and keep the 15 ms budget for steady updates and emergency mute. Keep PCM silent until gain and unmute readbacks succeed. [Unmute timing](docs/native-player-build.md#v027-unmute-timing)
+- [x] Resolve the hardware Clippy `derivable_impls` lint by deriving `Default` for `OutputMode`. Standard hardware selects codec IRQ route 2 and the private `bench-gain` build selects digital-only route 1.
+- [x] Fan out CI checks after fast lint and reuse the same linked Virtual Nano ELF for replay, endurance and release packaging. Run independent local verification groups in parallel. [Build map](docs/build-map.md#v027-ci-scheduling)
+- [x] Add opt-in `--reuse-hardware-replay` to standard IRQ installs. Reuse results only when the local verified bundle receipt matches the ELF, replay inputs and tools. [Deployment procedure](docs/deploy.md#reuse-local-hardware-replays)
+- [ ] Verify delayed unmute, bounded failure, emergency mute and cleanup in linked replay.
+- [ ] Replay “01. Here” on the Nano at the normal starting volume and through the 0% to 1% transition. Verify advancing frames, zero faults and underruns, clean Stop and same-boot restart with and without Live polling. Capture NTV1 detail if fault 63 recurs.
+
 ## v0.3.0 dual-core Virtual Nano (planned)
 
 Ship the same `audio-engine-output-irq` RX bytes for desktop Virtual Nano and OpenDAC.io, using the shared Rust simulator in native and WebAssembly builds. The binary must run its own Core A player and Core B decoders against virtual SD and produce audible host playback. The spike confirmed binary identity and reproduced the silent playback failure, then ran the guest through CAL readiness in an isolated prototype. [Dual-core engineering spike](docs/virtual-nano-dual-core.md)

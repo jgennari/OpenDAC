@@ -34,9 +34,16 @@ def replay_scenarios(python, elf, run):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("elf", type=Path)
+    parser.add_argument("--host-tests", action="store_true",
+                        help="run the Virtual Nano host tests before replaying an already built ELF")
     args = parser.parse_args()
     python = sys.executable
     try:
+        if args.host_tests:
+            cargo = ("cargo", "test", "--offline", "--locked", "-p", "echolab-board",
+                     "--features", "live-player")
+            run(*cargo, "--test", "flac_decode", "--test", "mp3_decode", "--test", "usb_personalities")
+            run(*cargo, "--lib", "sd::")
         run(python, "-B", ROOT / "scripts/verify-player-memory.py", args.elf, timeout=AUDIT_TIMEOUT)
         replay_scenarios(python, args.elf, run)
         for raw in sorted((ROOT / "target/ref").glob("NANO_*.img.raw")):

@@ -116,23 +116,16 @@ pub(super) enum TrackPlan {
 }
 
 #[repr(u8)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(super) enum OutputMode {
     #[cfg(feature = "bench-gain")]
     Direct = 0,
     #[cfg(feature = "bench-gain")]
+    #[default]
     Digital = 1,
 
+    #[cfg_attr(not(feature = "bench-gain"), default)]
     CodecIrq = 2,
-}
-
-impl Default for OutputMode {
-    fn default() -> Self {
-        #[cfg(feature = "bench-gain")]
-        return Self::Digital;
-        #[cfg(not(feature = "bench-gain"))]
-        Self::CodecIrq
-    }
 }
 
 impl OutputMode {
@@ -651,7 +644,8 @@ impl Player {
             && let Some(value) = self.volume.update(percent, now_us())
         {
             let output = self.output.as_mut().unwrap();
-            if !render.unmute(eof, |service| output.set_volume(value, service))? {
+            let detail = &mut self.stats[13];
+            if !render.unmute(eof, |service| output.set_volume(value, detail, service))? {
                 return Ok(());
             }
             self.volume.applied(value, now_us());
@@ -663,11 +657,14 @@ impl Player {
             && !self.volume.muted()
             && let Some(value) = self.volume.update(percent, now_us())
         {
-            self.output.as_mut().unwrap().set_volume(value, &mut || {
-                // Keep refilling PCM during steady-state bus I/O.
-                finished |= render.service_pcm(eof, paused)?;
-                Ok(())
-            })?;
+            self.output
+                .as_mut()
+                .unwrap()
+                .set_volume(value, &mut self.stats[13], &mut || {
+                    // Keep refilling PCM during steady-state bus I/O.
+                    finished |= render.service_pcm(eof, paused)?;
+                    Ok(())
+                })?;
             self.volume.applied(value, now_us());
         }
         if finished {

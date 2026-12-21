@@ -142,33 +142,69 @@ fn wait_ticks(ticks: u32) -> Result<(), u8> {
     Err(TIMER)
 }
 
-pub(super) struct Bus<'a>(pub &'a mut dyn FnMut() -> Result<(), u8>);
+pub(super) struct Bus<'a>(pub &'a mut dyn FnMut() -> Result<(), u8>, u8);
 
-/// Bound all transfers in one live update, including SCL stretch polling.
-/// Allow 15 ms for the six transfers of a verified unmute, including TX
-/// service between bus edges. The 4 ms wire-oriented budget expired in the
-/// linked 96 kHz replay while the callback was still servicing silent TX.
+// Internal sentinel so an accumulated deadline remains distinguishable from
+// a stalled timer in a single edge wait. Both map to the public TIMER fault.
+const DEADLINE: u8 = 73;
+pub(super) const UNMUTE_US: u32 = 30_000;
+pub(super) const UPDATE_US: u32 = 15_000;
+pub(super) const EMERGENCY_MUTE_US: u32 = 15_000;
+
 pub(super) fn bounded<T>(
+    limit_us: u32,
     service: &mut dyn FnMut() -> Result<(), u8>,
     operation: impl FnOnce(&mut Bus<'_>) -> Result<T, u8>,
-) -> Result<T, u8> {
-    let start = read(TICKS);
-    let within_budget = || {
-        if elapsed(start) < 15_000 * 48 {
-            Ok(())
-        } else {
-            Err(TIMER)
-        }
-    };
-    let result = operation(&mut Bus(&mut || {
-        service()?;
-        within_budget()
-    }))?;
-    within_budget()?;
-    Ok(result)
+) -> (Result<T, u8>, u32) {
+    bounded_with_clock(limit_us, service, || read(TICKS), operation)
 }
 
-impl Bus<'_> {
+fn bounded_with_clock<T>(
+    limit_us: u32,
+    service: &mut dyn FnMut() -> Result<(), u8>,
+    ticks: impl Fn() -> u32,
+    operation: impl FnOnce(&mut Bus<'_>) -> Result<T, u8>,
+) -> (Result<T, u8>, u32) {
+    let start = ticks();
+    let elapsed = || start.wrapping_sub(ticks()) & TICKS_MASK;
+    let mut serviced = || {
+        service()?;
+        if elapsed() >= limit_us * 48 {
+            return Err(DEADLINE);
+        }
+        Ok(())
+    };
+    let mut bus = Bus::new(&mut serviced);
+    let result = operation(&mut bus);
+    let ticks = elapsed();
+    let result = result.and_then(|value| {
+        if ticks >= limit_us * 48 {
+            Err(DEADLINE)
+        } else {
+            Ok(value)
+        }
+    });
+    let time = (ticks / 48).min(u16::MAX.into());
+    match result {
+        Ok(value) => (Ok(value), (1 << 30) | time),
+        Err(fault) => {
+            let deadline = fault == DEADLINE;
+            let fault = if deadline { TIMER } else { fault };
+            let detail = (1 << 30)
+                | (u32::from(deadline) << 29)
+                | (u32::from(bus.1) << 24)
+                | (u32::from(fault) << 16)
+                | time;
+            (Err(fault), detail)
+        }
+    }
+}
+
+impl<'a> Bus<'a> {
+    pub(super) fn new(service: &'a mut dyn FnMut() -> Result<(), u8>) -> Self {
+        Self(service, 0)
+    }
+
     fn edge(&mut self, low: u32) -> Result<(), u8> {
         lines(SCL | low);
         (self.0)()?;
@@ -203,6 +239,7 @@ impl Bus<'_> {
         &mut self,
         transfer: impl FnOnce(&mut Self) -> Result<T, u8>,
     ) -> Result<T, u8> {
+        self.1 = (self.1 + 1).min(15);
         (self.0)()?;
         check_bus()?;
         wait_ticks(5 * 48)?;
@@ -282,5 +319,60 @@ impl Io for Bus<'_> {
             wait_ticks(5 * 48)?;
         }
         Err(TIMER)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::cell::Cell;
+
+    #[test]
+    fn delayed_unmute_can_exceed_the_steady_budget_but_is_still_bounded() {
+        for (limit, delay, result, detail) in [
+            (UNMUTE_US, 16_000, Ok(()), 0x4000_3e80),
+            (UPDATE_US, 16_000, Err(TIMER), 0x663f_3e80),
+            (UNMUTE_US, 30_000, Err(TIMER), 0x663f_7530),
+            (EMERGENCY_MUTE_US, 16_000, Err(TIMER), 0x663f_3e80),
+        ] {
+            let ticks = Cell::new(1);
+            let mut calls = 0;
+            let actual = bounded_with_clock(
+                limit,
+                &mut || {
+                    calls += 1;
+                    ticks.set(1u32.wrapping_sub(delay * 48) & TICKS_MASK);
+                    Ok(())
+                },
+                || ticks.get(),
+                |bus| {
+                    bus.1 = 6;
+                    (bus.0)()
+                },
+            );
+            assert_eq!(calls, 1);
+            assert_eq!(actual, (result, detail));
+        }
+    }
+
+    #[test]
+    fn edge_timeout_and_post_transfer_deadline_have_distinct_details() {
+        let ticks = Cell::new(0);
+        let run = |fault| {
+            ticks.set(0);
+            bounded_with_clock(
+                UNMUTE_US,
+                &mut || Ok(()),
+                || ticks.get(),
+                |bus| {
+                    bus.1 = 5;
+                    (bus.0)()?;
+                    ticks.set(0u32.wrapping_sub(31_000 * 48) & TICKS_MASK);
+                    fault
+                },
+            )
+        };
+        assert_eq!(run(Err(TIMER)), (Err(TIMER), 0x453f_7918));
+        assert_eq!(run(Ok(())), (Err(TIMER), 0x653f_7918));
     }
 }
