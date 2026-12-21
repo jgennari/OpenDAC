@@ -811,7 +811,7 @@ fn native_running_audio_realtime() {
         missed
     );
     assert_eq!(missed, 0, "the 48 kHz callback starved during playback");
-    assert!((RATE * 150 / 1000..=RATE * 190 / 1000).contains(&peak));
+    assert!((RATE * 150 / 1000..=RATE * 235 / 1000).contains(&peak));
     assert!(
         signal.len().abs_diff(TONE_FRAMES) <= RATE / 100,
         "truncated EOF or duration drift"

@@ -16,7 +16,7 @@ const BOARD_CYCLES_PER_MS: u64 = 48_000;
 // the guest first admits PCM. Bound this even if Play does not start a track.
 const STARTUP_CYCLES: u64 = 2_000 * BOARD_CYCLES_PER_MS;
 const MAX_CATCH_UP: Duration = Duration::from_millis(32);
-const QUEUE_TARGET: usize = echolab::SAMPLE_RATE as usize * 180 / 1000;
+const QUEUE_TARGET: usize = echolab::SAMPLE_RATE as usize * 225 / 1000;
 
 pub type Media = Vec<(String, Vec<u8>)>;
 

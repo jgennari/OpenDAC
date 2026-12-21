@@ -11,8 +11,8 @@ use web_sys::{
 };
 
 const CREDIT_INTERVAL_MS: i32 = 8;
-// Leave about 150 ms of scheduled reserve after messages and audio batches
-// in flight. WebAudio begins once a matching 150 ms prefill is available.
+// Leave about 200 ms of scheduled reserve after messages and audio batches
+// in flight. WebAudio begins once a 150 ms prefill is available.
 const RESERVE: usize = super::QUEUE_TARGET;
 
 fn message(tag: &str, fields: impl IntoIterator<Item = JsValue>) -> Array {
