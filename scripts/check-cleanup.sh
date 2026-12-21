@@ -87,6 +87,12 @@ BEGIN {
             if (line ~ /py|pip|PYTHON/ && python(line, path, number))
                 report(path, number, "Python execution or dependency")
 
+            # Release manifests must use the size exported by the staging job.
+            if (path ~ /^\.github\/workflows\/.*\.ya?ml$/ &&
+                (line ~ /\.size[[:space:]]*(==|!=|[<>]=?)[[:space:]]*["\047]?[0-9]/ ||
+                 line ~ /(^|[^[:alnum:]_$])[0-9]+["\047]?[[:space:]]*(==|!=|[<>]=?)[[:space:]]*\.size([^[:alnum:]_]|$)/))
+                report(path, number, "hard-coded workflow player size")
+
             if (line ~ /(\/\/|#) cleanup-guard: allow (legacy reader|legacy rejection fixture)[[:space:]]*$/)
                 continue
 

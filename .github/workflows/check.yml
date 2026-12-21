@@ -16,6 +16,9 @@ on:
       player_sha256:
         description: SHA-256 of the checked Virtual Nano RX bytes
         value: ${{ jobs.release-site.outputs.player_sha256 }}
+      player_size:
+        description: Byte length of the checked Virtual Nano RX bytes
+        value: ${{ jobs.release-site.outputs.player_size }}
 env:
   RUSTUP_TOOLCHAIN: '1.96.0'
   VERSION: ${{ inputs.version || 'v0.0.0' }}
@@ -30,7 +33,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Check for cleanup regressions
-        run: ./scripts/check-cleanup.sh
+        run: |
+          ./scripts/check-cleanup.sh
+          sh ./scripts/tests/check-cleanup.sh
       - name: Check Rust formatting
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt
@@ -325,6 +330,7 @@ jobs:
     outputs:
       commit: ${{ steps.stage.outputs.commit }}
       player_sha256: ${{ steps.stage.outputs.player_sha256 }}
+      player_size: ${{ steps.stage.outputs.player_size }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -368,8 +374,10 @@ jobs:
           ./scripts/web-smoke.sh target/opendac-release
           ./scripts/nano-smoke.sh target/opendac-release --release "$VERSION"
           player_sha256="$(sha256sum target/opendac-release/firmware/player.bin | cut -d ' ' -f1)"
+          player_size="$(wc -c < target/opendac-release/firmware/player.bin | tr -d '[:space:]')"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           echo "player_sha256=$player_sha256" >> "$GITHUB_OUTPUT"
+          echo "player_size=$player_size" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: inputs.version != ''
         with:

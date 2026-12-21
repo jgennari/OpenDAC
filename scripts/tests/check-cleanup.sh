@@ -17,6 +17,12 @@ cat > scripts/safe.sh <<'SAFE'
 cargo run -p opendac-board --bin player
 printf '%s\n' 'Player menu: 192 kbps, EchoLab Live'
 SAFE
+cat > .github/workflows/safe.yml <<'YAML'
+timeout-minutes: 15
+run: |
+  # Former check used .size == 155648.
+  jq -e --argjson size "$EXPECTED_PLAYER_SIZE" '.size == $size' latest.json
+YAML
 cat > sim/src/nano/image.rs <<'RUST'
 const LABEL: &[u8] = b"EchoLab menu152-player";
 const USB: &str = "EchoLab Nano SD Reader";
@@ -51,6 +57,11 @@ run: |
   cargo build --features live-player
   cargo run -p opendac-xtask -- live-package
 YAML
+cat > .github/workflows/player-size.yaml <<'YAML'
+run: |
+  jq -e '.size == 155648' latest.json
+  jq -e '196608 != .size' latest.json
+YAML
 printf '#!/usr/bin/env -S python -u\n' > 'scripts/extensionless helper'
 printf 'use echolab_board::codec;\n#[cfg(phase5_codec)]\n' > scripts/phase5_codec.rs
 printf 'Command::new("python");\n' > scripts/process.rs
@@ -76,6 +87,8 @@ for expected in \
     '.github/workflows/regression.yml:7: obsolete player profile' \
     '.github/workflows/regression.yml:9: obsolete player build or packaging name' \
     '.github/workflows/regression.yml:10: obsolete player build or packaging name' \
+    '.github/workflows/player-size.yaml:2: hard-coded workflow player size' \
+    '.github/workflows/player-size.yaml:3: hard-coded workflow player size' \
     'scripts/extensionless helper:1: Python execution or dependency' \
     'scripts/phase5_codec.rs:1: obsolete phase5 name' \
     'scripts/phase5_codec.rs:1: obsolete EchoLab package or environment name' \

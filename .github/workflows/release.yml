@@ -43,11 +43,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_COMMIT: ${{ needs.checks.outputs.commit }}
           EXPECTED_PLAYER_SHA256: ${{ needs.checks.outputs.player_sha256 }}
+          EXPECTED_PLAYER_SIZE: ${{ needs.checks.outputs.player_size }}
         run: |
           set -euo pipefail
           version="$GITHUB_REF_NAME"
           [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           [[ "$EXPECTED_PLAYER_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          if [[ ! "$EXPECTED_PLAYER_SIZE" =~ ^[1-9][0-9]*$ ]]; then
+            echo 'The staging job did not provide a valid player byte length.' >&2
+            exit 1
+          fi
           assets=(
             "opendac-simulator-macos-arm64-$version.zip"
             "opendac-simulator-windows-x86_64-$version.zip"
@@ -65,9 +70,15 @@ jobs:
             upload+=("$asset" "$asset.sha256")
           done
           stem="opendac-player-$version"
-          unzip -p "$stem.zip" latest.json | jq -e \
+          unzip -p "$stem.zip" latest.json | jq -es \
             --arg version "$version" --arg commit "$EXPECTED_COMMIT" --arg sha "$EXPECTED_PLAYER_SHA256" \
-            '.version == $version and .commit == $commit and .sha256 == $sha and .size == 155648'
+            --argjson size "$EXPECTED_PLAYER_SIZE" \
+            'length == 1 and (.[0] | .version == $version and .commit == $commit and .sha256 == $sha and .size == $size)'
+          player_size="$(unzip -p "$stem.zip" "$stem.bin" | wc -c | tr -d '[:space:]')"
+          if [[ "$player_size" != "$EXPECTED_PLAYER_SIZE" ]]; then
+            echo 'The release archive player length differs from the checked player.' >&2
+            exit 1
+          fi
           player_hash="$(unzip -p "$stem.zip" "$stem.bin" | sha256sum | cut -d ' ' -f1)"
           [[ "$player_hash" == "$EXPECTED_PLAYER_SHA256" ]]
           remote_commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$version" --jq .sha)"
@@ -162,11 +173,23 @@ jobs:
         env:
           EXPECTED_COMMIT: ${{ needs.checks.outputs.commit }}
           EXPECTED_PLAYER_SHA256: ${{ needs.checks.outputs.player_sha256 }}
+          EXPECTED_PLAYER_SIZE: ${{ needs.checks.outputs.player_size }}
         run: |
           set -euo pipefail
           firmware=target/opendac-public/firmware
-          jq -e --arg version "$GITHUB_REF_NAME" --arg commit "$EXPECTED_COMMIT" --arg sha "$EXPECTED_PLAYER_SHA256" \
-            '.version == $version and .commit == $commit and .sha256 == $sha and .size == 155648' "$firmware/latest.json"
+          if [[ ! "$EXPECTED_PLAYER_SIZE" =~ ^[1-9][0-9]*$ ]]; then
+            echo 'The staging job did not provide a valid player byte length.' >&2
+            exit 1
+          fi
+          jq -es --arg version "$GITHUB_REF_NAME" --arg commit "$EXPECTED_COMMIT" --arg sha "$EXPECTED_PLAYER_SHA256" \
+            --argjson size "$EXPECTED_PLAYER_SIZE" \
+            'length == 1 and (.[0] | .version == $version and .commit == $commit and .sha256 == $sha and .size == $size)' \
+            "$firmware/latest.json"
+          player_size="$(wc -c < "$firmware/player.bin" | tr -d '[:space:]')"
+          if [[ "$player_size" != "$EXPECTED_PLAYER_SIZE" ]]; then
+            echo 'The staged site player length differs from the checked player.' >&2
+            exit 1
+          fi
           printf '%s  %s\n' "$EXPECTED_PLAYER_SHA256" "$firmware/player.bin" | sha256sum -c -
       - name: Install Wrangler
         if: steps.order.outputs.deploy == 'true'
