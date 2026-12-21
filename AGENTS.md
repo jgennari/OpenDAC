@@ -1,62 +1,52 @@
-# Agent build guide
+# OpenDAC agent guide
 
-## Local artifacts
+## Threave subagents
 
-From the repository root, run:
-
-```sh
-./scripts/build-dist.sh
-```
-
-This is the normal build after completing changes that affect any shipped artifact. It builds the host simulator, Virtual Nano player, web emulator with bundled player firmware, and hardware firmware, then atomically replaces `target/dist/`. The directory is ignored by Git and is the only current local bundle:
-
-```text
-target/dist/
-  OpenDAC.app (macOS), OpenDAC (Linux), or OpenDAC.exe (Windows)
-  firmware/
-    player.bin
-    opendac-native.elf
-    opendac-native.candidate   # when private local reference files exist
-    opendac-native.replay.json # when --verify passes the pinned bench replays
-  web/
-  archives/
-  manifest.json
-```
-
-`target/dist/manifest.json` is the source of truth for version, commit, dirty state, build duration, checksums, step timings and verification status. The default version is `v0.0.0` with the full Git commit in the manifest. Pass `--version vMAJOR.MINOR.PATCH` only when reproducing a release version.
-
-Do not hand-copy files into `target/dist/`. Do not treat `target/release/` as output: it is Cargo's build cache; `target/release/OpenDAC.app` is only a convenience wrapper copied by `scripts/mac-app.sh`. `target/firmware/` is a history of retained firmware hashes, not the current bundle. A build lock prevents concurrent `build-dist.sh` runs.
-
-## Verification
+Use Threave for subagents. Delegate coding to **GPT-6.2-Sol**. The parent agent owns planning, review, integration and final verification. Give each coding agent a specific feature, acceptance criteria and a worktree.
 
 ```sh
-./scripts/build-dist.sh --verify
+"$THREAVE_BIN" run --agent codex --model gpt-6.2-sol \
+  --cwd "$worktree" --title "$feature" --prompt-file "$task" --detach --json
 ```
 
-Run `--verify` when changing firmware code, build recipes, linker or memory layout, playback/IRQ paths, or before release or bench use. It runs the Rust Virtual Nano replays, hardware Clippy and memory/output/IRQ checks, simulator Clippy and release tests, web smoke, and optional offline bench checks in parallel groups. After every group finishes, it runs the native callback test on the staged raw player and then the browser firmware smoke, which exercises Web Audio, prior-release rollback and restoration. The default build records `verification.status = "not-run"`.
+Track the returned run ID with `runs wait` and `runs report`. Review the diff and test results before integrating.
 
-Set `NANO_SMOKE_ROLLBACK` to a local prior-release RX image to supply the rollback fixture. By default verification fetches the pinned public v0.2.5 archive and checks its SHA-256 before extracting the RX.
+## Feature tracking
 
-For repeated verification after virtual-only changes, `REUSE_HARDWARE_REPLAY=1 ./scripts/build-dist.sh --verify` requires a matching private receipt from the previous verified local bundle. It checks ownership, manifest hashes, hardware ELF, pinned inputs and tool identities. A mismatch fails the build. Omit the variable to run the hardware replays again. The manifest identifies reuse as `hardware-bench-replay-reused`. Virtual Nano, native audio and browser checks always run afresh.
+Use [ROADMAP.md](ROADMAP.md) for priorities and open work. Update it when a feature lands. Keep entries short and link detailed evidence in `docs/`. Distinguish simulator results, digital hardware checks and measured analog output.
 
-Verification automatically runs the pinned Loader and hardware replays when their local prerequisites are available. The manifest records skipped private checks and records Rust hardware results separately from the pinned receipt checks. A verification failure leaves the previous bundle in place. See the [optional bench verifier](docs/deploy.md#optional-offline-hardware-qualification).
+## Developer documentation
 
-`./scripts/check.sh` remains the development host suite. Use targeted `cargo test` commands for narrow changes, and still run `./scripts/build-dist.sh` before handoff whenever built artifacts change. Documentation-only changes do not require rebuilding `target/dist/`.
+Keep [README.md](README.md) current for developers. When adding a feature, explain how to build, use and test it, including platform or hardware limits. Link longer procedures from the README.
 
-## Prerequisites and platform limits
+## Git workflow
 
-- Rust 1.96.0 with `thumbv7m-none-eabi`, `wasm32-unknown-unknown` and `llvm-tools-preview` (`clang`/`clang++` are needed for the firmware MP3 decoder). `scripts/web.sh` installs the pinned `wasm-bindgen` CLI when needed. Packaging, image validation and memory checks are implemented by the workspace `echolab-xtask` crate; no Python environment is required.
-- `--verify` also needs Node.js, Chrome/Chromium and `flac`. Downloading the default rollback fixture uses `curl` and `unzip`.
-- The optional pinned bench checks need a local copy of the pinned v0.2.7 source and Python 3.12 or newer with `pyelftools==0.32` and `unicorn==2.1.4`. The pinned replay also uses `flac` and `ffmpeg`. The verifier discovers local virtual environments and supports `PYTHON`, `BENCH_TOOLS_SOURCE` and `BENCH_DATA_DIR` overrides.
-- A local build produces the host simulator archive and stable host entry only. Windows and Linux simulator archives are produced on their own runners in GitHub Actions.
+- Use a separate branch and Git worktree for each concurrent feature. Start with `git worktree add -b <branch> <path> <base>`. Threave children share the parent workspace unless given their own `--cwd`.
+- Test each feature and commit it separately with its tests and documentation. Stage only related files. Preserve unrelated changes.
+- Review and test the integrated result. Reserve version tags for releases.
 
-## Hardware outputs are private
+### Verification
 
-`firmware/opendac-native.elf` is always built with the CI hardware recipe. `firmware/opendac-native.candidate` is packaged only when the private saved reference inputs (`target/ref/NANO_*.img.raw`, `target/usb/backup-path` and its backup `slot-0.bin`) are present; otherwise the manifest records the step as skipped. Keep the hardware ELF, candidate and matching replay receipt for bench work only and out of public website and release assets.
+Run targeted `cargo test` commands during development and `./scripts/check.sh` for the host suite. Documentation-only edits need link and diff checks, with no artifact rebuild.
 
-## References
+## Build and deploy
 
-- [Build map](docs/build-map.md#local-build-output) — artifact map and layout
-- [Releases](docs/releases.md#reproduce-packaging-locally) — CI packaging and release conventions
-- [Hardware build](docs/native-player-build.md) — 192 KiB bench recipe
-- [Emulator guide](sim/README.md#native-desktop) — desktop and browser use
+Run from the repository root before handoff. Choose one build.
+
+- `./scripts/build-dist.sh` for changes to shipped artifacts.
+- `./scripts/build-dist.sh --verify` for firmware, build recipes, linker or memory layout, playback or IRQ changes, and before any release or bench use.
+
+The build atomically replaces `target/dist/`. Never copy files into it manually. Check `target/dist/manifest.json` for the commit, dirty state, checksums, verification status and skipped private checks. A failed build leaves the previous bundle in place. See the [build map](docs/build-map.md#local-build-output).
+
+For physical installs, follow the [bench deployment](docs/deploy.md) and [recovery](docs/recovery.md) procedures. Keep the 192 KiB hardware ELF, candidate and replay receipt private. The public 152 KiB player is for Virtual Nano only.
+
+## GitHub releases
+
+When asked to release, create a fresh annotated `vMAJOR.MINOR.PATCH` tag on the reviewed, verified commit already on GitHub. Push that tag explicitly.
+
+```sh
+git tag -a "$version" -m "OpenDAC $version" "$commit"
+git push origin "refs/tags/$version"
+```
+
+The [release workflow](.github/workflows/release.yml) runs CI, publishes the three desktop archives and Virtual Nano player with checksums, and deploys OpenDAC.io. Verify the [release assets and live player](docs/releases.md#tagged-player-and-website). If deployment fails after publication, rerun failed jobs and leave the tag in place.
