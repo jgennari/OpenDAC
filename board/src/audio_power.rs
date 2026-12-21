@@ -1,4 +1,4 @@
-//! Offline playback sequencing. See docs/audio-power.md for the mock contract.
+//! Offline playback sequencing. See docs/firmware/audio-power.md for the mock contract.
 
 use crate::{
     audio::{BUFFER_FRAMES, Frame},

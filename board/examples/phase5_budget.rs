@@ -1,5 +1,5 @@
 //! Offline host decoder benchmark.
-//! See docs/player-budget.md for the build and fixture commands.
+//! See docs/history/player-budget.md for the build and fixture commands.
 #![allow(unexpected_cfgs)]
 
 #[cfg(not(phase5_codec))]

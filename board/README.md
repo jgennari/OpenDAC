@@ -3,7 +3,7 @@
 The board crate supplies the Cortex-M3 startup, display and input drivers, storage, decoder and audio paths. There are two supported firmware builds.
 
 - [Virtual Nano player](../docs/releases.md#reproduce-packaging-locally) uses `audio-engine-output-irq` with the 152 KiB `menu152-player` layout (`ECHOLAB_VIRTUAL_NANO_IRQ=1`).
-- [Physical bench player](../docs/native-player-build.md) uses `audio-engine-output-irq` with the 192 KiB `menu192-native` layout.
+- [Physical bench player](../docs/firmware/native-player-build.md) uses `audio-engine-output-irq` with the 192 KiB `menu192-native` layout.
 
 From the repository root, use `cargo test --locked -p echolab-board` for the board's host suite and `cargo test --locked -p echolab-sim` for the dual-core simulator model. The [GitHub checks](../.github/workflows/check.yml) build both linked players and run the Rust linked-firmware replays and offline memory/image checks; `echolab-xtask` replaces the former Python packaging and memory tools. The former `offline` and `card` Thumb binaries were synthetic proofs for the renderer, stack, FAT and WAV path. The active builds test shared models on the host and exercise the linked player playback paths separately.
 
@@ -12,7 +12,7 @@ From the repository root, use `cargo test --locked -p echolab-board` for the boa
 - [FiiO's specifications](https://www.fiio.com/ECHONANO_parameters) identify RK NanoD. The [Rockchip TRM, Fig. 1-1](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf#page=16) documents the two cores. Rust lists Cortex-M3 under [thumbv7m-none-eabi](https://doc.rust-lang.org/rustc/platform-support/thumbv7m-none-eabi.html).
 - [TRM table 12-1, p. 261](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf#page=261) lists SYSRAM0 (320 KiB), SYSRAM1 (256 KiB), HIGHRAM0/1 (128/256 KiB) and PMUSRAM (64 KiB). [memory](src/lib.rs) records their separate half-open ranges. The manual describes 32 KiB clock-gated blocks. Silicon capacity says nothing about availability at handoff.
 - [TRM §19.3](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf#page=321) supplies three GPIO bases and data, direction and external input offsets in [registers.rs](src/registers.rs). The decoder accepts captured input bits only. Output readback descriptions differ in §§19.3.4 and 19.4.1. No pin assignment or electrical behavior is inferred.
-- The [offline comparison of Nano 1.6.0 and 3.0.0](../docs/standalone.md#direct-comparison-of-nano-releases) records module 0 at `0x03050000` and first word `0x03004000` in both releases. Interpreting those words as a vector prefix is a hypothesis. The ELF uses its own reset address.
+- The [offline comparison of Nano 1.6.0 and 3.0.0](../docs/history/standalone.md#direct-comparison-of-nano-releases) records module 0 at `0x03050000` and first word `0x03004000` in both releases. Interpreting those words as a vector prefix is a hypothesis. The ELF uses its own reset address.
 
 ## Earlier startup and playback proofs
 

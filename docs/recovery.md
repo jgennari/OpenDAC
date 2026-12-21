@@ -1,6 +1,6 @@
 # Echo Nano boot and recovery evidence · 2026-12-16
 
-**[First diagnostic boot confirmed](hello.md#first-hardware-result). The original application was restored and USB storage returned.** The owner confirmed a FiiO SNOWSKY Echo Nano with **HW 1.0.0 and SW 1.6.0**. Loader identity and any prior service history remain unknown. The recovery case that blocks installation is a structurally valid application that crashes immediately after handoff, before ordinary USB storage or the menu becomes usable.
+**[First diagnostic boot confirmed](history/hello.md#first-hardware-result). The original application was restored and USB storage returned.** The owner confirmed a FiiO SNOWSKY Echo Nano with **HW 1.0.0 and SW 1.6.0**. Loader identity and any prior service history remain unknown. The recovery case that blocks installation is a structurally valid application that crashes immediately after handoff, before ordinary USB storage or the menu becomes usable.
 
 ## Bench observation on the owner’s unit
 
@@ -8,7 +8,7 @@ HW 1.0.0 / SW 1.6.0, macOS. Both FAT32 volumes were ejected. The owner reported 
 
 Both 11 MiB application slots (LBA 0 and 26624) were read twice in blocks and verified identical. Their SHA-256 is `20e597ab1d62c50039f6977c7a7ee7aa4e1e2f7a576cba181810cbffbfbf3a45`. Backups stay outside Git. These cover application slots only. They are not retail update files or a full flash backup.
 
-The installed build is dated 2026-08-03. Comparing each slot with the first 11 MiB of the [official 1.6.0 image](standalone.md#direct-comparison-of-nano-releases) dated 2026-08-04 shows 277 changed bytes. Two are the dates in the mirrored headers and 275 are in the code region of module 27 (zero-based). The retail file also has a four-byte trailer. Preserve separate fingerprints. The functional impact of the changes is unknown.
+The installed build is dated 2026-08-03. Comparing each slot with the first 11 MiB of the [official 1.6.0 image](history/standalone.md#direct-comparison-of-nano-releases) dated 2026-08-04 shows 277 changed bytes. Two are the dates in the mirrored headers and 275 are in the code region of module 27 (zero-based). The retail file also has a four-byte trailer. Preserve separate fingerprints. The functional impact of the changes is unknown.
 
 ## Recovery after Hello
 
@@ -18,13 +18,13 @@ Before restarting, both 11 MiB readbacks matched the original digest above. The 
 
 ## Recovery after the interactive menu
 
-The owner reached Loader again from both [menu builds](menu.md#bench-calibration). With wheel left and buttons up, the physical key used for Loader was the **right end of the rocker**, farther from the wheel. On the restored 1.6.0 stock list, the owner confirmed this same end moved the highlight **down** and the left end moved it **up**. For this orientation use the right end for Loader regardless of the Previous label used in earlier reports. The baseline menu omits the ADC. The [rocker build](adc.md#corrected-menu-on-hardware) reads it after boot.
+The owner reached Loader again from both [menu builds](history/menu.md#bench-calibration). With wheel left and buttons up, the physical key used for Loader was the **right end of the rocker**, farther from the wheel. On the restored 1.6.0 stock list, the owner confirmed this same end moved the highlight **down** and the left end moved it **up**. For this orientation use the right end for Loader regardless of the Previous label used in earlier reports. The baseline menu omits the ADC. The [rocker build](history/adc.md#corrected-menu-on-hardware) reads it after boot.
 
 Before restoring, the primary slot matched the calibrated menu and the secondary matched the original backup. After writing only the primary slot, both full 11 MiB readbacks matched the original SHA-256. The first USB reset returned to Loader and the second brought back both stock USB volumes. Both were ejected without forcing unmount.
 
 ## RX192 recovery evidence
 
-The isolated `menu192-native` bench run verified a no-write Live → USB Loader → Live round trip on HW 1.0.0. The archived receipt and both full slot readbacks are in `target/deploy/slots-lugc2aqg/`. Preserve that chain and the pinned RX152 baseline candidate and ELF for native restore. The software-requested transition depends on responsive Live firmware. Record battery cold boot and independent hardware Loader entry separately, with the installed image digest, key sequence, power conditions, enumeration and return to the expected firmware. Recovery from early application failure and interrupted writes remains open. [Isolated spike](firmware-size.md#isolated-rx192-irq-spike) · [RX152 rollback](deploy.md#roll-back-to-the-pinned-rx152-player)
+The isolated `menu192-native` bench run verified a no-write Live → USB Loader → Live round trip on HW 1.0.0. The archived receipt and both full slot readbacks are in `target/deploy/slots-lugc2aqg/`. Preserve that chain and the pinned RX152 baseline candidate and ELF for native restore. The software-requested transition depends on responsive Live firmware. Record battery cold boot and independent hardware Loader entry separately, with the installed image digest, key sequence, power conditions, enumeration and return to the expected firmware. Recovery from early application failure and interrupted writes remains open. [Isolated spike](firmware/firmware-size.md#isolated-rx192-irq-spike) · [RX152 rollback](deploy.md#roll-back-to-the-pinned-rx152-player)
 
 ## Recovery evidence
 
@@ -52,7 +52,7 @@ The Rust [recovery boot model](../xtask/src/recovery.rs) records the last reache
 | Service selected with the same crashing copies | Loader service branch | The decision precedes either load. Enumeration, usable command transport and restoration require separate evidence. |
 | Loader unavailable | Boot start | No earlier-stage recovery transition is established. |
 
-The [board emulator](../board/README.md#synthetic-handoff) supplies a stack and Thumb entry to one core. The [retail measurements](standalone.md#direct-comparison-of-nano-releases) support testing that hypothesis. They leave open which core starts, vector routing, live RAM, peripheral state, watchdog behavior and when loader memory becomes reusable. In particular, the audited factory loader relocates to `0x0304a000` with initial SP `0x03090000`. Check the entire live loader footprint and stack against the ELF before trusting any board allocation.
+The [board emulator](../board/README.md#earlier-startup-and-playback-proofs) supplies a stack and Thumb entry to one core. The [retail measurements](history/standalone.md#direct-comparison-of-nano-releases) support testing that hypothesis. They leave open which core starts, vector routing, live RAM, peripheral state, watchdog behavior and when loader memory becomes reusable. In particular, the audited factory loader relocates to `0x0304a000` with initial SP `0x03090000`. Check the entire live loader footprint and stack against the ELF before trusting any board allocation.
 
 ## Offline verification
 

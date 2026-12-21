@@ -1,5 +1,5 @@
 #!/bin/sh
-# Local, offline fixtures only. See docs/quality.md for dependencies.
+# Local, offline fixtures only. See docs/verification/quality.md for dependencies.
 set -eu
 cd "$(dirname "$0")/.."
 root=$(pwd)

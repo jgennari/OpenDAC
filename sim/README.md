@@ -2,7 +2,7 @@
 
 Both native and WebAssembly builds execute Nano firmware. The host provides a virtual board, input controls and audio output.
 
-Use [Virtual Nano](../docs/virtual-nano.md) to run a local OpenDAC firmware binary on desktop or in the browser. OpenDAC Live controls a connected device.
+Use [Virtual Nano](../docs/simulator/virtual-nano.md) to run a local OpenDAC firmware binary on desktop or in the browser. OpenDAC Live controls a connected device.
 
 ## Browser
 
@@ -72,7 +72,7 @@ In Emulator mode the test plays through the host audio output. Start with the sy
 
 ## Live Device
 
-Connect a bench Nano running OpenDAC Live firmware with a USB data cable. The emulator also accepts legacy EchoLab Live firmware. Live uses the shared test USB ID `1209:0001` for private bench use. Keep headphones and speakers disconnected from the Nano pending electrical qualification. [Firmware setup and bench notes](../docs/menu.md#build-and-use-live-device) · [Bench audio controls](../docs/bench.md#local-controls-and-live) · [pid.codes test PID](https://pid.codes/1209/0001/)
+Connect a bench Nano running OpenDAC Live firmware with a USB data cable. The emulator also accepts legacy EchoLab Live firmware. Live uses the shared test USB ID `1209:0001` for private bench use. Keep headphones and speakers disconnected from the Nano pending electrical qualification. [Firmware setup and bench notes](../docs/history/menu.md#build-and-use-live-device) · [Bench audio controls](../docs/development/bench.md#local-controls-and-live) · [pid.codes test PID](https://pid.codes/1209/0001/)
 
 - **Native desktop.** The upper-left **Target** menu starts on **Emulator**. When exactly one compatible Nano is detected, select **OpenDAC Nano** to connect. Plugging in a device leaves the emulator active. Linux users need permission to open the Nano's hidraw node.
 - **Browser.** On localhost or HTTPS, use a browser with WebHID. Open **Target**, choose **OpenDAC Nano**, and grant access to one device in the browser chooser. After a disconnect, return to **Emulator** and choose the Nano again to reconnect.
@@ -91,7 +91,7 @@ In OpenDAC Live mode, inputs go to the Nano. Return to **Emulator** for local pl
 
 With Live Device connected, click **Boot to Loader** and then **Confirm Loader**. Choose **Cancel** to keep using the Nano. This sends a reboot request over the current USB connection and leaves both firmware slots unchanged.
 
-The status beside the target selector reports whether the Nano acknowledged the request. The mirror disconnects while Loader is active and reconnects when OpenDAC Live starts again. Before using a flashing tool, [verify Loader separately](../docs/usb-loader-return.md) even if the request timed out.
+The status beside the target selector reports whether the Nano acknowledged the request. The mirror disconnects while Loader is active and reconnects when OpenDAC Live starts again. Before using a flashing tool, [verify Loader separately](../docs/firmware/usb-loader-return.md) even if the request timed out.
 
 ### Standalone desktop USB commands
 
@@ -119,11 +119,11 @@ cargo run --locked -p echolab-sim -- --live-loader
 
 ## Music
 
-Drop an audio folder on the desktop window, or add files under **Firmware & virtual SD** in the browser. Mounting media reboots the firmware. Browse **Player → Folders → SD Card**. See [virtual SD support](../docs/music.md#scanning-and-formats).
+Drop an audio folder on the desktop window, or add files under **Firmware & virtual SD** in the browser. Mounting media reboots the firmware. Browse **Player → Folders → SD Card**. See [virtual SD support](../docs/development/music.md#scanning-and-formats).
 
 Starting with v0.2.1 player firmware, tap Previous or Next once per entry in Music lists, including across folder pages. On Now Playing, those buttons skip tracks.
 
-With v0.2.4 player firmware, Now Playing scrolls long titles and shows the detected audio format beside the animated playback bars or pause symbol. The loaded guest or connected Nano firmware determines the layout. [Now Playing guide](../docs/music.md#now-playing)
+With v0.2.4 player firmware, Now Playing scrolls long titles and shows the detected audio format beside the animated playback bars or pause symbol. The loaded guest or connected Nano firmware determines the layout. [Now Playing guide](../docs/development/music.md#now-playing)
 
 ```sh
 cargo run --locked --release -p echolab-sim -- --firmware player.bin --sd "$HOME/Music"
@@ -158,4 +158,4 @@ cargo run --locked --release -p echolab-sim -- --snapshot player.bin /tmp/panel.
 cargo run --locked --release -p echolab-sim -- --oled player.bin /tmp/tone.png 1 select select next
 ```
 
-Actions run left to right. Signed integers turn the wheel. Use `select`, `back`, `prev`, `next` and `play` for button presses. Use `rotate` to toggle the [case orientation](../docs/device.md).
+Actions run left to right. Signed integers turn the wheel. Use `select`, `back`, `prev`, `next` and `play` for button presses. Use `rotate` to toggle the [case orientation](../docs/development/device.md).

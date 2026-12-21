@@ -1,5 +1,5 @@
 //! Foreground-polled direct transfers from SYSRAM0 to I²S1 TX on RKNanoD.
-//! See docs/audio-dma.md for integration and qualification.
+//! See docs/firmware/audio-dma.md for integration and qualification.
 
 use crate::audio::{BUFFER_FRAMES, Frame, SlotBuffer, expand};
 use crate::panel_bus::Registers;

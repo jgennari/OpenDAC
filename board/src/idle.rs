@@ -1,4 +1,4 @@
-//! Offline idle planning for a service loop. See docs/idle.md for the wait contract.
+//! Offline idle planning for a service loop. See docs/firmware/idle.md for the wait contract.
 
 use echolab::ui::Ui;
 

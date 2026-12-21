@@ -1,5 +1,5 @@
 //! Fixed-size FAT music browser and streaming host for the shared UI.
-//! See docs/board-library.md for the event loop and memory limits.
+//! See docs/firmware/board-library.md for the event loop and memory limits.
 
 use crate::{
     fat::{self, BlockDevice, Fat32, File, ShortName},

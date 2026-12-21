@@ -1,4 +1,4 @@
-//! Read-only FAT32 on 512-byte media. See docs/fat.md for the supported subset.
+//! Read-only FAT32 on 512-byte media. See docs/firmware/fat.md for the supported subset.
 
 use crate::wav::ReadAt;
 use core::fmt;

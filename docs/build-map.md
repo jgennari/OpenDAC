@@ -4,10 +4,10 @@ The v0.3.0 build map has two Cortex-M3 players built from the shared `audio-engi
 
 | RX profile | Layout | Where it goes |
 | --- | --- | --- |
-| `menu152-player` | 152 KiB Virtual Nano layout (`ECHOLAB_VIRTUAL_NANO_IRQ=1`) | Desktop and web Virtual Nano. The release workflow extracts `opendac-player-TAG.bin` from the ELF tested by the Rust linked-firmware replays. [Virtual Nano](virtual-nano.md) |
-| `menu192-native` | 192 KiB hardware bench layout | Physical Echo Nano bench only. Boots idle on codec IRQ route 2. CI checks the linked ELF for memory bounds, codec IRQ playback, Stop, restart and output faults. Local packaging adds a private candidate. [Hardware build](native-player-build.md) |
+| `menu152-player` | 152 KiB Virtual Nano layout (`ECHOLAB_VIRTUAL_NANO_IRQ=1`) | Desktop and web Virtual Nano. The release workflow extracts `opendac-player-TAG.bin` from the ELF tested by the Rust linked-firmware replays. [Virtual Nano](simulator/virtual-nano.md) |
+| `menu192-native` | 192 KiB hardware bench layout | Physical Echo Nano bench only. Boots idle on codec IRQ route 2. CI checks the linked ELF for memory bounds, codec IRQ playback, Stop, restart and output faults. Local packaging adds a private candidate. [Hardware build](firmware/native-player-build.md) |
 
-Both profiles are built with the `audio-engine-output-irq` feature. The standard hardware recipe selects the 192 KiB layout and boots idle on codec IRQ route 2; retained non-IRQ builds and the opt-in NTG2 image have separate bench recipes. Physical deployment and release qualification have separate gates. See the [isolated RX192 evidence](firmware-size.md#isolated-rx192-irq-spike) and [bench deployment procedure](deploy.md). Packaging, image validation, memory audits and release staging are implemented by the workspace `echolab-xtask` crate.
+Both profiles are built with the `audio-engine-output-irq` feature. The standard hardware recipe selects the 192 KiB layout and boots idle on codec IRQ route 2; retained non-IRQ builds and the opt-in NTG2 image have separate bench recipes. Physical deployment and release qualification have separate gates. See the [isolated RX192 evidence](firmware/firmware-size.md#isolated-rx192-irq-spike) and [bench deployment procedure](deploy.md). Packaging, image validation, memory audits and release staging are implemented by the workspace `echolab-xtask` crate.
 
 The other release executables are OpenDAC's macOS ARM64, Windows x86-64 and Linux x86-64 desktop emulators and its browser WebAssembly build. Development check runs retain desktop packages and the static web artifact for 14 days. [Release procedure](releases.md)
 
@@ -49,4 +49,4 @@ Bench records preserve the retired build flags and procedures, including the sta
 
 ## Saved recovery and firmware imports
 
-Saved historical candidates and ELF files remain valid inputs to existing recovery verification. The verified golden Live pair, pinned baseline player and saved slot readbacks are distinct records. Keep their exact contents and the local Loader inputs before cleaning build directories. Rebuilding a historical feature would not recreate the verified recovery inputs. The emulator can still import supported historical firmware binaries. [Bench checks and recovery](deploy.md) · [Load an image in Virtual Nano](virtual-nano.md) · [Hardware player build](native-player-build.md)
+Saved historical candidates and ELF files remain valid inputs to existing recovery verification. The verified golden Live pair, pinned baseline player and saved slot readbacks are distinct records. Keep their exact contents and the local Loader inputs before cleaning build directories. Rebuilding a historical feature would not recreate the verified recovery inputs. The emulator can still import supported historical firmware binaries. [Bench checks and recovery](deploy.md) · [Load an image in Virtual Nano](simulator/virtual-nano.md) · [Hardware player build](firmware/native-player-build.md)

@@ -1,5 +1,5 @@
 //! Offline player policy. All outputs are intentions, never register operations.
-//! See docs/power.md for the limits of the stock battery and shutdown evidence.
+//! See docs/firmware/power.md for the limits of the stock battery and shutdown evidence.
 
 use echolab::ui::{Event, Ui};
 

@@ -1,5 +1,5 @@
 //! Opt-in, finite linked-list TX for isolated RKNanoD diagnostics.
-//! See docs/dma-chain.md for the retirement contract and qualification gates.
+//! See docs/firmware/dma-chain.md for the retirement contract and qualification gates.
 
 use super::{
     BLOCK_FRAMES, Block, CLEANUP_US, Error, Rate, State,

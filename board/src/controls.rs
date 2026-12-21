@@ -1,4 +1,4 @@
-//! Offline Echo Nano controls. See docs/controls.md for wiring evidence and assumptions.
+//! Offline Echo Nano controls. See docs/firmware/controls.md for wiring evidence and assumptions.
 
 use echolab::ui::Event;
 
