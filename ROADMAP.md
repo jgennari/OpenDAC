@@ -13,7 +13,7 @@ Track the [migration and verification evidence](docs/cleanup.md). Preserve playb
 - [x] Unify [player builds](docs/cleanup-recipe.md) in Rust.
 - [ ] Replace private playback replays with Rust. Remove the Python dependency.
 - [x] Centralize [player memory limits](docs/cleanup-layout.md) and preserve compatibility with saved images.
-- [ ] Rename firmware interfaces and retire obsolete configurations.
+- [x] Rename [firmware interfaces](docs/cleanup-firmware.md) and retire obsolete build profiles.
 - [ ] Finish OpenDAC naming and guard against regressions.
 - [ ] Verify host, firmware, desktop and browser behavior on the integrated commit.
 

@@ -16,8 +16,8 @@ stack and Reset vectors, linker symbols for runtime RAM, and the final-page
 Thumb entry and checksum used by the boot proof. A failed check exits
 nonzero. The report identifies the input ELF by SHA-256 and gives half-open
 address ranges. Runtime RAM sizes come from the
-[linker](../../board/hello.ld) and the
-[player](../../board/src/bin/menu/media.rs), since those buffers are
+[linker](../../board/player.ld) and the
+[player](../../board/src/bin/player/media.rs), since those buffers are
 initialized by the firmware outside the loaded image.
 
 | Region | Range in the checked ELF | Margin or use |

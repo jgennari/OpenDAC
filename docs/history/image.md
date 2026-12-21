@@ -4,7 +4,7 @@
 
 ## Run from the repository root
 
-Use Rust 1.96.0 and the workspace `echolab-xtask` crate. The commands assume a built [hello ELF](../../board/hello.ld).
+Use Rust 1.96.0 and the workspace `echolab-xtask` crate. The commands assume a built [hello ELF](../../board/player.ld).
 
 ```sh
 xtask='cargo run --offline --locked --quiet -p echolab-xtask --'

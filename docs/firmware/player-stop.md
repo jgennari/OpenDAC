@@ -16,7 +16,7 @@ The fix saves the selected index during active Stop. [run_music](../../board/src
 
 ## Why 163 followed 35
 
-The [route](../../board/src/bin/hello/ack/route.rs) returns error 35 before writing silence if TX remains faulted. [Serviced I²C](../../board/src/bin/hello/ack/id.rs) calls this route before each transaction. During [emergency shutdown](../../board/src/bin/hello/ack/id/rx/amp.rs) the sticky IRQ1 read cannot be retried blindly because the first attempt may have consumed the status. Persistent TX failure can therefore block the baseline reads before any I²C clock, even with a working bus. The receiver then withholds clock and pad changes, reports cleanup 26, and sets bit 7 on 35, producing 163.
+The [route](../../board/src/bin/player/dac_control/route.rs) returns error 35 before writing silence if TX remains faulted. [Serviced I²C](../../board/src/bin/player/dac_control/id.rs) calls this route before each transaction. During [emergency shutdown](../../board/src/bin/player/dac_control/id/rx/amp.rs) the sticky IRQ1 read cannot be retried blindly because the first attempt may have consumed the status. Persistent TX failure can therefore block the baseline reads before any I²C clock, even with a working bus. The receiver then withholds clock and pad changes, reports cleanup 26, and sets bit 7 on 35, producing 163.
 
 An isolated host probe using stubbed registers reproduced the saved recovery bytes `01010000000000001a0000` with either a stuck TX underrun flag or a zero FIFO. This explains the zero completion polls. It cannot establish the physical DAC state. Distinguish this from [a healthy TX path that polls but never observes completion](../history/shutdown-v02.md).
 

@@ -58,7 +58,7 @@ The [decoder](../../board/src/adc.rs) requires three consecutive matching sample
 
 ## Additional register accesses
 
-The [target adapter](../../board/src/bin/menu.rs) uses aligned volatile words with PRIMASK set throughout. No new GPIO writes, pin mux changes, reset pulses or NVIC setup. The existing GPIO0 display bus remains the only GPIO output. See the RKNanoD TRM [clock registers](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf#page=32) (pp. 32–33, 37, 47), [reference](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf#page=99) and [§§17.3–17.6](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf#page=312).
+The [target adapter](../../board/src/bin/player.rs) uses aligned volatile words with PRIMASK set throughout. No new GPIO writes, pin mux changes, reset pulses or NVIC setup. The existing GPIO0 display bus remains the only GPIO output. See the RKNanoD TRM [clock registers](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf#page=32) (pp. 32–33, 37, 47), [reference](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf#page=99) and [§§17.3–17.6](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf#page=312).
 
 M1+e14 calls M1+a30 before the stock battery routine at +e18. The diagnostic reproduces the following masked setup writes from +a4e–a74. The high half selects the low bits to modify.
 

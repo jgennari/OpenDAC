@@ -13,7 +13,7 @@ stock routines, a firmware dump, a USB device or a loader service.
 
 ## Entry and termination
 
-The [linker script](../../board/hello.ld) reserves a descending 4 KiB stack at
+The [linker script](../../board/player.ld) reserves a descending 4 KiB stack at
 `0x03003000..0x03004000` and up to 16 KiB at `0x03050000` for one RX load
 segment. The stack has no load segment. The linker rejects nonempty data or BSS.
 The first two words give the initial MSP and Thumb Reset pointer. The 1 KiB

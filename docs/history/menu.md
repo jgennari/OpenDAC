@@ -2,7 +2,7 @@
 
 > The legacy and smaller Live menu builds below are historical. For new firmware use the current players. [Active builds](../build-map.md)
 
-The [menu binary](../../board/src/bin/menu.rs) boots into the shared OpenDAC home screen, reads the wheel and [ADC rocker](adc.md#corrected-menu-on-hardware), and serves Live Device over USB HID. It continues polling after the screen goes dark and remains usable over USB if the OLED is absent or fails. The normal board menu is silent and has no storage service or normal shutdown. The first interactive build ran on the same Nano as [hello](hello.md). Recovery after an arbitrary failed boot remains unverified.
+The [menu binary](../../board/src/bin/player.rs) boots into the shared OpenDAC home screen, reads the wheel and [ADC rocker](adc.md#corrected-menu-on-hardware), and serves Live Device over USB HID. It continues polling after the screen goes dark and remains usable over USB if the OLED is absent or fails. The normal board menu is silent and has no storage service or normal shutdown. The first interactive build ran on the same Nano as [hello](hello.md). Recovery after an arbitrary failed boot remains unverified.
 
 See the [automated macOS deployment loop](pinned-deploy.md) for build, restore, Loader return and health checks.
 
@@ -99,7 +99,7 @@ Logical gestures are OpenDAC choices. The side Play assignment and the precise h
 
 ## Timing and display
 
-The binary uses [hello.ld](../../board/hello.ld) and the same masked startup sequence as hello. The image starts at `0x03050000` with a 1 KiB vector table and a separate 4 KiB stack ending at `0x03004000`. A panic enters the fault loop. The legacy menu also enters it on a panel failure.
+The binary uses [hello.ld](../../board/player.ld) and the same masked startup sequence as hello. The image starts at `0x03050000` with a 1 KiB vector table and a separate 4 KiB stack ending at `0x03004000`. A panic enters the fault loop. The legacy menu also enters it on a panel failure.
 
 All register accesses are aligned 32-bit words.
 

@@ -28,7 +28,7 @@ Stock uses IRQ 30 (vector `0x2e`, installed at +1c764, handler +645e). The handl
 
 The [handoff snapshot](audio-hardware.md#usb-handoff-on-hw-100) showed GPIO2.13 and GPIO2.12 as inputs, their output latches low and both pads high. The separate `ack` diagnostic checks these conditions again before doing anything on the bus. With headphones disconnected, its purpose is to find out whether any device already responds at the expected address. It leaves GPIO1.4, GPIO2.2, I²C1, muxes, clocks, reset and playback registers untouched.
 
-The [driver](../../board/src/bin/hello/ack.rs) uses GPIO direction changes to pull low or release. It attempts START, `66` (7-bit address `33`, write direction), one acknowledgement clock and STOP. There is no register selector or payload. On a clock timeout or contention it releases both directions without further signaling. This is an active bus test, with no guarantee that an attached device ignores an address-only transfer. The pad voltages and rise times have not been measured.
+The [driver](../../board/src/bin/player/dac_control.rs) uses GPIO direction changes to pull low or release. It attempts START, `66` (7-bit address `33`, write direction), one acknowledgement clock and STOP. There is no register selector or payload. On a clock timeout or contention it releases both directions without further signaling. This is an active bus test, with no guarantee that an attached device ignores an address-only transfer. The pad voltages and rise times have not been measured.
 
 | Screen | Interpretation |
 |---|---|
@@ -46,7 +46,7 @@ The [driver](../../board/src/bin/hello/ack.rs) uses GPIO direction changes to pu
 
 ## Brief GPIO2.2 test
 
-The separate [wake diagnostic](../../board/src/bin/hello/ack/wake.rs) tests whether the address response changes during the [first stock pin sequence](audio-sequence.md#sequence-in-stock). Only use on the bench with the output jack empty. It actively changes pins with unconfirmed electrical functions. No codec register payload, audio stream or headphone enable command is sent. This does not guarantee analog silence.
+The separate [wake diagnostic](../../board/src/bin/player/dac_control/wake.rs) tests whether the address response changes during the [first stock pin sequence](audio-sequence.md#sequence-in-stock). Only use on the bench with the output jack empty. It actively changes pins with unconfirmed electrical functions. No codec register payload, audio stream or headphone enable command is sent. This does not guarantee analog silence.
 
 1. Check the same bus conditions as the original address probe. Require the GPIO1 clock on, GPIO muxes selected, both control pins inputs with low latches and low sampled levels.
 2. Hold GPIO1.4 low and drive GPIO2.2 low. Check both directions and levels after a nominal 2.13 ms delay. Raise GPIO2.2 and allow a nominal 21.85 ms before checking levels and trying one address cycle. Delays use 256 NOPs per iteration at the nominal 48 MHz plus loop overhead.
@@ -60,7 +60,7 @@ The address statuses above also apply. PIN GUARD means the starting conditions f
 
 ## Three-byte identification
 
-The [ID diagnostic](../../board/src/bin/hello/ack/id.rs) repeats the brief pin test and substitutes three reads for the single address attempt. For each index 0, 1 and 2, send `66 01 00 index 01` then STOP. Start a new transaction with `67`, read one byte and send master NACK followed by STOP. The four bytes after the write address are a 24-bit register pointer and a control byte. No register payload follows. Each START requires idle pads and every transmitted byte must be acknowledged. A failure discards partial results. The physical jack must stay disconnected.
+The [ID diagnostic](../../board/src/bin/player/dac_control/id.rs) repeats the brief pin test and substitutes three reads for the single address attempt. For each index 0, 1 and 2, send `66 01 00 index 01` then STOP. Start a new transaction with `67`, read one byte and send master NACK followed by STOP. The four bytes after the write address are a 24-bit register pointer and a control byte. No register payload follows. Each START requires idle pads and every transmitted byte must be acknowledged. A failure discards partial results. The physical jack must stay disconnected.
 
 The [CS43131 datasheet](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf#page=113), §§4.13 and 7.1, gives a 20-bit identification field. The display shows all three raw bytes and checks `43 13 1x` with the reserved nibble ignored. **Historical offline check, removed in v0.3.0.** The retired Python/Unicorn harness ran the ID diagnostic. This GPIO path does not rely on the stock I²C controller or its interrupt handler.
 
