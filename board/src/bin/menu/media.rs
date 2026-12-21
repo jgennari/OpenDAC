@@ -1309,7 +1309,7 @@ impl Slot {
             .media
             .as_ref()
             .is_some_and(|m| m.native.can_browse(false));
-        echolab_board::decode_core::virtual_wait(if buffered { 750 } else { 120 });
+        echolab_board::decode_core::virtual_wait(if buffered { 400 } else { 60 });
     }
 
     #[cfg(feature = "audio-engine-output-irq")]

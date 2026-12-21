@@ -22,3 +22,10 @@ little-endian stereo frames. Frame `i` has left sample
 `(i * 197 + 761) % 8009 - 4004` and right sample
 `(i * 421 + 1201) % 5011 - 2505`. Encode at the filename's precision and
 rate with `ffmpeg -f sBITSle -ar RATE -ac 2 -i INPUT -c:a flac -compression_level 8 OUTPUT`.
+
+The full-volume restart fixture uses the 98,305-frame, 96 kHz, 24-bit
+stereo FLAC from the v0.2.7 IRQ replay. Regenerate its wire reference with
+
+```sh
+ffmpeg -v error -i restart-96000-24.flac -f s32le restart-96000-24.s32le
+```

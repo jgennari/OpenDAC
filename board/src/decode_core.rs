@@ -287,7 +287,7 @@ impl Worker<'_> {
         match self.shared.input_state.load(Ordering::Acquire) {
             INPUT_REQUEST => {
                 #[cfg(virtual_nano_irq)]
-                virtual_wait(100);
+                virtual_wait(30);
                 return Status::Running;
             }
             INPUT_FAULT => {
@@ -299,7 +299,7 @@ impl Worker<'_> {
         let slot = &self.shared.pcm[self.next_pcm];
         if slot.ready.load(Ordering::Acquire) {
             #[cfg(virtual_nano_irq)]
-            virtual_wait(200);
+            virtual_wait(80);
             return Status::Running;
         }
         // SAFETY: this producer owns a free slot until it publishes it. The

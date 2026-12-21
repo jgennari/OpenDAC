@@ -631,3 +631,111 @@ fn linked_flac_remaining_rate_and_precision_pairs_match_reference() {
         verify_exact_wire(&wire, &expected, &name);
     }
 }
+
+#[test]
+#[ignore = "requires a linked audio-engine-output-irq ELF in NANO_RX and a release build"]
+fn linked_irq_full_volume_restart_matches_ffmpeg() {
+    // FFmpeg decoded the 96 kHz PCM24 FLAC to stereo s32le, preserving the
+    // 24 source bits in the high bits of each 32-bit wire slot.
+    let expected = flac_reference("restart-96000-24");
+    assert_eq!(expected.len(), 98_305 * 2);
+    let mut nano = Nano::load(&player_elf()).unwrap();
+    // Reproduce the witness without OLED refresh traffic.
+    nano.set_oled_acknowledge(false);
+    nano.mount(vec![(
+        "PULSE.flac".into(),
+        reference("restart-96000-24.flac"),
+    )])
+    .unwrap();
+
+    let run = |nano: &mut Nano, instructions| {
+        let wire = run_instructions(nano, instructions);
+        nano.drain_host();
+        wire
+    };
+    for _ in 0..16 {
+        run(&mut nano, 1_000_000);
+    }
+    nano.live_enumerate().unwrap();
+    let mut seq = 1;
+    assert_eq!(nano.live_ntc1(seq, None).unwrap(), (2, 0));
+    let send = |nano: &mut Nano, seq: &mut u16, event| {
+        *seq += 1;
+        assert_eq!(
+            nano.live_command(*seq, Command::Input(event)).unwrap(),
+            Reply::Ack
+        );
+    };
+    let status = |nano: &mut Nano, seq: &mut u16| {
+        *seq += 1;
+        nano.live_ntv1(*seq).unwrap()
+    };
+    for _ in 0..3 {
+        send(&mut nano, &mut seq, Event::Select);
+        run(&mut nano, 600_000);
+    }
+
+    let mut first = Vec::new();
+    send(&mut nano, &mut seq, Event::Play);
+    let mut stop_requested = false;
+    let mut stopped = false;
+    for _ in 0..200 {
+        first.extend(run(&mut nano, 220_000));
+        let report = status(&mut nano, &mut seq);
+        assert_eq!(report[4], 0, "first pass: {report:?}");
+        if !stop_requested && report[0] == 2 && report[2] >= 5760 {
+            send(&mut nano, &mut seq, Event::Back);
+            stop_requested = true;
+        }
+        if stop_requested && report[0] == 4 {
+            let begin = source_begin(&first, &expected);
+            let words = report[2] as usize * 2;
+            assert!(
+                words >= 5760 * 2 && words < expected.len(),
+                "Back must interrupt playback: {report:?}"
+            );
+            for (index, (actual, expected)) in first[begin..begin + words]
+                .iter()
+                .zip(&expected)
+                .enumerate()
+            {
+                assert_eq!(actual, expected, "pre-Back wire slot {index}");
+            }
+            stopped = true;
+            break;
+        }
+    }
+    assert!(stopped, "Back did not retire the first session");
+
+    nano.clear_codec_events();
+    let has_gain = |nano: &Nano, code| {
+        nano.codec_events()
+            .iter()
+            .any(|event| event.register == 0x090002 && event.value == code)
+    };
+    let mut restart = Vec::new();
+    send(&mut nano, &mut seq, Event::Play);
+    let mut full_gain_requested = false;
+    let mut restart_running = false;
+    for _ in 0..240 {
+        restart.extend(run(&mut nano, 220_000));
+        let report = status(&mut nano, &mut seq);
+        assert_eq!(report[4], 0, "restart guest NTV1 {report:?}");
+        restart_running |= report[0] == 2;
+        if !full_gain_requested && report[0] == 2 && has_gain(&nano, 124) {
+            send(&mut nano, &mut seq, Event::Rotate(100));
+            full_gain_requested = true;
+        }
+        if restart_running && report[0] == 4 {
+            assert!(
+                full_gain_requested && has_gain(&nano, 0),
+                "restart did not reach full codec volume"
+            );
+            assert_eq!(&report[1..4], &[96_000, 98_305, 98_305]);
+            assert_eq!(report[6], 0, "restart source underflow");
+            verify_exact_wire(&restart, &expected, "full-volume restart");
+            return;
+        }
+    }
+    panic!("timed out waiting for restart EOF");
+}
