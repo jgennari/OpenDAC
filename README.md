@@ -74,7 +74,7 @@ cargo run --locked -p opendac-sim -- --firmware player.bin --sd "$HOME/Music"
 
 ## Connected Device
 
-Connect a bench Nano running the OpenDAC player firmware with a USB data cable. In the upper-left **Target** menu, choose **Connected Device** to mirror the Nano’s 128 × 32 framebuffer and control it with the panel or keyboard. Choose **Emulator** to return to local mode. The mirror also works with the Nano’s OLED disconnected. In the browser, use a WebHID-capable browser on localhost or HTTPS and grant access in the device chooser. Press Play on an audio tool to start output and Play again or Back to stop. Keep headphones and speakers disconnected from the Nano pending electrical qualification. [Device commands](docs/cleanup-device.md)
+Connect a bench Nano running the OpenDAC player firmware with a USB data cable. In the upper-left **Target** menu, choose **Connected Device** to mirror the Nano’s 128 × 32 framebuffer and control it with the panel or keyboard. Choose **Emulator** to return to local mode. The mirror also works with the Nano’s OLED disconnected. In the browser, use a WebHID-capable browser on localhost or HTTPS and grant access in the device chooser. Press Play on an audio tool to start output and Play again or Back to stop. Keep headphones and speakers disconnected from the Nano pending electrical qualification. [Device commands](docs/simulator/connected-device.md)
 
 Connected Device uses the shared USB test ID `1209:0001` for private bench use. Loader controls and standalone USB commands require the native build. To launch the native app in Connected Device mode, run the following. [pid.codes test PID](https://pid.codes/1209/0001/)
 
@@ -131,11 +131,11 @@ The [shared core](src) draws a frame in 512 bytes and generates 48 kHz PCM witho
 
 Run `./scripts/build-dist.sh` to build every local artifact into the single `target/dist/` directory, and `./scripts/build-dist.sh --verify` for exhaustive firmware, browser and simulator verification. See [AGENTS.md](AGENTS.md) and the [local build output](docs/build-map.md#local-build-output).
 
-Use the [player recipe](docs/cleanup-recipe.md) to build a single target. Run `./scripts/player.sh virtual check` to test Virtual Nano or `./scripts/player.sh hardware build --elf-only` to compile the private hardware image without a saved backup. The [hardware checks](docs/deploy.md) use local fixtures. Keep hardware images and replay receipts private. See the [documentation index](docs/README.md) for the board map, audio path and earlier bench results.
+Use the [player recipe](docs/development/player-recipe.md) to build a single target. Run `./scripts/player.sh virtual check` to test Virtual Nano or `./scripts/player.sh hardware build --elf-only` to compile the private hardware image without a saved backup. The [hardware checks](docs/deploy.md) use local fixtures. Keep hardware images and replay receipts private. See the [documentation index](docs/README.md) for the board map, audio path and earlier bench results.
 
 The GitHub Actions checks use Rust 1.96.0 and are configured to retain successful desktop packages with SHA-256 checksums and a static web artifact for 14 days. A stable version tag publishes tested desktop emulators and a Virtual Nano player archive to GitHub Releases. The latest tagged release also updates OpenDAC.io through Cloudflare with the same firmware. [Release workflow guide](docs/releases.md) · [Actions checks](https://github.com/jgennari/OpenDAC/actions/workflows/check.yml) · [GitHub Releases](https://github.com/jgennari/OpenDAC/releases)
 
-See the [OpenDAC build identity](docs/cleanup-identity.md) for Cargo package names and saved firmware compatibility.
+See the [OpenDAC build identity](docs/development/build-identity.md) for Cargo package names and saved firmware compatibility.
 
 Run `./scripts/readme.sh player.bin` to regenerate the emulator captures without opening a window.
 

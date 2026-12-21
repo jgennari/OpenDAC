@@ -1,7 +1,7 @@
 # Player firmware naming
 
 Build the Cortex-M3 player from the repository root with
-[`scripts/player.sh`](../scripts/player.sh). Use `virtual build` for the
+[`scripts/player.sh`](../../scripts/player.sh). Use `virtual build` for the
 152 KiB Virtual Nano image and `hardware build --elf-only` for the 192 KiB
 physical player. The linked executable is named `player` in each recipe's
 `thumbv7m-none-eabi/release/` directory. The Cargo feature `player` builds the
@@ -18,7 +18,7 @@ Run the hardware check after packaging with
 Packaging requires the local stock backup and writes `opendac-hardware.elf`
 and `opendac-hardware.candidate`. Keep those files and the
 `opendac-hardware.replay.json` receipt private. See the
-[offline recipe](cleanup-recipe.md) and [Loader verifier](cleanup-loader.md).
+[offline recipe](../development/player-recipe.md) and [Loader verifier](../cleanup-loader.md).
 
 New ELFs emit `PLAYER_*` linker markers. Offline readers still verify saved
 ELFs with the original names and reject mixed marker families. The desktop

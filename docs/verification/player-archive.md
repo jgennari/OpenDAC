@@ -19,4 +19,4 @@ The desktop CI matrix runs this command on Linux, macOS, and Windows. Packaging
 tests cover successful extraction and site staging, plus rejection of invalid
 checksums, ZIP structure, member names, sizes, and manifest values. Older
 archive names are retired for staging. The historical v0.1.1 audio baseline
-still uses its pinned archive via the [audio baseline procedure](history/audio-baseline.md).
+still uses its pinned archive via the [audio baseline procedure](../history/audio-baseline.md).

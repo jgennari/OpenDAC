@@ -1,6 +1,6 @@
 # Repository cleanup guard
 
-Run [`./scripts/check-cleanup.sh`](../scripts/check-cleanup.sh) for an offline check of the working copies of Git-tracked files. The [host suite](../scripts/check.sh) and [CI formatting job](../.github/workflows/check.yml) run it before Rust checks. Stage new files with Git to include them in a local scan.
+Run [`./scripts/check-cleanup.sh`](../../scripts/check-cleanup.sh) for an offline check of the working copies of Git-tracked files. The [host suite](../../scripts/check.sh) and [CI formatting job](../../.github/workflows/check.yml) run it before Rust checks. Stage new files with Git to include them in a local scan.
 
 The guard reports the path, line and rule for recognized Python scripts, interpreter calls, setup steps and dependency files, as well as retired profile, binary, build and package names. It checks active source, scripts and configuration. Historical documentation, fixture directories and vendored code are outside the scan. USB product labels, menu UI text and codec bitrates can appear in active sources.
 

@@ -15,7 +15,7 @@ route rejection, Back and same-boot restart through EOF, bit-exact 96 kHz wire
 PCM against the checked-in FFmpeg reference, a failed unmute readback, and a
 stuck audible DMA transfer. The tests inspect guest timing and fault reports,
 modeled codec writes, shutdown silence, stack guards, and transport ownership.
-The simulator uses its own scheduler and peripheral models. IRQ FIFO margin
+The [rollover checks](rollover.md) also exercise foreground stalls, DMA service and FIFO timing. IRQ FIFO margin
 and rearm time come from the guest's NTV1 report. Their values need not match
 the retired Unicorn model's separate request-to-acceptance timing trace.
 These are digital simulation results. The private bench-gain variant and
@@ -42,7 +42,7 @@ Virtual Nano ELF were rejected before receipt creation. The SD model applies
 the controller's clock/reset-unit soft reset so a canceled read cannot leave
 a pending FIFO in the model after guest retirement.
 
-Run `cargo test --offline --locked -p echolab-xtask replay::tests` to exercise
+Run `cargo test --offline --locked -p opendac-xtask replay::tests` to exercise
 receipt publication and reuse with synthetic files. The Unix tests cover
 input changes, failed or malformed verification records, artifact tampering,
 unsafe paths, and existing destinations. The libtest regression checks that

@@ -7,14 +7,14 @@
 Track the [migration and verification evidence](docs/cleanup.md). Preserve playback behavior, recovery inputs and the boundary between public and private artifacts.
 
 - [x] Record [baseline builds and regression results](docs/cleanup.md#comparison-with-a90bdd8).
-- [x] Verify [release archives](docs/cleanup-archive.md) in Rust.
-- [x] Rename [connected device controls](docs/cleanup-device.md) and organize [research](docs/cleanup-research.md) and [documentation](docs/README.md).
+- [x] Verify [release archives](docs/verification/player-archive.md) in Rust.
+- [x] Rename [connected device controls](docs/simulator/connected-device.md) and organize [research](docs/development/driver-audit.md) and [documentation](docs/README.md).
 - [x] Share the Thumb interpreter with [offline Loader verification](docs/cleanup-loader.md).
-- [x] Unify [player builds](docs/cleanup-recipe.md) in Rust.
-- [ ] Replace private playback replays with Rust. Remove the Python dependency.
-- [x] Centralize [player memory limits](docs/cleanup-layout.md) and preserve compatibility with saved images.
-- [x] Rename [firmware interfaces](docs/cleanup-firmware.md) and retire obsolete build profiles.
-- [ ] Finish OpenDAC naming and guard against regressions.
+- [x] Unify [player builds](docs/development/player-recipe.md) in Rust.
+- [x] Replace [private playback verification](docs/verification/hardware-replay.md) with Rust and remove the Python dependency.
+- [x] Centralize [player memory limits](docs/firmware/player-layout.md) and preserve compatibility with saved images.
+- [x] Rename [firmware interfaces](docs/firmware/player-build.md) and retire obsolete build profiles.
+- [x] Migrate [OpenDAC build names](docs/development/build-identity.md) and add a [regression check](docs/development/cleanup-guard.md).
 - [ ] Verify host, firmware, desktop and browser behavior on the integrated commit.
 
 ## Next hardware check

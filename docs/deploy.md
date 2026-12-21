@@ -16,7 +16,7 @@ mkdir -p target/bench-qualification
   --receipt target/bench-qualification/opendac-hardware.replay.json
 ```
 
-The [Loader verifier](cleanup-loader.md) checks the installed reference and replays the saved NandBoot2 fixtures to Reset. It reads private `ref/` and `usb/` inputs below the current checkout's `target/` by default. Set `BENCH_DATA_DIR` to use another local directory with that structure. The [firmware replay verifier](cleanup-replay.md) runs four linked checks on the standard codec IRQ route 2 build and writes a private receipt after they pass. Keep the receipt with its matching ELF and bundle manifest. Receipt creation and reuse use Unix file permissions.
+The [Loader verifier](cleanup-loader.md) checks the installed reference and replays the saved NandBoot2 fixtures to Reset. It reads private `ref/` and `usb/` inputs below the current checkout's `target/` by default. Set `BENCH_DATA_DIR` to use another local directory with that structure. The [firmware replay verifier](verification/hardware-replay.md) runs four linked checks on the standard codec IRQ route 2 build and writes a private receipt after they pass. Keep the receipt with its matching ELF and bundle manifest. Receipt creation and reuse use Unix file permissions.
 
 Exit 77 means prerequisites were unavailable. A rejected input or failed replay exits with an error. The checks run offline using saved inputs and simulated devices. Physical Loader entry and return, playback and measured analog output require separate evidence.
 

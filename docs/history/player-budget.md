@@ -8,7 +8,7 @@ scratch window even before accounting for the rest of the firmware.
 
 ## Linked live-player memory qualification
 
-The historical measurements below use the v0.3.0 Virtual Nano player. Follow the [current player recipe](../cleanup-recipe.md) to build and check a new image.
+The historical measurements below use the v0.3.0 Virtual Nano player. Follow the [current player recipe](../development/player-recipe.md) to build and check a new image.
 
 The [checker](../../xtask/src/memory.rs) reads the unstripped ELF.
 It verifies the Cortex-M3 loader contract, disjoint allocated sections,
@@ -245,4 +245,4 @@ build.
 
 ## Historical fixture generation
 
-**Removed in v0.3.0.** The Python fixture generator that made the Phase 5 budget WAV/FLAC/MP3 files is no longer in the tree. The size tables and measurements above remain as historical evidence. The [historical benchmark source](https://github.com/jgennari/OpenDAC/blob/6115dc2a2f8d97db8aa4e430ebb67b31b5df0479/board/examples/phase5_budget.rs) retains the standalone Symphonia comparison. The [current board WAV benchmark](../cleanup-research.md#host-checks) takes a local fixture. See the [build map](../build-map.md) for active firmware artifacts.
+**Removed in v0.3.0.** The Python fixture generator that made the Phase 5 budget WAV/FLAC/MP3 files is no longer in the tree. The size tables and measurements above remain as historical evidence. The [historical benchmark source](https://github.com/jgennari/OpenDAC/blob/6115dc2a2f8d97db8aa4e430ebb67b31b5df0479/board/examples/phase5_budget.rs) retains the standalone Symphonia comparison. The [current board WAV benchmark](../development/driver-audit.md#host-checks) takes a local fixture. See the [build map](../build-map.md) for active firmware artifacts.

@@ -14,7 +14,7 @@ Set `OPENDAC_REFRESH_SIM=0` to skip rebuilding the desktop simulator after a
 successful Virtual Nano check. Set `OPENDAC_FIRMWARE_DIR` to override the
 retained firmware directory. The player recipe sets `OPENDAC_VIRTUAL_NANO_IRQ`
 for the virtual linker layout. Linked simulator tests still accept `NANO_RX`
-for an explicit firmware input. See the [player recipes](cleanup-recipe.md).
+for an explicit firmware input. See the [player recipes](../development/player-recipe.md).
 
 New slots use the `OpenDAC virtual` and `OpenDAC hardware` labels. The slot
 tools accept the corresponding saved EchoLab labels and the earlier profile

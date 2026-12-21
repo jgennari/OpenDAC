@@ -1,6 +1,6 @@
 # Offline player recipe
 
-Run [`scripts/player.sh`](../scripts/player.sh) from the repository root. The wrapper runs
+Run [`scripts/player.sh`](../../scripts/player.sh) from the repository root. The wrapper runs
 the Rust recipe with Cargo offline and locked. Build prerequisites are the Rust
 `thumbv7m-none-eabi` target and a C++ cross-compiler with a compatible archiver
 for MP3.
@@ -28,7 +28,7 @@ in `package-output-irq/`. CI uses `build --elf-only`, which requires only the
 compiler inputs. Add `--bench-gain` to `build`, `check` or `bench-check` to use
 the separate gain build and `package-bench-gain/` pair. `check` reads the saved
 pair and `bench-check` adds the pinned offline Loader replay for that ELF.
-See [bench deployment](deploy.md#optional-offline-hardware-qualification) for
+See [bench deployment](../deploy.md#optional-offline-hardware-qualification) for
 the local replay prerequisites. These checks cover linked layout, candidate
 identity and modeled behavior. Physical playback and analog measurements
 require separate qualification.
