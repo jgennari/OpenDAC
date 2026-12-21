@@ -7,12 +7,16 @@ import { cpus, tmpdir } from 'node:os';
 import { basename, extname, join, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { audioFixtures, installCapture, verifyAudio } from './nano-smoke-audio.mjs';
+import { audioFixtures, installCapture, verifyAudio, verifyLiveTone } from './nano-smoke-audio.mjs';
 
 const [build, playwright, executablePath, ...args] = process.argv.slice(2);
 const release = args[0] === '--release' ? args[1] : null;
 const images = release ? [resolve(build, 'firmware/player.bin')] : args;
 const rollback = process.env.NANO_SMOKE_ROLLBACK;
+const [major, minor, patch] = release?.slice(1).split('.').map(Number) ?? [];
+// Local distribution builds use v0.0.0. Imported files have no reliable version label.
+const checkLiveTools = release === 'v0.0.0' || major > 0 || minor > 3
+    || (minor === 3 && patch >= 2) || process.env.NANO_SMOKE_LIVE_TOOLS === '1';
 const timeout = 35_000;
 const mount = '/opendac/';
 const captureModule = '__nano-smoke-capture.js';
@@ -307,6 +311,11 @@ async function smoke(page, url, errors, fixtures) {
         const fileHash = createHash('sha256').update(await readFile(image)).digest('hex');
         traces.add(home + rotated + selected);
         console.log(`PASS: ${image} (SHA-256 ${fileHash}) booted and navigated. OLED home ${describe(home)}, wheel ${describe(rotated)}, select ${describe(selected)}`);
+        if (index === 0 && checkLiveTools) {
+            await select();
+            await stableOled('Tools list', (frame) => frame === selected);
+            await verifyLiveTone(page, { waitFor, stableOled, select, tools: selected });
+        }
         const restart = page.locator('#firmware-restart');
         if (await restart.isEnabled()) {
             await restart.click();

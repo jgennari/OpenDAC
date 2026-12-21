@@ -275,6 +275,72 @@ async function quietAfter(page, waitFor, mark, label) {
     return muteMs;
 }
 
+export async function verifyLiveTone(page, { waitFor, stableOled, select, tools }) {
+    // Reuse the destination worklet. Match a sustained tail of rendered audio so
+    // initial codec fades and previously queued PCM can drain before each check.
+    async function waitForAudio(label, mark, hz) {
+        let observed = 'waiting for captured samples';
+        try {
+            await waitFor(label, async () => {
+                const capture = await snapshot(page);
+                assert.deepEqual(capture.errors, []);
+                const rows = sampleAfter(capture, mark);
+                const last = rows.at(-1);
+                if (!last) return false;
+                const end = last[8] + last[1];
+                const tail = rows.filter((row) => row[8] >= end - capture.rate / 4);
+                const frames = tail.reduce((total, row) => total + row[1], 0);
+                if (frames < capture.rate / 5 || frames !== end - tail[0][8]) return false;
+                if (hz === 0) {
+                    const peak = Math.max(...tail.map((row) => Math.max(row[2], row[4])));
+                    observed = `peak ${peak}`;
+                    return peak <= silence;
+                }
+                const pitch = [3, 5].map((column) =>
+                    tail.reduce((total, row) => total + row[column], 0) * capture.rate / frames);
+                observed = `pitch ${pitch.map((value) => value.toFixed(1)).join(' / ')} Hz`;
+                return pitch.every((value) => Math.abs(value - hz) <= 12)
+                    && tail.every((row) => row[2] > audible && row[4] > audible);
+            });
+        } catch (error) {
+            throw new Error(`${error.message}. Web Audio: ${observed}.`, { cause: error });
+        }
+        console.log(`PASS: ${label} (${observed})`);
+    }
+
+    async function press(key) {
+        const before = await snapshot(page);
+        await page.keyboard.press(key);
+        const mark = (await snapshot(page)).inputs[key];
+        assert.ok(mark?.wall >= before.wall, `Live Sine Tone did not receive trusted ${key}`);
+        return mark;
+    }
+
+    await select();
+    const idle = await stableOled('Sine Tone setup', (frame) => frame !== tools);
+    const start = await press('Space');
+    const playing = await stableOled('Live Sine Tone editor', (frame) => frame !== idle);
+    await waitForAudio('Live Sine Tone at 440 Hz', start, 440);
+
+    await select();
+    const coarse = await stableOled('Live Sine Tone 100 Hz step', (frame) => frame !== playing);
+    const retune = await press('ArrowDown');
+    const tuned = await stableOled('Retuned Sine Tone', (frame) => frame !== coarse);
+    await waitForAudio('Live Sine Tone retuned to 540 Hz', retune, 540);
+
+    const pause = await press('Space');
+    const paused = await stableOled('Paused Sine Tone', (frame) => frame !== tuned);
+    await waitForAudio('Live Sine Tone paused', pause, 0);
+
+    const resume = await press('Space');
+    const resumed = await stableOled('Resumed Sine Tone', (frame) => frame !== paused);
+    await waitForAudio('Live Sine Tone resumed at 540 Hz', resume, 540);
+
+    const stop = await press('Escape');
+    await stableOled('Sine Tone editor closed', (frame) => frame !== resumed);
+    await waitForAudio('Live Sine Tone stopped', stop, 0);
+}
+
 export async function verifyAudio(page, fixtures, { home, waitFor, stableOled, readOled, select }) {
     const canvas = page.locator('#opendac');
     const restart = page.locator('#firmware-restart');

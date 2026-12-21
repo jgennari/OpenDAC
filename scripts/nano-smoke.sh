@@ -11,6 +11,7 @@ Release mode uses the site's staged firmware assets and needs no local ELF build
 Requires Node.js, flac and the Playwright cache initialized by scripts/web-smoke.sh.
 Set WEB_SMOKE_CHROME to use a specific Chrome/Chromium executable.
 Set NANO_SMOKE_ROLLBACK to a prior release image to verify rollback and restoration.
+Set NANO_SMOKE_LIVE_TOOLS=1 to check Live Signal Tools on the first explicitly imported image.
 USAGE
 }
 
@@ -27,6 +28,7 @@ fi
 if [ "$#" -eq 0 ]; then
     image=$(CARGO_TARGET_DIR= "$scripts/player.sh" virtual path)
     set -- "$image"
+    export NANO_SMOKE_LIVE_TOOLS=1
 fi
 if [ "${1:-}" = --release ]; then
     if [ "$#" -ne 2 ] || [ -z "$2" ]; then

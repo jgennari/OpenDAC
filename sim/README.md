@@ -44,7 +44,7 @@ Run `./scripts/player.sh virtual build` to link the ELF, then `./scripts/player.
 
 ## Controls
 
-For a tone, open **Tools → Sine Tone** from Home. Set the system output volume low. Press Next for 1 kHz, then press **Space** to start the continuous tone. Turn the wheel to retune it and press **Space** again to stop.
+For a tone in player firmware v0.3.2 or later, open **Tools → Sine Tone** from Home. Set the system output volume low. Press Next for 1 kHz, then press **Space** to start the tone. Turn the wheel to retune it, press **Space** to pause or resume, and press **Esc** to stop.
 
 The player starts with the wheel on the left and buttons above. Press **R** to switch to the wheel on the right and buttons below. From left to right, the buttons are Play/Pause, Previous and Next with the wheel on the left, or Previous, Next and Play/Pause with the wheel on the right. The OLED stays upright. Rotation preserves playback, selection and sleep state. Drag down to advance and up to go back through a list in either orientation.
 
@@ -54,11 +54,11 @@ The player starts with the wheel on the left and buttons above. Press **R** to s
 | Select | Click the wheel | Return |
 | Back | Hold the wheel for 550 ms | Hold Return, press Esc or press Backspace |
 | Previous / next | Left / right end of the rocker | `[` / `]` |
-| Play / Pause or Stop | Short button near the wheel | Space |
+| Play / Pause | Short button near the wheel | Space |
 
 ## Bench Test
 
-Open **Tools → Bench Test**, then press **Space** or Play. The test stops automatically after 30 seconds. Press Play again to stop early.
+Open **Tools → Bench Test**, then press **Space** or Play. The test stops automatically after 30 seconds of playback. In player firmware v0.3.2 and later, Play pauses or resumes the sequence and Back stops it early.
 
 | Elapsed time | Signal |
 |---|---|
@@ -133,6 +133,8 @@ cargo run --locked --release -p opendac-sim -- --firmware player.bin --sd "$HOME
 
 ## Tools
 
+Starting with v0.3.2 player firmware, Play opens the live editor for the selected signal. Turn the wheel to adjust the signal and use Previous / Next for volume within the limit in Settings. Play pauses or resumes and Back stops. Sine Tone, Note to Hz, Waveform and Stereo Check sustain until stopped. Noise plays for two seconds, Sweep for ten seconds and Bench Test for 30 seconds. Older imported players use their own controls.
+
 - **Sine Tone** starts with 1 Hz steps. Click to switch between 1 Hz and 100 Hz. The range is 20 Hz to 20 kHz.
 - **Note to Hz** previews equal-tempered pitches from A0 to C8, rounded to whole Hz. Click to apply a note. The header shows the active frequency used for playback.
 - **Waveform** lets you turn through square, triangle, saw and sine. Click to tune with the same frequency and step controls as Sine Tone. Back returns to shape selection.
@@ -141,7 +143,7 @@ cargo run --locked --release -p opendac-sim -- --firmware player.bin --sd "$HOME
 - **Stereo Check** offers left only, right only, both in phase and right inverted. All use a 1 kHz sine.
 - **[Bench Test](#bench-test)** runs the 30-second sequence and keeps the display awake during playback.
 
-On Home and in Tools, the wheel and rocker move through the list. The tall dot marks the current selection. On Noise, Sweep and Stereo Check, turn or use Previous / Next to choose a signal. Click or go Back to return to Tools with that tool highlighted. On Sine Tone, Note to Hz and Waveform, Previous / Next changes the shared frequency preset.
+On Home and in Tools, the wheel and rocker move through the list. The tall dot marks the current selection. Before playback, turn or use Previous / Next on Noise, Sweep and Stereo Check to choose a signal. Click or go Back to return to Tools with that tool highlighted. Before playback, Previous / Next changes the shared frequency preset on Sine Tone, Note to Hz and Waveform.
 
 ## Settings
 
