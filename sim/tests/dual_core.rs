@@ -411,6 +411,7 @@ fn linked_irq_pause_back_and_same_boot_restart() {
     let track_frame = *nano.frame();
     nano.input(Event::Play);
 
+    // Allow 500 ms of simulated time for cold start, including arena proof.
     // Wait for source PCM, then pause with Play and confirm TX holds silence.
     let mut wire = Vec::new();
     let mut started = false;
@@ -424,7 +425,12 @@ fn linked_irq_pause_back_and_same_boot_restart() {
             break;
         }
     }
-    assert!(started, "high-rate playback never started");
+    assert!(
+        started,
+        "high-rate playback never started, {} wire words, native status {:?}",
+        wire.len(),
+        nano.device_ntv1(99)
+    );
     nano.input(Event::Play); // Pause.
     for _ in 0..8 {
         let chunk = run_instructions(&mut nano, 100_000);
@@ -471,7 +477,12 @@ fn linked_irq_pause_back_and_same_boot_restart() {
             break;
         }
     }
-    assert!(started);
+    assert!(
+        started,
+        "high-rate warm restart never started, {} wire words, native status {:?}",
+        back_wire.len(),
+        nano.device_ntv1(99)
+    );
     let back_start = nano.cycles();
     nano.input(Event::Back);
     // The wheel hold becomes Back at 550 ms. Allow the 575 ms simulated

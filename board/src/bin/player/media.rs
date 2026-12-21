@@ -1027,7 +1027,15 @@ impl FlacArena {
         if self.words == WORDS {
             return Ok(true);
         }
-        let batch = if cfg!(virtual_nano_irq) { 1024 } else { 128 };
+        // Amortize foreground dispatch during the first play while keeping
+        // each physical slice short enough to return promptly to USB polling.
+        let batch = if cfg!(virtual_nano_irq) {
+            1024
+        } else if cfg!(feature = "audio-engine-output-irq") {
+            512
+        } else {
+            128
+        };
         let end = (self.words + batch).min(WORDS);
         for i in self.words..end {
             let pattern = 0x6c61_4300 ^ i as u32;
