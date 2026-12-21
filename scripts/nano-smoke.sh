@@ -25,7 +25,8 @@ if [ "$#" -gt 0 ]; then
     shift
 fi
 if [ "$#" -eq 0 ]; then
-    set -- "$root/target/live-player-verify/thumbv7m-none-eabi/release/menu"
+    image=$(CARGO_TARGET_DIR= "$scripts/player.sh" virtual path)
+    set -- "$image"
 fi
 if [ "${1:-}" = --release ]; then
     if [ "$#" -ne 2 ] || [ -z "$2" ]; then

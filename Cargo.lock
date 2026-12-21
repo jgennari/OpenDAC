@@ -384,6 +384,7 @@ version = "0.1.0"
 dependencies = [
  "cpal",
  "echolab",
+ "echolab-xtask",
  "fontdue",
  "hidapi",
  "js-sys",

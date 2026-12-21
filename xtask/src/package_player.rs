@@ -198,8 +198,7 @@ pub fn cli(args: &[String]) -> i32 {
         return 2;
     }
     let root = root_dir();
-    let elf = elf
-        .unwrap_or_else(|| root.join("target/live-player-verify/thumbv7m-none-eabi/release/menu"));
+    let elf = elf.unwrap_or_else(|| crate::player::Target::Virtual.default_elf(&root));
     let dist = dist.unwrap_or_else(|| root.join("target/dist"));
     if let Err(error) = package(&version, &elf, &dist, &root) {
         eprintln!("Player packaging failed: {error}");

@@ -5,6 +5,7 @@ fn usage() -> &'static str {
 \n\
 commands:\n\
   nano <pack|unpack|verify|reference> ...\n\
+  player <virtual|hardware> ...\n\
   verify-memory <elf> [--profile PROFILE]\n\
   live-package <elf> [--profile menu192-native] [--output-dir PATH]\n\
   package-player <version> [--elf PATH] [--dist PATH]\n\
@@ -32,6 +33,7 @@ fn main() {
     };
     let rest = &args[1..];
     let code = match command {
+        "player" => echolab_xtask::player::cli(rest),
         "nano" => echolab_xtask::nano::cli(rest),
         "verify-memory" => echolab_xtask::memory::cli(rest),
         "live-package" => echolab_xtask::live_package::cli(rest),

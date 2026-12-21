@@ -15,6 +15,7 @@ pub mod nano;
 pub mod notices;
 pub mod package_player;
 pub mod package_simulator;
+pub mod player;
 pub mod power_bench;
 pub mod prepare_nano_flac;
 pub mod recovery;

@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")/.."
 cargo build --locked --release -p echolab-sim
 sim="${CARGO_TARGET_DIR:-target}/release/echolab-sim"
-image=${1:-target/live-player-verify/thumbv7m-none-eabi/release/menu}
+image=${1:-$(CARGO_TARGET_DIR= ./scripts/player.sh virtual path)}
 mkdir -p docs/simulator/screens
 "$sim" --snapshot "$image" docs/simulator/emulator.png 1 select 4 select 1
 "$sim" --oled "$image" docs/simulator/screens/home.png

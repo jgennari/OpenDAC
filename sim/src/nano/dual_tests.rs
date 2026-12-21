@@ -613,14 +613,12 @@ fn i2s_clock_registers_derive_native_word_cadence() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-#[ignore = "requires a linked audio-engine-output-irq ELF in NANO_RX and a release build"]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_core_b_serves_requests_and_publishes_pcm() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap();
-    let path = std::env::var_os("NANO_RX")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| root.join("target/live-player-verify/thumbv7m-none-eabi/release/menu"));
+    let path = echolab_xtask::player::test_image();
     let elf =
         std::fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
     let file = std::fs::read(root.join("board/tests/fixtures/pulse.flac")).unwrap();

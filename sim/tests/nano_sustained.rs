@@ -82,10 +82,9 @@ fn encode(pcm: &[[i16; 2]]) -> Vec<u8> {
 }
 
 #[test]
-#[ignore = "requires flac, NANO_RX and a release build"]
+#[ignore = "requires flac, a linked player and a release build"]
 fn sustained_flac() {
-    let rx = std::fs::read(std::env::var_os("NANO_RX").expect("set NANO_RX to a player binary"))
-        .unwrap();
+    let rx = std::fs::read(echolab_xtask::player::test_image()).unwrap();
     let mut nano = Nano::load(&rx).unwrap();
     let src = source();
     let file = encode(&src);
@@ -163,19 +162,19 @@ fn sustained_flac() {
 /// Use local recordings without committing audio. Check the linked firmware
 /// from a cold boot for each rate, including the SD read and prefill path.
 #[test]
-#[ignore = "requires NANO_RX and 24-bit stereo 88200.flac and 96000.flac under NANO_HIRES"]
+#[ignore = "requires a linked player and 24-bit stereo 88200.flac and 96000.flac under NANO_HIRES"]
 fn local_high_rate_playback() {
     check_local_flac("NANO_HIRES", false);
 }
 
 #[test]
-#[ignore = "requires NANO_RX and copies made by `echolab-xtask prepare-nano-flac` in NANO_COPIES"]
+#[ignore = "requires a linked player and copies made by `echolab-xtask prepare-nano-flac` in NANO_COPIES"]
 fn local_prepared_playback() {
     check_local_flac("NANO_COPIES", true);
 }
 
 fn check_local_flac(folder: &str, prepared: bool) {
-    let image = std::fs::read(std::env::var_os("NANO_RX").expect("set NANO_RX")).unwrap();
+    let image = std::fs::read(echolab_xtask::player::test_image()).unwrap();
     let dir = std::path::PathBuf::from(std::env::var_os(folder).expect("set recording directory"));
     let mut failures = vec![];
     for rate in [88200, 96000] {

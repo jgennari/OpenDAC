@@ -34,11 +34,7 @@ fn root() -> PathBuf {
 }
 
 fn player_elf() -> Vec<u8> {
-    let path = std::env::var_os("NANO_RX")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            root().join("target/live-player-verify/thumbv7m-none-eabi/release/menu")
-        });
+    let path = echolab_xtask::player::test_image();
     std::fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
 }
 
@@ -287,7 +283,7 @@ fn wav_fixture(frames: usize) -> (Vec<u8>, Vec<u32>) {
 }
 
 #[test]
-#[ignore = "requires a linked audio-engine-output-irq ELF in NANO_RX and a release build"]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_direct_flac_pulse_48k_matches_reference() {
     let elf = player_elf();
     let mut nano = boot_and_select_track(
@@ -314,7 +310,7 @@ fn linked_direct_flac_pulse_48k_matches_reference() {
 }
 
 #[test]
-#[ignore = "requires a linked audio-engine-output-irq ELF in NANO_RX and a release build"]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_direct_flac24_44k1_matches_reference() {
     let elf = player_elf();
     let mut nano = boot_and_select_track(
@@ -345,7 +341,7 @@ fn linked_direct_flac24_44k1_matches_reference() {
 }
 
 #[test]
-#[ignore = "requires a linked audio-engine-output-irq ELF in NANO_RX and a release build"]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_direct_mp3_44k1_matches_reference() {
     let elf = player_elf();
     let mut nano = boot_and_select_track(
@@ -363,7 +359,7 @@ fn linked_direct_mp3_44k1_matches_reference() {
 }
 
 #[test]
-#[ignore = "requires a linked audio-engine-output-irq ELF in NANO_RX and a release build"]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_wav_48k_matches_synthesized_pcm() {
     let elf = player_elf();
     let (wav, expected) = wav_fixture(9_617);
@@ -382,7 +378,7 @@ fn linked_wav_48k_matches_synthesized_pcm() {
 }
 
 #[test]
-#[ignore = "requires a linked audio-engine-output-irq ELF in NANO_RX and a release build"]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_irq_high_rate_flac_96k_and_88k2_match_reference() {
     let elf = player_elf();
     let expected = high_expected();
@@ -404,7 +400,7 @@ fn linked_irq_high_rate_flac_96k_and_88k2_match_reference() {
 }
 
 #[test]
-#[ignore = "requires a linked audio-engine-output-irq ELF in NANO_RX and a release build"]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_irq_pause_back_and_same_boot_restart() {
     let elf = player_elf();
     let expected = high_expected();
@@ -545,7 +541,7 @@ fn linked_irq_pause_back_and_same_boot_restart() {
 // delay/padding to 132300 frames and runs the digital-only default at unity
 // gain. Keep the exact TX checksums alongside the full independent PCM comparison.
 #[test]
-#[ignore = "requires a linked audio-engine-output-irq ELF in NANO_RX and a release build"]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_direct_mp3_crc_fixtures_match_trimmed_reference() {
     let elf = player_elf();
     for (name, checksum) in [("mp3-crc-128", 0x3043_116f), ("mp3-crc-192", 0x97ca_0e38)] {
@@ -588,7 +584,7 @@ macro_rules! linked_mp3_rates {
     ($($name:ident: $rate:literal, $channels:literal;)*) => {
         $(
             #[test]
-            #[ignore = "requires a linked audio-engine-output-irq ELF in NANO_RX and a release build"]
+            #[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
             fn $name() {
                 verify_linked_mp3_rate($rate, $channels);
             }
@@ -608,7 +604,7 @@ linked_mp3_rates! {
 }
 
 #[test]
-#[ignore = "requires a linked audio-engine-output-irq ELF in NANO_RX and a release build"]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_flac_remaining_rate_and_precision_pairs_match_reference() {
     let elf = player_elf();
     let frames = 4097;
@@ -633,7 +629,7 @@ fn linked_flac_remaining_rate_and_precision_pairs_match_reference() {
 }
 
 #[test]
-#[ignore = "requires a linked audio-engine-output-irq ELF in NANO_RX and a release build"]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_irq_full_volume_restart_matches_ffmpeg() {
     // FFmpeg decoded the 96 kHz PCM24 FLAC to stereo s32le, preserving the
     // 24 source bits in the high bits of each 32-bit wire slot.

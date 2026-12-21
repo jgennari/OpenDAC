@@ -2,21 +2,9 @@
 use echolab::device_protocol::{Command, FLAG_AUDIO_AVAILABLE, FLAG_OLED_HEALTHY, Reply, Report};
 use echolab::ui::Event;
 use echolab_sim::nano::Nano;
-use std::path::{Path, PathBuf};
-
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .into()
-}
 
 fn player_elf() -> Vec<u8> {
-    let path = std::env::var_os("NANO_RX")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            root().join("target/live-player-verify/thumbv7m-none-eabi/release/menu")
-        });
+    let path = echolab_xtask::player::test_image();
     std::fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
 }
 
@@ -99,7 +87,7 @@ fn expected_proof(elf: &[u8]) -> (u32, u32, u32) {
 }
 
 #[test]
-#[ignore = "requires a linked audio-engine-output-irq ELF in NANO_RX and a release build"]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_boot_proof_and_device_request_guards() {
     let elf = player_elf();
     let (digest, leaf, ram) = expected_proof(&elf);
@@ -137,7 +125,7 @@ fn linked_boot_proof_and_device_request_guards() {
 }
 
 #[test]
-#[ignore = "requires a linked audio-engine-output-irq ELF in NANO_RX and a release build"]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_damaged_oled_boot_rejects_audio_and_keeps_controls() {
     let elf = player_elf();
     let (offset, size) = load_segment(&elf);
@@ -253,7 +241,7 @@ fn await_silence(nano: &mut Nano, context: &str) {
 }
 
 #[test]
-#[ignore = "requires a linked audio-engine-output-irq ELF in NANO_RX and a release build"]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_tools_timed_stop_restart_and_fault_lockout() {
     let elf = player_elf();
     let mut nano = boot(&elf);

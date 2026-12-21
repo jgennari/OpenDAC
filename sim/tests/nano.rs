@@ -1,7 +1,6 @@
 //! Offline end-to-end check with the linked player. Never opens HID or an audio device.
 use echolab::ui::Event;
 use echolab_sim::nano::Nano;
-use std::path::Path;
 
 fn fingerprint(nano: &Nano) -> u32 {
     nano.frame().iter().fold(0x811c9dc5_u32, |h, &byte| {
@@ -17,18 +16,15 @@ fn advance(nano: &mut Nano, millions: u32) -> u32 {
     fingerprint(nano)
 }
 
-fn player_image(root: &Path) -> Vec<u8> {
-    let path = std::env::var_os("NANO_RX")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| root.join("target/live-player-verify/thumbv7m-none-eabi/release/menu"));
+fn player_image() -> Vec<u8> {
+    let path = echolab_xtask::player::test_image();
     std::fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
 }
 
 #[test]
-#[ignore = "requires scripts/live-size.sh --player and a release build for speed"]
+#[ignore = "requires scripts/player.sh virtual build and a release build for speed"]
 fn linked_player() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let mut nano = Nano::load(&player_image(root)).unwrap();
+    let mut nano = Nano::load(&player_image()).unwrap();
     // Independent reference from the linked Cortex-M3 USB control replay.
     let home = advance(&mut nano, 24);
     assert_eq!(home, 0x584c2f94);
@@ -51,8 +47,10 @@ fn linked_player() {
 #[test]
 #[ignore = "requires the linked player and local codec fixtures"]
 fn guest_decodes_virtual_sd() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let elf = player_image(root);
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap();
+    let elf = player_image();
     for path in [
         "board/tests/fixtures/pulse.flac",
         "board/tests/fixtures/mp3-pulse.mp3",

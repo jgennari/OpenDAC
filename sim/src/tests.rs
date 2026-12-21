@@ -680,7 +680,7 @@ fn focus_loss_mutes_a_running_firmware_session() {
 }
 
 #[test]
-#[ignore = "real-time qualification requires a linked player ELF in NANO_RX and a release build"]
+#[ignore = "real-time qualification requires a linked player ELF and a release build"]
 fn native_running_audio_realtime() {
     use echolab::SAMPLE_RATE;
     use std::{f64::consts::TAU, thread};
@@ -689,7 +689,7 @@ fn native_running_audio_realtime() {
     const TONE_FRAMES: usize = RATE * TONE_SECONDS;
     const FREQUENCIES: [usize; 2] = [997, 1499];
 
-    let path = std::env::var_os("NANO_RX").expect("set NANO_RX to the linked player ELF");
+    let path = echolab_xtask::player::test_image();
     let firmware = std::fs::read(path).unwrap();
     let mut wav = Vec::with_capacity(44 + TONE_FRAMES * 4);
     wav.extend(b"RIFF");

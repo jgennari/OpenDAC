@@ -28,10 +28,9 @@ fn read(path: &str) -> Vec<u8> {
 }
 
 fn player_image() -> Vec<u8> {
-    read(
-        &std::env::var("NANO_RX")
-            .unwrap_or_else(|_| "target/live-player-verify/thumbv7m-none-eabi/release/menu".into()),
-    )
+    let path = echolab_xtask::player::test_image();
+    std::fs::read(root().join(&path))
+        .unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
 }
 
 fn list_frame(directory: Directory, index: usize, rows: [&str; 4]) -> Framebuffer {

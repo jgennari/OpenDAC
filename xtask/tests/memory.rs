@@ -197,7 +197,7 @@ fn optional_linked_elfs_qualify() {
     let root = echolab_xtask::util::root_dir();
     let live = std::env::var("PLAYER_MEMORY_TEST_ELF")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| root.join("target/live-player-verify/thumbv7m-none-eabi/release/menu"));
+        .unwrap_or_else(|_| echolab_xtask::player::Target::Virtual.default_elf(&root));
     let profile = std::env::var("PLAYER_MEMORY_TEST_PROFILE")
         .unwrap_or_else(|_| "menu152-player".to_string());
     if Path::new(&live).is_file() {
@@ -211,7 +211,7 @@ fn optional_linked_elfs_qualify() {
         }
         assert!(report.contains("Hardware pending"));
     }
-    let hardware = root.join("target/hardware-player/thumbv7m-none-eabi/release/menu");
+    let hardware = echolab_xtask::player::Target::Hardware.default_elf(&root);
     if hardware.is_file() {
         let raw = fs::read(&hardware).unwrap();
         let report = qualify(&raw, "menu192-native").unwrap().join("\n");

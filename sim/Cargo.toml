@@ -12,6 +12,9 @@ tiny-skia = "0.11"
 web-time = "1.1"
 winit = { version = "0.30", default-features = false, features = ["x11", "rwh_06"] }
 
+[dev-dependencies]
+echolab-xtask = { path = "../xtask" }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSResponder", "NSView", "NSWindow", "std"] }

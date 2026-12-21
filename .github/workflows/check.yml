@@ -19,8 +19,6 @@ on:
 env:
   RUSTUP_TOOLCHAIN: '1.96.0'
   VERSION: ${{ inputs.version || 'v0.0.0' }}
-  VIRTUAL_ELF: target/live-player-verify/thumbv7m-none-eabi/release/menu
-  HARDWARE_ELF: target/hardware-player/thumbv7m-none-eabi/release/menu
 permissions:
   contents: read
 jobs:
@@ -89,7 +87,10 @@ jobs:
           cargo clippy --offline --locked --release --target thumbv7m-none-eabi \
             -p echolab-board --bin menu --features audio-engine-output-irq -- -D warnings
       - name: Build the 152 KiB IRQ player for Virtual Nano
-        run: ./scripts/live-size.sh --player-build
+        run: |
+          ./scripts/player.sh virtual build
+          elf=$(./scripts/player.sh virtual path)
+          echo "VIRTUAL_ELF=$elf" >> "$GITHUB_ENV"
       - name: Qualify and package the linked Virtual Nano player
         run: |
           cargo run --offline --locked --quiet -p echolab-xtask -- verify-memory "$VIRTUAL_ELF"
@@ -118,23 +119,28 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: virtual-nano-elf
-          path: target/live-player-verify/thumbv7m-none-eabi/release
       - name: Prepare the Rust simulator
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libudev-dev pkg-config
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           cargo fetch --locked --target x86_64-unknown-linux-gnu
+      - name: Resolve the linked player path
+        run: |
+          elf=$(./scripts/player.sh virtual path)
+          echo "VIRTUAL_ELF=$elf" >> "$GITHUB_ENV"
+          echo "VIRTUAL_ELF_DIR=$(dirname "$elf")" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: virtual-nano-elf
+          path: ${{ env.VIRTUAL_ELF_DIR }}
       - name: Verify the linked Virtual Nano image
         env:
-          PLAYER_MEMORY_TEST_ELF: ${{ github.workspace }}/${{ env.VIRTUAL_ELF }}
+          PLAYER_MEMORY_TEST_ELF: ${{ env.VIRTUAL_ELF }}
         run: cargo test --offline --locked -p echolab-xtask
       - name: Replay Virtual Nano playback, shutdown, and USB modes
         env:
-          NANO_RX: ${{ github.workspace }}/${{ env.VIRTUAL_ELF }}
+          NANO_RX: ${{ env.VIRTUAL_ELF }}
         run: |
           cargo test --offline --locked --release -p echolab-sim \
             --test dual_core --test audible --test lifecycle -- --ignored
@@ -149,19 +155,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: virtual-nano-elf
-          path: target/live-player-verify/thumbv7m-none-eabi/release
       - name: Prepare the Rust emulator and sustained playback fixture encoder
         run: |
           sudo apt-get update
           sudo apt-get install -y flac libasound2-dev libudev-dev pkg-config
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           cargo fetch --locked --target x86_64-unknown-linux-gnu
+      - name: Resolve the linked player path
+        run: |
+          elf=$(./scripts/player.sh virtual path)
+          echo "VIRTUAL_ELF=$elf" >> "$GITHUB_ENV"
+          echo "VIRTUAL_ELF_DIR=$(dirname "$elf")" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: virtual-nano-elf
+          path: ${{ env.VIRTUAL_ELF_DIR }}
       - name: Run linked firmware tests and Virtual Nano endurance
         env:
-          NANO_RX: ${{ github.workspace }}/${{ env.VIRTUAL_ELF }}
+          NANO_RX: ${{ env.VIRTUAL_ELF }}
         run: |
           cargo test --offline --locked --release -p echolab-sim \
             --test nano --test nano_endurance -- --ignored
@@ -189,19 +200,20 @@ jobs:
           cargo clippy --offline --locked --release --target thumbv7m-none-eabi \
             -p echolab-board --bin menu --features audio-engine-output-irq -- -D warnings
       - name: Build the 192 KiB codec-output IRQ player
-        env:
-          CARGO_TARGET_DIR: target/hardware-player
-        run: ./scripts/native-player.sh ci
+        run: |
+          ./scripts/player.sh hardware build --elf-only
+          elf=$(./scripts/player.sh hardware path)
+          echo "HARDWARE_ELF=$elf" >> "$GITHUB_ENV"
       - name: Verify the hardware memory layout and image
         env:
-          PLAYER_MEMORY_TEST_ELF: ${{ github.workspace }}/${{ env.HARDWARE_ELF }}
+          PLAYER_MEMORY_TEST_ELF: ${{ env.HARDWARE_ELF }}
           PLAYER_MEMORY_TEST_PROFILE: menu192-native
         run: |
           cargo test --offline --locked -p echolab-xtask
           cargo run --offline --locked --quiet -p echolab-xtask -- verify-memory "$PLAYER_MEMORY_TEST_ELF" --profile "$PLAYER_MEMORY_TEST_PROFILE"
       - name: Replay hardware output and codec IRQ scenarios
         env:
-          NANO_RX: ${{ github.workspace }}/${{ env.HARDWARE_ELF }}
+          NANO_RX: ${{ env.HARDWARE_ELF }}
         run: |
           cargo test --offline --locked --release -p echolab-sim \
             --test audible --test dual_core -- --ignored

@@ -158,7 +158,7 @@ steps_file="$meta_dir/steps.tsv"
 checks_file="$meta_dir/checks.tsv"
 : > "$steps_file"
 : > "$checks_file"
-player_elf="$root/target/live-player-verify/thumbv7m-none-eabi/release/menu"
+player_elf=$(CARGO_TARGET_DIR= ./scripts/player.sh virtual path)
 hardware_elf="$staging/firmware/opendac-native.elf"
 candidate="$staging/firmware/opendac-native.candidate"
 
@@ -241,8 +241,7 @@ build_web() {
 }
 
 build_player_elf() {
-    CARGO_TARGET_DIR="$root/target/live-player-verify" \
-        ./scripts/live-size.sh --player-build
+    CARGO_TARGET_DIR= ./scripts/player.sh virtual build
 }
 
 verify_player() {
@@ -277,10 +276,11 @@ stage_web() {
 }
 
 build_hardware_elf() {
-    CARGO_TARGET_DIR="$root/target/hardware-player" ./scripts/native-player.sh ci
+    local linked_elf
+    linked_elf=$(CARGO_TARGET_DIR= ./scripts/player.sh hardware path)
+    CARGO_TARGET_DIR= ./scripts/player.sh hardware build --elf-only
     mkdir -p "$staging/firmware"
-    cp "$root/target/hardware-player/thumbv7m-none-eabi/release/menu" \
-       "$hardware_elf"
+    cp "$linked_elf" "$hardware_elf"
 }
 
 have_hardware_candidate_prereqs() {

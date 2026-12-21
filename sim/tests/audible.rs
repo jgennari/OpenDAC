@@ -2,21 +2,9 @@
 use echolab::device_protocol::{Command, FLAG_AUDIO_AVAILABLE, FLAG_OLED_HEALTHY, Reply};
 use echolab::ui::Event;
 use echolab_sim::nano::{CodecEvent, HostAudio, Nano};
-use std::path::{Path, PathBuf};
-
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .into()
-}
 
 fn player_elf() -> Vec<u8> {
-    let path = std::env::var_os("NANO_RX")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            root().join("target/live-player-verify/thumbv7m-none-eabi/release/menu")
-        });
+    let path = echolab_xtask::player::test_image();
     std::fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
 }
 
@@ -260,7 +248,7 @@ fn wait_terminal(
 }
 
 #[test]
-#[ignore = "requires a linked audio-engine-output-irq ELF in NANO_RX and a release build"]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn device_ep0_enumerates_and_ntc1_modes_round_trip() {
     let elf = player_elf();
     let mut nano = Nano::load(&elf).unwrap();
@@ -288,7 +276,7 @@ fn device_ep0_enumerates_and_ntc1_modes_round_trip() {
 }
 
 #[test]
-#[ignore = "requires a linked audio-engine-output-irq ELF in NANO_RX and a release build"]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_mode2_wav_direct_playback_restart_and_guards() {
     let elf = player_elf();
     let frames = 9_617;
@@ -445,7 +433,7 @@ fn linked_mode2_wav_direct_playback_restart_and_guards() {
 }
 
 #[test]
-#[ignore = "requires a linked audio-engine-output-irq ELF in NANO_RX and a release build"]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_mode2_high_rate_96k_irq_matches_reference() {
     let elf = player_elf();
     let frames = 19_200usize;
@@ -528,7 +516,7 @@ fn linked_mode2_high_rate_96k_irq_matches_reference() {
 }
 
 #[test]
-#[ignore = "requires a linked audio-engine-output-irq ELF in NANO_RX and a release build"]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_mode2_unmute_readback_fault_retires_silent() {
     let elf = player_elf();
     let (wav, _) = wav_fixture(9_617);
@@ -600,7 +588,7 @@ fn linked_mode2_unmute_readback_fault_retires_silent() {
 }
 
 #[test]
-#[ignore = "requires a linked audio-engine-output-irq ELF in NANO_RX and a release build"]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_mode2_stuck_dma_quarantines_and_mutes() {
     let elf = player_elf();
     let mut nano = boot_device(&elf, vec![("AUDIBLE.flac".into(), AUDIBLE96_FLAC.to_vec())]);
@@ -691,7 +679,7 @@ fn linked_mode2_stuck_dma_quarantines_and_mutes() {
 }
 
 #[test]
-#[ignore = "requires a linked audio-engine-output-irq ELF in NANO_RX and a release build"]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_mode2_44k1_direct_and_88k2_irq_rates() {
     let elf = player_elf();
     for (name, data, frames, rate) in [
