@@ -131,6 +131,8 @@ The [shared core](src) draws a frame in 512 bytes and generates 48 kHz PCM witho
 
 Run `./scripts/build-dist.sh` to build every local artifact into the single `target/dist/` directory, and `./scripts/build-dist.sh --verify` for exhaustive firmware, browser and simulator verification. See [AGENTS.md](AGENTS.md) and the [local build output](docs/build-map.md#local-build-output).
 
+Record changes in [CHANGELOG.md](CHANGELOG.md) under **Unreleased**. Before tagging, [preview the release notes](docs/releases.md#release-notes) and push the versioned entry with the release commit.
+
 Use the [player recipe](docs/development/player-recipe.md) to build a single target. Run `./scripts/player.sh virtual check` to test Virtual Nano or `./scripts/player.sh hardware build --elf-only` to compile the private hardware image without a saved backup. The [hardware checks](docs/deploy.md) use local fixtures. Keep hardware images and replay receipts private. See the [documentation index](docs/README.md) for the board map, audio path and earlier bench results.
 
 The GitHub Actions checks use Rust 1.96.0 and are configured to retain successful desktop packages with SHA-256 checksums and a static web artifact for 14 days. A stable version tag publishes tested desktop emulators and a Virtual Nano player archive to GitHub Releases. The latest tagged release also updates OpenDAC.io through Cloudflare with the same firmware. [Release workflow guide](docs/releases.md) · [Actions checks](https://github.com/jgennari/OpenDAC/actions/workflows/check.yml) · [GitHub Releases](https://github.com/jgennari/OpenDAC/releases)

@@ -21,6 +21,14 @@ Open a successful CI run and download the emulator archive for your runner or th
 
 CI builds on GitHub-hosted ARM64 macOS and x86-64 Windows and Ubuntu. Desktop CI runs headless rendering tests. The packager verifies the native build and checks the signature after extracting the Mac ZIP. CI has no attached device and does not exercise desktop sound output or a hardware connection. On Linux, install `libasound2-dev`, `libudev-dev`, and `pkg-config` for CPAL and the `linux-static-hidraw` hidapi backend.
 
+## Release notes
+
+Keep pending changes under `## Unreleased` in [CHANGELOG.md](../CHANGELOG.md). Before tagging, review the commits since the last release. Move the changes that will ship into a section headed exactly `## vMAJOR.MINOR.PATCH`, newest first. Use `###` for groups within a release. Include migration steps when commands or filenames change.
+
+Preview the entry from the repository root using Node.js 24. For example, to check the previous release, run `node scripts/release-notes.mjs v0.3.1`. Substitute the new version and review the output before committing. A missing, duplicate or blank entry blocks publication. Run `node --test scripts/tests/release-notes.test.mjs` to check the extractor.
+
+Commit and push the changelog with the release changes. Verify that commit on GitHub before tagging it. The workflow reads the entry from the verified commit and includes it with the download instructions, Virtual Nano warning and GitHub-generated notes. Check the published body with `gh release view "$version" --json body --jq .body`. Later changes on the branch do not update published notes.
+
 ## Tagged player and website
 
 Create a stable version tag on the reviewed commit. For example, after the commit has reached GitHub, run `git tag -a v1.2.3 -m "OpenDAC v1.2.3" <commit>` and `git push origin refs/tags/v1.2.3`. Use a fresh version. Branches, tag deletions and prerelease tags do not deploy.

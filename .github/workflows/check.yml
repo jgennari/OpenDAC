@@ -36,6 +36,11 @@ jobs:
         run: |
           ./scripts/check-cleanup.sh
           sh ./scripts/tests/check-cleanup.sh
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Test changelog release notes
+        run: node --test scripts/tests/release-notes.test.mjs
       - name: Check Rust formatting
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt

@@ -42,11 +42,14 @@ For physical installs, follow the [bench deployment](docs/deploy.md) and [recove
 
 ## GitHub releases
 
-When asked to release, create a fresh annotated `vMAJOR.MINOR.PATCH` tag on the reviewed, verified commit already on GitHub. Push that tag explicitly.
+Before every release, review changes since the previous tag and update [CHANGELOG.md](CHANGELOG.md). Move the relevant Unreleased items into one `## vMAJOR.MINOR.PATCH` section matching the new tag. Describe user-visible changes and migration steps. [Preview the notes](docs/releases.md#release-notes), commit the changelog and push the release commit to GitHub before tagging.
+
+Create a fresh annotated tag only after verifying the pushed commit. Confirm the remote branch contains that exact commit and preview the notes from its clean checkout. Push the tag explicitly.
 
 ```sh
-git tag -a "$version" -m "OpenDAC $version" "$commit"
+node scripts/release-notes.mjs "$version" &&
+git tag -a "$version" -m "OpenDAC $version" "$commit" &&
 git push origin "refs/tags/$version"
 ```
 
-The [release workflow](.github/workflows/release.yml) runs CI, publishes the three desktop archives and Virtual Nano player with checksums, and deploys OpenDAC.io. Verify the [release assets and live player](docs/releases.md#tagged-player-and-website). If deployment fails after publication, rerun failed jobs and leave the tag in place.
+The [release workflow](.github/workflows/release.yml) runs CI, publishes the tagged changelog entry, three desktop archives and Virtual Nano player with checksums, and deploys OpenDAC.io. Confirm the GitHub Release includes the intended notes and verify the [release assets and live player](docs/releases.md#tagged-player-and-website). If deployment fails after publication, rerun failed jobs and leave the tag in place.

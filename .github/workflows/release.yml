@@ -21,6 +21,23 @@ jobs:
       contents: write
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.checks.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Read the changelog from the verified commit
+        env:
+          EXPECTED_COMMIT: ${{ needs.checks.outputs.commit }}
+        run: |
+          set -euo pipefail
+          if [[ "$(git rev-parse HEAD)" != "$EXPECTED_COMMIT" ]]; then
+            echo 'The release checkout differs from the verified commit.' >&2
+            exit 1
+          fi
+          node scripts/release-notes.mjs "$GITHUB_REF_NAME" > "$RUNNER_TEMP/opendac-release-notes.md"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: opendac-player-${{ github.ref_name }}
@@ -59,7 +76,9 @@ jobs:
             "opendac-simulator-linux-x86_64-$version.tar.gz"
             "opendac-player-$version.zip"
           )
-          notes='Try [OpenDAC in your browser](https://opendac.io/) or download the desktop emulator for Apple Silicon, Windows x86-64 or Linux x86-64. Each archive has a matching SHA-256 checksum. The Mac app is ad-hoc signed without Apple notarization. The Windows executable is unsigned.
+          notes="$(cat "$RUNNER_TEMP/opendac-release-notes.md")"
+          notes+=$'\n\n'
+          notes+='Try [OpenDAC in your browser](https://opendac.io/) or download the desktop emulator for Apple Silicon, Windows x86-64 or Linux x86-64. Each archive has a matching SHA-256 checksum. The Mac app is ad-hoc signed without Apple notarization. The Windows executable is unsigned.
 
           **Virtual Nano only.** The player archive contains the dual-core Cortex-M3 IRQ player for Virtual Nano. Import the same player binary on desktop or use the bundled build on OpenDAC.io. Keep the binary off physical devices. Flashing can leave a device unusable.'
           upload=()

@@ -2,6 +2,10 @@
 
 **Goal** — On Echo Nano HW 1.0.0, open Player from Home and play a track on battery without a Mac or a full-card scan. Keep signal tools and USB control available on the same device.
 
+## Unreleased
+
+- [x] Publish [versioned changelog entries](docs/releases.md#release-notes) with GitHub Releases.
+
 ## v0.3.1 — Codebase cleanup
 
 Track the [migration and verification evidence](docs/cleanup.md). Preserve playback behavior, recovery inputs and the boundary between public and private artifacts.
