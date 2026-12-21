@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v0.3.3
+
+### OpenDAC.io
+
+- The homepage introduces the Echo Nano firmware and links directly to the GitHub repository.
+- Firmware and virtual SD controls are always visible below the emulator. Use **Import…** to load a local build or choose a version and select **Run**.
+- Open **Keyboard controls** at the bottom right of the emulator for shortcuts. The slimmer frame gives the player more room on small screens.
+
 ## v0.3.2
 
 ### Live Signal Tools
