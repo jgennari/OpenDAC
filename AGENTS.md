@@ -37,6 +37,8 @@ Run `--verify` when changing firmware code, build recipes, linker or memory layo
 
 Set `NANO_SMOKE_ROLLBACK` to a local prior-release RX image to supply the rollback fixture. By default verification fetches the pinned public v0.2.5 archive and checks its SHA-256 before extracting the RX.
 
+For repeated verification after virtual-only changes, `REUSE_HARDWARE_REPLAY=1 ./scripts/build-dist.sh --verify` requires a matching private receipt from the previous verified local bundle. It checks ownership, manifest hashes, hardware ELF, pinned inputs and tool identities. A mismatch fails the build. Omit the variable to run the hardware replays again. The manifest identifies reuse as `hardware-bench-replay-reused`. Virtual Nano, native audio and browser checks always run afresh.
+
 Verification automatically runs the pinned Loader and hardware replays when their local prerequisites are available. The manifest records skipped private checks and records Rust hardware results separately from the pinned receipt checks. A verification failure leaves the previous bundle in place. See the [optional bench verifier](docs/deploy.md#optional-offline-hardware-qualification).
 
 `./scripts/check.sh` remains the development host suite. Use targeted `cargo test` commands for narrow changes, and still run `./scripts/build-dist.sh` before handoff whenever built artifacts change. Documentation-only changes do not require rebuilding `target/dist/`.

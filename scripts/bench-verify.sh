@@ -15,6 +15,7 @@ Usage:
           The private bench-gain variant requires its own replay procedure.
 
 Optional environment:
+  REUSE_HARDWARE_REPLAY=1  Require a matching verified local receipt for replay.
   BENCH_TOOLS_SOURCE  Local Git repository containing the pinned revision
                       (default: sibling ../EchoLab).
   BENCH_DATA_DIR      Directory containing saved ref/ and usb/ inputs
@@ -194,6 +195,42 @@ set -- "$sysroot"/lib/rustlib/*/bin/llvm-objdump
 [ "$#" -eq 1 ] && [ -x "$1" ] || skip "need one llvm-objdump from llvm-tools-preview"
 identity="$work/replay-identity.json"
 run_python scripts/hardware_replay.py capture --elf "$elf" --identity "$identity"
+if [ "${REUSE_HARDWARE_REPLAY:-0}" = 1 ]; then
+    # The receipt belongs to the previous local bundle. The replay sources
+    # and tools used to compute the current identity live in this checkout.
+    run_python - "$root/target" "$identity" <<'PYREPLAY'
+import json
+import sys
+from hashlib import sha256
+from pathlib import Path
+from scripts import hardware_replay as replay
+
+target, current = map(Path, sys.argv[1:])
+bundle = target / "dist"
+for directory in (target, bundle, bundle / "firmware"):
+    replay.trusted_path(directory, directory=True)
+manifest = json.loads(replay.read_record(bundle / "manifest.json"))
+verification = manifest["verification"]
+if manifest["schema"] != 1 or verification["status"] != "passed":
+    raise ValueError("Prior bundle is unverified")
+for name in replay.CHECK_NAMES:
+    if [c["status"] for c in verification["checks"] if c["name"] == name] != ["passed"]:
+        raise ValueError(f"Missing successful check {name}")
+previous = replay.read_record(bundle / replay.RECEIPT_PATH)
+elf = bundle / replay.ELF_PATH
+replay.trusted_path(elf)
+digest = replay.digest(elf)
+for path, expected in ((replay.ELF_PATH, digest), (replay.RECEIPT_PATH, sha256(previous).hexdigest())):
+    if [a["sha256"] for a in manifest["artifacts"] if a["path"] == path] != [expected]:
+        raise ValueError(f"Artifact differs from verified manifest: {path}")
+identity = json.loads(current.read_bytes())
+if digest != identity["elf_sha256"] or json.loads(previous) != identity:
+    raise ValueError("Hardware replay inputs changed. Run without REUSE_HARDWARE_REPLAY")
+PYREPLAY
+    run_python scripts/hardware_replay.py publish --elf "$elf" --identity "$identity" --receipt "$receipt"
+    echo "Reused matching private hardware replay"
+    exit 0
+fi
 printf '==> hardware-output\n'
 run_python board/hello/live_output_profile_verify.py "$elf" --profile "$profile"
 irq_replay() {

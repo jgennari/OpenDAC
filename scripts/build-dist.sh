@@ -386,7 +386,14 @@ verify_bench() {
     local name bench_state
     local receipt="$staging/firmware/opendac-native.replay.json"
     run_bench_check hardware-bench-loader loader
-    run_bench_check hardware-bench-replay replay --receipt "$receipt"
+    local replay_check=hardware-bench-replay
+    if [ "${REUSE_HARDWARE_REPLAY:-0}" = 1 ]; then
+        replay_check=hardware-bench-replay-reused
+    fi
+    run_bench_check "$replay_check" replay --receipt "$receipt"
+    if [ "$replay_check" = hardware-bench-replay-reused ] && [ "$bench_state" != passed ]; then
+        return 1
+    fi
     if [ "$bench_state" = passed ] && [ ! -s "$receipt" ]; then
         echo "build-dist: pinned bench verifier produced no receipt" >&2
         return 1
@@ -395,7 +402,7 @@ verify_bench() {
     # These names are the legacy installer's receipt contract. The aggregate
     # check records the elapsed time for the four pinned replay scenarios.
     for name in hardware-output hardware-irq-restart hardware-irq-unmute hardware-irq-stuck; do
-        printf '%s\t%s\t0\tSee hardware-bench-replay\n' "$name" "$bench_state" >> "$checks_file"
+        printf '%s\t%s\t0\tSee %s\n' "$name" "$bench_state" "$replay_check" >> "$checks_file"
     done
 }
 
