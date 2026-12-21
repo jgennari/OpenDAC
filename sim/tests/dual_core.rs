@@ -6,6 +6,9 @@ use echolab::ui::Event;
 use echolab_sim::nano::Nano;
 use std::path::{Path, PathBuf};
 
+#[path = "common/replay.rs"]
+mod replay;
+
 const HIGH_FRAMES: usize = 100_000;
 const PULSE_WORDS: usize = 24_578;
 const PULSE_FNV: u64 = 0x497e_824c_7410_a47c;
@@ -633,14 +636,17 @@ fn linked_flac_remaining_rate_and_precision_pairs_match_reference() {
 fn linked_irq_full_volume_restart_matches_ffmpeg() {
     // FFmpeg decoded the 96 kHz PCM24 FLAC to stereo s32le, preserving the
     // 24 source bits in the high bits of each 32-bit wire slot.
-    let expected = flac_reference("restart-96000-24");
+    let expected: Vec<_> = include_bytes!("../src/nano/testdata/restart-96000-24.s32le")
+        .chunks_exact(4)
+        .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
+        .collect();
     assert_eq!(expected.len(), 98_305 * 2);
     let mut nano = Nano::load(&player_elf()).unwrap();
     // Reproduce the witness without OLED refresh traffic.
     nano.set_oled_acknowledge(false);
     nano.mount(vec![(
         "PULSE.flac".into(),
-        reference("restart-96000-24.flac"),
+        include_bytes!("../src/nano/testdata/restart-96000-24.flac").to_vec(),
     )])
     .unwrap();
 
@@ -671,37 +677,47 @@ fn linked_irq_full_volume_restart_matches_ffmpeg() {
         run(&mut nano, 600_000);
     }
 
+    let idle_route = nano.playback_probe().route;
+    let first_base = nano.wire_words();
     let mut first = Vec::new();
     send(&mut nano, &mut seq, Event::Play);
     let mut stop_requested = false;
-    let mut stopped = false;
+    let mut stopped = None;
     for _ in 0..200 {
         first.extend(run(&mut nano, 220_000));
         let report = status(&mut nano, &mut seq);
         assert_eq!(report[4], 0, "first pass: {report:?}");
         if !stop_requested && report[0] == 2 && report[2] >= 5760 {
+            for route in [1, 2] {
+                seq += 1;
+                assert_eq!(nano.device_ntc1(seq, Some(route)).unwrap(), (2, 1));
+            }
             send(&mut nano, &mut seq, Event::Back);
             stop_requested = true;
         }
         if stop_requested && report[0] == 4 {
-            let begin = source_begin(&first, &expected);
             let words = report[2] as usize * 2;
             assert!(
                 words >= 5760 * 2 && words < expected.len(),
                 "Back must interrupt playback: {report:?}"
             );
-            for (index, (actual, expected)) in first[begin..begin + words]
-                .iter()
-                .zip(&expected)
-                .enumerate()
-            {
-                assert_eq!(actual, expected, "pre-Back wire slot {index}");
-            }
-            stopped = true;
+            assert_eq!(&report[1..4], &[96_000, report[2], 98_305]);
+            first.extend(nano.drain_wire());
+            verify_exact_wire(&first, &expected[..words], "pre-Back");
+            stopped = Some(report);
             break;
         }
     }
-    assert!(stopped, "Back did not retire the first session");
+    let stopped = stopped.expect("Back did not retire the first session");
+    eprintln!("Back terminal {stopped:?}");
+    assert_success(&stopped);
+    replay::assert_shutdown(nano.codec_events(), &first, first_base, false);
+    replay::assert_retired(&mut nano, idle_route);
+    seq += 1;
+    assert_eq!(nano.device_ntc1(seq, None).unwrap(), (2, 0));
+    assert_eq!(status(&mut nano, &mut seq), stopped);
+    seq += 1;
+    assert_stack_watermarks(&mut nano, seq);
 
     nano.clear_codec_events();
     let has_gain = |nano: &Nano, code| {
@@ -709,6 +725,7 @@ fn linked_irq_full_volume_restart_matches_ffmpeg() {
             .iter()
             .any(|event| event.register == 0x090002 && event.value == code)
     };
+    let restart_base = nano.wire_words();
     let mut restart = Vec::new();
     send(&mut nano, &mut seq, Event::Play);
     let mut full_gain_requested = false;
@@ -728,10 +745,66 @@ fn linked_irq_full_volume_restart_matches_ffmpeg() {
                 "restart did not reach full codec volume"
             );
             assert_eq!(&report[1..4], &[96_000, 98_305, 98_305]);
-            assert_eq!(report[6], 0, "restart source underflow");
+            eprintln!("restart terminal {report:?}");
+            assert_success(&report);
+            restart.extend(nano.drain_wire());
+            replay::assert_shutdown(nano.codec_events(), &restart, restart_base, false);
+            replay::assert_retired(&mut nano, idle_route);
+            for pair in nano
+                .codec_events()
+                .iter()
+                .filter(|event| event.register == 0x090002)
+                .collect::<Vec<_>>()
+                .windows(2)
+            {
+                if pair[1].value < pair[0].value {
+                    assert!(
+                        pair[0].value - pair[1].value <= 4,
+                        "codec gain step {pair:?}"
+                    );
+                    assert!(
+                        pair[1].cycles - pair[0].cycles >= 20_000 * 48,
+                        "codec gain interval {pair:?}"
+                    );
+                }
+            }
             verify_exact_wire(&restart, &expected, "full-volume restart");
             return;
         }
     }
     panic!("timed out waiting for restart EOF");
+}
+
+pub fn assert_stack_watermarks(nano: &mut Nano, seq: u16) {
+    let mut request = [0u8; 64];
+    request[0] = 1;
+    request[1] = 0x11;
+    request[2..4].copy_from_slice(&seq.to_le_bytes());
+    request[4] = 1;
+    let reply = nano.device_exchange(&request).unwrap();
+    assert_eq!(&reply[..4], &[1, 0x91, request[2], request[3]]);
+    assert_eq!(&reply[4..8], b"SD01");
+    let (msp, psp) = (&reply[56..60], &reply[60..64]);
+    let msp = u32::from_le_bytes(msp.try_into().unwrap());
+    let psp = u32::from_le_bytes(psp.try_into().unwrap());
+    assert!((1..4096).contains(&msp), "MSP high-water {msp}");
+    assert!((1..8192).contains(&psp), "PSP high-water {psp}");
+}
+
+pub fn assert_success(report: &[u32; 14]) {
+    assert_eq!(
+        (report[0], report[4], report[6], report[9], report[12]),
+        (4, 0, 0, 0, 0)
+    );
+    let timing = report[7];
+    assert!(timing >> 24 >= 8, "minimum IRQ FIFO margin {timing:#010x}");
+    assert!(
+        (1..=25 * 48).contains(&(timing & 0x00ff_ffff)),
+        "IRQ rearm time {timing:#010x}"
+    );
+    assert_eq!(report[13] >> 16, 0xc000, "codec shutdown/first update");
+    assert!(
+        (1..30_000).contains(&(report[13] & 0xffff)),
+        "first codec update time"
+    );
 }

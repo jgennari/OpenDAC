@@ -42,6 +42,7 @@ const ADC_STATUS: u32 = ADC_DATA + 4;
 const ADC_CTRL: u32 = ADC_DATA + 8;
 const CRU: u32 = 0x4018_0000;
 const CRU_GATE0: u32 = CRU + 0x80;
+const SDMMC_RESET: u32 = CRU + 0xc4;
 const CRU_RESET3: u32 = CRU + 0xcc;
 const CAL: u32 = 1 << 2;
 const CAL_STATUS: u32 = 0x5001_00e4;
@@ -92,6 +93,7 @@ pub struct Board {
     card_present: bool,
     nvic: Nvic,
     dmac: Dmac,
+    stuck_at: Option<(u64, u64)>,
     pub(super) sd: Sd,
     pub(super) audio: Audio,
     usb: UsbController,
@@ -116,7 +118,7 @@ impl Board {
                 (CRU + 0x0054, 0x0003_000d),
                 (CRU + 0x0080, CAL),
                 (CRU + 0x0084, 0),
-                (CRU + 0x00c4, 1 << 1),
+                (SDMMC_RESET, 1 << 1),
                 (CRU + 0x00cc, CAL),
                 (GRF_INTER, INITIAL_GRF_INTER),
                 (0xe000_ed14, 1 << 9),
@@ -138,6 +140,7 @@ impl Board {
             card_present: false,
             nvic: Nvic::default(),
             dmac: Dmac::default(),
+            stuck_at: None,
             sd: Sd::default(),
             audio: Audio::default(),
             usb: UsbController::default(),
@@ -183,7 +186,11 @@ impl Board {
             && (audio.queue_level() <= (audio.dma_control() & 31) as usize
                 || dmac.prefetch_pending())
         {
+            let was_stuck = dmac.stuck;
             dmac.advance(ram, audio);
+            if dmac.stuck && !was_stuck {
+                self.stuck_at = Some((self.cycles, dmac.arms));
+            }
             self.latch_irq();
         }
     }
@@ -201,6 +208,50 @@ impl Board {
         let cycles = self.sleep[0].min(budget).min(self.audio.until_slot());
         self.sleep[0] -= cycles;
         cycles
+    }
+
+    pub(super) fn playback_probe(&mut self, cpu: &opendac_thumb::Cpu) -> super::PlaybackProbe {
+        let nvic_closed = [0xe000_e100, 0xe000_e200, 0xe000_e300]
+            .into_iter()
+            .all(|address| self.nvic.read(address) == Some(0));
+        let dma_masked = [0x6000_0310, 0x6000_0330]
+            .into_iter()
+            .all(|address| self.dmac.read(address) == Some(0));
+        let stack_floors_intact = [0x3000, 0x8000]
+            .into_iter()
+            .all(|floor| self.ram[floor..floor + 32].iter().all(|&byte| byte == 0xa5));
+        super::PlaybackProbe {
+            tx: self.audio.tx_running(),
+            dma_channels: self.dmac.read(0x6000_03a0).unwrap(),
+            dma_arms: self.dmac.arms,
+            stuck_at: self.stuck_at,
+            irq_closed: nvic_closed && dma_masked && cpu.interrupts_masked(),
+            psp_selected: cpu.uses_psp(),
+            codec_awake: self.audio.read(0x5003_0000).unwrap() & super::audio::DAC_WAKE != 0,
+            headphone_rail: self.register(GPIO1) & self.register(GPIO1_DIR) & GPIO1_RAIL != 0,
+            fifo_empty: self.audio.queue_level() == 0
+                && self
+                    .dmac
+                    .read(0x6000_01f8)
+                    .is_some_and(|cfg| cfg & (1 << 9) != 0),
+            sd_idle: self.sd.idle(),
+            cal_idle: self.cal_reset
+                && self.cal_gated
+                && self.register(GRF_INTER) == INITIAL_GRF_INTER
+                && [0x4020, 0x9501, 1, 1, 0x0330]
+                    .into_iter()
+                    .zip([0, 4, 8, 0x10, 0x14])
+                    .all(|(value, offset)| self.register(CRU + offset) == value),
+            route: [
+                self.register(CRU + 0x20),
+                self.register(CRU + 0x54),
+                self.register(CRU + 0x84) & 0xf,
+                self.audio.read(0x4003_0000).unwrap(),
+                self.audio.clock(),
+                self.audio.dma_control(),
+            ],
+            stack_floors_intact,
+        }
     }
 
     fn latch_irq(&mut self) {
@@ -480,6 +531,9 @@ impl Board {
                 let mask = value >> 16;
                 let new = (old & !mask) | (value & mask);
                 self.registers.insert(address, new);
+                if address == SDMMC_RESET && value & 0x0002_0002 == 0x0002_0002 {
+                    self.sd.reset_controller();
+                }
                 if address == CRU_GATE0 {
                     self.cal_gated = new & CAL != 0;
                 }

@@ -131,7 +131,11 @@ impl Cpu {
         }
     }
 
-    fn uses_psp(&self) -> bool {
+    pub fn interrupts_masked(&self) -> bool {
+        self.primask & 1 != 0
+    }
+
+    pub fn uses_psp(&self) -> bool {
         self.exception == 0 && self.control & 2 != 0
     }
 

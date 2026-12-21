@@ -24,6 +24,24 @@ pub fn validate_sd(files: Vec<(String, Vec<u8>)>) -> Result<(), String> {
     sd::Sd::default().mount(files)
 }
 
+/// Read-only board observations for linked playback verification.
+#[derive(Debug)]
+pub struct PlaybackProbe {
+    pub tx: bool,
+    pub dma_channels: u32,
+    pub dma_arms: u64,
+    pub stuck_at: Option<(u64, u64)>,
+    pub irq_closed: bool,
+    pub psp_selected: bool,
+    pub codec_awake: bool,
+    pub headphone_rail: bool,
+    pub fifo_empty: bool,
+    pub sd_idle: bool,
+    pub cal_idle: bool,
+    pub route: [u32; 6],
+    pub stack_floors_intact: bool,
+}
+
 pub struct Nano {
     cpu: Cpu,
     cal: Option<Cpu>,
@@ -250,6 +268,10 @@ impl Nano {
     /// Model a panel that does not acknowledge its I²C address.
     pub fn set_oled_acknowledge(&mut self, enabled: bool) {
         self.board.set_oled_acknowledge(enabled);
+    }
+
+    pub fn playback_probe(&mut self) -> PlaybackProbe {
+        self.board.playback_probe(&self.cpu)
     }
 
     pub fn cycles(&self) -> u64 {

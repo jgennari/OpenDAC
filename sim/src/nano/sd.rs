@@ -77,6 +77,24 @@ impl Sd {
         Ok(())
     }
 
+    // CRU soft reset cancels the controller's in-flight command and FIFO.
+    pub(super) fn reset_controller(&mut self) {
+        self.regs = [0; 20];
+        self.response = [0; 4];
+        self.raw = 0;
+        self.fifo = None;
+        self.paced = None;
+    }
+
+    pub(super) fn idle(&self) -> bool {
+        self.fifo.is_none()
+            && self
+                .paced
+                .as_ref()
+                .is_none_or(|transfer| transfer.read == SECTOR_SIZE / 4)
+            && self.raw == 0
+    }
+
     pub fn present(&self) -> bool {
         self.volume.is_some()
     }

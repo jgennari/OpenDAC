@@ -9,6 +9,7 @@ commands:\n\
   verify-memory <elf> [--profile PROFILE]\n\
   verify-loader --elf PATH [--data DIR]\n\
   live-package <elf> [--profile hardware] [--output-dir PATH]\n\
+  verify-replay --elf PATH --receipt PATH [--reuse DIST] [--timings PATH]\n\
   package-player <version> [--elf PATH] [--dist PATH]\n\
   verify-player <version> <commit> [--dist PATH] [--output PATH]\n\
   package-simulator <version> [--dist PATH]\n\
@@ -46,6 +47,7 @@ fn main() {
         "dist-manifest" => echolab_xtask::manifest::cli(rest),
         "third-party-notices" => echolab_xtask::notices::cli(rest),
         "recovery" => echolab_xtask::recovery::cli(rest),
+        "verify-replay" => echolab_xtask::replay::cli(rest),
         "coverage-summary" => echolab_xtask::coverage::cli(rest),
         "keep-firmware" => echolab_xtask::keep_firmware::cli(rest),
         "bench-power" => echolab_xtask::power_bench::cli(rest),

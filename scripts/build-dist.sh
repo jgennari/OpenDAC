@@ -356,10 +356,7 @@ verify_rust_hardware() {
     else
         record_skip "$checks_file" hardware-candidate "local reference files unavailable"
     fi
-    run_check hardware-rust-output linked_hardware_test audible device_ep0_enumerates_and_ntc1_modes_round_trip
     run_check hardware-rust-irq-restart linked_hardware_test dual_core linked_irq_pause_back_and_same_boot_restart
-    run_check hardware-rust-irq-unmute linked_hardware_test audible linked_mode2_unmute_readback_fault_retires_silent
-    run_check hardware-rust-irq-stuck linked_hardware_test audible linked_mode2_stuck_dma_quarantines_and_mutes
 }
 
 run_bench_check() {
@@ -377,7 +374,7 @@ run_bench_check() {
             return "$status"
         fi
         bench_state=skipped
-        record_skip "$checks_file" "$name" "pinned bench prerequisites unavailable (see build log)" \
+        record_skip "$checks_file" "$name" "bench prerequisites unavailable (see build log)" \
             "$((SECONDS - started))"
     fi
 }
@@ -396,7 +393,7 @@ verify_bench() {
         return 1
     fi
     if [ "$bench_state" = passed ] && [ ! -s "$receipt" ]; then
-        echo "build-dist: pinned bench verifier produced no receipt" >&2
+        echo "build-dist: Rust bench verifier produced no receipt" >&2
         return 1
     fi
 
@@ -405,7 +402,7 @@ verify_bench() {
         return
     fi
     # These names are the legacy installer's receipt contract. The aggregate
-    # check records the elapsed time for the four pinned replay scenarios.
+    # check records the elapsed time for the four linked playback scenarios.
     for name in hardware-output hardware-irq-restart hardware-irq-unmute hardware-irq-stuck; do
         printf '%s\t%s\t0\tSee %s\n' "$name" "$bench_state" "$replay_check" >> "$checks_file"
     done

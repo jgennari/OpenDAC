@@ -3,6 +3,9 @@ use echolab::device_protocol::{Command, FLAG_AUDIO_AVAILABLE, FLAG_OLED_HEALTHY,
 use echolab::ui::Event;
 use echolab_sim::nano::{CodecEvent, HostAudio, Nano};
 
+#[path = "common/replay.rs"]
+mod replay;
+
 fn player_elf() -> Vec<u8> {
     let path = echolab_xtask::player::test_image();
     std::fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
@@ -253,14 +256,26 @@ fn device_ep0_enumerates_and_ntc1_modes_round_trip() {
     let elf = player_elf();
     let mut nano = Nano::load(&elf).unwrap();
     nano.device_enumerate().unwrap();
-    assert_eq!(nano.device_ntc1(1, None).unwrap(), (2, 0));
-    assert_eq!(nano.device_ntc1(2, Some(2)).unwrap(), (2, 0));
-    assert_eq!(nano.device_ntc1(3, None).unwrap(), (2, 0));
-    assert_eq!(nano.device_ntc1(4, Some(1)).unwrap(), (2, 1));
-    assert_eq!(nano.device_ntc1(5, None).unwrap(), (2, 0));
-    assert_eq!(nano.device_ntc1(6, Some(0)).unwrap(), (2, 1));
-    assert_eq!(nano.device_ntc1(7, None).unwrap(), (2, 0));
-    assert_eq!(nano.device_ntc1(8, Some(2)).unwrap(), (2, 0));
+    // Boot first puts the codec in its safe reset state. Observe later requests.
+    nano.clear_codec_events();
+    let assert_idle = |nano: &mut Nano, seq| {
+        assert_eq!(nano.device_ntc1(seq, None).unwrap(), (2, 0));
+        assert_eq!(nano.device_ntv1(seq + 1).unwrap(), [0; 14]);
+        let probe = nano.playback_probe();
+        assert!(probe.psp_selected && probe.stack_floors_intact);
+        assert!(!probe.tx && probe.dma_arms == 0 && !probe.codec_awake && !probe.headphone_rail);
+        assert!(
+            nano.codec_events().is_empty(),
+            "idle request wrote the codec"
+        );
+    };
+    assert_idle(&mut nano, 1);
+    nano.device_enumerate().unwrap();
+    assert_idle(&mut nano, 3);
+    for (seq, route, status) in [(5, 2, 0), (8, 1, 1), (11, 0, 1)] {
+        assert_eq!(nano.device_ntc1(seq, Some(route)).unwrap(), (2, status));
+        assert_idle(&mut nano, seq + 1);
+    }
     nano.run(24_000_000).unwrap();
     nano.drain();
     let diag = nano.device_diagnostics(20).unwrap();
@@ -519,8 +534,7 @@ fn linked_mode2_high_rate_96k_irq_matches_reference() {
 #[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_mode2_unmute_readback_fault_retires_silent() {
     let elf = player_elf();
-    let (wav, _) = wav_fixture(9_617);
-    let mut nano = boot_device(&elf, vec![("TEST.wav".into(), wav)]);
+    let mut nano = boot_device(&elf, vec![("AUDIBLE.flac".into(), AUDIBLE96_FLAC.to_vec())]);
     let mut seq = 500;
     select_track(&mut nano, seq, 5_000_000);
     seq += 10;
@@ -529,6 +543,8 @@ fn linked_mode2_unmute_readback_fault_retires_silent() {
     nano.clear_codec_events();
     nano.set_host_muted(false);
     nano.set_unmute_readback_fault(true);
+    let idle_route = nano.playback_probe().route;
+    let wire_base = nano.wire_words();
     let mut capture = HostCapture::new();
     device_input(&mut nano, seq, Event::Play);
     seq += 1;
@@ -538,52 +554,17 @@ fn linked_mode2_unmute_readback_fault_retires_silent() {
         capture.pcm.len() / 2,
         nano.codec_events().len()
     );
-    assert_eq!(status[0], 5, "unmute fault should fail cleanly: {status:?}");
-    assert_eq!(status[2], 0);
-    assert_eq!(status[4], 67);
-    assert_eq!(status[9], 0);
+    assert_eq!(&status[..5], &[5, 96_000, 0, 19_200, 67]);
+    assert_eq!((status[6], status[9], status[12]), (0, 0, 0));
+    assert_eq!(
+        status[13] >> 16,
+        0x4643,
+        "unmute readback update diagnostic"
+    );
+    assert_ne!(status[13] & 0xffff, 0);
     assert!(capture.pcm.is_empty(), "failed unmute admitted host audio");
-
-    let events = nano.codec_events();
-    let unmute = events
-        .iter()
-        .position(|event| event.register == 0x090003 && event.value == 0xec)
-        .expect("missing failed unmute write");
-    let mute = events
-        .iter()
-        .enumerate()
-        .skip(unmute + 1)
-        .find(|(_, event)| event.register == 0x090003 && event.value == 0xcf)
-        .map(|(index, _)| index)
-        .expect("missing emergency mute write");
-    assert!(events[mute].cycles - events[unmute].cycles < 20_000 * 48);
-    let hp_down = events
-        .iter()
-        .enumerate()
-        .skip(mute + 1)
-        .find(|(_, event)| event.register == 0x020000 && event.value == 0xb6)
-        .map(|(index, _)| index)
-        .expect("missing HP power-down write");
-    let asp_down = events
-        .iter()
-        .enumerate()
-        .skip(hp_down + 1)
-        .find(|(_, event)| event.register == 0x020000 && event.value == 0xf6)
-        .map(|(index, _)| index)
-        .expect("missing ASP power-down write");
-    assert!(events[hp_down].cycles - events[mute].cycles >= 150_000 * 48);
-    assert!(events[asp_down].cycles - events[hp_down].cycles >= 100_000 * 48);
-    assert!(
-        events
-            .iter()
-            .any(|event| event.register == 0x020000 && event.value == 0xfe)
-    );
-    assert!(
-        events
-            .iter()
-            .rev()
-            .any(|event| event.register == 0x090003 && event.value == 0xab)
-    );
+    replay::assert_shutdown(nano.codec_events(), &capture.wire, wire_base, true);
+    replay::assert_retired(&mut nano, idle_route);
     nano.set_unmute_readback_fault(false);
 }
 
@@ -641,6 +622,16 @@ fn linked_mode2_stuck_dma_quarantines_and_mutes() {
     );
     assert_eq!(status[4], 24);
     assert_ne!(status[9], 0, "quarantine did not retain cleanup detail");
+    let probe = nano.playback_probe();
+    let (stuck_at, arms) = probe
+        .stuck_at
+        .expect("modeled DMA never stopped progressing");
+    assert!(probe.irq_closed && probe.tx && probe.dma_channels == 1 << 5);
+    assert!(probe.stack_floors_intact);
+    assert_eq!(
+        probe.dma_arms, arms,
+        "DMA rearmed after losing ownership witness"
+    );
     let events = nano.codec_events();
     let unmute = events
         .iter()
@@ -650,9 +641,10 @@ fn linked_mode2_stuck_dma_quarantines_and_mutes() {
         .iter()
         .enumerate()
         .skip(unmute + 1)
-        .find(|(_, event)| event.register == 0x090003 && !unmute_code(event.value))
+        .find(|(_, event)| event.register == 0x090003 && event.value == 0xcf)
         .map(|(index, _)| index)
         .expect("transport fault did not attempt mute");
+    assert!((1..20_000 * 48).contains(&(events[mute].cycles - stuck_at)));
     assert_eq!(
         events[mute].host_frames,
         (capture.pcm.len() / 2) as u64,

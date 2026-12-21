@@ -20,6 +20,7 @@ pub mod player;
 pub mod power_bench;
 pub mod prepare_nano_flac;
 pub mod recovery;
+pub mod replay;
 pub mod scope_wavs;
 pub mod sha256;
 pub mod stage_release;

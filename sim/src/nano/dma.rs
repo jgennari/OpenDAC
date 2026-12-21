@@ -59,8 +59,9 @@ pub(super) struct Dmac {
     src_inc: bool,
     dst_inc: bool,
     fifo: VecDeque<u32>,
+    pub(super) arms: u64,
+    pub(super) stuck: bool,
     stuck_pending: bool,
-    stuck: bool,
     stuck_start_wire: u64,
     stuck_start_nonzero: u64,
 }
@@ -93,6 +94,7 @@ impl Default for Dmac {
             src_inc: true,
             dst_inc: false,
             fifo: VecDeque::with_capacity(BURST),
+            arms: 0,
             stuck_pending: false,
             stuck: false,
             stuck_start_wire: 0,
@@ -150,6 +152,7 @@ impl Dmac {
                 let now = new & BIT != 0;
                 self.enabled = new;
                 if now && !was {
+                    self.arms += 1;
                     self.begin(ram);
                 } else if was && !now {
                     self.stop();
