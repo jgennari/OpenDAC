@@ -12,6 +12,7 @@ mod sd;
 mod usb;
 
 pub use audio::HostAudio;
+pub use bus::replay::{DmaRollover, ReplayTiming};
 pub use codec::CodecEvent;
 
 /// Check a local firmware file before adding it to a version picker.
@@ -87,9 +88,15 @@ impl Nano {
         while self.cycle_budget > 0 {
             let mut slice = 0u32;
             while self.cycle_budget > 0 && slice < 64 {
-                let mut cycles = self
+                let budget = self.cycle_budget.min(i64::from(u32::MAX)) as u32;
+                let stalled = self
                     .board
-                    .idle_cycles(self.cycle_budget.min(i64::from(u32::MAX)) as u32);
+                    .stalled_cycles(budget, self.cpu.interrupts_masked());
+                let mut cycles = if stalled == 0 {
+                    self.board.idle_cycles(budget)
+                } else {
+                    stalled
+                };
                 if cycles == 0 {
                     let pc = self.cpu.pc();
                     self.cpu
@@ -101,7 +108,7 @@ impl Nano {
                 self.cycle_budget -= i64::from(cycles);
                 if self.cal.is_some() || !self.board.cal_reset_asserted() || self.cal_halted {
                     self.sync_cal()?;
-                    self.run_cal(cycles)?;
+                    self.run_cal(cycles, stalled != 0)?;
                 }
                 slice += 1;
             }
@@ -137,7 +144,7 @@ impl Nano {
         Ok(())
     }
 
-    fn run_cal(&mut self, core_a_cycles: u32) -> Result<(), String> {
+    fn run_cal(&mut self, core_a_cycles: u32, stalled: bool) -> Result<(), String> {
         if !self.board.cal_active() || self.cal_halted {
             return Ok(());
         }
@@ -152,6 +159,7 @@ impl Nano {
         let steps = self.cal_ticks / 2;
         self.cal_ticks %= 2;
         let mut remaining = steps;
+        let mut sleeping = 0;
         let fault_vector = self.cal_fault_vector;
         while remaining != 0 && self.board.cal_active() {
             if self.board.sleep[1] != 0 {
@@ -159,6 +167,7 @@ impl Nano {
                 self.board.sleep[1] -= skipped;
                 self.board.step_core_b(skipped);
                 remaining -= skipped;
+                sleeping += skipped;
                 continue;
             }
             self.board.set_core(bus::Core::B);
@@ -184,6 +193,9 @@ impl Nano {
             }
         }
         self.board.set_core(bus::Core::A);
+        if stalled && let Some(replay) = &mut self.board.replay {
+            replay.timing.cal_steps_during_stalls += u64::from(steps - remaining - sleeping);
+        }
         Ok(())
     }
 
@@ -268,6 +280,20 @@ impl Nano {
     /// Model a panel that does not acknowledge its I²C address.
     pub fn set_oled_acknowledge(&mut self, enabled: bool) {
         self.board.set_oled_acknowledge(enabled);
+    }
+
+    /// Observe linked DMA rollover and hold the thread for 600 µs after full arms.
+    /// Pending interrupts and the CAL core can still execute.
+    pub fn enable_rollover_replay(&mut self) {
+        self.board.replay = Some(Default::default());
+    }
+
+    pub fn finish_rollover_replay(&mut self) -> ReplayTiming {
+        self.board
+            .replay
+            .take()
+            .expect("rollover replay was not enabled")
+            .timing
     }
 
     pub fn playback_probe(&mut self) -> PlaybackProbe {

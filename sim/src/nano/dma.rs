@@ -205,6 +205,10 @@ impl Dmac {
         self.active
     }
 
+    pub(super) fn linked(&self) -> bool {
+        self.linked
+    }
+
     /// The level-triggered channel event output after masking.
     pub(super) fn level(&self) -> bool {
         (0..EVENTS).any(|event| self.raw[event] & self.mask[event] & BIT != 0)

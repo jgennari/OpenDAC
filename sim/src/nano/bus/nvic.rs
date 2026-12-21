@@ -152,6 +152,10 @@ impl Nvic {
         }
     }
 
+    pub(super) fn active_exception(&self) -> u32 {
+        self.active_exception
+    }
+
     pub(super) fn best_pending(&self) -> Option<(u32, u8)> {
         let available = self.pending & self.enabled & !self.active;
         if available == 0 {

@@ -13,6 +13,7 @@ use super::{Bus, audio::Audio, dma::Dmac, sd::Sd, usb::Controller as UsbControll
 mod input;
 mod nvic;
 mod panel;
+pub(super) mod replay;
 mod timer;
 
 use input::Input;
@@ -54,6 +55,7 @@ const CAL_FAULT: u32 = 0xc;
 const CYCLES_PER_INSTRUCTION: u64 = 2;
 const CYCLES_PER_US: u64 = 48;
 const CAL_TICKS_PER_PLAYBACK_INSTRUCTION: u32 = 4;
+const DMA_EXCEPTION: u32 = 16 + nvic::DMAC1_IRQ;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Core {
@@ -94,6 +96,7 @@ pub struct Board {
     nvic: Nvic,
     dmac: Dmac,
     stuck_at: Option<(u64, u64)>,
+    pub(super) replay: Option<replay::Replay>,
     pub(super) sd: Sd,
     pub(super) audio: Audio,
     usb: UsbController,
@@ -141,6 +144,7 @@ impl Board {
             nvic: Nvic::default(),
             dmac: Dmac::default(),
             stuck_at: None,
+            replay: None,
             sd: Sd::default(),
             audio: Audio::default(),
             usb: UsbController::default(),
@@ -179,20 +183,49 @@ impl Board {
         self.cycles += cycles;
         self.timer.tick(cycles);
         self.audio.advance(cycles);
+        let fifo = self.audio.queue_level();
+        let watermark = (self.audio.dma_control() & 31) as usize;
+        if let Some(replay) = &mut self.replay {
+            replay.timing.underrun |= self.audio.underrun();
+            if fifo <= watermark && self.audio.dma_requested() {
+                replay.request(self.cycles);
+            }
+        }
         let Board {
             dmac, ram, audio, ..
         } = self;
-        if dmac.active()
-            && (audio.queue_level() <= (audio.dma_control() & 31) as usize
-                || dmac.prefetch_pending())
-        {
+        if dmac.active() && (fifo <= watermark || dmac.prefetch_pending()) {
             let was_stuck = dmac.stuck;
             dmac.advance(ram, audio);
+            if let Some(replay) = &mut self.replay
+                && dmac.linked()
+                && audio.queue_level() > fifo
+            {
+                let level = audio.queue_level();
+                replay.accepted(
+                    self.cycles,
+                    level - fifo,
+                    !dmac.active(),
+                    level <= watermark && audio.dma_requested(),
+                );
+            }
             if dmac.stuck && !was_stuck {
                 self.stuck_at = Some((self.cycles, dmac.arms));
             }
             self.latch_irq();
         }
+    }
+
+    pub(super) fn stalled_cycles(&mut self, budget: u32, interrupts_masked: bool) -> u32 {
+        let Some(replay) = &mut self.replay else {
+            return 0;
+        };
+        if self.nvic.active_exception() != 0
+            || (!interrupts_masked && self.nvic.best_pending().is_some())
+        {
+            return 0;
+        }
+        replay.hold_foreground(self.cycles, budget.min(self.audio.until_slot()))
     }
 
     pub(super) fn idle_cycles(&mut self, budget: u32) -> u32 {
@@ -414,6 +447,13 @@ impl Board {
             return Ok((audio & !input::PINS) | pins);
         }
         if let Some(value) = self.audio.read(address) {
+            if address == super::audio::FIFO_LEVEL
+                && self.core == Core::A
+                && self.nvic.active_exception() == DMA_EXCEPTION
+                && let Some(replay) = &mut self.replay
+            {
+                replay.sample_fifo(self.cycles, value);
+            }
             return Ok(value);
         }
         if let Some(value) = self.dmac.read(address) {
@@ -482,7 +522,18 @@ impl Board {
             return Ok(());
         }
         if (0x6000_0000..0x6000_1000).contains(&address) {
+            let arms = self.dmac.arms;
             self.dmac.write(address, value, &mut self.ram);
+            if self.dmac.arms != arms
+                && self.dmac.linked()
+                && let Some(replay) = &mut self.replay
+            {
+                replay.arm(
+                    self.cycles,
+                    self.audio.queue_level(),
+                    self.nvic.active_exception() == DMA_EXCEPTION,
+                );
+            }
             self.latch_irq();
             return Ok(());
         }
@@ -717,6 +768,11 @@ impl Bus for Board {
     fn exception_enter(&mut self, exception: u32) {
         if self.core == Core::A {
             self.nvic.enter(exception);
+            if exception == DMA_EXCEPTION
+                && let Some(replay) = &mut self.replay
+            {
+                replay.irq_entry(self.cycles);
+            }
             self.advance_cycles(12);
         }
     }

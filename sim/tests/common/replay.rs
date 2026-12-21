@@ -1,5 +1,8 @@
 use echolab_sim::nano::{CodecEvent, Nano};
 
+pub const PINNED_FRAMES: u32 = 8_193;
+pub const PINNED_FLAC: &[u8] = include_bytes!("../../src/nano/testdata/replay-96000-24.flac");
+
 pub fn assert_retired(nano: &mut Nano, idle_route: [u32; 6]) {
     let probe = nano.playback_probe();
     assert!(

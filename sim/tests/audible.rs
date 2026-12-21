@@ -534,7 +534,26 @@ fn linked_mode2_high_rate_96k_irq_matches_reference() {
 #[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_mode2_unmute_readback_fault_retires_silent() {
     let elf = player_elf();
-    let mut nano = boot_device(&elf, vec![("AUDIBLE.flac".into(), AUDIBLE96_FLAC.to_vec())]);
+    let (wav, _) = wav_fixture(9_617);
+    verify_unmute_fault(&elf, "TEST.wav", wav, 48_000, 9_617);
+    verify_unmute_fault(
+        &elf,
+        "AUDIBLE.flac",
+        AUDIBLE96_FLAC.to_vec(),
+        96_000,
+        19_200,
+    );
+    verify_unmute_fault(
+        &elf,
+        "PINNED.flac",
+        replay::PINNED_FLAC.to_vec(),
+        96_000,
+        replay::PINNED_FRAMES,
+    );
+}
+
+fn verify_unmute_fault(elf: &[u8], name: &str, data: Vec<u8>, rate: u32, frames: u32) {
+    let mut nano = boot_device(elf, vec![(name.into(), data)]);
     let mut seq = 500;
     select_track(&mut nano, seq, 5_000_000);
     seq += 10;
@@ -550,11 +569,11 @@ fn linked_mode2_unmute_readback_fault_retires_silent() {
     seq += 1;
     let status = wait_terminal(&mut nano, &mut capture, &mut seq, 160);
     eprintln!(
-        "unmute fault terminal {status:?}, host frames {}, events {}",
+        "{name} unmute fault terminal {status:?}, host frames {}, events {}",
         capture.pcm.len() / 2,
         nano.codec_events().len()
     );
-    assert_eq!(&status[..5], &[5, 96_000, 0, 19_200, 67]);
+    assert_eq!(&status[..5], &[5, rate, 0, frames, 67]);
     assert_eq!((status[6], status[9], status[12]), (0, 0, 0));
     assert_eq!(
         status[13] >> 16,
@@ -572,7 +591,17 @@ fn linked_mode2_unmute_readback_fault_retires_silent() {
 #[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_mode2_stuck_dma_quarantines_and_mutes() {
     let elf = player_elf();
-    let mut nano = boot_device(&elf, vec![("AUDIBLE.flac".into(), AUDIBLE96_FLAC.to_vec())]);
+    verify_stuck_dma(&elf, "AUDIBLE.flac", AUDIBLE96_FLAC, 19_200);
+    verify_stuck_dma(
+        &elf,
+        "PINNED.flac",
+        replay::PINNED_FLAC,
+        replay::PINNED_FRAMES,
+    );
+}
+
+fn verify_stuck_dma(elf: &[u8], name: &str, data: &[u8], frames: u32) {
+    let mut nano = boot_device(elf, vec![(name.into(), data.to_vec())]);
     let mut seq = 700;
     select_track(&mut nano, seq, 5_000_000);
     seq += 10;
@@ -612,7 +641,7 @@ fn linked_mode2_stuck_dma_quarantines_and_mutes() {
         "stuck DMA did not reach fault/quarantine: {status:?}"
     );
     eprintln!(
-        "stuck DMA terminal {status:?}, host frames {}, events {}",
+        "{name} stuck DMA terminal {status:?}, host frames {}, events {}",
         capture.pcm.len() / 2,
         nano.codec_events().len()
     );
@@ -621,6 +650,8 @@ fn linked_mode2_stuck_dma_quarantines_and_mutes() {
         "stuck DMA must quarantine ownership: {status:?}"
     );
     assert_eq!(status[4], 24);
+    assert_eq!((status[1], status[3]), (96_000, frames));
+    assert!(status[2] < frames);
     assert_ne!(status[9], 0, "quarantine did not retain cleanup detail");
     let probe = nano.playback_probe();
     let (stuck_at, arms) = probe

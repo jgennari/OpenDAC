@@ -15,7 +15,7 @@ pub(super) const SCL: u32 = 1 << 13;
 const TX_CONTROL: u32 = 0x4003_0000;
 const RX_CONTROL: u32 = TX_CONTROL + 4;
 const CLOCK: u32 = TX_CONTROL + 8;
-const FIFO_LEVEL: u32 = TX_CONTROL + 0xc;
+pub(super) const FIFO_LEVEL: u32 = TX_CONTROL + 0xc;
 const DMA: u32 = TX_CONTROL + 0x10;
 const IRQ_CONTROL: u32 = TX_CONTROL + 0x14;
 const IRQ_STATUS: u32 = TX_CONTROL + 0x18;
@@ -234,6 +234,10 @@ impl Audio {
 
     pub(super) fn dma_control(&self) -> u32 {
         self.dma
+    }
+
+    pub(super) fn underrun(&self) -> bool {
+        self.irq_status & TX_UNDERRUN != 0
     }
 
     pub(super) fn dma_requested(&self) -> bool {
