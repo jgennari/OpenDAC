@@ -68,6 +68,38 @@ impl StereoAttenuation {
 /// −60 dB is 120 half-dB attenuation steps (0x78).
 pub const BENCH_VOLUME: u8 = 0x78;
 
+/// Loudest legacy player setting (−18 dB).
+pub const PLAYER_LOUDEST: u8 = 0x24;
+
+// The private bench curve compensates for the former 12.04 dB of PCM attenuation.
+pub const IRQ_PLAYER_OFFSET: u8 = 25;
+pub const IRQ_PLAYER_QUIETEST: u8 = BENCH_VOLUME + IRQ_PLAYER_OFFSET;
+#[cfg(feature = "bench-gain")]
+pub const BENCH_IRQ_PLAYER_LOUDEST: u8 = PLAYER_LOUDEST + IRQ_PLAYER_OFFSET;
+
+/// Map the effective volume percentage to matched PCM attenuation.
+/// Zero mutes. Nonzero percentages are evenly spaced in dB from −60 to
+/// −18 dB and rounded to the nearest half-dB register step.
+pub fn player_attenuation(percent: u8) -> Option<u8> {
+    attenuation(percent, BENCH_VOLUME, PLAYER_LOUDEST)
+}
+
+/// Map the IRQ player's wheel from code 145 at 1% to code 0 at 100%.
+/// The private bench build retains the offset legacy curve.
+#[cfg(feature = "audio-engine-output-irq")]
+pub fn irq_player_attenuation(percent: u8) -> Option<u8> {
+    #[cfg(feature = "bench-gain")]
+    return player_attenuation(percent).map(|code| code + IRQ_PLAYER_OFFSET);
+    #[cfg(not(feature = "bench-gain"))]
+    attenuation(percent, IRQ_PLAYER_QUIETEST, 0)
+}
+
+fn attenuation(percent: u8, quietest: u8, loudest: u8) -> Option<u8> {
+    let position = u16::from(percent.min(100).checked_sub(1)?);
+    let span = u16::from(quietest - loudest);
+    Some(quietest - ((position * span + 49) / 99) as u8)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error<E> {
     Bus {

@@ -1,6 +1,6 @@
 # Nano bench deployment and recovery
 
-The v0.2.5 [codec-output IRQ player](native-player-build.md) defaults to `menu192-native` (192 KiB) for the identified hardware bench. Bench commands use exact saved candidates and linked ELFs. The Virtual Nano `menu152-player` download is for emulator use.
+The v0.2.6 [codec-output IRQ player](native-player-build.md) defaults to `menu192-native` (192 KiB) for the identified hardware bench. Bench commands use exact saved candidates and linked ELFs. The Virtual Nano `menu152-player` download is for emulator use.
 
 For hardware qualification, preserve the original slot backups, golden Live candidate and ELF, pinned baseline player pair, Loader references, and exact source and destination readbacks. These local inputs live outside the source tree. Before running a pinned transition, verify that the expected device and saved primary agree with the full readback. The deployment suite exercises the checks offline using simulated flash. [Saved recovery evidence](recovery.md) · [Saved monitor verification](diagnostic-deploy.md)
 
@@ -32,6 +32,28 @@ Only the designated bench operator runs the physical install. Start from the ver
 ```
 
 The installer repeats preflight under the deployment lock, checks source Live identity and profile, and verifies the full primary and stock secondary before writing. After the primary write, require full readbacks matching the candidate and the original secondary. After Loader reset, record Player Home `584c2f94`, DAC ID `43 13 10`, audio availability, idle native status and RX192 proof `8db6112e / 2d164975 / b6a03dc5`. Keep the new receipt, chain seal, readbacks and health report together.
+
+### Native output on boot
+
+The standard IRQ build selects codec IRQ route 2 at idle boot with the headphone stage down until Play. NTC1 reports the selected route and NTV1 reports transport and cleanup state. The boot replay checks both replies, modeled muted startup and absence of audio MMIO after startup through Loader handoff. Physical headphone rail state and output voltage require bench measurements.
+
+Deployment checks the source route against its receipt and the destination route against the selected build. For a standard `--output-irq` destination, expect route 2. An archived native receipt without `output_route` implies route 1. Preserve its bytes and chain seal. Before entering Loader from an earlier native or private bench image whose receipt expects route 1, return to Player Home and restore digital-only selection. For a source whose receipt expects route 2, leave route 2 selected. A clean terminal report is accepted for the source. Active, quarantined or failed-cleanup states block deployment.
+
+The standard v0.2.6 volume curve runs from code 145 at 1% to code 0 at 100%, with mute at zero. Muted hardware setup still uses code 120. The completed unloaded full-scale capture used the private NTG2 image. Standard-image install, headphone playback after USB reset and battery cold boot, and loaded electrical measurements require separate bench records. [Scope results](measure-tone.md#unloaded-full-scale-pcm-results)
+
+### Offline verification and private gain-sweep image
+
+Run `./scripts/build-dist.sh --verify` to build and verify the normal distribution. Build and check the opt-in gain-sweep image with a separate Cargo target directory, then replay its exact ELF with the bench gain scenario.
+
+```sh
+CARGO_TARGET_DIR=target/bench026/unity ./scripts/native-player.sh build --bench-gain
+CARGO_TARGET_DIR=target/bench026/unity ./scripts/native-player.sh check --bench-gain
+target/board-venv/bin/python -Bu board/hello/live_engine_irq_verify.py \
+    target/bench026/unity/package-bench-gain/opendac-native.elf \
+    --profile menu192-native --codec-irq --bench-gain
+```
+
+The private package contains `opendac-native.candidate` and `opendac-native.elf` under `target/bench026/unity/package-bench-gain/`. The `NTG2` command uses Live opcode `0x19` and accepts absolute codec codes from `61` (the private image’s 100% baseline) through `0` (0 dB). The sweep retains the 2 dB step guard, and telemetry covers live ramp codes as high as `145`. For this pair, add `--bench-gain` alongside `--output-irq` in native preflight and install commands. The expected boot route is 1. Keep the private pair outside `target/dist/` and public release assets. [Bench gain procedure](bench-gain.md)
 
 ## Roll back to the pinned RX152 player
 

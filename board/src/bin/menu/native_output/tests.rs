@@ -15,14 +15,14 @@ const CLEAN_STOP: [Step; 15] = [
     Read(MASK1, Ok(0xe6)),
     Read(STATUS1, Ok(0x11)), // Discard the old completion.
     Read(STATUS1, Ok(0x10)),
-    Read(MUTE, Ok(MUTED)),
+    Read(MUTE, Ok(LINKED_MUTE)),
     Read(POWER, Ok(0xa6)),
     Write(POWER, 0xb6),
     Read(POWER, Ok(0xb6)),
     Wait(Ok(())),
     Read(STATUS1, Ok(0x10)),
     Read(STATUS2, Ok(0)),
-    Read(MUTE, Ok(MUTED)),
+    Read(MUTE, Ok(LINKED_MUTE)),
     Read(POWER, Ok(0xb6)),
     Write(POWER, 0xf6),
     Read(POWER, Ok(0xf6)),
@@ -113,5 +113,104 @@ fn incomplete_or_faulted_evidence_stops_at_the_first_failure() {
         let mut steps = CLEAN_STOP;
         steps[at] = step;
         assert_eq!(run(&steps[..=at]), (Err(fault), timed), "{step:?}");
+    }
+}
+
+fn update(volume: &mut Volume, target: Option<u8>, steps: &[Step]) -> Result<(), u8> {
+    let mut io = Script {
+        steps: steps.iter().copied().collect(),
+        selected: 0,
+    };
+    let result = volume.update(&mut io, target);
+    assert!(
+        io.steps.is_empty(),
+        "unconsumed volume evidence {:?}",
+        io.steps
+    );
+    result
+}
+
+#[test]
+fn startup_unmute_live_retarget_zero_and_resume() {
+    let mut volume = Volume::Muted;
+    assert_eq!(update(&mut volume, None, &[]), Ok(()));
+    for _ in 0..2 {
+        let code = 145;
+        let target = Some(code);
+        let steps = [
+            Write(VOLUME_A, code),
+            Read(VOLUME_A, Ok(code)),
+            Write(MUTE, LINKED_PLAY),
+            Read(MUTE, Ok(LINKED_PLAY)),
+        ];
+        assert_eq!(update(&mut volume, target, &steps), Ok(()));
+        assert_eq!(update(&mut volume, target, &[]), Ok(()));
+        // Large and immediately reversed wheel movements use one linked
+        // target write each. No software delay or channel B write is needed.
+        for code in [0, 145, 94, 61] {
+            let steps = [Write(VOLUME_A, code), Read(VOLUME_A, Ok(code))];
+            assert_eq!(update(&mut volume, Some(code), &steps), Ok(()));
+        }
+        assert_eq!(
+            update(
+                &mut volume,
+                None,
+                &[Write(MUTE, LINKED_MUTE), Read(MUTE, Ok(LINKED_MUTE))]
+            ),
+            Ok(())
+        );
+    }
+}
+
+#[test]
+fn rejects_codes_outside_the_live_range_and_stops_on_bad_readback() {
+    let mut volume = Volume::Muted;
+    for code in [146, 0xff] {
+        assert_eq!(update(&mut volume, Some(code), &[]), Err(CODEC));
+    }
+    for read in [Read(VOLUME_A, Ok(59)), Read(VOLUME_A, Err(61))] {
+        assert!(update(&mut volume, Some(61), &[Write(VOLUME_A, 61), read]).is_err());
+        assert!(volume == Volume::Muted);
+    }
+    let steps = [
+        Write(VOLUME_A, 61),
+        Read(VOLUME_A, Ok(61)),
+        Write(MUTE, LINKED_PLAY),
+        Read(MUTE, Ok(MUTED)),
+    ];
+    assert_eq!(update(&mut volume, Some(61), &steps), Err(CODEC));
+    for mut volume in [Volume::Inactive, Volume::Faulted] {
+        assert_eq!(update(&mut volume, Some(61), &[]), Err(STATE));
+    }
+}
+
+#[test]
+fn emergency_mute_retries_without_tx_service_and_reports_persistent_failure() {
+    for (second_read, expected) in [
+        (Ok(FAULT_MUTE), Ok(())),
+        (Err(61), Err(EMERGENCY_MUTE_FAILED)),
+        (Ok(LINKED_PLAY), Err(EMERGENCY_MUTE_FAILED)),
+    ] {
+        let mut io = Script {
+            steps: [
+                Write(MUTE, FAULT_MUTE),
+                Read(MUTE, Err(61)),
+                Write(MUTE, FAULT_MUTE),
+                Read(MUTE, second_read),
+            ]
+            .into_iter()
+            .collect(),
+            selected: 0,
+        };
+        let mut service = vec![];
+        assert_eq!(
+            mute_with_retry(|service_tx| {
+                service.push(service_tx);
+                set(&mut io, MUTE, FAULT_MUTE)
+            }),
+            expected
+        );
+        assert_eq!(service, [true, false]);
+        assert!(io.steps.is_empty());
     }
 }

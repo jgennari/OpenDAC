@@ -423,11 +423,12 @@ impl Slot {
             // A single catalog rebuild can compare 496 pairs of labels.
             // Keep feeding TX inside the sort, including on nested Back.
             #[cfg(feature = "audio-engine-output-irq")]
-            let (paused, volume) = (ui.transport() == Some(Transport::Paused), ui.music_volume());
+            let (transport, volume) = (ui.transport(), ui.music_volume());
             match m.player.input_serviced(ui, event, &mut || {
                 #[cfg(feature = "audio-engine-output-irq")]
                 if m.native.busy() {
-                    m.native.service(false, paused, volume);
+                    m.native
+                        .service(false, transport == Some(Transport::Paused), volume);
                     return;
                 }
                 m.pcm.borrow_mut().pump();
@@ -435,6 +436,12 @@ impl Slot {
                 Service::Remount => self.due = Some(now + 20000),
                 Service::Flush => {
                     if matches!(m.player.request, Some(MusicCommand::Start(_))) {
+                        #[cfg(feature = "audio-engine-output-irq")]
+                        if self.native_output_mode.headphones()
+                            && !matches!(transport, Some(Transport::Playing | Transport::Paused))
+                        {
+                            ui.quiet_music_start();
+                        }
                         if ui.music_start_from_browser() {
                             m.queue.capture(&mut m.player);
                         }
@@ -452,6 +459,13 @@ impl Slot {
                     }
                 }
                 Service::Idle => {}
+            }
+            #[cfg(feature = "bench-gain")]
+            if ui.music_volume() != volume
+                || ui.transport() != transport
+                || native_stop(ui, m.player.request)
+            {
+                m.native.clear_bench();
             }
             return true;
         }
@@ -1235,6 +1249,20 @@ fn native_stop(ui: &Ui, request: Option<MusicCommand>) -> bool {
 }
 
 impl Slot {
+    #[cfg(feature = "bench-gain")]
+    pub fn bench_gain(&mut self, ui: &Ui, code: u8, stop: bool) -> [u8; 3] {
+        let Some(m) = self.media.as_mut() else {
+            return [0xff, 0xff, u8::from(code != 0xff)];
+        };
+        let playing = self.running
+            && !stop
+            && self.native_fault == 0
+            && ui.transport() == Some(Transport::Playing)
+            && !native_stop(ui, m.player.request);
+        m.native
+            .bench_gain(code, ui.music_volume(), self.native_output_mode, playing)
+    }
+
     #[cfg(feature = "audio-engine-output-irq")]
     pub fn native_status(&self) -> [u32; 14] {
         let mut status = self.media.as_ref().map_or([0; 14], |m| m.native.status());

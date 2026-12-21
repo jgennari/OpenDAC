@@ -73,13 +73,26 @@ Use `menu192-native` (192 KiB) for the hardware IRQ bench default and `menu152-p
 
 The isolated RX192 IRQ spike passed linked layout checks, both saved Loader replays, physical install with full slot readback, and a no-write Live → Loader → Live round trip. The v0.2.5 build reproduced the installed candidate byte for byte. Two brief 96 kHz codec IRQ plays passed Stop and same-boot restart on the existing image. Battery cold boot, independent button entry to Loader, sustained playback and fault recovery remain open before physical promotion. [Spike evidence](docs/firmware-size.md#isolated-rx192-irq-spike) · [Physical qualification](docs/deploy.md#rx192-physical-qualification)
 
+## v0.2.6 headphone output and volume (implemented)
+
+The v0.2.5 player booted digital-only and needed a Live command to select codec IRQ output. It applied linear software gain to PCM and used a fixed −18 dB codec setting during playback. The muted setup used −60 dB.
+
+- [x] Standard hardware boots idle and muted with codec IRQ route 2 selected. Play uses the headphone output without a Live command. NTC1 retains queries and idle requests for route 2. Earlier non-IRQ builds and archived deployment receipts remain supported. The private gain-sweep image retains the earlier route controls and compensated curve for reproducing bench captures.
+- [x] Direct and linked IRQ DMA carry unity PCM. The wheel sets both CS43131 channels in equal dB steps rounded to 0.5 dB from −72.5 dB at 1% to 0 dB at 100%. Zero mutes. The player keeps the quiet 15% session start, user volume limit, ramp and fault protection. [Player behavior and replay history](docs/native-player-build.md#v026-validation)
+- [x] Complete the unloaded full-scale bench test. With the private NTG2 image and `FULL01`, the two-channel estimates were about 235/234 mV AC RMS at −12.5 dB. The captures tracked approximately 2 dB steps and reached 992/986 mV at 0 dB with no visible clipping. This is unloaded bench evidence from the private image. [Capture details](docs/measure-tone.md#unloaded-full-scale-pcm-results)
+
+### Hardware follow-ups
+
+- [ ] Verify scope scaling, timing and physical left/right assignment. Repeat with representative dummy loads and compare stock and v0.2.5 on the same unit with the same fixture and scope settings. Record channel balance, noise, DC offset, distortion, clipping and startup and Stop transients.
+- [ ] Record the standard v0.2.6 install and full readbacks on the identified bench unit. Check headphone playback after USB reset and battery cold boot, same-boot rate changes, sustained playback and fault recovery. The archived RX192 spike and v0.2.5 playback logs document earlier images. [Physical evidence and recovery](docs/deploy.md#rx192-physical-qualification)
+
 ## v0.3.0 dual-core Virtual Nano (planned)
 
 Ship the same `audio-engine-output-irq` RX bytes for desktop Virtual Nano and OpenDAC.io, using the shared Rust simulator in native and WebAssembly builds. The binary must run its own Core A player and Core B decoders against virtual SD and produce audible host playback. The spike confirmed binary identity and reproduced the silent playback failure, then ran the guest through CAL readiness in an isolated prototype. [Dual-core engineering spike](docs/virtual-nano-dual-core.md)
 
 - [ ] **1. CAL execution and virtual time (3–5 engineer-days).** Start actual Core B firmware on guest reset release, with shared SRAM and the staged RX mirror, per-core SysTick and coherent scheduling. Verify real mailbox requests and PCM publication, CAL reset and same-boot restart.
 - [ ] **2. Digital playback and IRQ (5–8 engineer-days).** Implement request-paced DMAC1, native-rate I²S1 and Cortex-M exception entry and return. Compare guest wire PCM with independent references for admitted FLAC, MP3 and WAV. Cover 44.1/48 kHz direct DMA and 88.2/96 kHz linked IRQ playback, exact frame order and counts, paced SD contention, EOF, Back, Pause and restart. Verify clean retirement or mute and quarantine on injected faults.
-- [ ] **3. Audible host playback (4–6 engineer-days).** Select and verify NTC1 mode 2 through emulated Live EP0 while idle. Exercise digital-only boot, busy rejection, codec startup mute and shutdown. Verify stereo audio at the expected pitch and duration on desktop and web, with silence on Stop and focus loss.
+- [ ] **3. Audible host playback (4–6 engineer-days).** Verify the standard build boots on NTC1 mode 2 and exercise idle route 2 and route rejection through emulated Live EP0. Exercise codec startup mute and shutdown. Verify stereo audio at the expected pitch and duration on desktop and web, with silence on Stop and focus loss.
 - [ ] **4. Real-time qualification and release cutover (3–6 engineer-days).** Prove one RX digest across the linked build, release archive and staged website. Pass sustained playback and audio-queue checks on named desktop and browser targets with responsive controls. Run boot, import, local-file playback, restart and rollback tests. Switch the public player once these gates pass and retain prior builds for import and rollback. Physical flash promotion remains under the existing hardware qualification gates. [Release checks](docs/releases.md)
 
 ## Virtual Nano

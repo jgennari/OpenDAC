@@ -1,6 +1,6 @@
 # Firmware RX size and limits
 
-The v0.2.5 build map assigns 192 KiB to the hardware IRQ player and 152 KiB to Virtual Nano. Earlier size probes and their recipes are kept as historical evidence. [Active builds](build-map.md)
+The current build map assigns 192 KiB to the hardware IRQ player and 152 KiB to Virtual Nano. Earlier size probes and their recipes are kept as historical evidence. [Active builds](build-map.md)
 
 The [muted trial](#64-kib-hardware-trial) verified the `menu64` handoff and a separate 16 KiB scratch region on HW 1.0.0. The integrated player uses a larger opt-in profile. The earlier profiles retain their existing budgets.
 

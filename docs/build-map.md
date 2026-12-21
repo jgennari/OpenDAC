@@ -1,13 +1,13 @@
 # OpenDAC build map
 
-The v0.2.5 build map has two Cortex-M3 players. Each reserves its final 4 KiB of executable and read-only (RX) memory for a boot proof. Both use the shared menu and Library renderer.
+The v0.2.6 build map has two Cortex-M3 players. Each reserves its final 4 KiB of executable and read-only (RX) memory for a boot proof. Both use the shared menu and Library renderer.
 
 | Build | Default RX profile | Where it goes |
 | --- | --- | --- |
 | `live-player` | `menu152-player`, 152 KiB | Desktop and web Virtual Nano. The release workflow extracts `opendac-player-TAG.bin` from the ELF tested for WAV, FLAC, MP3, Stop, browsing during playback and USB personalities. [Virtual Nano](virtual-nano.md) |
-| `audio-engine-output-irq` | `menu192-native`, 192 KiB | Physical Echo Nano bench only. CI checks the linked ELF for memory bounds, digital-only startup, codec IRQ playback, Stop, restart and output faults. Local packaging adds saved Loader replays and a private candidate. [Hardware build](native-player-build.md) |
+| `audio-engine-output-irq` | `menu192-native`, 192 KiB | Physical Echo Nano bench only. CI checks the linked ELF for memory bounds, idle route 2 startup, codec IRQ playback, Stop, restart and output faults. Local packaging adds saved Loader replays and a private candidate. [Hardware build](native-player-build.md) |
 
-The hardware default selects the bench build layout. Physical deployment and release qualification have separate gates. See the [isolated RX192 evidence](firmware-size.md#isolated-rx192-irq-spike) and [bench deployment procedure](deploy.md).
+The standard hardware recipe selects the 192 KiB layout and boots idle on codec IRQ route 2. Retained non-IRQ builds and the opt-in NTG2 image have separate bench recipes. Physical deployment and release qualification have separate gates. See the [isolated RX192 evidence](firmware-size.md#isolated-rx192-irq-spike) and [bench deployment procedure](deploy.md).
 
 The other release executables are OpenDAC's macOS ARM64, Windows x86-64 and Linux x86-64 desktop emulators and its browser WebAssembly build. Development check runs retain desktop packages and the static web artifact for 14 days. A stable tag runs the same checks and produces versioned archives. The release workflow stages the site from the checked artifacts, tests the assembled site, checks archive hashes and tag identity, then publishes and verifies production on Cloudflare. [Checks](../.github/workflows/check.yml) · [Release procedure](releases.md)
 

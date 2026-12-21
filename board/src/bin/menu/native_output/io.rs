@@ -144,6 +144,30 @@ fn wait_ticks(ticks: u32) -> Result<(), u8> {
 
 pub(super) struct Bus<'a>(pub &'a mut dyn FnMut() -> Result<(), u8>);
 
+/// Bound all transfers in one live update, including SCL stretch polling.
+/// Allow 15 ms for the six transfers of a verified unmute, including TX
+/// service between bus edges. The 4 ms wire-oriented budget expired in the
+/// linked 96 kHz replay while the callback was still servicing silent TX.
+pub(super) fn bounded<T>(
+    service: &mut dyn FnMut() -> Result<(), u8>,
+    operation: impl FnOnce(&mut Bus<'_>) -> Result<T, u8>,
+) -> Result<T, u8> {
+    let start = read(TICKS);
+    let within_budget = || {
+        if elapsed(start) < 15_000 * 48 {
+            Ok(())
+        } else {
+            Err(TIMER)
+        }
+    };
+    let result = operation(&mut Bus(&mut || {
+        service()?;
+        within_budget()
+    }))?;
+    within_budget()?;
+    Ok(result)
+}
+
 impl Bus<'_> {
     fn edge(&mut self, low: u32) -> Result<(), u8> {
         lines(SCL | low);

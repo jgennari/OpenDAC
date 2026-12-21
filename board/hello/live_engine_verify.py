@@ -243,19 +243,23 @@ class AdmissionBoard(EngineBoard):
         super().access(cpu, kind, address, size, value, user)
 
 
-def browse(board, name, extension, *, check_output_modes=False):
+def browse(board, name, extension, *, check_output_modes=False, boot_mode=DIGITAL,
+           before_browse=None):
     board.wait(lambda: board.menu_started, "linked ARM Reset", steps=1, instructions=16_000_000)
     board.phase = "USB and browse"
     board.enumerate()
     board.wait(lambda: board.panel.acks_read == 1, "OLED startup")
     live = Live(board, dac_id=DAC_ID, audio=True)
     check(status(live) == (0,) * 14, "initial NTV1 status is not idle")
-    check(live.exchange(0x15, 0x95, b"\xff") == DIGITAL, "boot is not digital-only")
+    check(live.exchange(0x15, 0x95, b"\xff") == boot_mode, "unexpected boot output mode")
     if check_output_modes:
         check(live.exchange(0x15, 0x95, b"\x00") == b"NTC1\x00\x00" + bytes(54),
               "idle mode did not change to audible")
         check(live.exchange(0x15, 0x95, b"\x01") == DIGITAL, "failed to restore digital-only mode")
     wait_player_home(live, grouped=True)
+    if before_browse is not None:
+        before_browse(live)
+        wait_player_home(live, grouped=True)
     open_sd_folders(live)
     wait_frame(live, f"{name}.{extension} in Folders",
                lambda frame: library_rows(frame, (name,)))

@@ -1,5 +1,6 @@
 """Preflight pinned HW 1.0.0 images and deploy or recover through Loader."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import fcntl
 from hashlib import sha256
 import importlib
@@ -29,6 +30,8 @@ PLAYER_HOME = (0x584C2F94,)
 DMA_PROFILE = "menu64"
 HARDWARE_PROFILE = "menu192-native"
 NATIVE_PROFILES = (PLAYER_PROFILE, HARDWARE_PROFILE)
+DIGITAL_OUTPUT = 1
+CODEC_IRQ_OUTPUT = 2
 DMA_CHECK = "check-dma64-pinned"
 DMA_INSTALL = "install-dma64"
 PLAYER_RESTORE = "restore-player"
@@ -458,30 +461,40 @@ def decode_native_status(payload, *, allow_finished=False):
     return list(words)
 
 
-def verify_digital_only(payload):
-    if payload != b"NTC1\x01\x00" + bytes(54):
-        raise ValueError("Native player must report digital-only configuration")
+def verify_output_route(payload, *, expected=DIGITAL_OUTPUT):
+    """Check the Live selector reply. NTC1 does not report headphone power."""
+    if len(payload) != 60 or payload[:4] != b"NTC1" or any(payload[5:]):
+        raise ValueError("Invalid NTC1 output route reply")
+    route = payload[4]
+    if route != expected:
+        raise ValueError(f"Native player selected output route {route}, expected {expected}")
+    return route
 
 
-def native_status():
+def native_status(*, expected_output_route=DIGITAL_OUTPUT):
     # Invoke in a bounded subprocess, like the other HID checks.
     from phase5_verify import HidTransport, Live
     with HidTransport() as transport:
         live = Live(transport)
         status = decode_native_status(live.exchange(0x14, b"", 64)[4:], allow_finished=True)
-        verify_digital_only(live.exchange(0x15, b"\xff", 10)[4:])
-        return status
+        route = verify_output_route(live.exchange(0x15, b"\xff", 10)[4:],
+                                    expected=expected_output_route)
+        return dict(status=status, output_route=route)
 
 
-def offline_native_boot(elf, profile):
-    """Replay native Home, size, status and Loader ACK with modeled peripherals."""
+def offline_native_boot(elf, profile, *, expected_output_route=DIGITAL_OUTPUT):
+    """Replay idle boot and Loader ACK with the expected output route."""
     from live_buffer_verify import mirror
     from live_engine_verify import EngineBootBoard, engine_thread_bounds
     from live_verify import Live, load_image, verify_loader
     from live_wav_verify import DAC_ID, WavBoard
     from phase5_verify import Frame
 
-    # Deliberately no file selection, playback, or analog enable in this replay.
+    if expected_output_route not in (DIGITAL_OUTPUT, CODEC_IRQ_OUTPUT):
+        raise ValueError("Expected boot route must be digital-only or codec IRQ")
+
+    # Both boards enforce the muted RX startup transcript and reject audio
+    # MMIO after startup. That guard stays active through the Loader reset.
     image = load_image(elf, profile=profile)
     thread_bounds = engine_thread_bounds(elf)
     board = (EngineBootBoard(image, thread_bounds=thread_bounds)
@@ -500,19 +513,23 @@ def offline_native_boot(elf, profile):
                             expected["ram"]).ljust(60, b"\0"):
         raise ValueError(f"Native boot replay failed the {profile} size proof")
     status = decode_native_status(live.exchange(0x14, 0x94))
-    verify_digital_only(live.exchange(0x15, 0x95, b"\xff"))
+    route = verify_output_route(live.exchange(0x15, 0x95, b"\xff"),
+                                expected=expected_output_route)
     if thread_bounds is not None:
         board.verify_stack()
     verify_loader(live, revision, 0)
-    return dict(kind="native", checksum=frame_checksum(frame), status=status, profile=profile)
+    return dict(kind="native", checksum=frame_checksum(frame), status=status, profile=profile,
+                output_route=route)
 
 
-def run_native_boot_replay(elf, profile):
+def run_native_boot_replay(elf, profile, *, expected_output_route=DIGITAL_OUTPUT):
     result = run(TARGET / "board-venv/bin/python", "-B", "-c",
                  "import json, sys; from pathlib import Path; "
                  "sys.path[:0] = sys.argv[1:3]; import deploy; "
-                 "print(json.dumps(deploy.offline_native_boot(Path(sys.argv[3]), sys.argv[4])))",
+                 "print(json.dumps(deploy.offline_native_boot(Path(sys.argv[3]), sys.argv[4], "
+                 "expected_output_route=int(sys.argv[5]))))",
                  Path(__file__).resolve().parent, ROOT / "board/hello", elf, profile,
+                 str(expected_output_route),
                  timeout=300, stdout=subprocess.PIPE, text=True)
     return json.loads(result.stdout.splitlines()[-1])
 
@@ -524,15 +541,35 @@ def replay_engine(elf):
         run(python, "-Bu", ROOT / script, elf, timeout=1800)
 
 
-def replay_output_irq(elf):
+def replay_output_irq(elf, *, bench_gain=False):
     python = TARGET / "board-venv/bin/python"
     irq = ROOT / "board/hello/live_engine_irq_verify.py"
     profile_args = ("--profile", HARDWARE_PROFILE)
-    run(python, "-Bu", ROOT / "board/hello/live_output_profile_verify.py", elf,
-        *profile_args, timeout=300)
-    for options in (("--codec-irq", "--restart"), ("--codec-irq", "--fault", "unmute"),
-                    ("--codec-irq", "--fault", "stuck"), ("--fault", "irq-readback")):
+
+    def replay(options):
         run(python, "-Bu", irq, elf, *profile_args, *options, timeout=1800)
+
+    boot_args = ("--bench-gain",) if bench_gain else ()
+    run(python, "-Bu", ROOT / "board/hello/live_output_profile_verify.py", elf,
+        *profile_args, *boot_args, timeout=300)
+    if bench_gain:
+        scenarios = (("--bench-gain", "--restart"), ("--bench-gain", "--fault", "unmute"),
+                     ("--bench-gain", "--fault", "stuck"),
+                     ("--bench-gain", "--fault", "irq-readback"), ("--bench-gain",))
+    else:
+        scenarios = (("--restart",), ("--volume-lifecycle",), ("--fault", "unmute"),
+                     ("--fault", "stuck"), ("--fault", "irq-readback"),
+                     ("--fault", "gain-readback"), ("--fault", "gain-bus-nack"))
+    failures = []
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        futures = [(options, pool.submit(replay, options)) for options in scenarios]
+        for options, future in futures:
+            try:
+                future.result()
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+                failures.append(f"{' '.join(options)} failed: {error}")
+    if failures:
+        raise RuntimeError("\n".join(failures))
 
 
 def check_chain_startup(device, sim, proof, *, allow_finished=False):
@@ -547,14 +584,21 @@ def check_chain_startup(device, sim, proof, *, allow_finished=False):
     info["rx152" if profile == PLAYER_PROFILE else profile] = check_profile_size(sim, profile)
     if proof["kind"] == "native":
         require_device(device)
+        expected_route = proof.get("output_route", DIGITAL_OUTPUT)
         result = run(sys.executable, "-B", "-c",
                      "import json, sys; sys.path.insert(0, sys.argv[1]); "
-                     "import deploy; print(json.dumps(deploy.native_status()))",
-                     Path(__file__).resolve().parent, timeout=12,
+                     "import deploy; print(json.dumps(deploy.native_status("
+                     "expected_output_route=int(sys.argv[2]))))",
+                     Path(__file__).resolve().parent, str(expected_route), timeout=12,
                      stdout=subprocess.PIPE, text=True)
-        info["native"] = json.loads(result.stdout)
+        native = json.loads(result.stdout)
+        info["native"] = native["status"]
         payload = struct.pack("<4s14I", b"NTV1", *info["native"])
         decode_native_status(payload, allow_finished=allow_finished)
+        if native["output_route"] != expected_route:
+            raise RuntimeError(f"Native startup reported output route {native['output_route']}, "
+                               f"expected {expected_route}")
+        info["native_output_route"] = native["output_route"]
         # Bracket the read-only native probes with the expected Home view.
         require_device(device)
         home = check_startup(menu_screen=True, sim=sim, checksums=(proof["checksum"],))
@@ -590,6 +634,12 @@ def receipt_profile(proof):
         status = proof.get("status")
         if status != [0] * 14:
             raise ValueError("Invalid deployment receipt native idle proof")
+        # Legacy receipts imply digital-only selection.
+        route = proof.get("output_route", DIGITAL_OUTPUT)
+        if type(route) is not int or route not in (DIGITAL_OUTPUT, CODEC_IRQ_OUTPUT):
+            raise ValueError("Invalid deployment receipt native output route")
+        if route == CODEC_IRQ_OUTPUT and profile != HARDWARE_PROFILE:
+            raise ValueError("Deployment receipt output route 2 requires the hardware profile")
         return profile
     if proof.get("profile", DMA_PROFILE) != DMA_PROFILE:
         raise ValueError("Invalid deployment receipt monitor profile")
@@ -662,7 +712,10 @@ def chain_preflight(args, mode):
     operation = CHAIN_MODES[mode]
     engine = getattr(args, "engine", False)
     output_irq = getattr(args, "output_irq", False)
+    bench_gain = getattr(args, "bench_gain", False)
     source_pin = getattr(args, "source_chain_sha256", None)
+    if bench_gain and (not output_irq or operation != NATIVE_INSTALL):
+        raise ValueError("--bench-gain requires --output-irq and a chained native install")
     if (engine or output_irq) and (operation != NATIVE_INSTALL or source_pin is None):
         raise ValueError("Engine replay requires a chained native install and --source-chain-sha256")
     b = bench()
@@ -715,11 +768,14 @@ def chain_preflight(args, mode):
             run(TARGET / "board-venv/bin/python", "-B", ROOT / "scripts/verify-player-memory.py",
                 elf, "--profile", profile, timeout=AUDIT_TIMEOUT)
             replay_loader(elf, profile)
-            destination = run_native_boot_replay(elf, profile)
+            expected_route = CODEC_IRQ_OUTPUT if output_irq and not bench_gain else DIGITAL_OUTPUT
+            destination = run_native_boot_replay(elf, profile, expected_output_route=expected_route)
             if receipt_profile(destination) != profile:
                 raise ValueError("Native boot proof differs from destination profile")
+            if destination.get("output_route", DIGITAL_OUTPUT) != expected_route:
+                raise ValueError(f"Native boot proof differs from destination output route {expected_route}")
             if output_irq:
-                replay_output_irq(elf)
+                replay_output_irq(elf, bench_gain=bench_gain)
             elif engine:
                 # The engine sends FLAC16 to Core B and WAV through native
                 # DMA. Exercise those routes instead of the legacy decoders.
@@ -838,7 +894,9 @@ def main():
     engines.add_argument("--engine", action="store_true",
                          help="replay a saved pre-IRQ engine on a chained native install")
     engines.add_argument("--output-irq", action="store_true",
-                         help=f"replay the {HARDWARE_PROFILE} hardware IRQ player on a chained native install")
+                         help=f"replay the {HARDWARE_PROFILE} route-2 IRQ player on a chained native install")
+    parser.add_argument("--bench-gain", action="store_true",
+                        help="require the bench gain sweep replay with --output-irq")
     parser.add_argument("--host-menu", type=Path, help="matching native DMA64 renderer for offline replay")
     parser.add_argument("--host-menu-sha256", type=sha256_arg)
     parser.add_argument("--location-id", type=lambda value: int(value, 0), help="expected Live USB location")
@@ -853,6 +911,8 @@ def main():
     dma = mode in (DMA_CHECK, DMA_INSTALL) or operation == MONITOR_INSTALL
     writes = mode in (PLAYER_INSTALL, DMA_INSTALL, PLAYER_RESTORE) or mode == operation
     diagnostic = mode in DIAGNOSTIC_MODES
+    if args.bench_gain and (not args.output_irq or operation != NATIVE_INSTALL):
+        parser.error("--bench-gain requires --output-irq and check-native-player or install-native-player")
     if (args.engine or args.output_irq) and (operation != NATIVE_INSTALL or args.source_chain_sha256 is None):
         selected = "--output-irq" if args.output_irq else "--engine"
         parser.error(f"{selected} requires check-native-player or install-native-player "

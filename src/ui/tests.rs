@@ -1581,3 +1581,16 @@ fn player_volume_limit_clamps_turns_and_discards_gain_above_the_cap() {
     assert_eq!(ui.volume_limit(), 100);
     assert_eq!(ui.music_volume(), 25);
 }
+
+#[test]
+fn headphone_session_starts_quiet_and_preserves_zero() {
+    let mut ui = standalone_folder();
+    ui.input(Play);
+    ui.input(Rotate(85));
+    assert_eq!(ui.music_volume(), 100);
+    ui.quiet_music_start();
+    assert_eq!(ui.music_volume(), 15);
+    ui.input(Rotate(-15));
+    ui.quiet_music_start();
+    assert_eq!(ui.music_volume(), 0);
+}

@@ -840,6 +840,25 @@ mod target {
                 if let Some(reply) = self.proof.reply(request) {
                     return reply;
                 }
+                #[cfg(feature = "bench-gain")]
+                if request[..2] == [1, 0x19] && request[5..].iter().all(|&b| b == 0) {
+                    let t = &mut self.menu.tools;
+                    let [target, applied, result] =
+                        t.slot
+                            .bench_gain(&t.ui, request[4], t.stop || self.loader_at_us.is_some());
+                    let mut reply = [0; 64];
+                    reply[..4].copy_from_slice(&request[..4]);
+                    reply[1] = 0x99;
+                    reply[4..8].copy_from_slice(b"NTG2");
+                    reply[8..13].copy_from_slice(&[
+                        target,
+                        applied,
+                        t.ui.music_volume(),
+                        result,
+                        t.slot.native_output_mode as u8,
+                    ]);
+                    return reply;
+                }
                 #[cfg(feature = "audio-engine-output-irq")]
                 if request[..2] == [1, 0x14] && request[4..].iter().all(|&b| b == 0) {
                     let mut reply = *request;
@@ -867,9 +886,10 @@ mod target {
                             || self.loader_at_us.is_some()
                         {
                             reply[9] = 1;
+                        } else if let Some(mode) = native::OutputMode::from_request(request[4]) {
+                            t.slot.native_output_mode = mode;
                         } else {
-                            t.slot.native_output_mode =
-                                native::OutputMode::from_request(request[4]);
+                            reply[9] = 1;
                         }
                     }
                     reply[8] = t.slot.native_output_mode as u8;

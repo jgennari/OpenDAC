@@ -72,10 +72,10 @@ def linked_mirror(path):
         return mirror
 
 
-def synthesize(directory, rate, bits=24):
+def synthesize(directory, rate, bits=24, *, frames=FRAMES):
     """Generate several compressed frames and a one-sample final block."""
     pcm = bytearray()
-    for index in range(FRAMES):
+    for index in range(frames):
         left = (index * 913) % 65521 - 32760
         right = (index * 331) % 32749 - 16374
         if bits == 24:

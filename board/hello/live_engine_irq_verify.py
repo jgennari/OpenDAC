@@ -16,7 +16,7 @@ from unicorn.arm_const import (
     UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R12, UC_ARM_REG_SP, UC_ARM_REG_XPSR,
 )
 
-from ack_verify import CODEC_DATA, PINS, SDA
+from ack_verify import CODEC_DATA, PINS, SCL, SDA
 from live_dma_verify import (
     BANK, CH5, CLR, CONFIG, CTL, DMAC1, DMACR, ENABLE, FIFO, INTSR, LINK, RAW_BLOCK, RAW_ERR, XFER,
 )
@@ -24,12 +24,12 @@ from live_engine_play_verify import Codec, MUTE_DATA, MUTE_DIR, PlaybackBoard
 from live_engine_verify import ROUTE_GATES, SAVED_ROUTE, EngineBoard, EngineSd, browse
 from live_flac_verify import lfn_slot
 from live_native_verify import (
-    CAL_BIT, CAL_CLOCKS, CAL_RESET, DIGITAL, GRF_INTER, HIGH, HIGH_SIZE, IDLE_CLOCKS,
+    CAL_BIT, CAL_CLOCKS, CAL_RESET, DIGITAL, FRAMES, GRF_INTER, HIGH, HIGH_SIZE, IDLE_CLOCKS,
     INITIAL_GRF_INTER, Cal, linked_mirror, status, synthesize,
 )
 from live_sd_verify import DTO, FAT_LBA, READ_SINGLE, RX_REQUEST, fixture, library_rows, wait_frame
 from live_verify import CURRENT, IMAGE, PAGE, PLAYER_PROFILE, TOP, check, load_image, nano
-from live_wav_verify import BACK, PLAY
+from live_wav_verify import BACK, PLAY, SELECT
 
 IRQ = 1 << 6
 VECTOR = 22
@@ -44,48 +44,136 @@ HZ = 48_000_000
 ITSTATE = 0x0600FC00
 CAL_STATUS = 0x500100E4
 CODEC_IRQ = b"NTC1\x02\x00" + bytes(54)
+CODEC_IRQ_REJECTED = b"NTC1\x02\x01" + bytes(54)
 POWER, MUTE = 0x020000, 0x090003
+VOLUME_B, VOLUME_A = 0x090001, 0x090002
+MUTE_BITS = 0x03
+BENCH_VOLUME = 120
+MIN_GAIN, BENCH_MAX_GAIN = 145, 61
+LINKED_PLAY, LINKED_MUTE, FAULT_MUTE = 0xec, 0xef, 0xcf
+EMERGENCY_MUTE_FAILED = 72
+AUDIBLE_FAULTS = ("unmute", "gain-readback", "gain-bus-nack", "stuck")
+TRANSPORT_FAULTS = ("witness", "late", "irq-readback")
+
+
+def attenuation(percent, *, legacy_curve=False):
+    loudest = BENCH_MAX_GAIN if legacy_curve else 0
+    return MIN_GAIN - ((percent - 1) * (MIN_GAIN - loudest) + 49) // 99
+
+
+def muted(value):
+    check((value & MUTE_BITS) in (0, MUTE_BITS), "codec muted only one PCM channel")
+    return bool(value & MUTE_BITS)
 
 
 class OutputCodec(Codec):
-    def __init__(self, board, fault):
+    def __init__(self, board, fault, *, audible=True, legacy_curve=False):
         super().__init__()
         self.board = board
         self.fault = fault
         self.events = []
+        self.audible = audible
+        self.unmutes = []
+        self.unmute_verified = False
+        self.gains = []
+        self.legacy_curve = legacy_curve
+        self.gain_floor = BENCH_MAX_GAIN if legacy_curve else 0
+        self.gain_cycles = []
+        self.gain_checked = False
+        self.fault_at = None
+        self.gain_fault_armed = False
+        self.bus_nack = False
+        self.nacks = []
+
+    def attenuation(self, percent):
+        return attenuation(percent, legacy_curve=self.legacy_curve)
 
     def edge(self, old, new):
         # Observe accepted register writes at STOP, including repeated mute.
-        write = self.active and old & PINS == SDA and new & PINS == 0
-        register = int.from_bytes(self.packet[1:4], "big") if write and len(self.packet) == 6 else None
-        bad_read = (self.fault == "unmute" and self.selected == MUTE
-                    and self.registers[MUTE] == 0xac and self.packet[:1] == b"\x67")
+        stop = self.active and old & PINS == SDA and new & PINS == 0
+        if self.bus_nack:
+            # Refuse every address, including emergency mute and shutdown.
+            # A NACKed address never contributes to an accepted transaction.
+            rejecting = self.active and self.phase == 8 and old & SCL and not new & SCL
+            if stop:
+                self.packet.clear()
+            super().edge(old, new)
+            if rejecting:
+                self.peer_low = 0
+                self.nacks.append(self.board.cycle)
+            return
+        register = int.from_bytes(self.packet[1:4], "big") if stop and len(self.packet) == 6 else None
+        register_read = self.active and self.packet[:1] == b"\x67"
+        bad_read = register_read and (
+            (self.fault == "unmute" and self.selected == MUTE
+             and self.registers[MUTE] == LINKED_PLAY)
+            or (self.fault == "gain-readback" and self.gain_fault_armed
+                and self.selected == VOLUME_A)
+        )
         if bad_read:
-            self.registers[MUTE] = 0xad
+            if self.fault_at is None:
+                self.fault_at = self.board.cycle
+            actual = self.registers[self.selected]
+            self.registers[self.selected] = actual ^ 1
         super().edge(old, new)
         if bad_read:
-            self.registers[MUTE] = 0xac
+            self.registers[self.selected] = actual
+            if not self.active:
+                self.gain_fault_armed = False
+        elif stop and register_read and self.selected == VOLUME_A:
+            self.gain_checked = True
+        elif (stop and register_read and self.selected == MUTE
+              and self.registers[MUTE] == LINKED_PLAY):
+            self.unmute_verified = True
         if register is None:
             return
         value = self.registers[register]
         board = self.board
         self.events.append((register, value, board.cycle, len(board.wire), len(board.arms)))
-        if register == MUTE and value == 0xac:
-            check(board.running and not board.ever_underrun and not any(board.wire)
-                  and not any(board.queue), "codec unmuted without continuous startup silence")
+        if not self.audible:
+            check(not board.gpio[MUTE_DATA] & 16
+                  and (register != MUTE or muted(value))
+                  and register not in (VOLUME_A, VOLUME_B),
+                  "digital-only playback activated the analog output")
+        if register == POWER and value == 0xa6:
+            check(self.audible, "digital-only playback powered the headphone stage")
+            check(self.registers[MUTE] == LINKED_MUTE
+                  and self.registers[VOLUME_A] == self.registers[VOLUME_B] == BENCH_VOLUME,
+                  "HP power-up skipped the muted, matched bench staging")
+        if register in (VOLUME_A, VOLUME_B) and self.registers[POWER] == 0xa6:
+            check(register == VOLUME_A and self.registers[MUTE] in (LINKED_PLAY, LINKED_MUTE)
+                  and self.registers[VOLUME_B] == BENCH_VOLUME
+                  and self.gain_floor <= value <= MIN_GAIN,
+                  f"unsafe or unsynchronized headphone attenuation {register:#x}={value:#x}")
+            if not self.gains:
+                check(self.registers[MUTE] == LINKED_MUTE and value == MIN_GAIN,
+                      "first live gain write skipped muted minimum attenuation")
+            self.gains.append(value)
+            self.gain_cycles.append(board.cycle)
+            self.gain_checked = False
+        if register == MUTE and not muted(value) and (board.running or self.registers[POWER] == 0xa6):
+            check(self.audible and board.running and not board.ever_underrun,
+                  "codec unmuted without a healthy running transport")
             check(board.gpio[MUTE_DATA] & board.gpio[MUTE_DIR] & 16
-                  and self.registers[POWER] == 0xa6
-                  and self.registers[0x090001] == self.registers[0x090002] == 0x24,
+                  and self.registers[POWER] == 0xa6,
                   "codec unmuted before HP and checked gain setup")
+            check(value == LINKED_PLAY and self.gain_checked and self.gains,
+                  "unmute skipped gain readback, stereo link or soft ramp")
+            gain = self.registers[VOLUME_A]
+            if not self.unmutes:
+                check(self.gains == [MIN_GAIN] and not any(board.wire),
+                      "startup unmute skipped quiet gain or lost source PCM before unmute")
+            self.unmutes.append(gain)
 
     def verify_shutdown(self, failed_unmute):
         events = self.events
-        unmute = next(i for i, e in enumerate(events) if e[:2] == (MUTE, 0xac))
-        mute = next(i for i in range(unmute + 1, len(events)) if events[i][:2] == (MUTE, 0xab))
+        unmute = next(i for i, e in enumerate(events) if e[:2] == (MUTE, LINKED_PLAY))
+        mute = next(i for i in range(unmute + 1, len(events))
+                    if events[i][0] == MUTE and muted(events[i][1]))
         hp_down = next(e for e in events[mute:] if e[:2] == (POWER, 0xb6))
         asp_down = next(e for e in events[mute:] if e[:2] == (POWER, 0xf6))
         stop = next(e for e in events[unmute:] if e[:2] == (0x080046, 0x21))
-        guard_mute = next(e for e in events[mute:] if e[:2] == (MUTE, 0xab) and e[2] >= stop[2])
+        guard_mute = next(e for e in events[mute:] if e[:2] == (MUTE, LINKED_MUTE) and e[2] >= stop[2])
         check(hp_down[2] - guard_mute[2] >= HZ * 150 // 1000
               and asp_down[2] - hp_down[2] >= HZ // 10,
               "codec shutdown skipped a required guard")
@@ -95,8 +183,17 @@ class OutputCodec(Codec):
         check(self.registers[POWER] == 0xfe and self.registers[MUTE] == 0xab
               and not self.board.gpio[MUTE_DATA] & 16, "codec released without mute and rail low")
         if failed_unmute:
-            check(not any(self.board.wire) and events[mute][2] - events[unmute][2] < HZ // 50,
+            check(events[mute][:2] == (MUTE, FAULT_MUTE) and not any(self.board.wire)
+                  and events[mute][2] - events[unmute][2] < HZ // 50,
                   "failed unmute did not promptly return to silence and mute")
+
+    def verify_ramp(self):
+        for previous, current, start, end in zip(
+            self.gains, self.gains[1:], self.gain_cycles, self.gain_cycles[1:]
+        ):
+            if current < previous:
+                check(previous - current <= 4 and end - start >= HZ // 50,
+                      f"louder gain advanced too quickly: {previous:#x}→{current:#x}")
 
 CAL_TICKS_PER_CORE_A_TICK = 4
 CAL_SLICE_CORE_A_TICKS = 2400
@@ -195,17 +292,17 @@ class PacedCal(Cal):
         super().__init__(image, arm, mirror)
         self.board = board
         self.last = None
+        self.next_slice = 0
         self.sliced_core_a_ticks = 0
         self.stall_slices = 0
 
     def pace(self, arm):
         now = self.board.cycle
+        self.next_slice = now + CAL_SLICE_CORE_A_TICKS
         if self.last is None:
             self.last = now
             return
         elapsed = now - self.last
-        if elapsed < CAL_SLICE_CORE_A_TICKS:
-            return
         # Core A and TX share the 48 MHz timeline. The 192 MHz CAL
         # schedule assumes two CAL cycles per Thumb halfword. Keep this
         # clock running during virtual foreground stalls and IRQ service.
@@ -223,7 +320,7 @@ class PacedCal(Cal):
 
 class IrqBoard(PlaybackBoard):
     def __init__(self, image, mirror, path, name, fault, thread_bounds, split, cal_cpi, paced_sd,
-                 stop_fifo_low=False, codec_irq=False):
+                 stop_fifo_low=False, codec_irq=False, legacy_curve=False):
         # Reuse the linked CAL, SD and GPIO-I²C models. Supply the whole FAT
         # image directly because 01 Here exceeds the small fixture geometry.
         super().__init__(image, mirror)
@@ -261,8 +358,7 @@ class IrqBoard(PlaybackBoard):
         self.fault_mode = fault
         self.loss_cycle = None
         self.loss_arms = None
-        if codec_irq:
-            self.codec = OutputCodec(self, fault)
+        self.codec = OutputCodec(self, fault, audible=codec_irq, legacy_curve=legacy_curve)
         self.stop_fifo_low = stop_fifo_low
         self.stop_active_words = None
         self.stop_suspended = False
@@ -279,7 +375,6 @@ class IrqBoard(PlaybackBoard):
         self.cpu.mem_map(self.thread_bottom, self.thread_top - self.thread_bottom)
         self.cpu.mem_map(RETURN, PAGE, UC_PROT_READ | UC_PROT_EXEC)
         self.cpu.mem_write(RETURN, b"\x00\xbf")
-        self.cpu.hook_add(UC_HOOK_CODE, self.pace_and_deliver)
         self.boot_hook = self.cpu.hook_add(UC_HOOK_BLOCK, self.boot_slice)
         self.split = split
         self.split_count = 0
@@ -309,6 +404,12 @@ class IrqBoard(PlaybackBoard):
         if self.menu_started:
             cpu.hook_del(self.boot_hook)
             cpu.emu_stop()
+
+    def enable_pacing(self):
+        # Before Play the instruction hook only returned. Keep the existing
+        # RX/MMIO boot guards and invalidate blocks translated without pacing.
+        self.cpu.hook_add(UC_HOOK_CODE, self.pace_and_deliver)
+        self.cpu.ctl_flush_tb()
 
     def pace_and_deliver(self, cpu, pc, *_):
         if not self.running and self.saved is None:
@@ -348,7 +449,7 @@ class IrqBoard(PlaybackBoard):
         return bool(self.regs[ISER] & self.regs[ISPR] & IRQ)
 
     def wait(self, condition, description, *, steps=2000, instructions=2048):
-        if isinstance(self.codec, OutputCodec) and description.startswith("EP0"):
+        if self.codec.audible and description.startswith("EP0"):
             # The existing audible lifecycle services TX during synchronous
             # I²C and the 250 ms HP guards. EP0 is polled after they return.
             steps = max(steps, 8192)
@@ -444,21 +545,25 @@ class IrqBoard(PlaybackBoard):
         self.regs[BANK + 0x1C] = count
 
     def advance(self):
-        if self.cal_paced and self.cal is not None and not self.regs[CAL_RESET] & CAL_BIT:
+        if (self.cal_paced and self.cal is not None and self.cycle >= self.cal.next_slice
+                and not self.regs[CAL_RESET] & CAL_BIT):
             self.cal.pace(self.cpu)
         if self.running:
             self.tick_phase += self.rate * 2 * 32
             if self.tick_phase >= HZ:
                 self.tick_phase -= HZ
                 if self.queue:
-                    self.wire.append(self.queue.popleft())
+                    word = self.queue.popleft()
+                    check(not word or not self.codec.audible or self.codec.unmute_verified,
+                          "source PCM reached the wire before verified unmute")
+                    self.wire.append(word)
                     self.fifo -= 1
                 else:
                     self.underrun = 2
                     self.ever_underrun = True
         if (self.fault_mode == "stuck" and self.loss_cycle is None
                 and self.regs.get(ENABLE) and self.arm_words == 6 * FRAME
-                and self.codec.registers[MUTE] == 0xac and self.wire and self.wire[-1]):
+                and self.codec.registers[MUTE] == LINKED_PLAY and self.wire and self.wire[-1]):
             self.loss_cycle = self.cycle
             self.loss_arms = len(self.arms)
             self.regs[RAW_ERR] = CH5
@@ -622,8 +727,190 @@ class IrqBoard(PlaybackBoard):
         cpu.mem_write(address, struct.pack("<I", value))
 
 
+def rotate(live, steps):
+    live.input(b"\x01" + struct.pack("<i", steps))
+
+
+def set_volume_limit(live):
+    # Home wraps from Player to Settings. Volume Limit is its last row.
+    rotate(live, -1)
+    live.input(SELECT)
+    rotate(live, -1)
+    live.input(SELECT)
+    rotate(live, -2)
+    live.input(SELECT)
+    live.input(BACK)
+    rotate(live, 1)
+
+
+def wait_playback(board, condition, description):
+    try:
+        board.wait(lambda: condition() or not board.running, description,
+                   steps=8192, instructions=4096)
+    except ValueError as error:
+        codec = board.codec
+        raise ValueError(f"{error}, phase={board.phase}, arms={len(board.arms)}, "
+                         f"MUTE={codec.registers[MUTE]:#x}, gain transitions={codec.gains}, "
+                         f"unmute verified={codec.unmute_verified}, last writes={codec.events[-8:]}") from error
+    check(board.running and condition() and not board.ever_underrun, description)
+
+
+def verify_wire_pcm(board, path, frames, *, paused=False):
+    decoded = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-i", str(path), "-af", f"atrim=end_sample={frames}",
+        "-f", "s32le", "-acodec", "pcm_s32le", "-",
+    ])
+    expected = [sample for (sample,) in struct.iter_unpack("<I", decoded)]
+    if paused:
+        # This synthetic clip has no silent stereo frames. Exclude the exact
+        # zero pairs inserted during Pause and still verify all source PCM.
+        pairs = list(zip(expected[::2], expected[1::2]))
+        check(all(left or right for left, right in pairs),
+              "volume lifecycle fixture includes a silent source frame")
+        pcm = [(left, right) for left, right in zip(board.wire[::2], board.wire[1::2])
+               if left or right]
+        check(pcm == pairs, "wheel or pause changed the source frames or their order")
+        end = next(i for i in range(len(board.wire) - 2, -1, -2)
+                   if any(board.wire[i:i + 2])) + 2
+    else:
+        # The source may initially be digital zero. Recover the stereo start
+        # using the offset of the first nonzero word in the decoded sample.
+        begin = next((i for i, word in enumerate(board.wire) if word), len(board.wire)) & ~1
+        begin -= next(i for i, word in enumerate(expected) if word) & ~1
+        end = begin + len(expected)
+        check(begin >= 0 and board.wire[begin:end] == expected,
+              "captured wire words differ from independent FLAC decode")
+    check(len(board.wire) >= end + 2 * FRAME and not any(board.wire[end:]),
+          "unexpected PCM after reported source credit or too short a silent tail")
+
+
+def exercise_volume(board, live):
+    codec = board.codec
+    attenuation = codec.attenuation
+
+    def gain(percent):
+        wait_playback(board, lambda: codec.registers[MUTE] == LINKED_PLAY
+                      and codec.gain_checked and codec.registers[VOLUME_A] == attenuation(percent),
+                      f"wheel gain at {percent}%")
+
+    gain(15)
+    check(codec.unmutes == [MIN_GAIN], "startup skipped the quiet default")
+    before = len(codec.gains)
+    for percent in (16, 17, 18, 19):
+        rotate(live, 1)
+        gain(percent)
+    expected = [attenuation(p) for p in range(15, 20)]
+    check(codec.gains[before:] == [current for previous, current in zip(expected, expected[1:])
+                                   if previous != current],
+          f"unexpected small-detent gain sequence: {codec.gains}")
+
+    for delta in (7, -6, 12, -28, 75):
+        rotate(live, delta)
+    gain(50)
+    check(min(codec.gains) == attenuation(50), f"rapid wheel exceeded the cap: {codec.gains}")
+    before = len(codec.gains)
+    rotate(live, 100)
+    rotate(live, -(1 << 31))
+    wait_playback(board, lambda: codec.registers[MUTE] == LINKED_MUTE, "zero-volume mute")
+    check(len(codec.gains) == before, "saturated wheel or zero wrote an unnecessary gain")
+    rotate(live, 1)
+    gain(1)
+    rotate(live, (1 << 31) - 1)
+    gain(50)
+
+    live.input(PLAY)
+    wait_playback(board, lambda: codec.registers[MUTE] == LINKED_MUTE, "Pause codec mute")
+    rotate(live, -25)
+    before = len(board.wire)
+    # Let the already-queued PCM drain and require a full silent block.
+    wait_playback(board, lambda: len(board.wire) >= before + 12 * FRAME, "paused TX continuity")
+    check(not any(board.wire[-2 * FRAME:]) and codec.registers[MUTE] == LINKED_MUTE
+          and codec.gains[-1] == attenuation(50), "Pause leaked PCM or applied a wheel update")
+    codec.unmute_verified = False
+    live.input(PLAY)
+    gain(25)
+    before = len(board.wire)
+    wait_playback(board, lambda: any(board.wire[before:]), "resumed source PCM")
+    check(codec.unmutes == [MIN_GAIN] * 3,
+          f"unexpected mute/resume targets: {codec.unmutes}")
+    check(min(codec.gains) == attenuation(50), "resume or wheel crossed the user limit")
+    codec.verify_ramp()
+    print(f"Wheel, 50% limit, zero and Pause/Resume passed, attenuation writes {codec.gains}",
+          flush=True)
+
+
+def bench_gain_reply(live, code=0xff):
+    response = live.exchange(0x19, 0x99, bytes((code,)))
+    check(len(response) == 60 and response[:4] == b"NTG2"
+          and all(value <= MIN_GAIN or value == 0xff for value in response[4:6])
+          and response[6] <= 100 and response[7] in (0, 1) and response[8] in (0, 1, 2)
+          and not any(response[9:]), f"invalid NTG2 reply {response.hex()}")
+    return tuple(response[4:9])  # target, applied, UI percent, result, route
+
+
+def exercise_bench_gain(board, live):
+    codec = board.codec
+    attenuation = codec.attenuation
+
+    def settled(code, percent):
+        wait_playback(board, lambda: codec.registers[MUTE] == LINKED_PLAY
+                      and codec.gain_checked and not codec.active
+                      and codec.registers[VOLUME_A] == code, f"verified bench gain {code:#x}")
+        reply = bench_gain_reply(live)
+        check(reply == (code, code, percent, 0, 2), f"bench gain did not settle: {reply}")
+
+    def request(code, expected):
+        reply = bench_gain_reply(live, code)
+        check(reply == expected, f"unexpected NTG2 reply for {code:#x}: {reply}")
+
+    def settle_interval():
+        # Firmware measures from the completed readback, and its SysTick
+        # conversion quantizes elapsed time. Wait past the 20 ms boundary.
+        deadline = board.cycle + HZ * 22 // 1000
+        wait_playback(board, lambda: board.cycle >= deadline, "NTG2 settled interval")
+
+    settled(attenuation(15), 15)
+    request(57, (attenuation(15), attenuation(15), 15, 1, 2))
+    rotate(live, 100)
+    settled(BENCH_MAX_GAIN, 100)
+    settle_interval()
+    request(62, (BENCH_MAX_GAIN, BENCH_MAX_GAIN, 100, 1, 2))  # Outside the bench range.
+    request(56, (BENCH_MAX_GAIN, BENCH_MAX_GAIN, 100, 1, 2))  # Five half-dB counts.
+    settled(BENCH_MAX_GAIN, 100)
+    before = len(codec.gains)
+    steps = [*range(BENCH_MAX_GAIN - 4, 0, -4), 0]
+    previous = BENCH_MAX_GAIN
+    for code in steps:
+        settle_interval()
+        codec.gain_floor = code
+        request(code, (code, previous, 100, 0, 2))
+        settled(code, 100)
+        previous = code
+    request(BENCH_MAX_GAIN, (BENCH_MAX_GAIN, 0, 100, 0, 2))
+    settled(BENCH_MAX_GAIN, 100)
+    check(codec.gains[before:] == steps + [BENCH_MAX_GAIN],
+          f"unexpected bench gain writes: {codec.gains[before:]}")
+    settle_interval()
+    codec.gain_floor = 57
+    request(57, (57, BENCH_MAX_GAIN, 100, 0, 2))
+    settled(57, 100)
+    rotate(live, -1)
+    capped = attenuation(99)
+    settled(capped, 99)
+    codec.gain_floor = BENCH_MAX_GAIN
+    request(57, (capped, capped, 99, 1, 2))
+    codec.verify_ramp()
+    print("NTG2 denied invalid requests, verified each step from −30.5 dB to 0 dB, "
+          "and cleared override on volume change", flush=True)
+
+
 def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False,
-           stop_fifo_low=False, codec_irq=False, restart=False, profile=PLAYER_PROFILE):
+           stop_fifo_low=False, codec_irq=False, restart=False, volume_lifecycle=False,
+           legacy_routes=False, qualified_boot=False, bench_gain=False, profile=PLAYER_PROFILE):
+    legacy_curve = legacy_routes or qualified_boot or bench_gain
+    standard = not legacy_curve
+    codec_irq |= standard or qualified_boot or (bench_gain and fault not in TRANSPORT_FAULTS)
+    boot_mode = CODEC_IRQ if standard or qualified_boot else DIGITAL
     name = "01 Here" if stop_frames and not restart else "PULSE"
     split = witness_split(elf)
     print(f"Linked DMACR branch outside IT at {split:#010x}", flush=True)
@@ -633,20 +920,46 @@ def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False,
                               ("__engine_psp_floor", "__engine_psp_top"))
     board = IrqBoard(load_image(elf, profile=profile), linked_mirror(elf),
                      path, name, fault, thread_bounds, split, cal_cpi, paced_sd, stop_fifo_low,
-                     codec_irq)
-    live = browse(board, name.upper(), "FLAC", check_output_modes=codec_irq)
-    if codec_irq:
+                     codec_irq, legacy_curve)
+    live = browse(board, name.upper(), "FLAC", check_output_modes=codec_irq and boot_mode == DIGITAL,
+                  boot_mode=boot_mode,
+                  before_browse=set_volume_limit if volume_lifecycle else None)
+    if codec_irq and boot_mode == DIGITAL:
         check(live.exchange(0x15, 0x95, b"\x02") == CODEC_IRQ, "mode 2 opt-in rejected")
+    if bench_gain:
+        check(live.exchange(0x18, 0xff, b"\xff") == bytes(60)
+              and live.exchange(0x18, 0xff, b"\x39") == bytes(60),
+              "legacy bench-gain opcode was accepted")
+        idle = bench_gain_reply(live)
+        route = 2 if codec_irq else 1
+        check(idle[:2] == (0xff, 0xff) and idle[3:] == (0, route)
+              and bench_gain_reply(live, 57)[3:] == (1, route), "idle bench write was accepted")
     print(f"{name} selected via linked menu", flush=True)
+    board.enable_pacing()
     board.phase = "Play"
     live.input(PLAY)
     print(f"after Play command: {status(live)}, phase={board.phase}", flush=True)
 
     board.wait(lambda: board.running or board.phase == "cleanup", "TX startup", steps=2048, instructions=4096)
     print(f"TX started={board.running}; phase={board.phase}", flush=True)
-    if codec_irq:
-        check(live.exchange(0x15, 0x95, b"\x01") == b"NTC1\x02\x01" + bytes(54),
-              "active output mode was writable")
+    if codec_irq and fault != "irq-readback":
+        for route in (1, 2):
+            check(live.exchange(0x15, 0x95, bytes((route,))) == CODEC_IRQ_REJECTED,
+                  f"active output route request {route} was not rejected")
+    if volume_lifecycle:
+        exercise_volume(board, live)
+    if bench_gain and not (fault or restart or volume_lifecycle or stop_frames or stop_fifo_low):
+        exercise_bench_gain(board, live)
+    if fault in ("gain-readback", "gain-bus-nack"):
+        wait_playback(board, lambda: board.codec.registers[MUTE] == LINKED_PLAY
+                      and board.codec.gain_checked and not board.codec.active
+                      and board.codec.registers[VOLUME_A] == board.codec.attenuation(15)
+                      and any(board.wire), "steady PCM before injected gain bus fault")
+        if fault == "gain-bus-nack":
+            board.codec.bus_nack = True
+        else:
+            board.codec.gain_fault_armed = True
+        rotate(live, 20)
     sent_back = False
     for _ in range(96):
         target = board.cycle + (HZ // 100 if restart else HZ // 20)
@@ -696,10 +1009,10 @@ def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False,
               and result[9] != 0 and closed and board.running and board.regs[ENABLE] == CH5
               and len(board.arms) == board.loss_arms,
               "stuck audible DMA did not quarantine with ownership retained")
-        check(any(e[:2] == (MUTE, 0xab) and 0 < e[2] - board.loss_cycle < HZ // 50
-                  for e in board.codec.events) and board.codec.registers[MUTE] == 0xab,
+        check(any(e[:2] == (MUTE, FAULT_MUTE) and 0 < e[2] - board.loss_cycle < HZ // 50
+                  for e in board.codec.events) and board.codec.registers[MUTE] == FAULT_MUTE,
               "transport fault did not promptly attempt mute")
-        check(live.exchange(0x15, 0x95, b"\x01") == b"NTC1\x02\x01" + bytes(54),
+        check(live.exchange(0x15, 0x95, b"\x01") == CODEC_IRQ_REJECTED,
               "quarantine allowed a mode change")
         return
     if fault == "unmute":
@@ -707,6 +1020,28 @@ def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False,
               and result[9] == 0 and closed and not board.running and not board.regs[ENABLE],
               "failed unmute did not retire cleanly")
         board.codec.verify_shutdown(failed_unmute=True)
+        return
+    if fault == "gain-readback":
+        check(board.codec.fault_at is not None
+              and any(e[:2] == (MUTE, FAULT_MUTE)
+                      and 0 < e[2] - board.codec.fault_at < HZ // 200 for e in board.codec.events),
+              "gain readback mismatch did not trigger bounded emergency mute")
+        check(result[0] == 5 and 0 < result[2] < board.total and result[4] == 67
+              and result[9] == 0 and closed and not board.running and not board.regs[ENABLE]
+              and board.releases == board.retires == 1 and not board.ever_underrun,
+              "gain readback mismatch did not retire cleanly")
+        board.codec.verify_shutdown(failed_unmute=False)
+        return
+    if fault == "gain-bus-nack":
+        check(len(board.codec.nacks) >= 3
+              and board.codec.nacks[2] - board.codec.nacks[0] < HZ // 50
+              and board.codec.registers[MUTE] == LINKED_PLAY,
+              "persistent address NACK did not reject the bounded mute attempts")
+        check(result[0] == 6 and result[4] == result[9] == EMERGENCY_MUTE_FAILED
+              and board.gpio[MUTE_DATA] & board.gpio[MUTE_DIR] & 16,
+              "player released the headphone stage despite unverified mute")
+        check(live.exchange(0x15, 0x95, b"\x01") == CODEC_IRQ_REJECTED,
+              "unverified mute allowed a mode change")
         return
     if fault == "irq-readback":
         check(result[0] == 5 and result[4] == 24 and result[12] == 12
@@ -753,7 +1088,12 @@ def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False,
           and not board.reset_writes, "cleanup left SD data pending or requested a reset")
     if codec_irq:
         board.codec.verify_shutdown(failed_unmute=False)
+        board.codec.verify_ramp()
         check(result[13] == 1 << 31, "timed HP shutdown was not reported")
+    if bench_gain:
+        idle = bench_gain_reply(live)
+        check(idle[:2] == (0xff, 0xff) and idle[3:] == (0, 2),
+              "bench gain survived track retirement")
     check(live.exchange(0x15, 0x95, b"\xff") == (CODEC_IRQ if codec_irq else DIGITAL)
           and status(live) == result,
           "cleanup left output busy or replaced the terminal report")
@@ -767,28 +1107,8 @@ def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False,
           "ordinary SD01 mount metrics or foreground watermark changed")
     print(f"SD01 stack high-water: MSP {msp} B, PSP {psp} B", flush=True)
     frames = result[2]
-    decoded = subprocess.check_output([
-        "ffmpeg", "-v", "error", "-i", str(path), "-af", f"atrim=end_sample={frames}",
-        "-f", "s32le", "-acodec", "pcm_s32le", "-",
-    ])
-    if codec_irq:
-        # The menu boots at volume 15. Compare the actual stereo wire words
-        # to FFmpeg at that gain with one ramp step per frame starting at zero.
-        expected = [(((sample >> 8) * min(i // 2 + 1, 19) >> 7) << 6) & 0xffffffff
-                    for i, (sample,) in enumerate(struct.iter_unpack("<i", decoded))]
-    else:
-        expected = [(sample >> 2) & 0xffffffff for (sample,) in struct.iter_unpack("<i", decoded)]
-    begin = next((i for i, w in enumerate(board.wire) if w), len(board.wire)) & ~1
-    # The source may initially be digital zero. Find the expected first
-    # nonzero and recover the exact stereo start from that offset.
-    first = next(i for i, w in enumerate(expected) if w) & ~1
-    begin -= first
-    end = begin + len(expected)
     check(board.cal.stall_slices > 0, "CAL did not execute during the modeled foreground stalls")
-    check(begin >= 0 and board.wire[begin:end] == expected,
-          "captured wire words differ from independent FLAC decode")
-    check(len(board.wire) >= end + 2 * FRAME and not any(board.wire[end:]),
-          "unexpected PCM after reported source credit or too short a silent tail")
+    verify_wire_pcm(board, path, frames, paused=volume_lifecycle)
     print(f"exact {frames} stereo frames, modeled maxima (µs) "
           f"terminal→entry {max(board.entry_latency) / 48:.2f}, "
           f"terminal→arm {max(board.terminal_to_arm) / 48:.2f}, "
@@ -800,14 +1120,14 @@ def replay(elf, path, *, stop_frames=0, fault=None, cal_cpi=2, paced_sd=False,
           f"{board.split_count} Unicorn translation splits, "
           f"CAL ran {board.cal.stall_slices} slices during foreground stalls", flush=True)
     if restart:
-        check_restart(board, live)
+        check_restart(board, live, path, full_volume=standard)
 
 
-def check_restart(board, live):
+def check_restart(board, live, path, *, full_volume):
     # Keep the same CPU, SD, and Live session. The CS43131 returns to
     # reset defaults when WAKE drops. Clear only the replay's capture state.
     check(not board.gpio[CODEC_DATA] & 4, "codec WAKE never dropped before restart")
-    board.codec = OutputCodec(board, None)
+    board.codec = OutputCodec(board, None, legacy_curve=board.codec.legacy_curve)
     board.wire.clear()
     board.arms.clear()
     board.terminal = board.demand_at = board.rearm_sample = None
@@ -816,6 +1136,15 @@ def check_restart(board, live):
     board.phase = "Play"
     live.input(PLAY)
     board.wait(lambda: board.running, "same-boot TX restart", steps=2048, instructions=4096)
+    if full_volume:
+        codec = board.codec
+
+        def settled(code):
+            return codec.unmute_verified and codec.gain_checked and codec.gains[-1] == code
+
+        wait_playback(board, lambda: settled(codec.attenuation(15)), "restart quiet gain at 15%")
+        rotate(live, 100)
+        wait_playback(board, lambda: settled(0), "full wheel volume reached 0 dB")
     for _ in range(24):
         target = board.cycle + HZ // 20
         board.wait(lambda: board.cycle >= target or not board.running, "restart playback",
@@ -830,6 +1159,8 @@ def check_restart(board, live):
           and not board.running and not board.regs[ISER] and not board.regs[ISPR],
           f"same-boot codec IRQ restart did not retire: {result}")
     board.codec.verify_shutdown(failed_unmute=False)
+    board.codec.verify_ramp()
+    verify_wire_pcm(board, path, board.total)
     print(f"same-boot restart passed through EOF: {result}", flush=True)
 
 
@@ -845,28 +1176,54 @@ def main():
     parser.add_argument("--rate", type=int, choices=(88200, 96000), default=96000)
     parser.add_argument("--here", type=Path)
     parser.add_argument("--stop-frames", type=int, default=20480)
-    parser.add_argument("--fault", choices=("witness", "late", "irq-readback", "unmute", "stuck"))
-    parser.add_argument("--codec-irq", action="store_true", help="opt in to mode 2 in the offline model")
+    parser.add_argument("--fault", choices=(*TRANSPORT_FAULTS, *AUDIBLE_FAULTS))
+    parser.add_argument("--codec-irq", action="store_true",
+                        help="select route 2 on a legacy or bench build; standard hardware already uses route 2")
+    variants = parser.add_mutually_exclusive_group()
+    variants.add_argument("--legacy-routes", action="store_true",
+                          help="expect an archived IRQ build with idle route changes and the old gain curve")
+    variants.add_argument("--qualified-boot", action="store_true",
+                          help="expect an archived qualification build that boots in route 2 with the old curve")
     parser.add_argument("--restart", action="store_true", help="Back then restart the synthetic clip")
+    parser.add_argument("--volume-lifecycle", action="store_true",
+                        help="exercise wheel, Volume Limit, mute, Pause/Resume and EOF")
+    variants.add_argument("--bench-gain", action="store_true",
+                          help="use the private bench image and run the NTG2 sweep if no scenario is selected")
     parser.add_argument("--cal-cpi", type=int, choices=(2, 3), default=2,
                         help="modeled CAL cycles per Thumb halfword")
     parser.add_argument("--paced-sd", action="store_true", help="pace native SD payload at one-bit 24 MHz")
     parser.add_argument("--stop-fifo-low", action="store_true",
                         help="keep FIFO_EMPTY low if shutdown suspends the active silent arm")
     args = parser.parse_args()
+    standard = not (args.legacy_routes or args.qualified_boot or args.bench_gain)
+    args.codec_irq |= (standard or args.qualified_boot
+                       or (args.bench_gain and args.fault not in TRANSPORT_FAULTS))
     if args.restart and (not args.codec_irq or args.fault or args.here):
         parser.error("--restart requires nominal --codec-irq playback of the synthetic clip")
-    if args.fault and args.codec_irq != (args.fault in ("unmute", "stuck")):
-        parser.error("unmute and stuck faults require --codec-irq, other faults require digital mode")
+    if args.fault in AUDIBLE_FAULTS and not args.codec_irq:
+        parser.error("codec and stuck faults require route 2")
     if args.fault and args.stop_fifo_low:
         parser.error("--stop-fifo-low requires the nominal playback path")
+    if args.volume_lifecycle and (not args.codec_irq or args.here or args.restart or args.fault):
+        parser.error("--volume-lifecycle requires nominal codec playback of the synthetic clip")
     print(f"ELF SHA-256 {sha256(args.elf.read_bytes()).hexdigest()}", flush=True)
     with TemporaryDirectory() as directory:
-        path = args.here or synthesize(Path(directory), args.rate)
+        frames = FRAMES
+        if args.bench_gain and not (args.fault or args.restart or args.volume_lifecycle
+                                    or args.here or args.stop_fifo_low):
+            frames = 147_457
+        elif args.volume_lifecycle or (args.restart and standard):
+            # Leave time for a complete ramp at four half-dB counts per 20 ms.
+            frames = 98_305
+        elif args.fault in ("gain-readback", "gain-bus-nack"):
+            frames = 32_769
+        path = args.here or synthesize(Path(directory), args.rate, frames=frames)
         stop_frames = args.stop_frames if args.here else 5760 if args.restart else 0
         replay(args.elf, path, stop_frames=stop_frames, fault=args.fault,
                cal_cpi=args.cal_cpi, paced_sd=args.paced_sd, stop_fifo_low=args.stop_fifo_low,
-               codec_irq=args.codec_irq, restart=args.restart, profile=args.profile)
+               codec_irq=args.codec_irq, restart=args.restart, volume_lifecycle=args.volume_lifecycle,
+               legacy_routes=args.legacy_routes, qualified_boot=args.qualified_boot,
+               bench_gain=args.bench_gain, profile=args.profile)
 
 
 if __name__ == "__main__":

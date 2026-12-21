@@ -4,6 +4,7 @@ from hashlib import sha256
 import io
 from pathlib import Path
 import tempfile
+from threading import Barrier
 from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
@@ -478,7 +479,8 @@ class ChainPreflight(unittest.TestCase):
         staged = self.loader.call_args.args[0]
         self.assertEqual(invoked, [(name, staged) for name in expected_scripts])
         self.verify.assert_any_call(self.native, staged, d.PLAYER_PROFILE)
-        self.replay_native.assert_called_once_with(staged, d.PLAYER_PROFILE)
+        self.replay_native.assert_called_once_with(staged, d.PLAYER_PROFILE,
+                                                   expected_output_route=d.DIGITAL_OUTPUT)
         self.assertEqual(chain["artifacts"], dict(elf=self.args.elf_sha256, engine=True))
         folder = self.save_transition("slots-engine", self.previous_primary, self.native, chain)
         self.args.source_chain_sha256 = d.rollback_seal(
@@ -495,13 +497,18 @@ class ChainPreflight(unittest.TestCase):
         self.set_destination(self.hardware, b"IRQ ELF")
         self.args.output_irq = True
         self.replay_native.return_value["profile"] = d.HARDWARE_PROFILE
+        self.replay_native.return_value["output_route"] = d.CODEC_IRQ_OUTPUT
         self.args.source_chain_sha256 = d.rollback_seal(
             self.bench, self.root.resolve(), d.BASELINE_SHA, self.args.primary_sha256)
         invoked = []
+        concurrent = Barrier(5, timeout=5)
 
         def run(*args, **kwargs):
             self.assertEqual(args[3].read_bytes(), b"IRQ ELF")
             invoked.append((args[2].name, args[3], args[4:]))
+            if args[2].name == "live_engine_irq_verify.py" and args[4:][-1] not in (
+                    "gain-readback", "gain-bus-nack"):
+                concurrent.wait()
 
         self.run.side_effect = run
         *_, chain = d.chain_preflight(self.args, "check-native-player")
@@ -509,14 +516,17 @@ class ChainPreflight(unittest.TestCase):
         profile_args = ("--profile", d.HARDWARE_PROFILE)
         self.verify.assert_any_call(self.hardware, staged, d.HARDWARE_PROFILE)
         self.loader.assert_called_once_with(staged, d.HARDWARE_PROFILE)
-        self.replay_native.assert_called_once_with(staged, d.HARDWARE_PROFILE)
+        self.replay_native.assert_called_once_with(staged, d.HARDWARE_PROFILE,
+                                                   expected_output_route=d.CODEC_IRQ_OUTPUT)
         self.assertEqual(chain["destination_boot"]["profile"], d.HARDWARE_PROFILE)
+        self.assertEqual(chain["destination_boot"]["output_route"], d.CODEC_IRQ_OUTPUT)
         self.assertEqual(invoked[:2], [("verify-player-memory.py", staged, profile_args),
                                       ("live_output_profile_verify.py", staged, profile_args)])
-        self.assertEqual(invoked[2:], [
+        self.assertCountEqual(invoked[2:], [
             ("live_engine_irq_verify.py", staged, profile_args + options)
-            for options in (("--codec-irq", "--restart"), ("--codec-irq", "--fault", "unmute"),
-                            ("--codec-irq", "--fault", "stuck"), ("--fault", "irq-readback"))
+            for options in (("--restart",), ("--volume-lifecycle",), ("--fault", "unmute"),
+                            ("--fault", "stuck"), ("--fault", "irq-readback"),
+                            ("--fault", "gain-readback"), ("--fault", "gain-bus-nack"))
         ])
         self.assertEqual(chain["artifacts"], dict(elf=self.args.elf_sha256, engine=True))
         self.bench.connect.assert_not_called()
@@ -532,28 +542,116 @@ class ChainPreflight(unittest.TestCase):
         replay_irq.assert_not_called()
         self.bench.connect.assert_not_called()
 
+    def test_standard_irq_rejects_legacy_route_before_playback_replays(self):
+        self.set_destination(self.hardware, b"legacy IRQ ELF")
+        self.args.output_irq = True
+        self.args.source_chain_sha256 = d.rollback_seal(
+            self.bench, self.root.resolve(), d.BASELINE_SHA, self.args.primary_sha256)
+        self.replay_native.return_value.update(profile=d.HARDWARE_PROFILE, output_route=d.DIGITAL_OUTPUT)
+        with (patch.object(d, "replay_output_irq") as replay_irq,
+              self.assertRaisesRegex(ValueError, "destination output route 2")):
+            d.chain_preflight(self.args, "check-native-player")
+        replay_irq.assert_not_called()
+        self.bench.connect.assert_not_called()
+
+    def test_bench_gain_replays_all_scenarios_concurrently_before_install(self):
+        self.set_destination(self.hardware, b"bench gain ELF")
+        self.replay_native.return_value["profile"] = d.HARDWARE_PROFILE
+        source = d.rollback_seal(
+            self.bench, self.root.resolve(), d.BASELINE_SHA, self.args.primary_sha256)
+        pins = ["--primary-sha256", self.args.primary_sha256,
+                "--rollback-readbacks", str(self.root), "--source-chain-sha256", source,
+                "--output-irq", "--bench-gain"]
+        expected = {
+            ("--bench-gain", "--restart"), ("--bench-gain", "--fault", "unmute"),
+            ("--bench-gain", "--fault", "stuck"),
+            ("--bench-gain", "--fault", "irq-readback"), ("--bench-gain",),
+        }
+        failed = {("--bench-gain", "--fault", "irq-readback"), ("--bench-gain",)}
+        for mode in ("check-native-player", d.NATIVE_INSTALL):
+            with self.subTest(mode=mode):
+                barrier = Barrier(len(expected), timeout=5)
+                invoked = []
+                verified = []
+
+                def run(*args, **kwargs):
+                    self.assertEqual(args[3].read_bytes(), b"bench gain ELF")
+                    self.assertEqual(args[4:6], ("--profile", d.HARDWARE_PROFILE))
+                    if args[2].name == "live_output_profile_verify.py":
+                        self.assertEqual(args[6:], ("--bench-gain",))
+                        verified.append(args[3])
+                    if args[2].name == "live_engine_irq_verify.py":
+                        self.assertEqual(verified, [args[3]])
+                        invoked.append(args[6:])
+                        barrier.wait()
+                        if mode == d.NATIVE_INSTALL and args[6:] in failed:
+                            raise RuntimeError("simulated replay failure")
+
+                self.run.side_effect = run
+                usb = ["--location-id", "16", "--registry-id", "30"] if mode == d.NATIVE_INSTALL else []
+                with (patch("sys.argv", self.argv(mode) + pins + usb),
+                      patch.object(d, "deploy") as deploy,
+                      patch("sys.stderr", new_callable=io.StringIO) as stderr):
+                    if mode == d.NATIVE_INSTALL:
+                        with self.assertRaises(SystemExit) as error:
+                            d.main()
+                        self.assertEqual(error.exception.code, 1)
+                        for options in failed:
+                            self.assertIn(" ".join(options) + " failed", stderr.getvalue())
+                    else:
+                        d.main()
+                    deploy.assert_not_called()
+                self.assertCountEqual(invoked, expected)
+        self.bench.connect.assert_not_called()
+
+    def test_bench_gain_cli_requires_native_output_irq(self):
+        for mode, flags in (("check-native-player", []), ("check-monitor", ["--output-irq"])):
+            with (self.subTest(mode=mode), patch("sys.argv", self.argv(mode) + flags + ["--bench-gain"]),
+                  patch("sys.stderr", new_callable=io.StringIO) as stderr,
+                  patch.object(d, "chain_preflight") as preflight):
+                with self.assertRaises(SystemExit) as error:
+                    d.main()
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn("--bench-gain requires --output-irq", stderr.getvalue())
+                preflight.assert_not_called()
+
     def test_chain_preserves_legacy_receipt_and_checks_hardware_profile_on_restore(self):
         self.set_destination(self.native, b"legacy ELF")
         *_, legacy = d.chain_preflight(self.args, "check-native-player")
         legacy_folder = self.save_transition("slots-legacy", self.previous_primary,
                                              self.native, legacy, legacy=True)
-        self.set_destination(self.hardware, b"IRQ ELF")
+        bench_hardware = self.hardware + b"bench"
+        self.set_destination(bench_hardware, b"bench ELF")
         self.args.output_irq = True
+        self.args.bench_gain = True
         self.args.source_chain_sha256 = d.rollback_seal(
             self.bench, legacy_folder.resolve(), sha256(self.previous_primary).hexdigest(),
             self.args.primary_sha256, legacy["source_seal"],
             (legacy_folder / "deployment.json").read_bytes())
         self.replay_native.return_value = {**legacy["destination_boot"], "profile": d.HARDWARE_PROFILE}
+        *_, bench = d.chain_preflight(self.args, "check-native-player")
+        self.assertNotIn("profile", bench["source_boot"])
+        self.assertEqual(d.receipt_profile(bench["source_boot"]), d.PLAYER_PROFILE)
+        bench_folder = self.save_transition("slots-bench", self.native, bench_hardware, bench)
+
+        self.set_destination(self.hardware, b"IRQ ELF")
+        self.args.bench_gain = False
+        self.args.source_chain_sha256 = d.rollback_seal(
+            self.bench, bench_folder.resolve(), sha256(self.native).hexdigest(),
+            self.args.primary_sha256, bench["source_seal"],
+            (bench_folder / "deployment.json").read_bytes())
+        self.replay_native.return_value = {**bench["destination_boot"], "output_route": d.CODEC_IRQ_OUTPUT}
         *_, hardware = d.chain_preflight(self.args, "check-native-player")
-        self.assertNotIn("profile", hardware["source_boot"])
-        self.assertEqual(d.receipt_profile(hardware["source_boot"]), d.PLAYER_PROFILE)
-        folder = self.save_transition("slots-hardware", self.native, self.hardware, hardware)
+        self.assertEqual(hardware["source_boot"], bench["destination_boot"])
+        self.assertEqual(hardware["source_boot"].get("output_route", d.DIGITAL_OUTPUT), d.DIGITAL_OUTPUT)
+        folder = self.save_transition("slots-hardware", bench_hardware, self.hardware, hardware)
 
         self.set_destination(self.baseline, self.baseline_elf)
         self.args.output_irq = False
         self.args.source_chain_sha256 = None
         *_, restore = d.chain_preflight(self.args, "check-restore-native-player")
         self.assertEqual(d.receipt_profile(restore["source_boot"]), d.HARDWARE_PROFILE)
+        self.assertEqual(restore["source_boot"]["output_route"], d.CODEC_IRQ_OUTPUT)
         self.assertEqual(restore["destination_boot"]["kind"], "baseline")
 
         pins = ["--primary-sha256", self.args.primary_sha256,
@@ -634,22 +732,36 @@ class ChainPreflight(unittest.TestCase):
         device = ("live", 16, 30)
         sim = Path("sim")
         proof = dict(kind="native", checksum=d.PLAYER_HOME[0], status=[0] * 14)
+        native = SimpleNamespace(stdout=d.json.dumps(dict(status=[0] * 14,
+                                                          output_route=d.DIGITAL_OUTPUT)))
         with (patch.object(d, "require_device"),
               patch.object(d, "check_startup", return_value={"flags": 2}),
               patch.object(d, "run") as run):
             run.side_effect = [
                 SimpleNamespace(stdout=d.json.dumps(d.SIZE_PROOFS[d.PLAYER_PROFILE])),
-                SimpleNamespace(stdout=d.json.dumps([0] * 14)),
+                native,
             ]
             legacy = d.check_chain_startup(device, sim, proof)
             self.assertEqual(legacy["rx152"], d.SIZE_PROOFS[d.PLAYER_PROFILE])
+            self.assertEqual(legacy["native_output_route"], d.DIGITAL_OUTPUT)
             proof["profile"] = d.HARDWARE_PROFILE
+            proof["output_route"] = d.CODEC_IRQ_OUTPUT
+            irq_native = SimpleNamespace(stdout=d.json.dumps(
+                dict(status=[0] * 14, output_route=d.CODEC_IRQ_OUTPUT)))
             run.side_effect = [
                 SimpleNamespace(stdout=d.json.dumps(d.SIZE_PROOFS[d.HARDWARE_PROFILE])),
-                SimpleNamespace(stdout=d.json.dumps([0] * 14)),
+                irq_native,
             ]
             hardware = d.check_chain_startup(device, sim, proof)
             self.assertEqual(hardware[d.HARDWARE_PROFILE], d.SIZE_PROOFS[d.HARDWARE_PROFILE])
+            self.assertEqual(hardware["native_output_route"], d.CODEC_IRQ_OUTPUT)
+            self.assertEqual(run.call_args.args[-1], str(d.CODEC_IRQ_OUTPUT))
+            run.side_effect = [
+                SimpleNamespace(stdout=d.json.dumps(d.SIZE_PROOFS[d.HARDWARE_PROFILE])),
+                native,
+            ]
+            with self.assertRaisesRegex(RuntimeError, "route 1, expected 2"):
+                d.check_chain_startup(device, sim, proof)
             run.reset_mock()
             run.side_effect = [
                 SimpleNamespace(stdout=d.json.dumps(d.SIZE_PROOFS[d.PLAYER_PROFILE])),
@@ -658,7 +770,39 @@ class ChainPreflight(unittest.TestCase):
                 d.check_chain_startup(device, sim, proof)
             run.assert_called_once()
 
-    def test_native_probes_reject_non_digital_and_unconfirmed_cleanup(self):
+    def test_live_probe_queries_route_and_status_without_selecting_output(self):
+        header = bytes(4)
+        idle = header + d.struct.pack("<4s14I", b"NTV1", *([0] * 14))
+        digital = header + b"NTC1\x01\x00" + bytes(54)
+        codec_irq = header + b"NTC1\x02\x00" + bytes(54)
+        with (patch("phase5_verify.HidTransport"),
+              patch("phase5_verify.Live") as live):
+            exchange = live.return_value.exchange
+            exchange.side_effect = [idle, digital, idle, codec_irq, idle, codec_irq]
+            self.assertEqual(d.native_status(), dict(status=[0] * 14,
+                                                     output_route=d.DIGITAL_OUTPUT))
+            self.assertEqual(d.native_status(expected_output_route=d.CODEC_IRQ_OUTPUT),
+                             dict(status=[0] * 14, output_route=d.CODEC_IRQ_OUTPUT))
+            with self.assertRaisesRegex(ValueError, "expected 1"):
+                d.native_status()
+            self.assertEqual([call.args for call in exchange.call_args_list],
+                             [(0x14, b"", 64), (0x15, b"\xff", 10)] * 3)
+
+    def test_native_receipts_allow_codec_irq_on_the_hardware_profile(self):
+        proof = dict(kind="native", checksum=d.PLAYER_HOME[0], status=[0] * 14,
+                     profile=d.HARDWARE_PROFILE)
+        self.assertEqual(d.receipt_profile(proof), d.HARDWARE_PROFILE)
+        proof["output_route"] = d.DIGITAL_OUTPUT
+        self.assertEqual(d.receipt_profile(proof), d.HARDWARE_PROFILE)
+        proof["output_route"] = d.CODEC_IRQ_OUTPUT
+        self.assertEqual(d.receipt_profile(proof), d.HARDWARE_PROFILE)
+        with self.assertRaisesRegex(ValueError, "output route"):
+            d.receipt_profile(dict(proof, profile=d.PLAYER_PROFILE))
+        for route in (0, 3, True, None, "1"):
+            with self.subTest(route=route), self.assertRaisesRegex(ValueError, "output route"):
+                d.receipt_profile(dict(proof, output_route=route))
+
+    def test_native_status_preserves_idle_and_cleanup_lockouts(self):
         def status(phase, cleanup=0):
             return d.struct.pack("<4s14I", b"NTV1", phase, *([0] * 8), cleanup, *([0] * 4))
 
@@ -672,10 +816,20 @@ class ChainPreflight(unittest.TestCase):
         for phase in (1, 2, 3, 6, 7):
             with self.subTest(phase=phase), self.assertRaises(ValueError):
                 d.decode_native_status(status(phase), allow_finished=True)
-        d.verify_digital_only(b"NTC1\x01\x00" + bytes(54))
-        for payload in (b"NTC1\x00\x00", b"NTC1\x01\x01", b"CAL1\x01\x00"):
+    def test_output_route_requires_expected_selection_and_clean_reply(self):
+        digital = b"NTC1\x01\x00" + bytes(54)
+        codec_irq = b"NTC1\x02\x00" + bytes(54)
+        self.assertEqual(d.verify_output_route(digital), d.DIGITAL_OUTPUT)
+        self.assertEqual(d.verify_output_route(codec_irq, expected=d.CODEC_IRQ_OUTPUT),
+                         d.CODEC_IRQ_OUTPUT)
+        with self.assertRaisesRegex(ValueError, "expected 1"):
+            d.verify_output_route(codec_irq)
+        with self.assertRaisesRegex(ValueError, "expected 2"):
+            d.verify_output_route(digital, expected=d.CODEC_IRQ_OUTPUT)
+        for payload in (b"NTC1\x00\x00" + bytes(54), b"NTC1\x01\x01" + bytes(54),
+                        b"CAL1\x01\x00" + bytes(54), digital[:-1], digital[:-1] + b"\x01"):
             with self.assertRaises(ValueError):
-                d.verify_digital_only(payload + bytes(54))
+                d.verify_output_route(payload)
 
 
 class Deployment(unittest.TestCase):
