@@ -68,12 +68,9 @@ The new masked GPIO edge latch follows TRM §19.3 and is independent of stock's 
 Use the verified retail IMG and Capstone environment from the [board map](board-map.md#reproduce-offline). These ranges isolate the SD path and avoid the literal pool at +11c00.
 
 ```sh
-"$work/venv/bin/python" -B board/research/board_map.py "$IMG" \
   0:7320:734e 0:12300:12424 0:1204a:12074 0:9abc:9adc 0:11a64:11aa8 \
   0:120d2:121c8 0:121fe:12208 0:12964:12bba 0:12bf6:12c42
-"$work/venv/bin/python" -B board/research/board_map.py "$IMG" \
   0:4cac:4d42 0:11450:114f2 0:11962:11a4e 0:11dc0:11e00
-"$work/venv/bin/python" -B board/research/board_map.py "$IMG" \
   0:1172e:11776 0:11528:115ae 0:11aa8:11bd0 0:11c56:11d9a \
   0:11840:11934 0:11e00:11eac
 cargo test --offline --locked -p echolab-board --lib sd::

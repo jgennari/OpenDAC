@@ -1,5 +1,7 @@
 # Audio tools on the Nano
 
+> **Historical bench tooling.** References below to `scripts/deploy.sh` and the retired Python/Unicorn verifiers are historical; those scripts were removed in v0.3.0. Current host checks use the Rust `cargo` suites.
+
 ### Local controls and Live
 
 Home starts on Music. Turn the wheel to choose Sine Tone, Note to Hz, Waveform, Noise, Sweep, Stereo Check or Bench Test. Select opens the tool. Press Play on the item or inside the tool to start. Press Play or Back during playback to stop. Edits take effect on the next run. Music reports SD OFFLINE until the card driver is connected. Screen Timeout has no audio action.
@@ -18,7 +20,7 @@ The [v0.2 player policy](shutdown-v02.md#v02-decision) adopts the [Echo Mini del
 
 ## Offline verification and remaining work
 
-Run `./scripts/deploy.sh check` on the bench Mac. [Thumb replay](../board/hello/live_tools_verify.py) starts each generator, checks for nonzero output, requests early Stop, verifies remute and injects a shutdown timeout to test restart lockout. [Menu replay](../board/hello/live_size_verify.py) checks Settings, Music, Loader and damaged-proof handling. Host tests compare every Bench Test frame with the individual generators. Run the navigation-only hardware test with other Live clients closed on a fresh boot.
+Run `./scripts/deploy.sh check` on the bench Mac. Thumb replay (historical script, removed in v0.3.0) starts each generator, checks for nonzero output, requests early Stop, verifies remute and injects a shutdown timeout to test restart lockout. Menu replay (historical script, removed in v0.3.0) checks Settings, Music, Loader and damaged-proof handling. Host tests compare every Bench Test frame with the individual generators. Run the navigation-only hardware test with other Live clients closed on a fresh boot.
 
 ```sh
 ECHOLAB_LIVE_MENU=1 cargo test --locked -p echolab-sim --test live_device -- --ignored --nocapture nano_live_round_trip --exact

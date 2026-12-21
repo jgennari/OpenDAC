@@ -4,7 +4,7 @@ The owner reports HW 1.0.0 and SW 1.6.0. [Controls](../board/src/controls.rs) is
 
 ## What 1.6.0 tells us
 
-I checked the [FiiO 1.6.0 archive](https://fiio-firmware.oss-us-west-1.aliyuncs.com/ECHO%20NANO/ECHO%20NANO%20V1.6.0.zip) linked from the [release thread](https://forum.fiio.com/note/showNoteContent.do?id=202605161533005115232). The extracted IMG matched the [recorded SHA-256](standalone.md#direct-comparison-of-nano-releases). To reproduce the static observations, verify the IMG with [stock.py](../board/recovery/stock.py), then disassemble module 0 as little-endian Thumb, starting at IMG file offset `0xf8c`, length 157,412 bytes, virtual base `0x03050000`. The addresses below are virtual. No firmware was run.
+I checked the [FiiO 1.6.0 archive](https://fiio-firmware.oss-us-west-1.aliyuncs.com/ECHO%20NANO/ECHO%20NANO%20V1.6.0.zip) linked from the [release thread](https://forum.fiio.com/note/showNoteContent.do?id=202605161533005115232). The extracted IMG matched the [recorded SHA-256](standalone.md#direct-comparison-of-nano-releases). To reproduce the static observations, verify the IMG with `cargo run --offline --locked --quiet -p echolab-xtask -- recovery stock`, then disassemble module 0 as little-endian Thumb, starting at IMG file offset `0xf8c`, length 157,412 bytes, virtual base `0x03050000`. The addresses below are virtual. No firmware was run.
 
 | Evidence in module 0 | Interpretation |
 |---|---|

@@ -2,10 +2,10 @@
 
 The board crate supplies the Cortex-M3 startup, display and input drivers, storage, decoder and audio paths. There are two supported firmware builds.
 
-- [Virtual Nano player](../docs/releases.md#reproduce-packaging-locally) uses `live-player`.
-- [Physical bench player](../docs/native-player-build.md) uses `audio-engine-output-irq`.
+- [Virtual Nano player](../docs/releases.md#reproduce-packaging-locally) uses `audio-engine-output-irq` with the 152 KiB `menu152-player` layout (`ECHOLAB_VIRTUAL_NANO_IRQ=1`).
+- [Physical bench player](../docs/native-player-build.md) uses `audio-engine-output-irq` with the 192 KiB `menu192-native` layout.
 
-From the repository root, use `cargo test --locked -p echolab-board` for the board's host suite. The [GitHub checks](../.github/workflows/check.yml) run the linked firmware in an offline Cortex-M3 model with Python 3.12, pyelftools 0.32 and Unicorn 2.1.4. The former `offline` and `card` Thumb binaries were synthetic proofs for the renderer, stack, FAT and WAV path. The active builds test shared models on the host and exercise the linked player playback paths separately.
+From the repository root, use `cargo test --locked -p echolab-board` for the board's host suite and `cargo test --locked -p echolab-sim` for the dual-core simulator model. The [GitHub checks](../.github/workflows/check.yml) build both linked players and run the Rust linked-firmware replays and offline memory/image checks; `echolab-xtask` replaces the former Python packaging and memory tools. The former `offline` and `card` Thumb binaries were synthetic proofs for the renderer, stack, FAT and WAV path. The active builds test shared models on the host and exercise the linked player playback paths separately.
 
 ## Evidence and scope
 

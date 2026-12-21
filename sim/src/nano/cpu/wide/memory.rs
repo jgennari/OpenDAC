@@ -133,8 +133,11 @@ impl Cpu {
         if load {
             self.transfer(bus, Access::new(true, size), rt, location, address)?;
             self.exclusive = Some((location, size));
+            bus.exclusive_load(location, size);
         } else {
-            let success = self.exclusive.take() == Some((location, size));
+            let local = self.exclusive.take() == Some((location, size));
+            let reserved = bus.exclusive_store(location, size);
+            let success = local && reserved;
             if success {
                 self.transfer(bus, Access::new(false, size), rt, location, address)?;
             }

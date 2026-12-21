@@ -21,7 +21,6 @@ The host tests cover descriptor lengths, PCM queue behavior and SCSI command par
 ```sh
 cargo test --offline --locked -p echolab-board \
     --features live-player --test usb_personalities
-target/board-venv/bin/python -B board/hello/live_usb_modes_verify.py /path/to/menu.elf
 ```
 
 The DAC interface follows [USB Audio Class 1.0](https://www.usb.org/sites/default/files/audio10.pdf). The polled DWC2 OUT recovery follows the global OUT NAK and endpoint disable sequence documented in the [Linux DWC2 peripheral driver](https://kernel.googlesource.com/pub/scm/linux/kernel/git/bpf/bpf/+/d1f854ac240ea3928a99294390048e9b2aa6fa0e/drivers/usb/dwc2/gadget.c).

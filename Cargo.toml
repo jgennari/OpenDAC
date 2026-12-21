@@ -6,7 +6,7 @@ edition = "2024"
 [dependencies]
 
 [workspace]
-members = ["sim", "board"]
+members = ["sim", "board", "xtask"]
 resolver = "3"
 default-members = [".", "sim"]
 

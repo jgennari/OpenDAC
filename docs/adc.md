@@ -8,7 +8,7 @@ The `rocker` feature adds channel 1 to the [bench-tested wheel menu](menu.md). I
 
 ## Raw input test
 
-Run `PYTHON=target/board-venv/bin/python ./scripts/probe.sh` for offline verification. The separate `probe` image shares ADC setup with `rocker` and bypasses the menu, key decoder and Play interlock. With wheel left and buttons up, record readings at rest, then hold each end and Play separately for two seconds. ADC1 is a decimal count, GPIO2 shows the low 16 bits in hex and PLAY shows the electrical level of bit 1. A zero means low. The display samples a snapshot every nominal 150 ms and can miss short taps.
+**Historical offline check, removed in v0.3.0.** The retired Python/Unicorn harness verified the `probe` image. The separate `probe` image shares ADC setup with `rocker` and bypasses the menu, key decoder and Play interlock. With wheel left and buttons up, record readings at rest, then hold each end and Play separately for two seconds. ADC1 is a decimal count, GPIO2 shows the low 16 bits in hex and PLAY shows the electrical level of bit 1. A zero means low. The display samples a snapshot every nominal 150 ms and can miss short taps.
 
 TIMEOUT shows the last ADC control byte in decimal. After a latched timeout, GPIO updates continue and ADC polling stops until reboot. The first hardware probe (`23fca7a2f24a533bcd9103cba9a86fbc2359b7939a2294345b133537cfa16f71`) can miss a timeout between refreshes. The follow-up verifier also exercises a timeout after a successful reading.
 
@@ -79,40 +79,12 @@ For single samples, the diagnostic uses the TRM power-up start instead of the st
 
 ## Reproduce offline
 
-Use the [board environment](../board/README.md) from the repository root. The first command builds, emulates, packs and checks a local candidate. The second runs the baseline for comparison.
+**Historical verification, removed in v0.3.0.** The retired `rocker`/`probe` profiles were built and verified with Python/Unicorn scripts. The Rust host checks remain available:
 
 ```sh
-PYTHON=target/board-venv/bin/python ./scripts/rocker.sh
-PYTHON=target/board-venv/bin/python ./board/menu/check.sh
 cargo test --offline --locked -p echolab-board --lib --features rocker
 cargo clippy --offline --locked -p echolab-board --lib --bin menu --tests --features rocker -- -D warnings
 cargo clippy --offline --locked -p echolab-board --lib --bin menu --features rocker --target thumbv7m-none-eabi -- -D warnings
 ```
 
-For ELF verification alone use `PYTHON=target/board-venv/bin/python ./board/menu/check.sh --rocker`. It builds both executables with `--features rocker`, release LTO and optimization level `s` under `target/rocker`. Use these settings to stay within 16 KiB. To repeat the verifier (historical source: `../board/menu/verify.py`) directly after the build, run
-
-```sh
-target/board-venv/bin/python -B board/menu/verify.py --rocker \
-  target/rocker/thumbv7m-none-eabi/release/menu target/rocker/release/menu
-```
-
-The linked diagnostic used 11,304 bytes including vectors. Unicorn compared 18 OLED frames (315 transactions) with native rendering. The synthetic trace checks a held Loader key, rejected pulses, gaps, conflicting bands, wheel reversal during redraw, preset steps, overlapping keys and visible Music entry through GPIO Play. It delays completion and stopped status separately, injects upper DATA bits and checks write order and power-down. Two pairs of transient timeouts still produce all 18 expected frames. A permanently stuck converter produces three timeouts and seven matching frames including the failure overlay after the first wheel turn. Two NACK traces check bus release and the fault loop. SysTick advances by 400 µs per read in the model. Real timing still depends on the [menu clock assumption](menu.md#timing-and-display).
-
-To repeat the local disassembly with the private backup pointer and Capstone already available, run
-
-```sh
-PYTHONPATH=target/ref:board/research target/board-venv/bin/python -B - <<'PY'
-from hashlib import sha256
-from pathlib import Path
-from board_map import disassemble, report
-slot = Path(Path("target/usb/backup-path").read_text().strip()) / "slot-0.bin"
-image = slot.read_bytes()
-assert sha256(image).hexdigest() == "20e597ab1d62c50039f6977c7a7ee7aa4e1e2f7a576cba181810cbffbfbf3a45"
-report(image)
-for span in """1:e02:e1c 1:a30:a84 0:488a:48aa 0:4cac:4cdc 0:50f2:5118
-0:15250:15270 0:152dc:15300 1:18:46 1:b6:c4 0:15386:153a2 0:153dc:153fa
-0:15e38:15ee0 6:990:9f0 0:13206:132d8 0:f6:138 0:1397a:13984
-0:13a00:13a02 0:13aa0:13abe""".split():
-    disassemble(image, span)
-PY
-```
+The linked diagnostic used 11,304 bytes including vectors. Unicorn compared 18 OLED frames (315 transactions) with native rendering. The synthetic trace checked a held Loader key, rejected pulses, gaps, conflicting bands, wheel reversal during redraw, preset steps, overlapping keys and visible Music entry through GPIO Play. It delayed completion and stopped status separately, injected upper DATA bits and checked write order and power-down. Two pairs of transient timeouts still produced all 18 expected frames. A permanently stuck converter produced three timeouts and seven matching frames including the failure overlay after the first wheel turn. Two NACK traces checked bus release and the fault loop. SysTick advanced by 400 µs per read in the model. Real timing still depends on the [menu clock assumption](menu.md#timing-and-display).

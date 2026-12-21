@@ -7,9 +7,10 @@ use std::{
     time::Instant,
 };
 
-const FRAMES: usize = 11_149_440; // Match the length of the physical test track.
-const INPUT: usize = FRAMES * 147 / 160;
-const STEP: u32 = 384_000; // Native simulator tick.
+const FRAMES: usize = 11_149_440; // 232.28 s at 48 kHz, matching the physical track.
+const INPUT: usize = FRAMES * 147 / 160; // Same duration at the 44.1 kHz source rate.
+const OUTPUT_FRAMES: usize = INPUT; // Native-rate playback emits every source frame.
+const STEP: u32 = 384_000; // 16 ms native simulator tick (705 or 706 frames at 44.1 kHz).
 
 fn source() -> Vec<[i16; 2]> {
     let mut noise = 44100u32;
@@ -72,16 +73,11 @@ fn encode(pcm: &[[i16; 2]]) -> Vec<u8> {
     })
 }
 
-// Calculate the expected 48 kHz I²S capture from the original PCM alone.
+// Calculate the expected unity-gain 44.1 kHz I²S capture from the original
+// PCM alone. The digital-only IRQ path shifts 16-bit source samples into the
+// top of the 32-bit wire slot; drain() observes the top 16 bits.
 fn expected(src: &[[i16; 2]], n: usize) -> [i16; 2] {
-    let (i, r) = (n * 147 / 160, (n * 147 % 160) as i32);
-    let gain = (15 * 32768 / 100) * (n + 1).min(480) as i32 / 480;
-    std::array::from_fn(|c| {
-        let a = src[i][c] as i32;
-        let b = src[(i + 1).min(src.len() - 1)][c] as i32;
-        let sample = a + (b - a) * r / 160;
-        ((sample * gain / 32768) >> 2) as i16
-    })
+    src[n].map(|sample| sample >> 2)
 }
 
 #[test]
@@ -103,43 +99,49 @@ fn sustained_flac() {
     nano.drain();
     nano.input(Event::Play);
     let start = Instant::now();
-    let first = (0..FRAMES).find(|&i| expected(&src, i) != [0, 0]).unwrap();
+    let first = (0..OUTPUT_FRAMES)
+        .find(|&i| expected(&src, i) != [0, 0])
+        .unwrap();
     let mut offset = None;
     let mut frames = 0;
     let mut count: usize = 0;
     let mut restored = 0;
-    for tick in 0..(FRAMES / 768 + 300) {
+    for tick in 0..(OUTPUT_FRAMES / 705 + 300) {
         nano.run(STEP).unwrap();
         let pcm = nano.drain();
         assert!(pcm.len().is_multiple_of(2));
         // Empty FIFO intervals produce no samples in the emulator. Verify
         // cadence separately so even a gap followed by correct PCM fails.
-        if frames > 0 && frames + 768 <= FRAMES {
-            assert_eq!(pcm.len(), 2 * 768, "I²S gap at tick {tick}");
+        if frames > 0 && frames + 706 <= OUTPUT_FRAMES {
+            let tick_frames = pcm.len() / 2;
+            assert!(
+                (705..=706).contains(&tick_frames),
+                "I²S gap at tick {tick}: {tick_frames} frames"
+            );
         }
         for pair in pcm.chunks_exact(2) {
             if offset.is_none() && pair != [0, 0] {
                 offset = Some(
                     count
                         .checked_sub(first)
-                        .expect("missing silent ramp frames"),
+                        .expect("missing silent startup frames"),
                 );
                 frames = first;
             }
-            if offset.is_some() && frames < FRAMES {
+            if offset.is_some() && frames < OUTPUT_FRAMES {
                 assert_eq!(
                     pair,
                     expected(&src, frames),
                     "mismatch at stereo frame {frames}, tick {tick}"
                 );
                 frames += 1;
-                if frames.is_multiple_of(1_440_000) {
-                    eprintln!("{}s exact, elapsed {:.2?}", frames / 48000, start.elapsed());
+                if frames.is_multiple_of(1_323_000) {
+                    eprintln!("{}s exact, elapsed {:.2?}", frames / 44100, start.elapsed());
                 }
             }
             count += 1;
         }
-        if frames == FRAMES && pcm.is_empty() && *nano.frame() == browser {
+        if frames == OUTPUT_FRAMES && pcm.is_empty() && *nano.frame() == browser {
             restored += 1;
             if restored == 5 {
                 break;
@@ -149,7 +151,7 @@ fn sustained_flac() {
         }
         assert!(tick < 180 || offset.is_some(), "no signal");
     }
-    assert_eq!(frames, FRAMES);
+    assert_eq!(frames, OUTPUT_FRAMES);
     assert_eq!(restored, 5, "missing browser row after EOF");
     eprintln!(
         "{frames} exact frames, startup {offset:?}, total {count}, elapsed {:.2?}",
@@ -166,7 +168,7 @@ fn local_high_rate_playback() {
 }
 
 #[test]
-#[ignore = "requires NANO_RX and copies made by prepare_nano_flac.py in NANO_COPIES"]
+#[ignore = "requires NANO_RX and copies made by `echolab-xtask prepare-nano-flac` in NANO_COPIES"]
 fn local_prepared_playback() {
     check_local_flac("NANO_COPIES", true);
 }

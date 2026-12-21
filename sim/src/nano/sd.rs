@@ -41,6 +41,13 @@ const MAX_DIR_SLOTS: usize = 65_536;
 const SHORT_INVALID: &[u8] = b"\"*+,./:;<=>?[\\]|";
 type Sector = [u8; SECTOR_SIZE];
 
+struct Paced {
+    sector: Sector,
+    fetched: usize,
+    read: usize,
+    word_at: u64,
+}
+
 /// A virtual card slot. A default slot has no media.
 #[derive(Default)]
 pub struct Sd {
@@ -49,6 +56,7 @@ pub struct Sd {
     response: [u32; 4],
     raw: u32,
     fifo: Option<(Sector, usize)>,
+    paced: Option<Paced>,
     app_command: bool,
     selected: bool,
 }
@@ -73,7 +81,13 @@ impl Sd {
         self.volume.is_some()
     }
 
+    #[cfg(test)]
     pub fn read(&mut self, address: u32) -> u32 {
+        self.read_at(address, 0)
+    }
+
+    pub(super) fn read_at(&mut self, address: u32, now: u64) -> u32 {
+        self.advance(now);
         if address & 3 != 0 {
             return 0;
         }
@@ -81,9 +95,20 @@ impl Sd {
             RESP0..=RESP3 => self.response[((address - RESP0) / 4) as usize],
             MINTSTS => self.raw & self.regs[reg_index(INTMASK)],
             RAW => self.raw,
-            STATUS => self.fifo.as_ref().map_or(FIFO_EMPTY, |(_, offset)| {
-                ((SECTOR_SIZE - offset) as u32 / 4) << 17
-            }),
+            STATUS => {
+                if let Some(paced) = &self.paced {
+                    let count = paced.fetched - paced.read;
+                    if count != 0 {
+                        (count as u32) << 17
+                    } else {
+                        FIFO_EMPTY
+                    }
+                } else {
+                    self.fifo.as_ref().map_or(FIFO_EMPTY, |(_, offset)| {
+                        ((SECTOR_SIZE - offset) as u32 / 4) << 17
+                    })
+                }
+            }
             FIFO => self.read_fifo(),
             CTRL | PWREN | CLKDIV | CLKENA | TMOUT | CTYPE | BLKSIZ | BYTCNT | INTMASK | CMDARG
             | FIFOTH => self.regs[reg_index(address)],
@@ -91,7 +116,13 @@ impl Sd {
         }
     }
 
+    #[cfg(test)]
     pub fn write(&mut self, address: u32, value: u32) {
+        self.write_at(address, value, 0);
+    }
+
+    pub(super) fn write_at(&mut self, address: u32, value: u32, now: u64) {
+        self.advance(now);
         match address {
             CTRL => {
                 if value & 1 != 0 {
@@ -100,6 +131,7 @@ impl Sd {
                 }
                 if value & 3 != 0 {
                     self.fifo = None;
+                    self.paced = None;
                 }
                 self.regs[reg_index(CTRL)] = value & !7;
             }
@@ -111,18 +143,54 @@ impl Sd {
                     self.response = [0; 4];
                     self.raw = 0;
                     self.fifo = None;
+                    self.paced = None;
                 }
             }
             CLKDIV | CLKENA | TMOUT | CTYPE | BLKSIZ | BYTCNT | INTMASK | CMDARG | FIFOTH => {
                 self.regs[reg_index(address)] = value;
             }
-            CMD if value & (1 << 31) != 0 && value != CLOCK_UPDATE => self.command(value),
+            CMD if value & (1 << 31) != 0 && value != CLOCK_UPDATE => self.command(value, now),
             RAW => self.raw &= !value,
             _ => {}
         }
     }
 
-    fn command(&mut self, word: u32) {
+    fn paced_enabled(&self) -> bool {
+        self.regs[reg_index(CLKENA)] & 1 != 0 && self.regs[reg_index(CLKDIV)] == 0
+    }
+
+    fn advance(&mut self, now: u64) {
+        let mut fifo_nonempty = false;
+        let mut done = false;
+        if let Some(paced) = &mut self.paced {
+            loop {
+                let occupancy = paced.fetched - paced.read;
+                if paced.fetched < SECTOR_SIZE / 4 && occupancy < 32 && now >= paced.word_at {
+                    paced.fetched += 1;
+                    paced.word_at += 64;
+                } else {
+                    break;
+                }
+            }
+            let occupancy = paced.fetched - paced.read;
+            if paced.fetched < SECTOR_SIZE / 4 && occupancy >= 32 {
+                paced.word_at = paced.word_at.max(now + 64);
+            }
+            fifo_nonempty = occupancy != 0;
+            done = paced.fetched == SECTOR_SIZE / 4 && paced.word_at != 0;
+            if done {
+                paced.word_at = 0;
+            }
+        }
+        if fifo_nonempty {
+            self.raw |= RX_REQUEST;
+        }
+        if done {
+            self.raw |= DTO;
+        }
+    }
+
+    fn command(&mut self, word: u32, now: u64) {
         self.response = [0; 4];
         let was_app = std::mem::take(&mut self.app_command);
         let Some(volume) = &self.volume else {
@@ -136,6 +204,13 @@ impl Sd {
         if self.fifo.is_some() {
             self.raw |= RESPONSE_ERROR;
             return;
+        }
+        if let Some(paced) = &self.paced {
+            let busy = paced.fetched < SECTOR_SIZE / 4 || paced.read < paced.fetched;
+            if busy {
+                self.raw |= RESPONSE_ERROR;
+                return;
+            }
         }
 
         let arg = self.regs[reg_index(CMDARG)];
@@ -166,9 +241,21 @@ impl Sd {
                     self.raw |= RESPONSE_ERROR;
                     return;
                 };
-                self.fifo = Some((sector, 0));
                 self.response[0] = READY;
-                self.raw |= DTO | RX_REQUEST;
+                if self.paced_enabled() {
+                    self.raw &= !(DTO | RX_REQUEST);
+                    self.paced = Some(Paced {
+                        sector,
+                        fetched: 0,
+                        read: 0,
+                        // One-bit SDMMC data at 24 MHz, 64 card clocks for
+                        // response/start, then one FIFO word per 64 ticks.
+                        word_at: now.wrapping_add(128 + 64),
+                    });
+                } else {
+                    self.fifo = Some((sector, 0));
+                    self.raw |= DTO | RX_REQUEST;
+                }
             }
             _ => {
                 self.raw |= RESPONSE_ERROR;
@@ -179,6 +266,15 @@ impl Sd {
     }
 
     fn read_fifo(&mut self) -> u32 {
+        if let Some(paced) = &mut self.paced {
+            if paced.read >= paced.fetched {
+                return 0;
+            }
+            let offset = paced.read * 4;
+            let word = u32::from_le_bytes(paced.sector[offset..][..4].try_into().unwrap());
+            paced.read += 1;
+            return word;
+        }
         let Some((sector, offset)) = &mut self.fifo else {
             return 0;
         };
@@ -667,5 +763,70 @@ mod tests {
         assert_eq!(sd.read(RAW), 0);
         issue(&mut sd, 0xa000_2148, 0x1aa);
         assert_eq!(sd.read(RAW), RESPONSE_TIMEOUT);
+    }
+
+    #[test]
+    fn paced_native_reads_fill_fifo_at_24_mhz_cadence() {
+        let files = || {
+            vec![(
+                "A.WAV".to_string(),
+                (0..513u32).map(|i| (i * 37) as u8).collect(),
+            )]
+        };
+        let mut reference = Sd::default();
+        reference.mount(files()).unwrap();
+        init(&mut reference);
+        let sector = read_sector(&mut reference, 0);
+        let expected: Vec<u32> = sector
+            .chunks_exact(4)
+            .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
+            .collect();
+
+        let mut sd = Sd::default();
+        sd.mount(files()).unwrap();
+        init(&mut sd);
+        sd.write_at(CLKDIV, 0, 0);
+        sd.write_at(CLKENA, 1, 0);
+        let start = 1_000u64;
+        sd.write_at(RAW, u32::MAX, start);
+        sd.write_at(CMDARG, 0, start);
+        sd.write_at(CMD, 0xa000_2351, start);
+        assert_eq!(sd.read_at(RAW, start), CMD_DONE);
+        assert_eq!(sd.read_at(STATUS, start), FIFO_EMPTY);
+        assert_eq!(sd.read_at(FIFO, start), 0);
+
+        let first_at = start + 128 + 64;
+        assert_eq!(sd.read_at(STATUS, first_at - 1), FIFO_EMPTY);
+        assert_eq!(sd.read_at(STATUS, first_at), 1 << 17);
+        assert_ne!(sd.read_at(RAW, first_at) & RX_REQUEST, 0);
+        assert_eq!(sd.read_at(RAW, first_at) & DTO, 0);
+        let mut words = vec![sd.read_at(FIFO, first_at)];
+        assert_eq!(words[0], expected[0]);
+        // Reading the only word does not clear the request latch immediately.
+        assert_ne!(sd.read_at(RAW, first_at) & RX_REQUEST, 0);
+
+        // With no consumer the FIFO fills to 32 words and stops.
+        let full_at = first_at + 64 * 40;
+        assert_eq!(sd.read_at(STATUS, full_at), 32 << 17);
+        assert_eq!(sd.read_at(RAW, full_at) & DTO, 0);
+        words.push(sd.read_at(FIFO, full_at));
+        assert_eq!(words.last(), Some(&expected[1]));
+        assert_eq!(sd.read_at(STATUS, full_at + 63), 31 << 17);
+        assert_eq!(sd.read_at(STATUS, full_at + 64), 32 << 17);
+        let mut now = full_at + 64;
+        while words.len() < 128 {
+            let status = sd.read_at(STATUS, now);
+            if status == FIFO_EMPTY {
+                now += 16;
+                continue;
+            }
+            words.push(sd.read_at(FIFO, now));
+        }
+        assert_eq!(words, expected);
+        let raw = sd.read_at(RAW, now);
+        assert_ne!(raw & DTO, 0);
+        assert_ne!(raw & RX_REQUEST, 0);
+        sd.write_at(RAW, u32::MAX, now);
+        assert_eq!(sd.read_at(RAW, now), 0);
     }
 }

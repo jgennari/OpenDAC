@@ -53,7 +53,7 @@ The follow-up build reserves 41 for the earlier image. Byte 6 of the failed amp 
 | 51 | No completion after 101 status reads |
 | 52, 53, 54 | B6 after completion, F6 after ASP shutdown, or mask restoration E7 |
 
-The ARM emulator exercises normal completion, an injected post-power receiver fault, stale PDN_DONE with successful emergency cleanup, and permanent missing PDN_DONE across both the normal and emergency polls. The last case must yield 179, omit unconfirmed F6, pad, source and FE writes, and still attempt pin cleanup. See [the verifier](../board/hello/live_amp_verify.py).
+The ARM emulator exercises normal completion, an injected post-power receiver fault, stale PDN_DONE with successful emergency cleanup, and permanent missing PDN_DONE across both the normal and emergency polls. The last case must yield 179, omit unconfirmed F6, pad, source and FE writes, and still attempt pin cleanup. See the verifier (historical script, removed in v0.3.0).
 
 ### Second physical amplifier run
 
@@ -85,15 +85,7 @@ The difference between 10 and B6 is A6. Stock also requests power for XSP, DSDIF
 
 The revised source preserves the original verified B6 request on timeout and checks the first recovery sample for completion. It keeps the secondary wait with TX service. A late event with verified B6, F6 and subsequent cleanup leaves the original failure latched as (5, 51, 0x10). No completion still gives (5, 179, 0x10). Other cleanup failures can still set bit 7. No automatic retry or unmute follows either result. The [third physical run](#third-physical-amplifier-run) used this revision.
 
-Reproduce offline from the repository root. The final command uses the local copy of the installed ELF (SHA-256 `7e725a0882ecceffd0975ef6791e6ef47122e05ec9e2e860f488e8229e51f830`).
-
-```sh
-./scripts/compare-codec.sh --matrix
-./scripts/live-rx-verify.sh --amp
-target/board-venv/bin/python -B board/hello/live_amp_verify.py --legacy-timeout \
-  target/deploy/slots-n8_3zbj8/amp.elf \
-  target/live-amp-verify/release/menu target/live-amp-verify/release/hello
-```
+**Historical reproduction, removed in v0.3.0.** The retired compare-codec, live-rx and Python/Unicorn verifier scripts replayed the local installed ELF (SHA-256 `7e725a0882ecceffd0975ef6791e6ef47122e05ec9e2e860f488e8229e51f830`). The measurements below are retained as evidence.
 
 For a future instrumented capture, retain the first and last status, the timestamp of any late event and ASP Status 2 before stopping TX. Verify clock activity and external supply behavior during the request. The last 0x10 alone cannot verify continuous LRCK or BCLK. A future comparison should distinguish onset of the event from how a driver handles it.
 

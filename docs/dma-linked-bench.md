@@ -30,7 +30,7 @@ Request version 1, opcode `0x16`, little-endian sequence, little-endian rate at 
 
 A reply echoes sequence with opcode `0x96`, magic `TXL2` at bytes 4–7, and 14 little-endian u32 fields. The layout follows TXD1, with the completion word counting whole-chain terminal events. On success, the detail word measures cycles deliberately spent without transport service after XFER starts. For a failed halt it contains the controller's halt stage. On either diagnostic, detail bits 31, 30 and 29 respectively identify guard, payload and descriptor integrity failures. These bits latch quarantine even when the route was restored and the reply retains a primary DMA error. The descriptor audit checks immutable address, link and control words and allows only CTL_H count/DONE to change. The count must remain within the programmed beat count. Status updates are disabled and the sixth word must remain zero.
 
-The [host decoder](../scripts/dma_linked_bench.py) checks the reply and preserves it in JSON. A separately authorized fixture session can use `--isolated-device RATE` to send one Start, or `--status` to read the cache.
+The host decoder (historical script, removed in v0.3.0) checks the reply and preserves it in JSON. A separately authorized fixture session can use `--isolated-device RATE` to send one Start, or `--status` to read the cache.
 
 ## Offline verification
 
@@ -39,11 +39,6 @@ export CARGO_TARGET_DIR="$PWD/target/txl/memory-build"
 export CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_LTO=true
 cargo build --offline --locked --release -p echolab-board --bin menu --features live-dma-trial --target thumbv7m-none-eabi
 elf="$CARGO_TARGET_DIR/thumbv7m-none-eabi/release/menu"
-target/board-venv/bin/python -B board/hello/live_dma_linked_verify.py "$elf"
-target/board-venv/bin/python -B board/hello/live_dma_trial_verify.py "$elf"
-for raw in target/ref/NANO_*.img.raw; do
-    target/board-venv/bin/python -B board/image/loader_check.py "$raw" "$elf" --profile menu64
-done
 ```
 
 The ELF replay checks the linked runtime ranges and enforces the 4 KiB Core A stack budget. It follows the programmed LLPs, consumes each stereo word through a modeled FIFO, and compares all 3,648 words with the marker fixture and silent tail. It verifies one arm, both unattended boundaries, terminal retirement and route restoration. It also exercises the aliased-word refusal, CALB and Loader exclusions, and diagnostic stop paths.
@@ -77,11 +72,7 @@ These results cover finite-chain register retirement and reported cleanup on the
 
 ## Read and replay diagnostic snapshots
 
-From the repository root, read both caches on a snapshot-capable standalone monitor, including while quarantined. The reader issues only rate-zero requests.
+**Historical snapshot reader, removed in v0.3.0.** The Python reader ran on a snapshot-capable standalone monitor, including while quarantined, and issued only rate-zero requests.
 
-```sh
-python3 scripts/dma_linked_bench.py --snapshots > snapshots.json
-python3 scripts/dma_linked_bench.py --replay snapshots.json
-```
 
 `TXLD` (selector `0x44`) captures the deadline before stopping and `TXLH` (selector `0x48`) captures an unconfirmed halt. Both caches belong to the latest claimed TXL2 attempt. They hold sequential raw register reads. The JSON preserves both 64-byte replies as hex and marks an all-zero payload with `present: false`. Older firmware that lacks these selectors causes the read to fail. Replay decodes the saved reply bytes offline.

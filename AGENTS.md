@@ -38,18 +38,13 @@ Run `--verify` when changing firmware code, build recipes, linker or memory layo
 
 ## Prerequisites and platform limits
 
-- Rust 1.96.0 with `thumbv7m-none-eabi`, `wasm32-unknown-unknown` and `llvm-tools-preview` (`clang`/`clang++` are needed for the firmware MP3 decoder). `scripts/web.sh` installs the pinned `wasm-bindgen` CLI when needed.
-- Python 3.12 with `pyelftools==0.32` and `unicorn==2.1.4` (the script auto-detects `target/board-venv`, `target/release-venv`, then `python3`; override with `PYTHON`). Create it with:
-  ```sh
-  python3 -m venv target/board-venv
-  target/board-venv/bin/python -m pip install pyelftools==0.32 unicorn==2.1.4
-  ```
+- Rust 1.96.0 with `thumbv7m-none-eabi`, `wasm32-unknown-unknown` and `llvm-tools-preview` (`clang`/`clang++` are needed for the firmware MP3 decoder). `scripts/web.sh` installs the pinned `wasm-bindgen` CLI when needed. Packaging, image validation and memory checks are implemented by the workspace `echolab-xtask` crate; no Python environment is required.
 - `--verify` also needs Node.js and Chrome/Chromium for the web smoke tests, plus `flac` and `ffmpeg` for hardware replays.
 - A local build produces the host simulator archive and stable host entry only. Windows and Linux simulator archives are produced on their own runners in GitHub Actions.
 
 ## Hardware outputs are private
 
-`firmware/opendac-native.elf` is always built with the CI hardware recipe. `firmware/opendac-native.candidate` is packaged only when the private saved reference inputs (`target/ref/NANO_*.img.raw`, `target/usb/backup-path` and its backup `slot-0.bin`) and pyelftools are present; otherwise the manifest records the step as skipped. Keep both hardware files for bench work only and out of public website/release assets.
+`firmware/opendac-native.elf` is always built with the CI hardware recipe. `firmware/opendac-native.candidate` is packaged only when the private saved reference inputs (`target/ref/NANO_*.img.raw`, `target/usb/backup-path` and its backup `slot-0.bin`) are present; otherwise the manifest records the step as skipped. Keep both hardware files for bench work only and out of public website/release assets.
 
 ## References
 

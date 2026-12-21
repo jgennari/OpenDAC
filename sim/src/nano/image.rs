@@ -3,7 +3,8 @@
 const BASE: u32 = 0x0305_0000;
 const STACK: u32 = 0x0300_4000;
 const VECTORS: usize = 0x400;
-const MAX_RX: usize = 152 * 1024;
+const MAX_RX: usize = 192 * 1024;
+const MENU152_RX: usize = 152 * 1024;
 const SLOT: usize = 0xb0_0000;
 const HEADER: usize = 0x200;
 const CODE: usize = 0x400;
@@ -72,7 +73,7 @@ fn candidate(data: &[u8]) -> Result<&[u8], String> {
     let label = &data[0x30..0x50];
     let name = label.split(|&byte| byte == 0).next().unwrap_or_default();
     let limit = match name {
-        b"EchoLab menu152-player" => MAX_RX,
+        b"EchoLab menu152-player" => MENU152_RX,
         b"EchoLab menu96-flac" => 96 * 1024,
         b"EchoLab menu64" => 64 * 1024,
         b"EchoLab menu" => 32 * 1024,
@@ -86,7 +87,7 @@ fn candidate(data: &[u8]) -> Result<&[u8], String> {
     let payload = checked_slice(data, CODE, size)?;
     vectors(payload, limit)?;
 
-    // Match the slot encoding from board/image/nano.py, including its zero
+    // Match the canonical slot encoding from xtask::nano, including its zero
     // padding and unused descriptors read by the Nano bootloader.
     let end = (CODE + size + 3) & !3;
     let mirror = (end + 0x3fff) & !0x3fff;

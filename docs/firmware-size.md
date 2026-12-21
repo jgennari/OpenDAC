@@ -10,15 +10,14 @@ The [muted trial](#64-kib-hardware-trial) verified the `menu64` handoff and a se
 
 FLAC and MP3 share the existing codec arena, PCM ring and FAT link cache. USB reserves the first 2 KiB of the codec arena at `0x03010000` while it owns the audio or file-transfer path. The firmware releases local playback and SD ownership before handing off to USB.
 
-Run `./scripts/live-size.sh --player` to build under `target/live-player-verify` and replay WAV, FLAC, MP3 and USB modes on the Thumb ELF. The MP3 build uses a C++ cross-compiler. On macOS the default build uses `clang++` and the `llvm-ar` from Rust's `llvm-tools` component or from `PATH`. The check uses local pinned loader fixtures when available. To pack and verify a local candidate without a device, use the board Python environment.
+Run `./scripts/live-size.sh --player` to build under `target/live-player-verify` and replay WAV, FLAC, MP3 and USB modes on the Thumb ELF. The MP3 build uses a C++ cross-compiler. On macOS the default build uses `clang++` and the `llvm-ar` from Rust's `llvm-tools` component or from `PATH`. The check uses local pinned loader fixtures when available. To pack and verify a local candidate without a device, use the Rust `echolab-xtask` slot tool.
 
 ```sh
 elf=target/live-player-verify/thumbv7m-none-eabi/release/menu
 candidate=target/menu152-player.candidate
-target/board-venv/bin/python -B board/image/nano.py pack "$elf" \
-    --profile menu152-player -o "$candidate"
-target/board-venv/bin/python -B board/image/nano.py verify "$candidate" "$elf" \
-    --profile menu152-player
+extask='cargo run --offline --locked --quiet -p echolab-xtask --'
+$xtask nano pack "$elf" --profile menu152-player -o "$candidate"
+$xtask nano verify "$candidate" "$elf" --profile menu152-player
 ```
 
 ## What limits RX size?
@@ -30,14 +29,14 @@ target/board-venv/bin/python -B board/image/nano.py verify "$candidate" "$elf" \
 | Flash slot | 11 MiB (`0xb00000`). This is storage for the slot container. [Slot format](image.md) |
 | SYSRAM1 address span | 256 KiB at `[0x03050000, 0x03090000)`, eight separately gated 32 KiB blocks. This is the raw contiguous address capacity at the current load base. SYSRAM0 below it contains the application's stack and other workspaces. PMUSRAM above it is a separate bank and power domain. [RKNanoD TRM, Table 12-1](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf#page=261) |
 | Stock M0 bound | 157,412 B at `[0x03050000, 0x030766e4)`. The 152 KiB profile ends at `0x03076000`, leaving 1,764 B inside M0. A 156 KiB window would cross that boundary. The last 4 KiB of the profile are reserved for the high-page proof, leaving 148 KiB for low RX including vectors and read-only data. [Stock memory map](driver-layout.md) · [Linker](../board/hello.ld) |
-| Expanded standalone bound | `menu192-native` reaches `0x03080000` (exclusive) and leaves the top 64 KiB of SYSRAM1 for Loader margin. Its RX extends 39,196 bytes beyond stock module 0 into stock overlay destinations, including M11. Use the standalone single-module slot layout. [Build selection](../board/build.rs) · [Memory verifier](../scripts/verify-player-memory.py) · [Stock memory map](driver-layout.md) |
+| Expanded standalone bound | `menu192-native` reaches `0x03080000` (exclusive) and leaves the top 64 KiB of SYSRAM1 for Loader margin. Its RX extends 39,196 bytes beyond stock module 0 into stock overlay destinations, including M11. Use the standalone single-module slot layout. [Build selection](../board/build.rs) · [Memory verifier](../xtask/src/memory.rs) · [Stock memory map](driver-layout.md) |
 | CAL RX mirror | Native builds copy the whole low RX span up to the proof page at a fixed offset into `[0x01030000, 0x01060000)`, a 192 KiB reservation within the 256 KiB HIGHRAM1 bank. A 192 KiB image mirrors 188 KiB through `0x0105f000`, leaving 4 KiB. A 196 KiB image would mirror 192 KiB and fail the linker's strict end-before-boundary assertion. The CAL vectors, stack, mailbox and writable workspace are separately reserved at `[0x01000000, 0x0100d400)` in HIGHRAM0. [Linker](../board/hello.ld) · [CAL startup](../board/src/decode_core/hardware.rs) |
 
-The pinned NandBoot2 module descriptor stores code size as a little-endian 32-bit byte count, separate from the module count and destination. Both saved copies replay the same loader implementation. Its raw and relocated vector tables both give a Loader SP of `0x03090000`. The app receives SP `0x03004000` only at handoff. In the instrumented 192 KiB linked replay, the Loader's high SP reached `0x0308f9b0` (1,616 B below its start), and Loader instructions also read a word at `0x030880d0`. Filling all of SYSRAM1 would overlap both. The replay stubs storage, cleanup and logging, so the measured footprint covers only the modeled load path. [Slot descriptor](../board/image/nano.py) · [Loader replay](loader-compat.md)
+The pinned NandBoot2 module descriptor stores code size as a little-endian 32-bit byte count, separate from the module count and destination. Both saved copies replay the same loader implementation. Its raw and relocated vector tables both give a Loader SP of `0x03090000`. The app receives SP `0x03004000` only at handoff. In the instrumented 192 KiB linked replay, the Loader's high SP reached `0x0308f9b0` (1,616 B below its start), and Loader instructions also read a word at `0x030880d0`. Filling all of SYSRAM1 would overlap both. The replay stubs storage, cleanup and logging, so the measured footprint covers only the modeled load path. [Slot descriptor](../xtask/src/nano.rs) · [Loader replay](loader-compat.md)
 
 ### Extended offline evidence
 
-An in-memory extension of the [size probe](../board/image/size_spike.py) used a valid synthetic vector table and deterministic nonzero filler. Each row passed on both pinned inputs. The probe rebuilt both slot headers and the startup descriptor in memory, then checked every loaded byte, VTOR `0x03050000`, SP `0x03004000` and the branch to Reset at `0x03050400`.
+An in-memory extension of the retired Python size probe used a valid synthetic vector table and deterministic nonzero filler. Each row passed on both pinned inputs. The probe rebuilt both slot headers and the startup descriptor in memory, then checked every loaded byte, VTOR `0x03050000`, SP `0x03004000` and the branch to Reset at `0x03050400`.
 
 | Synthetic RX | Exclusive end | Sectors read, including metadata |
 | --- | --- | ---: |
@@ -48,25 +47,7 @@ An in-memory extension of the [size probe](../board/image/size_spike.py) used a 
 
 The historical `ECHOLAB_NATIVE_RX_KIB=192` selector linked an `audio-engine` Thumb ELF (SHA-256 `2a92c4dda0f5abc073a682aff580b5a105423a0bb26728fd781c9c6038127cb2`). The memory verifier checked the single RX segment, proof page at `0x0307f000`, CAL mirror bounds and disjoint runtime reservations. Both offline Loader replays read 387 sectors and stopped at Reset.
 
-The following historical command requires the source revision with the old selector and `audio-engine` recipe. For current builds use the [hardware IRQ recipe](native-player-build.md). The Loader checks package the ELF in memory.
-
-```sh
-export CARGO_TARGET_DIR="$PWD/target/v02/ceiling-build"
-CARGO_PROFILE_RELEASE_OPT_LEVEL=s CARGO_PROFILE_RELEASE_LTO=true \
-ECHOLAB_NATIVE_RX_KIB=192 \
-RUSTFLAGS='-Cllvm-args=-inline-threshold=15 -Cllvm-args=-unroll-threshold=20 -Cllvm-args=-enable-machine-outliner=always' \
-    cargo rustc --offline --locked --release -p echolab-board --bin menu \
-    --features audio-engine --target thumbv7m-none-eabi \
-    --config 'profile.release.package.echolab.opt-level="z"' \
-    --config 'profile.release.package.echolab-board.opt-level=3' \
-    -- -C opt-level=z -C link-arg=--icf=safe
-elf="$CARGO_TARGET_DIR/thumbv7m-none-eabi/release/menu"
-py=target/board-venv/bin/python
-"$py" -B scripts/verify-player-memory.py "$elf" --profile menu192-native
-for raw in target/ref/NANO_*.img.raw; do
-    "$py" -B board/image/loader_check.py "$raw" "$elf" --profile menu192-native
-done
-```
+The historical build at this revision required the old `ECHOLAB_NATIVE_RX_KIB=192` selector, the retired `audio-engine` feature and Python memory/Loader checkers; those build commands are removed in v0.3.0. For current builds use the [hardware IRQ recipe](native-player-build.md) with `echolab-xtask verify-memory` and the Rust slot tool. The historical Loader checks packaged the ELF in memory and replayed the pinned fixtures.
 
 ### Isolated RX192 IRQ spike
 
@@ -82,7 +63,7 @@ The linked hardware build reproduced the spike's load segment and full candidate
 
 ## Original 32 KiB budget
 
-The [linker](../board/hello.ld) and [packer](../board/image/nano.py) retain the 32 KiB ceiling for the original Live profile. The [slot](image.md) is 11 MiB. Slot capacity and RAM available at boot are separate limits. The current feature uses a dedicated bench screen and a shared font. The old fixed-tone command remains in the separate tone diagnostic.
+The [linker](../board/hello.ld) and [Rust packer](../xtask/src/nano.rs) retain the 32 KiB ceiling for the original Live profile. The [slot](image.md) is 11 MiB. Slot capacity and RAM available at boot are separate limits. The current feature uses a dedicated bench screen and a shared font. The old fixed-tone command remains in the separate tone diagnostic.
 
 | Offline Cortex-M3 measurement | RX bytes | Writable storage |
 | --- | ---: | --- |
@@ -97,7 +78,7 @@ The production linker rejects writable statics. The proposed buffer sum alone wo
 
 ## Loader evidence
 
-Both local packages contain the [same pinned NandBoot2](loader-compat.md). The [in-memory probe](../board/image/size_spike.py) kept the menu vectors and extended its single module with deterministic nonzero test data. It compared every loaded byte and checked VTOR, SP and the branch to Reset. All eight lengths passed in each replay.
+Both local packages contain the [same pinned NandBoot2](loader-compat.md). The retired in-memory probe kept the menu vectors and extended its single module with deterministic nonzero test data. It compared every loaded byte and checked VTOR, SP and the branch to Reset. All eight lengths passed in each replay.
 
 | RX bytes | Sectors read including metadata |
 | --- | --- |
@@ -143,14 +124,4 @@ The historical scripts built the muted trial and local controls without a Nano a
 
 The original size estimates below use the 32 KiB bench as the baseline.
 
-Use the board Python environment, Rust Thumb target and LLVM tools. Only the loader replay needs a private loader sample.
-
-```sh
-./scripts/live-rx-verify.sh --menu
-elf=target/live-menu-verify/thumbv7m-none-eabi/release/menu
-for raw in target/ref/NANO_*.img.raw; do
-    target/board-venv/bin/python -B board/image/size_spike.py "$raw" "$elf"
-done
-./scripts/player-size.sh
-./scripts/dac-size.sh
-```
+**Historical reproduction, removed in v0.3.0.** The muted-trial recipes and Python memory/Loader scripts were retired with the old profiles. The host queue model test remains available as `./scripts/dac-size.sh`; current firmware uses the [build map](build-map.md) and `./scripts/build-dist.sh`.

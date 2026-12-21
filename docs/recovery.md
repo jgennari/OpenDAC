@@ -41,7 +41,7 @@ The isolated `menu192-native` bench run verified a no-write Live → USB Loader 
 
 The audited loader checks two 512-byte headers, loads startup code and data, and clears BSS. A failed load can return control to the loader and lead to an attempt from a configured second region. The routine spins when every configured load returns a failure. The audit leaves open what happens when an application takes control and crashes. [Factory-loader audit](https://github.com/pkronstrom/echo-nano-audiobooks/blob/main/docs/factory-loader-analysis.md#application-validation-is-not-a-crash-watchdog)
 
-[The host model](../board/recovery/boot_model.py) records the last reached stage and stopping reason for a single synthetic boot. Loader reachability, the service decision, secondary-region configuration and application outcomes are inputs. The identical-copy scenario supplies the same early crash outcome for both regions. The modeled outcomes describe the audited boot ordering. Applicability to the owner's loader remains open.
+The Rust [recovery boot model](../xtask/src/recovery.rs) records the last reached stage and stopping reason for a single synthetic boot. Loader reachability, the service decision, secondary-region configuration and application outcomes are inputs. The identical-copy scenario supplies the same early crash outcome for both regions. The modeled outcomes describe the audited boot ordering. Applicability to the owner's loader remains open.
 
 | Scenario | Last reached stage | What the model establishes |
 | --- | --- | --- |
@@ -56,17 +56,17 @@ The [board emulator](../board/README.md#synthetic-handoff) supplies a stack and 
 
 ## Offline verification
 
-From the repository root, run the model and tests with Python 3.11+ and the standard library. Both use synthetic inputs.
+From the repository root, run the Rust recovery model and its tests. Both use synthetic inputs.
 
 ```sh
-python3 -B board/recovery/boot_model.py
-python3 -B -m unittest discover -s board/recovery -v
+cargo run --offline --locked --quiet -p echolab-xtask -- recovery boot-model
+cargo test --offline --locked -p echolab-xtask recovery
 ```
 
 For stock file identification, supply an already extracted local IMG stored outside the workspace.
 
 ```sh
-python3 -B board/recovery/stock.py /path/to/NANOV160.IMG
+cargo run --offline --locked --quiet -p echolab-xtask -- recovery stock /path/to/NANOV160.IMG
 ```
 
 | FiiO archive | Member | SHA-256 of whole IMG | Header copy offset |
@@ -74,7 +74,7 @@ python3 -B board/recovery/stock.py /path/to/NANOV160.IMG
 | [1.6.0](https://fiio-firmware.oss-us-west-1.aliyuncs.com/ECHO%20NANO/ECHO%20NANO%20V1.6.0.zip) | NANOV160.IMG | `a2e008ef3a471f8cb168b6c9c00e60654aa42ee1865faa1c64997126b9c3c730` | `0xa58000` |
 | [3.0.0](https://fiio-firmware.fiio.net/ECHO%20NANO/ECHO%20NANO%20V3.0.0.zip) | NANOV300.IMG | `5970e2653fc098c6e85601f1a5701140fe9c23c2e58a2d022af749c86e342780` | `0xa5c000` |
 
-Both archive members were checked in memory against [the reader](../board/recovery/stock.py). These are locally measured fingerprints. Each IMG is 11,534,340 bytes including the four-byte trailer. The reader checks the [container layout](https://github.com/maaraneasi/nanitecfw/blob/e16fe09008f05988db6a93b28335959c00c35bbf/tools/rknano_fw.py), mirrored header, 91 module code/data source bounds and module 0 prefix. It requires a whole-file SHA-256 match and consistent release fields, regardless of filename. Exit 0 identifies an exact known retail file. Any other result is a refusal, including an unknown genuine release. The digest covers the trailer without separately interpreting its CRC. A match cannot authenticate the publisher, identify a connected unit, establish service compatibility or predict boot success.
+Both archive members were checked in memory against the Rust [recovery checker](../xtask/src/recovery.rs). These are locally measured fingerprints. Each IMG is 11,534,340 bytes including the four-byte trailer. The reader checks the [container layout](https://github.com/maaraneasi/nanitecfw/blob/e16fe09008f05988db6a93b28335959c00c35bbf/tools/rknano_fw.py), mirrored header, 91 module code/data source bounds and module 0 prefix. It requires a whole-file SHA-256 match and consistent release fields, regardless of filename. Exit 0 identifies an exact known retail file. Any other result is a refusal, including an unknown genuine release. The digest covers the trailer without separately interpreting its CRC. A match cannot authenticate the publisher, identify a connected unit, establish service compatibility or predict boot success.
 
 ## Evidence needed to revisit the decision
 

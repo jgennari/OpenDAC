@@ -1,10 +1,7 @@
 # Nano 1.6.0 USB startup capture
 
-The [bench builder](../board/research/usb_capture.py) makes a local stock-derived candidate from the pinned slot backup. It never opens USB. Run it with the same Python environment as the [offline trace](stock-trace.md).
+**Historical bench tooling, removed in v0.3.0.** The retired Python builder made a local stock-derived candidate from the pinned slot backup and never opened USB. It used the same Python/Unicorn environment as the [offline trace](stock-trace.md). The measurements below are retained as evidence.
 
-```sh
-target/board-venv/bin/python -B board/research/usb_capture.py "$(cat target/usb/backup-path)/slot-0.bin"
-```
 
 This is stock audio firmware with the normal amplifier sequence. Keep headphones disconnected. The Live HID interface is absent. Physical Loader recovery may be necessary.
 
@@ -30,11 +27,8 @@ Offline checks replay both local loader copies, run the stock M10 product select
 
 ## Bench readback
 
-With the Nano in normal USB mode, use a Python environment containing PyUSB and libusb. The [reader](../board/research/read_capture.py) requests string index 2 directly without claiming a mass storage interface.
+**Historical capture procedure, removed in v0.3.0.** The Python/PyUSB reader requested string index 2 directly from the Nano in normal USB mode without claiming a mass storage interface.
 
-```sh
-target/usb/env/bin/python -B board/research/read_capture.py
-```
 
 The primary readback matched `9e4af5c5ce5f6b47c87f49ba30a56da207cb9c4386cfbfaeab302714d822a89c`. The secondary matched the stock backup. With USB connected throughout Loader reboot, the Mac enumerated `071b:3203` with product `ET-------`. A fresh GET_DESCRIPTOR confirmed the empty marker. This observation alone cannot distinguish skipped initialization from a reset that cleared an earlier trace.
 
@@ -44,12 +38,10 @@ If the same 225 MHz cache applied at M0+19238(80), the delay loop would run 6,00
 
 ## DAC readback and USB teardown probe
 
-The [second builder](../board/research/usb_readback.py) starts from the same unmodified slot. Its [Thumb code](../board/research/usb_readback.S) reuses the three diagnostic string regions above and shortens the SafePoweroff diagnostic message at M0+233b0. It leaves the setting and its logic alone. This build replaces the ET fields. Decode the raw string with the [reader](../board/research/read_dac.py) because the product name contains private-use characters.
+The second builder (historical script, removed in v0.3.0) starts from the same unmodified slot. Its [Thumb code](../board/research/usb_readback.S) reuses the three diagnostic string regions above and shortens the SafePoweroff diagnostic message at M0+233b0. It leaves the setting and its logic alone. This build replaces the ET fields. Decode the raw string with the reader (historical script, removed in v0.3.0) because the product name contains private-use characters.
 
 ```sh
-PYTHONPATH=target/ref target/board-venv/bin/python -B board/research/usb_readback.py \
   "$(cat target/usb/backup-path)/slot-0.bin"
-target/usb/env/bin/python -B board/research/read_dac.py
 ```
 
 The first character is R. The next seven represent M0+3e98, +3eb6, +3fe8, +3ff0, +400a, +4042 and +407e in that order. Each value is U+E000 plus the byte at the destination after the receive call. U+E100 indicates a nonzero return on either the selector or receive call. A dash means the hook did not record a result since the last entry through +419c. The selector status occupies the unused word at SP+8 in the existing stock read wrapper. The return address at SP+28 identifies the caller. No new DAC reads are issued. A successful driver return is the only freshness check here.
@@ -76,15 +68,13 @@ The last teardown byte was 00 in both boots. Both pads sampled low at all four p
 
 ## First falling latch writes
 
-The [shutdown builder](../board/research/usb_shutdown.py) verifies the installed 1.6.0 backup, then builds a separate candidate. It reuses the three original log strings and the recording sensitivity, safe power-off and bitrate messages. The [probe](../board/research/usb_shutdown.S) arms at the first M0+419c. Its replacement for M0+8fde performs the original store, compares old and new latch words and records the first 1-to-0 change for GPIO1.4 and GPIO2.2 separately. Repeated requests for an already low latch are ignored. The common GPIO path gains instructions, with 16 additional stack bytes on matching falls. Two sequential pad reads follow the store. There is no extra DAC traffic.
+The shutdown builder (historical script, removed in v0.3.0) verifies the installed 1.6.0 backup, then builds a separate candidate. It reuses the three original log strings and the recording sensitivity, safe power-off and bitrate messages. The [probe](../board/research/usb_shutdown.S) arms at the first M0+419c. Its replacement for M0+8fde performs the original store, compares old and new latch words and records the first 1-to-0 change for GPIO1.4 and GPIO2.2 separately. Repeated requests for an already low latch are ignored. The common GPIO path gains instructions, with 16 additional stack bytes on matching falls. Two sequential pad reads follow the store. There is no extra DAC traffic.
 
 ```sh
-PYTHONPATH=target/ref target/board-venv/bin/python -B board/research/usb_shutdown.py \
   "$(cat target/usb/backup-path)/slot-0.bin"
-target/usb/env/bin/python -B board/research/read_shutdown.py
 ```
 
-USB product S has three code units per pin and two counters. A dash marks an empty field. Subtract U+E000 from each populated unit. The first two units encode the low and high ten bits of LR within the 0x03000000 region. The [reader](../board/research/read_shutdown.py) compares LR minus five with known Thumb BL addresses. Overlays reuse addresses, and tail calls can pass a different LR. The third unit records GPIO1.4 and GPIO2.2 pad levels in bits 0 and 1, first occurrence across both pins in bit 2, whether the USB list walk and DAC power helper have started in bits 3 and 4, and the stock write-error counter above bit 4. The last two units count entries via M0+19aee and M0+3e64 since arming, saturating at 255.
+USB product S has three code units per pin and two counters. A dash marks an empty field. Subtract U+E000 from each populated unit. The first two units encode the low and high ten bits of LR within the 0x03000000 region. The reader (historical script, removed in v0.3.0) compares LR minus five with known Thumb BL addresses. Overlays reuse addresses, and tail calls can pass a different LR. The third unit records GPIO1.4 and GPIO2.2 pad levels in bits 0 and 1, first occurrence across both pins in bit 2, whether the USB list walk and DAC power helper have started in bits 3 and 4, and the stock write-error counter above bit 4. The last two units count entries via M0+19aee and M0+3e64 since arming, saturating at 255.
 
 These are software observations. Changes outside the GPIO helper, simultaneous hardware transitions, supply collapse, elapsed time and any state lost at power-off are outside this capture. A power helper entry does not establish completion or PDN_DONE.
 
@@ -103,12 +93,10 @@ This establishes the latch order during this USB transition. It does not establi
 
 ## Timing and PDN_DONE
 
-The [timing builder](../board/research/usb_timing.py) creates two stock-derived images. T adds no DAC transactions. P adds two reads of Interrupt Status 1 (0x0F0000). The stock F0000=FF operation is a write. It provides no readback. The [CS43131 PCM power-down example, page 65](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf#page=65) checks bit 0 after requesting headphone power-down and before powering down ASP.
+The timing builder (historical script, removed in v0.3.0) creates two stock-derived images. T adds no DAC transactions. P adds two reads of Interrupt Status 1 (0x0F0000). The stock F0000=FF operation is a write. It provides no readback. The [CS43131 PCM power-down example, page 65](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf#page=65) checks bit 0 after requesting headphone power-down and before powering down ASP.
 
 ```sh
-PYTHONPATH=target/ref target/board-venv/bin/python -B board/research/usb_timing.py \
   "$(cat target/usb/backup-path)/slot-0.bin"
-target/usb/env/bin/python -B board/research/read_timing.py
 ```
 
 The [shims](../board/research/usb_timing.S) enable the Cortex-M3 DWT cycle counter before the mask write and take the starting count on return from M0+3e6c (020000=10). They leave SysTick alone. They sample before the tail request for 020000=40, after the M33+2fd4 GPIO2.2 low call, and after the M0+19b0c GPIO1.4 low call. After the first GPIO1.4 sample the probe restores DWT_CTRL and DEMCR. It never resets the count. The two GPIO observations are call returns, without an independent check of pad or rail voltage. The baseline includes instrumentation and any interrupt overhead. The time conversion assumes the core ran at the cached MHz throughout, with no clock stoppage. The cache is checked at both ends. The probe subtracts counts modulo 2³² and rejects elapsed counts of 2²⁴ or more at finish, changes in whole MHz and stock write errors. A full 2³²-cycle interval would be ambiguous. The pre-40 time field uses 64-cycle bins and is omitted if the first GPIO timestamp cannot rule out truncation.

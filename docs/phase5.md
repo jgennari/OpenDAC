@@ -35,7 +35,7 @@ This build held 9,464 queued frames across two pause samples. After resume, the 
 
 The next change services USB control packets within SD polling and leaves completed commands to the foreground owner. This increases shared PCM state to 204 bytes for 14,404 scratch bytes used and 1,980 free. The RX span is 60,528 bytes with 912 bytes available before the retained page. Linked Thumb replay of a tagged file with a different filename verified Artists, Albums and All Tracks, including Back. Stack paint reached 3,184 bytes for music and 2,236 for signal Stop.
 
-For scope-only regression, create new files with `python3 scripts/scope_wavs.py`. The owner places the two files together on the card. With ECHO01 highlighted and ECHO02 immediately following it, run `python3 scripts/scope_check.py --scope-only` in an environment with hidapi. Add `--continuous` for a full two-file run under repeated screen reads. Both commands emit tones. The script never repeats an ambiguous input. If it exits before shutdown, inspect the screen and hold the wheel in Now Playing to stop.
+For scope-only regression, create the two fixtures with `cargo run --offline --locked --quiet -p echolab-xtask -- scope-wavs` and place them together on the card. **Historical bench tooling, removed in v0.3.0:** the Python scope-check and timing helpers referenced below were retired; the measurements remain evidence. If a test exits before shutdown, inspect the screen and hold the wheel in Now Playing to stop.
 
 ## Concurrent Live and PCM on HW 1.0.0
 
@@ -63,7 +63,7 @@ The production scanner traverses directories to depth eight. It saves the positi
 
 Artists, Albums and All Tracks use up to 32 WAV records and a shared 1,024-byte text pool. Identical strings share storage. A long title or a library with many distinct labels can exhaust the text pool first. A failed insertion rolls back its strings and leaves earlier tracks playable. Folders is independent of both limits. Complete RIFF INFO lists in the first 512 bytes supply metadata. Missing or later tags use fallbacks. The catalog lives in RAM. A persistent cache would require a separate verified nonvolatile region and a way to detect modified files on the same card. Neither the stock slot nor the verification page is available for this.
 
-Live opcode 19 accepts a zero payload and returns 0x93 with IDX1 at bytes 4–7. Five little-endian words at 8–27 report tracks, folders, completion, capacity exhaustion and skipped items. A missing volume returns all zeros. A full index is a partial result. Run `python3 scripts/phase5_timing.py --device` from a fresh Home with the two scope fixtures on the card. It uses only navigation, diagnostics and mirror reads. Its elapsed times include host transfers. The first observed uptime is distinct from power-on latency.
+Live opcode 19 accepts a zero payload and returns 0x93 with IDX1 at bytes 4–7. Five little-endian words at 8–27 report tracks, folders, completion, capacity exhaustion and skipped items. A missing volume returns all zeros. A full index is a partial result. **Historical timing command, removed in v0.3.0:** the retired host timing helper ran from a fresh Home with the two scope fixtures on the card. It used only navigation, diagnostics and mirror reads. Its elapsed times included host transfers. The first observed uptime is distinct from power-on latency.
 
 ### First physical scan with the recursive catalog
 
@@ -103,7 +103,7 @@ The queue records up to eight entries from a folder page or 32 stable catalog sl
 
 **Offline evidence.** The deployment replay queued SET_REPORT after both USB status directions, opened a second folder while the original track continued, verified 1,945 PCM frames, and restored the original folder on Stop. The peak emulated stack was 3,544 bytes. The legacy source, buffer, matrix and edit checks use their own diagnostic builds. The workspace passed 370 tests with two ignored hardware round trips.
 
-**Pending checks for this Phase 5 build.** Reconfirm the scope setup before playing audio. Start in root Folders with ECHO01 highlighted. Run `scripts/scope_browse.py --scope-only` to test the independent queue, `scripts/scope_check.py --scope-only --continuous` for repeated Live frames through automatic advance, and `scripts/scope_removal.py --scope-only --operator-timeout 45` with the owner ready to remove and reinsert the card. Restore the starting highlight between runs. The earlier scope observation and the three earlier USB timeouts belong to the preceding firmware.
+**Pending historical checks for this Phase 5 build, removed in v0.3.0.** Reconfirm the scope setup before playing audio. Start in root Folders with ECHO01 highlighted. The retired scope-browse, continuous scope-check and scope-removal scripts were no longer part of the tree in v0.3.0; their described checks were for the independent queue, repeated Live frames through automatic advance, and card removal/reinsertion with the owner ready. Restore the starting highlight between runs. The earlier scope observation and the three earlier USB timeouts belong to the preceding firmware.
 
 ## Live observations
 

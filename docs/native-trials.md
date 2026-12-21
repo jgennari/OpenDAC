@@ -52,14 +52,9 @@ The optional local regression uses the 31,966,941-byte file at `target/fault/tay
 cargo test --locked -p echolab-board --release --features live-player --test native_pipeline taylor_matches_independent_pcm_at_dma_boundary -- --ignored
 ```
 
-## Offline replay
+## Historical offline replay
 
-```sh
-python3 -B scripts/cal_probe.py --replay target/launch/cal-live.json
-python3 -B scripts/dma_trial.py --replay target/launch/dma-live.json
-target/board-venv/bin/python -B board/hello/live_native_verify.py \
-    target/launch/d7/menu.elf --scenario occupied --scenario dma-busy
-```
+**Removed in v0.3.0.** The retired Python/Unicorn scenarios replayed `target/launch/d7/menu.elf` against occupied-core and DMA-busy conditions. The results below are retained as evidence.
 
 ## Buffering and source replay
 

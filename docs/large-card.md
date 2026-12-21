@@ -35,10 +35,10 @@ The card inventory contained 60 recordings at 96 kHz and 27 at 88.2 kHz, all 24-
 
 ## Preparing compatible copies
 
-With FFmpeg installed, run the following on the host. Choose a separate, new output folder. The script reads native stereo 88.2 and 96 kHz FLACs, preserves relative paths and audio tags, drops artwork, and creates dithered 48 kHz 16-bit FLACs. It refuses to overwrite existing outputs. Keep the original music.
+With FFmpeg installed, run the following on the host. Choose a separate, new output folder. The command reads native stereo 88.2 and 96 kHz FLACs, preserves relative paths and audio tags, drops artwork, and creates dithered 48 kHz 16-bit FLACs. It refuses to overwrite existing outputs. Keep the original music.
 
 ```sh
-python3 scripts/prepare_nano_flac.py /path/to/source /path/to/portable
+cargo run --offline --locked --quiet -p echolab-xtask -- prepare-nano-flac /path/to/source /path/to/portable
 ```
 
 For local regression testing, put two original recordings named `88200.flac` and `96000.flac` under `target/hires` and prepare copies under `target/compatible`. Both prepared copies produced 480,000 continuous output frames after the first signal in Virtual Nano. The original recordings still fail this ten-second test. Run after building the integrated player.

@@ -2,16 +2,7 @@
 
 > These original build commands refer to the retired standalone engine profile. The linked replay can still be used with a saved compatible ELF. [Active builds](build-map.md)
 
-Run from the repository root with the board Python environment (pyelftools and
-Unicorn), a local Thumb toolchain, the saved Loader references in `target/ref`,
-and `flac` on PATH for the synthetic fixtures.
-
-```sh
-export CARGO_TARGET_DIR="$PWD/target/epic020/verify-build"
-scripts/native-player.sh build --engine
-target/board-venv/bin/python -B board/hello/live_engine_verify.py \
-  "$CARGO_TARGET_DIR/package-engine/menu152-player.elf"
-```
+**Historical reproduction, removed in v0.3.0.** The original engine verifier used the board Python/Unicorn environment, a local Thumb toolchain, saved Loader references and `flac`. The linked scenarios and results below are retained as evidence.
 
 The build recipe checks the Nano memory layout, replays the saved Loader inputs,
 and verifies the packaged candidate. The menu verifier prints the SHA-256 of
@@ -43,16 +34,7 @@ lets the Cortex-M3 model execute the next instruction from the architectural
 state. The card model accepts a second identification transcript after a
 powered-down controller reset, which can occur when Back reopens the library.
 
-The paced digital WAV replay exercises codec setup, 24 MHz SD streaming,
-the exact PCM and partial final DMA block, and the silent tail after EOF:
-
-```sh
-target/board-venv/bin/python -B board/hello/live_engine_play_verify.py \
-  "$CARGO_TARGET_DIR/package-engine/menu152-player.elf"
-```
-
-Its 9,617-frame fixture exceeds the PCM reserve. The replay uses unity gain in
-digital-only mode and checks terminal NTV1, CAL parked and clock restoration.
+**Historical replay, removed in v0.3.0.** The retired Python/Unicorn replay exercised codec setup, 24 MHz SD streaming, the exact PCM and partial final DMA block, and the silent tail after EOF against the saved ELF. Its 9,617-frame fixture exceeded the PCM reserve. The replay used unity gain in digital-only mode and checked terminal NTV1, CAL parked and clock restoration. Current linked tests are in [sim/tests/dual_core.rs](../sim/tests/dual_core.rs) and [sim/tests/audible.rs](../sim/tests/audible.rs).
 
 ## Recorded runs
 

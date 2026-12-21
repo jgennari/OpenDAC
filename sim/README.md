@@ -6,12 +6,12 @@ Use [Virtual Nano](../docs/virtual-nano.md) to run a local OpenDAC firmware bina
 
 ## Browser
 
-With Rust through rustup, Bash and Python 3, run from the repository root.
+With Rust through rustup, Bash and Node.js, run from the repository root.
 
 ```sh
 rustup target add wasm32-unknown-unknown
 ./scripts/web.sh
-python3 -m http.server 8000 --bind 127.0.0.1 --directory target/web
+npx --yes http-server target/web -p 8000 -a 127.0.0.1
 ```
 
 The [release site](https://opendac.io/) boots the latest bundled firmware automatically. On [localhost:8000](http://localhost:8000/), expand **Firmware & virtual SD**, import an image and choose **Run**. Click the emulator to focus it before using keyboard shortcuts. [Web build and hosting guide](web/README.md)

@@ -1,17 +1,17 @@
 # Stock audio instrumentation
 
-Run `./scripts/stock-trace.sh` from the repository root with the local 1.6.0 backup. An optional argument selects a different copy of the same verified slot. The default environment uses `target/board-venv/bin/python` (override with `PYTHON`), Unicorn, pyelftools, Capstone from `target/ref` or the Python environment, and Clang with ARM support. The script reads a regular file, runs offline and prints the new output directory under `target/`.
+**Historical instrumentation record, removed in v0.3.0.** The stock-trace script used the local 1.6.0 backup, the retired Python/Unicorn environment, pyelftools, Capstone and Clang with ARM support. It read a regular file, ran offline and printed a new output directory under `target/`. The outputs and observations below are retained as evidence.
 
 | Output | Meaning |
 | --- | --- |
 | `hooks.json` | 51 instruction sites checked against the slot hash and decoded Thumb instructions. The manifest includes possible GPIO, clock, delay, transport and shutdown observations. Only three calls are redirected in the emulator. |
-| `startup.jsonl` | Unmodified M0+4162 replay with successful simulated transfers, centered balance and zero gain/filter settings bytes. The [startup model](../board/research/trace_startup.py) checks 41 writes, 7 reads, 7 delay arguments and 6 GPIO calls. Six settings combinations run in the self-test. |
+| `startup.jsonl` | Unmodified M0+4162 replay with successful simulated transfers, centered balance and zero gain/filter settings bytes. The startup model (historical script, removed in v0.3.0) checks 41 writes, 7 reads, 7 delay arguments and 6 GPIO calls. Six settings combinations run in the self-test. |
 | `probe.json` | [Thumb probe](../board/research/trace_probe.S) capture of 55 driver returns in the same replay. Each read uses separate selector and receive calls. The test compares decoded records with the baseline and checks that the observed stock calls are unchanged. |
-| `exit.jsonl` | Six [teardown cases](../board/research/trace_exit.py) with and without instrumentation. The USB cases start at M0+19ae6 with r8=0 and an empty or single-M33 list. Two cases enter the M33 callback directly. GPIO, the F1 event handler, cleanup and controller calls are stubbed. The test models a writable low word for the list tail store. |
+| `exit.jsonl` | Six teardown cases (historical script, removed in v0.3.0) with and without instrumentation. The USB cases start at M0+19ae6 with r8=0 and an empty or single-M33 list. Two cases enter the M33 callback directly. GPIO, the F1 event handler, cleanup and controller calls are stubbed. The test models a writable low word for the list tail store. |
 
 ## Reading a capture
 
-The [recorder](../board/research/recorder.S) writes a 12-byte header followed by 16 bytes per slot. A full buffer retains the earliest records and counts drops. Decode a complete, quiescent buffer with `python3 board/research/recorder.py SNAPSHOT`. The startup fixture reserves 892 bytes. Tick is the synthetic event index, shared by both phases of a read. It carries no elapsed-time information.
+The [recorder](../board/research/recorder.S) writes a 12-byte header followed by 16 bytes per slot. A full buffer retains the earliest records and counts drops. Decode a complete, quiescent buffer with the retired recorder decoder (removed in v0.3.0). The startup fixture reserves 892 bytes. Tick is the synthetic event index, shared by both phases of a read. It carries no elapsed-time information.
 
 For these probes the event is the M0 call offset, expressed as an integer in JSON. Arg0 packs the 24-bit register in bits 31–8. Its low byte holds the write value (+155bc), zero for a selector (+15614), or the destination byte after receive (+15622). Arg1 preserves the driver's raw 32-bit return. Check both read statuses before accepting data. The isolated receive-failure test leaves 0xa5 in the destination and stock returns that stale byte. A separate selector-failure test verifies that even a subsequent successful receive cannot hide the earlier error in the recording.
 

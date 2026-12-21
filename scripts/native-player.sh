@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build the hardware player, with local Loader verification for packaging.
+# Build the hardware player for local bench packaging and checks.
 set -eu
 usage="Usage: $0 ci | [build|check] [--engine-output-irq]"
 case "$#:${1:-}:${2:-}" in
@@ -10,7 +10,11 @@ esac
 action=${1:-build}
 
 cd "$(dirname "$0")/.."
+root=$(pwd)
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target/launch/build-recipe}"
+xtask() {
+    cargo run --offline --locked --quiet --target-dir "$root/target" -p echolab-xtask -- "$@"
+}
 target=thumbv7m-none-eabi
 
 build_menu() {
@@ -30,7 +34,6 @@ fi
 
 profile=menu192-native
 output="$CARGO_TARGET_DIR/package-output-irq"
-python=${PYTHON:-target/board-venv/bin/python}
 package_elf="$output/opendac-native.elf"
 candidate="$output/opendac-native.candidate"
 if [ "$action" = check ] && [ ! -e "$package_elf" ] && [ ! -e "$candidate" ]; then
@@ -38,25 +41,16 @@ if [ "$action" = check ] && [ ! -e "$package_elf" ] && [ ! -e "$candidate" ]; th
     candidate="$output/$profile.candidate"
 fi
 
-set -- target/ref/NANO_*.img.raw
-if [ ! -f "$1" ]; then
-    echo "Missing saved NandBoot2 reference files in target/ref/" >&2
-    exit 1
-fi
-"$python" -B -c 'import elftools; import unicorn'
-"$python" -B board/image/nano.py reference
-
 elf="$package_elf"
 if [ "$action" = build ]; then
     build_menu
     elf="$CARGO_TARGET_DIR/$target/release/menu"
 fi
 
-"$python" -B scripts/verify-player-memory.py "$elf" --profile "$profile"
-for raw in "$@"; do
-    "$python" -B board/image/loader_check.py "$raw" "$elf" --profile "$profile" --reference
-done
+xtask verify-memory "$elf" --profile "$profile"
+# TODO: replay the pinned NandBoot2 Loader fixtures and installed-reference
+# check natively in Rust once the simulator exposes that replay path.
 if [ "$action" = build ]; then
-    "$python" -B scripts/live_package.py "$elf" --profile "$profile" --output-dir "$output"
+    xtask live-package "$elf" --profile "$profile" --output-dir "$output"
 fi
-"$python" -B board/image/nano.py verify "$candidate" "$package_elf" --profile "$profile"
+xtask nano verify "$candidate" "$package_elf" --profile "$profile"

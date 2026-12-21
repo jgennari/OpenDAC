@@ -1,0 +1,688 @@
+//! Offline linked player ELF memory qualification.
+
+use crate::elf::{Elf, SHF_ALLOC, SHN_UNDEF, SHT_SYMTAB};
+use crate::nano::{
+    BASE, HARDWARE_PLAYER_PROFILE, PLAYER_PROFILE, SP, elf_rx, is_native_profile, require,
+};
+use crate::sha256::digest;
+use crate::util::{commas, commas_i64, read_bounded};
+use std::collections::{BTreeMap, HashSet};
+use std::fmt;
+use std::path::Path;
+
+pub const KIB: u64 = 1024;
+pub const PAGE: u64 = 4 * KIB;
+pub const SCRATCH_BYTES: u64 = 16 * KIB;
+pub const WAV_RING_BYTES: u64 = 8 * KIB;
+pub const SCRATCH_MIN_GAP: u64 = 32;
+pub const FRAME_BYTES: u64 = 37 * KIB;
+pub const COMPRESSED_RING_BYTES: u64 = 32 * KIB;
+pub const FAT_BYTES: u64 = 2 * KIB;
+pub const USB_BYTES: u64 = 2 * KIB;
+pub const NATIVE_DMA_BYTES: u64 = 11_532;
+pub const NATIVE_INPUT_BYTES: u64 = 2 * KIB;
+pub const NATIVE_PCM_FRAME_BYTES: u64 = 8;
+pub const STOCK_M0_END: u64 = 0x0307_66E4;
+pub const STOCK_M33_DATA: u64 = 0x0302_2FC8;
+pub const SYSRAM1_END: u64 = 0x0309_0000;
+pub const HIGHRAM0_START: u64 = 0x0100_0000;
+pub const HIGHRAM0_END: u64 = 0x0102_0000;
+pub const CAL_RX_START: u64 = 0x0103_0000;
+pub const HIGHRAM1_END: u64 = 0x0106_0000;
+pub const EXPANDED_RX_END: u64 = 0x0308_0000;
+pub const PROOF_HASH: u32 = 0x8DB6_112E;
+
+pub const SYMBOLS: &[&str] = &[
+    "LIVE_PLAYER",
+    "__stack_floor",
+    "__scratch",
+    "__pcm_blocks",
+    "__pcm_end",
+    "__flac_frame",
+    "__flac_ring",
+    "__flac_fat",
+    "__flac_end",
+    "__usb_work",
+    "__vectors",
+    "Reset",
+    "high_probe",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Span {
+    pub name: String,
+    pub start: u64,
+    pub end: u64,
+}
+
+impl Span {
+    pub fn new(name: impl Into<String>, start: u64, end: u64) -> Result<Self, String> {
+        let name = name.into();
+        require(
+            start < end && end <= 1 << 32,
+            &format!("invalid {name} range"),
+        )?;
+        Ok(Self { name, start, end })
+    }
+
+    pub fn size(&self) -> u64 {
+        self.end - self.start
+    }
+
+    pub fn contains(&self, other: &Span) -> bool {
+        self.start <= other.start && other.end <= self.end
+    }
+}
+
+impl fmt::Display for Span {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "{}: [{:#010x}, {:#010x}) ({} B)",
+            self.name,
+            self.start,
+            self.end,
+            commas(self.size())
+        )
+    }
+}
+
+pub fn disjoint(spans: &[&Span]) -> Result<(), String> {
+    let mut ordered: Vec<&Span> = spans.to_vec();
+    ordered.sort_by_key(|span| span.start);
+    for pair in ordered.windows(2) {
+        require(
+            pair[0].end <= pair[1].start,
+            &format!("{} overlaps {}", pair[0].name, pair[1].name),
+        )?;
+    }
+    Ok(())
+}
+
+fn symbol(symbols: &BTreeMap<String, u64>, name: &str) -> Result<u64, String> {
+    symbols
+        .get(name)
+        .copied()
+        .ok_or_else(|| format!("missing linker symbol {name}"))
+}
+
+pub fn runtime_layout(
+    symbols: &BTreeMap<String, u64>,
+    sp: u64,
+    rx: &Span,
+    high: &Span,
+    profile: &str,
+    wav_bytes: u64,
+) -> Result<Vec<Span>, String> {
+    require(
+        symbol(symbols, "LIVE_PLAYER")? == 1,
+        "missing live-player profile marker",
+    )?;
+    let stack = Span::new("Stack", symbol(symbols, "__stack_floor")?, sp)?;
+    let scratch_start = symbol(symbols, "__scratch")?;
+    let scratch = Span::new("Scratch", scratch_start, scratch_start + SCRATCH_BYTES)?;
+    let arena = Span::new(
+        "Codec arena",
+        symbol(symbols, "__flac_frame")?,
+        symbol(symbols, "__flac_end")?,
+    )?;
+    let stack_guard = Span::new(
+        "Below-stack guard page",
+        SP as u64 - 2 * PAGE,
+        SP as u64 - PAGE,
+    )?;
+    let codec_guard = Span::new("Codec page tail", 0x0302_1C00, 0x0302_2000)?;
+    disjoint(&[&stack_guard, &stack, &scratch, &arena, &codec_guard, rx])?;
+    require(
+        stack.size() == PAGE && scratch.start == sp && sp == SP as u64,
+        "expected 4 KiB descending stack immediately below scratch",
+    )?;
+    require(
+        arena.start == 0x0301_0000 && arena.end == codec_guard.start,
+        "codec arena moved outside the live-player layout",
+    )?;
+
+    let wav_ring = Span::new("WAV PCM ring", scratch.end - wav_bytes, scratch.end)?;
+    let media_state = Span::new("Media and PCM state budget", scratch.start, wav_ring.start)?;
+    let proc_start = symbol(symbols, "__pcm_blocks")?;
+    let dma = Span::new(
+        "Inactive diagnostic PCM pool",
+        proc_start,
+        symbol(symbols, "__pcm_end")?,
+    )?;
+    require(
+        dma.start == scratch.start && dma.size() == 2 * 128 * 8 && media_state.contains(&dma),
+        "diagnostic PCM pool moved outside scratch prefix",
+    )?;
+
+    let frame = Span::new(
+        "FLAC/MP3 workspace",
+        arena.start,
+        symbol(symbols, "__flac_ring")?,
+    )?;
+    let ring = Span::new(
+        "Compressed PCM ring",
+        frame.end,
+        symbol(symbols, "__flac_fat")?,
+    )?;
+    let fat = Span::new("FAT link cache", ring.end, arena.end)?;
+    let usb_start = symbol(symbols, "__usb_work")?;
+    let usb = Span::new("USB DAC/File workspace", usb_start, usb_start + USB_BYTES)?;
+    require(
+        (frame.size(), ring.size(), fat.size()) == (FRAME_BYTES, COMPRESSED_RING_BYTES, FAT_BYTES),
+        "unexpected codec workspace, ring or FAT partition",
+    )?;
+    require(
+        usb.start == frame.start && frame.contains(&usb),
+        "USB overlay outside codec workspace",
+    )?;
+    for span in [&scratch, &dma, &frame, &ring, &fat, &usb, &wav_ring] {
+        require(
+            span.start % 32 == 0,
+            &format!("{} is not 32-byte aligned", span.name),
+        )?;
+    }
+    require(
+        rx.contains(high) && high.end == rx.end && high.size() == PAGE,
+        "high page must occupy the last RX page",
+    )?;
+    let rx_limit = if is_native_profile(profile) {
+        EXPANDED_RX_END
+    } else {
+        STOCK_M0_END
+    };
+    require(
+        rx.end <= rx_limit && rx_limit < SYSRAM1_END,
+        "player RX exceeds its address window",
+    )?;
+    require(
+        codec_guard.end <= STOCK_M33_DATA,
+        "codec arena crosses recorded stock data",
+    )?;
+    Ok(vec![
+        stack_guard,
+        stack,
+        scratch,
+        media_state,
+        wav_ring,
+        dma,
+        arena,
+        frame,
+        ring,
+        fat,
+        usb,
+        codec_guard,
+    ])
+}
+
+pub fn native_arena_layout(
+    frame: &Span,
+    ring: &Span,
+    fat: &Span,
+    dma_bytes: u64,
+    input_bytes: Option<u64>,
+    irq_storage: Option<u64>,
+) -> Result<(Span, Span, u64, u64), String> {
+    match irq_storage {
+        None => require(
+            dma_bytes == NATIVE_DMA_BYTES,
+            "unexpected native DMA, staging and timer size",
+        )?,
+        Some(storage) => {
+            let payload = 7 * 3840 + 9 * 24 + 64;
+            require(
+                payload <= storage && storage <= payload + 256 && storage % 4 == 0,
+                "unexpected rolling DMA storage size",
+            )?;
+            require(
+                dma_bytes == storage + NATIVE_DMA_BYTES - 2 * 3840,
+                "unexpected rolling DMA, staging and timer size",
+            )?;
+        }
+    }
+    require(
+        matches!(input_bytes, None | Some(NATIVE_INPUT_BYTES)),
+        "unexpected native input size",
+    )?;
+    let input_bytes = input_bytes.unwrap_or(0);
+    let native_dma = Span::new(
+        "Native DMA, staging and timer",
+        frame.start,
+        frame.start + dma_bytes,
+    )?;
+    require(
+        frame.contains(&native_dma),
+        "native DMA, staging and timer outside codec workspace",
+    )?;
+    require(
+        frame.end == ring.start && ring.end == fat.start,
+        "native PCM prefix must be contiguous through the FAT boundary",
+    )?;
+    require(
+        fat.start > native_dma.end && input_bytes < fat.start - native_dma.end,
+        "native input outside codec workspace",
+    )?;
+    let available = fat.start - native_dma.end - input_bytes;
+    let frames = available / NATIVE_PCM_FRAME_BYTES;
+    let padding = available % NATIVE_PCM_FRAME_BYTES;
+    let reserve = Span::new(
+        "Native PCM reserve",
+        native_dma.end,
+        fat.start - input_bytes - padding,
+    )?;
+    disjoint(&[&native_dma, &reserve, fat])?;
+    Ok((native_dma, reserve, frames, padding))
+}
+
+fn checked_value<'a>(elf: &'a Elf<'a>, name: &str) -> Result<u64, String> {
+    let matches = elf.symbols_named(name);
+    require(
+        matches.len() == 1 && matches[0].shndx != SHN_UNDEF,
+        &format!("expected one defined {name} symbol"),
+    )?;
+    Ok(matches[0].value as u64)
+}
+
+pub fn qualify(raw: &[u8], profile: &str) -> Result<Vec<String>, String> {
+    let rx_bytes = elf_rx(raw, profile)?;
+    let elf = Elf::parse(raw)?;
+    require(
+        elf.section_by_name(".symtab")
+            .is_some_and(|section| section.kind == SHT_SYMTAB),
+        "expected unstripped linker symbols",
+    )?;
+    let mut symbols = BTreeMap::new();
+    for name in SYMBOLS {
+        symbols.insert((*name).to_string(), checked_value(&elf, name)?);
+    }
+    let rx = Span::new("RX image", BASE as u64, BASE as u64 + rx_bytes.len() as u64)?;
+    let loads: Vec<_> = elf
+        .segments
+        .iter()
+        .filter(|segment| segment.kind == crate::elf::PT_LOAD)
+        .collect();
+    require(loads.len() == 1, "expected one PT_LOAD")?;
+    let load = loads[0];
+    let mut allocated: Vec<Span> = Vec::new();
+    let mut names = HashSet::new();
+    for section in &elf.sections {
+        if section.flags & SHF_ALLOC != 0 && section.size != 0 {
+            let start = section.addr as u64;
+            let span = Span::new(section.name.clone(), start, start + section.size as u64)?;
+            let offset_matches =
+                section.offset as i64 - load.offset as i64 == start as i64 - BASE as i64;
+            require(
+                rx.contains(&span) && offset_matches,
+                &format!("{} file bytes disagree with its RX address", section.name),
+            )?;
+            require(
+                names.insert(section.name.clone()),
+                &format!("duplicate allocated section {}", section.name),
+            )?;
+            allocated.push(span);
+        }
+    }
+    let allocated_refs: Vec<&Span> = allocated.iter().collect();
+    disjoint(&allocated_refs)?;
+    let vectors = allocated.iter().find(|span| span.name == ".vectors");
+    let vector_symbol = symbol(&symbols, "__vectors")?;
+    let vectors_ok = vectors.is_some_and(|vectors| {
+        vectors.start == vector_symbol && vector_symbol == BASE as u64 && vectors.size() == 1024
+    });
+    require(vectors_ok, "unexpected linked vector table")?;
+    let sp = u32::from_le_bytes([rx_bytes[0], rx_bytes[1], rx_bytes[2], rx_bytes[3]]) as u64;
+    let reset = u32::from_le_bytes([rx_bytes[4], rx_bytes[5], rx_bytes[6], rx_bytes[7]]) as u64;
+    require(
+        reset == symbol(&symbols, "Reset")?,
+        "Reset symbol disagrees with vector table",
+    )?;
+    let high_pos = allocated
+        .iter()
+        .position(|span| span.name == ".high_page")
+        .ok_or("missing .high_page section")?;
+    let high = allocated[high_pos].clone();
+    require(
+        symbol(&symbols, "high_probe")? == ((high.end - 8) | 1),
+        "unexpected Thumb high_probe entry",
+    )?;
+    let mut checksum = 0x811C_9DC5u32;
+    let high_start = (high.start - BASE as u64) as usize;
+    let high_end = (high.end - BASE as u64) as usize;
+    for byte in &rx_bytes[high_start..high_end] {
+        checksum = (checksum ^ *byte as u32).wrapping_mul(0x0100_0193);
+    }
+    require(
+        checksum == PROOF_HASH,
+        "high-page bytes fail the firmware proof checksum",
+    )?;
+
+    let native = elf.has_symbol("LIVE_NATIVE_RX_KIB");
+    let wav_bytes = if native {
+        checked_value(&elf, "__native_wav_ring_size")?
+    } else {
+        WAV_RING_BYTES
+    };
+    let spans = runtime_layout(&symbols, sp, &rx, &high, profile, wav_bytes)?;
+    let [
+        stack_guard,
+        stack,
+        scratch,
+        media,
+        wav,
+        dma,
+        arena,
+        frame,
+        ring,
+        fat,
+        usb,
+        codec_guard,
+    ] = spans
+        .try_into()
+        .map_err(|_| "internal span count mismatch".to_string())?;
+    let low_end = allocated
+        .iter()
+        .filter(|span| span.name != ".high_page")
+        .map(|span| span.end)
+        .max()
+        .ok_or("missing allocated sections")?;
+    let mut native_report: Vec<String> = Vec::new();
+    let mut stack_report: Vec<String> = Vec::new();
+    let irq = elf.has_symbol("ENGINE_IRQ");
+    if irq {
+        let process = Span::new(
+            "Core A Thread PSP",
+            checked_value(&elf, "__engine_psp_floor")?,
+            checked_value(&elf, "__engine_psp_top")?,
+        )?;
+        require(
+            native
+                && checked_value(&elf, "ENGINE_IRQ")? == 1
+                && (process.start, process.end) == (0x0300_8000, 0x0300_A000),
+            "unexpected IRQ player process stack",
+        )?;
+        let vector22 = u32::from_le_bytes([
+            rx_bytes[22 * 4],
+            rx_bytes[22 * 4 + 1],
+            rx_bytes[22 * 4 + 2],
+            rx_bytes[22 * 4 + 3],
+        ]) as u64;
+        require(
+            vector22 == checked_value(&elf, "engine_dma_irq")? && !elf.has_symbol("txr2_irq"),
+            "incorrect IRQ player vector 22",
+        )?;
+        disjoint(&[
+            &stack_guard,
+            &stack,
+            &scratch,
+            &process,
+            &arena,
+            &codec_guard,
+            &rx,
+        ])?;
+        stack_report = vec![
+            process.to_string(),
+            "Vector stack is reserved for Core A exceptions.".to_string(),
+        ];
+    }
+    if native {
+        require(
+            checked_value(&elf, "LIVE_NATIVE_RX_KIB")? * KIB == rx.size()
+                && checked_value(&elf, "LIVE_NATIVE_PROBE_PAGE")? == high.start,
+            "native proof layout disagreement",
+        )?;
+        let worker = Span::new(
+            "Native CAL worker reservation",
+            checked_value(&elf, "__native_worker_start")?,
+            checked_value(&elf, "__native_worker_end")?,
+        )?;
+        require(
+            worker.start == HIGHRAM0_START && worker.end <= HIGHRAM0_END,
+            "native worker reservation outside HIGHRAM0",
+        )?;
+        disjoint(&[
+            &stack_guard,
+            &stack,
+            &scratch,
+            &arena,
+            &codec_guard,
+            &rx,
+            &worker,
+        ])?;
+        let input_bytes = if elf.has_symbol("__native_input_size") {
+            Some(checked_value(&elf, "__native_input_size")?)
+        } else {
+            None
+        };
+        let irq_storage = if elf.has_symbol("__native_irq_storage_size") {
+            let storage = checked_value(&elf, "__native_irq_storage_size")?;
+            require(
+                checked_value(&elf, "__native_irq_scratch_size")?
+                    == checked_value(&elf, "__native_dma_size")?,
+                "rolling scratch symbol disagreement",
+            )?;
+            Some(storage)
+        } else {
+            None
+        };
+        let (native_dma, reserve, frames, padding) = native_arena_layout(
+            &frame,
+            &ring,
+            &fat,
+            checked_value(&elf, "__native_dma_size")?,
+            input_bytes,
+            irq_storage,
+        )?;
+        let input_report = if let Some(input_bytes) = input_bytes {
+            let input_span = Span::new(
+                "Native compressed input",
+                reserve.end,
+                reserve.end + input_bytes,
+            )?;
+            disjoint(&[&native_dma, &reserve, &input_span, &fat])?;
+            vec![
+                input_span.to_string(),
+                format!("Native compressed input to FAT link cache gap {padding} B"),
+            ]
+        } else {
+            vec![format!(
+                "Native PCM reserve to FAT link cache gap {padding} B"
+            )]
+        };
+        let mut local_report = Vec::new();
+        let has_mirror = elf.has_symbol("__cal_rx_base");
+        let standard_irq = irq && profile == HARDWARE_PLAYER_PROFILE;
+        require(
+            !standard_irq || has_mirror,
+            "missing hardware IRQ CAL RX mirror",
+        )?;
+        if has_mirror {
+            let local = Span::new(
+                "CAL RX mirror",
+                checked_value(&elf, "__cal_rx_base")?,
+                checked_value(&elf, "__cal_rx_end")?,
+            )?;
+            let source = Span::new(
+                "CAL RX mirror source",
+                checked_value(&elf, "__cal_rx_source")?,
+                checked_value(&elf, "__cal_rx_limit")?,
+            )?;
+            require(
+                source.start == rx.start
+                    && source.end == high.start
+                    && source.size() == local.size(),
+                "invalid CAL RX mirror source",
+            )?;
+            let aligned = (local.start as i64 - source.start as i64).rem_euclid(PAGE as i64) == 0;
+            require(
+                CAL_RX_START <= local.start
+                    && local.start < local.end
+                    && local.end <= HIGHRAM1_END
+                    && aligned,
+                "CAL RX mirror outside HIGHRAM1",
+            )?;
+            if standard_irq {
+                require(
+                    local.start == CAL_RX_START && local.end == HIGHRAM1_END - PAGE,
+                    "hardware IRQ CAL RX mirror must leave its final guard page",
+                )?;
+            }
+            disjoint(&[
+                &stack_guard,
+                &stack,
+                &scratch,
+                &arena,
+                &codec_guard,
+                &rx,
+                &worker,
+                &local,
+            ])?;
+            local_report = vec![source.to_string(), local.to_string()];
+        }
+        native_report.push(worker.to_string());
+        native_report.extend(local_report);
+        native_report.push(native_dma.to_string());
+        native_report.push(format!(
+            "{}, {} stereo PCM24 frames at {} B/frame",
+            reserve,
+            commas(frames),
+            NATIVE_PCM_FRAME_BYTES
+        ));
+        native_report.extend(input_report);
+        native_report.push(
+            "Native reserve bounds follow linked Scratch and input sizes and the FAT base."
+                .to_string(),
+        );
+        native_report.push(
+            "Native DMA and PCM reserve reuse the legacy workspace and compressed ring. USB and legacy playback require release of the native arena.".to_string(),
+        );
+    }
+    let upper_bound = if is_native_profile(profile) {
+        format!(
+            "Expanded standalone RX uses {} B beyond stock M0, with {} B to the TRM SYSRAM1 end",
+            commas(rx.end - STOCK_M0_END),
+            commas(SYSRAM1_END - rx.end)
+        )
+    } else {
+        format!(
+            "RX window remaining 0 B, with {} B to the recorded stock M0 end",
+            commas(STOCK_M0_END - rx.end)
+        )
+    };
+    let mut report = vec![
+        format!("ELF SHA-256 {}", digest(raw)),
+        rx.to_string(),
+        high.to_string(),
+        format!(
+            "Low RX ends at {:#010x} with {} B to the high page",
+            low_end,
+            commas(high.start - low_end)
+        ),
+        upper_bound,
+        "No writable loaded or allocated sections".to_string(),
+    ];
+    for span in [
+        &stack_guard,
+        &stack,
+        &scratch,
+        &media,
+        &wav,
+        &dma,
+        &arena,
+        &frame,
+        &ring,
+        &fat,
+        &usb,
+        &codec_guard,
+    ] {
+        report.push(span.to_string());
+    }
+    report.extend(stack_report);
+    report.extend(native_report);
+    report.extend([
+        format!("Scratch compile-time minimum gap {SCRATCH_MIN_GAP} B between Media and PCM state"),
+        format!(
+            "Stack-to-scratch gap {} B. Stack use requires a workload.",
+            commas(scratch.start - stack.end)
+        ),
+        format!("Scratch-to-codec gap {} B", commas(arena.start - scratch.end)),
+        format!(
+            "Codec partitions use the full arena. USB leaves {} B of the frame workspace unused.",
+            commas(frame.end - usb.end)
+        ),
+        format!(
+            "Codec end to recorded stock M33/M60 data base {} B ({} B after codec page tail)",
+            commas_i64(STOCK_M33_DATA as i64 - arena.end as i64),
+            commas_i64(STOCK_M33_DATA as i64 - codec_guard.end as i64)
+        ),
+        "Boot proof uses all scratch before Media, PCM state and WAV ring take ownership.".to_string(),
+        "The diagnostic DMA pool is inactive in live-player and aliases the scratch prefix.".to_string(),
+        "FLAC and MP3 share frame, compressed ring and FAT reservations one track at a time.".to_string(),
+        "USB DAC and File share the frame prefix after local playback and SD close.".to_string(),
+        "Hardware pending: standalone loader/cold boot, exclusive SRAM ownership and physical aliasing, stack high-water under real playback and USB, and SD/USB/I²S deadline margins.".to_string(),
+    ]);
+    Ok(report)
+}
+
+pub fn cli(args: &[String]) -> i32 {
+    let mut elf_path: Option<String> = None;
+    let mut profile = PLAYER_PROFILE.to_string();
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        if arg == "--profile" || arg.starts_with("--profile=") {
+            let value = if let Some(value) = arg.strip_prefix("--profile=") {
+                value.to_string()
+            } else {
+                index += 1;
+                match args.get(index) {
+                    Some(value) => value.clone(),
+                    None => {
+                        eprintln!("verify-memory: --profile requires a value");
+                        return 2;
+                    }
+                }
+            };
+            if !matches!(
+                value.as_str(),
+                "menu152-player" | "menu184-native" | "menu192-native"
+            ) {
+                eprintln!("verify-memory: invalid profile {value:?}");
+                return 2;
+            }
+            profile = value;
+        } else if arg == "-h" || arg == "--help" {
+            println!(
+                "usage: verify-memory <elf> [--profile menu152-player|menu184-native|menu192-native]"
+            );
+            return 0;
+        } else if arg.starts_with('-') {
+            eprintln!("verify-memory: unknown option {arg}");
+            return 2;
+        } else if elf_path.is_none() {
+            elf_path = Some(arg.clone());
+        } else {
+            eprintln!("verify-memory: unexpected argument {arg}");
+            return 2;
+        }
+        index += 1;
+    }
+    let Some(elf_path) = elf_path else {
+        eprintln!("verify-memory: missing elf");
+        return 2;
+    };
+    let result = read_bounded(Path::new(&elf_path), 32 * 1024 * 1024)
+        .and_then(|raw| qualify(raw.as_slice(), &profile));
+    match result {
+        Ok(report) => {
+            let mut lines = vec![elf_path];
+            lines.extend(report);
+            lines.push("PASS: offline player memory layout".to_string());
+            println!("{}", lines.join("\n"));
+            0
+        }
+        Err(error) => {
+            eprintln!("Memory qualification failed: {error}");
+            1
+        }
+    }
+}

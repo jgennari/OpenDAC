@@ -1,6 +1,6 @@
 # Measure a stereo tone from scope CSV
 
-`measure_tone.py` analyzes a saved capture for [Objective 3](../ROADMAP.md#3-prove-controlled-analog-output--complete-for-live-bench-use). It uses Python 3 and the standard library. The verification below uses synthetic waveforms. Objective 4 carries forward electrical qualification and measurement of both channels. [Analog evidence](analog-evidence.md)
+`echolab-xtask measure-tone` analyzes a saved capture for [Objective 3](../ROADMAP.md#3-prove-controlled-analog-output--complete-for-live-bench-use). The verification below uses synthetic waveforms. Objective 4 carries forward electrical qualification and measurement of both channels. [Analog evidence](analog-evidence.md)
 
 ## Prepare the capture
 
@@ -13,7 +13,7 @@ Choose three windows in capture time. The baseline, steady and shutdown windows 
 - Start `--shutdown` at the known stop event and extend it past the expected decay and quiet hold. If the timestamp is an estimate, record that uncertainty with the settle delay.
 
 ```sh
-python3 -B scripts/measure_tone.py capture.csv \
+cargo run --offline --locked --quiet -p echolab-xtask -- measure-tone capture.csv \
   --baseline -0.030 -0.010 --steady 0.020 0.080 --shutdown 0.100 0.160 \
   --silence-v 0.002 --silence-hold-s 0.010 > report.json
 ```
@@ -32,7 +32,7 @@ Malformed CSV and invalid windows or silence criteria produce a diagnostic on st
 ## Verify offline
 
 ```sh
-python3 -B -m unittest discover -s scripts -p test_measure_tone.py -v
+cargo test --offline --locked -p echolab-xtask measure_tone
 ```
 
 The tests cover a 1 kHz stereo signal with unequal gains and DC offsets, timestamp jitter, startup and shutdown spikes, a late excursion that breaks the quiet hold, a persistent shutdown offset, malformed input and the CLI.

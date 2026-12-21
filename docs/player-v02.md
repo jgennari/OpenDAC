@@ -15,9 +15,6 @@ The target for v0.2 is a complete SD album on HW 1.0.0 with uninterrupted playba
 Run `./scripts/live-size.sh --player` for the [memory checks](player-budget.md#linked-live-player-memory-qualification), codec and USB scenarios. Repeat the slower SD case and the Virtual Nano tests with the same ELF.
 
 ```sh
-elf=target/live-player-verify/thumbv7m-none-eabi/release/menu
-target/board-venv/bin/python -B board/hello/live_flac_verify.py "$elf" \
-  --profile menu152-player --cadence --cd --sd-us 1700
 cargo test --release --offline --locked -p echolab-sim --test nano --test nano_endurance -- --ignored
 ```
 
@@ -42,7 +39,7 @@ The two durations can overlap. The sector maximum includes browsing. The 24-bit 
 
 On December 19 the [guarded installer](deploy.md) verified both stock backups and the golden Live recovery pair. The previous primary matched `6d5e125a…`. Full readback matched the packed image above, and the secondary remained stock `20e597ab…`. After two Loader resets the Nano returned on the original USB port with Home checksum `584c2f94`, DAC ID `431310`, flags 2, RX code `2d16e975` and scratch `99187dc5`. Battery cold boot, physical stack high-water and Loader entry from the new player remain untested.
 
-With headphones and speakers disconnected, the [short probe](../scripts/player_probe.py) matched the saved Files bitmap before sending one Play. The 11,149,440-frame SD FLAC reached 75,789 output frames (1.58 seconds at 48 kHz) versus 31,207 on the previous image. The minimum active reserve fell from 4,151 frames to 83 and then zero. The longest recorded decode took 90,747 µs. The longest sector read took 3,105 µs and maximum refill took 5,667 µs. Minimum hardware FIFO occupancy was 13 words.
+With headphones and speakers disconnected, the short probe (historical script, removed in v0.3.0) matched the saved Files bitmap before sending one Play. The 11,149,440-frame SD FLAC reached 75,789 output frames (1.58 seconds at 48 kHz) versus 31,207 on the previous image. The minimum active reserve fell from 4,151 frames to 83 and then zero. The longest recorded decode took 90,747 µs. The longest sector read took 3,105 µs and maximum refill took 5,667 µs. Minimum hardware FIFO occupancy was 13 words.
 
 The first failure sample showed media status 2. A subsequent read after teardown showed PCM 41, codec 0, timed shutdown 1 and Live flags 0. Audio locked out and no further Play was sent. The new probe captures a delayed read after an error so the final codes are visible. Timed shutdown leaves physical completion and analog behavior unverified. Local evidence is in `target/deploy/slots-kpo4g_34/` under `health.json`, `flac-test.log` and `after-test.txt`.
 

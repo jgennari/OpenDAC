@@ -648,3 +648,33 @@ fn desktop_mouse_drag_captures_outside_wheel_and_scroll_resets() {
     );
     assert_eq!(input.live.as_ref().unwrap().steps, after_drag);
 }
+
+#[test]
+fn focus_loss_mutes_a_running_firmware_session() {
+    let folder = std::env::temp_dir().join(format!("echolab-nano-focus-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("menu");
+    let mut rx = vec![0; 0x404];
+    for (index, word) in rx[..0x400].chunks_exact_mut(4).enumerate() {
+        let value: u32 = match index {
+            0 => 0x0300_4000,
+            7 | 8 | 9 | 10 | 13 => 0,
+            _ => 0x0305_0401,
+        };
+        word.copy_from_slice(&value.to_le_bytes());
+    }
+    rx[0x400..].copy_from_slice(&[0x00, 0xbf, 0xfe, 0xe7]);
+    std::fs::write(&path, &rx).unwrap();
+    let now = Instant::now();
+    let mut input = DesktopInput::new(now);
+    input.start_firmware(&[path], &[], now);
+    std::fs::remove_dir_all(folder).unwrap();
+    input.dispatch(Event::Play);
+    let running = input.firmware.running.as_ref().unwrap();
+    assert!(running.audio_enabled());
+    assert!(!running.host_muted());
+    route(&mut input, now, WindowEvent::Focused(false));
+    let running = input.firmware.running.as_ref().unwrap();
+    assert!(!running.audio_enabled());
+    assert!(running.host_muted());
+}

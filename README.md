@@ -18,12 +18,12 @@ Use [Virtual Nano](docs/virtual-nano.md) to run a local OpenDAC firmware binary 
 
 [Launch OpenDAC](https://opendac.io/) or build locally. See the [rename and hosting notes](docs/opendac.md) for compatibility with earlier EchoLab builds.
 
-From the repository root, use Rust through [rustup](https://rustup.rs/), Bash and Python 3 to build and serve the static WebAssembly app.
+From the repository root, use Rust through [rustup](https://rustup.rs/), Bash and Node.js to build and serve the static WebAssembly app.
 
 ```sh
 rustup target add wasm32-unknown-unknown
 ./scripts/web.sh
-python3 -m http.server 8000 --bind 127.0.0.1 --directory target/web
+npx --yes http-server target/web -p 8000 -a 127.0.0.1
 ```
 
 [OpenDAC.io](https://opendac.io/) starts the latest bundled release automatically. Expand **Firmware & virtual SD** to change versions or add audio files. For a [local build](http://localhost:8000/) without bundled firmware, import a binary and choose **Run**. Click the panel to focus it. Use the arrow keys to turn the wheel, **Enter** to select, **Esc** to go back, **Space** to play or stop, and **R** to rotate. [Web guide](sim/web/README.md)

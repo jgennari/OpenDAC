@@ -22,11 +22,8 @@ The strict, isolated [codec model](../board/src/codec/shutdown.rs) is separate f
 
 The lifecycle regression uses the linked Cortex-M3 `live-menu` image and an in-memory codec, I²S, GPIO and Live protocol model. It checks a timed Stop, a second startup on the same emulated CPU, a Stop with `PDN_DONE`, and a faulted Stop with unexpected Status 1 and no fresh completion in recovery. It then checks that two further Play requests leave audio unavailable and issue no codec startup transactions. The existing transcript checks count delay instructions and verify transaction order, register values and TX restoration. The emulator scripts each cycle’s codec responses, so the restart check exercises retained firmware state and the full startup transaction sequence.
 
-Use a linked `live-menu` Thumb ELF built with the regular RX64 profile and a Python interpreter with Unicorn and pyelftools.
+**Historical replay, removed in v0.3.0.** The linked lifecycle replay used the retired `live-menu` RX64 profile and Python/Unicorn tooling; the measurements below are retained as evidence. Current digital lifecycle coverage is the Rust [nano_endurance.rs](../sim/tests/nano_endurance.rs) suite below.
 
-```sh
-python -B board/hello/live_lifecycle_verify.py /path/to/menu
-```
 
 The replay passed with the 65,536-byte RX64 image. The 157 board unit tests and both codec-cycle tests passed. Compared with the pre-change baseline, the codec-only changes produced byte-identical loadable RX segments in both `live-menu` (65,536 bytes) and `live-player` (155,648 bytes).
 
@@ -36,10 +33,9 @@ The [Virtual Nano endurance tests](../sim/tests/nano_endurance.rs) use the linke
 
 ```sh
 cargo test --offline --locked --release -p echolab-sim --test nano_endurance -- --ignored --nocapture
-PYTHONPATH=scripts python3 -B -m unittest test_player_probe
 ```
 
-The physical probe accepts PCM1 shutdown 0 (confirmed) or 1 (timed) only after a successful digital Stop. Each cycle requires advancing frames, the expected input count and track, restored selection, empty queue, clear recovery bytes, no stream fault, DAC identity and continued audio readiness. A shutdown during active playback remains a failure. The optional `--require-pdn-done` makes a timed result fail the diagnostic. The probe defaults to one short cycle with explicit `--allow-playback`. Use `--cycles 100` for the supervised endurance run and `--selected-track` if the fixture is already highlighted in Files. For the four-row Library, pass the matching reference with `--saved-screen PATH`. A failure ends the run without a restart. [Physical probe](../scripts/player_probe.py) · [Bench procedure](deploy.md#hw-100-integrated-player)
+**Historical physical probe, removed in v0.3.0.** The probe accepted PCM1 shutdown 0 (confirmed) or 1 (timed) only after a successful digital Stop. Each cycle advanced frames, checked the expected input count and track, restored selection, verified an empty queue, clear recovery bytes, no stream fault, DAC identity and continued audio readiness, and treated shutdown during active playback as failure. `--require-pdn-done` made a timed result fail, `--cycles 100` selected the supervised endurance run, and `--selected-track` or `--saved-screen PATH` handled highlighted fixtures. A failure ended the run without a restart. [Bench procedure](deploy.md#hw-100-integrated-player)
 
 ## Hardware evidence still needed
 

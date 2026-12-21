@@ -22,8 +22,8 @@ mock,2,2,stock,stock-example,nano-example,cell-example,loop-example,setup-exampl
 ```
 
 ```sh
-python3 -B scripts/power_bench.py bench.csv --pairs 2 --timeout-s 54000
-python3 -B -m unittest discover -s scripts -p test_power_bench.py
+cargo run --offline --locked --quiet -p echolab-xtask -- bench-power bench.csv --pairs 2 --timeout-s 54000
+cargo test --offline --locked -p echolab-xtask power_bench
 ```
 
 Use `complete` only for trials that met the declared endpoint and all run-sheet criteria. The tool requires the predeclared number of complete battery-only pairs, identical campaign IDs, distinct fixed builds, and opposite run orders within each block. Matching IDs depend on the operator's run sheet. The tool cannot verify physical conditions or detect omitted failed attempts.

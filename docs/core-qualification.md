@@ -33,24 +33,4 @@ cargo check --offline --locked -p echolab-board --lib --target thumbv7m-none-eab
 
 The register model asserts the exact masked writes, preserves neighboring fields, rejects unavailable or inherited active resources, checks SRAM readback before release, and exercises stale markers, deadline wraparound, a stalled timer, unexpected replies, lockup and reset cleanup failure. No hardware or flash operations were performed.
 
-To reproduce the stock evidence, use the digest-checked local slot and Capstone from the existing board research environment.
-
-```sh
-PYTHONPATH=target/ref:board/research target/board-venv/bin/python - <<'PY'
-from pathlib import Path
-from capstone import CS_ARCH_ARM, CS_MODE_MCLASS, CS_MODE_THUMB, Cs
-from board_map import file_offset, module, word
-from trace_startup import read_slot
-
-backup = Path("target/usb/backup-path").read_text().strip()
-slot = read_slot(Path(backup) / "slot-0.bin")
-thumb = Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_MCLASS)
-for start, end in ((0x4cac, 0x4d44), (0x21494, 0x2153c), (0x2183a, 0x2184e)):
-    for insn in thumb.disasm(slot[0xf8c + start:0xf8c + end], 0x03050000 + start):
-        print(hex(insn.address), insn.mnemonic, insn.op_str)
-for index in range(73, 83):
-    load, address, *_ = module(slot, index)
-    offset = file_offset(slot, load)
-    print(index, hex(address), hex(word(slot, offset)), hex(word(slot, offset + 4)))
-PY
-```
+**Historical reproduction, removed in v0.3.0.** The stock evidence was reproduced with the digest-checked local slot and Capstone from the board research environment; that Python tooling is no longer in the tree.

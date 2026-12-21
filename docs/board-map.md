@@ -16,24 +16,9 @@ This is a static trace of FiiO’s retail image for the owner-reported versions.
 
 ## Reproduce offline
 
-Use the extracted NANOV160.IMG from [FiiO’s 1.6.0 ZIP](https://fiio-firmware.oss-us-west-1.aliyuncs.com/ECHO%20NANO/ECHO%20NANO%20V1.6.0.zip) linked in the [release thread](https://forum.fiio.com/note/showNoteContent.do?id=202605161533005115232). Work outside the checkout for the archive, IMG and optional virtual environment. The [read-only checker](../board/research/board_map.py) uses [stock.identify](../board/recovery/stock.py) and accepts only 1.6.0. Verified whole IMG SHA-256 is `a2e008ef3a471f8cb168b6c9c00e60654aa42ee1865faa1c64997126b9c3c730`.
+**Historical reproduction, removed in v0.3.0.** The Python board-map and stock-image analysis scripts were retired. The verified 1.6.0 whole-IMG SHA-256 remains `a2e008ef3a471f8cb168b6c9c00e60654aa42ee1865faa1c64997126b9c3c730`; the static disassembly results below are retained as evidence. Current image checks use `cargo run --offline --locked --quiet -p echolab-xtask -- recovery stock <image>`. The retail archive is [FiiO’s 1.6.0 ZIP](https://fiio-firmware.oss-us-west-1.aliyuncs.com/ECHO%20NANO/ECHO%20NANO%20V1.6.0.zip).
 
-From the repository root, set `IMG` to the extracted file path. The first command needs only Python. The optional disassembly examples use Capstone 5.0.6.
-
-```sh
-python3 -B board/research/board_map.py "$IMG"
-work=$(mktemp -d)
-python3 -m venv "$work/venv"
-"$work/venv/bin/python" -m pip install capstone==5.0.6
-"$work/venv/bin/python" -B board/research/board_map.py "$IMG" \
-  1:e02:e8c 1:1138:1200 4:6c8:750 0:131dc:13218
-"$work/venv/bin/python" -B board/research/board_map.py "$IMG" \
-  0:15e38:15ee0 0:14172:14188 6:990:9a4 1:2fa:312 1:370:378
-"$work/venv/bin/python" -B board/research/board_map.py "$IMG" \
-  1:9f6:a20 32:2c40:2c48 32:2db0:2ddc 0:131d4:131dc 0:1328e:132d8
-```
-
-`M1+e02` means module 1, hex code offset 0xe02. Ranges take a decimal module number and hex start and exclusive end at instruction boundaries. The checker prints module file offsets and execution bases, decodes little-endian Thumb and annotates PC-relative word loads. Use the module number even when an execution address looks unique. M1, M6 and M32 all start at 0x030793e8. The checker resolves fixed data structures. Call order, conditional paths and physical interpretations below require inspection.
+`M1+e02` means module 1, hex code offset 0xe02. Ranges took a decimal module number and hex start and exclusive end at instruction boundaries. The retired checker printed module file offsets and execution bases, decoded little-endian Thumb and annotated PC-relative word loads. Use the module number even when an execution address looks unique. M1, M6 and M32 all start at 0x030793e8. The checker resolves fixed data structures. Call order, conditional paths and physical interpretations below require inspection.
 
 ## Display dispatch and pin ownership
 

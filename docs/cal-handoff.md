@@ -15,7 +15,7 @@ Presence bit 0 indicates both PMU words were read. Bit 1 indicates both GRF word
 
 ## Offline verification
 
-From the repository root, using the existing board Python environment with Unicorn and pyelftools:
+**Historical reproduction, removed in v0.3.0.** The linked diagnostic was built and replayed with the board Python/Unicorn environment; the Rust commands and observations below are retained.
 
 ```sh
 export CARGO_TARGET_DIR=target/exp-cal-handoff
@@ -23,36 +23,21 @@ export CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_LTO=true
 cargo build --offline --locked --release -p echolab-board --bin menu --features live-dma64
 cargo build --offline --locked --release -p echolab-board --bin menu --features live-dma64 --target thumbv7m-none-eabi
 elf="$CARGO_TARGET_DIR/thumbv7m-none-eabi/release/menu"
-target/board-venv/bin/python -B board/hello/live_dma_verify.py "$elf" "$CARGO_TARGET_DIR/release/menu"
-python3 -B -m unittest discover -s scripts -p test_cal_handoff.py
 cargo test --offline --locked -p echolab-board --lib core_start::
-for raw in target/ref/NANO_*.img.raw; do
-  target/board-venv/bin/python -B board/image/loader_check.py "$raw" "$elf" --profile menu64
-done
 ```
 
 The 65,536-byte diagnostic RX image passed both saved Loader image checks. Fifteen linked Cortex-M3 replay scenarios passed with the original 4 KiB stack. The replay checks ordered, guarded MMIO reads, independently unavailable PMU and GRF paths, all validation outcomes reachable through the snapshot, malformed requests and immutability across menu activity. It also exercises the legacy DMA pages, RX64 proof, menu and Loader return. Five host tests and seven Core B model tests passed. The existing `live-player` release build separately passed its 152 KiB memory verification.
 
-Local offline proof is in `target/exp-cal-handoff/proof/`. The saved `synthetic-capture.json` comes from querying the linked ELF in Unicorn with an eligible register fixture. `unicorn.log` records all replay scenarios and `player-build.log` records the player layout check. [Firmware replay](../board/hello/live_dma_verify.py) · [Host tests](../scripts/test_cal_handoff.py)
+Local offline proof is in `target/exp-cal-handoff/proof/`. The saved `synthetic-capture.json` comes from querying the linked ELF in Unicorn with an eligible register fixture. `unicorn.log` records all replay scenarios and `player-build.log` records the player layout check. Firmware replay (historical script, removed in v0.3.0) · Host tests (historical script, removed in v0.3.0)
 
 ## Collecting the first hardware evidence
 
-For an already running diagnostic image, use a Python environment containing `hidapi`. Record each boot separately. The handoff label records the operator's observation of how the device booted.
+**Historical hardware capture procedure, removed in v0.3.0.** The Python HID capture tool required `hidapi`. Record each boot separately. The handoff label records the operator's observation of how the device booted.
 
-```sh
-python3 scripts/cal_handoff.py --device usb-loader-reset > cal-usb.json
-python3 scripts/cal_handoff.py --device battery-cold-boot > cal-battery.json
-```
-
-Each JSON file contains the two full replies as hex and the decoded fields. Replay a saved capture without USB access.
-
-```sh
-python3 scripts/cal_handoff.py --replay cal-usb.json
-python3 scripts/cal_handoff.py --replay target/exp-cal-handoff/proof/synthetic-capture.json
-```
+Each JSON file contains the two full replies as hex and the decoded fields. Replaying a saved capture without USB access was part of the retired Python tooling.
 
 ## USB Loader result on HW 1.0.0
 
-Two reads after the same Loader reset matched the [saved hardware capture](../board/tests/fixtures/cal-usb-loader.json). Replay it with `python3 -B scripts/cal_handoff.py --replay board/tests/fixtures/cal-usb-loader.json`. The register check returned `eligible`. Both PMU words were zero, the high memory domain reported power on, CAL reset was asserted (`SOFTRST3 = 4`) and CAL HCLK was ungated. All sampled gate registers were zero. CPU ID and CAL status were zero. The APLL words were `4020 9501 0001` in hex with MODE 1 and CLKSEL0 `0330`. DMAC1 was disabled with no active channel or pending event.
+Two reads after the same Loader reset matched the [saved hardware capture](../board/tests/fixtures/cal-usb-loader.json). The retired replay command is no longer available. The register check returned `eligible`. Both PMU words were zero, the high memory domain reported power on, CAL reset was asserted (`SOFTRST3 = 4`) and CAL HCLK was ungated. All sampled gate registers were zero. CPU ID and CAL status were zero. The APLL words were `4020 9501 0001` in hex with MODE 1 and CLKSEL0 `0330`. DMAC1 was disabled with no active channel or pending event.
 
 This capture left Core B in reset. It establishes the USB boot register state only. A battery cold boot is still pending. A later non-audio launch trial needs exclusive HIGHRAM0 and SYSRAM0 reservations, bounded and coherent cross-core SRAM access, and verified reset restoration. Mailbox publication and timing still need hardware qualification before integrating the worker with native clocks and DMA. The local FLAC originals are stereo 24-bit at 88,200 and 96,000 Hz. Their metadata was checked offline. Hardware playback qualification with those recordings remains pending. [Probe integration API](core-qualification.md#standalone-integration) · [Existing high-rate input results](large-card.md)

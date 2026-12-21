@@ -9,22 +9,7 @@ stock routines, a firmware dump, a USB device or a loader service.
 
 ## Run the check
 
-Use the [board prerequisites](../board/README.md) including the Rust
-`thumbv7m-none-eabi` target, pyelftools 0.32 and Unicorn 2.1.4. From the repository root
-
-```sh
-PYTHON=target/board-venv/bin/python ./board/hello/check.sh
-```
-
-The script (historical source: `../board/hello/check.sh`) builds a host reference and the release ELF.
-Add `--trace` to print every MMIO store in execution order for each run. To
-check an existing unstripped ELF independently, run
-
-```sh
-expected=$(cargo run --locked --quiet --release -p echolab-board --bin hello)
-target/board-venv/bin/python -B board/hello/verify.py \
-  target/thumbv7m-none-eabi/release/hello "$expected"
-```
+**Historical verification, removed in v0.3.0.** The Hello build and its Python verifier were retired with the other Python bench tools. The measurements and assumed behavior below are retained as evidence. Current firmware checks use the Rust simulator and the linked `audio-engine-output-irq` replays in [Virtual Nano](virtual-nano.md).
 
 ## Entry and termination
 
@@ -49,7 +34,7 @@ watchdog.
 
 ## What Unicorn checks
 
-The [verifier](../board/hello/verify.py) validates the ELF layout, Arm attributes,
+The retired verifier validated the ELF layout, Arm attributes,
 entry and every vector. It loads the RX bytes and maps only the stack and the
 pages containing the following registers. Hooks restrict data accesses on those
 pages to the listed words and check PRIMASK at each access.

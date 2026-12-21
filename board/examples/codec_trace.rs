@@ -1,4 +1,4 @@
-//! Offline only. Emit one line per operation for board/research/compare_codec.py.
+//! Offline only. Emit one line per operation for codec trace comparisons.
 use echolab_board::{
     codec::{
         ADDRESS, gain,

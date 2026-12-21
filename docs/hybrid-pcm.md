@@ -6,22 +6,16 @@ fragments, applies them to an in-memory copy of the pinned slot, and runs
 local Unicorn replays. The stock backup and fixture files are read-only
 inputs. Assembly goes from Clang to a pipe, and the checker emits text.
 
-## Reproduce
+## Historical reproduction
 
-From the repository root, with the existing board Python virtual environment,
-Clang with ARM target support, and both decoded loader fixtures in
-`target/ref`:
+**Removed in v0.3.0.** The read-only evidence CLI used the board Python virtual environment, Clang with ARM target support and both decoded loader fixtures in `target/ref`. The measurements below are retained as evidence.
 
-```sh
-PYTHONPATH=target/ref target/board-venv/bin/python -B \
-  board/research/hybrid_pcm.py "$(cat target/usb/backup-path)/slot-0.bin"
-```
 
 The positional argument must match the installed 1.6.0 SHA-256 recorded
-by [`nano.reference`](../board/image/nano.py). The local
-`target/usb/scope2check.py` supplied the square-wave hook locations, width
+by `nano.reference` (historical script, removed in v0.3.0). The local
+the local scope helper (retired in v0.3.0) supplied the square-wave hook locations, width
 dispatch and synthetic call setups. The sine checker uses those locations
-without invoking the square-wave script. [Implementation](../board/research/hybrid_pcm.py)
+without invoking the square-wave script. Implementation (historical script, removed in v0.3.0)
 
 ## PCM replacement
 
@@ -75,4 +69,4 @@ same pinned loader bytes. The replay verifies the loaded startup RX and uses
 synthetic sector reads, stopping at the reset target before its first
 instruction. The PCM replays exercise isolated routines with synthetic buffers
 and configuration. Actual buffer scheduling, DMA, I²S packing, audio output,
-and cycle timing remain unverified. [Loader replay](../board/image/loader_check.py)
+and cycle timing remain unverified. Loader replay (historical script, removed in v0.3.0)

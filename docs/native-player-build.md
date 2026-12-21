@@ -1,6 +1,6 @@
 # Hardware IRQ player build
 
-`audio-engine-output-irq` is the hardware bench player for Echo Nano HW 1.0.0. For v0.2.5 it defaults to the 192 KiB `menu192-native` layout and starts in digital-only mode. The Virtual Nano download uses `live-player` and `menu152-player` (152 KiB). [Build map](build-map.md)
+`audio-engine-output-irq` is the shared player engine. The hardware bench build for Echo Nano HW 1.0.0 uses the 192 KiB `menu192-native` layout and starts in digital-only mode. The Virtual Nano download uses the same engine compiled with the 152 KiB `menu152-player` layout. [Build map](build-map.md)
 
 Build the same ELF as CI with Rust 1.96.0, the `thumbv7m-none-eabi` target, Clang/LLVM and cached Cargo dependencies. Set `CARGO_TARGET_DIR` to choose a build directory.
 
@@ -13,16 +13,16 @@ export ECHOLAB_REFRESH_SIM=0
 ./scripts/native-player.sh ci
 ```
 
-The ELF is at `$CARGO_TARGET_DIR/thumbv7m-none-eabi/release/menu`. CI runs the memory verifier and the output-mode, playback, restart and fault replays against that ELF. The playback verifier uses the Rust toolchain’s `llvm-objdump`, plus the `flac` and `ffmpeg` command-line tools. [Hardware CI job](../.github/workflows/check.yml)
+The ELF is at `$CARGO_TARGET_DIR/thumbv7m-none-eabi/release/menu`. CI runs the Rust memory verifier and the linked playback, restart and injected-fault replays against that ELF. Local fixture preparation and optional sustained checks use the `flac` and `ffmpeg` command-line tools. [Hardware CI job](../.github/workflows/check.yml)
 
-For local bench packaging, use Python with pyelftools and Unicorn, the saved stock reference and the pinned `target/ref/NANO_*.img.raw` Loader inputs.
+For local bench packaging, use the Rust `echolab-xtask` packager. No Python environment is required.
 
 ```sh
 ./scripts/native-player.sh build
 ./scripts/native-player.sh check
 ```
 
-The recipe saves `opendac-native.elf` and `opendac-native.candidate` under `$CARGO_TARGET_DIR/package-output-irq/`. The local check reuses the saved pair, audits linked RAM, replays the pinned Loader fixtures and verifies the candidate against its ELF. Keep both reported SHA-256 values for deployment preflight. [Bench deployment](deploy.md)
+The recipe saves `opendac-native.elf` and `opendac-native.candidate` under `$CARGO_TARGET_DIR/package-output-irq/`. The local check reuses the saved pair, audits linked RAM and verifies the candidate against its ELF. Keep both reported SHA-256 values for deployment preflight. [Bench deployment](deploy.md)
 
 ## Playback and qualification modes
 

@@ -1,0 +1,62 @@
+//! OpenDAC workspace task runner.
+
+fn usage() -> &'static str {
+    "usage: echolab-xtask <command> [options]\n\
+\n\
+commands:\n\
+  nano <pack|unpack|verify|reference> ...\n\
+  verify-memory <elf> [--profile PROFILE]\n\
+  live-package <elf> [--profile menu192-native] [--output-dir PATH]\n\
+  package-player <version> [--elf PATH] [--dist PATH]\n\
+  package-simulator <version> [--dist PATH]\n\
+  stage-release <version> <commit> [--web PATH] [--dist PATH] [--public PATH]\n\
+  dist-manifest <directory> --version V --commit SHA --started EPOCH --finished EPOCH [options]\n\
+  third-party-notices [--check]\n\
+  recovery <stock IMAGE | boot-model | factory FOLDER [--retail IMAGE]>\n\
+  coverage-summary <lcov>\n\
+  keep-firmware <profile> <elf>\n\
+  bench-power <csv_file> --pairs N --timeout-s SECONDS\n\
+  measure-tone <capture> --baseline START END --steady START END --shutdown START END --silence-v V --silence-hold-s SECONDS\n\
+  check-i2s-capture <capture> --rate 88200|96000 [--pcm FILE] [--silent-frames N] [--rate-tolerance-pct PCT] [--period-tolerance-pct PCT]\n\
+  audio-baseline [--root PATH] [--release-dir PATH]\n\
+  scope-wavs\n\
+  prepare-nano-flac <source> <destination>\n"
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some(command) = args.first().map(String::as_str) else {
+        eprint!("{}", usage());
+        std::process::exit(2);
+    };
+    let rest = &args[1..];
+    let code = match command {
+        "nano" => echolab_xtask::nano::cli(rest),
+        "verify-memory" => echolab_xtask::memory::cli(rest),
+        "live-package" => echolab_xtask::live_package::cli(rest),
+        "package-player" => echolab_xtask::package_player::cli(rest),
+        "package-simulator" => echolab_xtask::package_simulator::cli(rest),
+        "stage-release" => echolab_xtask::stage_release::cli(rest),
+        "dist-manifest" => echolab_xtask::manifest::cli(rest),
+        "third-party-notices" => echolab_xtask::notices::cli(rest),
+        "recovery" => echolab_xtask::recovery::cli(rest),
+        "coverage-summary" => echolab_xtask::coverage::cli(rest),
+        "keep-firmware" => echolab_xtask::keep_firmware::cli(rest),
+        "bench-power" => echolab_xtask::power_bench::cli(rest),
+        "measure-tone" => echolab_xtask::measure_tone::cli(rest),
+        "check-i2s-capture" => echolab_xtask::check_i2s_capture::cli(rest),
+        "audio-baseline" => echolab_xtask::audio_baseline::cli(rest),
+        "scope-wavs" => echolab_xtask::scope_wavs::cli(rest),
+        "prepare-nano-flac" => echolab_xtask::prepare_nano_flac::cli(rest),
+        "-h" | "--help" | "help" => {
+            print!("{}", usage());
+            0
+        }
+        other => {
+            eprintln!("echolab-xtask: unknown command {other:?}");
+            eprint!("{}", usage());
+            2
+        }
+    };
+    std::process::exit(code);
+}

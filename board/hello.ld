@@ -5,7 +5,7 @@ MEMORY {
     /* Private runtime code bank. No load segment or other application data. */
     CAL_RX (rx) : ORIGIN = 0x01030000, LENGTH = 192K
     STACK (rw) : ORIGIN = 0x03003000, LENGTH = 4K
-    IMAGE (rx) : ORIGIN = 0x03050000, LENGTH = NATIVE_PLAYER ? 192K : 152K
+    IMAGE (rx) : ORIGIN = 0x03050000, LENGTH = NATIVE_PLAYER ? (LIVE_NATIVE_RX_KIB * 1024) : 152K
 }
 PHDRS {
     image PT_LOAD FLAGS(5);

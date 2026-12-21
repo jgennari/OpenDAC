@@ -10,7 +10,7 @@ The [control bus trace](audio-bus.md) identifies GPIO2.13 and GPIO2.12 as SCL an
 
 ## Silent 1 kHz refill benchmark
 
-Run `PYTHON=target/board-venv/bin/python ./scripts/pcm.sh` to build and check the PCM diagnostic (historical source: `../board/src/bin/hello/pcm.rs`) offline. The separate `pcm` image uses the Hello startup, wheel-left OLED orientation and SysTick. It generates four 480-frame stereo PCM16 buffers in RAM at a nominal 48 kHz, including the attack and an explicit stop fade on block four. It leaves the result on screen. It has no audio peripheral, DMA, card, charging or shutdown driver.
+**Historical check, removed in v0.3.0.** The retired Python harness built and checked the PCM diagnostic (historical source: `../board/src/bin/hello/pcm.rs`) offline. The separate `pcm` image uses the Hello startup, wheel-left OLED orientation and SysTick. It generates four 480-frame stereo PCM16 buffers in RAM at a nominal 48 kHz, including the attack and an explicit stop fade on block four. It leaves the result on screen. It has no audio peripheral, DMA, card, charging or shutdown driver.
 
 - **HASH** should read `D37C3869`. Starting at `811C9DC5`, XOR each successive left and right sample as an unsigned 16-bit word, then multiply by 16777619 modulo 2³². The native and emulated builds must agree.
 - **MAX** reports the largest observed core-cycle count around one fill, including timer overhead and excluding the hash and display. The timer stops after each fill. OVERFLOW invalidates the measurement. At a verified core frequency of F Hz the budget for 10 ms is F/100 cycles. The core frequency at Loader handoff remains unmeasured.
@@ -20,7 +20,7 @@ Run `PYTHON=target/board-venv/bin/python ./scripts/pcm.sh` to build and check th
 
 ## Loader clock and pin snapshot
 
-Run `PYTHON=target/board-venv/bin/python ./scripts/snapshot.sh` for the offline check. The snapshot image (historical source: `../board/src/bin/hello/snapshot.rs`) reads 15 configuration and GPIO words once before the Hello OLED setup. It does not change clocks, reset lines or audio pins, access the I²C controller, or send a codec command. Installation still replaces the primary application. Read each row from left to right in the wheel-left orientation. Values are low 16 bits unless specified.
+**Historical check, removed in v0.3.0.** The retired Python harness ran the snapshot check offline. The snapshot image (historical source: `../board/src/bin/hello/snapshot.rs`) reads 15 configuration and GPIO words once before the Hello OLED setup. It does not change clocks, reset lines or audio pins, access the I²C controller, or send a codec command. Installation still replaces the primary application. Read each row from left to right in the wheel-left orientation. Values are low 16 bits unless specified.
 
 | Row | First | Second | Third | Fourth |
 |---|---|---|---|---|
@@ -58,14 +58,7 @@ Static Thumb inspection only. No firmware execution, device access or flashing. 
 
 Use the [board map setup](board-map.md#reproduce-offline) with the verified retail IMG and Capstone. Module offsets below are hex. The checker expects the whole retail file. Its literal annotations omit some conditional loads.
 
-```sh
-"$work/venv/bin/python" -B board/research/board_map.py "$IMG" \
-  33:2350:2414 11:6c0:748 0:4162:41c2 0:15518:155d6 0:1c610:1c62c 0:1c86a:1c894 0:3f8e:3f9e
-"$work/venv/bin/python" -B board/research/board_map.py "$IMG" \
-  0:9dd6:9e2c 0:6924:698e 0:194a6:19520 0:19910:19952
-"$work/venv/bin/python" -B board/research/board_map.py "$IMG" \
-  0:7320:734e 0:12004:12074 0:1172e:11776 0:11528:115ae 0:9abc:9adc 0:abf6:ac30
-```
+_Historical disassembly ranges removed in v0.3.0; the derived register observations are retained._
 
 Register interpretations use the local copy of the [RKNanoD TRM](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf), especially chapters 2, 4 (mux fields), 8, 10, 13 and 22. The manual describes silicon capabilities. The following stock observations are for comparison with future evidence only.
 

@@ -6,12 +6,12 @@ for you to import an image.
 
 ## Build and preview
 
-Install the Rust WebAssembly target and run from the repository root.
+Install the Rust WebAssembly target and Node.js, then run from the repository root.
 
 ```sh
 rustup target add wasm32-unknown-unknown
 ./scripts/web.sh
-python3 -m http.server 8000 --bind 127.0.0.1 --directory target/web
+npx --yes http-server target/web -p 8000 -a 127.0.0.1
 ```
 
 Open [localhost:8000](http://localhost:8000/). The build uses the wasm-bindgen

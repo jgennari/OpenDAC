@@ -11,7 +11,7 @@ OpenDAC is the project. OpenDAC Live is the USB connection. The hardware remains
 
 ## Publish the browser emulator
 
-Both commands check the emulator notices against the locked dependency graph before building. After dependency changes, run `python3 scripts/third_party_notices.py` and review [the notices](../THIRD_PARTY_NOTICES.md), including the source links for dependencies. The generator needs network access for some upstream licenses. The site footer links to the generated text.
+Both commands check the emulator notices against the locked dependency graph before building. After dependency changes, run `cargo run --offline --locked --quiet -p echolab-xtask -- third-party-notices` and review [the notices](../THIRD_PARTY_NOTICES.md), including the source links for dependencies. The generator needs network access for some upstream licenses. The site footer links to the generated text.
 
 The Nano player uses a separate MP3 decoder. Any future distribution of the integrated firmware needs to include the [Apache 2.0 license](../board/vendor/pvmp3/LICENSE) and [OpenCore attributions and change notices](../board/vendor/pvmp3/NOTICE). Review the full image separately before release.
 

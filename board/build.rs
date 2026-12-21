@@ -1,15 +1,22 @@
 fn main() {
     println!("cargo:rerun-if-changed=hello.ld");
+    println!("cargo:rerun-if-env-changed=ECHOLAB_VIRTUAL_NANO_IRQ");
+    println!("cargo:rustc-check-cfg=cfg(virtual_nano_irq)");
     if std::env::var_os("CARGO_FEATURE_LIVE_PLAYER").is_none() {
         return;
     }
     let hardware = std::env::var_os("CARGO_FEATURE_AUDIO_ENGINE_OUTPUT_IRQ").is_some();
+    let virtual_nano = hardware && std::env::var_os("ECHOLAB_VIRTUAL_NANO_IRQ").is_some();
     let thumb = std::env::var("TARGET").as_deref() == Ok("thumbv7m-none-eabi");
     build_mp3(thumb, hardware);
     if thumb {
         let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
         if hardware {
-            println!("cargo:rustc-link-arg-bin=menu=--defsym=LIVE_NATIVE_RX_KIB=192");
+            let kib = if virtual_nano { 152 } else { 192 };
+            println!("cargo:rustc-link-arg-bin=menu=--defsym=LIVE_NATIVE_RX_KIB={kib}");
+        }
+        if virtual_nano {
+            println!("cargo:rustc-cfg=virtual_nano_irq");
         }
         println!("cargo:rustc-link-arg-bin=menu=-T{dir}/hello.ld");
         println!("cargo:rustc-link-arg-bin=menu=--defsym=LIVE_PLAYER=1");

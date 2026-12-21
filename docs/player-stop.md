@@ -22,7 +22,7 @@ An isolated host probe using stubbed registers reproduced the saved recovery byt
 
 ## Regression results
 
-[Late Back replay](../board/hello/live_stop_verify.py) mounts distinct FAT chains containing identical CD FLAC samples, waits for the Files index to complete, polls PCM1 while playing and injects Back during a delayed sector read after 44,000 frames. The modeled SD delay is 2.1 ms. The USB acknowledgement and the TX service interval measure different events.
+Late Back replay (historical script, removed in v0.3.0) mounts distinct FAT chains containing identical CD FLAC samples, waits for the Files index to complete, polls PCM1 while playing and injects Back during a delayed sector read after 44,000 frames. The modeled SD delay is 2.1 ms. The USB acknowledgement and the TX service interval measure different events.
 
 | ELF and Files count | Reserve before Back | TX gap across Back | Misses | USB acknowledgement |
 | --- | ---: | ---: | ---: | ---: |
@@ -34,12 +34,7 @@ A separate trace on the installed ELF observed a catalog rebuild during active T
 
 The timing model records a miss but continues with at least one stereo pair in the FIFO. The separate recovery probe above tests the consequence of a persistent fault. The physical log cannot identify the exact first missed poll. Retesting on the Nano remains open.
 
-Run the single-file control and full-index test offline with the unstripped player ELF. The player build and install preflight include the 32-entry case.
-
-```sh
-target/board-venv/bin/python -B board/hello/live_stop_verify.py \
-  target/live-player-verify/thumbv7m-none-eabi/release/menu
-```
+**Historical replay, removed in v0.3.0.** The retired Python/Unicorn replay ran the single-file control and full-index test against the unstripped player ELF; the player build and install preflight included the 32-entry case.
 
 The patched simulator image is `menu152-player-7c179d6df07880f0.bin`. It occupies 40 more bytes before the proof page and leaves 316 bytes free. The [second test build](player-v02.md#second-build) is the comparison baseline.
 
@@ -47,7 +42,7 @@ The patched simulator image is `menu152-player-7c179d6df07880f0.bin`. It occupie
 
 On December 19, the installer verified the previous primary `c9a21334…` and both stock backups. It installed the deferred-restore build after the offline checks above. Full primary readback matched `2e83bdeae948a14610d7b6bc002ba087c385a43981da4291b6048d801169289b`. The secondary still matched stock `20e597ab…`. The Nano returned to Live on its original port after two Loader resets with Player Home checksum `584c2f94`, DAC ID `431310`, flags 2 and the expected high-page and scratch proofs.
 
-The [host probe](../scripts/player_probe.py) waited for the Files index, matched the saved bitmap and sent Play once. IDX1 showed 32 tracks, three folders, a full index, zero skipped items and an incomplete whole-card scan. The same 11,149,440-frame FLAC reached 121,101 frames (2.52 seconds of PCM) before stopping at the three-second host deadline. Back restored the same selected file. Media, codec and PCM error fields were all zero, the recovery bytes were zero and audio remained available (flags 2). An independent read one second later confirmed those fields and the selected file. The previous failure in this view reported 35 and 163 and locked playback.
+The host probe (historical script, removed in v0.3.0) waited for the Files index, matched the saved bitmap and sent Play once. IDX1 showed 32 tracks, three folders, a full index, zero skipped items and an incomplete whole-card scan. The same 11,149,440-frame FLAC reached 121,101 frames (2.52 seconds of PCM) before stopping at the three-second host deadline. Back restored the same selected file. Media, codec and PCM error fields were all zero, the recovery bytes were zero and audio remained available (flags 2). An independent read one second later confirmed those fields and the selected file. The previous failure in this view reported 35 and 163 and locked playback.
 
 **The digital Stop check passed. The stricter shutdown check remains open.** The probe exited 1 because timed shutdown was set. The firmware accepted the verified timed fallback without observing fresh power-down completion. No repeat Play was sent. This test provides no analog output or restart qualification.
 
@@ -66,11 +61,7 @@ The next build removes the staging copy for decoded FLAC samples. It writes at m
 
 All four matched 62,416 reference frames and had zero modeled FIFO misses. Keeping the two-poll bound preserved most of the reserve gain while shortening the longest refill. The effect depends on the workload. At 1,100 µs the minimum reserve changed from 4,972 to 4,908 frames. The direct path adds 52 bytes, leaving 264 bytes below the proof page. Reproduce the stress case after building the player with the standard script.
 
-```sh
-target/board-venv/bin/python -B board/hello/live_flac_verify.py \
-  target/live-player-verify/thumbv7m-none-eabi/release/menu \
-  --profile menu152-player --cadence --cd --sd-us 2700
-```
+**Historical replay, removed in v0.3.0.** The retired Python/Unicorn replay ran the stress case with `--profile menu152-player --cadence --cd --sd-us 2700` after building the player; current Rust linked tests are in [sim/tests/dual_core.rs](../sim/tests/dual_core.rs) and [sim/tests/nano_endurance.rs](../sim/tests/nano_endurance.rs).
 
 ## Physical direct output retest
 
@@ -128,7 +119,7 @@ The old player permitted a new track prefill during lockout before the audio rea
 
 The installed fault-retention player on HW 1.0.0 has primary SHA-256 `26e7269d55289eb88b27dc97d4bdb381a6d9a9e4113d53f124dd76c7b3779414` and RX `fe9279804d89ccbcd1de250194fc1bfa53f4754369895392ffa7e0550cc3fed8`. Both slots verified. Bench evidence is in `target/deploy/slots-2qu2efw6/`. Two mirror page reads timed out in the first two sessions while playback continued. Rapid Next/Previous and selecting across all 32 Files entries did not reproduce the audio lockout.
 
-The next test began on a selected Files row. Press Play, let audio advance, press Select to browse, Back to the Files tile, rotate one step to Artists, then Select. The test checked the Artists tile before that last input. Immediately before Select, PCM1 reported 107,906 frames. The next report showed 108,526 frames, media 0, PCM 35, codec 163, shutdown 0 and flags 0. A later read agreed. No further input was sent. See `browse5/log`, `browse5/browse.py` and `browse5/settled.bin`.
+The next test began on a selected Files row. Press Play, let audio advance, press Select to browse, Back to the Files tile, rotate one step to Artists, then Select. The test checked the Artists tile before that last input. Immediately before Select, PCM1 reported 107,906 frames. The next report showed 108,526 frames, media 0, PCM 35, codec 163, shutdown 0 and flags 0. A later read agreed. No further input was sent. See the `browse5` capture directory (`log`, selection helper and `settled.bin`).
 
 The hardware FIFO was empty or had flagged an underrun. The software reserve still held 7,387 stereo frames and its minimum was 5,170. Codec 163 combines 35 with cleanup unconfirmed (128). Recovery `01010000000000001a0000` matches the earlier field report. This differs from PCM 41 and from a clean timed Stop. Opening Artists synchronously calls `index.open` and `rebuild` in the input path. Measure the TX service gap across that operation with a full index before attributing the entire gap to sorting.
 

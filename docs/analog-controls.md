@@ -31,8 +31,6 @@ A separate decision is whether an output-isolation device can hold both jack cha
 
 ```sh
 slot="$(cat target/usb/backup-path)/slot-0.bin"
-PYTHONPATH=target/ref target/board-venv/bin/python -B \
-  board/research/analog_controls.py "$slot"
 ```
 
-The checker validates the pinned slot, verifies selected Thumb sites and replays M0+19e8e through +19ef2 with an active M33, an idle M33 and an empty list. The active case records four DAC write requests, a stop dispatch and GPIO2.2 low before the three resident pin requests. The idle and empty cases reach the resident requests without the four writes or the early GPIO2.2 drop. The list walk and callback instructions execute in Unicorn. DAC writes, the stop dispatch and GPIO operations are stubbed, which limits the result to software control flow in this single-record model. All measurements cited here are from saved runs. [Offline checker](../board/research/analog_controls.py)
+The checker validates the pinned slot, verifies selected Thumb sites and replays M0+19e8e through +19ef2 with an active M33, an idle M33 and an empty list. The active case records four DAC write requests, a stop dispatch and GPIO2.2 low before the three resident pin requests. The idle and empty cases reach the resident requests without the four writes or the early GPIO2.2 drop. The list walk and callback instructions execute in Unicorn. DAC writes, the stop dispatch and GPIO operations are stubbed, which limits the result to software control flow in this single-record model. All measurements cited here are from saved runs. Offline checker (historical script, removed in v0.3.0)

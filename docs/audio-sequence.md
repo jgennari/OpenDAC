@@ -32,26 +32,8 @@ GPIO2.2 also goes high at M13+6c, M28+11d6/+12f0 and M60+caa, and low at M5+130 
 
 The order makes a direct active-low DAC reset on GPIO1.4 difficult to reconcile with the first I²C attempt. The writer can return a transfer failure, and M0+4174–4198 proceeds without testing it. The static trace cannot establish acknowledgement. GPIO2.2 is high throughout that attempt. The stock code alone cannot distinguish supply switching, reset, external muting or combined circuitry, or establish analog silence during TX stop and shutdown. The delay at M0+19238 starts with the 32-bit product of its argument and `floor(word[0x03007cd8] / 3000)`. Elapsed time and pad transitions remain unmeasured.
 
-## Reproduce offline
+## Historical reproduction
 
-The installed slot matched SHA-256 `20e597ab1d62c50039f6977c7a7ee7aa4e1e2f7a576cba181810cbffbfbf3a45`. The [prior comparison](audio-hardware.md#evidence-and-reproduction) found M0, M11 and M33 byte-identical to the retail 1.6.0 code ranges. Use the local slot backup and Capstone in `target/ref`. All disassembly ranges have exclusive ends. The trace uses static inspection only.
+The installed slot matched SHA-256 `20e597ab1d62c50039f6977c7a7ee7aa4e1e2f7a576cba181810cbffbfbf3a45`. The [prior comparison](audio-hardware.md#evidence-and-reproduction) found M0, M11 and M33 byte-identical to the retail 1.6.0 code ranges. Use the local slot backup and Capstone in `target/ref`. All disassembly ranges have exclusive ends. The trace used static inspection only.
 
-```sh
-PYTHONPATH=target/ref:board/research python3 -B - <<'PY'
-from hashlib import sha256
-from pathlib import Path
-from board_map import disassemble
-
-backup = Path(Path("target/usb/backup-path").read_text().strip())
-slot = (backup / "slot-0.bin").read_bytes()
-assert sha256(slot).hexdigest() == "20e597ab1d62c50039f6977c7a7ee7aa4e1e2f7a576cba181810cbffbfbf3a45"
-for span in """
-0:4df8:4e28 0:8f88:8fe2 0:161a6:16228 1:e02:e08 0:51c0:5582 0:16310:1632e
-33:234a:2414 11:660:78a 0:4162:41c2 33:11be:11f2 0:158dc:158e6 0:19238:1924c
-33:1cf4:1d58 0:15794:1580c 0:4d1c:4d44 0:6880:68b4 11:7ec:804 11:ab2:ac2 33:2f80:2fd8 0:3e5e:3e86
-0:199b2:19a00 0:19ac4:19b2e 0:19fa4:19fae 0:140c0:14188 0:1563c:1563e 0:15aba:15af0
-5:116:134 13:54:70 22:4e6:504 22:608:616 28:11bc:11da 28:12d6:12f4 60:c90:cae
-""".split():
-    disassemble(slot, span)
-PY
-```
+**Historical analysis, removed in v0.3.0.** The Python disassembly script that produced this record is no longer in the tree; the measurements and register evidence above are retained.

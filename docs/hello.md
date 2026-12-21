@@ -19,29 +19,19 @@ Both original slots matched the backup before installation. Full 11 MiB readback
 
 ## Reproduce on the host
 
-Install the Rust target and use the [board Python environment](../board/README.md) with Unicorn and pyelftools. From the repository root run
+**Historical reproduction, removed in v0.3.0.** The Hello build and its Python verification wrappers were retired with the other bench profiles. The technical record is retained as evidence; current tools are [Virtual Nano](virtual-nano.md) and the [Rust slot checker](../xtask/src/nano.rs) documented in [slot format](image.md).
 
-```sh
-rustup target add thumbv7m-none-eabi
-PYTHON=target/board-venv/bin/python ./scripts/hello.sh
-target/board-venv/bin/python -B -m unittest discover -s board/image -v
-```
-
-To check the bench backups before building, pass the directory containing both original slot files as the single argument to `scripts/hello.sh`. Each file must match the fingerprint recorded in [the recovery log](recovery.md). For a separate comparison run `python3 -B board/recovery/factory.py "$BACKUP_DIR" --retail "$IMG"` with the extracted FiiO 1.6.0 image. Neither backup is required to generate the candidate.
+To check a bench backup against the original slot pair, use `cargo run --offline --locked --quiet -p echolab-xtask -- recovery factory "$BACKUP_DIR" --retail "$IMG"` with the extracted FiiO 1.6.0 image. No backup is required to generate a candidate.
 
 ## What the checks establish
 
 1. The native reference encodes the greeting into four pages.
-2. The [startup experiment](startup.md) uses a [verifier](../board/hello/verify.py) executes the Thumb instructions, observes GPIO changes and decodes the serial traffic. With acknowledgement it checks the configuration and all 512 pixel bytes. When the address is rejected the code releases the lines and enters its fault loop.
-3. The [slot tool](image.md) and [its implementation](../board/image/nano.py) packages only the linked application in an experimental 11 MiB layout. The script reopens the file, checks its structure and compares its executable bytes with the ELF. The same build reuses a matching local candidate. The candidate contains no factory payload and stays in the ignored target directory.
+2. The [startup experiment](startup.md) used a retired Python verifier to execute the Thumb instructions, observe GPIO changes and decode the serial traffic. With acknowledgement it checked the configuration and all 512 pixel bytes. When the address was rejected the code released the lines and entered its fault loop.
+3. The [slot tool](image.md) and its Rust [implementation](../xtask/src/nano.rs) package only the linked application in an experimental 11 MiB layout. The tool reopens the file, checks its structure and compares its executable bytes with the ELF. The candidate contains no factory payload and stays in the ignored target directory.
 
 ## Replay the reference loader
 
-For an optional offline check with a local [factory package](https://github.com/BlackVllad/ECHO-Firmware-Tool/tree/main/Firmware), set `HELLO_FACTORY` to the path of either [pinned package](loader-compat.md). The 1.5 file is labeled NANO but filed under Echo Mini. The two packages have identical 33,941-byte BOOT sections starting at offset 102. The reference check (historical source: `../board/hello/reference.py`) verifies the entire file digest and reads the stage in memory using the [Rockchip BOOT format](https://github.com/Rockbox/rockbox/blob/master/utils/rknanoutils/rkboottool/rkboottool.c). It replays the on-disk candidate through the application load routine. No package or loader bytes go into the candidate.
-
-```sh
-HELLO_FACTORY="/path/to/factory.img" PYTHON=target/board-venv/bin/python ./scripts/hello.sh
-```
+For an optional offline check with a local [factory package](https://github.com/BlackVllad/ECHO-Firmware-Tool/tree/main/Firmware), set `HELLO_FACTORY` to the path of either [pinned package](loader-compat.md). The 1.5 file is labeled NANO but filed under Echo Mini. The two packages have identical 33,941-byte BOOT sections starting at offset 102. The reference check (historical source, removed in v0.3.0) verifies the entire file digest and reads the stage in memory using the [Rockchip BOOT format](https://github.com/Rockbox/rockbox/blob/master/utils/rknanoutils/rkboottool/rkboottool.c). It replays the on-disk candidate through the application load routine. No package or loader bytes go into the candidate.
 
 The old candidate could load every byte and still fetch invalid vectors. **Discard builds from before the vector destination fix.** The corrected one-module layout reaches Reset in the reference loader. See the [replay results and limitations](loader-compat.md). The earlier standalone verifier begins at Reset and checks the subsequent application behavior independently.
 

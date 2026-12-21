@@ -17,23 +17,3 @@ Use a spare microSD to hold a buffered trace from an instrumented copy of stock 
 ## Offline verification
 
 The check reads the saved 1.6.0 slot through the existing SHA-256 guard and disassembles the relevant Thumb spans. Offsets in the table are hexadecimal.
-
-```sh
-PYTHONPATH=target/ref:board/research target/board-venv/bin/python -B - \
-  "$(cat target/usb/backup-path)/slot-0.bin" <<'PY'
-from pathlib import Path
-import sys
-from stock_rails import disassemble, read_slot, word
-
-slot = read_slot(Path(sys.argv[1]))
-assert word(slot, 0x249dc + 8) == 0x03063159
-assert word(slot, 0x249dc + 0x24) & 0xffff == 4
-assert slot[0x566cd:0x566d6] == bytes.fromhex("09 04 00 00 02 08 06 50 00")
-assert slot[0x567a4:0x567a8] == bytes.fromhex("1b 07 03 32")
-for span in """
-0:1b83e:1b886 0:12178:12182 0:13158:131a6 0:130a2:130e4 0:11b86:11ba0
-12:022c:0238 12:0d4e:0d58 12:0daa:0dbe 12:0e50:0e72 0:19ae6:19b2e
-""".split():
-    disassemble(slot, span)
-PY
-```

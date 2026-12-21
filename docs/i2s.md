@@ -6,26 +6,9 @@
 
 ## Reproduce locally
 
-Static Thumb analysis of slot 0, using the [recorded digest](recovery.md) and local RKNanoD TRM text. The following uses the module parser directly because the retail image checker expects a different container. Offsets below are hex relative to each module's code base. M0 starts at file 0xf8c, VA 0x03050000. M33 starts at file 0x77d5c, VA 0x03080440.
+Static Thumb analysis of slot 0, using the [recorded digest](recovery.md) and local RKNanoD TRM text. The historical analysis used the Python module parser directly because the retail image checker expected a different container; the TRM keyword command and measurements below are retained. Offsets below are hex relative to each module's code base. M0 starts at file 0xf8c, VA 0x03050000. M33 starts at file 0x77d5c, VA 0x03080440.
 
 ```sh
-PYTHONPATH=target/ref:board/research target/board-venv/bin/python -B - <<'PY'
-from pathlib import Path
-import hashlib, struct, board_map as m
-slot = Path(Path("target/usb/backup-path").read_text().strip()) / "slot-0.bin"
-s = slot.read_bytes()
-assert hashlib.sha256(s).hexdigest() == "20e597ab1d62c50039f6977c7a7ee7aa4e1e2f7a576cba181810cbffbfbf3a45"
-_, _, _, load, ram, *_ = m.module(s, 0)
-off = m.file_offset(s, load) + 0x03005b2c - ram
-print(hex(off), [hex(x) for x in struct.unpack_from("<3I", s, off)])
-for span in """
-33:1106:1134 33:116a:1248 0:194e8:19520 0:198be:19952
-0:1c2c4:1c39a 0:9b62:9ce4 0:67ce:684c
-0:1c4a8:1c506 0:194a6:194e8 33:1cf4:1d60
-0:9b50:9b62 0:6880:68b4 0:4d1c:4d44
-""".split():
-    m.disassemble(s, span)
-PY
 rg -n 'BLOCK_TS|DEST_PER|HS_SEL_DST|i2s1_srst_sel|I2Sx_(DMACR|XFER|TXDR)' target/ref/trm.txt
 ```
 
@@ -72,7 +55,7 @@ cargo check --offline --locked -p echolab-board --lib --target thumbv7m-none-eab
 
 ## Internal transmit test
 
-The jack detector reported [the same status with and without headphones](audio-bus.md#one-shot-load-tone). The separate `txproof` diagnostic tests the RKNanoD transmit path independently of the CS43131 load measurement engine. Run `PYTHON=target/board-venv/bin/python ./scripts/txproof.sh` offline with the board verifier dependencies installed.
+The jack detector reported [the same status with and without headphones](audio-bus.md#one-shot-load-tone). The separate `txproof` diagnostic tested the RKNanoD transmit path independently of the CS43131 load measurement engine. Its retired Python/Unicorn offline check and commands were removed in v0.3.0.
 
 The diagnostic checks the [Loader clock snapshot](audio-hardware.md#usb-handoff-on-hw-100), checks both possible I²S1 pin routes, and requires an idle controller. It leaves the audio pins disconnected and sends no DAC commands. It uses the existing 48 MHz SoC clock with a 32/125 fractional divider. With a further division by 4 and two 32-bit words per frame this predicts 48,000 stereo frames/s. This divider choice differs from the stock codec PLL path.
 
@@ -97,7 +80,7 @@ For the first routed test, keep manual mute asserted and the headphone stage pow
 
 ### Muted receiver diagnostic and early-frame control
 
-Run `PYTHON=target/board-venv/bin/python ./scripts/rxproof.sh` for the offline check.
+**Historical check, removed in v0.3.0.** The retired `rxproof` diagnostic and its Python/Unicorn offline check are retained as evidence below.
 On hardware, leave the jack empty. The probe verifies manual mute, keeps PDN_HP
 asserted, and routes BCLK, LRCK and PCM while the DAC uses its crystal.
 It leaves the separate MCLK pin alone and services the FIFO during I²C reads.

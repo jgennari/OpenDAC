@@ -10,14 +10,20 @@ case "$#:${1:-}" in
     *) echo "Usage: $0 --player | --player-build (set ECHOLAB_REFRESH_SIM=0 to skip desktop refresh)" >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
+root=$(pwd)
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target/live-player-verify}"
+xtask() {
+    cargo run --offline --locked --quiet --target-dir "$root/target" -p echolab-xtask -- "$@"
+}
 
 # Optimize the decoder and SD library for throughput while keeping the menu compact.
 build_player() {
-    CARGO_PROFILE_RELEASE_OPT_LEVEL=s CARGO_PROFILE_RELEASE_LTO=true \
-        cargo rustc --offline --locked --release -p echolab-board --bin menu --features live-player \
+    ECHOLAB_VIRTUAL_NANO_IRQ=1 CARGO_PROFILE_RELEASE_OPT_LEVEL=s CARGO_PROFILE_RELEASE_LTO=true \
+        RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-Cllvm-args=-inline-threshold=10 -Cllvm-args=-unroll-threshold=12 -Cllvm-args=-enable-machine-outliner=always" \
+        cargo rustc --offline --locked --release -p echolab-board --bin menu --features audio-engine-output-irq \
         --target thumbv7m-none-eabi --config 'profile.release.package.echolab.opt-level="z"' \
-        --config 'profile.release.package.echolab-board.opt-level=3' -- -C opt-level=s
+        --config 'profile.release.package.echolab-board.opt-level=3' -- \
+        -C opt-level=z -C link-arg=--icf=safe
 }
 
 if [ "$1" = --player-build ]; then
@@ -25,16 +31,19 @@ if [ "$1" = --player-build ]; then
     exit 0
 fi
 
-py=${PYTHON:-target/board-venv/bin/python}
-
-cargo test --offline --locked -p echolab-board --features live-player \
+cargo test --offline --locked -p echolab-board --features audio-engine-output-irq \
     --test flac_decode --test mp3_decode --test usb_personalities
-cargo test --offline --locked -p echolab-board --lib --features live-player sd::
+cargo test --offline --locked -p echolab-board --lib --features audio-engine-output-irq sd::
 
 build_player
 
 elf="$CARGO_TARGET_DIR/thumbv7m-none-eabi/release/menu"
-"$py" -B scripts/virtual_player.py "$elf"
+xtask verify-memory "$elf"
+xtask keep-firmware menu152-player "$elf"
+
+NANO_RX="$elf" cargo test --offline --locked --release -p echolab-sim \
+    --test dual_core --test audible --test nano --test nano_endurance --test lifecycle -- \
+    --ignored
 
 if [ "${ECHOLAB_REFRESH_SIM:-1}" != 0 ]; then
     exec ./scripts/refresh-native-sim.sh

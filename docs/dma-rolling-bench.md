@@ -118,15 +118,7 @@ Loader return is a separate check.
 
 ## Verification and engine handoff
 
-`board/hello/live_dma_rolling_verify.py` executes the ARM monitor and its
-actual IRQ vector in Unicorn. The fixture models exception entry/return,
-a paced FIFO and LLP writeback. At 88.2 and 96 kHz it compares every wire
-word, confirms the two bank terminals and stop occur in their recorded
-600 µs windows, times the first accepted successor write and checks IRQ
-restoration and stack bounds. It also exercises a false short-terminal
-witness and late or missing delivery. Run the TXL2 and TXD1 ARM replays
-and both Loader layout replays from the existing TXL2 procedure on the
-same ELF.
+**Historical verification, removed in v0.3.0.** The retired Python/Unicorn linked verifier executed the ARM monitor and its actual IRQ vector. The fixture modeled exception entry/return, a paced FIFO and LLP writeback. At 88.2 and 96 kHz it compared every wire word, confirmed the two bank terminals and stop occurred in their recorded 600 µs windows, timed the first accepted successor write and checked IRQ restoration and stack bounds. It also exercised a false short-terminal witness and late or missing delivery. The TXL2 and TXD1 ARM replays and both Loader layout replays were run from the existing TXL2 procedure on the same ELF.
 
 This bench prepublishes a fixed successor. For streaming, the producer
 publishes a sealed inactive bank using release ordering, and the IRQ

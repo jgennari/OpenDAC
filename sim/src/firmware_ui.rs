@@ -28,8 +28,9 @@ pub struct Running {
 }
 
 impl Running {
-    fn new(nano: Nano, now: Instant) -> Self {
+    fn new(mut nano: Nano, now: Instant) -> Self {
         let pixels = *nano.frame();
+        nano.set_host_muted(true);
         Self {
             nano,
             frame: framebuffer(&pixels),
@@ -45,6 +46,16 @@ impl Running {
         self.next_frame
     }
 
+    #[cfg(test)]
+    pub(crate) fn audio_enabled(&self) -> bool {
+        self.audio_enabled
+    }
+
+    #[cfg(test)]
+    pub(crate) fn host_muted(&self) -> bool {
+        self.nano.host_muted()
+    }
+
     pub fn input(&mut self, event: Event) {
         if self.next_frame.is_none() {
             return;
@@ -54,6 +65,7 @@ impl Running {
         }
         if event == Event::Play {
             self.audio_enabled = true;
+            self.nano.set_host_muted(false);
         }
         self.nano.input(event);
     }
@@ -61,6 +73,7 @@ impl Running {
     pub fn mute(&mut self) {
         self.sound.stop();
         self.audio_enabled = false;
+        self.nano.set_host_muted(true);
     }
 
     fn tick(&mut self, now: Instant) -> (bool, Option<String>) {
@@ -76,18 +89,29 @@ impl Running {
             self.frame = framebuffer(&pixels);
             self.pixels = pixels;
         }
-        let pcm = self.nano.drain();
+        // Keep the wire capture drained independently of admitted host PCM.
+        let _wire = self.nano.drain();
+        let host = self.nano.drain_host();
+        let stream_ended = self.nano.take_host_stream_ended();
         if let Err(error) = result {
             self.next_frame = None;
             self.mute();
             return (true, Some(format!("Firmware halted: {error}")));
         }
-        if self.audio_enabled
-            && !pcm.is_empty()
-            && let Err(error) = self.sound.push(pcm)
-        {
-            self.mute();
-            return (true, Some(format!("Audio muted: {error}")));
+        if stream_ended {
+            // Stop/Back/EOF closed codec admission: reset the host stream
+            // and resampler for a clean restart.
+            self.sound.stop();
+        } else if self.audio_enabled {
+            for chunk in host {
+                if chunk.pcm.is_empty() {
+                    continue;
+                }
+                if let Err(error) = self.sound.push_at(chunk.rate_hz, chunk.pcm) {
+                    self.mute();
+                    return (true, Some(format!("Audio muted: {error}")));
+                }
+            }
         }
         (changed, None)
     }
@@ -373,5 +397,40 @@ pub mod local {
             return Err(format!("{}: no such file or folder", path.display()));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn minimal_firmware() -> Vec<u8> {
+        let mut rx = vec![0; 0x404];
+        for (index, word) in rx[..0x400].chunks_exact_mut(4).enumerate() {
+            let value: u32 = match index {
+                0 => 0x0300_4000,
+                7 | 8 | 9 | 10 | 13 => 0,
+                _ => 0x0305_0401,
+            };
+            word.copy_from_slice(&value.to_le_bytes());
+        }
+        rx[0x400..].copy_from_slice(&[0x00, 0xbf, 0xfe, 0xe7]);
+        rx
+    }
+
+    #[test]
+    fn host_mute_gates_until_play_and_resets_on_mute() {
+        let nano = Nano::load(&minimal_firmware()).unwrap();
+        let mut running = Running::new(nano, Instant::now());
+        assert!(running.nano.host_muted());
+        assert!(!running.audio_enabled);
+        running.input(Event::Play);
+        assert!(running.audio_enabled);
+        assert!(!running.nano.host_muted());
+        // Mute is used by focus loss, config switches and fatal exits.
+        running.mute();
+        assert!(!running.audio_enabled);
+        assert!(running.nano.host_muted());
+        assert!(running.nano.drain_host().is_empty());
     }
 }

@@ -76,41 +76,9 @@ case "$host_arch" in
     aarch64) host_arch=arm64 ;;
 esac
 
-try_python() {
-    [ -n "${1:-}" ] || return 1
-    command -v "$1" >/dev/null 2>&1 || return 1
-    "$1" -c 'import elftools' >/dev/null 2>&1
+xtask() {
+    cargo run --offline --locked --quiet --target-dir "$root/target" -p echolab-xtask -- "$@"
 }
-
-python_override=${PYTHON:-}
-PYTHON=""
-if [ -n "$python_override" ] && try_python "$python_override"; then
-    PYTHON=$python_override
-else
-    for candidate in "$root/target/board-venv/bin/python" \
-                     "$root/target/release-venv/bin/python" \
-                     python3 python; do
-        if try_python "$candidate"; then
-            PYTHON=$candidate
-            break
-        fi
-    done
-fi
-if [ -z "$PYTHON" ]; then
-    cat >&2 <<'ERROR'
-build-dist: Python with pyelftools is required (pyelftools==0.32 and unicorn==2.1.4
-for --verify). Create the local environment with:
-  python3 -m venv target/board-venv
-  target/board-venv/bin/python -m pip install pyelftools==0.32 unicorn==2.1.4
-or set PYTHON to a suitable interpreter.
-ERROR
-    exit 1
-fi
-export PYTHON
-if [ "$verify" -eq 1 ] && ! "$PYTHON" -c 'import elftools, unicorn' >/dev/null 2>&1; then
-    echo "build-dist: --verify requires pyelftools and unicorn in $PYTHON" >&2
-    exit 1
-fi
 
 commit=$(git rev-parse HEAD)
 dirty=0
@@ -203,7 +171,7 @@ run_check() {
 }
 
 build_web() {
-    "$PYTHON" -B scripts/third_party_notices.py --check
+    xtask third-party-notices --check
     ./scripts/web.sh
 }
 
@@ -215,19 +183,18 @@ build_player_elf() {
 verify_player() {
     ECHOLAB_REFRESH_SIM=0 \
         CARGO_TARGET_DIR="$root/target/live-player-verify" \
-        PYTHON="$PYTHON" \
         ./scripts/live-size.sh --player
 }
 
 package_player() {
     mkdir -p "$staging/archives"
-    "$PYTHON" -B scripts/package-player.py "$version" \
+    xtask package-player "$version" \
         --elf "$root/target/live-player-verify/thumbv7m-none-eabi/release/menu" \
         --dist "$staging/archives"
 }
 
 stage_web() {
-    "$PYTHON" -B scripts/stage-release.py "$version" "$commit" \
+    xtask stage-release "$version" "$commit" \
         --web "$root/target/web" \
         --dist "$staging/archives" \
         --public "$staging/web"
@@ -254,11 +221,10 @@ have_hardware_candidate_prereqs() {
     [ -f "$root/target/usb/backup-path" ] || return 1
     IFS= read -r backup < "$root/target/usb/backup-path" || true
     [ -n "$backup" ] && [ -f "$backup/slot-0.bin" ] || return 1
-    "$PYTHON" -c 'import elftools' >/dev/null 2>&1
 }
 
 build_hardware_candidate() {
-    "$PYTHON" -B scripts/live_package.py \
+    xtask live-package \
         "$root/target/hardware-player/thumbv7m-none-eabi/release/menu" \
         --profile menu192-native \
         --output-dir "$staging/firmware"
@@ -267,9 +233,10 @@ build_hardware_candidate() {
 
 build_simulator() {
     mkdir -p "$staging/archives"
-    CARGO_TARGET_DIR="$root/target" \
-        "$PYTHON" -B scripts/package-simulator.py "$version" \
-        --dist "$staging/archives"
+    (
+        export CARGO_TARGET_DIR="$root/target"
+        xtask package-simulator "$version" --dist "$staging/archives"
+    )
     case "$host_system" in
         Darwin)
             local archive="$staging/archives/opendac-simulator-macos-${host_arch}-${version}.zip"
@@ -291,48 +258,50 @@ build_simulator() {
 }
 
 verify_hardware_memory() {
-    "$PYTHON" -B scripts/verify-player-memory.py \
+    xtask verify-memory \
         "$root/target/hardware-player/thumbv7m-none-eabi/release/menu" \
         --profile menu192-native
+}
+
+# Linked Rust replays use the built hardware ELF directly.
+linked_test() {
+    local test=$1
+    local filter=$2
+    NANO_RX="$root/target/hardware-player/thumbv7m-none-eabi/release/menu" \
+        CARGO_TARGET_DIR="$root/target" \
+        cargo test --offline --locked --release -p echolab-sim --test "$test" "$filter" -- \
+        --ignored --exact
 }
 
 verify_hardware_output() {
-    "$PYTHON" -B board/hello/live_output_profile_verify.py \
-        "$root/target/hardware-player/thumbv7m-none-eabi/release/menu" \
-        --profile menu192-native
+    linked_test audible live_ep0_enumerates_and_ntc1_modes_round_trip
 }
 
 verify_hardware_irq_restart() {
-    "$PYTHON" -Bu board/hello/live_engine_irq_verify.py \
-        "$root/target/hardware-player/thumbv7m-none-eabi/release/menu" \
-        --profile menu192-native --codec-irq --restart
+    linked_test dual_core linked_irq_pause_back_and_same_boot_restart
 }
 
 verify_hardware_irq_unmute() {
-    "$PYTHON" -Bu board/hello/live_engine_irq_verify.py \
-        "$root/target/hardware-player/thumbv7m-none-eabi/release/menu" \
-        --profile menu192-native --codec-irq --fault unmute
+    linked_test audible linked_mode2_unmute_readback_fault_retires_silent
 }
 
 verify_hardware_irq_stuck() {
-    "$PYTHON" -Bu board/hello/live_engine_irq_verify.py \
-        "$root/target/hardware-player/thumbv7m-none-eabi/release/menu" \
-        --profile menu192-native --codec-irq --fault stuck
+    linked_test audible linked_mode2_stuck_dma_quarantines_and_mutes
 }
 
 verify_hardware_candidate() {
-    "$PYTHON" -B board/image/nano.py verify \
+    xtask nano verify \
         "$staging/firmware/opendac-native.candidate" \
         "$root/target/hardware-player/thumbv7m-none-eabi/release/menu" \
         --profile menu192-native
 }
 
 verify_simulator_clippy() {
-    CARGO_TARGET_DIR="$root/target" cargo clippy --locked -p echolab-sim --all-targets -- -D warnings
+    CARGO_TARGET_DIR="$root/target" cargo clippy --offline --locked -p echolab-sim --all-targets -- -D warnings
 }
 
 verify_simulator_tests() {
-    CARGO_TARGET_DIR="$root/target" cargo test --locked --release -p echolab-sim
+    CARGO_TARGET_DIR="$root/target" cargo test --offline --locked --release -p echolab-sim
 }
 
 verify_web_smoke() {
@@ -392,7 +361,7 @@ manifest_args=(
 if [ "$dirty" -eq 1 ]; then
     manifest_args+=(--dirty)
 fi
-"$PYTHON" -B scripts/dist_manifest.py "$staging" "${manifest_args[@]}"
+xtask dist-manifest "$staging" "${manifest_args[@]}"
 
 if [ -e "$root/target/dist" ]; then
     mv "$root/target/dist" "$old_dist"

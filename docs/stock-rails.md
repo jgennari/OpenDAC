@@ -48,7 +48,6 @@ Run from the repository root with the saved slot backup and local Capstone setup
 
 ```sh
 slot="$(cat target/usb/backup-path)/slot-0.bin"
-PYTHONPATH=target/ref python3 -B board/research/stock_rails.py "$slot" \
   0:99ae:9a94 22:4a4:558 22:608:634 28:1190:1200 28:12aa:130c \
   13:3a:ac 13:830:860 0:179f8:17a2c 0:3c1a:3c1c 14:260:280 14:6bc:750 \
   60:b58:b70 60:c5a:cb6 0:1563c:15664 0:1580e:15810 \

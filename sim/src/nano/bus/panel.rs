@@ -21,6 +21,7 @@ pub(super) struct Panel {
     addressed: Option<bool>,
     control: Option<u8>,
     data_count: usize,
+    ack: bool,
 }
 
 impl Default for Panel {
@@ -39,6 +40,7 @@ impl Default for Panel {
             addressed: None,
             control: None,
             data_count: 0,
+            ack: true,
         }
     }
 }
@@ -76,8 +78,17 @@ impl Panel {
         }
     }
 
+    pub(super) fn set_ack(&mut self, enabled: bool) {
+        self.ack = enabled;
+    }
+
     pub(super) fn sample(&self, lines: u32) -> u32 {
-        if self.active && self.bit == 9 && self.addressed == Some(true) && lines & SCL != 0 {
+        if self.ack
+            && self.active
+            && self.bit == 9
+            && self.addressed == Some(true)
+            && lines & SCL != 0
+        {
             lines & !SDA
         } else {
             lines

@@ -15,7 +15,7 @@ input count rose from 0 to 2, and the initial and final frames matched byte
 for byte. The Mac app subsequently mirrored the Stereo Check screen. The
 [software Loader round trip](usb-loader-return.md#hardware-result) also worked.
 
-Run the offline USB simulation with `PYTHON=target/board-venv/bin/python ./scripts/live-verify.sh`.
+Run the offline USB simulation with `cargo test --locked -p echolab-sim --test live_device -- --ignored`.
 For the hardware check, leave the Nano on the default Home selection and
 exit Live Device in the Mac app first. Only one process can claim the HID
 connection at a time.
@@ -26,13 +26,7 @@ cargo test --locked -p echolab-sim --test live_device -- --ignored --nocapture
 
 ## Build and use Live Device
 
-Build the normal Thumb menu ELF and package a local candidate slot image from the repository root. The packaging script also runs the legacy OLED verifier. See the [board environment](../board/README.md) for dependencies.
-
-```sh
-rustup target add thumbv7m-none-eabi
-./board/menu/check.sh
-PYTHON=target/board-venv/bin/python ./scripts/menu.sh
-```
+**Historical build recipe, removed in v0.3.0.** The legacy `live-player` menu and its scripts are retired. Use the [build map](build-map.md) for the current `menu152-player` and `menu192-native` players; `echolab-xtask nano pack/verify` replaces the old slot scripts.
 
 Live Device enumerates as **OpenDAC Live** (earlier builds use **EchoLab Live**) with VID:PID `1209:0001`. This is the shared, non-unique test PID for private bench use. Obtain an assigned PID before manufacturing, selling or distributing devices or shipping firmware for physical use. The [tagged release](releases.md) includes this bench code for offline execution in Virtual Nano only. [pid.codes test PID](https://pid.codes/1209/0001/)
 
@@ -56,10 +50,6 @@ Leave the jack empty. The test restores the transmitter and releases the
 codec controls before the menu starts. Continuous playback, USB polling
 during audio, and [amplifier supply sequencing](rails-policy.md) remain separate work.
 
-Run the linked Cortex-M3 code against the simulated codec and USB host with
-`PYTHON=target/board-venv/bin/python ./scripts/live-rx-verify.sh --stream`.
-Omit `--stream` to check the table variant. These scripts build with size
-optimization and LTO to fit the 32 KiB menu limit. Neither writes a device.
 
 The initial Live mirror holds the result until input. The four bytes sample
 the receiver before TX, at startup, after the burst and after stop. Read
@@ -127,14 +117,14 @@ The first frame uses the same 27 configuration writes and 16 page writes as hell
 
 ## Reproduce offline
 
-Use the [board environment](../board/README.md) with the Thumb target, Unicorn and pyelftools. From the repository root run
+**Historical checks.** The legacy `live-player` menu and its Python OLED verifier were retired in v0.3.0. The host model tests and native frame renderer remain available:
 
 ```sh
 cargo test --offline --locked -p echolab-board --lib
-PYTHON=target/board-venv/bin/python ./board/menu/check.sh --legacy
+cargo run --offline --locked -p echolab-board --bin menu -- select right
 ```
 
-The verifier (historical source: `../board/menu/verify.py`) executes the release ELF against synthetic GPIO and SysTick inputs and compares decoded OLED packets with a native Rust reference. To print one 512-byte frame in hex, run `cargo run --offline --locked -p echolab-board --bin menu -- select right`. The native binary accepts a sequence of `left`, `right`, `select`, `back` and `play` events.
+The native binary accepts a sequence of `left`, `right`, `select`, `back` and `play` events.
 
 The RX limits include vectors. The original Live Device menu has a 32 KiB limit and the legacy menu has a 16 KiB limit. The separate [64 KiB builds](firmware-size.md#64-kib-hardware-trial) reserve the last page for a startup test. Building the ELF, packaging the slot and running the legacy verifier require no Nano. Verifying USB enumeration, physical inputs, OLED visibility or Loader entry requires hardware.
 

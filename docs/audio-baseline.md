@@ -41,7 +41,7 @@ These maxima describe whole gaps between service calls. A DMA completion may occ
 
 The d8 muted 88.2 kHz startup failed the cadence guard before source PCM. The final NTV1 snapshot recorded 20,016 µs across 1,920 silent frames, equivalent to 95,923.26 frames/s inferred from DMA completion cadence. The programmed rate for that attempt was 88,200 Hz. Independent LRCK and BCLK measurements remain open. [Playback clocks](playback-clocks.md)
 
-The script also runs a one-boundary timing model of direct DMA. At completion the old block stops feeding the FIFO. The serializer attempts one stereo frame per nominal frame period, with its first slot at completion. Core A services the completion after the injected delay. With 480 source frames staged, the model assumes refill begins instantly at service. It reports completion-to-rearm time, source reserve, and missed serializer slots before service as separate fields. With an empty source the rearm time stays unknown, even if service itself is immediate.
+The analyzer also runs a one-boundary timing model of direct DMA. At completion the old block stops feeding the FIFO. The serializer attempts one stereo frame per nominal frame period, with its first slot at completion. Core A services the completion after the injected delay. With 480 source frames staged, the model assumes refill begins instantly at service. It reports completion-to-rearm time, source reserve, and missed serializer slots before service as separate fields. With an empty source the rearm time stays unknown, even if service itself is immediate.
 
 | Rate | Injected delay | Missed slots with 16 FIFO words | Missed slots with 32 FIFO words |
 | --- | ---: | ---: | ---: |
@@ -54,27 +54,22 @@ The table assumes a full next block is staged. The timing model isolates an inje
 
 ## Reproduce offline
 
-Run from the repository root with Python 3, FFmpeg and FFprobe on PATH, and the original fixtures and logs in place. The download command is optional when the original release ZIP and checksum are already present. The report records an absent release separately and rejects an incomplete or mismatched archive pair. The report streams the decoded PCM without saving it and includes digests of the evidence logs.
+Run from the repository root with Rust 1.96.0, FFmpeg and FFprobe on PATH, and the original fixtures and logs in place. The download command is optional when the original release ZIP and checksum are already present. The report records an absent release separately and rejects an incomplete or mismatched archive pair. The report streams the decoded PCM without saving it and includes digests of the evidence logs.
 
 ```sh
 mkdir -p target/epic020/baseline-release
 gh release download v0.1.1 --repo jgennari/OpenDAC \
     --pattern 'OpenDAC-player-v0.1.1.zip*' --dir target/epic020/baseline-release
-python3 -B -m unittest discover -s scripts -p test_audio_baseline.py -v
-python3 -B scripts/audio_baseline.py > target/epic020/audio-baseline.json
+cargo run --offline --locked --quiet -p echolab-xtask -- audio-baseline > target/epic020/audio-baseline.json
+cargo test --offline --locked -p echolab-xtask audio_baseline
 ```
 
-Use the existing board environment with pyelftools and Unicorn for the independent size, candidate and saved Loader checks. The two Loader captures live under `target/ref/`. The replay script reads the saved stock slot reference identified by the local backup-path file.
+Use `echolab-xtask` for the independent size and candidate checks. The two Loader captures live under `target/ref/` and were replayed with the retired Python loader verifier; no Rust Loader-replay command exists yet.
 
 ```sh
-boardpy=target/board-venv/bin/python
 f15=target/launch/f15
-"$boardpy" -B scripts/verify-player-memory.py "$f15/menu.elf" --profile menu152-player
-"$boardpy" -B board/image/nano.py verify "$f15/menu.candidate" "$f15/menu.elf" --profile menu152-player
-for raw in target/ref/NANO_*.img.raw; do
-    "$boardpy" -B board/image/loader_check.py "$raw" "$f15/menu.elf" \
-        --profile menu152-player --reference || exit 1
-done
+cargo run --offline --locked --quiet -p echolab-xtask -- verify-memory "$f15/menu.elf" --profile menu152-player
+cargo run --offline --locked --quiet -p echolab-xtask -- nano verify "$f15/menu.candidate" "$f15/menu.elf" --profile menu152-player
 ```
 
 Build from an exported copy of the f15 source so ongoing changes in the checkout cannot affect replay results. Run the export and symlink commands once from the repository root. The saved `target/here/replay.rs` derives from f15's `board/tests/native_pipeline.rs` by changing the single-track fixture path to `../target/here/here.flac`, the expected rate and frame count to 96,000 and 18,350,080, and the comparison rate to 96,000. The test retains its original name. Confirm the file exists before running the replay, since the test itself skips a missing fixture.

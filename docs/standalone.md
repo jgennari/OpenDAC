@@ -21,34 +21,8 @@ Both images contain the English UTF-16LE strings **Screen Timeout** and **Screen
 
 ### Reproduce the comparison
 
-Run with Python 3 in a directory containing both extracted IMG files. This reads the two known releases only.
+**Historical comparison, removed in v0.3.0.** The inline Python comparison script ran in a directory containing both extracted IMG files and read the two known releases only. The results below are retained as evidence; `cargo run --offline --locked --quiet -p echolab-xtask -- recovery stock <image>` identifies either known retail file.
 
-```python
-from pathlib import Path
-from hashlib import sha256
-from struct import unpack_from
-
-def inspect(path):
-    b = Path(path).read_bytes()
-    assert b[504:512] == b"RKnanoFW"
-    base, count = unpack_from("<II", b, 512)
-    print(path, len(b), sha256(b).hexdigest(), count)
-    code = []
-    for i in range(count):
-        load, addr, size = unpack_from("<III", b, 520 + 32*i)
-        start = load - base + 512
-        if size:
-            assert 0 <= start <= len(b) - size
-        code.append(b[start:start+size])
-        if i == 0:
-            print(hex(addr), size, *map(hex, unpack_from("<II", code[0])))
-    for label in ("Screen Timeout", "Screen Always On"):
-        print(label, label.encode("utf-16le") in b)
-    return code
-
-a, b = map(inspect, ("NANOV160.IMG", "NANOV300.IMG"))
-print([i for i, (x, y) in enumerate(zip(a, b)) if x and x == y])
-```
 
 ## What transfers to the Nano
 

@@ -4,13 +4,39 @@ use echolab::ui::Event;
 
 mod audio;
 mod bus;
+mod codec;
 mod cpu;
+mod dma;
 mod image;
 mod sd;
+mod usb;
+
+pub use audio::HostAudio;
+pub use codec::CodecEvent;
 
 trait Bus {
     fn read(&mut self, address: u32, size: u32) -> Result<u32, String>;
     fn write(&mut self, address: u32, size: u32, value: u32) -> Result<(), String>;
+
+    /// Register a load-exclusive reservation with the shared monitor.
+    fn exclusive_load(&mut self, _address: u32, _size: u32) {}
+    /// Consume a store-exclusive reservation if it is still valid.
+    fn exclusive_store(&mut self, _address: u32, _size: u32) -> bool {
+        true
+    }
+
+    /// Highest pending and enabled NVIC exception, without consuming it.
+    fn pending_exception(&mut self) -> Option<(u32, u8)> {
+        None
+    }
+
+    fn exception_priority(&self, _exception: u32) -> u8 {
+        0
+    }
+
+    fn exception_enter(&mut self, _exception: u32) {}
+
+    fn exception_return(&mut self, _previous: u32, _next: u32) {}
 }
 
 /// Check a local firmware file before adding it to a version picker.
@@ -25,6 +51,11 @@ pub fn validate_sd(files: Vec<(String, Vec<u8>)>) -> Result<(), String> {
 
 pub struct Nano {
     cpu: cpu::Cpu,
+    cal: Option<cpu::Cpu>,
+    cal_halted: bool,
+    cal_fault_vector: u32,
+    cal_ticks: u32,
+    cycle_budget: i64,
     board: bus::Board,
 }
 
@@ -41,22 +72,110 @@ impl Nano {
         };
         Ok(Self {
             cpu: cpu::Cpu::new(vector()?, vector()?),
+            cal: None,
+            cal_halted: false,
+            cal_fault_vector: 0,
+            cal_ticks: 0,
+            cycle_budget: 0,
             board: bus::Board::new(rx),
         })
     }
 
     /// Yield regularly even if guest code is polling a peripheral or stuck.
-    pub fn run(&mut self, mut instructions: u32) -> Result<(), String> {
-        while instructions > 0 {
-            let slice = instructions.min(64);
-            for _ in 0..slice {
+    /// Each historical instruction unit budgets two 48 MHz core cycles so
+    /// existing time slices keep their audio and peripheral cadence.
+    pub fn run(&mut self, instructions: u32) -> Result<(), String> {
+        if instructions == 0 {
+            return Ok(());
+        }
+        self.cycle_budget = self
+            .cycle_budget
+            .saturating_add(i64::from(instructions) * 2);
+        while self.cycle_budget > 0 {
+            let mut slice = 0u32;
+            while self.cycle_budget > 0 && slice < 64 {
+                self.board.set_core(bus::Core::A);
                 let pc = self.cpu.pc();
-                self.cpu
-                    .step(&mut self.board)
-                    .map_err(|err| format!("Nano at {pc:#010x}: {err}"))?;
+                let result = self.cpu.step(&mut self.board);
+                let cycles = self.cpu.cycles();
+                self.board.set_core(bus::Core::A);
+                self.board.advance_core_a(cycles);
+                self.cycle_budget -= i64::from(cycles);
+                self.sync_cal()?;
+                self.run_cal(cycles)?;
+                result.map_err(|err| format!("Nano at {pc:#010x}: {err}"))?;
+                slice += 1;
             }
-            self.board.tick(slice);
-            instructions -= slice;
+            self.board.tick_peripherals(slice);
+        }
+        Ok(())
+    }
+
+    fn sync_cal(&mut self) -> Result<(), String> {
+        if self.board.cal_reset_asserted() {
+            self.cal = None;
+            self.cal_halted = false;
+            self.cal_fault_vector = 0;
+            self.cal_ticks = 0;
+        } else if self.board.cal_active() && self.cal.is_none() && !self.cal_halted {
+            self.start_cal()?;
+        }
+        Ok(())
+    }
+
+    fn start_cal(&mut self) -> Result<(), String> {
+        let sp = self.board.read(0x0100_0000, 4)?;
+        let reset = self.board.read(0x0100_0004, 4)?;
+        let fault = self.board.read(0x0100_0008, 4)?;
+        if reset & 1 == 0 || sp == 0 {
+            self.board.fault_cal();
+            self.cal_halted = true;
+            return Ok(());
+        }
+        self.cal_fault_vector = fault & !1;
+        self.cal_ticks = 0;
+        self.cal = Some(cpu::Cpu::new(sp, reset));
+        Ok(())
+    }
+
+    fn run_cal(&mut self, core_a_cycles: u32) -> Result<(), String> {
+        if !self.board.cal_active() || self.cal_halted {
+            return Ok(());
+        }
+        let Some(mut cal) = self.cal.take() else {
+            return Ok(());
+        };
+        self.cal_ticks = self.cal_ticks.saturating_add(
+            self.board
+                .cal_steps_per_core_a()
+                .saturating_mul(core_a_cycles),
+        );
+        let steps = self.cal_ticks / 2;
+        self.cal_ticks %= 2;
+        let fault_vector = self.cal_fault_vector;
+        let mut faulted = false;
+        for _ in 0..steps {
+            if !self.board.cal_active() {
+                break;
+            }
+            self.board.set_core(bus::Core::B);
+            self.board.step_core_b();
+            let result = cal.step(&mut self.board);
+            if result.is_err() || (fault_vector != 0 && (cal.pc() & !1) == fault_vector) {
+                faulted = true;
+                break;
+            }
+        }
+        self.board.set_core(bus::Core::A);
+        if faulted {
+            self.board.fault_cal();
+            self.cal_halted = true;
+        } else if self.board.cal_reset_asserted() {
+            self.cal = None;
+            self.cal_halted = false;
+            self.cal_fault_vector = 0;
+        } else {
+            self.cal = Some(cal);
         }
         Ok(())
     }
@@ -84,10 +203,73 @@ impl Nano {
         self.board.sd.mount(files)
     }
 
+    /// Wire PCM16 capture, coherent with the raw I²S slot boundary.
     pub fn drain(&mut self) -> Vec<i16> {
         self.board.audio.drain()
     }
+
+    /// Raw 32-bit I²S wire slot words captured through the DMA/PIO boundary.
+    pub fn drain_wire(&mut self) -> Vec<u32> {
+        self.board.audio.drain_wire()
+    }
+
+    /// Cumulative wire words emitted since reset, including drained captures.
+    pub fn wire_words(&self) -> u64 {
+        self.board.audio.wire_total()
+    }
+
+    /// Host audio admitted by the codec and host mute state, grouped by rate.
+    pub fn drain_host(&mut self) -> Vec<HostAudio> {
+        self.board.audio.drain_host()
+    }
+
+    /// True after codec admission closes until consumed by the host.
+    pub fn take_host_stream_ended(&mut self) -> bool {
+        self.board.audio.take_host_stream_ended()
+    }
+
+    pub fn set_host_muted(&mut self, muted: bool) {
+        self.board.audio.set_host_muted(muted);
+    }
+
+    pub fn host_muted(&self) -> bool {
+        self.board.audio.host_muted()
+    }
+
+    pub fn codec_unmuted(&self) -> bool {
+        self.board.audio.codec_unmuted()
+    }
+
+    pub fn codec_events(&self) -> &[CodecEvent] {
+        self.board.audio.codec_events()
+    }
+
+    pub fn clear_codec_events(&mut self) {
+        self.board.audio.clear_codec_events();
+    }
+
+    /// Inject a single failed CS43131 unmute readback.
+    pub fn set_unmute_readback_fault(&mut self, fault: bool) {
+        self.board.audio.set_unmute_readback_fault(fault);
+    }
+
+    /// Inject a stuck DMAC1 channel error during the next admitted stream.
+    pub fn inject_stuck_dma(&mut self) {
+        self.board.inject_stuck_dma();
+    }
+
+    /// Model a panel that does not acknowledge its I²C address.
+    pub fn set_oled_acknowledge(&mut self, enabled: bool) {
+        self.board.set_oled_acknowledge(enabled);
+    }
+
+    pub fn cycles(&self) -> u64 {
+        self.board.cycles()
+    }
 }
+
+#[cfg(test)]
+mod dual_tests;
 
 #[cfg(test)]
 mod tests {

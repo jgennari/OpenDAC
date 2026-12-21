@@ -6,17 +6,7 @@
 
 ## Reproduce
 
-Use the [board Python environment](../board/README.md) with Unicorn 2.1.4 and pyelftools 0.32. Supply an already decoded NandBoot2 file locally. The [replay](../board/image/loader_check.py) checks its whole-file digest and packs the ELF in memory. With `--reference` it also uses the [pinned backup](image.md#read-only-installed-reference). Omit that flag without the backup.
-
-```sh
-py=target/board-venv/bin/python
-elf=target/thumbv7m-none-eabi/release/hello
-PYTHON="$py" ./scripts/hello.sh
-for raw in target/ref/NANO_*.img.raw; do
-    "$py" -B board/image/loader_check.py "$raw" "$elf" --reference
-done
-"$py" -B -m unittest discover -s board/image -v
-```
+**Historical reproduction, removed in v0.3.0.** The Python loader replay and the Hello fixture were retired with the other Python bench tools. The measurements below are retained as evidence. The current Rust tooling checks slot structure and memory with `echolab-xtask nano` and `echolab-xtask verify-memory`; a native Loader replay is not yet available in `echolab-xtask` and remains a documented follow-up in [native-player-build.md](native-player-build.md).
 
 The optional loader test looks for `target/ref/NANO_*1.4.0*.img.raw`. It uses synthetic RX, tests a wrong loader digest and the previous destination, and requires a failure return for a damaged signature and for a mismatch in the last mirror byte. Ordinary slot tests run without private fixtures. The replay and tests never fetch binaries.
 

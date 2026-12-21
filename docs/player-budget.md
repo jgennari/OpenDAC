@@ -8,27 +8,20 @@ scratch window even before accounting for the rest of the firmware.
 
 ## Linked live-player memory qualification
 
-Build the standalone `menu152-player` ELF and check it with an offline
-Python environment that has pyelftools 0.32. The build below uses the same
-optimization settings as the player build in
-[`live-size.sh`](../scripts/live-size.sh). It writes its build output under
-`/tmp`.
+Build the standalone `menu152-player` ELF and check it with the Rust
+`echolab-xtask` memory checker. The build below uses the current
+[`live-size.sh`](../scripts/live-size.sh) player build, which writes under
+`target/live-player-verify`.
 
 ```sh
-export CARGO_TARGET_DIR="$(mktemp -d /tmp/echolab-player-memory.XXXXXX)"
-CARGO_PROFILE_RELEASE_OPT_LEVEL=s CARGO_PROFILE_RELEASE_LTO=true \
-  cargo rustc --offline --locked --release -p echolab-board --bin menu \
-  --features live-player --target thumbv7m-none-eabi \
-  --config 'profile.release.package.echolab.opt-level="z"' \
-  --config 'profile.release.package.echolab-board.opt-level=3' -- -C opt-level=s
-elf="$CARGO_TARGET_DIR/thumbv7m-none-eabi/release/menu"
-py=target/board-venv/bin/python
-"$py" -B scripts/verify-player-memory.py "$elf"
-PLAYER_MEMORY_TEST_ELF="$elf" "$py" -B -m unittest discover \
-  -s scripts -p test_verify_player_memory.py
+CARGO_TARGET_DIR=target/live-player-verify ECHOLAB_REFRESH_SIM=0 \
+  ./scripts/live-size.sh --player-build
+elf=target/live-player-verify/thumbv7m-none-eabi/release/menu
+cargo run --offline --locked --quiet -p echolab-xtask -- verify-memory "$elf" --profile menu152-player
+PLAYER_MEMORY_TEST_ELF="$elf" cargo test --offline --locked -p echolab-xtask memory
 ```
 
-The [checker](../scripts/verify-player-memory.py) reads the unstripped ELF.
+The [checker](../xtask/src/memory.rs) reads the unstripped ELF.
 It verifies the Cortex-M3 loader contract, disjoint allocated sections,
 stack and Reset vectors, linker symbols for runtime RAM, and the final-page
 Thumb entry and checksum used by the boot proof. A failed check exits
@@ -258,78 +251,9 @@ passed, with the Nano round-trip test ignored by its hardware gate. The
 seven board player integration tests also passed after the cursor
 compaction, including index capacity, folder paging, modeled PCM delivery
 and recovery. Runtime emulator verification of diagnostic control paths
-requires Unicorn, which was unavailable in this snapshot's Python
-environment.
+required the retired Python Unicorn emulator, which is no longer part of the
+build.
 
-## Reproduce
+## Historical fixture generation
 
-Generate the same fixtures from the workspace root. The host tools only
-create encoded files and the probes only generate or consume memory buffers.
-
-```sh
-bench=target/phase5-budget
-mkdir -p "$bench"
-python3 - <<'PY'
-import math, random, struct, wave
-from pathlib import Path
-out = Path('target/phase5-budget')
-for kind in ('mix', 'noise'):
-    rng = random.Random(5905)
-    with wave.open(str(out / f'{kind}-raw.wav'), 'wb') as wav:
-        wav.setparams((2, 2, 48000, 0, 'NONE', ''))
-        for second in range(30):
-            block = bytearray(48000 * 4)
-            for i in range(48000):
-                t = second + i / 48000
-                wobble = 0.65 + 0.30 * math.sin(2 * math.pi * 1.3 * t)
-                if kind == 'mix':
-                    left = int(wobble * (12000 * math.sin(2 * math.pi * 251 * t)
-                               + 4000 * math.sin(2 * math.pi * 997 * t))) + rng.randint(-256, 256)
-                    right = int(wobble * (11000 * math.sin(2 * math.pi * 313 * t)
-                                + 5000 * math.sin(2 * math.pi * 1151 * t))) + rng.randint(-256, 256)
-                else:
-                    left, right = [rng.randint(-28000, 28000) for _ in range(2)]
-                struct.pack_into('<hh', block, i * 4, left, right)
-            wav.writeframes(block)
-PY
-for kind in mix noise; do
-  for format in wav flac mp3; do
-    case "$format" in
-      wav) set -- -c:a pcm_s16le ;;
-      flac) set -- -c:a flac -compression_level 5 ;;
-      mp3) set -- -c:a libmp3lame -b:a 192k -id3v2_version 3 ;;
-    esac
-    ffmpeg -nostdin -v error -y -i "$bench/$kind-raw.wav" "$@" \
-      -metadata title="Fixture $kind" -metadata artist="Probe Artist" \
-      -metadata album="Probe Album" -metadata album_artist="Probe Album Artist" \
-      -metadata disc=2 -metadata track=7 "$bench/$kind.$format"
-  done
-done
-```
-
-Use a fresh target directory to select the exact Symphonia archive from the
-locked simulator build. The direct `rustc` link keeps it out of the board
-package dependencies and gives one linked executable per decoder.
-
-```sh
-CARGO_TARGET_DIR="$bench/host" cargo build --offline --locked --release -p echolab-sim
-for format in wav flac mp3; do
-  rustc --edition 2024 --cfg phase5_codec --cfg "phase5_format=\"$format\"" \
-    -C opt-level=3 -C panic=abort -L dependency="$bench/host/release/deps" \
-    --extern "symphonia=$(ls "$bench"/host/release/deps/libsymphonia-*.rlib)" \
-    board/examples/phase5_budget.rs -o "$bench/decode-$format"
-  size -m "$bench/decode-$format"
-  for kind in mix noise; do "$bench/decode-$format" "$bench/$kind.$format"; done
-done
-for kind in mix noise; do
-  cargo run --offline --locked --release -p echolab-board \
-    --example phase5_budget -- "$bench/$kind.wav"
-done
-
-cargo rustc --offline --locked --release -p echolab-board \
-  --target thumbv7m-none-eabi --example phase5_budget -- \
-  -C "link-arg=-T$PWD/board/examples/player-size.ld"
-llvm="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin"
-"$llvm/llvm-nm" --defined-only -S --radix=d \
-  target/thumbv7m-none-eabi/release/examples/phase5_budget | rg 'Bytes'
-```
+**Removed in v0.3.0.** The Python fixture generator that made the Phase 5 budget WAV/FLAC/MP3 files is no longer in the tree. The size tables and measurements above remain as historical evidence. The Rust host probes and codec models are still exercised by `cargo test --offline --locked --workspace`; use the [current build map](build-map.md) for active artifacts.

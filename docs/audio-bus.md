@@ -40,7 +40,7 @@ The [driver](../board/src/bin/hello/ack.rs) uses GPIO direction changes to pull 
 | RELEASE | Lines or directions did not return to the released state. |
 | CONFLICT | SDA was low while sending a one. |
 
-Run `PYTHON=target/board-venv/bin/python ./scripts/ack.sh` for offline checks. The [verifier](../board/hello/ack_verify.py) models the bus separately from the OLED. The OLED’s own acknowledgement is independent of the reported result. Any subsequent ID read requires a separate diagnostic.
+**Historical offline check, removed in v0.3.0.** The retired Python/Unicorn verifier modeled the bus separately from the OLED. The OLED’s own acknowledgement is independent of the reported result. Any subsequent ID read requires a separate diagnostic.
 
 **Hardware result, 2026-12-16.** On the USB-powered HW 1.0.0 Nano, the owner observed **NACK** with primary image `86094b6a6326e8bc8def752ce9ab0961f8f6ebb7ee7ea035d594041d733dd078`. The stock secondary and diagnostic both passed readback. This result means the initial guards passed, SDA was high on the ninth clock and the bus released. It does not rule out a device at this address when powered and out of reset. Stock uses the same write address after changing two GPIO states.
 
@@ -54,7 +54,7 @@ The separate [wake diagnostic](../board/src/bin/hello/ack/wake.rs) tests whether
 
 The address statuses above also apply. PIN GUARD means the starting conditions failed before changing the control pins. PIN LEVEL means the expected direction or level check failed. RESTORE means cleanup readback failed. Stop testing and keep the jack disconnected on a cleanup failure. An ACK would associate a response with this sequence without establishing the exact pin functions or part identity.
 
-Run `PYTHON=target/board-venv/bin/python ./scripts/wake.sh` for offline verification.
+**Historical offline verification, removed in v0.3.0.** The retired Python/Unicorn harness verified the wake diagnostic.
 
 **Hardware result, 2026-12-16.** The owner observed **ACK** on HW 1.0.0 with the output jack empty and primary image `2975c376b8527b88b1c9734f80570f2235c4fac00dc427a827c23ad48ce1696d`. The stock backup passed readback. This contrasts with the initial NACK. GPIO1.4 was held low, GPIO2.2 was driven high and the attempt occurred later in boot. Their individual effects remain unisolated. The ACK screen also implies the cleanup checks passed.
 
@@ -62,13 +62,13 @@ Run `PYTHON=target/board-venv/bin/python ./scripts/wake.sh` for offline verifica
 
 The [ID diagnostic](../board/src/bin/hello/ack/id.rs) repeats the brief pin test and substitutes three reads for the single address attempt. For each index 0, 1 and 2, send `66 01 00 index 01` then STOP. Start a new transaction with `67`, read one byte and send master NACK followed by STOP. The four bytes after the write address are a 24-bit register pointer and a control byte. No register payload follows. Each START requires idle pads and every transmitted byte must be acknowledged. A failure discards partial results. The physical jack must stay disconnected.
 
-The [CS43131 datasheet](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf#page=113), §§4.13 and 7.1, gives a 20-bit identification field. The display shows all three raw bytes and checks `43 13 1x` with the reserved nibble ignored. Run `PYTHON=target/board-venv/bin/python ./scripts/dacid.sh` for the offline check. This GPIO path does not rely on the stock I²C controller or its interrupt handler.
+The [CS43131 datasheet](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf#page=113), §§4.13 and 7.1, gives a 20-bit identification field. The display shows all three raw bytes and checks `43 13 1x` with the reserved nibble ignored. **Historical offline check, removed in v0.3.0.** The retired Python/Unicorn harness ran the ID diagnostic. This GPIO path does not rely on the stock I²C controller or its interrupt handler.
 
 **Hardware result, 2026-12-16.** The owner reported `43 13 10` and `CS43131` on the USB-powered HW 1.0.0 Nano. The three reads identify the device at `0x33` as `0x43131`. The primary image (`9e98e68`, SHA-256 `05b593d22eec7b4a36a52ea998c416a1f1049cd93ff75347e25982ef42a67d0f`) and unchanged stock secondary passed readback. This test sent no configuration data and did not exercise playback.
 
 ## Power and mute snapshot
 
-Run `PYTHON=target/board-venv/bin/python ./scripts/dacstate.sh` offline. The separate `dacstate` build uses the same guarded wake and cleanup with the jack empty. It checks all three ID bytes before reading four more registers. A mismatched ID displays OTHER ID and skips those reads. Every access uses a selector and a single-byte read. No configuration payload, audio stream or output-enable command is sent. More reads extend the time GPIO2.2 is high.
+**Historical offline check, removed in v0.3.0.** The retired Python/Unicorn harness ran the dacstate diagnostic. The separate `dacstate` build uses the same guarded wake and cleanup with the jack empty. It checks all three ID bytes before reading four more registers. A mismatched ID displays OTHER ID and skips those reads. Every access uses a selector and a single-byte read. No configuration payload, audio stream or output-enable command is sent. More reads extend the time GPIO2.2 is high.
 
 | OLED column | Register | Raw value to capture |
 | --- | --- | --- |
@@ -83,7 +83,7 @@ Compare PWR with the [offline driver's](../board/src/codec.rs) all-down assumpti
 
 ## Manual mute write and readback
 
-The separate `dacmute` diagnostic performs one guarded configuration write per qualifying boot. Keep the headphone jack empty throughout. Run `PYTHON=target/board-venv/bin/python ./scripts/dacmute.sh` to emulate it offline.
+The separate `dacmute` diagnostic performs one guarded configuration write per qualifying boot. Keep the headphone jack empty throughout. **Historical offline check, removed in v0.3.0.** The retired Python/Unicorn harness emulated the dacmute diagnostic.
 
 1. Repeat the guarded wake and require the CS43131 ID, ignoring only the reserved nibble. Require the complete `FE 78 78 A8` snapshot. OTHER ID and BASELINE stop before configuration.
 2. Send `S 66 09 00 03 01 AB P` once. The [8-bit control port write](https://jp.cirrus.com/docs/ds/cs43131-datasheet.pdf#page=60) sets both manual mute bits in register `0x090003`. The diagnostic sends no power, level, clock or playback configuration.
@@ -105,13 +105,7 @@ Disassembled the saved 1.6.0 application slot after checking SHA-256 `20e597ab1d
 
 With the [board map setup](board-map.md#reproduce-offline) and local retail 1.6.0 IMG, review the path using these ranges.
 
-```sh
-"$work/venv/bin/python" -B board/research/board_map.py "$IMG" \
-  0:155d6:1563c 0:1c610:1c62c 0:4f12:4f52 0:4df8:4e28 \
-  0:1c6a6:1c6c2 0:4cac:4d44 0:1c6e4:1c746 0:460a:463e \
-  0:1c97c:1ca1c 0:1cabc:1cac0 0:1cbc8:1cc0e 0:60d4:6198 \
-  0:1cc28:1ccbc 0:6198:62b6 0:1cdbc:1ce08 0:1c86a:1c892
-```
+_Historical disassembly ranges removed in v0.3.0._
 
 ## One-shot load tone
 
@@ -121,7 +115,7 @@ The loadtone build (historical source: `../board/src/bin/hello/ack/id/load.rs`) 
 
 The chip measures DC on A first. Only a result in the diagnostic's 8–600 Ω window with plug and power checks passing permits one AC trigger at nominal 998 Hz (168 × 5.94 Hz, about ten cycles). LOAD A shows two hexadecimal words, DC then AC. Stock disables the internal detector, so its wiring is uncertain. XTAL FAIL indicates a clock check failure. LOAD OFF means shutdown could not be verified. Bus faults may prevent cleanup. The diagnostic requests measurement shutdown, returns to the internal oscillator, checks power and releases the wake pins. It does not exercise I²S, PCM streaming or normal headphone amplification.
 
-Run `PYTHON=target/board-venv/bin/python ./scripts/loadtone.sh` offline for the bus and display tests.
+**Historical offline check, removed in v0.3.0.** The retired Python/Unicorn harness ran the loadtone bus and display tests.
 
 **Hardware result, 2026-12-16.** With spare headphones connected, build `3465551` reported NO JACK. This excludes the AC trigger. That label covered the first plug check, the plug recheck after DC measurement and an unexpected power value before AC. The screen did not identify which condition failed.
 

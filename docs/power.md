@@ -19,7 +19,6 @@ Reproduce from the workspace root with no player connected.
 ```sh
 cargo test --locked -p echolab-board
 cargo test --locked -p echolab-board --test wheel_power -- --nocapture
-python3 -B -m unittest discover -s scripts -p test_power_bench.py -v
 ```
 
 For a first hardware comparison, keep the same lit OLED frame and workload on both builds and change only the idle strategy. Check that detents, hold timing and recovery still work. Then isolate display and playback changes in separate trials. A lower modeled poll count alone establishes no battery gain.
@@ -65,74 +64,16 @@ Thumb inspection and isolated RAM replay of the [verified installed slot](image.
 
 ## Reproduce offline
 
-Run from the checkout using the local backup pointer, the board Python environment with Unicorn 2.1.4, and Capstone 5 in target/ref. The first block checks the digest and disassembles selected ranges. The second runs only the sample routine and flag consumer in emulated RAM with no peripherals mapped. No device access.
+Run the Rust host tests from the workspace root. The stock disassembly and emulated sample routine below were reproduced with the retired Python/Unicorn analysis tooling, which is no longer in the tree. No device access is required.
 
 ```sh
-PYTHONPATH=target/ref:board/research:board/image target/board-venv/bin/python -B - <<'PY'
-from pathlib import Path
-import struct
-import board_map, nano
-slot = (Path(Path("target/usb/backup-path").read_text().strip()) / "slot-0.bin").read_bytes()
-print(nano.reference(slot))
-print(struct.unpack_from("<10H", slot, 0x2ce48))
-print(struct.unpack_from("<14H", slot, 0x2d174))
-for span in """
-1:e02:e20 1:0:a0 9a94:9aa8 9ae0:9ae8 1925e:1927c 192a0:19322 1a24c:1a26e
-1641e:16422 15992:159ee 1a416:1a41a 158dc:158e6 15936:1594e 50b6:50ca
-4cac:4d1c 4da2:4da8 9:4c0:4ce 521c:523a 15aba:15af0 15be6:15bee
-140c0:14188 1597c:15986 96bc:96d4 1b120:1b19a 1a194:1a198 1a1d4:1a220
-15456:15474 13d96:13e0c 13e3c:13eb8 13f98:1403a 5590:559a
-199b2:19a92 19e0a:19e2c 19ef2:19fae 19fda:19ffa
-""".split():
-    board_map.disassemble(slot, span if span.count(":") == 2 else "0:" + span)
-PY
 cargo test --offline --locked -p echolab-board --lib power::
 cargo check --offline --locked -p echolab-board --lib --target thumbv7m-none-eabi
 ```
 
 ### Battery replay result
 
-Insert this block before the closing `PY` above. With flag 0x24 clear, 20 samples at 706 gave 3447 and no trip. A single 707 gave 3452 and reset the counter. The next 21 lows set bit 30. Substituting B-valid 0 and 1 at the consumer produced 0x0a000000 and 0 respectively. After the latter, recovery and another 21 lows left the latch at 0x0300d15a set without reissuing bit 30. The Rust model deliberately restarts its low count after USB and does not model that one-shot suppression.
+**Historical analysis result (Python/Unicorn tooling removed in v0.3.0).** With flag 0x24 clear, 20 samples at 706 gave 3447 and no trip. A single 707 gave 3452 and reset the counter. The next 21 lows set bit 30. Substituting B-valid 0 and 1 at the consumer produced 0x0a000000 and 0 respectively. After the latter, recovery and another 21 lows left the latch at 0x0300d15a set without reissuing bit 30. The Rust model deliberately restarts its low count after USB and does not model that one-shot suppression.
 
-```python
-from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS
-from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_SP, UC_ARM_REG_R0, UC_ARM_REG_PC
-
-u = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
-u.mem_map(0x03000000, 0x90000)
-code, base, size, data, ram, n, *_ = board_map.module(slot, 0)
-for source, dest, length in [(code, base, size), (data, ram, n)]:
-    start = board_map.file_offset(slot, source)
-    u.mem_write(dest, slot[start:start+length])
-
-def run(start, stop):
-    u.emu_start((base + start) | 1, base + stop, count=500)
-    assert u.reg_read(UC_ARM_REG_PC) == base + stop
-
-def word(addr):
-    return int.from_bytes(u.mem_read(addr, 4), "little")
-
-flags = 0x0300dbd8
-def sample(raw):
-    u.mem_write(0x03007c90, struct.pack("<H", raw))
-    u.reg_write(UC_ARM_REG_SP, 0x03040000)
-    u.reg_write(UC_ARM_REG_LR, (base - 0x100) | 1)
-    run(0x13f98, -0x100)
-    assert word(0x0300d154) == raw * 5000 // 1024
-
-for i, raw in enumerate([706]*20 + [707] + [706]*21, 1):
-    sample(raw)
-    assert word(flags) == (1 << 30 if i == 42 else 0)
-for usb in [0, 1]:
-    u.mem_write(flags, struct.pack("<I", 1 << 30))
-    run(0x1a1fa, 0x1a20e)
-    u.reg_write(UC_ARM_REG_R0, usb)  # substitute the result of +5590
-    run(0x1a212, 0x1a220)
-    assert word(flags) == (0 if usb else 0x0a000000)
-for raw in [707] + [706]*21:
-    sample(raw)
-assert word(flags) == 0 and word(0x0300d158) == 0x10015
-print("battery replay passed")
-```
 
 **Next test.** Trace other stores to 0x0300d15a and replay an unplug transition after the suppressed trip. Check whether the stock unplug path clears that latch, issues a separate shutdown request or leaves low detection inhibited. Keep peripheral helpers stubbed. Physical pin roles and safe cutoff still require independent electrical evidence.

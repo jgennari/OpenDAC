@@ -1,8 +1,8 @@
 # Pinned DMA64 diagnostic and exact player restore
 
-The DMA64 monitor is a historical image. These procedures apply to an existing saved monitor candidate, ELF and matching host renderer. The current tree builds the two players. Keep the pinned monitor documents and assets for the saved verification and rollback chain. [Build map](build-map.md)
+The DMA64 monitor is a historical image, and its Python `scripts/deploy.sh` driver was removed in v0.3.0. These procedures apply to an existing saved monitor candidate, ELF and matching host renderer. The current tree builds the two players. Keep the pinned monitor documents and assets for the saved verification and rollback chain. [Build map](build-map.md)
 
-The DMA64 monitor captures DMA1 and Core B CAL1 at boot, before menu peripheral setup. The transport uses Live DMA opcode `0x10` and CAL opcode `0x14`. `scripts/cal_handoff.py` collects the two CAL1 pages or decodes a saved capture with `--replay`. The deployment postcheck saves the Loader-reset capture in `health.json`. The capture reads inherited DMA and Core B state with audio initialization disabled. The monitor's RX64 RAM result of zero denotes untouched scratch.
+The DMA64 monitor captures DMA1 and Core B CAL1 at boot, before menu peripheral setup. The transport uses Live DMA opcode `0x10` and CAL opcode `0x14`. The retired Python helper collected the two CAL1 pages or decoded a saved capture with `--replay`. The deployment postcheck saves the Loader-reset capture in `health.json`. The capture reads inherited DMA and Core B state with audio initialization disabled. The monitor's RX64 RAM result of zero denotes untouched scratch.
 
 The player reference is the pair in `target/hires/install.sh`. Its installed readback is `target/deploy/slots-kjgptr6b/after-0.bin`, with verified primary SHA-256 `dfd4da471f107f97b05361520b41e61066e8bb7d79f629d71acd68970db5bdba`. That readback and candidate are byte-identical. The paired secondary has the stock 1.6.0 SHA-256 `20e597ab1d62c50039f6977c7a7ee7aa4e1e2f7a576cba181810cbffbfbf3a45`. The saved player showed DAC ID `43 13 10`, audio available, Home `584c2f94` and the full RX152 startup proof.
 
@@ -26,10 +26,9 @@ dma_check() {
 }
 
 dma_check check-dma64-pinned
-target/usb/env/bin/python -B -m unittest discover -s scripts -p test_deploy.py
 ```
 
-The pinned DMA check verifies the canonical 64 KiB slot against the pinned ARM ELF, replays both local NandBoot2 fixtures and verifies DMA1, CAL1, the RX64 high page, the menu and Loader acknowledgement in Unicorn. The restore offline check runs the full player preflight, including the memory audit, NandBoot2 replay and the existing audio, Stop and USB replays. The tests exercise both directions end to end against in-memory flash and reject mismatched identity, health, slot images and rollback preimages.
+**Historical verification, removed in v0.3.0.** The pinned DMA check verified the canonical 64 KiB slot against the pinned ARM ELF, replayed both local NandBoot2 fixtures and verified DMA1, CAL1, the RX64 high page, the menu and Loader acknowledgement in Unicorn. The results remain evidence. The restore offline check runs the full player preflight, including the memory audit, NandBoot2 replay and the existing audio, Stop and USB replays. The tests exercise both directions end to end against in-memory flash and reject mismatched identity, health, slot images and rollback preimages.
 
 ```sh
 monitor_readbacks=target/deploy/slots-pwxesbzk
@@ -48,9 +47,8 @@ The recorded `a124de41…` ELF predates active CALB probing. It passed passive D
 
 ## Bench commands
 
-Use the current port location and Live IORegistry entry for each direction. The registry entry must be refreshed after a reboot. The player must be at its audio-available Home screen for DMA64 install. Keep the monitor at Home before starting the restore. Both live commands rerun their offline preflight under the deploy lock and check the source handshake before they ask the device to enter Loader. DMA64 install checks for Python hidapi in the interpreter used by `scripts/deploy.sh` before opening USB. Supply hidapi to that interpreter before installing. This bench used a Python 3.12 hidapi module on PYTHONPATH.
 
-```sh
+```
 # Set location_id and player_registry_id from the current player enumeration.
 dma_check install-dma64 --location-id "$location_id" --registry-id "$player_registry_id"
 

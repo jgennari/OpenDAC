@@ -54,7 +54,7 @@ fn guest_decodes_virtual_sd() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let elf = player_image(root);
     for path in [
-        "board/hello/fixtures/pulse.flac",
+        "board/tests/fixtures/pulse.flac",
         "board/tests/fixtures/mp3-pulse.mp3",
     ] {
         let mut nano = Nano::load(&elf).unwrap();

@@ -2,12 +2,7 @@
 
 The slice runs Echo Nano 1.6.0 Thumb code at its original virtual addresses in Unicorn. Startup enters M0+4162. Shutdown enters M33+2F80 directly with synthetic stream and init state. The active case runs both entries in the same emulator instance, retaining the codec register model between calls.
 
-Run from the repository root with the pinned local slot:
-
-```sh
-PYTHONPATH=target/ref target/board-venv/bin/python -B board/research/driver_slice.py \
-  "$(cat target/usb/backup-path)/slot-0.bin"
-```
+**Historical reproduction, removed in v0.3.0.** The isolated driver checker and its Python evidence commands used the pinned local slot. The observations below are retained as evidence.
 
 The program validates the slot SHA-256 and reports the verified cases, mapped ranges, and service boundaries as JSON on stdout. It opens the slot read-only and creates no image or capture files.
 
@@ -50,8 +45,8 @@ Each of the 18 service entry points contains only a synthetic Thumb return instr
 
 ## Verification and limits
 
-The CLI verifies ordered startup events against the [startup transcript](../board/research/trace_startup.py) across six settings cases. They cover all filter branches, both gain branches, balance extremes and two synthetic status pairs. Centered balance with zero filter and gain yields 41 codec writes, seven reads, seven delay calls and six GPIO calls.
+The CLI verifies ordered startup events against the startup transcript (historical script, removed in v0.3.0) across six settings cases. They cover all filter branches, both gain branches, balance extremes and two synthetic status pairs. Centered balance with zero filter and gain yields 41 codec writes, seven reads, seven delay calls and six GPIO calls.
 
-Shutdown checks active, init-held, stream-idle and failed-transfer cases against the callback transcript in the [teardown replay](../board/research/trace_exit.py). The active callback runs four writes before dispatching `F1, 1` and requesting GPIO2.2 low. With two failed sends the CPU still requests all four writes, and the stock write wrapper suppresses the last two transfers. The test also checks mux and direction order, cleanup calls, final RAM state and clean returns with the original stack pointer. An independent comparison with the existing module-wide replays matched all six startup event lists and all four callback transcripts, including the error count.
+Shutdown checks active, init-held, stream-idle and failed-transfer cases against the callback transcript in the teardown replay (historical script, removed in v0.3.0). The active callback runs four writes before dispatching `F1, 1` and requesting GPIO2.2 low. With two failed sends the CPU still requests all four writes, and the stock write wrapper suppresses the last two transfers. The test also checks mux and direction order, cleanup calls, final RAM state and clean returns with the original stack pointer. An independent comparison with the existing module-wide replays matched all six startup event lists and all four callback transcripts, including the error count.
 
 The shutdown entry starts after USB callback selection. USB and system power-off paths are outside these ranges. The mock dispatch does not exercise the possible level mute or DMA stop. GPIO events, transfer results and delay arguments describe emulator inputs and software calls. Physical rail transitions, I²C ACK and timing, clock timing and output behavior require separate evidence.

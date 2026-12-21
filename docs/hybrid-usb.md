@@ -4,12 +4,8 @@ The pinned 1.6.0 slot contains two stock USB personalities behind one USB contro
 
 ## Reproduce offline
 
-From the repository root, run the [read-only evidence CLI](../board/research/hybrid_usb.py) with local Capstone and the installed slot backup.
+**Historical reproduction, removed in v0.3.0.** The read-only Python evidence CLI used local Capstone and the installed slot backup. The measurements below are retained.
 
-```sh
-PYTHONPATH=target/ref target/board-venv/bin/python -B \
-  board/research/hybrid_usb.py "$(cat target/usb/backup-path)/slot-0.bin"
-```
 
 The CLI requires an 11 MiB regular file with SHA-256
 `20e597ab1d62c50039f6977c7a7ee7aa4e1e2f7a576cba181810cbffbfbf3a45`.

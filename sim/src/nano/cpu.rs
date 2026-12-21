@@ -23,7 +23,9 @@ pub struct Cpu {
     faultmask: u32,
     control: u32,
     exception: u32,
+    exception_priority: u8,
     exclusive: Option<(u32, u32)>,
+    cycles: u32,
 }
 
 impl Cpu {
@@ -45,7 +47,9 @@ impl Cpu {
             faultmask: 0,
             control: 0,
             exception: 0,
+            exception_priority: 0,
             exclusive: None,
+            cycles: 1,
         }
     }
 
@@ -53,7 +57,25 @@ impl Cpu {
         self.registers[PC]
     }
 
+    /// Core clock cycles consumed by the last `step` call.
+    pub fn cycles(&self) -> u32 {
+        self.cycles
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_pc(&mut self, pc: u32) {
+        self.registers[PC] = pc & !1;
+    }
+
     pub fn step(&mut self, bus: &mut impl Bus) -> Result<(), String> {
+        if let Some((number, priority)) = bus.pending_exception()
+            && self.can_take_exception(number, priority)
+        {
+            // Keep the historical two-cycle fetch charge alongside the
+            // twelve cycles advanced by exception entry.
+            self.cycles = 2;
+            return self.exception_entry(bus, number);
+        }
         let address = self.pc();
         let first = bus.read(address, 2)? as u16;
         let second = if first >= 0xe800 {
@@ -61,6 +83,7 @@ impl Cpu {
         } else {
             None
         };
+        self.cycles = instruction_cycles(first, second);
         self.registers[PC] = address.wrapping_add(if second.is_some() { 4 } else { 2 });
 
         let in_it = self.it != 0;
@@ -116,6 +139,26 @@ impl Cpu {
         }
         self.set(PC, target);
         Ok(())
+    }
+
+    fn can_take_exception(&self, number: u32, priority: u8) -> bool {
+        if number < 16 {
+            return true;
+        }
+        if self.faultmask & 1 != 0 {
+            return false;
+        }
+        if self.exception == 0 {
+            if self.primask & 1 != 0 {
+                return false;
+            }
+        } else if priority >= self.exception_priority {
+            return false;
+        }
+        if self.basepri != 0 && u32::from(priority) >= self.basepri {
+            return false;
+        }
+        true
     }
 
     fn condition(&self, condition: u8) -> bool {
@@ -322,11 +365,13 @@ impl Cpu {
             0xffff_fff1
         };
         self.exception = number;
+        self.exception_priority = bus.exception_priority(number);
         self.it = 0;
         if target & 1 == 0 {
             return Err(format!("invalid exception vector {target:#010x}"));
         }
         self.set(PC, target);
+        bus.exception_enter(number);
         Ok(())
     }
 
@@ -347,7 +392,9 @@ impl Cpu {
         self.set(PC, saved[6]);
         self.set_apsr(xpsr);
         self.it = ((xpsr >> 25) & 3) as u8 | ((xpsr >> 8) & 0xfc) as u8;
+        let previous = self.exception;
         self.exception = xpsr & 0x1ff;
+        self.exception_priority = bus.exception_priority(self.exception);
         let sp = frame.wrapping_add(32 + ((xpsr >> 9) & 1) * 4);
         if psp {
             self.psp = sp;
@@ -357,7 +404,9 @@ impl Cpu {
         if self.exception == 0 {
             self.control = (self.control & !2) | (u32::from(psp) << 1);
         }
+        self.faultmask = 0;
         self.exclusive = None;
+        bus.exception_return(previous, self.exception);
         Ok(())
     }
 }
@@ -393,7 +442,319 @@ struct Multiple {
     writeback: bool,
 }
 
+/// Approximate Cortex-M3 core cycles: sixteen-bit data-processing and branch
+/// instructions take one cycle, while narrow memory operations and all
+/// thirty-two-bit wide instructions take two. The simulator still consumes the
+/// same wall-clock cycle budget per `Nano::run` unit as the earlier fixed
+/// two-cycle model.
+fn instruction_cycles(first: u16, second: Option<u16>) -> u32 {
+    if second.is_some() {
+        2
+    } else {
+        match first >> 12 {
+            0x4 => {
+                if first & 0xf800 == 0x4800 {
+                    2
+                } else {
+                    1
+                }
+            }
+            0x5..=0x9 => 2,
+            0xb => {
+                if (0xb400..=0xb5ff).contains(&first) || (0xbc00..=0xbdff).contains(&first) {
+                    2
+                } else {
+                    1
+                }
+            }
+            0xc => 2,
+            _ => 1,
+        }
+    }
+}
+
 fn sign_extend(value: u32, bits: u32) -> u32 {
     let shift = 32 - bits;
     (((value << shift) as i32) >> shift) as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Bus;
+    use super::*;
+
+    const BASE: u32 = 0x0300_0000;
+    const VECTORS: u32 = BASE;
+    const HANDLER: u32 = BASE + 0x100;
+    const CODE: u32 = BASE + 0x200;
+    const RAM_SIZE: usize = 0x1_0000;
+
+    struct TestBus {
+        ram: Vec<u8>,
+        ccr: u32,
+        vtor: u32,
+        pending: Option<(u32, u8)>,
+        priority: u8,
+        entered: Vec<u32>,
+        returned: Vec<(u32, u32)>,
+    }
+
+    impl TestBus {
+        fn new() -> Self {
+            Self {
+                ram: vec![0; RAM_SIZE],
+                ccr: 1 << 9,
+                vtor: VECTORS,
+                pending: None,
+                priority: 0,
+                entered: Vec::new(),
+                returned: Vec::new(),
+            }
+        }
+
+        fn offset(&self, address: u32) -> usize {
+            (address - BASE) as usize
+        }
+
+        fn put16(&mut self, address: u32, value: u16) {
+            let offset = self.offset(address);
+            self.ram[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+        }
+
+        fn put32(&mut self, address: u32, value: u32) {
+            let offset = self.offset(address);
+            self.ram[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+
+        fn get32(&self, address: u32) -> u32 {
+            let offset = self.offset(address);
+            u32::from_le_bytes(self.ram[offset..offset + 4].try_into().unwrap())
+        }
+
+        fn vector(&mut self, number: u32, target: u32) {
+            self.put32(self.vtor + number * 4, target);
+        }
+    }
+
+    impl Bus for TestBus {
+        fn read(&mut self, address: u32, size: u32) -> Result<u32, String> {
+            if address == 0xe000_ed14 {
+                return Ok(self.ccr);
+            }
+            if address == 0xe000_ed08 {
+                return Ok(self.vtor);
+            }
+            let offset = self.offset(address);
+            let bytes = self
+                .ram
+                .get(offset..offset + size as usize)
+                .ok_or_else(|| format!("read outside test RAM {address:#x}"))?;
+            let mut word = [0; 4];
+            word[..bytes.len()].copy_from_slice(bytes);
+            Ok(u32::from_le_bytes(word))
+        }
+
+        fn write(&mut self, address: u32, size: u32, value: u32) -> Result<(), String> {
+            if address == 0xe000_ed14 {
+                self.ccr = value;
+                return Ok(());
+            }
+            if address == 0xe000_ed08 {
+                self.vtor = value;
+                return Ok(());
+            }
+            let offset = self.offset(address);
+            let bytes = value.to_le_bytes();
+            let dest = self
+                .ram
+                .get_mut(offset..offset + size as usize)
+                .ok_or_else(|| format!("write outside test RAM {address:#x}"))?;
+            dest.copy_from_slice(&bytes[..size as usize]);
+            Ok(())
+        }
+
+        fn pending_exception(&mut self) -> Option<(u32, u8)> {
+            self.pending
+        }
+
+        fn exception_priority(&self, _exception: u32) -> u8 {
+            self.priority
+        }
+
+        fn exception_enter(&mut self, exception: u32) {
+            self.entered.push(exception);
+            self.pending = None;
+        }
+
+        fn exception_return(&mut self, previous: u32, next: u32) {
+            self.returned.push((previous, next));
+        }
+    }
+
+    fn frame_word(bus: &TestBus, frame: u32, index: u32) -> u32 {
+        bus.get32(frame + index * 4)
+    }
+
+    #[test]
+    fn psp_exception_frame_stkalign_handler_and_return() {
+        let mut bus = TestBus::new();
+        bus.vector(22, HANDLER | 1);
+        // push {r4, lr}; movs r0, #0x55; pop {r4, pc}
+        bus.put16(HANDLER, 0xb510);
+        bus.put16(HANDLER + 2, 0x2055);
+        bus.put16(HANDLER + 4, 0xbd10);
+        bus.pending = Some((22, 0));
+        // Canary words outside the used alignment-padded frame.
+        bus.put32(0x0300_7fdc, 0xa5a5_a5a5);
+        bus.put32(0x0300_8004, 0x5a5a_5a5a);
+
+        let mut cpu = Cpu::new(0x0300_9000, CODE);
+        cpu.psp = 0x0300_8004; // Misaligned by four bytes.
+        cpu.control = 2;
+        cpu.registers[0] = 0x1111_1111;
+        cpu.registers[1] = 0x2222_2222;
+        cpu.registers[2] = 0x3333_3333;
+        cpu.registers[3] = 0x4444_4444;
+        cpu.registers[12] = 0xcccc_cccc;
+        cpu.registers[LR] = 0xdead_beef;
+        cpu.n = true;
+        cpu.c = true;
+        cpu.q = true;
+        cpu.it = 0x0c;
+        let saved_psp = cpu.psp;
+        let saved_it = cpu.it;
+
+        cpu.step(&mut bus).unwrap(); // Exception entry, before fetching thread code.
+        assert_eq!(bus.entered, [22]);
+        assert_eq!(cpu.exception, 22);
+        assert_eq!(cpu.pc(), HANDLER);
+        assert_eq!(cpu.registers[LR], 0xffff_fffd);
+        assert_eq!(cpu.registers[SP], 0x0300_9000);
+        let frame = (saved_psp & !7) - 32;
+        assert_eq!(cpu.psp, frame);
+        assert_eq!(frame_word(&bus, frame, 0), 0x1111_1111);
+        assert_eq!(frame_word(&bus, frame, 1), 0x2222_2222);
+        assert_eq!(frame_word(&bus, frame, 2), 0x3333_3333);
+        assert_eq!(frame_word(&bus, frame, 3), 0x4444_4444);
+        assert_eq!(frame_word(&bus, frame, 4), 0xcccc_cccc);
+        assert_eq!(frame_word(&bus, frame, 5), 0xdead_beef);
+        assert_eq!(frame_word(&bus, frame, 6), CODE);
+        let xpsr = frame_word(&bus, frame, 7);
+        assert_eq!(xpsr & (1 << 9), 1 << 9);
+        assert_eq!(xpsr & (1 << 24), 1 << 24);
+        assert_eq!(xpsr & 0x0600_fc00, 0x0000_0c00);
+        assert_eq!(xpsr & 0xf800_0000, 0xa800_0000);
+
+        // Handler runs on MSP with the frame left on PSP.
+        cpu.step(&mut bus).unwrap();
+        assert_eq!(cpu.registers[SP], 0x0300_8ff8);
+        assert_eq!(cpu.exception, 22);
+        cpu.step(&mut bus).unwrap();
+        assert_eq!(cpu.registers[0], 0x55);
+        cpu.step(&mut bus).unwrap();
+
+        assert!(bus.returned.contains(&(22, 0)));
+        assert_eq!(cpu.exception, 0);
+        assert_eq!(cpu.pc(), CODE);
+        assert_eq!(cpu.registers[SP], 0x0300_9000);
+        assert_eq!(cpu.psp, saved_psp);
+        assert_eq!(cpu.control, 2);
+        assert_eq!(cpu.registers[0], 0x1111_1111);
+        assert_eq!(cpu.registers[LR], 0xdead_beef);
+        assert_eq!(cpu.it, saved_it);
+        assert!(cpu.n && cpu.c && cpu.q);
+        assert_eq!(bus.get32(0x0300_7fdc), 0xa5a5_a5a5);
+        assert_eq!(bus.get32(0x0300_8004), 0x5a5a_5a5a);
+
+        // The restored ITSTATE continues the interrupted ITE EQ block.
+        bus.put16(CODE, 0x2001); // movs r0, #1 (skipped: Z is clear)
+        bus.put16(CODE + 2, 0x2102); // movs r1, #2 (executed: NE)
+        cpu.step(&mut bus).unwrap();
+        assert_eq!(cpu.registers[0], 0x1111_1111);
+        assert_eq!(cpu.registers[1], 0x2222_2222);
+        assert_eq!(cpu.it, 0x18);
+        cpu.step(&mut bus).unwrap();
+        assert_eq!(cpu.registers[1], 2);
+        assert_eq!(cpu.registers[0], 0x1111_1111);
+        assert_eq!(cpu.it, 0);
+    }
+
+    #[test]
+    fn msp_thread_entry_and_mask_rules() {
+        let mut bus = TestBus::new();
+        bus.vector(22, HANDLER | 1);
+        bus.put16(HANDLER, 0x4770); // bx lr
+        bus.put16(CODE, 0xbf00); // nop
+        bus.put16(CODE + 2, 0xbf00);
+        bus.pending = Some((22, 0));
+
+        let mut cpu = Cpu::new(0x0300_9020, CODE);
+        cpu.registers[LR] = 0x1234_5679;
+        cpu.primask = 1;
+        cpu.step(&mut bus).unwrap();
+        assert_eq!(cpu.pc(), CODE + 2);
+        assert_eq!(cpu.exception, 0);
+        assert!(bus.entered.is_empty());
+
+        cpu.primask = 0;
+        cpu.faultmask = 1;
+        cpu.step(&mut bus).unwrap();
+        assert_eq!(cpu.pc(), CODE + 4);
+        assert!(bus.entered.is_empty());
+        cpu.faultmask = 0;
+
+        bus.priority = 0x40;
+        bus.pending = Some((22, 0x40));
+        cpu.basepri = 0x40;
+        cpu.step(&mut bus).unwrap();
+        assert_eq!(cpu.pc(), CODE + 6);
+        assert!(bus.entered.is_empty());
+
+        cpu.basepri = 0x80;
+        cpu.step(&mut bus).unwrap();
+        assert_eq!(bus.entered, [22]);
+        assert_eq!(cpu.pc(), HANDLER);
+        assert_eq!(cpu.registers[LR], 0xffff_fff9);
+        assert_eq!(cpu.registers[SP], 0x0300_9000);
+        assert_eq!(frame_word(&bus, 0x0300_9000, 6), CODE + 6);
+        let xpsr = frame_word(&bus, 0x0300_9000, 7);
+        assert_eq!(xpsr & (1 << 9), 0); // MSP was already aligned.
+
+        cpu.step(&mut bus).unwrap(); // bx lr returns.
+        assert_eq!(cpu.exception, 0);
+        assert_eq!(cpu.pc(), CODE + 6);
+        assert_eq!(cpu.registers[SP], 0x0300_9020);
+        assert_eq!(cpu.registers[LR], 0x1234_5679);
+    }
+
+    #[test]
+    fn aligned_psp_and_non_stkalign_paths_restore_exact_sp() {
+        let mut bus = TestBus::new();
+        bus.vector(22, HANDLER | 1);
+        bus.put16(HANDLER, 0x4770);
+
+        // STKALIGN enabled and an aligned PSP: no padding word.
+        bus.pending = Some((22, 0));
+        let mut cpu = Cpu::new(0x0300_9000, CODE);
+        cpu.psp = 0x0300_8000;
+        cpu.control = 2;
+        cpu.step(&mut bus).unwrap();
+        assert_eq!(cpu.psp, 0x0300_7fe0);
+        assert_eq!(frame_word(&bus, 0x0300_7fe0, 7) & (1 << 9), 0);
+        cpu.step(&mut bus).unwrap();
+        assert_eq!(cpu.psp, 0x0300_8000);
+        assert_eq!(cpu.pc(), CODE);
+
+        // STKALIGN disabled and a misaligned PSP: frame starts at SP - 32.
+        bus.ccr = 0;
+        bus.pending = Some((22, 0));
+        cpu.psp = 0x0300_8004;
+        cpu.control = 2;
+        cpu.step(&mut bus).unwrap();
+        assert_eq!(cpu.psp, 0x0300_7fe4);
+        assert_eq!(frame_word(&bus, 0x0300_7fe4, 7) & (1 << 9), 0);
+        cpu.step(&mut bus).unwrap();
+        assert_eq!(cpu.psp, 0x0300_8004);
+        assert_eq!(cpu.control, 2);
+    }
 }

@@ -27,14 +27,10 @@ See the [vendor provenance, license and notices](../board/vendor/pvmp3/README.md
 
 ## Offline verification
 
-Link the integrated firmware with `scripts/live-size.sh --player`. To replay
-the short VBR track and both three-second CRC-protected CBR tracks on the
-modeled Nano, run the following against the linked ELF.
-
-```sh
-target/board-venv/bin/python -B board/hello/live_mp3_verify.py \
-  target/live-player-verify/thumbv7m-none-eabi/release/menu --case all --sd-us 1100
-```
+Link the integrated firmware with `scripts/live-size.sh --player`. The
+retired Python/Unicorn replay exercised the short VBR track and both
+three-second CRC-protected CBR tracks against the linked ELF; current Rust
+linked MP3 coverage is in [sim/tests/dual_core.rs](../sim/tests/dual_core.rs).
 
 The host tests verify sample counts, tags, mono duplication, truncation,
 PCM checksums and FIFO checksums. Set `ECHOLAB_TEST_MP3_FFMPEG` to enable the

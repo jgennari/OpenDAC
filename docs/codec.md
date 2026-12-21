@@ -12,24 +12,17 @@ The [cycle test](../board/tests/codec_cycle.rs) runs gain staging, headphone sta
 
 ## Reproduce offline
 
-Use the [board map environment](board-map.md#reproduce-offline) with Capstone and a local 1.6.0 IMG. The [extractor](../board/research/codec.py) reads only M0, file offset `0xf8c`, length `0x266e4`, SHA-256 `8a134e0975efbf21759a0dfbf6e6d44fbb4cb6d5f1aad4729adc73ee354ee63e`. This range also matches the [verified installed slot](audio-hardware.md#evidence-and-reproduction). It checks that code range only. It never executes firmware.
+**Historical reproduction, removed in v0.3.0.** The static extractor and board-map disassembly scripts were removed with the Python tooling; the code-range hashes and register evidence below are retained. Current Rust board tests:
 
 ```sh
-"$work/venv/bin/python" -B board/research/codec.py "$IMG"
-"$work/venv/bin/python" -B board/research/codec.py "$IMG" --filter 4 --gain 1 --balance 9
-"$work/venv/bin/python" -B board/research/board_map.py "$IMG" \
-  0:4162:41c2 0:3e86:40c0 0:4158:4162 0:15518:1563c 0:1564a:1573e 0:1577e:1580c
-"$work/venv/bin/python" -B board/research/board_map.py "$IMG" \
-  11:69a:748 33:237e:23e0 0:158dc:158e6 0:19214:1924c \
-  33:2f80:2fd8 0:3e5e:3e86 0:19ae6:19b2e
 cargo test --locked -p echolab-board --lib codec::
 cargo check --locked -p echolab-board --lib --target thumbv7m-none-eabi
 cargo clippy --locked -p echolab-board --lib --tests -- -D warnings
 ```
 
-The extractor follows manually selected straight-line ranges and resolves immediate arguments and PC literals. It prints M0 call offsets, including tail calls. Its defaults select filter 0, gain byte zero and centered balance 12 for comparison. Actual user settings, acknowledgements and read values are unknown. The rate, level-zero and conditional exit listings are independent calls. Only the first section is the startup path.
+The historical extractor followed manually selected straight-line ranges and resolved immediate arguments and PC literals. It printed M0 call offsets, including tail calls. Its defaults selected filter 0, gain byte zero and centered balance 12 for comparison. Actual user settings, acknowledgements and read values are unknown. The rate, level-zero and conditional exit listings are independent calls. Only the first section is the startup path.
 
-For a regression check, pipe the default extractor command into `shasum -a 256`. Both installed backups gave `3856ab4ccc662633c86c031be1ef6a74d2bc295e419a16b7353deb4ac260ce56` with Capstone 5.0.9 and LF line endings. The second example should change 90000 to 22, 90002 to 03 during initialization and 80000 to 31. Level zero should still give FF on both channels.
+For a regression check, the historical extractor output hashed to `3856ab4ccc662633c86c031be1ef6a74d2bc295e419a16b7353deb4ac260ce56` on both installed backups with Capstone 5.0.9 and LF line endings. The second example changed 90000 to 22, 90002 to 03 during initialization and 80000 to 31. Level zero still gave FF on both channels.
 
 ## Startup in call order
 

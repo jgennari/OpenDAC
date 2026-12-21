@@ -21,16 +21,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: '3.12'
-      - name: Prepare the Cortex-M3 build and offline firmware model
+      - name: Prepare the Cortex-M3 build
         run: |
           sudo apt-get update
           sudo apt-get install -y clang llvm libasound2-dev libudev-dev pkg-config
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy --target thumbv7m-none-eabi
-          python -m pip install pyelftools==0.32 unicorn==2.1.4
-          echo "PYTHON=$(command -v python)" >> "$GITHUB_ENV"
           cargo fetch --locked --target thumbv7m-none-eabi --target x86_64-unknown-linux-gnu
       - name: Check shared Rust and board models
         run: |
@@ -40,37 +35,21 @@ jobs:
           cargo test --offline --locked -p echolab-board --example codec_trace
           cargo clippy --offline --locked --release --target thumbv7m-none-eabi \
             -p echolab-board --bin menu --features live-player -- -D warnings
-      - name: Build and replay the 152 KiB Virtual Nano player
+      - name: Build and verify the 152 KiB Virtual Nano player with Rust tests
         env:
           ECHOLAB_REFRESH_SIM: '0'
         run: ./scripts/live-size.sh --player
-      - name: Verify recovery, images, and deployment preflight
+      - name: Verify recovery, images, and packaging tools
         env:
           PLAYER_MEMORY_TEST_ELF: target/live-player-verify/thumbv7m-none-eabi/release/menu
-          PYTHONPATH: scripts
         run: |
-          python -B -m unittest discover -s board/recovery -v
-          python -B -m unittest discover -s board/image -v
-          python -B -m unittest discover -s scripts -p test_power_bench.py -v
-          python -B -m unittest discover -s scripts -p test_measure_tone.py -v
-          python -B -m unittest -v test_release_packaging
-          python -B -m unittest -v test_verify_player_memory test_player_probe test_cal_handoff test_deploy
-      - name: Verify Virtual Nano lifecycle and queue navigation
-        run: |
-          elf=target/live-player-verify/thumbv7m-none-eabi/release/menu
-          python -B board/hello/live_lifecycle_verify.py "$elf"
-          python -B board/hello/live_queue_verify.py "$elf"
-      - name: Run Virtual Nano endurance and MP3 CRC replays
-        run: |
-          cargo test --release --offline --locked -p echolab-sim --test nano --test nano_endurance -- --ignored
-          for track in crc128 crc192; do
-            python -B board/hello/live_mp3_verify.py target/live-player-verify/thumbv7m-none-eabi/release/menu --case "$track"
-          done
+          cargo test --offline --locked -p echolab-xtask
+          ./scripts/dac-size.sh
       - name: Package the verified Virtual Nano player
         if: inputs.version != ''
         env:
           VERSION: ${{ inputs.version }}
-        run: python -B scripts/package-player.py "$VERSION"
+        run: cargo run --offline --locked --quiet -p echolab-xtask -- package-player "$VERSION"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: inputs.version != ''
         with:
@@ -88,15 +67,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: '3.12'
-      - name: Prepare the ARM build and offline firmware model
+      - name: Prepare the ARM build
         run: |
           sudo apt-get update
           sudo apt-get install -y clang llvm flac ffmpeg
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy,llvm-tools-preview --target thumbv7m-none-eabi
-          python -m pip install pyelftools==0.32 unicorn==2.1.4
           cargo fetch --locked --target thumbv7m-none-eabi
       - name: Test hardware playback models on the host
         run: cargo test --offline --locked -p echolab-board --features audio-engine-output-irq
@@ -114,16 +89,14 @@ jobs:
           PLAYER_MEMORY_TEST_ELF: target/hardware-player/thumbv7m-none-eabi/release/menu
           PLAYER_MEMORY_TEST_PROFILE: menu192-native
         run: |
-          python -B -m unittest discover -s board/image -v
-          python -B -m unittest discover -s scripts -p test_verify_player_memory.py -v
-          python -B scripts/verify-player-memory.py "$PLAYER_MEMORY_TEST_ELF" --profile "$PLAYER_MEMORY_TEST_PROFILE"
-          python -B board/hello/live_output_profile_verify.py "$PLAYER_MEMORY_TEST_ELF" --profile "$PLAYER_MEMORY_TEST_PROFILE"
-      - name: Replay codec IRQ playback, restart, and output faults
+          cargo test --offline --locked -p echolab-xtask
+          cargo run --offline --locked --quiet -p echolab-xtask -- verify-memory "$PLAYER_MEMORY_TEST_ELF" --profile "$PLAYER_MEMORY_TEST_PROFILE"
+      - name: Replay codec IRQ playback, restart, and output faults in Rust
+        env:
+          NANO_RX: target/hardware-player/thumbv7m-none-eabi/release/menu
         run: |
-          elf=target/hardware-player/thumbv7m-none-eabi/release/menu
-          python -Bu board/hello/live_engine_irq_verify.py "$elf" --profile menu192-native --codec-irq --restart
-          python -Bu board/hello/live_engine_irq_verify.py "$elf" --profile menu192-native --codec-irq --fault unmute
-          python -Bu board/hello/live_engine_irq_verify.py "$elf" --profile menu192-native --codec-irq --fault stuck
+          cargo test --offline --locked --release -p echolab-sim \
+            --test audible --test dual_core -- --ignored
 
       - name: Stage the verified hardware ELF for bench use
         if: inputs.version != ''
@@ -156,9 +129,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: '3.12'
       - name: Install Linux emulator dependencies
         if: runner.os == 'Linux'
         run: |
@@ -174,7 +144,7 @@ jobs:
         env:
           VERSION: ${{ inputs.version || 'v0.0.0' }}
         shell: bash
-        run: python scripts/package-simulator.py "$VERSION"
+        run: cargo run --offline --locked --quiet -p echolab-xtask -- package-simulator "$VERSION"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: opendac-simulator-${{ matrix.platform }}-${{ inputs.version || 'v0.0.0' }}
@@ -199,7 +169,7 @@ jobs:
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
       - name: Build the static emulator
         run: |
-          python3 scripts/third_party_notices.py --check
+          cargo run --offline --locked --quiet -p echolab-xtask -- third-party-notices --check
           RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=$HOME=/build --remap-path-prefix=$GITHUB_WORKSPACE=/build/source" ./scripts/web.sh
           cmp sim/web/fonts/LICENSE target/web/LIBERATION-FONTS-LICENSE.txt
       - name: Run BrowserQA

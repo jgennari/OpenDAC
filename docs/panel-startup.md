@@ -23,16 +23,11 @@ The nonzero wake branch repeats the same 27 commands without the .15 pulse or ID
 
 ## Reproduce offline
 
-Use the local extracted retail IMG and Python with Capstone as in the [board-map checks](board-map.md#reproduce-offline). The reader checks SHA-256 `a2e008ef3a471f8cb168b6c9c00e60654aa42ee1865faa1c64997126b9c3c730` and reports the init, standby and wake callbacks. Each range ends just before the final offset.
+**Historical reproduction, removed in v0.3.0.** The Python/Capstone reader used the local extracted retail IMG, checked SHA-256 `a2e008ef3a471f8cb168b6c9c00e60654aa42ee1865faa1c64997126b9c3c730` and reported init, standby and wake callbacks. Current Rust board checks:
 
 ```sh
-python3 -B board/research/board_map.py "$IMG" \
-  0:16224:16252 0:5700:5704 0:95c4:95c8 0:9b2a:9b32 1:d16:d1a 1:d7a:d82 1:e02:e8c \
-  0:521c:523a 0:5384:53a2 0:5448:5466 1:b26:b90 0:9634:9678 0:160b0:160c0 0:131dc:13218 \
-  1:1200:1248 1:1138:1200 0:4d1c:4d44 0:19214:1924c 0:8f88:8fe2 4:6c8:8c6 \
-  0:18bca:18c2e 0:4cac:4d1c 0:9578:9580 4:24a:31e
 cargo test --offline --locked -p echolab-board --lib panel_bus
 cargo check --offline --locked -p echolab-board --lib --target thumbv7m-none-eabi
 ```
 
-The tests cover command order, failed transfers and the GPIO0 register boundary. They cannot establish power, reset, pull-ups or visible output. Resolving those requires a schematic or independent passive traces of cold start and wake aligned with the actual panel supply, reset, wheel and bus signals. Any future board sequence needs separate verification of register ownership and timing, plus corresponding changes to the [Thumb verifier](../board/hello/verify.py) before integration.
+The tests cover command order, failed transfers and the GPIO0 register boundary. They cannot establish power, reset, pull-ups or visible output. Resolving those requires a schematic or independent passive traces of cold start and wake aligned with the actual panel supply, reset, wheel and bus signals. Any future board sequence needs separate verification of register ownership and timing, plus corresponding changes to a linked verification before integration.

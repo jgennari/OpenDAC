@@ -1,18 +1,21 @@
-//! Nano GPIO DAC control and I²S1 transmit FIFO.
-use std::collections::{BTreeMap, VecDeque};
+//! Nano GPIO codec control, I²S1 transmit FIFO, wire capture and host audio.
+
+use std::collections::VecDeque;
+
+use super::codec::{Codec, CodecEvent};
 
 const GPIO_DATA: u32 = 0x5003_0000;
 const GPIO_DIRECTION: u32 = GPIO_DATA + 4;
 const GPIO_INPUT: u32 = GPIO_DATA + 0x50;
-const DAC_WAKE: u32 = 1 << 2;
+pub(super) const DAC_WAKE: u32 = 1 << 2;
 const POWER_HOLD: u32 = 1 << 6;
-const SDA: u32 = 1 << 12;
-const SCL: u32 = 1 << 13;
+pub(super) const SDA: u32 = 1 << 12;
+pub(super) const SCL: u32 = 1 << 13;
 
 const TX_CONTROL: u32 = 0x4003_0000;
 const RX_CONTROL: u32 = TX_CONTROL + 4;
 const CLOCK: u32 = TX_CONTROL + 8;
-const FIFO_LEVEL: u32 = TX_CONTROL + 0x0c;
+const FIFO_LEVEL: u32 = TX_CONTROL + 0xc;
 const DMA: u32 = TX_CONTROL + 0x10;
 const IRQ_CONTROL: u32 = TX_CONTROL + 0x14;
 const IRQ_STATUS: u32 = TX_CONTROL + 0x18;
@@ -25,12 +28,21 @@ const FIFO_CAPACITY: usize = 32;
 const TX_ENABLE: u32 = 1;
 const TX_UNDERRUN: u32 = 1 << 1;
 const CLEAR_TX_UNDERRUN: u32 = 1 << 2;
-const INSTRUCTIONS_PER_FRAME: u64 = 24_000_000 / 48_000;
+const DMA_REQUEST: u32 = 1 << 8;
+const SYSTEM_CLOCK_HZ: u64 = 48_000_000;
+const MAX_HOST_FRAMES: u64 = 2_000_000;
+
+/// Codec-admitted stereo PCM at one native Nano source rate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostAudio {
+    pub rate_hz: u32,
+    pub pcm: Vec<i16>,
+}
 
 pub struct Audio {
     gpio_data: u32,
     gpio_direction: u32,
-    dac: Dac,
+    codec: Codec,
     tx_control: u32,
     rx_control: u32,
     clock: u32,
@@ -39,8 +51,21 @@ pub struct Audio {
     irq_status: u32,
     transfer: u32,
     fifo: VecDeque<u32>,
-    elapsed: u64,
-    pcm: Vec<i16>,
+    phase: u64,
+    clock_num: u64,
+    clock_den: u64,
+    legacy_elapsed: u64,
+    wire: Vec<u32>,
+    wire_total: u64,
+    wire_nonzero_total: u64,
+    host_segments: Vec<HostAudio>,
+    host_frames_total: u64,
+    host_frames_queued: u64,
+    host_stream_ended: bool,
+    host_muted: bool,
+    rail_high: bool,
+    frame_pending: Option<u32>,
+    elapsed_cycles: u64,
 }
 
 impl Default for Audio {
@@ -48,17 +73,30 @@ impl Default for Audio {
         Self {
             gpio_data: POWER_HOLD,
             gpio_direction: POWER_HOLD,
-            dac: Dac::default(),
-            tx_control: 0xf,
+            codec: Codec::default(),
+            tx_control: 0x1f,
             rx_control: 0xf,
-            clock: 0x1f1f,
+            clock: 0x0007_1f1f,
             dma: 0x001f_0000,
             irq_control: 0,
             irq_status: 0,
             transfer: 0,
             fifo: VecDeque::with_capacity(FIFO_CAPACITY),
-            elapsed: 0,
-            pcm: Vec::new(),
+            phase: 0,
+            clock_num: 1,
+            clock_den: 500,
+            legacy_elapsed: 0,
+            wire: Vec::new(),
+            wire_total: 0,
+            wire_nonzero_total: 0,
+            host_segments: Vec::new(),
+            host_frames_total: 0,
+            host_frames_queued: 0,
+            host_stream_ended: false,
+            host_muted: false,
+            rail_high: true,
+            frame_pending: None,
+            elapsed_cycles: 0,
         }
     }
 }
@@ -72,7 +110,10 @@ impl Audio {
         Some(match address {
             GPIO_DATA => self.gpio_data,
             GPIO_DIRECTION => self.gpio_direction,
-            GPIO_INPUT => self.master_pins() & !if self.dac.sda_low { SDA } else { 0 },
+            GPIO_INPUT => {
+                let peer = if self.codec.sda_low { SDA } else { 0 };
+                self.master_pins() & !peer
+            }
             TX_CONTROL => self.tx_control,
             RX_CONTROL => self.rx_control,
             CLOCK => self.clock,
@@ -96,15 +137,20 @@ impl Audio {
                     self.gpio_direction = value;
                 }
                 let after = self.master_pins();
-                if before & DAC_WAKE == 0 && after & DAC_WAKE != 0 {
-                    self.dac = Dac {
-                        suppress_done: self.dac.suppress_done,
-                        suppressed: self.dac.suppressed,
-                        ..Dac::default()
-                    };
+                let was_admitted = self.admission_open();
+                if before & DAC_WAKE != 0 && after & DAC_WAKE == 0 {
+                    self.codec.reset();
                 }
-                self.dac
-                    .edge(before, after, self.gpio_direction & DAC_WAKE == 0);
+                let probe_only = self.gpio_direction & DAC_WAKE == 0;
+                self.codec.edge(
+                    before,
+                    after,
+                    probe_only,
+                    self.elapsed_cycles,
+                    self.wire_total,
+                    self.host_frames_total,
+                );
+                self.sync_admission(was_admitted);
             }
             TX_CONTROL => self.tx_control = value,
             RX_CONTROL => self.rx_control = value,
@@ -118,13 +164,16 @@ impl Audio {
             }
             TRANSFER => {
                 if (self.transfer ^ value) & TX_ENABLE != 0 {
-                    self.elapsed = 0;
+                    self.phase = 0;
+                    self.legacy_elapsed = 0;
+                    self.frame_pending = None;
                 }
                 self.transfer = value & 7;
             }
             CLEAR => {
                 if value & TX_ENABLE != 0 {
                     self.fifo.clear();
+                    self.frame_pending = None;
                 }
             }
             TX_DATA => {
@@ -138,25 +187,164 @@ impl Audio {
         true
     }
 
+    fn admission_open(&self) -> bool {
+        self.codec.output_admitted() && self.rail_high
+    }
+
+    fn sync_admission(&mut self, was_admitted: bool) {
+        if was_admitted && !self.admission_open() {
+            self.host_stream_ended = true;
+        }
+    }
+
+    pub(super) fn set_rail(&mut self, rail: bool) {
+        let was_admitted = self.admission_open();
+        self.rail_high = rail;
+        self.sync_admission(was_admitted);
+    }
+
+    pub(super) fn clock(&self) -> u32 {
+        self.clock
+    }
+
+    #[cfg(test)]
+    pub(super) fn clock_ratio(&self) -> (u64, u64) {
+        (self.clock_num, self.clock_den)
+    }
+
+    #[cfg(test)]
+    pub(super) fn fifo_words(&self) -> Vec<u32> {
+        self.fifo.iter().copied().collect()
+    }
+
+    pub(super) fn set_clock_ratio(&mut self, num: u64, den: u64) {
+        if num != 0 && den != 0 {
+            self.clock_num = num;
+            self.clock_den = den;
+        }
+    }
+
+    pub(super) fn sample_rate_hz(&self) -> u32 {
+        let denominator = self.clock_den.saturating_mul(2);
+        if denominator == 0 {
+            return 48_000;
+        }
+        ((SYSTEM_CLOCK_HZ.saturating_mul(self.clock_num)) / denominator) as u32
+    }
+
+    pub(super) fn dma_control(&self) -> u32 {
+        self.dma
+    }
+
+    pub(super) fn dma_requested(&self) -> bool {
+        self.dma & DMA_REQUEST != 0
+    }
+
+    pub(super) fn queue_level(&self) -> usize {
+        self.fifo.len()
+    }
+
+    pub(super) fn queue_space(&self) -> usize {
+        FIFO_CAPACITY.saturating_sub(self.fifo.len())
+    }
+
+    pub(super) fn push_fifo(&mut self, word: u32) -> bool {
+        if self.fifo.len() < FIFO_CAPACITY {
+            self.fifo.push_back(word);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Advance the serializer by a number of 48 MHz system cycles.
+    pub(super) fn advance(&mut self, cycles: u64) {
+        self.elapsed_cycles = self.elapsed_cycles.saturating_add(cycles);
+        if self.transfer & TX_ENABLE == 0 || self.clock_num == 0 || self.clock_den == 0 {
+            return;
+        }
+        self.phase = self
+            .phase
+            .saturating_add(cycles.saturating_mul(self.clock_num));
+        while self.phase >= self.clock_den {
+            self.phase -= self.clock_den;
+            self.emit_slot();
+        }
+    }
+
+    fn emit_slot(&mut self) {
+        match self.fifo.pop_front() {
+            Some(word) => match self.frame_pending.take() {
+                Some(left) => {
+                    self.push_wire(left);
+                    self.push_wire(word);
+                    self.emit_host_frame(left, word);
+                }
+                None => self.frame_pending = Some(word),
+            },
+            None => {
+                self.irq_status |= TX_UNDERRUN;
+                if let Some(left) = self.frame_pending.take() {
+                    self.push_wire(left);
+                    self.push_wire(0);
+                    self.emit_host_frame(left, 0);
+                }
+            }
+        }
+    }
+
+    fn push_wire(&mut self, word: u32) {
+        self.wire.push(word);
+        self.wire_total = self.wire_total.saturating_add(1);
+        if word != 0 {
+            self.wire_nonzero_total = self.wire_nonzero_total.saturating_add(1);
+        }
+    }
+
+    fn emit_host_frame(&mut self, left: u32, right: u32) {
+        if !self.admission_open() || self.host_muted {
+            return;
+        }
+        let left = slot_to_pcm16(left);
+        let right = slot_to_pcm16(right);
+        let rate_hz = self.sample_rate_hz();
+        self.host_frames_total = self.host_frames_total.saturating_add(1);
+        if self.host_frames_queued >= MAX_HOST_FRAMES {
+            // Bound an unconsumed host queue without an O(n) drain per frame.
+            self.host_segments.clear();
+            self.host_frames_queued = 0;
+        }
+        if let Some(last) = self
+            .host_segments
+            .last_mut()
+            .filter(|segment| segment.rate_hz == rate_hz)
+        {
+            last.pcm.push(left);
+            last.pcm.push(right);
+        } else {
+            self.host_segments.push(HostAudio {
+                rate_hz,
+                pcm: vec![left, right],
+            });
+        }
+        self.host_frames_queued = self.host_frames_queued.saturating_add(1);
+    }
+
+    #[cfg(test)]
     pub fn tick(&mut self, instructions: u32) {
         if self.transfer & TX_ENABLE == 0 {
             return;
         }
-        self.elapsed += u64::from(instructions);
-        let frames = self.elapsed / INSTRUCTIONS_PER_FRAME;
-        self.elapsed %= INSTRUCTIONS_PER_FRAME;
+        self.legacy_elapsed += u64::from(instructions);
+        let frames = self.legacy_elapsed / 500;
+        self.legacy_elapsed %= 500;
         let available = self.fifo.len().div_ceil(2) as u64;
         for _ in 0..frames.min(available) {
             for _ in 0..2 {
-                let sample = match self.fifo.pop_front() {
-                    // Preserve the signed top bits of the firmware's 32-bit slot.
-                    Some(word) => (word as i32 >> 16) as i16,
-                    None => {
-                        self.irq_status |= TX_UNDERRUN;
-                        0
-                    }
-                };
-                self.pcm.push(sample);
+                match self.fifo.pop_front() {
+                    Some(word) => self.wire.push(word),
+                    None => self.irq_status |= TX_UNDERRUN,
+                }
             }
         }
         if frames > available {
@@ -166,185 +354,91 @@ impl Audio {
 
     /// Return interleaved stereo PCM16 captured before codec gain and mute.
     pub(super) fn suppress_done(&mut self) {
-        self.dac.suppress_done = true;
+        self.codec.suppress_done();
+    }
+
+    #[cfg(test)]
+    pub(super) fn enable_power_down_done(&mut self) {
+        self.codec.enable_power_down_done();
     }
 
     pub(super) fn suppressed(&self) -> u32 {
-        self.dac.suppressed
+        self.codec.suppressed()
     }
 
+    pub(super) fn set_unmute_readback_fault(&mut self, fault: bool) {
+        self.codec.set_unmute_readback_fault(fault);
+    }
+
+    pub(super) fn codec_events(&self) -> &[CodecEvent] {
+        self.codec.events()
+    }
+
+    pub(super) fn clear_codec_events(&mut self) {
+        self.codec.clear_events();
+    }
+
+    pub(super) fn codec_unmuted(&self) -> bool {
+        self.codec.output_admitted()
+    }
+
+    /// Wire capture converted to PCM16 for compatibility with earlier tests.
     pub fn drain(&mut self) -> Vec<i16> {
-        std::mem::take(&mut self.pcm)
+        self.wire
+            .drain(..)
+            // Preserve the signed top bits of the firmware's 32-bit slot.
+            .map(|word| (word as i32 >> 16) as i16)
+            .collect()
+    }
+
+    pub fn drain_wire(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.wire)
+    }
+
+    /// Codec-admitted host output, grouped by native source rate.
+    pub fn drain_host(&mut self) -> Vec<HostAudio> {
+        self.host_frames_queued = 0;
+        std::mem::take(&mut self.host_segments)
+    }
+
+    pub fn take_host_stream_ended(&mut self) -> bool {
+        std::mem::take(&mut self.host_stream_ended)
+    }
+
+    pub fn set_host_muted(&mut self, muted: bool) {
+        self.host_muted = muted;
+        if muted {
+            self.host_segments.clear();
+            self.host_frames_queued = 0;
+            self.host_stream_ended = false;
+        }
+    }
+
+    pub fn host_muted(&self) -> bool {
+        self.host_muted
+    }
+
+    pub(super) fn tx_running(&self) -> bool {
+        self.transfer & 7 == 1
+    }
+
+    pub(super) fn output_admitted(&self) -> bool {
+        self.admission_open()
+    }
+
+    pub(super) fn wire_total(&self) -> u64 {
+        self.wire_total
+    }
+
+    pub(super) fn wire_nonzero_total(&self) -> u64 {
+        self.wire_nonzero_total
     }
 }
 
-const DAC_ADDRESS: u8 = 0x33;
-const DAC_POWER: u32 = 0x020000;
-const IRQ1: u32 = 0x0f0000;
-
-#[derive(Clone, Copy, Default)]
-enum Phase {
-    #[default]
-    Idle,
-    Receive,
-    Ack {
-        accepted: bool,
-    },
-    Send {
-        byte: u8,
-    },
-    MasterAck,
-}
-
-#[derive(Default)]
-struct Dac {
-    phase: Phase,
-    sda_low: bool,
-    nbits: u8,
-    address_byte: bool,
-    reading: bool,
-    byte: u8,
-    payload_bytes: u8,
-    selector: u32,
-    register: u32,
-    values: BTreeMap<u32, u8>,
-    power_down_done: bool,
-    suppress_done: bool,
-    suppressed: u32,
-}
-
-impl Dac {
-    fn edge(&mut self, before: u32, after: u32, probe_only: bool) {
-        let sda_high = after & SDA != 0;
-        if before & after & SCL != 0 && (before ^ after) & SDA != 0 {
-            self.sda_low = false;
-            self.phase = if sda_high {
-                Phase::Idle
-            } else {
-                Phase::Receive
-            };
-            self.address_byte = true;
-            self.reading = false;
-            self.nbits = 0;
-            self.byte = 0;
-            self.payload_bytes = 0;
-            self.selector = 0;
-        } else if before & SCL == 0 && after & SCL != 0 {
-            self.rising(sda_high, probe_only || after & DAC_WAKE != 0);
-        } else if before & SCL != 0 && after & SCL == 0 {
-            self.falling(sda_high);
-        }
-    }
-
-    fn rising(&mut self, sda_high: bool, awake: bool) {
-        match self.phase {
-            Phase::Receive => {
-                self.nbits += 1;
-                self.byte = (self.byte << 1) | u8::from(sda_high);
-            }
-            Phase::Ack { accepted } => self.sda_low = accepted && awake,
-            Phase::Send { byte } => {
-                self.sda_low = byte & (0x80 >> self.nbits) == 0;
-                self.nbits += 1;
-            }
-            Phase::Idle | Phase::MasterAck => {}
-        }
-    }
-
-    fn falling(&mut self, sda_high: bool) {
-        self.sda_low = false;
-        match self.phase {
-            Phase::Receive if self.nbits == 8 => {
-                let accepted = if self.address_byte {
-                    self.reading = self.byte & 1 != 0;
-                    self.byte >> 1 == DAC_ADDRESS
-                } else {
-                    self.receive_payload(self.byte);
-                    true
-                };
-                self.nbits = 0;
-                self.byte = 0;
-                self.phase = Phase::Ack { accepted };
-            }
-            Phase::Ack { accepted } => {
-                self.phase = if !accepted {
-                    Phase::Idle
-                } else if self.reading {
-                    Phase::Send {
-                        byte: self.read_register(),
-                    }
-                } else {
-                    Phase::Receive
-                };
-                self.address_byte = false;
-            }
-            Phase::Send { .. } if self.nbits == 8 => self.phase = Phase::MasterAck,
-            Phase::MasterAck => {
-                self.phase = if sda_high {
-                    Phase::Idle
-                } else {
-                    self.nbits = 0;
-                    self.register = (self.register + 1) & 0xff_ffff;
-                    Phase::Send {
-                        byte: self.read_register(),
-                    }
-                };
-            }
-            _ => {}
-        }
-    }
-
-    fn receive_payload(&mut self, byte: u8) {
-        match self.payload_bytes {
-            0..=2 => self.selector = (self.selector << 8) | u32::from(byte),
-            3 => self.register = self.selector,
-            _ => {
-                if self.register == DAC_POWER && self.value(DAC_POWER) == 0xa6 && byte == 0xb6 {
-                    if self.suppress_done {
-                        self.suppressed = self.suppressed.saturating_add(1);
-                    } else {
-                        self.power_down_done = true;
-                    }
-                }
-                self.values.insert(self.register, byte);
-                self.register = (self.register + 1) & 0xff_ffff;
-            }
-        }
-        self.payload_bytes = self.payload_bytes.saturating_add(1);
-    }
-
-    fn value(&self, address: u32) -> u8 {
-        self.values.get(&address).copied().unwrap_or(match address {
-            0x010000 => 0x43,
-            0x010001 => 0x13,
-            0x010002 => 0x10,
-            0x010006 => 6,
-            0x01000d => 3,
-            DAC_POWER => 0xfe,
-            0x05000b => 14,
-            0x080000 => 0x30,
-            0x090001 | 0x090002 => 0x78,
-            0x090003 => 0xa8,
-            0x0b0000 => 0x1e,
-            0x0f0010 => 0xff,
-            0x0f0011 => 0xf8,
-            _ => 0,
-        })
-    }
-
-    fn read_register(&mut self) -> u8 {
-        if self.register == IRQ1 {
-            let xtal_ready = if self.value(DAC_POWER) & 8 == 0 {
-                0x10
-            } else {
-                0
-            };
-            let done = u8::from(std::mem::take(&mut self.power_down_done));
-            xtal_ready | done
-        } else {
-            self.value(self.register)
-        }
-    }
+fn slot_to_pcm16(word: u32) -> i16 {
+    // pack_pcm24 stores a signed 24-bit sample in bits 29:6, so the top
+    // 16 bits of that sample are the word shifted right by 14.
+    ((word as i32 >> 14).clamp(i32::from(i16::MIN), i32::from(i16::MAX))) as i16
 }
 
 #[cfg(test)]
@@ -412,6 +506,54 @@ mod tests {
         stop(audio);
     }
 
+    fn wake(audio: &mut Audio) {
+        audio.write(GPIO_DATA, POWER_HOLD | DAC_WAKE);
+        audio.write(GPIO_DIRECTION, POWER_HOLD | DAC_WAKE);
+    }
+
+    fn admit_codec(audio: &mut Audio) {
+        wake(audio);
+        write_register(audio, [2, 0, 0], 0xa6);
+        write_register(audio, [9, 0, 3], 0xac);
+        assert_eq!(read_register(audio, [9, 0, 3]), 0xac);
+        assert!(audio.codec_unmuted());
+    }
+
+    fn play_test_frame(audio: &mut Audio, left: i16, right: i16) {
+        let left = (i32::from(left) << 14) as u32;
+        let right = (i32::from(right) << 14) as u32;
+        audio.write(TRANSFER, 1);
+        audio.write(TX_DATA, left);
+        audio.write(TX_DATA, right);
+        audio.set_clock_ratio(1, 500);
+        audio.advance(1000);
+    }
+
+    #[test]
+    fn host_audio_tags_native_source_rates() {
+        for (num, den, rate) in [
+            (147u64, 80_000u64, 44_100u32),
+            (1, 500, 48_000),
+            (147, 40_000, 88_200),
+            (1, 250, 96_000),
+        ] {
+            let mut audio = Audio::default();
+            admit_codec(&mut audio);
+            audio.set_clock_ratio(num, den);
+            audio.write(TRANSFER, 1);
+            let left = (0x1234i32 << 14) as u32;
+            let right = (-0x2345i32 << 14) as u32;
+            audio.write(TX_DATA, left);
+            audio.write(TX_DATA, right);
+            let cycles = (2 * den).div_ceil(num);
+            audio.advance(cycles);
+            let host = audio.drain_host();
+            assert_eq!(host.len(), 1, "rate {rate}");
+            assert_eq!(host[0].rate_hz, rate);
+            assert_eq!(host[0].pcm, vec![0x1234, -0x2345]);
+        }
+    }
+
     #[test]
     fn dac_probe_and_registers_share_gpio_with_controls() {
         let mut audio = Audio::default();
@@ -446,6 +588,8 @@ mod tests {
 
     #[test]
     fn status_tracks_dac_power_sequence() {
+        // HW 1.0.0 external VCP_FILT mode does not raise PDN_DONE; firmware
+        // uses the timed shutdown path with Status 1 remaining 0x10.
         let mut audio = Audio::default();
         assert_eq!(read_register(&mut audio, [15, 0, 0]), 0);
         write_register(&mut audio, [2, 0, 0], 0xf6);
@@ -453,9 +597,17 @@ mod tests {
         write_register(&mut audio, [2, 0, 0], 0xa6);
         assert_eq!(read_register(&mut audio, [15, 0, 0]), 0x10);
         write_register(&mut audio, [2, 0, 0], 0xb6);
-        assert_eq!(read_register(&mut audio, [15, 0, 0]), 0x11);
+        assert_eq!(read_register(&mut audio, [15, 0, 0]), 0x10);
         assert_eq!(read_register(&mut audio, [15, 0, 0]), 0x10);
         assert_eq!(read_register(&mut audio, [15, 0, 1]), 0);
+
+        // The ideal confirmed-completion path can still be exercised.
+        let mut audio = Audio::default();
+        audio.enable_power_down_done();
+        write_register(&mut audio, [2, 0, 0], 0xa6);
+        write_register(&mut audio, [2, 0, 0], 0xb6);
+        assert_eq!(read_register(&mut audio, [15, 0, 0]), 0x11);
+        assert_eq!(read_register(&mut audio, [15, 0, 0]), 0x10);
     }
 
     #[test]
@@ -491,5 +643,119 @@ mod tests {
         assert_eq!(audio.read(CLEAR), Some(0));
         assert_eq!(audio.read(FIFO_LEVEL), Some(0));
         assert_eq!(audio.read(IRQ_STATUS), Some(0));
+    }
+
+    #[test]
+    fn host_audio_waits_for_verified_unmute_and_wire_stays_separate() {
+        let mut audio = Audio::default();
+        wake(&mut audio);
+        write_register(&mut audio, [2, 0, 0], 0xa6);
+        write_register(&mut audio, [9, 0, 3], 0xab);
+        // Digital-only or muted codec output is silent to the host while the
+        // wire capture still observes the serializer's words.
+        play_test_frame(&mut audio, 0x1234, -0x2345);
+        assert!(audio.drain_host().is_empty());
+        assert_eq!(audio.drain_wire().len(), 2);
+
+        write_register(&mut audio, [9, 0, 3], 0xac);
+        // Writing unmute alone is not enough; the readback must verify it.
+        assert!(!audio.codec_unmuted());
+        play_test_frame(&mut audio, 0x1234, -0x2345);
+        assert!(audio.drain_host().is_empty());
+        assert_eq!(read_register(&mut audio, [9, 0, 3]), 0xac);
+        assert!(audio.codec_unmuted());
+        assert_eq!(audio.drain_wire().len(), 2);
+        play_test_frame(&mut audio, 0x1234, -0x2345);
+        let host = audio.drain_host();
+        assert_eq!(host.len(), 1);
+        assert_eq!(host[0].rate_hz, 48_000);
+        assert_eq!(host[0].pcm, vec![0x1234, -0x2345]);
+        assert_eq!(audio.drain_wire().len(), 2);
+
+        // Mutings silence the host and mark the stream ended, but leave the
+        // wire capture observable.
+        write_register(&mut audio, [9, 0, 3], 0xab);
+        assert!(audio.take_host_stream_ended());
+        play_test_frame(&mut audio, 0x1234, -0x2345);
+        assert!(audio.drain_host().is_empty());
+        assert_eq!(audio.drain_wire().len(), 2);
+    }
+
+    #[test]
+    fn host_mute_and_codec_fault_gate_admitted_pcm() {
+        let mut audio = Audio::default();
+        admit_codec(&mut audio);
+        audio.set_host_muted(true);
+        play_test_frame(&mut audio, 0x1234, -0x2345);
+        assert!(audio.drain_host().is_empty());
+        assert_eq!(audio.drain_wire().len(), 2);
+        audio.set_host_muted(false);
+        play_test_frame(&mut audio, 0x1234, -0x2345);
+        assert_eq!(audio.drain_host()[0].pcm, vec![0x1234, -0x2345]);
+        assert_eq!(audio.drain_wire().len(), 2);
+
+        // Failed unmute readback rejects admission and emergency mute ends any
+        // previous stream.
+        write_register(&mut audio, [9, 0, 3], 0xab);
+        audio.take_host_stream_ended();
+        audio.set_unmute_readback_fault(true);
+        write_register(&mut audio, [9, 0, 3], 0xac);
+        assert_eq!(read_register(&mut audio, [9, 0, 3]), 0xad);
+        assert!(!audio.codec_unmuted());
+        play_test_frame(&mut audio, 0x1234, -0x2345);
+        assert!(audio.drain_host().is_empty());
+        assert_eq!(audio.drain_wire().len(), 2);
+
+        // WAKE falling resets the codec and closes admission.
+        audio.set_unmute_readback_fault(false);
+        write_register(&mut audio, [9, 0, 3], 0xac);
+        assert_eq!(read_register(&mut audio, [9, 0, 3]), 0xac);
+        assert!(audio.codec_unmuted());
+        audio.write(GPIO_DATA, POWER_HOLD);
+        assert!(!audio.codec_unmuted());
+        assert!(audio.take_host_stream_ended());
+        audio.write(GPIO_DATA, POWER_HOLD | DAC_WAKE);
+        assert_eq!(read_register(&mut audio, [9, 0, 3]), 0xa8);
+    }
+
+    #[test]
+    fn rail_low_blocks_admitted_host_output() {
+        let mut audio = Audio::default();
+        admit_codec(&mut audio);
+        audio.set_rail(false);
+        assert!(audio.take_host_stream_ended());
+        play_test_frame(&mut audio, 0x1234, -0x2345);
+        assert!(audio.drain_host().is_empty());
+        assert_eq!(audio.drain_wire().len(), 2);
+        audio.set_rail(true);
+        write_register(&mut audio, [9, 0, 3], 0xac);
+        assert_eq!(read_register(&mut audio, [9, 0, 3]), 0xac);
+        play_test_frame(&mut audio, 0x1234, -0x2345);
+        assert_eq!(audio.drain_host()[0].pcm, vec![0x1234, -0x2345]);
+    }
+
+    #[test]
+    fn codec_events_record_shutdown_timing_and_gate_boundaries() {
+        let mut audio = Audio::default();
+        admit_codec(&mut audio);
+        audio.clear_codec_events();
+        // Advance 150 ms then write mute, then 100 ms later power down.
+        audio.advance(150 * 48); // 150 ms at 48 MHz cycles? 150ms = 7.2M cycles.
+        audio.advance(150_000 * 48 - 150 * 48);
+        write_register(&mut audio, [9, 0, 3], 0xab);
+        let mute_at = audio.codec_events().last().unwrap().cycles;
+        assert!(mute_at >= 150_000 * 48);
+        audio.advance(100_000 * 48);
+        write_register(&mut audio, [8, 0, 0x46], 0x21);
+        write_register(&mut audio, [2, 0, 0], 0xb6);
+        let hp_down = *audio.codec_events().last().unwrap();
+        assert_eq!((hp_down.register, hp_down.value), (0x020000, 0xb6));
+        assert!(hp_down.cycles - mute_at >= 100_000 * 48);
+        audio.advance(100_000 * 48);
+        write_register(&mut audio, [2, 0, 0], 0xf6);
+        let asp_down = *audio.codec_events().last().unwrap();
+        assert_eq!((asp_down.register, asp_down.value), (0x020000, 0xf6));
+        assert!(asp_down.cycles - hp_down.cycles >= 100_000 * 48);
+        assert!(!audio.codec_unmuted());
     }
 }

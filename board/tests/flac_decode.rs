@@ -133,7 +133,7 @@ fn predictor_prefetch_preserves_pcm_and_crc_at_short_read_boundaries() {
 
 #[test]
 fn native_48k_output_copies_exact_frames_across_short_buffers() {
-    let encoded = include_bytes!("../hello/fixtures/pulse.flac");
+    let encoded = include_bytes!("fixtures/pulse.flac");
     let pcm = decode_fragmented(encoded, 509, 7).unwrap();
     assert_eq!(pcm.len(), 12_289);
     for (i, frame) in pcm.into_iter().enumerate() {
@@ -150,7 +150,7 @@ fn native_48k_output_copies_exact_frames_across_short_buffers() {
 
 #[test]
 fn cd_lpc_orders_preserve_resampled_pcm_with_fragmented_io() {
-    let encoded = include_bytes!("../hello/fixtures/cd_audio.flac");
+    let encoded = include_bytes!("fixtures/cd_audio.flac");
     // The fixture exercises LPC orders 5 through 8 with both independent
     // stereo and mid-side blocks. The checksum is from libFLAC PCM followed
     // by the reference 44.1-to-48 kHz interpolation.

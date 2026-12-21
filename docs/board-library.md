@@ -189,23 +189,9 @@ play 48 kHz stereo PCM16.
 
 ### Historical 96 KiB build and package
 
-This recipe records the retired standalone FLAC build. Use the [current player recipe](releases.md#reproduce-packaging-locally) for new builds. The historical recipe used the `thumbv7m-none-eabi` Rust target and the board Python environment
-with Unicorn and pyelftools installed.
+**Historical recipe, removed in v0.3.0.** The retired Python/Unicorn harness built the 96 KiB FLAC profile and replayed it with `menu96-flac`. The measurements below are retained as evidence; use the [current player recipe](releases.md#reproduce-packaging-locally) for new builds.
 
-```sh
-./scripts/live-size.sh --flac
-elf=target/live-flac-verify/thumbv7m-none-eabi/release/menu
-target/board-venv/bin/python -B board/image/nano.py pack "$elf" \
-    --profile menu96-flac -o target/menu96-flac.candidate
-target/board-venv/bin/python -B board/image/nano.py verify \
-    target/menu96-flac.candidate "$elf" --profile menu96-flac
-target/board-venv/bin/python -B board/hello/live_flac_verify.py "$elf" \
-    --cadence --cd --sd-us 1100
-```
-
-The script optimizes the board library for speed and the linked menu for
-size. It runs host decoder and SD tests, linked Thumb FAT/SD and I²S playback
-replay, and pinned loader replays when the reference files are present.
+The historical script optimized the board library for speed and the linked menu for size. It ran host decoder and SD tests, linked Thumb FAT/SD and I²S playback replay, and pinned loader replays when the reference files were present.
 The package has one 96 KiB RX segment and a final-page execution proof.
 The standard menu and menu64 deployment size limits still apply to those
 profiles. This candidate is for offline validation. On-device qualification

@@ -40,7 +40,7 @@ jobs:
         run: |
           set -euo pipefail
           commit="$(git rev-parse HEAD)"
-          python3 scripts/stage-release.py "$GITHUB_REF_NAME" "$commit"
+          cargo run --offline --locked --quiet -p echolab-xtask -- stage-release "$GITHUB_REF_NAME" "$commit"
           ./scripts/web-smoke.sh target/opendac-release
           ./scripts/nano-smoke.sh target/opendac-release --release "$GITHUB_REF_NAME"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
@@ -145,36 +145,37 @@ jobs:
             200|404) ;;
             *) echo "Cannot check the production firmware manifest (HTTP $status)." >&2; exit 1 ;;
           esac
-          python3 - "$status" <<'PY'
-          import json
-          import os
-          from pathlib import Path
-          import re
-          import sys
-
-          def version(tag):
-              return tuple(map(int, tag[1:].split(".")))
-
-          tag = os.environ["GITHUB_REF_NAME"]
-          temp = Path(os.environ["RUNNER_TEMP"])
-          tags = (temp / "opendac-release-tags").read_text().splitlines()
-          newer = [other for other in tags if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", other)
-                   and version(other) > version(tag)]
-          if sys.argv[1] == "200":
-              live = json.loads((temp / "opendac-live.json").read_bytes())
-              live_tag = live["version"]
-              if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", live_tag):
-                  sys.exit("Production firmware has an invalid version tag.")
-              if live_tag != tag and version(live_tag) >= version(tag):
-                  newer.append(live_tag)
-              if live_tag == tag and live["commit"] != os.environ["EXPECTED_COMMIT"]:
-                  sys.exit("Production already serves this tag from a different commit.")
-          if newer:
-              print(f"Skipping {tag}; superseded by {max(newer, key=version)}.")
-          else:
-              with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-                  print("deploy=true", file=output)
-          PY
+          tag="$GITHUB_REF_NAME"
+          temp="$RUNNER_TEMP"
+          version_gt() {
+            [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]
+          }
+          newer=()
+          while IFS= read -r other; do
+            if [[ "$other" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && version_gt "$other" "$tag"; then
+              newer+=("$other")
+            fi
+          done < "$temp/opendac-release-tags"
+          if [ "$status" = "200" ]; then
+            live_tag="$(jq -r .version "$temp/opendac-live.json")"
+            if [[ ! "$live_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo 'Production firmware has an invalid version tag.' >&2
+              exit 1
+            fi
+            if version_gt "$live_tag" "$tag"; then
+              newer+=("$live_tag")
+            fi
+            if [ "$live_tag" = "$tag" ] && [ "$(jq -r .commit "$temp/opendac-live.json")" != "$EXPECTED_COMMIT" ]; then
+              echo 'Production already serves this tag from a different commit.' >&2
+              exit 1
+            fi
+          fi
+          if [ "${#newer[@]}" -gt 0 ]; then
+            latest="$(printf '%s\n' "${newer[@]}" | sort -V | tail -n 1)"
+            echo "Skipping $tag; superseded by $latest."
+          else
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         if: steps.order.outputs.deploy == 'true'
         with:

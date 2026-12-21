@@ -1,21 +1,30 @@
 //! Host playback of the virtual Nano's interleaved stereo PCM.
 
+use std::collections::VecDeque;
+
 const RATE: u32 = echolab::SAMPLE_RATE;
 const MAX_FRAMES: usize = RATE as usize / 10;
 const ATTENUATION: i16 = 4;
+const SUPPORTED_RATES: [u32; 4] = [44_100, 48_000, 88_200, 96_000];
 
 #[derive(Default)]
 pub struct NanoSound {
     output: Option<backend::Output>,
+    resampler: Resampler,
 }
 
 impl NanoSound {
+    /// Queue stereo PCM already at the fixed 48 kHz host sink rate.
+    #[allow(dead_code)]
     pub fn push(&mut self, pcm: Vec<i16>) -> Result<(), String> {
+        self.push_at(RATE, pcm)
+    }
+
+    /// Queue stereo PCM at a native Nano playback rate, resampling once to 48 kHz.
+    pub fn push_at(&mut self, rate_hz: u32, pcm: Vec<i16>) -> Result<(), String> {
+        let pcm = self.resample_at(rate_hz, &pcm)?;
         if pcm.is_empty() {
             return Ok(());
-        }
-        if !pcm.len().is_multiple_of(2) {
-            return Err("Nano audio needs complete stereo frames".into());
         }
 
         if let Some(output) = &mut self.output {
@@ -28,7 +37,108 @@ impl NanoSound {
 
     pub fn stop(&mut self) {
         self.output = None;
+        self.resampler.reset();
     }
+
+    fn resample_at(&mut self, rate_hz: u32, pcm: &[i16]) -> Result<Vec<i16>, String> {
+        if !SUPPORTED_RATES.contains(&rate_hz) {
+            return Err(format!("Unsupported Nano audio rate: {rate_hz} Hz"));
+        }
+        if pcm.is_empty() {
+            return Ok(Vec::new());
+        }
+        if !pcm.len().is_multiple_of(2) {
+            return Err("Nano audio needs complete stereo frames".into());
+        }
+        Ok(self.resampler.push(rate_hz, pcm))
+    }
+}
+
+/// Streaming stereo resampler with a shared fractional phase across pushes.
+struct Resampler {
+    source_rate: Option<u32>,
+    position: u64,
+    received: u64,
+    pending: VecDeque<[i16; 2]>,
+}
+
+impl Default for Resampler {
+    fn default() -> Self {
+        Self {
+            source_rate: None,
+            position: 0,
+            received: 0,
+            pending: VecDeque::with_capacity(2),
+        }
+    }
+}
+
+impl Resampler {
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    fn push(&mut self, rate_hz: u32, pcm: &[i16]) -> Vec<i16> {
+        debug_assert!(SUPPORTED_RATES.contains(&rate_hz));
+        if self.source_rate != Some(rate_hz) {
+            self.reset();
+            self.source_rate = Some(rate_hz);
+        }
+
+        let mut output = VecDeque::with_capacity(MAX_FRAMES);
+        for frame in pcm.chunks_exact(2) {
+            self.received += 1;
+            self.pending.push_back([frame[0], frame[1]]);
+            while let Some(sample) = self.next(rate_hz) {
+                if output.len() == MAX_FRAMES {
+                    output.pop_front();
+                }
+                output.push_back(sample);
+            }
+            debug_assert!(self.pending.len() <= 2);
+        }
+
+        let mut pcm = Vec::with_capacity(output.len() * 2);
+        for [left, right] in output {
+            pcm.push(left);
+            pcm.push(right);
+        }
+        pcm
+    }
+
+    fn next(&mut self, rate_hz: u32) -> Option<[i16; 2]> {
+        let index = self.position / u64::from(RATE);
+        while !self.pending.is_empty() && self.received - (self.pending.len() as u64) < index {
+            self.pending.pop_front();
+        }
+        let current = *self.pending.front()?;
+        let phase = self.position % u64::from(RATE);
+        let frame = if phase == 0 {
+            current
+        } else {
+            let next = *self.pending.get(1)?;
+            let phase = phase as u32;
+            [
+                interpolate(current[0], next[0], phase),
+                interpolate(current[1], next[1], phase),
+            ]
+        };
+        self.position += u64::from(rate_hz);
+        Some(frame)
+    }
+}
+
+fn interpolate(current: i16, next: i16, phase: u32) -> i16 {
+    let current = i64::from(current);
+    let delta = i64::from(next) - current;
+    let numerator = delta * i64::from(phase);
+    let denominator = i64::from(RATE);
+    let offset = if numerator >= 0 {
+        (numerator + denominator / 2) / denominator
+    } else {
+        (numerator - denominator / 2) / denominator
+    };
+    (current + offset).clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
@@ -352,11 +462,156 @@ mod backend {
 }
 
 #[cfg(test)]
-#[test]
-fn empty_and_incomplete_input_leave_output_closed() {
-    let mut sound = NanoSound::default();
-    assert!(sound.push(Vec::new()).is_ok());
-    assert!(sound.push(vec![1]).is_err());
-    sound.stop();
-    assert!(sound.output.is_none());
+mod tests {
+    use super::*;
+
+    fn frames(count: usize, mut sample: impl FnMut(usize) -> [i16; 2]) -> Vec<i16> {
+        let mut pcm = Vec::with_capacity(count * 2);
+        for index in 0..count {
+            let [left, right] = sample(index);
+            pcm.push(left);
+            pcm.push(right);
+        }
+        pcm
+    }
+
+    fn resample(sound: &mut NanoSound, rate_hz: u32, pcm: &[i16]) -> Vec<[i16; 2]> {
+        let output = sound.resample_at(rate_hz, pcm).unwrap();
+        assert!(output.len().is_multiple_of(2));
+        output
+            .chunks_exact(2)
+            .map(|frame| [frame[0], frame[1]])
+            .collect()
+    }
+
+    #[test]
+    fn forty_eight_khz_passes_stereo_frames_through() {
+        let source = frames(8, |index| {
+            let sample = index as i16;
+            [sample * 3 - 7, -sample * 5]
+        });
+        let expected: Vec<_> = source
+            .chunks_exact(2)
+            .map(|frame| [frame[0], frame[1]])
+            .collect();
+        let mut sound = NanoSound::default();
+        let first = resample(&mut sound, 48_000, &source[..6]);
+        let second = resample(&mut sound, 48_000, &source[6..]);
+        assert_eq!(first.as_slice(), &expected[..3]);
+        assert_eq!(second.as_slice(), &expected[3..]);
+    }
+
+    #[test]
+    fn ninety_six_khz_decimates_exactly_by_two() {
+        let source = frames(4_800, |index| {
+            let angle = std::f64::consts::TAU * index as f64 / 96.0;
+            [
+                (angle.sin() * 16_000.0).round() as i16,
+                (angle.cos() * 16_000.0).round() as i16,
+            ]
+        });
+        let expected: Vec<_> = source
+            .chunks_exact(2)
+            .step_by(2)
+            .map(|frame| [frame[0], frame[1]])
+            .collect();
+        let mut sound = NanoSound::default();
+        let output = resample(&mut sound, 96_000, &source);
+        assert_eq!(output, expected);
+        assert_eq!(output.len(), 2_400);
+        // The 1 kHz tone keeps its 1 kHz pitch: 96 samples per cycle at 96 kHz
+        // become 48 samples per cycle at 48 kHz.
+        for (later, earlier) in output[48..].iter().zip(&output) {
+            assert!(later[0].abs_diff(earlier[0]) <= 1);
+            assert!(later[1].abs_diff(earlier[1]) <= 1);
+        }
+    }
+
+    #[test]
+    fn forty_four_one_khz_resamples_continuously_across_pushes() {
+        let source = frames(4_410, |index| [index as i16, -(index as i16) / 2]);
+        let mut whole = NanoSound::default();
+        let expected = resample(&mut whole, 44_100, &source);
+        assert!(
+            (expected.len() as isize - 4_800).abs() <= 2,
+            "expected about 4800 frames, got {}",
+            expected.len()
+        );
+        assert_eq!(expected.first(), Some(&[0, 0]));
+        for pair in expected.windows(2) {
+            assert!(pair[0][0] <= pair[1][0], "non-monotonic output");
+            assert!(pair[1][0] - pair[0][0] <= 1, "discontinuous output");
+        }
+
+        let mut split = NanoSound::default();
+        let mut actual = Vec::new();
+        for chunk in source.chunks(2 * 997) {
+            actual.extend(resample(&mut split, 44_100, chunk));
+        }
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn eighty_eight_two_khz_resamples_to_48khz() {
+        let source = frames(8_820, |index| [index as i16, 10_000]);
+        let mut sound = NanoSound::default();
+        let output = resample(&mut sound, 88_200, &source);
+        assert_eq!(output.len(), 4_800);
+        assert_eq!(output[0], [0, 10_000]);
+        assert_eq!(output[1], [2, 10_000]);
+        assert_eq!(output.last().map(|frame| frame[0]), Some(8_818));
+        assert!(output.windows(2).all(|pair| pair[0][0] <= pair[1][0]));
+    }
+
+    #[test]
+    fn empty_and_incomplete_input_leave_output_closed() {
+        let mut sound = NanoSound::default();
+        assert!(sound.push(Vec::new()).is_ok());
+        assert!(sound.push_at(44_100, Vec::new()).is_ok());
+        assert!(sound.push(vec![1]).is_err());
+        assert!(sound.push_at(44_100, vec![1, 2, 3]).is_err());
+        assert!(sound.push_at(22_050, vec![1, 2]).is_err());
+        assert!(sound.push_at(32_000, vec![1, 2]).is_err());
+        assert!(sound.push_at(22_050, Vec::new()).is_err());
+        assert!(sound.output.is_none());
+        assert!(sound.resampler.source_rate.is_none());
+        assert_eq!(sound.resampler.position, 0);
+        assert!(sound.resampler.pending.is_empty());
+        sound.stop();
+        assert!(sound.output.is_none());
+    }
+
+    #[test]
+    fn stop_resets_state_for_a_clean_restart() {
+        let mut sound = NanoSound::default();
+        let before = resample(&mut sound, 96_000, &[9, 9]);
+        assert_eq!(before, vec![[9, 9]]);
+        sound.stop();
+        assert!(sound.output.is_none());
+        assert!(sound.resampler.source_rate.is_none());
+        assert_eq!(sound.resampler.position, 0);
+        assert_eq!(sound.resampler.received, 0);
+        assert!(sound.resampler.pending.is_empty());
+
+        // A clean start takes source frames 0 and 2, not indices offset by the
+        // pre-stop stream.
+        let restarted = resample(&mut sound, 96_000, &[10, 20, 30, 40, 50, 60, 70, 80]);
+        assert_eq!(restarted, vec![[10, 20], [50, 60]]);
+    }
+
+    #[test]
+    fn resampler_bounds_pending_and_output() {
+        let source = frames(MAX_FRAMES * 3, |index| {
+            let sample = index as i16;
+            [sample, -sample]
+        });
+        let mut sound = NanoSound::default();
+        let output = resample(&mut sound, 48_000, &source);
+        assert_eq!(output.len(), MAX_FRAMES);
+        for (offset, frame) in output.iter().enumerate() {
+            let sample = (MAX_FRAMES * 2 + offset) as i16;
+            assert_eq!(*frame, [sample, -sample]);
+        }
+        assert!(sound.resampler.pending.len() <= 2);
+    }
 }
