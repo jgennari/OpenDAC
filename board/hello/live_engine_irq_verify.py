@@ -747,12 +747,12 @@ def wait_playback(board, condition, description):
     try:
         board.wait(lambda: condition() or not board.running, description,
                    steps=8192, instructions=4096)
+        check(board.running and condition() and not board.ever_underrun, description)
     except ValueError as error:
         codec = board.codec
         raise ValueError(f"{error}, phase={board.phase}, arms={len(board.arms)}, "
                          f"MUTE={codec.registers[MUTE]:#x}, gain transitions={codec.gains}, "
                          f"unmute verified={codec.unmute_verified}, last writes={codec.events[-8:]}") from error
-    check(board.running and condition() and not board.ever_underrun, description)
 
 
 def verify_wire_pcm(board, path, frames, *, paused=False):
@@ -1212,8 +1212,11 @@ def main():
         if args.bench_gain and not (args.fault or args.restart or args.volume_lifecycle
                                     or args.here or args.stop_fifo_low):
             frames = 147_457
-        elif args.volume_lifecycle or (args.restart and standard):
-            # Leave time for a complete ramp at four half-dB counts per 20 ms.
+        elif args.volume_lifecycle:
+            # Let both climbs to the limit and the resume ramp settle before EOF.
+            frames = 172_033 if standard else 98_305
+        elif args.restart and standard:
+            # Leave time to reach 0 dB at four half-dB counts per 20 ms.
             frames = 98_305
         elif args.fault in ("gain-readback", "gain-bus-nack"):
             frames = 32_769
