@@ -41,3 +41,10 @@ with the previous bundle's ELF, and checked that the truncated ELF and
 Virtual Nano ELF were rejected before receipt creation. The SD model applies
 the controller's clock/reset-unit soft reset so a canceled read cannot leave
 a pending FIFO in the model after guest retirement.
+
+Run `cargo test --offline --locked -p echolab-xtask replay::tests` to exercise
+receipt publication and reuse with synthetic files. The Unix tests cover
+input changes, failed or malformed verification records, artifact tampering,
+unsafe paths, and existing destinations. The libtest regression checks that
+a successful process exit with zero matching tests cannot pass a scenario.
+These tests require no private data, linked firmware, or simulator build.

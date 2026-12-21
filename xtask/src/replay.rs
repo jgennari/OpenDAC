@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, ExitStatus};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const PROFILE: &str = crate::nano::HARDWARE_PLAYER_PROFILE;
@@ -325,6 +325,19 @@ fn publish(receipt: &Path, content: &str) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", receipt.display()))
 }
 
+fn require_scenario_pass(
+    name: &str,
+    test: &str,
+    status: ExitStatus,
+    stdout: &str,
+) -> Result<(), String> {
+    let passed_line = format!("test {test} ... ok");
+    if !status.success() || !stdout.lines().any(|line| line == passed_line) {
+        return Err(format!("{name} did not pass ({status})"));
+    }
+    Ok(())
+}
+
 fn execute(
     elf: &Path,
     receipt: &Path,
@@ -381,13 +394,7 @@ fn execute(
             let stdout = String::from_utf8_lossy(&run.stdout);
             print!("{stdout}");
             eprint!("{}", String::from_utf8_lossy(&run.stderr));
-            if !run.status.success()
-                || !stdout
-                    .lines()
-                    .any(|line| line == format!("test {test} ... ok"))
-            {
-                return Err(format!("{name} did not pass ({})", run.status));
-            }
+            require_scenario_pass(name, test, run.status, &stdout)?;
             records.push_str(&format!(
                 "{name}\tpassed\t{}\n",
                 started.elapsed().as_secs()
@@ -461,4 +468,306 @@ pub fn cli(args: &[String]) -> i32 {
 fn usage() -> i32 {
     eprintln!("usage: verify-replay --elf PATH --receipt PATH [--reuse DIST] [--timings PATH]");
     2
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scenario_requires_a_matching_pass_even_when_libtest_exits_successfully() {
+        let executable = std::env::current_exe().unwrap();
+        let absent = "replay::tests::absent_replay_scenario";
+        // Libtest returns success even when the exact name matches nothing.
+        let run = Command::new(executable)
+            .args([
+                absent,
+                "--exact",
+                "--ignored",
+                "--format",
+                "pretty",
+                "--color",
+                "never",
+                "--nocapture",
+            ])
+            .output()
+            .unwrap();
+        assert!(run.status.success());
+        let stdout = String::from_utf8(run.stdout).unwrap();
+        assert!(stdout.contains("running 0 tests"), "{stdout}");
+        assert!(require_scenario_pass("synthetic", absent, run.status, &stdout).is_err());
+        assert!(
+            require_scenario_pass("synthetic", absent, run.status, "test other ... ok\n").is_err()
+        );
+        require_scenario_pass(
+            "synthetic",
+            absent,
+            run.status,
+            &format!("test {absent} ... ok\n"),
+        )
+        .unwrap();
+    }
+
+    #[cfg(unix)]
+    mod unix {
+        use super::*;
+        use crate::json::Node::{self, Array, Str, UInt};
+        use crate::util::unique_temp_dir;
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        struct Bundle {
+            root: PathBuf,
+            dist: PathBuf,
+            elf: PathBuf,
+            source: PathBuf,
+            tests: BTreeMap<String, PathBuf>,
+            captured: String,
+        }
+
+        impl Bundle {
+            fn new() -> Self {
+                let root = unique_temp_dir(&std::env::temp_dir(), "replay-receipt-").unwrap();
+                let dist = root.join("dist");
+                let elf = root.join("synthetic.elf");
+                let source = root.join("synthetic.rs");
+                let test = root.join("test-binary");
+                let mut bundle = Self {
+                    root,
+                    dist,
+                    elf,
+                    source,
+                    tests: BTreeMap::from([
+                        ("audible".into(), test.clone()),
+                        ("dual_core".into(), test),
+                    ]),
+                    captured: String::new(),
+                };
+                fs::create_dir_all(bundle.dist.join("firmware")).unwrap();
+                fs::write(&bundle.elf, b"synthetic ELF bytes").unwrap();
+                fs::write(&bundle.source, b"synthetic source bytes").unwrap();
+                fs::write(&bundle.tests["audible"], b"synthetic executable bytes").unwrap();
+                bundle.captured = bundle.capture();
+                fs::copy(&bundle.elf, bundle.dist.join(ELF)).unwrap();
+                publish(&bundle.dist.join(RECEIPT), &bundle.captured).unwrap();
+                bundle.write_manifest("passed", &passing_checks());
+                bundle
+            }
+
+            fn capture(&self) -> String {
+                let inputs =
+                    BTreeMap::from([("synthetic.rs".into(), digest(&self.source).unwrap())]);
+                identity(&self.elf, &self.tests, inputs).unwrap()
+            }
+
+            fn write_manifest(&self, status: &str, checks: &[(&str, &str)]) {
+                let manifest = Node::object([
+                    ("schema", UInt(1)),
+                    (
+                        "verification",
+                        Node::object([
+                            ("status", Str(status.into())),
+                            (
+                                "checks",
+                                Array(
+                                    checks
+                                        .iter()
+                                        .map(|(name, status)| {
+                                            Node::object([
+                                                ("name", Str((*name).into())),
+                                                ("status", Str((*status).into())),
+                                            ])
+                                        })
+                                        .collect(),
+                                ),
+                            ),
+                        ]),
+                    ),
+                    (
+                        "artifacts",
+                        Array(
+                            [ELF, RECEIPT]
+                                .iter()
+                                .map(|path| {
+                                    Node::object([
+                                        ("path", Str((*path).into())),
+                                        ("sha256", Str(digest(&self.dist.join(path)).unwrap())),
+                                    ])
+                                })
+                                .collect(),
+                        ),
+                    ),
+                ]);
+                fs::write(
+                    self.dist.join("manifest.json"),
+                    json::pretty(&manifest, 2).unwrap(),
+                )
+                .unwrap();
+            }
+
+            fn assert_rejected(&self, captured: &str, expected: &str) {
+                let err = reuse(&self.dist, captured).unwrap_err();
+                assert!(err.contains(expected), "{err}");
+            }
+        }
+
+        impl Drop for Bundle {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.root);
+            }
+        }
+
+        fn passing_checks() -> Vec<(&'static str, &'static str)> {
+            SCENARIOS
+                .iter()
+                .map(|(name, _, _)| (*name, "passed"))
+                .collect()
+        }
+
+        #[test]
+        fn reuses_a_matching_published_receipt() {
+            let bundle = Bundle::new();
+            reuse(&bundle.dist, &bundle.capture()).unwrap();
+        }
+
+        #[test]
+        fn rejects_changed_sources_executables_and_candidate_elf() {
+            let bundle = Bundle::new();
+            for path in [&bundle.source, &bundle.tests["audible"], &bundle.elf] {
+                let original = fs::read(path).unwrap();
+                fs::write(path, b"changed bytes").unwrap();
+                bundle.assert_rejected(&bundle.capture(), "hardware replay identity changed");
+                fs::write(path, original).unwrap();
+                reuse(&bundle.dist, &bundle.capture()).unwrap();
+            }
+        }
+
+        #[test]
+        fn requires_one_passing_entry_for_each_scenario() {
+            let bundle = Bundle::new();
+            let mut checks = passing_checks();
+            bundle.write_manifest("failed", &checks);
+            bundle.assert_rejected(&bundle.captured, "lacks successful verification");
+
+            for (index, (name, _, _)) in SCENARIOS.iter().enumerate() {
+                checks = passing_checks();
+                checks.push((*name, "passed"));
+                bundle.write_manifest("passed", &checks);
+                let expected = format!("invalid manifest checks entry for {name}");
+                bundle.assert_rejected(&bundle.captured, &expected);
+
+                checks.pop();
+                checks[index].1 = "failed";
+                bundle.write_manifest("passed", &checks);
+                bundle.assert_rejected(&bundle.captured, &expected);
+
+                checks.remove(index);
+                bundle.write_manifest("passed", &checks);
+                bundle.assert_rejected(&bundle.captured, &expected);
+            }
+        }
+
+        #[test]
+        fn rejects_tampered_artifacts_even_with_updated_manifest_hashes() {
+            let bundle = Bundle::new();
+            for path in [RECEIPT, ELF] {
+                let artifact = bundle.dist.join(path);
+                let original = fs::read(&artifact).unwrap();
+                let mut changed = original.clone();
+                changed.push(b' ');
+                fs::write(&artifact, changed).unwrap();
+                bundle.assert_rejected(
+                    &bundle.captured,
+                    &format!("invalid manifest artifacts entry for {path}"),
+                );
+
+                bundle.write_manifest("passed", &passing_checks());
+                bundle.assert_rejected(&bundle.captured, "hardware replay identity changed");
+                fs::write(&artifact, original).unwrap();
+                bundle.write_manifest("passed", &passing_checks());
+                reuse(&bundle.dist, &bundle.captured).unwrap();
+            }
+        }
+
+        #[test]
+        fn rejects_writable_or_symlinked_bundle_paths() {
+            let bundle = Bundle::new();
+            let manifest = bundle.dist.join("manifest.json");
+            for path in [
+                bundle.root.clone(),
+                bundle.dist.clone(),
+                bundle.dist.join("firmware"),
+                manifest,
+                bundle.dist.join(RECEIPT),
+                bundle.dist.join(ELF),
+            ] {
+                let permissions = fs::metadata(&path).unwrap().permissions();
+                for writable in [0o020, 0o002] {
+                    fs::set_permissions(
+                        &path,
+                        fs::Permissions::from_mode(permissions.mode() | writable),
+                    )
+                    .unwrap();
+                    bundle.assert_rejected(&bundle.captured, "untrusted local build path");
+                    fs::set_permissions(&path, permissions.clone()).unwrap();
+                }
+
+                let moved = path.with_extension("replay-test-moved");
+                fs::rename(&path, &moved).unwrap();
+                symlink(&moved, &path).unwrap();
+                let result = reuse(&bundle.dist, &bundle.captured);
+                fs::remove_file(&path).unwrap();
+                fs::rename(&moved, &path).unwrap();
+                let err = result.unwrap_err();
+                assert!(err.contains("untrusted local build path"), "{err}");
+                reuse(&bundle.dist, &bundle.captured).unwrap();
+            }
+        }
+
+        #[test]
+        fn publishes_privately_and_never_clobbers_an_existing_destination() {
+            let bundle = Bundle::new();
+            let output = bundle.root.join("output.json");
+            publish(&output, &bundle.captured).unwrap();
+            assert_eq!(record(&output).unwrap(), bundle.captured);
+            assert_eq!(
+                fs::metadata(&output).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            assert!(publish(&output, "replacement").is_err());
+            assert_eq!(record(&output).unwrap(), bundle.captured);
+
+            let missing = bundle.root.join("missing.json");
+            let link = bundle.root.join("link.json");
+            symlink(&missing, &link).unwrap();
+            assert!(publish(&link, "replacement").is_err());
+            assert_eq!(fs::read_link(&link).unwrap(), missing);
+            assert!(!missing.exists());
+
+            let firmware = bundle.dist.join("firmware");
+            let permissions = fs::metadata(&firmware).unwrap().permissions();
+            fs::set_permissions(&firmware, fs::Permissions::from_mode(0o770)).unwrap();
+            let unsafe_output = firmware.join("output.json");
+            let result = publish(&unsafe_output, &bundle.captured);
+            fs::set_permissions(&firmware, permissions).unwrap();
+            assert!(result.unwrap_err().contains("untrusted local build path"));
+            assert!(!unsafe_output.exists());
+
+            let mut entries: Vec<_> = fs::read_dir(&bundle.root)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            entries.sort();
+            assert_eq!(
+                entries,
+                [
+                    "dist",
+                    "link.json",
+                    "output.json",
+                    "synthetic.elf",
+                    "synthetic.rs",
+                    "test-binary"
+                ]
+            );
+        }
+    }
 }
