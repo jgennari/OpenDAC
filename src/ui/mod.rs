@@ -760,10 +760,10 @@ impl Ui {
 
         let scroll = !self.asleep && (self.music_now_playing() || self.music_list_visible());
         self.volume_ms = self.volume_ms.saturating_sub(elapsed_ms);
-        if let Some(browser) = &mut self.music.standalone {
-            if scroll {
-                browser.scroll_ms = browser.scroll_ms.wrapping_add(elapsed_ms);
-            }
+        if let Some(browser) = &mut self.music.standalone
+            && scroll
+        {
+            browser.scroll_ms = browser.scroll_ms.wrapping_add(elapsed_ms);
         }
         self.feedback_ms = self.feedback_ms.saturating_sub(elapsed_ms);
         if self.feedback_ms == 0 || self.asleep {
