@@ -13,6 +13,7 @@ pub const ASSETS: &[&str] = &[
     "index.html",
     "style.css",
     "app.js",
+    "nano-worker.js",
     "THIRD_PARTY_NOTICES.txt",
     "LIBERATION-FONTS-LICENSE.txt",
     "pkg/echolab_sim.js",

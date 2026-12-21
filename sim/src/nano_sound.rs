@@ -3,14 +3,18 @@
 use std::collections::VecDeque;
 
 const RATE: u32 = echolab::SAMPLE_RATE;
-const MAX_FRAMES: usize = RATE as usize / 10;
-const ATTENUATION: i16 = 4;
+// Both backends keep scheduler jitter below the buffer limit while leaving
+// room for the last guest quantum and resampler tail.
+const MAX_FRAMES: usize = RATE as usize / 4;
+const PREFILL_FRAMES: usize = RATE as usize * 150 / 1000;
 const SUPPORTED_RATES: [u32; 4] = [44_100, 48_000, 88_200, 96_000];
 
 #[derive(Default)]
 pub struct NanoSound {
     output: Option<backend::Output>,
     resampler: Resampler,
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    callback: Option<TestCallback>,
 }
 
 impl NanoSound {
@@ -22,36 +26,93 @@ impl NanoSound {
 
     /// Queue stereo PCM at a native Nano playback rate, resampling once to 48 kHz.
     pub fn push_at(&mut self, rate_hz: u32, pcm: Vec<i16>) -> Result<(), String> {
-        let pcm = self.resample_at(rate_hz, &pcm)?;
+        validate_pcm(rate_hz, &pcm)?;
         if pcm.is_empty() {
             return Ok(());
         }
-
-        if let Some(output) = &mut self.output {
-            output.push(&pcm)
-        } else {
-            self.output = Some(backend::Output::open(&pcm)?);
-            Ok(())
+        if self
+            .resampler
+            .source_rate
+            .is_some_and(|rate| rate != rate_hz)
+        {
+            self.finish()?;
         }
+        if rate_hz == RATE {
+            return self.enqueue(&pcm);
+        }
+        let pcm = self.resampler.push(rate_hz, &pcm);
+        self.enqueue(&pcm)
+    }
+
+    fn enqueue(&mut self, pcm: &[i16]) -> Result<(), String> {
+        if pcm.is_empty() {
+            return Ok(());
+        }
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        if let Some(callback) = &self.callback {
+            return callback.push(pcm);
+        }
+        if self.output.is_none() {
+            self.output = Some(backend::Output::open()?);
+        }
+        self.output.as_mut().unwrap().push(pcm)
+    }
+
+    pub fn queued(&self) -> usize {
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        if let Some(callback) = &self.callback {
+            return callback.queued();
+        }
+        self.output.as_ref().map_or(0, backend::Output::queued)
+    }
+
+    pub fn service(&mut self) -> Result<(), String> {
+        if let Some(output) = &mut self.output {
+            output.service()?;
+        }
+        Ok(())
+    }
+
+    pub fn finish(&mut self) -> Result<(), String> {
+        let tail = self.resampler.finish();
+        self.enqueue(&tail)?;
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        if let Some(callback) = &self.callback {
+            callback.finish();
+        }
+        if let Some(output) = &mut self.output {
+            output.finish()?;
+        }
+        Ok(())
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn prepare(&mut self) -> Result<(), String> {
+        if self.output.is_none() {
+            self.output = Some(backend::Output::open()?);
+        }
+        self.output.as_mut().unwrap().resume();
+        Ok(())
     }
 
     pub fn stop(&mut self) {
         self.output = None;
         self.resampler.reset();
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        if let Some(callback) = &self.callback {
+            callback.stop();
+        }
     }
+}
 
-    fn resample_at(&mut self, rate_hz: u32, pcm: &[i16]) -> Result<Vec<i16>, String> {
-        if !SUPPORTED_RATES.contains(&rate_hz) {
-            return Err(format!("Unsupported Nano audio rate: {rate_hz} Hz"));
-        }
-        if pcm.is_empty() {
-            return Ok(Vec::new());
-        }
-        if !pcm.len().is_multiple_of(2) {
-            return Err("Nano audio needs complete stereo frames".into());
-        }
-        Ok(self.resampler.push(rate_hz, pcm))
+fn validate_pcm(rate_hz: u32, pcm: &[i16]) -> Result<(), String> {
+    if !SUPPORTED_RATES.contains(&rate_hz) {
+        return Err(format!("Unsupported Nano audio rate: {rate_hz} Hz"));
     }
+    if !pcm.len().is_multiple_of(2) {
+        return Err("Nano audio needs complete stereo frames".into());
+    }
+    Ok(())
 }
 
 /// Streaming stereo resampler with a shared fractional phase across pushes.
@@ -85,25 +146,33 @@ impl Resampler {
             self.source_rate = Some(rate_hz);
         }
 
-        let mut output = VecDeque::with_capacity(MAX_FRAMES);
+        if rate_hz == RATE {
+            return pcm.to_vec();
+        }
+        let mut output =
+            Vec::with_capacity((pcm.len() / 2 * RATE as usize).div_ceil(rate_hz as usize) * 2);
         for frame in pcm.chunks_exact(2) {
             self.received += 1;
             self.pending.push_back([frame[0], frame[1]]);
             while let Some(sample) = self.next(rate_hz) {
-                if output.len() == MAX_FRAMES {
-                    output.pop_front();
-                }
-                output.push_back(sample);
+                output.extend_from_slice(&sample);
             }
             debug_assert!(self.pending.len() <= 2);
         }
 
-        let mut pcm = Vec::with_capacity(output.len() * 2);
-        for [left, right] in output {
-            pcm.push(left);
-            pcm.push(right);
+        output
+    }
+
+    fn finish(&mut self) -> Vec<i16> {
+        let mut tail = Vec::new();
+        if let Some(rate) = self.source_rate {
+            while self.position / u64::from(RATE) < self.received {
+                tail.extend(self.pending.back().copied().unwrap());
+                self.position += u64::from(rate);
+            }
         }
-        pcm
+        self.reset();
+        tail
     }
 
     fn next(&mut self, rate_hz: u32) -> Option<[i16; 2]> {
@@ -141,133 +210,232 @@ fn interpolate(current: i16, next: i16, phase: u32) -> i16 {
     (current + offset).clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-mod backend {
-    use super::{ATTENUATION, MAX_FRAMES, RATE};
-    use echolab_sim::DesktopSound;
-    use std::{
-        collections::VecDeque,
-        sync::{Arc, Mutex},
-    };
+#[cfg(not(target_arch = "wasm32"))]
+mod native_buffer {
+    use super::{MAX_FRAMES, PREFILL_FRAMES, RATE};
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::*};
 
-    const FRAMES: usize = RATE as usize / 100;
-    const PREFILL_BLOCKS: usize = 3;
+    pub const FRAMES: usize = RATE as usize / 100;
+    // Keep slot indexing coherent even when the frame cursors wrap.
+    const CAPACITY: usize = MAX_FRAMES.next_power_of_two();
 
-    struct Buffer {
-        frames: VecDeque<[i16; 2]>,
-        waiting: usize,
+    /// The worker publishes complete spans to one device callback.
+    pub struct Buffer {
+        frames: Box<[AtomicU32]>,
+        read: AtomicUsize,
+        written: AtomicUsize,
+        finished: AtomicBool,
     }
 
     impl Default for Buffer {
         fn default() -> Self {
             Self {
-                frames: VecDeque::with_capacity(MAX_FRAMES),
-                waiting: PREFILL_BLOCKS,
+                frames: (0..CAPACITY).map(|_| AtomicU32::new(0)).collect(),
+                read: AtomicUsize::new(0),
+                written: AtomicUsize::new(0),
+                finished: AtomicBool::new(false),
             }
         }
     }
 
     impl Buffer {
-        fn push(&mut self, pcm: &[i16]) {
-            // If either clock gets ahead, keep only the newest audio.
-            let pcm = &pcm[pcm.len().saturating_sub(2 * MAX_FRAMES)..];
-            let overflow = (self.frames.len() + pcm.len() / 2).saturating_sub(MAX_FRAMES);
-            self.frames.drain(..overflow);
-            self.frames.extend(
-                pcm.chunks_exact(2)
-                    .map(|pair| [pair[0] / ATTENUATION, pair[1] / ATTENUATION]),
-            );
+        // Only the producer calls push, queued and finish.
+        pub fn queued(&self) -> usize {
+            self.written
+                .load(Relaxed)
+                .wrapping_sub(self.read.load(Acquire))
         }
 
-        fn render(&mut self, block: &mut [[i16; 2]; FRAMES]) {
-            block.fill([0; 2]);
-            if self.frames.is_empty() {
-                self.waiting = PREFILL_BLOCKS;
-                return;
+        pub fn push(&self, pcm: &[i16]) -> Result<(), String> {
+            let count = pcm.len() / 2;
+            if self.queued() + count > MAX_FRAMES {
+                return Err("Nano audio queue overflow".into());
             }
-            // Refill after an underrun. Limit the wait so a short sound still plays
-            // when the guest produces no more PCM.
-            if self.frames.len() < PREFILL_BLOCKS * FRAMES && self.waiting > 0 {
-                self.waiting -= 1;
-                return;
+            let written = self.written.load(Relaxed);
+            for (index, pair) in pcm.chunks_exact(2).enumerate() {
+                let left = pair[0] as u16;
+                let right = pair[1] as u16;
+                let packed = u32::from(left) | (u32::from(right) << 16);
+                self.frames[written.wrapping_add(index) & (CAPACITY - 1)].store(packed, Relaxed);
             }
-            let count = self.frames.len().min(FRAMES);
-            for (dst, src) in block.iter_mut().zip(self.frames.drain(..count)) {
-                *dst = src;
-            }
-            self.waiting = if count < FRAMES { PREFILL_BLOCKS } else { 0 };
-        }
-    }
-
-    pub(super) struct Output {
-        sound: DesktopSound,
-        buffer: Arc<Mutex<Buffer>>,
-    }
-
-    impl Output {
-        pub(super) fn open(pcm: &[i16]) -> Result<Self, String> {
-            let mut buffer = Buffer::default();
-            buffer.push(pcm);
-            let buffer = Arc::new(Mutex::new(buffer));
-            let renderer = buffer.clone();
-            let sound = DesktopSound::open_pcm(move |block| {
-                // The audio callback never waits for the producer.
-                if let Ok(mut buffer) = renderer.try_lock() {
-                    buffer.render(block);
-                } else {
-                    block.fill([0; 2]);
-                }
-            })?;
-            Ok(Self { sound, buffer })
-        }
-
-        pub(super) fn push(&mut self, pcm: &[i16]) -> Result<(), String> {
-            self.sound.running()?;
-            self.buffer
-                .lock()
-                .map_err(|_| "Nano audio buffer failed")?
-                .push(pcm);
+            self.written.store(written.wrapping_add(count), Release);
+            self.finished.store(false, Release);
             Ok(())
+        }
+
+        pub fn finish(&self) {
+            self.finished.store(true, Release);
+        }
+
+        // Only the callback calls render and owns its prefill state.
+        pub fn render(&self, primed: &mut bool, block: &mut [[i16; 2]; FRAMES]) -> (usize, bool) {
+            block.fill([0; 2]);
+            let finished = self.finished.load(Acquire);
+            let read = self.read.load(Relaxed);
+            let queued = self.written.load(Acquire).wrapping_sub(read);
+            if !*primed && !finished && queued < PREFILL_FRAMES {
+                return (queued, false);
+            }
+            let count = queued.min(FRAMES);
+            for (index, frame) in block[..count].iter_mut().enumerate() {
+                let packed = self.frames[read.wrapping_add(index) & (CAPACITY - 1)].load(Relaxed);
+                *frame = [packed as i16, (packed >> 16) as i16];
+            }
+            self.read.store(read.wrapping_add(count), Release);
+            let underrun = *primed && !finished && count < FRAMES;
+            *primed = count == FRAMES;
+            (queued, underrun)
         }
     }
 
     #[cfg(test)]
     #[test]
     fn pcm_buffer_bounds_and_refills() {
-        let mut buffer = Buffer::default();
-        buffer.push(&[i16::MIN, i16::MAX]);
+        let buffer = Buffer::default();
+        let mut primed = false;
+        buffer.push(&[i16::MIN, i16::MAX]).unwrap();
         let mut block = [[0; 2]; FRAMES];
-        for _ in 0..PREFILL_BLOCKS {
-            buffer.render(&mut block);
-            assert_eq!(block, [[0; 2]; FRAMES]);
-        }
-        buffer.render(&mut block);
-        assert_eq!(block[0], [-8192, 8191]);
+        buffer.render(&mut primed, &mut block);
+        assert_eq!(block, [[0; 2]; FRAMES]);
+        buffer.finish();
+        buffer.render(&mut primed, &mut block);
+        assert_eq!(block[0], [i16::MIN, i16::MAX]);
         assert_eq!(block[1..], [[0; 2]; FRAMES - 1]);
 
-        buffer.push(&vec![32; MAX_FRAMES * 2]);
-        buffer.push(&vec![-64; (MAX_FRAMES + 1) * 2]);
-        assert_eq!(buffer.frames.len(), MAX_FRAMES);
-        buffer.render(&mut block);
-        assert_eq!(block, [[-16; 2]; FRAMES]);
-        buffer.push(&[16, 32].repeat(FRAMES + 1));
-        assert_eq!(buffer.frames.len(), MAX_FRAMES);
-        assert_eq!(buffer.frames.back(), Some(&[4, 8]));
+        buffer.push(&vec![32; MAX_FRAMES * 2]).unwrap();
+        assert!(buffer.push(&[-64; 2]).is_err());
+        assert_eq!(buffer.queued(), MAX_FRAMES);
+        buffer.render(&mut primed, &mut block);
+        assert_eq!(block, [[32; 2]; FRAMES]);
+        buffer.push(&[16, 32].repeat(FRAMES)).unwrap();
+        assert_eq!(buffer.queued(), MAX_FRAMES);
+        for _ in 0..MAX_FRAMES / FRAMES {
+            buffer.render(&mut primed, &mut block);
+        }
+        assert_eq!(block, [[16, 32]; FRAMES]);
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[derive(Default)]
+struct TestSink {
+    buffer: Option<native_buffer::Buffer>,
+    primed: bool,
+    underruns: usize,
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[derive(Clone, Default)]
+pub struct TestCallback(std::sync::Arc<std::sync::Mutex<TestSink>>);
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+impl TestCallback {
+    pub fn sound(self) -> NanoSound {
+        NanoSound {
+            callback: Some(self),
+            ..NanoSound::default()
+        }
+    }
+
+    fn push(&self, pcm: &[i16]) -> Result<(), String> {
+        self.0
+            .lock()
+            .unwrap()
+            .buffer
+            .get_or_insert_with(Default::default)
+            .push(pcm)
+    }
+
+    fn queued(&self) -> usize {
+        self.0
+            .lock()
+            .unwrap()
+            .buffer
+            .as_ref()
+            .map_or(0, native_buffer::Buffer::queued)
+    }
+
+    fn finish(&self) {
+        if let Some(buffer) = &self.0.lock().unwrap().buffer {
+            buffer.finish();
+        }
+    }
+
+    fn stop(&self) {
+        let mut sink = self.0.lock().unwrap();
+        sink.buffer = None;
+        sink.primed = false;
+    }
+
+    pub fn render(&self) -> ([[i16; 2]; native_buffer::FRAMES], usize, usize) {
+        let mut sink = self.0.lock().unwrap();
+        let TestSink {
+            buffer,
+            primed,
+            underruns,
+        } = &mut *sink;
+        let mut block = [[0; 2]; native_buffer::FRAMES];
+        let (queued, missed) = buffer
+            .as_ref()
+            .map_or((0, false), |buffer| buffer.render(primed, &mut block));
+        *underruns += usize::from(missed);
+        (block, queued, *underruns)
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+mod backend {
+    use super::native_buffer::Buffer;
+    use echolab_sim::DesktopSound;
+    use std::sync::Arc;
+
+    pub(super) struct Output {
+        sound: DesktopSound,
+        buffer: Arc<Buffer>,
+    }
+
+    impl Output {
+        pub(super) fn open() -> Result<Self, String> {
+            let buffer = Arc::new(Buffer::default());
+            let renderer = buffer.clone();
+            let mut primed = false;
+            let sound = DesktopSound::open_pcm(move |block| {
+                renderer.render(&mut primed, block);
+            })?;
+            Ok(Self { sound, buffer })
+        }
+
+        pub(super) fn queued(&self) -> usize {
+            self.buffer.queued()
+        }
+
+        pub(super) fn push(&mut self, pcm: &[i16]) -> Result<(), String> {
+            self.buffer.push(pcm)
+        }
+
+        pub(super) fn service(&mut self) -> Result<(), String> {
+            self.sound.running().map(|_| ())
+        }
+
+        pub(super) fn finish(&mut self) -> Result<(), String> {
+            self.buffer.finish();
+            Ok(())
+        }
     }
 }
 
 #[cfg(target_arch = "wasm32")]
 mod backend {
-    use super::{ATTENUATION, MAX_FRAMES, RATE};
+    use super::{MAX_FRAMES, PREFILL_FRAMES, RATE};
     use echolab_sim::DesktopSound;
-    use std::{cell::Cell, rc::Rc};
     use wasm_bindgen::{JsCast, JsValue, closure::Closure};
     use wasm_bindgen_futures::{JsFuture, spawn_local};
     use web_sys::{
         AudioContext, AudioContextState, AudioScheduledSourceNode, Event, GainNode, Window,
     };
 
-    const LEAD: f64 = 0.030;
+    const LEAD: f64 = 0.010;
+    const BATCH_FRAMES: usize = RATE as usize * 20 / 1000;
     const MAX_NODES: usize = 32;
     const GESTURES: [&str; 2] = ["click", "keydown"];
 
@@ -279,15 +447,11 @@ mod backend {
     impl Unlock {
         fn listen(context: &AudioContext) -> Result<Self, JsValue> {
             let context = context.clone();
-            let resuming = Rc::new(Cell::new(false));
             let unlock = Self {
                 window: web_sys::window().ok_or("Web Audio requires a browser window")?,
                 callback: Closure::new(move |event: Event| {
-                    if event.is_trusted()
-                        && context.state() == AudioContextState::Suspended
-                        && !resuming.get()
-                    {
-                        resume(&context, resuming.clone());
+                    if event.is_trusted() {
+                        resume(&context);
                     }
                 }),
             };
@@ -314,19 +478,21 @@ mod backend {
         }
     }
 
-    fn resume(context: &AudioContext, pending: Rc<Cell<bool>>) {
-        if let Ok(promise) = context.resume() {
-            pending.set(true);
-            // A browser can reject autoplay. A later trusted gesture can retry.
+    fn resume(context: &AudioContext) {
+        if context.state() == AudioContextState::Suspended
+            && let Ok(promise) = context.resume()
+        {
+            // A request before user activation can remain pending. A later
+            // trusted gesture must still call resume directly.
             spawn_local(async move {
                 let _ = JsFuture::from(promise).await;
-                pending.set(false);
             });
         }
     }
 
     struct Scheduled {
         source: AudioScheduledSourceNode,
+        start: f64,
         end: f64,
     }
 
@@ -335,43 +501,70 @@ mod backend {
         gain: GainNode,
         nodes: Vec<Scheduled>,
         next: f64,
+        pending: Vec<i16>,
+        finished: bool,
         _unlock: Unlock,
     }
 
     impl Output {
-        pub(super) fn open(pcm: &[i16]) -> Result<Self, String> {
-            Self::start(pcm).map_err(error_message)
+        pub(super) fn open() -> Result<Self, String> {
+            Self::start().map_err(error_message)
         }
 
-        fn start(pcm: &[i16]) -> Result<Self, JsValue> {
+        fn start() -> Result<Self, JsValue> {
             let context = DesktopSound::pcm_context()?;
             let unlock = Unlock::listen(&context)?;
             let gain = context.create_gain()?;
-            gain.gain().set_value(1.0 / f32::from(ATTENUATION));
+            // Host PCM already includes the guest codec’s volume.
             gain.connect_with_audio_node(&context.destination())?;
-            let mut output = Self {
+            Ok(Self {
                 context,
                 gain,
                 nodes: Vec::with_capacity(MAX_NODES),
                 next: 0.0,
+                pending: Vec::with_capacity(BATCH_FRAMES * 4),
+                finished: false,
                 _unlock: unlock,
-            };
-            if output.context.state() == AudioContextState::Suspended {
-                resume(&output.context, Rc::default());
-            }
-            output.schedule(pcm)?;
-            Ok(output)
+            })
+        }
+
+        pub(super) fn resume(&self) {
+            resume(&self.context);
+        }
+
+        pub(super) fn queued(&self) -> usize {
+            let now = self.context.current_time();
+            let start = self
+                .nodes
+                .iter()
+                .find(|node| node.end > now)
+                .map_or(now, |node| node.start.max(now));
+            let scheduled = (self.next - start).max(0.0);
+            (scheduled * f64::from(RATE)).round() as usize + self.pending.len() / 2
         }
 
         pub(super) fn push(&mut self, pcm: &[i16]) -> Result<(), String> {
-            self.schedule(pcm).map_err(error_message)
+            if self.queued() + pcm.len() / 2 > MAX_FRAMES {
+                return Err("Nano audio queue overflow".into());
+            }
+            self.finished = false;
+            self.pending.extend_from_slice(pcm);
+            self.service()
         }
 
-        fn schedule(&mut self, pcm: &[i16]) -> Result<(), JsValue> {
+        pub(super) fn finish(&mut self) -> Result<(), String> {
+            self.finished = true;
+            self.service()
+        }
+
+        pub(super) fn service(&mut self) -> Result<(), String> {
+            self.schedule().map_err(error_message)
+        }
+
+        fn schedule(&mut self) -> Result<(), JsValue> {
             if self.context.state() == AudioContextState::Closed {
                 return Err("Web Audio context closed".into());
             }
-            // While autoplay is blocked, skip PCM until the context can advance.
             if self.context.state() != AudioContextState::Running {
                 return Ok(());
             }
@@ -388,20 +581,29 @@ mod backend {
             if self.nodes.len() == MAX_NODES {
                 return Ok(());
             }
-            let when = if self.next <= now {
-                now + LEAD
-            } else {
-                self.next
-            };
-            let capacity = MAX_FRAMES.saturating_sub(((when - now) * f64::from(RATE)) as usize);
-            let frames = capacity.min(pcm.len() / 2);
+            let frames = self.pending.len() / 2;
             if frames == 0 {
                 return Ok(());
             }
-
+            let remaining = self.next - now;
+            if !self.finished {
+                // Start with enough contiguous PCM to tolerate a delayed UI
+                // or timer callback. Flush short batches near the playback
+                // cursor so batching itself cannot starve the queue.
+                let minimum = if remaining <= 0.0 {
+                    PREFILL_FRAMES
+                } else if remaining <= LEAD {
+                    1
+                } else {
+                    BATCH_FRAMES
+                };
+                if frames < minimum {
+                    return Ok(());
+                }
+            }
             let buffer = self.context.create_buffer(2, frames as u32, RATE as f32)?;
             let mut channel = Vec::with_capacity(frames);
-            let pcm = &pcm[pcm.len() - frames * 2..];
+            let pcm = &self.pending;
             for index in 0..2 {
                 channel.clear();
                 channel.extend(
@@ -413,13 +615,21 @@ mod backend {
             let source = self.context.create_buffer_source()?;
             source.set_buffer(Some(&buffer));
             source.connect_with_audio_node(&self.gain)?;
+            let now = self.context.current_time();
+            let when = if self.next <= now {
+                now + LEAD
+            } else {
+                self.next
+            };
             if let Err(error) = source.start_with_when(when) {
                 let _ = source.disconnect();
                 return Err(error);
             }
+            self.pending.clear();
             self.next = when + buffer.duration();
             self.nodes.push(Scheduled {
                 source: source.into(),
+                start: when,
                 end: self.next,
             });
             Ok(())
@@ -451,11 +661,23 @@ mod backend {
     pub(super) struct Output;
 
     impl Output {
-        pub(super) fn open(_: &[i16]) -> Result<Self, String> {
+        pub(super) fn open() -> Result<Self, String> {
             Err("Nano audio is unavailable on this target".into())
         }
 
         pub(super) fn push(&mut self, _: &[i16]) -> Result<(), String> {
+            Ok(())
+        }
+
+        pub(super) fn queued(&self) -> usize {
+            0
+        }
+
+        pub(super) fn service(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+
+        pub(super) fn finish(&mut self) -> Result<(), String> {
             Ok(())
         }
     }
@@ -476,7 +698,7 @@ mod tests {
     }
 
     fn resample(sound: &mut NanoSound, rate_hz: u32, pcm: &[i16]) -> Vec<[i16; 2]> {
-        let output = sound.resample_at(rate_hz, pcm).unwrap();
+        let output = sound.resampler.push(rate_hz, pcm);
         assert!(output.len().is_multiple_of(2));
         output
             .chunks_exact(2)
@@ -552,6 +774,18 @@ mod tests {
     }
 
     #[test]
+    fn eof_finishes_the_fractional_final_frame() {
+        let mut resampler = Resampler::default();
+        let input = frames(441, |index| [index as i16, -(index as i16)]);
+        let mut pcm = resampler.push(44_100, &input);
+        assert_eq!(pcm.len() / 2, 479);
+        pcm.extend(resampler.finish());
+        assert_eq!(pcm.len() / 2, 480);
+        assert_eq!(&pcm[958..], &[440, -440]);
+        assert!(resampler.finish().is_empty());
+    }
+
+    #[test]
     fn eighty_eight_two_khz_resamples_to_48khz() {
         let source = frames(8_820, |index| [index as i16, 10_000]);
         let mut sound = NanoSound::default();
@@ -600,17 +834,17 @@ mod tests {
     }
 
     #[test]
-    fn resampler_bounds_pending_and_output() {
+    fn resampler_keeps_large_pushes_without_dropping_frames() {
         let source = frames(MAX_FRAMES * 3, |index| {
             let sample = index as i16;
-            [sample, -sample]
+            [sample, sample.wrapping_neg()]
         });
         let mut sound = NanoSound::default();
         let output = resample(&mut sound, 48_000, &source);
-        assert_eq!(output.len(), MAX_FRAMES);
+        assert_eq!(output.len(), MAX_FRAMES * 3);
         for (offset, frame) in output.iter().enumerate() {
-            let sample = (MAX_FRAMES * 2 + offset) as i16;
-            assert_eq!(*frame, [sample, -sample]);
+            let sample = offset as i16;
+            assert_eq!(*frame, [sample, sample.wrapping_neg()]);
         }
         assert!(sound.resampler.pending.len() <= 2);
     }

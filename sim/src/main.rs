@@ -910,6 +910,10 @@ impl ApplicationHandler<AppEvent> for App {
 fn main() {
     use winit::platform::web::EventLoopExtWebSys;
 
+    // The Nano worker initializes these bindings without starting winit.
+    if web_sys::window().is_none() {
+        return;
+    }
     let event_loop = EventLoop::<AppEvent>::with_user_event()
         .build()
         .expect("browser event loop");

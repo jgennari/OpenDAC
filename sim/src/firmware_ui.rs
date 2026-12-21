@@ -8,7 +8,15 @@ use web_time::{Duration, Instant};
 use crate::nano_sound::NanoSound;
 
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
-const INSTRUCTIONS_PER_FRAME: u32 = 384_000;
+const QUANTUM: Duration = Duration::from_millis(4);
+// Nano::run budgets two 48 MHz board cycles per unit.
+const INSTRUCTIONS_PER_QUANTUM: u32 = 96_000;
+const BOARD_CYCLES_PER_MS: u64 = 48_000;
+// Allow codec setup and media open to proceed without wall-clock pacing until
+// the guest first admits PCM. Bound this even if Play does not start a track.
+const STARTUP_CYCLES: u64 = 2_000 * BOARD_CYCLES_PER_MS;
+const MAX_CATCH_UP: Duration = Duration::from_millis(32);
+const QUEUE_TARGET: usize = echolab::SAMPLE_RATE as usize * 180 / 1000;
 
 pub type Media = Vec<(String, Vec<u8>)>;
 
@@ -17,29 +25,370 @@ struct Image {
     bytes: Vec<u8>,
 }
 
-pub struct Running {
+trait AudioSink {
+    const QUEUE_TARGET: usize;
+
+    fn push_at(&mut self, rate: u32, pcm: Vec<i16>) -> Result<(), String>;
+    fn queued(&self) -> usize;
+    fn service(&mut self) -> Result<(), String>;
+    fn finish(&mut self) -> Result<(), String>;
+    fn stop(&mut self);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl AudioSink for NanoSound {
+    const QUEUE_TARGET: usize = QUEUE_TARGET;
+
+    fn push_at(&mut self, rate: u32, pcm: Vec<i16>) -> Result<(), String> {
+        self.push_at(rate, pcm)
+    }
+
+    fn queued(&self) -> usize {
+        self.queued()
+    }
+
+    fn service(&mut self) -> Result<(), String> {
+        self.service()
+    }
+
+    fn finish(&mut self) -> Result<(), String> {
+        self.finish()
+    }
+
+    fn stop(&mut self) {
+        self.stop();
+    }
+}
+
+struct Engine<S> {
     nano: Nano,
+    sound: S,
+    audio_enabled: bool,
+    next_quantum: Instant,
+    feeding: bool,
+    transition_until: Option<u64>,
+    transport_input: Option<(Event, u64)>,
+    halted: bool,
+}
+
+impl<S: AudioSink> Engine<S> {
+    fn new(mut nano: Nano, now: Instant, sound: S) -> Self {
+        nano.set_host_muted(true);
+        Self {
+            nano,
+            sound,
+            audio_enabled: false,
+            next_quantum: now,
+            feeding: false,
+            transition_until: None,
+            transport_input: None,
+            halted: false,
+        }
+    }
+
+    fn input(&mut self, event: Event) {
+        if event == Event::Play {
+            self.transition_until = if !self.feeding {
+                Some(self.nano.cycles() + STARTUP_CYCLES)
+            } else {
+                None
+            };
+            self.audio_enabled = true;
+            self.nano.set_host_muted(false);
+        }
+        // Back is a long-press at the GPIO boundary. Track the intent while
+        // the guest handles the gesture. Back outside Now Playing can browse
+        // without closing the codec.
+        if matches!(event, Event::Back | Event::Previous | Event::Next) {
+            self.transition_until = None;
+            self.transport_input = Some((event, self.nano.cycles()));
+        }
+        self.nano.input(event);
+    }
+
+    fn mute(&mut self) {
+        self.sound.stop();
+        self.feeding = false;
+        self.transition_until = None;
+        self.transport_input = None;
+        self.audio_enabled = false;
+        self.nano.set_host_muted(true);
+    }
+
+    fn step(&mut self) -> Result<(), String> {
+        self.nano.run(INSTRUCTIONS_PER_QUANTUM).map_err(|error| {
+            self.halted = true;
+            format!("Firmware halted: {error}")
+        })?;
+        drop(self.nano.drain_wire());
+        let host = self.nano.drain_host();
+        let ended = self.nano.take_host_stream_ended();
+        if !self.audio_enabled {
+            return Ok(());
+        }
+        // The guest can emit the last admitted samples in the same quantum
+        // in which it mutes the codec. Preserve those frames on a natural end.
+        let abort = ended
+            && self.transport_input.take().is_some_and(|(event, cycle)| {
+                let elapsed_ms = self.nano.cycles().saturating_sub(cycle) / BOARD_CYCLES_PER_MS;
+                match event {
+                    Event::Back => (550..=1500).contains(&elapsed_ms),
+                    Event::Previous | Event::Next => (45..=1000).contains(&elapsed_ms),
+                    _ => false,
+                }
+            });
+        self.feeding = !ended && !host.is_empty();
+        if abort {
+            self.sound.stop();
+        } else {
+            for chunk in host {
+                self.sound.push_at(chunk.rate_hz, chunk.pcm)?;
+            }
+            if ended {
+                self.sound.finish()?;
+            }
+        }
+        if abort {
+            // With the queue discarded, let the guest finish its timed
+            // shutdown and publish the library before pacing idle scans.
+            self.transition_until = Some(self.nano.cycles() + 400 * BOARD_CYCLES_PER_MS);
+        } else if self.feeding || ended {
+            self.transition_until = None;
+        }
+        Ok(())
+    }
+
+    fn pump(&mut self, now: Instant) -> Result<(), String> {
+        if self.halted {
+            return Ok(());
+        }
+        self.sound.service()?;
+        self.next_quantum = self
+            .next_quantum
+            .max(now.checked_sub(MAX_CATCH_UP).unwrap_or(now));
+        let budget = now + QUANTUM * 2;
+        // Recheck admission between quanta, and yield between pump calls so
+        // the runner can dispatch pending input during startup.
+        for _ in 0..16 {
+            if self
+                .transition_until
+                .is_some_and(|until| self.nano.cycles() >= until)
+            {
+                self.transition_until = None;
+            }
+            if self.feeding {
+                if self.sound.queued() >= S::QUEUE_TARGET {
+                    self.next_quantum = now + QUANTUM;
+                    break;
+                }
+            } else if self.transition_until.is_none() && now < self.next_quantum {
+                break;
+            }
+            let starting = self.transition_until.is_some();
+            self.step()?;
+            if starting {
+                self.next_quantum = now + QUANTUM;
+            } else {
+                self.next_quantum = (self.next_quantum + QUANTUM).min(now + QUANTUM);
+            }
+            if Instant::now() >= budget {
+                break;
+            }
+        }
+        Ok(())
+    }
+}
+
+struct Snapshot {
+    pixels: [u8; 512],
+    error: Option<String>,
+    halted: bool,
+}
+
+impl Snapshot {
+    fn new(pixels: [u8; 512]) -> Self {
+        Self {
+            pixels,
+            error: None,
+            halted: false,
+        }
+    }
+
+    fn update(&mut self, engine: &mut Engine<impl AudioSink>, result: Result<(), String>) {
+        if let Err(error) = result {
+            engine.mute();
+            self.error = Some(if engine.halted {
+                error
+            } else {
+                format!("Audio muted: {error}")
+            });
+        }
+        self.halted = engine.halted;
+        self.pixels = *engine.nano.frame();
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod runner {
+    use super::*;
+    use std::{
+        sync::{Arc, Mutex, mpsc},
+        thread,
+    };
+
+    enum Command {
+        Input(Event),
+        Mute(mpsc::SyncSender<()>),
+        #[cfg(test)]
+        HostMuted(mpsc::SyncSender<bool>),
+        Exit,
+    }
+
+    pub(super) struct Runner {
+        commands: mpsc::Sender<Command>,
+        snapshot: Arc<Mutex<Snapshot>>,
+        worker: Option<thread::JoinHandle<()>>,
+    }
+
+    impl Runner {
+        pub(super) fn start(
+            nano: Nano,
+            now: Instant,
+            pixels: [u8; 512],
+            sound: impl FnOnce() -> NanoSound + Send + 'static,
+        ) -> Self {
+            let (commands, receiver) = mpsc::channel();
+            let snapshot = Arc::new(Mutex::new(Snapshot::new(pixels)));
+            let output = snapshot.clone();
+            let worker = thread::Builder::new()
+                .name("nano-clock".into())
+                .spawn(move || {
+                    let mut engine = Engine::new(nano, now, sound());
+                    let mut deadline = Instant::now();
+                    loop {
+                        match receiver
+                            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                        {
+                            Ok(Command::Input(event)) => engine.input(event),
+                            Ok(Command::Mute(done)) => {
+                                engine.mute();
+                                let _ = done.send(());
+                            }
+                            #[cfg(test)]
+                            Ok(Command::HostMuted(reply)) => {
+                                let _ = reply.send(engine.nano.host_muted());
+                            }
+                            Ok(Command::Exit) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                            Err(mpsc::RecvTimeoutError::Timeout) => {}
+                        }
+                        let now = Instant::now();
+                        if now >= deadline && !engine.halted {
+                            let result = engine.pump(now);
+                            output.lock().unwrap().update(&mut engine, result);
+                            deadline = now + QUANTUM;
+                        }
+                        if engine.halted {
+                            deadline = now + FRAME_INTERVAL;
+                        }
+                    }
+                })
+                .expect("start Virtual Nano clock thread");
+            Self {
+                commands,
+                snapshot,
+                worker: Some(worker),
+            }
+        }
+
+        pub(super) fn input(&mut self, event: Event) {
+            let _ = self.commands.send(Command::Input(event));
+        }
+
+        pub(super) fn mute(&mut self) {
+            let (done, finished) = mpsc::sync_channel(0);
+            if self.commands.send(Command::Mute(done)).is_ok() {
+                let _ = finished.recv();
+            }
+        }
+
+        #[cfg(test)]
+        pub(super) fn host_muted(&self) -> bool {
+            let (reply, value) = mpsc::sync_channel(0);
+            self.commands.send(Command::HostMuted(reply)).unwrap();
+            value.recv().unwrap()
+        }
+
+        pub(super) fn read(&self) -> ([u8; 512], Option<String>, bool) {
+            let mut snapshot = self.snapshot.lock().unwrap();
+            (snapshot.pixels, snapshot.error.take(), snapshot.halted)
+        }
+    }
+
+    impl Drop for Runner {
+        fn drop(&mut self) {
+            let _ = self.commands.send(Command::Exit);
+            let _ = self.worker.take().unwrap().join();
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[path = "firmware_worker.rs"]
+mod runner;
+
+pub struct Running {
+    runner: runner::Runner,
     pub frame: Framebuffer,
     pub steps: i32,
     pixels: [u8; 512],
     next_frame: Option<Instant>,
-    sound: NanoSound,
     audio_enabled: bool,
 }
 
 impl Running {
-    fn new(mut nano: Nano, now: Instant) -> Self {
+    fn new(image: &[u8], media: &Media, now: Instant) -> Result<Self, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let nano = load_nano(image, media.clone())?;
+            Ok(Self::with_sound(nano, now, NanoSound::default))
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let runner = runner::Runner::start(image, media)?;
+            Ok(Self::with_runner(runner, [0; 512], now))
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn with_sound(
+        nano: Nano,
+        now: Instant,
+        sound: impl FnOnce() -> NanoSound + Send + 'static,
+    ) -> Self {
         let pixels = *nano.frame();
-        nano.set_host_muted(true);
+        let runner = runner::Runner::start(nano, now, pixels, sound);
+        Self::with_runner(runner, pixels, now)
+    }
+
+    fn with_runner(runner: runner::Runner, pixels: [u8; 512], now: Instant) -> Self {
         Self {
-            nano,
+            runner,
             frame: framebuffer(&pixels),
             steps: 0,
             pixels,
             next_frame: Some(now),
-            sound: NanoSound::default(),
             audio_enabled: false,
         }
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn with_virtual_audio(
+        nano: Nano,
+        now: Instant,
+    ) -> (Self, crate::nano_sound::TestCallback) {
+        let callback = crate::nano_sound::TestCallback::default();
+        let sink = callback.clone();
+        (Self::with_sound(nano, now, move || sink.sound()), callback)
     }
 
     pub fn deadline(&self) -> Option<Instant> {
@@ -51,9 +400,9 @@ impl Running {
         self.audio_enabled
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn host_muted(&self) -> bool {
-        self.nano.host_muted()
+        self.runner.host_muted()
     }
 
     pub fn input(&mut self, event: Event) {
@@ -63,57 +412,30 @@ impl Running {
         if let Event::Rotate(steps) = event {
             self.steps = self.steps.wrapping_add(steps);
         }
-        if event == Event::Play {
-            self.audio_enabled = true;
-            self.nano.set_host_muted(false);
-        }
-        self.nano.input(event);
+        self.audio_enabled |= event == Event::Play;
+        self.runner.input(event);
     }
 
     pub fn mute(&mut self) {
-        self.sound.stop();
+        self.runner.mute();
         self.audio_enabled = false;
-        self.nano.set_host_muted(true);
     }
 
     fn tick(&mut self, now: Instant) -> (bool, Option<String>) {
         if self.next_frame.is_none_or(|frame| now < frame) {
             return (false, None);
         }
-        // Skip missed slices instead of running an unbounded catch-up loop.
-        self.next_frame = Some(now + FRAME_INTERVAL);
-        let result = self.nano.run(INSTRUCTIONS_PER_FRAME);
-        let pixels = *self.nano.frame();
+        let (pixels, error, halted) = self.runner.read();
+        self.next_frame = (!halted).then_some(now + FRAME_INTERVAL);
         let changed = self.pixels != pixels;
         if changed {
             self.frame = framebuffer(&pixels);
             self.pixels = pixels;
         }
-        // Keep the wire capture drained independently of admitted host PCM.
-        let _wire = self.nano.drain();
-        let host = self.nano.drain_host();
-        let stream_ended = self.nano.take_host_stream_ended();
-        if let Err(error) = result {
-            self.next_frame = None;
-            self.mute();
-            return (true, Some(format!("Firmware halted: {error}")));
+        if error.is_some() {
+            self.audio_enabled = false;
         }
-        if stream_ended {
-            // Stop/Back/EOF closed codec admission: reset the host stream
-            // and resampler for a clean restart.
-            self.sound.stop();
-        } else if self.audio_enabled {
-            for chunk in host {
-                if chunk.pcm.is_empty() {
-                    continue;
-                }
-                if let Err(error) = self.sound.push_at(chunk.rate_hz, chunk.pcm) {
-                    self.mute();
-                    return (true, Some(format!("Audio muted: {error}")));
-                }
-            }
-        }
-        (changed, None)
+        (changed || error.is_some(), error)
     }
 }
 
@@ -160,10 +482,10 @@ impl Firmware {
             self.fail("No firmware at that position".into());
             return false;
         };
-        match self.boot(image) {
-            Ok(nano) => {
+        match Running::new(&image.bytes, &self.media, now) {
+            Ok(running) => {
                 self.leave();
-                self.running = Some(Running::new(nano, now));
+                self.running = Some(running);
                 self.selected = Some(index);
                 true
             }
@@ -176,14 +498,6 @@ impl Firmware {
 
     pub fn resume(&mut self, now: Instant) -> bool {
         self.selected.is_some_and(|index| self.select(index, now))
-    }
-
-    fn boot(&self, image: &Image) -> Result<Nano, String> {
-        let mut nano = Nano::load(&image.bytes)?;
-        if !self.media.is_empty() {
-            nano.mount(self.media.clone())?;
-        }
-        Ok(nano)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -208,18 +522,15 @@ impl Firmware {
 
     pub fn mount(&mut self, media: Media, now: Instant) -> Result<(), String> {
         #[cfg(target_arch = "wasm32")]
-        if self.running.is_none() && !media.is_empty() {
+        if !media.is_empty() {
             echolab_sim::nano::validate_sd(media.clone())?;
         }
         if self.running.is_some()
             && let Some(index) = self.selected
         {
-            let mut nano = Nano::load(&self.images[index].bytes)?;
-            if !media.is_empty() {
-                nano.mount(media.clone())?;
-            }
+            let running = Running::new(&self.images[index].bytes, &media, now)?;
             self.leave();
-            self.running = Some(Running::new(nano, now));
+            self.running = Some(running);
         }
         self.media = media;
         #[cfg(not(target_arch = "wasm32"))]
@@ -294,6 +605,14 @@ impl Firmware {
                 .map(|error| format!("Virtual Nano · {error}"))
         }
     }
+}
+
+fn load_nano(image: &[u8], media: Media) -> Result<Nano, String> {
+    let mut nano = Nano::load(image)?;
+    if !media.is_empty() {
+        nano.mount(media)?;
+    }
+    Ok(nano)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -400,7 +719,7 @@ pub mod local {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
 
@@ -421,7 +740,7 @@ mod tests {
     #[test]
     fn host_mute_gates_until_play_and_resets_on_mute() {
         let nano = Nano::load(&minimal_firmware()).unwrap();
-        let mut running = Running::new(nano, Instant::now());
+        let mut running = Engine::new(nano, Instant::now(), NanoSound::default());
         assert!(running.nano.host_muted());
         assert!(!running.audio_enabled);
         running.input(Event::Play);

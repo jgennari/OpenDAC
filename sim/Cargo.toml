@@ -33,4 +33,6 @@ web-sys = { version = "0.3", features = [
     "AudioContext", "AudioContextOptions", "AudioContextState", "AudioBuffer",
     "AudioBufferSourceNode", "AudioDestinationNode", "AudioNode", "AudioParam",
     "AudioScheduledSourceNode", "GainNode", "Event", "EventTarget",
+    "DedicatedWorkerGlobalScope", "ErrorEvent", "MessageEvent", "Worker",
+    "WorkerOptions", "WorkerType",
 ] }

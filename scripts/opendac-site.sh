@@ -13,7 +13,7 @@ public=target/opendac-public
 stage=$(mktemp -d target/opendac-stage.XXXXXX)
 trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/pkg"
-cp target/web/{index.html,style.css,app.js,THIRD_PARTY_NOTICES.txt,LIBERATION-FONTS-LICENSE.txt} "$stage/"
+cp target/web/{index.html,style.css,app.js,nano-worker.js,THIRD_PARTY_NOTICES.txt,LIBERATION-FONTS-LICENSE.txt} "$stage/"
 cp target/web/pkg/{echolab_sim.js,echolab_sim_bg.wasm} "$stage/pkg/"
 cp sim/web/_headers "$stage/"
 if LC_ALL=C grep -rFql "$HOME/" "$stage"; then
