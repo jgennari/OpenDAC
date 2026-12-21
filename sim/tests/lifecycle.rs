@@ -3,6 +3,9 @@ use opendac::device_protocol::{Command, FLAG_AUDIO_AVAILABLE, FLAG_OLED_HEALTHY,
 use opendac::ui::Event;
 use opendac_sim::nano::Nano;
 
+#[path = "common/live_tools.rs"]
+mod live_tools;
+
 fn player_elf() -> Vec<u8> {
     let path = opendac_xtask::player::test_image();
     std::fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
@@ -172,7 +175,7 @@ fn linked_damaged_oled_boot_rejects_audio_and_keeps_controls() {
     assert!(
         nano.codec_events()
             .iter()
-            .all(|event| !(event.register == 0x090003 && event.value == 0xac)),
+            .all(|event| !(event.register == 0x090003 && event.value & 7 == 4)),
         "damaged boot unmuted the codec"
     );
     let after = nano.device_diagnostics(0x46).unwrap();
@@ -184,13 +187,13 @@ fn codec_shutdown_events(nano: &Nano) -> (usize, usize, usize, usize) {
     let events = nano.codec_events();
     let unmute = events
         .iter()
-        .position(|event| event.register == 0x090003 && event.value == 0xac)
+        .rposition(|event| event.register == 0x090003 && event.value == 0xec)
         .expect("missing verified unmute write");
     let mute = events
         .iter()
         .enumerate()
         .skip(unmute + 1)
-        .find(|(_, event)| event.register == 0x090003 && event.value == 0xab)
+        .find(|(_, event)| event.register == 0x090003 && event.value == 0xef)
         .map(|(index, _)| index)
         .expect("missing stop mute write");
     let hp_down = events
@@ -272,7 +275,7 @@ fn linked_tools_timed_stop_restart_and_fault_lockout() {
         }
         assert!(started, "{pass}: Tools did not reach active PCM");
         assert!(nano.codec_unmuted());
-        device_input(&mut nano, seq, Event::Play);
+        device_input(&mut nano, seq, Event::Back);
         seq += 1;
         await_silence(&mut nano, pass);
         let _ = codec_shutdown_events(&nano);
@@ -297,25 +300,30 @@ fn linked_tools_timed_stop_restart_and_fault_lockout() {
     nano.drain_wire();
     device_input(&mut nano, seq, Event::Play);
     seq += 1;
-    let mut failed = false;
+    // Observe the entire failed start, including the attempted unmute and
+    // emergency mute. The codec is also muted during normal priming.
+    let mut attempted = false;
     for _ in 0..200 {
         nano.run(250_000).unwrap();
-        let wire = nano.drain_wire();
-        if wire.iter().any(|&word| word != 0) {
-            panic!("failed unmute admitted PCM");
-        }
-        if nano
-            .codec_events()
+        assert!(
+            nano.drain_wire().iter().all(|&word| word == 0),
+            "failed unmute admitted PCM"
+        );
+        let events = nano.codec_events();
+        if let Some(unmute) = events
             .iter()
-            .any(|event| event.register == 0x090003 && event.value == 0xab)
+            .position(|event| event.register == 0x090003 && event.value == 0xec)
+            && events[unmute + 1..]
+                .iter()
+                .any(|event| event.register == 0x090003 && event.value & 3 == 3)
             && !nano.codec_unmuted()
         {
-            failed = true;
+            attempted = true;
             break;
         }
     }
-    assert!(failed, "unmute readback fault did not retire to mute");
-    nano.run(2_000_000).unwrap();
+    assert!(attempted, "unmute readback fault did not retire to mute");
+    nano.run(8_000_000).unwrap();
     assert!(nano.drain_wire().iter().all(|&word| word == 0));
     let diag = nano.device_diagnostics(seq).unwrap();
     seq += 1;
@@ -336,7 +344,7 @@ fn linked_tools_timed_stop_restart_and_fault_lockout() {
     assert!(
         nano.codec_events()
             .iter()
-            .all(|event| !(event.register == 0x090003 && event.value == 0xac)),
+            .all(|event| !(event.register == 0x090003 && event.value & 7 == 4)),
         "locked-out Tools attempted to unmute"
     );
     let _ = seq;

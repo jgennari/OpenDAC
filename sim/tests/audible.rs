@@ -758,3 +758,96 @@ fn linked_mode2_44k1_direct_and_88k2_irq_rates() {
         assert_eq!(nano.device_ntc1(seq, Some(1)).unwrap(), (2, 1));
     }
 }
+
+#[test]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
+fn linked_music_tools_music_transition() {
+    let elf = player_elf();
+    let frames = 9_617;
+    let (wav, source) = wav_fixture(frames);
+    let mut nano = boot_device(&elf, vec![("TEST.wav".into(), wav)]);
+    let home = *nano.frame();
+    select_track(&mut nano, 1, 5_000_000);
+    let track = *nano.frame();
+    let mut seq = 4;
+    let expected_wire: Vec<_> = source
+        .iter()
+        .flatten()
+        .map(|&sample| (i32::from(sample) << 16) as u32)
+        .collect();
+
+    for pass in 0..2 {
+        nano.clear_codec_events();
+        let mut capture = HostCapture::new();
+        device_input(&mut nano, seq, Event::Play);
+        seq += 1;
+        // Wait for PCM before looking up terminal status. The second start
+        // may still report the previous EOF while the new source opens.
+        for _ in 0..120 {
+            capture.advance(&mut nano, 250_000);
+            if capture.wire.iter().any(|&word| word != 0) {
+                break;
+            }
+        }
+        let status = wait_terminal(&mut nano, &mut capture, &mut seq, 120);
+        assert_eq!(status[0], 4, "music pass {pass}: {status:?}");
+        assert_eq!(status[1], 48_000);
+        assert_eq!(status[3], frames as u32);
+        verify_source_wire(&capture.wire, &expected_wire, "music around Tools");
+        assert!(!nano.codec_unmuted(), "music EOF left the codec unmuted");
+        if pass == 1 {
+            break;
+        }
+
+        // Track list -> SD source -> Library -> Home.
+        for _ in 0..3 {
+            device_input(&mut nano, seq, Event::Back);
+            seq += 1;
+            nano.run(2_000_000).unwrap();
+        }
+        assert_eq!(*nano.frame(), home);
+        for event in [Event::Rotate(1), Event::Select, Event::Play] {
+            device_input(&mut nano, seq, event);
+            seq += 1;
+            nano.run(500_000).unwrap();
+        }
+        let mut tool = HostCapture::new();
+        for _ in 0..120 {
+            tool.advance(&mut nano, 250_000);
+            if tool.pcm.iter().any(|&sample| sample != 0) {
+                break;
+            }
+        }
+        assert_eq!(tool.rates, [48_000]);
+        assert!(tool.pcm.iter().any(|&sample| sample != 0));
+        assert!(tool.pcm.chunks_exact(2).all(|pair| pair[0] == pair[1]));
+        device_input(&mut nano, seq, Event::Back);
+        seq += 1;
+        tool.advance(&mut nano, 16_000_000);
+        assert!(!nano.codec_unmuted(), "Tools Back left the codec unmuted");
+        assert_eq!(tool.ended, 1);
+        // The live editor may return to the focused tool or the list.
+        let tools_home = *nano.frame();
+        for _ in 0..2 {
+            device_input(&mut nano, seq, Event::Back);
+            seq += 1;
+            nano.run(500_000).unwrap();
+            if nano.frame()[..40] == home[..40] {
+                break;
+            }
+        }
+        assert_ne!(*nano.frame(), tools_home);
+        device_input(&mut nano, seq, Event::Rotate(-1));
+        seq += 1;
+        nano.run(500_000).unwrap();
+        assert_eq!(*nano.frame(), home);
+        for _ in 0..3 {
+            device_input(&mut nano, seq, Event::Select);
+            seq += 1;
+            nano.run(5_000_000).unwrap();
+        }
+        assert_eq!(*nano.frame(), track);
+        assert!(nano.drain_wire().iter().all(|&word| word == 0));
+        nano.drain_host();
+    }
+}
