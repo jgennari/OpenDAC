@@ -12,7 +12,7 @@ That interaction now runs on a real Nano. The browser and desktop emulator run N
 
 ## Try the emulator
 
-Use [Virtual Nano](docs/simulator/virtual-nano.md) to run a local OpenDAC firmware binary on desktop or in the browser. OpenDAC Live controls a connected device.
+Use [Virtual Nano](docs/simulator/virtual-nano.md) to run a local OpenDAC firmware binary on desktop or in the browser. Use [Connected Device](#connected-device) to control a physical Nano.
 
 ### Browser
 
@@ -72,26 +72,26 @@ cargo run --locked -p echolab-sim -- --firmware player.bin --sd "$HOME/Music"
 
 [Controls guide](sim/README.md) · [Virtual SD](docs/development/music.md#scanning-and-formats) · [Signal measurements](docs/development/audio.md) · [Headless PNG capture](sim/README.md#headless-verification)
 
-## Live Device
+## Connected Device
 
-Connect a bench Nano running the OpenDAC menu firmware with a USB data cable. In the upper-left **Target** menu, choose **OpenDAC Nano** to mirror the Nano’s 128 × 32 framebuffer and control it with the panel or keyboard. Choose **Emulator** to return to local mode. The mirror also works with the Nano’s OLED disconnected. In the browser, use a WebHID-capable browser on localhost or HTTPS and grant access in the device chooser. Press Play on an audio tool to start output and Play again or Back to stop. Keep headphones and speakers disconnected from the Nano pending electrical qualification. [Live bench controls](docs/development/bench.md#local-controls-and-live)
+Connect a bench Nano running the OpenDAC player firmware with a USB data cable. In the upper-left **Target** menu, choose **Connected Device** to mirror the Nano’s 128 × 32 framebuffer and control it with the panel or keyboard. Choose **Emulator** to return to local mode. The mirror also works with the Nano’s OLED disconnected. In the browser, use a WebHID-capable browser on localhost or HTTPS and grant access in the device chooser. Press Play on an audio tool to start output and Play again or Back to stop. Keep headphones and speakers disconnected from the Nano pending electrical qualification. [Device commands](docs/cleanup-device.md)
 
-Live Device uses the shared USB test ID `1209:0001` for private bench use. Loader controls and standalone USB commands require the native build. To launch the native app in Live mode, run the following. [pid.codes test PID](https://pid.codes/1209/0001/)
-
-```sh
-cargo run --locked -p echolab-sim -- --live
-```
-
-To reboot the connected Nano over USB, click **Boot to Loader** and then **Confirm Loader**. This works with the OLED disconnected and leaves both firmware slots unchanged. The window waits for OpenDAC Live to return.
-
-Close the Live Device window before using either standalone command.
+Connected Device uses the shared USB test ID `1209:0001` for private bench use. Loader controls and standalone USB commands require the native build. To launch the native app in Connected Device mode, run the following. [pid.codes test PID](https://pid.codes/1209/0001/)
 
 ```sh
-cargo run --locked -p echolab-sim -- --live-log
-cargo run --locked -p echolab-sim -- --live-loader
+cargo run --locked -p echolab-sim -- --device
 ```
 
-`--live-log` streams device diagnostics until interrupted. `--live-loader` explicitly requests an experimental reboot into Rockchip USB Loader. A HID acknowledgement confirms receipt. Verify Loader enumeration separately. Both commands require a connected Nano running the menu firmware. The emulator, PNG snapshots and offline checks run without a Nano. [Hardware player build and bench notes](docs/firmware/native-player-build.md) · [Loader return experiment](docs/firmware/usb-loader-return.md)
+To reboot the connected Nano over USB, click **Boot to Loader** and then **Confirm Loader**. This works with the OLED disconnected and leaves both firmware slots unchanged. The window waits for the device to reconnect.
+
+Close the Connected Device window before using either standalone command.
+
+```sh
+cargo run --locked -p echolab-sim -- --device-log
+cargo run --locked -p echolab-sim -- --device-loader
+```
+
+`--device-log` streams device diagnostics until interrupted. `--device-loader` explicitly requests an experimental reboot into Rockchip USB Loader. A HID acknowledgement confirms receipt. Verify Loader enumeration separately. Both commands require a connected Nano running the menu firmware. The emulator, PNG snapshots and offline checks run without a Nano. [Hardware player build and bench notes](docs/firmware/native-player-build.md) · [Loader return experiment](docs/firmware/usb-loader-return.md)
 
 ## On the Nano
 
@@ -99,13 +99,13 @@ The [integrated player build](docs/firmware/firmware-size.md#integrated-player) 
 
 Open **USB** to choose a mode.
 
-- **Live Control** starts by default. Use it for the emulator mirror and Loader.
+- **USB Control** starts by default. Use it for the emulator mirror and Loader.
 - **USB DAC** receives stereo 48 kHz PCM16 from the computer.
 - **USB File** lets the computer read the SD card. Eject the volume before exiting.
 
-Choosing USB DAC or USB File disconnects the Live mirror. Use the physical Back or Play control to return. USB host enumeration requires hardware.
+Choosing USB DAC or USB File disconnects the device mirror. Use the physical Back or Play control to return. USB host enumeration requires hardware.
 
-The standard v0.2.6 hardware player boots idle and muted with codec IRQ output selected. Play starts headphone output without a Live command. The wheel controls both codec channels from mute to 0 dB at 100%, subject to **Settings → Volume Limit**. The hardware build is private for bench work. The unloaded full-scale result comes from the private gain-sweep image. [Hardware build](docs/firmware/native-player-build.md) · [Unloaded scope results](docs/verification/measure-tone.md#unloaded-full-scale-pcm-results)
+The standard v0.2.6 hardware player boots idle and muted with codec IRQ output selected. Play starts headphone output without a USB command. The wheel controls both codec channels from mute to 0 dB at 100%, subject to **Settings → Volume Limit**. The hardware build is private for bench work. The unloaded full-scale result comes from the private gain-sweep image. [Hardware build](docs/firmware/native-player-build.md) · [Unloaded scope results](docs/verification/measure-tone.md#unloaded-full-scale-pcm-results)
 
 The 64 KiB WAV menu is an earlier bench build. Its card browsing, playback and scope results are recorded in [Phase 5](docs/history/phase5.md).
 
@@ -116,7 +116,7 @@ Our test player is an **Echo Nano HW 1.0.0** originally running **SW 1.6.0**. A 
 | Menu and 128 × 32 display | Interactive | Verified on USB power |
 | Wheel navigation | Scroll, click and hold | One row per detent, click to enter, hold to return |
 | [Rocker](docs/history/adc.md#corrected-menu-on-hardware) | `[` and `]` | Left moves up, right moves down. Both step through presets. |
-| Tone editor | Live playback and tuning | Frequency adjustment verified on screen |
+| Tone editor | Real-time playback and tuning | Frequency adjustment verified on screen |
 | Music and test signals | Playable | [Direct audio tools](docs/development/bench.md#direct-playback) include the 30-second Bench Test. [Card browsing and WAV status](docs/history/phase5.md). |
 | Power | Firmware screen timeout | [Power policy tested offline](docs/firmware/power.md#power-sprint), battery life and shutdown unverified |
 

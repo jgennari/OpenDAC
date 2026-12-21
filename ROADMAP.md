@@ -1,21 +1,23 @@
 # OpenDAC firmware roadmap
 
-**Goal** — On Echo Nano HW 1.0.0, open Player from Home and play a track on battery without a Mac or a full-card scan. Keep signal tools and OpenDAC Live available on the same device.
+**Goal** — On Echo Nano HW 1.0.0, open Player from Home and play a track on battery without a Mac or a full-card scan. Keep signal tools and USB control available on the same device.
 
 ## v0.3.1 — Codebase cleanup
 
 Track the [migration and verification evidence](docs/cleanup.md). Preserve playback behavior, recovery inputs and the boundary between public and private artifacts.
 
 - [ ] Record baseline builds, regression fixtures and verification results.
-- [ ] Replace CI archive validation and private Loader and playback replays with Rust. Remove the Python dependency.
+- [x] Verify [release archives](docs/cleanup-archive.md) in Rust.
+- [x] Rename [connected device controls](docs/cleanup-device.md) and organize [research](docs/cleanup-research.md) and [documentation](docs/README.md).
+- [ ] Replace private Loader and playback replays with Rust. Remove the Python dependency.
 - [ ] Centralize player memory limits and preserve compatibility with saved images.
-- [ ] Rename firmware and device interfaces, unify player builds and retire obsolete configurations.
-- [ ] Finish OpenDAC naming, review research and module boundaries, organize documentation and guard against regressions.
+- [ ] Rename firmware interfaces, unify player builds and retire obsolete configurations.
+- [ ] Finish OpenDAC naming and guard against regressions.
 - [ ] Verify host, firmware, desktop and browser behavior on the integrated commit.
 
 ## Next hardware check
 
-- [ ] Remove the SD card during playback on the Nano, reinsert it and restart playback without rebooting. Verify mute, queue cleanup and recovery through Live. Keep headphones and speakers disconnected pending [electrical qualification](docs/verification/analog-evidence.md).
+- [ ] Remove the SD card during playback on the Nano, reinsert it and restart playback without rebooting. Verify mute, queue cleanup and recovery through USB. Keep headphones and speakers disconnected pending [electrical qualification](docs/verification/analog-evidence.md).
 
 ## Verified baseline
 
@@ -29,12 +31,12 @@ Track the [migration and verification evidence](docs/cleanup.md). Preserve playb
 
 ## Player qualification on HW 1.0.0
 
-- [ ] Extend the [standard headphone route](docs/firmware/native-player-build.md#playback-and-qualification-modes) tests to USB reset, cold starts, full albums, mixed-rate changes and repeated restarts. Verify sustained MP3, WAV and FLAC through exact EOF under SD, browsing and Live load. Include corrupt media and additional cards.
+- [ ] Extend the [standard headphone route](docs/firmware/native-player-build.md#playback-and-qualification-modes) tests to USB reset, cold starts, full albums, mixed-rate changes and repeated restarts. Verify sustained MP3, WAV and FLAC through exact EOF under SD, browsing and USB load. Include corrupt media and additional cards.
 - [ ] Verify lower-rate [MP3 conversion](docs/firmware/native-player-build.md#playback-and-qualification-modes) across the supported rates and channels. Prove the SoC and DAC clocks before extending native output.
 - [ ] Measure decoder and SD latency, minimum audio reserve, both stacks and Stop latency. Verify Core B retirement, shared memory ownership, clock changes and fault recovery under load. [Memory budget](docs/history/player-budget.md)
 - [ ] Verify probe points, ground and voltage domain before connecting probes. Independently capture LRCK, BCLK and stereo data during repeated 88.2/96 kHz plays. Require correct frame order, positive timing margin and zero underruns. [Acceptance criteria](docs/firmware/audio-engine.md#ownership-and-acceptance)
 - [ ] Qualify autonomous DMA before enabling continuous append. Prove visibility, publication deadlines, exact retirement and safe halt under delays and faults. Repeat linked memory, Loader and candidate identity checks after integration. [Finite chains and IRQ handoff](docs/firmware/audio-engine.md#remaining-qualification)
-- [ ] Verify [USB DAC](docs/firmware/usb-modes.md) startup, packet pacing, drift and queue bounds on real hosts before sharing the PCM sink. Test read-only USB File ejection and return to Live Control.
+- [ ] Verify [USB DAC](docs/firmware/usb-modes.md) startup, packet pacing, drift and queue bounds on real hosts before sharing the PCM sink. Test read-only USB File ejection and return to USB Control.
 
 ## Library and controls
 
@@ -45,7 +47,7 @@ Track the [migration and verification evidence](docs/cleanup.md). Preserve playb
 
 ## Signal tools
 
-- [ ] Move Tools to the qualified output path. Verify sustained battery playback, physical input, Live edits, fades, pause and Stop under load. Check silence, automatic remute and restart across consecutive runs. [Streaming tests](docs/firmware/stream.md)
+- [ ] Move Tools to the qualified output path. Verify sustained battery playback, physical input, remote edits, fades, pause and Stop under load. Check silence, automatic remute and restart across consecutive runs. [Streaming tests](docs/firmware/stream.md)
 - [ ] Compare both channels against the simulator for tones, noise, sweeps and the full [Bench Test](docs/development/bench.md). Verify early Stop and record timing, memory and power limits.
 
 ## Standalone release gates
@@ -63,4 +65,4 @@ Complete the player, Library and signal tool checks above before promoting the h
 
 ## Regression policy
 
-Keep production builds independent of [stock fixtures](docs/history/stock-options.md). Preserve headless [Live and Loader access](docs/deploy.md), [codec regression tests](docs/verification/codec-comparison.md), [timed shutdown and fault lockouts](docs/history/shutdown-v02.md). Record offline, Nano digital and measured analog results separately in the linked docs. Update the next task as each check passes.
+Keep production builds independent of [stock fixtures](docs/history/stock-options.md). Preserve headless [device and Loader access](docs/deploy.md), [codec regression tests](docs/verification/codec-comparison.md), [timed shutdown and fault lockouts](docs/history/shutdown-v02.md). Record offline, Nano digital and measured analog results separately in the linked docs. Update the next task as each check passes.
