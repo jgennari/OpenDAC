@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Public Virtual Nano player ZIPs now extract with readable files on macOS, so the desktop emulator can open the extracted firmware.
+
 ## v0.3.4
 
 ### Library clarity

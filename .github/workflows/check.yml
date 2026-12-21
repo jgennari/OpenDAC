@@ -273,6 +273,9 @@ jobs:
           commit="$(git rev-parse HEAD)"
           cargo run --offline --locked --quiet -p opendac-xtask -- verify-player "$VERSION" "$commit" \
             --dist target/ci-player --output target/ci-player/player.bin
+      - name: Test player ZIP extraction with macOS unzip
+        if: runner.os == 'macOS'
+        run: cargo test --offline --locked -p opendac-xtask --test packaging player_verification_and_staging -- --exact
       - name: Test emulator
         run: cargo test --offline --locked --release -p opendac-sim
       - name: Verify real-time Virtual Nano audio through the native callback

@@ -9,6 +9,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+const REGULAR_FILE_MODE: u32 = 0o100644;
+
 pub const README: &str = r#"OpenDAC Player for Virtual Nano
 
 Extract {binary} and load it in Virtual Nano. In the desktop emulator, drag
@@ -73,39 +75,39 @@ pub fn package_rx(
             ZipEntry {
                 name: binary.clone(),
                 data: rx.to_vec(),
-                mode: 0,
+                mode: REGULAR_FILE_MODE,
                 file_size: rx.len() as u32,
             },
             ZipEntry {
                 name: "latest.json".into(),
                 data: metadata.as_bytes().to_vec(),
-                mode: 0,
+                mode: REGULAR_FILE_MODE,
                 file_size: metadata.len() as u32,
             },
             ZipEntry {
                 name: "README.txt".into(),
                 data: readme.as_bytes().to_vec(),
-                mode: 0,
+                mode: REGULAR_FILE_MODE,
                 file_size: readme.len() as u32,
             },
             ZipEntry {
                 name: "THIRD_PARTY_NOTICES.md".into(),
                 data: fs::read(root.join("THIRD_PARTY_NOTICES.md")).map_err(|e| e.to_string())?,
-                mode: 0,
+                mode: REGULAR_FILE_MODE,
                 file_size: 0,
             },
             ZipEntry {
                 name: "pvmp3/LICENSE".into(),
                 data: fs::read(root.join("board/vendor/pvmp3/LICENSE"))
                     .map_err(|e| e.to_string())?,
-                mode: 0,
+                mode: REGULAR_FILE_MODE,
                 file_size: 0,
             },
             ZipEntry {
                 name: "pvmp3/NOTICE".into(),
                 data: fs::read(root.join("board/vendor/pvmp3/NOTICE"))
                     .map_err(|e| e.to_string())?,
-                mode: 0,
+                mode: REGULAR_FILE_MODE,
                 file_size: 0,
             },
         ];

@@ -15,8 +15,19 @@ headers and members, sidecar digest, and manifest tag, commit, size, and
 payload SHA-256. The Virtual Nano profile supplies the required image size.
 The extracted raw image is for Virtual Nano only.
 
-The desktop CI matrix runs this command on Linux, macOS, and Windows. Packaging
-tests cover successful extraction and site staging, plus rejection of invalid
-checksums, ZIP structure, member names, sizes, and manifest values. Older
-archive names are retired for staging. The historical v0.1.1 audio baseline
-still uses its pinned archive via the [audio baseline procedure](../history/audio-baseline.md).
+The desktop CI matrix runs this command on Linux, macOS, and Windows. Run the
+packaging tests locally with
+`cargo test --offline --locked -p opendac-xtask --test packaging`.
+
+`package-player` stores every member as a regular file with mode `0644`. The
+packaging tests check those modes and, on macOS, use `/usr/bin/unzip` to
+check the extracted modes and contents. They also cover verification and site
+staging with a v0.3.3-style ZIP and rejection of invalid checksums, ZIP
+structure, member names, sizes, and manifest values.
+
+If macOS `unzip` creates a v0.3.3 player binary with mode `000`, run
+`chmod 644 opendac-player-v0.3.3.bin` in the extraction directory before
+opening the binary in Virtual Nano. The verifier above can also extract the
+binary directly from the original ZIP and checksum. Older archive names are
+retired for staging. The historical v0.1.1 audio baseline still uses its
+pinned archive via the [audio baseline procedure](../history/audio-baseline.md).

@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- [x] Restore readable files when extracting public player ZIPs with macOS `unzip`. [Host packaging checks](docs/verification/player-archive.md)
+
 ## v0.3.4 — Library clarity
 
 - [x] Distinguish [duplicate track titles](docs/development/music.md#duplicate-titles) within each loaded catalog window. [Virtual Nano OLED and host checks](docs/development/music.md#duplicate-title-verification)

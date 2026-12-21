@@ -48,7 +48,10 @@ fn player_verification_and_staging() {
     package_rx(VERSION, &rx, COMMIT, &dist, &repo).unwrap();
     let archive = format!("{PLAYER}.zip");
     assert_checksum(&dist, &archive);
-    let entries = read_zip(&fs::read(dist.join(&archive)).unwrap()).unwrap();
+    let mut entries = read_zip(&fs::read(dist.join(&archive)).unwrap()).unwrap();
+    for entry in &entries {
+        assert_eq!(entry.mode, 0o100644, "{}", entry.name);
+    }
     let files: BTreeMap<String, Vec<u8>> = entries
         .iter()
         .map(|entry| (entry.name.clone(), entry.data.clone()))
@@ -136,6 +139,61 @@ fn player_verification_and_staging() {
             .success()
     );
     assert_eq!(fs::read(&output).unwrap(), rx);
+
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::MetadataExt;
+
+        let unpacked = root.join("unzipped");
+        fs::create_dir(&unpacked).unwrap();
+        let extraction = Command::new("/bin/sh")
+            .args([
+                "-c",
+                r#"umask 022; exec /usr/bin/unzip -q "$1" -d "$2""#,
+                "unzip",
+            ])
+            .arg(dist.join(&archive))
+            .arg(&unpacked)
+            .output()
+            .unwrap();
+        assert!(
+            extraction.status.success(),
+            "{}",
+            String::from_utf8_lossy(&extraction.stderr)
+        );
+        for (name, expected) in &files {
+            let path = unpacked.join(name);
+            assert_eq!(
+                fs::symlink_metadata(&path).unwrap().mode(),
+                0o100644,
+                "{name}"
+            );
+            assert_eq!(&fs::read(path).unwrap(), expected, "{name}");
+        }
+    }
+
+    // Releases such as v0.3.3 used zero Unix modes with the same ZIP layout.
+    for entry in &mut entries {
+        entry.mode = 0;
+    }
+    write_player_fixture(&dist, &archive, &write_zip(&entries));
+    let legacy_output = root.join("legacy player.bin");
+    assert!(
+        verify_player(VERSION, COMMIT, &dist, &legacy_output)
+            .status
+            .success()
+    );
+    assert_eq!(fs::read(legacy_output).unwrap(), rx);
+    let legacy_site = root.join("legacy-site");
+    stage(VERSION, COMMIT, &web, &dist, &legacy_site, &repo).unwrap();
+    assert_eq!(
+        fs::read(legacy_site.join("firmware/player.bin")).unwrap(),
+        rx
+    );
+    assert_eq!(
+        fs::read(legacy_site.join("firmware/latest.json")).unwrap(),
+        files["latest.json"]
+    );
     let _ = fs::remove_dir_all(&root);
 }
 

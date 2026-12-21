@@ -138,6 +138,8 @@ The [shared core](src) draws a frame in 512 bytes and generates 48 kHz PCM witho
 
 Run `./scripts/build-dist.sh` to build every local artifact into the single `target/dist/` directory, and `./scripts/build-dist.sh --verify` for exhaustive firmware, browser and simulator verification. See [AGENTS.md](AGENTS.md) and the [local build output](docs/build-map.md#local-build-output).
 
+Public Virtual Nano player ZIPs store every file with mode `0644` for desktop extraction. Run `cargo test --offline --locked -p opendac-xtask --test packaging` to check archive verification and staging. On macOS the suite also extracts the ZIP with the system `unzip`. [Player archive verification and v0.3.3 extraction](docs/verification/player-archive.md)
+
 Record changes in [CHANGELOG.md](CHANGELOG.md) under **Unreleased**. Before tagging, [preview the release notes](docs/releases.md#release-notes) and push the versioned entry with the release commit.
 
 Use the [player recipe](docs/development/player-recipe.md) to build a single target. Run `./scripts/player.sh virtual check` to test Virtual Nano or `./scripts/player.sh hardware build --elf-only` to compile the private hardware image without a saved backup. The [hardware checks](docs/deploy.md) use local fixtures. Keep hardware images and replay receipts private. See the [documentation index](docs/README.md) for the board map, audio path and earlier bench results.
