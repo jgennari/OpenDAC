@@ -935,14 +935,18 @@ fn standalone_lists_draw_aligned_mixed_rows_and_skip_missing_labels() {
 #[test]
 fn standalone_marquee_delays_scrolls_to_tail_and_resets() {
     let mut ui = standalone_folder();
-    let name = "ABCDEFGHIJKLMNOPQRST.WAV";
+    let name = "雪AéB@CDEFGHIJKLMNOPQRST🙂.WAV";
     assert!(ui.music_label_overflows(name));
-    assert!(!ui.music_label_overflows("ABCDEFGHIJKLMNOPQRS.WAV"));
-    assert!(ui.music_label_overflows("ABCDEFGHIJKLMNOPQRS雪"));
+    assert!(!ui.music_label_overflows("ABCDEFGHIJKLMNOPQRS雪.WAV"));
+    assert!(!ui.music_label_overflows("ABCDEFGHIJKLMNOPQR_雪.WAV"));
+    assert!(ui.music_label_overflows("ABCDEFGHIJKLMNOPQRS?雪.WAV"));
     let rows = ["Folder", name, name, ""];
     let mut head = Framebuffer::default();
     let mut frame = Framebuffer::default();
     ui.render_music_rows_serviced(&mut head, rows, || {});
+    let clean_name = "ABCDEFGHIJKLMNOPQRST.WAV";
+    ui.render_music_rows_serviced(&mut frame, ["Folder", clean_name, clean_name, ""], || {});
+    assert_eq!(head, frame);
     ui.tick(1023);
     assert_eq!(ui.music_scroll_step(), 0);
     ui.render_music_rows_serviced(&mut frame, rows, || {});
@@ -982,6 +986,50 @@ fn standalone_marquee_delays_scrolls_to_tail_and_resets() {
     ui.tick(8_192);
     assert_eq!(ui.music_scroll_step(), 29);
     assert!(!ui.music_label_overflows(name));
+}
+
+#[test]
+fn music_labels_keep_supported_glyphs_and_replace_invisible_titles() {
+    let mut ui = standalone_folder();
+    let mut frame = Framebuffer::default();
+    let mut expected = Framebuffer::default();
+    let rows = ["＆雪", "A雪&éB?_C.WAV", "", ""];
+    ui.render_music_rows_serviced(&mut frame, rows, || {});
+    ui.render_music_rows_serviced(&mut expected, ["Untitled", "A&B? C", "", ""], || {});
+    assert_eq!(frame, expected);
+
+    ui.input(Select);
+    assert!(ui.music_now_playing());
+    for (name, clean) in [
+        (rows[1], "A&B? C"),
+        ("雪🙂.flac", "Untitled"),
+        (" _ .mp3", "Untitled"),
+        ("_______________________________雪.wav", "Untitled"),
+    ] {
+        assert!(!ui.music_label_overflows(name));
+        ui.render_with_title(&mut frame, name);
+        ui.render_with_title(&mut expected, clean);
+        assert_eq!(frame, expected, "{name}");
+    }
+    ui.render_with_title(&mut frame, "");
+    assert_frame_rows(&frame, &Framebuffer::default(), 0..7);
+}
+
+#[test]
+fn music_label_truncation_counts_only_supported_characters() {
+    let ui = standalone_folder();
+    let mut frame = Framebuffer::default();
+    let mut expected = Framebuffer::default();
+    for (input, display) in [
+        ("ABCDEFGHIJ雪KLMNOPQRS?🙂", &b"ABCDEFGHIJKLMNOPQRS?"[..]),
+        ("ABC雪DEFGHIJKLMNOPQRST&", &b"ABCDEFGHIJKLMNOPQ..."[..]),
+        ("@🙂  _雪", &b"UNTITLED"[..]),
+    ] {
+        ui.render_music_status_serviced(&mut frame, input, || {});
+        ui.render_music_status_serviced(&mut expected, "", || {});
+        expected.text(2, 12, display, 1, true);
+        assert_eq!(frame, expected, "{input}");
+    }
 }
 
 #[test]
@@ -1087,8 +1135,8 @@ fn now_playing_marquee_uses_the_whole_row_and_resets_on_auto_advance() {
     let mut ui = standalone_folder();
     ui.input(Select);
     assert_eq!(ui.take_music(), Some(MusicCommand::Start(1)));
-    let name = "ABCDEFGHIJKLMNOPQRSTUV.flac";
-    assert!(!ui.music_label_overflows("ABCDEFGHIJKLMNOPQRSTU.FLAC"));
+    let name = "雪ABCDEFGHIJKLMNOPQRSTéUV🙂.flac";
+    assert!(!ui.music_label_overflows("ABCDEFGHIJKLMNOPQRSTU雪.FLAC"));
     assert!(ui.music_label_overflows(name));
 
     let mut frame = Framebuffer::default();

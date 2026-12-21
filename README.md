@@ -130,6 +130,8 @@ Our test player is an **Echo Nano HW 1.0.0** originally running **SW 1.6.0**. A 
 
 Build the Virtual Nano player from source with `./scripts/player.sh virtual build` and open the ELF printed by `./scripts/player.sh virtual path`. Try Live Signal Tools from **Tools**, or mount tracks with a shared title and open **Player → Files** to see their hints. Run `./scripts/build-dist.sh --verify` for linked firmware tests and packaged browser checks. [Live Tools verification](docs/verification/live-tools.md) · [Duplicate-title tests](docs/development/music.md#duplicate-title-verification)
 
+Music labels on the OLED draw `&` and `?`, skip characters outside the font, and show `UNTITLED` when a nonempty label has no visible glyphs. Run `cargo test -p opendac ui::` for the renderer tests or `./scripts/player.sh virtual build` to try the labels in Virtual Nano.
+
 The [shared core](src) draws a frame in 512 bytes and generates 48 kHz PCM without a heap. The [emulator](sim) supplies the case, virtual SD and PCM output for desktop and web. It shares a [Thumb interpreter](thumb) with the [offline Loader check](docs/cleanup-loader.md). The [board code](board/README.md) supplies startup, input sampling and the OLED bus.
 
 `cargo build --locked` at the repository root builds the shared core and emulator. Use `./scripts/check.sh` for the host suite. For the two Cortex-M3 builds, use the [Virtual Nano release recipe](docs/releases.md#reproduce-packaging-locally) or the [hardware player recipe](docs/firmware/hardware-player-build.md). Both can be verified offline.

@@ -5,7 +5,7 @@ use crate::signal::{BENCH_DURATION_MS, bench_stage_label};
 
 mod font;
 
-use font::glyph;
+use font::{glyph, music_character};
 
 const WIDTH: usize = 128;
 const HEIGHT: usize = 32;
@@ -989,15 +989,11 @@ fn music_marquee(
         skip = ((step + 3) % (tail + 8)).saturating_sub(3).min(tail);
     }
     let mut pair = false;
-    for byte in label.bytes() {
-        if !music_leading_byte(byte) {
-            continue;
-        }
+    for byte in music_characters(label) {
         if skip != 0 {
             skip -= 1;
             continue;
         }
-        let byte = music_character(byte);
         if x + advance(byte, 1) > WIDTH + 1 {
             break;
         }
@@ -1013,14 +1009,12 @@ fn music_tail(label: &str, x: usize) -> usize {
     // The last advance includes a spacer that can fall just past the panel.
     let advance_limit = WIDTH + 1 - x;
     let mut width = 0;
-    let mut chars = label.bytes().filter(|&byte| music_leading_byte(byte));
-    while let Some(c) = chars.next_back() {
-        width += advance(if c == b'_' { b' ' } else { c }, 1);
-        if width > advance_limit {
-            return 1 + chars.count();
-        }
+    let mut tail = 0;
+    for c in music_characters(label).rev() {
+        width += advance(c, 1);
+        tail += usize::from(width > advance_limit);
     }
-    0
+    tail
 }
 
 #[inline(never)]
@@ -1066,25 +1060,25 @@ fn list_label(name: &str, folder: bool) -> &str {
             || ext.eq_ignore_ascii_case(".flac")
             || ext.eq_ignore_ascii_case(".mp3"))
     {
-        return stem;
+        return visible_music_label(stem);
     }
-    name
+    visible_music_label(name)
 }
 
 fn label(frame: &mut Framebuffer, x: usize, y: usize, text: &str, limit: usize) {
     music_label(frame, x, y, text, limit, &mut || {});
 }
 
-// Skip UTF-8 continuation bytes (0x80..=0xbf) so each scalar gets one glyph.
-fn music_leading_byte(byte: u8) -> bool {
-    byte as i8 >= -64
+fn music_characters(label: &str) -> impl DoubleEndedIterator<Item = u8> + '_ {
+    label.bytes().map(music_character).filter(|&byte| byte != 0)
 }
 
-fn music_character(c: u8) -> u8 {
-    match c.to_ascii_uppercase() {
-        c @ (b'A'..=b'Z' | b'0'..=b'9' | b' ' | b'-' | b'.' | b'#') => c,
-        b'_' => b' ',
-        _ => b'?',
+#[inline(never)]
+fn visible_music_label(label: &str) -> &str {
+    if !label.is_empty() && !label.bytes().any(|byte| music_character(byte) > b' ') {
+        "UNTITLED"
+    } else {
+        label
     }
 }
 
@@ -1096,11 +1090,11 @@ fn music_label(
     limit: usize,
     service: &mut dyn FnMut(),
 ) {
-    let mut chars = text.bytes().filter(|&byte| music_leading_byte(byte));
+    let mut chars = music_characters(visible_music_label(text));
     let mut bytes = [b' '; 20];
     for byte in bytes.iter_mut().take(limit) {
         let Some(c) = chars.next() else { break };
-        *byte = music_character(c);
+        *byte = c;
     }
     if chars.next().is_some() {
         bytes[limit - 3..limit].fill(b'.');

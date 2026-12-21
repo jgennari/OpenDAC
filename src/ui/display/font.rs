@@ -32,6 +32,35 @@ pub(super) fn glyph(character: u8) -> &'static [u8; 5] {
     }
 }
 
+// Normalize music labels to the font alphabet, with zero marking unsupported bytes.
+pub(super) fn music_character(byte: u8) -> u8 {
+    const PUNCTUATION: u32 = {
+        let mut mask = 1; // Space advances without drawing.
+        let mut i = 1;
+        while i < 32 {
+            let rows = glyph_rows(b' ' + i);
+            let mut y = 0;
+            while y < rows.len() {
+                if rows[y] != 0 {
+                    mask |= 1 << i;
+                }
+                y += 1;
+            }
+            i += 1;
+        }
+        mask
+    };
+    let c = byte.to_ascii_uppercase();
+    let offset = c.wrapping_sub(b' ');
+    if offset < 32 && PUNCTUATION & (1 << offset) != 0 || c.is_ascii_uppercase() {
+        c
+    } else if c == b'_' {
+        b' '
+    } else {
+        0
+    }
+}
+
 const fn glyph_rows(character: u8) -> [u8; 7] {
     match character {
         b':' => [0, 0, 4, 0, 4, 0, 0],
@@ -75,6 +104,7 @@ const fn glyph_rows(character: u8) -> [u8; 7] {
         b'.' => [0, 0, 0, 0, 0, 12, 12],
         b',' => [0, 0, 0, 0, 6, 4, 8],
         b'!' => [4, 4, 4, 4, 4, 0, 4],
+        b'&' => [12, 18, 20, 8, 21, 18, 13],
         b'?' => [14, 17, 1, 2, 4, 0, 4],
         b'Y' => [17, 17, 10, 4, 4, 4, 4],
         b'Z' => [31, 1, 2, 4, 8, 16, 31],
@@ -94,4 +124,10 @@ fn packed_font_preserves_every_glyph() {
             }
         }
     }
+}
+
+#[test]
+fn music_ampersand_and_question_mark_have_distinct_pixels() {
+    assert_eq!(glyph(b'&'), &[0x36, 0x49, 0x55, 0x22, 0x50]);
+    assert_eq!(glyph(b'?'), &[0x02, 0x01, 0x51, 0x09, 0x06]);
 }
