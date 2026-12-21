@@ -1,4 +1,5 @@
 //! Execute the linked Cortex-M3 memory entry points in isolation.
+use opendac::nano_layout::Target;
 use opendac_thumb::{Bus, Cpu};
 use opendac_xtask::elf::{Elf, PT_LOAD, SHN_UNDEF};
 
@@ -98,6 +99,12 @@ fn linked_cortex_m3_memory_routines() {
         eprintln!("skipping linked memory entry points for raw RX");
         return;
     }
+    let (_, rx_size) = super::load_segment(&bytes);
+    if rx_size == Target::Hardware.rx_bytes() as usize {
+        eprintln!("skipping Virtual Nano compact memory entry points for the hardware ELF");
+        return;
+    }
+    assert_eq!(rx_size, Target::Virtual.rx_bytes() as usize);
     let elf = Elf::parse(&bytes).unwrap();
     let symbol = |name| {
         let symbols = elf.symbols_named(name);
