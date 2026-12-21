@@ -413,9 +413,16 @@ impl Ui {
             .map_or(0, |browser| (browser.scroll_ms >> 8).saturating_sub(3))
     }
 
-    /// Linear music gain target in percent. The output backend ramps to this value.
+    /// Selected music volume in percent, bounded by the current volume limit.
     pub fn music_volume(&self) -> u8 {
         self.music.standalone.as_ref().map_or(100, |b| b.volume)
+    }
+
+    /// Return to the quiet startup level when beginning a headphone session.
+    pub fn quiet_music_start(&mut self) {
+        if let Some(browser) = &mut self.music.standalone {
+            browser.clamp_volume(15);
+        }
     }
 
     /// Publish the format of the current track once playback is prepared.

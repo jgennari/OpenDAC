@@ -257,6 +257,12 @@ build_simulator() {
     esac
 }
 
+verify_hardware_clippy() {
+    CARGO_TARGET_DIR="$root/target/hardware-player" \
+        cargo clippy --offline --locked --release --target thumbv7m-none-eabi \
+        -p echolab-board --bin menu --features audio-engine-output-irq -- -D warnings
+}
+
 verify_hardware_memory() {
     xtask verify-memory \
         "$root/target/hardware-player/thumbv7m-none-eabi/release/menu" \
@@ -330,6 +336,7 @@ fi
 run_build_step simulator build_simulator
 
 if [ "$verify" -eq 1 ]; then
+    run_check hardware-clippy verify_hardware_clippy
     run_check hardware-memory verify_hardware_memory
     run_check hardware-output verify_hardware_output
     run_check hardware-irq-restart verify_hardware_irq_restart

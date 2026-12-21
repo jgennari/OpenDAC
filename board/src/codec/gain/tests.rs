@@ -94,6 +94,26 @@ fn attenuation_coding_and_channel_order() {
 }
 
 #[test]
+fn player_curve_is_monotonic_and_bounded_for_every_input() {
+    assert_eq!(player_attenuation(0), None);
+    assert_eq!(player_attenuation(1), Some(0x78));
+    assert_eq!(player_attenuation(15), Some(0x6c)); // −54 dB
+    assert_eq!(player_attenuation(50), Some(0x4e)); // −39 dB
+    assert_eq!(player_attenuation(100), Some(0x24));
+
+    let mut previous = BENCH_VOLUME;
+    for percent in 1..=u8::MAX {
+        let steps = player_attenuation(percent).unwrap();
+        assert!((PLAYER_LOUDEST..=BENCH_VOLUME).contains(&steps));
+        assert!(steps <= previous && previous - steps <= 1);
+        if percent >= 100 {
+            assert_eq!(steps, PLAYER_LOUDEST);
+        }
+        previous = steps;
+    }
+}
+
+#[test]
 fn stages_both_channels_with_mute_and_power_guards() {
     let mut bus = Bus::default();
     assert_eq!(stage(&mut bus), Ok(()));

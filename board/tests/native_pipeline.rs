@@ -19,6 +19,9 @@ mod render;
 #[cfg(feature = "audio-engine-output-irq")]
 #[path = "../src/bin/menu/native/ring.rs"]
 mod ring;
+#[cfg(feature = "audio-engine-output-irq")]
+#[path = "../src/bin/menu/native/volume.rs"]
+mod volume;
 
 #[cfg(feature = "audio-engine-output-irq")]
 const RESERVE_FRAMES: usize = (69 * 1024 - 11_532 - 2_048) / 8;
@@ -846,7 +849,7 @@ fn gracie_flac16_matches_independent_pcm_at_dma_boundary() {
     };
     let staged = Box::leak(Box::new([[0; 2]; BLOCK_FRAMES]));
     let reserve = Box::leak(Box::new([[0; 2]; RESERVE_FRAMES]));
-    let mut render = render::Render::new(dma, staged, reserve, true);
+    let mut render = render::Render::new(dma, staged, reserve);
     let size = compressed.len() as u32;
     let mut workspace = Box::new(Workspace::ZERO);
     let mut decoder = NativeFlac::new(info, size, &mut workspace);
@@ -873,7 +876,8 @@ fn gracie_flac16_matches_independent_pcm_at_dma_boundary() {
             });
         }
         let eof = client.status() == Status::End;
-        if render.play(&mut client, eof, false, 100).unwrap() {
+        let eof = render.receive(&mut client, eof);
+        if render.service_pcm(eof, false).unwrap() {
             drained = true;
             break;
         }
@@ -890,7 +894,10 @@ fn gracie_flac16_matches_independent_pcm_at_dma_boundary() {
         .zip(reference.chunks_exact(8))
         .enumerate()
     {
-        assert_eq!(*frame, reference_frame(bytes), "44.1 kHz frame {index}");
+        let expected = std::array::from_fn(|channel| {
+            u32::from_le_bytes(bytes[channel * 4..][..4].try_into().unwrap())
+        });
+        assert_eq!(*frame, expected, "44.1 kHz frame {index}");
     }
     println!(
         "44.1 kHz/16-bit: {expected_frames} frames through firmware Render in {:.3}s host",
@@ -936,13 +943,15 @@ fn wav_staging_survives_pause_and_drains_partial_dma_tail() {
     };
     let staged = Box::leak(Box::new([[0; 2]; BLOCK_FRAMES]));
     let reserve = Box::leak(Box::new([[0; 2]; RESERVE_FRAMES]));
-    let mut render = render::Render::new(dma, staged, reserve, true);
+    let mut render = render::Render::new(dma, staged, reserve);
     let mut source = PcmSource::new(range, 7);
     let mut stage = [0; 512];
     let mut eof = false;
     let mut drained = false;
     let mut pause = None;
     let mut settled_pause_frames = None;
+    let mut unmuted = false;
+    let mut unmute_count = 0;
     for visit in 0..18_000 {
         let tick = now.get();
         if pause.is_none() && render.frames() >= BLOCK_FRAMES as u32 {
@@ -974,7 +983,25 @@ fn wav_staging_survives_pause_and_drains_partial_dma_tail() {
             let sent = render.frames();
             assert_eq!(*settled_pause_frames.get_or_insert(sent), sent);
         }
-        if render.service_pcm(eof, paused, 100).unwrap() {
+        if paused {
+            unmuted = false;
+        } else if !unmuted && render.has_pcm() {
+            let submitted = render.direct().rendered.len();
+            unmuted = render
+                .unmute(eof, |service| {
+                    // Simulate the unmute readback with TX service through it.
+                    service()?;
+                    unmute_count += 1;
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!(render.direct().rendered.len(), submitted);
+            if !unmuted {
+                now.set((visit + 1) * SERVICE_US);
+                continue;
+            }
+        }
+        if render.service_pcm(eof, paused).unwrap() {
             drained = true;
             break;
         }
@@ -982,13 +1009,75 @@ fn wav_staging_survives_pause_and_drains_partial_dma_tail() {
     }
     assert!(drained);
     assert!(settled_pause_frames.is_some_and(|n| n < frames as u32));
+    assert_eq!(unmute_count, 2);
     assert_eq!(render.frames(), frames as u32);
     assert_eq!(render.underflows(), 0);
     let slots: Vec<_> = expected
         .into_iter()
-        .map(|frame| frame.map(|sample| ((sample as i32) << 14) as u32))
+        .map(|frame| frame.map(|sample| ((sample as i32) << 16) as u32))
         .collect();
     assert_eq!(render.direct().rendered, slots);
+}
+
+#[cfg(feature = "audio-engine-output-irq")]
+#[test]
+fn short_eof_preserves_first_pcm_until_verified_unmute() {
+    let now = Box::leak(Box::new(Cell::new(0)));
+    let io = Box::leak(Box::new(RegistersModel::new(
+        now,
+        Box::leak(Box::new(Cell::new(false))),
+        Box::leak(Box::new(Cell::new(false))),
+        48_000,
+    )));
+    let _restore = Format::Hz48000.configure_i2s(io).unwrap();
+    let buffers = Box::leak(Box::new([[[0; 2]; BLOCK_FRAMES]; 2]));
+    let clock: Box<dyn FnMut() -> u32> = Box::new(|| now.get());
+    let playback =
+        Playback::attach_model(io, clock, dma::Rate::Hz48000, buffers, ADDRESSES).unwrap();
+    let mut render = render::Render::new(
+        Dma {
+            playback,
+            rendered: Vec::new(),
+        },
+        Box::leak(Box::new([[0; 2]; BLOCK_FRAMES])),
+        Box::leak(Box::new([[0; 2]; RESERVE_FRAMES])),
+    );
+    let frames = [[0x100, -0x100], [0x1234_5600, -0x1234_5600]];
+    assert!(render.push_pcm(&frames));
+
+    let mut failed = false;
+    for _ in 0..4000 {
+        let step = render.unmute(true, |service| {
+            service()?;
+            Err(67)
+        });
+        assert!(render.has_pcm());
+        assert!(render.direct().rendered.is_empty());
+        now.set(now.get() + SERVICE_US);
+        match step {
+            Ok(false) => (),
+            Err(67) => {
+                failed = true;
+                break;
+            }
+            other => panic!("unexpected unmute result {other:?}"),
+        }
+    }
+    assert!(failed);
+    assert!(render.unmute(true, |service| service()).unwrap());
+    assert!(render.direct().rendered.is_empty());
+
+    for _ in 0..4000 {
+        if render.service_pcm(true, false).unwrap() {
+            let expected = frames.map(|frame| frame.map(|sample| sample as u32));
+            assert_eq!(render.direct().rendered, expected);
+            assert_eq!(render.frames(), frames.len() as u32);
+            assert_eq!(render.underflows(), 0);
+            return;
+        }
+        now.set(now.get() + SERVICE_US);
+    }
+    panic!("verified unmute never delivered the short track");
 }
 
 fn reference_pcm(path: &Path) -> Vec<u8> {

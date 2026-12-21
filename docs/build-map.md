@@ -5,15 +5,19 @@ The v0.3.0 build map has two Cortex-M3 players built from the shared `audio-engi
 | RX profile | Layout | Where it goes |
 | --- | --- | --- |
 | `menu152-player` | 152 KiB Virtual Nano layout (`ECHOLAB_VIRTUAL_NANO_IRQ=1`) | Desktop and web Virtual Nano. The release workflow extracts `opendac-player-TAG.bin` from the ELF tested by the Rust linked-firmware replays. [Virtual Nano](virtual-nano.md) |
-| `menu192-native` | 192 KiB hardware bench layout | Physical Echo Nano bench only. CI checks the linked ELF for memory bounds, codec IRQ playback, Stop, restart and output faults. Local packaging adds a private candidate. [Hardware build](native-player-build.md) |
+| `menu192-native` | 192 KiB hardware bench layout | Physical Echo Nano bench only. Boots idle on codec IRQ route 2. CI checks the linked ELF for memory bounds, codec IRQ playback, Stop, restart and output faults. Local packaging adds a private candidate. [Hardware build](native-player-build.md) |
 
-Both profiles are built with the `audio-engine-output-irq` feature. Physical deployment and release qualification have separate gates. See the [isolated RX192 evidence](firmware-size.md#isolated-rx192-irq-spike) and [bench deployment procedure](deploy.md). Packaging, image validation, memory audits and release staging are implemented by the workspace `echolab-xtask` crate.
+Both profiles are built with the `audio-engine-output-irq` feature. The standard hardware recipe selects the 192 KiB layout and boots idle on codec IRQ route 2; retained non-IRQ builds and the opt-in NTG2 image have separate bench recipes. Physical deployment and release qualification have separate gates. See the [isolated RX192 evidence](firmware-size.md#isolated-rx192-irq-spike) and [bench deployment procedure](deploy.md). Packaging, image validation, memory audits and release staging are implemented by the workspace `echolab-xtask` crate.
 
-The other release executables are OpenDAC's macOS ARM64, Windows x86-64 and Linux x86-64 desktop emulators and its browser WebAssembly build. Development check runs retain desktop packages and the static web artifact for 14 days. A stable tag runs the same checks and produces versioned archives. The release workflow stages the site from the checked artifacts, tests the assembled site, checks archive hashes and tag identity, then publishes and verifies production on Cloudflare. [Checks](../.github/workflows/check.yml) · [Release procedure](releases.md)
+The other release executables are OpenDAC's macOS ARM64, Windows x86-64 and Linux x86-64 desktop emulators and its browser WebAssembly build. Development check runs retain desktop packages and the static web artifact for 14 days. [Release procedure](releases.md)
+
+## v0.2.7 CI scheduling
+
+The merged v0.3.0 tree keeps the Rust-only workflow. `fast-lint` checks Rust formatting before the other jobs start. `host` runs the shared Rust and board tests, the `echolab-xtask` tool tests and `./scripts/dac-size.sh`. `virtual-firmware` lints the Virtual Nano player and builds one 152 KiB ELF for the parallel `virtual-replay` and `virtual-endurance` jobs and for release packaging. `hardware-player` lints and builds the 192 KiB IRQ player and runs its memory verifier and linked output and codec replays. `simulator` runs a macOS/Windows/Linux matrix of clippy, release tests and packaging. `web` builds the WebAssembly emulator, checks third-party notices and runs the browser smoke test. On tags, `release-site` packages the Virtual Nano player and assembles and smoke-tests the site. All jobs use Rust, shell or Node; none uses Python. [Checks](../.github/workflows/check.yml) · [Release workflow](../.github/workflows/release.yml)
 
 ## Local build output
 
-Run `./scripts/build-dist.sh` from the repository root to build every local artifact into one fresh directory. It stages the result and replaces `target/dist/` atomically only after the requested steps succeed:
+Run `./scripts/build-dist.sh` from the repository root to build every local artifact into one fresh directory. It stages the result and replaces `target/dist/` atomically after the requested steps succeed.
 
 ```text
 target/dist/
@@ -27,7 +31,7 @@ target/dist/
   manifest.json
 ```
 
-The default build is fast and records `verification.status = "not-run"`. Run `./scripts/build-dist.sh --verify` to add the exhaustive Virtual Nano replays, hardware memory/output/IRQ replays, simulator clippy and release tests, and browser/nano smoke tests. `manifest.json` records the source commit, dirty state, version, host, build duration, step timings, checksums and verification status. Local builds default to version `v0.0.0`; `--version vMAJOR.MINOR.PATCH` overrides it for release reproduction.
+The default build is fast and records `verification.status = "not-run"`. Run `./scripts/build-dist.sh --verify` to run independent verification groups in parallel. The manifest records the source commit, dirty state, version, host, build duration, step timings, checksums and verification status. Local builds default to version `v0.0.0`. Use `--version vMAJOR.MINOR.PATCH` to reproduce a release version. [Verification guide](../AGENTS.md#verification)
 
 `web/` is staged with `cargo run --offline --locked --quiet -p echolab-xtask -- stage-release` so it includes the freshly packaged player firmware and stable `firmware/player.bin` matches the archive member and `web/firmware/player.bin`. Hardware outputs are private bench files and are never part of the web or public archive outputs. Windows and Linux simulator archives are still produced by CI on their own hosts. See [AGENTS.md](../AGENTS.md) for the routine build and verification expectations.
 

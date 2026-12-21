@@ -133,8 +133,12 @@ fn play_collect(nano: &mut Nano, max_ticks: usize) -> Vec<u32> {
 }
 
 fn fnv_wire(words: &[u32]) -> u64 {
+    // The merged native renderer passes left-justified samples through the
+    // 32-bit slot; the archived reference checksums cover the former >>2 form.
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     for &word in words {
+        assert_eq!(word & 3, 0, "unaligned left-justified sample {word:#010x}");
+        let word = ((word as i32) >> 2) as u32;
         for byte in word.to_le_bytes() {
             hash ^= u64::from(byte);
             hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
@@ -146,6 +150,8 @@ fn fnv_wire(words: &[u32]) -> u64 {
 fn fnv32_wire(words: &[u32]) -> u32 {
     let mut hash = 0x811c_9dc5u32;
     for &word in words {
+        assert_eq!(word & 3, 0, "unaligned left-justified sample {word:#010x}");
+        let word = ((word as i32) >> 2) as u32;
         for byte in word.to_le_bytes() {
             hash = (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193);
         }
@@ -198,8 +204,8 @@ fn high_expected() -> Vec<u32> {
         } else {
             (0, 0)
         };
-        expected.push(((left as i32) << 6) as u32);
-        expected.push(((right as i32) << 6) as u32);
+        expected.push(((left as i32) << 8) as u32);
+        expected.push(((right as i32) << 8) as u32);
     }
     expected
 }
@@ -228,8 +234,8 @@ fn wav_fixture(frames: usize) -> (Vec<u8>, Vec<u32>) {
         };
         wav.extend(left.to_le_bytes());
         wav.extend(right.to_le_bytes());
-        expected.push(((i32::from(left)) << 14) as u32);
-        expected.push(((i32::from(right)) << 14) as u32);
+        expected.push(((i32::from(left)) << 16) as u32);
+        expected.push(((i32::from(right)) << 16) as u32);
     }
     (wav, expected)
 }
@@ -323,7 +329,7 @@ fn linked_direct_mp3_44k1_matches_reference() {
     assert!(wire[end..].iter().all(|&word| word == 0));
     for &(frame, channel, expected) in MP3_CHECK {
         let word = wire[begin + frame * 2 + channel];
-        let actual = ((word as i32) >> 14) as i16;
+        let actual = ((word as i32) >> 16) as i16;
         assert!(
             (i32::from(actual) - i32::from(expected)).abs() <= 3,
             "MP3 frame {frame} channel {channel}: {actual} vs {expected}"

@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 const DAC_ADDRESS: u8 = 0x33;
 const DAC_POWER: u32 = 0x020000;
 const MUTE: u32 = 0x090003;
+const VOLUME_B: u32 = 0x090001;
+const VOLUME_A: u32 = 0x090002;
 const STATUS2: u32 = 0x0f0001;
 const IRQ1: u32 = 0x0f0000;
 
@@ -51,6 +53,7 @@ pub(super) struct Codec {
 
     unmute_pending: Option<u8>,
     output_admitted: bool,
+    host_gain: [i32; 2],
     unmute_readback_fault: bool,
 
     cycles: u64,
@@ -78,6 +81,7 @@ impl Default for Codec {
             suppressed: 0,
             unmute_pending: None,
             output_admitted: false,
+            host_gain: [0; 2],
             unmute_readback_fault: false,
             cycles: 0,
             wire_words: 0,
@@ -104,10 +108,32 @@ impl Codec {
         self.power_down_done = false;
         self.unmute_pending = None;
         self.output_admitted = false;
+        self.refresh_gain();
     }
 
     pub(super) fn output_admitted(&self) -> bool {
         self.output_admitted
+    }
+
+    /// Current codec attenuation as Q15 gains for the admitted stereo output.
+    pub(super) fn host_gain(&self) -> [i32; 2] {
+        self.host_gain
+    }
+
+    fn refresh_gain(&mut self) {
+        if !self.output_admitted {
+            self.host_gain = [0; 2];
+            return;
+        }
+        let control = self.value(MUTE);
+        let linked = control & 0x40 != 0;
+        let a = attenuation_gain(self.value(VOLUME_A));
+        let b = if linked {
+            a
+        } else {
+            attenuation_gain(self.value(VOLUME_B))
+        };
+        self.host_gain = [a, b];
     }
 
     pub(super) fn suppress_done(&mut self) {
@@ -247,8 +273,7 @@ impl Codec {
     fn apply_write(&mut self, register: u32, value: u8) {
         self.values.insert(register, value);
         if register == MUTE {
-            let unmuting =
-                value & 0x03 == 0 && value & 0x04 != 0 && self.value(DAC_POWER) & 0x50 == 0;
+            let unmuting = unmute_code(value) && self.value(DAC_POWER) & 0x50 == 0;
             self.output_admitted = false;
             self.unmute_pending = Some(value).filter(|_| unmuting);
         } else if register == DAC_POWER && value & 0x50 != 0 {
@@ -256,6 +281,7 @@ impl Codec {
             self.output_admitted = false;
             self.unmute_pending = None;
         }
+        self.refresh_gain();
         self.events.push(CodecEvent {
             register,
             value,
@@ -266,6 +292,7 @@ impl Codec {
     }
 
     fn value(&self, address: u32) -> u8 {
+        // (see `unmute_code` for the manual unmute encoding)
         self.values.get(&address).copied().unwrap_or(match address {
             0x010000 => 0x43,
             0x010001 => 0x13,
@@ -295,17 +322,18 @@ impl Codec {
             xtal_ready | done
         } else if self.register == MUTE {
             let actual = self.value(MUTE);
-            if actual == 0xac && self.unmute_readback_fault {
+            if unmute_code(actual) && self.unmute_readback_fault {
                 // Injected failed unmute readback. The register write was
                 // accepted, but verification fails and admission stays closed.
-                return 0xad;
+                return actual ^ 1;
             }
             if self.unmute_pending == Some(actual)
-                && actual == 0xac
+                && unmute_code(actual)
                 && self.value(DAC_POWER) & 0x50 == 0
             {
                 self.output_admitted = true;
                 self.unmute_pending = None;
+                self.refresh_gain();
             }
             actual
         } else if self.register == STATUS2 {
@@ -314,4 +342,18 @@ impl Codec {
             self.value(self.register)
         }
     }
+}
+
+/// Convert a CS43131 attenuation code (0.5 dB steps) to a Q15 linear gain.
+fn attenuation_gain(code: u8) -> i32 {
+    if code >= 0xfe {
+        return 0;
+    }
+    (32768.0 * 10f64.powf(-f64::from(code) / 40.0)).round() as i32
+}
+
+/// Codes written to `PCM_CONTROL` that release both channels: manual mute
+/// cleared with soft-ramp control retained (legacy `0xac`, linked `0xec`).
+fn unmute_code(value: u8) -> bool {
+    value & 0x03 == 0 && value & 0x04 != 0
 }

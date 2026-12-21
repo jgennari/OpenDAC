@@ -1,5 +1,5 @@
 //! Native PCM playback session. Core A owns storage service, DMA and the codec.
-use super::native_output::Output;
+use super::native_output::{EMERGENCY_MUTE_FAILED, Output};
 
 use echolab_board::wav::{PcmRange, PcmSource, PcmStep};
 use echolab_board::{
@@ -22,6 +22,10 @@ mod source;
 #[path = "native/timing.rs"]
 mod timing;
 use render::Render;
+
+#[path = "native/volume.rs"]
+mod volume;
+use volume::Volume;
 
 #[path = "native/irq.rs"]
 mod irq;
@@ -114,20 +118,41 @@ pub(super) enum TrackPlan {
 #[repr(u8)]
 #[derive(Clone, Copy, Default)]
 pub(super) enum OutputMode {
+    #[cfg(feature = "bench-gain")]
     Direct = 0,
+    #[cfg(feature = "bench-gain")]
     #[default]
     Digital = 1,
 
+    #[cfg_attr(not(feature = "bench-gain"), default)]
     CodecIrq = 2,
 }
 
 impl OutputMode {
-    pub(super) fn from_request(value: u8) -> Self {
-        match value {
-            0 => Self::Direct,
+    pub(super) fn headphones(self) -> bool {
+        match self {
+            #[cfg(feature = "bench-gain")]
+            Self::Digital => false,
+            _ => true,
+        }
+    }
 
-            2 => Self::CodecIrq,
-            _ => Self::Digital,
+    fn allows_linked_dma(self) -> bool {
+        match self {
+            #[cfg(feature = "bench-gain")]
+            Self::Direct => false,
+            _ => true,
+        }
+    }
+
+    pub(super) fn from_request(value: u8) -> Option<Self> {
+        match value {
+            #[cfg(feature = "bench-gain")]
+            0 => Some(Self::Direct),
+            #[cfg(feature = "bench-gain")]
+            1 => Some(Self::Digital),
+            2 => Some(Self::CodecIrq),
+            _ => None,
         }
     }
 }
@@ -152,6 +177,7 @@ pub struct Player {
     stopping: bool,
     output_stopped: bool,
     digital_only: bool,
+    volume: Volume,
     shutdown_timed: bool,
 }
 
@@ -177,6 +203,7 @@ impl Player {
             stopping: false,
             output_stopped: false,
             digital_only: true,
+            volume: Volume::new(),
             shutdown_timed: false,
         }
     }
@@ -211,7 +238,7 @@ impl Player {
         {
             self.generation = generation;
         }
-        self.digital_only = matches!(mode, OutputMode::Digital);
+        self.digital_only = !mode.headphones();
 
         let result = unsafe { self.arm(scratch, plan, mode) };
         if let Err(code) = result {
@@ -346,7 +373,7 @@ impl Player {
         unsafe { arena.write_bytes(0, 1) };
         timing::rebase();
 
-        let linked = !matches!(mode, OutputMode::Direct)
+        let linked = mode.allows_linked_dma()
             && matches!(plan, TrackPlan::Compressed(..))
             && dma_rate.hz() >= 88_200;
 
@@ -354,12 +381,9 @@ impl Player {
         let render = if linked {
             {
                 unsafe { irq::Stream::attach(&mut (*scratch).io, dma_rate) }.map(|stream| {
-                    Render::new_linked(
-                        stream,
-                        unsafe { &mut (*scratch).staged },
-                        unsafe { &mut (*arena).reserve },
-                        digital_only,
-                    )
+                    Render::new_linked(stream, unsafe { &mut (*scratch).staged }, unsafe {
+                        &mut (*arena).reserve
+                    })
                 })
             }
         } else {
@@ -369,12 +393,9 @@ impl Player {
                 Playback::attach(&mut (*scratch).io, now_us as fn() -> u32, dma_rate, buffers)
             }
             .map(|dma| {
-                Render::new(
-                    dma,
-                    unsafe { &mut (*scratch).staged },
-                    unsafe { &mut (*arena).reserve },
-                    digital_only,
-                )
+                Render::new(dma, unsafe { &mut (*scratch).staged }, unsafe {
+                    &mut (*arena).reserve
+                })
             })
         }
         .map_err(|error| {
@@ -466,15 +487,47 @@ impl Player {
             && (paused || self.render.as_ref().is_some_and(Render::browse_reserve))
     }
 
+    #[cfg(feature = "bench-gain")]
+    pub(super) fn clear_bench(&mut self) {
+        self.volume.clear_bench();
+    }
+
+    #[cfg(feature = "bench-gain")]
+    pub(super) fn bench_gain(
+        &mut self,
+        code: u8,
+        percent: u8,
+        mode: OutputMode,
+        playing: bool,
+    ) -> [u8; 3] {
+        if !matches!(mode, OutputMode::CodecIrq)
+            || self.stats[0] != PLAYING
+            || self.stopping
+            || self.stats[4] != 0
+            || !playing
+        {
+            self.clear_bench();
+            return [0xff, 0xff, u8::from(code != 0xff)];
+        }
+        if percent != 100 {
+            self.clear_bench();
+        }
+        self.volume.bench_request(code, percent, now_us())
+    }
+
     pub fn service(&mut self, stop: bool, paused: bool, volume: u8) {
         if !matches!(self.stats[0], OPENING | PLAYING | CLOSING) {
             return;
         }
         self.stopping |= stop;
+        #[cfg(feature = "bench-gain")]
+        if self.stopping || paused || volume != 100 {
+            self.clear_bench();
+        }
 
         let result = match self.stats[0] {
             OPENING => self.open(),
-            PLAYING => self.play(paused, if self.digital_only { 100 } else { volume }),
+            PLAYING => self.play(paused, volume),
             _ => self.close(),
         };
         if let Some(render) = self.render.as_mut() {
@@ -493,13 +546,18 @@ impl Player {
         }
         if let Err(error) = result {
             self.fault(error);
+            if error == EMERGENCY_MUTE_FAILED {
+                self.quarantine(error);
+                return;
+            }
             if !self.digital_only
                 && !self.output_stopped
                 && let Some(render) = self.render.as_mut()
-                && render.state() == State::Fault
                 && let Some(output) = self.output.as_mut().filter(|o| o.owned())
+                && let Err(mute_error) = mute_output_fault(render, output)
             {
-                mute_dma_fault(render, output);
+                self.quarantine(mute_error);
+                return;
             }
             if self.stats[0] == CLOSING {
                 self.quarantine(error);
@@ -549,38 +607,67 @@ impl Player {
     }
 
     fn play(&mut self, paused: bool, volume: u8) -> Result<(), u8> {
-        if let Some((source, _)) = self.wav.as_mut() {
-            if self.stopping {
+        if self.stopping {
+            if let Some((source, _)) = self.wav.as_mut() {
                 source.stop();
-                self.stats[0] = CLOSING;
-            } else if self
-                .render
-                .as_mut()
-                .unwrap()
-                .service_pcm(self.wav_eof, paused, volume)?
-            {
-                self.stats[0] = CLOSING;
+                if self.stats[4] != 0 {
+                    return Err(26);
+                }
+            } else {
+                self.worker.as_mut().unwrap().client().request_stop();
             }
+            self.stats[0] = CLOSING;
             return Ok(());
         }
-
-        let worker = self.worker.as_mut().unwrap();
-        worker.check().map_err(|fault| {
-            self.stats[13] = worker_detail(fault);
-            10u8
-        })?;
-        let client = worker.client();
-
-        let status = client.status();
-        self.stats[8] = status as u32;
-        if status.is_terminal() && status != Status::End {
-            return Err(16 + status as u8);
-        }
         let render = self.render.as_mut().unwrap();
-        if self.stopping {
-            client.request_stop();
-            self.stats[0] = CLOSING;
-        } else if render.play(client, status == Status::End, paused, volume)? {
+        let eof = if self.wav.is_some() {
+            self.wav_eof
+        } else {
+            let worker = self.worker.as_mut().unwrap();
+            worker.check().map_err(|fault| {
+                self.stats[13] = worker_detail(fault);
+                10u8
+            })?;
+            let client = worker.client();
+            let status = client.status();
+            self.stats[8] = status as u32;
+            if status.is_terminal() && status != Status::End {
+                return Err(16 + status as u8);
+            }
+            render.receive(client, status == Status::End)
+        };
+
+        let percent = if paused { 0 } else { volume };
+        if !self.digital_only
+            && self.volume.muted()
+            && render.has_pcm()
+            && let Some(value) = self.volume.update(percent, now_us())
+        {
+            let output = self.output.as_mut().unwrap();
+            let detail = &mut self.stats[13];
+            if !render.unmute(eof, |service| output.set_volume(value, detail, service))? {
+                return Ok(());
+            }
+            self.volume.applied(value, now_us());
+        }
+
+        let mut finished = render.service_pcm(eof, paused)?;
+        if !finished
+            && !self.digital_only
+            && !self.volume.muted()
+            && let Some(value) = self.volume.update(percent, now_us())
+        {
+            self.output
+                .as_mut()
+                .unwrap()
+                .set_volume(value, &mut self.stats[13], &mut || {
+                    // Keep refilling PCM during steady-state bus I/O.
+                    finished |= render.service_pcm(eof, paused)?;
+                    Ok(())
+                })?;
+            self.volume.applied(value, now_us());
+        }
+        if finished {
             self.stats[0] = CLOSING;
         }
         Ok(())
@@ -610,7 +697,7 @@ impl Player {
                     if was_faulted {
                         render.service_fault_silence();
                     } else {
-                        mute_dma_fault(render, output);
+                        mute_output_fault(render, output)?;
                     }
                 }
                 output.stop(&mut || {
@@ -696,6 +783,8 @@ impl Player {
     }
 
     fn fault(&mut self, error: u8) {
+        #[cfg(feature = "bench-gain")]
+        self.clear_bench();
         if self.stats[4] == 0 {
             self.stats[4] = u32::from(error);
         }
@@ -727,11 +816,16 @@ impl Drop for Player {
 }
 
 #[inline(never)]
-fn mute_dma_fault(render: &mut Render, output: &mut Output) {
-    render.service_fault_silence();
-    output.mute_fault(&mut || {
-        render.service_fault_silence();
-    });
+fn mute_output_fault(render: &mut Render, output: &mut Output) -> Result<(), u8> {
+    let mut service = || {
+        if render.state() == State::Fault {
+            render.service_fault_silence();
+        } else {
+            let _ = render.silence();
+        }
+    };
+    service();
+    output.mute_fault(&mut service)
 }
 
 fn worker_detail(fault: hardware::WorkerFault) -> u32 {

@@ -1,6 +1,6 @@
 # Nano USB modes
 
-The `live-player` firmware offers **USB** on Home. Use the wheel to highlight a mode, then click to select it. Hold the wheel for Back or press and release Play to return to Live Control. Each change briefly disconnects the device so the host can enumerate the selected interface. Live Control is the boot default.
+The player firmware (`menu152-player` and `menu192-native`) offers **USB** on Home. Use the wheel to highlight a mode, then click to select it. Hold the wheel for Back or press and release Play to return to Live Control. Each change briefly disconnects the device so the host can enumerate the selected interface. Live Control is the boot default.
 
 | Mode | Host interface | What the Nano does |
 | --- | --- | --- |

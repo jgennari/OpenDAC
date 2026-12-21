@@ -2,7 +2,7 @@
 
 **A pocket audio lab for the FiiO SNOWSKY Echo Nano, written in Rust.**
 
-[![OpenDAC running on macOS with the Nano’s red wheel on the left and the logarithmic sweep selected](docs/emulator.png)](sim/README.md)
+[![OpenDAC emulator showing Midnight Train on Now Playing with WAV bitrate, playback bars, and progress](docs/emulator.png)](sim/README.md)
 
 [Firmware roadmap](ROADMAP.md) · [Audio tools](docs/bench.md) · [Try the emulator](#try-the-emulator) · [Explore the signals](docs/audio.md) · [See the hardware results](#on-the-nano) · [Build and test](#build-and-test)
 
@@ -105,7 +105,9 @@ Open **USB** to choose a mode.
 
 Choosing USB DAC or USB File disconnects the Live mirror. Use the physical Back or Play control to return. USB host enumeration requires hardware.
 
-The hardware bench uses the separate [codec-output IRQ player](docs/native-player-build.md). The 64 KiB WAV menu is an earlier bench build. Its card browsing, playback and scope results are recorded in [Phase 5](docs/phase5.md).
+The standard v0.2.6 hardware player boots idle and muted with codec IRQ output selected. Play starts headphone output without a Live command. The wheel controls both codec channels from mute to 0 dB at 100%, subject to **Settings → Volume Limit**. The hardware build is private for bench work. The unloaded full-scale result comes from the private gain-sweep image. [Hardware build](docs/native-player-build.md) · [Unloaded scope results](docs/measure-tone.md#unloaded-full-scale-pcm-results)
+
+The 64 KiB WAV menu is an earlier bench build. Its card browsing, playback and scope results are recorded in [Phase 5](docs/phase5.md).
 
 Our test player is an **Echo Nano HW 1.0.0** originally running **SW 1.6.0**. A standalone Cortex-M3 program drew [Hello, Joey](docs/hello.md) on its OLED. The next build ran the interactive menu. The first try was upside down and took two clicks to move one row. The [calibrated build](docs/menu.md#bench-calibration) passed the same test with the wheel on the left and buttons up.
 

@@ -5,7 +5,6 @@ use super::{Dma, RESERVE_FRAMES, Reserve, ring::Ring};
 #[cfg(target_arch = "arm")]
 use echolab_board::i2s::dma::Error;
 use echolab_board::{
-    codec::native::pack_pcm24,
     decode_core::{Client, PCM_FRAMES},
     i2s::dma::{BLOCK_FRAMES, Progress, State},
     native_pipeline::Staging,
@@ -39,7 +38,6 @@ pub(super) struct Render {
     heard_pcm: bool,
     last_pcm_end: u64,
     source_drained: bool,
-    gain: i32,
 }
 
 impl Render {
@@ -47,10 +45,9 @@ impl Render {
         mut dma: Dma,
         staged: &'static mut Staging,
         reserve: &'static mut Reserve,
-        digital_only: bool,
     ) -> Self {
         dma.start();
-        Self::init(Transport::Direct(dma), staged, reserve, digital_only)
+        Self::init(Transport::Direct(dma), staged, reserve)
     }
 
     #[cfg(target_arch = "arm")]
@@ -58,17 +55,11 @@ impl Render {
         irq: super::irq::Stream,
         staged: &'static mut Staging,
         reserve: &'static mut Reserve,
-        digital_only: bool,
     ) -> Self {
-        Self::init(Transport::Irq(irq), staged, reserve, digital_only)
+        Self::init(Transport::Irq(irq), staged, reserve)
     }
 
-    fn init(
-        dma: Transport,
-        staged: &'static mut Staging,
-        reserve: &'static mut Reserve,
-        digital_only: bool,
-    ) -> Self {
+    fn init(dma: Transport, staged: &'static mut Staging, reserve: &'static mut Reserve) -> Self {
         Self {
             dma,
             #[cfg(target_arch = "arm")]
@@ -85,7 +76,6 @@ impl Render {
             heard_pcm: false,
             last_pcm_end: 0,
             source_drained: false,
-            gain: if digital_only { 128 } else { 0 },
         }
     }
 
@@ -190,30 +180,44 @@ impl Render {
         self.tick()
     }
 
-    pub(super) fn play(
-        &mut self,
-        client: &mut Client<'_>,
-        eof: bool,
-        paused: bool,
-        volume: u8,
-    ) -> Result<bool, u8> {
+    pub(super) fn receive(&mut self, client: &mut Client<'_>, eof: bool) -> bool {
+        let mut pending = false;
+        client.poll_pcm(|pcm| {
+            pending = true;
+            self.push_pcm(pcm)
+        });
+        // End may be visible while either mailbox slot still holds PCM.
         #[cfg(target_arch = "arm")]
-        let eof = if matches!(self.dma, Transport::Irq(_)) {
-            let mut pending = false;
-            client.poll_pcm(|pcm| {
-                pending = true;
-                self.push_pcm(pcm)
-            });
-            // End may be visible while either mailbox slot still holds PCM.
-            eof && !pending
-        } else {
-            client.poll_pcm(|pcm| self.push_pcm(pcm));
-            eof
-        };
-        #[cfg(not(target_arch = "arm"))]
-        client.poll_pcm(|pcm| self.push_pcm(pcm));
+        if matches!(self.dma, Transport::Irq(_)) {
+            return eof && !pending;
+        }
+        eof
+    }
 
-        self.service_pcm(eof, paused, volume)
+    pub(super) fn has_pcm(&self) -> bool {
+        self.filled != 0 || self.reserve.free() != RESERVE_FRAMES
+    }
+
+    /// Keep the ring and staged PCM untouched until verified unmute. Wait
+    /// for an idle block so a quick resume cannot expose the old DMA tail.
+    pub(super) fn unmute(
+        &mut self,
+        eof: bool,
+        apply: impl FnOnce(&mut dyn FnMut() -> Result<(), u8>) -> Result<(), u8>,
+    ) -> Result<bool, u8> {
+        self.silence()?;
+        if !self.buffer(eof) || !self.tail_complete() {
+            return Ok(false);
+        }
+        apply(&mut || self.silence())?;
+        Ok(true)
+    }
+
+    fn buffer(&mut self, eof: bool) -> bool {
+        // Between validated FLAC frames the decoder can publish nothing.
+        // Start or resume with nearly a full ring (short files use EOF).
+        self.buffered |= eof || self.reserve.free() < PCM_FRAMES;
+        self.buffered
     }
 
     pub(super) fn push_pcm(&mut self, pcm: &[[i32; 2]]) -> bool {
@@ -225,29 +229,20 @@ impl Render {
         self.reserve.free() <= RESERVE_FRAMES / 2
     }
 
-    pub(super) fn service_pcm(&mut self, eof: bool, paused: bool, volume: u8) -> Result<bool, u8> {
+    pub(super) fn service_pcm(&mut self, eof: bool, paused: bool) -> Result<bool, u8> {
         if paused && !self.source_drained {
             self.buffered = false;
             self.heard_pcm = false;
             return self.silence().map(|_| false);
         }
-        // Between validated FLAC frames the decoder can publish nothing.
-        // Start or resume with nearly a full ring (short files use EOF).
-        self.buffered |= eof || self.reserve.free() < PCM_FRAMES;
-        if !self.buffered {
+        if !self.buffer(eof) {
             return self.silence().map(|_| false);
         }
 
         let pcm = self.reserve.pop(PCM_FRAMES.min(BLOCK_FRAMES - self.filled));
-        let target = i32::from(volume.min(100)) * 128 / 100;
         for (out, &frame) in self.staged[self.filled..].iter_mut().zip(pcm) {
-            if target == 128 && self.gain == 128 {
-                // Sources have already left-justified their samples.
-                *out = frame.map(|sample| (sample >> 2) as u32);
-            } else {
-                self.gain += (target - self.gain).signum();
-                *out = frame.map(|sample| pack_pcm24(((sample >> 8) * self.gain) >> 7));
-            }
+            // The decoder supplies left-justified samples for both transports.
+            *out = frame.map(|sample| sample as u32);
         }
         self.filled += pcm.len();
         #[cfg(target_arch = "arm")]

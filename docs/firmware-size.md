@@ -1,12 +1,12 @@
 # Firmware RX size and limits
 
-The v0.2.5 build map assigns 192 KiB to the hardware IRQ player and 152 KiB to Virtual Nano. Earlier size probes and their recipes are kept as historical evidence. [Active builds](build-map.md)
+The current build map assigns 192 KiB to the hardware IRQ player and 152 KiB to Virtual Nano. Earlier size probes and their recipes are kept as historical evidence. [Active builds](build-map.md)
 
 The [muted trial](#64-kib-hardware-trial) verified the `menu64` handoff and a separate 16 KiB scratch region on HW 1.0.0. The integrated player uses a larger opt-in profile. The earlier profiles retain their existing budgets.
 
 ## Integrated player
 
-`live-player` builds the FLAC and MP3 player with the USB menu for Live Control, USB DAC and USB File. Its package profile is `menu152-player`. It loads one 155,648-byte RX segment at `0x03050000` and runs the boot proof from its final page at `0x03075000`. The segment ends at `0x03076000`, inside the recorded stock module 0 code span. The 4 KiB stack grows down from `0x03004000`, and the ELF has no writable loaded sections. [Stock memory map](driver-layout.md)
+`audio-engine-output-irq` with `ECHOLAB_VIRTUAL_NANO_IRQ=1` builds the 152 KiB `menu152-player` player, which includes FLAC and MP3 decoding and the USB menu for Live Control, USB DAC and USB File. It loads one 155,648-byte RX segment at `0x03050000` and runs the boot proof from its final page at `0x03075000`. The segment ends at `0x03076000`, inside the recorded stock module 0 code span. The 4 KiB stack grows down from `0x03004000`, and the ELF has no writable loaded sections. [Stock memory map](driver-layout.md)
 
 FLAC and MP3 share the existing codec arena, PCM ring and FAT link cache. USB reserves the first 2 KiB of the codec arena at `0x03010000` while it owns the audio or file-transfer path. The firmware releases local playback and SD ownership before handing off to USB.
 

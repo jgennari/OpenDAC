@@ -22,7 +22,7 @@ build_player() {
         RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-Cllvm-args=-inline-threshold=10 -Cllvm-args=-unroll-threshold=12 -Cllvm-args=-enable-machine-outliner=always" \
         cargo rustc --offline --locked --release -p echolab-board --bin menu --features audio-engine-output-irq \
         --target thumbv7m-none-eabi --config 'profile.release.package.echolab.opt-level="z"' \
-        --config 'profile.release.package.echolab-board.opt-level=3' -- \
+        --config 'profile.release.package.echolab-board.opt-level="z"' -- \
         -C opt-level=z -C link-arg=--icf=safe
 }
 

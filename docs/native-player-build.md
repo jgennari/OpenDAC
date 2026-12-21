@@ -1,6 +1,6 @@
 # Hardware IRQ player build
 
-`audio-engine-output-irq` is the shared player engine. The hardware bench build for Echo Nano HW 1.0.0 uses the 192 KiB `menu192-native` layout and starts in digital-only mode. The Virtual Nano download uses the same engine compiled with the 152 KiB `menu152-player` layout. [Build map](build-map.md)
+`audio-engine-output-irq` is the shared player engine. The hardware bench build for Echo Nano HW 1.0.0 uses the 192 KiB `menu192-native` layout, boots idle on codec IRQ route 2, and starts in digital-only mode only in the retained/bench-gain recipes. The Virtual Nano download uses the same engine compiled with the 152 KiB `menu152-player` layout. [Build map](build-map.md)
 
 Build the same ELF as CI with Rust 1.96.0, the `thumbv7m-none-eabi` target, Clang/LLVM and cached Cargo dependencies. Set `CARGO_TARGET_DIR` to choose a build directory.
 
@@ -26,7 +26,54 @@ The recipe saves `opendac-native.elf` and `opendac-native.candidate` under `$CAR
 
 ## Playback and qualification modes
 
-The IRQ player selects stereo 16- or 24-bit FLAC at 44,100, 48,000, 88,200 or 96,000 Hz from the local SD library. It boots in Live Control with digital-only mode selected. Digital-only still drives I²S to the codec while keeping PCM muted and the headphone stage down. The separate USB DAC mode accepts 48 kHz PCM16, and USB File exposes the card read-only. See [USB modes](usb-modes.md) and [native session](native-session.md).
+The v0.2.6 native SD path admits stereo 16- or 24-bit FLAC at 44.1, 48, 88.2 or 96 kHz, stereo PCM16 WAV at 48 kHz, and MP3. MP3 at 44.1 or 48 kHz uses its source rate. MP3 at 8, 11.025, 12, 16, 22.05, 24 or 32 kHz converts to 48 kHz. Route 2 uses linked IRQ DMA for 88.2 and 96 kHz FLAC. Lower-rate FLAC, WAV and MP3 use direct DMA. The separate USB DAC mode accepts 48 kHz PCM16, and USB File exposes the card read-only. [USB modes](usb-modes.md)
+
+Standard hardware boots idle in Live Control with codec IRQ selected (NTC1 route 2). The headphone stage stays down until Play. NTC1 supports queries and idle requests for route 2, and rejects routes 0 and 1. The retained non-IRQ builds boot digital-only. The private `bench-gain` build also boots digital-only and retains bench route selection. [Native output on boot](deploy.md#native-output-on-boot)
+
+The IRQ renderer passes left-justified PCM to direct and linked DMA at unity gain. The standard wheel uses linked stereo codec attenuation. At 1–100%, the target spans code 145 (−72.5 dB) to code 0 (0 dB), rounded to the nearest half dB. Zero mutes while playback advances. **Settings → Volume Limit** caps the target, and a new headphone session starts at no more than 15%. Virtual Nano runs the same engine in 152 KiB; the simulator applies the modeled CS43131 attenuation and mute to host output. [Volume behavior](music.md#now-playing)
+
+Muted CS43131 setup uses `BENCH_VOLUME` (120, −60 dB). At startup and after Pause, the renderer sends silence and holds queued source frames until the codec confirms unmute at code 145, the first live ramp setting. A failed update attempts emergency mute and faults the player. If both mute attempts fail verification, the player quarantines immediately.
+
+## v0.2.7 unmute timing
+
+An update that unmutes the codec has a 30 ms allowance for the gain and unmute transfers together. Steady updates and emergency mute retain their 15 ms allowance. Gain and unmute readbacks must succeed before the renderer releases source PCM. NTV1 word 13 distinguishes the two paths that report fault 63. [Codec update detail](#codec-update-detail)
+
+**Historical replay harness, removed in v0.3.0.** The retired Python verifier used `--unmute-delay-ms 10` to add 10 ms to the nominal 11 ms unmute and check that it succeeds, and `--fault unmute-deadline` to check deadline expiry and cleanup. The archived replay results are recorded in the [v0.2.7 roadmap](../ROADMAP.md#v027-headphone-unmute-regression). Current Rust linked tests cover codec gating, unmute readback faults and stuck-DMA faults in [sim/tests/audible.rs](../sim/tests/audible.rs).
+
+Physical validation remains pending. Replay “01. Here” at the normal starting volume and through the 0% to 1% transition, with and without Live polling. Check advancing source frames, zero faults and underruns, clean Stop and same-boot restart. [Regression record](../ROADMAP.md#v027-headphone-unmute-regression)
+
+## v0.2.6 validation
+
+The standard linked replay covers route 2 startup, Stop, restart, and output faults. The archived results below describe earlier builds. The earlier quarter-scale budget15 builds allow 15 ms per live codec I/O attempt while servicing TX. The ELF identities in `target/bench026/logs/` match the builds used for these offline results.
+
+| Replay logs | Result |
+| --- | --- |
+| `budget15-*` | Modeled idle boot, Loader reset, USB reset and idle route changes passed with route 1 on the default build and route 2 on the qualification build. |
+| `restart15.log` | At 96 kHz, Stop completed cleanly and same-boot restart reached EOF with all 8,193 stereo frames. |
+| `qualified88-15.log` | At 88.2 kHz, mode 2 played all 8,193 stereo frames from qualified boot without a Live route change. |
+| `wheel15-retry.log` | At 96 kHz, wheel changes, the 50% limit, zero mute and pause/resume passed. Playback reached EOF with all 98,305 stereo frames, zero faults and zero underflows. |
+| `readback15.log` | Injected gain readback mismatch reported fault 67 and completed cleanup. |
+| `nack15.log` | Persistent gain-bus NACK quarantined playback with phase 6 and fault 72 in NTV1 words 4 and 9. |
+
+**Historical commands, removed in v0.3.0.** From the repository root, the retired Python replay driver ran the linked replays with the budget15 ELFs. These commands targeted the archived ELFs. Current Rust linked tests are in [sim/tests/audible.rs](../sim/tests/audible.rs) and [sim/tests/dual_core.rs](../sim/tests/dual_core.rs).
+
+```sh
+default_elf=target/bench026/candidate/opendac-native.elf
+qualified_elf=target/bench026/offline/codec-boot-qualified.elf
+logs=target/bench026/logs
+mkdir -p "$logs"
+replay() {
+    target/board-venv/bin/python -Bu board/hello/live_engine_irq_verify.py --profile menu192-native "$@"
+}
+replay "$default_elf" --legacy-routes --codec-irq --volume-lifecycle > "$logs/volume-lifecycle-replay.log" 2>&1
+replay "$default_elf" --legacy-routes --codec-irq --fault gain-bus-nack > "$logs/nack15-replay.log" 2>&1
+replay "$default_elf" --legacy-routes --codec-irq --fault gain-readback > "$logs/readback15-replay.log" 2>&1
+replay "$qualified_elf" --qualified-boot --rate 88200 > "$logs/qualified88-15-replay.log" 2>&1
+```
+
+The private bench image completed the unloaded full-scale sweep and reached 0 dB at approximately 992/986 mV AC RMS with no visible clipping. Loaded output, distortion, the stock and v0.2.5 comparisons, and startup and Stop transients remain follow-up measurements. Physical install of the standard image, playback after USB reset and battery cold boot, and same-boot cross-rate playback need separate records. [Scope results](measure-tone.md#unloaded-full-scale-pcm-results) · [Physical evidence](deploy.md#rx192-physical-qualification)
+
+## Earlier playback evidence
 
 Earlier experiments used a separate CALB Core B bring-up probe. The monitor's TXD1 trial sends finite silent blocks with disconnected I²S pads. It uses the inherited 48 MHz parent. The integrated player streams real FLAC with the boosted APLL profile, so the monitor checks and the offline package checks do not qualify sustained playback, native clock measurements, or output behavior. See [Core B qualification](core-qualification.md), [CAL handoff](cal-handoff.md), [DMA trial](dma-trial.md), and [native trial results](native-trials.md).
 
@@ -54,7 +101,9 @@ The player enables the extra HIGHRAM response cycles before the boost and restor
 
 ## Reading native status
 
-Live reports use version 1 and a little-endian sequence at bytes 2–3. NTC1 is the mode report. Its read-only query uses opcode `0x15`, byte 4 equal to `0xff`, and zero padding. Reply `0x95` carries `NTC1` at bytes 4–7, the mode at byte 8 (`1` digital-only, `0` direct audible, `2` codec-output IRQ for admitted high-rate tracks), and the result at byte 9 (`0` success, `1` busy). The qualification mode is `1`.
+Live reports use version 1 and a little-endian sequence at bytes 2–3. NTC1 reports the selected route independently of headphone-stage power. Its read-only query uses opcode `0x15`, byte 4 equal to `0xff`, and zero padding. Set byte 4 to request a route while idle. Reply `0x95` carries `NTC1` at bytes 4–7, the mode at byte 8 (`0` direct codec, `1` digital-only, `2` codec IRQ), and the result at byte 9 (`0` success, `1` denied).
+
+The opt-in `bench-gain` build uses NTG2 at opcode `0x19` and boots digital-only. Its 100% wheel baseline is code 61, preserving the compensated bench curve. Set request byte 4 to `0xff` to query or to an absolute half-dB attenuation code from 61 (−30.5 dB, restore baseline) through 0 (0 dB), with zero padding. Reply `0x99` carries `NTG2` at bytes 4–7 and target, verified applied, UI percentage, result (0 accepted, 1 denied) and route at bytes 8–12. Target and applied telemetry may reach code 145 during the live ramp. Code `0xff` means muted or unavailable. Louder requests retain the 2 dB step guard. [Bench gain procedure](bench-gain.md)
 
 The read-only NTV1 query uses opcode `0x14` and zero padding from byte 4. Reply `0x94` carries `NTV1` at bytes 4–7, then fourteen little-endian `u32` words at byte 8. The local control helper prints these in index order.
 
@@ -65,9 +114,29 @@ The read-only NTV1 query uses opcode `0x14` and zero padding from byte 4. Reply 
 | 4–6 | First fault, DMA submission count, DMA underflows |
 | 7–8 | Maximum main service gap in µs, Core B worker status |
 | 9–11 | Cleanup error, longest input service in µs, input service calls |
-| 12–13 | DMA or renderer detail, worker or startup detail (word 13 holds the measured interval in µs on fault 25, and bit 31 marks timed shutdown on a finished session) |
+| 12 | DMA or renderer detail |
+| 13 | Worker, startup or codec update detail. Fault 25 records the measured startup interval in µs. Bit 31 marks timed shutdown on a finished session. |
+
+NTV1 phase 6 with word 9 equal to 72 means emergency mute could not be verified after two attempts. Word 4 preserves the first fault, either 72 if returned directly by the codec or the earlier transport fault. The player retains headphone-stage ownership and blocks route changes.
 
 The muted startup cadence guard compares DMA completions four blocks apart (1,920 silent stereo frames). It expects 43,537 µs at 44.1 kHz, 40,000 µs at 48 kHz, 21,768 µs at 88.2 kHz and 20,000 µs at 96 kHz, with a tolerance of 500 µs. Fault 25 reports a mismatch before source PCM playback.
+
+### Codec update detail
+
+Decode NTV1 word 13 as a codec update when bit 30 is set.
+
+| Bits | Meaning |
+| --- | --- |
+| 31 | Reserved for shutdown timing |
+| 30 | Codec update marker |
+| 29 | Whole-update deadline expired |
+| 27–24 | Transfer index. Gain write, select and read are 1–3. Unmute write, select and read are 4–6. |
+| 23–16 | Original fault code |
+| 15–0 | Elapsed update time in µs, capped at 65,535 |
+
+Both timeout paths keep fault 63 in word 4. Bit 29 distinguishes the whole-update deadline from a transfer-level timer failure. A successful unmute records zero for the transfer and fault fields.
+
+### Historical native timing
 
 The retired `live-native` firmware answered the read-only NTM1 query, opcode `0x17` with zero padding from byte 4. Reply `0x97` carries `NTM1` at bytes 4–7 and fourteen little-endian `u32` words from byte 8.
 

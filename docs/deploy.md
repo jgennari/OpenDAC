@@ -2,7 +2,7 @@
 
 > **Historical deployment tooling, removed in v0.3.0.** The Python `scripts/deploy.sh` driver used by the commands below was retired with the other Python bench tools; `echolab-xtask` currently packages and verifies images with `live-package`, `nano` and `verify-memory` but has no flashing/deployment replacement yet. The procedures, pins and readback evidence below are retained for bench rollback reference.
 
-The v0.2.5 [codec-output IRQ player](native-player-build.md) defaults to `menu192-native` (192 KiB) for the identified hardware bench. Bench commands use exact saved candidates and linked ELFs. The Virtual Nano `menu152-player` download is for emulator use.
+The v0.2.6 [codec-output IRQ player](native-player-build.md) defaults to `menu192-native` (192 KiB) for the identified hardware bench. Bench commands use exact saved candidates and linked ELFs. The Virtual Nano `menu152-player` download is for emulator use.
 
 For hardware qualification, preserve the original slot backups, golden Live candidate and ELF, pinned baseline player pair, Loader references, and exact source and destination readbacks. These local inputs live outside the source tree. Before running a pinned transition, verify that the expected device and saved primary agree with the full readback. The deployment suite exercises the checks offline using simulated flash. [Saved recovery evidence](recovery.md) · [Saved monitor verification](diagnostic-deploy.md)
 
@@ -35,6 +35,37 @@ Only the designated bench operator runs the physical install. Start from the ver
 
 The installer repeats preflight under the deployment lock, checks source Live identity and profile, and verifies the full primary and stock secondary before writing. After the primary write, require full readbacks matching the candidate and the original secondary. After Loader reset, record Player Home `584c2f94`, DAC ID `43 13 10`, audio availability, idle native status and RX192 proof `8db6112e / 2d164975 / b6a03dc5`. Keep the new receipt, chain seal, readbacks and health report together.
 
+### Reuse local hardware replays
+
+**Removed in v0.3.0.** The retired Python `scripts/deploy.sh install-native-player --output-irq` accepted `--reuse-hardware-replay` to reuse the output-profile, IRQ restart, unmute and stuck-output replays from a successful local `./scripts/build-dist.sh --verify`, checking a private receipt at `target/dist/firmware/opendac-native.replay.json`. The Rust-only tree has no deployment installer and `./scripts/build-dist.sh --verify` does not emit that receipt, so local hardware replay reuse is not available.
+
+### Native output on boot
+
+The standard IRQ build selects codec IRQ route 2 at idle boot with the headphone stage down until Play. NTC1 reports the selected route and NTV1 reports transport and cleanup state. The boot replay checks both replies, modeled muted startup and absence of audio MMIO after startup through Loader handoff. Physical headphone rail state and output voltage require bench measurements.
+
+Deployment checks the source route against its receipt and the destination route against the selected build. For a standard `--output-irq` destination, expect route 2. An archived native receipt without `output_route` implies route 1. Preserve its bytes and chain seal. Before entering Loader from an earlier native or private bench image whose receipt expects route 1, return to Player Home and restore digital-only selection. For a source whose receipt expects route 2, leave route 2 selected. A clean terminal report is accepted for the source. Active, quarantined or failed-cleanup states block deployment.
+
+The standard v0.2.6 volume curve runs from code 145 at 1% to code 0 at 100%, with mute at zero. Muted hardware setup still uses code 120. The completed unloaded full-scale capture used the private NTG2 image. Standard-image install, headphone playback after USB reset and battery cold boot, and loaded electrical measurements require separate bench records. [Scope results](measure-tone.md#unloaded-full-scale-pcm-results)
+
+### Offline verification and private gain-sweep image
+
+Run `./scripts/build-dist.sh --verify` to build and verify the normal distribution. Build and check the opt-in gain-sweep image with a separate Cargo target directory:
+
+```sh
+CARGO_TARGET_DIR=target/bench026/unity ./scripts/native-player.sh build --bench-gain
+CARGO_TARGET_DIR=target/bench026/unity ./scripts/native-player.sh check --bench-gain
+```
+
+**Historical replay command, removed in v0.3.0.** The retired Python verifier replayed the private ELF with the bench gain scenario as shown below.
+
+```sh
+target/board-venv/bin/python -Bu board/hello/live_engine_irq_verify.py \
+    target/bench026/unity/package-bench-gain/opendac-native.elf \
+    --profile menu192-native --codec-irq --bench-gain
+```
+
+The private package contains `opendac-native.candidate` and `opendac-native.elf` under `target/bench026/unity/package-bench-gain/`. The `NTG2` command uses Live opcode `0x19` and accepts absolute codec codes from `61` (the private image’s 100% baseline) through `0` (0 dB). The sweep retains the 2 dB step guard, and telemetry covers live ramp codes as high as `145`. For this pair, the historical native preflight and install commands took `--bench-gain` alongside `--output-irq`. The expected boot route is 1. Keep the private pair outside `target/dist/` and public release assets. [Bench gain procedure](bench-gain.md)
+
 ## Roll back to the pinned RX152 player
 
 Keep the original stock slot pair, golden Live recovery pair, pinned RX152 baseline candidate and ELF, and their provenance. The pinned native restore targets `target/v02-049f2572372e7c.candidate` and `target/v02-049f2572372e7c.elf`. These saved inputs are distinct from the RX152 IRQ predecessor and the current Virtual Nano build.
@@ -50,6 +81,8 @@ Keep the original stock slot pair, golden Live recovery pair, pinned RX152 basel
 For an authorized physical rollback from responsive native firmware, use `restore-native-player` with the same inputs and both USB IDs. Verify the restored primary, stock secondary and RX152 postboot proof `8db6112e / 2d16e975 / 99187dc5`. `check-restore` separately validates the original backups and golden Live recovery pair offline. If Live fails, preserve the evidence and consult the Loader recovery procedure. [Recovery evidence](recovery.md)
 
 ## RX192 physical qualification
+
+On December 21, 2026, the standard v0.2.6 hardware build from `6f16541` replaced the private gain-sweep image on the HW 1.0.0 bench Nano. The installer replayed the extended 172,033-frame wheel, limit, mute and pause/resume fixture from `215f213` against the same ELF. Full readback matched the candidate (SHA-256 `2d381effb4648474e806621e6c3ee642aa57a0dc1dd0c9383ea54d6bcb7bc72c`) and the stock secondary was unchanged. After Loader reset, Player Home reported checksum `584c2f94`, DAC ID `43 13 10`, flags `2`, idle NTV1 and NTC1 route 2 without a route command. The jack was empty. Local receipts, health report and readbacks are in `target/deploy/slots-i3ccfw68/` with chain seal `cf556f415f257ba249c220d8fae7517d4c9889bb5c59e589b04990f0aef93bbd`. The [unloaded scope measurements](measure-tone.md#unloaded-full-scale-pcm-results) used the earlier private image.
 
 The isolated spike on HW 1.0.0 verified the primary write, unchanged stock secondary, USB-powered return to Live and a no-write software-requested Loader round trip. Its evidence is tied to the archived RX192 candidate. For each later run record the unit and Loader identity, ELF and candidate or installed-primary digests, the readback and receipt directory, the power and USB conditions, and the observed proof and result. [Isolated RX192 evidence](firmware-size.md#isolated-rx192-irq-spike)
 

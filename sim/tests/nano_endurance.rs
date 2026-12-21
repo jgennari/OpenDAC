@@ -369,8 +369,8 @@ fn mixed_album_auto_advances_and_restarts() {
     play_album(&mut nano, &refs, "second album pass");
     assert_eq!(
         nano.suppressed_power_downs(),
-        0,
-        "digital-only playback must not touch the codec"
+        1,
+        "resume and Stop should complete one codec power-down"
     );
 }
 
@@ -711,8 +711,8 @@ fn hundred_timed_stops() {
         );
         assert_eq!(
             nano.suppressed_power_downs(),
-            0,
-            "digital-only playback must not touch the codec at cycle {cycle}"
+            cycle as u32,
+            "headphone playback should complete one codec power-down per cycle at {cycle}"
         );
     }
     if !exact(&nano, &refs.tracks[1]) {
@@ -762,8 +762,8 @@ fn pause_resumes_before_timed_stop() {
     }
     assert_eq!(
         nano.suppressed_power_downs(),
-        0,
-        "digital-only playback must not touch the codec"
+        1,
+        "resume and Stop should complete one codec power-down"
     );
     quiet(&mut nano, &refs.tracks[1], "after resume and stop");
 }

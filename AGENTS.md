@@ -32,7 +32,7 @@ Do not hand-copy files into `target/dist/`. Do not treat `target/release/` as ou
 ./scripts/build-dist.sh --verify
 ```
 
-Run `--verify` when changing firmware code, build recipes, linker or memory layout, playback/IRQ paths, or before release or bench use. It adds the exhaustive Virtual Nano replays, hardware memory/output/IRQ replays, simulator clippy and release tests, and browser/nano smoke tests. The default build is intentionally fast so it can run after routine artifact-affecting changes; it records `verification.status = "not-run"` until verified separately.
+Run `--verify` when changing firmware code, build recipes, linker or memory layout, playback/IRQ paths, or before release or bench use. It adds the Rust Virtual Nano replays, hardware Clippy and memory/output/IRQ checks, simulator clippy and release tests, and browser/nano smoke tests. The default build is fast and records `verification.status = "not-run"`.
 
 `./scripts/check.sh` remains the development host suite. Use targeted `cargo test` commands for narrow changes, and still run `./scripts/build-dist.sh` before handoff whenever built artifacts change. Documentation-only changes do not require rebuilding `target/dist/`.
 

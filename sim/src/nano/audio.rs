@@ -305,8 +305,9 @@ impl Audio {
         if !self.admission_open() || self.host_muted {
             return;
         }
-        let left = slot_to_pcm16(left);
-        let right = slot_to_pcm16(right);
+        let [left_gain, right_gain] = self.codec.host_gain();
+        let left = apply_gain(slot_to_pcm16(left), left_gain);
+        let right = apply_gain(slot_to_pcm16(right), right_gain);
         let rate_hz = self.sample_rate_hz();
         self.host_frames_total = self.host_frames_total.saturating_add(1);
         if self.host_frames_queued >= MAX_HOST_FRAMES {
@@ -436,9 +437,13 @@ impl Audio {
 }
 
 fn slot_to_pcm16(word: u32) -> i16 {
-    // pack_pcm24 stores a signed 24-bit sample in bits 29:6, so the top
-    // 16 bits of that sample are the word shifted right by 14.
-    ((word as i32 >> 14).clamp(i32::from(i16::MIN), i32::from(i16::MAX))) as i16
+    // The native renderer passes left-justified PCM through the 32-bit slots.
+    ((word as i32 >> 16).clamp(i32::from(i16::MIN), i32::from(i16::MAX))) as i16
+}
+
+fn apply_gain(sample: i16, gain: i32) -> i16 {
+    let value = (i32::from(sample) * gain + 0x4000) >> 15;
+    value.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
 }
 
 #[cfg(test)]
@@ -513,15 +518,17 @@ mod tests {
 
     fn admit_codec(audio: &mut Audio) {
         wake(audio);
+        write_register(audio, [9, 0, 1], 0);
+        write_register(audio, [9, 0, 2], 0);
         write_register(audio, [2, 0, 0], 0xa6);
-        write_register(audio, [9, 0, 3], 0xac);
-        assert_eq!(read_register(audio, [9, 0, 3]), 0xac);
+        write_register(audio, [9, 0, 3], 0xec);
+        assert_eq!(read_register(audio, [9, 0, 3]), 0xec);
         assert!(audio.codec_unmuted());
     }
 
     fn play_test_frame(audio: &mut Audio, left: i16, right: i16) {
-        let left = (i32::from(left) << 14) as u32;
-        let right = (i32::from(right) << 14) as u32;
+        let left = (i32::from(left) << 16) as u32;
+        let right = (i32::from(right) << 16) as u32;
         audio.write(TRANSFER, 1);
         audio.write(TX_DATA, left);
         audio.write(TX_DATA, right);
@@ -541,8 +548,8 @@ mod tests {
             admit_codec(&mut audio);
             audio.set_clock_ratio(num, den);
             audio.write(TRANSFER, 1);
-            let left = (0x1234i32 << 14) as u32;
-            let right = (-0x2345i32 << 14) as u32;
+            let left = (0x1234i32 << 16) as u32;
+            let right = (-0x2345i32 << 16) as u32;
             audio.write(TX_DATA, left);
             audio.write(TX_DATA, right);
             let cycles = (2 * den).div_ceil(num);
@@ -649,6 +656,7 @@ mod tests {
     fn host_audio_waits_for_verified_unmute_and_wire_stays_separate() {
         let mut audio = Audio::default();
         wake(&mut audio);
+        write_register(&mut audio, [9, 0, 2], 0);
         write_register(&mut audio, [2, 0, 0], 0xa6);
         write_register(&mut audio, [9, 0, 3], 0xab);
         // Digital-only or muted codec output is silent to the host while the
@@ -657,12 +665,12 @@ mod tests {
         assert!(audio.drain_host().is_empty());
         assert_eq!(audio.drain_wire().len(), 2);
 
-        write_register(&mut audio, [9, 0, 3], 0xac);
+        write_register(&mut audio, [9, 0, 3], 0xec);
         // Writing unmute alone is not enough; the readback must verify it.
         assert!(!audio.codec_unmuted());
         play_test_frame(&mut audio, 0x1234, -0x2345);
         assert!(audio.drain_host().is_empty());
-        assert_eq!(read_register(&mut audio, [9, 0, 3]), 0xac);
+        assert_eq!(read_register(&mut audio, [9, 0, 3]), 0xec);
         assert!(audio.codec_unmuted());
         assert_eq!(audio.drain_wire().len(), 2);
         play_test_frame(&mut audio, 0x1234, -0x2345);
@@ -674,7 +682,7 @@ mod tests {
 
         // Mutings silence the host and mark the stream ended, but leave the
         // wire capture observable.
-        write_register(&mut audio, [9, 0, 3], 0xab);
+        write_register(&mut audio, [9, 0, 3], 0xef);
         assert!(audio.take_host_stream_ended());
         play_test_frame(&mut audio, 0x1234, -0x2345);
         assert!(audio.drain_host().is_empty());
@@ -696,11 +704,11 @@ mod tests {
 
         // Failed unmute readback rejects admission and emergency mute ends any
         // previous stream.
-        write_register(&mut audio, [9, 0, 3], 0xab);
+        write_register(&mut audio, [9, 0, 3], 0xef);
         audio.take_host_stream_ended();
         audio.set_unmute_readback_fault(true);
-        write_register(&mut audio, [9, 0, 3], 0xac);
-        assert_eq!(read_register(&mut audio, [9, 0, 3]), 0xad);
+        write_register(&mut audio, [9, 0, 3], 0xec);
+        assert_eq!(read_register(&mut audio, [9, 0, 3]), 0xed);
         assert!(!audio.codec_unmuted());
         play_test_frame(&mut audio, 0x1234, -0x2345);
         assert!(audio.drain_host().is_empty());
@@ -708,8 +716,8 @@ mod tests {
 
         // WAKE falling resets the codec and closes admission.
         audio.set_unmute_readback_fault(false);
-        write_register(&mut audio, [9, 0, 3], 0xac);
-        assert_eq!(read_register(&mut audio, [9, 0, 3]), 0xac);
+        write_register(&mut audio, [9, 0, 3], 0xec);
+        assert_eq!(read_register(&mut audio, [9, 0, 3]), 0xec);
         assert!(audio.codec_unmuted());
         audio.write(GPIO_DATA, POWER_HOLD);
         assert!(!audio.codec_unmuted());
@@ -728,8 +736,8 @@ mod tests {
         assert!(audio.drain_host().is_empty());
         assert_eq!(audio.drain_wire().len(), 2);
         audio.set_rail(true);
-        write_register(&mut audio, [9, 0, 3], 0xac);
-        assert_eq!(read_register(&mut audio, [9, 0, 3]), 0xac);
+        write_register(&mut audio, [9, 0, 3], 0xec);
+        assert_eq!(read_register(&mut audio, [9, 0, 3]), 0xec);
         play_test_frame(&mut audio, 0x1234, -0x2345);
         assert_eq!(audio.drain_host()[0].pcm, vec![0x1234, -0x2345]);
     }
