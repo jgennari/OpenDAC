@@ -8,6 +8,7 @@ commands:\n\
   verify-memory <elf> [--profile PROFILE]\n\
   live-package <elf> [--profile menu192-native] [--output-dir PATH]\n\
   package-player <version> [--elf PATH] [--dist PATH]\n\
+  verify-player <version> <commit> [--dist PATH] [--output PATH]\n\
   package-simulator <version> [--dist PATH]\n\
   stage-release <version> <commit> [--web PATH] [--dist PATH] [--public PATH]\n\
   dist-manifest <directory> --version V --commit SHA --started EPOCH --finished EPOCH [options]\n\
@@ -35,6 +36,7 @@ fn main() {
         "verify-memory" => echolab_xtask::memory::cli(rest),
         "live-package" => echolab_xtask::live_package::cli(rest),
         "package-player" => echolab_xtask::package_player::cli(rest),
+        "verify-player" => echolab_xtask::stage_release::verify_cli(rest),
         "package-simulator" => echolab_xtask::package_simulator::cli(rest),
         "stage-release" => echolab_xtask::stage_release::cli(rest),
         "dist-manifest" => echolab_xtask::manifest::cli(rest),

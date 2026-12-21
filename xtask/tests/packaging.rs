@@ -3,14 +3,16 @@
 use echolab_xtask::json;
 use echolab_xtask::live_package::{LIVE_IDENTITIES, has_live_descriptors};
 use echolab_xtask::manifest::{ManifestOptions, iso_time, write_manifest};
+use echolab_xtask::nano::{PLAYER_PROFILE, player_rx_limit};
 use echolab_xtask::package_player::{README, package_rx};
 use echolab_xtask::package_simulator::package_with;
 use echolab_xtask::sha256::digest;
 use echolab_xtask::stage_release::{ASSETS, MARKER, stage};
-use echolab_xtask::zip::{ZipEntry, inflate, read_zip, write_zip};
+use echolab_xtask::zip::{inflate, read_zip, write_zip};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 const VERSION: &str = "v0.2.5";
 const COMMIT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -36,13 +38,13 @@ fn assert_checksum(dist: &Path, archive: &str) {
 }
 
 #[test]
-fn player_and_legacy_staging() {
+fn player_verification_and_staging() {
     let root = temp_root("staging");
     let repo = echolab_xtask::util::root_dir();
     let dist = root.join("dist");
     let web = root.join("web");
     let public = root.join("site");
-    let rx = vec![0xaa; 152 * 1024];
+    let rx = vec![0xaa; player_rx_limit(PLAYER_PROFILE).unwrap()];
     package_rx(VERSION, &rx, COMMIT, &dist, &repo).unwrap();
     let archive = format!("{PLAYER}.zip");
     assert_checksum(&dist, &archive);
@@ -115,38 +117,134 @@ fn player_and_legacy_staging() {
             .contains(&format!("content=\"{VERSION}\""))
     );
 
-    fs::write(dist.join(format!("{PLAYER}.zip.sha256")), "invalid\n").unwrap();
-    let error = stage(VERSION, COMMIT, &web, &dist, &root.join("invalid"), &repo).unwrap_err();
-    assert!(error.contains("checksum"), "{error}");
-    fs::remove_file(dist.join(format!("{PLAYER}.zip.sha256"))).unwrap();
-    fs::remove_file(dist.join(&archive)).unwrap();
-
-    for member in ["player.bin", "opendac-player.bin"] {
-        let legacy = format!("OpenDAC-player-{VERSION}.zip");
-        let entries: Vec<ZipEntry> = files
-            .iter()
-            .map(|(name, data)| ZipEntry {
-                name: if name == &format!("{PLAYER}.bin") {
-                    member.to_string()
-                } else {
-                    name.clone()
-                },
-                data: data.clone(),
-                mode: 0,
-                file_size: data.len() as u32,
-            })
-            .collect();
-        let bytes = write_zip(&entries);
-        fs::write(dist.join(&legacy), &bytes).unwrap();
-        fs::write(
-            dist.join(format!("{legacy}.sha256")),
-            format!("{}  {legacy}\n", digest(&bytes)),
-        )
+    let verification = Command::new(env!("CARGO_BIN_EXE_echolab-xtask"))
+        .args(["verify-player", VERSION, COMMIT, "--dist"])
+        .arg(&dist)
+        .output()
         .unwrap();
-        let public = root.join(member);
-        stage(VERSION, COMMIT, &web, &dist, &public, &repo).unwrap();
-        assert_eq!(fs::read(public.join("firmware/player.bin")).unwrap(), rx);
+    assert!(
+        verification.status.success(),
+        "{}",
+        String::from_utf8_lossy(&verification.stderr)
+    );
+    assert_eq!(fs::read_dir(&dist).unwrap().count(), 2);
+
+    let output = root.join("extracted player.bin");
+    assert!(
+        verify_player(VERSION, COMMIT, &dist, &output)
+            .status
+            .success()
+    );
+    assert_eq!(fs::read(&output).unwrap(), rx);
+    let _ = fs::remove_dir_all(&root);
+}
+
+fn verify_player(version: &str, commit: &str, dist: &Path, output: &Path) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_echolab-xtask"))
+        .args(["verify-player", version, commit, "--dist"])
+        .arg(dist)
+        .arg("--output")
+        .arg(output)
+        .output()
+        .unwrap()
+}
+
+fn write_player_fixture(dist: &Path, name: &str, bytes: &[u8]) {
+    fs::write(dist.join(name), bytes).unwrap();
+    fs::write(
+        dist.join(format!("{name}.sha256")),
+        format!("{}  {name}\n", digest(bytes)),
+    )
+    .unwrap();
+}
+
+#[test]
+fn rejects_invalid_player_archives_before_extracting() {
+    let root = temp_root("verify-player");
+    let repo = echolab_xtask::util::root_dir();
+    let dist = root.join("dist");
+    let output = root.join("player.bin");
+    let public = root.join("site");
+    let rx = vec![0xaa; player_rx_limit(PLAYER_PROFILE).unwrap()];
+    let archive = package_rx(VERSION, &rx, COMMIT, &dist, &repo).unwrap();
+    let name = archive.file_name().unwrap().to_str().unwrap();
+    let checksum_path = dist.join(format!("{name}.sha256"));
+    let bytes = fs::read(&archive).unwrap();
+    let entries = read_zip(&bytes).unwrap();
+    let expect_error = |version: &str, commit: &str, message: &str| {
+        let result = verify_player(version, commit, &dist, &output);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(1), "{stderr}");
+        assert!(stderr.contains(message), "{stderr}");
+        assert!(!output.exists());
+        let stage_error = stage(version, commit, &root, &dist, &public, &repo).unwrap_err();
+        assert!(stage_error.contains(message), "{stage_error}");
+        assert!(!public.exists());
+    };
+
+    expect_error("0.2.5", COMMIT, "version tag and full commit");
+    expect_error(VERSION, "aaaa", "version tag and full commit");
+    expect_error(VERSION, &"b".repeat(40), "release manifest");
+
+    let name_other_version = "opendac-player-v0.2.6.zip";
+    let mut wrong_version = entries.clone();
+    wrong_version[0].name = "opendac-player-v0.2.6.bin".into();
+    write_player_fixture(&dist, name_other_version, &write_zip(&wrong_version));
+    expect_error("v0.2.6", COMMIT, "release manifest");
+
+    for checksum in [
+        format!("{}  {name}\n", "0".repeat(64)),
+        format!("{}  wrong.zip\n", digest(&bytes)),
+        format!("{}  {name} extra\n", digest(&bytes)),
+    ] {
+        fs::write(&checksum_path, checksum).unwrap();
+        expect_error(VERSION, COMMIT, "checksum mismatch");
     }
+    fs::remove_file(&checksum_path).unwrap();
+    expect_error(VERSION, COMMIT, "Missing opendac-player-v0.2.5.zip.sha256");
+
+    write_player_fixture(&dist, name, &bytes[..bytes.len() - 1]);
+    expect_error(VERSION, COMMIT, "invalid ZIP archive");
+    let mut wrong_local_name = bytes.clone();
+    wrong_local_name[30] = b'X';
+    write_player_fixture(&dist, name, &wrong_local_name);
+    expect_error(VERSION, COMMIT, "Invalid player ZIP layout");
+
+    for old_member in ["player.bin", "opendac-player.bin"] {
+        let mut renamed = entries.clone();
+        renamed[0].name = old_member.into();
+        write_player_fixture(&dist, name, &write_zip(&renamed));
+        expect_error(VERSION, COMMIT, "Unexpected player archive members");
+    }
+    let mut missing = entries.clone();
+    missing.pop();
+    write_player_fixture(&dist, name, &write_zip(&missing));
+    expect_error(VERSION, COMMIT, "Unexpected player archive members");
+    let mut duplicate = entries.clone();
+    duplicate[2] = duplicate[1].clone();
+    write_player_fixture(&dist, name, &write_zip(&duplicate));
+    expect_error(VERSION, COMMIT, "Unexpected player archive members");
+
+    let mut wrong_size = entries.clone();
+    wrong_size[0].data.pop();
+    write_player_fixture(&dist, name, &write_zip(&wrong_size));
+    expect_error(VERSION, COMMIT, "Virtual Nano player size");
+    let mut wrong_hash = entries.clone();
+    wrong_hash[0].data[0] ^= 1;
+    write_player_fixture(&dist, name, &write_zip(&wrong_hash));
+    expect_error(VERSION, COMMIT, "release manifest");
+    let mut wrong_manifest_size = entries;
+    wrong_manifest_size[1].data = std::str::from_utf8(&wrong_manifest_size[1].data)
+        .unwrap()
+        .replace(&format!("\"size\": {}", rx.len()), "\"size\": 0")
+        .into_bytes();
+    write_player_fixture(&dist, name, &write_zip(&wrong_manifest_size));
+    expect_error(VERSION, COMMIT, "release manifest");
+
+    fs::remove_file(archive).unwrap();
+    fs::remove_file(checksum_path).unwrap();
+    write_player_fixture(&dist, "OpenDAC-player-v0.2.5.zip", &bytes);
+    expect_error(VERSION, COMMIT, "Missing opendac-player-v0.2.5.zip");
     let _ = fs::remove_dir_all(&root);
 }
 

@@ -1,11 +1,10 @@
 //! Assemble the public site from the tested web and player artifacts.
 
 use crate::json::{self, Value};
-use crate::nano::require;
+use crate::nano::{PLAYER_PROFILE, player_rx_limit, require};
 use crate::sha256::digest;
-use crate::util::{file_name_string, root_dir};
-use crate::zip::read_zip;
-use std::ffi::OsString;
+use crate::util::root_dir;
+use crate::zip::{read_zip, write_zip};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -28,12 +27,6 @@ pub fn valid_commit(commit: &str) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn checksum_path(archive: &Path) -> PathBuf {
-    let mut name = OsString::from(archive.as_os_str());
-    name.push(".sha256");
-    PathBuf::from(name)
-}
-
 fn manifest_matches(data: &[u8], version: &str, commit: &str, rx: &[u8]) -> bool {
     let Ok(text) = std::str::from_utf8(data) else {
         return false;
@@ -48,6 +41,92 @@ fn manifest_matches(data: &[u8], version: &str, commit: &str, rx: &[u8]) -> bool
         && map.get("size").and_then(Value::as_f64) == Some(rx.len() as f64)
 }
 
+struct VerifiedPlayer {
+    rx: Vec<u8>,
+    manifest: Vec<u8>,
+    notices: Vec<u8>,
+}
+
+fn verify_player(version: &str, commit: &str, dist: &Path) -> Result<VerifiedPlayer, String> {
+    require(
+        crate::package_player::valid_version(version) && valid_commit(commit),
+        "Expected a version tag and full commit SHA",
+    )?;
+    let stem = format!("opendac-player-{version}");
+    let archive_name = format!("{stem}.zip");
+    let checksum_name = format!("{archive_name}.sha256");
+    let file_names = fs::read_dir(dist)
+        .map_err(|error| format!("{}: {error}", dist.display()))?
+        .map(|entry| entry.map(|entry| entry.file_name()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    // Check spelling even on case-insensitive filesystems.
+    for name in [&archive_name, &checksum_name] {
+        if !file_names
+            .iter()
+            .any(|file_name| file_name == name.as_str())
+        {
+            return Err(format!("Missing {name} in {}", dist.display()));
+        }
+    }
+    let read = |name: &str| {
+        let path = dist.join(name);
+        fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))
+    };
+    let checksum = read(&checksum_name)?;
+    let checksum = std::str::from_utf8(&checksum).map_err(|error| error.to_string())?;
+    let archive_bytes = read(&archive_name)?;
+    let archive_digest = digest(&archive_bytes);
+    require(
+        checksum
+            .split_whitespace()
+            .eq([archive_digest.as_str(), archive_name.as_str()]),
+        "Player archive checksum mismatch",
+    )?;
+
+    let mut entries = read_zip(&archive_bytes)?;
+    let binary_name = format!("{stem}.bin");
+    let expected_names = [
+        binary_name.as_str(),
+        "latest.json",
+        "README.txt",
+        "THIRD_PARTY_NOTICES.md",
+        "pvmp3/LICENSE",
+        "pvmp3/NOTICE",
+    ];
+    require(
+        entries.len() == expected_names.len()
+            && expected_names
+                .iter()
+                .all(|name| entries.iter().any(|entry| entry.name == *name)),
+        "Unexpected player archive members",
+    )?;
+    // The packager emits deterministic stored ZIPs. Comparing the encoding checks
+    // local headers and directory records as well as the decoded member data.
+    require(
+        write_zip(&entries) == archive_bytes,
+        "Invalid player ZIP layout",
+    )?;
+    let mut take = |name: &str| {
+        let entry = entries.iter_mut().find(|entry| entry.name == name).unwrap();
+        std::mem::take(&mut entry.data)
+    };
+    let rx = take(&binary_name);
+    let manifest = take("latest.json");
+    let notices = take("THIRD_PARTY_NOTICES.md");
+    let capacity = player_rx_limit(PLAYER_PROFILE).expect("Virtual Nano player profile");
+    require(rx.len() == capacity, "Incorrect Virtual Nano player size")?;
+    require(
+        manifest_matches(&manifest, version, commit, &rx),
+        "Player bytes, tag or commit do not match the release manifest",
+    )?;
+    Ok(VerifiedPlayer {
+        rx,
+        manifest,
+        notices,
+    })
+}
+
 pub fn stage(
     version: &str,
     commit: &str,
@@ -56,59 +135,11 @@ pub fn stage(
     public: &Path,
     root: &Path,
 ) -> Result<(), String> {
-    require(
-        crate::package_player::valid_version(version) && valid_commit(commit),
-        "Expected a version tag and full commit SHA",
-    )?;
-    let stem = format!("opendac-player-{version}");
-    let mut archive = dist.join(format!("{stem}.zip"));
-    let mut member_names = vec![format!("{stem}.bin")];
-    let entries: Vec<String> = fs::read_dir(dist)
-        .map_err(|error| error.to_string())?
-        .filter_map(Result::ok)
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .collect();
-    let archive_name = file_name_string(&archive).unwrap_or_default();
-    if !entries.contains(&archive_name) {
-        archive = dist.join(format!("OpenDAC-player-{version}.zip"));
-        member_names = vec!["opendac-player.bin".into(), "player.bin".into()];
-    }
-    let checksum =
-        fs::read_to_string(checksum_path(&archive)).map_err(|error| error.to_string())?;
-    let archive_bytes = fs::read(&archive).map_err(|error| error.to_string())?;
-    let archive_digest = digest(&archive_bytes);
-    let expected_name = file_name_string(&archive).unwrap_or_default();
-    let recorded: Vec<&str> = checksum.split_whitespace().collect();
-    require(
-        recorded == vec![archive_digest.as_str(), expected_name.as_str()],
-        "Player archive checksum mismatch",
-    )?;
-    let entries = read_zip(&archive_bytes)?;
-    let members: Vec<_> = entries
-        .iter()
-        .filter(|entry| member_names.contains(&entry.name))
-        .collect();
-    require(
-        members.len() == 1 && members[0].file_size == 152 * 1024,
-        "Expected one 152 KiB Virtual Nano player in the archive",
-    )?;
-    let rx = members[0].data.clone();
-    let manifest = entries
-        .iter()
-        .find(|entry| entry.name == "latest.json")
-        .ok_or("Missing latest.json in player archive")?
-        .data
-        .clone();
-    let notices = entries
-        .iter()
-        .find(|entry| entry.name == "THIRD_PARTY_NOTICES.md")
-        .ok_or("Missing THIRD_PARTY_NOTICES.md in player archive")?
-        .data
-        .clone();
-    require(
-        rx.len() == 152 * 1024 && manifest_matches(&manifest, version, commit, &rx),
-        "Player bytes, tag or commit do not match the release manifest",
-    )?;
+    let VerifiedPlayer {
+        rx,
+        manifest,
+        notices,
+    } = verify_player(version, commit, dist)?;
     let web_notices =
         fs::read(web.join("THIRD_PARTY_NOTICES.txt")).map_err(|error| error.to_string())?;
     require(notices == web_notices, "Web and player notices differ")?;
@@ -200,6 +231,55 @@ pub fn cli(args: &[String]) -> i32 {
         &root,
     ) {
         eprintln!("{error}");
+        return 1;
+    }
+    0
+}
+
+pub fn verify_cli(args: &[String]) -> i32 {
+    let mut positionals = Vec::new();
+    let mut dist = None;
+    let mut output = None;
+    let mut args = args.iter().map(String::as_str);
+    while let Some(arg) = args.next() {
+        let (flag, inline) = arg
+            .split_once('=')
+            .map_or((arg, None), |(flag, value)| (flag, Some(value)));
+        let destination = match flag {
+            "--dist" => &mut dist,
+            "--output" => &mut output,
+            "-h" | "--help" => {
+                println!("usage: verify-player <version> <commit> [--dist PATH] [--output PATH]");
+                return 0;
+            }
+            _ if arg.starts_with('-') => {
+                eprintln!("verify-player: unknown option {arg}");
+                return 2;
+            }
+            _ => {
+                positionals.push(arg);
+                continue;
+            }
+        };
+        let Some(value) = inline.or_else(|| args.next()) else {
+            eprintln!("verify-player: {flag} requires a value");
+            return 2;
+        };
+        *destination = Some(PathBuf::from(value));
+    }
+    let [version, commit] = positionals.as_slice() else {
+        eprintln!("verify-player: expected version and commit");
+        return 2;
+    };
+    let dist = dist.unwrap_or_else(|| root_dir().join("target/dist"));
+    let result = verify_player(version, commit, &dist).and_then(|player| {
+        if let Some(path) = output {
+            fs::write(&path, player.rx).map_err(|error| format!("{}: {error}", path.display()))?;
+        }
+        Ok(())
+    });
+    if let Err(error) = result {
+        eprintln!("verify-player: {error}");
         return 1;
     }
     0

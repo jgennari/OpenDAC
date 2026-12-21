@@ -245,33 +245,10 @@ jobs:
         run: cargo clippy --locked -p echolab-sim --all-targets -- -D warnings
       - name: Verify and extract the release player
         shell: bash
-        working-directory: target/ci-player
         run: |
-          python=python3
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            python=python
-          fi
-          "$python" - <<'PY'
-          import hashlib
-          import json
-          import os
-          import subprocess
-          from pathlib import Path
-          from zipfile import ZipFile
-
-          stem = "opendac-player-" + os.environ["VERSION"]
-          archive = Path(stem + ".zip")
-          checksum = Path(archive.name + ".sha256").read_text().split()
-          assert checksum == [hashlib.sha256(archive.read_bytes()).hexdigest(), archive.name]
-          with ZipFile(archive) as bundle:
-              rx = bundle.read(stem + ".bin")
-              manifest = json.loads(bundle.read("latest.json"))
-          assert manifest["version"] == os.environ["VERSION"]
-          assert manifest["commit"] == subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-          assert manifest["size"] == len(rx) == 152 * 1024
-          assert manifest["sha256"] == hashlib.sha256(rx).hexdigest()
-          Path("player.bin").write_bytes(rx)
-          PY
+          commit="$(git rev-parse HEAD)"
+          cargo run --offline --locked --quiet -p echolab-xtask -- verify-player "$VERSION" "$commit" \
+            --dist target/ci-player --output target/ci-player/player.bin
       - name: Test emulator
         run: cargo test --offline --locked --release -p echolab-sim
       - name: Verify real-time Virtual Nano audio through the native callback
