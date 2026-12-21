@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v0.3.4
+
+### Library clarity
+
+- In **Files**, **Albums** and **Artists**, tracks with the same title in the current catalog window now show a short filename or folder before the title. A number distinguishes matching hints. Sorting and playback order stay the same.
+- Music labels now display `&` and skip unsupported characters without leaving gaps or adding extra scrolling. A question mark appears only when it’s in the label. Labels with no visible characters show `UNTITLED`.
+- OpenDAC.io loads the update automatically. On desktop, extract and open `opendac-player-v0.3.4.bin` in Virtual Nano.
+
 ## v0.3.3
 
 ### OpenDAC.io
