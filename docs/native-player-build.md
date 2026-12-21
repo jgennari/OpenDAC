@@ -38,9 +38,9 @@ Muted CS43131 setup uses `BENCH_VOLUME` (120, −60 dB). At startup and after Pa
 
 An update that unmutes the codec has a 30 ms allowance for the gain and unmute transfers together. Steady updates and emergency mute retain their 15 ms allowance. Gain and unmute readbacks must succeed before the renderer releases source PCM. NTV1 word 13 distinguishes the two paths that report fault 63. [Codec update detail](#codec-update-detail)
 
-The linked regression in `board/hello/live_engine_irq_verify.py` uses `--unmute-delay-ms 10` to add 10 ms to the nominal 11 ms unmute and check that it succeeds. Use `--fault unmute-deadline` to check deadline expiry and cleanup. Results are pending.
+Linked replays of the verified v0.2.7 ELF from `98feb5a` passed with `--unmute-delay-ms 10`. PULSE unmuted at 21.444 ms and completed all 8,193 fixture frames. “01. Here” unmuted at 21.420 ms and stopped cleanly at 11,520 frames. The `--fault unmute-deadline` replay reported fault 63 at 36.013 ms on transfer 6 with the whole-update deadline flag set. It released zero source frames and verified bounded emergency mute and clean retirement. Logs are in `target/here027-python-{delay-10,here-10,timeout-final}.log`.
 
-Physical validation remains pending. Replay “01. Here” at the normal starting volume and through the 0% to 1% transition, with and without Live polling. Check advancing source frames, zero faults and underruns, clean Stop and same-boot restart. [Regression record](../ROADMAP.md#v027-headphone-unmute-regression)
+On HW 1.0.0, the first successful unmute took 19.481 ms at the fresh 15% start and 19.475 ms on the 1% same-boot restart. Both measured intervals exceeded the old 15 ms budget. The v0.2.6 telemetry lacked separate error provenance for whole-update and transfer-level timeouts. The 0% to 1% check used advancing frames and clean status. NTV1 retained the first unmute timing for that play. [Bench record](deploy.md#rx192-physical-qualification)
 
 ## v0.2.6 validation
 

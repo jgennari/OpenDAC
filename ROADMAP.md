@@ -89,6 +89,8 @@ The v0.2.5 player booted digital-only and needed a Live command to select codec 
 
 ## v0.2.7 headphone unmute regression
 
+Implementation and verification are complete on `main` firmware `98feb5a`. The release is unpublished. The verified local distribution build took 720 s versus 1,520 s for v0.2.6.
+
 On v0.2.6 hardware, Mumford & Sons’ “01. Here” (96 kHz FLAC) reported Audio Error with and without the desktop Live app polling. Both attempts ended with NTV1 fault 63, 126 DMA submissions, zero completed source frames and zero underruns. At 0% volume the track advanced through 136,800 frames. Raising the wheel to 1% reproduced fault 63. Cleanup succeeded.
 
 - [x] Distinguish the whole-update deadline from a per-edge timer failure in NTV1 word 13. Both paths retain fault 63. The detail records the elapsed time and failing transfer, or the elapsed time of the first successful unmute. [Telemetry layout](docs/native-player-build.md#codec-update-detail)
@@ -96,8 +98,8 @@ On v0.2.6 hardware, Mumford & Sons’ “01. Here” (96 kHz FLAC) reported Audi
 - [x] Resolve the hardware Clippy `derivable_impls` lint by deriving `Default` for `OutputMode`. Standard hardware selects codec IRQ route 2 and the private `bench-gain` build selects digital-only route 1.
 - [x] Fan out CI checks after fast lint and reuse the same linked Virtual Nano ELF for replay, endurance and release packaging. Run independent local verification groups in parallel. [Build map](docs/build-map.md#v027-ci-scheduling)
 - [x] Add opt-in `--reuse-hardware-replay` to standard IRQ installs. Reuse results only when the local verified bundle receipt matches the ELF, replay inputs and tools. [Deployment procedure](docs/deploy.md#reuse-local-hardware-replays)
-- [ ] Verify delayed unmute, bounded failure, emergency mute and cleanup in linked replay.
-- [ ] Replay “01. Here” on the Nano at the normal starting volume and through the 0% to 1% transition. Verify advancing frames, zero faults and underruns, clean Stop and same-boot restart with and without Live polling. Capture NTV1 detail if fault 63 recurs.
+- [x] Verify delayed unmute, bounded failure, emergency mute and cleanup in linked replay. [Replay results](docs/native-player-build.md#v027-unmute-timing)
+- [x] Verify a fresh 15% start of “01. Here” with no Live polling for the first 1.5 s, the 0% to 1% transition, and a same-boot restart at 1% with Live polling. Frames advanced with zero faults and underruns. Both Stops were clean. The bench returned to 15% and Player Home. [Bench record](docs/deploy.md#rx192-physical-qualification)
 
 ## v0.3.0 dual-core Virtual Nano (planned)
 

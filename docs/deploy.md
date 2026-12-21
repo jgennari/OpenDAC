@@ -1,6 +1,6 @@
 # Nano bench deployment and recovery
 
-The v0.2.6 [codec-output IRQ player](native-player-build.md) defaults to `menu192-native` (192 KiB) for the identified hardware bench. Bench commands use exact saved candidates and linked ELFs. The Virtual Nano `menu152-player` download is for emulator use.
+The v0.2.7 [codec-output IRQ player](native-player-build.md) defaults to `menu192-native` (192 KiB) for the identified hardware bench. Bench commands use exact saved candidates and linked ELFs. The Virtual Nano `menu152-player` download is for emulator use.
 
 For hardware qualification, preserve the original slot backups, golden Live candidate and ELF, pinned baseline player pair, Loader references, and exact source and destination readbacks. These local inputs live outside the source tree. Before running a pinned transition, verify that the expected device and saved primary agree with the full readback. The deployment suite exercises the checks offline using simulated flash. [Saved recovery evidence](recovery.md) · [Saved monitor verification](diagnostic-deploy.md)
 
@@ -45,7 +45,7 @@ The standard IRQ build selects codec IRQ route 2 at idle boot with the headphone
 
 Deployment checks the source route against its receipt and the destination route against the selected build. For a standard `--output-irq` destination, expect route 2. An archived native receipt without `output_route` implies route 1. Preserve its bytes and chain seal. Before entering Loader from an earlier native or private bench image whose receipt expects route 1, return to Player Home and restore digital-only selection. For a source whose receipt expects route 2, leave route 2 selected. A clean terminal report is accepted for the source. Active, quarantined or failed-cleanup states block deployment.
 
-The standard v0.2.6 volume curve runs from code 145 at 1% to code 0 at 100%, with mute at zero. Muted hardware setup still uses code 120. The completed unloaded full-scale capture used the private NTG2 image. Standard-image install, headphone playback after USB reset and battery cold boot, and loaded electrical measurements require separate bench records. [Scope results](measure-tone.md#unloaded-full-scale-pcm-results)
+The standard volume curve runs from code 145 at 1% to code 0 at 100%, with mute at zero. Muted hardware setup uses code 120. The completed unloaded full-scale capture used the private NTG2 image. [Scope results](measure-tone.md#unloaded-full-scale-pcm-results)
 
 ### Offline verification and private gain-sweep image
 
@@ -76,6 +76,10 @@ Keep the original stock slot pair, golden Live recovery pair, pinned RX152 basel
 For an authorized physical rollback from responsive native firmware, use `restore-native-player` with the same inputs and both USB IDs. Verify the restored primary, stock secondary and RX152 postboot proof `8db6112e / 2d16e975 / 99187dc5`. `check-restore` separately validates the original backups and golden Live recovery pair offline. If Live fails, preserve the evidence and consult the Loader recovery procedure. [Recovery evidence](recovery.md)
 
 ## RX192 physical qualification
+
+The standard v0.2.7 image from `98feb5a` replaced v0.2.6 on the HW 1.0.0 bench Nano using the matching local replay receipt. Full primary readback matched the candidate (SHA-256 `47b8c2751fce57f7fa92f20ad8b8e0350fa86ff71b8f2aa16cb1a7517f0aa922`) and the stock secondary was unchanged. After Loader reset, Player Home reported checksum `584c2f94`, DAC ID `43 13 10`, flags `2`, idle NTV1 and NTC1 route 2. The readbacks and receipts are in `target/deploy/slots-2ib1rpr4/` with chain seal `c72920740fde1996b4961503566c235165be8e91478f18886c237f2e42760536`.
+
+Short 96 kHz “01. Here” checks covered a fresh 15% Play with no Live polling for the first 1.5 s, the 0% to 1% transition, and a same-boot restart at 1% with Live polling. Frames advanced with zero faults and underruns. Both Stops finished in phase 4 with zero cleanup errors. The operator restored 15% during the restart and returned to Player Home on route 2. Evidence covers control and firmware telemetry. Local logs are in `target/bench027/device.log` and `target/bench027/install-resume.log`. [Unmute timing](native-player-build.md#v027-unmute-timing)
 
 On December 21, 2026, the standard v0.2.6 hardware build from `6f16541` replaced the private gain-sweep image on the HW 1.0.0 bench Nano. The installer replayed the extended 172,033-frame wheel, limit, mute and pause/resume fixture from `215f213` against the same ELF. Full readback matched the candidate (SHA-256 `2d381effb4648474e806621e6c3ee642aa57a0dc1dd0c9383ea54d6bcb7bc72c`) and the stock secondary was unchanged. After Loader reset, Player Home reported checksum `584c2f94`, DAC ID `43 13 10`, flags `2`, idle NTV1 and NTC1 route 2 without a route command. The jack was empty. Local receipts, health report and readbacks are in `target/deploy/slots-i3ccfw68/` with chain seal `cf556f415f257ba249c220d8fae7517d4c9889bb5c59e589b04990f0aef93bbd`. The [unloaded scope measurements](measure-tone.md#unloaded-full-scale-pcm-results) used the earlier private image.
 
