@@ -4,7 +4,7 @@
 
 [![OpenDAC emulator showing Midnight Train on Now Playing with WAV bitrate, playback bars, and progress](docs/simulator/emulator.png)](sim/README.md)
 
-[Firmware roadmap](ROADMAP.md) · [Audio tools](docs/development/bench.md) · [Try the emulator](#try-the-emulator) · [Explore the signals](docs/development/audio.md) · [See the hardware results](#on-the-nano) · [Build and test](#build-and-test)
+[Firmware roadmap](ROADMAP.md) · [Live Signal Tools](docs/firmware/live-tools.md) · [Try the emulator](#try-the-emulator) · [Explore the signals](docs/development/audio.md) · [See the hardware results](#on-the-nano) · [Build and test](#build-and-test)
 
 OpenDAC started with a small frustration. The Nano has a lovely click wheel, but clicking it mostly turns the player on and off. What if a click opened the highlighted tool, a hold took you back, and the screen stayed on while you worked?
 
@@ -26,7 +26,7 @@ rustup target add wasm32-unknown-unknown
 npx --yes http-server target/web -p 8000 -a 127.0.0.1
 ```
 
-[OpenDAC.io](https://opendac.io/) starts the latest bundled release automatically. Expand **Firmware & virtual SD** to change versions or add audio files. For a [local build](http://localhost:8000/) without bundled firmware, import a binary and choose **Run**. Click the panel to focus it. Use the arrow keys to turn the wheel, **Enter** to select, **Esc** to go back, **Space** to play or stop, and **R** to rotate. [Web guide](sim/web/README.md)
+[OpenDAC.io](https://opendac.io/) starts the latest bundled release automatically. Expand **Firmware & virtual SD** to change versions or add audio files. For a [local build](http://localhost:8000/) without bundled firmware, import a binary and choose **Run**. Click the panel to focus it. Use the arrow keys to turn the wheel, **Enter** to select, **Esc** to go back, **Space** to play or pause, and **R** to rotate. [Web guide](sim/web/README.md)
 
 ### Native desktop
 
@@ -36,11 +36,13 @@ With Rust and Cargo installed, run this from the repository root on macOS, Windo
 cargo run --locked -p opendac-sim
 ```
 
-Choose **Open firmware…** or drop a Nano binary onto the window. You can extract `player.bin` from the [latest player release](https://github.com/jgennari/OpenDAC/releases/latest). Drop an audio folder to mount it as a virtual SD card and restart the firmware.
+Choose **Open firmware…** or drop a Nano binary onto the window. Extract `opendac-player-v0.3.2.bin` from the [v0.3.2 player archive](https://github.com/jgennari/OpenDAC/releases/tag/v0.3.2) for Live Signal Tools. Drop an audio folder to mount it as a virtual SD card and restart the firmware.
 
 ### Try a signal or play music
 
-**Try a 1 kHz tone.** From Home in either emulator, open **Tools → Sine Tone**. Set the system volume low, press `]` to jump from 440 Hz to 1 kHz, then press **Space**. Scroll over the wheel to retune. Press **Space** again to stop.
+**Try a 1 kHz tone.** From Home in either emulator, open **Tools → Sine Tone**. Set the system volume low, press `]` to jump from 440 Hz to 1 kHz, then press **Space**. Scroll over the wheel to retune. While the tool is running, use `[` and `]` for volume, **Space** to pause or resume, and **Esc** to stop.
+
+With the v0.3.2 player, tones, notes, waveforms and stereo checks continue until you stop them. Noise runs for two seconds per take. Tools share the music player's output and **Settings → Volume Limit**. Older firmware keeps its original controls.
 
 | ![Home with Player selected](docs/simulator/screens/home.png) | ![Tools with Noise selected](docs/simulator/screens/tools.png) | ![Noise with Pink selected](docs/simulator/screens/noise.png) | ![Settings with Screen Timeout selected](docs/simulator/screens/settings.png) |
 |:---:|:---:|:---:|:---:|
@@ -51,7 +53,7 @@ Choose **Open firmware…** or drop a Nano binary onto the window. You can extra
 | Note to Hz | Waveform | Stereo Check |
 
 - **Generate a signal.** Choose sine, square, triangle or saw. Compare white, pink and brown noise. Sweep from 20 Hz to 20 kHz in ten seconds, linearly or logarithmically.
-- **Run Bench Test.** Open **Tools → Bench Test** and press **Space**. The sequence runs for 30 seconds. Press **Space** again to stop early.
+- **Run Bench Test.** Open **Tools → Bench Test** and press **Space**. The sequence runs for 30 seconds. Press **Esc** to stop early.
 - **Check your speakers.** Send a tone to one side at a time, then compare both channels in phase with the right channel inverted.
 - **Play an album.** Load a folder of WAV, FLAC or MP3 files. Open **Folders** to browse by filename or **Albums** to browse by tags where available. Click a track to play. In Now Playing, turn the wheel for volume, click to browse, or press **Space** to pause or resume. With v0.2.4 player firmware, long titles scroll and the screen shows the detected audio format. [Now Playing](docs/development/music.md#now-playing) · [Library navigation](docs/development/music.md#library-navigation)
 - **Make it yours.** Press **R** to rotate the case. Open **Settings** to change the screen timeout, auto advance or player volume limit.
@@ -74,7 +76,7 @@ cargo run --locked -p opendac-sim -- --firmware player.bin --sd "$HOME/Music"
 
 ## Connected Device
 
-Connect a bench Nano running the OpenDAC player firmware with a USB data cable. In the upper-left **Target** menu, choose **Connected Device** to mirror the Nano’s 128 × 32 framebuffer and control it with the panel or keyboard. Choose **Emulator** to return to local mode. The mirror also works with the Nano’s OLED disconnected. In the browser, use a WebHID-capable browser on localhost or HTTPS and grant access in the device chooser. Press Play on an audio tool to start output and Play again or Back to stop. Keep headphones and speakers disconnected from the Nano pending electrical qualification. [Device commands](docs/simulator/connected-device.md)
+Connect a bench Nano running the OpenDAC player firmware with a USB data cable. In the upper-left **Target** menu, choose **Connected Device** to mirror the Nano’s 128 × 32 framebuffer and control it with the panel or keyboard. Choose **Emulator** to return to local mode. The mirror also works with the Nano’s OLED disconnected. In the browser, use a WebHID-capable browser on localhost or HTTPS and grant access in the device chooser. Press Play on an audio tool to start output and Back to stop. Keep headphones and speakers disconnected from the Nano pending electrical qualification. [Device commands](docs/simulator/connected-device.md)
 
 Connected Device uses the shared USB test ID `1209:0001` for private bench use. Loader controls and standalone USB commands require the native build. To launch the native app in Connected Device mode, run the following. [pid.codes test PID](https://pid.codes/1209/0001/)
 
@@ -117,13 +119,15 @@ Our test player is an **Echo Nano HW 1.0.0** originally running **SW 1.6.0**. A 
 | Wheel navigation | Scroll, click and hold | One row per detent, click to enter, hold to return |
 | [Rocker](docs/history/adc.md#corrected-menu-on-hardware) | `[` and `]` | Left moves up, right moves down. Both step through presets. |
 | Tone editor | Real-time playback and tuning | Frequency adjustment verified on screen |
-| Music and test signals | Playable | [Direct audio tools](docs/development/bench.md#direct-playback) include the 30-second Bench Test. [Card browsing and WAV status](docs/history/phase5.md). |
+| Music and test signals | Playable | [Earlier bench results](docs/development/bench.md) cover direct playback. Live Signal Tools still need hardware qualification. |
 | Power | Firmware screen timeout | [Power policy tested offline](docs/firmware/power.md#power-sprint), battery life and shutdown unverified |
 
 > [!WARNING]
 > **Experimental firmware.** The board builds have no normal power-off sequence. USB storage is read-only and limited to the integrated player build. We [restored the original firmware](docs/recovery.md) and verified both copies after the first menu tests. Recovery from an arbitrary failed boot is still unproven. Keep experimental images off your daily player.
 
 ## Build and test
+
+To try Live Signal Tools from source, run `./scripts/player.sh virtual build` and open the ELF printed by `./scripts/player.sh virtual path` in Virtual Nano. Run `./scripts/build-dist.sh --verify` for the linked firmware tests and packaged browser checks. [Live Tools verification](docs/verification/live-tools.md)
 
 The [shared core](src) draws a frame in 512 bytes and generates 48 kHz PCM without a heap. The [emulator](sim) supplies the case, virtual SD and PCM output for desktop and web. It shares a [Thumb interpreter](thumb) with the [offline Loader check](docs/cleanup-loader.md). The [board code](board/README.md) supplies startup, input sampling and the OLED bus.
 

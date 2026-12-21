@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+## v0.3.2 — Live Signal Tools
+
+- [x] Move [Tools](docs/firmware/live-tools.md) to the player's IRQ output with live edits, pause, resume, Stop and shared volume limits. [Virtual Nano checks](docs/verification/live-tools.md)
 - [x] Publish [versioned changelog entries](docs/releases.md#release-notes) with GitHub Releases.
 
 ## v0.3.1 — Codebase cleanup
@@ -53,7 +56,7 @@ Track the [migration and verification evidence](docs/cleanup.md). Preserve playb
 
 ## Signal tools
 
-- [ ] Move Tools to the qualified output path. Verify sustained battery playback, physical input, remote edits, fades, pause and Stop under load. Check silence, automatic remute and restart across consecutive runs. [Streaming tests](docs/firmware/stream.md)
+- [ ] Qualify [Live Signal Tools](docs/firmware/live-tools.md) on HW 1.0.0. Verify sustained battery playback, physical input, remote edits, fades, pause and Stop under load. Check silence, automatic remute and restart across consecutive runs. [Earlier streaming tests](docs/firmware/stream.md)
 - [ ] Compare both channels against the simulator for tones, noise, sweeps and the full [Bench Test](docs/development/bench.md). Verify early Stop and record timing, memory and power limits.
 
 ## Standalone release gates

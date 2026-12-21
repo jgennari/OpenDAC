@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## v0.3.2
+
+### Live Signal Tools
+
+- Open **Tools** in Virtual Nano to play a continuous tone, note, waveform or stereo check. Turn the wheel to edit the signal while it plays. Noise, sweeps and Bench Test still finish after 2, 10 and 30 seconds respectively.
+- **Play** (Space) now pauses and resumes a tool. Use **Back** (Esc) to stop. During playback, the rocker keys (`[` and `]`) adjust volume within the player’s volume limit.
+- Tools now use the same audio engine as Music. OpenDAC.io loads the new player automatically. On desktop, extract and open `opendac-player-v0.3.2.bin` to get the new controls.
+
+### Releases
+
 - GitHub Releases now include the changes listed here for the tagged version.
 
 ## v0.3.1

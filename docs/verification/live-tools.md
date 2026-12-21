@@ -26,3 +26,11 @@ cargo test --offline --locked --release -p opendac-sim \
 - Play a known WAV from a virtual SD card, run and stop a sine tool, then replay the WAV. Both music passes must reproduce the fixture at the I²S slot boundary.
 
 These checks exercise the linked firmware, simulated USB, I²S data and timing, and the simulated codec control bus. Physical output levels and analog transients require a separate bench measurement. See [analog evidence](analog-evidence.md).
+
+## v0.3.2 integration results
+
+The seven linked Tools checks above passed with the 152 KiB Virtual Nano ELF. The initial 192 KiB build exposed two failures in simulation. Tools queued a tone during codec unmute verification, and switching a linear sweep to logarithmic missed a DMA deadline. Retesting the revised hardware ELF in the simulator passed both cases. The firmware now clocks silence through the checked unmute and tracks both sweep positions without a per-sample 64-bit division.
+
+The player shares compact Cortex-M3 copy routines between the C and EABI entry points to fit the existing memory layout. The [linked memory test](../../sim/tests/common/linked_memory.rs) executes the ELF symbols in the Thumb interpreter and checks overlap, alignment, boundary lengths, guard bytes and register preservation. Use the unstripped ELF for this test.
+
+With a locally built site, run `./scripts/web-smoke.sh` followed by `./scripts/nano-smoke.sh`. Chromium captured the 440 Hz tone, a coarse tuning step to 540 Hz, silence during pause, the retuned signal after resume and silence after Back. The same session played 30-second WAV and FLAC fixtures with zero output underruns and zero missing capture frames. These are offline results. Battery operation, physical controls, sustained hardware playback and electrical output remain unverified for this version.

@@ -1,6 +1,6 @@
 # Audio tools on the Nano
 
-> The controls and observations below describe earlier bench builds. See the [hardware build](../firmware/hardware-player-build.md) for the current player and output limits.
+> The controls and observations below describe earlier bench builds. See [Live Signal Tools](../firmware/live-tools.md) for v0.3.2 controls and the [hardware build](../firmware/hardware-player-build.md) for output limits.
 
 <a id="local-controls-and-live"></a>
 
