@@ -81,8 +81,8 @@ On transport fault, the emergency codec mute is a best-effort write. Fault-silen
 The retired linked replay harness opted into mode 2 only with `--codec-irq`; its behavior is now covered by the Rust reproducible tests. The experimental package matched FFmpeg at both rates, exercised Back and EOF with a nonempty final silence DMA list at disarm, and completed a same-boot restart at 96 kHz. The unmute readback fault retired with zero source frames. The stuck DMA fault quarantined with ownership retained. See `target/v02/outputirq.api` for the exact ELF and replay commands.
 ### Bench install and listening
 
-- **Install.** The `05b07a8` bench install on Nano HW 1.0.0 returned verified destination readback pins. Local install log: `target/v02/audioinstall.log`.
-- **Digital-only control check.** At volume zero, “01. Here” started at 96 kHz, paused at 38,880 credited frames and returned to Player Home after Back. NTV1 finished in phase 4 with zero reported faults, underflows or shutdown errors. Auto Advance was restored to On. Local control log: `target/v02/zeroaudio.log`.
+- **Install.** The `05b07a8` bench install on Nano HW 1.0.0 returned verified destination readback pins. See the local install log at `target/v02/audioinstall.log`.
+- **Digital-only control check.** At volume zero, “01. Here” started at 96 kHz, paused at 38,880 credited frames and returned to Player Home after Back. NTV1 finished in phase 4 with zero reported faults, underflows or shutdown errors. Auto Advance was restored to On. See the local control log at `target/v02/zeroaudio.log`.
 - **Listening check.** Separately, with NTC1 mode 2 confirmed on `05b07a8`, the owner selected “Here” on the physical Nano and reported “it sounds great!” This was a subjective observation. No electrical measurements were taken, and formal qualification remains open.
 
 ## Remaining qualification

@@ -42,7 +42,7 @@ The sustained verifier (historical script, removed in v0.3.0) preserved emulated
 
 ## Nano digital evidence
 
-With the jack empty and other HID clients closed, the [checked deployment](../deploy.md#muted-stereo-volume-check) ran `./scripts/deploy.sh install-gain` followed by `./scripts/deploy.sh test-sustain`. The local packaging and backup checks use stock data separately from compilation. Live acknowledged Loader, which enumerated as 2207:262d. Both full 11,534,336-byte readbacks matched. The identical primary required no flash writes.
+With the jack empty and other HID clients closed, the [checked deployment](../history/pinned-deploy.md#muted-stereo-volume-check) ran `./scripts/deploy.sh install-gain` followed by `./scripts/deploy.sh test-sustain`. The local packaging and backup checks use stock data separately from compilation. Live acknowledged Loader, which enumerated as 2207:262d. Both full 11,534,336-byte readbacks matched. The identical primary required no flash writes.
 
 | Slot | SHA-256 |
 | --- | --- |

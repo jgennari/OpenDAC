@@ -17,7 +17,7 @@ The standalone Music browser advanced five rows per rocker tap and clamped at th
 | Next | 1 / 3 | The Head and the Heart |
 | Next again | 1 / 3 | The Head and the Heart |
 
-From Head, Previous landed at absolute rows 8 → 7 → 2 → 0 (Maggie → Josiah → Hozier → Gracie). Three wheel detents from Gracie reached Mumford & Sons. Josiah ends the first window and Maggie starts the second. That build drew only the selected entry, which explains why the intermediate entries appeared absent. Local FAT inventory: `target/sd-inventory/paths.json`.
+From Head, Previous landed at absolute rows 8 → 7 → 2 → 0 (Maggie → Josiah → Hozier → Gracie). Three wheel detents from Gracie reached Mumford & Sons. Josiah ends the first window and Maggie starts the second. That build drew only the selected entry, which explains why the intermediate entries appeared absent. See the local FAT inventory at `target/sd-inventory/paths.json`.
 
 ## Input paths
 

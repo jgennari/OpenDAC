@@ -46,7 +46,7 @@ The polled library specifies an 80 µs service interval. The installed bench use
 
 ## USB Loader handoff
 
-The live-dma64 monitor (historical source: `../../board/src/bin/menu/handoff.rs`) takes one sequential snapshot with interrupts masked and EchoLab's vector table already installed, before the first menu peripheral setup. It cannot recover the Loader's previous VTOR or PRIMASK. It never starts an audio proof, initializes scratch, writes a DMA register or reads a FIFO. The regular Live menu, polled USB and Loader recovery run afterward. The [deployment procedure](../deploy.md#read-only-dma-handoff) keeps this image separate from playback.
+The live-dma64 monitor (historical source: `../../board/src/bin/menu/handoff.rs`) takes one sequential snapshot with interrupts masked and EchoLab's vector table already installed, before the first menu peripheral setup. It cannot recover the Loader's previous VTOR or PRIMASK. It never starts an audio proof, initializes scratch, writes a DMA register or reads a FIFO. The regular Live menu, polled USB and Loader recovery run afterward. The [deployment procedure](../history/pinned-deploy.md#read-only-dma-handoff) keeps this image separate from playback.
 
 Live opcode `0x10` takes a page byte and zero padding. Reply `0x90` carries `DMA1`, the page as a little-endian u32 and 13 little-endian words. The final ten words of page 2 are reserved zero.
 

@@ -183,13 +183,13 @@ stop and drain.
 
 ## Live sustain test
 
-The [bench commands](../deploy.md#usb-controlled-muted-run) use the existing receiver proof route. The menu allows a new Start after a clean startup or completed run. It acknowledges the command before synchronous codec setup, then queues a 1 kHz stereo sine through I²S1. The receiver must start in its expected reset state or the exact muted state left by the previous pass. No path clears the PCM mute bits or powers up the headphone stage.
+The [bench commands](../history/pinned-deploy.md#usb-controlled-muted-run) use the existing receiver proof route. The menu allows a new Start after a clean startup or completed run. It acknowledges the command before synchronous codec setup, then queues a 1 kHz stereo sine through I²S1. The receiver must start in its expected reset state or the exact muted state left by the previous pass. No path clears the PCM mute bits or powers up the headphone stage.
 
 During the burst the foreground loop refills the FIFO and services USB after approximately eight new frames. It advances SysTick time while deferring ADC scans, physical controls and redraws. Stop shortens the remaining run to a fade and the same silent FIFO tail. A pending Loader request also ends the burst before the outer loop can reset. On return the routine reports status from before TX, startup, steady transmission and shutdown. Frame counts track queued audio frames and exclude the silent tail. This test does not establish wall-clock accuracy, analog output quality or gapless concurrent rendering.
 
 ## Phase 4 buffered qualification
 
-The [muted 64 KiB profile](../deploy.md#buffered-qualification) uses the existing receiver setup and teardown, boot proof and three-second Live command. It has no amplifier command. It requires the high page and scratch proof, a successful muted startup and configured USB. The older diagnostics and the explicitly armed the former editor remain separate profiles.
+The [muted 64 KiB profile](../history/pinned-deploy.md#buffered-qualification) uses the existing receiver setup and teardown, boot proof and three-second Live command. It has no amplifier command. It requires the high page and scratch proof, a successful muted startup and configured USB. The older diagnostics and the explicitly armed the former editor remain separate profiles.
 
 The [linker](../../board/hello.ld) names two 1,024-byte blocks in the first 2 KiB of the tested scratch window, starting at `0x03004000` and `0x03004400`. Boot writes, verifies and clears the whole 16 KiB. Only the foreground playback entry takes the exclusive borrow. The queue (historical source: `../../board/src/stream/dma/polled.rs`) takes a producer closure returning signed 32-bit stereo pairs. It publishes a full block or the valid prefix at EOF. The reader releases each slot after its last pair. A partial refill cannot be consumed or overwrite a published block. File and USB sources should feed this same queue from bounded, already available data. An empty live source needs an explicit starvation policy because returning `None` signals permanent EOF.
 
@@ -238,7 +238,7 @@ At nominal clock the worst refill took 2.265 ms of 2.667 ms, with 402 µs left f
 
 ### Muted Bench waveform matrix
 
-**HW 1.0.0, 2026-12-17.** The [matrix diagnostic](../deploy.md#muted-bench-waveform-matrix) uses the shared Bench renderer (historical source: `../../src/diagnostics/render.rs`) and the same two scratch blocks, polled FIFO and guarded receiver path as the sine trial. It keeps headphone power down and PCM muted. It preserves the renderer's natural case envelopes. Early Stop scales the next 480 pairs by (479 − index) / 480 with signed truncation, then queues 16 silent pairs. Both plans finish in a partial block. EOF publishes the valid prefix even if the last render slice exactly consumed its budget.
+**HW 1.0.0, 2026-12-17.** The [matrix diagnostic](../history/pinned-deploy.md#muted-bench-waveform-matrix) uses the shared Bench renderer (historical source: `../../src/diagnostics/render.rs`) and the same two scratch blocks, polled FIFO and guarded receiver path as the sine trial. It keeps headphone power down and PCM muted. It preserves the renderer's natural case envelopes. Early Stop scales the next 480 pairs by (479 − index) / 480 with signed truncation, then queues 16 silent pairs. Both plans finish in a partial block. EOF publishes the valid prefix even if the last render slice exactly consumed its budget.
 
 | Plan (historical source: `../../src/diagnostics/matrix.rs`) | Sequence | Frames / blocks | Full word hash |
 | --- | --- | ---: | --- |
@@ -270,7 +270,7 @@ Live opcode 15 (historical source: `../../src/diagnostics/edit_wire.rs`) accepts
 
 **Offline, 2026-12-17.** The Thumb replay (historical source: `../../board/hello/live_edit_verify.py`) compared every TX pair against the native fixture at the command positions reported by the producer. Simulated OLED ACK passed 96,000 frames. NACK passed Stop while paused at 9,513 frames and Stop after resume at 10,649. Cleanup, rejected commands and Loader return passed. The diagnostic's lower segment ended at `0x0305eb20`, leaving 1,248 bytes before the proof page.
 
-**Nano digital, HW 1.0.0.** The [muted edit profile](../deploy.md#muted-live-edits-and-pause) matched primary readback `776af75cbd583a75237ccf17105dda4a883263b6b304a9287c640e130b0d51b6`. A server restart interrupted the first host log. The Nano returned Complete at 96,000 frames with error zero. Exclude that incomplete log from the following results. Three fresh passes changed frequency, route, attenuation and waveform, paused, edited while paused and either resumed or stopped. Live issued 116 input events and read 29 full mirrors across 479,744 frames. The physical OLED was unavailable and the test used USB input. No analog measurement was made.
+**Nano digital, HW 1.0.0.** The [muted edit profile](../history/pinned-deploy.md#muted-live-edits-and-pause) matched primary readback `776af75cbd583a75237ccf17105dda4a883263b6b304a9287c640e130b0d51b6`. A server restart interrupted the first host log. The Nano returned Complete at 96,000 frames with error zero. Exclude that incomplete log from the following results. Three fresh passes changed frequency, route, attenuation and waveform, paused, edited while paused and either resumed or stopped. Live issued 116 input events and read 29 full mirrors across 479,744 frames. The physical OLED was unavailable and the test used USB input. No analog measurement was made.
 
 | Pass | Resume to 96,000 frames, hash | Stop while paused, frames / hash | Max refill ticks | Minimum sampled FIFO words |
 | --- | --- | --- | ---: | ---: |

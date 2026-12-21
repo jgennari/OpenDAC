@@ -37,7 +37,7 @@ The two durations can overlap. The sector maximum includes browsing. The 24-bit 
 
 ## Nano digital test
 
-On December 19 the [guarded installer](../deploy.md) verified both stock backups and the golden Live recovery pair. The previous primary matched `6d5e125a…`. Full readback matched the packed image above, and the secondary remained stock `20e597ab…`. After two Loader resets the Nano returned on the original USB port with Home checksum `584c2f94`, DAC ID `431310`, flags 2, RX code `2d16e975` and scratch `99187dc5`. Battery cold boot, physical stack high-water and Loader entry from the new player remain untested.
+On December 19 the [guarded installer](pinned-deploy.md) verified both stock backups and the golden Live recovery pair. The previous primary matched `6d5e125a…`. Full readback matched the packed image above, and the secondary remained stock `20e597ab…`. After two Loader resets the Nano returned on the original USB port with Home checksum `584c2f94`, DAC ID `431310`, flags 2, RX code `2d16e975` and scratch `99187dc5`. Battery cold boot, physical stack high-water and Loader entry from the new player remain untested.
 
 With headphones and speakers disconnected, the short probe (historical script, removed in v0.3.0) matched the saved Files bitmap before sending one Play. The 11,149,440-frame SD FLAC reached 75,789 output frames (1.58 seconds at 48 kHz) versus 31,207 on the previous image. The minimum active reserve fell from 4,151 frames to 83 and then zero. The longest recorded decode took 90,747 µs. The longest sector read took 3,105 µs and maximum refill took 5,667 µs. Minimum hardware FIFO occupancy was 13 words.
 

@@ -6,7 +6,7 @@
 
 ## Muted analog preparation
 
-The [Live gain check](../deploy.md#muted-stereo-volume-check) exercises both PCM volume registers while the headphone stage stays down. It uses the diagnostic GPIO bus and the shared [bench attenuation](../../board/src/codec/gain.rs). The separate [startup executor](../../board/src/codec/startup.rs) requires prior external supply verification, running clocks, output isolation, a muted PCM path and low analog gain. It keeps both channels muted. No driver currently establishes those external conditions on the Nano. See [analog evidence](../verification/analog-evidence.md).
+The [Live gain check](../history/pinned-deploy.md#muted-stereo-volume-check) exercises both PCM volume registers while the headphone stage stays down. It uses the diagnostic GPIO bus and the shared [bench attenuation](../../board/src/codec/gain.rs). The separate [startup executor](../../board/src/codec/startup.rs) requires prior external supply verification, running clocks, output isolation, a muted PCM path and low analog gain. It keeps both channels muted. No driver currently establishes those external conditions on the Nano. See [analog evidence](../verification/analog-evidence.md).
 
 The [cycle test](../../board/tests/codec_cycle.rs) runs gain staging, headphone startup and shutdown against a single simulated register bank. It checks that missing supply evidence blocks startup even after successful gain readback. Run it with `cargo test --offline --locked -p echolab-board --test codec_cycle`.
 

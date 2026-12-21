@@ -40,4 +40,4 @@ The Virtual Nano release uses the 152 KiB `menu152-player` build of `audio-engin
 
 ## Offline validation
 
-Build the 152 KiB `menu152-player` player with `./scripts/live-size.sh --player` and run the [Virtual Nano tests](../simulator/virtual-nano.md#offline-regression) to check the modeled OLED, controls and virtual SD decoding. Use the [hardware build replays](../firmware/native-player-build.md#v026-validation) for the native control and playback paths. Electrical qualification remains pending. [Stereo scope procedure](../verification/measure-tone.md) · [Physical qualification](../deploy.md#rx192-physical-qualification)
+Build the 152 KiB `menu152-player` player with `./scripts/live-size.sh --player` and run the [Virtual Nano tests](../simulator/virtual-nano.md#offline-regression) to check the modeled OLED, controls and virtual SD decoding. Use the [hardware build replays](../firmware/native-player-build.md) for the native control and playback paths. Electrical qualification remains pending. [Stereo scope procedure](../verification/measure-tone.md) · [Physical qualification](../history/pinned-deploy.md#rx192-physical-qualification)

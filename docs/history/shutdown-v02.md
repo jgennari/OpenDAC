@@ -35,7 +35,7 @@ The [Virtual Nano endurance tests](../../sim/tests/nano_endurance.rs) use the li
 cargo test --offline --locked --release -p echolab-sim --test nano_endurance -- --ignored --nocapture
 ```
 
-**Historical physical probe, removed in v0.3.0.** The probe accepted PCM1 shutdown 0 (confirmed) or 1 (timed) only after a successful digital Stop. Each cycle advanced frames, checked the expected input count and track, restored selection, verified an empty queue, clear recovery bytes, no stream fault, DAC identity and continued audio readiness, and treated shutdown during active playback as failure. `--require-pdn-done` made a timed result fail, `--cycles 100` selected the supervised endurance run, and `--selected-track` or `--saved-screen PATH` handled highlighted fixtures. A failure ended the run without a restart. [Bench procedure](../deploy.md#historical-integrated-player-verification)
+**Historical physical probe, removed in v0.3.0.** The probe accepted PCM1 shutdown 0 (confirmed) or 1 (timed) only after a successful digital Stop. Each cycle advanced frames, checked the expected input count and track, restored selection, verified an empty queue, clear recovery bytes, no stream fault, DAC identity and continued audio readiness, and treated shutdown during active playback as failure. `--require-pdn-done` made a timed result fail, `--cycles 100` selected the supervised endurance run, and `--selected-track` or `--saved-screen PATH` handled highlighted fixtures. A failure ended the run without a restart. [Bench procedure](pinned-deploy.md#historical-integrated-player-verification)
 
 ## Hardware evidence still needed
 

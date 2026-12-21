@@ -1,0 +1,25 @@
+# OpenDAC documentation
+
+Start with the [project README](../README.md) for setup and use, or the [roadmap](../ROADMAP.md) for qualification status.
+
+## Current guides
+
+| Area | Start here |
+| --- | --- |
+| [Development](development/) | [Build map](build-map.md), [music and controls](development/music.md), [test signals](development/audio.md) |
+| [Firmware](firmware/) | [Hardware player build](firmware/native-player-build.md), [memory limits](firmware/firmware-size.md), [audio engine](firmware/audio-engine.md) |
+| [Simulator](simulator/) | [Virtual Nano setup and regression tests](simulator/virtual-nano.md), [dual-core model](simulator/virtual-nano-dual-core.md) |
+| [Hardware](hardware/) | [Board map](hardware/board-map.md), [audio path](hardware/audio-hardware.md), [bench qualification](deploy.md), [recovery](recovery.md) |
+| [Verification](verification/) | [Engineering checks](verification/quality.md), [wire capture](verification/i2s-capture.md), [scope procedures and results](verification/measure-tone.md) |
+
+The [release guide](releases.md) covers packaging and publishing the desktop emulators and Virtual Nano player. The [build map](build-map.md#local-build-output) describes the local distribution and its verification manifest.
+
+## Historical procedures and evidence
+
+Browse the [archive](history/) for retired builds and checks, including the [pinned installer and rollback](history/pinned-deploy.md), [DMA64 monitor round trip](history/diagnostic-deploy.md), [Phase 5 WAV tests](history/phase5-verification.md), and [earlier hardware player replays](history/native-player-checks.md). Commands in these records apply to the recorded revisions and fixtures.
+
+Simulator output, Nano digital telemetry and [measured analog output](verification/analog-evidence.md) are separate kinds of evidence. The [v0.3.1 cleanup plan](cleanup.md) defines the migration acceptance checks.
+
+## Check links locally
+
+From the repository root, run `node scripts/check-doc-links.mjs` with Git and Node.js available. Stage new pages or assets before checking so the script can verify that their destinations will be included in a checkout. See the [documentation cleanup notes](cleanup-docs.md) for the check's scope.

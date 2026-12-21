@@ -34,6 +34,6 @@ Each install returned through Loader with primary readback verified and the stoc
 
 Local artifacts are in `target/deploy/slots-5ij85bqj` and `target/deploy/slots-koefh3an` respectively. The repeat log is `target/obj3-repeat.log`.
 
-## Reproduce
+## Historical bench commands
 
-Use `./scripts/deploy.sh check-observe` or `check-stage` for offline checks. On the [muted bench](../deploy.md), `install-observe` and `install-stage` change the primary and exercise early stop and timed completion. With either installed, `./scripts/deploy.sh test-observe` repeats both without flashing. It records each snapshot for comparison. `target/debug/echolab-sim --live-wake` alone reads the cached pre-write snapshot from the most recent successful Start (op 07). It does not wake the DAC or report its current state.
+The retired installer used `./scripts/deploy.sh check-observe` or `check-stage` for offline checks. On the [muted bench](../history/pinned-deploy.md), `install-observe` and `install-stage` changed the primary and exercised early stop and timed completion. With either installed, `./scripts/deploy.sh test-observe` repeated both without flashing and recorded each snapshot for comparison. `target/debug/echolab-sim --live-wake` alone reads the cached pre-write snapshot from the most recent successful Start (op 07). It does not wake the DAC or report its current state.

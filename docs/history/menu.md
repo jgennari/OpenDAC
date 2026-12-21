@@ -4,7 +4,7 @@
 
 The [menu binary](../../board/src/bin/menu.rs) boots into the shared OpenDAC home screen, reads the wheel and [ADC rocker](adc.md#corrected-menu-on-hardware), and serves Live Device over USB HID. It continues polling after the screen goes dark and remains usable over USB if the OLED is absent or fails. The normal board menu is silent and has no storage service or normal shutdown. The first interactive build ran on the same Nano as [hello](hello.md). Recovery after an arbitrary failed boot remains unverified.
 
-See the [automated macOS deployment loop](../deploy.md) for build, restore, Loader return and health checks.
+See the [automated macOS deployment loop](pinned-deploy.md) for build, restore, Loader return and health checks.
 
 ## Live Device bench result
 
