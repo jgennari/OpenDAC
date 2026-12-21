@@ -37,3 +37,19 @@ cargo test --offline --locked -p opendac-sim --lib nano::image
 Set `PLAYER_MEMORY_TEST_ELF` and `PLAYER_MEMORY_TEST_PROFILE` to exercise the
 memory and slot tests with a specific saved ELF. These checks cover host tools
 and simulated input. They do not measure analog output.
+
+## Upgrade generated outputs in place
+
+Run `./scripts/mac-app.sh` on macOS or `./scripts/web.sh` to rebuild over an
+existing target directory. The Mac script stages the app and checks its ad-hoc
+signature and executable before publishing it. The web script checks that
+wasm-bindgen produced both modules and stages the web entry files before
+publishing them. Successful builds replace the full generated app bundle and
+`target/web/pkg`, clearing obsolete files from earlier builds while keeping
+neighboring assets such as `target/web/firmware`. The scripts keep the previous
+outputs if staging fails and restore them if a publication move fails.
+
+Run `sh scripts/tests/staged-builds.sh` to exercise dirty upgrades and rollback
+with stand-ins for Cargo, codesign and wasm-bindgen. A native Mac build checks
+the actual signature, and `./scripts/web-smoke.sh` checks the built web player
+in a browser.
