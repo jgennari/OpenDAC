@@ -2,6 +2,7 @@
 # Run the host checks from any directory.
 set -eu
 cd "$(dirname "$0")/.."
+./scripts/check-cleanup.sh
 cargo fmt --all -- --check
 cargo clippy --offline --locked --workspace --all-targets -- -D warnings
 cargo clippy --offline --locked -p echolab-board --all-targets --features audio-engine-output-irq -- -D warnings
