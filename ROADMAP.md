@@ -2,7 +2,20 @@
 
 **Goal** — On Echo Nano HW 1.0.0, open Player from Home and play a track on battery without a Mac or a full-card scan. Keep signal tools and OpenDAC Live available on the same device.
 
-- [ ] **Next** — Remove the SD card during playback on the Nano, reinsert it and restart playback without rebooting. Verify mute, queue cleanup and recovery through Live. Keep headphones and speakers disconnected pending [electrical qualification](docs/analog-evidence.md).
+## v0.3.1 — Codebase cleanup
+
+Track the [migration and verification evidence](docs/cleanup.md). Preserve playback behavior, recovery inputs and the boundary between public and private artifacts.
+
+- [ ] Record baseline builds, regression fixtures and verification results.
+- [ ] Replace CI archive validation and private Loader and playback replays with Rust. Remove the Python dependency.
+- [ ] Centralize player memory limits and preserve compatibility with saved images.
+- [ ] Rename firmware and device interfaces, unify player builds and retire obsolete configurations.
+- [ ] Finish OpenDAC naming, review research and module boundaries, organize documentation and guard against regressions.
+- [ ] Verify host, firmware, desktop and browser behavior on the integrated commit.
+
+## Next hardware check
+
+- [ ] Remove the SD card during playback on the Nano, reinsert it and restart playback without rebooting. Verify mute, queue cleanup and recovery through Live. Keep headphones and speakers disconnected pending [electrical qualification](docs/analog-evidence.md).
 
 ## Verified baseline
 
