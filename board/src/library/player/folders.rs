@@ -819,17 +819,12 @@ impl CatalogScan {
         }
         let alias = Name::new(entry.name);
         let mut inserted = false;
-        let tags = 'format: {
+        let tags = match entry {
             #[cfg(feature = "player")]
-            {
-                if mp3_entry(*entry) {
-                    break 'format crate::mp3::index_prefix(stage, entry.size);
-                }
-                if flac_entry(*entry) {
-                    break 'format crate::flac::index_prefix(stage, entry.size);
-                }
-            }
-            break 'format Tags::checked_wave_prefix(stage, entry.size);
+            entry if mp3_entry(*entry) => crate::mp3::index_prefix(stage, entry.size),
+            #[cfg(feature = "player")]
+            entry if flac_entry(*entry) => crate::flac::index_prefix(stage, entry.size),
+            _ => Tags::checked_wave_prefix(stage, entry.size),
         };
         if let Some(tags) = tags {
             let title = entry.long_name().unwrap_or_else(|| alias.text());
