@@ -11,7 +11,7 @@ This record pins the Nano HW 1.0.0 comparison at `5db519e` and the separate v0.1
 | Published Virtual Nano v0.1.1 ZIP | `target/epic020/baseline-release/OpenDAC-player-v0.1.1.zip` | 157,952 | `0161fe10168d9207b6036ad14c80fcf5575bf2f3aa0daeae02424525d335e8d2` |
 | Published `player.bin` in ZIP | Virtual Nano v0.1.1 ZIP member | 155,648 | `4c7233c1d5ab369021380672e6a789d0346ac8050a3bbdcfee5b02e6ac0fe360` |
 
-The f15 `live-native-full` build links 155,648 bytes at `0x03050000` and leaves 580 bytes before the proof page at `0x03075000`. The offline audit passed. The candidate RX matched the ELF with SHA-256 `06e36a5efa99b7229a03b28a6e89da9c377abec5d9e70c7561f69c51c25773ae`. Both saved Loader replays reached the f15 entry. The [native recipe](../firmware/native-player-build.md) specifies the experimental build flags.
+The f15 `live-native-full` build links 155,648 bytes at `0x03050000` and leaves 580 bytes before the proof page at `0x03075000`. The offline audit passed. The candidate RX matched the ELF with SHA-256 `06e36a5efa99b7229a03b28a6e89da9c377abec5d9e70c7561f69c51c25773ae`. Both saved Loader replays reached the f15 entry. The [native recipe](../firmware/hardware-player-build.md) specifies the experimental build flags.
 
 The v0.1.1 archive matched the published checksum sidecar. Its manifest identifies tag commit `d1f5d25063b992d52776605be97d6c0e71a53dd6` and matches the embedded payload size and hash. Use the [release build and packaging entry points](../releases.md#reproduce-packaging-locally) for the distribution. The published ZIP is for Virtual Nano only. [OpenDAC v0.1.1 release](https://github.com/jgennari/OpenDAC/releases/tag/v0.1.1)
 
@@ -29,7 +29,7 @@ All three matched FFmpeg at the modeled DMA boundary on `5db519e`. The host repl
 
 ## Historical timing and direct rearm model
 
-The diagnostic NTM1 word 12 records the longest render service gap while playing. The 32-word I²S TX FIFO holds at most 16 stereo frames at two words per frame. At nominal rate this gives 181.406 µs at 88.2 kHz and 166.667 µs at 96 kHz. Half occupancy gives half that reserve. [Diagnostic word definitions](../firmware/native-player-build.md#reading-native-status)
+The diagnostic NTM1 word 12 records the longest render service gap while playing. The 32-word I²S TX FIFO holds at most 16 stereo frames at two words per frame. At nominal rate this gives 181.406 µs at 88.2 kHz and 166.667 µs at 96 kHz. Half occupancy gives half that reserve. [Diagnostic word definitions](../firmware/hardware-player-build.md#reading-native-status)
 
 | Local capture under `target/launch/` | Rate | Longest render gap | Time beyond nominal full FIFO budget |
 | --- | ---: | ---: | ---: |

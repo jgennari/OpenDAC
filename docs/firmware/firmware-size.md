@@ -6,18 +6,18 @@ The [muted trial](#64-kib-hardware-trial) verified the `menu64` handoff and a se
 
 ## Integrated player
 
-`audio-engine-output-irq` with `ECHOLAB_VIRTUAL_NANO_IRQ=1` builds the 152 KiB `menu152-player` player, which includes FLAC and MP3 decoding and the USB menu for Live Control, USB DAC and USB File. It loads one 155,648-byte RX segment at `0x03050000` and runs the boot proof from its final page at `0x03075000`. The segment ends at `0x03076000`, inside the recorded stock module 0 code span. The 4 KiB stack grows down from `0x03004000`, and the ELF has no writable loaded sections. [Stock memory map](../hardware/driver-layout.md)
+The `virtual` profile builds the 152 KiB `player` binary with `audio-engine-output-irq`, which includes FLAC and MP3 decoding and the USB menu for USB Control, USB DAC and USB File. It loads one 155,648-byte RX segment at `0x03050000` and runs the boot proof from its final page at `0x03075000`. The segment ends at `0x03076000`, inside the recorded stock module 0 code span. The 4 KiB stack grows down from `0x03004000`, and the ELF has no writable loaded sections. [Stock memory map](../hardware/driver-layout.md)
 
 FLAC and MP3 share the existing codec arena, PCM ring and FAT link cache. USB reserves the first 2 KiB of the codec arena at `0x03010000` while it owns the audio or file-transfer path. The firmware releases local playback and SD ownership before handing off to USB.
 
-Run `./scripts/live-size.sh --player` to build under `target/live-player-verify` and replay WAV, FLAC, MP3 and USB modes on the Thumb ELF. The MP3 build uses a C++ cross-compiler. On macOS the default build uses `clang++` and the `llvm-ar` from Rust's `llvm-tools` component or from `PATH`. The check uses local pinned loader fixtures when available. To pack and verify a local candidate without a device, use the Rust `echolab-xtask` slot tool.
+Run `./scripts/player.sh virtual build` to link under `target/player/virtual/` and `./scripts/player.sh virtual check` to audit the linked ELF and run the Rust replays. The MP3 build uses a C++ cross-compiler. On macOS the default build uses `clang++` and the `llvm-ar` from Rust's `llvm-tools` component or from `PATH`. To pack and verify a local candidate without a device, use the Rust `opendac-xtask` slot tool.
 
 ```sh
-elf=target/live-player-verify/thumbv7m-none-eabi/release/menu
-candidate=target/menu152-player.candidate
-extask='cargo run --offline --locked --quiet -p echolab-xtask --'
-$xtask nano pack "$elf" --profile menu152-player -o "$candidate"
-$xtask nano verify "$candidate" "$elf" --profile menu152-player
+elf="$(./scripts/player.sh virtual path)"
+candidate=target/virtual.candidate
+xtask='cargo run --offline --locked --quiet -p opendac-xtask --'
+$xtask nano pack "$elf" --profile virtual -o "$candidate"
+$xtask nano verify "$candidate" "$elf" --profile virtual
 ```
 
 ## What limits RX size?
@@ -28,9 +28,9 @@ $xtask nano verify "$candidate" "$elf" --profile menu152-player
 | --- | --- |
 | Flash slot | 11 MiB (`0xb00000`). This is storage for the slot container. [Slot format](../history/image.md) |
 | SYSRAM1 address span | 256 KiB at `[0x03050000, 0x03090000)`, eight separately gated 32 KiB blocks. This is the raw contiguous address capacity at the current load base. SYSRAM0 below it contains the application's stack and other workspaces. PMUSRAM above it is a separate bank and power domain. [RKNanoD TRM, Table 12-1](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf#page=261) |
-| Stock M0 bound | 157,412 B at `[0x03050000, 0x030766e4)`. The 152 KiB profile ends at `0x03076000`, leaving 1,764 B inside M0. A 156 KiB window would cross that boundary. The last 4 KiB of the profile are reserved for the high-page proof, leaving 148 KiB for low RX including vectors and read-only data. [Stock memory map](../hardware/driver-layout.md) · [Linker](../../board/hello.ld) |
-| Expanded standalone bound | `menu192-native` reaches `0x03080000` (exclusive) and leaves the top 64 KiB of SYSRAM1 for Loader margin. Its RX extends 39,196 bytes beyond stock module 0 into stock overlay destinations, including M11. Use the standalone single-module slot layout. [Build selection](../../board/build.rs) · [Memory verifier](../../xtask/src/memory.rs) · [Stock memory map](../hardware/driver-layout.md) |
-| CAL RX mirror | Native builds copy the whole low RX span up to the proof page at a fixed offset into `[0x01030000, 0x01060000)`, a 192 KiB reservation within the 256 KiB HIGHRAM1 bank. A 192 KiB image mirrors 188 KiB through `0x0105f000`, leaving 4 KiB. A 196 KiB image would mirror 192 KiB and fail the linker's strict end-before-boundary assertion. The CAL vectors, stack, mailbox and writable workspace are separately reserved at `[0x01000000, 0x0100d400)` in HIGHRAM0. [Linker](../../board/hello.ld) · [CAL startup](../../board/src/decode_core/hardware.rs) |
+| Stock M0 bound | 157,412 B at `[0x03050000, 0x030766e4)`. The 152 KiB profile ends at `0x03076000`, leaving 1,764 B inside M0. A 156 KiB window would cross that boundary. The last 4 KiB of the profile are reserved for the high-page proof, leaving 148 KiB for low RX including vectors and read-only data. [Stock memory map](../hardware/driver-layout.md) · [Linker](../../board/player.ld) |
+| Expanded standalone bound | The `hardware` profile reaches `0x03080000` (exclusive) and leaves the top 64 KiB of SYSRAM1 for Loader margin. Its RX extends 39,196 bytes beyond stock module 0 into stock overlay destinations, including M11. Use the standalone single-module slot layout. [Build selection](../../board/build.rs) · [Memory verifier](../../xtask/src/memory.rs) · [Stock memory map](../hardware/driver-layout.md) |
+| CAL RX mirror | Native builds copy the whole low RX span up to the proof page at a fixed offset into `[0x01030000, 0x01060000)`, a 192 KiB reservation within the 256 KiB HIGHRAM1 bank. A 192 KiB image mirrors 188 KiB through `0x0105f000`, leaving 4 KiB. A 196 KiB image would mirror 192 KiB and fail the linker's strict end-before-boundary assertion. The CAL vectors, stack, mailbox and writable workspace are separately reserved at `[0x01000000, 0x0100d400)` in HIGHRAM0. [Linker](../../board/player.ld) · [CAL startup](../../board/src/decode_core/hardware.rs) |
 
 The pinned NandBoot2 module descriptor stores code size as a little-endian 32-bit byte count, separate from the module count and destination. Both saved copies replay the same loader implementation. Its raw and relocated vector tables both give a Loader SP of `0x03090000`. The app receives SP `0x03004000` only at handoff. In the instrumented 192 KiB linked replay, the Loader's high SP reached `0x0308f9b0` (1,616 B below its start), and Loader instructions also read a word at `0x030880d0`. Filling all of SYSRAM1 would overlap both. The replay stubs storage, cleanup and logging, so the measured footprint covers only the modeled load path. [Slot descriptor](../../xtask/src/nano.rs) · [Loader replay](../history/loader-compat.md)
 
@@ -47,7 +47,7 @@ An in-memory extension of the retired Python size probe used a valid synthetic v
 
 The historical `ECHOLAB_NATIVE_RX_KIB=192` selector linked an `audio-engine` Thumb ELF (SHA-256 `2a92c4dda0f5abc073a682aff580b5a105423a0bb26728fd781c9c6038127cb2`). The memory verifier checked the single RX segment, proof page at `0x0307f000`, CAL mirror bounds and disjoint runtime reservations. Both offline Loader replays read 387 sectors and stopped at Reset.
 
-The historical build at this revision required the old `ECHOLAB_NATIVE_RX_KIB=192` selector, the retired `audio-engine` feature and Python memory/Loader checkers; those build commands are removed in v0.3.0. For current builds use the [hardware IRQ recipe](native-player-build.md) with `echolab-xtask verify-memory` and the Rust slot tool. The historical Loader checks packaged the ELF in memory and replayed the pinned fixtures.
+For current builds use the [hardware IRQ recipe](hardware-player-build.md) with the Rust memory and slot verifiers. The historical Loader checks packaged the ELF in memory and replayed the pinned fixtures.
 
 ### Isolated RX192 IRQ spike
 
@@ -63,7 +63,7 @@ The linked hardware build reproduced the spike's load segment and full candidate
 
 ## Original 32 KiB budget
 
-The [linker](../../board/hello.ld) and [Rust packer](../../xtask/src/nano.rs) retain the 32 KiB ceiling for the original Live profile. The [slot](../history/image.md) is 11 MiB. Slot capacity and RAM available at boot are separate limits. The current feature uses a dedicated bench screen and a shared font. The old fixed-tone command remains in the separate tone diagnostic.
+The linker and packer capped the original Live profile at 32 KiB. The [slot](../history/image.md) is 11 MiB. Slot capacity and RAM available at boot are separate limits. The bench feature used a dedicated screen and a shared font. The fixed-tone command belonged to a separate diagnostic.
 
 | Offline Cortex-M3 measurement | RX bytes | Writable storage |
 | --- | ---: | --- |
@@ -92,13 +92,13 @@ The 64 KiB range is `[0x03050000, 0x03060000)`, entirely inside the [stock modul
 
 The [stock descriptor evidence](../history/hybrid-usb.md) suggests a first target of 48 kHz, two signed 16-bit channels, 192 bytes per millisecond. The probe links a ring that accepts exactly that packet size and expands samples to quarter-scale 32-bit slots. Host tests cover wrapping, stereo order, malformed lengths, full queues and silence on empty. The 30-byte baseline and 1,478-byte queue link include their own entry code. The queue lives in automatic storage for measurement only.
 
-The probe omits enumeration, alternate settings, isochronous endpoints, clock drift, feedback and electrical output. The [current controller](../../board/src/bin/menu/usb.rs) reserves 128 RX words and two 64-word IN regions when dynamic sizing is available. One nominal OUT payload takes 48 words before bookkeeping. Verify service time under simultaneous Live traffic, including missed packets and clock mismatch. One USB stack must own Live HID and USB audio.
+The probe omits enumeration, alternate settings, isochronous endpoints, clock drift, feedback and electrical output. The [current controller](../../board/src/bin/player/usb.rs) reserves 128 RX words and two 64-word IN regions when dynamic sizing is available. One nominal OUT payload takes 48 words before bookkeeping. Verify service time under simultaneous Live traffic, including missed packets and clock mismatch. One USB stack must own Live HID and USB audio.
 
 ## 64 KiB hardware trial
 
-The new images deliberately span 65,536 bytes. The [linker](../../board/hello.ld) places a 4 KiB test page at `0x0305f000`. The lower segment contains the application and its vectors. The intervening padding can hold new code. On the bench build the lower segment ends at `0x030576f4` after 30,452 bytes, leaving **30,988 bytes free** with the test page retained.
+The trial images span 65,536 bytes. The trial linker placed a 4 KiB test page at `0x0305f000`. The lower segment contains the application and its vectors. The intervening padding can hold new code. On the bench build the lower segment ends at `0x030576f4` after 30,452 bytes, leaving **30,988 bytes free** with the test page retained.
 
-On startup the [firmware](../../board/src/bin/menu/size.rs) checks the entire last page before branching to `0x0305fff8`. That Thumb function reverses the checksum bytes and XORs the result with the entry address. The application writes a different word at each of 4,096 positions in `[0x03004000, 0x03008000)`, reads them back, folds the values into a checksum and clears the region. The stack grows down from `0x03004000`. No buffer is shared with the active audio path during this test.
+On startup the trial firmware checks the entire last page before branching to `0x0305fff8`. That Thumb function reverses the checksum bytes and XORs the result with the entry address. The application writes a different word at each of 4,096 positions in `[0x03004000, 0x03008000)`, reads them back, folds the values into a checksum and clears the region. The stack grows down from `0x03004000`. No buffer is shared with the active audio path during this test.
 
 | Live report field | Expected value | Meaning |
 | --- | --- | --- |
@@ -106,7 +106,7 @@ On startup the [firmware](../../board/src/bin/menu/size.rs) checks the entire la
 | code | `0x2d144975` | Return value from the high function |
 | ram | `0x1d843dc5` | FNV multiply and XOR recurrence over the read-back words |
 
-The read-only `--live-size` command sends opcode `0x0c` with zero payload. Reply `0x8c` has the standard four-byte header, ASCII `RX64`, the three little-endian u32 values in table order, and zero padding. It reports the saved boot results. A failed page check skips the branch and RAM test. A failed proof blocks the bench backend. The low-memory Live and Loader paths remain available in the simulated damaged-page test.
+The historical read-only `--live-size` command sends opcode `0x0c` with zero payload. Reply `0x8c` has the standard four-byte header, ASCII `RX64`, the three little-endian u32 values in table order, and zero padding. It reports the saved boot results. A failed page check skips the branch and RAM test. A failed proof blocks the bench backend. The low-memory Live and Loader paths remain available in the simulated damaged-page test.
 
 **Offline checks.** Both complete ELFs passed the two pinned loader replays, 131 sectors each. These are two copies of one loader implementation. The MCU test observed the high entry exactly once, checked RAM clearing, exercised USB reset, wheel input, the mirror and Loader, then corrupted the last byte and verified no high call. The muted run touched 2,524 of 4,096 stack bytes. The bench playback regression touched 3,448 bytes. These are observed watermarks.
 

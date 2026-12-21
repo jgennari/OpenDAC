@@ -15,9 +15,9 @@ The native pipeline test mounts a modeled FAT32 card, decodes a 24-bit 96 kHz FL
 
 ```sh
 export CARGO_TARGET_DIR=target/exp-sd-rearm
-cargo test --offline --locked -p echolab-board --lib sd::
-cargo test --offline --locked --release -p echolab-board --test native_pipeline -- --include-ignored
-cargo check --offline --locked -p echolab-board --lib --target thumbv7m-none-eabi --features live-player
+cargo test --offline --locked -p opendac-board --lib sd::
+cargo test --offline --locked --release -p opendac-board --test native_pipeline -- --include-ignored
+cargo check --offline --locked -p opendac-board --lib --target thumbv7m-none-eabi --features player
 ```
 
 The PCM checks with the two original recordings use fragmented memory reads. On the Nano, measure the longest gap between DMA service calls and the actual residual TX FIFO depth at both rates with SD, UI and USB active. Measure the longest gap between SD FIFO polls and confirm it can sustain the selected wire rate and avoid controller timeouts. A CMD17 can still outlast the buffered PCM reserve and cause starvation even when polling keeps DMA rearm timely. Keep the experimental route gated on these checks and the clock, Core B, DMA and codec qualification. [Pipeline qualification](native-pipeline.md#nano-qualification-still-open)

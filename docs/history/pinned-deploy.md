@@ -2,7 +2,7 @@
 
 > **Historical procedure.** The v0.2.7 installer and its rollback commands use saved image pairs and readbacks. The current tree retired `scripts/deploy.sh` in v0.3.0. See the [current offline hardware qualification](../deploy.md#optional-offline-hardware-qualification).
 
-The v0.2.7 [codec-output IRQ player](../firmware/native-player-build.md) defaults to `menu192-native` (192 KiB) for the identified hardware bench. Bench commands use exact saved candidates and linked ELFs. The Virtual Nano `menu152-player` download is for emulator use.
+The v0.2.7 [codec-output IRQ player](../firmware/hardware-player-build.md) defaults to `menu192-native` (192 KiB) for the identified hardware bench. Bench commands use exact saved candidates and linked ELFs. The Virtual Nano `menu152-player` download is for emulator use.
 
 For hardware qualification, preserve the original slot backups, golden Live candidate and ELF, pinned baseline player pair, Loader references, and exact source and destination readbacks. These local inputs live outside the source tree. Before running a pinned transition, verify that the expected device and saved primary agree with the full readback. The deployment suite exercises the checks offline using simulated flash. [Saved recovery evidence](../recovery.md) · [Saved monitor verification](diagnostic-deploy.md)
 
@@ -10,7 +10,7 @@ The native hardware deployment path uses the exact candidate and ELF from the de
 
 ## Pinned hardware IRQ preflight
 
-Use the `opendac-native.candidate` and matching unstripped ELF from the [hardware build](../firmware/native-player-build.md), with their reviewed SHA-256 values. `rollback_readbacks` is the original saved baseline-to-monitor directory. `readbacks` is the latest verified readback directory for the source primary. Use its full primary digest, which must agree with `target/deploy/verified-primary`, and the seal of the reviewed chain. The offline preflight replays the exact staged ELF without opening USB.
+Use the `opendac-native.candidate` and matching unstripped ELF from the [hardware build](../firmware/hardware-player-build.md), with their reviewed SHA-256 values. `rollback_readbacks` is the original saved baseline-to-monitor directory. `readbacks` is the latest verified readback directory for the source primary. Use its full primary digest, which must agree with `target/deploy/verified-primary`, and the seal of the reviewed chain. The offline preflight replays the exact staged ELF without opening USB.
 
 ```sh
 ./scripts/deploy.sh check-native-player --output-irq \
@@ -79,7 +79,7 @@ For an authorized physical rollback from responsive native firmware, use `restor
 
 The standard v0.2.7 image from `98feb5a` replaced v0.2.6 on the HW 1.0.0 bench Nano using the matching local replay receipt. Full primary readback matched the candidate (SHA-256 `47b8c2751fce57f7fa92f20ad8b8e0350fa86ff71b8f2aa16cb1a7517f0aa922`) and the stock secondary was unchanged. After Loader reset, Player Home reported checksum `584c2f94`, DAC ID `43 13 10`, flags `2`, idle NTV1 and NTC1 route 2. The readbacks and receipts are in `target/deploy/slots-2ib1rpr4/` with chain seal `c72920740fde1996b4961503566c235165be8e91478f18886c237f2e42760536`.
 
-Short 96 kHz “01. Here” checks covered a fresh 15% Play with no Live polling for the first 1.5 s, the 0% to 1% transition, and a same-boot restart at 1% with Live polling. Frames advanced with zero faults and underruns. Both Stops finished in phase 4 with zero cleanup errors. The operator restored 15% during the restart and returned to Player Home on route 2. Evidence covers control and firmware telemetry. Local logs are in `target/bench027/device.log` and `target/bench027/install-resume.log`. [Unmute timing](../firmware/native-player-build.md#v027-unmute-timing)
+Short 96 kHz “01. Here” checks covered a fresh 15% Play with no Live polling for the first 1.5 s, the 0% to 1% transition, and a same-boot restart at 1% with Live polling. Frames advanced with zero faults and underruns. Both Stops finished in phase 4 with zero cleanup errors. The operator restored 15% during the restart and returned to Player Home on route 2. Evidence covers control and firmware telemetry. Local logs are in `target/bench027/device.log` and `target/bench027/install-resume.log`. [Unmute timing](../firmware/hardware-player-build.md#v027-unmute-timing)
 
 On December 21, 2026, the standard v0.2.6 hardware build from `6f16541` replaced the private gain-sweep image on the HW 1.0.0 bench Nano. The installer replayed the extended 172,033-frame wheel, limit, mute and pause/resume fixture from `215f213` against the same ELF. Full readback matched the candidate (SHA-256 `2d381effb4648474e806621e6c3ee642aa57a0dc1dd0c9383ea54d6bcb7bc72c`) and the stock secondary was unchanged. After Loader reset, Player Home reported checksum `584c2f94`, DAC ID `43 13 10`, flags `2`, idle NTV1 and NTC1 route 2 without a route command. The jack was empty. Local receipts, health report and readbacks are in `target/deploy/slots-i3ccfw68/` with chain seal `cf556f415f257ba249c220d8fae7517d4c9889bb5c59e589b04990f0aef93bbd`. The [unloaded scope measurements](../verification/measure-tone.md#unloaded-full-scale-pcm-results) used the earlier private image.
 

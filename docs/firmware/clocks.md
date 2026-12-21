@@ -19,6 +19,6 @@ A `Transition` accepts confirmations in order.
 - **Before any hardware implementation.** Verify the loader starting state and clock-tree ownership, including the actual I²S MCLK, SCLK and LRCK sources and timing, codec mute and readiness, DMA completion and FIFO drain. Qualify every directed path against lock/settle time, bus and peripheral limits, watchdog and timebase behavior, and recovery after failed changes. Establish refill headroom across the supported streams, concurrent UI/storage and effects. The model contains no frequency targets or hardware accesses. Energy use and uninterrupted output have no measurements here.
 
 ```sh
-cargo test --offline --locked -p echolab-board --lib clocks::
-cargo check --offline --locked -p echolab-board --lib --target thumbv7m-none-eabi
+cargo test --offline --locked -p opendac-board --lib clocks::
+cargo check --offline --locked -p opendac-board --lib --target thumbv7m-none-eabi
 ```

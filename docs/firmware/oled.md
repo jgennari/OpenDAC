@@ -36,6 +36,6 @@ The implementation follows module 0 +1850e for rows 0–31. Other paths differ. 
 ## Offline checks
 
 ```sh
-cargo test --offline --locked -p echolab-board --lib oled
-cargo check --offline --locked -p echolab-board --lib --target thumbv7m-none-eabi
+cargo test --offline --locked -p opendac-board --lib oled
+cargo check --offline --locked -p opendac-board --lib --target thumbv7m-none-eabi
 ```

@@ -102,4 +102,4 @@ The [PCM pipeline](../../board/src/audio.rs) renders finite stereo blocks at one
 
 The [WAV reader](../../board/src/wav.rs) accepts bounded 48 kHz stereo PCM16 files through a read-only file interface. It has no filesystem or card driver. The [integration test](../../board/tests/wav_to_pcm.rs) supplies short reads across sector boundaries and checks final-buffer padding and underrun silence. The test bypasses gain control and is for a mock sink only.
 
-Run `cargo test --locked -p echolab-board` and `cargo check --locked -p echolab-board --lib --target thumbv7m-none-eabi`. Neither module is enabled in the menu diagnostic. Before integration the expanded buffers need dedicated RAM outside the 4 KiB menu stack.
+Run `cargo test --locked -p opendac-board` and `cargo check --locked -p opendac-board --lib --target thumbv7m-none-eabi`. Neither module is enabled in the menu diagnostic. Before integration the expanded buffers need dedicated RAM outside the 4 KiB menu stack.

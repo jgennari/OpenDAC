@@ -4,7 +4,7 @@ The owner reports HW 1.0.0 and SW 1.6.0. [Controls](../../board/src/controls.rs)
 
 ## What 1.6.0 tells us
 
-I checked the [FiiO 1.6.0 archive](https://fiio-firmware.oss-us-west-1.aliyuncs.com/ECHO%20NANO/ECHO%20NANO%20V1.6.0.zip) linked from the [release thread](https://forum.fiio.com/note/showNoteContent.do?id=202605161533005115232). The extracted IMG matched the [recorded SHA-256](../history/standalone.md#direct-comparison-of-nano-releases). To reproduce the static observations, verify the IMG with `cargo run --offline --locked --quiet -p echolab-xtask -- recovery stock`, then disassemble module 0 as little-endian Thumb, starting at IMG file offset `0xf8c`, length 157,412 bytes, virtual base `0x03050000`. The addresses below are virtual. No firmware was run.
+I checked the [FiiO 1.6.0 archive](https://fiio-firmware.oss-us-west-1.aliyuncs.com/ECHO%20NANO/ECHO%20NANO%20V1.6.0.zip) linked from the [release thread](https://forum.fiio.com/note/showNoteContent.do?id=202605161533005115232). The extracted IMG matched the [recorded SHA-256](../history/standalone.md#direct-comparison-of-nano-releases). To reproduce the static observations, verify the IMG with `cargo run --offline --locked --quiet -p opendac-xtask -- recovery stock`, then disassemble module 0 as little-endian Thumb, starting at IMG file offset `0xf8c`, length 157,412 bytes, virtual base `0x03050000`. The addresses below are virtual. No firmware was run.
 
 | Evidence in module 0 | Interpretation |
 |---|---|
@@ -20,7 +20,9 @@ The [NaniteCFW power patch for 3.0.0](https://github.com/maaraneasi/nanitecfw/bl
 
 With wheel left and buttons above, the stock list moved up with the left end and down with the right. The right end also triggered Loader during forced restart. The [simulator](../../sim/README.md) follows the observed list order and assumes screen-relative navigation on rotation. The [rocker diagnostic](../history/adc.md#corrected-menu-on-hardware) passed list navigation and preset selection on hardware. ADC1 measured 1023 idle, 121 left and 0 right. Play pulled GPIO2.1 low and left ADC1 unchanged.
 
-## EchoLab behavior
+<a id="echolab-behavior"></a>
+
+## OpenDAC behavior
 
 - Supply normalized buttons (`true` means down) and use `Inputs::with_gpio2` with one coherent snapshot. The first sample seeds A/B. The [hardware menu](../history/menu.md) counts two edges per detent. In the default four-edge model a net cycle `00 → 01 → 11 → 10 → 00` yields `Rotate(1)`, reverse yields `Rotate(-1)`. Reversals unwind partial travel. A two-bit jump discards it. Validate direction, count per detent and fastest edge spacing against captures before relying on this mapping.
 - Each button requires 10 ms stable on both edges, an initial tuning choice. A wheel release before 550 ms selects. At 550 ms Back fires once, matching the [simulator](../../sim/src/input.rs). Timing starts at the first sample of the confirmed press. Pending release pauses the hold decision so release debounce cannot turn a short click into Back. A completed detent during a press consumes the click and hold.
@@ -35,7 +37,7 @@ With wheel left and buttons above, the stock list moved up with the left end and
 
 Use **Wake::Poll** until capture is proven. It caps the interval at 400 µs even while blanked. **Wake::Edges** removes periodic input wakes only if all transitions can wake or be buffered, including during display transfers and sleep entry. An unchanging press then needs just a debounce alarm at 10 ms and a hold alarm at 550 ms. A release requires another 10 ms confirmation. Compare captured transitions, emitted counts, wake latency and idle current under identical workloads before enabling this mode. No power savings have been measured.
 
-Run `cargo test --offline --locked -p echolab-board --lib controls` for synthetic traces, deadline checks and shared UI navigation.
+Run `cargo test --offline --locked -p opendac-board --lib controls` for synthetic traces, deadline checks and shared UI navigation.
 
 ## Polling budget under load
 
@@ -51,4 +53,4 @@ The slower input approximates the [NaniteCFW estimate](https://github.com/maaran
 
 Keep the 400 µs fallback. Before reducing it, capture the shortest edge spacing during fast scrolling and the longest interval between samples during OLED transfers, SD access and audio refill. If the latter can exceed the former, preserve edges during those operations or shorten their blocking sections.
 
-Run the sweep with `cargo test --locked -p echolab-board --test wheel_power -- --nocapture`.
+Run the sweep with `cargo test --locked -p opendac-board --test wheel_power -- --nocapture`.

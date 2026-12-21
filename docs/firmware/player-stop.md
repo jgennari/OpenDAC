@@ -10,9 +10,9 @@ The useful distinction is in [get-PCM](https://github.com/maaraneasi/nanitecfw/b
 
 The [Nano retest](../history/player-v02.md#nano-retest) reported PCM 35, which means an asserted TX underrun flag or a zero FIFO level. PCM 41 identifies a separate problem, an empty active software queue. The last good report before Back had 3,056 queued stereo frames. That reserve can feed the hardware only when the CPU runs the pump.
 
-A full 32-word FIFO holds 16 stereo frames at 48 kHz, or 333 µs. A partial FIFO has less time. [Slot::input](../../board/src/bin/menu/media.rs) used to restore the browser synchronously on Stop. In Files this calls [restore_catalog](../../board/src/library/player/folders.rs), which calls [restore_view](../../board/src/library/player/compact.rs). The index can compare titles up to 496 times for 32 rows while TX goes unserviced. A one-track Folders replay skips this work.
+A full 32-word FIFO holds 16 stereo frames at 48 kHz, or 333 µs. A partial FIFO has less time. [Slot::input](../../board/src/bin/player/media.rs) used to restore the browser synchronously on Stop. In Files this calls [restore_catalog](../../board/src/library/player/folders.rs), which calls [restore_view](../../board/src/library/player/compact.rs). The index can compare titles up to 496 times for 32 rows while TX goes unserviced. A one-track Folders replay skips this work.
 
-The fix saves the selected index during active Stop. [run_music](../../board/src/bin/menu.rs) drains the audio and returns from codec teardown before Slot::finish restores the browser. An idle Stop still restores immediately. Shutdown checks and audio lockout remain unchanged.
+The fix saves the selected index during active Stop. [run_music](../../board/src/bin/player.rs) drains the audio and returns from codec teardown before Slot::finish restores the browser. An idle Stop still restores immediately. Shutdown checks and audio lockout remain unchanged.
 
 ## Why 163 followed 35
 
@@ -59,9 +59,9 @@ The next build removes the staging copy for decoded FLAC samples. It writes at m
 | 128-byte direct | 4 | 3,700 | 7.284 ms | 160.7 µs |
 | 128-byte direct, selected | 2 | 3,649 | 5.450 ms | 160.6 µs |
 
-All four matched 62,416 reference frames and had zero modeled FIFO misses. Keeping the two-poll bound preserved most of the reserve gain while shortening the longest refill. The effect depends on the workload. At 1,100 µs the minimum reserve changed from 4,972 to 4,908 frames. The direct path adds 52 bytes, leaving 264 bytes below the proof page. Reproduce the stress case after building the player with the standard script.
+All four matched 62,416 reference frames and had zero modeled FIFO misses. Keeping the two-poll bound preserved most of the reserve gain while shortening the longest refill. The effect depends on the workload. At 1,100 µs the minimum reserve changed from 4,972 to 4,908 frames. The direct path adds 52 bytes, leaving 264 bytes below the proof page. The stress case used the retired replay harness.
 
-**Historical replay, removed in v0.3.0.** The retired Python/Unicorn replay ran the stress case with `--profile menu152-player --cadence --cd --sd-us 2700` after building the player; current Rust linked tests are in [sim/tests/dual_core.rs](../../sim/tests/dual_core.rs) and [sim/tests/nano_endurance.rs](../../sim/tests/nano_endurance.rs).
+**Historical replay, removed in v0.3.0.** The retired replay harness exercised the 2,700 µs stress case. Current Rust linked tests are in [sim/tests/dual_core.rs](../../sim/tests/dual_core.rs) and [sim/tests/nano_endurance.rs](../../sim/tests/nano_endurance.rs).
 
 ## Physical direct output retest
 
@@ -79,7 +79,7 @@ Run from the repository root with the FLAC command-line encoder on PATH. The tes
 
 ```sh
 NANO_RX=target/firmware/menu152-player-82af011771b31d2b.bin \
-  cargo test --offline --locked --release -p echolab-sim \
+  cargo test --offline --locked --release -p opendac-sim \
   --test nano_sustained -- --ignored --nocapture
 ```
 

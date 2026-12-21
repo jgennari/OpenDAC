@@ -1,8 +1,10 @@
 # Audio tools on the Nano
 
-> **Historical bench tooling.** References below to `scripts/deploy.sh` and the retired Python/Unicorn verifiers are historical; those scripts were removed in v0.3.0. Current host checks use the Rust `cargo` suites.
+> The controls and observations below describe earlier bench builds. See the [hardware build](../firmware/hardware-player-build.md) for the current player and output limits.
 
-### Local controls and Live
+<a id="local-controls-and-live"></a>
+
+### Local controls
 
 Home starts on Music. Turn the wheel to choose Sine Tone, Note to Hz, Waveform, Noise, Sweep, Stereo Check or Bench Test. Select opens the tool. Press Play on the item or inside the tool to start. Press Play or Back during playback to stop. Edits take effect on the next run. Music reports SD OFFLINE until the card driver is connected. Screen Timeout has no audio action.
 
@@ -20,10 +22,12 @@ The [v0.2 player policy](../history/shutdown-v02.md#v02-decision) adopts the [Ec
 
 ## Offline verification and remaining work
 
-Run `./scripts/deploy.sh check` on the bench Mac. Thumb replay (historical script, removed in v0.3.0) starts each generator, checks for nonzero output, requests early Stop, verifies remute and injects a shutdown timeout to test restart lockout. Menu replay (historical script, removed in v0.3.0) checks Settings, Music, Loader and damaged-proof handling. Host tests compare every Bench Test frame with the individual generators. Run the navigation-only hardware test with other Live clients closed on a fresh boot.
+The Rust host tests compare every Bench Test frame with the individual generators. The [linked player checks](../deploy.md#optional-offline-hardware-qualification) exercise current playback, Stop, restart and fault handling. The earlier [Phase 5 verification](../history/phase5-verification.md) records the retired bench replays.
+
+For the navigation-only hardware check, use the private hardware player on a qualified bench unit. Close other USB Control clients, keep the jack empty and start from a fresh boot.
 
 ```sh
-ECHOLAB_LIVE_MENU=1 cargo test --locked -p echolab-sim --test live_device -- --ignored --nocapture nano_live_round_trip --exact
+cargo test --locked -p opendac-sim --test device_usb -- --ignored --nocapture nano_device_round_trip --exact
 ```
 
 ## Direct playback
@@ -74,7 +78,7 @@ Switching controllers or relaunching the app does not reset firmware faults.
 
 ### December 17 Bench64 refresh
 
-**Offline.** The native `live-bench64` image from `45424f1` passed `./scripts/deploy.sh check-bench64` after the Phase 5 merge. The linked lower segment ends at `0x03057704`, leaving 30,972 bytes before the 4 KiB verification page. Thumb replay covered local bursts, early Stop, arm expiry, USB loss, silent preview, shutdown fault handling, two-plan sessions and Loader return. The observed emulated stack watermark was 3,680/4,096 bytes. The [Phase 5 player](../history/phase5.md) still runs in the offline model. This profile opens the the former editor editor and keeps its explicit arm and duration limits.
+**Offline.** The native `live-bench64` image from `45424f1` passed the retired Bench64 verifier after the Phase 5 merge. The linked lower segment ends at `0x03057704`, leaving 30,972 bytes before the 4 KiB verification page. Thumb replay covered local bursts, early Stop, arm expiry, USB loss, silent preview, shutdown fault handling, two-plan sessions and Loader return. The observed emulated stack watermark was 3,680/4,096 bytes. The [Phase 5 player](../history/phase5.md) still runs in the offline model. This profile opens the former editor and keeps its explicit arm and duration limits.
 
 **Nano digital, HW 1.0.0.** Full primary readback matched `4bf64858fba2c0771109ef334554e12811dbdb6a5f9e11a8d952093fafaec0f0`. The stock secondary remained byte-identical. The DAC returned `43 13 10`, startup flags were zero and all three RX64 checks passed. Live wheel +1 and −1 returned `994e8564 → 7253a8ac → 994e8564`. The editor was idle at run 0 with zero frames, faults, cleanup and underruns. No analog burst was armed or measured during installation. See `target/deploy/slots-tajv_7qm/` for the exact image, ELF, readbacks and logs.
 

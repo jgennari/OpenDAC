@@ -1,19 +1,19 @@
 # OpenDAC build map
 
-The v0.3.0 build map has two Cortex-M3 players built from the shared `audio-engine-output-irq` engine. Each reserves its final 4 KiB of executable and read-only (RX) memory for a boot proof. Both use the shared menu and Library renderer.
+OpenDAC builds two Cortex-M3 profiles of the `player` binary with the shared `audio-engine-output-irq` engine. Each reserves its final 4 KiB of executable and read-only (RX) memory for a boot proof. Both use the shared menu and Library renderer.
 
 | RX profile | Layout | Where it goes |
 | --- | --- | --- |
-| `menu152-player` | 152 KiB Virtual Nano layout (`ECHOLAB_VIRTUAL_NANO_IRQ=1`) | Desktop and web Virtual Nano. The release workflow extracts `opendac-player-TAG.bin` from the ELF tested by the Rust linked-firmware replays. [Virtual Nano](simulator/virtual-nano.md) |
-| `menu192-native` | 192 KiB hardware bench layout | Physical Echo Nano bench only. Boots idle on codec IRQ route 2. CI checks the linked ELF for memory bounds, codec IRQ playback, Stop, restart and output faults. Local packaging adds a private candidate. [Hardware build](firmware/native-player-build.md) |
+| `virtual` | 152 KiB Virtual Nano layout | Desktop and web Virtual Nano. The release workflow extracts `opendac-player-TAG.bin` from the ELF tested by the Rust linked-firmware replays. [Virtual Nano](simulator/virtual-nano.md) |
+| `hardware` | 192 KiB hardware bench layout | Physical Echo Nano bench only. Boots idle on codec IRQ route 2. CI checks the linked ELF for memory bounds, codec IRQ playback, Stop, restart and output faults. Local packaging adds a private candidate. [Hardware build](firmware/hardware-player-build.md) |
 
-Both profiles are built with the `audio-engine-output-irq` feature. The standard hardware recipe selects the 192 KiB layout and boots idle on codec IRQ route 2; retained non-IRQ builds and the opt-in NTG2 image have separate bench recipes. Physical deployment and release qualification have separate gates. See the [isolated RX192 evidence](firmware/firmware-size.md#isolated-rx192-irq-spike) and [bench deployment procedure](deploy.md). Packaging, image validation, memory audits and release staging are implemented by the workspace `echolab-xtask` crate.
+Use `./scripts/player.sh virtual build` or `./scripts/player.sh hardware build --elf-only` to link one ELF. The standard hardware player boots idle on codec IRQ route 2. The opt-in NTG2 gain image has a separate bench recipe. Physical deployment and release qualification have separate gates. See the [isolated RX192 evidence](firmware/firmware-size.md#isolated-rx192-irq-spike) and [bench deployment procedure](deploy.md). Packaging, image validation, memory audits and release staging are implemented by the workspace `opendac-xtask` crate.
 
 The other release executables are OpenDAC's macOS ARM64, Windows x86-64 and Linux x86-64 desktop emulators and its browser WebAssembly build. Development check runs retain desktop packages and the static web artifact for 14 days. [Release procedure](releases.md)
 
-## v0.2.7 CI scheduling
+## CI scheduling
 
-The merged v0.3.0 tree keeps the Rust-only workflow. `fast-lint` checks Rust formatting before the other jobs start. `host` runs the shared Rust and board tests, the `echolab-xtask` tool tests and `./scripts/dac-size.sh`. `virtual-firmware` lints the Virtual Nano player and builds one 152 KiB ELF for the parallel `virtual-replay` and `virtual-endurance` jobs and for release packaging. `hardware-player` lints and builds the 192 KiB IRQ player and runs its memory verifier and linked output and codec replays. `simulator` runs a macOS/Windows/Linux matrix of clippy, release tests and packaging. `web` builds the WebAssembly emulator, checks third-party notices and runs the browser smoke test. On tags, `release-site` packages the Virtual Nano player and assembles and smoke-tests the site. All jobs use Rust, shell or Node; none uses Python. [Checks](../.github/workflows/check.yml) · [Release workflow](../.github/workflows/release.yml)
+`fast-lint` checks Rust formatting before the other jobs start. `host` runs the shared Rust and board tests, the `opendac-xtask` tool tests and `./scripts/dac-size.sh`. `virtual-firmware` lints the Virtual Nano player and builds one 152 KiB ELF for the parallel `virtual-replay` and `virtual-endurance` jobs and for release packaging. `hardware-player` lints and builds the 192 KiB IRQ player and runs its memory verifier and linked output and codec replays. `simulator` runs a macOS/Windows/Linux matrix of clippy, release tests and packaging. `web` builds the WebAssembly emulator, checks third-party notices and runs the browser smoke test. On tags, `release-site` packages the Virtual Nano player and assembles and smoke-tests the site. Runtime verification uses Rust firmware replays and host tests, with shell orchestration and Node browser smoke tests. [Checks](../.github/workflows/check.yml) · [Release workflow](../.github/workflows/release.yml)
 
 ## Local build output
 
@@ -24,16 +24,17 @@ target/dist/
   OpenDAC.app (macOS), OpenDAC (Linux), or OpenDAC.exe (Windows)
   firmware/
     player.bin
-    opendac-native.elf
-    opendac-native.candidate   # only when private local reference inputs exist
+    opendac-hardware.elf
+    opendac-hardware.candidate   # with private local reference inputs
+    opendac-hardware.replay.json # after successful private replay verification
   web/
   archives/
   manifest.json
 ```
 
-The default build is fast and records `verification.status = "not-run"`. Run `./scripts/build-dist.sh --verify` to run independent verification groups in parallel. The manifest records the source commit, dirty state, version, host, build duration, step timings, checksums and verification status. Local builds default to version `v0.0.0`. Use `--version vMAJOR.MINOR.PATCH` to reproduce a release version. [Verification guide](../AGENTS.md#verification)
+The default build is fast and records `verification.status = "not-run"`. Run `./scripts/build-dist.sh --verify` to run independent verification groups in parallel. The manifest records the source commit, dirty state, version, host, build duration, step timings, checksums and verification status, including skipped private checks. Local builds default to version `v0.0.0`. Use `--version vMAJOR.MINOR.PATCH` to reproduce a release version. [Verification guide](../AGENTS.md#verification)
 
-`web/` is staged with `cargo run --offline --locked --quiet -p echolab-xtask -- stage-release` so it includes the freshly packaged player firmware and stable `firmware/player.bin` matches the archive member and `web/firmware/player.bin`. Hardware outputs are private bench files and are never part of the web or public archive outputs. Windows and Linux simulator archives are still produced by CI on their own hosts. See [AGENTS.md](../AGENTS.md) for the routine build and verification expectations.
+The build stages `web/` with `opendac-xtask stage-release`. The stable `firmware/player.bin` matches the archive member and `web/firmware/player.bin`. Hardware outputs are private bench files and are never part of the web or public archive outputs. Windows and Linux simulator archives are still produced by CI on their own hosts. See [AGENTS.md](../AGENTS.md) for the routine build and verification expectations.
 
 ## v0.2.3 cleanup
 
@@ -49,4 +50,4 @@ Bench records preserve the retired build flags and procedures, including the sta
 
 ## Saved recovery and firmware imports
 
-Saved historical candidates and ELF files remain valid inputs to existing recovery verification. The verified golden Live pair, pinned baseline player and saved slot readbacks are distinct records. Keep their exact contents and the local Loader inputs before cleaning build directories. Rebuilding a historical feature would not recreate the verified recovery inputs. The emulator can still import supported historical firmware binaries. [Bench checks and recovery](deploy.md) · [Load an image in Virtual Nano](simulator/virtual-nano.md) · [Hardware player build](firmware/native-player-build.md)
+Saved historical candidates and ELF files remain valid inputs to existing recovery verification. The verified golden Live pair, pinned baseline player and saved slot readbacks are distinct records. Keep their exact contents and the local Loader inputs before cleaning build directories. Rebuilding a historical feature would not recreate the verified recovery inputs. The emulator can still import supported historical firmware binaries. [Bench checks and recovery](deploy.md) · [Load an image in Virtual Nano](simulator/virtual-nano.md) · [Hardware player build](firmware/hardware-player-build.md)

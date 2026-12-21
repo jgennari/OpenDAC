@@ -27,8 +27,8 @@ The outstanding evidence is the actual CAL/PD_HIGH handoff from battery boot, ex
 
 ```sh
 export CARGO_TARGET_DIR=target/exp-core-qualification
-cargo test --offline --locked -p echolab-board --lib core_start::
-cargo check --offline --locked -p echolab-board --lib --target thumbv7m-none-eabi
+cargo test --offline --locked -p opendac-board --lib core_start::
+cargo check --offline --locked -p opendac-board --lib --target thumbv7m-none-eabi
 ```
 
 The register model asserts the exact masked writes, preserves neighboring fields, rejects unavailable or inherited active resources, checks SRAM readback before release, and exercises stale markers, deadline wraparound, a stalled timer, unexpected replies, lockup and reset cleanup failure. No hardware or flash operations were performed.

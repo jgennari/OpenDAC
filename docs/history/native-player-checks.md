@@ -1,6 +1,6 @@
 # Earlier hardware player checks
 
-These procedures and results describe earlier hardware player builds and the retired Python replay harness. For current replays, start with the [hardware player build](../firmware/native-player-build.md).
+These procedures and results describe earlier hardware player builds and the retired Python replay harness. For current replays, start with the [hardware player build](../firmware/hardware-player-build.md).
 
 ## v0.2.6 validation
 

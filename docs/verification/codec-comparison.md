@@ -1,19 +1,16 @@
 # Independent codec verification • December 17, 2026
 
-> This record used a historical gain image. The gain build and replay commands below refer to the original revision. [Active builds](../build-map.md)
+> This record used a historical gain image. The comparison used stock trace data from the original revision. [Active builds](../build-map.md)
 
 Objective 2 passed for the offline driver and the independent muted Live build on Nano HW 1.0.0. The external rails and headphone amplifier were simulated only. The physical test kept PDN_HP asserted throughout.
 
 ## Reproduce offline
 
-Run from the repository root with the local [stock research environment](../history/stock-options.md). The comparison reads the pinned 1.6.0 backup named by `target/usb/backup-path` or the slot file in `ECHOLAB_STOCK_SLOT`. The firmware build and Rust tests have no such dependency.
+The original comparison used the [archived stock research environment](../history/stock-options.md) and a saved 1.6.0 slot. Run the Rust driver and recorder tests from the repository root.
 
 ```sh
-./scripts/compare-codec.sh
-./scripts/compare-codec.sh --matrix
-cargo test --locked --offline -p echolab -p echolab-board
-cargo test --locked --offline -p echolab-board --example codec_trace
-env -u ECHOLAB_STOCK_SLOT ./scripts/live-rx-verify.sh --gain
+cargo test --locked --offline -p opendac -p opendac-board
+cargo test --locked --offline -p opendac-board --example codec_trace
 ```
 
 The stock exporter (historical script, removed in v0.3.0) runs startup and the active M33 callback in Unicorn. The [host recorder](../../board/examples/codec_trace.rs) runs the Rust rail policy, [receiver](../../board/src/codec/receiver.rs), gain staging and isolated startup against one simulated register bank. It forks that state at shutdown to test both the bus-only executor and the complete rail policy independently. Each branch must stop at its own first failure. The two shutdown sections represent alternative executions.
@@ -42,7 +39,7 @@ The sustained verifier (historical script, removed in v0.3.0) preserved emulated
 
 ## Nano digital evidence
 
-With the jack empty and other HID clients closed, the [checked deployment](../history/pinned-deploy.md#muted-stereo-volume-check) ran `./scripts/deploy.sh install-gain` followed by `./scripts/deploy.sh test-sustain`. The local packaging and backup checks use stock data separately from compilation. Live acknowledged Loader, which enumerated as 2207:262d. Both full 11,534,336-byte readbacks matched. The identical primary required no flash writes.
+With the jack empty and other HID clients closed, the [checked deployment](../history/pinned-deploy.md#muted-stereo-volume-check) used the retired gain installer and sustained replay. The local packaging and backup checks use stock data separately from compilation. Live acknowledged Loader, which enumerated as 2207:262d. Both full 11,534,336-byte readbacks matched. The identical primary required no flash writes.
 
 | Slot | SHA-256 |
 | --- | --- |

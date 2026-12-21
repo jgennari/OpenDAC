@@ -36,4 +36,4 @@ Local artifacts are in `target/deploy/slots-5ij85bqj` and `target/deploy/slots-k
 
 ## Historical bench commands
 
-The retired installer used `./scripts/deploy.sh check-observe` or `check-stage` for offline checks. On the [muted bench](../history/pinned-deploy.md), `install-observe` and `install-stage` changed the primary and exercised early stop and timed completion. With either installed, `./scripts/deploy.sh test-observe` repeated both without flashing and recorded each snapshot for comparison. `target/debug/echolab-sim --live-wake` alone reads the cached pre-write snapshot from the most recent successful Start (op 07). It does not wake the DAC or report its current state.
+The [archived muted bench procedure](../history/pinned-deploy.md) verified separate observation and staging images offline, changed the primary slot, then exercised early stop and timed completion. The follow-up repeated both without flashing and recorded each snapshot. The historical read-only query returned the cached pre-write snapshot from the most recent successful Start (op 07). It left the DAC state alone.

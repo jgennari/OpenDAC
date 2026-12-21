@@ -16,7 +16,7 @@ time_s,bclk,lrck,data
 Rename analyzer columns to the four names above and convert timestamps to seconds. Use strictly increasing timestamps and digital levels `0` or `1`. Coalesce changes recorded at the same timestamp into one snapshot. Keep enough timestamp resolution to distinguish each edge, including LRCK and DATA changes from BCLK's sampling edge. The file should contain one burst and can include clock-idle snapshots before and after it.
 
 ```sh
-xtask='cargo run --offline --locked --quiet -p echolab-xtask --'
+xtask='cargo run --offline --locked --quiet -p opendac-xtask --'
 $xtask check-i2s-capture edges.csv --rate 88200
 $xtask check-i2s-capture edges.csv --rate 96000
 ```
@@ -30,7 +30,7 @@ The nominal BCLK/LRCK pairs are 5.6448 MHz/88.2 kHz and 6.144 MHz/96 kHz. The ch
 Provide raw interleaved L/R little-endian 32-bit **wire words** and the exact number of appended zero frames. Convert or pack source samples into the expected transmitter words beforehand. The checker compares all 32 bits and performs no WAV parsing or sample scaling.
 
 ```sh
-xtask='cargo run --offline --locked --quiet -p echolab-xtask --'
+xtask='cargo run --offline --locked --quiet -p opendac-xtask --'
 $xtask check-i2s-capture edges.csv --rate 96000 \
   --pcm expected.le32 --silent-frames 480
 ```
@@ -40,5 +40,5 @@ Pass requires the complete expected sequence and exact complete frame count. A f
 The checker qualifies the exported digital samples. Descriptor writeback, FIFO and IRQ state, analog signal integrity, and fixture isolation require their own evidence. Its tests use synthesized analyzer snapshots, including nanosecond timestamp quantization.
 
 ```sh
-cargo test --offline --locked -p echolab-xtask check_i2s
+cargo test --offline --locked -p opendac-xtask check_i2s
 ```

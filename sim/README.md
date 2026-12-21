@@ -2,7 +2,7 @@
 
 Both native and WebAssembly builds execute Nano firmware. The host provides a virtual board, input controls and audio output.
 
-Use [Virtual Nano](../docs/simulator/virtual-nano.md) to run a local OpenDAC firmware binary on desktop or in the browser. OpenDAC Live controls a connected device.
+Use [Virtual Nano](../docs/simulator/virtual-nano.md) to run a local OpenDAC firmware binary on desktop or in the browser. Use [Connected Device](#connected-device) to control a physical Nano.
 
 ## Browser
 
@@ -21,26 +21,26 @@ The [release site](https://opendac.io/) boots the latest bundled firmware automa
 Run from the repository root with Rust and Cargo and your platform's build tools. The workflows use Rust 1.96.0.
 
 ```sh
-cargo run --locked -p echolab-sim
+cargo run --locked -p opendac-sim
 ```
 
 | Platform | Build and runtime requirements |
 |---|---|
 | macOS | Apple command-line build tools for a source build. The packaged Finder app targets Apple Silicon and is ad-hoc signed without Apple notarization. |
 | Windows | Windows desktop and WASAPI for audio. For the MSVC Rust toolchain, install the Visual Studio C++ build tools and Windows SDK. The workflow targets x86-64 and produces an unsigned executable. |
-| Linux | X11 or XWayland, ALSA for audio and hidraw access for OpenDAC Live. For source builds on Debian or Ubuntu, install a C toolchain, `libasound2-dev`, `libudev-dev` and `pkg-config`. The workflow targets x86-64 on Ubuntu 24.04 and its package requires a compatible glibc. |
+| Linux | X11 or XWayland, ALSA for audio and hidraw access for Connected Device. For source builds on Debian or Ubuntu, install a C toolchain, `libasound2-dev`, `libudev-dev` and `pkg-config`. The workflow targets x86-64 on Ubuntu 24.04 and its package requires a compatible glibc. |
 
 The desktop workflows are configured to run tests and headless packaging checks. Desktop audio output and USB device access require separate runtime validation. See the [project guide](../README.md#native-desktop) for building a Finder app and the [release guide](../docs/releases.md) for CI artifacts, tagged packaging, checksums and Cloudflare deployment.
 
-The **Emulator** target waits for a binary. Click **Open firmware…**, press **F5** or drop a file. Use **F6** to cycle through imported images. Switching back from Live boots the last selected image again.
+The **Emulator** target waits for a binary. Click **Open firmware…**, press **F5** or drop a file. Use **F6** to cycle through imported images. Switching back from Connected Device boots the last selected image again.
 
 ### Local release refresh
 
 Run `./scripts/build-dist.sh` from the repository root to refresh all local artifacts in `target/dist/`, including the Finder app at `target/dist/OpenDAC.app` on macOS and the web emulator with bundled player firmware. Add `--verify` for exhaustive firmware, browser and simulator checks. The fast default replaces `target/dist/` atomically and records the source commit, dirty state, timings and checksums in `target/dist/manifest.json`; see [AGENTS.md](../AGENTS.md) and the [build map](../docs/build-map.md#local-build-output).
 
-`target/release/` remains Cargo's build directory. `cargo build --locked --release -p echolab-sim` builds a desktop release executable there, and `./scripts/mac-app.sh` builds and ad-hoc signs `target/release/OpenDAC.app`. Add `--offline` to use cached Cargo dependencies. Quit and reopen a running app to pick up a refreshed build. Do not copy files out of `target/release/` by hand; use `build-dist.sh` for the current bundle.
+`target/release/` remains Cargo's build directory. `cargo build --locked --release -p opendac-sim` builds a desktop release executable there, and `./scripts/mac-app.sh` builds and ad-hoc signs `target/release/OpenDAC.app`. Add `--offline` to use cached Cargo dependencies. Quit and reopen a running app to pick up a refreshed build. Do not copy files out of `target/release/` by hand; use `build-dist.sh` for the current bundle.
 
-By default `./scripts/live-size.sh --player` refreshes the local desktop release after verifying the Virtual Nano firmware. Set `ECHOLAB_REFRESH_SIM=0` to skip the desktop build, as CI does; `--player-build` builds the linked ELF without the verification replays. See the [build map](../docs/build-map.md) for the two firmware configurations. Virtual Nano still accepts supported historical firmware images through its file picker.
+Run `./scripts/player.sh virtual build` to link the ELF, then `./scripts/player.sh virtual check` to verify it and refresh the local desktop release. Set `OPENDAC_REFRESH_SIM=0` for the check to skip the desktop refresh. See the [build map](../docs/build-map.md) for the two firmware configurations. Virtual Nano still accepts supported historical firmware images through its file picker.
 
 ## Controls
 
@@ -70,51 +70,53 @@ Open **Tools → Bench Test**, then press **Space** or Play. The test stops auto
 
 In Emulator mode the test plays through the host audio output. Start with the system volume low.
 
-## Live Device
+## Connected Device
 
-Connect a bench Nano running OpenDAC Live firmware with a USB data cable. The emulator also accepts legacy EchoLab Live firmware. Live uses the shared test USB ID `1209:0001` for private bench use. Keep headphones and speakers disconnected from the Nano pending electrical qualification. [Firmware setup and bench notes](../docs/history/menu.md#build-and-use-live-device) · [Bench audio controls](../docs/development/bench.md#local-controls-and-live) · [pid.codes test PID](https://pid.codes/1209/0001/)
+Connect a bench Nano running OpenDAC Live firmware with a USB data cable. The emulator accepts both supported firmware identities on the shared test USB ID `1209:0001` for private bench use. Keep headphones and speakers disconnected from the Nano pending electrical qualification. [Hardware player build](../docs/firmware/hardware-player-build.md) · [Bench audio controls](../docs/development/bench.md#local-controls) · [pid.codes test PID](https://pid.codes/1209/0001/)
 
-- **Native desktop.** The upper-left **Target** menu starts on **Emulator**. When exactly one compatible Nano is detected, select **OpenDAC Nano** to connect. Plugging in a device leaves the emulator active. Linux users need permission to open the Nano's hidraw node.
-- **Browser.** On localhost or HTTPS, use a browser with WebHID. Open **Target**, choose **OpenDAC Nano**, and grant access to one device in the browser chooser. After a disconnect, return to **Emulator** and choose the Nano again to reconnect.
+- **Native desktop.** The upper-left **Target** menu starts on **Emulator**. When exactly one compatible Nano is detected, select **Connected Device** to connect. Plugging in a device leaves the emulator active. Linux users need permission to open the Nano's hidraw node.
+- **Browser.** On localhost or HTTPS, use a browser with WebHID. Open **Target**, choose **Connected Device**, and grant access to one device in the browser chooser. After a disconnect, return to **Emulator** and choose **Connected Device** again to reconnect.
 
-To launch the native app directly into Live Device, run the following.
+To launch the native app directly into Connected Device, run the following.
 
 ```sh
-cargo run --locked -p echolab-sim -- --live
+cargo run --locked -p opendac-sim -- --device
 ```
+
+The WebHID chooser shows **OpenDAC Live** or **EchoLab Live** according to the installed firmware. Host USB handling lives in [the device module](src/device.rs), with shared HID framing in [device_protocol.rs](../src/device_protocol.rs).
 
 Connection details and hardware warnings appear beside the native target selector or the browser's status area. Once connected, the panel mirrors the Nano's screen, including when no physical OLED is attached. Use the wheel, rocker and play button on the panel, or the corresponding keyboard controls above. **R** changes the panel orientation. Choose **Emulator** to return to local mode.
 
-In OpenDAC Live mode, inputs go to the Nano. Return to **Emulator** for local playback and music folder selection.
+In Connected Device, inputs go to the Nano. Return to **Emulator** for local playback and music folder selection.
 
 ### Reboot into Rockchip USB Loader on desktop
 
-With Live Device connected, click **Boot to Loader** and then **Confirm Loader**. Choose **Cancel** to keep using the Nano. This sends a reboot request over the current USB connection and leaves both firmware slots unchanged.
+With the Nano connected, click **Boot to Loader** and then **Confirm Loader**. Choose **Cancel** to keep using the Nano. This sends a reboot request over the current USB connection and leaves both firmware slots unchanged.
 
 The status beside the target selector reports whether the Nano acknowledged the request. The mirror disconnects while Loader is active and reconnects when OpenDAC Live starts again. Before using a flashing tool, [verify Loader separately](../docs/firmware/usb-loader-return.md) even if the request timed out.
 
 ### Standalone desktop USB commands
 
-Close the OpenDAC Live window before running a standalone USB command.
+Close the Connected Device window before running a standalone USB command.
 
 ```sh
-cargo run --locked -p echolab-sim -- --live-log
+cargo run --locked -p opendac-sim -- --device-log
 ```
 
 The log shows device status, OLED health, the input counter, uptime, frame revision and the DAC ID when available. DAC identification is unavailable in the silent menu firmware.
 
-The desktop CLI also provides a one-shot health check used by the deployment workflow on macOS.
+The desktop CLI also provides a one-shot health check for macOS, Windows and Linux.
 
 ```sh
-target/debug/echolab-sim --live-health
+target/debug/opendac-sim --device-health
 ```
 
-The check requires one OpenDAC Live device, increasing diagnostic uptime and a complete framebuffer from a single revision. It prints one JSON line with `dac_id` (three byte values or `null`), `checksum` (unsigned FNV-1a over the 512 framebuffer bytes in wire order), `flags` and `uptime_ms`. A failed check exits nonzero and reports the error on stderr.
+The check requires one compatible device, increasing diagnostic uptime and a complete framebuffer from a single revision. It prints one JSON line with `dac_id` (three byte values or `null`), `checksum` (unsigned FNV-1a over the 512 framebuffer bytes in wire order), `flags` and `uptime_ms`. A failed check exits nonzero and reports the error on stderr.
 
-Use the loader command to explicitly request that the Nano reboot into its loader.
+Use `--device-size` for the boot-time size proof and `--device-dma` to read a DMA snapshot when supported by the firmware. Use the Loader command to request a reboot into USB Loader.
 
 ```sh
-cargo run --locked -p echolab-sim -- --live-loader
+cargo run --locked -p opendac-sim -- --device-loader
 ```
 
 ## Music
@@ -126,7 +128,7 @@ Starting with v0.2.1 player firmware, tap Previous or Next once per entry in Mus
 With v0.2.4 player firmware, Now Playing scrolls long titles and shows the detected audio format beside the animated playback bars or pause symbol. The loaded guest or connected Nano firmware determines the layout. [Now Playing guide](../docs/development/music.md#now-playing)
 
 ```sh
-cargo run --locked --release -p echolab-sim -- --firmware player.bin --sd "$HOME/Music"
+cargo run --locked --release -p opendac-sim -- --firmware player.bin --sd "$HOME/Music"
 ```
 
 ## Tools
@@ -154,8 +156,8 @@ Settings last for the current session. Turn to choose a setting, click to open i
 Supply a Nano binary to capture the emulated OLED or full panel. These commands use the same interpreter as the window and discard audio.
 
 ```sh
-cargo run --locked --release -p echolab-sim -- --snapshot player.bin /tmp/panel.png rotate
-cargo run --locked --release -p echolab-sim -- --oled player.bin /tmp/tone.png 1 select select next
+cargo run --locked --release -p opendac-sim -- --snapshot player.bin /tmp/panel.png rotate
+cargo run --locked --release -p opendac-sim -- --oled player.bin /tmp/tone.png 1 select select next
 ```
 
 Actions run left to right. Signed integers turn the wheel. Use `select`, `back`, `prev`, `next` and `play` for button presses. Use `rotate` to toggle the [case orientation](../docs/development/device.md).

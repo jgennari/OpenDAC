@@ -16,7 +16,7 @@ Rust percentages count line records emitted by LLVM in the three source trees. T
 
 ## Run locally
 
-Run `./scripts/check.sh` for host formatting, Clippy, tests and a CLI smoke check. Use `./scripts/lint-board.sh` for the two release-mode Cortex-M3 configurations. The regular GitHub checks run linked firmware replays for both players and the `echolab-xtask` packaging, memory, image and recovery tests. [Board checks](../../board/README.md) · [CI configuration](../../.github/workflows/check.yml)
+Run `./scripts/check.sh` for host formatting, Clippy, tests and a CLI smoke check. Use `./scripts/lint-board.sh` for the two release-mode Cortex-M3 configurations. The regular GitHub checks run linked firmware replays for both players and the `opendac-xtask` packaging, memory, image and recovery tests. [Board checks](../../board/README.md) · [CI configuration](../../.github/workflows/check.yml)
 
 [Run coverage on GitHub](https://github.com/jgennari/OpenDAC/actions/workflows/coverage.yml) when reviewing substantial changes. Choose **Run workflow** and open the job summary or download the coverage artifact. The manual job keeps instrumentation and tool installation out of the release path.
 

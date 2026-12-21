@@ -7,7 +7,7 @@ OpenDAC is the project. OpenDAC Live is the USB connection. The hardware remains
 - Ship the updated host tools before installing renamed firmware. The native emulator and deployment tools recognize both exact USB pairs, `EchoLab / EchoLab Live` and `OpenDAC / OpenDAC Live`. WebHID exposes the product string, so the browser checks the two product names alongside the HID identifiers. Older hosts may reject the renamed device.
 - The OLED title and Home checksum change. Keep the USB IDs, report format, command tokens, loader procedure, stock backup, golden image and captured evidence unchanged. Retain historical measurements under their original names.
 - The project repository is [jgennari/OpenDAC](https://github.com/jgennari/OpenDAC). Keep Cargo crate names, CLI names, generated WASM imports, and access rules stable. The rename does not grant a source license. The macOS bundle becomes `OpenDAC.app` with identifier `io.opendac.sim`. Existing copies of EchoLab.app remain separate. The app saves new WAV exports in `~/Music/OpenDAC` and leaves existing EchoLab exports in place.
-- Check the new build offline with the [hardware IRQ recipe](../firmware/native-player-build.md). For a physical migration follow [deployment verification](pinned-deploy.md), including both slot reads, Live identity and Loader return. An offline result does not establish a physical migration.
+- Check the new build offline with the [hardware IRQ recipe](../firmware/hardware-player-build.md). For a physical migration follow [deployment verification](pinned-deploy.md), including both slot reads, Live identity and Loader return. An offline result does not establish a physical migration.
 
 ## Publish the browser emulator
 

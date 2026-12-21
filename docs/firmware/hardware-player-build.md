@@ -1,34 +1,34 @@
 # Hardware IRQ player build
 
-`audio-engine-output-irq` is the shared player engine. The hardware bench build for Echo Nano HW 1.0.0 uses the 192 KiB `menu192-native` layout, boots idle on codec IRQ route 2, and starts in digital-only mode only in the retained/bench-gain recipes. The Virtual Nano download uses the same engine compiled with the 152 KiB `menu152-player` layout. [Build map](../build-map.md)
+The `hardware` profile builds the `player` binary for the 192 KiB Echo Nano HW 1.0.0 bench layout. The public `virtual` profile uses the same `audio-engine-output-irq` engine with a 152 KiB layout for Virtual Nano. [Build map](../build-map.md)
 
-Build the same ELF as CI with Rust 1.96.0, the `thumbv7m-none-eabi` target, Clang/LLVM and cached Cargo dependencies. Set `CARGO_TARGET_DIR` to choose a build directory.
+From the repository root, use Rust 1.96.0, the `thumbv7m-none-eabi` target, a C++ cross-compiler with a compatible archiver for MP3, and cached Cargo dependencies. Set `CARGO_TARGET_DIR` to choose a different output directory.
 
 ```sh
 rustup target add thumbv7m-none-eabi
 rustup component add llvm-tools-preview
 cargo fetch --locked --target thumbv7m-none-eabi
-export CARGO_TARGET_DIR="$PWD/target/hardware-player"
-export ECHOLAB_REFRESH_SIM=0
-./scripts/native-player.sh ci
+./scripts/player.sh hardware build --elf-only
+./scripts/player.sh hardware path
 ```
 
-The ELF is at `$CARGO_TARGET_DIR/thumbv7m-none-eabi/release/menu`. CI runs the Rust memory verifier and the linked playback, restart and injected-fault replays against that ELF. Local fixture preparation and optional sustained checks use the `flac` and `ffmpeg` command-line tools. [Hardware CI job](../../.github/workflows/check.yml)
+The default ELF is at `target/player/hardware/thumbv7m-none-eabi/release/player`. CI runs the Rust memory verifier and linked playback, restart and injected-fault replays against the linked hardware ELF. Local fixture preparation and some sustained checks use the `flac` and `ffmpeg` command-line tools. [Hardware CI job](../../.github/workflows/check.yml)
 
-For local bench packaging, use the Rust `echolab-xtask` packager. It reads the installed-reference pointer from the current worktree’s `target/usb/backup-path`.
+For private bench packaging, the recipe uses `opendac-xtask package-hardware` and reads the installed-reference pointer from this checkout's `target/usb/backup-path`.
 
 ```sh
-./scripts/native-player.sh build
-./scripts/native-player.sh check
+./scripts/player.sh hardware build
+./scripts/player.sh hardware check
+./scripts/player.sh hardware bench-check
 ```
 
-The recipe saves `opendac-native.elf` and `opendac-native.candidate` under `$CARGO_TARGET_DIR/package-output-irq/`. The local check reuses the saved pair, audits linked RAM and verifies the candidate against its ELF. Use `./scripts/native-player.sh bench-check` (with `--bench-gain` for that package) to add the pinned Loader and installed-reference replays. To qualify an existing ELF directly or generate a replay receipt for a standard route 2 build, use the [optional offline verifier](../deploy.md#optional-offline-hardware-qualification). Keep both reported SHA-256 values for deployment preflight. [Bench deployment](../deploy.md)
+The recipe saves `opendac-hardware.elf` and `opendac-hardware.candidate` under `target/player/hardware/package-output-irq/` by default. The local check audits linked RAM and verifies the saved candidate against its ELF. The bench check adds the Rust Loader replay of the saved installed reference and ELF. Add `--bench-gain` to build or check the opt-in package in `package-bench-gain/`. Keep both reported SHA-256 values for deployment preflight. For a receipt on the standard route 2 build or to qualify an existing ELF, use the [offline hardware verifier](../deploy.md#optional-offline-hardware-qualification).
 
 ## Playback and qualification modes
 
 The v0.2.6 native SD path admits stereo 16- or 24-bit FLAC at 44.1, 48, 88.2 or 96 kHz, stereo PCM16 WAV at 48 kHz, and MP3. MP3 at 44.1 or 48 kHz uses its source rate. MP3 at 8, 11.025, 12, 16, 22.05, 24 or 32 kHz converts to 48 kHz. Route 2 uses linked IRQ DMA for 88.2 and 96 kHz FLAC. Lower-rate FLAC, WAV and MP3 use direct DMA. The separate USB DAC mode accepts 48 kHz PCM16, and USB File exposes the card read-only. [USB modes](usb-modes.md)
 
-Standard hardware boots idle in Live Control with codec IRQ selected (NTC1 route 2). The headphone stage stays down until Play. NTC1 supports queries and idle requests for route 2, and rejects routes 0 and 1. The retained non-IRQ builds boot digital-only. The private `bench-gain` build also boots digital-only and retains bench route selection. [Native output on boot](../history/pinned-deploy.md#native-output-on-boot)
+Standard hardware boots idle in **USB Control** with codec IRQ selected (NTC1 route 2). The headphone stage stays down until Play. NTC1 supports queries and idle requests for route 2, and rejects routes 0 and 1. The retained non-IRQ builds boot digital-only. The private `bench-gain` build also boots digital-only and retains bench route selection. [Native output on boot](../history/pinned-deploy.md#native-output-on-boot)
 
 The IRQ renderer passes left-justified PCM to direct and linked DMA at unity gain. The standard wheel uses linked stereo codec attenuation. At 1–100%, the target spans code 145 (−72.5 dB) to code 0 (0 dB), rounded to the nearest half dB. Zero mutes while playback advances. **Settings → Volume Limit** caps the target, and a new headphone session starts at no more than 15%. Virtual Nano runs the same engine in 152 KiB; the simulator applies the modeled CS43131 attenuation and mute to host output. [Volume behavior](../development/music.md#now-playing)
 
@@ -38,9 +38,9 @@ Muted CS43131 setup uses `BENCH_VOLUME` (120, −60 dB). At startup and after Pa
 
 An update that unmutes the codec has a 30 ms allowance for the gain and unmute transfers together. Steady updates and emergency mute retain their 15 ms allowance. Gain and unmute readbacks must succeed before the renderer releases source PCM. NTV1 word 13 distinguishes the two paths that report fault 63. [Codec update detail](#codec-update-detail)
 
-**Historical replay harness, removed in v0.3.0.** The retired Python verifier used `--unmute-delay-ms 10` to add 10 ms to the nominal 11 ms unmute and check that it succeeds, and `--fault unmute-deadline` to check deadline expiry and cleanup. The v0.2.7 linked replay verified delayed unmute, bounded failure, emergency mute and cleanup. Current Rust linked tests cover codec gating, unmute readback faults and stuck-DMA faults in [sim/tests/audible.rs](../../sim/tests/audible.rs).
+The archived v0.2.7 linked replay verified delayed unmute, bounded failure, emergency mute and cleanup. Current Rust linked tests cover codec gating, unmute readback faults and stuck-DMA faults in [sim/tests/audible.rs](../../sim/tests/audible.rs).
 
-Linked replays of the verified v0.2.7 ELF from `98feb5a` passed with `--unmute-delay-ms 10`. PULSE unmuted at 21.444 ms and completed all 8,193 fixture frames. “01. Here” unmuted at 21.420 ms and stopped cleanly at 11,520 frames. The `--fault unmute-deadline` replay reported fault 63 at 36.013 ms on transfer 6 with the whole-update deadline flag set. It released zero source frames and verified bounded emergency mute and clean retirement. Logs are in `target/here027-python-{delay-10,here-10,timeout-final}.log`.
+Linked replays of the verified v0.2.7 ELF from `98feb5a` added 10 ms to the nominal 11 ms unmute and passed. PULSE unmuted at 21.444 ms and completed all 8,193 fixture frames. “01. Here” unmuted at 21.420 ms and stopped cleanly at 11,520 frames. The separate deadline-expiry replay reported fault 63 at 36.013 ms on transfer 6 with the whole-update deadline flag set. It released zero source frames and verified bounded emergency mute and clean retirement. Logs are in `target/here027-python-{delay-10,here-10,timeout-final}.log`.
 
 On HW 1.0.0, the first successful unmute took 19.481 ms at the fresh 15% start and 19.475 ms on the 1% same-boot restart. Both measured intervals exceeded the old 15 ms budget. The v0.2.6 telemetry lacked separate error provenance for whole-update and transfer-level timeouts. The 0% to 1% check used advancing frames and clean status. NTV1 retained the first unmute timing for that play. [Bench record](../history/pinned-deploy.md#rx192-physical-qualification)
 
@@ -56,7 +56,7 @@ The player enables the extra HIGHRAM response cycles before the boost and restor
 
 ## Reading native status
 
-Live reports use version 1 and a little-endian sequence at bytes 2–3. NTC1 reports the selected route independently of headphone-stage power. Its read-only query uses opcode `0x15`, byte 4 equal to `0xff`, and zero padding. Set byte 4 to request a route while idle. Reply `0x95` carries `NTC1` at bytes 4–7, the mode at byte 8 (`0` direct codec, `1` digital-only, `2` codec IRQ), and the result at byte 9 (`0` success, `1` denied).
+USB Control reports use version 1 and a little-endian sequence at bytes 2–3. NTC1 reports the selected route independently of headphone-stage power. Its read-only query uses opcode `0x15`, byte 4 equal to `0xff`, and zero padding. Set byte 4 to request a route while idle. Reply `0x95` carries `NTC1` at bytes 4–7, the mode at byte 8 (`0` direct codec, `1` digital-only, `2` codec IRQ), and the result at byte 9 (`0` success, `1` denied).
 
 The opt-in `bench-gain` build uses NTG2 at opcode `0x19` and boots digital-only. Its 100% wheel baseline is code 61, preserving the compensated bench curve. Set request byte 4 to `0xff` to query or to an absolute half-dB attenuation code from 61 (−30.5 dB, restore baseline) through 0 (0 dB), with zero padding. Reply `0x99` carries `NTG2` at bytes 4–7 and target, verified applied, UI percentage, result (0 accepted, 1 denied) and route at bytes 8–12. Target and applied telemetry may reach code 145 during the live ramp. Code `0xff` means muted or unavailable. Louder requests retain the 2 dB step guard. [Bench gain procedure](../history/bench-gain.md)
 

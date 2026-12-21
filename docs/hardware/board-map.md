@@ -1,6 +1,6 @@
 # Echo Nano board map · HW 1.0.0 / SW 1.6.0
 
-**Keep GPIO2.15 input-only in EchoLab.** Stock selects the same pad for wheel B and a display-startup pulse. The timer handler can change its direction during the pulse. The evidence supports a shared software address, but does not establish a wire to panel RESET. Ordinary display wake takes a different path. **The saved OLED profile byte also selects the wheel direction mapping.**
+**Keep GPIO2.15 input-only in OpenDAC.** Stock selects the same pad for wheel B and a display-startup pulse. The timer handler can change its direction during the pulse. The evidence supports a shared software address, but does not establish a wire to panel RESET. Ordinary display wake takes a different path. **The saved OLED profile byte also selects the wheel direction mapping.**
 
 This is a static trace of FiiO’s retail image for the owner-reported versions. No device access, firmware execution or electrical measurements. High confidence below means a direct instruction or table relationship. Physical assignments remain hypotheses. See [controls](../firmware/controls.md) for the host model and [OLED](../firmware/oled.md) for command bytes.
 
@@ -16,7 +16,7 @@ This is a static trace of FiiO’s retail image for the owner-reported versions.
 
 ## Reproduce offline
 
-**Historical reproduction, removed in v0.3.0.** The Python board-map and stock-image analysis scripts were retired. The verified 1.6.0 whole-IMG SHA-256 remains `a2e008ef3a471f8cb168b6c9c00e60654aa42ee1865faa1c64997126b9c3c730`; the static disassembly results below are retained as evidence. Current image checks use `cargo run --offline --locked --quiet -p echolab-xtask -- recovery stock <image>`. The retail archive is [FiiO’s 1.6.0 ZIP](https://fiio-firmware.oss-us-west-1.aliyuncs.com/ECHO%20NANO/ECHO%20NANO%20V1.6.0.zip).
+**Historical reproduction, removed in v0.3.0.** The Python board-map and stock-image analysis scripts were retired. The verified 1.6.0 whole-IMG SHA-256 remains `a2e008ef3a471f8cb168b6c9c00e60654aa42ee1865faa1c64997126b9c3c730`; the static disassembly results below are retained as evidence. Current image checks use `cargo run --offline --locked --quiet -p opendac-xtask -- recovery stock <image>`. The retail archive is [FiiO’s 1.6.0 ZIP](https://fiio-firmware.oss-us-west-1.aliyuncs.com/ECHO%20NANO/ECHO%20NANO%20V1.6.0.zip).
 
 `M1+e02` means module 1, hex code offset 0xe02. Ranges took a decimal module number and hex start and exclusive end at instruction boundaries. The retired checker printed module file offsets and execution bases, decoded little-endian Thumb and annotated PC-relative word loads. Use the module number even when an execution address looks unique. M1, M6 and M32 all start at 0x030793e8. The checker resolves fixed data structures. Call order, conditional paths and physical interpretations below require inspection.
 

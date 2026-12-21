@@ -15,20 +15,15 @@ Presence bit 0 indicates both PMU words were read. Bit 1 indicates both GRF word
 
 ## Offline verification
 
-**Historical reproduction, removed in v0.3.0.** The linked diagnostic was built and replayed with the board Python/Unicorn environment; the Rust commands and observations below are retained.
+The retired diagnostic and its replay are recorded in the [DMA64 bench record](../history/diagnostic-deploy.md). Run the current shared Core B tests from the repository root.
 
 ```sh
-export CARGO_TARGET_DIR=target/exp-cal-handoff
-export CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_LTO=true
-cargo build --offline --locked --release -p echolab-board --bin menu --features live-dma64
-cargo build --offline --locked --release -p echolab-board --bin menu --features live-dma64 --target thumbv7m-none-eabi
-elf="$CARGO_TARGET_DIR/thumbv7m-none-eabi/release/menu"
-cargo test --offline --locked -p echolab-board --lib core_start::
+cargo test --offline --locked -p opendac-board --lib core_start::
 ```
 
-The 65,536-byte diagnostic RX image passed both saved Loader image checks. Fifteen linked Cortex-M3 replay scenarios passed with the original 4 KiB stack. The replay checks ordered, guarded MMIO reads, independently unavailable PMU and GRF paths, all validation outcomes reachable through the snapshot, malformed requests and immutability across menu activity. It also exercises the legacy DMA pages, RX64 proof, menu and Loader return. Five host tests and seven Core B model tests passed. The existing `live-player` release build separately passed its 152 KiB memory verification.
+The 65,536-byte diagnostic RX image passed both saved Loader image checks. Fifteen linked Cortex-M3 replay scenarios passed with the original 4 KiB stack. The replay checks ordered, guarded MMIO reads, independently unavailable PMU and GRF paths, all validation outcomes reachable through the snapshot, malformed requests and immutability across menu activity. It also exercises the legacy DMA pages, RX64 proof, menu and Loader return. Five host tests and seven Core B model tests passed. The release player at that revision separately passed its 152 KiB memory verification.
 
-Local offline proof is in `target/exp-cal-handoff/proof/`. The saved `synthetic-capture.json` comes from querying the linked ELF in Unicorn with an eligible register fixture. `unicorn.log` records all replay scenarios and `player-build.log` records the player layout check. Firmware replay (historical script, removed in v0.3.0) · Host tests (historical script, removed in v0.3.0)
+Local offline proof is in `target/exp-cal-handoff/proof/`. The saved `synthetic-capture.json` comes from querying the linked ELF in Unicorn with an eligible register fixture. `unicorn.log` records all replay scenarios and `player-build.log` records the player layout check.
 
 ## Collecting the first hardware evidence
 

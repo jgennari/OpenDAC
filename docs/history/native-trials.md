@@ -36,7 +36,7 @@ D10's sweep used zero samples, disconnected pads and disabled DMA while testing 
 
 F11 feeds the divider at 48 MHz for both rates (192 MHz / 4 during playback). It stages an equivalent doubled ratio on bypass and writes 147/625 or 32/125 after selecting the running fractional source. Register readback alone failed to distinguish a stale effective rate. Before unmuting, the player checks 1,920 silent frames against 21,769 or 20,000 µs with a 500 µs tolerance. This checks the DMA cadence. LRCK, jitter and the analog signal still need external measurement.
 
-The offline d6 replay matched 18,432 stereo frames at 96 kHz against libFLAC, with observed CAL instruction fetches in the mirror. The d7 startup replay exercised refusal on changing mirror contents and launch with stable retained SRAM through a modeled DMA-busy cleanup. [Build and memory checks](../firmware/native-player-build.md)
+The offline d6 replay matched 18,432 stereo frames at 96 kHz against libFLAC, with observed CAL instruction fetches in the mirror. The d7 startup replay exercised refusal on changing mirror contents and launch with stable retained SRAM through a modeled DMA-busy cleanup. [Build and memory checks](../firmware/hardware-player-build.md)
 
 ## Base-rate PCM24 regression
 
@@ -58,7 +58,7 @@ cargo test --locked -p echolab-board --release --features live-player --test nat
 
 ## Buffering and source replay
 
-The [full 152 KiB build](../firmware/native-player-build.md) retains MP3, USB DAC and USB File. The native player uses 2,048 bytes of compressed read-ahead and a 7,134-frame stereo PCM reserve (74.3 ms at 96 kHz). It waits for prefill before starting the music. Once the output is isolated, the DMA controller gives an in-flight silent block time to finish before attempting suspension. Any failed retirement still blocks resource reuse. The status detail identifies the last failed retirement check.
+The [full 152 KiB build](../firmware/hardware-player-build.md) retains MP3, USB DAC and USB File. The native player uses 2,048 bytes of compressed read-ahead and a 7,134-frame stereo PCM reserve (74.3 ms at 96 kHz). It waits for prefill before starting the music. Once the output is isolated, the DMA controller gives an in-flight silent block time to finish before attempting suspension. Any failed retirement still blocks resource reuse. The status detail identifies the last failed retirement check.
 
 The [source replay](../../board/tests/native_source_replay.rs) uses the CAL decoder and mailbox with one worker poll every 16 µs and fixed latency per sector. At 1,200 µs per sector, both full recordings had zero modeled frame deficit with read-ahead. The 96 kHz recording had a 448,982-frame deficit without it. The decoded frame counts and PCM hashes agreed in both cases. At 1,600 µs per sector the model with read-ahead fell behind on both recordings. This comparison isolates scheduling effects under the model’s fixed delays.
 

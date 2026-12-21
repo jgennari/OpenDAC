@@ -108,6 +108,6 @@ complete PCM. ARM library compilation checks
 
 ```sh
 export CARGO_TARGET_DIR=target/exp-session-retire
-cargo test --offline --locked -p echolab-board --test native_session -- --include-ignored
-cargo check --offline --locked -p echolab-board --lib --features live-player --target thumbv7m-none-eabi
+cargo test --offline --locked -p opendac-board --test native_session -- --include-ignored
+cargo check --offline --locked -p opendac-board --lib --features player --target thumbv7m-none-eabi
 ```

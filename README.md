@@ -91,7 +91,7 @@ cargo run --locked -p echolab-sim -- --device-log
 cargo run --locked -p echolab-sim -- --device-loader
 ```
 
-`--device-log` streams device diagnostics until interrupted. `--device-loader` explicitly requests an experimental reboot into Rockchip USB Loader. A HID acknowledgement confirms receipt. Verify Loader enumeration separately. Both commands require a connected Nano running the menu firmware. The emulator, PNG snapshots and offline checks run without a Nano. [Hardware player build and bench notes](docs/firmware/native-player-build.md) · [Loader return experiment](docs/firmware/usb-loader-return.md)
+`--device-log` streams device diagnostics until interrupted. `--device-loader` explicitly requests an experimental reboot into Rockchip USB Loader. A HID acknowledgement confirms receipt. Verify Loader enumeration separately. Both commands require a connected Nano running the menu firmware. The emulator, PNG snapshots and offline checks run without a Nano. [Hardware player build and bench notes](docs/firmware/hardware-player-build.md) · [Loader return experiment](docs/firmware/usb-loader-return.md)
 
 ## On the Nano
 
@@ -105,7 +105,7 @@ Open **USB** to choose a mode.
 
 Choosing USB DAC or USB File disconnects the device mirror. Use the physical Back or Play control to return. USB host enumeration requires hardware.
 
-The standard v0.2.6 hardware player boots idle and muted with codec IRQ output selected. Play starts headphone output without a USB command. The wheel controls both codec channels from mute to 0 dB at 100%, subject to **Settings → Volume Limit**. The hardware build is private for bench work. The unloaded full-scale result comes from the private gain-sweep image. [Hardware build](docs/firmware/native-player-build.md) · [Unloaded scope results](docs/verification/measure-tone.md#unloaded-full-scale-pcm-results)
+The standard v0.2.6 hardware player boots idle and muted with codec IRQ output selected. Play starts headphone output without a USB command. The wheel controls both codec channels from mute to 0 dB at 100%, subject to **Settings → Volume Limit**. The hardware build is private for bench work. The unloaded full-scale result comes from the private gain-sweep image. [Hardware build](docs/firmware/hardware-player-build.md) · [Unloaded scope results](docs/verification/measure-tone.md#unloaded-full-scale-pcm-results)
 
 The 64 KiB WAV menu is an earlier bench build. Its card browsing, playback and scope results are recorded in [Phase 5](docs/history/phase5.md).
 
@@ -127,7 +127,7 @@ Our test player is an **Echo Nano HW 1.0.0** originally running **SW 1.6.0**. A 
 
 The [shared core](src) draws a frame in 512 bytes and generates 48 kHz PCM without a heap. The [emulator](sim) supplies the case, virtual SD and PCM output for desktop and web. It shares a [Thumb interpreter](thumb) with the [offline Loader check](docs/cleanup-loader.md). The [board code](board/README.md) supplies startup, input sampling and the OLED bus.
 
-`cargo build --locked` at the repository root builds the shared core and emulator. Use `./scripts/check.sh` for the host suite. For the two Cortex-M3 builds, use the [Virtual Nano release recipe](docs/releases.md#reproduce-packaging-locally) or the [hardware player recipe](docs/firmware/native-player-build.md). Both can be verified offline.
+`cargo build --locked` at the repository root builds the shared core and emulator. Use `./scripts/check.sh` for the host suite. For the two Cortex-M3 builds, use the [Virtual Nano release recipe](docs/releases.md#reproduce-packaging-locally) or the [hardware player recipe](docs/firmware/hardware-player-build.md). Both can be verified offline.
 
 Run `./scripts/build-dist.sh` to build every local artifact into the single `target/dist/` directory, and `./scripts/build-dist.sh --verify` for exhaustive firmware, browser and simulator verification. See [AGENTS.md](AGENTS.md) and the [local build output](docs/build-map.md#local-build-output).
 

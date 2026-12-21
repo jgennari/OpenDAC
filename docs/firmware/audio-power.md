@@ -8,10 +8,10 @@
 
 Feed `next_service_us()` into the event loop's earliest alarm independently of input, display and idle service. Pass monotonic microseconds that advance during sleep. Choose `Timing::new(poll_us, block_timeout_us)` with a positive poll interval at most one 10 ms block and a timeout at least one block. Poll deadlines can move forward while a transfer is pending. The block's absolute expiry stays fixed, including during drain. Completion at expiry is accepted. A late call faults before polling or rearming. Refill before the in-flight block completes.
 
-The sequence is EchoLab mock policy. DMA completion confirms the modeled transfer only. FIFO drain, analog silence, valid clocks, safe gain, rail sequencing, power savings and recovery require separate verification. The output steps have no register implementation. The [hardware evidence and prerequisites](../hardware/audio-hardware.md#practical-acceptance-tests) still apply.
+The sequence is OpenDAC mock policy. DMA completion confirms the modeled transfer only. FIFO drain, analog silence, valid clocks, safe gain, rail sequencing, power savings and recovery require separate verification. The output steps have no register implementation. The [hardware evidence and prerequisites](../hardware/audio-hardware.md#practical-acceptance-tests) still apply.
 
 ```sh
-cargo test --offline --locked -p echolab-board --lib audio_power
-cargo check --offline --locked -p echolab-board --lib --target thumbv7m-none-eabi
-cargo clippy --offline --locked -p echolab-board --lib --tests -- -D warnings
+cargo test --offline --locked -p opendac-board --lib audio_power
+cargo check --offline --locked -p opendac-board --lib --target thumbv7m-none-eabi
+cargo clippy --offline --locked -p opendac-board --lib --tests -- -D warnings
 ```

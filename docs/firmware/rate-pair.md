@@ -23,7 +23,7 @@ The integrated player stages an equivalent doubled ratio on bypass. It then sele
 The host tests exercise all four formats under both APLL profiles and use one bank for a real `playback::Controller` transaction and the I²S setup, with a separate mock for the codec control bus. They cover requested/observed parent mismatch, unlocked or partial clock states, setup write faults, failed rollback, and explicit restore retry. The test with the two local recordings checks stereo PCM24 STREAMINFO and configures both profiles for each format.
 
 ```sh
-CARGO_TARGET_DIR=target/exp-rate-pair cargo test --offline --locked -p echolab-board --test native_codec -- --include-ignored
+CARGO_TARGET_DIR=target/exp-rate-pair cargo test --offline --locked -p opendac-board --test native_codec -- --include-ignored
 ```
 
 The register model establishes nominal frequencies and configuration sequencing. Oscilloscope measurements on Nano are still needed for both profiles and all four rates, including LRCK/BCLK, jitter, slot alignment, MCLK gating and codec readiness. Hardware qualification also needs the clock transition and timebase, exclusive Core B and DMA memory, worker retirement, storage and scheduler service budgets, and measured muted shutdown. The earlier on-device 48 kHz conversion runs hit the decode guard on both recordings. See the [native playback results](../history/native-trials.md#integrated-player) for frame counts and Stop behavior. [Earlier hardware retest](../history/large-card.md#hardware-retest) · [Core B qualification](../verification/core-qualification.md) · [DMA evidence](../hardware/dma-audit.md)

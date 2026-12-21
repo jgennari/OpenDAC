@@ -26,16 +26,16 @@ The register-model regressions cover no-submission Stop, empty-FIFO Stop, delaye
 
 ### Transport checks
 
-The host register model exercises exact channel programming, stale event clearing, startup prefill, alternate-block handoff, 16-bit and 24-bit slot layout, short-block padding, queue underflow, finite EOF drain, timeout wraparound, hardware error, serializer underrun and failed halt recovery. The local recording test decoded the first 9,617 frames of each original 24-bit stereo FLAC with libFLAC, sent them through the buffer handoff, and compared both slot words byte for byte against the PCM. The recordings' metadata reported 88,200 and 96,000 Hz respectively. The Cortex-M3 library check with `live-player` passed.
+The host register model exercises exact channel programming, stale event clearing, startup prefill, alternate-block handoff, 16-bit and 24-bit slot layout, short-block padding, queue underflow, finite EOF drain, timeout wraparound, hardware error, serializer underrun and failed halt recovery. The local recording test decoded the first 9,617 frames of each original 24-bit stereo FLAC with libFLAC, sent them through the buffer handoff, and compared both slot words byte for byte against the PCM. The recordings' metadata reported 88,200 and 96,000 Hz respectively. The Cortex-M3 library check with `player` passed.
 
 The full host native pipeline also matched the DMA-bound PCM against FFmpeg for 14,985,173 frames at 88.2 kHz and 16,416,000 frames at 96 kHz, with zero queue underflows in the register model. [Native pipeline recording test](../../board/tests/native_pipeline.rs)
 
 ```sh
 export CARGO_TARGET_DIR=target/exp-dma-prefill
-cargo test --offline --locked -p echolab-board --lib i2s
-cargo test --offline --locked -p echolab-board --lib real_24_bit_slot_handoff -- --ignored
-cargo test --offline --locked -p echolab-board --test native_pipeline both_originals_match_independent_pcm_at_dma_boundary -- --ignored
-cargo check --offline --locked -p echolab-board --lib --target thumbv7m-none-eabi --features live-player
+cargo test --offline --locked -p opendac-board --lib i2s
+cargo test --offline --locked -p opendac-board --lib real_24_bit_slot_handoff -- --ignored
+cargo test --offline --locked -p opendac-board --test native_pipeline both_originals_match_independent_pcm_at_dma_boundary -- --ignored
+cargo check --offline --locked -p opendac-board --lib --target thumbv7m-none-eabi --features player
 ```
 
 At 88.2 and 96 kHz each 480-frame block lasts about 5.44 and 5.00 ms. Sixteen queued words represent about 91 and 83 µs respectively. The measured FIFO occupancy at DMA completion will determine the actual rearm budget. A muted hardware trial needs to verify the reserved SYSRAM0 addresses and data on the wire, DMA before TX start, raw completion and fault behavior with IRQ outputs masked, stop/clear sequencing, and worst-case rearm under concurrent Core B, SD and UI work. Check clock and DAC sequencing at both rates and exercise repeated start, Stop, EOF, and fault cleanup before enabling native menu playback.

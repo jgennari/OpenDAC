@@ -56,7 +56,7 @@ output service. `ECHOLAB_VIRTUAL_NANO_IRQ` selects the Virtual Nano linker
 layout and target-specific behavior. `bench-gain` builds on the IRQ
 feature and adds private gain and digital-only route controls. The build
 entry points and layout checks are listed in the [build map](build-map.md)
-and [bench build guide](firmware/native-player-build.md).
+and [bench build guide](firmware/hardware-player-build.md).
 
 Standalone `live-player` still compiles the non-IRQ target path. It runs
 foreground PCM and local FLAC/MP3 decode, with different SD and USB

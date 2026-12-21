@@ -1,23 +1,23 @@
 # OpenDAC releases
 
-The v0.2.3 cleanup covers the two retained player builds, their shared shipping UI and the Virtual Nano stack fix. The manual GitHub Pages workflow is removed from the release setup. [Build map](build-map.md#v023-cleanup)
+The public release includes the three desktop emulator archives and the 152 KiB Virtual Nano player. [Build map](build-map.md)
 
 A push of a `vMAJOR.MINOR.PATCH` tag starts the [release workflow](../.github/workflows/release.yml). It runs the same two firmware checks, desktop jobs, and browser checks as branch and pull request CI. The reusable checks workflow builds each versioned desktop archive once. The release job downloads those exact artifacts and verifies the checksums before creating a GitHub Release for the existing tag. Protect version tags against changes and restrict who can create them.
 
-The v0.2.5 tag produces these downloads. Later tags replace `v0.2.5` in each name.
+Each download includes the release tag in its name.
 
 | GitHub Release archive | Contents | Runtime requirements |
 | --- | --- | --- |
-| `opendac-simulator-macos-arm64-v0.2.5.zip` | `opendac-simulator-macos-arm64-v0.2.5/OpenDAC.app` | Apple Silicon. Ad-hoc signed and without Apple notarization. |
-| `opendac-simulator-windows-x86_64-v0.2.5.zip` | `opendac-simulator-windows-x86_64-v0.2.5.exe` in the matching folder | Windows desktop and WASAPI for playback. No Authenticode signature. |
-| `opendac-simulator-linux-x86_64-v0.2.5.tar.gz` | `opendac-simulator-linux-x86_64-v0.2.5` in the matching folder | Built on Ubuntu 24.04. Use a compatible glibc, X11 or XWayland, and ALSA. Live Device uses hidraw and needs permission for the device node. |
-| `opendac-player-v0.2.5.zip` | `opendac-player-v0.2.5.bin`, `latest.json`, README and notices | Open in desktop or web Virtual Nano. |
+| `opendac-simulator-macos-arm64-TAG.zip` | `opendac-simulator-macos-arm64-TAG/OpenDAC.app` | Apple Silicon. Ad-hoc signed and without Apple notarization. |
+| `opendac-simulator-windows-x86_64-TAG.zip` | `opendac-simulator-windows-x86_64-TAG.exe` in the matching folder | Windows desktop and WASAPI for playback. No Authenticode signature. |
+| `opendac-simulator-linux-x86_64-TAG.tar.gz` | `opendac-simulator-linux-x86_64-TAG` in the matching folder | Built on Ubuntu 24.04. Use a compatible glibc, X11 or XWayland, and ALSA. Connected Device uses hidraw and needs permission for the device node. |
+| `opendac-player-TAG.zip` | `opendac-player-TAG.bin`, `latest.json`, README and notices | Open in desktop or web Virtual Nano. |
 
 Each archive has a matching `.sha256` file. With both in the same directory, run `sha256sum -c NAME.sha256` on Linux or `shasum -a 256 -c NAME.sha256` on macOS. On Windows, compare `Get-FileHash NAME -Algorithm SHA256` against the hex digest in the sidecar.
 
 ## CI downloads and license review
 
-Open a successful CI run and download the emulator archive for your runner or the static `opendac-web-TAG` artifact. Tagged Actions runs use the release tag in artifact names, including `opendac-release-site-TAG` for the staged site. Branch and pull request builds use `v0.0.0` for desktop and web artifacts. The desktop archives and web build include the bundled Liberation font license. The archives and website include [third-party notices](../THIRD_PARTY_NOTICES.md). Regenerate them with `cargo run --offline --locked --quiet -p echolab-xtask -- third-party-notices` after dependency changes; CI checks the file with `--check`. The project has no top-level source license. Before distributing builds, review project and asset provenance, the locked dependencies for the target, and which license texts and notices apply.
+Open a successful CI run and download the emulator archive for your runner or the static `opendac-web-TAG` artifact. Tagged Actions runs use the release tag in artifact names, including `opendac-release-site-TAG` for the staged site. Branch and pull request builds use `v0.0.0` for desktop and web artifacts. The desktop archives and web build include the bundled Liberation font license. The archives and website include [third-party notices](../THIRD_PARTY_NOTICES.md). Regenerate them with `cargo run --offline --locked --quiet -p opendac-xtask -- third-party-notices` after dependency changes; CI checks the file with `--check`. The project has no top-level source license. Before distributing builds, review project and asset provenance, the locked dependencies for the target, and which license texts and notices apply.
 
 CI builds on GitHub-hosted ARM64 macOS and x86-64 Windows and Ubuntu. Desktop CI runs headless rendering tests. The packager verifies the native build and checks the signature after extracting the Mac ZIP. CI has no attached device and does not exercise desktop sound output or a hardware connection. On Linux, install `libasound2-dev`, `libudev-dev`, and `pkg-config` for CPAL and the `linux-static-hidraw` hidapi backend.
 
@@ -25,9 +25,9 @@ CI builds on GitHub-hosted ARM64 macOS and x86-64 Windows and Ubuntu. Desktop CI
 
 Create a stable version tag on the reviewed commit. For example, after the commit has reached GitHub, run `git tag -a v1.2.3 -m "OpenDAC v1.2.3" <commit>` and `git push origin refs/tags/v1.2.3`. Use a fresh version. Branches, tag deletions and prerelease tags do not deploy.
 
-The player packager extracts the 152 KiB RX segment from the same Virtual Nano ELF used by the linked firmware replays. The `release-site` job checks the ZIP checksum, tag, commit, notices and payload hash before adding the exact bytes to the web artifact. Site staging and browser smoke tests can run while other checks finish; publication depends on the full checks workflow. OpenDAC.io automatically boots the bundled player at the stable `/firmware/player.bin` URL. Site staging also accepts older `OpenDAC-player-TAG.zip` archives containing `player.bin` or `opendac-player.bin`. Expand **Firmware & virtual SD** to switch builds. [Player packager](../xtask/src/package_player.rs) · [Site staging command](../xtask/src/stage_release.rs)
+The player packager extracts the 152 KiB RX segment from the same Virtual Nano ELF used by the linked firmware replays. The `release-site` job checks the ZIP checksum, tag, commit, notices and payload hash before adding the exact bytes to the web artifact. Site staging and browser smoke tests can run while other checks finish; publication depends on the full checks workflow. OpenDAC.io automatically boots the bundled player at the stable `/firmware/player.bin` URL. Expand **Firmware & virtual SD** to switch builds. [Player packager](../xtask/src/package_player.rs) · [Site staging command](../xtask/src/stage_release.rs)
 
-**Use `opendac-player-TAG.bin` only in Virtual Nano.** The standard hardware IRQ build uses `menu192-native` (192 KiB), boots idle on codec IRQ route 2, and remains private for bench work. Its CI ELF stays on the hardware runner. The public GitHub Release contains the Virtual Nano player and the three simulators. Release packaging uses `audio-engine-output-irq` with `menu152-player` (152 KiB). The player still contains the private bench USB ID. Obtain an assigned identity before shipping firmware for physical use. [USB identity](history/menu.md) · [Build map](build-map.md) · [Physical qualification gates](recovery.md#evidence-needed-to-revisit-the-decision)
+**Use `opendac-player-TAG.bin` only in Virtual Nano.** The standard hardware IRQ build uses `hardware` (192 KiB), boots idle on codec IRQ route 2, and remains private for bench work. Its CI ELF stays on the hardware runner. The public GitHub Release contains the Virtual Nano player and the three simulators. Release packaging uses `audio-engine-output-irq` with `virtual` (152 KiB). The player still contains the private bench USB ID. Obtain an assigned identity before shipping firmware for physical use. [USB identity](history/menu.md) · [Build map](build-map.md) · [Physical qualification gates](recovery.md#evidence-needed-to-revisit-the-decision)
 
 ### Cloudflare deployment
 
@@ -50,19 +50,20 @@ For a complete local bundle, use the single entry point:
 ./scripts/build-dist.sh --verify  # add exhaustive firmware, browser and simulator verification
 ```
 
-It stages all local artifacts and atomically replaces `target/dist/` with the stable host app/binary, `firmware/player.bin`, `firmware/opendac-native.elf` (and `.candidate` when private reference inputs exist), `web/` with the freshly bundled player, `archives/` and `manifest.json`. Local builds use version `v0.0.0` with the commit recorded in the manifest; pass `--version vMAJOR.MINOR.PATCH` to reproduce a release version. Windows and Linux simulator archives still come from their own CI runners. See [AGENTS.md](../AGENTS.md) and the [build map](build-map.md#local-build-output).
+It stages all local artifacts and atomically replaces `target/dist/` with the stable host app/binary, `firmware/player.bin`, `firmware/opendac-hardware.elf` (plus the private `.candidate` when its inputs exist and `.replay.json` after successful hardware replay verification), `web/` with the freshly bundled player, `archives/` and `manifest.json`. Local builds use version `v0.0.0` with the commit recorded in the manifest; pass `--version vMAJOR.MINOR.PATCH` to reproduce a release version. Windows and Linux simulator archives still come from their own CI runners. See [AGENTS.md](../AGENTS.md) and the [build map](build-map.md#local-build-output).
 
 The individual packagers remain available when rebuilding one artifact:
 
 ```sh
-cargo run --offline --locked --quiet -p echolab-xtask -- package-simulator v0.1.0
+cargo run --offline --locked --quiet -p opendac-xtask -- package-simulator v0.1.0
 rustup target add thumbv7m-none-eabi
 cargo fetch --locked
-CARGO_TARGET_DIR=target/live-player-verify ECHOLAB_REFRESH_SIM=0 ./scripts/live-size.sh --player
-cargo run --offline --locked --quiet -p echolab-xtask -- package-player v0.1.0
+./scripts/player.sh virtual build
+cargo run --offline --locked --quiet -p opendac-xtask -- \
+  package-player v0.1.0 --elf "$(./scripts/player.sh virtual path)"
 ```
 
-The firmware emulator and packager use a POSIX shell on desktop hosts. The player packager reads the ELF under `target/live-player-verify/` and writes the archive to `target/dist/`. Pass `vMAJOR.MINOR.PATCH` for the artifact version. Compare each archive with the checksum from the same build. Direct packagers can leave older files in `target/dist/`; `scripts/build-dist.sh` replaces the whole directory cleanly.
+The firmware emulator and packager use a POSIX shell on desktop hosts. The player packager reads the ELF under `target/player/virtual/` and writes the archive to `target/dist/`. Pass `vMAJOR.MINOR.PATCH` for the artifact version. Compare each archive with the checksum from the same build. Direct packagers can leave older files in `target/dist/`; `scripts/build-dist.sh` replaces the whole directory cleanly.
 
 ## Static web build and BrowserQA
 

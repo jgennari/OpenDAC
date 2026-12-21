@@ -26,7 +26,7 @@ In the digest-verified 1.6.0 reference slot, M0+1564a selects rate code 03 at +1
 The register tests cover exact nominal divisors for all four formats under both profiles, abort on codec I/O and readback faults, entry-state rejection, clock rollback and restore, and equivalent PCM16/native level with retained source precision. The composed test runs the clock controller and the native route on one register bank from idle through boost and back. The local recording test reads both files' FLAC STREAMINFO and exercises the matching setup under both parent profiles in the mock register banks. The 88.2 kHz file has 14,985,173 frames and the 96 kHz file has 16,416,000 frames. Both are stereo PCM24 sources.
 
 ```sh
-CARGO_TARGET_DIR=target/exp-rate-pair cargo test --offline --locked -p echolab-board --test native_codec -- --include-ignored
+CARGO_TARGET_DIR=target/exp-rate-pair cargo test --offline --locked -p opendac-board --test native_codec -- --include-ignored
 ```
 
 Firmware integration still needs a verified isolation backend and an authoritative transport lifecycle shared with DMA and the clock owner. Hardware qualification needs measured LRCK/BCLK, serial data alignment and ASP status at all four rates, followed by output level and mute/stop checks. The previous 48 kHz shutdown retest used the timed fallback, so fresh physical power-down completion remains open. Decoder throughput, refill headroom, and high-rate end-to-end playback remain separate checks. [48 kHz shutdown evidence](player-stop.md)

@@ -26,5 +26,5 @@ The model assumes exact clock cadence, immediate accepted DMA bursts and descrip
 
 ```sh
 CARGO_TARGET_DIR="$PWD/target/epic020/pacing-build" \
-  cargo test --offline --locked -p echolab-board --test audio_continuity
+  cargo test --offline --locked -p opendac-board --test audio_continuity
 ```

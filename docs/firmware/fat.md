@@ -7,7 +7,7 @@ Firmware can store `OwnedFat32<D>` next to its directory and file cursors. `Owne
 ## Reading a track
 
 ```rust
-use echolab_board::{
+use opendac_board::{
     fat::{self, BlockDevice, Fat32},
     wav::{self, WavReader},
 };
@@ -54,11 +54,11 @@ The volume shares one 512-byte sector cache across directory slots, file data an
 ## Offline checks
 
 ```sh
-cargo test --offline --locked -p echolab-board --lib fat::
-cargo test --offline --locked --release -p echolab-board --test fat_library -- --nocapture --test-threads=1
-cargo check --offline --locked -p echolab-board --lib --target thumbv7m-none-eabi
-cargo clippy --offline --locked -p echolab-board --lib --tests -- -D warnings
-cargo clippy --offline --locked -p echolab-board --lib --target thumbv7m-none-eabi -- -D warnings
+cargo test --offline --locked -p opendac-board --lib fat::
+cargo test --offline --locked --release -p opendac-board --test fat_library -- --nocapture --test-threads=1
+cargo check --offline --locked -p opendac-board --lib --target thumbv7m-none-eabi
+cargo clippy --offline --locked -p opendac-board --lib --tests -- -D warnings
+cargo clippy --offline --locked -p opendac-board --lib --target thumbv7m-none-eabi -- -D warnings
 ```
 
 The generated sectors exercise both mount layouts, active FAT selection, directory filtering and limits, UTF-16 names across fragmented clusters, malformed LFN fallback, long-name truncation, fragmented paths, random seeks, high LBAs, maximum file size, malformed geometry and links, cycles, removal and failed transfers. A fragmented 48 kHz stereo PCM16 WAV test injects a read failure, retries and checks every sample.

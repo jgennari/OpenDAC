@@ -2,7 +2,7 @@
 
 ## Decoder and transport contract
 
-`echolab_board::flac::Decoder::new_native(info)` creates a `Decoder<true>`. The caller parses STREAMINFO, skips metadata with `advance_metadata`, feeds compressed data through `step` while `needs_frame()` is true, and uses `output_i2s32(&workspace, dst)` to drain validated audio. Use the returned frame count to publish the written prefix of `dst: &mut [[i32; 2]]`. A zero-length destination makes no progress. Continue until `finished()`. Keep the same decoder and its 37 KiB workspace together throughout the stream.
+`opendac_board::flac::Decoder::new_native(info)` creates a `Decoder<true>`. The caller parses STREAMINFO, skips metadata with `advance_metadata`, feeds compressed data through `step` while `needs_frame()` is true, and uses `output_i2s32(&workspace, dst)` to drain validated audio. Use the returned frame count to publish the written prefix of `dst: &mut [[i32; 2]]`. A zero-length destination makes no progress. Continue until `finished()`. Keep the same decoder and its 37 KiB workspace together throughout the stream.
 
 Each output frame is one left word followed by one right word at `info.rate`. The signed sample occupies bits 31–8 for 24-bit files and bits 31–16 for 16-bit files. Low bits are zero. For example, 24-bit sample −1 becomes word `0xffffff00` and +1 becomes `0x00000100`. These are I²S slot values. When serializing them to a byte buffer for Nano DMA, use little-endian 32-bit words. No gain or resampling is applied. `info.bits_per_sample()` gives the source depth and `info.source_frames()` gives the native stereo frame count when declared. The parser supports stereo 16- and 24-bit FLAC at 44.1, 48, 88.2 and 96 kHz with blocks up to 4,608 frames.
 
@@ -21,7 +21,7 @@ Synthetic tests cover 16- and 24-bit alignment at both high rates, signed extrem
 
 ```sh
 CARGO_TARGET_DIR=target/exp-native-flac cargo test --offline --locked \
-  -p echolab-board --release --test flac_decode -- --include-ignored
+  -p opendac-board --release --test flac_decode -- --include-ignored
 ```
 
 The board test suite passed on baseline `bec5a80` with the FLAC changes applied. An isolated Thumb player build also passed the offline memory-layout check. Its Virtual Nano cadence replay with a 2,700 µs CMD17 delay matched all 62,416 legacy PCM16 frames through EOF with zero FIFO deadline breaches.

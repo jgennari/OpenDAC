@@ -26,8 +26,8 @@ The nonzero wake branch repeats the same 27 commands without the .15 pulse or ID
 **Historical reproduction, removed in v0.3.0.** The Python/Capstone reader used the local extracted retail IMG, checked SHA-256 `a2e008ef3a471f8cb168b6c9c00e60654aa42ee1865faa1c64997126b9c3c730` and reported init, standby and wake callbacks. Current Rust board checks:
 
 ```sh
-cargo test --offline --locked -p echolab-board --lib panel_bus
-cargo check --offline --locked -p echolab-board --lib --target thumbv7m-none-eabi
+cargo test --offline --locked -p opendac-board --lib panel_bus
+cargo check --offline --locked -p opendac-board --lib --target thumbv7m-none-eabi
 ```
 
 The tests cover command order, failed transfers and the GPIO0 register boundary. They cannot establish power, reset, pull-ups or visible output. Resolving those requires a schematic or independent passive traces of cold start and wake aligned with the actual panel supply, reset, wheel and bus signals. Any future board sequence needs separate verification of register ownership and timing, plus corresponding changes to a linked verification before integration.

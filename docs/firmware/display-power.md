@@ -15,7 +15,7 @@ Create the planner after successful configuration at the selected bright level. 
 The callback models a configured panel and must be able to retry logical operations after partial writes. Any reset or lost configuration requires independent recovery before constructing a new planner. GPIO ownership, rail and reset wiring, charge-pump behavior, timing and physical wake remain unverified. No measured current or battery-life data are available.
 
 ```sh
-cargo test --offline --locked -p echolab-board --lib display_power::
-cargo check --offline --locked -p echolab-board --lib --target thumbv7m-none-eabi
-cargo clippy --offline --locked -p echolab-board --lib
+cargo test --offline --locked -p opendac-board --lib display_power::
+cargo check --offline --locked -p opendac-board --lib --target thumbv7m-none-eabi
+cargo clippy --offline --locked -p opendac-board --lib
 ```

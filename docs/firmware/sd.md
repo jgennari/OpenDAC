@@ -10,7 +10,7 @@
 
 Preparation samples the active-low GPIO0.11 level after arming a masked rising-edge latch. A high level or latched rising edge permanently invalidates the session, including a remove/reinsert between CPU samples. GPIO0.11 is the sole detect source. This depends on the actual switch, pull and raw interrupt behavior. Very short transitions may fail to reach the synchronizer. The GPIO latch is acknowledged only while establishing a fresh session.
 
-SDMMC0 uses the 24 MHz crystal through CRU CLKSEL7. Bit 7 selects the crystal and bits 4–0 divide by the field plus one. The controller's CLKDIV divides by twice its value for nonzero settings. The `live-player` build uses CRU divide-by-one and CLKDIV 30 for nominal 400 kHz identification. After CMD13 confirms transfer readiness, CLKDIV 1 gives nominal 12 MHz transfers. Other builds use CRU divide-by-three and CLKDIV 10 or 1 for nominal 400 kHz and 4 MHz. The CRU write mask covers only the SDMMC0 selector and divider fields. No PLL is used.
+SDMMC0 uses the 24 MHz crystal through CRU CLKSEL7. Bit 7 selects the crystal and bits 4–0 divide by the field plus one. The controller's CLKDIV divides by twice its value for nonzero settings. The `player` build uses CRU divide-by-one and CLKDIV 30 for nominal 400 kHz identification. After CMD13 confirms transfer readiness, CLKDIV 1 gives nominal 12 MHz transfers. Other builds use CRU divide-by-three and CLKDIV 10 or 1 for nominal 400 kHz and 4 MHz. The CRU write mask covers only the SDMMC0 selector and divider fields. No PLL is used.
 
 Clock changes use disable, program and re-enable with three clock-only commands. The one-bit bus and default SD signaling are retained for the whole session. Preparation pulses SDMMC0 reset and requests 20 ms off and 20 ms on before identification. A failed setup on an enabled controller removes its power request, asserts the controller reset and gates its card clock. Those actions affect the SD controller and do not confirm socket-rail voltage.
 
@@ -73,7 +73,7 @@ Use the verified retail IMG and Capstone environment from the [board map](../har
   0:4cac:4d42 0:11450:114f2 0:11962:11a4e 0:11dc0:11e00
   0:1172e:11776 0:11528:115ae 0:11aa8:11bd0 0:11c56:11d9a \
   0:11840:11934 0:11e00:11eac
-cargo test --offline --locked -p echolab-board --lib sd::
-cargo check --offline --locked -p echolab-board --lib --target thumbv7m-none-eabi
-cargo clippy --offline --locked -p echolab-board --lib --tests -- -D warnings
+cargo test --offline --locked -p opendac-board --lib sd::
+cargo check --offline --locked -p opendac-board --lib --target thumbv7m-none-eabi
+cargo clippy --offline --locked -p opendac-board --lib --tests -- -D warnings
 ```

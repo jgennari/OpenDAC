@@ -8,4 +8,4 @@
 
 The default is polling. A wait candidate requires verified edge capture, timer wake and a clock that advances across the intended wait. The adapter must also establish wake delivery for any untimed service completion. Stock firmware evidence shows a conditional interrupt wait. GPIO wake routing, retained clocks and the watchdog service budget are unresolved. The current menu polls with interrupts masked and uses core-clock SysTick without an interrupt. The planner runs as a pure model with no hardware wait or measured power result. [Idle and watchdog evidence](power.md#idle-and-watchdog) · [Menu startup](../history/menu.md)
 
-Run `cargo test --offline --locked -p echolab-board --lib idle::tests` for synthetic timing and wake traces.
+Run `cargo test --offline --locked -p opendac-board --lib idle::tests` for synthetic timing and wake traces.

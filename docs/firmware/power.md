@@ -17,8 +17,8 @@ The [combined test](../../board/tests/power_cycle.rs) exercises the sequence bel
 Reproduce from the workspace root with no player connected.
 
 ```sh
-cargo test --locked -p echolab-board
-cargo test --locked -p echolab-board --test wheel_power -- --nocapture
+cargo test --locked -p opendac-board
+cargo test --locked -p opendac-board --test wheel_power -- --nocapture
 ```
 
 For a first hardware comparison, keep the same lit OLED frame and workload on both builds and change only the idle strategy. Check that detents, hold timing and recovery still work. Then isolate display and playback changes in separate trials. A lower modeled poll count alone establishes no battery gain.
@@ -42,7 +42,7 @@ Once `State::Stopping` appears, reject new work, including any pending UI reques
 2. **FinishStorage** — finish transfers and confirm the medium idle, including any required flush. Avoid starting a settings save on a weak supply.
 3. **BlankDisplay** — finish the final blank transfer. `State::Quiesced` is terminal even if USB appears or a button remains down. It proves only that the caller acknowledged the steps. There is no fallback timeout or instruction to release a latch.
 
-This order is EchoLab policy. A real implementation still needs failure handling with bounded energy use and a verified USB/charging path.
+This order is OpenDAC policy. A real implementation still needs failure handling with bounded energy use and a verified USB/charging path.
 
 ## Installed 1.6.0 trace
 
@@ -67,8 +67,8 @@ Thumb inspection and isolated RAM replay of the [verified installed slot](../his
 Run the Rust host tests from the workspace root. The stock disassembly and emulated sample routine below were reproduced with the retired Python/Unicorn analysis tooling, which is no longer in the tree. No device access is required.
 
 ```sh
-cargo test --offline --locked -p echolab-board --lib power::
-cargo check --offline --locked -p echolab-board --lib --target thumbv7m-none-eabi
+cargo test --offline --locked -p opendac-board --lib power::
+cargo check --offline --locked -p opendac-board --lib --target thumbv7m-none-eabi
 ```
 
 ### Battery replay result

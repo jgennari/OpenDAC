@@ -24,8 +24,8 @@ Both files matched every stereo frame with zero modeled underflows. Timings are 
 
 ```sh
 export CARGO_TARGET_DIR=target/exp-native-pipeline
-cargo test --offline --locked --release -p echolab-board --test native_pipeline -- --include-ignored --nocapture
-cargo check --offline --locked -p echolab-board --lib --target thumbv7m-none-eabi --features live-flac
+cargo test --offline --locked --release -p opendac-board --test native_pipeline -- --include-ignored --nocapture
+cargo check --offline --locked -p opendac-board --lib --target thumbv7m-none-eabi --features player
 ```
 
 ## Nano qualification still open

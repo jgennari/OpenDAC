@@ -1,14 +1,12 @@
 # Verify and measure a stereo scope capture
 
-`echolab-xtask measure-tone` analyzes a saved capture for [signal tool qualification](../../ROADMAP.md#signal-tools). The verification below uses synthetic waveforms. Objective 4 carries forward electrical qualification and measurement of both channels. [Analog evidence](analog-evidence.md)
+`opendac-xtask measure-tone` analyzes a saved capture for [signal tool qualification](../../ROADMAP.md#signal-tools). The verification below uses synthetic waveforms. Objective 4 carries forward electrical qualification and measurement of both channels. [Analog evidence](analog-evidence.md)
 
-## Generate the v0.2.6 stimuli
+<a id="generate-the-v026-stimuli"></a>
 
-**Historical command, removed in v0.3.0.** The `scripts/bench_tone.py` stimulus generator was retired with the Python tooling. The fixture definitions and recorded results below remain.
+## Saved v0.2.6 stimuli
 
-```sh
-python3 -B scripts/bench_tone.py target/bench026
-```
+The [v0.2.6 bench record](../history/bench-gain.md) used the following saved stimuli.
 
 | File | Left | Right | Use |
 | --- | --- | --- | --- |
@@ -22,31 +20,18 @@ Both files are 48 kHz signed 16-bit stereo RIFF PCM, with 480,000 frames (10 sec
 The bench scope previously exposed USB storage. Start the comparison unloaded, with headphones and speakers disconnected. Use the private NTG2 image for gain-sweep reproduction. Record whether the firmware uses quarter-scale or unity PCM alongside each codec code so the two gains can be compared together.
 
 1. Connect and record the physical channel mapping, for example CH1 to left and CH2 to right. Play the calibration file. Freeze an acquisition containing both steady traces and save the scope’s `Waveform/*.wav` and a matching screenshot from that same acquisition. Record scope firmware, acquisition mode, sample rate or record length if displayed, time/div and trigger position. For each channel record coupling, V/div, probe factor, inversion, vertical zero marker and visible cursor or measurement values. Record the player firmware, wheel position, codec setting where known, stimulus and load. Preserve the original waveform and screenshot together.
-2. Inspect local copies with the command below. **Historical command, removed in v0.3.0.** The retired `scripts/fnirsi_capture.py` inspector recorded the size, SHA-256 and raw head and tail bytes of each file, with repeatable `--offset` arguments to inspect other waveform regions. A `.wav` suffix alone does not establish RIFF PCM or imply units for the stored samples.
+2. Record the size, SHA-256 and raw head and tail bytes of each saved file. A `.wav` suffix alone does not establish RIFF PCM or imply units for the stored samples.
 3. Compare captures that differ in one setting at a time. Useful pairs include a changed timebase, a changed V/div or vertical position on one channel, and swapped scope input leads. Keep the stimulus and playback level fixed. Document any inferred layout with byte offsets, sample encoding and stride, channel count and layout, sample count and the exact settings under which it was checked. Reconcile those values with the file length and explain any padding or extra records. Use the screenshot from each acquisition as its own reference.
 4. Check the decoded candidate in the same frozen view before writing CSV. The 1 ms left and 0.5 ms right periods should agree with the scope’s cursor intervals and establish channel order with the recorded wiring. Check sample interval independently against the displayed sampling or record span, and account for any crop between the file and screen and the trigger’s time origin. For each channel compare peak-to-peak swing and voltage relative to its zero marker in DC coupling. Check a visible rising edge for polarity and trigger alignment. Verify that volts per count and zero offset agree after changing V/div or vertical position. Record tolerances based on the scope and screenshot resolution, the expected and observed values, and any mismatch. The digital amplitude ratio alone cannot calibrate volts per count.
 5. Repeat those checks on another saved pair before accepting the mapping. Establish that both channels share the same sample times, especially if acquisition settings or channel count affect sample depth. If the byte layout, timebase, voltage scale, polarity, origin or channel mapping is unresolved, retain the raw pair and stop before conversion. Only export simultaneous samples to CSV once those checks pass for the format and acquisition mode in use. Preserve the evidence and record the decoder revision or conversion command alongside each CSV.
 
-```sh
-python3 -B scripts/fnirsi_capture.py \
-  target/bench026/capture/known.wav target/bench026/capture/known.bmp \
-  > target/bench026/capture/inspection.json
-```
-
-Use the filenames from the saved pair in place of `known.wav` and `known.bmp`. The retired inspector read files and emitted JSON. The screenshot comparison is manual. Saved short-timebase waveform and screenshot pairs support a display layout of two consecutive blocks of 23,752 big-endian unsigned 16-bit values, CH1 then CH2. The big-endian word at byte 16 points to the first block. The evidence does not establish raw ADC sample times or absolute volts.
+Saved short-timebase waveform and screenshot pairs support a display layout of two consecutive blocks of 23,752 big-endian unsigned 16-bit values, CH1 then CH2. The big-endian word at byte 16 points to the first block. The evidence does not establish raw ADC sample times or absolute volts.
 
 ## Reduce a stepped gain sweep
 
 Use one continuous acquisition of a steady stereo tone with known channel frequencies. At 200 ms/div, ten divisions cover 2 seconds. The stored span corresponds to about 11,876 display values per second per channel, or about 12 per 1 kHz cycle and 24 per 500 Hz cycle. Keep probe factors, coupling, V/div, vertical positions, load and playback volume fixed. Start with DC coupling and fixed vertical scales that leave room for the loudest planned step. With the opt-in NTG2 firmware, code 61 (−30.5 dB) is the baseline. Codes 59 and 55 give +1 and +3 dB relative to it. Keep each louder step within 2 dB. Aim for at least 350 ms of steady tone per level and keep the file fades outside the sweep. Save the matching frozen screenshot and log the verified applied codes and their timing. Check that the visible levels agree with the log, that the traces stay on scale, and that the capture has no persistence overlay, sweep wrap or dropped segments. [Bench gain procedure](../history/bench-gain.md)
 
-**Historical command, removed in v0.3.0.** The retired `scripts/fnirsi_sweep.py` reducer was run as below. The sweep procedure and results remain evidence.
-
-```sh
-python3 -B scripts/fnirsi_sweep.py target/bench026/sweep/known.wav \
-  --span-s 2 --frequencies-hz 500 1000
-```
-
-Supply frequencies in scope channel order. The saved `ECHO01` sweep pairs below have 500 Hz on CH1 and 1 kHz on CH2. The physical left/right assignment remains unresolved. A 2 kHz tone falls below the tool's minimum of eight stored values per cycle at this span.
+The retired reducer used frequencies in scope channel order. The saved `ECHO01` sweep pairs below have 500 Hz on CH1 and 1 kHz on CH2. The physical left/right assignment remains unresolved. A 2 kHz tone falls below the tool's minimum of eight stored values per cycle at this span.
 
 The retired reducer divided the stored display words into equal bins (40 by default) and fit an AC tone with an independent DC term in each channel. It reported the first stable stereo plateau as 0 dB per channel. Three consecutive usable bins with no more than 0.35 dB spread per channel formed a plateau by default. The reported within-plateau spread measures repeatability across bins. Weak or poorly fitted tones and changes within a bin are flagged and excluded. A single plateau or absent baseline is insufficient to quantify a sweep. Match the inferred boundaries and first plateau to the screenshot and applied-code log.
 
@@ -80,7 +65,7 @@ The sweeps used 20 MHz bandwidth and the 0 dB hold used 150 MHz. Both saved WAVs
 
 ## Unloaded full-scale PCM results
 
-**Historical fixture generator, removed in v0.3.0.** The retired `python3 -B scripts/scope_wavs.py --full-scale` generated `target/bench026/full/FULL01.WAV` when the file was absent. The fixture is 75 seconds of 48 kHz stereo PCM16 with 1 kHz left and 500 Hz right, a peak of 32,767 counts, and 100 ms linear fades at both ends. Current `cargo run --offline --locked --quiet -p echolab-xtask -- scope-wavs` writes only the quarter-scale 48 kHz `ECHO01.WAV` and `ECHO02.WAV` fixtures to `~/Downloads/EchoLab-Scope` and has no `--full-scale` option.
+The saved fixture `target/bench026/full/FULL01.WAV` is 75 seconds of 48 kHz stereo PCM16 with 1 kHz left and 500 Hz right, a peak of 32,767 counts, and 100 ms linear fades at both ends. Current `cargo run --offline --locked --quiet -p opendac-xtask -- scope-wavs` writes only the quarter-scale 48 kHz `ECHO01.WAV` and `ECHO02.WAV` fixtures and prints their output path.
 
 The unloaded FNIRSI DPOS350P captures used the private NTG2 image with unity PCM at 100% UI in codec IRQ mode 2. Each directory below is under `target/bench026/full/` and contains `notes.md` and `comparison.txt`. Values are approximate display-derived AC RMS in CH1/CH2 order (500 Hz/1 kHz). The physical jack left/right assignment remains unresolved.
 
@@ -93,7 +78,7 @@ The unloaded FNIRSI DPOS350P captures used the private NTG2 image with unity PCM
 
 The sweeps tracked approximately 2 dB steps. The fits exclude partial plateaus, transition bins and the blank tail where present. Both sweeps and both holds ended with restoration to code 61 (−30.5 dB) and a muted Stop. The captures used 1× probes and DC coupling, with 200 ms/div for the sweeps and 500 µs/div at 150 MHz bandwidth for the holds.
 
-The scope fits support relative gain and a visual clipping check with the jack unloaded. Calibrated voltage and sample timing, distortion, stock comparison, representative dummy loads, and startup and Stop transients remain open. The 0 dB endpoint is a bench observation from the private image. The standard v0.2.6 image uses code 0 at 100% wheel volume. Its physical install and playback after USB reset and battery cold boot need separate evidence. [Standard firmware behavior](../firmware/native-player-build.md#playback-and-qualification-modes)
+The scope fits support relative gain and a visual clipping check with the jack unloaded. Calibrated voltage and sample timing, distortion, stock comparison, representative dummy loads, and startup and Stop transients remain open. The 0 dB endpoint is a bench observation from the private image. The standard v0.2.6 image uses code 0 at 100% wheel volume. Its physical install and playback after USB reset and battery cold boot need separate evidence. [Standard firmware behavior](../firmware/hardware-player-build.md#playback-and-qualification-modes)
 
 ## Prepare the capture
 
@@ -106,7 +91,7 @@ Choose three windows in capture time. The baseline, steady and shutdown windows 
 - Start `--shutdown` at the known stop event and extend it past the expected decay and quiet hold. If the timestamp is an estimate, record that uncertainty with the settle delay.
 
 ```sh
-cargo run --offline --locked --quiet -p echolab-xtask -- measure-tone capture.csv \
+cargo run --offline --locked --quiet -p opendac-xtask -- measure-tone capture.csv \
   --baseline -0.030 -0.010 --steady 0.020 0.080 --shutdown 0.100 0.160 \
   --silence-v 0.002 --silence-hold-s 0.010 > report.json
 ```
@@ -125,7 +110,8 @@ Malformed CSV and invalid windows or silence criteria produce a diagnostic on st
 ## Verify offline
 
 ```sh
-cargo test --offline --locked -p echolab-xtask -- measure_tone scope_wavs
+cargo test --offline --locked -p opendac-xtask measure_tone
+cargo test --offline --locked -p opendac-xtask scope_wavs
 ```
 
 The tests cover synthetic stereo analysis with unequal gains and DC offsets, channel frequencies and amplitudes, timestamp jitter, startup and shutdown transients, settling and quiet-hold behavior, malformed CSV and invalid windows or thresholds, the CLI, and the deterministic `scope-wavs` fixture's RIFF layout and PCM repetition.

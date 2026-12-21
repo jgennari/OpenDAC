@@ -59,14 +59,14 @@ The [board emulator](../board/README.md#earlier-startup-and-playback-proofs) sup
 From the repository root, run the Rust recovery model and its tests. Both use synthetic inputs.
 
 ```sh
-cargo run --offline --locked --quiet -p echolab-xtask -- recovery boot-model
-cargo test --offline --locked -p echolab-xtask recovery
+cargo run --offline --locked --quiet -p opendac-xtask -- recovery boot-model
+cargo test --offline --locked -p opendac-xtask recovery
 ```
 
 For stock file identification, supply an already extracted local IMG stored outside the workspace.
 
 ```sh
-cargo run --offline --locked --quiet -p echolab-xtask -- recovery stock /path/to/NANOV160.IMG
+cargo run --offline --locked --quiet -p opendac-xtask -- recovery stock /path/to/NANOV160.IMG
 ```
 
 | FiiO archive | Member | SHA-256 of whole IMG | Header copy offset |

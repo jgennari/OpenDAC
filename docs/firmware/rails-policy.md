@@ -1,6 +1,6 @@
 # CS43131 external rail policy
 
-[`echolab_board::rails`](../../board/src/rails.rs) runs offline against a caller-supplied action executor. Its operations describe codec transactions, verified board controls and elapsed waits. The board firmware has no executor for this policy.
+[`opendac_board::rails`](../../board/src/rails.rs) runs offline against a caller-supplied action executor. Its operations describe codec transactions, verified board controls and elapsed waits. The board firmware has no executor for this policy.
 
 Every attempt requires electrical evidence identifying GPIO2.2, GPIO1.4, the physical RESET net, the supply controls and their polarities, both VCP_FILT measurement points, and an independent output isolation path that survives codec and bus faults. The executor must confirm physical levels and fresh measurements. The stock trace and successful I²C ID reads leave those interlocks open. [Stock rail evidence](../hardware/stock-rails.md) · [Codec trace](../hardware/codec.md)
 
@@ -11,6 +11,6 @@ Every attempt requires electrical evidence identifying GPIO2.2, GPIO1.4, the phy
 Each poll allows 101 samples separated by 1 ms minimum waits. The sample limit is local policy, and the executor must bound the duration of its actions. Missing evidence, failed actions or readbacks, unsafe voltages, stale status, XTAL/PLL errors during PDN_DONE checks and poll timeouts latch a terminal fault. An action may already have partially taken effect. The policy issues no further commands after a fault, because cutting power or asserting reset without verified state could violate the rail order. Output isolation is established first and remains engaged once confirmed. Recovery requires independently establishing a valid physical starting state.
 
 ```sh
-cargo test --offline --locked -p echolab-board --lib rails::
-cargo check --offline --locked -p echolab-board --lib --target thumbv7m-none-eabi
+cargo test --offline --locked -p opendac-board --lib rails::
+cargo check --offline --locked -p opendac-board --lib --target thumbv7m-none-eabi
 ```

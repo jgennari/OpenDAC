@@ -1,6 +1,6 @@
 # Nano MP3 playback
 
-The `live-player` menu opens MPEG-1, MPEG-2 and MPEG-2.5 Layer III files
+The `player` menu opens MPEG-1, MPEG-2 and MPEG-2.5 Layer III files
 from a FAT32 card. Folders shows the filename. Files, Artists and Albums use
 complete ID3v2.3 or ID3v2.4 ASCII and UTF-8 text frames from the initial
 sector. The catalog uses the filename when those fields are absent or use
@@ -27,20 +27,20 @@ See the [vendor provenance, license and notices](../../board/vendor/pvmp3/README
 
 ## Offline verification
 
-Link the integrated firmware with `scripts/live-size.sh --player`. The
+Link the integrated firmware with `./scripts/player.sh virtual build` and verify it with `./scripts/player.sh virtual check`. The
 retired Python/Unicorn replay exercised the short VBR track and both
 three-second CRC-protected CBR tracks against the linked ELF; current Rust
 linked MP3 coverage is in [sim/tests/dual_core.rs](../../sim/tests/dual_core.rs).
 
 The host tests verify sample counts, tags, mono duplication, truncation,
-PCM checksums and FIFO checksums. Set `ECHOLAB_TEST_MP3_FFMPEG` to enable the
+PCM checksums and FIFO checksums. Set `OPENDAC_TEST_MP3_FFMPEG` to enable the
 independent quality check, which compares native FFmpeg output resampled
 with the same interpolation. The two sustained fixtures must each stay
 within 3 PCM16 LSBs, with at most 1 LSB RMS error.
 
 ```sh
-ECHOLAB_TEST_MP3_FFMPEG="$(command -v ffmpeg)" \
-  cargo test --offline --locked -p echolab-board --features live-player \
+OPENDAC_TEST_MP3_FFMPEG="$(command -v ffmpeg)" \
+  cargo test --offline --locked -p opendac-board --features player \
   --test mp3_decode -- --nocapture
 ```
 

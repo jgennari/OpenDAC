@@ -2,7 +2,7 @@
 
 ## Standalone player
 
-`echolab_board::library::Player` connects `Ui::standalone()`, a mounted
+`opendac_board::library::Player` connects `Ui::standalone()`, a mounted
 `Fat32` and the objective 4 PCM16 refill interface. All state is
 allocation-free. The caller owns the SD and output adapters, event loop,
 display, and DMA/FIFO retirement.
@@ -79,7 +79,7 @@ display, and DMA/FIFO retirement.
 
 ### Offline measurements
 
-`cargo test --offline --locked -p echolab-board --test library_player -- --nocapture`
+`cargo test --offline --locked -p opendac-board --test library_player -- --nocapture`
 prints timings and checks deterministic I/O bounds on a sparse in-memory FAT32
 fixture. A debug Apple Silicon run observed the following.
 
@@ -113,7 +113,7 @@ end-to-end Stop, sustained output and stock comparison remain open.
 
 ## Legacy diagnostic library
 
-`echolab_board::library` connects a mounted read-only FAT32 volume to the shared Music UI. It runs without allocation or hardware access of its own. The caller provides storage, input, display and stereo output.
+`opendac_board::library` connects a mounted read-only FAT32 volume to the shared Music UI. It runs without allocation or hardware access of its own. The caller provides storage, input, display and stereo output.
 
 ## Browsing
 
@@ -126,8 +126,8 @@ Each directory can contain 64 visible entries in total. Other file extensions co
 Keep the volume and UI outside the library. For example, with a mounted `volume`, a default `ui` and a framebuffer named `screen`, this sequence plays a highlighted track, pauses and stops.
 
 ```rust
-use echolab::ui::Event;
-use echolab_board::library::Library;
+use opendac::ui::Event;
+use opendac_board::library::Library;
 
 let mut library = Library::open(&mut volume, &mut ui)?;
 ui.render_with_title(&mut screen, library.title(&ui));
@@ -138,7 +138,7 @@ if let Some(mut stream) = library.handle(&mut volume, &mut ui)? {
     let mut frames = [[0i16; 2]; 128];
     let n = stream.read_frames(&mut ui, &mut frames)?;
     // Submit the block, including any silent tail.
-    if n == frames.len() && ui.transport() == Some(echolab::ui::Transport::Playing) {
+    if n == frames.len() && ui.transport() == Some(opendac::ui::Transport::Playing) {
         ui.input(Event::Play);
         assert!(stream.handle(&mut ui));
         assert_eq!(stream.read_frames(&mut ui, &mut frames)?, 0);
@@ -164,13 +164,13 @@ The browser reserves 768 bytes for names, 117 bytes for the path and 18 bytes fo
 ## Offline checks
 
 ```sh
-cargo test --offline --locked -p echolab-board
-cargo check --offline --locked -p echolab-board --lib --target thumbv7m-none-eabi
+cargo test --offline --locked -p opendac-board
+cargo check --offline --locked -p opendac-board --lib --target thumbv7m-none-eabi
 ```
 
 ## Native FLAC firmware
 
-The opt-in `live-flac` feature adds FLAC to the Nano Live menu's Folders
+The historical 96 KiB FLAC build added FLAC to the Nano Live menu's Folders
 and catalog views. The FAT browser accepts `.flac` long names and `.FLA`
 short aliases. It indexes supported STREAMINFO headers and complete Vorbis
 comment fields in the first 512 bytes. Missing tags use the filename and

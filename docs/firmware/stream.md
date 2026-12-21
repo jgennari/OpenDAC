@@ -1,6 +1,6 @@
 # Polled PCM stream
 
-The board stream accepts an `echolab::signal::Signal` and generates signed
+The board stream accepts an `opendac::signal::Signal` and generates signed
 16-bit stereo PCM at 48 kHz without heap allocation. Sine, square, triangle,
 saw and the four channel checks sustain until stopped. The oscillator phase
 and channel mapping carry across service calls and one-second generator
@@ -91,7 +91,7 @@ guarded clock and pad setup after confirmed halt. The current active Bench
 callback has a different TX lifecycle, and the music adapter's automatic
 halt is only for the muted route. Any later audible route needs to preserve
 clocked remute and codec teardown. Run the adapter's mock FIFO tests with
-`cargo test --offline --locked -p echolab-board --lib stream::music::`.
+`cargo test --offline --locked -p opendac-board --lib stream::music::`.
 The tests cover buffer reuse, EOF, pause, gain, starvation and halt recovery.
 Nano timing and electrical qualification remain open.
 
@@ -107,7 +107,7 @@ underrun clear, and DMA and FIFO interrupts disabled. This is the 32-bit
 stereo layout from the muted proof. See [I²S evidence and timing](../hardware/i2s.md).
 
 ```rust,ignore
-use echolab_board::stream::{MAX_SERVICE_FRAMES, control::Playback, hardware::I2s1};
+use opendac_board::stream::{MAX_SERVICE_FRAMES, control::Playback, hardware::I2s1};
 
 let fifo = I2s1::attach(&mut registers, || monotonic_us())?;
 let mut playback = Playback::new(fifo);
@@ -135,9 +135,9 @@ releasing the adapter.
 
 ## UI playback control
 
-`echolab_board::stream::control::Playback<F>` owns a `Stream<F>`. Keep one
+`opendac_board::stream::control::Playback<F>` owns a `Stream<F>`. Keep one
 `Ui` and pass events from physical controls and valid input events from
-`echolab::live::serve` to `playback.input(&mut ui, event)`. The adapter
+`opendac::device_protocol::serve` to `playback.input(&mut ui, event)`. The adapter
 applies the shared home-screen rocker mapping and consumes Play in the same
 call. The caller supplies the display snapshot to `serve` and handles its
 reply, rendering, status flags and non-audio UI requests.
@@ -170,7 +170,7 @@ delays once per poll, and caps the burst at 40,960 polls. The existing route
 owns all transmitter setup and cleanup.
 
 Run the host tests offline with
-`cargo test --offline --locked -p echolab-board --lib stream::`.
+`cargo test --offline --locked -p opendac-board --lib stream::`.
 They cover sustained sine phase and samples across four seconds of simulated
 FIFO playback, stereo routing, fade and stop behavior, FIFO budgets, fault
 recovery, and the muted burst envelope and slot scaling. Fake I²S registers
@@ -191,7 +191,7 @@ During the burst the foreground loop refills the FIFO and services USB after app
 
 The [muted 64 KiB profile](../history/pinned-deploy.md#buffered-qualification) uses the existing receiver setup and teardown, boot proof and three-second Live command. It has no amplifier command. It requires the high page and scratch proof, a successful muted startup and configured USB. The older diagnostics and the explicitly armed the former editor remain separate profiles.
 
-The [linker](../../board/hello.ld) names two 1,024-byte blocks in the first 2 KiB of the tested scratch window, starting at `0x03004000` and `0x03004400`. Boot writes, verifies and clears the whole 16 KiB. Only the foreground playback entry takes the exclusive borrow. The queue (historical source: `../../board/src/stream/dma/polled.rs`) takes a producer closure returning signed 32-bit stereo pairs. It publishes a full block or the valid prefix at EOF. The reader releases each slot after its last pair. A partial refill cannot be consumed or overwrite a published block. File and USB sources should feed this same queue from bounded, already available data. An empty live source needs an explicit starvation policy because returning `None` signals permanent EOF.
+The [linker](../../board/player.ld) names two 1,024-byte blocks in the first 2 KiB of the tested scratch window, starting at `0x03004000` and `0x03004400`. Boot writes, verifies and clears the whole 16 KiB. Only the foreground playback entry takes the exclusive borrow. The queue (historical source: `../../board/src/stream/dma/polled.rs`) takes a producer closure returning signed 32-bit stereo pairs. It publishes a full block or the valid prefix at EOF. The reader releases each slot after its last pair. A partial refill cannot be consumed or overwrite a published block. File and USB sources should feed this same queue from bounded, already available data. An empty live source needs an explicit starvation policy because returning `None` signals permanent EOF.
 
 The adapter (historical source: `../../board/src/bin/hello/ack/buffered.rs`) primes both blocks from the shared Pcm generator before TX, then renders at most four frames per slice. TX still polls the hardware and writes up to four complete pairs per FIFO sample. Stop applies the reference 480-frame fade at dequeue, including across block boundaries, without extending the 144,000-frame ceiling. The final block can contain an unused suffix. Sixteen silent pairs precede the final receiver sample. USB deconfiguration and Loader also request the fade. Hardware empty or TXUI returns 35 and an unpublished slot returns 52. Both abort the run through existing TX and receiver cleanup. A fault blocks new starts until reboot.
 

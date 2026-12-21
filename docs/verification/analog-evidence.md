@@ -48,4 +48,4 @@ The jack is suitable for observing the output of an already established stock pl
 
 ## Offline verification
 
-`./scripts/stock-trace.sh` passed against the pinned local 1.6.0 slot, including six startup self-test cases and the probe and teardown replays. `cargo test --offline --locked -p echolab-board --lib codec::` passed seven tests and the same command with `rails::` passed five. The tests verify selected call ordering, readback handling and fault paths using simulated hardware. The historical captures supply the board observations above.
+`./scripts/stock-trace.sh` passed against the pinned local 1.6.0 slot, including six startup self-test cases and the probe and teardown replays. `cargo test --offline --locked -p opendac-board --lib codec::` passed seven tests and the same command with `rails::` passed five. The tests verify selected call ordering, readback handling and fault paths using simulated hardware. The historical captures supply the board observations above.

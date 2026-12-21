@@ -110,7 +110,7 @@ reset-vector entry. Physical clock/reset sequencing, shared-memory
 visibility and realtime playback remain hardware qualification work.
 
 ```sh
-CARGO_TARGET_DIR=target/exp-decode-core cargo test --offline --locked -p echolab-board --lib decode_core::
-CARGO_TARGET_DIR=target/exp-decode-core cargo test --offline --locked --release -p echolab-board --lib real_high_rate_flac_mailbox -- --ignored
-CARGO_TARGET_DIR=target/exp-decode-core cargo build --offline --locked -p echolab-board --lib --features live-flac --target thumbv7m-none-eabi
+CARGO_TARGET_DIR=target/exp-decode-core cargo test --offline --locked -p opendac-board --lib decode_core::
+CARGO_TARGET_DIR=target/exp-decode-core cargo test --offline --locked --release -p opendac-board --lib real_high_rate_flac_mailbox -- --ignored
+CARGO_TARGET_DIR=target/exp-decode-core cargo build --offline --locked -p opendac-board --lib --features player --target thumbv7m-none-eabi
 ```

@@ -49,8 +49,8 @@ Call `start`, prime with `refill(|pcm| pipeline.fill(pcm))`, then call `service`
 `stop` suppresses rearming and waits only for the outstanding mock block. Submit any desired [PCM fade](../../board/src/audio.rs) before stopping. Each service call polls at most once. The caller can use `abort` on a stall. Submission or completion errors halt the mock and latch a fault until explicit abort. The mock owns one outstanding operation and assumes immediate cancellation on halt. No real timeout, IRQ, clock, analog output or recovery behavior is implied. The [hardware gates](audio-hardware.md#practical-acceptance-tests) remain open.
 
 ```sh
-cargo test --offline --locked -p echolab-board --lib i2s
-cargo check --offline --locked -p echolab-board --lib --target thumbv7m-none-eabi
+cargo test --offline --locked -p opendac-board --lib i2s
+cargo check --offline --locked -p opendac-board --lib --target thumbv7m-none-eabi
 ```
 
 ## Internal transmit test

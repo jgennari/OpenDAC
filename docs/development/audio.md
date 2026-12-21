@@ -34,4 +34,4 @@ These are measured levels for complete takes including fades, using 32,768 as th
 
 The [generator](../../src/signal.rs) runs without a heap or the standard library. Construct one `Generator` per take and call `render` repeatedly with caller-owned stereo frame slices. Mono sources duplicate the sample into both slots. Write only the first slot for mono WAVs. `Signal::frames()` gives the exact length and further output is silent. Invalid oscillator frequencies return `None`. The original `Tone::render` remains a continuous mono oscillator without fades, including in the raw [tone example](../../examples/tone.rs).
 
-Run `cargo test --locked -p echolab --test dsp -- --nocapture` for measured levels, slopes and continuity checks. The offline Cortex-M3 startup proof exercises the original tone and home display. It does not measure real-time DSP performance or drive an audio device.
+Run `cargo test --locked -p opendac --test dsp -- --nocapture` for measured levels, slopes and continuity checks. The offline Cortex-M3 startup proof exercises the original tone and home display. It does not measure real-time DSP performance or drive an audio device.

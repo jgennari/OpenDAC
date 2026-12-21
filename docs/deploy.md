@@ -1,29 +1,32 @@
 # Nano bench deployment and recovery
 
-Use the private [192 KiB hardware player recipe](firmware/native-player-build.md) for Echo Nano bench work. Preserve the exact ELF and candidate, original slot backups, golden Live pair, pinned baseline player, Loader references and full slot readbacks. Keep these inputs local. The public 152 KiB player is for Virtual Nano.
+Build the private [192 KiB hardware player](firmware/hardware-player-build.md) for Echo Nano bench work. Keep the exact ELF, candidate and replay receipt, original slot backups, golden Live pair, saved RX152 rollback pair, Loader references and full slot readbacks local. The public 152 KiB download is for Virtual Nano only.
 
-The v0.2.7 [pinned installation and rollback procedures](history/pinned-deploy.md) document the retired installer and the observed HW 1.0.0 runs. Review the [recovery evidence](recovery.md) before bench work. The offline checks exercise saved inputs and simulated devices. Physical Loader return, playback and measured analog output have separate evidence.
+Before any physical install, review the [recovery evidence and qualification gates](recovery.md#evidence-needed-to-revisit-the-decision). Confirm the unit and Loader transport, preserve the exact rollback inputs and both full original slot readbacks, and verify the intended primary and preserved secondary by full readback after any write. Keep headphones and speakers disconnected pending electrical qualification. The [v0.2.7 installation and rollback record](history/pinned-deploy.md) documents the retired installer and the observed HW 1.0.0 trials. Those trials establish evidence for the recorded images and unit.
 
 ## Optional offline hardware qualification
 
-Run the verifier on the exact unstripped `menu192-native` ELF you intend to qualify. It reads the pinned v0.2.7 tooling from the sibling `../EchoLab` repository at commit `df1593618091516e51ef7fc995c5499cdf129357`. Each invocation extracts the needed files to a private temporary checkout under this worktree’s `target/`. Loader fixtures and the installed-reference backup pointer default to `../EchoLab/target` and are read in place. Set `BENCH_TOOLS_SOURCE` and `BENCH_DATA_DIR` for other existing local locations.
+Run the Rust verifiers on the exact unstripped hardware ELF you intend to qualify. Give the receipt a staging path outside the active distribution.
 
 ```sh
+elf="$(./scripts/player.sh hardware path)"
+mkdir -p target/bench-qualification
 ./scripts/bench-verify.sh loader --elf "$elf"
-./scripts/bench-verify.sh replay --elf "$elf" --receipt "$staging/firmware/opendac-native.replay.json"
+./scripts/bench-verify.sh replay --elf "$elf" \
+  --receipt target/bench-qualification/opendac-hardware.replay.json
 ```
 
-The Loader check verifies the pinned installed slot and replays every saved `ref/NANO_*.img.raw` against the stock backup and the supplied ELF up to Reset. The replay command requires the standard route 2 build. It runs the idle output profile, IRQ restart, unmute fault and stuck output checks in parallel with up to four workers. All four must pass before it writes a private receipt. Keep the receipt with its matching ELF and local bundle manifest.
+The [Loader verifier](cleanup-loader.md) checks the installed reference and replays the saved NandBoot2 fixtures to Reset. It reads private `ref/` and `usb/` inputs below the current checkout's `target/` by default. Set `BENCH_DATA_DIR` to use another local directory with that structure. The [firmware replay verifier](cleanup-replay.md) runs four linked checks on the standard codec IRQ route 2 build and writes a private receipt after they pass. Keep the receipt with its matching ELF and bundle manifest. Receipt creation and reuse use Unix file permissions.
 
-The optional verifier needs Python 3.12 or later with `pyelftools==0.32` and `unicorn==2.1.4`. It can use the existing sibling bench venv or an interpreter selected with `PYTHON`. The receipt run also uses `flac`, `ffmpeg` and Rust’s `llvm-tools-preview`. Exit 77 means prerequisites were unavailable. A rejected input or failure in a replay exits with an error. Both checks run offline using saved files and simulated devices.
+Exit 77 means prerequisites were unavailable. A rejected input or failed replay exits with an error. The checks run offline using saved inputs and simulated devices. Physical Loader entry and return, playback and measured analog output require separate evidence.
 
 ## Private gain-sweep build
 
-Run `./scripts/build-dist.sh --verify` to build and verify the normal distribution. Build and check the opt-in gain-sweep image with a separate Cargo target directory:
+Run `./scripts/build-dist.sh --verify` to build and verify the normal distribution. Build and check the opt-in gain-sweep image with a separate Cargo target directory.
 
 ```sh
-CARGO_TARGET_DIR=target/bench026/unity ./scripts/native-player.sh build --bench-gain
-CARGO_TARGET_DIR=target/bench026/unity ./scripts/native-player.sh check --bench-gain
+CARGO_TARGET_DIR=target/bench-gain ./scripts/player.sh hardware build --bench-gain
+CARGO_TARGET_DIR=target/bench-gain ./scripts/player.sh hardware check --bench-gain
 ```
 
 Keep the private gain-sweep ELF and candidate outside `target/dist/` and public release assets. The [bench gain record](history/bench-gain.md) describes the saved unloaded scope run.

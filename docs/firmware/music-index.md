@@ -1,6 +1,6 @@
 # Music metadata index
 
-The shared `echolab::metadata` module uses fixed-capacity storage and can run
+The shared `opendac::metadata` module uses fixed-capacity storage and can run
 without an allocator. The simulator and board choose their own capacities and
 resolve path IDs to their own file handles. The library keeps its index across
 browse visits and clears it when the library root or mounted volume changes.
@@ -96,7 +96,7 @@ followed by three tags was 1.88 → 1.80 ms. The parse timing ranges
 overlapped. The timed scans skip the PCM payload and perform no SD I/O.
 
 ```sh
-cargo test --locked --offline -p echolab --release --lib \
+cargo test --locked --offline -p opendac --release --lib \
   metadata::tests::reference_capacity_and_host_measurement -- --nocapture --test-threads=1
 ```
 

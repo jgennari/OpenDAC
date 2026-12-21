@@ -8,16 +8,16 @@
 
 The [Live gain check](../history/pinned-deploy.md#muted-stereo-volume-check) exercises both PCM volume registers while the headphone stage stays down. It uses the diagnostic GPIO bus and the shared [bench attenuation](../../board/src/codec/gain.rs). The separate [startup executor](../../board/src/codec/startup.rs) requires prior external supply verification, running clocks, output isolation, a muted PCM path and low analog gain. It keeps both channels muted. No driver currently establishes those external conditions on the Nano. See [analog evidence](../verification/analog-evidence.md).
 
-The [cycle test](../../board/tests/codec_cycle.rs) runs gain staging, headphone startup and shutdown against a single simulated register bank. It checks that missing supply evidence blocks startup even after successful gain readback. Run it with `cargo test --offline --locked -p echolab-board --test codec_cycle`.
+The [cycle test](../../board/tests/codec_cycle.rs) runs gain staging, headphone startup and shutdown against a single simulated register bank. It checks that missing supply evidence blocks startup even after successful gain readback. Run it with `cargo test --offline --locked -p opendac-board --test codec_cycle`.
 
 ## Reproduce offline
 
 **Historical reproduction, removed in v0.3.0.** The static extractor and board-map disassembly scripts were removed with the Python tooling; the code-range hashes and register evidence below are retained. Current Rust board tests:
 
 ```sh
-cargo test --locked -p echolab-board --lib codec::
-cargo check --locked -p echolab-board --lib --target thumbv7m-none-eabi
-cargo clippy --locked -p echolab-board --lib --tests -- -D warnings
+cargo test --locked -p opendac-board --lib codec::
+cargo check --locked -p opendac-board --lib --target thumbv7m-none-eabi
+cargo clippy --locked -p opendac-board --lib --tests -- -D warnings
 ```
 
 The historical extractor followed manually selected straight-line ranges and resolved immediate arguments and PC literals. It printed M0 call offsets, including tail calls. Its defaults selected filter 0, gain byte zero and centered balance 12 for comparison. Actual user settings, acknowledgements and read values are unknown. The rate, level-zero and conditional exit listings are independent calls. Only the first section is the startup path.
@@ -78,7 +78,7 @@ The executor sends the four-byte register selector and one-byte receive as separ
 An isolation, bus, wait, readback or clock fault, stale PDN_DONE or exhaustion of the poll latches `State::Fault` and ends the attempt immediately. The last operation may already have partially taken effect. The poll cap bounds operations. A wall-clock upper bound depends on the caller bounding each transfer and wait. The tests use scripted transfers and waits, with success on the first and last samples and failure injection at every operation of the delayed-success path.
 
 ```sh
-cargo test --offline --locked -p echolab-board --lib codec::
+cargo test --offline --locked -p opendac-board --lib codec::
 ```
 
 ## Stock scope reference and amplifier prerequisites
