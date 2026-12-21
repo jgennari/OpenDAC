@@ -84,7 +84,8 @@ The v0.2.5 player booted digital-only and needed a Live command to select codec 
 ### Hardware follow-ups
 
 - [ ] Verify scope scaling, timing and physical left/right assignment. Repeat with representative dummy loads and compare stock and v0.2.5 on the same unit with the same fixture and scope settings. Record channel balance, noise, DC offset, distortion, clipping and startup and Stop transients.
-- [ ] Record the standard v0.2.6 install and full readbacks on the identified bench unit. Check headphone playback after USB reset and battery cold boot, same-boot rate changes, sustained playback and fault recovery. The archived RX192 spike and v0.2.5 playback logs document earlier images. [Physical evidence and recovery](docs/deploy.md#rx192-physical-qualification)
+- [x] Install the standard v0.2.6 image and verify both full flash readbacks. The Nano returned to Player Home idle on route 2. [Install record](docs/deploy.md#rx192-physical-qualification)
+- [ ] Check headphone playback after USB reset and battery cold boot, same-boot rate changes, sustained playback and fault recovery. The archived RX192 spike and v0.2.5 playback logs document earlier images. [Physical evidence and recovery](docs/deploy.md#rx192-physical-qualification)
 
 ## v0.3.0 dual-core Virtual Nano (planned)
 
