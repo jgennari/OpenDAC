@@ -1,5 +1,5 @@
 use super::{Directory, NOTES, Page, Tool, Transport, Ui, nearest_note};
-use super::{HomeItem, SETTINGS, UsbMode, UsbStatus};
+use super::{HomeItem, LiveTool, SETTINGS, UsbMode, UsbStatus};
 use crate::signal::Signal;
 use crate::signal::{BENCH_DURATION_MS, bench_stage_label};
 
@@ -394,10 +394,13 @@ pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
             menu_dots(frame, ui.options().len(), ui.choices[tool as usize]);
             footer(
                 frame,
+                ui,
                 if tool == Tool::Waveform {
                     b"CLICK TUNE"
-                } else {
+                } else if ui.live_tool == LiveTool::Idle {
                     b"CLICK DONE"
+                } else {
+                    b""
                 },
             );
         }
@@ -416,7 +419,7 @@ fn bench(frame: &mut Framebuffer, ui: &Ui) {
     let Some(elapsed) = ui.bench_elapsed else {
         frame.right_text(0, b"30 SEC");
         frame.text(MARGIN, 10, b"READY", 2, true);
-        footer(frame, b"BACK");
+        footer(frame, ui, b"BACK");
         return;
     };
 
@@ -432,8 +435,15 @@ fn bench(frame: &mut Framebuffer, ui: &Ui) {
         frame.text(MARGIN, 10, b"COMPLETE", 2, true);
         b"REPLAY"
     };
-    frame.icon(RIGHT - text_width(action, 1) - 7, FOOTER_Y, 4, &PLAY);
-    frame.right_text(FOOTER_Y, action);
+    if ui.live_tool == LiveTool::Idle {
+        frame.icon(RIGHT - text_width(action, 1) - 7, FOOTER_Y, 4, &PLAY);
+        frame.right_text(FOOTER_Y, action);
+    } else {
+        live_status(frame, ui);
+        if live_volume(frame, ui) {
+            return;
+        }
+    }
     let width = 61;
     frame.fill(MARGIN, 26, width, 5, true);
     frame.fill(MARGIN + 1, 27, width - 2, 3, false);
@@ -461,7 +471,8 @@ fn details(frame: &mut Framebuffer, ui: &Ui) {
     match ui.tool() {
         Tool::Noise => frame.right_text(0, b"2 SEC"),
         Tool::Sweep => frame.right_text(0, b"20-20K 10S"),
-        Tool::Stereo => frame.right_text(0, b"1K 2S"),
+        Tool::Stereo if !ui.nano => frame.right_text(0, b"1K 2S"),
+        Tool::Stereo => frame.right_text(0, b"1K Hz"),
         _ => active_tone(frame, ui.hz, false),
     }
 }
@@ -560,10 +571,10 @@ fn tool_card(frame: &mut Framebuffer, ui: &Ui) {
         Tool::Usb => (),
         Tool::Noise | Tool::Sweep | Tool::Stereo => frame.right_text(
             0,
-            if tool == Tool::Sweep {
-                b"10 SEC"
-            } else {
-                b"2 SEC"
+            match tool {
+                Tool::Sweep => b"10 SEC",
+                Tool::Stereo if ui.nano => b"1K Hz",
+                _ => b"2 SEC",
             },
         ),
         Tool::Notes if ui.nano => active_tone(frame, NOTES[nearest_note(ui.hz)], false),
@@ -840,11 +851,9 @@ fn standalone_music(
         if let Some(indicator) = indicator {
             frame.icon(117, 9, 8, &TRANSPORT_ICONS[indicator]);
         }
-        if browser.volume_ms != 0 {
+        if ui.volume_ms != 0 {
             let mut buf = [0; 4];
-            buf[3] = b'%';
-            let len = decimal(u32::from(ui.music_volume()), &mut buf[..3]).len();
-            let volume = &buf[3 - len..];
+            let volume = volume_label(ui, &mut buf);
             music_text(frame, 113 - 6 * volume.len(), 8, volume, service);
         }
 
@@ -1111,7 +1120,12 @@ fn tone(frame: &mut Framebuffer, ui: &Ui) {
     let end = frame.text(MARGIN, 10, digits, 2, true);
     frame.text(end + 2, 16, b"Hz", 1, true);
     frame.icon(RIGHT - 17, 11, 16, signal_icon(ui.signal()));
-    footer(frame, b"CLICK STEP");
+    let hint: &[u8] = if ui.live_tool != LiveTool::Idle && ui.page == Page::TuneWave && ui.coarse {
+        b"CLICK WAVE"
+    } else {
+        b"CLICK STEP"
+    };
+    footer(frame, ui, hint);
 }
 
 fn notes(frame: &mut Framebuffer, ui: &Ui) {
@@ -1134,16 +1148,48 @@ fn notes(frame: &mut Framebuffer, ui: &Ui) {
     frame.text(x, 10, digits, 2, true);
     frame.right_text(16, b"Hz");
     if hz == ui.hz {
-        footer(frame, b"TONE SET");
+        footer(frame, ui, b"TONE SET");
     } else {
-        footer(frame, b"CLICK SET");
+        footer(frame, ui, b"CLICK SET");
     }
 }
 
-fn footer(frame: &mut Framebuffer, hint: &[u8]) {
-    frame.text(MARGIN, FOOTER_Y, hint, 1, true);
-    frame.icon(RIGHT - 30, FOOTER_Y, 4, &PLAY);
-    frame.right_text(FOOTER_Y, b"PLAY");
+fn footer(frame: &mut Framebuffer, ui: &Ui, hint: &[u8]) {
+    if ui.live_tool == LiveTool::Idle {
+        frame.text(MARGIN, FOOTER_Y, hint, 1, true);
+        frame.icon(RIGHT - 30, FOOTER_Y, 4, &PLAY);
+        frame.right_text(FOOTER_Y, b"PLAY");
+    } else {
+        if !live_volume(frame, ui) {
+            frame.text(MARGIN, FOOTER_Y, hint, 1, true);
+        }
+        live_status(frame, ui);
+    }
+}
+
+fn live_status(frame: &mut Framebuffer, ui: &Ui) {
+    let status: &[u8] = if ui.live_tool_paused() {
+        b"PAUSED"
+    } else {
+        b"PLAYING"
+    };
+    frame.right_text(FOOTER_Y, status);
+}
+
+fn live_volume(frame: &mut Framebuffer, ui: &Ui) -> bool {
+    if ui.volume_ms == 0 {
+        return false;
+    }
+    let x = frame.text(MARGIN, FOOTER_Y, b"VOL ", 1, true);
+    let mut buffer = [0; 4];
+    frame.text(x, FOOTER_Y, volume_label(ui, &mut buffer), 1, true);
+    true
+}
+
+fn volume_label<'a>(ui: &Ui, buffer: &'a mut [u8; 4]) -> &'a [u8] {
+    buffer[3] = b'%';
+    let len = decimal(u32::from(ui.music_volume()), &mut buffer[..3]).len();
+    &buffer[3 - len..]
 }
 
 fn decimal(mut value: u32, buffer: &mut [u8]) -> &[u8] {

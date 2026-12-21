@@ -14,6 +14,7 @@ const MAX_HZ: u32 = 20_000;
 const PRESETS: [u32; 10] = [20, 50, 100, 250, 440, 1_000, 2_000, 5_000, 10_000, 20_000];
 const TIMEOUTS: [u32; 4] = [0, 15_000, 30_000, 60_000];
 const EXPORT_FEEDBACK_MS: u32 = 1_800;
+const VOLUME_FEEDBACK_MS: u32 = 1_200;
 
 // Equal temperament, A4 = 440 Hz. MIDI notes 21–108 (A0–C8), rounded to whole Hz.
 pub(crate) const NOTES: [u32; 88] = [
@@ -92,6 +93,13 @@ enum Page {
     EditSetting,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LiveTool {
+    Idle,
+    Playing,
+    Paused,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HomeItem {
     Player,
@@ -166,6 +174,8 @@ pub struct Ui {
     setting_edit: usize,
     auto_advance_off: bool,
     volume_limit_index: usize,
+    volume: u8,
+    volume_ms: u32,
     hz: u32,
     coarse: bool,
     note_index: usize,
@@ -174,6 +184,7 @@ pub struct Ui {
     asleep: bool,
     choices: [usize; Tool::ALL.len()],
     pending_play: Option<Signal>,
+    live_tool: LiveTool,
     bench_elapsed: Option<u32>,
     pending_export: Option<Signal>,
     feedback: Option<bool>,
@@ -202,6 +213,8 @@ impl Default for Ui {
             setting_edit: 0,
             auto_advance_off: false,
             volume_limit_index: 3,
+            volume: 100,
+            volume_ms: 0,
             hz: 440,
             coarse: false,
             note_index: nearest_note(440),
@@ -210,6 +223,7 @@ impl Default for Ui {
             asleep: false,
             choices: [0; Tool::ALL.len()],
             pending_play: None,
+            live_tool: LiveTool::Idle,
             bench_elapsed: None,
             pending_export: None,
             feedback: None,
@@ -233,6 +247,69 @@ impl Ui {
         self.pending_play = None;
         self.input(self.rocker_event(event));
         self.take_play()
+    }
+
+    /// Focus the editor immediately after [Self::nano_input] requests a signal.
+    pub fn begin_live_tool(&mut self) {
+        if self.page == Page::Tools {
+            self.select();
+        }
+        self.live_tool = LiveTool::Playing;
+        self.volume_ms = 0;
+        self.set_bench_elapsed(0);
+    }
+
+    /// Edit the desired signal in place. Back requests output teardown.
+    pub fn live_tool_input(&mut self, event: Event) -> Option<Signal> {
+        if self.live_tool == LiveTool::Idle {
+            return None;
+        }
+        if !self.wake_for_input(event) {
+            return Some(self.signal());
+        }
+
+        match event {
+            Event::Back => {
+                self.end_live_tool();
+                return None;
+            }
+            Event::Play => {
+                self.live_tool = if self.live_tool_paused() {
+                    LiveTool::Playing
+                } else {
+                    LiveTool::Paused
+                };
+            }
+            Event::Rotate(detents) => self.rotate(detents),
+            Event::Select => match self.page {
+                Page::Tool(Tool::Waveform) => {
+                    self.page = Page::TuneWave;
+                    self.coarse = false;
+                }
+                Page::TuneWave if self.coarse => self.page = Page::Tool(Tool::Waveform),
+                Page::Tool(Tool::Tone | Tool::Notes) | Page::TuneWave => self.select(),
+                _ => (),
+            },
+            Event::Previous => self.adjust_volume(-1),
+            Event::Next => self.adjust_volume(1),
+            Event::Export => (),
+        }
+        Some(self.signal())
+    }
+
+    pub fn live_tool_paused(&self) -> bool {
+        self.live_tool == LiveTool::Paused
+    }
+
+    /// Leave the edited settings in place and retain a completed bench result.
+    pub fn end_live_tool(&mut self) {
+        if self.live_tool != LiveTool::Idle {
+            self.live_tool = LiveTool::Idle;
+            self.volume_ms = 0;
+            if self.bench_elapsed != Some(BENCH_DURATION_MS) {
+                self.clear_bench_elapsed();
+            }
+        }
     }
 
     /// Translate a physical rocker press on the home list into navigation.
@@ -366,10 +443,7 @@ impl Ui {
                     1 => self.auto_advance_off = self.setting_edit != 0,
                     _ => {
                         self.volume_limit_index = self.setting_edit;
-                        let limit = self.volume_limit();
-                        if let Some(browser) = &mut self.music.standalone {
-                            browser.clamp_volume(limit);
-                        }
+                        self.volume = self.volume.min(self.volume_limit());
                     }
                 }
                 self.page = Page::Settings;
@@ -496,20 +570,22 @@ impl Ui {
         }
     }
 
-    /// Apply one input. The first input after a timeout wakes the screen.
-    pub fn input(&mut self, event: Event) {
+    fn wake_for_input(&mut self, event: Event) -> bool {
         if event == Event::Rotate(0) {
-            return;
+            return false;
         }
-
         self.idle_ms = 0;
         if let Some(browser) = &mut self.music.standalone
             && (self.asleep || !browser.now_playing)
         {
             browser.scroll_ms = 0;
         }
-        if self.asleep {
-            self.asleep = false;
+        !core::mem::take(&mut self.asleep)
+    }
+
+    /// Apply one input. The first input after a timeout wakes the screen.
+    pub fn input(&mut self, event: Event) {
+        if !self.wake_for_input(event) {
             return;
         }
 
@@ -638,7 +714,7 @@ impl Ui {
     /// Report zero when output starts and 30,000 ms when it finishes naturally.
     pub fn set_bench_elapsed(&mut self, elapsed_ms: u32) {
         if self.page == Page::Tool(Tool::Bench) {
-            if self.bench_running() || self.bench_elapsed.is_none() {
+            if !self.live_tool_paused() && (self.bench_running() || self.bench_elapsed.is_none()) {
                 self.idle_ms = 0;
                 self.asleep = false;
             }
@@ -652,7 +728,7 @@ impl Ui {
     }
 
     fn bench_running(&self) -> bool {
-        self.bench_elapsed.is_some_and(|ms| ms < BENCH_DURATION_MS)
+        !self.live_tool_paused() && self.bench_elapsed.is_some_and(|ms| ms < BENCH_DURATION_MS)
     }
 
     /// Time until the next visible change, or None when waiting for input.
@@ -668,12 +744,8 @@ impl Ui {
         if self.feedback.is_some() {
             next = next.min(self.feedback_ms);
         }
-        if let Some(browser) = &self.music.standalone
-            && browser.volume_ms != 0
-            && browser.now_playing
-            && self.music_open()
-        {
-            next = next.min(browser.volume_ms);
+        if self.volume_ms != 0 && (self.live_tool != LiveTool::Idle || self.music_now_playing()) {
+            next = next.min(self.volume_ms);
         }
         (next != u32::MAX).then_some(next)
     }
@@ -687,8 +759,8 @@ impl Ui {
         }
 
         let scroll = !self.asleep && (self.music_now_playing() || self.music_list_visible());
+        self.volume_ms = self.volume_ms.saturating_sub(elapsed_ms);
         if let Some(browser) = &mut self.music.standalone {
-            browser.volume_ms = browser.volume_ms.saturating_sub(elapsed_ms);
             if scroll {
                 browser.scroll_ms = browser.scroll_ms.wrapping_add(elapsed_ms);
             }

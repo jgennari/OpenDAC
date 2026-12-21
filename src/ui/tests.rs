@@ -1617,3 +1617,179 @@ fn headphone_session_starts_quiet_and_preserves_zero() {
     ui.quiet_music_start();
     assert_eq!(ui.music_volume(), 0);
 }
+
+#[test]
+fn live_tool_focuses_each_editor_and_edits_without_play_requests() {
+    use Signal::*;
+    for (position, tool, start, rotated) in [
+        (1, Tool::Tone, Sine(440), Sine(441)),
+        (2, Tool::Notes, Sine(440), Sine(466)),
+        (3, Tool::Waveform, Square(440), Triangle(440)),
+        (4, Tool::Noise, White, Pink),
+        (5, Tool::Sweep, Linear, Log),
+        (6, Tool::Stereo, Left, Right),
+        (7, Tool::Bench, BenchTest, BenchTest),
+    ] {
+        let mut ui = Ui::nano();
+        focus_tool(&mut ui, position);
+        assert_eq!(ui.nano_input(Play), Some(start));
+        ui.begin_live_tool();
+        assert_eq!(ui.page, Page::Tool(tool));
+        assert_eq!(ui.live_tool_input(Play), Some(start));
+        assert!(ui.live_tool_paused());
+        assert_eq!(ui.live_tool_input(Rotate(1)), Some(rotated));
+        assert!(ui.live_tool_paused());
+        assert_eq!(ui.live_tool_input(Play), Some(rotated));
+        assert!(!ui.live_tool_paused());
+        assert_eq!(ui.take_play(), None);
+        assert_eq!(ui.live_tool_input(Back), None);
+        ui.end_live_tool();
+        assert_eq!(ui.page, Page::Tool(tool));
+        assert_eq!(ui.nano_input(Play), Some(rotated));
+    }
+}
+
+#[test]
+fn live_notes_from_tools_opens_the_note_requested_from_the_tuned_sine() {
+    let mut ui = Ui::nano();
+    focus_tool(&mut ui, 1);
+    ui.nano_input(Select);
+    ui.nano_input(Rotate(70));
+    ui.nano_input(Back);
+    ui.nano_input(Rotate(1));
+    assert_eq!(ui.hz(), 510);
+    assert_eq!(ui.nano_input(Play), Some(Signal::Sine(523)));
+
+    ui.begin_live_tool();
+    assert_eq!(ui.page, Page::Tool(Tool::Notes));
+    assert_eq!(NOTES[ui.note_index], 523);
+    assert_eq!(ui.live_tool_input(Play), Some(Signal::Sine(523)));
+    assert_eq!(ui.live_tool_input(Select), Some(Signal::Sine(523)));
+    assert_eq!(ui.hz(), 523);
+}
+
+#[test]
+fn nano_stereo_card_and_editor_show_frequency_without_a_duration() {
+    let mut ui = Ui::nano();
+    focus_tool(&mut ui, 6);
+
+    let mut expected = Framebuffer::default();
+    expected.text(99, 0, b"1K Hz", 1, true);
+    let mut frame = Framebuffer::default();
+    for event in [Rotate(0), Select] {
+        ui.nano_input(event);
+        ui.render(&mut frame);
+        for y in 0..8 {
+            for x in 90..128 {
+                assert_eq!(frame.pixel(x, y), expected.pixel(x, y), "({x}, {y})");
+            }
+        }
+    }
+}
+
+#[test]
+fn live_waveform_switches_shape_fine_and_coarse_tuning() {
+    use Signal::*;
+    let mut ui = Ui::nano();
+    focus_tool(&mut ui, 3);
+    assert_eq!(ui.nano_input(Play), Some(Square(440)));
+    ui.begin_live_tool();
+    assert_eq!(ui.live_tool_input(Select), Some(Square(440)));
+    assert_eq!(ui.live_tool_input(Rotate(1)), Some(Square(441)));
+    assert_eq!(ui.live_tool_input(Select), Some(Square(441)));
+    assert_eq!(ui.live_tool_input(Rotate(1)), Some(Square(541)));
+    assert_eq!(ui.live_tool_input(Rotate(i32::MAX)), Some(Square(MAX_HZ)));
+    assert_eq!(ui.live_tool_input(Rotate(i32::MIN)), Some(Square(MIN_HZ)));
+    assert_eq!(ui.live_tool_input(Select), Some(Square(MIN_HZ)));
+    assert_eq!(ui.live_tool_input(Rotate(1)), Some(Triangle(MIN_HZ)));
+}
+
+#[test]
+fn live_tool_volume_feedback_expires_and_waking_consumes_input() {
+    let mut ui = Ui::nano();
+    ui.enable_music();
+    ui.timeout_index = 1;
+    ui.volume_limit_index = 0;
+    ui.volume = 24;
+    focus_tool(&mut ui, 1);
+    assert_eq!(ui.nano_input(Play), Some(Signal::Sine(440)));
+    ui.begin_live_tool();
+    assert_eq!(ui.live_tool_input(Next), Some(Signal::Sine(440)));
+    assert_eq!(ui.live_tool_input(Next), Some(Signal::Sine(440)));
+    assert_eq!(ui.music_volume(), 25);
+
+    let mut frame = Framebuffer::default();
+    let mut footer = Framebuffer::default();
+    footer.text(2, 25, b"VOL 25%", 1, true);
+    footer.text(85, 25, b"PLAYING", 1, true);
+    ui.render(&mut frame);
+    for y in 25..32 {
+        for x in 0..128 {
+            assert_eq!(frame.pixel(x, y), footer.pixel(x, y), "({x}, {y})");
+        }
+    }
+
+    assert_eq!(ui.next_change_ms(), Some(VOLUME_FEEDBACK_MS));
+    ui.tick(VOLUME_FEEDBACK_MS);
+    ui.render(&mut frame);
+    assert!((25..32).any(|y| (0..44).any(|x| frame.pixel(x, y) != footer.pixel(x, y))));
+
+    ui.tick(15_000);
+    ui.render(&mut frame);
+    assert_eq!(frame, Framebuffer::default());
+    assert_eq!(ui.live_tool_input(Play), Some(Signal::Sine(440)));
+    assert!(!ui.asleep());
+    assert!(!ui.live_tool_paused());
+    assert_eq!(ui.live_tool_input(Play), Some(Signal::Sine(440)));
+    assert!(ui.live_tool_paused());
+
+    let mut expected = Framebuffer::default();
+    expected.text(91, 25, b"PAUSED", 1, true);
+    ui.render(&mut frame);
+    for y in 25..32 {
+        for x in 90..128 {
+            assert_eq!(frame.pixel(x, y), expected.pixel(x, y));
+        }
+    }
+    assert_eq!(ui.live_tool_input(Previous), Some(Signal::Sine(440)));
+    assert_eq!(ui.music_volume(), 24);
+}
+
+#[test]
+fn live_bench_progress_uses_playback_time_and_retains_natural_completion() {
+    let mut ui = Ui::nano();
+    ui.timeout_index = 1;
+    focus_tool(&mut ui, 7);
+    assert_eq!(ui.nano_input(Play), Some(Signal::BenchTest));
+    ui.begin_live_tool();
+    assert_eq!(ui.bench_elapsed, Some(0));
+    ui.set_bench_elapsed(750);
+    ui.tick(15_000);
+    assert!(!ui.asleep());
+
+    let mut frame = Framebuffer::default();
+    ui.render(&mut frame);
+    assert!(frame.pixel(3, 28));
+    ui.live_tool_input(Play);
+    ui.tick(15_000);
+    ui.set_bench_elapsed(750);
+    assert!(ui.asleep());
+    assert_eq!(ui.bench_elapsed, Some(750));
+    ui.live_tool_input(Play);
+    assert!(ui.live_tool_paused());
+    ui.live_tool_input(Play);
+    assert!(!ui.live_tool_paused());
+
+    ui.set_bench_elapsed(BENCH_DURATION_MS);
+    ui.end_live_tool();
+    assert_eq!(ui.bench_elapsed, Some(BENCH_DURATION_MS));
+    ui.render(&mut frame);
+    assert!(frame.pixel(61, 28));
+
+    assert_eq!(ui.nano_input(Play), Some(Signal::BenchTest));
+    ui.begin_live_tool();
+    assert_eq!(ui.bench_elapsed, Some(0));
+    ui.set_bench_elapsed(1000);
+    ui.end_live_tool();
+    assert_eq!(ui.bench_elapsed, None);
+}

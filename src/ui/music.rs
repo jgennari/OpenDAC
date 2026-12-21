@@ -129,7 +129,11 @@ impl Ui {
             return;
         }
         if self.music.standalone.is_some() {
-            if self.music.standalone_input(event, self.volume_limit()) {
+            if let Rotate(detents) = event
+                && self.music_now_playing()
+            {
+                self.adjust_volume(detents);
+            } else if self.music.standalone_input(event) {
                 self.page = Page::Home;
             }
             return;
@@ -222,8 +226,6 @@ pub enum LibraryCommand {
     Restore(u32, usize),
 }
 
-const VOLUME_FEEDBACK_MS: u32 = 1_200;
-
 /// Format identified by the playback backend.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MusicFormat {
@@ -250,11 +252,9 @@ pub(super) struct Browser {
     pub card: Directory,
     queue: Option<Queue>,
     pub now_playing: bool,
-    pub volume_ms: u32,
     pub scroll_ms: u32,
     pub progress: Option<(u32, u32)>,
     pub format: Option<MusicFormat>,
-    volume: u8,
     list: u32,
     active_index: Option<usize>,
     start_from_browser: bool,
@@ -270,11 +270,9 @@ impl Default for Browser {
             card: Directory::Missing,
             queue: None,
             now_playing: false,
-            volume_ms: 0,
             scroll_ms: 0,
             progress: None,
             format: None,
-            volume: 15,
             list: 0,
             active_index: None,
             start_from_browser: false,
@@ -293,6 +291,7 @@ impl Ui {
                 standalone: Some(Browser::default()),
                 ..Music::default()
             };
+            self.quiet_music_start();
         }
     }
 
@@ -328,7 +327,9 @@ impl Ui {
             browser.now_playing = false;
             browser.active_index = None;
             browser.start_from_browser = false;
-            browser.volume_ms = 0;
+            if self.live_tool == super::LiveTool::Idle {
+                self.volume_ms = 0;
+            }
             browser.progress = None;
             browser.pending = None;
         }
@@ -415,14 +416,21 @@ impl Ui {
 
     /// Selected music volume in percent, bounded by the current volume limit.
     pub fn music_volume(&self) -> u8 {
-        self.music.standalone.as_ref().map_or(100, |b| b.volume)
+        self.volume
     }
 
     /// Return to the quiet startup level when beginning a headphone session.
     pub fn quiet_music_start(&mut self) {
-        if let Some(browser) = &mut self.music.standalone {
-            browser.clamp_volume(15);
+        if self.music.standalone.is_some() {
+            self.volume = self.volume.min(15);
         }
+    }
+
+    pub(super) fn adjust_volume(&mut self, detents: i32) {
+        let volume = (i32::from(self.volume).saturating_add(detents))
+            .clamp(0, i32::from(self.volume_limit()));
+        self.volume = volume as u8;
+        self.volume_ms = super::VOLUME_FEEDBACK_MS;
     }
 
     /// Publish the format of the current track once playback is prepared.
@@ -534,19 +542,9 @@ impl Browser {
         }
     }
 
-    pub(super) fn clamp_volume(&mut self, limit: u8) {
-        self.volume = self.volume.min(limit);
-    }
-
-    fn now_input(&mut self, music: &mut Music, event: Event, limit: u8) {
+    fn now_input(&mut self, music: &mut Music, event: Event) {
         let queue = self.queue.unwrap();
         match event {
-            Event::Rotate(detents) => {
-                let volume =
-                    (i32::from(self.volume).saturating_add(detents)).clamp(0, i32::from(limit));
-                self.volume = volume as u8;
-                self.volume_ms = VOLUME_FEEDBACK_MS;
-            }
             Event::Select => self.now_playing = false,
             Event::Back => self.stop(music),
             Event::Play => match music.now {
@@ -577,7 +575,7 @@ impl Browser {
                     self.step(music, index);
                 }
             }
-            Event::Export => (),
+            Event::Rotate(_) | Event::Export => (),
         }
     }
 
@@ -644,11 +642,11 @@ impl Browser {
 }
 
 impl Music {
-    fn standalone_input(&mut self, event: Event, limit: u8) -> bool {
+    fn standalone_input(&mut self, event: Event) -> bool {
         let mut browser = self.standalone.take().unwrap();
         let mut home = false;
         if browser.now_playing {
-            browser.now_input(self, event, limit);
+            browser.now_input(self, event);
         } else if event == Event::Play && browser.queue.is_some() {
             browser.now_playing = true;
         } else if browser.root {
