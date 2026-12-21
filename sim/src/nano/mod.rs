@@ -1,11 +1,11 @@
 //! Execute the Nano's Thumb image against an isolated model of the board.
 #![forbid(unsafe_code)]
 use echolab::ui::Event;
+use opendac_thumb::{Bus, Cpu};
 
 mod audio;
 mod bus;
 mod codec;
-mod cpu;
 mod dma;
 mod image;
 mod sd;
@@ -13,39 +13,6 @@ mod usb;
 
 pub use audio::HostAudio;
 pub use codec::CodecEvent;
-
-trait Bus {
-    fn cal_data(&mut self) -> Option<&mut [u8]> {
-        None
-    }
-
-    fn fetch16(&mut self, address: u32) -> Result<u16, String> {
-        self.read(address, 2).map(|v| v as u16)
-    }
-
-    fn read(&mut self, address: u32, size: u32) -> Result<u32, String>;
-    fn write(&mut self, address: u32, size: u32, value: u32) -> Result<(), String>;
-
-    /// Register a load-exclusive reservation with the shared monitor.
-    fn exclusive_load(&mut self, _address: u32, _size: u32) {}
-    /// Consume a store-exclusive reservation if it is still valid.
-    fn exclusive_store(&mut self, _address: u32, _size: u32) -> bool {
-        true
-    }
-
-    /// Highest pending and enabled NVIC exception, without consuming it.
-    fn pending_exception(&mut self) -> Option<(u32, u8)> {
-        None
-    }
-
-    fn exception_priority(&self, _exception: u32) -> u8 {
-        0
-    }
-
-    fn exception_enter(&mut self, _exception: u32) {}
-
-    fn exception_return(&mut self, _previous: u32, _next: u32) {}
-}
 
 /// Check a local firmware file before adding it to a version picker.
 pub fn validate(data: &[u8]) -> Result<(), String> {
@@ -58,8 +25,8 @@ pub fn validate_sd(files: Vec<(String, Vec<u8>)>) -> Result<(), String> {
 }
 
 pub struct Nano {
-    cpu: cpu::Cpu,
-    cal: Option<cpu::Cpu>,
+    cpu: Cpu,
+    cal: Option<Cpu>,
     cal_halted: bool,
     cal_fault_vector: u32,
     cal_ticks: u32,
@@ -79,7 +46,7 @@ impl Nano {
                 .ok_or("Missing Nano vector")
         };
         Ok(Self {
-            cpu: cpu::Cpu::new(vector()?, vector()?),
+            cpu: Cpu::new(vector()?, vector()?),
             cal: None,
             cal_halted: false,
             cal_fault_vector: 0,
@@ -148,7 +115,7 @@ impl Nano {
         }
         self.cal_fault_vector = fault & !1;
         self.cal_ticks = 0;
-        self.cal = Some(cpu::Cpu::new(sp, reset));
+        self.cal = Some(Cpu::new(sp, reset));
         Ok(())
     }
 

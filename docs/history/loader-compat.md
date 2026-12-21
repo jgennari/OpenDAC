@@ -6,9 +6,10 @@
 
 ## Reproduce
 
-**Historical reproduction, removed in v0.3.0.** The Python loader replay and the Hello fixture were retired with the other Python bench tools. The measurements below are retained as evidence. The current Rust tooling checks slot structure and memory with `echolab-xtask nano` and `echolab-xtask verify-memory`; a native Loader replay is not yet available in `echolab-xtask` and remains a documented follow-up in [native-player-build.md](../firmware/native-player-build.md).
-
-The optional loader test looks for `target/ref/NANO_*1.4.0*.img.raw`. It uses synthetic RX, tests a wrong loader digest and the previous destination, and requires a failure return for a damaged signature and for a mismatch in the last mirror byte. Ordinary slot tests run without private fixtures. The replay and tests never fetch binaries.
+Use [`echolab-xtask verify-loader`](../cleanup-loader.md) to replay every saved
+Loader against the installed slot and a linked `menu192-native` ELF. It also
+checks the previous data destination, a damaged signature and a damaged
+mirror. The historical Hello results below use the retired Python harness.
 
 | Local artifact | SHA-256 |
 | --- | --- |

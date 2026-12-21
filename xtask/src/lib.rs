@@ -8,6 +8,7 @@ pub mod elf;
 pub mod json;
 pub mod keep_firmware;
 pub mod live_package;
+pub mod loader;
 pub mod manifest;
 pub mod measure_tone;
 pub mod memory;

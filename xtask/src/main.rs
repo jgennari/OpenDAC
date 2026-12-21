@@ -7,6 +7,7 @@ commands:\n\
   nano <pack|unpack|verify|reference> ...\n\
   player <virtual|hardware> ...\n\
   verify-memory <elf> [--profile PROFILE]\n\
+  verify-loader --elf PATH [--data DIR]\n\
   live-package <elf> [--profile menu192-native] [--output-dir PATH]\n\
   package-player <version> [--elf PATH] [--dist PATH]\n\
   verify-player <version> <commit> [--dist PATH] [--output PATH]\n\
@@ -36,6 +37,7 @@ fn main() {
         "player" => echolab_xtask::player::cli(rest),
         "nano" => echolab_xtask::nano::cli(rest),
         "verify-memory" => echolab_xtask::memory::cli(rest),
+        "verify-loader" => echolab_xtask::loader::cli(rest),
         "live-package" => echolab_xtask::live_package::cli(rest),
         "package-player" => echolab_xtask::package_player::cli(rest),
         "verify-player" => echolab_xtask::stage_release::verify_cli(rest),

@@ -63,8 +63,21 @@ impl Cpu {
         self.cycles
     }
 
-    #[cfg(test)]
-    pub(super) fn set_pc(&mut self, pc: u32) {
+    /// Inspect an architectural register without the instruction's PC bias.
+    pub fn register(&self, index: usize) -> u32 {
+        if index == PC {
+            self.pc()
+        } else {
+            self.reg(index, self.pc())
+        }
+    }
+
+    /// Set an architectural register while preserving SP and PC alignment.
+    pub fn write_register(&mut self, index: usize, value: u32) {
+        self.set(index, value);
+    }
+
+    pub fn set_pc(&mut self, pc: u32) {
         self.registers[PC] = pc & !1;
     }
 
