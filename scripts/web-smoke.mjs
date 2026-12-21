@@ -203,6 +203,14 @@ async function checkEmulatorControls(page, canvas) {
         await keyboard.press('Enter');
     }
     assert.ok(await keys.isVisible());
+    const labelsAndHelp = await page.evaluate(() => {
+        const wheel = document.querySelector('#wheel-hint').getBoundingClientRect();
+        const summary = document.querySelector('.toolbar summary').getBoundingClientRect();
+        const help = document.querySelector('.keyboard-help').getBoundingClientRect();
+        return { labelsBottom: Math.max(wheel.bottom, summary.bottom), helpTop: help.top };
+    });
+    assert.ok(labelsAndHelp.helpTop >= labelsAndHelp.labelsBottom,
+        'Expanded keyboard controls should start below both toolbar labels');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth === window.innerWidth),
         'Expanded keyboard controls should fit the viewport');
     await keyboard.click();
