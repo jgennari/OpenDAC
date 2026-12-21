@@ -9,7 +9,7 @@ Use Threave for subagents. Delegate coding to **GPT-6.2-Sol**. The parent agent 
   --cwd "$worktree" --title "$feature" --prompt-file "$task" --detach --json
 ```
 
-Track the returned run ID with `runs wait` and `runs report`. Review the diff and test results before integrating.
+Track the returned run ID with `runs wait` and `runs report`. Review the diff and test results before integrating. When work is completed and committed, archive the subagent using the CLI.
 
 ## Feature tracking
 
