@@ -16,10 +16,11 @@ jobs:
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component llvm-tools-preview --target thumbv7m-none-eabi
           cargo install --locked cargo-llvm-cov --version 0.9.4
-          cargo fetch --locked --target thumbv7m-none-eabi
+          cargo fetch --locked
       - name: Measure host Rust unit suites
         run: |
           set -o pipefail
+          mkdir -p target
           ./scripts/coverage.sh | tee target/coverage-report.txt
           echo '### Rust coverage' >> "$GITHUB_STEP_SUMMARY"
           echo '~~~text' >> "$GITHUB_STEP_SUMMARY"

@@ -15,14 +15,14 @@ export ECHOLAB_REFRESH_SIM=0
 
 The ELF is at `$CARGO_TARGET_DIR/thumbv7m-none-eabi/release/menu`. CI runs the Rust memory verifier and the linked playback, restart and injected-fault replays against that ELF. Local fixture preparation and optional sustained checks use the `flac` and `ffmpeg` command-line tools. [Hardware CI job](../.github/workflows/check.yml)
 
-For local bench packaging, use the Rust `echolab-xtask` packager. No Python environment is required.
+For local bench packaging, use the Rust `echolab-xtask` packager. It reads the installed-reference pointer from the current worktree’s `target/usb/backup-path`.
 
 ```sh
 ./scripts/native-player.sh build
 ./scripts/native-player.sh check
 ```
 
-The recipe saves `opendac-native.elf` and `opendac-native.candidate` under `$CARGO_TARGET_DIR/package-output-irq/`. The local check reuses the saved pair, audits linked RAM and verifies the candidate against its ELF. Keep both reported SHA-256 values for deployment preflight. [Bench deployment](deploy.md)
+The recipe saves `opendac-native.elf` and `opendac-native.candidate` under `$CARGO_TARGET_DIR/package-output-irq/`. The local check reuses the saved pair, audits linked RAM and verifies the candidate against its ELF. Use `./scripts/native-player.sh bench-check` (with `--bench-gain` for that package) to add the pinned Loader and installed-reference replays. To qualify an existing ELF directly or generate a replay receipt for a standard route 2 build, use the [optional offline verifier](deploy.md#optional-offline-hardware-qualification). Keep both reported SHA-256 values for deployment preflight. [Bench deployment](deploy.md)
 
 ## Playback and qualification modes
 

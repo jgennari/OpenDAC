@@ -1,12 +1,25 @@
 # Nano bench deployment and recovery
 
-> **Historical deployment tooling, removed in v0.3.0.** The Python `scripts/deploy.sh` driver used by the commands below was retired with the other Python bench tools; `echolab-xtask` currently packages and verifies images with `live-package`, `nano` and `verify-memory` but has no flashing/deployment replacement yet. The procedures, pins and readback evidence below are retained for bench rollback reference.
+> **Offline qualification in v0.3.0.** Use [the pinned bench verifier](#optional-offline-hardware-qualification) for Loader and hardware replay checks. The `scripts/deploy.sh` commands below document the v0.2.7 installer and its rollback procedures.
 
 The v0.2.7 [codec-output IRQ player](native-player-build.md) defaults to `menu192-native` (192 KiB) for the identified hardware bench. Bench commands use exact saved candidates and linked ELFs. The Virtual Nano `menu152-player` download is for emulator use.
 
 For hardware qualification, preserve the original slot backups, golden Live candidate and ELF, pinned baseline player pair, Loader references, and exact source and destination readbacks. These local inputs live outside the source tree. Before running a pinned transition, verify that the expected device and saved primary agree with the full readback. The deployment suite exercises the checks offline using simulated flash. [Saved recovery evidence](recovery.md) · [Saved monitor verification](diagnostic-deploy.md)
 
 The native hardware deployment path uses the exact candidate and ELF from the dedicated native build. Its checks cover the single RX segment, linked memory layout, each pinned NandBoot2 replay, live identity, startup and playback replay. For a chained change, the stored readbacks must account for each step from the pinned baseline. Retain the rollback files and the original stock secondary. Local fixture replay verifies the handoff up to Reset. Recovery after an early crash or interrupted update still requires independent physical evidence.
+
+## Optional offline hardware qualification
+
+Run the verifier on the exact unstripped `menu192-native` ELF you intend to qualify. It reads the pinned v0.2.7 tooling from the sibling `../EchoLab` repository at commit `df1593618091516e51ef7fc995c5499cdf129357`. Each invocation extracts the needed files to a private temporary checkout under this worktree’s `target/`. Loader fixtures and the installed-reference backup pointer default to `../EchoLab/target` and are read in place. Set `BENCH_TOOLS_SOURCE` and `BENCH_DATA_DIR` for other existing local locations.
+
+```sh
+./scripts/bench-verify.sh loader --elf "$elf"
+./scripts/bench-verify.sh replay --elf "$elf" --receipt "$staging/firmware/opendac-native.replay.json"
+```
+
+The Loader check verifies the pinned installed slot and replays every saved `ref/NANO_*.img.raw` against the stock backup and the supplied ELF up to Reset. The replay command requires the standard route 2 build. It verifies idle output profile, IRQ restart, unmute fault and stuck output before writing a private receipt. Keep the receipt with its matching ELF and local bundle manifest.
+
+The optional verifier needs Python 3.12 or later with `pyelftools==0.32` and `unicorn==2.1.4`. It can use the existing sibling bench venv or an interpreter selected with `PYTHON`. The receipt run also uses `flac`, `ffmpeg` and Rust’s `llvm-tools-preview`. Exit 77 means prerequisites were unavailable. A rejected input or failure in a replay exits with an error. Both checks run offline using saved files and simulated devices.
 
 ## Pinned hardware IRQ preflight
 
@@ -37,7 +50,7 @@ The installer repeats preflight under the deployment lock, checks source Live id
 
 ### Reuse local hardware replays
 
-**Removed in v0.3.0.** The retired Python `scripts/deploy.sh install-native-player --output-irq` accepted `--reuse-hardware-replay` to reuse the output-profile, IRQ restart, unmute and stuck-output replays from a successful local `./scripts/build-dist.sh --verify`, checking a private receipt at `target/dist/firmware/opendac-native.replay.json`. The Rust-only tree has no deployment installer and `./scripts/build-dist.sh --verify` does not emit that receipt, so local hardware replay reuse is not available.
+The historical v0.2.7 installer accepts `--reuse-hardware-replay` for the standard `install-native-player --output-irq` path. It checks the private receipt and successful check entries in the manifest under its own checkout’s `target/dist`, including the exact staged ELF, replay sources and tool identities. On a mismatch it reruns the shared checks. The installer in sibling `main` looks in sibling `main`’s bundle. The [optional verifier](#optional-offline-hardware-qualification) produces the same receipt format for a v0.3.0 ELF in the caller’s staging directory.
 
 ### Native output on boot
 

@@ -1,17 +1,21 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { readFile, realpath, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { basename, extname, resolve, sep } from 'node:path';
+import { cpus, tmpdir } from 'node:os';
+import { basename, extname, join, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { audioFixtures, installCapture, verifyAudio } from './nano-smoke-audio.mjs';
 
 const [build, playwright, executablePath, ...args] = process.argv.slice(2);
 const release = args[0] === '--release' ? args[1] : null;
 const images = release ? [resolve(build, 'firmware/player.bin')] : args;
+const rollback = process.env.NANO_SMOKE_ROLLBACK;
 const timeout = 35_000;
 const mount = '/opendac/';
+const captureModule = '__nano-smoke-capture.js';
 const types = {
     '.css': 'text/css',
     '.html': 'text/html',
@@ -26,6 +30,7 @@ const types = {
 
 async function serveBuild(root) {
     root = await realpath(root);
+    const capture = await readFile(new URL('./nano-smoke-capture.js', import.meta.url));
     const server = createServer(async (request, response) => {
         try {
             const path = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
@@ -34,6 +39,10 @@ async function serveBuild(root) {
                 return;
             }
             const relative = path.slice(mount.length) || 'index.html';
+            if (relative === captureModule) {
+                response.writeHead(200, { 'Content-Type': 'text/javascript' }).end(capture);
+                return;
+            }
             const file = await realpath(resolve(root, './' + relative));
             const metadata = await stat(file);
             if (!file.startsWith(root + sep) || !metadata.isFile()) {
@@ -138,6 +147,31 @@ async function readOled(page, canvas) {
     }, png.toString('base64'));
 }
 
+// Read the rendered software canvas in one browser round trip when timing controls.
+function readCanvasOled(page) {
+    return page.evaluate(() => {
+        const canvas = document.querySelector('#echolab');
+        const { width, height } = canvas;
+        const scale = Math.min(width / 1120, height / 516);
+        const x = Math.floor((width - 1120 * scale) / 2 + 330 * scale);
+        const y = Math.floor((height - 516 * scale) / 2 + 226 * scale);
+        const context = canvas.getContext('2d');
+        const image = context.getImageData(x, y, Math.ceil(256 * scale), Math.ceil(64 * scale));
+        let pixels = '';
+        let lit = 0;
+        for (let row = 0; row < 32; row++) {
+            for (let column = 0; column < 128; column++) {
+                const offset = 4 * (Math.floor((2 * row + 1) * scale) * image.width
+                    + Math.floor((2 * column + 1) * scale));
+                const on = image.data[offset] > 150 && image.data[offset + 1] > 150 && image.data[offset + 2] > 150;
+                pixels += on ? '1' : '0';
+                lit += Number(on);
+            }
+        }
+        return lit >= 16 && lit <= pixels.length - 16 ? pixels : null;
+    });
+}
+
 function describe(pixels) {
     const hash = createHash('sha256').update(pixels).digest('hex').slice(0, 16);
     const lit = pixels.replaceAll('0', '').length;
@@ -152,7 +186,7 @@ function differentOled(before, after) {
     return false;
 }
 
-async function smoke(page, url, errors) {
+async function smoke(page, url, errors, fixtures) {
     const canvas = page.locator('#echolab');
     const input = page.locator('#firmware-files');
     const version = page.locator('#firmware-version');
@@ -162,8 +196,17 @@ async function smoke(page, url, errors) {
     const readStatus = () => nanoStatus.textContent();
     const mode = () => canvas.getAttribute('data-mode');
     const failures = [];
+    const inputSession = await page.context().newCDPSession(page);
+    const select = () => {
+        // Send the trusted pair together so the emulator sees a tap of the wheel.
+        const key = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
+        return Promise.all([
+            inputSession.send('Input.dispatchKeyEvent', { ...key, type: 'rawKeyDown' }),
+            inputSession.send('Input.dispatchKeyEvent', { ...key, type: 'keyUp' }),
+        ]);
+    };
 
-    async function waitFor(label, check, { allowFirmwareError = false } = {}) {
+    async function waitFor(label, check, { allowFirmwareError = false, interval = 100 } = {}) {
         const deadline = Date.now() + timeout;
         while (Date.now() < deadline) {
             assert.deepEqual(errors, []);
@@ -173,16 +216,15 @@ async function smoke(page, url, errors) {
             }
             const result = await check();
             if (result) return result;
-            await delay(100);
+            await delay(interval);
         }
         throw new Error(`Timed out waiting for ${label}. Mode: ${await mode()}; firmware: ${await readStatus()}; import error: ${await firmwareError.textContent()}`);
     }
 
     async function stableOled(label, matches = () => true, options) {
-        await canvas.scrollIntoViewIfNeeded();
         let previous;
         return waitFor(label, async () => {
-            const pixels = await readOled(page, canvas);
+            const pixels = await readCanvasOled(page);
             const stable = pixels && pixels === previous && matches(pixels);
             previous = pixels;
             return stable && pixels;
@@ -210,7 +252,7 @@ async function smoke(page, url, errors) {
         await waitFor('idle emulator', async () => await mode() === 'idle');
     }
 
-    await panel.locator('summary').click();
+    await panel.locator('summary').click({ force: true });
     await waitFor('firmware import enabled', async () => {
         assert.equal(await firmwareError.textContent(), '', 'Firmware imports must be available');
         return page.locator('#firmware-import').isEnabled();
@@ -230,6 +272,7 @@ async function smoke(page, url, errors) {
     }
 
     const traces = new Set();
+    let primaryHome;
     for (const [index, image] of images.entries()) {
         if (!release) {
             await version.selectOption(String(index));
@@ -242,12 +285,21 @@ async function smoke(page, url, errors) {
             failures.push(`Expected active firmware index ${index}, received ${activeIndex}`);
         }
         const home = await stableOled(`firmware ${index} home OLED`);
+        await canvas.scrollIntoViewIfNeeded();
+        assert.ok(await readOled(page, canvas), 'The OLED must also be visible in the composited page');
+        if (index === 0) {
+            primaryHome = home;
+            const read = () => readCanvasOled(page);
+            failures.push(...await verifyAudio(page, fixtures, {
+                home, waitFor, stableOled, readOled: read, select,
+            }));
+            await stableOled('Home after clearing virtual SD', (frame) => frame === home);
+        }
         await canvas.focus();
         await page.keyboard.press('ArrowDown');
         const rotated = await stableOled(`firmware ${index} wheel navigation`,
             (frame) => differentOled(home, frame));
-        // Queue both browser events together. A long wheel press means Back.
-        await Promise.all([page.keyboard.down('Enter'), page.keyboard.up('Enter')]);
+        await select();
         const selected = await stableOled(`firmware ${index} menu selection`,
             (frame) => differentOled(home, frame) && differentOled(rotated, frame));
         await page.keyboard.press('Escape');
@@ -268,6 +320,28 @@ async function smoke(page, url, errors) {
     if (images.length > 1) {
         assert.ok(traces.size >= 2, 'Expected distinct OLED output between the firmware builds');
         console.log(`PASS: Switching firmware produced ${traces.size} distinct OLED traces`);
+    }
+    if (rollback || images.length > 1) {
+        const index = rollback ? images.length : images.length - 1;
+        if (rollback) {
+            const previous = await readFile(rollback);
+            assert.ok(!previous.equals(await readFile(images[0])), 'Rollback image duplicates the current firmware file');
+            await input.setInputFiles(resolve(rollback));
+            await waitFor('prior release imported', async () => await version.locator(`option[value="${index}"]`).count() > 0);
+            assert.equal(await firmwareError.textContent(), '');
+            await version.selectOption(String(index));
+            await run.click();
+            await waitFor('prior release active', async () => await canvas.getAttribute('data-nano-index') === String(index));
+            const priorHome = await stableOled('prior release Home');
+            await canvas.focus();
+            await page.keyboard.press('ArrowDown');
+            await stableOled('prior release remains interactive', (frame) => differentOled(priorHome, frame));
+        }
+        await version.selectOption('0');
+        await run.click();
+        await waitFor('current firmware active after rollback', async () => await canvas.getAttribute('data-nano-index') === '0');
+        await stableOled('current Home after rollback', (frame) => frame === primaryHome);
+        console.log('PASS: Booted prior firmware and restored the current firmware');
     }
 
     const beforeInvalid = await stableOled('OLED before invalid import');
@@ -299,7 +373,7 @@ async function smoke(page, url, errors) {
     }
 
     assert.deepEqual(errors, []);
-    assert.deepEqual(failures, [], 'Firmware control failures');
+    return failures;
 }
 
 async function newSmokePage(browser, url, errors, expectedMissing) {
@@ -336,7 +410,7 @@ async function smokeUnavailableRelease(browser, url, errors, missing) {
         await page.waitForFunction(() => document.querySelector('#firmware-release-error').textContent.trim());
         assert.ok(await releaseError.isVisible(), 'Release error must be visible with controls collapsed');
         assert.equal(await page.locator('#firmware-panel').evaluate((details) => details.open), false);
-        await page.locator('#firmware-panel summary').click();
+        await page.locator('#firmware-panel summary').click({ force: true });
         const error = await releaseError.textContent();
         assert.ok(requested, `Browser never requested the ${description}`);
         assert.match(error, missing ? /player\.bin.*HTTP 404/i : /SHA-256 mismatch/i);
@@ -364,8 +438,11 @@ async function smokeUnavailableRelease(browser, url, errors, missing) {
 
 let server;
 let browser;
+let fixtureDirectory;
 const errors = [];
 try {
+    fixtureDirectory = await mkdtemp(join(tmpdir(), 'opendac-nano-smoke-'));
+    const fixtures = audioFixtures(fixtureDirectory);
     const { chromium } = await import(pathToFileURL(resolve(playwright)));
     server = await serveBuild(build);
     browser = await chromium.launch({
@@ -375,14 +452,26 @@ try {
     });
     const url = `http://127.0.0.1:${server.address().port}${mount}`;
     const page = await newSmokePage(browser, url, errors);
-    console.log(`Nano smoke: serving ${resolve(build)} at ${url}`);
-    await smoke(page, url, errors);
-    console.log('PASS: No browser, console or build asset errors');
+    await installCapture(page, new URL(captureModule, url).href);
+    console.log(`Nano smoke: serving ${resolve(build)} at ${url} in Chromium ${browser.version()} on ${process.platform}/${process.arch} (${cpus()[0]?.model ?? 'unknown CPU'})`);
+    const failures = await smoke(page, url, errors, fixtures).catch((error) => {
+        console.error(error.stack ?? error);
+        return [error.message];
+    });
     if (release) {
         await page.context().close();
-        await smokeUnavailableRelease(browser, url, errors, true);
-        await smokeUnavailableRelease(browser, url, errors, false);
+        for (const missing of [true, false]) {
+            try {
+                await smokeUnavailableRelease(browser, url, errors, missing);
+            } catch (error) {
+                console.error(error.stack ?? error);
+                failures.push(error.message);
+            }
+        }
     }
+    assert.deepEqual(errors, []);
+    console.log('PASS: No browser, console or build asset errors');
+    assert.deepEqual(failures, [], 'Nano smoke failures');
 } catch (error) {
     console.error(`Nano smoke failed: ${error.stack ?? error}`);
     for (const entry of errors) console.error(entry);
@@ -392,5 +481,6 @@ try {
         await browser?.close();
     } finally {
         server?.close();
+        if (fixtureDirectory) await rm(fixtureDirectory, { recursive: true, force: true });
     }
 }

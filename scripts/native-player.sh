@@ -1,11 +1,14 @@
 #!/bin/sh
 # Build the hardware player for local bench packaging and checks.
 set -eu
-usage="Usage: $0 ci | [build|check] [--engine-output-irq|--bench-gain]
+usage="Usage: $0 ci | [build|check|bench-check] [--engine-output-irq|--bench-gain]
   Default and --engine-output-irq: standard hardware player, fixed to route 2.
-  --bench-gain: private bench player with the legacy routes and gain curve."
+  --bench-gain: private bench player with the legacy routes and gain curve.
+  bench-check: check the saved pair and run the optional pinned Loader replay."
 case "$#:${1:-}:${2:-}" in
-    0::|1:ci:|1:build:|1:check:|2:build:--engine-output-irq|2:check:--engine-output-irq|2:build:--bench-gain|2:check:--bench-gain) ;;
+    0::|1:ci:|1:build:|1:check:|1:bench-check:|\
+    2:build:--engine-output-irq|2:check:--engine-output-irq|2:bench-check:--engine-output-irq|\
+    2:build:--bench-gain|2:check:--bench-gain|2:bench-check:--bench-gain) ;;
     1:-h:|1:--help:) echo "$usage"; exit 0 ;;
     *) echo "$usage" >&2; exit 2 ;;
 esac
@@ -43,7 +46,7 @@ fi
 profile=menu192-native
 package_elf="$output/opendac-native.elf"
 candidate="$output/opendac-native.candidate"
-if [ "$action" = check ] && [ "$features" = audio-engine-output-irq ] &&
+if [ "$action" != build ] && [ "$features" = audio-engine-output-irq ] &&
     [ ! -e "$package_elf" ] && [ ! -e "$candidate" ]; then
     package_elf="$output/$profile.elf"
     candidate="$output/$profile.candidate"
@@ -56,9 +59,10 @@ if [ "$action" = build ]; then
 fi
 
 xtask verify-memory "$elf" --profile "$profile"
-# TODO: replay the pinned NandBoot2 Loader fixtures and installed-reference
-# check natively in Rust once the simulator exposes that replay path.
 if [ "$action" = build ]; then
     xtask live-package "$elf" --profile "$profile" --output-dir "$output"
 fi
 xtask nano verify "$candidate" "$package_elf" --profile "$profile"
+if [ "$action" = bench-check ]; then
+    exec ./scripts/bench-verify.sh loader --elf "$package_elf"
+fi

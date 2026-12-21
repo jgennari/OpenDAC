@@ -88,11 +88,14 @@ fi
 
 mkdir -p "$root/target"
 lock_dir="$root/target/.build-dist.lock"
-if mkdir "$lock_dir" 2>/dev/null; then
-    echo "$$" > "$lock_dir/pid"
-else
-    if [ -f "$lock_dir/pid" ] && kill -0 "$(cat "$lock_dir/pid")" 2>/dev/null; then
-        echo "build-dist: another build-dist is running (PID $(cat "$lock_dir/pid"))" >&2
+if ! mkdir "$lock_dir" 2>/dev/null; then
+    if [ ! -s "$lock_dir/pid" ]; then
+        echo "build-dist: build lock has no owner PID: $lock_dir" >&2
+        exit 1
+    fi
+    lock_pid=$(cat "$lock_dir/pid")
+    if kill -0 "$lock_pid" 2>/dev/null; then
+        echo "build-dist: another build-dist is running (PID $lock_pid)" >&2
         exit 1
     fi
     rm -rf "$lock_dir"
@@ -100,27 +103,32 @@ else
         echo "build-dist: could not acquire build lock" >&2
         exit 1
     fi
-    echo "$$" > "$lock_dir/pid"
 fi
 
-meta_dir=$(mktemp -d "$root/target/.dist-meta.XXXXXX")
-staging=$(mktemp -d "$root/target/.dist-staging.XXXXXX")
-old_dist="$root/target/.dist-old.$$"
-steps_file="$meta_dir/steps.tsv"
-checks_file="$meta_dir/checks.tsv"
-: > "$steps_file"
-: > "$checks_file"
-hardware_candidate=no
-
+job_pids=()
 cleanup() {
     local code=$?
-    trap - EXIT INT TERM
-    if [ -n "${staging:-}" ] && [ -d "$staging" ]; then
-        rm -rf "$staging"
+    trap - EXIT
+    trap '' HUP INT TERM
+    set +e
+
+    # Include any worker launched just before an interrupt reached start_job.
+    local pid signaled=0
+    local -a remaining
+    remaining=("${job_pids[@]+"${job_pids[@]}"}" $(jobs -pr))
+    for pid in "${remaining[@]+"${remaining[@]}"}"; do
+        if kill -TERM -- "-$pid" 2>/dev/null; then
+            signaled=1
+        fi
+    done
+    if [ "$signaled" -eq 1 ]; then
+        sleep 1
     fi
-    if [ -n "${meta_dir:-}" ] && [ -d "$meta_dir" ]; then
-        rm -rf "$meta_dir"
-    fi
+    for pid in "${remaining[@]+"${remaining[@]}"}"; do
+        kill -KILL -- "-$pid" 2>/dev/null
+        wait "$pid" 2>/dev/null
+    done
+
     if [ -n "${old_dist:-}" ] && [ -e "$old_dist" ]; then
         if [ ! -e "$root/target/dist" ]; then
             mv "$old_dist" "$root/target/dist"
@@ -128,46 +136,103 @@ cleanup() {
             rm -rf "$old_dist"
         fi
     fi
-    if [ -n "${lock_dir:-}" ] && [ -d "$lock_dir" ]; then
-        rm -rf "$lock_dir"
+    if [ -n "${staging:-}" ]; then
+        rm -rf "$staging"
     fi
+    if [ -n "${meta_dir:-}" ]; then
+        rm -rf "$meta_dir"
+    fi
+    rm -rf "$lock_dir"
     exit "$code"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+printf '%s\n' "$$" > "$lock_dir/pid"
+meta_dir=$(mktemp -d "$root/target/.dist-meta.XXXXXX")
+staging=$(mktemp -d "$root/target/.dist-staging.XXXXXX")
+old_dist="$root/target/.dist-old.$$"
+steps_file="$meta_dir/steps.tsv"
+checks_file="$meta_dir/checks.tsv"
+: > "$steps_file"
+: > "$checks_file"
+player_elf="$root/target/live-player-verify/thumbv7m-none-eabi/release/menu"
+hardware_elf="$staging/firmware/opendac-native.elf"
+candidate="$staging/firmware/opendac-native.candidate"
+
+# Give each worker a process group so cleanup can stop Cargo and browser children.
+# The worker's commands inherit its group. The parent keeps its foreground
+# commands in the caller's group so terminal interrupts reach the parent.
+start_job() {
+    set -m
+    (
+        set +m
+        trap - EXIT HUP INT TERM
+        "$@"
+    ) &
+    job_pids+=("$!")
+    set +m
+}
+
+join_jobs() {
+    local index pid status
+    while [ -n "${job_pids[*]-}" ]; do
+        for index in "${!job_pids[@]}"; do
+            pid=${job_pids[$index]}
+            if kill -0 "$pid" 2>/dev/null; then
+                continue
+            fi
+            status=0
+            wait "$pid" || status=$?
+            if [ "$status" -ne 0 ]; then
+                return "$status"
+            fi
+            unset 'job_pids[index]'
+        done
+        if [ -n "${job_pids[*]-}" ]; then
+            sleep 0.2
+        fi
+    done
+}
+
+run_recorded() (
+    record_file=$1
+    check_name=$2
+    heading=$3
+    shift 3
+    started=$SECONDS
+    trap '
+        status=$?
+        if [ "$status" -ne 0 ]; then
+            printf "%s\tfailed\t%s\n" "$check_name" "$((SECONDS - started))" >> "$record_file"
+            printf "==> %s failed (exit %s)\n" "$heading" "$status" >&2
+        fi
+        exit "$status"
+    ' EXIT
+    printf '==> %s\n' "$heading"
+    "$@"
+    printf '%s\tpassed\t%s\n' "$check_name" "$((SECONDS - started))" >> "$record_file"
+)
 
 run_build_step() {
     local name=$1
     shift
-    local started=$SECONDS
-    printf '==> %s\n' "$name"
-    if "$@"; then
-        printf '%s\tpassed\t%s\n' "$name" "$((SECONDS - started))" >> "$steps_file"
-    else
-        local status=$?
-        printf '%s\tfailed\t%s\n' "$name" "$((SECONDS - started))" >> "$steps_file"
-        exit "$status"
-    fi
+    start_job run_recorded "$steps_file" "$name" "$name" "$@"
+    join_jobs
 }
 
-record_skipped_step() {
-    local name=$1
-    local note=$2
+record_skip() {
+    local records=$1 name=$2 note=$3 duration=${4:-0}
     printf '==> %s (skipped: %s)\n' "$name" "$note"
-    printf '%s\tskipped\t0\t%s\n' "$name" "$note" >> "$steps_file"
+    printf '%s\tskipped\t%s\t%s\n' "$name" "$duration" "$note" >> "$records"
 }
 
 run_check() {
     local name=$1
     shift
-    local started=$SECONDS
-    printf '==> verify: %s\n' "$name"
-    if "$@"; then
-        printf '%s\tpassed\t%s\n' "$name" "$((SECONDS - started))" >> "$checks_file"
-    else
-        local status=$?
-        printf '%s\tfailed\t%s\n' "$name" "$((SECONDS - started))" >> "$checks_file"
-        exit "$status"
-    fi
+    run_recorded "$checks_file" "$name" "verify: $name" "$@"
 }
 
 build_web() {
@@ -181,16 +246,25 @@ build_player_elf() {
 }
 
 verify_player() {
-    ECHOLAB_REFRESH_SIM=0 \
-        CARGO_TARGET_DIR="$root/target/live-player-verify" \
-        ./scripts/live-size.sh --player
+    cargo test --offline --locked -p echolab-board --features audio-engine-output-irq \
+        --test flac_decode --test mp3_decode --test usb_personalities
+    cargo test --offline --locked -p echolab-board --lib --features audio-engine-output-irq sd::
+    xtask verify-memory "$player_elf"
+    xtask keep-firmware menu152-player "$player_elf"
+
+    export NANO_RX="$player_elf"
+    cargo test --offline --locked --release -p echolab-sim \
+        --test dual_core --test audible --test nano --test nano_endurance --test lifecycle -- \
+        --ignored
+    cargo test --offline --locked --release -p echolab-sim --lib \
+        nano::dual_tests::linked_core_b_serves_requests_and_publishes_pcm -- --ignored --exact
+    cargo test --offline --locked --release -p echolab-sim --test nano_sustained \
+        sustained_flac -- --ignored --exact --nocapture
 }
 
 package_player() {
     mkdir -p "$staging/archives"
-    xtask package-player "$version" \
-        --elf "$root/target/live-player-verify/thumbv7m-none-eabi/release/menu" \
-        --dist "$staging/archives"
+    xtask package-player "$version" --elf "$player_elf" --dist "$staging/archives"
 }
 
 stage_web() {
@@ -206,7 +280,7 @@ build_hardware_elf() {
     CARGO_TARGET_DIR="$root/target/hardware-player" ./scripts/native-player.sh ci
     mkdir -p "$staging/firmware"
     cp "$root/target/hardware-player/thumbv7m-none-eabi/release/menu" \
-       "$staging/firmware/opendac-native.elf"
+       "$hardware_elf"
 }
 
 have_hardware_candidate_prereqs() {
@@ -224,11 +298,8 @@ have_hardware_candidate_prereqs() {
 }
 
 build_hardware_candidate() {
-    xtask live-package \
-        "$root/target/hardware-player/thumbv7m-none-eabi/release/menu" \
-        --profile menu192-native \
-        --output-dir "$staging/firmware"
-    hardware_candidate=yes
+    xtask live-package "$hardware_elf" --profile menu192-native --output-dir "$staging/firmware"
+    test -s "$candidate"
 }
 
 build_simulator() {
@@ -264,91 +335,154 @@ verify_hardware_clippy() {
 }
 
 verify_hardware_memory() {
-    xtask verify-memory \
-        "$root/target/hardware-player/thumbv7m-none-eabi/release/menu" \
-        --profile menu192-native
-}
-
-# Linked Rust replays use the built hardware ELF directly.
-linked_test() {
-    local test=$1
-    local filter=$2
-    NANO_RX="$root/target/hardware-player/thumbv7m-none-eabi/release/menu" \
-        CARGO_TARGET_DIR="$root/target" \
-        cargo test --offline --locked --release -p echolab-sim --test "$test" "$filter" -- \
-        --ignored --exact
-}
-
-verify_hardware_output() {
-    linked_test audible live_ep0_enumerates_and_ntc1_modes_round_trip
-}
-
-verify_hardware_irq_restart() {
-    linked_test dual_core linked_irq_pause_back_and_same_boot_restart
-}
-
-verify_hardware_irq_unmute() {
-    linked_test audible linked_mode2_unmute_readback_fault_retires_silent
-}
-
-verify_hardware_irq_stuck() {
-    linked_test audible linked_mode2_stuck_dma_quarantines_and_mutes
+    xtask verify-memory "$hardware_elf" --profile menu192-native
 }
 
 verify_hardware_candidate() {
-    xtask nano verify \
-        "$staging/firmware/opendac-native.candidate" \
-        "$root/target/hardware-player/thumbv7m-none-eabi/release/menu" \
-        --profile menu192-native
+    xtask nano verify "$candidate" "$hardware_elf" --profile menu192-native
 }
 
-verify_simulator_clippy() {
-    CARGO_TARGET_DIR="$root/target" cargo clippy --offline --locked -p echolab-sim --all-targets -- -D warnings
+linked_hardware_test() {
+    local test=$1 filter=$2
+    NANO_RX="$hardware_elf" cargo test --offline --locked --release -p echolab-sim \
+        --test "$test" "$filter" -- --ignored --exact
 }
 
-verify_simulator_tests() {
-    CARGO_TARGET_DIR="$root/target" cargo test --offline --locked --release -p echolab-sim
+verify_rust_hardware() {
+    run_check hardware-clippy verify_hardware_clippy
+    run_check hardware-memory verify_hardware_memory
+    if [ -f "$candidate" ]; then
+        run_check hardware-candidate verify_hardware_candidate
+    else
+        record_skip "$checks_file" hardware-candidate "local reference files unavailable"
+    fi
+    run_check hardware-rust-output linked_hardware_test audible live_ep0_enumerates_and_ntc1_modes_round_trip
+    run_check hardware-rust-irq-restart linked_hardware_test dual_core linked_irq_pause_back_and_same_boot_restart
+    run_check hardware-rust-irq-unmute linked_hardware_test audible linked_mode2_unmute_readback_fault_retires_silent
+    run_check hardware-rust-irq-stuck linked_hardware_test audible linked_mode2_stuck_dma_quarantines_and_mutes
 }
 
-verify_web_smoke() {
-    ./scripts/web-smoke.sh "$staging/web"
+run_bench_check() {
+    local name=$1 action=$2 started=$SECONDS status
+    shift 2
+    printf '==> verify: %s\n' "$name"
+    if ./scripts/bench-verify.sh "$action" --elf "$hardware_elf" "$@"; then
+        bench_state=passed
+        printf '%s\tpassed\t%s\n' "$name" "$((SECONDS - started))" >> "$checks_file"
+    else
+        status=$?
+        if [ "$status" -ne 77 ]; then
+            printf '%s\tfailed\t%s\n' "$name" "$((SECONDS - started))" >> "$checks_file"
+            printf '==> verify: %s failed (exit %s)\n' "$name" "$status" >&2
+            return "$status"
+        fi
+        bench_state=skipped
+        record_skip "$checks_file" "$name" "pinned bench prerequisites unavailable (see build log)" \
+            "$((SECONDS - started))"
+    fi
+}
+
+verify_bench() {
+    local name bench_state
+    local receipt="$staging/firmware/opendac-native.replay.json"
+    run_bench_check hardware-bench-loader loader
+    run_bench_check hardware-bench-replay replay --receipt "$receipt"
+    if [ "$bench_state" = passed ] && [ ! -s "$receipt" ]; then
+        echo "build-dist: pinned bench verifier produced no receipt" >&2
+        return 1
+    fi
+
+    # These names are the legacy installer's receipt contract. The aggregate
+    # check records the elapsed time for the four pinned replay scenarios.
+    for name in hardware-output hardware-irq-restart hardware-irq-unmute hardware-irq-stuck; do
+        printf '%s\t%s\t0\tSee hardware-bench-replay\n' "$name" "$bench_state" >> "$checks_file"
+    done
+}
+
+prepare_rollback() {
+    if [ -n "${NANO_SMOKE_ROLLBACK:-}" ]; then
+        if [ ! -s "$NANO_SMOKE_ROLLBACK" ]; then
+            printf 'build-dist: rollback image missing or empty at %s\n' "$NANO_SMOKE_ROLLBACK" >&2
+            return 2
+        fi
+        return 0
+    fi
+
+    local stem=opendac-player-v0.2.5
+    local archive="$meta_dir/$stem.zip"
+    local checksum=8d78d8787feedc9b27289a19f2c57937145f09e7631a5a5478b9a3648d660cb7
+    curl --fail --silent --show-error --location --retry 3 --retry-max-time 120 --max-time 60 \
+        "https://github.com/jgennari/OpenDAC/releases/download/v0.2.5/$stem.zip" --output "$archive"
+    node -e '
+        const { createHash } = require("node:crypto");
+        const { readFileSync } = require("node:fs");
+        const [archive, expected] = process.argv.slice(1);
+        if (createHash("sha256").update(readFileSync(archive)).digest("hex") !== expected) {
+            throw new Error("rollback archive checksum mismatch: " + archive);
+        }
+    ' "$archive" "$checksum"
+    unzip -p "$archive" "$stem.bin" > "$rollback_image"
+    test -s "$rollback_image"
+}
+
+verify_host_and_web() {
+    run_check web-browser ./scripts/web-smoke.sh "$staging/web"
+    run_check web-rollback-fixture prepare_rollback
+    run_check simulator-clippy cargo clippy --offline --locked -p echolab-sim --all-targets -- -D warnings
+    run_check simulator-tests cargo test --offline --locked --release -p echolab-sim
+}
+
+verify_native_realtime() {
+    NANO_RX="$staging/firmware/player.bin" cargo test --offline --locked --release -p echolab-sim \
+        --bin echolab-sim tests::native_running_audio_realtime -- --ignored --exact --nocapture
 }
 
 verify_nano_smoke() {
-    ./scripts/nano-smoke.sh "$staging/web" --release "$version"
+    NANO_SMOKE_ROLLBACK="$rollback_image" ./scripts/nano-smoke.sh "$staging/web" --release "$version"
+}
+
+verify_group() {
+    checks_file="$meta_dir/$1.tsv"
+    shift
+    "$@"
+}
+
+verify_dist() {
+    local group
+    export CARGO_TARGET_DIR="$root/target"
+    start_job verify_group virtual run_check virtual-nano verify_player
+    start_job verify_group hardware verify_rust_hardware
+    start_job verify_group bench verify_bench
+    start_job verify_group host-web verify_host_and_web
+    join_jobs
+    for group in virtual hardware bench host-web; do
+        cat "$meta_dir/$group.tsv" >> "$checks_file"
+    done
+
+    # Keep CPU-intensive replays and the two real-time audio gates apart.
+    start_job run_check simulator-native-realtime verify_native_realtime
+    join_jobs
+    start_job run_check web-firmware verify_nano_smoke
+    join_jobs
 }
 
 build_started=$(date +%s)
+rollback_image=${NANO_SMOKE_ROLLBACK:-"$meta_dir/opendac-player-v0.2.5.bin"}
 
 run_build_step web build_web
 run_build_step player-build build_player_elf
-if [ "$verify" -eq 1 ]; then
-    run_check virtual-nano verify_player
-fi
 run_build_step player-package package_player
 run_build_step web-stage stage_web
 run_build_step hardware-elf build_hardware_elf
 if have_hardware_candidate_prereqs; then
     run_build_step hardware-candidate build_hardware_candidate
 else
-    record_skipped_step hardware-candidate "local reference files unavailable"
+    record_skip "$steps_file" hardware-candidate "local reference files unavailable"
 fi
 run_build_step simulator build_simulator
 
 if [ "$verify" -eq 1 ]; then
-    run_check hardware-clippy verify_hardware_clippy
-    run_check hardware-memory verify_hardware_memory
-    run_check hardware-output verify_hardware_output
-    run_check hardware-irq-restart verify_hardware_irq_restart
-    run_check hardware-irq-unmute verify_hardware_irq_unmute
-    run_check hardware-irq-stuck verify_hardware_irq_stuck
-    if [ "$hardware_candidate" = yes ]; then
-        run_check hardware-candidate verify_hardware_candidate
-    fi
-    run_check simulator-clippy verify_simulator_clippy
-    run_check simulator-tests verify_simulator_tests
-    run_check web-browser verify_web_smoke
-    run_check web-firmware verify_nano_smoke
+    verify_dist
 fi
 
 build_finished=$(date +%s)
@@ -374,9 +508,6 @@ if [ -e "$root/target/dist" ]; then
     mv "$root/target/dist" "$old_dist"
 fi
 if ! mv "$staging" "$root/target/dist"; then
-    if [ -e "$old_dist" ]; then
-        mv "$old_dist" "$root/target/dist"
-    fi
     echo "build-dist: could not publish target/dist" >&2
     exit 1
 fi

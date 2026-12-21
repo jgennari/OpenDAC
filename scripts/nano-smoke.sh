@@ -8,8 +8,9 @@ Usage: scripts/nano-smoke.sh [static-build-directory [menu-image menu-image ...]
 Defaults: target/web and the linked Virtual Nano player ELF.
 Pass saved firmware images explicitly to exercise historical imports.
 Release mode uses the site's staged firmware assets and needs no local ELF builds.
-Requires Node.js and the Playwright cache initialized by scripts/web-smoke.sh.
+Requires Node.js, flac and the Playwright cache initialized by scripts/web-smoke.sh.
 Set WEB_SMOKE_CHROME to use a specific Chrome/Chromium executable.
+Set NANO_SMOKE_ROLLBACK to a prior release image to verify rollback and restoration.
 USAGE
 }
 
@@ -43,6 +44,14 @@ if [ "$1" != --release ]; then
             exit 2
         fi
     done
+fi
+if ! command -v flac >/dev/null; then
+    printf 'Nano smoke: flac is required to generate the compressed playback fixture.\n' >&2
+    exit 2
+fi
+if [ -n "${NANO_SMOKE_ROLLBACK:-}" ] && [ ! -s "$NANO_SMOKE_ROLLBACK" ]; then
+    printf 'Nano smoke: rollback image missing or empty at %s\n' "$NANO_SMOKE_ROLLBACK" >&2
+    exit 2
 fi
 
 version=1.62.1

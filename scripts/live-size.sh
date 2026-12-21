@@ -11,7 +11,12 @@ case "$#:${1:-}" in
 esac
 cd "$(dirname "$0")/.."
 root=$(pwd)
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target/live-player-verify}"
+CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target/live-player-verify}"
+case "$CARGO_TARGET_DIR" in
+    /*) ;;
+    *) CARGO_TARGET_DIR="$root/$CARGO_TARGET_DIR" ;;
+esac
+export CARGO_TARGET_DIR
 xtask() {
     cargo run --offline --locked --quiet --target-dir "$root/target" -p echolab-xtask -- "$@"
 }
@@ -41,9 +46,14 @@ elf="$CARGO_TARGET_DIR/thumbv7m-none-eabi/release/menu"
 xtask verify-memory "$elf"
 xtask keep-firmware menu152-player "$elf"
 
-NANO_RX="$elf" cargo test --offline --locked --release -p echolab-sim \
+export NANO_RX="$elf"
+cargo test --offline --locked --release -p echolab-sim \
     --test dual_core --test audible --test nano --test nano_endurance --test lifecycle -- \
     --ignored
+cargo test --offline --locked --release -p echolab-sim --lib \
+    nano::dual_tests::linked_core_b_serves_requests_and_publishes_pcm -- --ignored --exact
+cargo test --offline --locked --release -p echolab-sim --test nano_sustained \
+    sustained_flac -- --ignored --exact --nocapture
 
 if [ "${ECHOLAB_REFRESH_SIM:-1}" != 0 ]; then
     exec ./scripts/refresh-native-sim.sh

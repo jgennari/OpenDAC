@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -42,9 +42,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_COMMIT: ${{ needs.checks.outputs.commit }}
+          EXPECTED_PLAYER_SHA256: ${{ needs.checks.outputs.player_sha256 }}
         run: |
           set -euo pipefail
           version="$GITHUB_REF_NAME"
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$EXPECTED_PLAYER_SHA256" =~ ^[0-9a-f]{64}$ ]]
           assets=(
             "opendac-simulator-macos-arm64-$version.zip"
             "opendac-simulator-windows-x86_64-$version.zip"
@@ -53,7 +56,7 @@ jobs:
           )
           notes='Try [OpenDAC in your browser](https://opendac.io/) or download the desktop emulator for Apple Silicon, Windows x86-64 or Linux x86-64. Each archive has a matching SHA-256 checksum. The Mac app is ad-hoc signed without Apple notarization. The Windows executable is unsigned.
 
-          **Virtual Nano only.** The player archive contains the raw integrated Cortex-M3 RX image for Virtual Nano. Keep the binary off physical devices. Flashing can leave a device unusable.'
+          **Virtual Nano only.** The player archive contains the dual-core Cortex-M3 IRQ player for Virtual Nano. Import the same player binary on desktop or use the bundled build on OpenDAC.io. Keep the binary off physical devices. Flashing can leave a device unusable.'
           upload=()
           for asset in "${assets[@]}"; do
             read -r recorded_hash recorded_name < "$asset.sha256"
@@ -61,6 +64,12 @@ jobs:
             printf '%s  %s\n' "$recorded_hash" "$asset" | sha256sum -c -
             upload+=("$asset" "$asset.sha256")
           done
+          stem="opendac-player-$version"
+          unzip -p "$stem.zip" latest.json | jq -e \
+            --arg version "$version" --arg commit "$EXPECTED_COMMIT" --arg sha "$EXPECTED_PLAYER_SHA256" \
+            '.version == $version and .commit == $commit and .sha256 == $sha and .size == 155648'
+          player_hash="$(unzip -p "$stem.zip" "$stem.bin" | sha256sum | cut -d ' ' -f1)"
+          [[ "$player_hash" == "$EXPECTED_PLAYER_SHA256" ]]
           remote_commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$version" --jq .sha)"
           if [[ "$remote_commit" != "$EXPECTED_COMMIT" ]]; then
             echo 'The remote tag no longer points to the verified commit.' >&2
@@ -72,7 +81,7 @@ jobs:
   deploy:
     needs: [checks, publish]
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     environment:
       name: opendac-production
       url: https://opendac.io/
@@ -148,6 +157,17 @@ jobs:
         if: steps.order.outputs.deploy == 'true'
         with:
           node-version: '24'
+      - name: Verify the staged release identity
+        if: steps.order.outputs.deploy == 'true'
+        env:
+          EXPECTED_COMMIT: ${{ needs.checks.outputs.commit }}
+          EXPECTED_PLAYER_SHA256: ${{ needs.checks.outputs.player_sha256 }}
+        run: |
+          set -euo pipefail
+          firmware=target/opendac-public/firmware
+          jq -e --arg version "$GITHUB_REF_NAME" --arg commit "$EXPECTED_COMMIT" --arg sha "$EXPECTED_PLAYER_SHA256" \
+            '.version == $version and .commit == $commit and .sha256 == $sha and .size == 155648' "$firmware/latest.json"
+          printf '%s  %s\n' "$EXPECTED_PLAYER_SHA256" "$firmware/player.bin" | sha256sum -c -
       - name: Install Wrangler
         if: steps.order.outputs.deploy == 'true'
         run: npm install --global --no-audit --no-fund wrangler@4.115.0

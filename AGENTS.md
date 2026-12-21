@@ -16,7 +16,8 @@ target/dist/
   firmware/
     player.bin
     opendac-native.elf
-    opendac-native.candidate   # only when private local reference files exist
+    opendac-native.candidate   # when private local reference files exist
+    opendac-native.replay.json # when --verify passes the pinned bench replays
   web/
   archives/
   manifest.json
@@ -32,19 +33,24 @@ Do not hand-copy files into `target/dist/`. Do not treat `target/release/` as ou
 ./scripts/build-dist.sh --verify
 ```
 
-Run `--verify` when changing firmware code, build recipes, linker or memory layout, playback/IRQ paths, or before release or bench use. It adds the Rust Virtual Nano replays, hardware Clippy and memory/output/IRQ checks, simulator clippy and release tests, and browser/nano smoke tests. The default build is fast and records `verification.status = "not-run"`.
+Run `--verify` when changing firmware code, build recipes, linker or memory layout, playback/IRQ paths, or before release or bench use. It runs the Rust Virtual Nano replays, hardware Clippy and memory/output/IRQ checks, simulator Clippy and release tests, web smoke, and optional offline bench checks in parallel groups. After every group finishes, it runs the native callback test on the staged raw player and then the browser firmware smoke, which exercises Web Audio, prior-release rollback and restoration. The default build records `verification.status = "not-run"`.
+
+Set `NANO_SMOKE_ROLLBACK` to a local prior-release RX image to supply the rollback fixture. By default verification fetches the pinned public v0.2.5 archive and checks its SHA-256 before extracting the RX.
+
+Verification automatically runs the pinned Loader and hardware replays when their local prerequisites are available. The manifest records skipped private checks and records Rust hardware results separately from the pinned receipt checks. A verification failure leaves the previous bundle in place. See the [optional bench verifier](docs/deploy.md#optional-offline-hardware-qualification).
 
 `./scripts/check.sh` remains the development host suite. Use targeted `cargo test` commands for narrow changes, and still run `./scripts/build-dist.sh` before handoff whenever built artifacts change. Documentation-only changes do not require rebuilding `target/dist/`.
 
 ## Prerequisites and platform limits
 
 - Rust 1.96.0 with `thumbv7m-none-eabi`, `wasm32-unknown-unknown` and `llvm-tools-preview` (`clang`/`clang++` are needed for the firmware MP3 decoder). `scripts/web.sh` installs the pinned `wasm-bindgen` CLI when needed. Packaging, image validation and memory checks are implemented by the workspace `echolab-xtask` crate; no Python environment is required.
-- `--verify` also needs Node.js and Chrome/Chromium for the web smoke tests, plus `flac` and `ffmpeg` for hardware replays.
+- `--verify` also needs Node.js, Chrome/Chromium and `flac`. Downloading the default rollback fixture uses `curl` and `unzip`.
+- The optional pinned bench checks need a local copy of the pinned v0.2.7 source and Python 3.12 or newer with `pyelftools==0.32` and `unicorn==2.1.4`. The pinned replay also uses `flac` and `ffmpeg`. The verifier discovers local virtual environments and supports `PYTHON`, `BENCH_TOOLS_SOURCE` and `BENCH_DATA_DIR` overrides.
 - A local build produces the host simulator archive and stable host entry only. Windows and Linux simulator archives are produced on their own runners in GitHub Actions.
 
 ## Hardware outputs are private
 
-`firmware/opendac-native.elf` is always built with the CI hardware recipe. `firmware/opendac-native.candidate` is packaged only when the private saved reference inputs (`target/ref/NANO_*.img.raw`, `target/usb/backup-path` and its backup `slot-0.bin`) are present; otherwise the manifest records the step as skipped. Keep both hardware files for bench work only and out of public website/release assets.
+`firmware/opendac-native.elf` is always built with the CI hardware recipe. `firmware/opendac-native.candidate` is packaged only when the private saved reference inputs (`target/ref/NANO_*.img.raw`, `target/usb/backup-path` and its backup `slot-0.bin`) are present; otherwise the manifest records the step as skipped. Keep the hardware ELF, candidate and matching replay receipt for bench work only and out of public website and release assets.
 
 ## References
 
