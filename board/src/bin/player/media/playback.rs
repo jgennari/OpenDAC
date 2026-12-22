@@ -528,6 +528,9 @@ impl Slot {
     }
 
     pub fn native_render(&mut self, ui: &Ui, frame: &mut opendac::ui::Framebuffer, stop: bool) {
+        if self.retaining(ui, frame) {
+            return;
+        }
         let m = self.media.as_mut().unwrap();
         if !ui.music_open() {
             ui.render_during_playback(frame, &mut || {

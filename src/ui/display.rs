@@ -4,6 +4,8 @@ use crate::signal::Signal;
 use crate::signal::{BENCH_DURATION_MS, bench_stage_label};
 
 mod font;
+mod reading;
+pub use reading::ReadFeedback;
 mod study;
 use study::*;
 

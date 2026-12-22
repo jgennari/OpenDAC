@@ -22,6 +22,14 @@ Open Folders for direct SD access or select Files, Artists or Albums. The headin
 
 Turn the wheel one detent or tap Previous or Next to move one entry. The viewport slides as the cursor crosses an edge. The integrated player loads folder pages of eight entries and catalog windows of up to 32 records, subject to the shared label space. Each loaded window can span several display groups. Click to open a group or play a track. Hold the wheel to go Back. [Loading and playback limits](../history/large-card.md#browsing-on-nano) · [Rocker history](../history/top-button-navigation.md)
 
+### Waiting for storage
+
+On the local v0.5.2 player, opening Player or waiting for a listing keeps the last published screen. Once a pending frame reaches the renderer, the divider stays still for 250 ms. A pulse up to 12 pixels wide then moves every 100 ms. After 1.5 seconds the heading reads READING SD. The firmware saves seven pixel rows and leaves the body in the existing framebuffer. Hold feedback takes priority. A synchronous mount can delay input and animation until the next service opportunity.
+
+An unreadable result during the wait shows SD ERROR with a retry or Back hint. A missing card still gets the dedicated insertion prompt. Hold the wheel to go Back. The display changes when the destination has rows or a definitive empty result. The pulse represents activity, not a percentage.
+
+Run `cargo test -p opendac --lib display::reading` for header timing, pixel retention and error recovery. Use the linked player to check a slow card with playback both stopped and active.
+
 ### Duplicate titles
 
 In **Files** and the track lists under **Albums** and **Artists**, identical catalog titles in the same loaded window get a hint at the start of the row. For example, two tracks tagged “Lullaby” can show `TAKE1 LULLABY` and `TAKE2 LULLABY`. If the filename stems coincide, the player uses a folder alias, such as `DIR LIVE LULLABY` and `DIR STUDIO LULLABY`. The hint is visible on the first draw and moves with the title when the selected row scrolls.

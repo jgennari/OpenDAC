@@ -175,7 +175,7 @@ impl Menu {
         skip
     }
 
-    fn render(&self, frame: &mut Framebuffer) {
+    fn render(&mut self, frame: &mut Framebuffer) {
         self.tools.render(frame);
     }
 

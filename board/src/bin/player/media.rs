@@ -78,37 +78,31 @@ fn render_music(
             ui.render_music_rows_serviced(frame, rows, service);
             return;
         }
-        if player.visible {
-            if let Some(status) = player.status_row(ui) {
-                ui.render_music_status_serviced(frame, status, service);
-                return;
-            }
-            if ui.music_list_visible() {
-                let mut alias = opendac_board::library::Name::EMPTY;
-                let (position, total) = player.browser_position(ui.music_index());
-                let mut context = MusicList {
-                    parent: player.browser_parent(&mut alias),
-                    position,
-                    total,
-                    kinds: [MusicRow::Track; 3],
-                    active: None,
-                };
-                let key = playing.map_or((0, 0), |i| queue.key(player, i));
-                let mut buffers = [[0; Folders::LABEL_BYTES]; 3];
-                let mut rows = [""; 4];
-                let base = ui.music_viewport_start();
-                for (i, buffer) in buffers.iter_mut().enumerate() {
-                    service();
-                    let (label, kind, row_key) = player.browser_row(base + i as i32, buffer);
-                    rows[i] = label;
-                    context.kinds[i] = kind;
-                    if key.0 != 0 && key == row_key {
-                        context.active = Some(i as u8);
-                    }
+        if player.visible && ui.music_list_visible() {
+            let mut alias = opendac_board::library::Name::EMPTY;
+            let (position, total) = player.browser_position(ui.music_index());
+            let mut context = MusicList {
+                parent: player.browser_parent(&mut alias),
+                position,
+                total,
+                kinds: [MusicRow::Track; 3],
+                active: None,
+            };
+            let key = playing.map_or((0, 0), |i| queue.key(player, i));
+            let mut buffers = [[0; Folders::LABEL_BYTES]; 3];
+            let mut rows = [""; 4];
+            let base = ui.music_viewport_start();
+            for (i, buffer) in buffers.iter_mut().enumerate() {
+                service();
+                let (label, kind, row_key) = player.browser_row(base + i as i32, buffer);
+                rows[i] = label;
+                context.kinds[i] = kind;
+                if key.0 != 0 && key == row_key {
+                    context.active = Some(i as u8);
                 }
-                ui.render_music_list_serviced(frame, rows, context, service);
-                return;
             }
+            ui.render_music_list_serviced(frame, rows, context, service);
+            return;
         }
     }
     ui.render_music_rows_serviced(frame, [""; 4], service);
@@ -117,6 +111,7 @@ fn render_music(
 #[derive(Default)]
 pub struct Slot {
     pub(super) session: Session,
+    pub(super) reading: opendac::ui::ReadFeedback,
     media: Option<&'static mut Media>,
     due: Option<u64>,
     pub metrics: [u32; 4],
@@ -161,7 +156,18 @@ impl Slot {
         })
     }
 
-    pub fn render(&self, ui: &Ui, frame: &mut Framebuffer, service: &mut dyn FnMut()) {
+    fn retaining(&mut self, ui: &Ui, frame: &mut Framebuffer) -> bool {
+        let pending = ui.music_list_open()
+            && self
+                .media
+                .as_ref()
+                .is_some_and(|m| m.player.visible && m.player.status_row(ui).is_some());
+        self.reading.retain(ui, frame, pending)
+    }
+    pub fn render(&mut self, ui: &Ui, frame: &mut Framebuffer, service: &mut dyn FnMut()) {
+        if self.retaining(ui, frame) {
+            return;
+        }
         if !ui.music_open() {
             ui.render(frame);
             return;

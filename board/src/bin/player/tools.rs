@@ -116,10 +116,12 @@ impl Tools {
         let change_due = self.ui.next_change_ms().is_some_and(|ms| ms <= elapsed);
         let step = self.ui.music_scroll_step();
         self.ui.tick(elapsed);
-        change_due || (step != self.ui.music_scroll_step() && self.slot.scrolls(&self.ui, step))
+        self.slot.reading.tick(elapsed)
+            || change_due
+            || (step != self.ui.music_scroll_step() && self.slot.scrolls(&self.ui, step))
     }
 
-    pub fn render(&self, frame: &mut Framebuffer) {
+    pub fn render(&mut self, frame: &mut Framebuffer) {
         #[cfg(target_os = "none")]
         self.slot.render(&self.ui, frame, &mut || {});
         #[cfg(not(target_os = "none"))]
