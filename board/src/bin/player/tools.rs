@@ -33,6 +33,9 @@ impl Default for Tools {
 
 impl Tools {
     pub fn input(&mut self, event: Event, now: u64) {
+        let Some(event) = self.ui.wheel_input(event) else {
+            return;
+        };
         if self.active || self.pending.is_some() {
             #[cfg(target_os = "none")]
             if !self.stop {

@@ -884,6 +884,88 @@ fn assert_frame_rows(first: &Framebuffer, second: &Framebuffer, rows: core::ops:
 }
 
 #[test]
+fn hold_preview_replaces_only_header_and_turn_clears_it() {
+    let mut ui = standalone_folder();
+    let rows = ["Folder", "One.wav", "Two.wav", "Three.wav"];
+    let mut before = Framebuffer::default();
+    ui.render_music_rows_serviced(&mut before, rows, || {});
+    ui.input(WheelPress);
+    let mut frame = Framebuffer::default();
+
+    for step in 1..=4 {
+        ui.input(WheelPreview(step));
+        ui.render_music_rows_serviced(&mut frame, rows, || {});
+        let mut header = Framebuffer::default();
+        header.text(2, 0, b"BACK", 1, true);
+        for segment in 0..usize::from(step) {
+            for x in 80 + 12 * segment..91 + 12 * segment {
+                header.set(x, 5, true);
+            }
+        }
+        assert_frame_rows(&header, &frame, 0..7);
+        assert_frame_rows(&before, &frame, 7..32);
+    }
+
+    ui.input(Rotate(1));
+    ui.input(WheelRelease);
+    ui.render_music_rows_serviced(&mut frame, rows, || {});
+    assert_eq!(ui.wheel_preview, 0);
+    assert_eq!(ui.music_index(), 2);
+    assert_eq!(ui.take_music(), None);
+}
+
+#[test]
+fn waking_wheel_consumes_click_hold_and_pressed_turn() {
+    for action in [WheelClick, WheelHold, Rotate(1)] {
+        let mut ui = standalone_folder();
+        ui.timeout_index = 1;
+        ui.tick(15_000);
+        ui.input(WheelPress);
+        assert!(!ui.asleep());
+        ui.input(WheelPreview(1));
+        ui.input(action);
+        ui.input(WheelRelease);
+        assert_eq!(ui.music_index(), 1);
+        assert!(ui.music_list_visible());
+        assert_eq!(ui.take_music(), None);
+        ui.input(Rotate(1));
+        assert_eq!(ui.music_index(), 2);
+    }
+}
+
+#[test]
+fn play_wakes_and_pauses_without_leaving_now_playing_or_the_browser() {
+    for browse in [false, true] {
+        let mut ui = standalone_folder();
+        ui.timeout_index = 1;
+        ui.input(Select);
+        assert_eq!(ui.take_music(), Some(MusicCommand::Start(1)));
+        if browse {
+            ui.input(Select);
+            ui.input(Rotate(1));
+        }
+        assert_eq!(ui.music_now_playing(), !browse);
+        let cursor = ui.music_index();
+        ui.tick(15_000);
+        assert!(ui.asleep());
+        assert!(!ui.set_music_progress(1_000, 30_000));
+        ui.input(Play);
+        assert!(!ui.asleep());
+        assert_eq!(ui.take_music(), Some(MusicCommand::Pause));
+        assert_eq!(ui.transport(), Some(Transport::Paused));
+        assert_eq!(ui.music_now_playing(), !browse);
+        assert_eq!(ui.music_index(), cursor);
+
+        ui.tick(15_000);
+        ui.input(Play);
+        assert!(!ui.asleep());
+        assert_eq!(ui.take_music(), None);
+        assert_eq!(ui.transport(), Some(Transport::Paused));
+        assert_eq!(ui.music_now_playing(), !browse);
+    }
+}
+
+#[test]
 fn standalone_lists_draw_three_rows_with_a_nine_pixel_focus_band() {
     let mut ui = standalone_folder();
     let mut frame = Framebuffer::default();
@@ -1811,8 +1893,11 @@ fn live_tool_volume_feedback_expires_and_waking_consumes_input() {
     assert_eq!(frame, Framebuffer::default());
     assert_eq!(ui.live_tool_input(Play), Some(Signal::Sine(440)));
     assert!(!ui.asleep());
-    assert!(!ui.live_tool_paused());
+    assert!(ui.live_tool_paused());
+    ui.tick(15_000);
+    assert!(ui.asleep());
     assert_eq!(ui.live_tool_input(Play), Some(Signal::Sine(440)));
+    assert!(!ui.asleep());
     assert!(ui.live_tool_paused());
 
     let mut expected = Framebuffer::default();

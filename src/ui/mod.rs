@@ -31,6 +31,13 @@ pub enum Event {
     /// Signed wheel detents. Positive values advance the selection or increase the value.
     Rotate(i32),
     Select,
+    /// Debounced wheel press and release, independent of the classified action.
+    WheelPress,
+    WheelRelease,
+    /// One of four visible hold steps.
+    WheelPreview(u8),
+    WheelClick,
+    WheelHold,
     Back,
     Play,
     /// Headless WAV export and legacy wire input.
@@ -182,6 +189,7 @@ pub struct Ui {
     timeout_index: usize,
     idle_ms: u32,
     asleep: bool,
+    wheel_preview: u8,
     choices: [usize; Tool::ALL.len()],
     pending_play: Option<Signal>,
     live_tool: LiveTool,
@@ -221,6 +229,7 @@ impl Default for Ui {
             timeout_index: 0,
             idle_ms: 0,
             asleep: false,
+            wheel_preview: 0,
             choices: [0; Tool::ALL.len()],
             pending_play: None,
             live_tool: LiveTool::Idle,
@@ -264,7 +273,12 @@ impl Ui {
         if self.live_tool == LiveTool::Idle {
             return None;
         }
-        if !self.wake_for_input(event) {
+        let Some(event) = self.wheel_input(event) else {
+            return Some(self.signal());
+        };
+        if !self.wake_for_input(event)
+            && !(event == Event::Play && self.live_tool == LiveTool::Playing)
+        {
             return Some(self.signal());
         }
 
@@ -292,7 +306,7 @@ impl Ui {
             },
             Event::Previous => self.adjust_volume(-1),
             Event::Next => self.adjust_volume(1),
-            Event::Export => (),
+            _ => (),
         }
         Some(self.signal())
     }
@@ -584,9 +598,46 @@ impl Ui {
         !core::mem::take(&mut self.asleep)
     }
 
-    /// Apply one input. The first input after a timeout wakes the screen.
+    /// Resolve wheel edges before dispatching actions to a host or UI. A press
+    /// which woke the display consumes its click, hold and any pressed turns.
+    pub fn wheel_input(&mut self, event: Event) -> Option<Event> {
+        const WAKING: u8 = u8::MAX;
+        match event {
+            Event::WheelPress => {
+                let awake = self.wake_for_input(event);
+                self.wheel_preview = if awake { 0 } else { WAKING };
+            }
+            Event::WheelRelease => self.wheel_preview = 0,
+            Event::WheelPreview(step) if self.wheel_preview != WAKING => {
+                self.wheel_preview = step.min(4);
+            }
+            Event::WheelClick | Event::WheelHold | Event::Rotate(_)
+                if self.wheel_preview == WAKING => {}
+            Event::Rotate(0) => return Some(event),
+            Event::WheelClick | Event::WheelHold | Event::Rotate(_) => {
+                self.wheel_preview = 0;
+                return Some(match event {
+                    Event::WheelClick => Event::Select,
+                    Event::WheelHold => Event::Back,
+                    _ => event,
+                });
+            }
+            Event::WheelPreview(_) => {}
+            _ => return Some(event),
+        }
+        None
+    }
+
+    /// Apply one input. Play can wake the display and pause running playback.
     pub fn input(&mut self, event: Event) {
-        if !self.wake_for_input(event) {
+        let Some(event) = self.wheel_input(event) else {
+            return;
+        };
+        let awake = self.wake_for_input(event);
+        if !awake {
+            if event == Event::Play && self.music.now == Some(Transport::Playing) {
+                self.music.pause();
+            }
             return;
         }
 
@@ -650,9 +701,9 @@ impl Ui {
                 self.pending_export = Some(self.signal());
                 self.feedback = None;
             }
-            Event::Play | Event::Export => (),
             Event::Previous => self.preset(false),
             Event::Next => self.preset(true),
+            _ => (),
         }
     }
 
@@ -793,12 +844,18 @@ impl Ui {
     /// Draw the current screen, clearing all pixels when the OLED is asleep.
     pub fn render(&self, frame: &mut Framebuffer) {
         display::render(self, frame);
+        if !self.music_open() || self.music.standalone.is_none() {
+            self.render_hold_preview(frame);
+        }
     }
 
     /// Supply the current library entry name, including its extension.
     pub fn render_with_title(&self, frame: &mut Framebuffer, name: &str) {
         if self.music_open() && !self.asleep && (!self.nano || self.music.standalone.is_some()) {
             display::music(frame, self, name);
+            if self.music.standalone.is_none() {
+                self.render_hold_preview(frame);
+            }
         } else {
             self.render(frame);
         }

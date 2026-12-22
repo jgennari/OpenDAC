@@ -95,6 +95,8 @@ pub fn request(seq: u16, command: Command) -> Report {
                 Event::Export => 5,
                 Event::Previous => 6,
                 Event::Next => 7,
+                // Local wheel lifecycle events are outside the wire protocol.
+                _ => 0,
             };
             report
         }

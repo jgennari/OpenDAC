@@ -62,6 +62,11 @@ fn render_music(
     media: Option<(&Folders, &Queue)>,
     service: &mut dyn FnMut(),
 ) {
+    if ui.asleep() {
+        *frame = Framebuffer::default();
+        service();
+        return;
+    }
     if let Some((player, queue)) = media {
         let playing = ui.music_playing_index();
         if ui.music_now_playing() {
@@ -173,7 +178,7 @@ impl Slot {
         {
             let playing = ui.music_playing_index();
             let was_now_playing = ui.music_now_playing();
-            if event == Event::Select && !was_now_playing {
+            if event == Event::Select && !ui.asleep() && !was_now_playing {
                 let i = ui.music_index();
                 let same = playing.zip(m.player.entry(i)).is_some_and(|(p, entry)| {
                     entry.first_cluster() != 0

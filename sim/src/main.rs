@@ -425,7 +425,14 @@ impl DesktopInput {
     }
 
     fn cancel_gesture(&mut self) {
-        self.pressed = None;
+        if self
+            .pressed
+            .take()
+            .is_some_and(|p| p.control == Control::Wheel)
+            && self.device.is_none()
+        {
+            self.dispatch(Event::WheelRelease);
+        }
         self.target_pressed = None;
         #[cfg(target_arch = "wasm32")]
         {
@@ -457,6 +464,9 @@ impl DesktopInput {
                 return;
             }
             if let Event::Rotate(steps) = event {
+                if let Some(press) = &mut self.pressed {
+                    press.turned();
+                }
                 device.steps = device.steps.wrapping_add(steps);
             }
             device.transport.send(event);
@@ -501,6 +511,14 @@ impl DesktopInput {
                 self.pressed = key
                     .filter(|_| self.controls_available())
                     .map(|control| Press::new(control, source, self.cursor, now));
+                if self.device.is_none()
+                    && self
+                        .pressed
+                        .as_ref()
+                        .is_some_and(|p| p.control == Control::Wheel)
+                {
+                    self.dispatch(Event::WheelPress);
+                }
             }
             ElementState::Released if self.pressed.as_ref().is_some_and(|p| p.source == source) => {
                 let p = self.pressed.take().unwrap();
@@ -512,6 +530,8 @@ impl DesktopInput {
                     if let Some(device) = &mut self.device {
                         device.loader_click(p.control);
                     }
+                } else if self.device.is_none() && p.control == Control::Wheel {
+                    self.dispatch(Event::WheelRelease);
                 } else if let Some(event) = p.release(now) {
                     self.dispatch(event);
                 }
@@ -605,7 +625,9 @@ impl DesktopInput {
         } else {
             self.firmware.tick(now)
         };
-        if let Some(event) = self.pressed.as_mut().and_then(|p| p.hold(now)) {
+        if self.device.is_some()
+            && let Some(event) = self.pressed.as_mut().and_then(|p| p.hold(now))
+        {
             self.dispatch(event);
             redraw = true;
         }
@@ -620,9 +642,6 @@ impl DesktopInput {
         if let Some(guest) = &self.firmware.running {
             return guest
                 .deadline()
-                .into_iter()
-                .chain(button)
-                .min()
                 .map_or(ControlFlow::Wait, ControlFlow::WaitUntil);
         }
         ControlFlow::Wait

@@ -160,10 +160,21 @@ struct Menu {
     adc_failures: u8,
 
     dirty: bool,
+    panel_asleep: bool,
     low_writes: u8,
 }
 
 impl Menu {
+    fn skip_panel(&mut self) -> bool {
+        let asleep = self.tools.ui.asleep();
+        let skip = asleep && self.panel_asleep;
+        self.panel_asleep = asleep;
+        if skip {
+            self.dirty = false;
+        }
+        skip
+    }
+
     fn render(&self, frame: &mut Framebuffer) {
         self.tools.render(frame);
     }
@@ -218,11 +229,21 @@ impl Menu {
         let mut selected = false;
         self.controls.sample(self.now_us, inputs, |event| {
             {
-                if tx && !matches!(event, Event::Play | Event::Back) {
+                if tx
+                    && !matches!(
+                        event,
+                        Event::Play
+                            | Event::WheelPress
+                            | Event::WheelRelease
+                            | Event::WheelHold
+                            | Event::WheelPreview(_)
+                            | Event::Rotate(_)
+                    )
+                {
                     return;
                 }
                 // A chord cannot supply both gestures in the same sample.
-                if event == Event::Select {
+                if event == Event::WheelClick {
                     selected = true;
                     if pins & (1 << 1) == 0 {
                         return;
@@ -232,13 +253,8 @@ impl Menu {
                     return;
                 }
 
-                let exit_usb = self.tools.ui.usb_mode() != UsbMode::Control
-                    && matches!(event, Event::Back | Event::Play);
                 self.tools.input(event, self.now_us);
 
-                if exit_usb {
-                    self.tools.ui.set_usb_mode(UsbMode::Control);
-                }
                 self.dirty = true;
             }
         });
@@ -548,6 +564,9 @@ extern "C" fn run() -> bool {
 
 #[inline(never)]
 fn update_panel(dev: &mut DeviceMenu, initial: bool) {
+    if dev.menu.skip_panel() {
+        return;
+    }
     let mut panel_frame = dev.frame.clone();
     if initial {
         panel_frame.rotate_180();

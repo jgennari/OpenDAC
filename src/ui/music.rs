@@ -622,10 +622,7 @@ impl Browser {
             Event::Back => self.stop(music),
             Event::Play => match music.now {
                 Some(Transport::Failed) => (),
-                Some(Transport::Playing) => {
-                    music.pending = Some(MusicCommand::Pause);
-                    music.now = Some(Transport::Paused);
-                }
+                Some(Transport::Playing) => music.pause(),
                 Some(Transport::Paused) if !queue.needs_start => {
                     music.pending = Some(MusicCommand::Resume);
                     music.now = Some(Transport::Playing);
@@ -649,7 +646,7 @@ impl Browser {
                     self.step(music, index);
                 }
             }
-            Event::Rotate(_) | Event::Select | Event::Export => (),
+            _ => (),
         }
     }
 
@@ -742,6 +739,10 @@ impl Browser {
 }
 
 impl Music {
+    pub(super) fn pause(&mut self) {
+        self.now = Some(Transport::Paused);
+        self.pending = Some(MusicCommand::Pause);
+    }
     fn standalone_input(&mut self, event: Event, nano: bool) -> bool {
         let mut browser = self.standalone.take().unwrap();
         let mut home = false;

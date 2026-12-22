@@ -36,6 +36,8 @@ impl DeviceMenu {
         let mut panel: Option<Refresh> = None;
         let mut next_controls = 0;
         let mut next_refresh = 0;
+        let mut next_panel_byte = 0;
+        let mut shown_preview = 0;
         let mut last_tick = self.menu.now_us;
 
         let mut phase = 0;
@@ -70,14 +72,29 @@ impl DeviceMenu {
                 next_controls = now + 1000;
                 self.poll_native_controls(now, &mut phase, &mut last_tick);
             }
+            let preview = self.menu.tools.ui.hold_preview_step();
+            if (preview == 0) != (shown_preview == 0)
+                && let Some(mut transfer) = panel.take()
+            {
+                self.oled_healthy &= transfer.finish(&mut PanelPins);
+            }
             if let Some(transfer) = &mut panel {
-                if !controls_due {
+                if now < next_panel_byte {
                     continue;
                 }
+                next_panel_byte = now + if shown_preview == 0 { 1000 } else { 125 };
                 if self.step_native_panel(transfer) {
                     panel = None;
                 }
-            } else if self.menu.dirty || now >= next_refresh {
+            } else if preview != 0 {
+                if preview != shown_preview {
+                    self.menu.tools.ui.render_hold_preview(&mut self.frame);
+                    self.revision = self.revision.wrapping_add(1);
+                    panel = self.oled_healthy.then(Refresh::header);
+                    shown_preview = preview;
+                }
+            } else if shown_preview != 0 || self.menu.dirty || now >= next_refresh {
+                shown_preview = 0;
                 next_refresh = now + 400_000;
                 panel = self.render_native_frame(tool);
             }
@@ -119,6 +136,10 @@ impl DeviceMenu {
     }
 
     fn poll_native_controls(&mut self, now: u64, phase: &mut u8, last_tick: &mut u64) {
+        let elapsed = ((now - *last_tick) / 1000) as u32;
+        *last_tick += u64::from(elapsed) * 1000;
+        self.menu.dirty |= self.menu.tools.advance_ms(elapsed);
+
         let pins = Menu::pins();
         self.menu.poll_keys(pins, false);
 
@@ -136,10 +157,6 @@ impl DeviceMenu {
                 self.menu.next_sample = now + 10000;
             }
         }
-        let elapsed = ((now - *last_tick) / 1000) as u32;
-        *last_tick += u64::from(elapsed) * 1000;
-        let t = &mut self.menu.tools;
-        self.menu.dirty |= t.advance_ms(elapsed);
         self.native_audio();
     }
 
@@ -149,7 +166,6 @@ impl DeviceMenu {
             tools: &mut self.menu.tools,
             low_writes: 0,
         };
-        // Keep physical transfers at one byte between control polls.
         self.oled_healthy = transfer.step(&mut pins, &self.frame);
         transfer.complete() || !self.oled_healthy
     }
@@ -169,7 +185,8 @@ impl DeviceMenu {
             let millis = |frames: u32| (frames / rate) * 1000 + (frames % rate) * 1000 / rate;
             t.ui.set_music_progress(millis(status[2]), millis(status[3]))
         };
-        if changed || self.menu.dirty {
+        if (changed || self.menu.dirty) && !self.menu.skip_panel() {
+            let t = &mut self.menu.tools;
             if tool.is_some() {
                 t.render(&mut self.frame);
             } else {

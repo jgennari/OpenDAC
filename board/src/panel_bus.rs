@@ -140,6 +140,14 @@ pub struct Refresh {
 
 #[cfg(feature = "player")]
 impl Refresh {
+    /// Update only the top eight upright rows on the rotated display.
+    pub fn header() -> Self {
+        Self {
+            packet: 12,
+            ..Self::default()
+        }
+    }
+
     pub fn complete(&self) -> bool {
         self.packet == 16
     }

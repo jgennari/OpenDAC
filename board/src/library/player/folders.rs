@@ -487,6 +487,10 @@ impl Folders {
         let browsing = ui.music_list_open();
         ui.input(event);
         if !awake {
+            if event == Event::Play {
+                // Native output follows transport directly, including while browsing.
+                ui.take_music();
+            }
             return Service::Idle;
         }
         self.restore_first = 0;

@@ -4,6 +4,8 @@ use opendac::ui::Event;
 
 const DEBOUNCE_US: u64 = 10_000;
 const HOLD_US: u64 = 550_000;
+const PREVIEW_US: u64 = 220_000;
+const STEP_US: u64 = (HOLD_US - PREVIEW_US) / 4;
 
 /// Logical levels. Normalize button polarity before sampling.
 #[derive(Clone, Copy, Debug, Default)]
@@ -97,6 +99,7 @@ pub struct Controls {
     wheel: Button,
     pressed: Option<u64>,
     dragged: bool,
+    preview: u8,
     keys: [Button; 3],
 }
 
@@ -122,25 +125,32 @@ impl Controls {
         if let Some(at) = self.wheel.edge(now_us, input.wheel) {
             if self.wheel.down {
                 self.pressed = Some(at);
+                self.preview = 0;
+                emit(Event::WheelPress);
             } else {
                 if let Some(start) = self.pressed.take()
                     && !self.dragged
                 {
                     // Classify at release onset, excluding release debounce time.
                     emit(if at - start >= HOLD_US {
-                        Event::Back
+                        Event::WheelHold
                     } else {
-                        Event::Select
+                        Event::WheelClick
                     });
                 }
                 self.dragged = false;
+                emit(Event::WheelRelease);
             }
         }
-        if let Some(deadline) = self.hold_deadline()
-            && now_us >= deadline
-        {
-            self.pressed = None;
-            emit(Event::Back);
+        if let Some(start) = self.held_start() {
+            let elapsed = now_us - start;
+            if elapsed >= HOLD_US {
+                self.pressed = None;
+                emit(Event::WheelHold);
+            } else if elapsed >= self.preview_offset() {
+                self.preview = ((elapsed - PREVIEW_US) as u32 / STEP_US as u32) as u8 + 1;
+                emit(Event::WheelPreview(self.preview));
+            }
         }
 
         let keys = [
@@ -155,12 +165,12 @@ impl Controls {
         }
     }
 
-    fn hold_deadline(&self) -> Option<u64> {
-        if self.wheel.raw && !self.dragged {
-            self.pressed.map(|start| start.saturating_add(HOLD_US))
-        } else {
-            None
-        }
+    fn held_start(&self) -> Option<u64> {
+        self.pressed.filter(|_| self.wheel.raw && !self.dragged)
+    }
+
+    fn preview_offset(&self) -> u64 {
+        PREVIEW_US + u64::from(self.preview) * STEP_US
     }
 
     /// Earliest absolute timer alarm after sampling at `now_us`, including the
@@ -171,7 +181,10 @@ impl Controls {
             .iter()
             .filter_map(Button::deadline)
             .chain(self.wheel.deadline())
-            .chain(self.hold_deadline())
+            .chain(
+                self.held_start()
+                    .map(|start| start.saturating_add(self.preview_offset())),
+            )
             .chain(poll)
             .chain(other_us)
             .min()
@@ -264,25 +277,58 @@ mod tests {
             (50, UP),
             (59, UP),
         ] {
-            check(&mut c, ms * 1000, input, &[]);
+            check(
+                &mut c,
+                ms * 1000,
+                input,
+                if ms == 36 { &[WheelPress] } else { &[] },
+            );
         }
-        check(&mut c, 60_000, UP, &[Select]);
+        check(&mut c, 60_000, UP, &[WheelClick, WheelRelease]);
         check(&mut c, 800_000, UP, &[]);
     }
 
     #[test]
     fn release_before_or_at_threshold_even_when_timer_is_late() {
-        for (release, event) in [(549_999, Select), (550_000, Back), (800_000, Back)] {
+        for (release, event) in [
+            (219_000, WheelClick),
+            (220_000, WheelClick),
+            (549_000, WheelClick),
+            (549_999, WheelClick),
+            (550_000, WheelHold),
+            (800_000, WheelHold),
+        ] {
             let mut c = Controls::default();
             check(&mut c, 0, DOWN, &[]);
-            check(&mut c, 10_000, DOWN, &[]);
+            check(&mut c, 10_000, DOWN, &[WheelPress]);
+            check(&mut c, 219_000, DOWN, &[]);
+            if release > 220_000 {
+                check(&mut c, 220_000, DOWN, &[WheelPreview(1)]);
+                check(&mut c, 302_500, DOWN, &[WheelPreview(2)]);
+                check(&mut c, 385_000, DOWN, &[WheelPreview(3)]);
+                check(&mut c, 467_500, DOWN, &[WheelPreview(4)]);
+            }
             check(&mut c, release, UP, &[]);
             assert_eq!(
                 c.next_alarm_us(release, Wake::Edges, None),
                 Some(release + 10_000)
             );
-            check(&mut c, release + 10_000, UP, &[event]);
+            check(&mut c, release + 10_000, UP, &[event, WheelRelease]);
+            check(&mut c, release + 30_000, UP, &[]);
         }
+    }
+
+    #[test]
+    fn turning_clears_a_started_preview_and_consumes_release() {
+        let mut c = Controls::two_edges_per_detent();
+        check(&mut c, 0, DOWN, &[]);
+        check(&mut c, 10_000, DOWN, &[WheelPress]);
+        check(&mut c, 220_000, DOWN, &[WheelPreview(1)]);
+        check(&mut c, 225_000, DOWN.with_gpio2(2 << 14), &[]);
+        check(&mut c, 226_000, DOWN.with_gpio2(3 << 14), &[Rotate(1)]);
+        check(&mut c, 550_000, DOWN.with_gpio2(3 << 14), &[]);
+        check(&mut c, 600_000, UP.with_gpio2(3 << 14), &[]);
+        check(&mut c, 610_000, UP.with_gpio2(3 << 14), &[WheelRelease]);
     }
 
     #[test]
@@ -296,11 +342,11 @@ mod tests {
                 if i == 4 { &[Rotate(1)] } else { &[] },
             );
         }
-        check(&mut c, 10_000, DOWN, &[]);
+        check(&mut c, 10_000, DOWN, &[WheelPress]);
         assert_eq!(c.next_alarm_us(10_000, Wake::Edges, None), None);
         check(&mut c, 600_000, DOWN, &[]);
         check(&mut c, 700_000, UP, &[]);
-        check(&mut c, 710_000, UP, &[]);
+        check(&mut c, 710_000, UP, &[WheelRelease]);
     }
 
     #[test]
@@ -313,9 +359,14 @@ mod tests {
             ..DOWN
         };
         check(&mut c, 0, all, &[]);
-        check(&mut c, 10_000, all, &[]);
+        check(&mut c, 10_000, all, &[WheelPress]);
         check(&mut c, 20_000, UP, &[]);
-        check(&mut c, 30_000, UP, &[Select, Previous, Next, Play]);
+        check(
+            &mut c,
+            30_000,
+            UP,
+            &[WheelClick, WheelRelease, Previous, Next, Play],
+        );
         check(&mut c, 40_000, UP, &[]);
     }
 
@@ -329,16 +380,16 @@ mod tests {
         check(&mut c, 900, UP, &[]);
         check(&mut c, 1000, DOWN, &[]);
         assert_eq!(c.next_alarm_us(1000, Wake::Edges, None), Some(11_000));
-        check(&mut c, 11_000, DOWN, &[]);
+        check(&mut c, 11_000, DOWN, &[WheelPress]);
         assert_eq!(
             c.next_alarm_us(11_000, Wake::Edges, Some(600_000)),
-            Some(551_000)
+            Some(221_000)
         );
-        check(&mut c, 551_000, DOWN, &[Back]);
+        check(&mut c, 551_000, DOWN, &[WheelHold]);
         assert_eq!(c.next_alarm_us(551_000, Wake::Edges, None), None);
         check(&mut c, 900_000, DOWN, &[]);
         check(&mut c, 910_000, UP, &[]);
-        check(&mut c, 920_000, UP, &[]);
+        check(&mut c, 920_000, UP, &[WheelRelease]);
     }
 
     #[test]
@@ -396,7 +447,7 @@ mod tests {
         sample(&mut ui, UP, 15_000);
         assert_eq!(ui.next_change_ms(), None);
         click(&mut ui, &mut sample);
-        assert_eq!(ui.next_change_ms(), Some(15_000));
+        assert_eq!(ui.next_change_ms(), Some(14_980));
         for bits in [2, 3, 1, 0] {
             sample(&mut ui, UP.with_gpio2(bits << 14), 1);
         }

@@ -230,7 +230,9 @@ impl Runner {
             Event::Back => ("back", 0),
             Event::Previous => ("previous", 0),
             Event::Next => ("next", 0),
-            Event::Export => return,
+            Event::WheelPress => ("wheel-press", 0),
+            Event::WheelRelease => ("wheel-release", 0),
+            _ => return,
         };
         if let Err(error) = self.worker.post_message(&message(
             "input",
@@ -412,6 +414,8 @@ impl NanoWorker {
                     Some("back") => Event::Back,
                     Some("previous") => Event::Previous,
                     Some("next") => Event::Next,
+                    Some("wheel-press") => Event::WheelPress,
+                    Some("wheel-release") => Event::WheelRelease,
                     _ => return,
                 };
                 self.engine.input(event);

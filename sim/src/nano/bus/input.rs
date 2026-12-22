@@ -15,6 +15,7 @@ pub(super) struct Input {
     phase: usize,
     turn_edge: bool,
     hold: Option<Hold>,
+    wheel_down: bool,
     startup: Option<u64>,
     ready_at: u64,
 }
@@ -28,7 +29,14 @@ struct Hold {
 
 impl Input {
     pub(super) fn enqueue(&mut self, event: Event) {
-        if !matches!(event, Event::Export | Event::Rotate(0)) {
+        if !matches!(
+            event,
+            Event::Export
+                | Event::Rotate(0)
+                | Event::WheelPreview(_)
+                | Event::WheelClick
+                | Event::WheelHold
+        ) {
             self.queue.push_back(event);
         }
     }
@@ -38,7 +46,7 @@ impl Input {
             self.advance(now_us);
         }
         let pins = self.hold.as_ref().map_or(PLAY, |hold| hold.pins);
-        pins | [0, 1 << 15, 3 << 14, 1 << 14][self.phase]
+        pins | (u32::from(self.wheel_down) * SELECT) | [0, 1 << 15, 3 << 14, 1 << 14][self.phase]
     }
 
     pub(super) fn adc(&self) -> u16 {
@@ -63,6 +71,12 @@ impl Input {
             return;
         };
         let (pins, adc, hold_us, release_us) = match event {
+            Event::WheelPress | Event::WheelRelease => {
+                self.wheel_down = *event == Event::WheelPress;
+                self.ready_at = now_us + 25_000;
+                self.queue.pop_front();
+                return;
+            }
             Event::Rotate(detents) => {
                 self.phase = (self.phase + if *detents > 0 { 1 } else { 3 }) % 4;
                 self.ready_at = now_us + 1_000;
@@ -80,7 +94,7 @@ impl Input {
             Event::Play => (0, RELEASED, 25_000, 45_000),
             Event::Previous => (PLAY, 125, 45_000, 45_000),
             Event::Next => (PLAY, 35, 45_000, 45_000),
-            Event::Export => unreachable!("export is not a physical gesture"),
+            _ => unreachable!("event has no GPIO representation"),
         };
         self.queue.pop_front();
         self.hold = Some(Hold {
@@ -89,5 +103,24 @@ impl Input {
             until: now_us + hold_us,
             release_us,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn held_wheel_survives_turn_edges_and_releases_after_a_quick_click() {
+        let mut input = Input::default();
+        input.enqueue(Event::WheelPress);
+        input.enqueue(Event::Rotate(1));
+        input.enqueue(Event::WheelRelease);
+        assert_eq!(input.pins(0, true), PLAY);
+        assert_eq!(input.pins(40_000, true), PLAY | SELECT);
+        assert_eq!(input.pins(64_999, true), PLAY | SELECT);
+        assert_eq!(input.pins(65_000, true), PLAY | SELECT | (1 << 15));
+        assert_eq!(input.pins(66_000, true), PINS);
+        assert_eq!(input.pins(67_000, true), PINS & !SELECT);
     }
 }

@@ -101,6 +101,11 @@ impl<S: AudioSink> Engine<S> {
         // without closing the codec.
         if matches!(event, Event::Back | Event::Previous | Event::Next) {
             self.transition_until = None;
+        }
+        if matches!(
+            event,
+            Event::Back | Event::WheelPress | Event::Previous | Event::Next
+        ) {
             self.transport_input = Some((event, self.nano.cycles()));
         }
         self.nano.input(event);
@@ -132,7 +137,7 @@ impl<S: AudioSink> Engine<S> {
             && self.transport_input.take().is_some_and(|(event, cycle)| {
                 let elapsed_ms = self.nano.cycles().saturating_sub(cycle) / BOARD_CYCLES_PER_MS;
                 match event {
-                    Event::Back => (550..=1500).contains(&elapsed_ms),
+                    Event::Back | Event::WheelPress => (550..=1500).contains(&elapsed_ms),
                     Event::Previous | Event::Next => (45..=1000).contains(&elapsed_ms),
                     _ => false,
                 }

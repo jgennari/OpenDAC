@@ -32,6 +32,9 @@ impl<F: Fifo> Playback<F> {
     /// Apply one physical event or the event returned by `device_protocol::serve`.
     /// Route every event through here so Play is consumed in the same call.
     pub fn input(&mut self, ui: &mut Ui, event: Event) -> Result<(), F::Error> {
+        let Some(event) = ui.wheel_input(event) else {
+            return Ok(());
+        };
         let event = ui.rocker_event(event);
         let tuning = ui.tunes_in_place(event);
         let asleep = ui.asleep();

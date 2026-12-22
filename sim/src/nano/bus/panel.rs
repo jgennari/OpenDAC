@@ -13,7 +13,6 @@ pub(super) struct Panel {
     enabled: bool,
     page: usize,
     column: usize,
-    updated_pages: u8,
     argument: bool,
     pub(super) active: bool,
     bit: u8,
@@ -32,7 +31,6 @@ impl Default for Panel {
             enabled: false,
             page: 0,
             column: 0,
-            updated_pages: 0,
             argument: false,
             active: false,
             bit: 0,
@@ -143,12 +141,10 @@ impl Panel {
 
     fn stop(&mut self) {
         self.active = false;
-        if self.data_count == WIDTH && self.page < PAGE_COUNT {
-            self.updated_pages |= 1 << self.page;
-            if self.updated_pages == (1 << PAGE_COUNT) - 1 {
-                self.updated_pages = 0;
-                self.publish();
-            }
+        // Full refreshes end with the top page. A hold preview can send
+        // just that page while leaving the other rows in panel RAM.
+        if self.data_count == WIDTH && self.page == PAGE_COUNT - 1 {
+            self.publish();
         }
     }
 

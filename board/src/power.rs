@@ -234,13 +234,16 @@ mod tests {
                 },
                 |event| {
                     events += 1;
-                    assert_eq!(event, Event::Back);
+                    assert!(matches!(
+                        event,
+                        Event::WheelPress | Event::WheelHold | Event::WheelRelease
+                    ));
                     assert!(power.input(now, &mut ui, event));
                 },
             );
             power.update(now, BATTERY, false);
         }
-        assert_eq!(events, 1);
+        assert_eq!(events, 3);
         assert_eq!(power.display(15_570_000, &ui), Display::Bright);
         // Still in the timeout editor. One step restores timeout off.
         assert!(power.input(15_570_000, &mut ui, Event::Rotate(-1)));

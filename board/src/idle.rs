@@ -274,29 +274,43 @@ mod tests {
                 alarm_us: Some(debounce)
             }
         );
-        controls.sample(debounce, DOWN, |_| unreachable!());
+        let mut forward = |now, input, expected| {
+            let mut count = 0;
+            controls.sample(now, input, |event| {
+                assert_eq!(Some(event), expected);
+                count += 1;
+                assert!(power.input(now, &mut ui, event));
+            });
+            assert_eq!(count, usize::from(expected.is_some()));
+            idle(now, &controls, &power, &ui)
+        };
+        assert_eq!(
+            forward(debounce, DOWN, Some(Event::WheelPress)),
+            Plan::Wait {
+                alarm_us: Some(start + 220_000)
+            }
+        );
+        for (step, offset) in [220_000, 302_500, 385_000, 467_500, 550_000]
+            .windows(2)
+            .enumerate()
+        {
+            assert_eq!(
+                forward(
+                    start + offset[0],
+                    DOWN,
+                    Some(Event::WheelPreview(step as u8 + 1))
+                ),
+                Plan::Wait {
+                    alarm_us: Some(start + offset[1])
+                }
+            );
+        }
         let hold = start + 550_000;
-        assert_eq!(
-            idle(debounce, &controls, &power, &ui),
-            Plan::Wait {
-                alarm_us: Some(hold)
-            }
-        );
-        let mut back = None;
-        controls.sample(hold, DOWN, |event| {
-            assert!(back.replace(event).is_none());
-            assert!(power.input(hold, &mut ui, event));
-        });
-        assert_eq!(back, Some(Event::Back));
+        forward(hold, DOWN, Some(Event::WheelHold));
+        forward(hold + 1, UP, None);
+        forward(hold + 10_001, UP, Some(Event::WheelRelease));
         assert!(!ui.asleep());
-        assert_eq!(
-            idle(hold, &controls, &power, &ui),
-            Plan::Wait {
-                alarm_us: Some(hold - 400 + 15_000_000)
-            }
-        );
-        controls.sample(hold + 1, UP, |_| unreachable!());
-        controls.sample(hold + 10_001, UP, |_| unreachable!());
+        assert_eq!(ui.next_change_ms(), Some(15_000));
     }
 
     #[test]

@@ -747,6 +747,37 @@ pub(super) fn music(frame: &mut Framebuffer, ui: &Ui, name: &str) {
 }
 
 impl Ui {
+    /// Visible hold step, or zero when the current frame has no preview.
+    pub fn hold_preview_step(&self) -> u8 {
+        let step = self.wheel_preview;
+        if self.asleep || step > 4 || self.page == Page::Home {
+            return 0;
+        }
+        step
+    }
+
+    /// Replace the top line in a previously rendered frame.
+    pub fn render_hold_preview(&self, frame: &mut Framebuffer) {
+        let step = self.hold_preview_step();
+        if step == 0 {
+            return;
+        }
+        let label: &[u8] = if self.page == Page::EditSetting {
+            b"CANCEL"
+        } else if self.music_now_playing() || self.live_tool != super::LiveTool::Idle {
+            b"STOP"
+        } else if self.page == Page::UsbStatus {
+            b"EXIT"
+        } else {
+            b"BACK"
+        };
+        frame.bytes[..7 * STRIDE].fill(0);
+        frame.text(MARGIN, 0, label, 1, true);
+        for segment in 0..usize::from(step) {
+            frame.fill(80 + 12 * segment, 5, 11, 1, true);
+        }
+    }
+
     /// Render the active list or track, yielding between small groups of glyphs.
     pub fn render_music_serviced(
         &self,
@@ -788,6 +819,10 @@ impl Ui {
             && let Some(browser) = &self.music.standalone
         {
             standalone_music(frame, self, browser, rows, service);
+            if self.wheel_preview != 0 {
+                self.render_hold_preview(frame);
+                service();
+            }
         }
     }
 
@@ -803,6 +838,7 @@ impl Ui {
         service();
         if self.music_list_visible() {
             music_rows(frame, self, &rows, context, service);
+            self.render_hold_preview(frame);
         }
     }
 
@@ -820,6 +856,10 @@ impl Ui {
         frame.bytes.fill(0);
         music_header(frame, &mut service);
         music_label(frame, MARGIN, 12, status, 20, &mut service);
+        if self.wheel_preview != 0 {
+            self.render_hold_preview(frame);
+            service();
+        }
     }
 
     /// Whether the supplied label needs a marquee on the visible music screen.

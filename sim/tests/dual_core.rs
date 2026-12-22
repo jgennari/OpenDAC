@@ -407,6 +407,85 @@ fn linked_irq_high_rate_flac_96k_and_88k2_match_reference() {
 
 #[test]
 #[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
+fn linked_play_wakes_and_pauses_while_browsing() {
+    let mut nano = Nano::load(&player_elf()).unwrap();
+    run_instructions(&mut nano, 8_000_000);
+    for event in [
+        Event::Rotate(-1), // Settings
+        Event::Select,
+        Event::Select,    // Edit Screen Timeout
+        Event::Rotate(1), // 15 seconds
+        Event::Select,
+        Event::Back, // Home
+    ] {
+        nano.input(event);
+        run_instructions(&mut nano, 4_000_000);
+    }
+    nano.input(Event::Rotate(1)); // Player
+    run_instructions(&mut nano, 4_000_000);
+
+    let (wav, _) = wav_fixture(48_000 * 20);
+    let mut nano = select_track(nano, "SLEEP.WAV", wav);
+    nano.input(Event::Play);
+    assert!(
+        (0..40).any(|_| {
+            run_instructions(&mut nano, 500_000)
+                .iter()
+                .any(|&word| word != 0)
+        }),
+        "track did not start"
+    );
+    nano.input(Event::Select);
+    for _ in 0..35 {
+        run_instructions(&mut nano, 1_000_000);
+    }
+    let browser = *nano.frame();
+    assert_eq!(
+        browser[127] & 0x80,
+        0x80,
+        "OLED did not publish the selected browser row"
+    );
+
+    let start = nano.cycles();
+    while nano.cycles() - start < 48_000_000 * 16 {
+        run_instructions(&mut nano, 1_000_000);
+    }
+    assert_eq!(nano.frame(), &[0; 512], "OLED did not time out");
+    assert!(
+        run_instructions(&mut nano, 1_000_000)
+            .iter()
+            .any(|&word| word != 0)
+    );
+
+    nano.input(Event::Play);
+    for _ in 0..20 {
+        run_instructions(&mut nano, 1_000_000);
+    }
+    let resumed = nano.frame();
+    for (i, (&before, &after)) in browser.iter().zip(resumed).enumerate() {
+        // Time advanced while asleep and the active row now shows pause.
+        if (132..135).contains(&i) {
+            continue;
+        }
+        let mask = if i < 128 { !0x40 } else { 0xff };
+        assert_eq!(before & mask, after & mask, "browser changed at byte {i}");
+    }
+    assert_ne!(&browser[132..135], &resumed[132..135]);
+    let status = nano.device_ntv1(98).unwrap();
+    assert_eq!(status[0], 2, "paused output lost its session: {status:?}");
+    assert!(
+        status[2] < status[3],
+        "test reached EOF before pausing: {status:?}"
+    );
+    assert!(
+        run_instructions(&mut nano, 1_000_000)
+            .iter()
+            .all(|&word| word == 0)
+    );
+}
+
+#[test]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_irq_pause_back_and_same_boot_restart() {
     let elf = player_elf();
     let expected = high_expected();
@@ -419,11 +498,11 @@ fn linked_irq_pause_back_and_same_boot_restart() {
     let track_frame = *nano.frame();
     nano.input(Event::Play);
 
-    // Allow 500 ms of simulated time for cold start, including arena proof.
+    // Allow one second of simulated time for cold start, including arena proof.
     // Wait for source PCM, then pause with Play and confirm TX holds silence.
     let mut wire = Vec::new();
     let mut started = false;
-    for _ in 0..120 {
+    for _ in 0..240 {
         let chunk = run_instructions(&mut nano, 100_000);
         if chunk.iter().any(|&word| word != 0) {
             started = true;
@@ -492,9 +571,20 @@ fn linked_irq_pause_back_and_same_boot_restart() {
         nano.device_ntv1(99)
     );
     let back_start = nano.cycles();
-    nano.input(Event::Back);
-    // The wheel hold becomes Back at 550 ms. Allow the 575 ms simulated
-    // gesture to release and bound audio retirement independently of the OLED.
+    nano.input(Event::WheelPress);
+    while nano.cycles() - back_start < 48_000 * 450 {
+        back_wire.extend(run_instructions(&mut nano, 250_000));
+    }
+    // The first two strips have reached the OLED while the track is still active.
+    // Page zero stores rows 0–7 in the bits of each column.
+    for x in [80, 92] {
+        assert_ne!(nano.frame()[x] & (1 << 5), 0);
+        assert_eq!(nano.frame()[x + 11] & (1 << 5), 0);
+    }
+    while nano.cycles() - back_start < 48_000 * 575 {
+        back_wire.extend(run_instructions(&mut nano, 250_000));
+    }
+    nano.input(Event::WheelRelease);
     while nano.cycles() - back_start < 48_000_000 {
         back_wire.extend(run_instructions(&mut nano, 1_000_000));
     }

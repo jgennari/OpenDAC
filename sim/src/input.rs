@@ -67,9 +67,14 @@ impl Press {
         let detents = (pos.1 - old_y) / 8.;
         let event = accumulate(&mut self.remainder, detents);
         if event.is_some() {
-            self.gesture = Gesture::Turned;
+            self.turned();
         }
         event
+    }
+    pub fn turned(&mut self) {
+        if self.control == Control::Wheel && self.gesture == Gesture::Pending {
+            self.gesture = Gesture::Turned;
+        }
     }
     pub fn deadline(&self) -> Option<Instant> {
         (self.control == Control::Wheel && self.gesture == Gesture::Pending)
