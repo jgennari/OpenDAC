@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## v0.5.1
+
+### Keep your place while browsing
+
+- Player → Folders opens the SD card directly. The three-row list keeps its parent visible, slides one row at a time and highlights the selection. A separate play or pause mark follows the current song, moving to the heading when you scroll away.
+- Long titles show both ends before panning once. The display folds common Latin accents and distinguishes more duplicate titles.
+- Now Playing shows the artist or folder, playback state and format. Turn the wheel to see the volume, limit and MAX or MUTE feedback while both clocks remain visible.
+- Click to browse. Press Play in the browser to return to the queued song without restarting it. With the display asleep, Play wakes and pauses running audio. When paused or silent the first input only wakes the display.
+- Hold the wheel to preview the action before it takes effect at 550 ms. Turn while pressing to cancel. Sine Tone labels the wheel and rocker, and USB File explains when to eject on the host.
+- After card removal, reinsert the card and click to remount. Select a track to restart. Failed tracks keep their titles and offer skip or exit.
+
+### Updating
+
+Use the matching v0.5.1 emulator and player for the new controls. Scripts that opened the SD source from Folders can drop one Select. The public 192 KiB player image remains for emulator use only.
+
 ## v0.5.0
 
 ### Unified single-binary firmware
