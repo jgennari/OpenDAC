@@ -154,10 +154,10 @@ impl Refresh {
         refresh
     }
 
-    /// Write multi-band list changes to the hidden 32 rows. Keep sparse
+    /// Write multi-band navigation changes to the hidden 32 rows. Keep sparse
     /// updates (including one-line holds) on the currently visible bank.
-    pub fn display(changed: u8, list: bool, visible: bool) -> Self {
-        let flip = list && changed.count_ones() > 1;
+    pub fn display(changed: u8, navigation: bool, visible: bool) -> Self {
+        let flip = navigation && changed.count_ones() > 1;
         let mut transfer = Self::pages(if flip { 15 } else { changed });
         transfer.flip = flip;
         transfer.bank = visible ^ flip;

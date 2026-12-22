@@ -592,7 +592,7 @@ fn update_panel(dev: &mut DeviceMenu, initial: bool) {
         if panel_frame != dev.frame {
             let mut refresh = Refresh::display(
                 panel_frame.changed_pages(&dev.frame),
-                dev.menu.tools.ui.music_list_visible(),
+                dev.menu.tools.ui.stage_navigation(),
                 dev.panel_bank,
             );
             dev.frame.clone_from(&panel_frame);

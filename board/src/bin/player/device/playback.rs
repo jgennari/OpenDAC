@@ -233,7 +233,7 @@ impl DeviceMenu {
                 self.frame.changed_pages(&previous)
             };
             return (self.oled_healthy && pages != 0)
-                .then(|| Refresh::display(pages, t.ui.music_list_visible(), self.panel_bank));
+                .then(|| Refresh::display(pages, t.ui.stage_navigation(), self.panel_bank));
         }
         None
     }

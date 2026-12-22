@@ -512,6 +512,12 @@ impl Ui {
         }
     }
 
+    /// Home, Library cards and the lists beneath them span multiple OLED bands.
+    /// Keep time-sensitive Now Playing telemetry on the sparse update path.
+    pub fn stage_navigation(&self) -> bool {
+        !self.asleep && self.music_playback_open() && !self.music_now_playing()
+    }
+
     pub fn music_list_visible(&self) -> bool {
         !self.asleep && self.music.directory.len() != 0 && self.music_list_open()
     }

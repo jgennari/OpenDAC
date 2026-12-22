@@ -2298,3 +2298,19 @@ fn nano_now_playing_wheel_click_toggles_and_hold_browses() {
     ui.input(WheelHold);
     assert!(!ui.music_now_playing());
 }
+
+#[test]
+fn stage_navigation_cards_and_lists_but_keep_telemetry_sparse() {
+    let mut ui = Ui::standalone();
+    assert!(ui.stage_navigation());
+    ui.set_card_status(STANDALONE_LIST);
+    ui.input(Select);
+    assert!(ui.stage_navigation());
+    assert!(!ui.music_list_visible());
+    let mut ui = standalone_folder();
+    assert!(ui.stage_navigation());
+    ui.input(Play);
+    assert!(!ui.stage_navigation());
+    ui.input(Select);
+    assert!(ui.stage_navigation());
+}
