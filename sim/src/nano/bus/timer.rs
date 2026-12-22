@@ -17,6 +17,10 @@ impl Timer {
         self.control & ENABLE != 0
     }
 
+    pub(super) fn state(&self) -> Option<(u32, u32)> {
+        self.enabled().then_some((self.current, self.reload))
+    }
+
     pub(super) fn tick(&mut self, cycles: u64) {
         if !self.enabled() || cycles == 0 {
             return;

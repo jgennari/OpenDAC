@@ -315,7 +315,12 @@ impl Cpu {
                     .checked_div(rhs as i32)
                     .unwrap_or(if rhs == 0 { 0 } else { i32::MIN }) as u32
             }
-            (11, 15) => lhs.checked_div(rhs).unwrap_or(0),
+            (11, 15) => {
+                if rhs == 48 {
+                    self.div48 = true;
+                }
+                lhs.checked_div(rhs).unwrap_or(0)
+            }
             (8 | 10 | 12 | 14, 0) => {
                 let product = if operation & 2 == 0 {
                     (i64::from(lhs as i32) * i64::from(rhs as i32)) as u64

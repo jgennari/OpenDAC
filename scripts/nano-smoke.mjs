@@ -453,7 +453,7 @@ try {
     browser = await chromium.launch({
         executablePath: executablePath || undefined,
         headless: true,
-        args: ['--mute-audio', '--disable-blink-features=WebHID'],
+        args: ['--mute-audio', '--disable-audio-output', '--disable-blink-features=WebHID'],
     });
     const url = `http://127.0.0.1:${server.address().port}${mount}`;
     const page = await newSmokePage(browser, url, errors);

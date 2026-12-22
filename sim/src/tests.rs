@@ -938,13 +938,20 @@ fn native_running_audio_realtime() {
     );
     let before = screen(&input);
     input.dispatch(Event::Rotate(3));
-    assert!(audible(
-        &pump(&mut input, Duration::from_millis(180), true).0
-    ));
-    assert!(
-        screen(&input) != before,
-        "wheel did not affect playback UI within 180 ms"
-    );
+    // Unmodified hardware firmware sends OLED refreshes at burst = 1 (1 byte/ms,
+    // 556 bytes per full frame), so a wheel change can wait up to two refreshes
+    // (~1.1 s) when one is already in flight. Keep audio audible throughout.
+    let mut updated = false;
+    for _ in 0..12 {
+        assert!(audible(
+            &pump(&mut input, Duration::from_millis(100), true).0
+        ));
+        if screen(&input) != before {
+            updated = true;
+            break;
+        }
+    }
+    assert!(updated, "wheel did not affect playback UI within 1200 ms");
     let before = screen(&input);
     input.dispatch(Event::Back);
     let (stopping, _, _) = pump(&mut input, Duration::from_millis(900), true);

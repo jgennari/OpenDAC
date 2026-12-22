@@ -38,4 +38,17 @@ pub trait Bus {
     fn exception_enter(&mut self, _exception: u32) {}
 
     fn exception_return(&mut self, _previous: u32, _next: u32) {}
+
+    /// Enter low-power wait until a pending exception or external wake arrives.
+    fn wait_for_interrupt(&mut self) {}
+
+    /// Local SysTick `(current, reload)` when enabled and counting.
+    fn systick_state(&self) -> Option<(u32, u32)> {
+        None
+    }
+
+    /// Remaining cycle budget available for exact pure-loop fast-forwarding.
+    fn fast_forward_budget(&self) -> u32 {
+        0
+    }
 }

@@ -10,6 +10,7 @@ const SP: usize = 13;
 const LR: usize = 14;
 const PC: usize = 15;
 
+#[derive(Clone)]
 pub struct Cpu {
     registers: [u32; 16],
     psp: u32,
@@ -26,6 +27,9 @@ pub struct Cpu {
     exception: u32,
     exception_priority: u8,
     exclusive: Option<(u32, u32)>,
+    wfi: bool,
+    back_edge: bool,
+    div48: bool,
     cycles: u32,
 }
 
@@ -50,8 +54,43 @@ impl Cpu {
             exception: 0,
             exception_priority: 0,
             exclusive: None,
+            wfi: false,
+            back_edge: false,
+            div48: false,
             cycles: 1,
         }
+    }
+
+    /// Consume whether the last instruction executed an unsigned divide by 48
+    /// (the 48 MHz-to-microsecond conversion in `advance_clock` / `now_us`).
+    #[inline(always)]
+    pub fn take_div48(&mut self) -> bool {
+        core::mem::take(&mut self.div48)
+    }
+
+    /// Whether the core is currently halted at a `WFI` instruction awaiting wake.
+    pub fn waiting(&self) -> bool {
+        self.wfi
+    }
+
+    /// Compare architectural execution state, ignoring the last step's cycle count.
+    pub fn same_arch_state(&self, other: &Self) -> bool {
+        self.registers == other.registers
+            && self.psp == other.psp
+            && self.n == other.n
+            && self.z == other.z
+            && self.c == other.c
+            && self.v == other.v
+            && self.q == other.q
+            && self.it == other.it
+            && self.primask == other.primask
+            && self.basepri == other.basepri
+            && self.faultmask == other.faultmask
+            && self.control == other.control
+            && self.exception == other.exception
+            && self.exception_priority == other.exception_priority
+            && self.exclusive == other.exclusive
+            && self.wfi == other.wfi
     }
 
     pub fn pc(&self) -> u32 {
@@ -79,37 +118,68 @@ impl Cpu {
 
     pub fn set_pc(&mut self, pc: u32) {
         self.registers[PC] = pc & !1;
+        self.back_edge = false;
+        self.wfi = false;
     }
 
     pub fn step(&mut self, bus: &mut impl Bus) -> Result<(), String> {
-        if let Some((number, priority)) = bus.pending_exception()
+        if self.wfi {
+            if let Some((number, priority)) = bus.pending_exception() {
+                self.wfi = false;
+                if self.can_take_exception(number, priority) {
+                    self.cycles = 2;
+                    self.back_edge = false;
+                    return self.exception_entry(bus, number);
+                }
+            } else {
+                self.cycles = 1;
+                return Ok(());
+            }
+        } else if let Some((number, priority)) = bus.pending_exception()
             && self.can_take_exception(number, priority)
         {
             // Keep the historical two-cycle fetch charge alongside the
             // twelve cycles advanced by exception entry.
             self.cycles = 2;
+            self.back_edge = false;
             return self.exception_entry(bus, number);
         }
         let address = self.pc();
         let first = bus.fetch16(address)?;
         if first < 0xe800 {
+            if (first == 0xbf00
+                || (self.back_edge
+                    && (first == 0x4290 || first == 0x5d0b || (0x2800..=0x2fff).contains(&first))))
+                && let Some(result) = self.try_fast_forward(bus, address, first)
+            {
+                self.back_edge = self.registers[PC] <= address;
+                return result.map_err(|error| instruction_error(address, first, None, &error));
+            }
             self.cycles = u32::from(NARROW_CYCLES[usize::from(first >> 9)]);
             self.registers[PC] = address.wrapping_add(2);
             let in_it = self.it != 0;
             if in_it && !self.advance_it() {
+                self.back_edge = false;
                 return Ok(());
             }
-            self.narrow(bus, address, first, in_it)
-                .map_err(|error| instruction_error(address, first, None, &error))
+            let result = self
+                .narrow(bus, address, first, in_it)
+                .map_err(|error| instruction_error(address, first, None, &error));
+            self.back_edge = self.registers[PC] <= address;
+            result
         } else {
             let second = bus.fetch16(address.wrapping_add(2))?;
             self.cycles = 2;
             self.registers[PC] = address.wrapping_add(4);
             if self.it != 0 && !self.advance_it() {
+                self.back_edge = false;
                 return Ok(());
             }
-            self.wide(bus, address, first, second)
-                .map_err(|error| instruction_error(address, first, Some(second), &error))
+            let result = self
+                .wide(bus, address, first, second)
+                .map_err(|error| instruction_error(address, first, Some(second), &error));
+            self.back_edge = self.registers[PC] <= address;
+            result
         }
     }
 
@@ -121,6 +191,236 @@ impl Cpu {
             (self.it & 0xe0) | ((self.it << 1) & 0x1f)
         };
         execute
+    }
+
+    /// Exact cycle-accurate fast-forwarding for pure delay and SysTick poll loops.
+    /// Never crosses `bus.fast_forward_budget()` or a pending exception.
+    fn try_fast_forward(
+        &mut self,
+        bus: &mut impl Bus,
+        address: u32,
+        first: u16,
+    ) -> Option<Result<(), String>> {
+        let limit = bus.fast_forward_budget();
+        if limit < 6 || self.it != 0 || self.exclusive.is_some() {
+            return None;
+        }
+        if first == 0xbf00 {
+            return self.fuse_nops(bus, address, limit);
+        }
+        if first == 0x5d0b {
+            return self.fuse_memcmp(bus, address, limit);
+        }
+        if first == 0x4290 {
+            return self.fuse_wait_ticks(bus, address, limit);
+        }
+        self.fuse_counted_delay(bus, address, first, limit)
+    }
+
+    /// Fast-forward the 4-byte-unrolled `memcmp` loop body while bytes match
+    /// and cycles stay within `limit`. Always leaves the final chunk (or first
+    /// mismatching chunk) for the regular interpreter so exit registers, flags,
+    /// and cycle count remain bit-for-bit exact.
+    fn fuse_memcmp(
+        &mut self,
+        bus: &mut impl Bus,
+        address: u32,
+        limit: u32,
+    ) -> Option<Result<(), String>> {
+        const ITER_CYCLES: u32 = 39;
+        const LOOP: [u16; 36] = [
+            0x5d0b, 0x5d05, 0x429d, 0xd124, 0x45a4, 0xd01e, 0xeb01, 0x0804, 0xeb00, 0x0904, 0xf898,
+            0x3001, 0xf899, 0x5001, 0x429d, 0xd118, 0xeb0e, 0x0604, 0x1cb3, 0xd010, 0xf898, 0x3002,
+            0xf899, 0x5002, 0x429d, 0xd10e, 0x1cf3, 0xd008, 0xf898, 0x3003, 0xf899, 0x5003, 0x429d,
+            0xd106, 0x3404, 0x42a2,
+        ];
+        if limit < ITER_CYCLES {
+            return None;
+        }
+        let p0 = self.registers[0];
+        let p1 = self.registers[1];
+        let len = self.registers[2];
+        let mut off = self.registers[4];
+        if off >= len || len - off <= 4 {
+            return None;
+        }
+        if self.registers[12] != len.wrapping_sub(1) || self.registers[LR] != len.wrapping_neg() {
+            return None;
+        }
+        // Only accelerate normal RAM/RX ranges (no MMIO side effects).
+        let is_mem = |addr: u32, n: u32| {
+            let end = addr.checked_add(n)?;
+            let in_sysram0 = addr >= 0x0300_0000 && end <= 0x0305_0000;
+            let in_rx = addr >= 0x0305_0000 && end <= 0x0308_0000;
+            let in_high = addr >= 0x0100_0000 && end <= 0x0105_5000;
+            (in_sysram0 || in_rx || in_high).then_some(())
+        };
+        let max_chunks = (limit / ITER_CYCLES).min((len - off - 1) / 4);
+        if max_chunks == 0 {
+            return None;
+        }
+        is_mem(p0.checked_add(off)?, max_chunks * 4)?;
+        is_mem(p1.checked_add(off)?, max_chunks * 4)?;
+        for (i, &expected) in LOOP.iter().enumerate() {
+            if bus.fetch16(address.wrapping_add(i as u32 * 2)).ok()? != expected {
+                return None;
+            }
+        }
+        if bus.fetch16(address.wrapping_add(72)).ok()? != 0xd1da {
+            return None;
+        }
+        let mut matched = 0u32;
+        while matched < max_chunks {
+            let a = bus.read(p0.wrapping_add(off), 4).ok()?;
+            let b = bus.read(p1.wrapping_add(off), 4).ok()?;
+            if a != b {
+                break;
+            }
+            off += 4;
+            matched += 1;
+        }
+        if matched == 0 {
+            return None;
+        }
+        self.registers[4] = off;
+        self.registers[PC] = address;
+        self.cycles = matched * ITER_CYCLES;
+        Some(Ok(()))
+    }
+
+    /// Collapse consecutive `NOP` (`0xbf00`) instructions into one step with
+    /// exact cycle accounting (e.g. `dac_control::target::delay`).
+    fn fuse_nops(
+        &mut self,
+        bus: &mut impl Bus,
+        address: u32,
+        limit: u32,
+    ) -> Option<Result<(), String>> {
+        let mut count = 1u32;
+        let max = limit.min(256);
+        while count < max {
+            if bus.fetch16(address.wrapping_add(count * 2)).ok() != Some(0xbf00) {
+                break;
+            }
+            count += 1;
+        }
+        if count < 4 {
+            return None;
+        }
+        self.registers[PC] = address.wrapping_add(count * 2);
+        self.cycles = count;
+        Some(Ok(()))
+    }
+
+    /// Fuse `cmp rd, #imm8; beq +4; str rd, [sp, #off]; adds rd, #1; b -12`
+    /// (the counted `core::hint::black_box` loop in `panel_bus::delay`).
+    fn fuse_counted_delay(
+        &mut self,
+        bus: &mut impl Bus,
+        address: u32,
+        first: u16,
+        limit: u32,
+    ) -> Option<Result<(), String>> {
+        let op1 = bus.fetch16(address.wrapping_add(2)).ok()?;
+        if op1 != 0xd002 {
+            return None;
+        }
+        let rd = (first >> 8) & 7;
+        let imm = u32::from(first & 0xff);
+        let op2 = bus.fetch16(address.wrapping_add(4)).ok()?;
+        let op3 = bus.fetch16(address.wrapping_add(6)).ok()?;
+        let op4 = bus.fetch16(address.wrapping_add(8)).ok()?;
+        if op2 & 0xff00 != (0x9000 | (rd << 8)) || op3 != (0x3001 | (rd << 8)) || op4 != 0xe7fa {
+            return None;
+        }
+        let rd = usize::from(rd);
+        let val = self.registers[rd];
+        if imm == 0 || val >= imm {
+            return None;
+        }
+        let rem = imm - val;
+        let slot = self
+            .reg(SP, address)
+            .wrapping_add(u32::from(op2 & 0xff) * 4);
+        let full_cycles = rem.saturating_mul(6).saturating_add(2);
+        if full_cycles <= limit {
+            if let Err(err) = bus.write(slot, 4, imm - 1) {
+                return Some(Err(err));
+            }
+            self.registers[rd] = imm;
+            self.n = false;
+            self.z = true;
+            self.c = true;
+            self.v = false;
+            self.registers[PC] = address.wrapping_add(10);
+            self.cycles = full_cycles;
+            return Some(Ok(()));
+        }
+        let k = limit / 6;
+        if k == 0 {
+            return None;
+        }
+        let next = val + k;
+        if let Err(err) = bus.write(slot, 4, next - 1) {
+            return Some(Err(err));
+        }
+        self.registers[rd] = next;
+        self.n = false;
+        self.z = false;
+        self.c = false;
+        self.v = false;
+        self.registers[PC] = address;
+        self.cycles = k * 6;
+        Some(Ok(()))
+    }
+
+    /// Fuse the `SYST_CVR` spin loop emitted for `native_output::io::wait_ticks`.
+    /// Always leaves at least one iteration for the regular interpreter so exit
+    /// registers, flags, and wraparound behavior remain bit-for-bit exact.
+    fn fuse_wait_ticks(
+        &mut self,
+        bus: &mut impl Bus,
+        address: u32,
+        limit: u32,
+    ) -> Option<Result<(), String>> {
+        if limit < 20 || self.registers[1] != 0xe000_e018 {
+            return None;
+        }
+        let (current, reload) = bus.systick_state()?;
+        if reload == 0 || current == 0 {
+            return None;
+        }
+        let target = self.registers[0];
+        let count = self.registers[2];
+        let start = self.registers[3];
+        if count >= target || target > 0x00ff_ffff {
+            return None;
+        }
+        let spent = start.wrapping_sub(current) & 0x00ff_ffff;
+        if spent >= target {
+            return None;
+        }
+        let rem_ticks = target - spent;
+        let rem_iters = target - count;
+        let k = (limit / 10)
+            .min(rem_ticks.saturating_sub(11) / 10)
+            .min(rem_iters.saturating_sub(1))
+            .min(current.saturating_sub(1) / 10);
+        if k == 0 {
+            return None;
+        }
+        let expected = [
+            0xd008u16, 0x680c, 0x3201, 0x1b1c, 0xf024, 0x447f, 0x4284, 0xd3f6,
+        ];
+        for (i, word) in expected.into_iter().enumerate() {
+            if bus.fetch16(address.wrapping_add(2 + i as u32 * 2)).ok()? != word {
+                return None;
+            }
+        }
+        self.registers[2] = count + k;
+        self.registers[PC] = address;
+        self.cycles = k * 10;
+        Some(Ok(()))
     }
 
     fn reg(&self, register: usize, address: u32) -> u32 {
@@ -521,6 +821,9 @@ mod tests {
         priority: u8,
         entered: Vec<u32>,
         returned: Vec<(u32, u32)>,
+        wfi_calls: u32,
+        systick: Option<(u32, u32)>,
+        ff_budget: u32,
     }
 
     impl TestBus {
@@ -533,6 +836,9 @@ mod tests {
                 priority: 0,
                 entered: Vec::new(),
                 returned: Vec::new(),
+                wfi_calls: 0,
+                systick: None,
+                ff_budget: 0,
             }
         }
 
@@ -562,6 +868,9 @@ mod tests {
 
     impl Bus for TestBus {
         fn read(&mut self, address: u32, size: u32) -> Result<u32, String> {
+            if address == 0xe000_e018 {
+                return Ok(self.systick.map_or(0, |(current, _)| current));
+            }
             if address == 0xe000_ed14 {
                 return Ok(self.ccr);
             }
@@ -612,6 +921,18 @@ mod tests {
 
         fn exception_return(&mut self, previous: u32, next: u32) {
             self.returned.push((previous, next));
+        }
+
+        fn wait_for_interrupt(&mut self) {
+            self.wfi_calls += 1;
+        }
+
+        fn systick_state(&self) -> Option<(u32, u32)> {
+            self.systick
+        }
+
+        fn fast_forward_budget(&self) -> u32 {
+            self.ff_budget
         }
     }
 
@@ -834,5 +1155,172 @@ mod tests {
         cpu.step(&mut bus).unwrap();
         assert_eq!(cpu.psp, 0x0300_8004);
         assert_eq!(cpu.control, 2);
+    }
+
+    #[test]
+    fn wfi_waits_for_pending_exception_and_wakes_masked_or_unmasked() {
+        let mut bus = TestBus::new();
+        bus.vector(22, HANDLER | 1);
+        bus.put16(HANDLER, 0x4770); // bx lr
+        bus.put16(CODE, 0xbf00); // nop
+        bus.put16(CODE + 2, 0xbf30); // wfi
+        bus.put16(CODE + 4, 0x2042); // movs r0, #0x42
+        bus.put16(CODE + 6, 0xbf30); // wfi
+        bus.put16(CODE + 8, 0x2199); // movs r1, #0x99
+
+        let mut cpu = Cpu::new(0x0300_9000, CODE);
+        // NOP does not sleep or invoke wait_for_interrupt.
+        cpu.step(&mut bus).unwrap();
+        assert!(!cpu.waiting());
+        assert_eq!(bus.wfi_calls, 0);
+        assert_eq!(cpu.pc(), CODE + 2);
+
+        // WFI enters waiting state and invokes the bus hook.
+        cpu.step(&mut bus).unwrap();
+        assert!(cpu.waiting());
+        assert_eq!(bus.wfi_calls, 1);
+        assert_eq!(cpu.pc(), CODE + 4);
+
+        // With no pending exception, stepping stays asleep at CODE + 4.
+        cpu.step(&mut bus).unwrap();
+        assert!(cpu.waiting());
+        assert_eq!(cpu.pc(), CODE + 4);
+        assert_eq!(cpu.cycles(), 1);
+
+        // A pending exception wakes WFI even when PRIMASK=1, resuming at CODE + 4.
+        cpu.primask = 1;
+        bus.pending = Some((22, 0));
+        cpu.step(&mut bus).unwrap();
+        assert!(!cpu.waiting());
+        assert!(bus.entered.is_empty());
+        assert_eq!(cpu.registers[0], 0x42);
+        assert_eq!(cpu.pc(), CODE + 6);
+
+        // Second WFI with PRIMASK=0 wakes into the exception handler.
+        bus.pending = None;
+        cpu.primask = 0;
+        cpu.step(&mut bus).unwrap();
+        assert!(cpu.waiting());
+        assert_eq!(bus.wfi_calls, 2);
+        bus.pending = Some((22, 0));
+        cpu.step(&mut bus).unwrap();
+        assert!(!cpu.waiting());
+        assert_eq!(bus.entered, [22]);
+        assert_eq!(cpu.pc(), HANDLER);
+        cpu.step(&mut bus).unwrap(); // bx lr
+        assert_eq!(cpu.pc(), CODE + 8);
+        cpu.step(&mut bus).unwrap();
+        assert_eq!(cpu.registers[1], 0x99);
+
+        // WFI skipped by IT condition does not sleep.
+        bus.put16(CODE + 10, 0x2201); // movs r2, #1 (Z=0)
+        bus.put16(CODE + 12, 0xbf08); // it eq
+        bus.put16(CODE + 14, 0xbf30); // wfieq (skipped)
+        cpu.step(&mut bus).unwrap();
+        cpu.step(&mut bus).unwrap();
+        cpu.step(&mut bus).unwrap();
+        assert!(!cpu.waiting());
+        assert_eq!(bus.wfi_calls, 2);
+    }
+
+    #[test]
+    fn counted_delay_loop_fusion_matches_interpreter_exactly() {
+        let code = [
+            0x2816u16, // cmp r0, #22
+            0xd002,    // beq +4
+            0x9001,    // str r0, [sp, #4]
+            0x3001,    // adds r0, #1
+            0xe7fa,    // b -12
+            0xbf00,    // nop
+        ];
+        let run = |budget: u32| {
+            let mut bus = TestBus::new();
+            bus.ff_budget = budget;
+            for (i, op) in code.into_iter().enumerate() {
+                bus.put16(CODE + i as u32 * 2, op);
+            }
+            let sp = BASE + 0x8000;
+            let mut cpu = Cpu::new(sp, CODE);
+            let mut total_cycles = 0u32;
+            let mut steps = 0u32;
+            while cpu.pc() != CODE + 10 {
+                cpu.step(&mut bus).unwrap();
+                total_cycles += cpu.cycles();
+                steps += 1;
+            }
+            (
+                total_cycles,
+                steps,
+                cpu.registers[0],
+                bus.get32(sp + 4),
+                (cpu.n, cpu.z, cpu.c, cpu.v),
+            )
+        };
+        let reference = run(0);
+        let chunked = run(50);
+        let full = run(500);
+        assert_eq!(reference.0, 22 * 6 + 2);
+        assert_eq!(chunked.0, reference.0);
+        assert_eq!(chunked.2, reference.2);
+        assert_eq!(chunked.3, reference.3);
+        assert_eq!(chunked.4, reference.4);
+        assert_eq!(full.0, reference.0);
+        assert_eq!(full.2, reference.2);
+        assert_eq!(full.3, reference.3);
+        assert_eq!(full.4, reference.4);
+        assert!(full.1 < reference.1 / 10);
+    }
+
+    #[test]
+    fn wait_ticks_loop_fusion_matches_interpreter_exactly() {
+        let code = [
+            0x4290u16, // cmp r0, r2
+            0xd008,    // beq +16
+            0x680c,    // ldr r4, [r1]
+            0x3201,    // adds r2, #1
+            0x1b1c,    // subs r4, r3, r4
+            0xf024,    // bic.w r4, r4, #0xff000000
+            0x447f, 0x4284, // cmp r4, r0
+            0xd3f6, // blo -20
+            0xbf00, // nop (CODE + 18)
+        ];
+        let run = |budget: u32| {
+            let mut bus = TestBus::new();
+            bus.ff_budget = budget;
+            bus.systick = Some((100_000, 200_000));
+            for (i, op) in code.into_iter().enumerate() {
+                bus.put16(CODE + i as u32 * 2, op);
+            }
+            let mut cpu = Cpu::new(BASE + 0x8000, CODE);
+            cpu.registers[0] = 240;
+            cpu.registers[1] = 0xe000_e018;
+            cpu.registers[2] = 0;
+            cpu.registers[3] = 100_000;
+            let mut total_cycles = 0u32;
+            let mut steps = 0u32;
+            while cpu.pc() != CODE + 18 {
+                cpu.step(&mut bus).unwrap();
+                let cyc = cpu.cycles();
+                total_cycles += cyc;
+                steps += 1;
+                if let Some((cur, reload)) = bus.systick.as_mut() {
+                    *cur = (*cur).wrapping_sub(cyc).min(*reload);
+                }
+            }
+            (
+                total_cycles,
+                steps,
+                cpu.registers[2],
+                cpu.registers[4],
+                bus.systick.unwrap().0,
+            )
+        };
+        let reference = run(0);
+        let fused = run(1000);
+        assert_eq!(fused.0, reference.0);
+        assert_eq!(fused.2, reference.2);
+        assert_eq!(fused.3, reference.3);
+        assert_eq!(fused.4, reference.4);
+        assert!(fused.1 < reference.1 / 4);
     }
 }

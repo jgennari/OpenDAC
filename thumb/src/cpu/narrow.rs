@@ -280,6 +280,10 @@ impl Cpu {
                 },
             ),
             0xbe00..=0xbeff => return Err(format!("breakpoint {}", op & 0xff)),
+            0xbf30 => {
+                self.wfi = true;
+                bus.wait_for_interrupt();
+            }
             0xbf00..=0xbfff if op & 15 != 0 => self.it = op as u8,
             0xbf00..=0xbfff => {}
             _ => return Err("unsupported miscellaneous instruction".into()),

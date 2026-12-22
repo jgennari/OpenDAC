@@ -6,6 +6,10 @@ import { join } from 'node:path';
 const seconds = 30;
 const startLimitMs = 1_500;
 const controlLimitMs = 250;
+// Unmodified hardware firmware refreshes the OLED at burst = 1 (1 byte/ms,
+// 556 bytes per frame), so a volume update can wait up to two refreshes
+// (~1.1 s) when one is already in flight, plus browser capture latency.
+const volumeOledLimitMs = 1_500;
 // The guest's Back input is a 575 ms wheel hold.
 const stopLimitMs = 575 + controlLimitMs;
 // The guest starts at low codec volume. This still requires several 16-bit
@@ -472,7 +476,7 @@ export async function verifyAudio(page, fixtures, { home, waitFor, stableOled, r
                     const restartMuteMs = await quietAfter(page, waitFor, (await snapshot(page)).inputs.Escape, 'Stop after restart');
 
                     const lateControls = [];
-                    if (volumeMs > controlLimitMs) lateControls.push('volume OLED response');
+                    if (volumeMs > volumeOledLimitMs) lateControls.push('volume OLED response');
                     if (stopMark?.wall < start.mark.wall || stopMs > stopLimitMs) lateControls.push('Stop OLED response');
                     if (stopMuteMs > stopLimitMs || restartMuteMs > stopLimitMs) lateControls.push('Stop audio cutoff');
                     if (blurMuteMs > controlLimitMs) lateControls.push('focus-loss audio cutoff');

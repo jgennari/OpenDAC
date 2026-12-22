@@ -52,6 +52,10 @@ pub struct Nano {
     cal_halted: bool,
     cal_fault_vector: u32,
     cal_ticks: u32,
+    cal_no_write_streak: u32,
+    cal_track_pc: u32,
+    cal_track_steps: u32,
+    cal_track_snapshot: Option<Cpu>,
     cycle_budget: i64,
     board: bus::Board,
 }
@@ -74,6 +78,10 @@ impl Nano {
             cal_halted: false,
             cal_fault_vector: 0,
             cal_ticks: 0,
+            cal_no_write_streak: 0,
+            cal_track_pc: 0,
+            cal_track_steps: 0,
+            cal_track_snapshot: None,
             cycle_budget: 0,
             board: bus::Board::new(rx),
         })
@@ -106,13 +114,22 @@ impl Nano {
                 let stalled = self
                     .board
                     .stalled_cycles(budget, self.cpu.interrupts_masked());
-                let mut cycles = if stalled == 0 {
-                    self.board.idle_cycles(budget)
-                } else {
+                let mut cycles = if stalled != 0 {
                     stalled
+                } else {
+                    let idle = self.board.idle_cycles(budget);
+                    if idle != 0 {
+                        idle
+                    } else if self.cpu.waiting() {
+                        self.board.wfi_cycles(budget)
+                    } else {
+                        0
+                    }
                 };
+                let mut ff_poll = false;
                 if cycles == 0 {
                     let pc = self.cpu.pc();
+                    self.board.fast_forward_limit = budget.min(self.board.until_slot());
                     self.cpu
                         .step(&mut self.board)
                         .map_err(|err| format!("Nano at {pc:#010x}: {err}"))?;
@@ -123,6 +140,27 @@ impl Nano {
                             .map_err(|error| format!("Nano at {pc:#010x}: {error}"))?;
                     }
                     cycles = self.cpu.cycles();
+                    if self.cpu.take_div48() {
+                        let now = self.board.cycles() + u64::from(cycles);
+                        if now.saturating_sub(self.board.core_a_last_cvr_cycle) <= 48
+                            && !self.board.in_exception()
+                            && self.board.replay.is_none()
+                        {
+                            if self.board.core_a_side_effect
+                                || now.saturating_sub(self.board.core_a_last_div48_cycle) > 40_000
+                            {
+                                self.board.core_a_idle_clock_streak = 0;
+                            } else {
+                                self.board.core_a_idle_clock_streak =
+                                    self.board.core_a_idle_clock_streak.saturating_add(1);
+                                if self.board.core_a_idle_clock_streak >= 3 {
+                                    ff_poll = true;
+                                }
+                            }
+                            self.board.core_a_side_effect = false;
+                            self.board.core_a_last_div48_cycle = now;
+                        }
+                    }
                 }
                 self.board.advance_core_a(cycles);
                 self.cycle_budget -= i64::from(cycles);
@@ -130,20 +168,67 @@ impl Nano {
                     self.sync_cal()?;
                     self.run_cal(cycles, stalled != 0)?;
                 }
+                if ff_poll {
+                    self.board.flush_cycles();
+                    let mut skip = self.cycle_budget.clamp(0, 120 * 48) as u32;
+                    if let Some(cur) = self.board.systick_current() {
+                        skip = skip.min(cur.saturating_sub(1));
+                    }
+                    let prev_cal_high = self.board.cal_high_write_seq;
+                    while skip != 0 {
+                        let prev_dma = self.board.dmac_active();
+                        if self.board.core_a_poll_should_stop(prev_dma) {
+                            break;
+                        }
+                        let sub = skip.min(self.board.until_slot());
+                        if sub == 0 {
+                            break;
+                        }
+                        self.board.advance_core_a(sub);
+                        self.board.flush_cycles();
+                        self.cycle_budget -= i64::from(sub);
+                        skip -= sub;
+                        if self.cal.is_some() || !self.board.cal_reset_asserted() || self.cal_halted
+                        {
+                            self.sync_cal()?;
+                            self.run_cal(sub, false)?;
+                        }
+                        if self.board.cal_high_write_seq != prev_cal_high
+                            || self.board.core_a_poll_should_stop(prev_dma)
+                        {
+                            break;
+                        }
+                    }
+                    self.board.core_a_last_div48_cycle = self.board.cycles();
+                }
                 slice += 1;
             }
+            self.board.flush_cycles();
             self.board.tick_peripherals(slice);
         }
+        self.board.flush_cycles();
         Ok(())
     }
 
     fn sync_cal(&mut self) -> Result<(), String> {
-        if self.board.cal_reset_asserted() {
+        if self.board.cal_reset_asserted() || self.board.cal_reset_pending {
+            self.board.cal_reset_pending = false;
             self.cal = None;
             self.cal_halted = false;
             self.cal_fault_vector = 0;
             self.cal_ticks = 0;
-        } else if self.board.cal_active() && self.cal.is_none() && !self.cal_halted {
+            self.cal_no_write_streak = 0;
+            self.cal_track_pc = 0;
+            self.cal_track_steps = 0;
+            self.cal_track_snapshot = None;
+            self.board.cal_watch_tracking = false;
+            self.board.cal_sleep_active = false;
+        }
+        if !self.board.cal_reset_asserted()
+            && self.board.cal_active()
+            && self.cal.is_none()
+            && !self.cal_halted
+        {
             self.start_cal()?;
         }
         Ok(())
@@ -181,6 +266,7 @@ impl Nano {
         let mut remaining = steps;
         let mut sleeping = 0;
         let fault_vector = self.cal_fault_vector;
+        self.board.fast_forward_limit = 0;
         while remaining != 0 && self.board.cal_active() {
             if self.board.sleep[1] != 0 {
                 let skipped = remaining.min(self.board.sleep[1]);
@@ -190,26 +276,85 @@ impl Nano {
                 sleeping += skipped;
                 continue;
             }
+            if cal.waiting() || self.board.cal_sleep_active {
+                self.board.step_core_b(remaining);
+                sleeping += remaining;
+                remaining = 0;
+                break;
+            }
             self.board.set_core(bus::Core::B);
             // Gate loop fusion on a long enough uninterrupted CAL window.
             // A branch into the guest fault vector must remain observable.
-            if remaining >= 7 && cal.pc().abs_diff(fault_vector) > 512 {
+            if !self.board.cal_watch_tracking
+                && remaining >= 7
+                && cal.pc().abs_diff(fault_vector) > 512
+            {
                 let executed = cal.run_cal_block(&mut self.board, remaining);
                 if executed != 0 {
                     self.board.step_core_b(executed);
                     remaining -= executed;
+                    self.cal_no_write_streak = 0;
                     continue;
                 }
             }
+            let prev_pc = cal.pc();
+            let prev_write_seq = self.board.cal_write_seq;
             self.board.step_core_b(1);
             remaining -= 1;
             if cal.step(&mut self.board).is_err()
                 || (fault_vector != 0 && (cal.pc() & !1) == fault_vector)
             {
+                self.board.cal_watch_tracking = false;
+                self.board.cal_sleep_active = false;
+                self.cal_track_snapshot = None;
+                self.cal_no_write_streak = 0;
                 self.board.fault_cal();
                 self.cal_halted = true;
                 self.cal = None;
                 break;
+            }
+            let next_pc = cal.pc();
+            if self.board.cal_watch_tracking {
+                self.cal_track_steps += 1;
+                if self.board.cal_track_watch.dirty {
+                    self.board.cal_watch_tracking = false;
+                    self.cal_track_snapshot = None;
+                    self.cal_no_write_streak = 0;
+                } else if next_pc == self.cal_track_pc {
+                    if self
+                        .cal_track_snapshot
+                        .as_ref()
+                        .is_some_and(|snapshot| cal.same_arch_state(snapshot))
+                    {
+                        self.board.cal_sleep_watch = self.board.cal_track_watch;
+                        self.board.cal_sleep_active = true;
+                        self.board.cal_watch_tracking = false;
+                        self.cal_track_snapshot = None;
+                        self.cal_no_write_streak = 0;
+                    } else {
+                        self.board.cal_watch_tracking = false;
+                        self.cal_track_snapshot = None;
+                        self.cal_no_write_streak = 0;
+                    }
+                } else if self.cal_track_steps >= 256 {
+                    self.board.cal_watch_tracking = false;
+                    self.cal_track_snapshot = None;
+                    self.cal_no_write_streak = 0;
+                }
+            } else if self.board.cal_write_seq != prev_write_seq || cal.waiting() {
+                self.cal_no_write_streak = 0;
+            } else {
+                self.cal_no_write_streak = self.cal_no_write_streak.saturating_add(1);
+                if self.cal_no_write_streak >= 32
+                    && next_pc <= prev_pc
+                    && next_pc.abs_diff(fault_vector) > 64
+                {
+                    self.cal_track_pc = next_pc;
+                    self.cal_track_snapshot = Some(cal.clone());
+                    self.cal_track_steps = 0;
+                    self.board.cal_track_watch.clear();
+                    self.board.cal_watch_tracking = true;
+                }
             }
         }
         self.board.set_core(bus::Core::A);

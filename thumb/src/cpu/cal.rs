@@ -15,7 +15,12 @@ impl Cpu {
     /// unchanged so the caller can take a regular interpreter step.
     pub fn run_cal_block(&mut self, bus: &mut impl Bus, max_steps: u32) -> u32 {
         let pc = self.pc();
-        if max_steps < 7 || self.it != 0 || self.exclusive.is_some() || code_end(pc).is_none() {
+        if max_steps < 7
+            || self.it != 0
+            || self.exclusive.is_some()
+            || self.wfi
+            || code_end(pc).is_none()
+        {
             return 0;
         }
         if let Some((number, priority)) = bus.pending_exception()

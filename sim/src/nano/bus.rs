@@ -72,6 +72,79 @@ impl Core {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct WatchSet {
+    addrs: [u32; 8],
+    len: u8,
+    all_high: bool,
+    all_sysram: bool,
+    pub(super) dirty: bool,
+}
+
+impl WatchSet {
+    pub(super) fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    fn record(&mut self, addr: u32, size: u32) {
+        if size == 0 {
+            return;
+        }
+        let first = addr & !3;
+        let last = addr.saturating_add(size - 1) & !3;
+        let mut word = first;
+        loop {
+            self.insert_word(word);
+            if word == last {
+                break;
+            }
+            word = word.wrapping_add(4);
+        }
+    }
+
+    fn insert_word(&mut self, word: u32) {
+        for i in 0..usize::from(self.len) {
+            if self.addrs[i] == word {
+                return;
+            }
+        }
+        if usize::from(self.len) < self.addrs.len() {
+            self.addrs[usize::from(self.len)] = word;
+            self.len += 1;
+        } else if (HIGH_BASE..HIGH_BASE + HIGH_BYTES as u32).contains(&word) {
+            self.all_high = true;
+        } else {
+            self.all_sysram = true;
+        }
+    }
+
+    fn matches(&self, addr: u32, size: u32) -> bool {
+        if size == 0 {
+            return false;
+        }
+        if self.all_high && overlaps(addr, size, HIGH_BASE, HIGH_BYTES as u32) {
+            return true;
+        }
+        if self.all_sysram && overlaps(addr, size, RAM_BASE, IMAGE_BASE - RAM_BASE) {
+            return true;
+        }
+        let first = addr & !3;
+        let last = addr.saturating_add(size - 1) & !3;
+        let mut word = first;
+        loop {
+            for i in 0..usize::from(self.len) {
+                if self.addrs[i] == word {
+                    return true;
+                }
+            }
+            if word == last {
+                return false;
+            }
+            word = word.wrapping_add(4);
+        }
+    }
+}
+
 pub struct Board {
     rx: Vec<u8>,
     high: Vec<u8>,
@@ -84,12 +157,26 @@ pub struct Board {
     cal_timer: Timer,
     cal_status: u32,
     cal_reset: bool,
+    pub(super) cal_reset_pending: bool,
     cal_gated: bool,
     cal_rate: u32,
     // Remaining wait on each local clock, A cycles and B steps.
     pub(super) sleep: [u32; 2],
+    pub(super) fast_forward_limit: u32,
+    pub(super) cal_watch_tracking: bool,
+    pub(super) cal_track_watch: WatchSet,
+    pub(super) cal_sleep_active: bool,
+    pub(super) cal_sleep_watch: WatchSet,
+    pub(super) cal_write_seq: u64,
+    pub(super) cal_high_write_seq: u64,
+    pub(super) core_a_side_effect: bool,
+    pub(super) core_a_last_cvr_cycle: u64,
+    pub(super) core_a_idle_clock_streak: u32,
+    pub(super) core_a_last_div48_cycle: u64,
     exclusives: [Option<(u32, u32)>; 2],
     cycles: u64,
+    pending_cycles: u32,
+    next_flush_cycles: u32,
     adc_control: u32,
     adc_sample: u16,
     card_present: bool,
@@ -133,11 +220,25 @@ impl Board {
             cal_timer: Timer::default(),
             cal_status: 0,
             cal_reset: true,
+            cal_reset_pending: false,
             cal_gated: true,
             cal_rate: 1,
             sleep: [0; 2],
+            fast_forward_limit: 0,
+            cal_watch_tracking: false,
+            cal_track_watch: WatchSet::default(),
+            cal_sleep_active: false,
+            cal_sleep_watch: WatchSet::default(),
+            cal_write_seq: 0,
+            cal_high_write_seq: 0,
+            core_a_side_effect: true,
+            core_a_last_cvr_cycle: 0,
+            core_a_idle_clock_streak: 0,
+            core_a_last_div48_cycle: 0,
             exclusives: [None; 2],
             cycles: 0,
+            pending_cycles: 0,
+            next_flush_cycles: 1,
             adc_control: 0,
             adc_sample: 1023,
             card_present: false,
@@ -167,16 +268,44 @@ impl Board {
     }
 
     pub fn cycles(&self) -> u64 {
-        self.cycles
+        self.cycles + u64::from(self.pending_cycles)
     }
 
     pub(super) fn set_core(&mut self, core: Core) {
         self.core = core;
     }
 
-    /// Advance the 48 MHz system core by one guest instruction's cycles.
+    /// Accumulate Core A cycles and flush only at slot/event boundaries or
+    /// before MMIO accesses, keeping peripheral timing exact with far less overhead.
+    #[inline(always)]
     pub(super) fn advance_core_a(&mut self, cycles: u32) {
-        self.advance_cycles(u64::from(cycles));
+        self.pending_cycles = self.pending_cycles.saturating_add(cycles);
+        if self.pending_cycles >= self.next_flush_cycles {
+            self.flush_cycles();
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn flush_cycles(&mut self) {
+        let pending = core::mem::take(&mut self.pending_cycles);
+        if pending != 0 {
+            self.advance_cycles(u64::from(pending));
+        }
+        self.next_flush_cycles = if self.replay.is_some()
+            || self.dmac.active() && self.audio.tx_running() && self.dmac.needs_service()
+        {
+            1
+        } else {
+            self.audio.until_slot().clamp(1, 256)
+        };
+    }
+
+    #[inline(always)]
+    pub(super) fn until_slot(&self) -> u32 {
+        self.audio
+            .until_slot()
+            .saturating_sub(self.pending_cycles)
+            .max(1)
     }
 
     fn advance_cycles(&mut self, cycles: u64) {
@@ -217,21 +346,29 @@ impl Board {
     }
 
     pub(super) fn stalled_cycles(&mut self, budget: u32, interrupts_masked: bool) -> u32 {
-        let Some(replay) = &mut self.replay else {
+        if self.replay.is_none() {
             return 0;
-        };
+        }
+        if self.pending_cycles != 0 {
+            self.flush_cycles();
+        }
         if self.nvic.active_exception() != 0
             || (!interrupts_masked && self.nvic.best_pending().is_some())
         {
             return 0;
         }
-        replay.hold_foreground(self.cycles, budget.min(self.audio.until_slot()))
+        let limit = budget.min(self.audio.until_slot());
+        self.replay
+            .as_mut()
+            .unwrap()
+            .hold_foreground(self.cycles, limit)
     }
 
     pub(super) fn idle_cycles(&mut self, budget: u32) -> u32 {
         if self.sleep[0] == 0 {
             return 0;
         }
+        self.flush_cycles();
         if self.nvic.best_pending().is_some()
             || (self.audio.tx_running() && self.dmac.needs_service())
         {
@@ -243,7 +380,41 @@ impl Board {
         cycles
     }
 
+    pub(super) fn core_a_poll_should_stop(&self, prev_dma_active: bool) -> bool {
+        self.nvic.best_pending().is_some()
+            || (prev_dma_active && !self.dmac.active())
+            || self.audio.underrun()
+            || (self.audio.tx_running() && self.dmac.needs_service())
+            || (self.audio.tx_running()
+                && !self.dmac.active()
+                && self.audio.queue_level() <= (self.audio.dma_control() & 31) as usize)
+    }
+
+    pub(super) fn dmac_active(&self) -> bool {
+        self.dmac.active()
+    }
+
+    pub(super) fn systick_current(&self) -> Option<u32> {
+        self.timer.state().map(|(current, _)| current)
+    }
+
+    pub(super) fn in_exception(&self) -> bool {
+        self.nvic.active_exception() != 0
+    }
+
+    pub(super) fn wfi_cycles(&mut self, budget: u32) -> u32 {
+        self.flush_cycles();
+        if self.nvic.best_pending().is_some() {
+            return 0;
+        }
+        if self.audio.tx_running() && self.dmac.needs_service() {
+            return budget.min(1);
+        }
+        budget.min(self.audio.until_slot())
+    }
+
     pub(super) fn playback_probe(&mut self, cpu: &opendac_thumb::Cpu) -> super::PlaybackProbe {
+        self.flush_cycles();
         let nvic_closed = [0xe000_e100, 0xe000_e200, 0xe000_e300]
             .into_iter()
             .all(|address| self.nvic.read(address) == Some(0));
@@ -397,6 +568,20 @@ impl Board {
     }
 
     fn note_write(&mut self, address: u32, bytes: u32) {
+        if self.core == Core::A && self.cal_sleep_active {
+            let canonical = self.canonical_exclusive_address(address);
+            if self.cal_sleep_watch.matches(canonical, bytes) {
+                self.cal_sleep_active = false;
+            }
+        } else if self.core == Core::B {
+            self.cal_write_seq = self.cal_write_seq.wrapping_add(1);
+            if self.high_offset(address).is_some() {
+                self.cal_high_write_seq = self.cal_high_write_seq.wrapping_add(1);
+            }
+            if self.cal_watch_tracking {
+                self.cal_track_watch.dirty = true;
+            }
+        }
         if self.exclusives == [None, None] {
             return;
         }
@@ -430,6 +615,9 @@ impl Board {
     }
 
     fn mmio_read(&mut self, address: u32) -> Result<u32, String> {
+        if self.core == Core::A && self.pending_cycles != 0 {
+            self.flush_cycles();
+        }
         if address == PANEL_SHIFT {
             let ack = self.panel.sample(LINES) == panel::SCL;
             return Ok(0x4932_0000 | u32::from(ack));
@@ -464,6 +652,9 @@ impl Board {
             return Ok(value);
         }
         if UsbController::handles(address) {
+            if self.core == Core::A && address >= 0x6008_1000 {
+                self.core_a_side_effect = true;
+            }
             return Ok(self.usb.read(address - 0x6008_0000));
         }
         if (0xe000_e000..=0xe000_efff).contains(&address) {
@@ -478,11 +669,33 @@ impl Board {
                     | if self.sd.present() { 0 } else { CARD_DETECT }
             }
             GPIO1_INPUT => self.register(GPIO1) & self.register(GPIO1 + 4),
-            ADC_DATA => self.adc_sample.into(),
+            ADC_DATA => {
+                if self.core == Core::A {
+                    self.core_a_side_effect = true;
+                }
+                self.adc_sample.into()
+            }
             ADC_STATUS => 0,
             ADC_CTRL => self.adc_control | if self.adc_control != 0 { 1 << 6 } else { 0 },
-            0xe000_e010 | 0xe000_e014 | 0xe000_e018 => self.local_timer().read(address),
-            0x6002_0000..=0x6002_0fff => self.sd.read_at(address, self.cycles),
+            0xe000_e010 => {
+                if self.core == Core::A {
+                    self.core_a_side_effect = true;
+                }
+                self.local_timer().read(address)
+            }
+            0xe000_e014 => self.local_timer().read(address),
+            0xe000_e018 => {
+                if self.core == Core::A {
+                    self.core_a_last_cvr_cycle = self.cycles;
+                }
+                self.local_timer().read(address)
+            }
+            0x6002_0000..=0x6002_0fff => {
+                if self.core == Core::A {
+                    self.core_a_side_effect = true;
+                }
+                self.sd.read_at(address, self.cycles)
+            }
             _ if register_block(address) => self.register(address),
             _ => return Err(format!("unmapped Nano read at {address:#010x}")),
         };
@@ -490,6 +703,12 @@ impl Board {
     }
 
     fn mmio_write(&mut self, address: u32, value: u32) -> Result<(), String> {
+        if self.core == Core::A {
+            self.core_a_side_effect = true;
+            if self.pending_cycles != 0 {
+                self.flush_cycles();
+            }
+        }
         // Virtual-only cooperative yield. The deadline is in 48 MHz ticks,
         // even on the accelerated CAL clock. DMA and both SysTicks continue.
         if address == 0x5001_0ff0 {
@@ -597,6 +816,9 @@ impl Board {
                 }
                 if address == CRU_RESET3 && new & CAL != 0 {
                     self.sleep[1] = 0;
+                    self.cal_reset_pending = true;
+                    self.cal_watch_tracking = false;
+                    self.cal_sleep_active = false;
                     self.cal_timer = Timer::default();
                     self.cal_status = 0;
                     self.exclusives[Core::B.index()] = None;
@@ -668,7 +890,7 @@ fn overlaps(address: u32, bytes: u32, reserved: u32, reserved_bytes: u32) -> boo
 
 impl Bus for Board {
     fn cal_data(&mut self) -> Option<&mut [u8]> {
-        if self.core == Core::B && self.exclusives == [None, None] {
+        if self.core == Core::B && !self.cal_watch_tracking && self.exclusives == [None, None] {
             Some(&mut self.high)
         } else {
             None
@@ -680,6 +902,9 @@ impl Bus for Board {
         let bytes = if (IMAGE_BASE..IMAGE_END).contains(&address) {
             self.rx.get((address - IMAGE_BASE) as usize..)
         } else if (HIGH_BASE..HIGH_BASE + HIGH_BYTES as u32).contains(&address) {
+            if self.core == Core::B && self.cal_watch_tracking {
+                self.cal_track_watch.record(address, 2);
+            }
             self.high.get((address - HIGH_BASE) as usize..)
         } else {
             None
@@ -693,16 +918,26 @@ impl Bus for Board {
     fn read(&mut self, address: u32, size: u32) -> Result<u32, String> {
         let bytes = access_size(address, size)?;
         if let Some(offset) = self.high_offset(address) {
+            if self.core == Core::B && self.cal_watch_tracking {
+                let canonical = self.canonical_exclusive_address(address);
+                self.cal_track_watch.record(canonical, size);
+            }
             return memory_read(&self.high, offset, bytes)
                 .ok_or_else(|| format!("access across HIGHRAM at {address:#010x}"));
         }
         if (RAM_BASE..IMAGE_BASE).contains(&address) {
+            if self.core == Core::B && self.cal_watch_tracking {
+                self.cal_track_watch.record(address, size);
+            }
             return memory_read(&self.ram, (address - RAM_BASE) as usize, bytes)
                 .ok_or_else(|| format!("Nano read crosses SYSRAM0 at {address:#010x}"));
         }
         if (IMAGE_BASE..IMAGE_END).contains(&address) {
             return memory_read(&self.rx, (address - IMAGE_BASE) as usize, bytes)
                 .ok_or_else(|| format!("Nano read outside firmware RX at {address:#010x}"));
+        }
+        if self.core == Core::B && self.cal_watch_tracking {
+            self.cal_track_watch.dirty = true;
         }
         if size != 4 || address & 3 != 0 {
             return Err(format!(
@@ -716,6 +951,9 @@ impl Bus for Board {
         let bytes = access_size(address, size)?;
         self.note_write(address, size);
         if let Some(offset) = self.high_offset(address) {
+            if self.core == Core::A {
+                self.core_a_side_effect = true;
+            }
             let dest = self
                 .high
                 .get_mut(offset..offset + bytes)
@@ -746,11 +984,17 @@ impl Bus for Board {
     }
 
     fn exclusive_load(&mut self, address: u32, size: u32) {
+        if self.core == Core::B && self.cal_watch_tracking {
+            self.cal_track_watch.dirty = true;
+        }
         let address = self.canonical_exclusive_address(address);
         self.exclusives[self.core.index()] = Some((address, size));
     }
 
     fn exclusive_store(&mut self, address: u32, size: u32) -> bool {
+        if self.core == Core::B && self.cal_watch_tracking {
+            self.cal_track_watch.dirty = true;
+        }
         let address = self.canonical_exclusive_address(address);
         let slot = &mut self.exclusives[self.core.index()];
         let success = *slot == Some((address, size));
@@ -771,6 +1015,7 @@ impl Bus for Board {
 
     fn exception_enter(&mut self, exception: u32) {
         if self.core == Core::A {
+            self.flush_cycles();
             self.nvic.enter(exception);
             if exception == DMA_EXCEPTION
                 && let Some(replay) = &mut self.replay
@@ -783,9 +1028,24 @@ impl Bus for Board {
 
     fn exception_return(&mut self, previous: u32, next: u32) {
         if self.core == Core::A {
+            self.flush_cycles();
             self.nvic.exit(previous, next);
             self.latch_irq();
         }
+    }
+
+    fn systick_state(&self) -> Option<(u32, u32)> {
+        match self.core {
+            Core::A => {
+                let (current, reload) = self.timer.state()?;
+                (current > self.pending_cycles).then_some((current - self.pending_cycles, reload))
+            }
+            Core::B => self.cal_timer.state(),
+        }
+    }
+
+    fn fast_forward_budget(&self) -> u32 {
+        self.fast_forward_limit
     }
 }
 

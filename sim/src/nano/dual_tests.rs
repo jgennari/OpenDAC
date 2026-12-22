@@ -611,6 +611,84 @@ fn i2s_clock_registers_derive_native_word_cadence() {
     }
 }
 
+#[test]
+fn wfi_sleeps_core_a_until_nvic_pending_and_parks_core_b() {
+    let mut a = Asm::default();
+    a.movs(0, 0);
+    a.wfi();
+    a.movs(0, 0x42);
+    let end = a.0.len();
+    a.b_to(end);
+    let handler_index = a.0.len();
+    a.h(0x4770); // bx lr
+    let handler_addr = CODE_BASE + handler_index as u32 * 2;
+
+    let mut b = Asm::default();
+    let park = b.0.len();
+    b.wfi();
+    b.b_to(park);
+
+    let mut rx = firmware(&a.0);
+    // Point IRQ 6 (exception 22) to the `bx lr` handler in RX.
+    rx[22 * 4..22 * 4 + 4].copy_from_slice(&(handler_addr | 1).to_le_bytes());
+    let mut nano = Nano::load(&rx).unwrap();
+    // Point VTOR at RX vectors and enable IRQ 6 in NVIC ISER.
+    poke_board(&mut nano, 0xe000_ed08, 0x0305_0000);
+    poke_board(&mut nano, 0xe000_e100, 1 << 6);
+
+    stage_core_b(&mut nano, &b);
+    release_cal(&mut nano);
+    poke_board(&mut nano, SYSTICK + 0x14, 0x00ff_ffff);
+    poke_board(&mut nano, SYSTICK + 0x18, 0);
+    poke_board(&mut nano, SYSTICK + 0x10, 5);
+
+    nano.run(1_000).unwrap();
+    assert!(nano.cpu.waiting());
+    assert!(nano.cal.as_ref().unwrap().waiting());
+    assert_eq!(nano.cpu.register(0), 0);
+    assert_eq!(nano.cycles(), 2_000);
+    assert_eq!(peek_board(&mut nano, SYSTICK + 0x18), 0x0100_0000 - 2_000);
+
+    // Pend IRQ 6 through ISPR and confirm Core A wakes, handles it, and resumes.
+    poke_board(&mut nano, 0xe000_e200, 1 << 6);
+    nano.run(64).unwrap();
+    assert!(!nano.cpu.waiting());
+    assert_eq!(nano.cpu.register(0), 0x42);
+    // Core B stays parked until reset.
+    assert!(nano.cal.as_ref().unwrap().waiting());
+}
+
+#[test]
+fn core_b_pure_spin_loop_sleeps_and_wakes_on_core_a_write() {
+    let mut b = Asm::default();
+    b.mov32(0, SHARED);
+    let wait = b.0.len();
+    b.ldrb(1, 0, 0);
+    b.cmp_imm(1, 0);
+    b.b_cond(0, wait);
+    b.movs(2, 0x77);
+    b.str(2, 0, 4);
+    let end = b.0.len();
+    b.b_to(end);
+
+    let mut nano = load_loop();
+    stage_core_b(&mut nano, &b);
+    release_cal(&mut nano);
+    nano.run(2_000).unwrap();
+    assert!(nano.board.cal_sleep_active);
+    assert_eq!(peek_high(&mut nano, SHARED + 4), 0);
+
+    // An unrelated write in HIGHRAM must not wake the watcher.
+    poke_high(&mut nano, SHARED + 0x10, 0x1234_5678);
+    assert!(nano.board.cal_sleep_active);
+
+    // Writing the watched word wakes Core B immediately.
+    poke_high(&mut nano, SHARED, 1);
+    assert!(!nano.board.cal_sleep_active);
+    nano.run(64).unwrap();
+    assert_eq!(peek_high(&mut nano, SHARED + 4), 0x77);
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
