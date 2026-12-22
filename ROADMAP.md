@@ -14,7 +14,16 @@ These changes cover firmware and simulator behavior. Physical and analog qualifi
 - [x] Quiesce audio, storage and OLED in order through [USB Control](docs/verification/power.md). Bound peripheral waits and document [watchdog policy](docs/firmware/power.md#rknanod-watchdog-policy).
 - [x] Gate low-RX headroom and linked simulator MSP/PSP peaks for both player builds in CI and record them in the [distribution manifest](docs/verification/metrics.md). Keep the 152 KiB Virtual Nano window.
 
-## v0.5.0 — Digital player & signal-tool qualification on HW 1.0.0
+## v0.5.0 — Unified single-binary firmware
+
+Run the exact same 192 KiB player binary in the emulator and on HW 1.0.0. Drop the 152 KiB vs. 192 KiB split, legacy emulator import compatibility and separate "virtual firmware" code paths; preserve `docs/history/` as an archive of earlier trials.
+
+- [ ] **Emulator readiness (`thumb/` and `sim/src/nano/`):** Implement Cortex-M3 `WFI` (`0xbf30`) sleep/wake in [thumb/src/cpu.rs](thumb/src/cpu.rs) and host-side spin-loop fast-forwarding in [sim/src/nano/bus.rs](sim/src/nano/bus.rs) for SysTick wait loops, Core B mailbox polls and Core A idle loops. Remove the `0x5001_0ff0` (`virtual_wait`) and `0x5001_0ff4` (`PANEL_SHIFT`) paravirtual registers and 152 KiB legacy import paths from `sim/src/nano/`. Verify the unmodified hardware ELF runs with real bit-banged GPIO0 OLED I²C and zero audio underruns in desktop tests (`sim/tests/dual_core.rs`, `sim/tests/nano_endurance.rs`) and Chromium WASM (`scripts/web-smoke.sh`).
+- [ ] **Remove all virtual-only firmware paths (`board/`):** Delete `virtual_nano_irq`, `OPENDAC_VIRTUAL_NANO_IRQ`, `virtual_wait`, `PANEL_SHIFT`, `board/src/bin/player/memory.rs`, `burst = 16` and every `cfg!(virtual_nano_irq)` divergence across `board/src/decode_core.rs`, `board/src/decode_core/boot.rs`, [board/src/panel_bus.rs](board/src/panel_bus.rs), [board/src/bin/player.rs](board/src/bin/player.rs), `board/src/bin/player/media.rs`, `board/src/bin/player/native.rs`, `board/src/bin/player/native/render.rs`, `board/src/bin/player/native_output/io.rs`, `board/src/bin/player/size.rs` and [board/build.rs](board/build.rs) (including `-Oz` special-casing on `pvmp3_framedecoder.cpp` and `LAYOUT_STOCK_WINDOW`).
+- [ ] **Unify layout, build, packaging, metrics and CI (`src/`, `xtask/`, `sim/`, `scripts/`, `.github/`):** Replace `Target::Virtual` vs. `Target::Hardware` and all 152 KiB constants in [src/nano_layout/mod.rs](src/nano_layout/mod.rs) and `src/nano_layout/compatibility.rs` with one player layout. Collapse [xtask/src/player.rs](xtask/src/player.rs) and [scripts/player.sh](scripts/player.sh) to a single `opt-level=3` player build (keeping opt-in `--bench-gain` for private scope runs). Update `package_player.rs`, `package_hardware.rs`, `manifest.rs`, `memory.rs`, `metrics.rs`, `sim/src/web_shell.rs`, `sim/web/app.js`, `scripts/build-dist.sh` and GitHub Actions workflows so public releases ship the raw `.bin` from that single ELF while flashable 11 MiB `.candidate` slots, `--bench-gain` builds, stock dumps and bench receipts stay private. Add regression guards in [scripts/check-cleanup.sh](scripts/check-cleanup.sh) blocking `OPENDAC_VIRTUAL_NANO_IRQ`, `Target::Virtual` and two-size firmware references.
+- [ ] **Active documentation sweep:** Remove all references to separate "virtual firmware" and the 152 KiB vs. 192 KiB firmware split across `README.md`, `AGENTS.md`, `docs/*.md`, `docs/{development,firmware,hardware,simulator,verification}/`, `sim/README.md` and `sim/web/README.md`, keeping `docs/history/` untouched as historical record. Document the single-binary public raw `.bin` vs. private flashable `.candidate` boundary. Verify with `node scripts/check-doc-links.mjs` and `./scripts/build-dist.sh --verify`.
+
+## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
 
 ### Next hardware check
 
@@ -33,12 +42,12 @@ These changes cover firmware and simulator behavior. Physical and analog qualifi
 - [ ] Qualify [Live Signal Tools](docs/firmware/live-tools.md) on HW 1.0.0. Verify sustained battery playback, physical input, remote edits, fades, pause and Stop under load. Check silence, automatic remute and restart across consecutive runs. [Earlier streaming tests](docs/firmware/stream.md)
 - [ ] Compare both channels against the simulator for tones, noise, sweeps and the full [Bench Test](docs/development/bench.md). Verify early Stop and record timing, memory and power limits.
 
-## v0.6.0 — USB modes & cross-platform emulator parity
+## v0.7.0 — USB modes & cross-platform emulator parity
 
 - [ ] Verify [USB DAC](docs/firmware/usb-modes.md) startup, packet pacing, drift and queue bounds on real hosts before sharing the PCM sink. Test read-only USB File ejection and return to USB Control.
 - [ ] Test sustained desktop playback on Windows and Linux and compare timing with measured Nano output.
 
-## v0.7.0 — Large-card library & physical controls
+## v0.8.0 — Large-card library & physical controls
 
 ### Library and controls
 
@@ -49,7 +58,7 @@ These changes cover firmware and simulator behavior. Physical and analog qualifi
 
 ## v0.9.0 — Electrical & power qualification (RC)
 
-Complete the v0.4.0–v0.7.0 checks above before running final analog and battery qualification.
+Complete the v0.4.0–v0.8.0 checks above before running final analog and battery qualification.
 
 - [ ] Complete [electrical qualification](docs/verification/analog-evidence.md). Verify rails, channel mapping, isolation, gain, noise, distortion, clipping, DC, transients, idle current and temperature. Compare unloaded and dummy-load captures with stock and v0.2.5 on the same fixture.
 - [ ] Validate [power management](docs/firmware/power.md), charging, display timeout, low-battery shutdown and USB attach/detach. Run battery and USB endurance tests on the same build through repeated power cycles.
@@ -60,9 +69,9 @@ Complete the v0.9.0 release-candidate gates above before promoting the hardware 
 
 - [ ] Demonstrate battery cold boot, software and button Loader entry, failed-start recovery and verified slot restoration. Publish supported USB identity, compatibility, installation and [rollback instructions](docs/recovery.md) before physical distribution.
 
-## Virtual Nano releases
+## Release verification
 
-- [ ] For each [release](docs/releases.md), verify archive checksums, desktop and browser boot, import, rollback and OpenDAC.io player identity. Keep the 192 KiB hardware image and bench receipts private.
+- [ ] For each [release](docs/releases.md), verify archive checksums, desktop and browser boot, import and OpenDAC.io player identity. Keep flashable `.candidate` slots, `--bench-gain` builds and bench receipts private until v1.0.0.
 
 ## Verified baseline
 
