@@ -109,6 +109,8 @@ impl Nano {
             .saturating_add(i64::from(instructions) * 2);
         while self.cycle_budget > 0 {
             let mut slice = 0u32;
+            let mut cal_pending = 0u32;
+            let mut cal_pending_stalled = false;
             while self.cycle_budget > 0 && slice < 64 {
                 let budget = self.cycle_budget.min(i64::from(u32::MAX)) as u32;
                 let stalled = self
@@ -148,7 +150,7 @@ impl Nano {
                             } else {
                                 self.board.core_a_idle_clock_streak =
                                     self.board.core_a_idle_clock_streak.saturating_add(1);
-                                if self.board.core_a_idle_clock_streak >= 3 {
+                                if self.board.core_a_idle_clock_streak >= 4 {
                                     ff_poll = true;
                                 }
                             }
@@ -160,8 +162,25 @@ impl Nano {
                 self.board.advance_core_a(cycles);
                 self.cycle_budget -= i64::from(cycles);
                 if self.cal.is_some() || !self.board.cal_reset_asserted() || self.cal_halted {
-                    self.sync_cal()?;
-                    self.run_cal(cycles, stalled != 0)?;
+                    let is_stalled = stalled != 0;
+                    let cal_state_changed = self.board.cal_reset_pending
+                        || self.board.cal_reset_asserted()
+                        || (self.board.cal_active() && self.cal.is_none() && !self.cal_halted)
+                        || self.board.replay.is_some();
+                    if cal_pending != 0
+                        && (cal_state_changed || is_stalled != cal_pending_stalled || ff_poll)
+                    {
+                        self.sync_cal()?;
+                        self.run_cal(cal_pending, cal_pending_stalled)?;
+                        cal_pending = 0;
+                    }
+                    if cal_state_changed || ff_poll {
+                        self.sync_cal()?;
+                        self.run_cal(cycles, is_stalled)?;
+                    } else {
+                        cal_pending = cal_pending.saturating_add(cycles);
+                        cal_pending_stalled = is_stalled;
+                    }
                 }
                 if ff_poll {
                     self.board.flush_cycles();
@@ -197,6 +216,12 @@ impl Nano {
                     self.board.core_a_last_div48_cycle = self.board.cycles();
                 }
                 slice += 1;
+            }
+            if cal_pending != 0
+                && (self.cal.is_some() || !self.board.cal_reset_asserted() || self.cal_halted)
+            {
+                self.sync_cal()?;
+                self.run_cal(cal_pending, cal_pending_stalled)?;
             }
             self.board.flush_cycles();
             self.board.tick_peripherals(slice);

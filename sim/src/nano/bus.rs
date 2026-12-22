@@ -555,7 +555,10 @@ impl Board {
             }
         } else if self.core == Core::B {
             self.cal_write_seq = self.cal_write_seq.wrapping_add(1);
-            if self.high_offset(address).is_some() {
+            if self
+                .high_offset(address)
+                .is_some_and(|off| (0x3000..0x4000).contains(&off))
+            {
                 self.cal_high_write_seq = self.cal_high_write_seq.wrapping_add(1);
             }
             if self.cal_watch_tracking {

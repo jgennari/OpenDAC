@@ -270,3 +270,71 @@ fn mirror_fusion_revalidates_code_and_declines_mirror_stores() {
     bus.code[FAST.len() - 1] ^= 1;
     compare(|| configure(0x200), bus, 35, 0);
 }
+
+#[test]
+fn o3_multiply_accumulate_loops_match_interpreter() {
+    let mut bus64 = TestBus::new(&DOT64_O3);
+    for i in 0..12u32 {
+        bus64.put_word(0x100 + i * 4, (i as i32 * -131_071 + 42) as u32);
+        bus64.put_word(0x200 + i * 4, (i as i32 * 513 - 900) as u32);
+    }
+    let cpu64 = || {
+        let mut cpu = Cpu::new(HIGH + 0x400, CODE);
+        cpu.registers[0] = 11;
+        cpu.registers[1] = HIGH + 0x100;
+        cpu.registers[3] = HIGH + 0x200 - 4;
+        cpu.registers[5] = 0xffff_fffe;
+        cpu.registers[6] = 0x8000_0001;
+        cpu
+    };
+    compare(cpu64, bus64.clone(), 20, 18);
+    compare(cpu64, bus64, 100, 72);
+
+    let mut bus32 = TestBus::new(&DOT32_O3);
+    for i in 0..8u32 {
+        bus32.put_word(0x100 + i * 4, (i as i32 * 9_173 - 5_000) as u32);
+        bus32.put_word(0x200 + i * 4, (i as i32 * -37 + 19) as u32);
+    }
+    let cpu32 = || {
+        let mut cpu = Cpu::new(HIGH + 0x400, CODE);
+        cpu.registers[0] = HIGH + 0x200 - 4;
+        cpu.registers[1] = HIGH + 0x100;
+        cpu.registers[5] = 0x1234_5678;
+        cpu.registers[6] = 7;
+        cpu
+    };
+    compare(cpu32, bus32.clone(), 17, 12);
+    compare(cpu32, bus32, 100, 48);
+}
+
+#[test]
+fn o3_fast_sample_loop_matches_interpreter_with_refills_and_exit() {
+    let mut bus = TestBus::new(&FAST_O3_BODY);
+    bus.put_word(0x414, HIGH + 0x210); // end_out: 4 samples at 0x200..0x210
+    bus.put_word(0x418, 0x0f); // rice_mask (rice_param = 4)
+    bus.put_word(0x41c, 4); // rice_param & 31
+    bus.put_word(0x420, 16); // remaining bytes
+    for (i, &byte) in [
+        0x8b, 0x52, 0xc3, 0x91, 0x7a, 0x44, 0xe2, 0x6f, 0x99, 0xaa, 0xbb, 0xcc,
+    ]
+    .iter()
+    .enumerate()
+    {
+        bus.data[0x300 + i] = byte;
+    }
+    let entry = CODE + 0x42;
+    let cpu = || {
+        let mut cpu = Cpu::new(HIGH + 0x400, entry);
+        cpu.registers[1] = 5; // rice_param + 1
+        cpu.registers[4] = 0xb540_0000; // left-aligned bit buffer (10 valid bits)
+        cpu.registers[5] = HIGH + 0x200; // out ptr
+        cpu.registers[8] = 0; // sample index
+        cpu.registers[11] = 10; // valid bits <= 15 triggers 16-bit refill
+        cpu.registers[12] = 12; // remaining input bytes
+        cpu.registers[LR] = HIGH + 0x300; // input ptr
+        cpu
+    };
+    compare(cpu, bus.clone(), 39, 39);
+    compare(cpu, bus.clone(), 68, 68);
+    compare(cpu, bus, 200, 136);
+}

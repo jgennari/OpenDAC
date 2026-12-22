@@ -37,6 +37,8 @@ impl Cpu {
         match op {
             0x1d0b if matches_code(bus, pc, &DOT32) => self.cal_dot::<false>(bus, max_steps),
             0x1d16 if matches_code(bus, pc, &DOT64) => self.cal_dot::<true>(bus, max_steps),
+            0xf851 if matches_code(bus, pc, &DOT64_O3) => self.cal_dot_o3::<true>(bus, max_steps),
+            0xf851 if matches_code(bus, pc, &DOT32_O3) => self.cal_dot_o3::<false>(bus, max_steps),
             0xf1ba if max_steps >= 48 && self.registers[LR] == 0 => {
                 let Some(taps) = predictor_size(bus, pc) else {
                     return 0;
@@ -45,6 +47,11 @@ impl Cpu {
             }
             0x4288 if max_steps >= 35 && matches_code(bus, pc, &FAST) => {
                 self.cal_fast_samples(bus, max_steps)
+            }
+            0xf1bb
+                if max_steps >= 29 && pc >= 0x42 && matches_code(bus, pc - 0x42, &FAST_O3_BODY) =>
+            {
+                self.cal_fast_samples_o3(bus, max_steps)
             }
             _ => 0,
         }
@@ -87,6 +94,54 @@ impl Cpu {
         }
         if count != 0 {
             self.add(index_value.wrapping_add(4), !4, true, true);
+            self.cycles = 1;
+        }
+        count
+    }
+
+    fn cal_dot_o3<const WIDE: bool>(&mut self, bus: &mut impl Bus, max_steps: u32) -> u32 {
+        let Some(data) = bus.cal_data() else {
+            return 0;
+        };
+        let r = &mut self.registers;
+        let (index, pointer, sample, check) = if WIDE { (0, 3, 11, 4) } else { (6, 0, 3, 3) };
+        let mut count = 0;
+        let mut exited = false;
+        while max_steps - count >= 6 {
+            let sample_addr = r[1].wrapping_add(r[index].wrapping_shl(2));
+            let coeff_addr = r[pointer].wrapping_add(4);
+            let (Some(x), Some(y)) = (read_word(data, sample_addr), read_word(data, coeff_addr))
+            else {
+                break;
+            };
+            let next_index = r[index].wrapping_sub(1);
+            r[sample] = x;
+            r[index] = next_index;
+            r[pointer] = coeff_addr;
+            r[4] = y;
+            if WIDE {
+                let accumulator = (u64::from(r[5]) << 32) | u64::from(r[6]);
+                let product = i64::from(y as i32) * i64::from(x as i32);
+                let sum = accumulator.wrapping_add(product as u64);
+                r[6] = sum as u32;
+                r[5] = (sum >> 32) as u32;
+            } else {
+                r[5] = r[5].wrapping_add(y.wrapping_mul(x));
+            }
+            let check_val = next_index.wrapping_add(1);
+            r[check] = check_val;
+            count += 6;
+            if check_val == 0 {
+                exited = true;
+                break;
+            }
+        }
+        if count != 0 {
+            let last_index = self.registers[index];
+            self.registers[check] = self.add(last_index, 1, false, true);
+            if exited {
+                self.registers[PC] += 0x12;
+            }
             self.cycles = 1;
         }
         count
@@ -233,6 +288,99 @@ impl Cpu {
         }
         count
     }
+
+    fn cal_fast_samples_o3(&mut self, bus: &mut impl Bus, max_steps: u32) -> u32 {
+        let sp = self.reg(SP, 0);
+        let Some(data) = bus.cal_data() else {
+            return 0;
+        };
+        if !ram_contains(data, sp, 0x24) || !writable_window(sp, 0x24) {
+            return 0;
+        }
+
+        let r = &mut self.registers;
+        let mut count = 0;
+        let mut last_out = 0;
+        let mut last_end = 0;
+        let mut exited = false;
+        while max_steps - count >= 29 {
+            let refill = r[11] <= 15;
+            let steps = if refill { 39 } else { 29 };
+            if max_steps - count < steps
+                || !ram_contains(data, r[5], 4)
+                || !writable_window(r[5], 4)
+            {
+                break;
+            }
+            let (next_bits, next_valid, next_rem, next_lr) = if refill {
+                if r[12] <= 1 {
+                    break;
+                }
+                let Some([a, b]) = ram_window(data, r[LR], 2) else {
+                    break;
+                };
+                let loaded = u32::from(u16::from_be_bytes([*a, *b]));
+                (
+                    r[4] | (loaded << (16 - r[11])),
+                    r[11] | 16,
+                    r[12].wrapping_sub(2),
+                    r[LR].wrapping_add(2),
+                )
+            } else {
+                (r[4], r[11], r[12], r[LR])
+            };
+            let quotient = next_bits.leading_zeros();
+            let total = r[1].wrapping_add(quotient);
+            if total > next_valid {
+                break;
+            }
+
+            write_word(data, sp.wrapping_add(0x20), next_rem);
+            let shift = read_word(data, sp.wrapping_add(0x1c)).unwrap();
+            let next_out = r[5].wrapping_add(4);
+            let mask = read_word(data, sp.wrapping_add(0x18)).unwrap();
+            let valid_after = next_valid.wrapping_sub(total);
+            let count_after = r[8].wrapping_add(1);
+            let q_shifted = match shift & 0xff {
+                n if n < 32 => quotient << n,
+                _ => 0,
+            };
+            let rem = (next_bits >> (0u32.wrapping_sub(total) & 31)) & mask;
+            let unsigned = q_shifted | rem;
+            let sign = 0u32.wrapping_sub(unsigned & 1);
+            let signed = sign ^ (unsigned >> 1);
+            write_word(data, r[5], signed);
+            let bits_after = next_bits << (total & 31);
+            let end_out = read_word(data, sp.wrapping_add(0x14)).unwrap();
+            let rem_reloaded = read_word(data, sp.wrapping_add(0x20)).unwrap();
+
+            r[2] = end_out;
+            r[3] = total;
+            r[4] = bits_after;
+            r[5] = next_out;
+            r[6] = sign;
+            r[8] = count_after;
+            r[10] = mask;
+            r[11] = valid_after;
+            r[12] = rem_reloaded;
+            r[LR] = next_lr;
+            last_out = next_out;
+            last_end = end_out;
+            count += steps;
+            if next_out == end_out {
+                exited = true;
+                break;
+            }
+        }
+        if count != 0 {
+            self.add(last_out, !last_end, true, true);
+            if exited {
+                self.registers[PC] += 0x82;
+            }
+            self.cycles = 1;
+        }
+        count
+    }
 }
 
 fn ram_contains(data: &[u8], address: u32, size: usize) -> bool {
@@ -332,6 +480,13 @@ const DOT32: [u16; 8] = [
 const DOT64: [u16; 8] = [
     0x1d16, 0xd00f, 0x58ae, 0x3a04, 0xcb10, 0xfbc4, 0x0106, 0xe7f7,
 ];
+// opt-level=3 LPC inner loops: LDR.W, SUBS, LDR [ptr, #4]!, SMLAL/MLA, ADDS, BNE.
+const DOT64_O3: [u16; 9] = [
+    0xf851, 0xb020, 0x3801, 0xf853, 0x4f04, 0xfbc4, 0x650b, 0x1c44, 0xd1f6,
+];
+const DOT32_O3: [u16; 9] = [
+    0xf851, 0x3026, 0x3e01, 0xf850, 0x4f04, 0xfb04, 0x5503, 0x1c73, 0xd1f6,
+];
 
 // From the output limit comparison to the back edge, including the two
 // refill paths. Their branch displacements are part of the signature.
@@ -343,6 +498,14 @@ const FAST: [u16; 84] = [
     0xea49, 0x0902, 0xf1ac, 0x0c08, 0xe7e8, 0x9a04, 0x9c03, 0xfa0a, 0xfc02, 0xf1ce, 0x0200, 0xf002,
     0x021f, 0xfa29, 0xf202, 0x4022, 0xeba1, 0x040e, 0xea4c, 0x0c02, 0x9902, 0xf00c, 0x0201, 0x4252,
     0xea82, 0x025c, 0x6002, 0xf00e, 0x001f, 0xfa09, 0xf900, 0x980b, 0x3001, 0x900b, 0x9806, 0xe7ab,
+];
+// opt-level=3 fast_samples Rice loop (pc - 0x42..pc + 0x34, entry at pc = +0x42).
+const FAST_O3_BODY: [u16; 59] = [
+    0x9e07, 0xf105, 0x0c04, 0xf8dd, 0xa018, 0xebab, 0x0b03, 0xf108, 0x0801, 0x40b2, 0x425e, 0xf006,
+    0x061f, 0xfa24, 0xf606, 0xea06, 0x060a, 0x4332, 0xf002, 0x0601, 0x4276, 0xea86, 0x0252, 0x602a,
+    0xf003, 0x021f, 0x4665, 0x4094, 0x9a05, 0x4594, 0xf8dd, 0xc020, 0xd040, 0xf1bb, 0x0f0f, 0xd80f,
+    0xf1bc, 0x0f01, 0xd93a, 0xf83e, 0x3b02, 0xf1cb, 0x0210, 0xf04b, 0x0b10, 0xf1ac, 0x0c02, 0xba1b,
+    0x0c1b, 0xfa03, 0xf202, 0x4314, 0xfab4, 0xf284, 0xf8cd, 0xc020, 0x188b, 0x455b, 0xd9c4,
 ];
 
 #[cfg(test)]
