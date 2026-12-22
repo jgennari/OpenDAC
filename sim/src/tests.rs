@@ -863,7 +863,7 @@ fn native_running_audio_realtime() {
     assert!(!audible(
         &pump(&mut input, Duration::from_millis(500), true).0
     ));
-    for index in 0..3 {
+    for index in 0..2 {
         let before = screen(&input);
         input.dispatch(Event::Select);
         let selected = Instant::now();

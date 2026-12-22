@@ -67,7 +67,12 @@ fn main() {
     let steps = std::cell::Cell::new(0);
     let action = |nano: &mut Nano, event: Event, name: &str| {
         nano.input(event);
-        nano.run(48_000_000).unwrap();
+        nano.run(if matches!(name, "live" | "demo" | "separate") {
+            20_000_000
+        } else {
+            48_000_000
+        })
+        .unwrap();
         nano.drain();
         steps.set(steps.get() + 1);
         capture(nano, dir, name);

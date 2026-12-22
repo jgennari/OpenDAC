@@ -46,7 +46,7 @@ Boot with `Ui::default()` for Home. The integrated player shows Player, and the 
 
 The desktop and browser emulator present a read-only virtual FAT32 SD card to the firmware. Drop a folder onto the desktop window, use `--firmware opendac-player-TAG.bin --sd PATH`, or use the **Virtual SD card** controls below the web emulator. Changing the card restarts the firmware. [Emulator controls](../../sim/README.md#music)
 
-The player release uses the unified 192 KiB build of `audio-engine-output-irq` for WAV, FLAC and MP3. Smaller historical builds support fewer formats. Browse **Player → Folders → SD Card** or **Music → Folders → SD Card** depending on the build. For admitted formats and DMA routes, see [Hardware IRQ player](../firmware/hardware-player-build.md#playback-and-qualification-modes). [Board library](../firmware/board-library.md) · [MP3 support](../firmware/board-mp3.md)
+The player release uses the unified 192 KiB build of `audio-engine-output-irq` for WAV, FLAC and MP3. Smaller historical builds support fewer formats. Browse **Player → Folders**. Older images may show a separate SD Card picker. For admitted formats and DMA routes, see [Hardware IRQ player](../firmware/hardware-player-build.md#playback-and-qualification-modes). [Board library](../firmware/board-library.md) · [MP3 support](../firmware/board-mp3.md)
 
 ## Offline validation
 

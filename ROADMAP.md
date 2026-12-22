@@ -4,17 +4,6 @@
 
 ## Unreleased
 
-## v0.5.1 — Keep your place while browsing
-
-Follow the [Echo Nano interface study](https://opendac-nano-study-jg-821.joeygennari.chatgpt.site/) against the [v0.5.0 screen inventory](docs/simulator/interface.md). A listener should be able to identify the playing song, browse another album and return without restarting.
-
-- [ ] **Draw focus and playback separately.** Invert the focused row, keep the play or pause icon with the active track and move it to the header when offscreen. Show both ends of long names before a single pan. Align card headings, icons and pagers.
-- [ ] **Slide the list one row per detent.** Update label fetching and rendering together. Compare three rows plus parent context with four dense rows across folder pages and catalog windows. Keep Folders usable before indexing finishes.
-- [ ] **Clarify Now Playing and volume.** Show artist or folder, compact format and clocks. Show the volume cap, MAX and MUTE without hiding time. Ship a fixed playback icon first.
-- [ ] **Make gestures predictable.** Preserve the browse cursor and queue independently. Preview Back, Stop or Cancel at 220 ms and commit once at 550 ms. Let Play wake and pause running audio. Test that waking never starts playback.
-- [ ] **Show the next action.** Distinguish waiting, missing media, retryable reads, empty folders, capacity limits and decode failures. Label live signal controls and show host eject before USB File exit.
-- [ ] **Verify the [interaction and test plan](docs/development/interface-v051.md).** Compare album navigation with v0.5.0, replay desktop and web scenarios and check the unified 192 KiB build. Record physical checks separately under v0.6.0 and v0.8.0. Defer stereo meters pending profiling.
-
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
 
 ### Next hardware check
@@ -42,6 +31,8 @@ Follow the [Echo Nano interface study](https://opendac-nano-study-jg-821.joeygen
 ## v0.8.0 — Large-card library & physical controls
 
 ### Library and controls
+
+- [ ] Compare v0.5.0 and v0.5.1 with a first-time listener. Record wrong turns, time to first audio, recognition of the active song and version suffix, and asleep pause behavior. [Simulator comparison](docs/verification/interface-v051.md)
 
 - [ ] Retest the rocker, wheel and WebHID during page loads and playback. Verify cursor restoration, track replacement and stable gain across wake and navigation. Check [Library and Now Playing](docs/development/music.md) timing and OLED health when a replacement display is available.
 - [ ] Benchmark cold and repeat entry on large, deep and fragmented cards. Target a usable page within 1 second of mount and input feedback within 100 ms. Record first PCM, scan time and peak RAM. Confirm unrelated albums do not delay first play and find the same track by folder, artist and album. [Scan measurements](docs/history/phase5.md)
@@ -76,6 +67,14 @@ Complete the v0.9.0 release-candidate gates above before promoting the hardware 
 | Signal tools | [Muted waveform, edit and pause tests](docs/firmware/stream.md) passed on hardware. The [unloaded two-channel gain sweep](docs/verification/measure-tone.md#unloaded-full-scale-pcm-results) used a private bench image. |
 
 ## Completed releases
+
+### v0.5.1 — Keep your place while browsing
+
+[Interface study](https://opendac-nano-study-jg-821.joeygennari.chatgpt.site/) · [Implementation plan](docs/development/interface-v051.md) · [Linked comparison](docs/verification/interface-v051.md)
+
+- [x] Separate focus and playback in a [three-row sliding browser](docs/development/051-browser.md). Show the parent, active track and distinguishing title suffixes across page changes.
+- [x] Show [queue metadata, clocks and volume limits](docs/development/051-listening.md) with a fixed playback icon. Defer meters pending profiling.
+- [x] Preview [wheel holds](docs/development/051-input.md), pause on wake and clarify [media recovery, signal controls and USB File exit](docs/development/051-recovery.md).
 
 ### v0.5.0 — Unified single-binary firmware
 

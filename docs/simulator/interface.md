@@ -1,5 +1,7 @@
 # OpenDAC · Echo Nano interface review
 
+For the current controls and screen changes, see the [v0.5.1 comparison](../verification/interface-v051.md) and [wheel gestures](../development/051-input.md). The inventory below preserves the baseline.
+
 **Design brief · v0.5.0 · HW 1.0.0**
 Can someone pick up the Nano, find an album, play a track and get back to the list without a manual? Start there. Then check whether the same controls make sense when the listener becomes a technician tuning a signal or connecting a computer.
 

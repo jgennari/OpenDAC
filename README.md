@@ -166,6 +166,6 @@ The GitHub Actions checks use Rust 1.96.0 and are configured to retain successfu
 
 See the [OpenDAC build identity](docs/development/build-identity.md) for Cargo package names and saved firmware compatibility.
 
-Run `./scripts/readme.sh player.bin` to regenerate the emulator captures without opening a window.
+Reproduce the [v0.5.1 album walk and OLED comparison](docs/verification/interface-v051.md) with the linked player. Run `./scripts/readme.sh player.bin` to regenerate the emulator captures without opening a window.
 
 See [engineering checks and coverage](docs/verification/quality.md) for the measured gaps, local commands and on-demand GitHub report.
