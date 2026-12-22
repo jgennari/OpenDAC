@@ -1145,6 +1145,196 @@ fn rocker_moves_one_folder_per_tap_across_pages() {
     expect_folder(&mut nano, &["Music"], 0, 0, "SD CARD", 1);
 }
 
+// With flac on PATH, run from the repository root against an existing linked player ELF:
+// NANO_RX=/absolute/path/to/player cargo test --offline --locked --release -p opendac-sim --test nano_endurance flac_navigation_latency -- --ignored --exact --nocapture
+#[test]
+#[ignore = "requires flac, a linked player ELF and a release build"]
+fn flac_navigation_latency() {
+    use Event::{Back, Next, Play, Rotate, Select};
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+
+    const RATE: u64 = 44_100;
+    const CLOCK: u64 = 48_000_000;
+    const SAMPLE: u32 = 6_000; // Approximately 0.25 ms of board time.
+    const DEADLINE: u64 = CLOCK / 4;
+    const DWELL: u64 = CLOCK / 10; // Watch the new page through subsequent redraws.
+
+    // Encode a long version of the stereo fixture so no action is close to EOF.
+    let mut encoder = Command::new("flac")
+        .args([
+            "--silent",
+            "--stdout",
+            "--no-padding",
+            "--no-seektable",
+            "-",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run flac");
+    let mut input = encoder.stdin.take().unwrap();
+    let encoded = std::thread::scope(|scope| {
+        scope.spawn(move || {
+            let mut wav = wave_frames(12 * RATE as usize);
+            wav[24..28].copy_from_slice(&(RATE as u32).to_le_bytes());
+            wav[28..32].copy_from_slice(&(4 * RATE as u32).to_le_bytes());
+            input.write_all(&wav).unwrap();
+        });
+        encoder.wait_with_output().unwrap()
+    });
+    assert!(
+        encoded.status.success(),
+        "FLAC encoding failed: {}",
+        String::from_utf8_lossy(&encoded.stderr)
+    );
+
+    let mut files = vec![("ALBUM01/TEST.flac".into(), encoded.stdout)];
+    for i in 2..=12 {
+        files.push((format!("ALBUM{i:02}/DUMMY.wav"), wave_frames(256)));
+    }
+    let mut nano = Nano::load(&player_image()).unwrap();
+    mount(&mut nano, files);
+    nano.run(16_000_000).unwrap();
+    nano.device_enumerate().unwrap();
+    for phase in ["Player", "Folders", "ALBUM01"] {
+        settle(&mut nano, Select, phase);
+    }
+    let tracks = ["TEST", "", ""];
+    await_screen(
+        &mut nano,
+        &list_frame("ALBUM01", 0, tracks, [MusicRow::Track; 3]),
+        "FLAC row",
+    );
+    nano.input(Play);
+    assert!((0..30).any(|_| signal(&step(&mut nano, "start FLAC")) > 100));
+    settle(&mut nano, Select, "browse from Now Playing");
+    let active_tracks = browser_frame(
+        tracks,
+        0,
+        "ALBUM01",
+        (1, 1),
+        [MusicRow::Track; 3],
+        Some(Some(0)),
+    );
+    assert!(
+        (0..30).any(|_| {
+            step(&mut nano, "await active FLAC list");
+            active_browser(&nano, &active_tracks)
+        }),
+        "Now Playing did not return to the active FLAC list"
+    );
+    nano.input(Back);
+
+    let page = |index: usize, top, total| {
+        let rows: [String; 3] = std::array::from_fn(|i| format!("ALBUM{:02}", top + i + 1));
+        browser_frame(
+            rows.each_ref().map(String::as_str),
+            index - top,
+            "SD CARD",
+            (index as u32 + 1, total),
+            [MusicRow::Folder; 3],
+            Some(None),
+        )
+    };
+    let root = page(0, 0, 0);
+    if !(0..40).any(|_| {
+        step(&mut nano, "await SD root");
+        active_browser(&nano, &root)
+    }) {
+        show_frame(&nano);
+        panic!("did not return to SD root");
+    }
+    // The parent can appear before the long Back gesture has released.
+    nano.run((DWELL / 2) as u32).unwrap();
+    let edge = page(7, 5, 0);
+    for _ in 0..8 {
+        if active_browser(&nano, &edge) {
+            break;
+        }
+        settle(&mut nano, Next, "advance to edge of first folder page");
+    }
+
+    let start_status = nano.device_ntv1(1).unwrap();
+    nano.drain();
+    assert_eq!(&start_status[..2], &[2, RATE as u32], "{start_status:?}");
+    // Measure from input enqueue through the first sampled destination frame.
+    let first_start = nano.cycles();
+    let mut frames = 0;
+    for (phase, event, old, new) in [
+        (
+            "forward across boundary",
+            Rotate(1),
+            page(7, 5, 0),
+            page(8, 7, 12),
+        ),
+        (
+            "advance within next page",
+            Rotate(1),
+            page(8, 7, 12),
+            page(9, 8, 12),
+        ),
+    ] {
+        if !active_browser(&nano, &old) {
+            show_frame(&nano);
+            panic!("{phase}: wrong starting page");
+        }
+        let start = nano.cycles();
+        nano.input(event);
+        let mut published = None;
+        let mut retained = false;
+        loop {
+            let before = nano.cycles();
+            nano.run(SAMPLE).unwrap();
+            let pcm = nano.drain();
+            let elapsed = nano.cycles() - start;
+            let expected = (nano.cycles() - before) * RATE;
+            let captured = pcm.len() as u64 / 2;
+            assert!(
+                pcm.len().is_multiple_of(2)
+                    && (expected / CLOCK..=expected.div_ceil(CLOCK)).contains(&captured)
+                    && signal(&pcm) > 0,
+                "{phase}: I²S gap at {elapsed} cycles with {captured} frames"
+            );
+            frames += captured;
+            if active_browser(&nano, &new) {
+                if published.is_none() {
+                    assert!(elapsed <= DEADLINE, "{phase}: exceeded 250 ms");
+                    published = Some(elapsed);
+                }
+            } else if published.is_none() && active_browser(&nano, &old) {
+                retained = true;
+            } else {
+                show_frame(&nano);
+                panic!("{phase}: unexpected OLED frame at {elapsed} cycles");
+            }
+            if let Some(at) = published {
+                if elapsed - at >= DWELL {
+                    assert!(retained, "{phase}: old page was never sampled");
+                    eprintln!("{phase}: {:.2} ms", at as f64 / (CLOCK / 1000) as f64);
+                    break;
+                }
+            } else {
+                assert!(elapsed < DEADLINE, "{phase}: exceeded 250 ms");
+            }
+        }
+    }
+    let expected = (nano.cycles() - first_start) * RATE;
+    assert!(
+        (expected / CLOCK..=expected.div_ceil(CLOCK)).contains(&frames),
+        "cumulative I²S gap after {frames} frames"
+    );
+    let end_status = nano.device_ntv1(2).unwrap();
+    assert_eq!(&end_status[..2], &[2, RATE as u32], "{end_status:?}");
+    // NTV1 reports firmware faults and underruns at words 4 and 6.
+    assert_eq!([end_status[4], end_status[6]], [0, 0], "{end_status:?}");
+    assert!(end_status[2] > start_status[2], "FLAC stopped advancing");
+    eprintln!("{frames} continuous stereo frames, zero faults and underruns");
+}
+
 #[test]
 #[ignore = "requires the linked player ELF and a release build"]
 fn library_cursor_and_selected_marquee() {
