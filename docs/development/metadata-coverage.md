@@ -1,0 +1,22 @@
+# Library metadata coverage and fallback plan
+
+## Read-only audit on 2026-12-22
+
+The source share contained 724 tracks in 12 artist directories. All files had nonempty Artist, Album and Title in a full ffprobe read. Album Artist was present on 535. Passing the same files' initial 512 bytes and file sizes to the actual board index functions gave the following counts. Artist uses Album Artist first, then Artist, as in the compact catalog.
+
+| Format | Files | Artist missing | Album missing | Title missing |
+| --- | ---: | ---: | ---: | ---: |
+| FLAC | 623 | 461 | 493 | 435 |
+| MP3 | 101 | 78 | 70 | 70 |
+| Total | 724 | 539 | 563 | 505 |
+
+All files were accepted. 598 lost one or both grouping fields and 504 lost both. These counts describe the source files under the firmware's prefix limit. The contents of the Nano card were not inventoried. No library files were changed.
+
+The [catalog](../../board/src/library/player/folders.rs) reads one sector per file for tags. The [FLAC parser](../../board/src/flac.rs) can encounter a seek table before comments, embedded artwork, or a comment list cut off mid-field. The [MP3 parser](../../board/src/mp3.rs) requires a complete ID3 text frame and supports ASCII and UTF-8. In 32 affected MP3s the Artist frame in the first sector specified UTF-16 with a byte-order mark. In 46 others that frame header was absent or incomplete in the first sector.
+
+## Implementation order
+
+1. Continue reading metadata cooperatively by sector. Follow checked FLAC block lengths to Vorbis comments and skip picture, padding and seek blocks. Walk ID3v2.3/2.4 frame sizes and skip artwork. Support BOM-aware UTF-16, UTF-16BE and Latin-1 alongside UTF-8. Bound tag sizes, file offsets, traversal work and per-poll reads. Preserve audio priority, cancellation and current memory limits.
+2. Use tags field by field. Preserve Album Artist for grouping, Artist for track display and explicit compilation credits. Keep original long folder names with bounded storage. On this share the containing directory matched Artist or Album Artist case-insensitively on 714 tracks. Use it only for a missing artist in a known artist-folder layout. In Artist/Album/track use the album directory and its parent. Ignore generic roots and disc directories. A flat artist folder spans many albums, so never treat it as an album.
+3. Use the filename stem for missing titles. Strip a clear leading track number and separator. Recognize explicit Artist - Title only with corroborating folder context. Keep ambiguous text intact. Leave unresolved albums under Unknown Album for the appropriate artist. Do not rewrite source files, infer albums from track numbers or move rows after publication.
+4. Test with generated fixtures for late comments, large images, split Unicode characters, missing fields, malformed lengths, compilations and flat folders. Compare full-tag values and grouping against this audit, including all 724 files, and separately report unresolved, incorrect and skipped entries. Check catalog startup, paging, SRAM and playback underruns on the linked simulator and Nano.

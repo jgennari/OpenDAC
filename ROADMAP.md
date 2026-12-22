@@ -4,7 +4,7 @@
 
 ## Unreleased
 
-### v0.5.2 — Functionally complete locally
+### v0.5.2 — Local playback, display and controls
 
 - [x] Accelerate [fast volume turns](docs/development/052-volume.md) and [return to the active song](docs/development/052-idle.md) after five seconds of inactivity.
 - [x] Pan [long titles](docs/development/music.md) by pixel on the selected row and Now Playing.
@@ -15,11 +15,19 @@
 - [x] Keep the current screen during [SD reads](docs/development/music.md#waiting-for-storage), delay header feedback and let Back cancel navigation.
 - [x] [Cache the parent page and prefetch after the wheel settles](docs/development/052-cache.md). Check latency and FLAC continuity in simulation.
 
+- [ ] In Now Playing, click to pause or resume and hold for Back. Keep playing while browsing.
+- [ ] Hold the wheel for five seconds for standby and click to wake.
+
 #### Hardware checks before release
 
 - [ ] Flash the final SD changes and try open, cancel and Back on a large card during playback.
 - [ ] Confirm the [single-step selection change](docs/panel-bus.md) by watching the physical OLED.
 - [ ] Before shipping, compare volume feel, list refresh and channel visibility on a Nano. Check detent capture, playback continuity and power cost with meters active.
+
+### Next library and power work
+
+- [ ] [Recover metadata beyond the first sector](docs/development/metadata-coverage.md), decode Unicode ID3 and use conservative folder and filename fallbacks only for missing fields.
+- [ ] Verify the [battery hold circuit](docs/firmware/power.md#battery-usb-and-power-hold), USB behavior and restart electrically before implementing true power-off.
 
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
 
