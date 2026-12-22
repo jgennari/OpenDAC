@@ -91,7 +91,7 @@ fn sustained_flac() {
     eprintln!("{} bytes of FLAC, {} input frames", file.len(), src.len());
     nano.mount(vec![("SUSTAIN.flac".into(), file)]).unwrap();
     nano.run(16_000_000).unwrap();
-    for _ in 0..3 {
+    for _ in 0..2 {
         nano.input(Event::Select);
         nano.run(5_000_000).unwrap();
     }
@@ -187,7 +187,7 @@ fn check_local_flac(folder: &str, prepared: bool) {
         let mut nano = Nano::load(&image).unwrap();
         nano.mount(vec![("HIGH.flac".into(), data)]).unwrap();
         nano.run(16_000_000).unwrap();
-        for _ in 0..3 {
+        for _ in 0..2 {
             nano.input(Event::Select);
             nano.run(5_000_000).unwrap();
         }

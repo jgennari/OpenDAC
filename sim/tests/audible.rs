@@ -68,7 +68,7 @@ fn device_input(nano: &mut Nano, seq: u16, event: Event) {
 }
 
 fn select_track(nano: &mut Nano, seq_base: u16, instructions_per_step: u32) {
-    for step in 0..3 {
+    for step in 0..2 {
         device_input(nano, seq_base + step, Event::Select);
         nano.run(instructions_per_step).unwrap();
         nano.drain();
@@ -769,7 +769,7 @@ fn linked_music_tools_music_transition() {
     let home = *nano.frame();
     select_track(&mut nano, 1, 5_000_000);
     let track = *nano.frame();
-    let mut seq = 4;
+    let mut seq = 3;
     let expected_wire: Vec<_> = source
         .iter()
         .flatten()
@@ -799,8 +799,8 @@ fn linked_music_tools_music_transition() {
             break;
         }
 
-        // Track list -> SD source -> Library -> Home.
-        for _ in 0..3 {
+        // Track list -> Library -> Home.
+        for _ in 0..2 {
             device_input(&mut nano, seq, Event::Back);
             seq += 1;
             nano.run(5_000_000).unwrap();
@@ -841,7 +841,7 @@ fn linked_music_tools_music_transition() {
         seq += 1;
         nano.run(5_000_000).unwrap();
         assert_eq!(*nano.frame(), home);
-        for _ in 0..3 {
+        for _ in 0..2 {
             device_input(&mut nano, seq, Event::Select);
             seq += 1;
             nano.run(5_000_000).unwrap();

@@ -63,8 +63,8 @@ fn guest_decodes_virtual_sd() {
         )])
         .unwrap();
         advance(&mut nano, 16);
-        // Player → Folders → SD → track. Discard the DAC's low-level startup sequence.
-        for _ in 0..3 {
+        // Player → Folders → track. Discard the DAC's low-level startup sequence.
+        for _ in 0..2 {
             nano.input(Event::Select);
             advance(&mut nano, 5);
         }

@@ -664,7 +664,7 @@ fn linked_core_b_serves_requests_and_publishes_pcm() {
         nano.run(1_000_000).unwrap();
         nano.drain();
     }
-    for _ in 0..3 {
+    for _ in 0..2 {
         nano.input(opendac::ui::Event::Select);
         for _ in 0..5 {
             nano.run(1_000_000).unwrap();

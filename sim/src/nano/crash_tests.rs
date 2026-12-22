@@ -122,7 +122,7 @@ fn playing(data: &[u8]) -> Nano {
     .unwrap();
     nano.device_enumerate().unwrap();
     nano.run(16_000_000).unwrap();
-    for seq in 10..13 {
+    for seq in 10..12 {
         assert_eq!(
             nano.device_command(seq, Command::Input(Event::Select))
                 .unwrap(),

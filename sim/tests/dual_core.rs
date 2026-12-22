@@ -66,7 +66,7 @@ fn select_track(mut nano: Nano, name: &str, data: Vec<u8>) -> Nano {
     }
     nano.device_enumerate().unwrap();
     assert_eq!(nano.device_ntc1(1, None).unwrap(), (2, 0));
-    for _ in 0..3 {
+    for _ in 0..2 {
         nano.input(Event::Select);
         for _ in 0..5 {
             run_instructions(&mut nano, 1_000_000);
@@ -728,7 +728,7 @@ fn linked_irq_full_volume_restart_matches_ffmpeg() {
         *seq += 1;
         nano.device_ntv1(*seq).unwrap()
     };
-    for _ in 0..3 {
+    for _ in 0..2 {
         send(&mut nano, &mut seq, Event::Select);
         run(&mut nano, 600_000);
     }
