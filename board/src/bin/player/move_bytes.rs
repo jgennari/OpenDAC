@@ -1,4 +1,4 @@
-//! Compact ARM EABI moves for the standalone image. Both variants take a
+//! Compact ARM EABI moves for the standalone image. All variants take a
 //! byte count, including when the addresses are word aligned.
 #![allow(unsafe_code)]
 
@@ -37,6 +37,14 @@ pub unsafe extern "C" fn move_aligned(dst: *mut u8, src: *const u8, n: usize) {
     unsafe { move_bytes(dst, src, n) }
 }
 
+/// # Safety
+/// As for move_bytes, with doubleword-aligned addresses.
+#[cfg_attr(target_os = "none", unsafe(export_name = "__aeabi_memmove8"))]
+pub unsafe extern "C" fn move_double(dst: *mut u8, src: *const u8, n: usize) {
+    // SAFETY: move_bytes accepts any alignment.
+    unsafe { move_bytes(dst, src, n) }
+}
+
 #[test]
 fn overlapping_ranges_match_slice_moves() {
     for n in 0..=32 {
@@ -46,7 +54,10 @@ fn overlapping_ranges_match_slice_moves() {
                 let mut expected = buf;
                 expected.copy_within(from..from + n, to);
                 let p = buf.as_mut_ptr();
-                let f = if ((p.addr() + from) | (p.addr() + to)) & 3 == 0 {
+                let alignment = (p.addr() + from) | (p.addr() + to);
+                let f = if alignment & 7 == 0 {
+                    move_double
+                } else if alignment & 3 == 0 {
                     move_aligned
                 } else {
                     move_bytes

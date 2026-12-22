@@ -107,6 +107,6 @@ Cleanup error `11` is a DMA abort timeout and leaves the player quarantined. Rea
 
 ### Local library build
 
-The v0.5.2 album browser uses Rust optimization level 2 for the board library. Thumb MP3 kernels use the size profile except for polyphase synthesis, which keeps level 3. Keep the 192 KiB range, high proof page and 4 KiB margin unchanged. Validate the exact linked image with the full distribution checks, including MP3 rates, high-rate restart and sustained FLAC.
+The v0.5.2 player uses Rust size optimization (`z`) for the board library. Its compact overlap-safe move routine handles the byte, word and doubleword ARM EABI entry points. Thumb MP3 kernels use the size profile except for polyphase synthesis, which keeps level 3. Keep the 192 KiB range, high proof page and 4 KiB margin unchanged. Validate the exact linked image with the full distribution checks, including MP3 rates, high-rate restart and sustained FLAC.
 
 The standalone Thumb image supplies compact ARM EABI byte moves for overlapping ranges to leave space for directory traversal. Disjoint ranges use the existing copy routine. Run `cargo test -p opendac-board --features player --bin player overlapping_ranges` to compare both directions, alignment and tails against Rust slice moves. Replay the linked dual-core and endurance suites after changes to this code.
