@@ -166,6 +166,8 @@ The GitHub Actions checks use Rust 1.96.0 and are configured to retain successfu
 
 See the [OpenDAC build identity](docs/development/build-identity.md) for Cargo package names and saved firmware compatibility.
 
+For the **local v0.5.2 trial**, run `./scripts/build-dist.sh --verify --version v0.5.2` and open the emulator in `target/dist/` with its bundled player. During playback, [turn faster for larger volume steps](docs/development/052-volume.md), click to browse and [wait five seconds](docs/development/052-idle.md). Two [digital peak bars](docs/development/052-meters.md) above progress show left and right before volume adjustment. [OLED transfers](docs/panel-bus.md) skip unchanged bands. Test with `cargo test --release -p opendac-sim --test nano_endurance -- --ignored` after `./scripts/player.sh build`. Physical feel and battery use remain untested.
+
 Reproduce the [v0.5.1 album walk and OLED comparison](docs/verification/interface-v051.md) with the linked player. Run `./scripts/readme.sh player.bin` to regenerate the emulator captures without opening a window.
 
 See [engineering checks and coverage](docs/verification/quality.md) for the measured gaps, local commands and on-demand GitHub report.

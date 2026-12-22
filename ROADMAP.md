@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+### v0.5.2 — Local playback and display trial
+
+- [x] Accelerate [fast volume turns](docs/development/052-volume.md) and [return to the active song](docs/development/052-idle.md) after five seconds of inactivity.
+- [x] Skip unchanged [OLED pages](docs/panel-bus.md) and preview [left and right PCM peaks](docs/development/052-meters.md) at up to 8 Hz.
+- [ ] Before shipping, compare volume feel, list refresh and channel visibility on a Nano. Check detent capture, playback continuity and power cost with meters active.
+
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
 
 ### Next hardware check

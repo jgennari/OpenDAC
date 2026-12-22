@@ -1548,3 +1548,42 @@ fn stereo_peaks_follow_source_and_clear_when_paused() {
         );
     }
 }
+
+#[test]
+#[ignore = "requires the linked player"]
+fn idle_return_from_home_keeps_music_running() {
+    let mut nano = Nano::load(&player_image()).unwrap();
+    mount(&mut nano, vec![("RETURN.WAV".into(), wave_frames(720_000))]);
+    nano.run(16_000_000).unwrap();
+    let home = *nano.frame();
+    for phase in ["Player", "Folders", "start"] {
+        settle(&mut nano, Event::Select, phase);
+    }
+    for _ in 0..24 {
+        step(&mut nano, "playing");
+    }
+    let title = nano.frame()[..128].to_vec();
+    settle(&mut nano, Event::Select, "browse");
+    settle(&mut nano, Event::Back, "library");
+    settle(&mut nano, Event::Back, "home");
+    assert!(
+        (0..24).any(|_| {
+            step(&mut nano, "publish Home");
+            nano.frame() == &home
+        }),
+        "Home unreachable"
+    );
+    for _ in 0..85 {
+        let pcm = step(&mut nano, "idle at Home");
+        assert!(signal(&pcm) > 0, "audio stopped at Home");
+        assert_eq!(*nano.frame(), home);
+    }
+    assert!(
+        (0..48).any(|_| {
+            let pcm = step(&mut nano, "return");
+            assert!(signal(&pcm) > 0);
+            nano.frame()[..128] == title
+        }),
+        "title missing after inactivity"
+    );
+}
