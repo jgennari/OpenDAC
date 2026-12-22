@@ -631,6 +631,16 @@ impl Ui {
             Event::WheelClick | Event::WheelHold | Event::Rotate(_) => {
                 self.wheel_preview = 0;
                 return Some(match event {
+                    // Keep the logical USB browse and stop commands independent
+                    // of the Nano wheel gestures.
+                    Event::WheelClick if self.nano && self.music_now_playing() => Event::Play,
+                    Event::WheelHold
+                        if self.nano
+                            && self.music_now_playing()
+                            && self.transport() != Some(Transport::Failed) =>
+                    {
+                        Event::Select
+                    }
                     Event::WheelClick => Event::Select,
                     Event::WheelHold => Event::Back,
                     _ => event,

@@ -14,8 +14,7 @@
 - [x] Verify [Shrike playback and three reference frames](docs/development/052-review.md#nano-digital-check) over USB on HW 1.0.0.
 - [x] Keep the current screen during [SD reads](docs/development/music.md#waiting-for-storage), delay header feedback and let Back cancel navigation.
 - [x] [Cache the parent page and prefetch after the wheel settles](docs/development/052-cache.md). Check latency and FLAC continuity in simulation.
-
-- [ ] In Now Playing, click to pause or resume and hold for Back. Keep playing while browsing.
+- [x] In Now Playing, click to pause or resume and hold for Back. Keep playing while browsing.
 - [ ] Hold the wheel for five seconds for standby and click to wake.
 
 #### Hardware checks before release

@@ -13,10 +13,6 @@ const volumeOledLimitMs = 1_500;
 // Play fires on release after a 25 ms GPIO press and 10 ms debounce.
 // Allow for the 225 ms scheduled queue and one worker/audio update.
 const pauseLimitMs = 225 + 25 + 10 + 40;
-// The guest's Back input is a 575 ms wheel hold.
-const stopLimitMs = 575 + controlLimitMs;
-// Stop teardown also runs a full bit-banged GPIO0 OLED redraw after audio mutes.
-const stopOledLimitMs = 575 + 500;
 // The guest starts at low codec volume. This still requires several 16-bit
 // PCM steps after the browser sink's 1/4 gain, well above silence.
 const audible = 0.00002;
@@ -381,7 +377,7 @@ export async function verifyAudio(page, fixtures, { home, waitFor, stableOled, r
     }
 
     for (const { hz, file, name } of fixtures) {
-        for (const check of ['EOF', 'Stop and focus loss']) {
+        for (const check of ['EOF', 'Wheel pause, Back and focus loss']) {
             try {
                 await page.evaluate(() => {
                     const state = window.nanoSmokeAudio.contexts.at(-1);
@@ -445,29 +441,12 @@ export async function verifyAudio(page, fixtures, { home, waitFor, stableOled, r
                     assert.ok(volumeMark?.wall >= start.mark.wall, 'Volume control did not receive a trusted keydown');
                     const volumeMs = volumeChanged.wall - volumeMark.wall;
                     console.log(`Nano audio ${name}: volume OLED response ${volumeMs.toFixed(1)} ms`);
-                    await page.keyboard.press('Escape');
-                    const stopMark = (await snapshot(page)).inputs.Escape;
-                    let stopMs = Infinity;
-                    let stopMuteMs = Infinity;
-                    try {
-                        const stopped = await waitFor('Stop returned to the track list', async () =>
-                            await readOled() === listing && snapshot(page), { interval: 12 });
-                        stopMs = stopped.wall - stopMark?.wall;
-                    } catch (error) {
-                        failures.push(`${name} Stop OLED: ${error.message}`);
-                        console.error(failures.at(-1));
-                    }
-                    console.log(`Nano audio ${name}: Stop OLED response ${stopMs.toFixed(1)} ms`);
-                    try {
-                        stopMuteMs = await quietAfter(page, waitFor, stopMark, 'Stop');
-                    } catch (error) {
-                        failures.push(`${name} Stop audio: ${error.message}`);
-                        console.error(failures.at(-1));
-                    }
-                    if (!Number.isFinite(stopMs) || !Number.isFinite(stopMuteMs)) {
-                        await restart.click();
-                        await openTrack(await snapshot(page));
-                    }
+                    await select();
+                    const click = (await snapshot(page)).inputs.Enter;
+                    const clickMuteMs = await quietAfter(page, waitFor, click, 'Wheel pause');
+                    assert.ok(click.wall >= start.mark.wall && clickMuteMs <= pauseLimitMs,
+                        'Wheel click did not pause promptly');
+                    await stableOled('Paused from wheel', (frame) => frame.slice(2, 9) === '0110110');
 
                     const replay = await startTrack(page, waitFor);
                     // Move actual keyboard focus away from the Nano canvas via the browser.
@@ -493,7 +472,7 @@ export async function verifyAudio(page, fixtures, { home, waitFor, stableOled, r
                     const paused = await stableOled('Paused track',
                         (frame) => title(frame) === title(playing)
                             && frame.slice(2, 9) === '0110110');
-                    await select();
+                    await page.keyboard.press('Escape');
                     await stableOled('Browse while paused',
                         (frame) => title(frame) !== title(paused) && frame !== listing);
                     await page.keyboard.press('Space');
@@ -502,13 +481,19 @@ export async function verifyAudio(page, fixtures, { home, waitFor, stableOled, r
                     assert.equal(await quietAfter(page, waitFor, back, 'Return while paused'), 0);
                     await startTrack(page, waitFor);
                     await page.keyboard.press('Escape');
-                    await stableOled('Stop after firmware restart', (frame) => frame === listing);
-                    const restartMuteMs = await quietAfter(page, waitFor, (await snapshot(page)).inputs.Escape, 'Stop after restart');
+                    await stableOled('Back keeps playing in the track list', (frame) =>
+                        title(frame) !== title(playing) && frame !== listing
+                        && frame.slice(7 * 128, 8 * 128) === '0' + '1'.repeat(126) + '0');
+                    const afterBack = await snapshot(page);
+                    assert.ok(afterBack.rows.slice(-12).some(hasSignal),
+                        'Back interrupted playback');
+                    await page.keyboard.press('Space');
+                    await stableOled('Return to Now Playing', (frame) => title(frame) === title(playing));
+                    await select();
+                    assert.ok(await quietAfter(page, waitFor, (await snapshot(page)).inputs.Enter, 'Wheel pause after restart') <= pauseLimitMs);
 
                     const lateControls = [];
                     if (volumeMs > volumeOledLimitMs) lateControls.push('volume OLED response');
-                    if (stopMark?.wall < start.mark.wall || stopMs > stopOledLimitMs) lateControls.push('Stop OLED response');
-                    if (stopMuteMs > stopLimitMs || restartMuteMs > stopLimitMs) lateControls.push('Stop audio cutoff');
                     if (blurMuteMs > controlLimitMs) lateControls.push('focus-loss audio cutoff');
                     if (refocusMs > 0) lateControls.push('audio on refocus without Play');
                     if (restarted.startMs > startLimitMs) lateControls.push('Play after firmware restart');

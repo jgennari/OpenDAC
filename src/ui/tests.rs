@@ -2273,3 +2273,28 @@ fn live_sine_tone_labels_wheel_frequency_and_rocker_volume() {
     assert_eq!(ui.hz, hz);
     assert_eq!(ui.music_volume(), volume - 1);
 }
+
+#[test]
+fn nano_now_playing_wheel_click_toggles_and_hold_browses() {
+    let mut ui = standalone_folder();
+    ui.nano = true;
+    ui.input(Play);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Start(1)));
+    for (gesture, command) in [
+        (WheelClick, Some(MusicCommand::Pause)),
+        (WheelClick, Some(MusicCommand::Resume)),
+        (WheelHold, None),
+    ] {
+        ui.input(WheelPress);
+        ui.input(gesture);
+        ui.input(WheelRelease);
+        assert_eq!(ui.take_music(), command);
+        assert_eq!(ui.music_now_playing(), gesture == WheelClick);
+    }
+    assert_eq!(ui.transport(), Some(Transport::Playing));
+    assert_eq!(ui.music_index(), 1);
+    ui.input(Play);
+    ui.music_status(Transport::Failed);
+    ui.input(WheelHold);
+    assert!(!ui.music_now_playing());
+}

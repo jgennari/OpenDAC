@@ -2,6 +2,8 @@
 
 ## Visual fixes
 
+The later Nano gesture revision replaces STOP with BACK in both music hold previews. The original study frames remain fixtures for the standalone layout. The linked Nano test compares the updated preview with the library Back label.
+
 The [interface study](https://opendac-nano-study-jg-821.joeygennari.chatgpt.site/) supplies a working 128 × 32 renderer in [app.js](https://opendac-nano-study-jg-821.joeygennari.chatgpt.site/app.js). Use its proposal frames. The left column shows v0.5.0. The [v0.5.1 plan](interface-v051.md) covered behavior and legibility but left several pixel decisions open. Our [renderer](../../src/ui/display.rs) and [frame tests](../../sim/tests/nano_endurance.rs) can agree with each other while diverging from the proposal.
 
 ### First pass — five supplied frames

@@ -796,7 +796,9 @@ impl Ui {
             b"NOW PLAYING"
         } else if self.page == Page::EditSetting {
             b"CANCEL"
-        } else if self.music_now_playing() || self.live_tool != super::LiveTool::Idle {
+        } else if (!self.nano && self.music_now_playing())
+            || self.live_tool != super::LiveTool::Idle
+        {
             b"STOP"
         } else if self.page == Page::UsbStatus {
             b"EXIT"

@@ -568,7 +568,7 @@ fn linked_irq_pause_back_and_same_boot_restart() {
         "EOF did not return to library row"
     );
 
-    // Back stops an in-progress play and returns to the browser.
+    // A physical hold browses. An explicit USB Stop must still retire playback.
     nano.input(Event::Play);
     let mut back_wire = Vec::new();
     let mut started = false;
@@ -603,22 +603,32 @@ fn linked_irq_pause_back_and_same_boot_restart() {
         back_wire.extend(run_instructions(&mut nano, 250_000));
     }
     nano.input(Event::WheelRelease);
+    back_wire.extend(run_instructions(&mut nano, 1_000_000));
+    assert_eq!(
+        nano.device_ntv1(94).unwrap()[0],
+        2,
+        "wheel hold stopped playback"
+    );
+    // Return from the list to the queue and issue the legacy transport command.
+    for (seq, event) in [(95, Event::Play), (96, Event::Back)] {
+        nano.device_command(seq, Command::Input(event)).unwrap();
+    }
     while nano.cycles() - back_start < 48_000_000 {
         back_wire.extend(run_instructions(&mut nano, 1_000_000));
     }
     let status = nano.device_ntv1(100).unwrap();
     back_wire.extend(nano.drain_wire());
-    assert_eq!(status[0], 4, "Back failed to retire: {status:?}");
+    assert_eq!(status[0], 4, "USB Stop failed to retire: {status:?}");
     assert_eq!(status[1], 96_000);
     assert!(
         status[2] > 0 && status[2] < HIGH_FRAMES as u32,
-        "Back must stop before EOF: {status:?}"
+        "USB Stop must stop before EOF: {status:?}"
     );
     assert_eq!(status[3], HIGH_FRAMES as u32);
     assert_eq!(
         (status[4], status[6], status[9]),
         (0, 0, 0),
-        "Back fault: {status:?}"
+        "USB Stop fault: {status:?}"
     );
     assert_ne!(status[7], 0, "missing linked IRQ timing");
     assert!(back_wire.iter().any(|&word| word != 0));
@@ -644,7 +654,7 @@ fn linked_irq_pause_back_and_same_boot_restart() {
     assert_eq!(
         *nano.frame(),
         track_frame,
-        "Back did not restore library row"
+        "USB Stop did not restore library row"
     );
     // Confirm the same complete revision via the guest USB control interface.
     let mut mirror = Vec::new();
@@ -665,12 +675,12 @@ fn linked_irq_pause_back_and_same_boot_restart() {
         assert_eq!(revision, *frame_revision.get_or_insert(revision));
         mirror.extend(bytes);
     }
-    assert_eq!(mirror, track_frame, "Back did not restore library row");
+    assert_eq!(mirror, track_frame, "USB Stop did not restore library row");
     assert!(
         nano.drain_wire().iter().all(|&word| word == 0),
-        "wire active after Back"
+        "wire active after USB Stop"
     );
-    // Same-boot restart: the selected track is still current after Back.
+    // Same-boot restart: the selected track is still current after USB Stop.
     nano.input(Event::Play);
     let restart_wire = play_collect(&mut nano, 220);
     verify_exact_wire(&restart_wire, &expected, "same-boot restart");
