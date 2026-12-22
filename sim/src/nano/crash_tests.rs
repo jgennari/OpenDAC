@@ -144,6 +144,15 @@ fn playing(data: &[u8]) -> Nano {
             break;
         }
     }
+    // The first unmute write can be observed before its I²C transaction
+    // finishes. Inject in steady playback, after the unmute readback.
+    nano.run(240_000).unwrap();
+    const CODEC_LINES: u32 = 3 << 12;
+    assert_eq!(nano.board.read(0x5003_0004, 4).unwrap() & CODEC_LINES, 0);
+    assert_eq!(
+        nano.board.read(0x5003_0050, 4).unwrap() & CODEC_LINES,
+        CODEC_LINES
+    );
     assert!(nano.codec_unmuted());
     assert_eq!(nano.playback_probe().dma_channels, 1 << 5);
     nano

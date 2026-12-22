@@ -17,6 +17,7 @@ use opendac_board::fat::BlockDevice;
 use super::native::{Player, Scratch, TrackPlan};
 
 use super::queue::Queue;
+use super::session::{Session, SessionMode};
 use core::cell::RefCell;
 use opendac::ui::{MusicCommand, MusicFormat};
 
@@ -94,6 +95,7 @@ fn render_music(
 
 #[derive(Default)]
 pub struct Slot {
+    pub(super) session: Session,
     media: Option<&'static mut Media>,
     due: Option<u64>,
     pub metrics: [u32; 4],
@@ -214,22 +216,41 @@ impl Slot {
             self.due = Some(now + 20000);
         }
     }
-    #[inline(never)]
-    pub fn close(&mut self, ui: &mut Ui, status: Directory) {
-        self.due = None;
+    pub fn audio_released(&self) -> bool {
+        self.media
+            .as_ref()
+            .is_none_or(|m| m.native.audio_released())
+            && super::native::audio_idle()
+    }
 
+    #[inline(never)]
+    pub fn close(&mut self, ui: &mut Ui, status: Directory) -> bool {
+        if self.native_busy()
+            || !(self.session.owns(SessionMode::Control)
+                || self.session.owns(SessionMode::Music)
+                || self.session.owns(SessionMode::SdRemount))
         {
-            self.native_remount = false;
+            return false;
         }
+        self.due = None;
+        self.native_remount = false;
         if let Some(m) = self.media.as_mut() {
-            if m.volume.is_some() {
-                m.volume = None;
-                let _ = shutdown_card(m.native_card);
+            if m.volume.take().is_some() && shutdown_card(m.native_card).is_err() {
+                self.session.release(false);
+                return false;
             }
             m.track = None;
             m.player.reset(ui, status);
         }
+        self.session.release(true);
+        true
     }
+    pub fn prepare_usb_overlay(&mut self) {
+        if let Some(media) = self.media.as_mut() {
+            media.arena.restart_incomplete_probe();
+        }
+    }
+
     #[inline(never)]
     fn ensure_media<'a>(media: &'a mut Option<&'static mut Media>) -> &'a mut Media {
         media.get_or_insert_with(|| {
@@ -347,8 +368,10 @@ impl Slot {
     fn mount(&mut self, ui: &mut Ui) -> Result<(), sd::Error> {
         let resume = core::mem::take(&mut self.native_remount);
 
-        if !resume {
-            self.close(ui, Directory::Missing);
+        if (!resume && !self.close(ui, Directory::Missing))
+            || !self.session.acquire(SessionMode::SdRemount)
+        {
+            return Err(sd::Error::Invalidated);
         }
         self.metrics = [1, 0, 0, 0];
         let m = Self::ensure_media(&mut self.media);
@@ -357,6 +380,7 @@ impl Slot {
             return Err(sd::Error::Removed);
         }
         let mut host = Controller::new(Bus::new());
+        host.require_checked_retirement();
 
         let prepared = if resume {
             host.prepare_same_card()
@@ -364,12 +388,18 @@ impl Slot {
             host.prepare()
         };
 
-        prepared.inspect_err(|_| self.metrics[3] = host.registers().command)?;
-
-        host.require_checked_retirement();
+        prepared.inspect_err(|_| {
+            self.metrics[3] = host.registers().command;
+            if host.retirement_failed() {
+                self.session.release(false);
+            }
+        })?;
         self.metrics[0] = 2;
-        let card = OwnedCard::init_owned(host, sd::NATIVE_LIMITS).map_err(|(e, h)| {
-            self.metrics[3] = h.registers().command;
+        let card = OwnedCard::init_owned(host, sd::NATIVE_LIMITS).map_err(|(e, mut host)| {
+            self.metrics[3] = host.registers().command;
+            if host.power_off_checked().is_err() {
+                self.session.release(false);
+            }
             e
         })?;
         self.metrics[0] = 3;
@@ -386,7 +416,9 @@ impl Slot {
                 &mut m.volume,
             )
             .map_err(|(e, disk)| {
-                let _ = shutdown_card(disk.card);
+                if shutdown_card(disk.card).is_err() {
+                    self.session.release(false);
+                }
                 match e {
                     fat::Error::Device(sd::StreamingError::Sd(e)) => e,
                     _ => sd::Error::Invalidated,
@@ -394,6 +426,7 @@ impl Slot {
             })?;
         }
 
+        self.session.mounted();
         self.metrics[0] = 4;
 
         if !resume {
@@ -410,6 +443,9 @@ impl Slot {
     }
     #[inline(never)]
     pub fn poll(&mut self, ui: &mut Ui, now: u64, audio_ready: bool) -> bool {
+        if !self.session.owns(SessionMode::Music) && !self.session.owns(SessionMode::Control) {
+            return false;
+        }
         if self.due.is_some_and(|t| now >= t) {
             self.due = None;
             if ui.music_open()

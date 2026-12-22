@@ -54,7 +54,8 @@ SECTIONS {
     __flac_end = __flac_fat + LAYOUT_FAT_BYTES;
     ASSERT((__flac_frame & 31) == 0 && __flac_frame >= __scratch + LAYOUT_SCRATCH_BYTES && __flac_end <= ORIGIN(IMAGE), "bad FLAC workspace")
 
-    /* USB personalities and the local decoder never own the codec arena together. */
+    /* SessionMode grants exclusive ownership of this overlay after checked
+       native, audio and storage retirement in the foreground player. */
     __usb_work = __flac_frame;
     ASSERT((__usb_work & 31) == 0 && __usb_work + LAYOUT_USB_BYTES <= __flac_ring, "bad USB workspace")
 

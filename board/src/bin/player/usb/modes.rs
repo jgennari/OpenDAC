@@ -1,11 +1,11 @@
 use super::*;
 
+use crate::session::SessionMode;
 use opendac::ui::UsbStatus;
 
 #[expect(unsafe_code)]
 unsafe extern "C" {
-    // SAFETY: the linker shares this with the FLAC frame arena. Slot::close drops the
-    // local track and raw sector owner before this workspace is borrowed.
+    // SAFETY: only the UsbDac or UsbFile session can borrow this overlay.
     static mut __usb_work: [u32; 512];
 }
 
@@ -21,12 +21,15 @@ impl DeviceMenu {
         self.menu.dirty = true;
     }
 
-    fn disconnect_usb(&mut self) {
-        self.usb.disconnect();
+    fn disconnect_usb(&mut self) -> bool {
+        if !self.usb.disconnect() {
+            return false;
+        }
         let until = self.menu.now_us + 250_000;
         while self.menu.now_us < until {
             self.menu.advance_clock();
         }
+        true
     }
 
     pub(super) fn show_control_status(&mut self) {
@@ -59,37 +62,68 @@ impl DeviceMenu {
         }
         self.usb_switch_at_us = None;
         self.menu.tools.cancel();
+        let owner = match mode {
+            UsbMode::Dac => SessionMode::UsbDac,
+            UsbMode::File => SessionMode::UsbFile,
+            UsbMode::Control => return,
+        };
         let t = &mut self.menu.tools;
-        t.slot.close(&mut t.ui, opendac::ui::Directory::Missing);
-        self.disconnect_usb();
+        if !t.slot.audio_released() {
+            t.slot.session.release(false);
+            self.usb_status(mode, UsbStatus::Error);
+            return;
+        }
+        if !t.slot.close(&mut t.ui, opendac::ui::Directory::Missing)
+            || !t.slot.session.acquire(owner)
+        {
+            self.usb_status(mode, UsbStatus::Error);
+            return;
+        }
+        t.slot.prepare_usb_overlay();
+        if !self.disconnect_usb() {
+            self.menu.tools.slot.session.release(false);
+            self.usb_status(mode, UsbStatus::Error);
+            return;
+        }
         self.usb_status(mode, UsbStatus::Waiting);
         update_panel(self, false);
-        if self.usb_selected(mode) {
-            match mode {
+        let verified = !self.usb_selected(mode)
+            || match mode {
                 UsbMode::Dac => self.usb_dac(),
                 UsbMode::File => self.usb_file(),
-                UsbMode::Control => {}
-            }
+                UsbMode::Control => true,
+            };
+        let disconnected = self.disconnect_usb();
+        self.menu
+            .tools
+            .slot
+            .session
+            .release(verified && disconnected);
+        if disconnected {
+            self.usb = usb::Usb::new();
         }
-        self.disconnect_usb();
-        self.usb = usb::Usb::new();
         self.menu.tools.ui.set_usb_mode(UsbMode::Control);
-        self.show_control_status();
+        if verified && disconnected {
+            self.show_control_status();
+        } else {
+            self.usb_status(UsbMode::Control, UsbStatus::Error);
+        }
     }
 
     #[inline(never)]
-    fn usb_dac(&mut self) {
+    fn usb_dac(&mut self) -> bool {
         let mode = UsbMode::Dac;
         self.usb = usb::Usb::connect(mode);
         let ptr = (&raw mut __usb_work).cast::<usb::Audio>();
-        // SAFETY: switch_usb released local playback. The workspace stays
-        // exclusively borrowed here until the DAC mode has returned and muted.
+        // SAFETY: UsbDac owns the overlay until the PCM producer returns
+        // after codec mute and route retirement.
         #[expect(unsafe_code)]
         let audio = unsafe {
             ptr.write(usb::Audio::new(self.menu.tools.ui.music_volume()));
             &mut *ptr
         };
         let mut failed = !self.menu.tools.ready || !self.usb.operational();
+        let mut verified = true;
         let mut previous = UsbStatus::Waiting;
         while self.usb_selected(mode) {
             self.menu.poll();
@@ -144,18 +178,20 @@ impl DeviceMenu {
                         || self.menu.now_us - idle_since >= 100_000
                 });
                 audio.clear();
-                failed = power_fault != 0 || fault != 0;
+                verified = power_fault == 0 && native::audio_idle();
+                failed = !verified || fault != 0;
                 self.menu.tools.ready &= !failed;
             }
         }
+        verified
     }
 
     #[inline(never)]
-    fn usb_file(&mut self) {
+    fn usb_file(&mut self) -> bool {
         let mode = UsbMode::File;
         let sector = (&raw mut __usb_work).cast::<[u8; 512]>();
-        // SAFETY: only this synchronous mode owns the linker workspace and
-        // no filesystem handle survives Slot::close.
+        // SAFETY: UsbFile owns the overlay after the previous card owner
+        // completed checked retirement.
         #[expect(unsafe_code)]
         let sector = unsafe {
             sector.write([0; 512]);
@@ -183,7 +219,9 @@ impl DeviceMenu {
                 update_panel(self, false);
             }
         }
-        // Withdraw the LUN before File::drop powers off the SD controller.
-        self.usb.disconnect();
+        // Withdraw the LUN before powering off the SD controller. Still
+        // attempt SD retirement if USB disconnect readback failed.
+        let disconnected = self.usb.disconnect();
+        file.release() && disconnected
     }
 }

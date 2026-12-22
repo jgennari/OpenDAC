@@ -542,3 +542,28 @@ fn remount_recheck_is_bounded_and_honors_removal() {
         );
     }
 }
+
+#[test]
+fn failed_checked_prepare_preserves_retirement_evidence() {
+    let mut absent = Controller::new(Fake {
+        absent: true,
+        ..Fake::default()
+    });
+    absent.require_checked_retirement();
+    assert_eq!(absent.prepare(), Err(Error::Removed));
+    assert!(!absent.retirement_failed());
+
+    for lose_gate in [false, true] {
+        let mut host = Controller::new(Fake {
+            stuck: true,
+            lose_gate,
+            ..Fake::default()
+        });
+        host.require_checked_retirement();
+        assert!(host.prepare().is_err());
+        assert_eq!(host.retirement_failed(), lose_gate);
+        if !lose_gate {
+            assert_eq!(host.power_off_checked(), Ok(()));
+        }
+    }
+}

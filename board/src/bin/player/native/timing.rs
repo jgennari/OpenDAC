@@ -115,7 +115,7 @@ pub(super) fn settle() {
     }
 }
 
-pub(super) fn audio_idle() -> bool {
+pub(crate) fn audio_idle() -> bool {
     use opendac_board::registers::{GPIO_EXT_PORT_OFFSET, GPIO1_BASE, GPIO2_BASE};
 
     // Same clock/reset guards as the DMA and codec backends, before touching

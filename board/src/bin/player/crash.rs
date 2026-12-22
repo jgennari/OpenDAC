@@ -90,30 +90,9 @@ const WORDS: u32 = RECORD + 12;
 const SESSION: u32 = RECORD + layout::CRASH_SESSION_OFFSET;
 const _: () = assert!(WORDS + wire::WORDS as u32 * 4 == SESSION);
 
-#[repr(u32)]
-pub(super) enum SessionMode {
-    Control = 1,
-    LocalPlayback = 2,
-    UsbDac = 3,
-    UsbFile = 4,
-}
-
-/// Foreground session transitions publish one aligned word for the crash path.
-pub(super) fn set_session_mode(mode: SessionMode) {
+/// Publish the foreground owner's mode in one aligned word for the crash path.
+pub(super) fn set_session_mode(mode: super::session::SessionMode) {
     write(SESSION, mode as u32);
-}
-
-pub(super) struct LocalSession;
-
-pub(super) fn local_session() -> LocalSession {
-    set_session_mode(SessionMode::LocalPlayback);
-    LocalSession
-}
-
-impl Drop for LocalSession {
-    fn drop(&mut self) {
-        set_session_mode(SessionMode::Control);
-    }
 }
 
 const SCB: u32 = opendac_board::registers::SCB_BASE;

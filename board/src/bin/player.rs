@@ -29,6 +29,10 @@ mod dac_control;
 mod crash;
 
 #[cfg(all(target_os = "none", feature = "audio-engine-output-irq"))]
+#[path = "player/session.rs"]
+mod session;
+
+#[cfg(all(target_os = "none", feature = "audio-engine-output-irq"))]
 #[path = "player/native.rs"]
 mod native;
 #[cfg(all(target_os = "none", feature = "audio-engine-output-irq"))]

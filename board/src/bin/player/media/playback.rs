@@ -99,12 +99,25 @@ pub(super) struct FlacArena {
     failed: bool,
 }
 
+const fn size_in_words() -> usize {
+    (opendac::nano_layout::CODEC_FRAME_BYTES as usize
+        + opendac::nano_layout::COMPRESSED_RING_BYTES as usize
+        + opendac::nano_layout::FAT_BYTES as usize)
+        / 4
+}
+
 impl FlacArena {
     pub(super) const EMPTY: Self = Self {
         words: 0,
         checking: false,
         failed: false,
     };
+
+    pub(super) fn restart_incomplete_probe(&mut self) {
+        if !self.failed && self.words != size_in_words() {
+            *self = Self::EMPTY;
+        }
+    }
 
     // Run on the first compressed track start, in foreground slices. Distinct patterns
     // across the entire allocation detect readable aliases between banks.
@@ -114,7 +127,7 @@ impl FlacArena {
         const FRAME: usize = size_of::<opendac_board::flac::Workspace>();
         const RING: usize = opendac::nano_layout::COMPRESSED_RING_BYTES as usize;
         const FAT: usize = 2 * 1024;
-        const WORDS: usize = (FRAME + RING + FAT) / 4;
+        const WORDS: usize = size_in_words();
         const _: () = assert!(
             FRAME == 37 * 1024
                 && RING == 32 * 1024
@@ -287,9 +300,11 @@ impl Slot {
     }
 
     pub fn native_quarantined(&self) -> bool {
-        self.media
-            .as_ref()
-            .is_some_and(|m| m.native.status()[0] == 6)
+        self.session.blocked()
+            || self
+                .media
+                .as_ref()
+                .is_some_and(|m| m.native.status()[0] == 6)
     }
 
     pub fn native_busy(&self) -> bool {
@@ -309,7 +324,11 @@ impl Slot {
 
     #[inline(never)]
     pub fn native_start(&mut self, ui: &mut Ui, now: u64) -> bool {
-        if self.running || now < self.start_at || ui.transport() != Some(Transport::Playing) {
+        if !self.session.owns(SessionMode::Music)
+            || self.running
+            || now < self.start_at
+            || ui.transport() != Some(Transport::Playing)
+        {
             return false;
         }
         let Some(m) = self.media.as_mut() else {
@@ -332,8 +351,8 @@ impl Slot {
         // Scratch must fit the first linker-owned FLAC workspace partition.
         const _: () = assert!(size_of::<Scratch>() <= 37 * 1024 && align_of::<Scratch>() <= 32);
         let scratch = (&raw mut __flac_frame).cast::<Scratch>();
-        // SAFETY: the scheduler gives native playback exclusive use of the
-        // verified arena and hardware until retirement. USB uses it after close.
+        // SAFETY: Music owns the verified arena until native teardown and
+        // checked SD retirement. USB must acquire the same owner first.
         #[expect(unsafe_code)]
         let started = unsafe { m.native.start(scratch, plan, self.native_output_mode) };
         match started {
@@ -372,16 +391,24 @@ impl Slot {
         let m = Self::ensure_media(&mut self.media);
         self.native_fault = 0;
         let result = (|| {
-            if !m.arena.poll().map_err(|_| 0xf0u8)? {
-                return Ok(false);
-            }
             // No storage operation may overlap the APLL transition.
-            if m.volume.take().is_some() {
-                shutdown_card(m.native_card).map_err(|_| 0xf2u8)?;
+            if self.session.owns(SessionMode::Music) {
+                let verified = shutdown_card_after_unmount(m);
+                self.session.release(verified);
+                if !verified {
+                    return Err(0xf2);
+                }
                 self.native_remount = true;
             }
+            if !self.session.acquire(SessionMode::LiveTools) {
+                return Err(0xf2);
+            }
+            if !m.arena.poll().map_err(|_| 0xf0u8)? {
+                self.session.release(true);
+                return Ok(false);
+            }
             let scratch = (&raw mut __flac_frame).cast::<Scratch>();
-            // SAFETY: checked arena; the foreground owns all competing clients.
+            // SAFETY: LiveTools owns the verified arena after SD retirement.
             #[expect(unsafe_code)]
             unsafe {
                 m.native
@@ -392,11 +419,23 @@ impl Slot {
         if let Err(fault) = result {
             self.native_fault = fault;
             if !m.native.busy() {
+                if self.session.owns(SessionMode::LiveTools) {
+                    self.session.release(true);
+                }
                 return Err(fault);
             }
         }
         self.running = m.native.busy();
         Ok(self.running)
+    }
+
+    pub fn release_native(&mut self) {
+        let Some(m) = self.media.as_ref() else { return };
+        if m.native.status()[0] == 6 {
+            self.session.release(false);
+        } else if m.volume.is_none() && !m.native.busy() {
+            self.session.release(true);
+        }
     }
 
     pub fn native_tool_audio(&mut self, ui: &Ui, signal: opendac::signal::Signal, stop: bool) {
@@ -429,10 +468,10 @@ impl Slot {
         m.native.service(stop, paused, volume);
         if m.native.status()[0] == 7 {
             // The mount's detect latch stays armed until the following mount.
-            m.volume = None;
-            match shutdown_card(m.native_card) {
-                Ok(()) => m.native.storage_idle(),
-                Err(_) => m.native.storage_failed(),
+            if shutdown_card_after_unmount(m) {
+                m.native.storage_idle();
+            } else {
+                m.native.storage_failed();
             }
             return false;
         }
@@ -525,4 +564,9 @@ impl Slot {
             }
         }
     }
+}
+
+fn shutdown_card_after_unmount(media: &mut Media) -> bool {
+    media.volume = None;
+    shutdown_card(media.native_card).is_ok()
 }

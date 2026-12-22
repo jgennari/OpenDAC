@@ -176,7 +176,7 @@ impl<R: Registers> Controller<R> {
 
         let result = self.prepare_powered();
         if result.is_err() {
-            self.power_off();
+            self.abort();
         }
         result
     }
@@ -266,6 +266,13 @@ impl<R: Registers> Controller<R> {
         }
         self.fast_stream = true;
         Ok(())
+    }
+
+    /// Whether cleanup after a failed preparation was verified. A card
+    /// missing before preparation does not acquire the controller.
+    #[cfg(any(feature = "audio-engine-output-irq", test))]
+    pub fn retirement_failed(&self) -> bool {
+        self.retirement_failed
     }
 
     /// Retire SDMMC0 without issuing a command or releasing an active reset.

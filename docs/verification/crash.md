@@ -2,7 +2,7 @@
 
 The IRQ player captures Core A exceptions routed to its default vector and Rust panics. It snapshots the stack pointers at entry, switches to an emergency stack, and commits the CPU record before accessing audio peripherals. It then attempts to stop I²S1 TX requests and the serializer, suspend and disable DMAC1 channel 5 if it targets I²S1 TX, and immediately mute both CS43131 channels if the codec wake pin and control bus permit a bounded transaction. The core then parks with interrupts masked. USB retrieval requires a subsequent successful boot into Control mode.
 
-The [linker](../../board/player.ld) reserves SYSRAM0 `0x0300a000..0x0300b000` between the Core A process stack and the codec arena. No load segment or startup clear covers the breadcrumb. Startup resets a separate session-state word. The foreground publishes its state through `crash::set_session_mode` in the [crash module](../../board/src/bin/player/crash.rs). The last committed record replaces the previous one. Its magic is written last, and the checksum detects incomplete or corrupted CPU records. Audio observations use a separate word with complementary halves so audio cleanup can update the record without changing the CPU checksum.
+The [linker](../../board/player.ld) reserves SYSRAM0 `0x0300a000..0x0300b000` between the Core A process stack and the codec arena. No load segment or startup clear covers the breadcrumb. Startup resets a separate session-state word. The [foreground session owner](../../board/src/bin/player/session.rs) publishes its mode through `crash::set_session_mode`. The last committed record replaces the previous one. Its magic is written last, and the checksum detects incomplete or corrupted CPU records. Audio observations use a separate word with complementary halves so audio cleanup can update the record without changing the CPU checksum.
 
 ## Read and clear over USB Control
 
@@ -17,7 +17,7 @@ Both requests have version 1 in byte 0, a little-endian sequence in bytes 2–3,
 
 | Word | Field |
 | --- | --- |
-| 0 | Bits 0–8 give the active exception number (IPSR). Bit 9 indicates a Rust panic. Bits 10 and 11 mark a captured exception frame and its PSP source. Bits 12–15 give the foreground mode: 0 startup, 1 USB Control, 2 local playback or tool session, 3 USB DAC, 4 USB File. Bits 16–23 report audio observations. Bits 24–31 give record version 1. |
+| 0 | Bits 0–8 give the active exception number (IPSR). Bit 9 indicates a Rust panic. Bits 10 and 11 mark a captured exception frame and its PSP source. Bits 12–15 give the foreground mode: 0 startup, 1 USB Control, 2 Music, 3 USB DAC, 4 USB File, 5 Live Signal Tools, 6 SD remount, 7 quiescent. Bits 16–23 report audio observations. Bits 24–31 give record version 1. |
 | 1–4 | `CFSR`, `HFSR`, `MMFAR`, `BFAR`. The address registers describe a fault address only when their respective `CFSR` validity bits are set (bits 7 and 15). |
 | 5–6 | `MSP` and `PSP` as observed at entry. |
 | 7–14 | `r0`, `r1`, `r2`, `r3`, `r12`, `LR`, `PC`, `xPSR` when the frame is available. On a panic, word 13 holds the panic entry's link register and the other seven words are zero. It is a return address that may point inside Rust's panic machinery. Keep the exact ELF for symbolication. |

@@ -31,11 +31,14 @@ pub struct File<'a> {
     sent: u32,
     lba: Option<u64>,
     status: u8,
+    retirement_failed: bool,
 }
 
 impl<'a> File<'a> {
     pub fn new(sector: &'a mut [u8; 512]) -> Self {
         let mut host = Controller::new(Bus::new());
+        host.require_checked_retirement();
+        let mut retirement_failed = false;
         let card = if host.prepare().is_ok() {
             match OwnedCard::init_owned(
                 host,
@@ -46,11 +49,12 @@ impl<'a> File<'a> {
             ) {
                 Ok(card) => Some(card),
                 Err((_, mut host)) => {
-                    host.power_off();
+                    retirement_failed = host.power_off_checked().is_err();
                     None
                 }
             }
         } else {
+            retirement_failed = host.retirement_failed();
             None
         };
         Self {
@@ -65,6 +69,7 @@ impl<'a> File<'a> {
             sent: 0,
             lba: None,
             status: 0,
+            retirement_failed,
         }
     }
 
@@ -72,10 +77,11 @@ impl<'a> File<'a> {
         self.card.is_some()
     }
 
-    fn release(&mut self) {
+    pub fn release(&mut self) -> bool {
         if let Some(card) = self.card.take() {
-            card.into_host().power_off();
+            self.retirement_failed |= card.into_host().power_off_checked().is_err();
         }
+        !self.retirement_failed
     }
 
     fn start(&mut self, cmd: Command, usb: &mut Usb) {
@@ -208,12 +214,6 @@ impl<'a> File<'a> {
             }
             _ => {}
         }
-    }
-}
-
-impl Drop for File<'_> {
-    fn drop(&mut self) {
-        self.release();
     }
 }
 

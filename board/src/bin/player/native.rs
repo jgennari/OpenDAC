@@ -219,6 +219,10 @@ impl Player {
         )
     }
 
+    pub(super) fn audio_released(&self) -> bool {
+        self.render.is_none() && self.output.is_none()
+    }
+
     /// # Safety
     ///
     /// The caller reserves scratch, Core B memory, DMAC1, SD, codec, I²S1,
@@ -316,7 +320,11 @@ impl Player {
             return Err(3);
         }
         let scratch = arena_scratch;
-        if !timing::ready() || !timing::audio_idle() {
+        if !timing::audio_idle() {
+            self.stats[0] = QUARANTINE;
+            return Err(4);
+        }
+        if !timing::ready() {
             return Err(4);
         }
 
@@ -996,3 +1004,5 @@ mod image_symbols {
         storage = const size_of::<irq::Storage>(),
     );
 }
+
+pub(super) use timing::audio_idle;

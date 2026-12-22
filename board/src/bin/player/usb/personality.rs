@@ -67,16 +67,17 @@ impl Alternate {
 
 impl Usb {
     pub fn connect(mode: UsbMode) -> Self {
-        let mut usb = Self::new_in_mode(mode);
+        let mut usb = Self::new_device();
         usb.alternate.mode = mode;
         usb
     }
 
-    pub fn disconnect(&mut self) {
+    pub fn disconnect(&mut self) -> bool {
         if self.running {
             write(DCTL, SOFT_DISCONNECT);
-            self.running = false;
+            self.running = read(DCTL) & SOFT_DISCONNECT == 0;
         }
+        !self.running
     }
 
     pub fn session(&self) -> bool {

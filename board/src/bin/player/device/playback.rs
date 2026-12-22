@@ -11,8 +11,6 @@ impl DeviceMenu {
         let t = &mut self.menu.tools;
         t.stop = false;
         let tool = t.pending;
-        let _mode = (tool.is_some() || t.ui.transport() == Some(opendac::ui::Transport::Playing))
-            .then(crash::local_session);
         if let Some(signal) = tool {
             if self.menu.now_us < t.start_us {
                 return;
@@ -50,23 +48,19 @@ impl DeviceMenu {
             let stop = t.stop || self.loader_at_us.is_some();
             if tool.is_some() {
                 t.native_audio(stop);
-                if t.slot.native_quarantined() {
-                    if self.loader_at_us.take().is_some() {
-                        self.usb.refuse_loader();
-                    }
-                    break;
-                }
             } else {
                 self.menu.dirty |= t.slot.native_service(&mut t.ui, stop);
+            }
+            if t.slot.native_quarantined() {
+                if self.loader_at_us.take().is_some() {
+                    self.usb.refuse_loader();
+                }
+                break;
             }
             if !t.slot.native_busy() {
                 break;
             }
             self.menu.advance_clock();
-            if self.loader_at_us.is_some() && self.menu.tools.slot.native_quarantined() {
-                self.loader_at_us = None;
-                self.usb.refuse_loader();
-            }
             self.poll_usb();
             let now = self.menu.now_us;
             let controls_due = now >= next_controls;
@@ -104,6 +98,7 @@ impl DeviceMenu {
         } else {
             t.slot.native_finish(&mut t.ui, self.menu.now_us);
         }
+        t.slot.release_native();
         self.menu.dirty = true;
         self.menu.advance_clock();
     }

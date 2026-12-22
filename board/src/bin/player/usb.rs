@@ -136,15 +136,10 @@ impl Usb {
         }
     }
     pub fn new() -> Self {
-        Self::new_in_mode(opendac::ui::UsbMode::Control)
+        Self::new_device()
     }
 
-    fn new_in_mode(_mode: opendac::ui::UsbMode) -> Self {
-        super::crash::set_session_mode(match _mode {
-            opendac::ui::UsbMode::Control => super::crash::SessionMode::Control,
-            opendac::ui::UsbMode::Dac => super::crash::SessionMode::UsbDac,
-            opendac::ui::UsbMode::File => super::crash::SessionMode::UsbFile,
-        });
+    fn new_device() -> Self {
         let mut device = Self::idle();
 
         masked(CRU + 0x80, 1 << 7, 0); // clk_usbphy

@@ -391,6 +391,8 @@ struct DeviceMenu {
 
 #[path = "device/playback.rs"]
 mod playback;
+#[path = "device/session.rs"]
+mod session_control;
 #[path = "device/usb_control.rs"]
 mod usb_control;
 
@@ -452,6 +454,7 @@ fn initialize() -> DeviceMenu {
     };
 
     let mut dev = dev;
+    dev.menu.tools.slot.session.publish();
     // The USB mirror keeps the UI orientation. Rotate only the panel copy.
 
     {
@@ -474,7 +477,10 @@ impl DeviceMenu {
     fn poll_media(&mut self, media_deadline: &mut u64) {
         let t = &mut self.menu.tools;
         if self.loader_at_us.is_some() {
-            t.slot.close(&mut t.ui, opendac::ui::Directory::Missing);
+            if !self.request_quiescence() {
+                self.loader_at_us = None;
+                self.usb.refuse_loader();
+            }
         } else if self.proof.passed()
             && (!self.usb.control_pending() || self.menu.now_us >= *media_deadline)
         {
