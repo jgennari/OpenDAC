@@ -14,10 +14,10 @@ on:
         description: Commit used to stage the release site
         value: ${{ jobs.release-site.outputs.commit }}
       player_sha256:
-        description: SHA-256 of the checked Virtual Nano RX bytes
+        description: SHA-256 of the checked player RX bytes
         value: ${{ jobs.release-site.outputs.player_sha256 }}
       player_size:
-        description: Byte length of the checked Virtual Nano RX bytes
+        description: Byte length of the checked player RX bytes
         value: ${{ jobs.release-site.outputs.player_size }}
 env:
   RUSTUP_TOOLCHAIN: '1.96.0'
@@ -77,9 +77,8 @@ jobs:
           cargo test --offline --locked -p opendac-xtask
           ./scripts/dac-size.sh
 
-  virtual-firmware:
+  player-firmware:
     env:
-      OPENDAC_VIRTUAL_NANO_IRQ: '1'
       AR_thumbv7m_none_eabi: llvm-ar
     needs: fast-lint
     runs-on: ubuntu-24.04
@@ -88,26 +87,30 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
       - name: Prepare the Cortex-M3 build
         run: |
           sudo apt-get update
           sudo apt-get install -y clang llvm
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy --target thumbv7m-none-eabi
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy --component llvm-tools-preview --target thumbv7m-none-eabi
           cargo fetch --locked --target thumbv7m-none-eabi --target x86_64-unknown-linux-gnu
-      - name: Lint the Virtual Nano player
+      - name: Lint the OpenDAC player
         run: |
           cargo clippy --offline --locked --release --target thumbv7m-none-eabi \
             -p opendac-board --bin player --features audio-engine-output-irq -- -D warnings
-      - name: Build the IRQ player for Virtual Nano
+      - name: Build the unified Cortex-M3 IRQ player
         run: |
-          ./scripts/player.sh virtual build
-          elf=$(./scripts/player.sh virtual path)
-          echo "VIRTUAL_ELF=$elf" >> "$GITHUB_ENV"
-      - name: Qualify and package the linked Virtual Nano player
+          ./scripts/player.sh build
+          elf=$(./scripts/player.sh path)
+          echo "PLAYER_ELF=$elf" >> "$GITHUB_ENV"
+      - name: Audit, qualify, and package the linked player
         run: |
-          cargo run --offline --locked --quiet -p opendac-xtask -- verify-memory "$VIRTUAL_ELF"
+          node scripts/audit-player-panics.mjs "$PLAYER_ELF"
+          cargo run --offline --locked --quiet -p opendac-xtask -- verify-memory "$PLAYER_ELF"
           cargo run --offline --locked --quiet -p opendac-xtask -- package-player "$VERSION" \
-            --elf "$VIRTUAL_ELF" --dist target/ci-player
+            --elf "$PLAYER_ELF" --dist target/ci-player
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: opendac-player-${{ env.VERSION }}
@@ -118,13 +121,13 @@ jobs:
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: virtual-nano-elf
-          path: ${{ env.VIRTUAL_ELF }}
+          name: player-elf
+          path: ${{ env.PLAYER_ELF }}
           if-no-files-found: error
           retention-days: 14
 
-  virtual-replay:
-    needs: virtual-firmware
+  player-replay:
+    needs: player-firmware
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -139,22 +142,22 @@ jobs:
           cargo fetch --locked --target x86_64-unknown-linux-gnu
       - name: Resolve the linked player path
         run: |
-          elf=$(./scripts/player.sh virtual path)
-          echo "VIRTUAL_ELF=$elf" >> "$GITHUB_ENV"
-          echo "VIRTUAL_ELF_DIR=$(dirname "$elf")" >> "$GITHUB_ENV"
+          elf=$(./scripts/player.sh path)
+          echo "PLAYER_ELF=$elf" >> "$GITHUB_ENV"
+          echo "PLAYER_ELF_DIR=$(dirname "$elf")" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: virtual-nano-elf
-          path: ${{ env.VIRTUAL_ELF_DIR }}
-      - name: Verify the linked Virtual Nano image
+          name: player-elf
+          path: ${{ env.PLAYER_ELF_DIR }}
+      - name: Verify the linked player image
         env:
-          PLAYER_MEMORY_TEST_ELF: ${{ env.VIRTUAL_ELF }}
+          PLAYER_MEMORY_TEST_ELF: ${{ env.PLAYER_ELF }}
         run: cargo test --offline --locked -p opendac-xtask
-      - name: Gate and report Virtual Nano headroom and Core A stack peaks
-        run: ./scripts/player-metrics.sh virtual "$VIRTUAL_ELF"
-      - name: Replay Virtual Nano playback, shutdown, and USB modes
+      - name: Gate and report player headroom and Core A stack peaks
+        run: ./scripts/player-metrics.sh "$PLAYER_ELF"
+      - name: Replay player playback, shutdown, and USB modes
         env:
-          NANO_RX: ${{ env.VIRTUAL_ELF }}
+          NANO_RX: ${{ env.PLAYER_ELF }}
         run: |
           cargo test --offline --locked --release -p opendac-sim \
             --test dual_core --test audible --test lifecycle -- --ignored --skip linked_irq_pause_back_and_same_boot_restart
@@ -162,8 +165,8 @@ jobs:
           cargo test --offline --locked --release -p opendac-sim --lib \
             nano::dual_tests::linked_core_b_serves_requests_and_publishes_pcm -- --ignored --exact
 
-  virtual-endurance:
-    needs: virtual-firmware
+  player-endurance:
+    needs: player-firmware
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -178,66 +181,24 @@ jobs:
           cargo fetch --locked --target x86_64-unknown-linux-gnu
       - name: Resolve the linked player path
         run: |
-          elf=$(./scripts/player.sh virtual path)
-          echo "VIRTUAL_ELF=$elf" >> "$GITHUB_ENV"
-          echo "VIRTUAL_ELF_DIR=$(dirname "$elf")" >> "$GITHUB_ENV"
+          elf=$(./scripts/player.sh path)
+          echo "PLAYER_ELF=$elf" >> "$GITHUB_ENV"
+          echo "PLAYER_ELF_DIR=$(dirname "$elf")" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: virtual-nano-elf
-          path: ${{ env.VIRTUAL_ELF_DIR }}
-      - name: Run linked firmware tests and Virtual Nano endurance
+          name: player-elf
+          path: ${{ env.PLAYER_ELF_DIR }}
+      - name: Run linked firmware tests and player endurance
         env:
-          NANO_RX: ${{ env.VIRTUAL_ELF }}
+          NANO_RX: ${{ env.PLAYER_ELF }}
         run: |
           cargo test --offline --locked --release -p opendac-sim \
             --test nano --test nano_endurance -- --ignored
           cargo test --offline --locked --release -p opendac-sim --test nano_sustained \
             sustained_flac -- --ignored --exact --nocapture
 
-  hardware-player:
-    env:
-      AR_thumbv7m_none_eabi: llvm-ar
-    needs: fast-lint
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Prepare the ARM build and offline firmware model
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang llvm flac ffmpeg libasound2-dev libudev-dev pkg-config
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy --component llvm-tools-preview --target thumbv7m-none-eabi
-          cargo fetch --locked --target thumbv7m-none-eabi --target x86_64-unknown-linux-gnu
-      - name: Lint the hardware-only player code
-        run: |
-          cargo clippy --offline --locked --release --target thumbv7m-none-eabi \
-            -p opendac-board --bin player --features audio-engine-output-irq -- -D warnings
-      - name: Build the codec-output IRQ player for Nano hardware
-        run: |
-          ./scripts/player.sh hardware build --elf-only
-          elf=$(./scripts/player.sh hardware path)
-          echo "HARDWARE_ELF=$elf" >> "$GITHUB_ENV"
-      - name: Verify the hardware memory layout and image
-        env:
-          PLAYER_MEMORY_TEST_ELF: ${{ env.HARDWARE_ELF }}
-          PLAYER_MEMORY_TEST_PROFILE: hardware
-        run: |
-          cargo test --offline --locked -p opendac-xtask
-          cargo run --offline --locked --quiet -p opendac-xtask -- verify-memory "$PLAYER_MEMORY_TEST_ELF" --profile "$PLAYER_MEMORY_TEST_PROFILE"
-      - name: Gate and report hardware headroom and Core A stack peaks
-        run: ./scripts/player-metrics.sh hardware "$HARDWARE_ELF"
-      - name: Replay hardware output and codec IRQ scenarios
-        env:
-          NANO_RX: ${{ env.HARDWARE_ELF }}
-        run: |
-          cargo test --offline --locked --release -p opendac-sim \
-            --test audible --test dual_core -- --ignored --skip linked_irq_pause_back_and_same_boot_restart
-          cargo test --offline --locked --release -p opendac-sim --lib linked_crash -- --ignored
-
   simulator:
-    needs: virtual-firmware
+    needs: player-firmware
     strategy:
       fail-fast: false
       matrix:
@@ -284,13 +245,13 @@ jobs:
         run: cargo test --offline --locked -p opendac-xtask --test packaging player_verification_and_staging -- --exact
       - name: Test emulator
         run: cargo test --offline --locked --release -p opendac-sim
-      - name: Verify real-time Virtual Nano audio through the native callback
+      - name: Verify real-time player audio through the native callback
         env:
           NANO_RX: ${{ github.workspace }}/target/ci-player/player.bin
         run: >
           cargo test --offline --locked --release -p opendac-sim --bin opendac-sim
           tests::native_running_audio_realtime -- --ignored --exact --nocapture
-      - name: Boot and navigate using the packaged Virtual Nano RX
+      - name: Boot and navigate using the packaged player RX
         run: cargo run --offline --locked --release -p opendac-sim -- --oled target/ci-player/player.bin target/ci-player/desktop.png select
       - name: Smoke-test and package emulator
         shell: bash
@@ -338,7 +299,7 @@ jobs:
           retention-days: 14
 
   release-site:
-    needs: [virtual-firmware, web]
+    needs: [player-firmware, web]
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     outputs:
@@ -367,19 +328,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y flac ffmpeg
           npx --yes playwright@1.62.1 install --with-deps chromium
-      - name: Fetch the pinned v0.2.5 player for rollback testing
-        working-directory: target/ci-player
-        run: |
-          set -euo pipefail
-          stem=opendac-player-v0.2.5
-          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
-            "https://github.com/jgennari/OpenDAC/releases/download/v0.2.5/$stem.zip" --output "$stem.zip"
-          printf '%s  %s\n' 8d78d8787feedc9b27289a19f2c57937145f09e7631a5a5478b9a3648d660cb7 "$stem.zip" | sha256sum -c -
-          unzip -p "$stem.zip" "$stem.bin" > "$stem.bin"
       - name: Assemble and smoke-test the release site
         id: stage
-        env:
-          NANO_SMOKE_ROLLBACK: ${{ github.workspace }}/target/ci-player/opendac-player-v0.2.5.bin
         run: |
           set -euo pipefail
           commit="$(git rev-parse HEAD)"

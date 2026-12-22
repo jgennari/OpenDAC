@@ -6,8 +6,9 @@ usage() {
     cat <<'USAGE'
 Usage: scripts/build-dist.sh [--verify] [--version vMAJOR.MINOR.PATCH]
 
-Build the local host simulator, Virtual Nano player, web emulator with bundled
-player firmware, and hardware firmware into target/dist/.
+Build the local host simulator, unified OpenDAC player firmware (used by both
+the emulator and physical Nano hardware), and web emulator with bundled player
+firmware into target/dist/.
 
   --verify   also run the exhaustive firmware, browser and simulator checks
              (requires Rust llvm-tools or LLVM_OBJDUMP)
@@ -159,9 +160,9 @@ steps_file="$meta_dir/steps.tsv"
 checks_file="$meta_dir/checks.tsv"
 : > "$steps_file"
 : > "$checks_file"
-player_elf=$(CARGO_TARGET_DIR= ./scripts/player.sh virtual path)
-hardware_elf="$staging/firmware/opendac-hardware.elf"
-candidate="$staging/firmware/opendac-hardware.candidate"
+player_elf=$(CARGO_TARGET_DIR= ./scripts/player.sh path)
+staged_elf="$staging/firmware/opendac-player.elf"
+candidate="$staging/firmware/opendac-player.candidate"
 
 # Give each worker a process group so cleanup can stop Cargo and browser children.
 # The worker's commands inherit its group. The parent keeps its foreground
@@ -242,30 +243,14 @@ build_web() {
 }
 
 build_player_elf() {
-    CARGO_TARGET_DIR= ./scripts/player.sh virtual build
-}
-
-verify_player() {
-    cargo test --offline --locked -p opendac-board --features audio-engine-output-irq \
-        --test flac_decode --test mp3_decode --test usb_personalities
-    cargo test --offline --locked -p opendac-board --lib --features audio-engine-output-irq sd::
-    xtask verify-memory "$player_elf"
-    xtask keep-firmware virtual "$player_elf"
-
-    export NANO_RX="$player_elf"
-    cargo test --offline --locked --release -p opendac-sim --lib linked_crash -- --ignored
-    cargo test --offline --locked --release -p opendac-sim \
-        --test dual_core --test audible --test nano --test nano_endurance --test lifecycle -- \
-        --ignored
-    cargo test --offline --locked --release -p opendac-sim --lib \
-        nano::dual_tests::linked_core_b_serves_requests_and_publishes_pcm -- --ignored --exact
-    cargo test --offline --locked --release -p opendac-sim --test nano_sustained \
-        sustained_flac -- --ignored --exact --nocapture
+    CARGO_TARGET_DIR= ./scripts/player.sh build
+    mkdir -p "$staging/firmware"
+    cp "$player_elf" "$staged_elf"
 }
 
 package_player() {
     mkdir -p "$staging/archives"
-    xtask package-player "$version" --elf "$player_elf" --dist "$staging/archives"
+    xtask package-player "$version" --elf "$staged_elf" --dist "$staging/archives"
 }
 
 stage_web() {
@@ -277,22 +262,13 @@ stage_web() {
     cp "$staging/web/firmware/player.bin" "$staging/firmware/player.bin"
 }
 
-build_hardware_elf() {
-    local linked_elf
-    linked_elf=$(CARGO_TARGET_DIR= ./scripts/player.sh hardware path)
-    CARGO_TARGET_DIR= ./scripts/player.sh hardware build --elf-only
-    mkdir -p "$staging/firmware"
-    cp "$linked_elf" "$hardware_elf"
-}
-
-measure_players() {
+measure_player() {
     local metrics_dir="$meta_dir/player-metrics"
     mkdir -p "$metrics_dir"
-    CARGO_TARGET_DIR="$root/target" ./scripts/player-metrics.sh virtual "$player_elf" "$metrics_dir/virtual.tsv"
-    CARGO_TARGET_DIR="$root/target" ./scripts/player-metrics.sh hardware "$hardware_elf" "$metrics_dir/hardware.tsv"
+    CARGO_TARGET_DIR="$root/target" ./scripts/player-metrics.sh "$staged_elf" "$metrics_dir/player.tsv"
 }
 
-have_hardware_candidate_prereqs() {
+have_candidate_prereqs() {
     local raw found=0 backup=""
     for raw in "$root"/target/ref/NANO_*.img.raw; do
         if [ -f "$raw" ]; then
@@ -306,8 +282,8 @@ have_hardware_candidate_prereqs() {
     [ -n "$backup" ] && [ -f "$backup/slot-0.bin" ] || return 1
 }
 
-build_hardware_candidate() {
-    xtask package-hardware "$hardware_elf" --profile hardware --output-dir "$staging/firmware"
+build_player_candidate() {
+    xtask package-hardware "$staged_elf" --output-dir "$staging/firmware"
     test -s "$candidate"
 }
 
@@ -337,44 +313,53 @@ build_simulator() {
     esac
 }
 
-verify_hardware_clippy() {
-    CARGO_TARGET_DIR="$root/target/player/hardware" \
+verify_player_clippy() {
+    CARGO_TARGET_DIR="$root/target/player" \
         cargo clippy --offline --locked --release --target thumbv7m-none-eabi \
         -p opendac-board --bin player --features audio-engine-output-irq -- -D warnings
 }
 
-verify_hardware_memory() {
-    xtask verify-memory "$hardware_elf" --profile hardware
+verify_player_memory() {
+    xtask verify-memory "$staged_elf"
 }
 
-verify_hardware_candidate() {
-    xtask nano verify "$candidate" "$hardware_elf" --profile hardware
+verify_player_candidate() {
+    xtask nano verify "$candidate" "$staged_elf"
 }
 
-linked_hardware_test() {
-    local test=$1 filter=$2
-    NANO_RX="$hardware_elf" cargo test --offline --locked --release -p opendac-sim \
-        --test "$test" "$filter" -- --ignored --exact
-}
-
-verify_rust_hardware() {
-    run_check hardware-clippy verify_hardware_clippy
-    run_check hardware-memory verify_hardware_memory
-    run_check hardware-linked-crash env NANO_RX="$hardware_elf" \
-        cargo test --offline --locked --release -p opendac-sim --lib linked_crash -- --ignored
+verify_player() {
+    run_check player-clippy verify_player_clippy
+    run_check player-memory verify_player_memory
     if [ -f "$candidate" ]; then
-        run_check hardware-candidate verify_hardware_candidate
+        run_check player-candidate verify_player_candidate
     else
-        record_skip "$checks_file" hardware-candidate "local reference files unavailable"
+        record_skip "$checks_file" player-candidate "local reference files unavailable"
     fi
-    run_check hardware-rust-irq-restart linked_hardware_test dual_core linked_irq_pause_back_and_same_boot_restart
+    run_check player-board-tests bash -euo pipefail -c '
+        cargo test --offline --locked -p opendac-board --features audio-engine-output-irq \
+            --test flac_decode --test mp3_decode --test usb_personalities
+        cargo test --offline --locked -p opendac-board --lib --features audio-engine-output-irq sd::
+    '
+    xtask keep-firmware "$staged_elf"
+
+    export NANO_RX="$staged_elf"
+    run_check player-linked-replay bash -euo pipefail -c '
+        cargo test --offline --locked --release -p opendac-sim --lib linked_crash -- --ignored
+        cargo test --offline --locked --release -p opendac-sim \
+            --test dual_core --test audible --test nano --test nano_endurance --test lifecycle -- \
+            --ignored
+        cargo test --offline --locked --release -p opendac-sim --lib \
+            nano::dual_tests::linked_core_b_serves_requests_and_publishes_pcm -- --ignored --exact
+        cargo test --offline --locked --release -p opendac-sim --test nano_sustained \
+            sustained_flac -- --ignored --exact --nocapture
+    '
 }
 
 run_bench_check() {
     local name=$1 action=$2 started=$SECONDS status
     shift 2
     printf '==> verify: %s\n' "$name"
-    if ./scripts/bench-verify.sh "$action" --elf "$hardware_elf" "$@"; then
+    if ./scripts/bench-verify.sh "$action" --elf "$staged_elf" "$@"; then
         bench_state=passed
         printf '%s\tpassed\t%s\n' "$name" "$((SECONDS - started))" >> "$checks_file"
     else
@@ -392,15 +377,15 @@ run_bench_check() {
 
 verify_bench() {
     local name bench_state
-    local receipt="$staging/firmware/opendac-hardware.replay.json"
-    run_bench_check hardware-bench-loader loader
-    local replay_check=hardware-bench-replay
+    local receipt="$staging/firmware/opendac-player.replay.json"
+    run_bench_check bench-loader loader
+    local replay_check=bench-replay
     if [ "${REUSE_HARDWARE_REPLAY:-0}" = 1 ]; then
-        replay_check=hardware-bench-replay-reused
+        replay_check=bench-replay-reused
     fi
-    local timings="$meta_dir/hardware-replays.tsv"
+    local timings="$meta_dir/replays.tsv"
     BENCH_TIMINGS="$timings" run_bench_check "$replay_check" replay --receipt "$receipt"
-    if [ "$replay_check" = hardware-bench-replay-reused ] && [ "$bench_state" != passed ]; then
+    if [ "$replay_check" = bench-replay-reused ] && [ "$bench_state" != passed ]; then
         return 1
     fi
     if [ "$bench_state" = passed ] && [ ! -s "$receipt" ]; then
@@ -408,46 +393,19 @@ verify_bench() {
         return 1
     fi
 
-    if [ "$bench_state" = passed ] && [ "$replay_check" = hardware-bench-replay ]; then
+    if [ "$bench_state" = passed ] && [ "$replay_check" = bench-replay ]; then
         cat "$timings" >> "$checks_file"
         return
     fi
-    # These names are the legacy installer's receipt contract. The aggregate
-    # check records the elapsed time for the four linked playback scenarios.
+    # These names are the installer receipt contract. The aggregate check
+    # records the elapsed time for the four linked playback scenarios.
     for name in hardware-output hardware-irq-restart hardware-irq-unmute hardware-irq-stuck; do
         printf '%s\t%s\t0\tSee %s\n' "$name" "$bench_state" "$replay_check" >> "$checks_file"
     done
 }
 
-prepare_rollback() {
-    if [ -n "${NANO_SMOKE_ROLLBACK:-}" ]; then
-        if [ ! -s "$NANO_SMOKE_ROLLBACK" ]; then
-            printf 'build-dist: rollback image missing or empty at %s\n' "$NANO_SMOKE_ROLLBACK" >&2
-            return 2
-        fi
-        return 0
-    fi
-
-    local stem=opendac-player-v0.2.5
-    local archive="$meta_dir/$stem.zip"
-    local checksum=8d78d8787feedc9b27289a19f2c57937145f09e7631a5a5478b9a3648d660cb7
-    curl --fail --silent --show-error --location --retry 3 --retry-max-time 120 --max-time 60 \
-        "https://github.com/jgennari/OpenDAC/releases/download/v0.2.5/$stem.zip" --output "$archive"
-    node -e '
-        const { createHash } = require("node:crypto");
-        const { readFileSync } = require("node:fs");
-        const [archive, expected] = process.argv.slice(1);
-        if (createHash("sha256").update(readFileSync(archive)).digest("hex") !== expected) {
-            throw new Error("rollback archive checksum mismatch: " + archive);
-        }
-    ' "$archive" "$checksum"
-    unzip -p "$archive" "$stem.bin" > "$rollback_image"
-    test -s "$rollback_image"
-}
-
 verify_host_and_web() {
     run_check web-browser ./scripts/web-smoke.sh "$staging/web"
-    run_check web-rollback-fixture prepare_rollback
     run_check simulator-clippy cargo clippy --offline --locked -p opendac-sim --all-targets -- -D warnings
     run_check simulator-tests cargo test --offline --locked --release -p opendac-sim
 }
@@ -458,7 +416,15 @@ verify_native_realtime() {
 }
 
 verify_nano_smoke() {
-    NANO_SMOKE_ROLLBACK="$rollback_image" ./scripts/nano-smoke.sh "$staging/web" --release "$version"
+    if [ -n "${NANO_SMOKE_ROLLBACK:-}" ]; then
+        if [ ! -s "$NANO_SMOKE_ROLLBACK" ]; then
+            printf 'build-dist: rollback image missing or empty at %s\n' "$NANO_SMOKE_ROLLBACK" >&2
+            return 2
+        fi
+        NANO_SMOKE_ROLLBACK="$NANO_SMOKE_ROLLBACK" ./scripts/nano-smoke.sh "$staging/web" --release "$version"
+    else
+        ./scripts/nano-smoke.sh "$staging/web" --release "$version"
+    fi
 }
 
 verify_group() {
@@ -470,17 +436,16 @@ verify_group() {
 verify_dist() {
     local group
     export CARGO_TARGET_DIR="$root/target"
-    run_check player-panic-audit node scripts/audit-player-panics.mjs "$player_elf" "$hardware_elf"
-    start_job verify_group virtual run_check virtual-nano verify_player
-    start_job verify_group hardware verify_rust_hardware
+    run_check player-panic-audit node scripts/audit-player-panics.mjs "$staged_elf"
+    start_job verify_group player verify_player
     start_job verify_group bench verify_bench
     start_job verify_group host-web verify_host_and_web
     join_jobs
-    for group in virtual hardware bench host-web; do
+    for group in player bench host-web; do
         cat "$meta_dir/$group.tsv" >> "$checks_file"
     done
 
-    # Keep CPU-intensive replays and the two real-time audio gates apart.
+    # Keep CPU-intensive replays and the real-time audio gate apart.
     start_job run_check simulator-native-realtime verify_native_realtime
     join_jobs
     start_job run_check web-firmware verify_nano_smoke
@@ -488,18 +453,16 @@ verify_dist() {
 }
 
 build_started=$(date +%s)
-rollback_image=${NANO_SMOKE_ROLLBACK:-"$meta_dir/opendac-player-v0.2.5.bin"}
 
 run_build_step web build_web
 run_build_step player-build build_player_elf
 run_build_step player-package package_player
 run_build_step web-stage stage_web
-run_build_step hardware-elf build_hardware_elf
-run_build_step player-metrics measure_players
-if have_hardware_candidate_prereqs; then
-    run_build_step hardware-candidate build_hardware_candidate
+run_build_step player-metrics measure_player
+if have_candidate_prereqs; then
+    run_build_step player-candidate build_player_candidate
 else
-    record_skip "$steps_file" hardware-candidate "local reference files unavailable"
+    record_skip "$steps_file" player-candidate "local reference files unavailable"
 fi
 run_build_step simulator build_simulator
 

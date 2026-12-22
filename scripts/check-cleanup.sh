@@ -28,6 +28,12 @@ function obsolete(p, line) {
     if (line ~ /(^|[^[:alnum:]_])(menu64|menu96-flac|menu152-player|menu184-native|menu192-native)([^[:alnum:]_]|$)/ ||
         line ~ /--profile[=[:space:]]+["\047]?menu([^[:alnum:]_-]|$)/)
         return "obsolete player profile"
+    if (line ~ /(^|[^[:alnum:]_])(opendac_virtual_nano_irq|virtual_nano_irq)([^[:alnum:]_]|$)/)
+        return "obsolete virtual-only firmware flag"
+    if (line ~ /(^|[^[:alnum:]_])(target::virtual|virtual_player_rx_bytes)([^[:alnum:]_]|$)/)
+        return "obsolete dual-target player API"
+    if (line ~ /(^|[^[:alnum:]_])(menu152|152[[:space:]_-]*kib|155648|155_648)([^[:alnum:]_]|$)/)
+        return "obsolete 152 KiB firmware reference"
     if (line ~ /(^|[^[:alnum:]_])(live[-_]player|live-size\.sh|live[-_]package)([^[:alnum:]_]|$)/ ||
         line ~ /(^|[^[:alnum:]_])cargo_feature_live_player([^[:alnum:]_]|$)/)
         return "obsolete player build or packaging name"
@@ -96,12 +102,8 @@ BEGIN {
             if (line ~ /(\/\/|#) cleanup-guard: allow (legacy reader|legacy rejection fixture)[[:space:]]*$/)
                 continue
 
-            # Keep the saved-slot labels and their fixtures in the Nano importer.
-            if (path == "sim/src/nano/image.rs")
-                gsub(/b"EchoLab (menu|menu64|menu96-flac|menu152-player)"/, "legacy-slot-label", line)
-
             line = tolower(line)
-            if (line ~ /menu|echolab|phase|live[-_]/ && (reason = obsolete(path, line)) != "")
+            if (line ~ /menu|echolab|phase|live[-_]|virtual|target::|152|155/ && (reason = obsolete(path, line)) != "")
                 report(path, number, reason)
         }
         close(file)

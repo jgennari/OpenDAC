@@ -80,7 +80,7 @@ jobs:
           notes+=$'\n\n'
           notes+='Try [OpenDAC in your browser](https://opendac.io/) or download the desktop emulator for Apple Silicon, Windows x86-64 or Linux x86-64. Each archive has a matching SHA-256 checksum. The Mac app is ad-hoc signed without Apple notarization. The Windows executable is unsigned.
 
-          **Virtual Nano only.** The player archive contains the dual-core Cortex-M3 IRQ player for Virtual Nano. Import the same player binary on desktop or use the bundled build on OpenDAC.io. Keep the binary off physical devices. Flashing can leave a device unusable.'
+          **Emulator only until v1.0.0 qualification.** The player archive contains the raw single-binary dual-core Cortex-M3 player used by the desktop emulator and OpenDAC.io. Keep the binary off physical devices until v1.0.0 hardware qualification is complete. Flashing can leave a device unusable.'
           upload=()
           for asset in "${assets[@]}"; do
             read -r recorded_hash recorded_name < "$asset.sha256"

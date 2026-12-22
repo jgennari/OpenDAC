@@ -1,25 +1,20 @@
 #!/bin/sh
 # Measure an already-linked player in the Rust simulator.
 set -eu
-if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
-    echo "usage: $0 virtual|hardware ELF [REPORT.tsv]" >&2
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+    echo "usage: $0 ELF [REPORT.tsv]" >&2
     exit 2
 fi
 case "$1" in
-    virtual|hardware) ;;
-    *) echo "player-metrics: expected virtual or hardware" >&2; exit 2 ;;
-esac
-export OPENDAC_METRICS_PROFILE=$1
-case "$2" in
-    /*) NANO_RX=$2 ;;
-    *) NANO_RX="$PWD/$2" ;;
+    /*) NANO_RX=$1 ;;
+    *) NANO_RX="$PWD/$1" ;;
 esac
 export NANO_RX
 report=""
-if [ "$#" -eq 3 ]; then
-    case "$3" in
-        /*) report=$3 ;;
-        *) report="$PWD/$3" ;;
+if [ "$#" -eq 2 ]; then
+    case "$2" in
+        /*) report=$2 ;;
+        *) report="$PWD/$2" ;;
     esac
 fi
 OPENDAC_METRICS_FILE=$(mktemp "${TMPDIR:-/tmp}/opendac-player-metrics.XXXXXX")

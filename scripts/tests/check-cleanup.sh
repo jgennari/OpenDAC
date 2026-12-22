@@ -24,9 +24,9 @@ run: |
   jq -e --argjson size "$EXPECTED_PLAYER_SIZE" '.size == $size' latest.json
 YAML
 cat > sim/src/nano/image.rs <<'RUST'
-const LABEL: &[u8] = b"EchoLab menu152-player";
 const USB: &str = "EchoLab Nano SD Reader";
 let error = parse("menu184-native").unwrap_err(); // cleanup-guard: allow legacy rejection fixture
+let old = parse("EchoLab menu152-player").unwrap_err(); // cleanup-guard: allow legacy rejection fixture
 let limit = LEGACY_LIMITS["menu184-native"]; // cleanup-guard: allow legacy reader
 RUST
 touch docs/archive.py board/vendor/helper.py tests/fixtures/replay.py
@@ -44,6 +44,7 @@ pip install pyelftools
 cargo build -p echolab
 ./scripts/live-size.sh
 cargo build --bin menu
+OPENDAC_VIRTUAL_NANO_IRQ=1 cargo build
 BAD
 cat > .github/workflows/regression.yml <<'YAML'
 uses: actions/setup-python@v6
@@ -65,8 +66,9 @@ YAML
 printf '#!/usr/bin/env -S python -u\n' > 'scripts/extensionless helper'
 printf 'use echolab_board::codec;\n#[cfg(phase5_codec)]\n' > scripts/phase5_codec.rs
 printf 'Command::new("python");\n' > scripts/process.rs
+printf '#[cfg(virtual_nano_irq)]\nlet _ = Target::Virtual;\nwasm.virtual_player_rx_bytes();\nlet _ = "menu152";\n' > scripts/unified.rs
 touch pyproject.toml scripts/replay.py
-git add .github 'scripts/extensionless helper' scripts/phase5_codec.rs scripts/process.rs pyproject.toml scripts/replay.py
+git add .github 'scripts/extensionless helper' scripts/phase5_codec.rs scripts/process.rs scripts/unified.rs pyproject.toml scripts/replay.py
 
 if result=$(./scripts/check-cleanup.sh); then
     printf '%s\n' "Expected the guard to reject the regression fixtures" >&2
@@ -79,6 +81,7 @@ for expected in \
     'scripts/safe.sh:10: obsolete EchoLab package or environment name' \
     'scripts/safe.sh:11: obsolete player build or packaging name' \
     'scripts/safe.sh:12: obsolete menu binary' \
+    'scripts/safe.sh:13: obsolete virtual-only firmware flag' \
     '.github/workflows/regression.yml:1: Python execution or dependency' \
     '.github/workflows/regression.yml:2: Python execution or dependency' \
     '.github/workflows/regression.yml:3: Python execution or dependency' \
@@ -88,12 +91,17 @@ for expected in \
     '.github/workflows/regression.yml:9: obsolete player build or packaging name' \
     '.github/workflows/regression.yml:10: obsolete player build or packaging name' \
     '.github/workflows/player-size.yaml:2: hard-coded workflow player size' \
+    '.github/workflows/player-size.yaml:2: obsolete 152 KiB firmware reference' \
     '.github/workflows/player-size.yaml:3: hard-coded workflow player size' \
     'scripts/extensionless helper:1: Python execution or dependency' \
     'scripts/phase5_codec.rs:1: obsolete phase5 name' \
     'scripts/phase5_codec.rs:1: obsolete EchoLab package or environment name' \
     'scripts/phase5_codec.rs:2: obsolete phase5 name' \
     'scripts/process.rs:1: Python execution or dependency' \
+    'scripts/unified.rs:1: obsolete virtual-only firmware flag' \
+    'scripts/unified.rs:2: obsolete dual-target player API' \
+    'scripts/unified.rs:3: obsolete dual-target player API' \
+    'scripts/unified.rs:4: obsolete 152 KiB firmware reference' \
     'pyproject.toml:1: Python source or dependency file' \
     'scripts/replay.py:1: Python source or dependency file'
 do

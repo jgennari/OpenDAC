@@ -12,6 +12,8 @@ const controlLimitMs = 250;
 const volumeOledLimitMs = 1_500;
 // The guest's Back input is a 575 ms wheel hold.
 const stopLimitMs = 575 + controlLimitMs;
+// Stop teardown also runs a full bit-banged GPIO0 OLED redraw after audio mutes.
+const stopOledLimitMs = 575 + 500;
 // The guest starts at low codec volume. This still requires several 16-bit
 // PCM steps after the browser sink's 1/4 gain, well above silence.
 const audible = 0.00002;
@@ -477,7 +479,7 @@ export async function verifyAudio(page, fixtures, { home, waitFor, stableOled, r
 
                     const lateControls = [];
                     if (volumeMs > volumeOledLimitMs) lateControls.push('volume OLED response');
-                    if (stopMark?.wall < start.mark.wall || stopMs > stopLimitMs) lateControls.push('Stop OLED response');
+                    if (stopMark?.wall < start.mark.wall || stopMs > stopOledLimitMs) lateControls.push('Stop OLED response');
                     if (stopMuteMs > stopLimitMs || restartMuteMs > stopLimitMs) lateControls.push('Stop audio cutoff');
                     if (blurMuteMs > controlLimitMs) lateControls.push('focus-loss audio cutoff');
                     if (refocusMs > 0) lateControls.push('audio on refocus without Play');
