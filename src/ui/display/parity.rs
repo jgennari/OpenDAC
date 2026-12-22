@@ -151,9 +151,28 @@ fn study_cards_and_notices() {
         folders: 1,
         tracks: 1,
     });
-    check!("folders-card");
-    ui.input(Rotate(3));
-    check!("albums-card");
+    // The study includes Files. Extend the divider by one dot pitch and
+    // replace only the four-item pager with its three-item equivalent.
+    for (index, reference) in [
+        (0, include_bytes!("reference/folders-card.mono")),
+        (2, include_bytes!("reference/albums-card.mono")),
+    ] {
+        if index != 0 {
+            ui.input(Rotate(2));
+        }
+        ui.render(&mut f);
+        let mut expected = Framebuffer { bytes: *reference };
+        expected.fill(99, 0, 27, 5, false);
+        expected.fill(99, 2, 6, 1, true);
+        for i in 0..3 {
+            if i == index {
+                expected.fill(109 + 6 * i, 0, 5, 5, true);
+            } else {
+                expected.fill(110 + 6 * i, 2, 3, 1, true);
+            }
+        }
+        assert_eq!(f.bytes, expected.bytes);
+    }
     ui.input(Back);
     ui.input(Rotate(2));
     check!("usb-card");
