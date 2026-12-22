@@ -408,10 +408,9 @@ impl Ui {
 
     /// Marquee clock, advancing every 256 ms after a 1024 ms start delay.
     pub fn music_scroll_step(&self) -> u32 {
-        self.music
-            .standalone
-            .as_ref()
-            .map_or(0, |browser| (browser.scroll_ms >> 8).saturating_sub(3))
+        self.music.standalone.as_ref().map_or(0, |browser| {
+            (browser.scroll_ms.saturating_add(180) >> 8).saturating_sub(4)
+        })
     }
 
     /// Selected music volume in percent, bounded by the current volume limit.

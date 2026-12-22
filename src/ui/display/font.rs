@@ -25,6 +25,8 @@ pub(super) fn glyph(character: u8) -> &'static [u8; 5] {
     let offset = character.wrapping_sub(FIRST) as usize;
     if offset < LEN {
         &FONT[offset]
+    } else if character == 0x7f {
+        &[127, 65, 65, 65, 127]
     } else if character == b'z' {
         &FONT[LEN]
     } else {
@@ -111,6 +113,7 @@ const fn glyph_rows(character: u8) -> [u8; 7] {
         b'z' => [0, 0, 31, 2, 4, 8, 31],
         b'%' => [25, 26, 2, 4, 8, 11, 19],
         b'#' => [10, 10, 31, 10, 31, 10, 10],
+        127 => [31, 17, 17, 17, 17, 17, 31],
         _ => [0; 7],
     }
 }

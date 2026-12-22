@@ -223,7 +223,7 @@ fn screen_timeout_has_no_tone_readout_or_signal_requests() {
             let mut before = Framebuffer::default();
             ui.render(&mut before);
             for y in 0..8 {
-                for x in 88..128 {
+                for x in 88..110 {
                     assert!(!before.pixel(x, y));
                 }
             }
@@ -935,101 +935,49 @@ fn standalone_lists_draw_aligned_mixed_rows_and_skip_missing_labels() {
 #[test]
 fn standalone_marquee_delays_scrolls_to_tail_and_resets() {
     let mut ui = standalone_folder();
-    let name = "雪AéB@CDEFGHIJKLMNOPQRST🙂.WAV";
-    assert!(ui.music_label_overflows(name));
-    assert!(!ui.music_label_overflows("ABCDEFGHIJKLMNOPQRS雪.WAV"));
-    assert!(!ui.music_label_overflows("ABCDEFGHIJKLMNOPQR_雪.WAV"));
-    assert!(ui.music_label_overflows("ABCDEFGHIJKLMNOPQRS?雪.WAV"));
-    let rows = ["Folder", name, name, ""];
+    let live = "ABCDEFGHIJKLMNOPQRST LIVE.WAV";
+    let demo = "ABCDEFGHIJKLMNOPQRST DEMO.WAV";
+    assert!(ui.music_label_overflows(live));
+    assert!(!ui.music_label_overflows("ABCDEFGHIJKLMNOPQRS.WAV"));
     let mut head = Framebuffer::default();
     let mut frame = Framebuffer::default();
+    let rows = ["Folder", live, "", ""];
     ui.render_music_rows_serviced(&mut head, rows, || {});
-    let clean_name = "ABCDEFGHIJKLMNOPQRST.WAV";
-    ui.render_music_rows_serviced(&mut frame, ["Folder", clean_name, clean_name, ""], || {});
-    assert_eq!(head, frame);
-    ui.tick(1023);
+    ui.render_music_rows_serviced(&mut frame, ["Folder", demo, "", ""], || {});
+    assert_ne!(head, frame);
+    ui.tick(1099);
     assert_eq!(ui.music_scroll_step(), 0);
-    ui.render_music_rows_serviced(&mut frame, rows, || {});
-    assert_eq!(head, frame);
     ui.tick(1);
     assert_eq!(ui.music_scroll_step(), 1);
     ui.render_music_rows_serviced(&mut frame, rows, || {});
-    let mut expected = Framebuffer::default();
-    expected.text(15, 8, b"BCDEFGHIJKLMNOPQRST", 1, true);
-    for y in 8..16 {
-        for x in 0..128 {
-            let pixel = if x < 15 {
-                head.pixel(x, y)
-            } else {
-                expected.pixel(x, y)
-            };
-            assert_eq!(frame.pixel(x, y), pixel, "pixel {x},{y}");
-        }
-    }
-    assert_frame_rows(&frame, &head, 0..8);
-    assert_frame_rows(&frame, &head, 16..32);
-
-    let tail = frame.clone();
-    ui.tick(1_024);
-    ui.render_music_rows_serviced(&mut frame, rows, || {});
-    assert_eq!(tail, frame);
-    ui.tick(256);
+    assert_ne!(head, frame);
+    ui.tick(4096);
     ui.render_music_rows_serviced(&mut frame, rows, || {});
     assert_eq!(head, frame);
     ui.input(Previous);
     assert_eq!(ui.music_scroll_step(), 0);
-    ui.tick(1024);
+    ui.tick(1100);
     assert_eq!(ui.music_scroll_step(), 1);
     ui.set_music_directory(STANDALONE_LIST, false, 1, 11);
     assert_eq!(ui.music_scroll_step(), 0);
     ui.input(Select);
     ui.tick(8_192);
-    assert_eq!(ui.music_scroll_step(), 29);
-    assert!(!ui.music_label_overflows(name));
+    assert_eq!(ui.music_scroll_step(), 28);
+    assert!(!ui.music_label_overflows("ABCDEFGHIJKLMNOPQRST.WAV"));
 }
 
 #[test]
-fn music_labels_keep_supported_glyphs_and_replace_invisible_titles() {
+fn music_labels_fold_accents_and_show_missing_glyphs() {
+    assert!(same_music_label("Björk_Café", "BJORK CAFE\u{301}"));
+    assert!(!same_music_label("雪A", "A"));
+    assert!(!readable_music_label("雪🙂"));
     let mut ui = standalone_folder();
-    let mut frame = Framebuffer::default();
-    let mut expected = Framebuffer::default();
-    let rows = ["＆雪", "A雪&éB?_C.WAV", "", ""];
-    ui.render_music_rows_serviced(&mut frame, rows, || {});
-    ui.render_music_rows_serviced(&mut expected, ["Untitled", "A&B? C", "", ""], || {});
-    assert_eq!(frame, expected);
-
     ui.input(Select);
-    assert!(ui.music_now_playing());
-    for (name, clean) in [
-        (rows[1], "A&B? C"),
-        ("雪🙂.flac", "Untitled"),
-        (" _ .mp3", "Untitled"),
-        ("_______________________________雪.wav", "Untitled"),
-    ] {
-        assert!(!ui.music_label_overflows(name));
-        ui.render_with_title(&mut frame, name);
-        ui.render_with_title(&mut expected, clean);
-        assert_eq!(frame, expected, "{name}");
-    }
-    ui.render_with_title(&mut frame, "");
-    assert_frame_rows(&frame, &Framebuffer::default(), 0..7);
-}
-
-#[test]
-fn music_label_truncation_counts_only_supported_characters() {
-    let ui = standalone_folder();
     let mut frame = Framebuffer::default();
+    ui.render_with_title(&mut frame, "雪é.wav");
     let mut expected = Framebuffer::default();
-    for (input, display) in [
-        ("ABCDEFGHIJ雪KLMNOPQRS?🙂", &b"ABCDEFGHIJKLMNOPQRS?"[..]),
-        ("ABC雪DEFGHIJKLMNOPQRST&", &b"ABCDEFGHIJKLMNOPQ..."[..]),
-        ("@🙂  _雪", &b"UNTITLED"[..]),
-    ] {
-        ui.render_music_status_serviced(&mut frame, input, || {});
-        ui.render_music_status_serviced(&mut expected, "", || {});
-        expected.text(2, 12, display, 1, true);
-        assert_eq!(frame, expected, "{input}");
-    }
+    expected.text(0, 0, b"\x7fE", 1, true);
+    assert_frame_rows(&frame, &expected, 0..7);
 }
 
 #[test]
@@ -1135,30 +1083,21 @@ fn now_playing_marquee_uses_the_whole_row_and_resets_on_auto_advance() {
     let mut ui = standalone_folder();
     ui.input(Select);
     assert_eq!(ui.take_music(), Some(MusicCommand::Start(1)));
-    let name = "雪ABCDEFGHIJKLMNOPQRSTéUV🙂.flac";
-    assert!(!ui.music_label_overflows("ABCDEFGHIJKLMNOPQRSTU雪.FLAC"));
+    let name = "ABCDEFGHIJKLMNOPQRSTUV.flac";
+    assert!(!ui.music_label_overflows("ABCDEFGHIJKLMNOPQRSTU.FLAC"));
     assert!(ui.music_label_overflows(name));
-
     let mut frame = Framebuffer::default();
     let mut expected = Framebuffer::default();
-    expected.text(0, 0, b"ABCDEFGHIJKLMNOPQRSTU", 1, true);
-    ui.tick(1023);
+    ui.tick(1099);
     ui.render_with_title(&mut frame, name);
-    assert_frame_rows(&frame, &expected, 0..8);
+    let compact = frame.clone();
     ui.tick(1);
-    expected = Framebuffer::default();
     expected.text(0, 0, b"BCDEFGHIJKLMNOPQRSTUV", 1, true);
     ui.render_with_title(&mut frame, name);
-    assert_frame_rows(&frame, &expected, 0..8);
-
-    ui.input(Rotate(1));
-    ui.tick(1024);
-    ui.render_with_title(&mut frame, name);
-    assert_frame_rows(&frame, &expected, 0..8);
-    ui.tick(256);
-    ui.render_with_title(&mut frame, name);
-    assert!(frame.pixel(2, 0)); // A at the start of the loop.
+    assert_frame_rows(&frame, &expected, 0..7);
     ui.tick(2048);
+    ui.render_with_title(&mut frame, name);
+    assert_frame_rows(&frame, &compact, 0..7);
     assert_ne!(ui.music_scroll_step(), 0);
     ui.music_status(Transport::Finished);
     assert_eq!(ui.take_music(), Some(MusicCommand::Start(2)));
@@ -1407,7 +1346,7 @@ fn nano_folders_uses_an_sd_picker_and_retries_from_it() {
     ui.input(Select);
     let mut frame = Framebuffer::default();
     ui.render(&mut frame);
-    let dots = 54;
+    let dots = 126 - 4 * 4;
     assert!(frame.pixel(dots, 2));
     assert!(!frame.pixel(dots + 4, 2));
     assert!(frame.pixel(dots + 4, 4));
@@ -1448,13 +1387,18 @@ fn standalone_stop_uses_the_current_track_position_in_the_visible_list() {
 fn assert_dots(ui: &Ui, count: usize, selected: usize) {
     let mut frame = Framebuffer::default();
     ui.render(&mut frame);
+    let left = if matches!(ui.page, Page::Tool(_)) && !ui.music_open() {
+        54
+    } else {
+        126 - count * 4
+    };
     for i in 0..count {
-        for x in 54 + i * 4..57 + i * 4 {
+        for x in left + i * 4..left + 3 + i * 4 {
             assert_eq!(frame.pixel(x, 2), i == selected, "dot {i}");
             assert_eq!(frame.pixel(x, 3), i == selected, "dot {i}");
             assert!(frame.pixel(x, 4), "dot {i}");
         }
-        assert!(!frame.pixel(57 + i * 4, 4), "gap after dot {i}");
+        assert!(!frame.pixel(left + 3 + i * 4, 4), "gap after dot {i}");
     }
 }
 
@@ -1721,14 +1665,15 @@ fn nano_stereo_card_and_editor_show_frequency_without_a_duration() {
     let mut ui = Ui::nano();
     focus_tool(&mut ui, 6);
 
-    let mut expected = Framebuffer::default();
-    expected.text(99, 0, b"1K Hz", 1, true);
     let mut frame = Framebuffer::default();
     for event in [Rotate(0), Select] {
         ui.nano_input(event);
         ui.render(&mut frame);
+        let mut expected = Framebuffer::default();
+        let card = ui.page == Page::Tools;
+        expected.text(if card { 67 } else { 99 }, 0, b"1K Hz", 1, true);
         for y in 0..8 {
-            for x in 90..128 {
+            for x in (if card { 65 } else { 90 })..if card { 96 } else { 128 } {
                 assert_eq!(frame.pixel(x, y), expected.pixel(x, y), "({x}, {y})");
             }
         }

@@ -201,7 +201,13 @@ impl Compact {
             return false;
         }
         let saved = self.used;
-        let title = fallback(tags.title, fallback(filename, "Unknown Track"));
+        let title = if opendac::ui::readable_music_label(tags.title)
+            || !opendac::ui::readable_music_label(filename)
+        {
+            fallback(tags.title, fallback(filename, "Unknown Track"))
+        } else {
+            filename
+        };
         let artist = fallback(tags.album_artist, fallback(tags.artist, "Unknown Artist"));
         let album = fallback(tags.album, "Unknown Album");
         let (Some(title), Some(artist), Some(album)) = (
@@ -218,7 +224,13 @@ impl Compact {
         if super::folders::PAGED {
             for other in 0..slot {
                 service();
-                if title == self.entries[other].title {
+                let previous = self.entries[other].title;
+                if title == previous
+                    || opendac::ui::same_music_label(
+                        core::str::from_utf8(self.label(title)).unwrap_or(""),
+                        core::str::from_utf8(self.label(previous)).unwrap_or(""),
+                    )
+                {
                     conflicts |= names.conflicts(&self.names[other]);
                     self.entries[other].conflicts |= self.names[other].conflicts(&names);
                 }
@@ -630,7 +642,7 @@ mod tests {
             assert!(index.insert_serviced(
                 Entry::from_file(slot + 9, 100).file_key(),
                 Tags {
-                    title: "Shared",
+                    title: if slot == 1 { "Shared" } else { "Sharéd" },
                     track: Some(track),
                     ..Tags::default()
                 },

@@ -7,7 +7,7 @@ pub use music::{Directory, LibraryCommand, LibraryView, MusicCommand, MusicForma
 use crate::signal::BENCH_DURATION_MS;
 use crate::signal::Signal;
 
-pub use display::Framebuffer;
+pub use display::{Framebuffer, readable_music_label, same_music_label};
 
 const MIN_HZ: u32 = 20;
 const MAX_HZ: u32 = 20_000;
@@ -763,7 +763,7 @@ impl Ui {
         if let Some(browser) = &mut self.music.standalone
             && scroll
         {
-            browser.scroll_ms = browser.scroll_ms.wrapping_add(elapsed_ms);
+            browser.scroll_ms = browser.scroll_ms.saturating_add(elapsed_ms);
         }
         self.feedback_ms = self.feedback_ms.saturating_sub(elapsed_ms);
         if self.feedback_ms == 0 || self.asleep {

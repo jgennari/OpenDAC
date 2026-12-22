@@ -362,7 +362,7 @@ pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
         Page::Tool(Tool::Notes) => {
             header(frame, b"NOTES");
             notes(frame, ui);
-            active_tone(frame, ui.hz, true);
+            active_tone(frame, ui.hz, true, RIGHT);
         }
         Page::Tool(Tool::Tone) | Page::TuneWave => {
             header(frame, ui.choice().map_or(tool.title(), |(name, _)| name));
@@ -391,7 +391,8 @@ pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
             details(frame, ui);
             let (name, _) = ui.choice().unwrap();
             frame.text(MARGIN, 10, name, 2, true);
-            menu_dots(frame, ui.options().len(), ui.choices[tool as usize]);
+            // Detail screens also have a right-aligned value.
+            dots(frame, ui.options().len(), ui.choices[tool as usize], 54, 4);
             footer(
                 frame,
                 ui,
@@ -456,15 +457,15 @@ fn header(frame: &mut Framebuffer, title: &[u8]) {
     frame.bytes[8 * STRIDE..9 * STRIDE].fill(0xff);
 }
 
-fn active_tone(frame: &mut Framebuffer, hz: u32, with_label: bool) {
+fn active_tone(frame: &mut Framebuffer, hz: u32, with_label: bool, right: usize) {
     let mut buffer = [0; 5];
     let digits = decimal(hz, &mut buffer);
-    let x = RIGHT - text_width(digits, 1) - 16;
+    let x = right - text_width(digits, 1) - 16;
     if with_label {
         frame.text(x - 28, 0, b"TONE", 1, true);
     }
     frame.text(x, 0, digits, 1, true);
-    frame.right_text(0, b"Hz");
+    frame.text(right - 11, 0, b"Hz", 1, true);
 }
 
 fn details(frame: &mut Framebuffer, ui: &Ui) {
@@ -473,7 +474,7 @@ fn details(frame: &mut Framebuffer, ui: &Ui) {
         Tool::Sweep => frame.right_text(0, b"20-20K 10S"),
         Tool::Stereo if !ui.nano => frame.right_text(0, b"1K 2S"),
         Tool::Stereo => frame.right_text(0, b"1K Hz"),
-        _ => active_tone(frame, ui.hz, false),
+        _ => active_tone(frame, ui.hz, false, RIGHT),
     }
 }
 
@@ -565,20 +566,21 @@ fn tool_card(frame: &mut Framebuffer, ui: &Ui) {
         }
     };
 
+    let right = RIGHT - Ui::TOOLS_LEN * 4 - 4;
     match tool {
         Tool::Bench => (),
         Tool::Music | Tool::Screen => (),
         Tool::Usb => (),
-        Tool::Noise | Tool::Sweep | Tool::Stereo => frame.right_text(
-            0,
-            match tool {
+        Tool::Noise | Tool::Sweep | Tool::Stereo => {
+            let value: &[u8] = match tool {
                 Tool::Sweep => b"10 SEC",
                 Tool::Stereo if ui.nano => b"1K Hz",
                 _ => b"2 SEC",
-            },
-        ),
-        Tool::Notes if ui.nano => active_tone(frame, NOTES[nearest_note(ui.hz)], false),
-        _ => active_tone(frame, ui.hz, false),
+            };
+            frame.text(right - text_width(value, 1), 0, value, 1, true);
+        }
+        Tool::Notes if ui.nano => active_tone(frame, NOTES[nearest_note(ui.hz)], false, right),
+        _ => active_tone(frame, ui.hz, false, right),
     }
     card_labels(frame, tool.title(), subtitle);
 }
@@ -640,7 +642,7 @@ fn usb_icon(frame: &mut Framebuffer) {
 }
 
 fn menu_dots(frame: &mut Framebuffer, count: usize, selected: usize) {
-    dots(frame, count, selected, 54, 4);
+    dots(frame, count, selected, RIGHT - count * 4, 4);
 }
 
 fn dots(frame: &mut Framebuffer, count: usize, selected: usize, x: usize, y: usize) {
@@ -983,16 +985,28 @@ fn music_marquee(
     step: usize,
     service: &mut dyn FnMut(),
 ) {
-    let mut skip = 0;
-    if step != 0 {
-        let tail = music_tail(label, x);
-        skip = ((step + 3) % (tail + 8)).saturating_sub(3).min(tail);
+    let tail = music_tail(label, x);
+    // Hold the end briefly, then return to the compact title until input.
+    let compact = tail != 0 && (step == 0 || step > tail + 3);
+    let mut chars = music_characters(label);
+    let mut suffix = [0; 7];
+    let mut head_end = WIDTH + 1;
+    if compact {
+        for slot in suffix.iter_mut().rev() {
+            *slot = chars.next_back().unwrap_or(b' ');
+            head_end -= advance(*slot, 1);
+        }
+        head_end -= 6;
     }
+    let skip = if compact { 0 } else { step.min(tail) };
     let mut pair = false;
-    for byte in music_characters(label) {
-        if skip != 0 {
-            skip -= 1;
-            continue;
+    for byte in chars.skip(skip) {
+        if compact && x + advance(byte, 1) > head_end {
+            for offset in [0, 2, 4] {
+                frame.set(x + offset, y + 6, true);
+            }
+            music_text(frame, x + 6, y, &suffix, service);
+            break;
         }
         if x + advance(byte, 1) > WIDTH + 1 {
             break;
@@ -1069,13 +1083,40 @@ fn label(frame: &mut Framebuffer, x: usize, y: usize, text: &str, limit: usize) 
     music_label(frame, x, y, text, limit, &mut || {});
 }
 
+/// Compare the glyphs shown on the panel without changing catalog keys.
+pub fn same_music_label(a: &str, b: &str) -> bool {
+    music_characters(a).eq(music_characters(b))
+}
+
+/// Whether a tag has any usable letters, digits or punctuation.
+pub fn readable_music_label(label: &str) -> bool {
+    music_characters(label).any(|c| c > b' ' && c != 0x7f)
+}
+
 fn music_characters(label: &str) -> impl DoubleEndedIterator<Item = u8> + '_ {
-    label.bytes().map(music_character).filter(|&byte| byte != 0)
+    label.chars().filter_map(|c| {
+        Some(match c {
+            'À'..='Å' | 'à'..='å' => b'A',
+            'Ç' | 'ç' => b'C',
+            'È'..='Ë' | 'è'..='ë' => b'E',
+            'Ì'..='Ï' | 'ì'..='ï' => b'I',
+            'Ñ' | 'ñ' => b'N',
+            'Ò'..='Ö' | 'ò'..='ö' | 'Ø' | 'ø' => b'O',
+            'Ù'..='Ü' | 'ù'..='ü' => b'U',
+            'Ý' | 'ý' | 'ÿ' => b'Y',
+            '\u{300}'..='\u{36f}' => return None,
+            _ if c.is_ascii() => match music_character(c as u8) {
+                0 => 0x7f,
+                glyph => glyph,
+            },
+            _ => 0x7f,
+        })
+    })
 }
 
 #[inline(never)]
 fn visible_music_label(label: &str) -> &str {
-    if !label.is_empty() && !label.bytes().any(|byte| music_character(byte) > b' ') {
+    if !label.is_empty() && !music_characters(label).any(|byte| byte > b' ') {
         "UNTITLED"
     } else {
         label

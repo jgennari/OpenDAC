@@ -2,7 +2,7 @@
 
 ## Now Playing
 
-Since v0.2.4, the player title spans the top row. Long titles start scrolling after about one second and reset when the track changes. Playback started from Folders retains up to 40 UTF-8 bytes of the file label for Now Playing. Catalog titles follow the catalog’s existing limits.
+Since v0.2.4, the player title spans the top row. In v0.5.1, long titles initially show both ends. After 1.1 seconds the selected title pans once and returns to the compact view. Input or a track change resets the pan. Playback started from Folders retains up to 40 UTF-8 bytes of the file label for Now Playing. Catalog titles follow the catalog’s existing limits.
 
 The second row shows `FLAC 16 BIT`, `FLAC 24 BIT`, `MP3` or `WAV 1536 KBPS` based on the detected format. The WAV figure is the PCM bitrate for 48 kHz, 16-bit stereo. Animated bars become a pause symbol when playback pauses. The row also shows `READY` or `AUDIO ERROR` when applicable. Turning the wheel briefly shows the volume percentage. The progress bar and clocks below show elapsed time and total duration. An unknown duration appears as `--:--`.
 
@@ -28,7 +28,7 @@ In **Files** and the track lists under **Albums** and **Artists**, identical cat
 
 The hints use the stems of FAT's short aliases so they fit even when the original filenames and paths are long. The player checks the containing folder and can use the top-level folder if containing-folder aliases coincide. It keeps letters, digits, hyphens and ampersands in those hints. If the stored folder aliases still coincide, the player adds a number such as `#02 DIR ALBUM LULLABY`. A number alone covers an empty usable alias. The number is the track's slot in that catalog window.
 
-Matching uses the stored catalog title. The player compares records across the current window, even when the displayed album shows only some of those tracks. Titles unique in the window show their usual label. Folder browsing and Now Playing keep their existing labels. Ordering, selection and the captured playback queue use the original metadata and file keys.
+The OLED folds common Latin accents, shows a box for missing characters and uses a readable filename when a track tag has no usable characters. Duplicate detection compares displayed glyphs, so “Shared” and “Sharéd” receive hints too. The player compares records across the current window, even when the displayed album shows only some of those tracks. Titles unique in the window show their usual label. Folder browsing and Now Playing keep their existing labels. Ordering, selection and the captured playback queue use the original metadata and file keys.
 
 The index still holds up to 32 records and 1,024 bytes of interned tags per window. Hint aliases use a separate fixed 24 bytes per record and 72 bytes for directory breadcrumbs. They require no additional card reads. Longer paths sharing both retained folder aliases use a numbered hint. Duplicate detection is local to the loaded window.
 
