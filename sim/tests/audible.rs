@@ -792,7 +792,7 @@ fn linked_music_tools_music_transition() {
         let status = wait_terminal(&mut nano, &mut capture, &mut seq, 120);
         assert_eq!(status[0], 4, "music pass {pass}: {status:?}");
         assert_eq!(status[1], 48_000);
-        assert_eq!(status[3], frames as u32);
+        assert_eq!(status[3], frames as u32, "music pass {pass}: {status:?}");
         verify_source_wire(&capture.wire, &expected_wire, "music around Tools");
         assert!(!nano.codec_unmuted(), "music EOF left the codec unmuted");
         if pass == 1 {

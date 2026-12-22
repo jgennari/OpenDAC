@@ -242,9 +242,13 @@ impl Slot {
     fn schedule_mount(&mut self, ui: &mut Ui, now: u64) {
         if self.session.blocked() {
             ui.set_card_status(Directory::Unavailable);
-        } else if !self.native_remount {
+        } else {
+            // Tools releases SD before switching clocks. Returning to Player must
+            // still schedule the same-card mount without discarding the cursor.
             self.due = Some(now + 20000);
-            ui.set_card_status(Directory::Reading);
+            if !self.native_remount {
+                ui.set_card_status(Directory::Reading);
+            }
         }
     }
     pub fn audio_released(&self) -> bool {

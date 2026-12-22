@@ -276,8 +276,8 @@ impl Ui {
         let Some(event) = self.wheel_input(event) else {
             return Some(self.signal());
         };
-        if !self.wake_for_input(event)
-            && !(event == Event::Play && self.live_tool == LiveTool::Playing)
+        if !(self.wake_for_input(event)
+            || event == Event::Play && self.live_tool == LiveTool::Playing)
         {
             return Some(self.signal());
         }

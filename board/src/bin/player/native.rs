@@ -501,7 +501,7 @@ impl Player {
         if self.stats[1] < 88_200 {
             96 * 48
         } else if self.source.as_ref().is_some_and(|s| s.urgent(now_us())) {
-            650 * 48
+            400 * 48
         } else {
             192 * 48
         }
