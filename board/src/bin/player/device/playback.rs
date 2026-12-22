@@ -68,6 +68,9 @@ impl DeviceMenu {
             let now = self.menu.now_us;
             let controls_due = now >= next_controls;
             if controls_due {
+                // Separate SD polling from marquee layout and control work
+                // so foreground DMA can rearm between the two.
+                self.native_audio();
                 next_controls = now + 1000;
                 self.poll_native_controls(now, &mut phase, &mut last_tick);
             }

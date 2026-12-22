@@ -146,15 +146,15 @@ impl Slot {
         ]
     }
 
-    pub fn scrolls(&self, ui: &Ui) -> bool {
+    pub fn scrolls(&self, ui: &Ui, previous: u32) -> bool {
         self.media.as_ref().is_some_and(|m| {
             if ui.music_now_playing() {
                 ui.music_playing_index()
-                    .is_some_and(|i| ui.music_label_overflows(m.queue.title(&m.player, i)))
+                    .is_some_and(|i| ui.music_scroll_changed(m.queue.title(&m.player, i), previous))
             } else if m.player.visible && m.player.status_row(ui).is_none() {
                 let index = ui.music_index();
                 let mut buffer = [0; Folders::LABEL_BYTES];
-                ui.music_label_overflows(m.player.display_row(index, &mut buffer))
+                ui.music_scroll_changed(m.player.display_row(index, &mut buffer), previous)
             } else {
                 false
             }

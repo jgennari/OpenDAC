@@ -1162,24 +1162,36 @@ fn library_cursor_and_selected_marquee() {
     assert!(exact(&nano, &selected));
     assert!(!selected.pixel(0, 7) && selected.pixel(0, 15));
     let initial = *nano.frame();
-    for _ in 0..10 {
+    for _ in 0..6 {
         step(&mut nano, "marquee initial dwell");
         assert_eq!(*nano.frame(), initial);
     }
-    let mut changed = false;
-    for _ in 0..54 {
+    let prefix = list_frame(
+        "SD CARD",
+        1,
+        ["FOLDER", "A LONG TITLE WITH", "B SHORT"],
+        kinds,
+    );
+    let moved_by_pixels = (0..54).any(|_| {
         step(&mut nano, "marquee advance");
         assert!(
             matches_screen(&nano, &selected, (0..16).chain(23..32), 128)
                 && matches_screen(&nano, &selected, 16..23, 13),
             "marquee changed the header, highlight, icon or an unselected row"
         );
-        if !matches_region(&nano, &selected, 16..23, 13..128) {
-            changed = true;
-            break;
-        }
-    }
-    assert!(changed, "the selected long label never scrolled");
+        (1..6).any(|offset| {
+            (16..23).all(|y| {
+                (13..95).all(|x| {
+                    let lit = nano.frame()[128 * (y / 8) + x] >> (y % 8) & 1 != 0;
+                    lit == prefix.pixel(x + offset, y)
+                })
+            })
+        })
+    });
+    assert!(
+        moved_by_pixels,
+        "the selected label never moved within a glyph"
+    );
 
     settle(&mut nano, Rotate(1), "select short file");
     let short = list_frame("SD CARD", 2, rows, kinds);
@@ -1248,12 +1260,17 @@ fn now_playing_scrolls_long_title_and_shows_temporary_volume() {
         label(&nano, &expected)
     }));
 
-    ui.tick(1100);
-    ui.render_music_serviced(&mut expected, title, || {});
-    // Allow for startup and a full paced refresh before sampling the scrolled title.
+    ui.tick(750);
+    let scrolled_titles: [Framebuffer; 3] = std::array::from_fn(|_| {
+        let mut frame = Framebuffer::default();
+        ui.tick(32);
+        ui.render_music_serviced(&mut frame, title, || {});
+        frame
+    });
+    // Sample any early pixel offset to allow for startup and panel refresh pacing.
     let scrolled = (0..62).any(|_| {
         step(&mut nano, "scroll long title");
-        label(&nano, &expected)
+        !label(&nano, &expected) && scrolled_titles.iter().any(|frame| label(&nano, frame))
     });
     if !scrolled {
         show_frame(&nano);

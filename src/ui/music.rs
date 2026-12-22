@@ -519,11 +519,13 @@ impl Ui {
                 .is_some_and(Browser::list_open)
     }
 
-    /// Marquee clock, advancing every 256 ms after a 1024 ms start delay.
+    /// Zero selects the compact label. After 750 ms, step one reveals the
+    /// start of the full title and each further step shifts it one pixel.
     pub fn music_scroll_step(&self) -> u32 {
-        self.music.standalone.as_ref().map_or(0, |browser| {
-            (browser.scroll_ms.saturating_add(180) >> 8).saturating_sub(4)
-        })
+        self.music
+            .standalone
+            .as_ref()
+            .map_or(0, |browser| browser.scroll_ms.saturating_sub(750 - 32) / 32)
     }
 
     /// Selected music volume in percent, bounded by the current volume limit.

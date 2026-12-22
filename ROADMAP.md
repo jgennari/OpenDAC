@@ -7,6 +7,7 @@
 ### v0.5.2 — Local playback and display trial
 
 - [x] Accelerate [fast volume turns](docs/development/052-volume.md) and [return to the active song](docs/development/052-idle.md) after five seconds of inactivity.
+- [x] Pan [long titles](docs/development/music.md) by pixel on the selected row and Now Playing.
 - [x] Skip unchanged [OLED pages](docs/panel-bus.md) and preview [left and right PCM peaks](docs/development/052-meters.md) at up to 8 Hz.
 - [ ] Before shipping, compare volume feel, list refresh and channel visibility on a Nano. Check detent capture, playback continuity and power cost with meters active.
 

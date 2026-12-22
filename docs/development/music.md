@@ -2,7 +2,7 @@
 
 ## Now Playing
 
-Since v0.2.4, the player title spans the top row. In v0.5.1, long titles initially show both ends. After 1.1 seconds the selected title pans once and returns to the compact view. Input or a track change resets the pan. Playback started from Folders retains up to 40 UTF-8 bytes of the file label for Now Playing. Catalog titles follow the catalog’s existing limits.
+Since v0.2.4, the player title spans the top row. Long titles initially show both ends. In the local v0.5.2 trial, the selected library row and Now Playing reveal the full start after 750 ms. The text pans one pixel every 32 ms, holds the final pixels for 768 ms and returns to the compact view. The renderer clips both edges and leaves the row icon in place. Busy displays can skip intermediate pixels. Input or a track change resets the pan. Playback started from Folders retains up to 40 UTF-8 bytes of the file label for Now Playing. Catalog titles follow the catalog’s existing limits.
 
 The second row shows the artist or folder next to a fixed play or pause icon. Turn the wheel to see an absolute volume bar with the configured limit and a percentage, MAX or MUTE for 1.2 seconds. The clocks remain visible around the detected format. An unknown duration appears as `--:--`. [Queue metadata limits](051-listening.md)
 

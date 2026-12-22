@@ -894,15 +894,26 @@ impl Ui {
 
     /// Whether the supplied label needs a marquee on the visible music screen.
     pub fn music_label_overflows(&self, name: &str) -> bool {
+        self.music_overflow_pixels(name) != 0
+    }
+
+    /// Only redraw when the visible offset changes, including entry and exit.
+    pub fn music_scroll_changed(&self, name: &str, previous: u32) -> bool {
+        let tail = self.music_overflow_pixels(name);
+        marquee_offset(previous as usize, tail)
+            != marquee_offset(self.music_scroll_step() as usize, tail)
+    }
+
+    fn music_overflow_pixels(&self, name: &str) -> usize {
         let x = if self.music_now_playing() && !self.asleep {
             0
         } else if self.music_list_visible() {
             LIST_X
         } else {
-            return false;
+            return 0;
         };
         let folder = x != 0 && self.music_index() < self.music.directory.folders();
-        music_tail(list_label(name, folder), x) != 0
+        music_tail(list_label(name, folder), x)
     }
 }
 
@@ -1239,8 +1250,37 @@ fn music_marquee(
     service: &mut dyn FnMut(),
 ) {
     let tail = music_tail(label, x);
-    // Hold the end briefly, then return to the compact title until input.
-    let compact = tail != 0 && (step == 0 || step > tail + 3);
+    if let Some(offset) = marquee_offset(step, tail) {
+        let left = x;
+        let mut cursor = x as isize - offset as isize;
+        for (i, byte) in music_characters(label).enumerate() {
+            if cursor >= WIDTH as isize {
+                break;
+            }
+            let next = cursor + advance(byte, 1) as isize;
+            if next > left as isize && byte != b' ' {
+                if cursor >= left as isize && next <= WIDTH as isize + 1 {
+                    frame.text(cursor as usize, y, &[byte], 1, true);
+                } else {
+                    // Clip the two edge glyphs without touching the row icon.
+                    for (dx, &bits) in glyph(byte).iter().enumerate() {
+                        let column = (cursor + dx as isize) as usize;
+                        if (left..WIDTH).contains(&column) {
+                            for dy in 0..7 {
+                                frame.set(column, y + dy, bits & (1 << dy) != 0);
+                            }
+                        }
+                    }
+                }
+            }
+            cursor = next;
+            if i % 2 == 1 {
+                service();
+            }
+        }
+        return;
+    }
+    let compact = tail != 0;
     let mut chars = music_characters(label);
     let mut suffix = [0; 7];
     let mut head_end = WIDTH + 1;
@@ -1251,9 +1291,8 @@ fn music_marquee(
         }
         head_end -= 6;
     }
-    let skip = if compact { 0 } else { step.min(tail) };
     let mut pair = false;
-    for byte in chars.skip(skip) {
+    for byte in chars {
         if compact && x + advance(byte, 1) > head_end {
             for offset in [0, 2, 4] {
                 frame.set(x + offset, y + 6, true);
@@ -1272,16 +1311,15 @@ fn music_marquee(
     }
 }
 
+fn marquee_offset(step: usize, tail: usize) -> Option<usize> {
+    let pixel = step.checked_sub(1)?;
+    // Hold the aligned end for 24 ticks, then restore the compact label.
+    (tail != 0 && pixel < tail + 24).then_some(pixel.min(tail))
+}
+
 fn music_tail(label: &str, x: usize) -> usize {
-    // The last advance includes a spacer that can fall just past the panel.
-    let advance_limit = WIDTH + 1 - x;
-    let mut width = 0;
-    let mut tail = 0;
-    for c in music_characters(label).rev() {
-        width += advance(c, 1);
-        tail += usize::from(width > advance_limit);
-    }
-    tail
+    let width: usize = music_characters(label).map(|c| advance(c, 1)).sum();
+    width.saturating_sub(WIDTH + 1 - x)
 }
 
 #[inline(never)]

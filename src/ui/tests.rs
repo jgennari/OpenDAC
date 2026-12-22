@@ -1186,24 +1186,39 @@ fn standalone_marquee_delays_scrolls_to_tail_and_resets() {
     ui.render_music_rows_serviced(&mut head, rows, || {});
     ui.render_music_rows_serviced(&mut frame, ["Folder", demo, "", ""], || {});
     assert_ne!(head, frame);
-    ui.tick(1099);
+    ui.tick(749);
     assert_eq!(ui.music_scroll_step(), 0);
-    ui.tick(1);
-    assert_eq!(ui.music_scroll_step(), 1);
     ui.render_music_rows_serviced(&mut frame, rows, || {});
-    assert_ne!(head, frame);
-    ui.tick(4096);
+    assert_eq!(frame, head);
+
+    let mut text = Framebuffer::default();
+    text.text(0, 0, b"ABCDEFGHIJKLMNOPQRST LIVE", 1, true);
+    for (elapsed, step, offset) in [(1, 1, 0), (31, 1, 0), (1, 2, 1), (32, 3, 2)] {
+        ui.tick(elapsed);
+        assert_eq!(ui.music_scroll_step(), step);
+        let mut expected = head.clone();
+        for y in 16..23 {
+            for x in 13..128 {
+                expected.set(x, y, !text.pixel(x - 13 + offset, y - 16));
+            }
+        }
+        ui.render_music_rows_serviced(&mut frame, rows, || {});
+        assert_eq!(frame, expected, "marquee offset {offset}");
+        assert_ne!(frame, head);
+    }
+
+    ui.tick(4_096);
     ui.render_music_rows_serviced(&mut frame, rows, || {});
     assert_eq!(head, frame);
     ui.input(Previous);
     assert_eq!(ui.music_scroll_step(), 0);
-    ui.tick(1100);
+    ui.tick(750);
     assert_eq!(ui.music_scroll_step(), 1);
     ui.set_music_directory(STANDALONE_LIST, false, 1, 11);
     assert_eq!(ui.music_scroll_step(), 0);
     ui.input(Select);
     ui.tick(8_192);
-    assert_eq!(ui.music_scroll_step(), 28);
+    assert_eq!(ui.music_scroll_step(), 233);
     assert!(!ui.music_label_overflows("ABCDEFGHIJKLMNOPQRST.WAV"));
 }
 
@@ -1337,17 +1352,37 @@ fn now_playing_marquee_uses_the_whole_row_and_resets_on_auto_advance() {
     assert!(!ui.music_label_overflows("ABCDEFGHIJKLMNOPQRSTU.FLAC"));
     assert!(ui.music_label_overflows(name));
     let mut frame = Framebuffer::default();
-    let mut expected = Framebuffer::default();
-    ui.tick(1099);
+    ui.tick(749);
     ui.render_with_title(&mut frame, name);
     let compact = frame.clone();
+
+    let mut prefix = Framebuffer::default();
+    prefix.text(0, 0, b"ABCDEFGHIJKLMNOPQRSTU", 1, true);
+    let mut suffix = Framebuffer::default();
+    suffix.text(0, 0, b"V", 1, true);
+    // The final glyph starts at column 126 and extends through column 130.
+    // Keep the off-screen columns in a separate framebuffer for comparison.
+    for (elapsed, offset) in [(1, 0), (32, 1), (32, 2), (32, 3), (23 * 32 + 31, 3)] {
+        ui.tick(elapsed);
+        let mut expected = compact.clone();
+        for y in 0..7 {
+            for x in 0..128 {
+                let source_x = x + offset;
+                let lit = if source_x < 126 {
+                    prefix.pixel(source_x, y)
+                } else {
+                    suffix.pixel(source_x - 126, y)
+                };
+                expected.set(x, y, lit);
+            }
+        }
+        ui.render_with_title(&mut frame, name);
+        assert_eq!(frame, expected, "marquee offset {offset}");
+        assert_ne!(frame, compact);
+    }
     ui.tick(1);
-    expected.text(0, 0, b"BCDEFGHIJKLMNOPQRSTUV", 1, true);
     ui.render_with_title(&mut frame, name);
-    assert_frame_rows(&frame, &expected, 0..7);
-    ui.tick(2048);
-    ui.render_with_title(&mut frame, name);
-    assert_frame_rows(&frame, &compact, 0..7);
+    assert_eq!(frame, compact);
     assert_ne!(ui.music_scroll_step(), 0);
     ui.music_status(Transport::Finished);
     assert_eq!(ui.take_music(), Some(MusicCommand::Start(2)));
