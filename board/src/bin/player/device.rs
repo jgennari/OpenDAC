@@ -402,6 +402,7 @@ struct DeviceMenu {
     frame: Framebuffer,
     revision: u32,
     oled_healthy: bool,
+    panel_bank: bool,
     inputs: u32,
     loader_at_us: Option<u64>,
 
@@ -472,6 +473,7 @@ fn initialize() -> DeviceMenu {
         frame: Framebuffer::default(),
         revision: 1,
         oled_healthy: false,
+        panel_bank: false,
         inputs: 0,
         loader_at_us: None,
 
@@ -575,12 +577,19 @@ fn update_panel(dev: &mut DeviceMenu, initial: bool) {
         dev.menu.dirty = false;
         dev.menu.render(&mut panel_frame);
         if panel_frame != dev.frame {
-            let mut refresh = Refresh::pages(panel_frame.changed_pages(&dev.frame));
+            let mut refresh = Refresh::display(
+                panel_frame.changed_pages(&dev.frame),
+                dev.menu.tools.ui.music_list_visible(),
+                dev.panel_bank,
+            );
             dev.frame.clone_from(&panel_frame);
             dev.revision = dev.revision.wrapping_add(1);
             if dev.oled_healthy {
                 while dev.oled_healthy && !refresh.complete() {
                     dev.oled_healthy = refresh.step(dev, &panel_frame);
+                }
+                if dev.oled_healthy {
+                    dev.panel_bank = refresh.target_bank();
                 }
             }
         }

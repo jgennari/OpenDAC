@@ -129,11 +129,14 @@ pub fn standby_with<R: Registers>(io: &mut R) -> bool {
 
 /// Refresh a frozen upright OLED mirror, rotated for the configured panel.
 /// Each step sends one byte and yields with SCL low or the bus released.
+/// A staged transfer appends a start-line command after its last packet.
 /// Call finish on every exit before releasing exclusive bus ownership.
 #[cfg(feature = "player")]
 #[derive(Default)]
 pub struct Refresh {
     skip: u8,
+    bank: bool,
+    flip: bool,
     packet: usize,
     offset: usize,
     pub bytes: u32,
@@ -151,17 +154,25 @@ impl Refresh {
         refresh
     }
 
+    /// Write multi-band list changes to the hidden 32 rows. Keep sparse
+    /// updates (including one-line holds) on the currently visible bank.
+    pub fn display(changed: u8, list: bool, visible: bool) -> Self {
+        let flip = list && changed.count_ones() > 1;
+        let mut transfer = Self::pages(if flip { 15 } else { changed });
+        transfer.flip = flip;
+        transfer.bank = visible ^ flip;
+        transfer
+    }
+    pub fn target_bank(&self) -> bool {
+        self.bank
+    }
+    pub fn staged(&self) -> bool {
+        self.flip
+    }
+
     fn skip_clean(&mut self) {
         while self.packet < 16 && self.skip & (8 >> (self.packet / 4)) != 0 {
             self.packet += 4;
-        }
-    }
-
-    /// Update only the top eight upright rows on the rotated display.
-    pub fn header() -> Self {
-        Self {
-            packet: 12,
-            ..Self::default()
         }
     }
 
@@ -192,7 +203,7 @@ impl Refresh {
                     0
                 }
             }
-            _ if command != 3 => [0x10, 0, 0xb0 + page as u8][command],
+            _ if command != 3 => [0x10, 0, 0xb0 + 4 * u8::from(self.bank) + page as u8][command],
             n => {
                 let mut value = 0;
                 for bit in 0..8 {
@@ -210,7 +221,19 @@ impl Refresh {
         if self.offset == if command == 3 { 130 } else { 3 } {
             self.packet += 1;
             self.skip_clean();
-            return self.finish(io);
+            if !self.finish(io) {
+                return false;
+            }
+            if self.complete() && self.flip {
+                // Change display start line only after the last data STOP.
+                return Bus(io)
+                    .write(
+                        crate::oled::ADDRESS,
+                        &[0, if self.bank { 0x60 } else { 0x40 }],
+                    )
+                    .is_ok();
+            }
+            return true;
         }
         true
     }
@@ -429,6 +452,39 @@ mod tests {
                 .collect();
             assert_eq!(io.packets, expected);
             assert!(!io.active);
+        }
+    }
+
+    #[cfg(feature = "player")]
+    #[test]
+    fn selection_flips_only_after_both_rows_are_complete() {
+        let frame = Framebuffer::hello();
+        let mut io = Mock::new();
+        assert!(show_with(&mut io, &Framebuffer::default()));
+        for visible in [false, true] {
+            io.packets.clear();
+            let mut change = Refresh::display(6, true, visible);
+            assert!(change.staged());
+            while !change.complete() {
+                assert!(change.step(&mut io, &frame));
+            }
+            assert_eq!(change.target_bank(), !visible);
+            assert_eq!(io.packets.len(), 17);
+            for i in 0..4 {
+                assert_eq!(
+                    io.packets[4 * i + 2],
+                    [0x78, 0, 0xb0 + 4 * u8::from(!visible) + i as u8]
+                );
+                assert_eq!(io.packets[4 * i + 3].len(), 130);
+            }
+            assert_eq!(io.packets[16], [0x78, 0, if visible { 0x40 } else { 0x60 }]);
+            io.packets.clear();
+            let mut header = Refresh::display(1, false, !visible);
+            while !header.complete() {
+                assert!(header.step(&mut io, &frame));
+            }
+            assert_eq!(io.packets.len(), 4);
+            assert_eq!(io.packets[2], [0x78, 0, if visible { 0xb3 } else { 0xb7 }]);
         }
     }
 

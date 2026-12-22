@@ -9,7 +9,8 @@ const FRAME_LEN: usize = WIDTH * PAGE_COUNT;
 
 pub(super) struct Panel {
     pub(super) frame: [u8; FRAME_LEN],
-    ram: [u8; FRAME_LEN],
+    ram: [u8; FRAME_LEN * 2],
+    start: usize,
     enabled: bool,
     page: usize,
     column: usize,
@@ -27,7 +28,8 @@ impl Default for Panel {
     fn default() -> Self {
         Self {
             frame: [0; FRAME_LEN],
-            ram: [0; FRAME_LEN],
+            ram: [0; FRAME_LEN * 2],
+            start: 0,
             enabled: false,
             page: 0,
             column: 0,
@@ -106,7 +108,7 @@ impl Panel {
             None => self.control = Some(self.byte),
             Some(0x00) => self.command(self.byte),
             Some(0x40) => {
-                if self.page < PAGE_COUNT && self.column < WIDTH {
+                if self.page < PAGE_COUNT * 2 && self.column < WIDTH {
                     self.ram[self.page * WIDTH + self.column] = self.byte;
                 }
                 self.column = (self.column + 1) % WIDTH;
@@ -125,6 +127,10 @@ impl Panel {
             0x10..=0x1f => self.column = (self.column & 0x0f) | (usize::from(byte & 15) << 4),
             0x20 | 0x23 | 0x81 | 0x8d | 0xa8 | 0xd3 | 0xd5 | 0xd9 | 0xda | 0xdb => {
                 self.argument = true;
+            }
+            0x40 | 0x60 => {
+                self.start = if byte == 0x60 { FRAME_LEN } else { 0 };
+                self.publish();
             }
             0xb0..=0xb7 => self.page = usize::from(byte & 7),
             0xae => {
@@ -151,7 +157,11 @@ impl Panel {
     fn publish(&mut self) {
         if self.enabled {
             // The firmware rotates the pixels for the physical panel mount.
-            for (dst, src) in self.frame.iter_mut().zip(self.ram.iter().rev()) {
+            for (dst, src) in self
+                .frame
+                .iter_mut()
+                .zip(self.ram[self.start..self.start + FRAME_LEN].iter().rev())
+            {
                 *dst = src.reverse_bits();
             }
         }
@@ -161,6 +171,30 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_changes_publish_only_on_start_line_switch() {
+        let mut panel = Panel {
+            enabled: true,
+            ..Panel::default()
+        };
+        for (page, command, value) in [(4, 0x60, 0x33u8), (0, 0x40, 0x81)] {
+            let before = panel.frame;
+            for i in 0..4 {
+                panel.command(0xb0 + page + i);
+                panel.control = Some(0x40);
+                panel.addressed = Some(true);
+                panel.byte = value;
+                for _ in 0..WIDTH {
+                    panel.receive();
+                }
+                panel.stop();
+                assert_eq!(panel.frame, before);
+            }
+            panel.command(command);
+            assert_eq!(panel.frame, [value.reverse_bits(); FRAME_LEN]);
+        }
+    }
 
     #[test]
     fn middle_page_is_visible_without_a_header_write() {

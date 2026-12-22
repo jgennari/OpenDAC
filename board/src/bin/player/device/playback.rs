@@ -84,7 +84,7 @@ impl DeviceMenu {
                 if now < next_panel_byte {
                     continue;
                 }
-                next_panel_byte = now + 125;
+                next_panel_byte = now + if transfer.staged() { 0 } else { 125 };
                 if self.step_native_panel(transfer) {
                     panel = None;
                 }
@@ -92,7 +92,9 @@ impl DeviceMenu {
                 if preview != shown_preview {
                     self.menu.tools.ui.render_hold_preview(&mut self.frame);
                     self.revision = self.revision.wrapping_add(1);
-                    panel = self.oled_healthy.then(Refresh::header);
+                    panel = self
+                        .oled_healthy
+                        .then(|| Refresh::display(1, false, self.panel_bank));
                     shown_preview = preview;
                 }
             } else if shown_preview != 0 || self.menu.dirty || now >= next_refresh {
@@ -129,6 +131,9 @@ impl DeviceMenu {
                     break;
                 }
                 self.oled_healthy = transfer.step(&mut PanelPins, &self.frame);
+            }
+            if self.oled_healthy && transfer.complete() {
+                self.panel_bank = transfer.target_bank();
             }
             let released = transfer.finish(&mut PanelPins);
             self.oled_healthy &= released && (transfer.complete() || self.power_stopping());
@@ -182,6 +187,9 @@ impl DeviceMenu {
             low_writes: 0,
         };
         self.oled_healthy = transfer.step(&mut pins, &self.frame);
+        if self.oled_healthy && transfer.complete() {
+            self.panel_bank = transfer.target_bank();
+        }
         transfer.complete() || !self.oled_healthy
     }
 
@@ -220,7 +228,8 @@ impl DeviceMenu {
             } else {
                 self.frame.changed_pages(&previous)
             };
-            return (self.oled_healthy && pages != 0).then(|| Refresh::pages(pages));
+            return (self.oled_healthy && pages != 0)
+                .then(|| Refresh::display(pages, t.ui.music_list_visible(), self.panel_bank));
         }
         None
     }

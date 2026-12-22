@@ -9,8 +9,9 @@
 - [x] Accelerate [fast volume turns](docs/development/052-volume.md) and [return to the active song](docs/development/052-idle.md) after five seconds of inactivity.
 - [x] Pan [long titles](docs/development/music.md) by pixel on the selected row and Now Playing.
 - [x] Skip unchanged [OLED pages](docs/panel-bus.md) and preview [left and right PCM peaks](docs/development/052-meters.md) at up to 8 Hz.
-- [ ] Match the [five reference screens and related states](docs/development/052-review.md#visual-fixes) and compare paired frames before accepting visual changes.
-- [ ] Fix [high-order FLAC playback](docs/development/052-review.md#flac-compatibility) through LPC order 32 and replay Shrike from stopped and during track changes.
+- [x] Match the [five reference screens and related states](docs/development/052-review.md#visual-fixes) and compare paired frames before accepting visual changes.
+- [x] Decode [FLAC through LPC order 32](docs/development/052-lpc.md) and replay Shrike from stopped and during track changes in the simulator.
+- [ ] Confirm the [single-step selection change](docs/panel-bus.md) on the physical panel and replay Shrike on the Nano.
 - [ ] Before shipping, compare volume feel, list refresh and channel visibility on a Nano. Check detent capture, playback continuity and power cost with meters active.
 
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
