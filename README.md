@@ -4,6 +4,8 @@
 
 [![OpenDAC emulator showing Midnight Train on Now Playing with WAV bitrate, playback bars, and progress](docs/simulator/emulator.png)](sim/README.md)
 
+[Hardware interface guide](docs/simulator/interface.md) · Device specifications, physical controls, menu map and OLED screen gallery for designers.
+
 [Firmware roadmap](ROADMAP.md) · [Live Signal Tools](docs/firmware/live-tools.md) · [Try the emulator](#try-the-emulator) · [Explore the signals](docs/development/audio.md) · [See the hardware results](#on-the-nano) · [Build and test](#build-and-test)
 
 OpenDAC started with a small frustration. The Nano has a lovely click wheel, but clicking it mostly turns the player on and off. What if a click opened the highlighted tool, a hold took you back, and the screen stayed on while you worked?
