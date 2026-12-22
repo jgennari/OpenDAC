@@ -824,7 +824,7 @@ fn browse_full_catalog_during_playback() {
     use Event::{Back, Play, Rotate, Select};
     let image = player_image();
     let mut nano = Nano::load(&image).unwrap();
-    // Sorted, distinct tags force the compact index to compare every pair.
+    // Sorted, distinct tags exercise a full window without collapsing groups.
     // Only the first song needs to outlast the navigation sequence.
     mount(
         &mut nano,

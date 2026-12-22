@@ -22,3 +22,5 @@ NANO_RX="$(./scripts/player.sh path)" cargo test --release -p opendac-sim --test
 The linked simulator measured 203.25 ms to cross an eight-entry page and 113.25 ms for the following row during 48 kHz FLAC playback. It captured 22,778 continuous stereo frames with zero faults and underruns. The previous build measured 167.25 and 114.75 ms in this scenario. This single comparison showed a slower page crossing during playback. The cache benefit was measured separately by counting reads on Back. Neither check measures the physical panel or analog output.
 
 Initialize the cache and edge with their own constants. Taking the fields from the entire empty browser can link a large unused copy into the 192 KiB firmware image.
+
+The full-catalog WAV replay caught an audio interruption while opening a sorted list. Stable binary insertion bounds the 32-row rebuild to five comparisons per incoming record and preserves duplicate track order. The linked `browse_full_catalog_during_playback` test checks continuous output through Files, Artists, Albums and the return to the active file.

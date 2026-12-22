@@ -594,12 +594,16 @@ impl Compact {
 
         let count = usize::from(self.count);
         let mut pos = 0;
-        while pos < count {
+        // Stable upper bound. Keep the longest foreground sort short enough
+        // for the pending SD sector to be serviced during playback.
+        let mut end = count;
+        while pos < end {
             service();
-            match self.compare(self.rows[pos], slot) {
-                Ordering::Greater => break,
+            let mid = (pos + end) / 2;
+            match self.compare(self.rows[mid], slot) {
+                Ordering::Greater => end = mid,
                 Ordering::Equal if groups => return,
-                _ => pos += 1,
+                _ => pos = mid + 1,
             }
         }
         for i in (pos..count).rev() {
@@ -689,6 +693,13 @@ mod tests {
                 Tags::default(),
                 "A",
             ));
+        }
+        let mut calls = 0;
+        index.open_serviced(LibraryView::AllTracks, &mut || calls += 1);
+        // One service per insertion plus at most five comparisons per row.
+        assert!(calls <= 32 * 6);
+        for row in 0..31 {
+            assert_eq!(index.track(row), Some(row + 1));
         }
         assert_eq!(index.position(selected), Some(31));
         assert!(!index.insert(FileKey::EMPTY, Tags::default(), "Overflow"));

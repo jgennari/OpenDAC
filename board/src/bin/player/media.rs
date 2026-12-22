@@ -192,7 +192,6 @@ impl Slot {
                 });
                 ui.set_music_active_index(same.then_some(i));
             }
-            // A single catalog rebuild can compare 496 pairs of labels.
             // Keep feeding TX inside the sort, including on nested Back.
 
             let (transport, volume) = (ui.transport(), ui.music_volume());
