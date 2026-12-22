@@ -71,13 +71,14 @@ impl<'a, const N: usize> Ring<'a, N> {
         if self.head == N {
             self.head = 0;
         }
+        let [mut left, mut right] = self.peaks;
         for (dst, &frame) in out.iter_mut().zip(&self.data[head..][..count]) {
             // High words give signed 16-bit levels before codec attenuation.
-            for (peak, word) in self.peaks.iter_mut().zip(frame) {
-                *peak = (*peak).max((word as i16).unsigned_abs());
-            }
+            left = left.max((frame[0] as i16).unsigned_abs());
+            right = right.max((frame[1] as i16).unsigned_abs());
             *dst = unpack(frame);
         }
+        self.peaks = [left, right];
         count
     }
 }
@@ -85,6 +86,17 @@ impl<'a, const N: usize> Ring<'a, N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn peaks_accumulate_across_partial_pops() {
+        let mut data = [[0; 3]; 2];
+        let mut ring = Ring::new(&mut data);
+        assert!(ring.push(&[[i32::MIN, 0], [0, i32::MAX]]));
+        for _ in 0..2 {
+            assert_eq!(ring.pop(&mut [[0; 2]]), 1);
+        }
+        assert_eq!(ring.take_peaks(), [32768, 32767]);
+    }
 
     #[test]
     fn peaks_are_per_channel_and_consume_only_popped_pcm() {
