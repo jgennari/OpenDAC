@@ -4,7 +4,7 @@
 
 ## Unreleased
 
-### v0.5.2 — Local playback and display trial
+### v0.5.2 — Functionally complete locally
 
 - [x] Accelerate [fast volume turns](docs/development/052-volume.md) and [return to the active song](docs/development/052-idle.md) after five seconds of inactivity.
 - [x] Pan [long titles](docs/development/music.md) by pixel on the selected row and Now Playing.
@@ -12,8 +12,12 @@
 - [x] Match the [five reference screens and related states](docs/development/052-review.md#visual-fixes) and compare paired frames before accepting visual changes.
 - [x] Decode [FLAC through LPC order 32](docs/development/052-lpc.md) and replay Shrike from stopped and during track changes in the simulator.
 - [x] Verify [Shrike playback and three reference frames](docs/development/052-review.md#nano-digital-check) over USB on HW 1.0.0.
-- [ ] Keep the current screen during SD reads, delay header feedback and let Back cancel navigation.
-- [ ] Cache parent views, prefetch after the wheel settles and check navigation latency and FLAC continuity.
+- [x] Keep the current screen during [SD reads](docs/development/music.md#waiting-for-storage), delay header feedback and let Back cancel navigation.
+- [x] [Cache the parent page and prefetch after the wheel settles](docs/development/052-cache.md). Check latency and FLAC continuity in simulation.
+
+#### Hardware checks before release
+
+- [ ] Flash the final SD changes and try open, cancel and Back on a large card during playback.
 - [ ] Confirm the [single-step selection change](docs/panel-bus.md) by watching the physical OLED.
 - [ ] Before shipping, compare volume feel, list refresh and channel visibility on a Nano. Check detent capture, playback continuity and power cost with meters active.
 

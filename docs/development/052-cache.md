@@ -1,0 +1,24 @@
+# v0.5.2 folder browser cache
+
+The browser keeps one completed parent page in scratch, including its full FAT entries, lookahead and directory position. Back restores its rows and selected item in the input handler without reading the card. A deeper visit can replace the cached parent. A cache miss uses the normal directory cursor, and a remount invalidates all cached results.
+
+Idle polling can stage the first visible entry of the selected child folder or one extra entry beyond the existing forward page lookahead. It begins after 100 ms without a navigation input. The predicted read uses the shared FAT directory cursor and takes at most one directory step per poll. A completed result is keyed by directory cluster and page. Enter and forward paging consume only a matching result and continue from its saved position. Speculation leaves the visible page untouched and uses the same entry filter and folders-first insertion as demand reads.
+
+Call `Folders::note_input_time(now, event)` before processing input and `Folders::set_poll_time(now)` before the idle `Folders::poll`, using the same monotonic microsecond clock. Continue to run playback and active-view work first. Playback browsing uses the existing foreground-only poll and storage arbitration. Back clears pending edge rows and page targets, and an abandoned catalog window restarts at the first window.
+
+Run `cargo test -p opendac-board --test library_player` for the host fixture tests and `./scripts/player.sh build` with the media wiring for the linker and scratch bounds. The fixtures exercise read counts, cached Back, the quiet interval, forward page ordering and abandoned catalog windows.
+
+## Local checks
+
+The child-folder fixture returned to the completed parent with no extra card reads. With audio running the player uses the parent cache but suppresses speculative reads. Active playback keeps the existing SD arbitration.
+
+Run the following after installing the FLAC command-line encoder.
+
+```sh
+./scripts/player.sh build
+NANO_RX="$(./scripts/player.sh path)" cargo test --release -p opendac-sim --test nano_endurance flac_navigation_latency -- --ignored --exact --nocapture
+```
+
+The linked simulator measured 203.25 ms to cross an eight-entry page and 113.25 ms for the following row during 48 kHz FLAC playback. It captured 22,778 continuous stereo frames with zero faults and underruns. The previous build measured 167.25 and 114.75 ms in this scenario. This single comparison showed a slower page crossing during playback. The cache benefit was measured separately by counting reads on Back. Neither check measures the physical panel or analog output.
+
+Initialize the cache and edge with their own constants. Taking the fields from the entire empty browser can link a large unused copy into the 192 KiB firmware image.

@@ -877,6 +877,83 @@ mod large_card {
     }
 
     #[test]
+    fn settled_child_prefetch_and_back_restore_the_parent_without_reads() {
+        let (reads, removed) = (Cell::new(0), Cell::new(false));
+        let mut disk = Disk::new(&reads, &removed);
+        disk.dir_entry(2, 0, b"ROOT    WAV", BASE, 44);
+        disk.dir_entry(2, 1, b"CHILD      ", 777, 0);
+        disk.dir_entry(777, 0, b"CHILD   WAV", BASE + 1, 44);
+        disk.dir_entry(777, 1, b"SECOND  WAV", BASE + 2, 44);
+        let mut volume = Fat32::mount(&mut disk).unwrap();
+        let (mut p, mut ui) = open(0);
+        settle(&mut p, &mut ui, &mut volume, &reads);
+        p.input(&mut ui, Event::Previous);
+        assert_eq!(p.title(&ui), "CHILD");
+
+        p.note_input_time(1, Event::Rotate(1));
+        p.input(&mut ui, Event::Rotate(1));
+        p.note_input_time(50_000, Event::Rotate(-1));
+        p.input(&mut ui, Event::Rotate(-1));
+        let before = reads.get();
+        p.set_poll_time(149_999);
+        assert!(!p.poll(&mut volume, &mut ui, &mut [0; 512]).unwrap());
+        assert_eq!(reads.get(), before);
+
+        p.set_poll_time(150_000);
+        assert!(!p.poll(&mut volume, &mut ui, &mut [0; 512]).unwrap());
+        assert_eq!(reads.get(), before + 1);
+        assert_eq!(p.title(&ui), "CHILD");
+        p.input(&mut ui, Event::Select);
+        assert_eq!(p.title(&ui), "CHILD.WAV");
+
+        // Back before the remainder of the child is read.
+        p.input(&mut ui, Event::Back);
+        assert_eq!(p.title(&ui), "CHILD");
+        assert_eq!(p.folder_title(1), "ROOT.WAV");
+        assert_eq!(p.entry(1).unwrap().first_cluster(), BASE);
+        assert_eq!(reads.get(), before + 1);
+    }
+
+    #[test]
+    fn settled_next_page_prefetch_preserves_order_and_selection() {
+        let (reads, removed) = (Cell::new(0), Cell::new(false));
+        let mut disk = Disk::new(&reads, &removed);
+        populate(&mut disk, 10, false);
+        disk.dir_entry(2, 9, b"LATE       ", 777, 0);
+        let mut volume = Fat32::mount(&mut disk).unwrap();
+        let (mut p, mut ui) = open(0);
+        settle(&mut p, &mut ui, &mut volume, &reads);
+        p.note_input_time(1, Event::Rotate(7));
+        p.input(&mut ui, Event::Rotate(7));
+        p.set_poll_time(100_001);
+        let before = reads.get();
+        assert!(!p.poll(&mut volume, &mut ui, &mut [0; 512]).unwrap());
+        assert!(reads.get() - before <= 1);
+        p.input(&mut ui, Event::Next);
+        assert_eq!(p.folder_title(0), "LATE");
+        assert_eq!(p.title(&ui), "F0000008.WAV");
+    }
+
+    #[test]
+    fn back_cancels_catalog_window_and_discards_edge_rows() {
+        let (reads, removed) = (Cell::new(0), Cell::new(false));
+        let mut disk = Disk::new(&reads, &removed);
+        populate(&mut disk, 70, false);
+        let mut volume = Fat32::mount(&mut disk).unwrap();
+        let (mut p, mut ui) = open(1);
+        settle(&mut p, &mut ui, &mut volume, &reads);
+        p.input(&mut ui, Event::Rotate(40));
+        assert_eq!(p.title(&ui), "Loading");
+        p.input(&mut ui, Event::Back);
+        assert!(!p.visible);
+        let mut label = [0; Folders::LABEL_BYTES];
+        assert_eq!(p.browser_row(-1, &mut label).0, "");
+        p.input(&mut ui, Event::Select);
+        settle(&mut p, &mut ui, &mut volume, &reads);
+        assert_eq!(p.title(&ui), "T0000");
+    }
+
+    #[test]
     fn folder_viewport_keeps_neighbors_across_a_short_final_page() {
         let (reads, removed) = (Cell::new(0), Cell::new(false));
         let mut disk = Disk::new(&reads, &removed);

@@ -76,6 +76,36 @@ impl BrowserEdge {
     }
 }
 
+// One completed parent page and one speculative entry. Keep full entries so
+// cached and demand reads use the same names, keys and folders-first ordering.
+pub struct BrowserCache {
+    parent: [Option<Entry>; PAGE_ENTRIES],
+    parent_next: Option<Entry>,
+    parent_position: DirectoryPosition,
+    parent_depth: u8,
+    prefetch: Option<(u32, u16)>,
+    entry: Option<Entry>,
+    position: DirectoryPosition,
+    ready: bool,
+    quiet: bool,
+    quiet_at: u32,
+}
+
+impl BrowserCache {
+    const EMPTY: Self = Self {
+        parent: [None; PAGE_ENTRIES],
+        parent_next: None,
+        parent_position: DirectoryPosition::EMPTY,
+        parent_depth: 0,
+        prefetch: None,
+        entry: None,
+        position: DirectoryPosition::EMPTY,
+        ready: false,
+        quiet: false,
+        quiet_at: 0,
+    };
+}
+
 pub struct Folders {
     pub origin: [FolderPlaceSnapshot; MAX_DEPTH + 1],
     pub origin_depth: usize,
@@ -89,10 +119,14 @@ pub struct Folders {
     pub visible: bool,
     pub request: Option<MusicCommand>,
     pub edge: BrowserEdge,
+    pub cache: [BrowserCache; PAGED as usize],
 }
 impl Folders {
     // One 255-byte catalog title, the longest hint and a separating space.
     pub const LABEL_BYTES: usize = 255 + HINT_BYTES + 1;
+
+    pub const EMPTY_CACHE: [BrowserCache; PAGED as usize] = [BrowserCache::EMPTY; PAGED as usize];
+    pub const EMPTY_EDGE: BrowserEdge = BrowserEdge::EMPTY;
 
     pub const EMPTY: Self = Self {
         origin: [FolderPlaceSnapshot {
@@ -111,11 +145,18 @@ impl Folders {
         work: DirectoryWork::EMPTY,
         visible: false,
         request: None,
-        edge: BrowserEdge::EMPTY,
+        edge: Self::EMPTY_EDGE,
+        cache: Self::EMPTY_CACHE,
     };
 
     pub fn reset(&mut self, ui: &mut Ui, status: Directory) {
         self.visible = false;
+        self.cancel_prefetch();
+        if let Some(cache) = self.cache.first_mut() {
+            cache.parent_depth = 0;
+            cache.quiet_at = 0;
+            cache.quiet = false;
+        }
         self.edge.clear();
         self.catalog_origin = None;
         self.restore_first = 0;
@@ -169,7 +210,11 @@ impl Folders {
             self.visible = true;
             self.metadata = true;
             self.index.unpin();
-            if PAGED && (self.scan.origin != self.scan.page || self.scan.target.is_some()) {
+            if PAGED
+                && (self.scan.origin != self.scan.page
+                    || self.scan.target.is_some()
+                    || self.index.rows() == 0 && !self.scan.progress.complete)
+            {
                 self.scan.reset();
                 self.scan.replay = self.scan.origin;
                 self.scan.restore = slot;
@@ -187,6 +232,7 @@ impl Folders {
 
     pub fn restore_folder(&mut self, ui: &mut Ui, first: u32) {
         self.edge.clear();
+        self.cancel_prefetch();
         self.visible = true;
         self.metadata = false;
         let current = FolderPlaceSnapshot::from(self.page.path.place);
@@ -194,7 +240,11 @@ impl Folders {
         if current.cluster != restored.cluster
             || current.page != restored.page
             || self.page.depth_limit
+            || self.page.path.depth != self.origin_depth
         {
+            if let Some(cache) = self.cache.first_mut() {
+                cache.parent_depth = 0;
+            }
             let path = &mut self.page.path;
             path.depth = self.origin_depth;
             for i in 0..path.depth {
@@ -224,6 +274,161 @@ impl Folders {
     fn rewind(&mut self) {
         self.work.owner = DirectoryOwner::Idle;
         self.page.clear_page();
+    }
+
+    /// Use the player's monotonic microsecond clock. Arm only after real input.
+    pub fn note_input_time(&mut self, now: u64, event: Event) {
+        if let Some(cache) = self.cache.first_mut()
+            && matches!(
+                event,
+                Event::Rotate(..)
+                    | Event::Next
+                    | Event::Previous
+                    | Event::Select
+                    | Event::Back
+                    | Event::WheelClick
+                    | Event::WheelHold
+            )
+            && event != Event::Rotate(0)
+        {
+            cache.quiet_at = (now as u32).wrapping_add(100_000).max(1);
+            cache.quiet = false;
+        }
+    }
+
+    pub fn set_poll_time(&mut self, now: u64) {
+        if let Some(cache) = self.cache.first_mut() {
+            cache.quiet =
+                cache.quiet_at != 0 && (now as u32).wrapping_sub(cache.quiet_at) < (1 << 31);
+        }
+    }
+
+    #[inline(never)]
+    fn cancel_prefetch(&mut self) {
+        if let Some(cache) = self.cache.first_mut() {
+            cache.prefetch = None;
+            if self.work.owner == DirectoryOwner::Prefetch {
+                self.work.owner = DirectoryOwner::Idle;
+            }
+        }
+    }
+
+    fn save_parent(&mut self) {
+        if let Some(cache) = self.cache.first_mut()
+            && matches!(self.page.status, Directory::Loaded { .. })
+            && (self.page.end || self.page.next.is_some())
+        {
+            for (dst, src) in cache.parent.iter_mut().zip(&self.page.entries) {
+                *dst = *src;
+            }
+            cache.parent_next = self.page.next;
+            cache.parent_position = self.scan.after_next;
+            cache.parent_depth = (self.page.path.depth + 1) as u8;
+        }
+    }
+
+    fn load_parent(&mut self, service: &mut dyn FnMut()) {
+        if let Some(cache) = self.cache.first_mut()
+            && usize::from(cache.parent_depth) == self.page.path.depth + 1
+        {
+            for entry in cache.parent.iter().flatten() {
+                service();
+                self.page.insert(*entry);
+            }
+            self.page.next = cache.parent_next;
+            self.page.end = self.page.next.is_none();
+            self.scan.after_next = cache.parent_position;
+            cache.parent_depth = 0;
+        }
+    }
+
+    fn take_prefetch(&mut self) -> bool {
+        let mut reordered = false;
+        let place = self.page.path.place;
+        if let Some(cache) = self.cache.first_mut()
+            && cache.prefetch == Some((place.dir.map_or(0, |dir| dir.0), place.page))
+            && cache.ready
+            && let Some(entry) = cache.entry
+        {
+            reordered = entry.is_dir() && self.page.len > self.page.folders;
+            self.page.insert(entry);
+            self.work.cursor.as_mut().unwrap().resume(cache.position);
+            self.work.owner = DirectoryOwner::Folder;
+            self.page.skip = 0;
+        }
+        self.cancel_prefetch();
+        reordered
+    }
+
+    // Only called after the active view has no work. The cursor owner is
+    // separate from catalog and demand reads, whose checkpoints stay intact.
+    #[inline(never)]
+    fn prefetch<D: BlockDevice>(
+        &mut self,
+        volume: &mut OwnedFat32<D>,
+        ui: &Ui,
+    ) -> Result<bool, fat::Error<D::Error>> {
+        let Some(cache) = self.cache.first_mut() else {
+            return Ok(false);
+        };
+        if !cache.quiet
+            || self.page.depth_limit
+            || !matches!(self.page.status, Directory::Loaded { .. })
+            || ui.asleep()
+        {
+            return Ok(false);
+        }
+        let path = &self.page.path;
+        let child = self
+            .page
+            .source(path.place.selected)
+            .filter(|e| e.is_dir() && path.depth < MAX_DEPTH);
+        let target = if let Some(entry) = child {
+            (entry.first_cluster(), 0)
+        } else if self.page.next.is_some() {
+            (path.place.dir.map_or(0, |dir| dir.0), path.place.page + 1)
+        } else {
+            return Ok(false);
+        };
+        if cache.prefetch == Some(target) && cache.ready {
+            return Ok(false);
+        }
+        if cache.prefetch != Some(target) || self.work.owner != DirectoryOwner::Prefetch {
+            if child.is_some() {
+                if volume
+                    .begin_directory(&mut self.work.cursor, child)
+                    .is_err()
+                {
+                    cache.prefetch = Some(target);
+                    cache.entry = None;
+                    cache.ready = true;
+                    return Ok(false);
+                }
+            } else {
+                self.work
+                    .cursor
+                    .as_mut()
+                    .unwrap()
+                    .resume(self.scan.after_next);
+            }
+            self.work.owner = DirectoryOwner::Prefetch;
+            cache.prefetch = Some(target);
+            cache.entry = None;
+            cache.ready = false;
+        }
+        let cursor = self.work.cursor.as_mut().unwrap();
+        match volume.poll_dir(cursor) {
+            Ok(DirectoryStep::Entry(entry)) if visible_entry(entry, cfg!(feature = "player")) => {
+                cache.entry = Some(entry);
+                cache.position = cursor.position();
+                cache.ready = true;
+            }
+            Ok(DirectoryStep::End) => cache.ready = true,
+            Err(error @ fat::Error::Device(_)) => return Err(error),
+            Err(_) => cache.ready = true,
+            _ => {}
+        }
+        Ok(true)
     }
 
     pub fn progress(&self) -> IndexProgress {
@@ -459,6 +664,7 @@ impl Folders {
 
     fn open(&mut self, ui: &mut Ui, view: LibraryView, service: &mut dyn FnMut()) {
         self.edge.clear();
+        self.cancel_prefetch();
         self.visible = true;
         self.metadata = view != LibraryView::Folders;
         if self.metadata {
@@ -506,17 +712,30 @@ impl Folders {
                 Event::Previous if old == 0 => -1,
                 _ => ui.music_index() as i32 - old as i32,
             };
-            if event == Event::Back {
+            if matches!(event, Event::Back | Event::WheelHold) {
                 let nested = if self.metadata {
                     self.index.nested()
                 } else {
                     self.page.path.depth != 0
                 };
+                self.edge.clear();
+                self.cancel_prefetch();
+                if PAGED && self.scan.target.is_some() {
+                    if ui.music_playing_index().is_some() && self.catalog_origin.is_some() {
+                        self.index.pin(service);
+                    }
+                    self.scan.reset();
+                    self.work.owner = DirectoryOwner::Idle;
+                    self.index.next_page();
+                }
                 self.scan.restore = 0;
                 if !nested {
+                    if !self.metadata && !self.page.end && self.page.next.is_none() {
+                        self.rewind();
+                        self.page.path.place = FolderPlace::ROOT;
+                    }
                     self.visible = false;
                     self.metadata = false;
-                    self.edge.clear();
                 }
             } else if movement != 0 {
                 if self.metadata {
@@ -539,7 +758,6 @@ impl Folders {
             _ => {}
         }
         let status = self.visible && self.status_row(ui).is_some();
-        let path = &mut self.page.path;
         match ui.take_music() {
             Some(MusicCommand::Enter(_)) if status => {}
             Some(MusicCommand::Enter(i)) if self.metadata => {
@@ -554,11 +772,13 @@ impl Folders {
             }
             Some(MusicCommand::Enter(i)) if self.visible => {
                 self.edge.clear();
-                if path.depth == MAX_DEPTH {
+                if self.page.path.depth == MAX_DEPTH {
                     ui.set_music_directory(Directory::TooDeep, true, 0, 0);
                     self.page.depth_limit = true;
                     return Service::Idle;
                 }
+                self.save_parent();
+                let path = &mut self.page.path;
                 path.parents[path.depth] = path.place;
                 path.depth += 1;
                 path.place = FolderPlace {
@@ -566,17 +786,21 @@ impl Folders {
                     ..FolderPlace::ROOT
                 };
                 self.rewind();
+                self.take_prefetch();
                 self.publish(ui);
             }
             Some(MusicCommand::Up) if self.page.depth_limit => {
                 self.page.depth_limit = false;
                 self.publish(ui);
             }
-            Some(MusicCommand::Up) if path.depth > 0 => {
+            Some(MusicCommand::Up) if self.page.path.depth > 0 => {
                 self.edge.clear();
+                self.cancel_prefetch();
+                let path = &mut self.page.path;
                 path.depth -= 1;
                 core::mem::swap(&mut path.place, &mut path.parents[path.depth]);
                 self.rewind();
+                self.load_parent(service);
                 self.publish(ui);
             }
             Some(cmd @ (MusicCommand::Start(_) | MusicCommand::Stop)) => {
@@ -627,7 +851,9 @@ impl Folders {
                     self.work.owner = DirectoryOwner::Folder;
                     f.skip = 0;
                 }
+                row += usize::from(self.take_prefetch() && row == 0);
             }
+            let f = &mut self.page;
             f.path.place.selected = if PAGED && f.end {
                 row.min(f.len.saturating_sub(1))
             } else {
@@ -687,6 +913,9 @@ impl Folders {
         }
         if !self.metadata && self.visible && !self.page.end && self.page.next.is_none() {
             return self.read_page(volume, ui, &mut || {});
+        }
+        if self.visible && !self.metadata && !ui.music_now_playing() && self.prefetch(volume, ui)? {
+            return Ok(false);
         }
         self.poll_catalog(volume, ui, stage, &mut || {})
     }
@@ -919,6 +1148,7 @@ impl CatalogScan {
         self.page += 1;
     }
 
+    #[inline(never)]
     fn reset(&mut self) {
         self.page = 0;
         self.restore = 0;

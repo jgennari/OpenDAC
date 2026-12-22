@@ -196,6 +196,7 @@ impl Slot {
             // Keep feeding TX inside the sort, including on nested Back.
 
             let (transport, volume) = (ui.transport(), ui.music_volume());
+            m.player.note_input_time(now, event);
             match m.player.input_serviced(ui, event, &mut || {
                 if m.native.busy() {
                     m.native
@@ -362,6 +363,7 @@ impl Slot {
                     metadata,
                     scan,
                     index,
+                    cache,
                     edge
                 );
                 fields!(
@@ -380,6 +382,7 @@ impl Slot {
                 fields!(FolderPath, place, parents, depth);
                 fields!(DirectoryWork, owner, cursor);
                 let player = &raw mut (*ptr).player;
+                (&raw mut (*player).cache).write(Folders::EMPTY_CACHE);
                 let page = &raw mut (*player).page;
                 (&raw mut (*page).path.place).write(FolderPlace::ROOT);
                 (&raw mut (*page).path.depth).write(0);
@@ -409,7 +412,7 @@ impl Slot {
                 (&raw mut (*player).metadata).write(false);
                 (&raw mut (*player).scan).write(opendac_board::library::CatalogScan::EMPTY);
                 (&raw mut (*player).index).write(opendac_board::library::Compact::EMPTY);
-                (&raw mut (*player).edge).write(Folders::EMPTY.edge);
+                (&raw mut (*player).edge).write(Folders::EMPTY_EDGE);
                 &mut *ptr
             }
         })
@@ -593,6 +596,7 @@ impl Slot {
         if ui.music_playing_index().is_some() {
             return m.player.poll_browse(v, ui, &mut m.stage, &mut || {});
         }
+        m.player.set_poll_time(now);
         self.scan(ui)
     }
     #[inline(never)]

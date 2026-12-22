@@ -280,6 +280,7 @@ pub enum DirectoryOwner {
     Idle,
     Folder,
     Catalog,
+    Prefetch,
 }
 
 pub struct DirectoryWork {
