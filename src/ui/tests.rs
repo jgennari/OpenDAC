@@ -1,3 +1,4 @@
+use super::display::{study_ink, study_symbol, study_width};
 use super::*;
 use Event::*;
 
@@ -892,14 +893,17 @@ fn hold_preview_replaces_only_header_and_turn_clears_it() {
     ui.input(WheelPress);
     let mut frame = Framebuffer::default();
 
-    for step in 1..=4 {
+    for step in 1..=10 {
         ui.input(WheelPreview(step));
         ui.render_music_rows_serviced(&mut frame, rows, || {});
         let mut header = Framebuffer::default();
-        header.text(2, 0, b"BACK", 1, true);
-        for segment in 0..usize::from(step) {
-            for x in 80 + 12 * segment..91 + 12 * segment {
-                header.set(x, 5, true);
+        study_ink(&mut header, 2, 0, b"BACK", true, 1);
+        for segment in 0..10 {
+            let filled = segment + 1 < usize::from(step);
+            for x in 47 + 8 * segment..53 + 8 * segment {
+                for y in if filled { 0..5 } else { 2..3 } {
+                    header.set(x, y, true);
+                }
             }
         }
         assert_frame_rows(&header, &frame, 0..7);
@@ -976,30 +980,30 @@ fn standalone_lists_draw_three_rows_with_a_nine_pixel_focus_band() {
         || serviced += 1,
     );
     assert!(serviced > 4);
-    assert!(frame.pixel(5, 7)); // Folder tab.
-    assert!(frame.pixel(127, 15));
-    assert!(frame.pixel(127, 23));
+    assert!(frame.pixel(3, 8)); // Folder tab.
+    assert!(frame.pixel(126, 15));
+    assert!(frame.pixel(126, 23));
     assert!(!frame.pixel(127, 24));
 
     let mut expected = Framebuffer::default();
-    expected.text(13, 16, b"BLUE TRAIN", 1, true);
+    study_ink(&mut expected, 13, 16, b"BLUE TRAIN", false, 1);
     for y in 15..24 {
-        for x in 13..128 {
+        for x in 13..127 {
             assert_eq!(frame.pixel(x, y), !expected.pixel(x, y), "pixel {x},{y}");
         }
     }
 
-    ui.input(Next);
-    assert_eq!(ui.music_viewport_start(), 0);
-    ui.input(Next);
-    assert_eq!(ui.music_viewport_start(), 1);
-    ui.input(Next);
-    assert_eq!(ui.music_viewport_start(), 2);
-    ui.input(Previous);
-    assert_eq!(ui.music_viewport_start(), 2);
-    ui.input(Previous);
-    ui.input(Previous);
-    assert_eq!(ui.music_viewport_start(), 1);
+    for (event, top) in [
+        (Next, 1),
+        (Next, 2),
+        (Next, 3),
+        (Previous, 2),
+        (Previous, 1),
+        (Previous, 0),
+    ] {
+        ui.input(event);
+        assert_eq!(ui.music_viewport_start(), top);
+    }
 }
 
 #[test]
@@ -1010,13 +1014,13 @@ fn standalone_browser_playhead_redraws_and_back_routes_through_home() {
     ui.input(Select);
     let mut first = Framebuffer::default();
     ui.render_music_serviced(&mut first, "Track", || {});
-    assert!(!ui.set_music_progress(7, 1270));
+    assert!(!ui.set_music_progress(4, 1270));
     assert!(ui.set_music_progress(10, 1270));
-    assert!(!ui.set_music_progress(19, 1270));
+    assert!(!ui.set_music_progress(14, 1270));
     let mut frame = Framebuffer::default();
     ui.render_music_serviced(&mut frame, "Track", || {});
-    assert!(!first.pixel(0, 6));
-    assert!(frame.pixel(0, 6));
+    assert_ne!(first, frame);
+    assert_frame_rows(&first, &frame, 5..32);
     ui.input(Back);
     ui.input(Back);
     ui.input(Back);
@@ -1157,16 +1161,14 @@ fn standalone_active_marker_is_independent_of_focus_and_moves_to_heading() {
     let mut frame = Framebuffer::default();
     let labels = ["Folder", "Active", "Focused", ""];
     ui.render_music_rows_serviced(&mut frame, labels, || {});
-    assert!(frame.pixel(4, 16));
-    assert!(!frame.pixel(5, 16));
-    assert!(frame.pixel(6, 16));
-    assert!(frame.pixel(127, 31));
-
-    // The same row position belongs to another folder.
+    assert!(frame.pixel(3, 7)); // Paused song above the centered cursor.
+    assert!(!frame.pixel(5, 7));
+    assert!(frame.pixel(6, 7));
+    assert!(frame.pixel(127, 16));
     ui.set_music_directory(STANDALONE_LIST, true, 2, 11);
     ui.render_music_rows_serviced(&mut frame, labels, || {});
-    assert!(!frame.pixel(4, 16));
-    assert!((85..120).any(|x| frame.pixel(x, 0)));
+    assert!(!frame.pixel(3, 7));
+    assert!(frame.pixel(3, 0));
     ui.input(Play);
     assert!(ui.music_now_playing());
     assert_eq!(ui.transport(), Some(Transport::Paused));
@@ -1192,13 +1194,13 @@ fn standalone_marquee_delays_scrolls_to_tail_and_resets() {
     assert_eq!(frame, head);
 
     let mut text = Framebuffer::default();
-    text.text(0, 0, b"ABCDEFGHIJKLMNOPQRST LIVE", 1, true);
+    study_ink(&mut text, 0, 0, b"ABCDEFGHIJKLMNOPQRST LIVE", false, 1);
     for (elapsed, step, offset) in [(1, 1, 0), (31, 1, 0), (1, 2, 1), (32, 3, 2)] {
         ui.tick(elapsed);
         assert_eq!(ui.music_scroll_step(), step);
         let mut expected = head.clone();
         for y in 16..23 {
-            for x in 13..128 {
+            for x in 13..127 {
                 expected.set(x, y, !text.pixel(x - 13 + offset, y - 16));
             }
         }
@@ -1219,7 +1221,7 @@ fn standalone_marquee_delays_scrolls_to_tail_and_resets() {
     ui.input(Select);
     ui.tick(8_192);
     assert_eq!(ui.music_scroll_step(), 233);
-    assert!(!ui.music_label_overflows("ABCDEFGHIJKLMNOPQRST.WAV"));
+    assert!(ui.music_label_overflows("ABCDEFGHIJKLMNOPQRST.WAV"));
 }
 
 #[test]
@@ -1232,7 +1234,8 @@ fn music_labels_fold_accents_and_show_missing_glyphs() {
     let mut frame = Framebuffer::default();
     ui.render_with_title(&mut frame, "雪é.wav");
     let mut expected = Framebuffer::default();
-    expected.text(0, 0, b"\x7fE", 1, true);
+    study_symbol(&mut expected, 2, 0, "play", 1);
+    study_ink(&mut expected, 13, 0, b"\x7fE", false, 1);
     assert_frame_rows(&frame, &expected, 0..7);
 }
 
@@ -1273,23 +1276,23 @@ fn music_progress_tracks_output_and_clears_on_track_or_output_changes() {
     assert_eq!(ui.take_music(), Some(MusicCommand::Start(1)));
     let mut frame = Framebuffer::default();
     ui.render_with_title(&mut frame, "Track.wav");
-    assert!(!frame.pixel(2, 20));
+    assert!(!frame.pixel(3, 20));
     let mut clocks = Framebuffer::default();
-    clocks.text(2, 25, b"--:--", 1, true);
-    clocks.text(97, 25, b"--:--", 1, true);
+    study_ink(&mut clocks, 2, 25, b"--:--", false, 1);
+    study_ink(&mut clocks, 100, 25, b"--:--", false, 1);
     assert_frame_rows(&frame, &clocks, 25..32);
 
     assert!(ui.set_music_progress(u32::MAX / 2, u32::MAX));
     ui.render_with_title(&mut frame, "Track.wav");
     assert!(frame.pixel(62, 20));
-    assert!(!frame.pixel(64, 20));
+    assert!(!frame.pixel(65, 19));
     clocks = Framebuffer::default();
-    clocks.text(2, 25, b"35791:23", 1, true);
-    clocks.text(79, 25, b"71582:47", 1, true);
+    study_ink(&mut clocks, 2, 25, b"35791:23", false, 1);
+    study_ink(&mut clocks, 82, 25, b"71582:47", false, 1);
     assert_frame_rows(&frame, &clocks, 25..32);
     ui.set_music_format(super::MusicFormat::Flac24);
     ui.render_with_title(&mut frame, "Track.wav");
-    clocks.text(52, 25, b"FLAC", 1, true);
+    study_ink(&mut clocks, 54, 26, b"FLAC", true, 1);
     assert_frame_rows(&frame, &clocks, 25..32);
     let playing = frame.clone();
 
@@ -1307,7 +1310,7 @@ fn music_progress_tracks_output_and_clears_on_track_or_output_changes() {
     assert_eq!(ui.take_music(), Some(MusicCommand::Stop));
     assert!(!ui.set_music_progress(2_000, 1_000));
     ui.render_with_title(&mut frame, "Next.wav");
-    assert!(!frame.pixel(2, 20));
+    assert!(!frame.pixel(3, 20));
 
     ui.input(Play);
     assert_eq!(ui.take_music(), Some(MusicCommand::Start(2)));
@@ -1316,7 +1319,7 @@ fn music_progress_tracks_output_and_clears_on_track_or_output_changes() {
     assert!(frame.pixel(125, 20));
     ui.music_status(Transport::Ready);
     ui.render_with_title(&mut frame, "Next.wav");
-    assert!(!frame.pixel(2, 20));
+    assert!(!frame.pixel(3, 20));
 }
 
 #[test]
@@ -1338,18 +1341,18 @@ fn music_progress_redraws_for_clock_or_pixel_changes() {
     assert_frame_rows(&first, &second, 0..25);
 
     assert!(ui.set_music_progress(0, 4_000));
-    assert!(!ui.set_music_progress(32, 4_000));
-    assert!(ui.set_music_progress(33, 4_000));
-    assert!(!ui.set_music_progress(33, 4_000));
+    assert!(!ui.set_music_progress(16, 4_000));
+    assert!(ui.set_music_progress(17, 4_000));
+    assert!(!ui.set_music_progress(17, 4_000));
 }
 
 #[test]
-fn now_playing_marquee_uses_the_whole_row_and_resets_on_auto_advance() {
+fn now_playing_marquee_preserves_transport_and_resets_on_auto_advance() {
     let mut ui = standalone_folder();
     ui.input(Select);
     assert_eq!(ui.take_music(), Some(MusicCommand::Start(1)));
     let name = "ABCDEFGHIJKLMNOPQRSTUV.flac";
-    assert!(!ui.music_label_overflows("ABCDEFGHIJKLMNOPQRSTU.FLAC"));
+    assert!(!ui.music_label_overflows("ABCDEFGHIJKLMNOPQRS.FLAC"));
     assert!(ui.music_label_overflows(name));
     let mut frame = Framebuffer::default();
     ui.tick(749);
@@ -1357,23 +1360,24 @@ fn now_playing_marquee_uses_the_whole_row_and_resets_on_auto_advance() {
     let compact = frame.clone();
 
     let mut prefix = Framebuffer::default();
-    prefix.text(0, 0, b"ABCDEFGHIJKLMNOPQRSTU", 1, true);
+    study_ink(&mut prefix, 0, 0, b"ABCDEFGHIJKLMNOPQRSTU", false, 1);
     let mut suffix = Framebuffer::default();
-    suffix.text(0, 0, b"V", 1, true);
-    // The final glyph starts at column 126 and extends through column 130.
-    // Keep the off-screen columns in a separate framebuffer for comparison.
-    for (elapsed, offset) in [(1, 0), (32, 1), (32, 2), (32, 3), (23 * 32 + 31, 3)] {
+    study_ink(&mut suffix, 0, 0, b"V", false, 1);
+    for (elapsed, offset) in [(1, 0), (32, 1), (32, 2), (15 * 32, 17), (23 * 32 + 31, 17)] {
         ui.tick(elapsed);
         let mut expected = compact.clone();
         for y in 0..7 {
-            for x in 0..128 {
-                let source_x = x + offset;
-                let lit = if source_x < 126 {
-                    prefix.pixel(source_x, y)
-                } else {
-                    suffix.pixel(source_x - 126, y)
-                };
-                expected.set(x, y, lit);
+            for x in 13..127 {
+                let sx = x - 13 + offset;
+                expected.set(
+                    x,
+                    y,
+                    if sx < 126 {
+                        prefix.pixel(sx, y)
+                    } else {
+                        suffix.pixel(sx - 126, y)
+                    },
+                );
             }
         }
         ui.render_with_title(&mut frame, name);
@@ -1410,16 +1414,19 @@ fn now_playing_volume_replaces_only_secondary_until_timeout() {
         ui.set_music_format(format);
         ui.render_music_rows_serviced(&mut normal, rows, || {});
         let mut expected = Framebuffer::default();
-        expected.text(0, 0, b"TRACK", 1, true);
-        expected.text(2, 9, b"SOLOIST", 1, true);
-        for y in 9..16 {
-            for x in [119, 120, 123, 124] {
-                expected.set(x, y, true);
-            }
-        }
-        expected.text(2, 25, b"--:--", 1, true);
-        expected.text(64 - 3 * label.len(), 25, label, 1, true);
-        expected.text(97, 25, b"--:--", 1, true);
+        study_symbol(&mut expected, 2, 0, "pause", 1);
+        study_ink(&mut expected, 13, 0, b"TRACK", false, 1);
+        study_ink(&mut expected, 13, 10, b"SOLOIST", true, 1);
+        study_ink(&mut expected, 2, 25, b"--:--", false, 1);
+        study_ink(
+            &mut expected,
+            (128 - study_width(label, true)) / 2,
+            26,
+            label,
+            true,
+            1,
+        );
+        study_ink(&mut expected, 100, 25, b"--:--", false, 1);
         assert_frame_rows(&normal, &expected, 0..16);
         assert_frame_rows(&normal, &expected, 25..32);
     }
@@ -1428,14 +1435,21 @@ fn now_playing_volume_replaces_only_secondary_until_timeout() {
     ui.render_music_rows_serviced(&mut frame, rows, || {});
     assert_frame_rows(&frame, &normal, 0..9);
     assert_frame_rows(&frame, &normal, 16..32);
-    assert!(frame.pixel(48, 10));
-    assert!(frame.pixel(49, 9)); // 50% cap on the absolute scale.
-    assert!(frame.pixel(84, 12));
+    assert!(frame.pixel(47, 10));
+    assert!(frame.pixel(47, 9)); // 50% cap on the absolute scale.
+    assert!(frame.pixel(81, 12));
     assert!(!frame.pixel(50, 10));
     let mut expected = Framebuffer::default();
-    expected.text(89, 9, b"MAX", 1, true);
+    study_ink(
+        &mut expected,
+        126 - study_width(b"MAX 50%", true),
+        10,
+        b"MAX 50%",
+        true,
+        1,
+    );
     for y in 9..16 {
-        for x in 89..117 {
+        for x in 85..126 {
             assert_eq!(frame.pixel(x, y), expected.pixel(x, y));
         }
     }
@@ -1443,12 +1457,19 @@ fn now_playing_volume_replaces_only_secondary_until_timeout() {
     ui.input(Rotate(-100));
     ui.tick(1199);
     ui.render_music_rows_serviced(&mut frame, rows, || {});
-    assert!(frame.pixel(49, 9));
+    assert!(frame.pixel(47, 9));
     assert!(!frame.pixel(14, 10));
     expected = Framebuffer::default();
-    expected.text(89, 9, b"MUTE", 1, true);
+    study_ink(
+        &mut expected,
+        126 - study_width(b"MUTE", true),
+        10,
+        b"MUTE",
+        true,
+        1,
+    );
     for y in 9..16 {
-        for x in 89..117 {
+        for x in 85..126 {
             assert_eq!(frame.pixel(x, y), expected.pixel(x, y));
         }
     }
@@ -2219,7 +2240,7 @@ fn failed_track_keeps_its_title_and_waits_for_skip_or_back() {
     ui.music_status(Transport::Failed);
     let (mut frame, mut expected) = (Framebuffer::default(), Framebuffer::default());
     ui.render_with_title(&mut frame, "Broken.wav");
-    expected.text(0, 0, b"BROKEN", 1, true);
+    study_ink(&mut expected, 13, 0, b"BROKEN", false, 1);
     expected.text(2, 9, b"AUDIO ERROR", 1, true);
     expected.text(2, 25, b"ROCKER SKIP", 1, true);
     assert_frame_rows(&frame, &expected, 0..8);

@@ -621,7 +621,7 @@ impl Ui {
                 self.reset_music_return();
             }
             Event::WheelPreview(step) if self.wheel_preview != WAKING => {
-                self.wheel_preview = step.min(4);
+                self.wheel_preview = step.min(10);
             }
             Event::WheelClick | Event::WheelHold | Event::Rotate(_)
                 if self.wheel_preview == WAKING => {}

@@ -28,3 +28,7 @@ The original 44.1 kHz, stereo 24-bit Shrike passed reference FLAC verification. 
 - Support legal predictor orders through 32. Review coefficient storage, warm-up samples, input lookahead, arithmetic bounds, stack usage and decode time. Retain malformed input checks.
 - Add synthetic high-order stereo fixtures, including order 32 and truncated input. Keep the recording private. Compare decoded PCM with a reference through EOF. A lossless order-8 re-encode already matched all 13,180,608 frames in the host decoder.
 - Replay the original from stopped, via rocker and via browser during playback in the linked simulator and on the Nano. Require clean EOF, no underruns and responsive Stop with meters enabled. These are digital checks.
+
+## Frame comparisons
+
+Run `cargo test -p opendac --lib display::parity`. Each [reference](../../src/ui/display/reference) contains the study’s packed framebuffer, 16 bytes per row with the leftmost pixel in the high bit. Capture the outputs of `studies()` in the linked script before canvas scaling. Exclude the alternate four-row experiment. For the supplied hold screenshot also capture `holdPreview(now({levels:[9,7]}),"STOP",.62)`. The comparison counts all 4,096 bits including blank pixels. Live metadata, clock and digital peaks vary, so tests supply the study's inputs. Keep the faster local scroll cadence and check motion separately.

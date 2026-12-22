@@ -1,0 +1,133 @@
+// Unmodified 512-byte MSB-left outputs of the interface study (see 052-review.md).
+use super::*;
+use crate::ui::{Event::*, MusicFormat};
+macro_rules! compare {
+    ($f:expr,$name:literal) => {{
+        let expected = include_bytes!(concat!("reference/", $name, ".mono"));
+        let diff = $f
+            .bytes
+            .iter()
+            .zip(expected)
+            .map(|(a, b)| (a ^ b).count_ones())
+            .sum::<u32>();
+        assert_eq!(diff, 0, "{} differing pixels in {}", diff, $name);
+    }};
+}
+fn player() -> Ui {
+    let mut ui = Ui::standalone();
+    let dir = Directory::Loaded {
+        folders: 0,
+        tracks: 12,
+    };
+    ui.set_card_status(dir);
+    ui.input(Select);
+    ui.input(Select);
+    ui.take_library();
+    ui.set_music_directory(dir, false, 1, 10);
+    ui
+}
+const TRACKS: [&str; 4] = ["Northbound", "Midnight Train", "After the Last Ferry", ""];
+#[test]
+fn study_lists() {
+    let mut ui = player();
+    let mut f = Framebuffer::default();
+    macro_rules! list {
+        ($title:literal,$total:literal,$kind:ident,$rows:expr,$active:expr,$ref:literal) => {{
+            ui.render_music_list_serviced(
+                &mut f,
+                $rows,
+                MusicList {
+                    parent: $title,
+                    position: ui.music_index() as u32 + 1,
+                    total: $total,
+                    kinds: [MusicRow::$kind; 3],
+                    active: $active,
+                },
+                &mut || {},
+            );
+            compare!(f, $ref);
+        }};
+    }
+    list!(
+        "Albums",
+        4,
+        Album,
+        ["Daybreak", "Late Trains", "Nightfall", ""],
+        None,
+        "albums"
+    );
+    list!(
+        "Artists",
+        4,
+        Artist,
+        ["Ada Lane", "Joy Bell", "Lake Trio", ""],
+        None,
+        "artists"
+    );
+    list!(
+        "SD Card",
+        0,
+        Folder,
+        ["Albums", "Field Recordings", "Live", ""],
+        None,
+        "folders"
+    );
+    list!(
+        "Late Trains",
+        4,
+        Track,
+        [
+            "Northbound",
+            "After the Last Ferry - Live",
+            "After the Last Ferry - Demo",
+            ""
+        ],
+        None,
+        "versions"
+    );
+    list!("Late Trains", 12, Track, TRACKS, None, "tracks");
+    ui.input(Select);
+    ui.take_music();
+    ui.set_music_progress(65000, 212000);
+    ui.input(Select);
+    ui.input(Next);
+    list!(
+        "Late Trains",
+        12,
+        Track,
+        ["Midnight Train", "After the Last Ferry", "Sunrise", ""],
+        Some(0),
+        "active"
+    );
+}
+#[test]
+fn study_playback() {
+    let mut ui = player();
+    ui.input(Select);
+    ui.take_music();
+    ui.set_music_progress(65000, 212000);
+    ui.set_music_format(MusicFormat::Flac16);
+    let mut f = Framebuffer::default();
+    macro_rules! check {
+        ($ref:literal) => {{
+            ui.render_music_rows_serviced(&mut f, ["Midnight Train", "Joy Bell", "", ""], || {});
+            compare!(f, $ref);
+        }};
+    }
+    ui.input(WheelPress);
+    ui.input(WheelPreview(7));
+    check!("hold");
+    ui.input(WheelRelease);
+    ui.set_music_peaks([18432, 11151]);
+    check!("playing");
+    ui.input(WheelPress);
+    ui.input(WheelPreview(7));
+    check!("hold-meters");
+    ui.input(WheelRelease);
+    ui.input(Play);
+    check!("paused");
+    ui.input(Play);
+    ui.volume_limit_index = 1;
+    ui.input(Rotate(100));
+    check!("volume");
+}

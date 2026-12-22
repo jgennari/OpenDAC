@@ -5,7 +5,7 @@ use opendac::ui::Event;
 const DEBOUNCE_US: u64 = 10_000;
 const HOLD_US: u64 = 550_000;
 const PREVIEW_US: u64 = 220_000;
-const STEP_US: u64 = (HOLD_US - PREVIEW_US) / 4;
+const STEP_US: u64 = (HOLD_US - PREVIEW_US) / 10;
 
 /// Logical levels. Normalize button polarity before sampling.
 #[derive(Clone, Copy, Debug, Default)]
@@ -304,9 +304,9 @@ mod tests {
             check(&mut c, 219_000, DOWN, &[]);
             if release > 220_000 {
                 check(&mut c, 220_000, DOWN, &[WheelPreview(1)]);
-                check(&mut c, 302_500, DOWN, &[WheelPreview(2)]);
-                check(&mut c, 385_000, DOWN, &[WheelPreview(3)]);
-                check(&mut c, 467_500, DOWN, &[WheelPreview(4)]);
+                check(&mut c, 253_000, DOWN, &[WheelPreview(2)]);
+                check(&mut c, 286_000, DOWN, &[WheelPreview(3)]);
+                check(&mut c, 319_000, DOWN, &[WheelPreview(4)]);
             }
             check(&mut c, release, UP, &[]);
             assert_eq!(

@@ -403,7 +403,7 @@ impl Ui {
         self.music.directory = directory;
         self.music.nested = nested;
         self.music.index = index.min(directory.len().saturating_sub(1));
-        browser.follow_cursor(self.music.index);
+        browser.follow_cursor(self.music.index, directory.len());
     }
 
     /// First of the three displayed rows, relative to the current storage window.
@@ -614,8 +614,8 @@ impl Ui {
                 && if now_playing {
                     previous.is_none_or(|(old_elapsed, old_duration)| {
                         old_duration != duration_ms
-                            || progress_pixels(old_elapsed, old_duration, 124)
-                                != progress_pixels(elapsed, duration_ms, 124)
+                            || progress_pixels(old_elapsed, old_duration, 119)
+                                != progress_pixels(elapsed, duration_ms, 119)
                             || old_elapsed / 1000 != elapsed / 1000
                     })
                 } else {
@@ -633,7 +633,8 @@ pub(super) fn progress_pixels(elapsed: u32, duration: u32, width: usize) -> usiz
     if duration == 0 {
         return 0;
     }
-    (u64::from(elapsed) * width as u64 / u64::from(duration)) as usize
+    ((u64::from(elapsed.min(duration)) * width as u64 + u64::from(duration / 2))
+        / u64::from(duration)) as usize
 }
 
 impl Browser {
@@ -641,9 +642,10 @@ impl Browser {
         self.queue
             .is_some_and(|q| q.directory.len() - q.directory.folders() > 1)
     }
-    fn follow_cursor(&mut self, index: usize) {
-        let index = index as i32;
-        self.top = self.top.clamp(index - 2, index);
+    fn follow_cursor(&mut self, index: usize, len: usize) {
+        // Retain cached neighbors across a storage window boundary.
+        let max = len.saturating_sub(3) as i32;
+        self.top = (index as i32 - 1).clamp(self.top.min(0), self.top.max(max));
     }
 
     pub(super) fn list_open(&self) -> bool {
@@ -690,7 +692,7 @@ impl Browser {
             && let Some(index) = active_index
         {
             music.index = index;
-            self.follow_cursor(index);
+            self.follow_cursor(index, music.directory.len());
         } else {
             self.pending = Some(LibraryCommand::Restore(queue.list, queue.index));
         }
@@ -846,7 +848,7 @@ impl Browser {
             }
             _ => (),
         }
-        self.follow_cursor(music.index);
+        self.follow_cursor(music.index, music.directory.len());
     }
 }
 

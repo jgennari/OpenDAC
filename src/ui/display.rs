@@ -4,6 +4,8 @@ use crate::signal::Signal;
 use crate::signal::{BENCH_DURATION_MS, bench_stage_label};
 
 mod font;
+mod study;
+use study::*;
 
 use font::{glyph, music_character};
 
@@ -767,7 +769,7 @@ impl Ui {
     pub fn hold_preview_step(&self) -> u8 {
         let step = self.wheel_preview;
         if self.asleep
-            || step > 4
+            || step > 10
             || self.page == Page::Home
                 && (self.music.standalone.is_none() || self.music_playing_index().is_none())
         {
@@ -802,9 +804,18 @@ impl Ui {
             b"BACK"
         };
         frame.bytes[..7 * STRIDE].fill(0);
-        frame.text(MARGIN, 0, label, 1, true);
-        for segment in 0..usize::from(step) {
-            frame.fill(80 + 12 * segment, 5, 11, 1, true);
+        let after = ink(frame, 2, 0, label, true, 1);
+        let start = 47.max(after + 2);
+        let pitch = (128 - start) / 10;
+        for i in 0..10 {
+            let filled = i + 1 < usize::from(step);
+            frame.fill(
+                start + i * pitch,
+                if filled { 0 } else { 2 },
+                pitch - 2,
+                if filled { 5 } else { 1 },
+                true,
+            );
         }
     }
 
@@ -905,15 +916,12 @@ impl Ui {
     }
 
     fn music_overflow_pixels(&self, name: &str) -> usize {
-        let x = if self.music_now_playing() && !self.asleep {
-            0
-        } else if self.music_list_visible() {
-            LIST_X
-        } else {
+        let list = self.music_list_visible();
+        if self.asleep || !(list || self.music_now_playing()) {
             return 0;
-        };
-        let folder = x != 0 && self.music_index() < self.music.directory.folders();
-        music_tail(list_label(name, folder), x)
+        }
+        let folder = list && self.music_index() < self.music.directory.folders();
+        music_tail(list_label(name, folder))
     }
 }
 
@@ -1017,24 +1025,19 @@ fn now_playing(
     secondary: &str,
     service: &mut dyn FnMut(),
 ) {
-    const PLAY: [u16; 7] = [0x20, 0x30, 0x3c, 0x3f, 0x3c, 0x30, 0x20];
-    const PAUSE: [u16; 7] = [0x33; 7];
+    let playing = ui.music.now == Some(Transport::Playing);
+    let paused = ui.music.now == Some(Transport::Paused);
+    if playing || paused {
+        symbol(frame, 2, 0, if paused { "pause" } else { "play" }, 1);
+    }
     music_marquee(
         frame,
-        0,
+        LIST_X,
         0,
         list_label(title, false),
         ui.music_scroll_step() as usize,
         service,
     );
-
-    if let Some(icon) = match ui.music.now {
-        Some(Transport::Playing) => Some(&PLAY),
-        Some(Transport::Paused) => Some(&PAUSE),
-        _ => None,
-    } {
-        frame.icon(119, 9, 6, icon);
-    }
     if ui.music.now == Some(Transport::Failed) {
         music_text(frame, MARGIN, 9, b"AUDIO ERROR", service);
         if browser.can_skip() {
@@ -1045,57 +1048,74 @@ fn now_playing(
     } else if ui.volume_ms != 0 {
         listening_volume(frame, ui, service);
     } else {
-        let mut x = MARGIN;
-        for (i, byte) in music_characters(visible_music_label(secondary)).enumerate() {
-            if x + advance(byte, 1) > 117 {
-                break;
-            }
-            x = frame.text(x, 9, &[byte], 1, true);
-            if i % 2 != 0 {
+        let meters = playing && browser.meters != [0, 0];
+        let mut by = [0; 64];
+        caption(
+            frame,
+            13,
+            10,
+            fold(visible_music_label(secondary), &mut by),
+            if meters { 73 } else { 113 },
+        );
+        service();
+        if meters {
+            for (j, v) in browser.meters.into_iter().enumerate() {
+                let y = 9 + j * 4;
+                let level = usize::from(v).div_ceil(5);
+                for i in 0..level {
+                    frame.fill(91 + i * 3, y, 2, 3, true)
+                }
+                if level < 12 {
+                    frame.fill(124, y + 1, 2, 1, true)
+                }
                 service();
             }
         }
     }
-
-    // Two independent strips, separated at the center, above the timeline.
-    if ui.music.now == Some(Transport::Playing) {
-        for (x, width) in [MARGIN, 66].into_iter().zip(browser.meters) {
-            frame.fill(x, 17, usize::from(width), 2, true);
-            service();
-        }
-    }
-
     let (elapsed, duration) = browser.progress.unwrap_or_default();
-    let filled = super::music::progress_pixels(elapsed, duration, RIGHT - MARGIN);
-    frame.fill(MARGIN, 21, RIGHT - MARGIN, 1, true);
-    service();
-    for y in [20, 22] {
-        frame.fill(MARGIN, y, filled, 1, true);
-        service();
+    if duration == 0 {
+        for x in (2..126).step_by(4) {
+            frame.set(x, 20, true)
+        }
+    } else {
+        let p = super::music::progress_pixels(elapsed, duration, 119);
+        frame.fill(2, 20, 124, 1, true);
+        frame.fill(2, 19, p, 3, true);
+        frame.fill(3 + p, 18, 3, 5, true);
+        frame.fill(4 + p, 17, 1, 7, true);
     }
-
+    service();
     music_clocks(frame, browser.progress, browser.format, service);
 }
 
 fn listening_volume(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
-    const START: usize = 14;
-    const BAR: usize = 70;
-    const SPEAKER: [u16; 7] = [8, 26, 41, 105, 41, 26, 8];
-    let volume = ui.music_volume();
+    let vol = ui.music_volume();
     let cap = ui.volume_limit();
-    let end = START + usize::from(cap) * BAR / 100;
-    frame.icon(MARGIN, 9, 7, &SPEAKER);
-    frame.fill(START, 12, BAR + 1, 1, true);
-    frame.fill(START, 10, usize::from(volume) * BAR / 100, 5, true);
-    frame.fill(end, 9, 1, 7, true);
+    symbol(frame, 2, 9, if vol == 0 { "mute" } else { "volume" }, 1);
+    frame.fill(14, 12, 68, 1, true);
+    frame.fill(14, 10, (68 * usize::from(vol) + 50) / 100, 5, true);
+    frame.fill(14 + 67 * usize::from(cap) / 100, 9, 1, 7, true);
     service();
-    let mut buffer = [0; 4];
-    let label: &[u8] = match volume {
-        0 => b"MUTE",
-        n if n == cap => b"MAX",
-        _ => volume_label(ui, &mut buffer),
+    let mut buf = [0; 4];
+    let label = if vol == 0 {
+        &b"MUTE"[..]
+    } else {
+        volume_label(ui, &mut buf)
     };
-    music_text(frame, 89, 9, label, service);
+    let x = 126 - measure(label, true);
+    if vol != 0 && vol == cap {
+        ink(frame, x - measure(b"MAX ", true) - 1, 10, b"MAX ", true, 1);
+    }
+    ink(frame, x, 10, label, true, 1);
+}
+
+fn fold<'a>(s: &str, b: &'a mut [u8]) -> &'a [u8] {
+    let mut n = 0;
+    for (dst, c) in b.iter_mut().zip(music_characters(s)) {
+        *dst = c;
+        n += 1;
+    }
+    &b[..n]
 }
 
 fn music_header(frame: &mut Framebuffer, service: &mut dyn FnMut()) {
@@ -1133,45 +1153,37 @@ fn music_rows(
     service: &mut dyn FnMut(),
 ) {
     let browser = ui.music.standalone.as_ref().unwrap();
-    let mut pager = [0; 21];
+    let mut pager = [b'0'; 21];
     let mut start = pager.len();
-    if context.position != 0 {
-        if context.total != 0 {
-            start -= decimal(context.total, &mut pager).len() + 1;
-            pager[start] = b'/';
-        }
-        start -= decimal(context.position, &mut pager[..start]).len();
+    if context.position != 0 && context.total != 0 {
+        start -= decimal(context.total, &mut pager).len().max(2) + 1;
+        pager[start] = b'/';
+        start -= decimal(context.position, &mut pager[..start]).len().max(2);
     }
-    let right = RIGHT - (pager.len() - start) * 5;
     let playing = matches!(ui.transport(), Some(Transport::Playing | Transport::Paused));
-    let paused = ui.transport() == Some(Transport::Paused);
-    let marker = if paused {
-        &[5, 5, 5]
+    let marker = if ui.transport() == Some(Transport::Paused) {
+        "pause"
     } else {
-        &[4, 6, 7, 6, 4][..]
+        "play"
     };
     let active = context.active.filter(|&i| i < 3);
-    let offscreen = playing && active.is_none();
-    browser_caption(
+    let mut parent = [0; 64];
+    heading(
         frame,
-        MARGIN,
-        right - if offscreen { 6 } else { 1 },
-        music_characters(context.parent),
-        service,
+        fold(context.parent, &mut parent),
+        if start == pager.len() {
+            b" "
+        } else {
+            &pager[start..]
+        },
+        if playing && active.is_none() {
+            marker
+        } else {
+            ""
+        },
+        None,
+        browser.progress,
     );
-    if offscreen {
-        frame.icon(right - 5, 0, 3, marker);
-    }
-    browser_caption(frame, right, WIDTH, pager[start..].iter().copied(), service);
-
-    let (elapsed, duration) = browser.progress.unwrap_or_default();
-    let playhead = super::music::progress_pixels(elapsed, duration, 128);
-    frame.bytes[5 * STRIDE..6 * STRIDE].fill(0x55);
-    let line = &mut frame.bytes[6 * STRIDE..7 * STRIDE];
-    for (i, byte) in line.iter_mut().enumerate() {
-        let bits = playhead.saturating_sub(i * 8).min(8);
-        *byte = (0xff00u16 >> bits) as u8;
-    }
     service();
 
     let selected = (ui.music_index() as i32 - ui.music_viewport_start()) as usize;
@@ -1181,17 +1193,17 @@ fn music_rows(
         let focused = row == selected;
         let text_y = y + usize::from(focused);
         if !name.is_empty() {
-            let icon: &[u16] = match kind {
-                MusicRow::Folder => &[0x38, 0x28, 0x7f, 0x41, 0x41, 0x41, 0x7f],
-                MusicRow::Artist => &[0x1c, 0x14, 0x1c, 0, 0x3e, 0x22, 0x3e],
-                MusicRow::Album => &[0x1c, 0x22, 0x49, 0x55, 0x49, 0x22, 0x1c],
-                MusicRow::Track => &[0x06, 0x06, 0x0a, 0x08, 0x38, 0x78, 0x30],
-            };
-            if playing && active == Some(row as u8) {
-                frame.icon(4, text_y + 1, 3, marker);
+            let icon = if playing && active == Some(row as u8) {
+                marker
             } else {
-                frame.icon(2, text_y, 7, icon);
-            }
+                match kind {
+                    MusicRow::Folder => "folder",
+                    MusicRow::Artist => "artist",
+                    MusicRow::Album => "disc",
+                    MusicRow::Track => "note",
+                }
+            };
+            symbol(frame, 2, text_y, icon, 1);
             service();
             music_marquee(
                 frame,
@@ -1202,9 +1214,13 @@ fn music_rows(
                 service,
             );
             if focused {
-                for line in frame.bytes[y * STRIDE..(y + 9) * STRIDE].chunks_mut(STRIDE) {
-                    for byte in line {
+                for j in y..y + 9 {
+                    for byte in &mut frame.bytes[j * STRIDE..(j + 1) * STRIDE] {
                         *byte = !*byte;
+                    }
+                    if j == y || j == y + 8 {
+                        frame.set(0, j, false);
+                        frame.set(127, j, false);
                     }
                     service();
                 }
@@ -1214,100 +1230,63 @@ fn music_rows(
     }
 }
 
-fn browser_caption(
-    frame: &mut Framebuffer,
-    mut x: usize,
-    right: usize,
-    text: impl Iterator<Item = u8>,
-    service: &mut dyn FnMut(),
-) {
-    for character in text {
-        let width = if matches!(character, b'M' | b'W' | b'V') {
-            5
-        } else {
-            4
-        };
-        if x + width > right {
-            break;
-        }
-        for (y, bits) in font::caption(character).iter().enumerate() {
-            for dx in 0..width {
-                frame.set(x + dx, y, bits & (1 << (width - 1 - dx)) != 0);
-            }
-        }
-        x += width + 1;
-        service();
-    }
-}
-
-#[inline(never)]
 fn music_marquee(
     frame: &mut Framebuffer,
-    mut x: usize,
+    x: usize,
     y: usize,
     label: &str,
     step: usize,
     service: &mut dyn FnMut(),
 ) {
-    let tail = music_tail(label, x);
-    if let Some(offset) = marquee_offset(step, tail) {
-        let left = x;
-        let mut cursor = x as isize - offset as isize;
-        for (i, byte) in music_characters(label).enumerate() {
-            if cursor >= WIDTH as isize {
+    let tail = music_tail(label);
+    let offset = marquee_offset(step, tail);
+    let mut chars = music_characters(label);
+    let mut suffix = [0; 15];
+    let mut start = suffix.len();
+    let mut limit = 127;
+    if tail != 0 && offset.is_none() {
+        let mut used = 0;
+        while let Some(c) = chars.next_back() {
+            let next = used + pitch(c, false);
+            if (next - 1) * 100 >= 114 * 37 {
                 break;
             }
-            let next = cursor + advance(byte, 1) as isize;
-            if next > left as isize && byte != b' ' {
-                if cursor >= left as isize && next <= WIDTH as isize + 1 {
-                    frame.text(cursor as usize, y, &[byte], 1, true);
-                } else {
-                    // Clip the two edge glyphs without touching the row icon.
-                    for (dx, &bits) in glyph(byte).iter().enumerate() {
-                        let column = (cursor + dx as isize) as usize;
-                        if (left..WIDTH).contains(&column) {
-                            for dy in 0..7 {
-                                frame.set(column, y + dy, bits & (1 << dy) != 0);
-                            }
-                        }
-                    }
-                }
-            }
-            cursor = next;
-            if i % 2 == 1 {
-                service();
-            }
+            start -= 1;
+            suffix[start] = c;
+            used = next;
         }
-        return;
+        limit = 128 - used - 6;
     }
-    let compact = tail != 0;
-    let mut chars = music_characters(label);
-    let mut suffix = [0; 7];
-    let mut head_end = WIDTH + 1;
-    if compact {
-        for slot in suffix.iter_mut().rev() {
-            *slot = chars.next_back().unwrap_or(b' ');
-            head_end -= advance(*slot, 1);
-        }
-        head_end -= 6;
-    }
-    let mut pair = false;
-    for byte in chars {
-        if compact && x + advance(byte, 1) > head_end {
-            for offset in [0, 2, 4] {
-                frame.set(x + offset, y + 6, true);
-            }
-            music_text(frame, x + 6, y, &suffix, service);
+    let mut cursor = x as isize - offset.unwrap_or(0) as isize;
+    let mut end = x;
+    for (i, c) in chars.enumerate() {
+        if cursor >= 127 {
             break;
         }
-        if x + advance(byte, 1) > WIDTH + 1 {
+        let next = cursor + pitch(c, false) as isize;
+        if start < suffix.len() && next > limit as isize {
             break;
         }
-        x = frame.text(x, y, &[byte], 1, true);
-        if pair {
+        if next > x as isize {
+            pan(frame, cursor, y, c);
+        }
+        if c != b' ' {
+            end = next as usize
+        }
+        cursor = next;
+        if i % 2 == 1 {
             service();
         }
-        pair = !pair;
+    }
+    if start < suffix.len() {
+        while suffix.get(start) == Some(&b' ') {
+            start += 1
+        }
+        end = ink(frame, end, y, &[0x80], false, 1);
+        for chunk in suffix[start..].chunks(2) {
+            end = ink(frame, end, y, chunk, false, 1);
+            service();
+        }
     }
 }
 
@@ -1317,9 +1296,11 @@ fn marquee_offset(step: usize, tail: usize) -> Option<usize> {
     (tail != 0 && pixel < tail + 24).then_some(pixel.min(tail))
 }
 
-fn music_tail(label: &str, x: usize) -> usize {
-    let width: usize = music_characters(label).map(|c| advance(c, 1)).sum();
-    width.saturating_sub(WIDTH + 1 - x)
+fn music_tail(label: &str) -> usize {
+    music_characters(label)
+        .map(|c| pitch(c, false))
+        .sum::<usize>()
+        .saturating_sub(115)
 }
 
 #[inline(never)]
@@ -1337,24 +1318,27 @@ fn music_clocks(
         Some((_, ms)) if ms != 0 => music_time(ms, &mut right),
         _ => b"--:--",
     };
-    let total_x = RIGHT + 1 - 6 * total.len();
-    let start = MARGIN + 6 * elapsed.len() + 1;
-    let space = total_x - start - 1;
-    let format: &[u8] = match format {
-        Some(MusicFormat::Flac16) if space >= 42 => b"FLAC 16",
-        Some(MusicFormat::Flac24) if space >= 42 => b"FLAC 24",
-        Some(MusicFormat::Flac16 | MusicFormat::Flac24) => b"FLAC",
-        Some(MusicFormat::Mp3) => b"MP3",
-        Some(MusicFormat::WavPcm16Stereo48k) if space >= 36 => b"WAV 16",
-        Some(MusicFormat::WavPcm16Stereo48k) => b"WAV",
-        None => b"",
+    let space = 115usize.saturating_sub(2 * measure(elapsed, false).max(measure(total, false)));
+    let (long, short): (&[u8], &[u8]) = match format {
+        Some(MusicFormat::Flac16) => (b"FLAC 16", b"FLAC"),
+        Some(MusicFormat::Flac24) => (b"FLAC 24", b"FLAC"),
+        Some(MusicFormat::Mp3) => (b"MP3", b"MP3"),
+        Some(MusicFormat::WavPcm16Stereo48k) => (b"WAV 16", b"WAV"),
+        None => (b"", b""),
     };
-    let format_x = (WIDTH / 2 - 3 * format.len())
-        .max(start)
-        .min(total_x - 1 - 6 * format.len());
-    music_text(frame, MARGIN, FOOTER_Y, elapsed, service);
-    music_text(frame, format_x, FOOTER_Y, format, service);
-    music_text(frame, total_x, FOOTER_Y, total, service);
+    ink(frame, 2, 25, elapsed, false, 1);
+    service();
+    ink(frame, 126 - measure(total, false), 25, total, false, 1);
+    service();
+    let fmt = if measure(long, true) <= space {
+        long
+    } else {
+        short
+    };
+    if measure(fmt, true) <= space {
+        ink(frame, (128 - measure(fmt, true)) / 2, 26, fmt, true, 1);
+    }
+    service();
 }
 
 // Use cumulative minutes so the two clocks keep their alignment on long tracks.
@@ -1725,3 +1709,8 @@ fn standalone_track_labels_preserve_dots_in_metadata_titles() {
     assert_eq!(list_label("Mr. Blue Sky.WaV", true), "Mr. Blue Sky.WaV");
     assert_eq!(list_label(".flac", false), ".flac");
 }
+
+#[cfg(test)]
+mod parity;
+#[cfg(test)]
+pub(super) use study::{ink as study_ink, measure as study_width, symbol as study_symbol};

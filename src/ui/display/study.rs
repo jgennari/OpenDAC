@@ -1,0 +1,345 @@
+// Bitmap rows from the OpenDAC Nano study. See docs/development/052-review.md.
+use super::Framebuffer;
+const BODY: [[u8; 8]; 62] = [
+    [3, 0, 0, 0, 0, 0, 0, 0],        //
+    [2, 1, 1, 1, 1, 1, 0, 1],        // !
+    [5, 10, 10, 0, 0, 0, 0, 0],      // "
+    [5, 10, 10, 31, 10, 10, 31, 10], // #
+    [5, 31, 17, 17, 17, 17, 17, 31], // $
+    [5, 24, 25, 2, 4, 8, 19, 3],     // %
+    [5, 12, 18, 8, 13, 20, 18, 13],  // &
+    [2, 1, 1, 0, 0, 0, 0, 0],        // '
+    [5, 2, 4, 8, 8, 8, 4, 2],        // (
+    [5, 8, 4, 2, 2, 2, 4, 8],        // )
+    [5, 31, 17, 17, 17, 17, 17, 31], // *
+    [5, 0, 0, 4, 31, 4, 0, 0],       // +
+    [2, 0, 0, 0, 0, 0, 1, 1],        // ,
+    [5, 0, 0, 0, 31, 0, 0, 0],       // -
+    [2, 0, 0, 0, 0, 0, 1, 1],        // .
+    [5, 1, 1, 2, 4, 4, 8, 16],       // /
+    [5, 14, 17, 19, 21, 25, 17, 14], // 0
+    [5, 4, 12, 4, 4, 4, 4, 14],      // 1
+    [5, 14, 17, 1, 2, 4, 8, 31],     // 2
+    [5, 30, 1, 1, 14, 1, 1, 30],     // 3
+    [5, 2, 6, 10, 18, 31, 2, 2],     // 4
+    [5, 31, 16, 16, 30, 1, 1, 30],   // 5
+    [5, 14, 16, 16, 30, 17, 17, 14], // 6
+    [5, 31, 1, 2, 2, 4, 8, 8],       // 7
+    [5, 14, 17, 17, 14, 17, 17, 14], // 8
+    [5, 14, 17, 17, 15, 1, 1, 14],   // 9
+    [2, 0, 1, 1, 0, 0, 1, 0],        // :
+    [5, 31, 17, 17, 17, 17, 17, 31], // ;
+    [5, 31, 17, 17, 17, 17, 17, 31], // <
+    [5, 31, 17, 17, 17, 17, 17, 31], // =
+    [5, 31, 17, 17, 17, 17, 17, 31], // >
+    [5, 14, 17, 1, 2, 4, 0, 4],      // ?
+    [5, 31, 17, 17, 17, 17, 17, 31], // @
+    [5, 14, 17, 17, 17, 31, 17, 17], // A
+    [5, 30, 17, 17, 30, 17, 17, 30], // B
+    [5, 15, 16, 16, 16, 16, 16, 15], // C
+    [5, 30, 17, 17, 17, 17, 17, 30], // D
+    [5, 31, 16, 16, 30, 16, 16, 31], // E
+    [5, 31, 16, 16, 30, 16, 16, 16], // F
+    [5, 15, 16, 16, 23, 17, 17, 15], // G
+    [5, 17, 17, 17, 31, 17, 17, 17], // H
+    [5, 14, 4, 4, 4, 4, 4, 14],      // I
+    [5, 7, 1, 1, 1, 1, 17, 14],      // J
+    [5, 17, 18, 20, 24, 20, 18, 17], // K
+    [5, 16, 16, 16, 16, 16, 16, 31], // L
+    [5, 17, 27, 21, 21, 17, 17, 17], // M
+    [5, 17, 17, 25, 21, 19, 17, 17], // N
+    [5, 14, 17, 17, 17, 17, 17, 14], // O
+    [5, 30, 17, 17, 30, 16, 16, 16], // P
+    [5, 14, 17, 17, 17, 21, 18, 15], // Q
+    [5, 30, 17, 17, 30, 20, 18, 17], // R
+    [5, 15, 16, 16, 14, 1, 1, 30],   // S
+    [5, 31, 4, 4, 4, 4, 4, 4],       // T
+    [5, 17, 17, 17, 17, 17, 17, 14], // U
+    [5, 17, 17, 17, 17, 17, 10, 4],  // V
+    [5, 17, 17, 17, 21, 21, 21, 10], // W
+    [5, 17, 17, 10, 4, 10, 17, 17],  // X
+    [5, 17, 17, 10, 4, 4, 4, 4],     // Y
+    [5, 31, 1, 2, 4, 8, 16, 31],     // Z
+    [5, 0, 0, 0, 0, 0, 0, 21],       // …
+    [5, 0, 0, 0, 12, 0, 0, 0],       // •
+    [5, 31, 17, 17, 17, 17, 17, 31], // □
+];
+const SMALL: [[u8; 6]; 62] = [
+    [3, 0, 0, 0, 0, 0],      //
+    [2, 2, 2, 2, 0, 2],      // !
+    [4, 10, 10, 0, 0, 0],    // "
+    [4, 10, 15, 10, 15, 10], // #
+    [4, 15, 9, 9, 9, 15],    // $
+    [4, 9, 2, 4, 8, 9],      // %
+    [4, 6, 8, 13, 10, 5],    // &
+    [2, 2, 2, 0, 0, 0],      // '
+    [3, 2, 4, 4, 4, 2],      // (
+    [3, 2, 1, 1, 1, 2],      // )
+    [4, 15, 9, 9, 9, 15],    // *
+    [4, 0, 4, 14, 4, 0],     // +
+    [2, 0, 0, 0, 1, 2],      // ,
+    [4, 0, 0, 14, 0, 0],     // -
+    [2, 0, 0, 0, 0, 2],      // .
+    [4, 1, 2, 2, 4, 8],      // /
+    [4, 6, 9, 9, 9, 6],      // 0
+    [3, 2, 6, 2, 2, 7],      // 1
+    [4, 14, 1, 6, 8, 15],    // 2
+    [4, 14, 1, 6, 1, 14],    // 3
+    [4, 9, 9, 15, 1, 1],     // 4
+    [4, 15, 8, 14, 1, 14],   // 5
+    [4, 6, 8, 14, 9, 6],     // 6
+    [4, 15, 1, 2, 2, 4],     // 7
+    [4, 6, 9, 6, 9, 6],      // 8
+    [4, 6, 9, 7, 1, 6],      // 9
+    [2, 0, 2, 0, 2, 0],      // :
+    [4, 15, 9, 9, 9, 15],    // ;
+    [4, 15, 9, 9, 9, 15],    // <
+    [4, 15, 9, 9, 9, 15],    // =
+    [4, 15, 9, 9, 9, 15],    // >
+    [4, 14, 1, 2, 0, 2],     // ?
+    [4, 15, 9, 9, 9, 15],    // @
+    [4, 6, 9, 9, 15, 9],     // A
+    [4, 14, 9, 14, 9, 14],   // B
+    [4, 7, 8, 8, 8, 7],      // C
+    [4, 14, 9, 9, 9, 14],    // D
+    [4, 15, 8, 14, 8, 15],   // E
+    [4, 15, 8, 14, 8, 8],    // F
+    [4, 7, 8, 11, 9, 7],     // G
+    [4, 9, 9, 15, 9, 9],     // H
+    [3, 7, 2, 2, 2, 7],      // I
+    [4, 3, 1, 1, 9, 6],      // J
+    [4, 9, 10, 12, 10, 9],   // K
+    [4, 8, 8, 8, 8, 15],     // L
+    [5, 17, 27, 21, 17, 17], // M
+    [4, 9, 13, 11, 9, 9],    // N
+    [4, 6, 9, 9, 9, 6],      // O
+    [4, 14, 9, 14, 8, 8],    // P
+    [4, 6, 9, 9, 11, 7],     // Q
+    [4, 14, 9, 14, 10, 9],   // R
+    [4, 7, 8, 6, 1, 14],     // S
+    [3, 7, 2, 2, 2, 2],      // T
+    [4, 9, 9, 9, 9, 6],      // U
+    [5, 17, 17, 17, 10, 4],  // V
+    [5, 17, 17, 21, 21, 10], // W
+    [4, 9, 9, 6, 9, 9],      // X
+    [3, 5, 5, 2, 2, 2],      // Y
+    [4, 15, 1, 2, 4, 15],    // Z
+    [5, 0, 0, 0, 0, 21],     // …
+    [4, 0, 0, 4, 0, 0],      // •
+    [4, 15, 9, 9, 9, 15],    // □
+];
+pub(in crate::ui) fn symbol(f: &mut Framebuffer, x: usize, y: usize, name: &str, z: usize) {
+    let (w, rows): (usize, &[u32]) = match name {
+        "note" => (7, &[14, 11, 8, 8, 56, 120, 48]),
+        "folder" => (7, &[0, 48, 72, 127, 65, 65, 127]),
+        "disc" => (7, &[28, 34, 65, 73, 65, 34, 28]),
+        "artist" => (7, &[28, 34, 34, 28, 0, 62, 65]),
+        "play" => (7, &[32, 48, 60, 63, 60, 48, 32]),
+        "pause" => (7, &[54, 54, 54, 54, 54, 54, 54]),
+        "stop" => (7, &[0, 62, 62, 62, 62, 62, 0]),
+        "volume" => (7, &[8, 25, 58, 122, 58, 25, 8]),
+        "mute" => (7, &[8, 24, 61, 122, 61, 24, 8]),
+        "back" => (7, &[0, 16, 32, 126, 33, 17, 6]),
+        "open" => (5, &[24, 12, 6, 3, 6, 12, 24]),
+        "sd" => (7, &[30, 42, 90, 66, 66, 66, 126]),
+        "warning" => (7, &[8, 20, 20, 42, 34, 73, 127]),
+        "wave" => (7, &[0, 32, 80, 73, 5, 2, 0]),
+        "usb" => (7, &[8, 28, 9, 75, 42, 8, 28]),
+        "sliders" => (7, &[32, 127, 32, 0, 4, 127, 4]),
+        "check" => (7, &[0, 1, 2, 4, 72, 48, 0]),
+        "discLarge" => (
+            17,
+            &[
+                1984, 6192, 8200, 19460, 36866, 73729, 66433, 66625, 66881, 66625, 66433, 65545,
+                32786, 16484, 8200, 6192, 1984,
+            ],
+        ),
+        _ => return,
+    };
+    for (j, &row) in rows.iter().enumerate() {
+        for i in 0..w {
+            if row & (1 << (w - i - 1)) != 0 {
+                f.fill(x + i * z, y + j * z, z, z, true)
+            }
+        }
+    }
+}
+const ELLIPSIS: u8 = 0x80;
+fn letter(c: u8, small: bool) -> &'static [u8] {
+    let i = match c.to_ascii_uppercase() {
+        b' '..=b'Z' => usize::from(c.to_ascii_uppercase() - 32),
+        b'_' => 0,
+        ELLIPSIS => 59,
+        0x81 => 60,
+        _ => 61,
+    };
+    if small { &SMALL[i] } else { &BODY[i] }
+}
+pub(super) fn pitch(c: u8, small: bool) -> usize {
+    usize::from(letter(c, small)[0]) + 1
+}
+pub(in crate::ui) fn measure(text: &[u8], small: bool) -> usize {
+    text.iter()
+        .map(|&c| pitch(c, small))
+        .sum::<usize>()
+        .saturating_sub(1)
+}
+pub(in crate::ui) fn ink(
+    f: &mut Framebuffer,
+    mut x: usize,
+    y: usize,
+    text: &[u8],
+    small: bool,
+    z: usize,
+) -> usize {
+    for &c in text {
+        let l = letter(c, small);
+        let w = l[0] as usize;
+        for (j, &bits) in l[1..].iter().enumerate() {
+            for i in 0..w {
+                if bits & (1 << (w - i - 1)) != 0 {
+                    f.fill(x + i * z, y + j * z, z, z, true)
+                }
+            }
+        }
+        x += (w + 1) * z;
+    }
+    x
+}
+pub(super) fn pan(f: &mut Framebuffer, x: isize, y: usize, c: u8) {
+    let l = letter(c, false);
+    for i in 0..l[0] {
+        let col = (x + i as isize) as usize;
+        if (13..127).contains(&col) {
+            for (j, bits) in l[1..].iter().enumerate() {
+                if bits & (1 << (l[0] - i - 1)) != 0 {
+                    f.set(col, y + j, true)
+                }
+            }
+        }
+    }
+}
+// Retain the version suffix in the first frame, before the marquee starts.
+pub(super) fn compact(
+    f: &mut Framebuffer,
+    mut x: usize,
+    y: usize,
+    t: &[u8],
+    w: usize,
+    small: bool,
+) -> usize {
+    if measure(t, small) <= w {
+        return ink(f, x, y, t, small, 1);
+    }
+    if w < 5 {
+        return x;
+    }
+    let mut end = t.len();
+    let mut used = 0;
+    while end > 0 {
+        let next = used + pitch(t[end - 1], small);
+        if (next - 1) * 100 >= w * 37 {
+            break;
+        }
+        used = next;
+        end -= 1;
+    }
+    used += pitch(ELLIPSIS, small);
+    let mut n = 0;
+    while n < end && used + pitch(t[n], small) <= w + 1 {
+        used += pitch(t[n], small);
+        n += 1
+    }
+    while n > 0 && t[n - 1] == b' ' {
+        n -= 1
+    }
+    while end < t.len() && t[end] == b' ' {
+        end += 1
+    }
+    x = ink(f, x, y, &t[..n], small, 1);
+    x = ink(f, x, y, &[ELLIPSIS], small, 1);
+    ink(f, x, y, &t[end..], small, 1)
+}
+pub(super) fn caption(f: &mut Framebuffer, x: usize, y: usize, t: &[u8], w: usize) {
+    compact(f, x, y, t, w, true);
+}
+pub(super) fn heading(
+    f: &mut Framebuffer,
+    title: &[u8],
+    side: &[u8],
+    kind: &str,
+    dots: Option<(usize, usize)>,
+    progress: Option<(u32, u32)>,
+) {
+    let mut x = 2;
+    if !kind.is_empty() {
+        symbol(f, 2, 0, kind, 1);
+        x = 13;
+    }
+    let mut end = 126usize;
+    if let Some((idx, n)) = dots {
+        end -= n * 6 - 1;
+        for i in 0..n {
+            let p = end + 6 * i;
+            if idx == i {
+                f.fill(p, 0, 5, 5, true)
+            } else {
+                f.fill(p + 1, 2, 3, 1, true)
+            }
+        }
+    } else {
+        end = end.saturating_sub(measure(side, true));
+        ink(f, end, 0, side, true, 1);
+    }
+    let after = compact(f, x, 0, title, end.saturating_sub(x + 12), true);
+    if end > after + 10 {
+        let left = after + 3;
+        let w = end - after - 7;
+        f.fill(left, 2, w, 1, true);
+        if w >= 12
+            && let Some((elapsed, total)) = progress
+            && total != 0
+        {
+            let p = super::super::music::progress_pixels(elapsed, total, w - 3);
+            f.fill(left, 1, p, 3, true);
+            f.fill(left + p + 1, 0, 1, 5, true);
+            f.fill(left + p, 1, 3, 3, true);
+        }
+    }
+}
+pub(super) fn card(
+    f: &mut Framebuffer,
+    area: &[u8],
+    dots: (usize, usize),
+    title: &[u8],
+    sub: &[u8],
+    icon: &str,
+    progress: Option<(u32, u32)>,
+) {
+    heading(f, area, b"", "", Some(dots), progress);
+    if icon == "disc" {
+        symbol(f, 1, 10, "discLarge", 1)
+    } else {
+        symbol(f, 3, 12, icon, 2)
+    }
+    if measure(title, true) * 2 <= 94 {
+        ink(f, 24, 9, title, true, 2);
+    } else {
+        ink(f, 24, 11, title, false, 1);
+    }
+    caption(f, 24, 24, sub, 91);
+    symbol(f, 121, 16, "open", 1);
+}
+pub(super) fn notice(
+    f: &mut Framebuffer,
+    title: &[u8],
+    main: &[u8],
+    action: &[u8],
+    icon: &str,
+    badge: &[u8],
+) {
+    heading(f, title, badge, "", None, None);
+    symbol(f, 2, 12, icon, 2);
+    compact(f, 22, 10, main, 105, false);
+    caption(f, 22, 24, action, 105);
+}
