@@ -25,9 +25,9 @@ fn player_image() -> Vec<u8> {
 #[ignore = "requires scripts/player.sh virtual build and a release build for speed"]
 fn linked_player() {
     let mut nano = Nano::load(&player_image()).unwrap();
-    // Independent reference from the linked Cortex-M3 USB control replay.
+    // v0.5.1 Home OLED with the right-aligned four-position pager.
     let home = advance(&mut nano, 24);
-    assert_eq!(home, 0x584c2f94);
+    assert_eq!(home, 0x0b56_9d14);
     nano.input(Event::Rotate(1));
     let tools = advance(&mut nano, 5);
     assert_ne!(home, tools);

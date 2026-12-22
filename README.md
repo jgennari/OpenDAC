@@ -57,7 +57,7 @@ With the v0.3.2 player, tones, notes, waveforms and stereo checks continue until
 - **Generate a signal.** Choose sine, square, triangle or saw. Compare white, pink and brown noise. Sweep from 20 Hz to 20 kHz in ten seconds, linearly or logarithmically.
 - **Run Bench Test.** Open **Tools → Bench Test** and press **Space**. The sequence runs for 30 seconds. Press **Esc** to stop early.
 - **Check your speakers.** Send a tone to one side at a time, then compare both channels in phase with the right channel inverted.
-- **Play an album.** Load a folder of WAV, FLAC or MP3 files. Open **Folders** to browse by filename or **Albums** to browse by tags where available. Click a track to play. In Now Playing, turn the wheel for volume, click to browse, or press **Space** to pause or resume. With v0.2.4 player firmware, long titles scroll and the screen shows the detected audio format. [Now Playing](docs/development/music.md#now-playing) · [Library navigation](docs/development/music.md#library-navigation)
+- **Play an album.** Load a folder of WAV, FLAC or MP3 files. Open **Folders** to browse by filename or **Albums** to browse by tags where available. Click a track to play. In Now Playing, turn the wheel for volume, click to browse, or press **Space** to pause or resume. In v0.5.1, the bright row follows the wheel and the playback icon follows the song. Press **Space** while browsing to return without restarting. If the display is asleep, **Space** wakes and pauses running audio. Other inputs only wake it. [Now Playing](docs/development/music.md#now-playing) · [Library navigation](docs/development/music.md#library-navigation)
 - **Find tracks with the same title.** The Virtual Nano **Files**, **Albums** and **Artists** track lists prefix duplicate titles with a short filename or folder hint when both tracks are in the loaded catalog window. [Duplicate titles](docs/development/music.md#duplicate-titles)
 - **Make it yours.** Press **R** to rotate the case. Open **Settings** to change the screen timeout, auto advance or player volume limit.
 
@@ -148,7 +148,7 @@ The distribution build reports free space before the proof page and peak Core A 
 
 Build the unified player from source with `./scripts/player.sh build` and open the ELF printed by `./scripts/player.sh path`. Try Live Signal Tools from **Tools**, or mount tracks with a shared title and open **Player → Files** to see their hints. Run `./scripts/build-dist.sh --verify` for linked firmware tests and packaged browser checks. [Live Tools verification](docs/verification/live-tools.md) · [Duplicate-title tests](docs/development/music.md#duplicate-title-verification)
 
-Music labels on the OLED draw `&` and `?`, skip characters outside the font, and show `UNTITLED` when a nonempty label has no visible glyphs. Run `cargo test -p opendac ui::` for the renderer tests or `./scripts/player.sh build` to try the labels in the emulator.
+Music labels on the OLED draw `&` and `?`, fold common Latin accents, show a box for missing glyphs, and show `UNTITLED` when a nonempty label has no visible glyphs. Run `cargo test -p opendac ui::` for the renderer tests or `./scripts/player.sh build` to try the labels in the emulator.
 
 The [shared core](src) draws a frame in 512 bytes and generates 48 kHz PCM without a heap. The [emulator](sim) supplies the case, virtual SD and PCM output for desktop and web. It shares a [Thumb interpreter](thumb) with the [offline Loader check](docs/cleanup-loader.md). The [board code](board/README.md) supplies startup, input sampling and the OLED bus.
 

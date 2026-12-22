@@ -75,7 +75,7 @@ fn list_frame(parent: &str, index: usize, rows: [&str; 3], kinds: [MusicRow; 3])
 
 // Browser progress moves during playback. The header, markers, and rows must match.
 fn active_browser(nano: &Nano, expected: &Framebuffer) -> bool {
-    matches_screen(nano, expected, (0..5).chain(6..32), 128)
+    matches_screen(nano, expected, (0..6).chain(7..32), 128)
 }
 
 fn wave() -> Vec<u8> {
@@ -255,12 +255,7 @@ fn await_screen(nano: &mut Nano, expected: &Framebuffer, phase: &str) {
 
 fn open_album(nano: &mut Nano, refs: &Screens) {
     settle(nano, Event::Select, "open Player");
-    // The mounted image can finish probing the card before Player opens.
-    // Both references require the entire Folders screen to match.
-    assert!(
-        exact(nano, &refs.missing) || exact(nano, &refs.mounted),
-        "Player did not show Folders before opening the folder list"
-    );
+    await_screen(nano, &refs.mounted, "mounted Folders card");
     settle(nano, Event::Select, "open Folders");
     assert!(exact(nano, &refs.album), "SD root did not list ALBUM");
     settle(nano, Event::Select, "open ALBUM");
@@ -528,8 +523,6 @@ fn eject_during_play_and_reinsert() {
     if exact(&nano, &refs.missing) {
         settle(&mut nano, Event::Select, "retry after reinsertion");
     }
-    await_screen(&mut nano, &refs.mounted, "reinserted card available");
-    settle(&mut nano, Event::Select, "Folders after reinsertion");
     await_screen(&mut nano, &refs.album, "reinserted root lists ALBUM");
     settle(&mut nano, Event::Select, "open reinserted ALBUM");
     await_screen(&mut nano, &refs.tracks[0], "reload full ALBUM page");
@@ -1255,7 +1248,7 @@ fn now_playing_scrolls_long_title_and_shows_temporary_volume() {
         label(&nano, &expected)
     }));
 
-    ui.tick(1024);
+    ui.tick(1100);
     ui.render_music_serviced(&mut expected, title, || {});
     // Allow for startup and a full paced refresh before sampling the scrolled title.
     let scrolled = (0..62).any(|_| {
@@ -1276,7 +1269,7 @@ fn now_playing_scrolls_long_title_and_shows_temporary_volume() {
         label(&nano, &expected) && matches_region(&nano, &expected, 25..32, 40..88)
     }));
 
-    let details = expected;
+    let details = expected.clone();
     ui.input(Event::Rotate(1));
     ui.render_music_serviced(&mut expected, "B SHORT", || {});
     assert_ne!(
@@ -1285,7 +1278,7 @@ fn now_playing_scrolls_long_title_and_shows_temporary_volume() {
     );
     nano.input(Event::Rotate(1));
     assert!(
-        (0..20).any(|_| {
+        (0..36).any(|_| {
             step(&mut nano, "show listening volume");
             matches_screen(&nano, &expected, 0..16, 128)
                 && matches_region(&nano, &expected, 25..32, 40..88)

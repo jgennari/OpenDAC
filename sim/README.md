@@ -121,7 +121,7 @@ cargo run --locked -p opendac-sim -- --device-loader
 
 ## Music
 
-Drop an audio folder on the desktop window, or add files under **Virtual SD card** below the browser emulator. Mounting media reboots the firmware. Browse **Player → Folders → SD Card**. See [virtual SD support](../docs/development/music.md#scanning-and-formats).
+Drop an audio folder on the desktop window, or add files under **Virtual SD card** below the browser emulator. Mounting media reboots the firmware. Browse **Player → Folders**. See [virtual SD support](../docs/development/music.md#scanning-and-formats).
 
 Starting with v0.2.1 player firmware, tap Previous or Next once per entry in Music lists, including across folder pages. On Now Playing, those buttons skip tracks.
 
@@ -149,7 +149,7 @@ On Home and in Tools, the wheel and rocker move through the list. The tall dot m
 
 Settings last for the current session. Turn to choose a setting, click to open it, then turn to choose a value and click to confirm. Hold the wheel or press **Esc** to cancel a change and return to the settings list.
 
-- **Screen Timeout** offers Always On (default), 15, 30 or 60 seconds. The first input after blanking wakes the display.
+- **Screen Timeout** offers Always On (default), 15, 30 or 60 seconds. Play wakes and pauses running audio. When paused or silent, the first input only wakes the display.
 - **Auto Advance** is On by default. Turn it Off to stop at the end of the current track. Previous and Next still work.
 - **Volume Limit** caps the player’s digital gain at 25%, 50%, 75% or 100% (default). Playback starts at 15% gain. Lowering the limit also lowers any current gain above the cap.
 

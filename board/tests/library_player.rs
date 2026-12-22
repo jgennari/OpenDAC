@@ -927,7 +927,7 @@ mod large_card {
             let mut volume = Fat32::mount(&mut disk).unwrap();
             let (mut player, mut ui) = open(1);
             settle(&mut player, &mut ui, &mut volume, &reads);
-            let boundary = player.progress().tracks as usize;
+            let boundary = player.progress().tracks;
             assert!(boundary < count);
             player.input(&mut ui, Event::Rotate(boundary as i32 - 1));
             player.input(&mut ui, Event::Next);
@@ -1100,6 +1100,7 @@ mod large_card {
         // SAFETY: same all-zero initialization as menu/media.rs.
         let mut q: menu_queue::Queue = unsafe { core::mem::zeroed() };
         q.capture(&mut p);
+        assert_eq!(q.secondary(&p, 3), "Solo");
         p.request.take();
         p.input(&mut ui, Event::Select);
         let mut calls = 0;
@@ -1134,6 +1135,7 @@ mod large_card {
                 break;
             }
         }
+        assert_eq!(q.secondary(&p, 3), "Solo");
         assert!(calls > pinned + 100);
         assert_eq!(p.title(&ui), "T0099");
         for i in 0..32 {

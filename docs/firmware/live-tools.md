@@ -14,6 +14,6 @@ On the IRQ Nano player, highlight a tool in **Tools** and press **Play** to star
 
 Press **Play** to pause or resume. You can change settings while playing or paused. Press **Previous** or **Next** to change the shared music volume by one percentage point within **Settings → Volume Limit**. The OLED briefly shows the new percentage. Hold the wheel for **Back** to stop output and leave the edited settings in place.
 
-The screen timeout applies during playback and pause. Playback continues when the screen blanks. The first input wakes the screen. Bench Test keeps the screen awake while playing and shows the active stage, elapsed time, and progress. A finished test shows **Complete**. Press Play to start a new run.
+The screen timeout applies during playback and pause. Playback continues when the screen blanks. Play wakes and pauses a running tool. Other waking inputs leave settings and transport unchanged. Bench Test keeps the screen awake while playing and shows the active stage, elapsed time, and progress. A finished test shows **Complete**. Press Play to start a new run.
 
 See [Echo Nano controls](controls.md#echolab-behavior) for button timing. The host UI tests cover focused editing, pause, volume feedback, wake, and bench progress. Run them with `cargo test --offline --locked -p opendac --lib ui::tests`.

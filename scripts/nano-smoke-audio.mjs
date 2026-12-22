@@ -352,7 +352,7 @@ export async function verifyAudio(page, fixtures, { home, waitFor, stableOled, r
     const restart = page.locator('#firmware-restart');
     const failures = [];
     const volumePixels = (frame) => frame && Array.from({ length: 7 }, (_, row) => {
-        const start = (row + 8) * 128 + 89;
+        const start = (row + 9) * 128 + 89;
         return frame.slice(start, start + 27);
     }).join('');
 
@@ -360,7 +360,7 @@ export async function verifyAudio(page, fixtures, { home, waitFor, stableOled, r
         await stableOled('Home after virtual SD boot', (frame) => frame === home);
         await canvas.focus();
         let last = home;
-        for (const label of ['Player', 'Folders', 'SD track list']) {
+        for (const label of ['Player', 'SD track list']) {
             await select();
             const prior = last;
             last = await stableOled(label, (frame) => frame !== prior);
@@ -473,6 +473,24 @@ export async function verifyAudio(page, fixtures, { home, waitFor, stableOled, r
                     await restart.click();
                     await openTrack(await snapshot(page));
                     const restarted = await startTrack(page, waitFor);
+                    // Pause, browse, then return to the queue without restarting audio.
+                    const title = (frame) => frame?.slice(0, 7 * 128);
+                    const playing = await stableOled('Now Playing after restart',
+                        (frame) => title(frame) !== title(listing), { interval: 12 });
+                    await page.keyboard.press('Space');
+                    const pause = (await snapshot(page)).inputs.Space;
+                    const pauseMs = await quietAfter(page, waitFor, pause, 'Pause before browsing');
+                    assert.ok(pauseMs <= controlLimitMs, 'Pause did not mute promptly');
+                    const paused = await stableOled('Paused track',
+                        (frame) => title(frame) === title(playing) && frame !== playing);
+                    await select();
+                    await stableOled('Browse while paused',
+                        (frame) => title(frame) !== title(paused) && frame !== listing);
+                    await page.keyboard.press('Space');
+                    const back = (await snapshot(page)).inputs.Space;
+                    await stableOled('Return to the same paused position', (frame) => frame === paused);
+                    assert.equal(await quietAfter(page, waitFor, back, 'Return while paused'), 0);
+                    await startTrack(page, waitFor);
                     await page.keyboard.press('Escape');
                     await stableOled('Stop after firmware restart', (frame) => frame === listing);
                     const restartMuteMs = await quietAfter(page, waitFor, (await snapshot(page)).inputs.Escape, 'Stop after restart');
