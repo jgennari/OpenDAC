@@ -1259,12 +1259,13 @@ impl Folders {
         if self.page.path.depth > 0
             && self.page.path.place.page == 0
             && self.page.folders == 0
+            && self.page.len != 0
             && self
                 .page
                 .entries
                 .iter()
                 .flatten()
-                .any(|e| flac_entry(*e) || mp3_entry(*e))
+                .all(|e| flac_entry(*e) || mp3_entry(*e))
             && self.restore_first == 0
             && !self.page.depth_limit
         {

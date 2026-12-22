@@ -1237,6 +1237,9 @@ fn flac_navigation_latency() {
             "--stdout",
             "--no-padding",
             "--no-seektable",
+            "--tag=ALBUM=North",
+            "--tag=TRACKNUMBER=4",
+            "--tag=TITLE=Test",
             "-",
         ])
         .stdin(Stdio::piped())
@@ -1271,10 +1274,17 @@ fn flac_navigation_latency() {
     for phase in ["Player", "Folders", "ALBUM01"] {
         settle(&mut nano, Select, phase);
     }
-    let tracks = ["TEST", "", ""];
+    let albums = ["North", "", ""];
     await_screen(
         &mut nano,
-        &list_frame("ALBUM01", 0, tracks, [MusicRow::Track; 3]),
+        &list_frame("Albums", 0, albums, [MusicRow::Album; 3]),
+        "folder album row",
+    );
+    settle(&mut nano, Select, "open tagged album");
+    let tracks = ["04 Test", "", ""];
+    await_screen(
+        &mut nano,
+        &list_frame("North", 0, tracks, [MusicRow::Track; 3]),
         "FLAC row",
     );
     nano.input(Play);
@@ -1283,7 +1293,7 @@ fn flac_navigation_latency() {
     let active_tracks = browser_frame(
         tracks,
         0,
-        "ALBUM01",
+        "North",
         (1, 1),
         [MusicRow::Track; 3],
         Some(Some(0)),
@@ -1295,6 +1305,7 @@ fn flac_navigation_latency() {
         }),
         "Now Playing did not return to the active FLAC list"
     );
+    settle(&mut nano, Back, "return to albums");
     nano.input(Back);
 
     let page = |index: usize, top, total| {

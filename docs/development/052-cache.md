@@ -29,7 +29,7 @@ During playback the player retires any browser read in flight before feeding aud
 
 ## Folder album rows
 
-On the Nano, entering a subdirectory whose first page contains FLAC or MP3 tracks and no folders opens an album list scoped to that directory. The scan follows the existing bounded traversal and groups by album within that scope. Tagged tracks show their number and title in the list and Now Playing. The card remains read-only. The root, ordinary WAV folders and mixed pages with directories keep the direct file browser. Unsupported or missing tags can still leave filename labels or Unknown Album.
+On the Nano, entering a subdirectory whose first page contains only FLAC or MP3 tracks opens an album list scoped to that directory. The scan follows the existing bounded traversal and groups by album within that scope. Tagged tracks show their number and title in the list and Now Playing. The card remains read-only. The root, pages containing WAV files and mixed pages with directories keep the direct file browser. Unsupported or missing tags can still leave filename labels or Unknown Album.
 
 The current directory stays in the folder page. Once the scoped scan completes, the same storage used for a parent page can hold one list of up to eight album names (96 UTF-8 bytes each) and their first track keys. Back from an album and reopening the same artist can reuse these rows. A different parent can replace them. Remount clears them. Larger lists and opening the track list require another scan. The global Artists and Albums cards keep separate catalog behavior.
 
