@@ -1612,6 +1612,33 @@ fn standalone_boots_silently_and_device_navigation_preserves_library_cursor() {
 }
 
 #[test]
+fn nano_library_cards_clamp_and_reopen_the_selected_view() {
+    let mut ui = Ui::nano();
+    ui.enable_music();
+    ui.set_card_status(STANDALONE_LIST);
+    ui.input(Select);
+    for (detents, view) in [
+        (0, LibraryView::Folders),
+        (1, LibraryView::Artists),
+        (1, LibraryView::Albums),
+        (1, LibraryView::Albums),
+        (-2, LibraryView::Folders),
+        (1, LibraryView::Artists),
+    ] {
+        ui.input(Rotate(detents));
+        ui.input(Select);
+        assert_eq!(ui.take_library(), Some(LibraryCommand::Open(view)));
+    }
+    ui.set_music_directory(STANDALONE_LIST, false, 0, 10);
+    ui.set_card_status(Directory::Missing);
+    ui.set_card_status(STANDALONE_LIST);
+    assert_eq!(
+        ui.take_library(),
+        Some(LibraryCommand::Open(LibraryView::Artists))
+    );
+}
+
+#[test]
 fn standalone_folder_steps_and_up_uses_host_restored_cursor() {
     let mut ui = standalone_folder();
     ui.input(Previous);
@@ -1852,7 +1879,7 @@ fn nano_missing_sd_shows_insert_and_requires_a_click() {
     ui.set_music_directory(STANDALONE_LIST, false, 0, 0);
     ui.input(Back);
     ui.render(&mut frame);
-    assert_study_frame(&frame, 0xca9684a9);
+    assert_study_frame(&frame, 0x90e1f317);
     ui.input(Back);
     assert!(!ui.music_open());
 }
@@ -1934,7 +1961,11 @@ fn grouped_home_tools_and_finite_choices_have_local_dots() {
     assert_eq!(ui.home_item(), HomeItem::Player);
     ui.nano_input(Select);
     assert!(ui.music_open());
-    assert_dots(&ui, 4, 0);
+    for index in 0..3 {
+        assert_dots(&ui, 3, index);
+        ui.nano_input(Rotate(1));
+    }
+    assert_dots(&ui, 3, 2);
     ui.nano_input(Back);
     ui.nano_input(Next);
     ui.nano_input(Select);

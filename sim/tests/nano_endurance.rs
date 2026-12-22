@@ -901,9 +901,8 @@ fn browse_full_catalog_during_playback() {
     for _ in 0..40 {
         step(&mut nano, "index");
     }
-    for event in [Select, Rotate(1), Select] {
-        settle(&mut nano, event, "Files");
-    }
+    settle(&mut nano, Select, "Player");
+    settle(&mut nano, Select, "Folders");
     let expect_page = |nano: &mut Nano, expected: &Framebuffer, phase, playing| {
         for _ in 0..80 {
             if if playing {
@@ -926,17 +925,17 @@ fn browse_full_catalog_during_playback() {
         show_frame(nano);
         panic!("{phase}: expected browser viewport");
     };
-    let files = |playing: Option<Option<u8>>| {
+    let folder = |playing: Option<Option<u8>>| {
         browser_frame(
             ["SONG00", "SONG01", "SONG02"],
             0,
-            "Files",
-            (1, 32),
+            "SD CARD",
+            (1, 0),
             [MusicRow::Track; 3],
             playing,
         )
     };
-    expect_page(&mut nano, &files(None), "Files", false);
+    expect_page(&mut nano, &folder(None), "SD root", false);
     nano.input(Play);
     assert!((0..30).any(|_| signal(&step(&mut nano, "Play")) > 100));
     for _ in 0..5 {
@@ -998,7 +997,7 @@ fn browse_full_catalog_during_playback() {
     }
     expect_page(
         &mut nano,
-        &files(Some(Some(0))),
+        &folder(Some(Some(0))),
         "return to active file",
         true,
     );
@@ -1030,8 +1029,8 @@ fn duplicate_catalog_titles_have_visible_file_and_folder_hints() {
         ],
     );
     nano.run(16_000_000).unwrap();
-    for event in [Select, Rotate(1), Select] {
-        settle(&mut nano, event, "Files");
+    for event in [Select, Rotate(2), Select, Select] {
+        settle(&mut nano, event, "Albums → Unknown Album");
     }
     let rows = ["ALT Shared", "DIR LIVE Shared", "DIR STUDIO Shared"];
     let expected = |index: usize| {
@@ -1042,7 +1041,7 @@ fn duplicate_catalog_titles_have_visible_file_and_folder_hints() {
                 rows
             },
             index.min(1),
-            "Files",
+            "Unknown Album",
             (index as u32 + 1, 4),
             [MusicRow::Track; 3],
             None,
@@ -1058,9 +1057,9 @@ fn duplicate_catalog_titles_have_visible_file_and_folder_hints() {
 fn browse_large_card() {
     use Event::{Rotate, Select};
     let image = player_image();
-    let row = |nano: &mut Nano, files: bool, index: usize, top: usize| {
+    let row = |nano: &mut Nano, albums: bool, index: usize, top: usize| {
         let labels: [String; 3] = std::array::from_fn(|row| format!("W{:04}", top + row));
-        let position = if files && index >= 32 {
+        let position = if albums && index >= 32 {
             0
         } else {
             index as u32 + 1
@@ -1068,9 +1067,13 @@ fn browse_large_card() {
         let expected = browser_frame(
             labels.each_ref().map(String::as_str),
             index - top,
-            if files { "Files" } else { "SD CARD" },
+            if albums { "Albums" } else { "SD CARD" },
             (position, 0),
-            [MusicRow::Track; 3],
+            [if albums {
+                MusicRow::Album
+            } else {
+                MusicRow::Track
+            }; 3],
             None,
         );
         await_screen(
@@ -1079,41 +1082,49 @@ fn browse_large_card() {
             &format!("viewport {labels:?} at W{index:04}"),
         );
     };
-    for files in [true, false] {
+    for albums in [true, false] {
         let mut nano = Nano::load(&image).unwrap();
         mount(
             &mut nano,
             (0..805)
-                .map(|i| (format!("W{i:04}.WAV"), wave_frames(256)))
+                .map(|i| {
+                    let name = format!("W{i:04}");
+                    let mut wav = wave_frames(256);
+                    let info = format!("LIST\x12\0\0\0INFOIPRD\x05\0\0\0{name}\0");
+                    wav.splice(36..36, info.bytes());
+                    let size = (wav.len() - 8) as u32;
+                    wav[4..8].copy_from_slice(&size.to_le_bytes());
+                    (format!("{name}.WAV"), wav)
+                })
                 .collect(),
         );
         nano.run(16_000_000).unwrap();
         settle(&mut nano, Select, "Player");
-        if files {
-            settle(&mut nano, Rotate(1), "focus Files");
+        if albums {
+            settle(&mut nano, Rotate(2), "focus Albums");
         }
         settle(&mut nano, Select, "open listing");
-        row(&mut nano, files, 0, 0);
+        row(&mut nano, albums, 0, 0);
         settle(&mut nano, Rotate(3), "slide down one row");
-        row(&mut nano, files, 3, 2);
+        row(&mut nano, albums, 3, 2);
         settle(&mut nano, Rotate(1), "slide down another row");
-        row(&mut nano, files, 4, 3);
+        row(&mut nano, albums, 4, 3);
         settle(&mut nano, Rotate(-4), "return to first row");
-        row(&mut nano, files, 0, 0);
-        if files {
+        row(&mut nano, albums, 0, 0);
+        if albums {
             for i in 1..=25 {
                 settle(&mut nano, Rotate(32), "next catalog window");
-                row(&mut nano, files, 32 * i, 32 * i - 2);
+                row(&mut nano, albums, 32 * i, 32 * i - 2);
             }
-            settle(&mut nano, Rotate(4), "last track");
-            row(&mut nano, files, 804, 802);
+            settle(&mut nano, Rotate(4), "last album");
+            row(&mut nano, albums, 804, 802);
         } else {
             for i in 1..=5 {
                 settle(&mut nano, Rotate(8), "next folder window");
-                row(&mut nano, files, 8 * i, 8 * i - 1);
+                row(&mut nano, albums, 8 * i, 8 * i - 1);
             }
             settle(&mut nano, Rotate(-1), "previous folder window");
-            row(&mut nano, files, 39, 39);
+            row(&mut nano, albums, 39, 39);
         }
     }
 }

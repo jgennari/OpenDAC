@@ -4,6 +4,8 @@ Home, Library, Tools, USB and Settings share the compact heading, selection dots
 
 Settings use a notice for the pending value and show the click-to-save and hold-to-cancel gestures. Sine Tone keeps the pitch and step visible while the playback symbol distinguishes idle, playing and paused. Its footer names the wheel and rocker roles and shows the temporary volume reading. The remaining signal editors continue to expose their settings and playback controls.
 
+Nano Library cards cycle through Folders, Artists and Albums. The desktop Library keeps its Files card. The linked Nano replays check catalog browsing during playback, duplicate-title hints under Albums, and paging through Folders and Albums.
+
 Library cards can show transport and progress. When supplied, the queued track title follows the transport state in the Library card caption. Recovery notices use the actual mount state and point to insertion, retry or Back as appropriate. Connected USB File mode shows host eject followed by the local hold gesture.
 
 Overflowing Nano navigation titles keep the doubled card font. Captions keep

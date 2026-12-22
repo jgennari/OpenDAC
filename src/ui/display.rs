@@ -994,7 +994,8 @@ impl Ui {
                 else {
                     return false;
                 };
-                let (title, sub, _, song) = library_labels(self, browser, queued_title);
+                let view = super::LibraryView::card(self.nano, browser.root_index);
+                let (title, sub, _, song) = library_labels(self, view, queued_title);
                 (title, sub, song)
             }
             _ => return false,
@@ -1039,11 +1040,10 @@ fn music_text(
 
 fn library_labels<'a>(
     ui: &Ui,
-    browser: &super::music::Browser,
+    view: super::LibraryView,
     song: &'a str,
 ) -> (&'static [u8], &'static [u8], &'static str, &'a str) {
     use super::LibraryView;
-    let view = LibraryView::ALL[browser.root_index];
     let source: &[u8] = if ui.nano { b"SD CARD" } else { b"LOCAL FOLDER" };
     let (subtitle, icon): (&[u8], &str) = match view {
         LibraryView::Folders => (source, "folder"),
@@ -1080,8 +1080,10 @@ fn standalone_music(
             }
         }
         let context = MusicList {
-            parent: core::str::from_utf8(super::LibraryView::ALL[browser.root_index].label())
-                .unwrap(),
+            parent: core::str::from_utf8(
+                super::LibraryView::card(ui.nano, browser.root_index).label(),
+            )
+            .unwrap(),
             position: (music.index + 1) as u32,
             total: music.directory.len() as u32,
             kinds,
@@ -1109,7 +1111,11 @@ fn standalone_music(
             }
             symbol(frame, 121, 16, "open", 1);
         } else {
-            let (title, prefix, icon, song) = library_labels(ui, browser, rows[0]);
+            let (title, prefix, icon, song) = library_labels(
+                ui,
+                super::LibraryView::card(ui.nano, browser.root_index),
+                rows[0],
+            );
             let mut buffer = [0; 48];
             let subtitle = if ui.nano || song.is_empty() {
                 prefix
@@ -1140,7 +1146,7 @@ fn standalone_music(
             serviced_card(
                 frame,
                 b"LIBRARY",
-                (browser.root_index, super::LibraryView::ALL.len()),
+                (browser.root_index, super::LibraryView::card_count(ui.nano)),
                 (title, subtitle),
                 icon,
                 (browser.progress, ui.nav_card_step(), song),

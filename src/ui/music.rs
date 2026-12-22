@@ -242,7 +242,23 @@ pub enum LibraryView {
 }
 
 impl LibraryView {
-    pub(super) const ALL: [Self; 4] = [Self::Folders, Self::AllTracks, Self::Artists, Self::Albums];
+    fn cards(nano: bool) -> &'static [Self] {
+        if nano {
+            &[Self::Folders, Self::Artists, Self::Albums]
+        } else {
+            &[Self::Folders, Self::AllTracks, Self::Artists, Self::Albums]
+        }
+    }
+
+    pub(super) fn card_count(nano: bool) -> usize {
+        Self::cards(nano).len()
+    }
+
+    // Share the checked lookup across rendering, navigation and remount on the Nano.
+    #[inline(never)]
+    pub(super) fn card(nano: bool, index: usize) -> Self {
+        Self::cards(nano)[index]
+    }
 
     pub(super) fn label(self) -> &'static [u8] {
         match self {
@@ -391,7 +407,10 @@ impl Ui {
             browser.format = None;
             browser.pending = None;
         } else if core::mem::take(&mut browser.reopen) {
-            browser.pending = Some(LibraryCommand::Open(LibraryView::ALL[browser.root_index]));
+            browser.pending = Some(LibraryCommand::Open(LibraryView::card(
+                self.nano,
+                browser.root_index,
+            )));
         }
         let showing_card = browser.nav_card_visible();
         browser.card = directory;
@@ -814,7 +833,7 @@ impl Browser {
 
     fn root_input(&mut self, event: Event, nano: bool) -> bool {
         let has_card = matches!(self.card, Directory::Loaded { .. });
-        let len = LibraryView::ALL.len();
+        let len = LibraryView::card_count(nano);
         match event {
             Event::Back if !has_card => {
                 self.reopen = false;
@@ -836,7 +855,10 @@ impl Browser {
                 self.pending = Some(LibraryCommand::Retry);
             }
             Event::Select if has_card => {
-                self.pending = Some(LibraryCommand::Open(LibraryView::ALL[self.root_index]));
+                self.pending = Some(LibraryCommand::Open(LibraryView::card(
+                    nano,
+                    self.root_index,
+                )));
             }
             _ if self.source => (),
             Event::Rotate(n) => self.move_root(n, len),
