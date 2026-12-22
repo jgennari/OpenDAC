@@ -618,6 +618,17 @@ fn usb(frame: &mut Framebuffer, ui: &Ui) {
         UsbMode::Dac => (b"USB DAC", 16, &WAVE),
         UsbMode::File => (b"USB FILE", 12, &FILE_ICON),
     };
+    if ui.page == Page::UsbStatus && mode == UsbMode::File {
+        header(frame, title);
+        frame.right_text(0, subtitle);
+        if ui.usb.status == UsbStatus::Connected {
+            frame.text(MARGIN, 12, b"EJECT ON HOST", 1, true);
+            frame.text(MARGIN, FOOTER_Y, b"THEN HOLD WHEEL", 1, true);
+        } else {
+            frame.right_text(FOOTER_Y, b"HOLD WHEEL");
+        }
+        return;
+    }
     header(frame, b"USB");
     if ui.page == Page::UsbStatus {
         frame.right_text(FOOTER_Y, b"BACK");
@@ -674,6 +685,9 @@ pub(super) fn music(frame: &mut Framebuffer, ui: &Ui, name: &str) {
             Directory::Missing => b"NO LIBRARY",
             Directory::Unreadable => b"CANNOT OPEN",
             Directory::TooLarge => b"FOLDER TOO LARGE",
+            Directory::TooDeep => b"FOLDER TOO DEEP",
+            Directory::Reading => b"READING",
+            Directory::Unavailable => b"UNAVAILABLE",
             Directory::Loaded { .. } => b"EMPTY FOLDER",
         };
         frame.text(MARGIN, 12, message, 1, true);
@@ -855,25 +869,28 @@ fn standalone_music(
             LibraryView::AllTracks => frame.icon(4, 13, 12, &FILE_ICON),
         }
         music_text(frame, 25, 13, option, service);
-        frame.icon(RIGHT - 4, 14, 4, &CHEVRON);
-        if !matches!(browser.card, Directory::Loaded { .. }) {
-            let message = if !ui.nano && browser.card == Directory::Missing {
-                &b"CHOOSE MUSIC FOLDER"[..]
-            } else {
-                if browser.source || view != LibraryView::Folders {
-                    frame.right_text(FOOTER_Y, b"RETRY");
-                }
-                card_message(browser.card)
+        if matches!(browser.card, Directory::Loaded { .. }) {
+            frame.icon(RIGHT - 4, 14, 4, &CHEVRON);
+        } else {
+            let hint: &[u8] = match browser.card {
+                Directory::Missing if !ui.nano => b"CHOOSE MUSIC FOLDER",
+                Directory::Missing => b"INSERT SD THEN CLICK",
+                Directory::Unreadable => b"READ ERR CLICK RETRY",
+                status => card_message(status),
             };
-            music_text(frame, MARGIN, FOOTER_Y, message, service);
+            music_text(frame, MARGIN, FOOTER_Y, hint, service);
         }
     } else {
-        let message = match music.directory {
-            Directory::Loaded { .. } => &b"EMPTY LIST"[..],
-            directory => card_message(directory),
-        };
-        frame.text(MARGIN, 12, message, 1, true);
-        frame.text(MARGIN, FOOTER_Y, b"CLICK RETRY", 1, true);
+        let directory = music.directory;
+        music_text(frame, MARGIN, 12, card_message(directory), service);
+        if directory != Directory::Reading {
+            let hint: &[u8] = if directory.can_retry() && ui.transport().is_none() {
+                b"CLICK TO RETRY"
+            } else {
+                b"BACK"
+            };
+            music_text(frame, MARGIN, FOOTER_Y, hint, service);
+        }
     }
 }
 
@@ -905,6 +922,11 @@ fn now_playing(
     }
     if ui.music.now == Some(Transport::Failed) {
         music_text(frame, MARGIN, 9, b"AUDIO ERROR", service);
+        if browser.can_skip() {
+            music_text(frame, MARGIN, FOOTER_Y, b"ROCKER SKIP", service);
+        }
+        frame.right_text(FOOTER_Y, b"BACK");
+        return;
     } else if ui.volume_ms != 0 {
         listening_volume(frame, ui, service);
     } else {
@@ -1102,8 +1124,11 @@ fn card_message(directory: Directory) -> &'static [u8] {
     match directory {
         Directory::Missing => b"NO CARD",
         Directory::Unreadable => b"CANNOT READ",
-        Directory::TooLarge => b"TOO LARGE",
-        Directory::Loaded { .. } => b"EMPTY LIST",
+        Directory::Reading => b"READING",
+        Directory::Unavailable => b"SD UNAVAILABLE",
+        Directory::TooDeep => b"MAX 8 FOLDER LEVELS",
+        Directory::TooLarge => b"65536 DIR SLOT LIMIT",
+        Directory::Loaded { .. } => b"EMPTY FOLDER",
     }
 }
 
@@ -1191,13 +1216,19 @@ fn tone(frame: &mut Framebuffer, ui: &Ui) {
     } else {
         b"STEP 1 Hz"
     };
-    frame.right_text(0, step_label);
+    if ui.page == Page::Tool(Tool::Tone) && ui.live_tool != LiveTool::Idle {
+        frame.right_text(0, b"WHEEL HZ");
+    } else {
+        frame.right_text(0, step_label);
+    }
     let mut buffer = [0; 5];
     let digits = decimal(ui.hz, &mut buffer);
     let end = frame.text(MARGIN, 10, digits, 2, true);
     frame.text(end + 2, 16, b"Hz", 1, true);
     frame.icon(RIGHT - 17, 11, 16, signal_icon(ui.signal()));
-    let hint: &[u8] = if ui.live_tool != LiveTool::Idle && ui.page == Page::TuneWave && ui.coarse {
+    let hint: &[u8] = if ui.page == Page::Tool(Tool::Tone) && ui.live_tool != LiveTool::Idle {
+        b"ROCKER VOL"
+    } else if ui.live_tool != LiveTool::Idle && ui.page == Page::TuneWave && ui.coarse {
         b"CLICK WAVE"
     } else {
         b"CLICK STEP"

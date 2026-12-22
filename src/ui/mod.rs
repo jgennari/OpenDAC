@@ -501,6 +501,7 @@ impl Ui {
                 self.page = Page::UsbStatus;
             }
             (Page::Tool(Tool::Usb), Event::Back) => self.page = Page::Home,
+            (Page::UsbStatus, Event::Play) if self.usb.mode == UsbMode::File => {}
             (Page::UsbStatus, Event::Back | Event::Play) => {
                 self.set_usb_mode(UsbMode::Control);
                 self.usb.pending = false;

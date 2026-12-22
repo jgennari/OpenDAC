@@ -68,7 +68,7 @@ impl Tools {
         }
         #[cfg(target_os = "none")]
         if self.ui.music_open() {
-            self.slot.opened(now);
+            self.slot.opened(&mut self.ui, now);
         }
     }
 

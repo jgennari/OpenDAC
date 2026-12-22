@@ -829,11 +829,13 @@ fn opt_in_uses_home_and_preserves_library_state_and_signal_tools() {
 
         ui.input(Select);
         assert!(ui.music_open());
-        ui.input(Play);
+        ui.input(if ui.nano { Select } else { Play });
         assert_eq!(ui.take_library(), Some(LibraryCommand::Retry));
         ui.set_card_status(STANDALONE_LIST);
-        ui.input(Select);
-        ui.input(Select);
+        if !ui.nano {
+            ui.input(Select);
+            ui.input(Select);
+        }
         assert_eq!(
             ui.take_library(),
             Some(LibraryCommand::Open(LibraryView::Folders))
@@ -1378,7 +1380,7 @@ fn standalone_eof_during_pause_keeps_the_next_track_paused() {
 }
 
 #[test]
-fn nano_folders_uses_an_sd_picker_and_retries_from_it() {
+fn nano_missing_sd_shows_insert_and_requires_a_click() {
     let mut ui = Ui::nano();
     ui.enable_music();
     ui.input(Select);
@@ -1388,25 +1390,24 @@ fn nano_folders_uses_an_sd_picker_and_retries_from_it() {
     assert!(frame.pixel(dots, 2));
     assert!(!frame.pixel(dots + 4, 2));
     assert!(frame.pixel(dots + 4, 4));
-    assert!(frame.pixel(125, 17));
-    ui.input(Next);
-    ui.render(&mut frame);
-    assert!(!frame.pixel(dots, 2));
-    assert!(frame.pixel(dots + 4, 2));
-    ui.input(Previous);
-    ui.input(Select);
+    assert!(!frame.pixel(125, 17));
+    let mut hint = Framebuffer::default();
+    hint.text(2, 25, b"INSERT SD THEN CLICK", 1, true);
+    assert_frame_rows(&frame, &hint, 25..32);
+    ui.input(Play);
     assert_eq!(ui.take_library(), None);
-    ui.input(Rotate(3));
     ui.input(Select);
     assert_eq!(ui.take_library(), Some(LibraryCommand::Retry));
-    ui.set_card_status(STANDALONE_LIST);
+    ui.set_card_status(Directory::Reading);
     ui.input(Select);
+    assert_eq!(ui.take_library(), None);
+    ui.set_card_status(STANDALONE_LIST);
     assert_eq!(
         ui.take_library(),
         Some(LibraryCommand::Open(LibraryView::Folders))
     );
+    ui.set_music_directory(STANDALONE_LIST, false, 0, 10);
     ui.render(&mut frame);
-    assert!(!frame.pixel(dots, 2));
     assert!((25..32).all(|y| (0..128).all(|x| !frame.pixel(x, y))));
 }
 
@@ -1823,4 +1824,108 @@ fn live_bench_progress_uses_playback_time_and_retains_natural_completion() {
     ui.set_bench_elapsed(1000);
     ui.end_live_tool();
     assert_eq!(ui.bench_elapsed, None);
+}
+
+#[test]
+fn empty_and_full_music_lists_offer_back_without_retry() {
+    let mut ui = standalone_folder();
+    for (directory, message) in [
+        (
+            Directory::Loaded {
+                folders: 0,
+                tracks: 0,
+            },
+            &b"EMPTY FOLDER"[..],
+        ),
+        (Directory::TooDeep, &b"MAX 8 FOLDER LEVELS"[..]),
+        (Directory::TooLarge, &b"65536 DIR SLOT LIMIT"[..]),
+    ] {
+        ui.set_music_directory(directory, true, 0, 10);
+        let (mut frame, mut expected) = (Framebuffer::default(), Framebuffer::default());
+        ui.render(&mut frame);
+        expected.text(2, 12, message, 1, true);
+        expected.text(2, 25, b"BACK", 1, true);
+        assert_frame_rows(&frame, &expected, 12..32);
+        ui.input(Select);
+        ui.input(Play);
+        assert_eq!(ui.take_library(), None);
+        assert_eq!(ui.take_music(), None);
+        ui.input(Back);
+        assert_eq!(ui.take_music(), Some(MusicCommand::Up));
+    }
+}
+
+#[test]
+fn failed_track_keeps_its_title_and_waits_for_skip_or_back() {
+    let mut ui = standalone_folder();
+    ui.input(Select);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Start(1)));
+    ui.input(Select);
+    ui.music_status(Transport::Failed);
+    let (mut frame, mut expected) = (Framebuffer::default(), Framebuffer::default());
+    ui.render_with_title(&mut frame, "Broken.wav");
+    expected.text(0, 0, b"BROKEN", 1, true);
+    expected.text(2, 9, b"AUDIO ERROR", 1, true);
+    expected.text(2, 25, b"ROCKER SKIP", 1, true);
+    assert_frame_rows(&frame, &expected, 0..8);
+    assert_frame_rows(&frame, &expected, 8..16);
+    assert!((0..66).all(|x| (25..32).all(|y| frame.pixel(x, y) == expected.pixel(x, y))));
+    for event in [Play, Select] {
+        ui.input(event);
+        assert!(ui.music_now_playing());
+        assert_eq!(ui.take_music(), None);
+    }
+    ui.music_status(Transport::Finished);
+    assert_eq!(ui.take_music(), None);
+    ui.input(Next);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Start(2)));
+    ui.music_status(Transport::Failed);
+    ui.input(Back);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Stop));
+    assert!(!ui.music_now_playing());
+}
+
+#[test]
+fn connected_usb_file_shows_host_eject_then_wheel_hold() {
+    let mut ui = Ui::nano();
+    ui.enable_usb();
+    for event in [Rotate(2), Select, Rotate(2), Select] {
+        ui.input(event);
+    }
+    assert_eq!(ui.take_usb_request(), Some(UsbMode::File));
+    ui.set_usb_status(UsbMode::File, UsbStatus::Connected);
+    let (mut frame, mut expected) = (Framebuffer::default(), Framebuffer::default());
+    ui.render(&mut frame);
+    expected.text(2, 12, b"EJECT ON HOST", 1, true);
+    expected.text(2, 25, b"THEN HOLD WHEEL", 1, true);
+    assert_frame_rows(&frame, &expected, 12..32);
+    ui.input(Play);
+    assert_eq!(ui.usb_mode(), UsbMode::File);
+    ui.input(Back);
+    assert_eq!(ui.usb_mode(), UsbMode::Control);
+}
+
+#[test]
+fn live_sine_tone_labels_wheel_frequency_and_rocker_volume() {
+    let mut ui = Ui::nano();
+    focus_tool(&mut ui, 1);
+    assert_eq!(ui.nano_input(Play), Some(Signal::Sine(ui.hz)));
+    ui.begin_live_tool();
+    let (mut frame, mut expected) = (Framebuffer::default(), Framebuffer::default());
+    ui.render(&mut frame);
+    let width = expected.text(0, 0, b"WHEEL HZ", 1, false);
+    let left = 127 - width;
+    expected.text(left, 0, b"WHEEL HZ", 1, true);
+    assert!((left..128).all(|x| (0..7).all(|y| frame.pixel(x, y) == expected.pixel(x, y))));
+    expected.text(2, 25, b"ROCKER VOL", 1, true);
+    assert!((0..62).all(|x| (25..32).all(|y| frame.pixel(x, y) == expected.pixel(x, y))));
+    let hz = ui.hz;
+    let volume = ui.music_volume();
+    ui.live_tool_input(Rotate(1));
+    assert!(ui.hz > hz);
+    assert_eq!(ui.music_volume(), volume);
+    let hz = ui.hz;
+    ui.live_tool_input(Previous);
+    assert_eq!(ui.hz, hz);
+    assert_eq!(ui.music_volume(), volume - 1);
 }

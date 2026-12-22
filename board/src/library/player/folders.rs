@@ -86,6 +86,11 @@ impl Folders {
         self.scan.reset();
         self.index.clear();
         ui.set_card_status(status);
+        // The owner already retired playback before resetting its listings.
+        ui.take_music();
+        if let Some(LibraryCommand::Open(view)) = ui.take_library() {
+            self.open(ui, view, &mut || {});
+        }
     }
     pub fn folder_title(&self, index: usize) -> &str {
         self.page.title(index)
@@ -183,28 +188,17 @@ impl Folders {
     }
 
     // A non-playable status row uses the FIFO-serviced label renderer.
-    // The empty-directory retry screen draws both lines without servicing TX.
-    pub fn status_row(&self, ui: &Ui) -> Option<&'static str> {
+    pub fn status_row(&self, _ui: &Ui) -> Option<&'static str> {
         if !PAGED {
             return None;
         }
-        let playing = ui.music_playing_index().is_some();
         if self.metadata {
             if self.scan.target.is_some() || self.index.rows() == 0 && !self.scan.progress.complete
             {
                 return Some("Loading");
             }
-            if playing && self.index.rows() == 0 {
-                return Some("Empty list");
-            }
-        } else if self.page.len == 0 {
-            if self.page.status == Directory::Unreadable {
-                return playing.then_some("Cannot read");
-            }
-            if !self.page.end {
-                return Some("Loading");
-            }
-            return playing.then_some("Empty folder");
+        } else if self.page.len == 0 && !self.page.end {
+            return Some("Loading");
         }
         None
     }
@@ -301,6 +295,20 @@ impl Folders {
         core::str::from_utf8(&buffer[..len + 1 + title.len()]).unwrap_or(title)
     }
 
+    fn open(&mut self, ui: &mut Ui, view: LibraryView, service: &mut dyn FnMut()) {
+        self.visible = true;
+        self.metadata = view != LibraryView::Folders;
+        if self.metadata {
+            if PAGED && let Some(target) = &mut self.scan.target {
+                *target = 0;
+            }
+            self.index.open_serviced(view, service);
+            self.show_index(ui, 0);
+        } else {
+            self.publish(ui);
+        }
+    }
+
     pub fn input(&mut self, ui: &mut Ui, event: Event) -> Service {
         self.input_serviced(ui, event, &mut || {})
     }
@@ -358,29 +366,8 @@ impl Folders {
             }
         }
         match ui.take_library() {
-            Some(LibraryCommand::Retry)
-                if PAGED
-                    && self.visible
-                    && (if self.metadata {
-                        !self.scan.progress.complete
-                    } else {
-                        !self.page.end
-                    }) => {}
             Some(LibraryCommand::Retry) => return Service::Remount,
-            Some(LibraryCommand::Open(LibraryView::Folders)) => {
-                self.visible = true;
-                self.metadata = false;
-                self.publish(ui);
-            }
-            Some(LibraryCommand::Open(view)) => {
-                self.visible = true;
-                self.metadata = true;
-                if PAGED && let Some(target) = &mut self.scan.target {
-                    *target = 0;
-                }
-                self.index.open_serviced(view, service);
-                self.show_index(ui, 0);
-            }
+            Some(LibraryCommand::Open(view)) => self.open(ui, view, service),
             _ => {}
         }
         let status = self.visible && self.status_row(ui).is_some();
@@ -397,7 +384,7 @@ impl Folders {
             }
             Some(MusicCommand::Enter(i)) if self.visible => {
                 if path.depth == MAX_DEPTH {
-                    ui.set_music_directory(Directory::TooLarge, true, 0, 0);
+                    ui.set_music_directory(Directory::TooDeep, true, 0, 0);
                     self.page.depth_limit = true;
                     return Service::Idle;
                 }
@@ -633,6 +620,7 @@ impl Folders {
             Err(e) if pending(&e) => Err(e),
             Err(_) => {
                 self.page.status = Directory::Unreadable;
+                self.page.end = true;
                 self.publish(ui);
                 Ok(true)
             }
@@ -647,8 +635,19 @@ impl Folders {
         old: usize,
         folders: usize,
     ) -> Result<bool, fat::Error<D::Error>> {
-        self.page
-            .poll(volume, &mut self.work, cfg!(feature = "player"))?;
+        match self
+            .page
+            .poll(volume, &mut self.work, cfg!(feature = "player"))
+        {
+            Ok(_) => {}
+            Err(fat::Error::DirectoryTooLarge) => {
+                self.page.status = Directory::TooLarge;
+                self.page.end = true;
+                self.publish(ui);
+                return Ok(true);
+            }
+            Err(e) => return Err(e),
+        }
         if PAGED && self.page.next.is_some() {
             self.scan.after_next = self.work.cursor.as_ref().unwrap().position();
         }

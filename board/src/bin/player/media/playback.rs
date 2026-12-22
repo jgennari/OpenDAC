@@ -1,6 +1,6 @@
 use super::*;
 
-fn same_insertion() -> bool {
+pub(super) fn same_insertion() -> bool {
     // Mount enabled GPIO0.11's masked removal-edge latch. Read it
     // without clearing so a quick remove/reinsert invalidates saved paths.
     inserted() && {
@@ -446,7 +446,7 @@ impl Slot {
     pub fn native_service(&mut self, ui: &mut Ui, stop: bool) -> bool {
         let m = self.media.as_mut().unwrap();
         let removed = m.volume.is_some() && !same_insertion();
-        if removed && self.native_fault == 0 {
+        if removed {
             self.native_fault = 0xf1;
         }
         let stop = stop || self.native_fault != 0 || native_stop(ui, m.player.request);
@@ -495,9 +495,6 @@ impl Slot {
             self.restore_after_stop = None;
             m.track = None;
             m.player.reset(ui, Directory::Missing);
-            if ui.music_open() && inserted() {
-                self.due = Some(now + 20_000);
-            }
         } else {
             if m.volume.is_none() && ui.music_open() {
                 self.native_remount = true;
@@ -531,6 +528,7 @@ impl Slot {
                 m.queue.restore(&mut m.player, ui, i);
             }
             if failed {
+                m.player.request = None;
                 ui.music_status(Transport::Failed);
             } else if !matches!(
                 m.player.request,

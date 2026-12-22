@@ -1071,3 +1071,64 @@ mod large_card {
         assert_eq!(p.title(&ui), "T0036");
     }
 }
+
+#[test]
+fn remount_reopens_folder_source_without_reusing_a_reordered_track_slot() {
+    use opendac::ui::MusicCommand;
+    use opendac_board::library::Folders;
+
+    let (reads, removed) = (Cell::new(0), Cell::new(false));
+    let mut disk = Disk::new(&reads, &removed);
+    let mounted = Directory::Loaded {
+        folders: 0,
+        tracks: 0,
+    };
+    let mut player = Folders::EMPTY;
+    let mut ui = Ui::nano();
+    ui.enable_music();
+    ui.input(Event::Select);
+    player.reset(&mut ui, mounted);
+    player.input(&mut ui, Event::Select);
+    // The legacy source picker can sit between Folders and the SD root.
+    if !player.visible {
+        player.input(&mut ui, Event::Select);
+    }
+    disk.dir_entry(2, 0, b"ONE     WAV", FIRST_WAVE, 44);
+    disk.dir_entry(2, 1, b"TWO     WAV", FIRST_WAVE + 1, 44);
+    let mut volume = Fat32::mount(&mut disk).unwrap();
+    let mut stage = [0; 512];
+    for _ in 0..8 {
+        player.poll(&mut volume, &mut ui, &mut stage).unwrap();
+    }
+    player.input(&mut ui, Event::Rotate(1));
+    assert_eq!(
+        player.entry(ui.music_index()).unwrap().first_cluster(),
+        FIRST_WAVE + 1
+    );
+    assert_eq!(player.input(&mut ui, Event::Select), Service::Flush);
+    assert_eq!(player.request, Some(MusicCommand::Start(1)));
+
+    player.reset(&mut ui, Directory::Missing);
+    assert_eq!(player.request, None);
+    assert_eq!(ui.transport(), None);
+    assert_eq!(ui.music_playing_index(), None);
+    assert_eq!(player.input(&mut ui, Event::Play), Service::Idle);
+    assert_eq!(player.input(&mut ui, Event::Select), Service::Remount);
+    player.reset(&mut ui, Directory::Reading);
+    assert_eq!(player.input(&mut ui, Event::Select), Service::Idle);
+    player.reset(&mut ui, mounted);
+
+    disk.dir_entry(2, 0, b"TWO     WAV", FIRST_WAVE + 1, 44);
+    disk.dir_entry(2, 1, b"ONE     WAV", FIRST_WAVE, 44);
+    let mut volume = Fat32::mount(&mut disk).unwrap();
+    for _ in 0..8 {
+        player.poll(&mut volume, &mut ui, &mut stage).unwrap();
+    }
+    assert_eq!(player.request, None);
+    assert_eq!(ui.music_playing_index(), None);
+    assert_eq!(ui.music_index(), 0);
+    assert_eq!(player.entry(0).unwrap().first_cluster(), FIRST_WAVE + 1);
+    assert_eq!(player.entry(1).unwrap().first_cluster(), FIRST_WAVE);
+    assert_eq!(player.input(&mut ui, Event::Select), Service::Flush);
+    assert_eq!(player.request, Some(MusicCommand::Start(0)));
+}

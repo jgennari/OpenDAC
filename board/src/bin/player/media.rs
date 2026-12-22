@@ -175,7 +175,7 @@ impl Slot {
                         .service(false, transport == Some(Transport::Paused), volume);
                 }
             }) {
-                Service::Remount => self.due = Some(now + 20000),
+                Service::Remount => self.schedule_mount(ui, now),
                 Service::Flush => {
                     if matches!(m.player.request, Some(MusicCommand::Start(_))) {
                         if self.native_output_mode.headphones()
@@ -212,9 +212,18 @@ impl Slot {
         }
         false
     }
-    pub fn opened(&mut self, now: u64) {
+    pub fn opened(&mut self, ui: &mut Ui, now: u64) {
         if self.media.as_ref().is_none_or(|m| m.volume.is_none()) {
+            self.schedule_mount(ui, now);
+        }
+    }
+
+    fn schedule_mount(&mut self, ui: &mut Ui, now: u64) {
+        if self.session.blocked() {
+            ui.set_card_status(Directory::Unavailable);
+        } else if !self.native_remount {
             self.due = Some(now + 20000);
+            ui.set_card_status(Directory::Reading);
         }
     }
     pub fn audio_released(&self) -> bool {
@@ -236,12 +245,20 @@ impl Slot {
         self.due = None;
         self.native_remount = false;
         if let Some(m) = self.media.as_mut() {
-            if m.volume.take().is_some() && shutdown_card(m.native_card).is_err() {
+            let retired = m.volume.take().is_none() || shutdown_card(m.native_card).is_ok();
+            m.track = None;
+            m.player.reset(
+                ui,
+                if retired {
+                    status
+                } else {
+                    Directory::Unavailable
+                },
+            );
+            if !retired {
                 self.session.release(false);
                 return false;
             }
-            m.track = None;
-            m.player.reset(ui, status);
         }
         self.session.release(true);
         true
@@ -422,7 +439,7 @@ impl Slot {
                 }
                 match e {
                     fat::Error::Device(sd::StreamingError::Sd(e)) => e,
-                    _ => sd::Error::Invalidated,
+                    _ => sd::Error::UnsupportedCard,
                 }
             })?;
         }
@@ -464,9 +481,13 @@ impl Slot {
                     _ => 9,
                 };
 
-                self.close(ui, Directory::Missing);
-                if e != sd::Error::Removed {
-                    ui.set_card_status(Directory::Unreadable);
+                let status = match e {
+                    sd::Error::Removed => Directory::Missing,
+                    sd::Error::UnsupportedCard | sd::Error::InvalidCsd => Directory::Unavailable,
+                    _ => Directory::Unreadable,
+                };
+                if !self.close(ui, status) {
+                    ui.set_card_status(Directory::Unavailable);
                 }
             }
             return true;
@@ -477,8 +498,17 @@ impl Slot {
         let Some(v) = m.volume.as_mut() else {
             return false;
         };
-        if v.check_media().is_err() {
-            self.close(ui, Directory::Missing);
+        if let Err(e) = v.check_media() {
+            let status = if matches!(
+                e,
+                fat::Error::Device(sd::StreamingError::Sd(sd::Error::Removed))
+            ) || !playback::same_insertion()
+            {
+                Directory::Missing
+            } else {
+                Directory::Unreadable
+            };
+            self.close(ui, status);
             return true;
         }
 

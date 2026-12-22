@@ -7,6 +7,9 @@ pub enum Directory {
     #[default]
     Missing,
     Unreadable,
+    Reading,
+    Unavailable,
+    TooDeep,
     TooLarge,
     Loaded {
         folders: u16,
@@ -15,6 +18,10 @@ pub enum Directory {
 }
 
 impl Directory {
+    pub(super) fn can_retry(self) -> bool {
+        matches!(self, Self::Missing | Self::Unreadable)
+    }
+
     pub(super) fn len(self) -> usize {
         match self {
             Self::Loaded { folders, tracks } => usize::from(folders) + usize::from(tracks),
@@ -133,7 +140,7 @@ impl Ui {
                 && self.music_now_playing()
             {
                 self.adjust_volume(detents);
-            } else if self.music.standalone_input(event) {
+            } else if self.music.standalone_input(event, self.nano) {
                 self.page = Page::Home;
             }
             return;
@@ -250,6 +257,7 @@ pub(super) struct Browser {
     pub source: bool,
     pub root_index: usize,
     pub card: Directory,
+    reopen: bool,
     queue: Option<Queue>,
     pub now_playing: bool,
     pub scroll_ms: u32,
@@ -268,6 +276,7 @@ impl Default for Browser {
             source: false,
             root_index: 0,
             card: Directory::Missing,
+            reopen: false,
             queue: None,
             now_playing: false,
             scroll_ms: 0,
@@ -313,7 +322,12 @@ impl Ui {
             return;
         };
         if !matches!(directory, Directory::Loaded { .. }) {
-            if browser.queue.take().is_some() {
+            browser.reopen |= !browser.root;
+            if let Some(queue) = browser.queue.take() {
+                if browser.now_playing {
+                    browser.reopen = true;
+                    browser.root_index = queue.root_index;
+                }
                 self.music.pending = Some(MusicCommand::Stop);
             } else if self.music.pending != Some(MusicCommand::Stop) {
                 self.music.pending = None;
@@ -331,7 +345,10 @@ impl Ui {
                 self.volume_ms = 0;
             }
             browser.progress = None;
+            browser.format = None;
             browser.pending = None;
+        } else if core::mem::take(&mut browser.reopen) {
+            browser.pending = Some(LibraryCommand::Open(LibraryView::ALL[browser.root_index]));
         }
         browser.card = directory;
     }
@@ -473,6 +490,11 @@ pub(super) fn progress_pixels(elapsed: u32, duration: u32, width: usize) -> usiz
 }
 
 impl Browser {
+    pub(super) fn can_skip(&self) -> bool {
+        self.queue
+            .is_some_and(|q| q.directory.len() - q.directory.folders() > 1)
+    }
+
     pub(super) fn list_open(&self) -> bool {
         !self.root && !self.now_playing
     }
@@ -527,6 +549,10 @@ impl Browser {
         };
         if status != Transport::Finished {
             music.now = Some(status);
+            if status == Transport::Failed {
+                self.now_playing = true;
+                music.pending = None;
+            }
             if !matches!(status, Transport::Playing | Transport::Paused) {
                 self.progress = None;
             }
@@ -552,9 +578,10 @@ impl Browser {
     fn now_input(&mut self, music: &mut Music, event: Event) {
         let queue = self.queue.unwrap();
         match event {
-            Event::Select => self.now_playing = false,
+            Event::Select if music.now != Some(Transport::Failed) => self.now_playing = false,
             Event::Back => self.stop(music),
             Event::Play => match music.now {
+                Some(Transport::Failed) => (),
                 Some(Transport::Playing) => {
                     music.pending = Some(MusicCommand::Pause);
                     music.now = Some(Transport::Paused);
@@ -582,28 +609,51 @@ impl Browser {
                     self.step(music, index);
                 }
             }
-            Event::Rotate(_) | Event::Export => (),
+            Event::Rotate(_) | Event::Select | Event::Export => (),
         }
     }
 
-    fn root_input(&mut self, event: Event) -> bool {
+    fn root_input(&mut self, event: Event, nano: bool) -> bool {
         let has_card = matches!(self.card, Directory::Loaded { .. });
         let len = LibraryView::ALL.len();
         match event {
+            Event::Back if !has_card => {
+                self.reopen = false;
+                if !self.source {
+                    return self.queue.is_none();
+                }
+                self.source = false;
+            }
             Event::Back if self.source => self.source = false,
             Event::Back => return self.queue.is_none(),
-            Event::Select if !self.source && self.root_index == 0 => self.source = true,
-            Event::Select | Event::Play if !has_card => self.pending = Some(LibraryCommand::Retry),
-            Event::Select => {
+            _ if self.card == Directory::Reading => (),
+            Event::Select if !self.source && self.root_index == 0 && (has_card || !nano) => {
+                self.source = true;
+            }
+            Event::Select | Event::Play
+                if self.card.can_retry() && (event == Event::Select || !nano) =>
+            {
+                self.reopen |= nano;
+                self.pending = Some(LibraryCommand::Retry);
+            }
+            Event::Select if has_card => {
                 self.pending = Some(LibraryCommand::Open(LibraryView::ALL[self.root_index]));
             }
             _ if self.source => (),
-            Event::Rotate(n) => self.root_index = offset_index(self.root_index, n, len),
-            Event::Previous => self.root_index = offset_index(self.root_index, -1, len),
-            Event::Next => self.root_index = offset_index(self.root_index, 1, len),
+            Event::Rotate(n) => self.move_root(n, len),
+            Event::Previous => self.move_root(-1, len),
+            Event::Next => self.move_root(1, len),
             _ => (),
         }
         false
+    }
+
+    fn move_root(&mut self, detents: i32, len: usize) {
+        let index = offset_index(self.root_index, detents, len);
+        if index != self.root_index {
+            self.reopen = false;
+            self.root_index = index;
+        }
     }
 
     fn list_input(&mut self, music: &mut Music, event: Event) {
@@ -614,8 +664,9 @@ impl Browser {
                 self.root = true;
                 self.source = self.root_index == 0;
             }
-            Event::Select | Event::Play if len == 0 => {
-                if self.queue.is_none() {
+            Event::Select if len == 0 => {
+                if self.queue.is_none() && music.directory.can_retry() {
+                    self.reopen = true;
                     self.pending = Some(LibraryCommand::Retry);
                 }
             }
@@ -649,7 +700,7 @@ impl Browser {
 }
 
 impl Music {
-    fn standalone_input(&mut self, event: Event) -> bool {
+    fn standalone_input(&mut self, event: Event, nano: bool) -> bool {
         let mut browser = self.standalone.take().unwrap();
         let mut home = false;
         if browser.now_playing {
@@ -657,7 +708,7 @@ impl Music {
         } else if event == Event::Play && browser.queue.is_some() {
             browser.now_playing = true;
         } else if browser.root {
-            home = browser.root_input(event);
+            home = browser.root_input(event, nano);
         } else {
             browser.list_input(self, event);
         }
