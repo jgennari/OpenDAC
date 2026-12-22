@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- [x] Bound live Tools volume polling and finish interrupted codec transfers. [Bus and sweep tests](docs/verification/live-tools.md#physical-nano-v033-volume-fault) pass offline. Physical retest pending.
+
 ## v0.3.4 — Library clarity
 
 - [x] Distinguish [duplicate track titles](docs/development/music.md#duplicate-titles) within each loaded catalog window. [Virtual Nano OLED and host checks](docs/development/music.md#duplicate-title-verification)
