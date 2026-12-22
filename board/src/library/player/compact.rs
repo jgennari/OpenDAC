@@ -305,7 +305,8 @@ impl Compact {
             for i in 0..usize::from(self.len) {
                 service();
                 self.files[i] = self.entries[i].file;
-                let title = self.title_for_slot(i as u8 + 1);
+                let mut buf = [0; 261];
+                let title = self.caption(i as u8 + 1, &mut buf);
                 let n = title.floor_char_boundary(15);
                 let mut saved = [0; 16];
                 saved[0] = n as u8;
@@ -328,6 +329,26 @@ impl Compact {
                 .then(|| self.files[usize::from(slot - 1)].entry());
         }
         (slot != 0 && slot <= self.len).then(|| self.record(slot).file.entry())
+    }
+
+    /// Prefix the tag number on screen only. Keep the interned title
+    /// independent of track order and duplicate-title matching.
+    pub fn caption<'a>(&'a self, slot: u8, buf: &'a mut [u8; 261]) -> &'a str {
+        let title = self.title_for_slot(slot);
+        if self.pinned != 0 || title.is_empty() {
+            return title;
+        }
+        let start = prefix(self.record(slot).number, buf);
+        if start == 6 {
+            return title;
+        }
+        buf[6..6 + title.len()].copy_from_slice(title.as_bytes());
+        core::str::from_utf8(&buf[start..6 + title.len()]).unwrap_or(title)
+    }
+
+    pub(super) fn row_number(&self, index: usize) -> u32 {
+        self.track(index)
+            .map_or(u32::MAX, |i| self.entries[i].number)
     }
 
     pub fn title_for_slot(&self, slot: u8) -> &str {
@@ -643,6 +664,22 @@ impl Compact {
         self.rows[pos] = slot;
         self.count += 1;
     }
+}
+
+#[inline(never)]
+pub(super) fn prefix(number: u32, buf: &mut [u8]) -> usize {
+    let mut n = (number as u16).wrapping_add(1);
+    if n == 0 {
+        return 6;
+    }
+    let mut start = 5;
+    buf[5] = b' ';
+    while n != 0 || start > 3 {
+        start -= 1;
+        buf[start] = b'0' + (n % 10) as u8;
+        n /= 10;
+    }
+    start
 }
 
 fn name_order(a: &[u8], b: &[u8]) -> Ordering {

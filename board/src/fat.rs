@@ -640,6 +640,20 @@ impl Entry {
         }
     }
 
+    /// Non-playable, mount-local label and representative key for the browser cache.
+    pub(crate) fn album_row(first: u32, label: &str) -> Option<Self> {
+        let mut entry = Self::from_directory(first);
+        if label.is_empty() {
+            return None;
+        }
+        entry
+            .display_name
+            .get_mut(..label.len())?
+            .copy_from_slice(label.as_bytes());
+        entry.display_len = label.len() as u8;
+        Some(entry)
+    }
+
     pub(crate) fn file_key(self) -> FileKey {
         FileKey {
             first: self.first,

@@ -83,6 +83,7 @@ pub struct BrowserCache {
     parent_next: Option<Entry>,
     parent_position: DirectoryPosition,
     parent_depth: u8,
+    albums: u32,
     prefetch: Option<(u32, u16)>,
     entry: Option<Entry>,
     position: DirectoryPosition,
@@ -97,6 +98,7 @@ impl BrowserCache {
         parent_next: None,
         parent_position: DirectoryPosition::EMPTY,
         parent_depth: 0,
+        albums: 0,
         prefetch: None,
         entry: None,
         position: DirectoryPosition::EMPTY,
@@ -123,7 +125,7 @@ pub struct Folders {
 }
 impl Folders {
     // One 255-byte catalog title, the longest hint and a separating space.
-    pub const LABEL_BYTES: usize = 255 + HINT_BYTES + 1;
+    pub const LABEL_BYTES: usize = 255 + HINT_BYTES + 1 + 6;
 
     pub const EMPTY_CACHE: [BrowserCache; PAGED as usize] = [BrowserCache::EMPTY; PAGED as usize];
     pub const EMPTY_EDGE: BrowserEdge = BrowserEdge::EMPTY;
@@ -154,6 +156,7 @@ impl Folders {
         self.cancel_prefetch();
         if let Some(cache) = self.cache.first_mut() {
             cache.parent_depth = 0;
+            cache.albums = 0;
             cache.quiet_at = 0;
             cache.quiet = false;
         }
@@ -208,6 +211,65 @@ impl Folders {
         self.index.open(LibraryView::Artists);
         self.index.set_depth(groups.depth());
         self.show_index(ui, 0);
+    }
+
+    // The real directory page stays in place while album rows occupy
+    // the catalog. Its former parent cache can now hold the album list.
+    fn remember_albums(&mut self) {
+        if !self.scan.groups.folder
+            || self.scan.page != 0
+            || !self.scan.progress.complete
+            || self.index.rows() > PAGE_ENTRIES as i32
+        {
+            return;
+        }
+        let cache = &mut self.cache[0];
+        cache.albums = 0;
+        cache.parent_depth = 0;
+        for (i, slot) in cache.parent.iter_mut().enumerate() {
+            *slot = if let Some(key) = self.index.representative(i) {
+                let Some(entry) = Entry::album_row(key, self.index.title(i)) else {
+                    return;
+                };
+                Some(entry)
+            } else {
+                None
+            };
+        }
+        cache.albums = self.scan.groups.keys[0];
+    }
+
+    fn open_albums(&mut self, ui: &mut Ui, cluster: u32, at: i32, service: &mut dyn FnMut()) {
+        self.metadata = true;
+        self.restart_groups(
+            ui,
+            Groups {
+                active: true,
+                folder: true,
+                keys: [cluster, 0],
+                ..Groups::EMPTY
+            },
+            at,
+            0,
+            service,
+        );
+        if self.cache[0].albums != cluster {
+            return;
+        }
+        for row in self.cache[0].parent.iter().flatten() {
+            let album = row.long_name().unwrap();
+            let tags = Tags {
+                artist: "Albums",
+                album,
+                title: album,
+                ..Tags::default()
+            };
+            self.index
+                .insert_serviced(row.file_key(), tags, album, HintNames::EMPTY, service);
+        }
+        self.scan.target = None;
+        self.scan.progress.complete = true;
+        self.show_index(ui, at as usize);
     }
 
     pub fn snapshot_origin(&mut self) {
@@ -353,6 +415,7 @@ impl Folders {
             for (dst, src) in cache.parent.iter_mut().zip(&self.page.entries) {
                 *dst = *src;
             }
+            cache.albums = 0;
             cache.parent_next = self.page.next;
             cache.parent_position = self.scan.after_next;
             cache.parent_depth = (self.page.path.depth + 1) as u8;
@@ -422,7 +485,9 @@ impl Folders {
         } else {
             return Ok(false);
         };
-        if cache.prefetch == Some(target) && cache.ready {
+        if child.is_some() && cache.albums == target.0
+            || cache.prefetch == Some(target) && cache.ready
+        {
             return Ok(false);
         }
         if cache.prefetch != Some(target) || self.work.owner != DirectoryOwner::Prefetch {
@@ -685,13 +750,21 @@ impl Folders {
         if !self.metadata {
             return title;
         }
-        let len = self.index.hint(index, buffer.first_chunk_mut().unwrap());
-        if len == 0 {
+        let start = super::compact::prefix(self.index.row_number(index), buffer);
+        let len = self
+            .index
+            .hint(index, buffer[6..].first_chunk_mut().unwrap());
+        if len == 0 && start == 6 {
             return title;
         }
-        buffer[len] = b' ';
-        buffer[len + 1..][..title.len()].copy_from_slice(title.as_bytes());
-        core::str::from_utf8(&buffer[..len + 1 + title.len()]).unwrap_or(title)
+        let at = if len == 0 {
+            6
+        } else {
+            buffer[6 + len] = b' ';
+            7 + len
+        };
+        buffer[at..][..title.len()].copy_from_slice(title.as_bytes());
+        core::str::from_utf8(&buffer[start..at + title.len()]).unwrap_or(title)
     }
 
     fn open(&mut self, ui: &mut Ui, view: LibraryView, service: &mut dyn FnMut()) {
@@ -810,6 +883,9 @@ impl Folders {
                     if depth < 2
                         && let Some(first) = self.index.representative(i)
                     {
+                        if depth == 1 {
+                            self.remember_albums();
+                        }
                         groups.keys[depth] = first;
                         groups.rows[depth] = i as u8;
                         groups.pages[depth] = self.scan.page;
@@ -825,6 +901,16 @@ impl Folders {
                 if PAGED && self.scan.groups.active && self.scan.groups.depth() > 0 {
                     let mut groups = self.scan.groups;
                     let depth = groups.depth() - 1;
+                    if groups.folder && depth == 0 {
+                        self.remember_albums();
+                        self.metadata = false;
+                        self.publish(ui);
+                        return Service::Idle;
+                    }
+                    if groups.folder && groups.pages[1] == 0 {
+                        self.open_albums(ui, groups.keys[0], i32::from(groups.rows[1]), service);
+                        return Service::Idle;
+                    }
                     groups.keys[depth] = 0;
                     self.restart_groups(
                         ui,
@@ -843,6 +929,14 @@ impl Folders {
                 if self.page.path.depth == MAX_DEPTH {
                     ui.set_music_directory(Directory::TooDeep, true, 0, 0);
                     self.page.depth_limit = true;
+                    return Service::Idle;
+                }
+                if PAGED
+                    && let Some(cluster) = self.page.entries[i].map(|e| e.first_cluster())
+                    && cluster != 0
+                    && self.cache[0].albums == cluster
+                {
+                    self.open_albums(ui, cluster, 0, service);
                     return Service::Idle;
                 }
                 self.save_parent();
@@ -1161,6 +1255,32 @@ impl Folders {
         if PAGED && self.page.next.is_some() {
             self.scan.after_next = self.work.cursor.as_ref().unwrap().position();
         }
+        #[cfg(feature = "player")]
+        if self.page.path.depth > 0
+            && self.page.path.place.page == 0
+            && self.page.folders == 0
+            && self
+                .page
+                .entries
+                .iter()
+                .flatten()
+                .any(|e| flac_entry(*e) || mp3_entry(*e))
+            && self.restore_first == 0
+            && !self.page.depth_limit
+        {
+            // Keep the old screen until the folder can be classified.
+            if !self.page.end && self.page.next.is_none() {
+                return Ok(false);
+            }
+            let path = &mut self.page.path;
+            let cluster = path.place.dir.unwrap().0;
+            path.depth -= 1;
+            path.place = path.parents[path.depth];
+            self.rewind();
+            self.load_parent(service);
+            self.open_albums(ui, cluster, 0, service);
+            return Ok(true);
+        }
         if PAGED && !self.page.depth_limit && (self.page.next.is_some() || self.page.end) {
             let row = self.page.path.place.selected;
             if row >= self.page.len {
@@ -1196,6 +1316,7 @@ use crate::fat::DirectoryPosition;
 // first matching file without keeping another copy of its variable-length tags.
 #[derive(Clone, Copy, PartialEq)]
 struct Groups {
+    folder: bool,
     active: bool,
     keys: [u32; 2],
     rows: [u8; 2],
@@ -1203,6 +1324,7 @@ struct Groups {
 }
 impl Groups {
     const EMPTY: Self = Self {
+        folder: false,
         active: false,
         keys: [0; 2],
         rows: [0; 2],
@@ -1326,7 +1448,11 @@ impl CatalogScan {
         }
         if work.owner != DirectoryOwner::Catalog {
             if self.progress.folders == 0 {
-                volume.begin_directory(&mut work.cursor, None)?;
+                let dir = self
+                    .groups
+                    .folder
+                    .then(|| Entry::from_directory(self.groups.keys[0]));
+                volume.begin_directory(&mut work.cursor, dir)?;
                 self.positions[0] = work.cursor.as_ref().unwrap().position();
                 self.progress.folders = 1;
             } else {
@@ -1417,12 +1543,17 @@ impl CatalogScan {
         if let Some(mut tags) = tags {
             if PAGED && self.groups.active {
                 use super::compact::fallback;
+                if self.groups.folder {
+                    tags.artist = fallback(tags.artist, tags.album_artist);
+                    tags.album_artist = "Albums";
+                }
                 let artist = fallback(tags.album_artist, fallback(tags.artist, "Unknown Artist"));
                 let album = fallback(tags.album, "Unknown Album");
                 let depth = self.groups.depth();
                 // Only a matching entry can overflow a window. It is retried
                 // first on the next page and anchors that page's comparisons.
                 let matches = depth == 0
+                    || self.groups.folder && depth == 1
                     || if index.rows() == 0 {
                         self.page > 0 || entry.first_cluster() == self.groups.keys[depth - 1]
                     } else {

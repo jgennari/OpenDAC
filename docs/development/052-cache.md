@@ -26,3 +26,11 @@ Initialize the cache and edge with their own constants. Taking the fields from t
 The full-catalog WAV replay caught an audio interruption while opening a sorted list. Stable binary insertion bounds the 32-row rebuild to five comparisons per incoming record and preserves duplicate track order. The linked `browse_full_catalog_during_playback` test checks continuous output through Files, Artists, Albums and the return to the active file.
 
 During playback the player retires any browser read in flight before feeding audio. On Now Playing it then skips the browser poll entirely. A sustained 44.1 kHz FLAC replay previously reported fault 23 at sample 1,990,560. Use `cargo test --release -p opendac-sim --test nano_sustained sustained_flac -- --ignored --exact --nocapture` with the linked ELF to check the entire stream.
+
+## Folder album rows
+
+On the Nano, entering a subdirectory whose first page contains FLAC or MP3 tracks and no folders opens an album list scoped to that directory. The scan follows the existing bounded traversal and groups by album within that scope. Tagged tracks show their number and title in the list and Now Playing. The card remains read-only. The root, ordinary WAV folders and mixed pages with directories keep the direct file browser. Unsupported or missing tags can still leave filename labels or Unknown Album.
+
+The current directory stays in the folder page. Once the scoped scan completes, the same storage used for a parent page can hold one list of up to eight album names (96 UTF-8 bytes each) and their first track keys. Back from an album and reopening the same artist can reuse these rows. A different parent can replace them. Remount clears them. Larger lists and opening the track list require another scan. The global Artists and Albums cards keep separate catalog behavior.
+
+Run `cargo test -p opendac-board --features player --test library_player artist_folder_caches` for an interleaved album fixture with opaque filenames. The test checks ordering, title and number on both screens, queue identity and read counts on Back and re-entry.

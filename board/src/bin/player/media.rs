@@ -70,9 +70,10 @@ fn render_music(
     if let Some((player, queue)) = media {
         let playing = ui.music_playing_index();
         if ui.music_now_playing() || !ui.music_list_open() && playing.is_some() {
+            let mut caption = [0; 261];
             let mut rows = [""; 4];
             if let Some(i) = ui.music_playing_index() {
-                rows[0] = queue.title(player, i);
+                rows[0] = queue.caption(player, i, &mut caption);
                 rows[1] = queue.secondary(player, i);
             }
             ui.render_music_rows_serviced(frame, rows, service);
@@ -156,8 +157,9 @@ impl Slot {
     pub fn scrolls(&self, ui: &Ui, previous: u32) -> bool {
         self.media.as_ref().is_some_and(|m| {
             if ui.music_now_playing() {
-                ui.music_playing_index()
-                    .is_some_and(|i| ui.music_scroll_changed(m.queue.title(&m.player, i), previous))
+                ui.music_playing_index().is_some_and(|i| {
+                    ui.music_scroll_changed(m.queue.caption(&m.player, i, &mut [0; 261]), previous)
+                })
             } else if m.player.visible && m.player.status_row(ui).is_none() {
                 let index = ui.music_index();
                 let mut buffer = [0; Folders::LABEL_BYTES];

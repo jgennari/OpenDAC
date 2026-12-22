@@ -932,6 +932,74 @@ mod large_card {
         );
     }
 
+    #[cfg(feature = "player")]
+    #[test]
+    fn artist_folder_caches_album_rows_and_numbers_tagged_tracks() {
+        let (reads, removed) = (Cell::new(0), Cell::new(false));
+        let mut disk = Disk::new(&reads, &removed);
+        disk.dir_entry(2, 0, b"MAGGIE     ", 50, 0);
+        disk.link(50, 0x0fff_ffff);
+        for (i, (album, title, num)) in [
+            ("Don't Forget Me", "The Kill", "4"),
+            ("Heard It", "Light", "1"),
+            ("Don't Forget Me", "Drunk", "2"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut file = include_bytes!("fixtures/cd_audio.flac")[..42].to_vec();
+            file[4] = 0;
+            let mut body = vec![0, 0, 0, 0, 4, 0, 0, 0];
+            for field in [
+                format!("TITLE={title}"),
+                format!("ALBUM={album}"),
+                format!("TRACKNUMBER={num}"),
+                "ARTIST=Maggie Rogers".to_string(),
+            ] {
+                body.extend_from_slice(&(field.len() as u32).to_le_bytes());
+                body.extend_from_slice(field.as_bytes());
+            }
+            file.extend_from_slice(&[132, 0, 0, body.len() as u8]);
+            file.extend(body);
+            file.push(255);
+            let first = BASE + i as u32;
+            disk.link(first, 0x0fff_ffff);
+            disk.sector(data(first))[..file.len()].copy_from_slice(&file);
+            disk.dir_entry(50, i, b"469AFB20FLA", first, file.len() as u32);
+        }
+        let mut volume = Fat32::mount(&mut disk).unwrap();
+        let (mut p, mut ui) = open(0);
+        for _ in 0..40 {
+            p.poll(&mut volume, &mut ui, &mut [0; 512]).unwrap();
+        }
+        assert_eq!(p.title(&ui), "MAGGIE");
+        p.input(&mut ui, Event::Select);
+        for _ in 0..60 {
+            p.poll(&mut volume, &mut ui, &mut [0; 512]).unwrap();
+        }
+        assert_eq!(viewport(&p, &ui), ["Don't Forget Me", "Heard It", ""]);
+        p.input(&mut ui, Event::Select);
+        settle(&mut p, &mut ui, &mut volume, &reads);
+        assert_eq!(viewport(&p, &ui), ["02 Drunk", "04 The Kill", ""]);
+        assert_eq!(p.entry(1).unwrap().first_cluster(), BASE);
+        // SAFETY: Queue uses the same zero initialization on Nano.
+        let mut q: menu_queue::Queue = unsafe { core::mem::zeroed() };
+        q.capture(&mut p);
+        assert_eq!(q.caption(&p, 1, &mut [0; 261]), "04 The Kill");
+        assert_eq!(q.secondary(&p, 1), "Maggie Rogers");
+        let before = reads.get();
+        for (event, label) in [
+            (Event::Back, "Don't Forget Me"),
+            (Event::Back, "MAGGIE"),
+            (Event::Select, "Don't Forget Me"),
+        ] {
+            p.input(&mut ui, event);
+            assert_eq!(p.title(&ui), label);
+            p.poll(&mut volume, &mut ui, &mut [0; 512]).unwrap();
+            assert_eq!(reads.get(), before);
+        }
+    }
+
     fn viewport(player: &Folders, ui: &Ui) -> [String; 3] {
         std::array::from_fn(|row| {
             let index = ui.music_viewport_start() + row as i32;
@@ -1074,13 +1142,13 @@ mod large_card {
             player.input(&mut ui, Event::Next);
             settle(&mut player, &mut ui, &mut volume, &reads);
             for (row, id) in viewport(&player, &ui).iter().zip(boundary - 2..=boundary) {
-                assert!(row.starts_with(&format!("T{id:04}")), "{row}");
+                assert!(row.starts_with(&format!("01 T{id:04}")), "{row}");
             }
             player.input(&mut ui, Event::Previous);
             settle(&mut player, &mut ui, &mut volume, &reads);
             let rows = viewport(&player, &ui);
-            assert!(rows[0].starts_with(&format!("T{:04}", boundary - 1)));
-            assert!(rows[1].starts_with(&format!("T{boundary:04}")));
+            assert!(rows[0].starts_with(&format!("01 T{:04}", boundary - 1)));
+            assert!(rows[1].starts_with(&format!("01 T{boundary:04}")));
             if boundary + 1 == count {
                 assert!(rows[2].is_empty());
             }
@@ -1195,13 +1263,13 @@ mod large_card {
         let (mut p, mut ui) = open(1);
         let mut buffer = [0; Folders::LABEL_BYTES];
         settle(&mut p, &mut ui, &mut volume, &reads);
-        assert_eq!(p.display_row(0, &mut buffer), format!("A&B {duplicate}"));
+        assert_eq!(p.display_row(0, &mut buffer), format!("01 A&B {duplicate}"));
         assert_eq!(
             p.display_row(1, &mut buffer),
-            format!("F0000001 {duplicate}")
+            format!("01 F0000001 {duplicate}")
         );
-        assert_eq!(p.display_row(2, &mut buffer), format!("#03 {duplicate}"));
-        assert_eq!(p.display_row(3, &mut buffer), "T0003");
+        assert_eq!(p.display_row(2, &mut buffer), format!("01 #03 {duplicate}"));
+        assert_eq!(p.display_row(3, &mut buffer), "01 T0003");
 
         p.input(&mut ui, Event::Rotate(1));
         assert_eq!(p.input(&mut ui, Event::Select), Service::Flush);
@@ -1212,7 +1280,7 @@ mod large_card {
         p.input(&mut ui, Event::Select);
         p.input(&mut ui, Event::Rotate(31));
         settle(&mut p, &mut ui, &mut volume, &reads);
-        assert_eq!(p.display_row(0, &mut buffer), duplicate);
+        assert_eq!(p.display_row(0, &mut buffer), format!("01 {duplicate}"));
         assert_eq!(p.entry(0).unwrap().first_cluster(), BASE + 32);
         assert_eq!(q.key(&p, 1).0, BASE + 1);
 
@@ -1221,7 +1289,7 @@ mod large_card {
         assert_eq!(ui.music_index(), 1);
         assert_eq!(
             p.display_row(ui.music_index(), &mut buffer),
-            format!("F0000001 {duplicate}")
+            format!("01 F0000001 {duplicate}")
         );
         assert_eq!(p.entry(ui.music_index()).unwrap().first_cluster(), BASE + 1);
     }
@@ -1281,7 +1349,10 @@ mod large_card {
         assert_eq!(p.title(&ui), "T0099");
         for i in 0..32 {
             assert_eq!(q.key(&p, i).0, BASE + 32 + i as u32);
-            assert_eq!(q.title(&p, i), format!("T{:04}", 32 + i));
+            assert_eq!(
+                q.caption(&p, i, &mut [0; 261]),
+                format!("01 T{:04}", 32 + i)
+            );
         }
         p.input(&mut ui, Event::Play);
         p.input(&mut ui, Event::Next);

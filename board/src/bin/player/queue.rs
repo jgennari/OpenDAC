@@ -50,6 +50,14 @@ impl Queue {
         }
     }
 
+    pub fn caption<'a>(&'a self, player: &'a Folders, i: usize, buf: &'a mut [u8; 261]) -> &'a str {
+        if self.catalog {
+            player.index.caption(self.slots[i], buf)
+        } else {
+            self.title(player, i)
+        }
+    }
+
     pub fn secondary<'a>(&'a self, player: &'a Folders, i: usize) -> &'a str {
         if self.catalog {
             player.index.secondary_for_slot(self.slots[i])
