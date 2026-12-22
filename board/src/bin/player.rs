@@ -85,3 +85,7 @@ fn print_frame(frame: Framebuffer) {
 #[cfg(all(target_os = "none", feature = "audio-engine-output-irq"))]
 #[path = "player/device.rs"]
 mod device;
+
+#[cfg(any(target_os = "none", test))]
+#[path = "player/move_bytes.rs"]
+mod move_bytes;
