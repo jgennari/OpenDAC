@@ -6,6 +6,7 @@
 
 pub mod crash;
 pub mod diagnostic;
+pub mod power;
 
 use crate::ui::{Event, Framebuffer};
 

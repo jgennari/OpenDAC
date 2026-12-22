@@ -283,7 +283,7 @@ impl Menu {
 }
 
 impl Menu {
-    fn write_panel(&mut self, address: u32, value: u32) -> bool {
+    fn write_panel(&mut self, address: u32, value: u32, input_enabled: bool) -> bool {
         match address {
             GPIO0_DATA | GPIO0_DIRECTION | GRF_GPIO0D_IOMUX => {
                 // SAFETY: aligned GPIO0 data, direction and display mux only.
@@ -299,7 +299,11 @@ impl Menu {
             self.low_writes += 1;
             if self.low_writes == 32 {
                 self.low_writes = 0;
-                self.poll();
+                if input_enabled {
+                    self.poll();
+                } else {
+                    self.advance_clock();
+                }
                 return true;
             }
         }
@@ -369,11 +373,12 @@ impl Registers for Menu {
     }
 
     fn write(&mut self, address: u32, value: u32) {
-        self.write_panel(address, value);
+        self.write_panel(address, value, true);
     }
 }
 
 struct DeviceMenu {
+    shutdown: shutdown::Shutdown,
     proof: size::Proof,
 
     menu: Menu,
@@ -393,6 +398,8 @@ struct DeviceMenu {
 mod playback;
 #[path = "device/session.rs"]
 mod session_control;
+#[path = "device/shutdown.rs"]
+mod shutdown;
 #[path = "device/usb_control.rs"]
 mod usb_control;
 
@@ -402,7 +409,10 @@ impl Registers for DeviceMenu {
     }
 
     fn write(&mut self, address: u32, value: u32) {
-        if self.menu.write_panel(address, value) {
+        if self
+            .menu
+            .write_panel(address, value, !self.power_stopping())
+        {
             // Service EP0 during the panel transfer while SCL is low.
             self.poll_usb();
         }
@@ -437,6 +447,7 @@ fn initialize() -> DeviceMenu {
 
     let ready = ready && proof.passed();
     let dev = DeviceMenu {
+        shutdown: Default::default(),
         proof,
 
         menu: start(),
@@ -503,8 +514,13 @@ extern "C" fn run() -> bool {
 
     let mut media_deadline = 0;
     loop {
-        dev.menu.poll();
+        if !dev.power_stopping() {
+            dev.menu.poll();
+        }
         dev.poll_usb();
+        if dev.poll_power() {
+            continue;
+        }
 
         if dev.menu.tools.slot.native_quarantined() {
             if dev.menu.dirty {
@@ -515,6 +531,9 @@ extern "C" fn run() -> bool {
         dev.switch_usb();
 
         dev.poll_media(&mut media_deadline);
+        if dev.power_stopping() {
+            continue;
+        }
 
         if dev.loader_at_us.is_some_and(|at| dev.menu.now_us >= at) {
             enter_loader();

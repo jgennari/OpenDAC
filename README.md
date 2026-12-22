@@ -132,6 +132,8 @@ Our test player is an **Echo Nano HW 1.0.0** originally running **SW 1.6.0**. A 
 
 ## Build and test
 
+Use the [USB Control shutdown command](docs/firmware/power.md#player-shutdown-over-usb-control) to stop audio, release the card and blank the display. USB status remains available until reset. This leaves the power rails on. [Run the shutdown tests](docs/verification/power.md).
+
 The [session guide](docs/verification/session.md) describes how to exercise Music, Tools and USB handoffs. Failed teardown blocks further sessions until reset.
 
 After a fault and a successful warm restart, use [USB Control crash reports](docs/verification/crash.md) to retrieve and clear the last record. The guide includes ELF audit and fault injection commands. [Core B panic isolation](docs/verification/cal.md) uses a separate fault latch. Install `rustup component add llvm-tools` for the linked audit. Physical retention and analog mute remain unverified.

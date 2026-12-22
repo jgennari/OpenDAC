@@ -1,10 +1,12 @@
 # Player idle and shutdown
 
-[Power](../../board/src/power.rs) is an allocation-free, offline policy for a future player. **It stops at quiescence.** No register access, power cut, reset, watchdog service, charger control or changes to the [menu binary](../history/menu.md). Display intentions do not establish actual panel current. No battery life or sleep measurements are available.
+The player accepts an explicit shutdown command over USB Control. It stops local playback, retires storage and sends the OLED standby command. [Power](../../board/src/power.rs) enforces the order. The player keeps USB Control available for status after quiescence.
+
+The firmware keeps the rail hold and charger configuration as inherited. Battery sampling, automatic inactivity shutdown and the offline dimming policy remain model-only. See [verification](../verification/power.md) for reproduction and evidence limits.
 
 ## Power sprint
 
-The [combined test](../../board/tests/power_cycle.rs) exercises the sequence below with a synthetic clock, mock codec and mock DMA. The silent hardware diagnostic still polls. No clock change or interrupt wait is enabled on the Nano.
+The [offline combined test](../../board/tests/power_cycle.rs) exercises the policy with a synthetic clock, mock codec and mock DMA.
 
 | Decision | Current policy | Evidence needed on the player |
 |---|---|---|
@@ -23,7 +25,7 @@ cargo test --locked -p opendac-board --test wheel_power -- --nocapture
 
 For a first hardware comparison, keep the same lit OLED frame and workload on both builds and change only the idle strategy. Check that detents, hold timing and recovery still work. Then isolate display and playback changes in separate trials. A lower modeled poll count alone establishes no battery gain.
 
-## Event loop contract
+## Offline event loop contract
 
 For example, `Power::new(now_us, 10_000, 300_000)` dims after 10 seconds without input and begins shutdown after five idle minutes on battery. These are example policy choices. Zero disables either timer independently. The shared UI still owns blanking (off by default, or 15/30/60 seconds).
 
@@ -32,17 +34,37 @@ For example, `Power::new(now_us, 10_000, 300_000)` dims after 10 seconds without
 3. In the mock, pass a fresh synthetic channel 0 count only once. `None` preserves the count of low samples. A recovered or invalid sample (>1023), unknown supply or USB clears it. The 21st successive low triggers shutdown even during playback. This models one stock branch with added supply and validity guards. It cannot protect a real battery against stale data, voltage sag or loss of sampling.
 4. While running, use `display` for brightness intent and redraw on changes. Merge `next_alarm_us` (UI feedback, blanking, dim and inactivity) with independent audio, storage, battery sampling and any verified watchdog service deadline. Pass the earliest to `Controls::next_alarm_us`. Poll mode retains its 400 µs cap. Edges alone require proven capture, wake latency, an advancing clock and an atomic pending-work check before waiting. The current masked-interrupt menu cannot simply switch to WFI.
 
-### Deliberate shutdown
+## Player shutdown over USB Control
 
-Only a separate confirmed command calls `request_shutdown()`. The 550 ms Back gesture, wake and a boot press never imply authorization. No physical long hold is assigned. See [power key evidence](../hardware/board-map.md#power-click-and-side-controls). The model accepts an explicit request on any supply.
+Use a version 1 unnumbered 64-byte HID feature report. Bytes 0–3 are version `01`, opcode `1c` and the little-endian sequence. A status request uses selector `00` at byte 4 and zero padding. A confirmed shutdown uses selector `01` at byte 4, ASCII `PWR1` at bytes 5–8 and zero padding. The host must make confirmation explicit. A physical gesture or a USB DAC/File report cannot request shutdown.
 
-Once `State::Stopping` appears, reject new work, including any pending UI requests. Keep servicing outstanding operations. Acknowledge each step with `complete(step)` only on verified success. Wrong or duplicate completions return false. Missing confirmation, failure and elapsed time cannot advance the sequence. The first reason stays latched.
+The reply uses opcode `9c`, echoes the sequence and contains ASCII `PWR1` at bytes 4–7. Byte 8 reports the stage in the table. Byte 9 is 1 if verification failed and the player is blocked there. Bytes 10–63 are zero. Poll status until the player reaches stage 4 or reports a blocked step. A duplicate confirmed request reports the current state.
 
-1. **SilenceAudio** — finish the fade, drain queued frames, verify mute and stop streaming. [Pipeline](../../board/src/audio.rs) becoming inactive alone cannot confirm analog mute or DMA completion.
-2. **FinishStorage** — finish transfers and confirm the medium idle, including any required flush. Avoid starting a settings save on a weak supply.
-3. **BlankDisplay** — finish the final blank transfer. `State::Quiesced` is terminal even if USB appears or a button remains down. It proves only that the caller acknowledged the steps. There is no fallback timeout or instruction to release a latch.
+| Stage | Meaning |
+|---|---|
+| 0 | Running |
+| 1 | SilenceAudio. Stop audio production and let the active native owner unwind. Require both session-owner release and the native audio MMIO idle guard before advancing. |
+| 2 | FinishStorage. Require session retirement with checked SD shutdown when a local mount is owned. A pending read may be canceled by SDMMC reset. The Control path is read-only. |
+| 3 | BlankDisplay. Send the OLED standby command and require address and data ACKs and bus release. |
+| 4 | Quiesced until reset. |
 
-This order is OpenDAC policy. A real implementation still needs failure handling with bounded energy use and a verified USB/charging path.
+The player rejects new work as soon as it accepts the command, including input, loader return and personality changes. The shutdown gate runs before normal media polls. During a panel transfer, later callbacks service USB without sampling input. The native loop services USB before end-of-track decisions so an accepted shutdown suppresses auto-advance. Audio retirement precedes any storage retirement performed by the native owner. If the native owner retains audio resources or the MMIO idle guard fails, the power state stays at SilenceAudio. A retained storage owner blocks FinishStorage. A failed storage retirement or panel transfer stays at its respective stage. A blocked shutdown leaves the firmware servicing USB Control and preserves the latch until reset. A stopped OLED transfer may leave prior pixels visible.
+
+## Peripheral wait bounds
+
+- **SARADC.** Menu sampling allows 8,192 status checks with one idle retry, then clears converter control. Three timed-out conversions inhibit further menu sampling. Playback checks once per control tick, retries once and cancels the outstanding conversion on exit.
+- **SDMMC.** The controller bounds bootstrap and reset waits by poll budgets and ordinary commands, data and busy waits by elapsed time and caller poll budgets. A streaming data slice yields after 90 µs or 512 polls. Checked retirement uses at most 1,024 polls for reset propagation and verifies reset and the card clock gate. Local reads require no writeback.
+- **Codec I²C.** Software clock stretching allows up to 1,024 pad samples per clock rise. Checked codec teardown uses finite guard delays and transaction counts. An I²C timeout takes the normal fault and isolation path.
+- **USB.** Core initialization allows 10,000 register checks per wait. FIFO flush and endpoint stop waits cap each check at 128 polls. Failed Control reset or EP0 flush withdraws the interface. EP0 services at most 12 RX statuses per foreground turn or one during native playback. A missing host returns control to the scheduler. DAC streaming stops after 100 ms without a new packet, with a 100,000-callback cap if the clock stalls. The 250 ms personality disconnect interval also has a finite poll cap.
+- **OLED.** The software bus checks SCL after fixed edge spacing and fails immediately on low SCL or NACK, attempting STOP. The native frame tail is bounded by the number of bytes in a four-page refresh. Shutdown standby is a single addressed command with checked STOP.
+
+These bounds assume individual MMIO accesses return. Poll counts do not specify a calibrated elapsed limit on the device.
+
+## RKNanoD watchdog policy
+
+**Bench and Virtual Nano.** Leave watchdog setup and servicing unchanged from loader handoff. The player does not arm, kick or disable the watchdog. Preserve fault and blocked states for inspection. Verify the inherited watchdog state independently before relying on long physical bench runs.
+
+**Standalone battery.** Keep autonomous watchdog operation gated on hardware qualification. Before enabling it, verify PCLK across clock profiles, the inherited WDT state, IRQ delivery, reset destination and repeated reset recovery, including behavior on low supply and when the player is quiesced. Tie any future feed to foreground progress through the current owner state. Verify margins across the longest storage, codec and shutdown operations. A stalled or failed owner must never look healthy merely because USB is still answering. The watchdog is a recovery policy and cannot substitute for a qualified battery cutoff.
 
 ## Installed 1.6.0 trace
 

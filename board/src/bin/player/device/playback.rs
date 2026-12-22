@@ -5,7 +5,7 @@ use opendac_board::panel_bus::Refresh;
 impl DeviceMenu {
     #[inline(never)]
     pub(super) fn run_native(&mut self) {
-        if self.loader_at_us.is_some() || !self.menu.tools.ready {
+        if self.power_stopping() || self.loader_at_us.is_some() || !self.menu.tools.ready {
             return;
         }
         let t = &mut self.menu.tools;
@@ -62,6 +62,12 @@ impl DeviceMenu {
             }
             self.menu.advance_clock();
             self.poll_usb();
+            if self.power_stopping() {
+                if let Some(mut transfer) = panel.take() {
+                    self.oled_healthy &= transfer.finish(&mut PanelPins);
+                }
+                continue;
+            }
             let now = self.menu.now_us;
             let controls_due = now >= next_controls;
             if controls_due {
@@ -80,13 +86,24 @@ impl DeviceMenu {
                 panel = self.render_native_frame(tool);
             }
         }
+        // The transport can complete before the usual USB poll in the loop.
+        // Service pending Control reports before native_finish can queue work.
+        if self.usb.control_pending() {
+            self.poll_usb();
+        }
         if let Some(mut transfer) = panel {
             // Back can render the library while teardown is still in progress.
             // The idle renderer compares against this mirror and will skip
             // an identical frame, so finish publishing it before returning.
-            while self.oled_healthy && !transfer.complete() {
+            // Four pages of three 3-byte commands and one 130-byte data packet.
+            for _ in 0..4 * (3 * 3 + 130) {
+                if self.power_stopping() || !self.oled_healthy || transfer.complete() {
+                    break;
+                }
                 self.oled_healthy = transfer.step(&mut PanelPins, &self.frame);
             }
+            let released = transfer.finish(&mut PanelPins);
+            self.oled_healthy &= released && (transfer.complete() || self.power_stopping());
         }
 
         sar::music_sample(&mut phase, true);
@@ -95,6 +112,8 @@ impl DeviceMenu {
             let status = t.slot.native_status();
             t.slot.running = false;
             t.finish(signal, status[2], status[4] as u8);
+        } else if self.shutdown.requested() {
+            t.slot.running = false;
         } else {
             t.slot.native_finish(&mut t.ui, self.menu.now_us);
         }

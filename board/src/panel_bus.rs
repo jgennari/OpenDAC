@@ -142,6 +142,12 @@ pub fn refresh_with<R: Registers>(io: &mut R, frame: &Framebuffer) -> bool {
     StockProfile::Pages0To3.flush(&mut Bus(io), frame).is_ok()
 }
 
+/// Send the panel standby command and check address, bytes and STOP.
+#[cfg(feature = "player")]
+pub fn standby_with<R: Registers>(io: &mut R) -> bool {
+    Bus(io).write(crate::oled::ADDRESS, &[0, 0xae]).is_ok()
+}
+
 /// Refresh a frozen upright OLED mirror, rotated for the configured panel.
 /// Each step sends one byte and yields with SCL low or the bus released.
 /// Call finish on every exit before releasing exclusive bus ownership.

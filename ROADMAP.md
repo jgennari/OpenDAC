@@ -11,7 +11,7 @@ Land these safety, ownership and observability prerequisites before sustained HW
 - [x] Capture crash state in SRAM, attempt DMA halt and codec mute, and support [USB read and clear after warm restart](docs/verification/crash.md). Audit both linked ELFs for panic paths.
 - [x] Use one [session owner](docs/verification/session.md) for Music, Tools, USB modes, remount and quiescence. Block further use after unverified teardown.
 - [x] Retire legacy non-IRQ playback, split [device and media loops](docs/verification/hygiene.md), centralize MMIO and stack bounds, and deny unsafe code by default.
-- [ ] Wire [Power](docs/firmware/power.md) quiescence into the player and bound peripheral waits. Integrate `SilenceAudio → FinishStorage → BlankDisplay` into `board/src/bin/player/` and cover it in [endurance tests](sim/tests/nano_endurance.rs); audit `sar`, SD, I²C, USB and OLED polling loops for bounded timeouts and define RKNanoD watchdog policy for bench versus standalone battery runs.
+- [x] Quiesce audio, storage and OLED in order through [USB Control](docs/verification/power.md). Bound peripheral waits and document [watchdog policy](docs/firmware/power.md#rknanod-watchdog-policy).
 - [x] Gate low-RX headroom and linked simulator MSP/PSP peaks for both player builds in CI and record them in the [distribution manifest](docs/verification/metrics.md). Keep the 152 KiB Virtual Nano window.
 
 ## v0.5.0 — Digital player & signal-tool qualification on HW 1.0.0

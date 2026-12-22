@@ -1232,3 +1232,222 @@ fn now_playing_scrolls_long_title_and_resets_on_next() {
         matches_screen(&nano, &expected, 0..7, 128)
     }));
 }
+
+fn power_report(
+    nano: &mut Nano,
+    seq: u16,
+    command: opendac::device_protocol::power::Command,
+) -> [u8; 2] {
+    use opendac::device_protocol::power;
+    let request = power::request(seq, command);
+    let reply = nano.device_exchange(&request).expect("USB power reply");
+    assert_eq!(
+        reply[..8],
+        [1, 0x9c, request[2], request[3], b'P', b'W', b'R', b'1']
+    );
+    assert!(reply[10..].iter().all(|&byte| byte == 0));
+    [reply[8], reply[9]]
+}
+
+#[test]
+#[ignore = "requires the existing linked Virtual Nano ELF and a release build"]
+fn usb_shutdown_stops_active_playback_and_remains_quiesced() {
+    use opendac::device_protocol::{
+        Command as Control, Reply, diagnostic,
+        power::{Command, Stage},
+    };
+
+    let refs = screens();
+    let mut nano = boot(&refs);
+    nano.device_enumerate().expect("enumerate Control HID");
+    assert_eq!(
+        power_report(&mut nano, 1, Command::Status),
+        [Stage::Running as u8, 0]
+    );
+    settle(&mut nano, Event::Rotate(1), "select WAV for shutdown");
+    start_wav(&mut nano, &refs, "start WAV before explicit shutdown");
+
+    let mut malformed = opendac::device_protocol::power::request(2, Command::Shutdown);
+    malformed[5] = 0;
+    assert_eq!(nano.device_exchange(&malformed).unwrap()[1], 0xff);
+    assert_eq!(
+        power_report(&mut nano, 3, Command::Status),
+        [Stage::Running as u8, 0]
+    );
+    assert!(nano.playback_probe().tx);
+    assert_ne!(nano.frame(), &[0; 512]);
+
+    // Leave Now Playing to force a paced OLED refresh while WAV keeps playing.
+    assert_eq!(
+        nano.device_command(10, Control::Input(Event::Select))
+            .unwrap(),
+        Reply::Ack
+    );
+    // Submit SET_REPORT while the transfer owns the display bus.
+    for _ in 0..24_000 {
+        if nano.oled_transfer_active() {
+            break;
+        }
+        nano.run(512).unwrap();
+    }
+    assert!(
+        nano.oled_transfer_active(),
+        "did not reach an in-flight OLED transfer"
+    );
+    assert!(nano.playback_probe().tx);
+    assert_eq!(
+        power_report(&mut nano, 4, Command::Shutdown),
+        [Stage::SilenceAudio as u8, 0]
+    );
+    let mut signal_after_request = 0;
+    for _ in 0..48 {
+        signal_after_request += signal(&step(&mut nano, "quiesce while locally playing"));
+        let state = power_report(&mut nano, 5, Command::Status);
+        assert_eq!(state[1], 0, "shutdown blocked at stage {}", state[0]);
+        if state[0] == Stage::Quiesced as u8 {
+            break;
+        }
+    }
+    assert_eq!(
+        power_report(&mut nano, 6, Command::Status),
+        [Stage::Quiesced as u8, 0]
+    );
+    assert!(
+        signal_after_request < 12_000,
+        "WAV should stop well before EOF"
+    );
+
+    let stopped = nano.playback_probe();
+    assert!(!stopped.tx && stopped.dma_channels == 0 && stopped.irq_closed);
+    assert!(stopped.sd_idle && stopped.cal_idle && stopped.stack_floors_intact);
+    assert!(!stopped.codec_awake && !stopped.headphone_rail && !nano.codec_unmuted());
+    assert_eq!(nano.frame(), &[0; 512]);
+    assert!(!nano.oled_transfer_active());
+
+    assert_eq!(
+        nano.device_command(7, Control::Input(Event::Play)).unwrap(),
+        Reply::Error
+    );
+    assert_eq!(
+        nano.device_exchange(&diagnostic::loader_request(8))
+            .unwrap()[1],
+        0xff
+    );
+    nano.input(Event::Play);
+    mount(&mut nano, album());
+    nano.device_enumerate()
+        .expect("re-enumerate after quiescence");
+    quiet(
+        &mut nano,
+        &Framebuffer::default(),
+        "remain quiescent after reconnect",
+    );
+    assert_eq!(
+        power_report(&mut nano, 9, Command::Shutdown),
+        [Stage::Quiesced as u8, 0]
+    );
+    assert_eq!(nano.playback_probe().dma_arms, stopped.dma_arms);
+}
+
+#[test]
+#[ignore = "requires the existing linked Virtual Nano ELF and a release build"]
+fn usb_shutdown_panel_failure_stays_blocked() {
+    use opendac::device_protocol::{
+        Command as Control, Reply,
+        power::{Command, Stage},
+    };
+
+    let refs = screens();
+    let mut nano = boot(&refs);
+    nano.device_enumerate().expect("enumerate Control HID");
+    let before = *nano.frame();
+    nano.set_oled_acknowledge(false);
+
+    assert_eq!(
+        power_report(&mut nano, 1, Command::Shutdown),
+        [Stage::SilenceAudio as u8, 0]
+    );
+    step(&mut nano, "bounded OLED NACK");
+    assert_eq!(
+        power_report(&mut nano, 2, Command::Status),
+        [Stage::BlankDisplay as u8, 1]
+    );
+    assert_eq!(nano.frame(), &before);
+    assert!(nano.playback_probe().sd_idle);
+
+    nano.set_oled_acknowledge(true);
+    nano.input(Event::Play);
+    assert_eq!(
+        nano.device_command(3, Control::Input(Event::Select))
+            .unwrap(),
+        Reply::Error
+    );
+    assert_eq!(
+        signal(&step(&mut nano, "blocked shutdown rejects input")),
+        0
+    );
+    assert_eq!(
+        power_report(&mut nano, 4, Command::Shutdown),
+        [Stage::BlankDisplay as u8, 1]
+    );
+    assert_eq!(nano.frame(), &before);
+}
+
+#[test]
+#[ignore = "requires the existing linked Virtual Nano ELF and a release build"]
+fn usb_shutdown_near_eof_prevents_queue_advance() {
+    use opendac::device_protocol::power::{Command, Stage};
+
+    let refs = screens();
+    let mut nano = boot(&refs);
+    nano.device_enumerate().expect("enumerate Control HID");
+    settle(
+        &mut nano,
+        Event::Rotate(1),
+        "select WAV for near-EOF shutdown",
+    );
+    start_wav(&mut nano, &refs, "start WAV before near-EOF shutdown");
+
+    // Submit a report in the last 125 ms of playback. Keep advancing in
+    // short slices so the MP3 cannot already have become the current owner.
+    let mut near_eof = false;
+    for seq in 0..120 {
+        let status = nano.device_ntv1(seq).expect("read playback progress");
+        if status[0] == 2 && status[2] >= WAV_FRAMES as u32 - 6_000 {
+            near_eof = true;
+            break;
+        }
+        nano.run(250_000).unwrap();
+        nano.drain();
+    }
+    assert!(near_eof, "did not reach the end of the WAV while playing");
+    nano.clear_codec_events();
+    assert_eq!(
+        power_report(&mut nano, 1, Command::Shutdown),
+        [Stage::SilenceAudio as u8, 0]
+    );
+    for _ in 0..48 {
+        step(&mut nano, "stop near EOF");
+        assert!(!label(&nano, &refs.playing[2]), "queue advanced to MP3");
+        if power_report(&mut nano, 2, Command::Status) == [Stage::Quiesced as u8, 0] {
+            break;
+        }
+    }
+    assert_eq!(
+        power_report(&mut nano, 3, Command::Status),
+        [Stage::Quiesced as u8, 0]
+    );
+    let stopped = nano.playback_probe();
+    quiet(
+        &mut nano,
+        &Framebuffer::default(),
+        "no auto-advance after EOF",
+    );
+    assert_eq!(nano.playback_probe().dma_arms, stopped.dma_arms);
+    assert!(
+        nano.codec_events()
+            .iter()
+            .all(|event| event.register != 0x090003 || event.value & 7 != 4),
+        "codec unmuted again after shutdown was latched"
+    );
+}

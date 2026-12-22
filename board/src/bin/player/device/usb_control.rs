@@ -26,12 +26,32 @@ impl DeviceMenu {
             return;
         }
 
-        self.check_usb_stop();
+        if !self.power_stopping() {
+            self.check_usb_stop();
+        }
 
         let native_active = self.menu.tools.slot.native_busy();
 
         let defer_reset = native_active && !self.menu.tools.slot.native_quarantined();
         let serve = |request: &device_protocol::Report| {
+            if let Some(reply) = self.shutdown.reply(request) {
+                if self.shutdown.requested() {
+                    self.menu.tools.cancel();
+                    self.menu.tools.stop = true;
+                    self.loader_at_us = None;
+                }
+                return reply;
+            }
+            if self.shutdown.requested() {
+                // Preserve read-only status and frame pages. No UI events, reset,
+                // gain/route changes or other operations are committed here.
+                let (mut reply, input) =
+                    device_protocol::serve(request, &self.frame, self.revision, 0);
+                if input.is_some() {
+                    reply[1] = 0xff;
+                }
+                return reply;
+            }
             if let Some(reply) = crash::response(request) {
                 return reply;
             }

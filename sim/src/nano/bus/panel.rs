@@ -15,7 +15,7 @@ pub(super) struct Panel {
     column: usize,
     updated_pages: u8,
     argument: bool,
-    active: bool,
+    pub(super) active: bool,
     bit: u8,
     byte: u8,
     addressed: Option<bool>,

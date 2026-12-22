@@ -238,6 +238,11 @@ impl Nano {
         self.board.frame()
     }
 
+    /// Whether the emulated panel bus is currently between START and STOP.
+    pub fn oled_transfer_active(&self) -> bool {
+        self.board.oled_transfer_active()
+    }
+
     pub fn mount(&mut self, files: Vec<(String, Vec<u8>)>) -> Result<(), String> {
         self.board.sd.mount(files)
     }

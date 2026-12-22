@@ -26,8 +26,13 @@ impl DeviceMenu {
             return false;
         }
         let until = self.menu.now_us + 250_000;
-        while self.menu.now_us < until {
+        // Each pass consumes at least one CPU cycle. Retain a hard cap if
+        // the timebase stops, without shortening the interval at 48 MHz.
+        for _ in 0..250_000 * CYCLES_PER_US {
             self.menu.advance_clock();
+            if self.menu.now_us >= until {
+                break;
+            }
         }
         true
     }
@@ -149,6 +154,7 @@ impl DeviceMenu {
                 let mut fault = 0;
                 let mut idle_since = self.menu.now_us;
                 let mut packet = audio.packets();
+                let mut packet_polls = 0;
                 let mut stalls = 0;
                 let (power_fault, _) = dac_control::play_music(&mut [0; 11], |active| {
                     self.menu.advance_clock();
@@ -172,10 +178,14 @@ impl DeviceMenu {
                     if audio.packets() != packet {
                         packet = audio.packets();
                         idle_since = self.menu.now_us;
+                        packet_polls = 0;
+                    } else {
+                        packet_polls += 1;
                     }
                     !self.usb_selected(mode)
                         || !self.usb.streaming()
                         || self.menu.now_us - idle_since >= 100_000
+                        || packet_polls >= 100_000
                 });
                 audio.clear();
                 verified = power_fault == 0 && native::audio_idle();

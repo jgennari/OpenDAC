@@ -420,6 +420,10 @@ impl Board {
         &self.panel.frame
     }
 
+    pub(super) fn oled_transfer_active(&self) -> bool {
+        self.panel.active
+    }
+
     fn gpio0_lines(&self) -> u32 {
         let drive_low = self.register(GPIO0_DIR) & !self.register(GPIO0);
         !drive_low & LINES

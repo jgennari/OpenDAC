@@ -206,7 +206,9 @@ impl Usb {
             write(DIEPTXF1, (64 << 16) | 192);
         }
         write(GINTSTS, u32::MAX);
-        device.reset_bus();
+        if !device.reset_bus() {
+            return device;
+        }
 
         // Preserve a visible disconnect across handoff from a USB loader.
         // This startup-only spin uses no timers or host-dependent conditions.
@@ -271,7 +273,10 @@ impl Usb {
                 return;
             }
             write(GINTSTS, BUS_RESET);
-            self.reset_bus();
+            if !self.reset_bus() {
+                self.disconnect();
+                return;
+            }
         }
         if status & ENUM_DONE != 0 {
             write(GINTSTS, ENUM_DONE);
@@ -294,7 +299,7 @@ impl Usb {
         }
     }
 
-    fn reset_bus(&mut self) {
+    fn reset_bus(&mut self) -> bool {
         update(DCFG, ADDRESS_MASK, 0);
         write(DIEPEMPMSK, 0);
         write(DIEPMSK, 0);
@@ -310,9 +315,13 @@ impl Usb {
             update(endpoint, 0, SET_NAK);
         }
         write(GRSTCTL, FLUSH_TX | (0x10 << 6)); // All Tx FIFOs
-        wait(GRSTCTL, FLUSH_TX, 0, 128);
+        if !wait(GRSTCTL, FLUSH_TX, 0, 128) {
+            return false;
+        }
         write(GRSTCTL, FLUSH_RX);
-        wait(GRSTCTL, FLUSH_RX, 0, 128);
+        if !wait(GRSTCTL, FLUSH_RX, 0, 128) {
+            return false;
+        }
         for register in [DIEPINT0, DIEPINT1, DOEPINT0] {
             write(register, u32::MAX);
         }
@@ -324,6 +333,7 @@ impl Usb {
         self.setup = None;
         self.reply = [0; REPORT_LEN];
         self.arm_setup();
+        true
     }
 
     fn arm_setup(&mut self) {
@@ -399,7 +409,10 @@ impl Usb {
             && read(DIEPINT0) & TRANSFER_DONE == 0;
         if stop_in(DIEPCTL0) || interrupted {
             write(GRSTCTL, FLUSH_TX);
-            wait(GRSTCTL, FLUSH_TX, 0, 128);
+            if !wait(GRSTCTL, FLUSH_TX, 0, 128) {
+                self.disconnect();
+                return;
+            }
         }
         write(DIEPINT0, u32::MAX);
         write(DIEPCTL0, SET_NAK);
