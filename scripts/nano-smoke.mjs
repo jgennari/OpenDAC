@@ -225,13 +225,14 @@ async function smoke(page, url, errors, fixtures) {
         throw new Error(`Timed out waiting for ${label}. Mode: ${await mode()}; firmware: ${await readStatus()}; import error: ${await firmwareError.textContent()}`);
     }
 
-    async function stableOled(label, matches = () => true, options) {
+    async function stableOled(label, matches = () => true, { samples = 2, ...options } = {}) {
         let previous;
+        let consecutive = 0;
         return waitFor(label, async () => {
             const pixels = await readCanvasOled(page);
-            const stable = pixels && pixels === previous && matches(pixels);
+            consecutive = pixels && pixels === previous ? consecutive + 1 : 1;
             previous = pixels;
-            return stable && pixels;
+            return pixels && consecutive >= samples && matches(pixels) && pixels;
         }, options);
     }
 
@@ -306,8 +307,10 @@ async function smoke(page, url, errors, fixtures) {
         const rotated = await stableOled(`firmware ${index} wheel navigation`,
             (frame) => differentOled(home, frame));
         await select();
+        // A partially transferred Tools list can persist for two samples.
+        // Keep a longer reference before comparing the exact pixels on re-entry.
         const selected = await stableOled(`firmware ${index} menu selection`,
-            (frame) => differentOled(home, frame) && differentOled(rotated, frame));
+            (frame) => differentOled(home, frame) && differentOled(rotated, frame), { samples: 5 });
         await page.keyboard.press('Escape');
         await stableOled(`firmware ${index} back navigation`, (frame) => frame === rotated);
         const fileHash = createHash('sha256').update(await readFile(image)).digest('hex');
