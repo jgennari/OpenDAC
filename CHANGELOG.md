@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## v0.4.0
+
+### Playback and recovery
+
+- Music, Live Signal Tools, USB DAC and USB File now share one session owner. If the player cannot confirm that the previous session released its resources, it blocks further sessions until reset.
+- USB Control can request an orderly shutdown. The player stops audio, releases storage and blanks the OLED. You can still poll shutdown status. Power stays on and restarting requires a reset.
+- After a fault, the player attempts to stop audio and mute the codec. USB Control can read and clear the last Core A crash report after a warm restart if SRAM survives. A decoder panic signals Core A to stop playback.
+
+### Developer changes
+
+- Both firmware profiles use the IRQ player. Use `./scripts/player.sh virtual build` for Virtual Nano. The bare `player` feature remains available for host rendering.
+- CI and local builds check free space before the final firmware page and record observed stack peaks during simulated playback. Install `rustup component add llvm-tools` for the new panic audit in `./scripts/build-dist.sh --verify`.
+
+The public player remains a 152 KiB Virtual Nano image. Fault handling and shutdown were tested in simulation. Physical reset retention and analog mute remain unverified.
+
 ## v0.3.4
 
 ### Playback
