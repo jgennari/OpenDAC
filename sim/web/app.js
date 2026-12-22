@@ -127,7 +127,7 @@ function configureFirmware(wasm) {
     await runCommand(async () => {
       status.textContent = "Loading latest firmware…";
       try {
-        const bytes = await readReleaseFirmware(expectedVersion, wasm.virtual_player_rx_bytes());
+        const bytes = await readReleaseFirmware(expectedVersion, wasm.player_rx_bytes());
         const value = registerFirmware(expectedVersion, bytes);
         version.value = value;
         if (canvas.dataset.mode !== "device") {

@@ -117,8 +117,8 @@ pub(super) fn show_sd_result(count: usize, result: Result<(), String>) {
 }
 
 #[wasm_bindgen]
-pub fn virtual_player_rx_bytes() -> u32 {
-    opendac::nano_layout::Target::Virtual.rx_bytes()
+pub fn player_rx_bytes() -> u32 {
+    opendac::nano_layout::RX_BYTES
 }
 
 #[wasm_bindgen]

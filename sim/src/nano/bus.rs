@@ -47,7 +47,6 @@ const SDMMC_RESET: u32 = CRU + 0xc4;
 const CRU_RESET3: u32 = CRU + 0xcc;
 const CAL: u32 = 1 << 2;
 const CAL_STATUS: u32 = 0x5001_00e4;
-const PANEL_SHIFT: u32 = 0x5001_0ff4;
 const CPU_ID: u32 = 0x5001_00fc;
 const GRF_INTER: u32 = 0x5001_00c4;
 const INITIAL_GRF_INTER: u32 = 0x4001;
@@ -160,8 +159,6 @@ pub struct Board {
     pub(super) cal_reset_pending: bool,
     cal_gated: bool,
     cal_rate: u32,
-    // Remaining wait on each local clock, A cycles and B steps.
-    pub(super) sleep: [u32; 2],
     pub(super) fast_forward_limit: u32,
     pub(super) cal_watch_tracking: bool,
     pub(super) cal_track_watch: WatchSet,
@@ -223,7 +220,6 @@ impl Board {
             cal_reset_pending: false,
             cal_gated: true,
             cal_rate: 1,
-            sleep: [0; 2],
             fast_forward_limit: 0,
             cal_watch_tracking: false,
             cal_track_watch: WatchSet::default(),
@@ -362,22 +358,6 @@ impl Board {
             .as_mut()
             .unwrap()
             .hold_foreground(self.cycles, limit)
-    }
-
-    pub(super) fn idle_cycles(&mut self, budget: u32) -> u32 {
-        if self.sleep[0] == 0 {
-            return 0;
-        }
-        self.flush_cycles();
-        if self.nvic.best_pending().is_some()
-            || (self.audio.tx_running() && self.dmac.needs_service())
-        {
-            self.sleep[0] = 0;
-            return 0;
-        }
-        let cycles = self.sleep[0].min(budget).min(self.audio.until_slot());
-        self.sleep[0] -= cycles;
-        cycles
     }
 
     pub(super) fn core_a_poll_should_stop(&self, prev_dma_active: bool) -> bool {
@@ -618,10 +598,6 @@ impl Board {
         if self.core == Core::A && self.pending_cycles != 0 {
             self.flush_cycles();
         }
-        if address == PANEL_SHIFT {
-            let ack = self.panel.sample(LINES) == panel::SCL;
-            return Ok(0x4932_0000 | u32::from(ack));
-        }
         if address == CPU_ID {
             return Ok(match self.core {
                 Core::A => 0,
@@ -709,35 +685,6 @@ impl Board {
                 self.flush_cycles();
             }
         }
-        // Virtual-only cooperative yield. The deadline is in 48 MHz ticks,
-        // even on the accelerated CAL clock. DMA and both SysTicks continue.
-        if address == 0x5001_0ff0 {
-            let delay = value.min(48_000);
-            match self.core {
-                Core::A => self.sleep[0] = delay,
-                Core::B => self.sleep[1] = delay * self.cal_steps_per_core_a() / 2,
-            }
-            return Ok(());
-        }
-        if address == PANEL_SHIFT {
-            if self.register(OLED_MUX) & 15 == 0 && self.gpio0_lines() & panel::SCL == 0 {
-                // Retain open-drain signaling and the controller's ninth-bit ACK.
-                for bit in (0..8).rev() {
-                    let data = if value & (1 << bit) == 0 {
-                        0
-                    } else {
-                        panel::SDA
-                    };
-                    self.panel.edge(data, data | panel::SCL);
-                    self.panel.edge(data | panel::SCL, data);
-                }
-                self.panel.edge(panel::SDA, LINES);
-                self.panel.edge(LINES, panel::SDA);
-                self.registers
-                    .insert(GPIO0_DIR, self.register(GPIO0_DIR) & !panel::SDA);
-            }
-            return Ok(());
-        }
         if self.audio.write(address, value) {
             if matches!(address, 0x4003_0000 | 0x4003_0008) {
                 self.refresh_audio_clock();
@@ -815,7 +762,6 @@ impl Board {
                     self.cal_reset = new & CAL != 0;
                 }
                 if address == CRU_RESET3 && new & CAL != 0 {
-                    self.sleep[1] = 0;
                     self.cal_reset_pending = true;
                     self.cal_watch_tracking = false;
                     self.cal_sleep_active = false;

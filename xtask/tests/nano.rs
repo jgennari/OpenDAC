@@ -1,9 +1,7 @@
 //! Synthetic slot tests and integration checks against linked players.
 
-use opendac::nano_layout::Target;
-use opendac::nano_layout::compatibility::{
-    self, DIAGNOSTIC_FLAC_RX96, DIAGNOSTIC_RX32, DIAGNOSTIC_RX64,
-};
+use opendac::nano_layout::compatibility::{DIAGNOSTIC_FLAC_RX96, DIAGNOSTIC_RX32, DIAGNOSTIC_RX64};
+use opendac::nano_layout::{self as layout, compatibility};
 use opendac_xtask::nano::*;
 use std::fs;
 use std::process::{Command, Output};
@@ -251,22 +249,17 @@ fn flac_profile_ceiling_and_legacy_rejection() {
 }
 
 #[test]
-fn stable_player_profiles_reject_wrong_targets_and_sizes() {
-    for (target, other) in [
-        (Target::Virtual, Target::Hardware),
-        (Target::Hardware, Target::Virtual),
-    ] {
-        let profile = target.profile();
-        let rx = ljust(&synthetic(), target.rx_bytes() as usize);
-        let slot = pack(&rx, profile).unwrap();
-        let label = format!("OpenDAC {profile}");
-        assert_eq!(&slot[0x30..0x30 + label.len()], label.as_bytes());
-        assert_eq!(unpack(&slot, profile).unwrap(), rx);
-        assert!(pack(&rx, other.profile()).is_err());
-        assert!(unpack(&slot, other.profile()).is_err());
-        assert!(pack(&rx[..rx.len() - 2], profile).is_err());
-        assert!(pack(&rx, compatibility::previous_profile(target)).is_err());
-    }
+fn stable_player_profile_rejects_wrong_sizes_and_legacy_profiles() {
+    let rx = ljust(&synthetic(), layout::RX_BYTES as usize);
+    let slot = pack(&rx, PLAYER_PROFILE).unwrap();
+    let label = layout::SLOT_LABEL;
+    assert_eq!(&slot[0x30..0x30 + label.len()], label.as_bytes());
+    assert_eq!(unpack(&slot, PLAYER_PROFILE).unwrap(), rx);
+    assert!(pack(&rx, "virtual").is_err());
+    assert!(pack(&rx, "hardware").is_err());
+    assert!(unpack(&slot, compatibility::HARDWARE_PROFILE).is_err());
+    assert!(pack(&rx[..rx.len() - 2], PLAYER_PROFILE).is_err());
+    assert!(pack(&rx, compatibility::HARDWARE_PROFILE).is_err());
 }
 
 fn nano_cli(args: &[&str]) -> Output {
@@ -278,12 +271,12 @@ fn nano_cli(args: &[&str]) -> Output {
 }
 
 #[test]
-fn cli_help_names_writable_profiles_and_default() {
+fn cli_help_names_writable_profile_and_default() {
     let result = nano_cli(&["--help"]);
     assert!(result.status.success());
     let help = String::from_utf8(result.stdout).unwrap();
-    assert!(help.contains("pack <elf> [--profile virtual|hardware]"));
-    assert!(help.contains("default profile is virtual"));
+    assert!(help.contains("pack <elf> [--profile player]"));
+    assert!(help.contains("default profile is player"));
     assert!(help.contains("Unpack and verify also accept historical profiles"));
 }
 
@@ -312,20 +305,22 @@ fn replace_slot_label(slot: &mut [u8], label: &str) {
 }
 
 #[test]
-fn saved_player_slots_remain_readable() {
-    for target in [Target::Virtual, Target::Hardware] {
-        let rx = ljust(&synthetic(), target.rx_bytes() as usize);
-        let mut slot = pack(&rx, target.profile()).unwrap();
-        let previous = compatibility::previous_profile(target);
-        replace_slot_label(&mut slot, &format!("EchoLab {}", target.profile()));
-        assert_eq!(unpack(&slot, target.profile()).unwrap(), rx);
-        replace_slot_label(&mut slot, &format!("EchoLab {previous}"));
-        assert_eq!(unpack(&slot, previous).unwrap(), rx);
-        assert_eq!(unpack(&slot, target.profile()).unwrap(), rx);
-        let mirror = word_at(&slot, 500) as usize;
-        slot[mirror + 0x30] ^= 1;
-        assert!(unpack(&slot, target.profile()).is_err());
-    }
+fn saved_hardware_slots_remain_readable() {
+    let rx = ljust(&synthetic(), layout::RX_BYTES as usize);
+    let mut slot = pack(&rx, PLAYER_PROFILE).unwrap();
+    assert_eq!(unpack(&slot, PLAYER_PROFILE).unwrap(), rx);
+    let mirror = word_at(&slot, 500) as usize;
+    slot[mirror + 0x30] ^= 1;
+    assert!(unpack(&slot, PLAYER_PROFILE).is_err());
+
+    let mut hw = pack(&rx, PLAYER_PROFILE).unwrap();
+    replace_slot_label(&mut hw, compatibility::HARDWARE_SLOT_LABEL);
+    assert_eq!(unpack(&hw, compatibility::HARDWARE_PROFILE).unwrap(), rx);
+    replace_slot_label(&mut hw, compatibility::PREVIOUS_HARDWARE_SLOT_LABEL);
+    assert_eq!(unpack(&hw, compatibility::HARDWARE_PROFILE).unwrap(), rx);
+    let previous = compatibility::HARDWARE_PROFILE;
+    replace_slot_label(&mut hw, &format!("EchoLab {previous}"));
+    assert_eq!(unpack(&hw, previous).unwrap(), rx);
 
     // The retired smaller hardware profile still requires explicit selection.
     let profile = compatibility::EARLY_HARDWARE_PROFILE;
@@ -335,7 +330,7 @@ fn saved_player_slots_remain_readable() {
         unpack(&slot, compatibility::EARLY_HARDWARE_PROFILE).unwrap(),
         bytes
     );
-    assert!(unpack(&slot, HARDWARE_PLAYER_PROFILE).is_err());
+    assert!(unpack(&slot, compatibility::HARDWARE_PROFILE).is_err());
 }
 
 #[test]
@@ -446,9 +441,7 @@ fn optional_real_player_images() {
     let root = opendac_xtask::util::root_dir();
     let elf = std::env::var("PLAYER_MEMORY_TEST_ELF")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| {
-            opendac_xtask::player::default_elf(opendac::nano_layout::Target::Virtual, &root)
-        });
+        .unwrap_or_else(|_| opendac_xtask::player::default_elf(&root));
     let profile =
         std::env::var("PLAYER_MEMORY_TEST_PROFILE").unwrap_or_else(|_| PLAYER_PROFILE.to_string());
     if elf.is_file() {
@@ -468,12 +461,9 @@ fn optional_real_player_images() {
                 .unwrap_err()
                 .contains("RX differs")
         );
-        if is_native_profile(&profile) {
-            check_hardware_marker_rejection(&raw);
-        }
+        check_marker_rejection(&raw);
         for profiles in [
-            &[PLAYER_PROFILE, compatibility::VIRTUAL_PROFILE][..],
-            &[HARDWARE_PLAYER_PROFILE, compatibility::HARDWARE_PROFILE],
+            &[PLAYER_PROFILE, compatibility::HARDWARE_PROFILE][..],
             &[compatibility::EARLY_HARDWARE_PROFILE],
         ] {
             for &other in profiles {
@@ -501,18 +491,9 @@ fn optional_real_player_images() {
             assert!(elf_rx(&broken, &profile).is_err(), "offset {offset}");
         }
     }
-    let hardware =
-        opendac_xtask::player::default_elf(opendac::nano_layout::Target::Hardware, &root);
-    if hardware.is_file() {
-        let raw = fs::read(&hardware).unwrap();
-        let rx = elf_rx(&raw, HARDWARE_PLAYER_PROFILE).unwrap();
-        let slot = pack(&rx, HARDWARE_PLAYER_PROFILE).unwrap();
-        assert_eq!(verify(&slot, &raw, HARDWARE_PLAYER_PROFILE).unwrap(), rx);
-        check_hardware_marker_rejection(&raw);
-    }
 }
 
-fn check_hardware_marker_rejection(raw: &[u8]) {
+fn check_marker_rejection(raw: &[u8]) {
     let elf = opendac_xtask::elf::Elf::parse(raw).unwrap();
     let symbols = &elf.symtab.as_ref().unwrap().symbols;
     let rx = symbols
@@ -523,7 +504,7 @@ fn check_hardware_marker_rejection(raw: &[u8]) {
         .iter()
         .find(|s| s.name.ends_with("_PROBE_PAGE"))
         .unwrap();
-    let profile = HARDWARE_PLAYER_PROFILE;
+    let profile = PLAYER_PROFILE;
     let mut mixed = raw.to_vec();
     let symtab = elf.section_by_name(".symtab").unwrap();
     let strtab = &elf.sections[symtab.link as usize];

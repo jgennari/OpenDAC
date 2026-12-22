@@ -11,14 +11,16 @@ use std::process::Command;
 
 const REGULAR_FILE_MODE: u32 = 0o100644;
 
-pub const README: &str = r#"OpenDAC Player for Virtual Nano
+pub const README: &str = r#"OpenDAC Player
 
-Extract {binary} and load it in Virtual Nano. In the desktop emulator, drag
-{binary} onto the window or launch the emulator with --firmware {binary}.
-Under Firmware below the browser emulator, choose Import…, select {binary}, and click Run.
+Extract {binary} and load it in the OpenDAC emulator. In the desktop emulator,
+drag {binary} onto the window or launch the emulator with --firmware {binary}.
+Under Firmware below the browser emulator, choose Import…, select {binary}, and
+click Run.
 
-Use these raw Cortex-M3 executable bytes only in Virtual Nano. Keep {binary}
-off physical devices. Flashing can leave a device unusable.
+This is the raw Cortex-M3 player binary for the emulator. Keep {binary} off
+physical devices until v1.0.0 hardware qualification is complete. Flashing can
+leave a device unusable.
 
 latest.json records the release tag, source commit, SHA-256 digest and byte
 length of {binary}. The separate .zip.sha256 checks the whole ZIP archive.
@@ -53,7 +55,7 @@ pub fn package_rx(
 ) -> Result<PathBuf, String> {
     require(
         Some(rx.len()) == player_rx_limit(PLAYER_PROFILE),
-        "expected virtual player RX size",
+        "expected player RX size",
     )?;
     let metadata = format!(
         "{{\n  \"version\": {},\n  \"commit\": {},\n  \"sha256\": {},\n  \"size\": {}\n}}\n",
@@ -204,9 +206,7 @@ pub fn cli(args: &[String]) -> i32 {
         return 2;
     }
     let root = root_dir();
-    let elf = elf.unwrap_or_else(|| {
-        crate::player::default_elf(opendac::nano_layout::Target::Virtual, &root)
-    });
+    let elf = elf.unwrap_or_else(|| crate::player::default_elf(&root));
     let dist = dist.unwrap_or_else(|| root.join("target/dist"));
     if let Err(error) = package(&version, &elf, &dist, &root) {
         eprintln!("Player packaging failed: {error}");

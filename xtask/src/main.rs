@@ -5,11 +5,11 @@ fn usage() -> &'static str {
 \n\
 commands:\n\
   nano <pack|unpack|verify|reference> ...\n\
-  player <virtual|hardware> ...\n\
-  verify-memory <elf> [--profile PROFILE]\n\
+  player <build|check|bench-check|path> [--bench-gain]\n\
+  verify-memory <elf> [--profile player]\n\
   verify-loader --elf PATH [--data DIR]\n\
   verify-replay --elf PATH --receipt PATH [--reuse DIST] [--timings PATH]\n\
-  package-hardware <elf> [--profile hardware] [--output-dir PATH]\n\
+  package-hardware <elf> [--profile player] [--output-dir PATH]\n\
   package-player <version> [--elf PATH] [--dist PATH]\n\
   verify-player <version> <commit> [--dist PATH] [--output PATH]\n\
   package-simulator <version> [--dist PATH]\n\
@@ -18,7 +18,7 @@ commands:\n\
   third-party-notices [--check]\n\
   recovery <stock IMAGE | boot-model | factory FOLDER [--retail IMAGE]>\n\
   coverage-summary <lcov>\n\
-  keep-firmware <profile> <elf>\n\
+  keep-firmware <elf>\n\
   bench-power <csv_file> --pairs N --timeout-s SECONDS\n\
   measure-tone <capture> --baseline START END --steady START END --shutdown START END --silence-v V --silence-hold-s SECONDS\n\
   check-i2s-capture <capture> --rate 88200|96000 [--pcm FILE] [--silent-frames N] [--rate-tolerance-pct PCT] [--period-tolerance-pct PCT]\n\

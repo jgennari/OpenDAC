@@ -286,7 +286,7 @@ fn rejects_invalid_player_archives_before_extracting() {
     let mut wrong_size = entries.clone();
     wrong_size[0].data.pop();
     write_player_fixture(&dist, name, &write_zip(&wrong_size));
-    expect_error(VERSION, COMMIT, "Virtual Nano player size");
+    expect_error(VERSION, COMMIT, "Incorrect player size");
     let mut wrong_hash = entries.clone();
     wrong_hash[0].data[0] ^= 1;
     write_player_fixture(&dist, name, &write_zip(&wrong_hash));
@@ -536,8 +536,8 @@ fn dist_manifest_requires_matching_linked_player_metrics() {
     let reports = root.join("reports");
     fs::create_dir_all(&firmware).unwrap();
     fs::create_dir_all(&reports).unwrap();
-    fs::write(firmware.join("player.bin"), b"virtual RX").unwrap();
-    fs::write(firmware.join("opendac-hardware.elf"), b"hardware ELF").unwrap();
+    fs::write(firmware.join("player.bin"), b"player RX").unwrap();
+    fs::write(firmware.join("opendac-player.elf"), b"player ELF").unwrap();
     let options = ManifestOptions {
         version: "v0.0.0",
         commit: COMMIT,
@@ -549,49 +549,37 @@ fn dist_manifest_requires_matching_linked_player_metrics() {
         player_metrics_dir: Some(&reports),
         verification_status: "not-run",
     };
-    let virtual_report = PlayerMetrics {
-        elf_sha256: digest(b"virtual ELF"),
-        rx_sha256: digest(b"virtual RX"),
-        low_rx_free_bytes: 60,
+    let report = PlayerMetrics {
+        elf_sha256: digest(b"player ELF"),
+        rx_sha256: digest(b"player RX"),
+        low_rx_free_bytes: 36_024,
         msp_peak_bytes: 112,
         psp_peak_bytes: 3712,
     };
-    let hardware_report = PlayerMetrics {
-        elf_sha256: digest(b"hardware ELF"),
-        rx_sha256: digest(b"hardware RX"),
-        low_rx_free_bytes: 36_024,
-        ..virtual_report
-    };
-    fs::write(reports.join("virtual.tsv"), virtual_report.record()).unwrap();
     assert!(
         write_manifest(&dist, &options)
             .unwrap_err()
-            .contains("hardware.tsv")
+            .contains("player.tsv")
     );
-    fs::write(reports.join("hardware.tsv"), hardware_report.record()).unwrap();
+    fs::write(reports.join("player.tsv"), report.record()).unwrap();
     let (text, count) = write_manifest(&dist, &options).unwrap();
     assert_eq!(count, 2);
     let manifest = json::parse(&text).unwrap();
     let metrics = manifest.get("player_metrics").unwrap();
-    let virtual_node = metrics.get("virtual").unwrap();
+    let player_node = metrics.get("player").unwrap();
     assert_eq!(
-        virtual_node.get("workload").unwrap().as_str(),
+        player_node.get("workload").unwrap().as_str(),
         Some(WORKLOAD)
     );
     assert_eq!(
-        virtual_node.get("psp_peak_bytes").unwrap().as_f64(),
+        player_node.get("psp_peak_bytes").unwrap().as_f64(),
         Some(3712.0)
     );
-    let hardware_node = metrics.get("hardware").unwrap();
     assert_eq!(
-        hardware_node.get("low_rx_free_bytes").unwrap().as_f64(),
+        player_node.get("low_rx_free_bytes").unwrap().as_f64(),
         Some(36_024.0)
     );
-    fs::write(
-        firmware.join("opendac-hardware.elf"),
-        b"different hardware ELF",
-    )
-    .unwrap();
+    fs::write(firmware.join("opendac-player.elf"), b"different player ELF").unwrap();
     assert!(
         write_manifest(&dist, &options)
             .unwrap_err()

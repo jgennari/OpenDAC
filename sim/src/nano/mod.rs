@@ -116,15 +116,10 @@ impl Nano {
                     .stalled_cycles(budget, self.cpu.interrupts_masked());
                 let mut cycles = if stalled != 0 {
                     stalled
+                } else if self.cpu.waiting() {
+                    self.board.wfi_cycles(budget)
                 } else {
-                    let idle = self.board.idle_cycles(budget);
-                    if idle != 0 {
-                        idle
-                    } else if self.cpu.waiting() {
-                        self.board.wfi_cycles(budget)
-                    } else {
-                        0
-                    }
+                    0
                 };
                 let mut ff_poll = false;
                 if cycles == 0 {
@@ -268,14 +263,6 @@ impl Nano {
         let fault_vector = self.cal_fault_vector;
         self.board.fast_forward_limit = 0;
         while remaining != 0 && self.board.cal_active() {
-            if self.board.sleep[1] != 0 {
-                let skipped = remaining.min(self.board.sleep[1]);
-                self.board.sleep[1] -= skipped;
-                self.board.step_core_b(skipped);
-                remaining -= skipped;
-                sleeping += skipped;
-                continue;
-            }
             if cal.waiting() || self.board.cal_sleep_active {
                 self.board.step_core_b(remaining);
                 sleeping += remaining;

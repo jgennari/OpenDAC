@@ -1,12 +1,12 @@
-//! Verify and publish the hardware player ELF and its slot image.
+//! Verify and publish the private player ELF and its flashable slot image.
 
-use crate::nano::{HARDWARE_PLAYER_PROFILE, SLOT, elf_rx, pack, reference, require, verify};
+use crate::nano::{PLAYER_PROFILE, SLOT, elf_rx, pack, reference, require, verify};
 use crate::sha256::digest;
 use crate::util::{absolute_lexical, read_bounded, root_dir, unique_temp_dir};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const ARTIFACT_NAME: &str = "opendac-hardware";
+pub const ARTIFACT_NAME: &str = "opendac-player";
 pub const DEVICE_IDENTITIES: &[(&str, &str)] =
     &[("OpenDAC", "OpenDAC Live"), ("EchoLab", "EchoLab Live")];
 
@@ -80,7 +80,7 @@ fn replace_file(source: &Path, destination: &Path) -> Result<(), String> {
 }
 
 pub fn package(elf: &Path, output_dir: &Path, root: &Path) -> Result<PathBuf, String> {
-    let profile = HARDWARE_PLAYER_PROFILE;
+    let profile = PLAYER_PROFILE;
     let backup_text = read_bounded(&root.join("target/usb/backup-path"), 4096)?;
     let backup = PathBuf::from(
         String::from_utf8(backup_text)
@@ -141,7 +141,7 @@ pub fn package(elf: &Path, output_dir: &Path, root: &Path) -> Result<PathBuf, St
 
 pub fn cli(args: &[String]) -> i32 {
     let mut elf: Option<String> = None;
-    let mut profile = HARDWARE_PLAYER_PROFILE.to_string();
+    let mut profile = PLAYER_PROFILE.to_string();
     let mut output_dir: Option<PathBuf> = None;
     let mut index = 0;
     while index < args.len() {
@@ -175,7 +175,7 @@ pub fn cli(args: &[String]) -> i32 {
             };
             output_dir = Some(PathBuf::from(value));
         } else if arg == "-h" || arg == "--help" {
-            println!("usage: package-hardware <elf> [--profile hardware] [--output-dir PATH]");
+            println!("usage: package-hardware <elf> [--profile player] [--output-dir PATH]");
             return 0;
         } else if arg.starts_with('-') {
             eprintln!("package-hardware: unknown option {arg}");
@@ -188,7 +188,7 @@ pub fn cli(args: &[String]) -> i32 {
         }
         index += 1;
     }
-    if profile != HARDWARE_PLAYER_PROFILE {
+    if profile != PLAYER_PROFILE {
         eprintln!("package-hardware failed: unknown profile");
         return 1;
     }

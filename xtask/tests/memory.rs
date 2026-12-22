@@ -25,9 +25,9 @@ fn symbols() -> BTreeMap<String, u64> {
 }
 
 fn check_layout(symbols: &BTreeMap<String, u64>, wav_bytes: u64) -> Result<Vec<Span>, String> {
-    let rx = Span::new("RX image", 0x0305_0000, 0x0307_6000).unwrap();
-    let high = Span::new("High page", 0x0307_5000, 0x0307_6000).unwrap();
-    runtime_layout(symbols, 0x0300_4000, &rx, &high, "virtual", wav_bytes)
+    let rx = Span::new("RX image", 0x0305_0000, 0x0308_0000).unwrap();
+    let high = Span::new("High page", 0x0307_f000, 0x0308_0000).unwrap();
+    runtime_layout(symbols, 0x0300_4000, &rx, &high, "player", wav_bytes)
 }
 
 fn span<'a>(spans: &'a [Span], name: &str) -> &'a Span {
@@ -160,9 +160,9 @@ fn overlaps_and_profile_drift() {
 
 #[test]
 fn high_page_must_end_at_rx_end() {
-    let rx = Span::new("RX image", 0x0305_0000, 0x0307_6000).unwrap();
-    let high = Span::new("High page", 0x0307_4FFC, 0x0307_5FFC).unwrap();
-    let error = runtime_layout(&symbols(), 0x0300_4000, &rx, &high, "virtual", 8192).unwrap_err();
+    let rx = Span::new("RX image", 0x0305_0000, 0x0308_0000).unwrap();
+    let high = Span::new("High page", 0x0307_EFFC, 0x0307_FFFC).unwrap();
+    let error = runtime_layout(&symbols(), 0x0300_4000, &rx, &high, "player", 8192).unwrap_err();
     assert!(error.contains("last RX page"), "{error}");
 }
 
@@ -185,35 +185,22 @@ fn non_elf_exits_with_failure() {
 }
 
 #[test]
-fn optional_linked_elfs_qualify() {
+fn optional_linked_elf_qualifies() {
     let root = opendac_xtask::util::root_dir();
     let elf = std::env::var("PLAYER_MEMORY_TEST_ELF")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| {
-            opendac_xtask::player::default_elf(opendac::nano_layout::Target::Virtual, &root)
-        });
+        .unwrap_or_else(|_| opendac_xtask::player::default_elf(&root));
     let profile =
-        std::env::var("PLAYER_MEMORY_TEST_PROFILE").unwrap_or_else(|_| "virtual".to_string());
+        std::env::var("PLAYER_MEMORY_TEST_PROFILE").unwrap_or_else(|_| "player".to_string());
     if Path::new(&elf).is_file() {
         let raw = fs::read(&elf).unwrap();
         let report = qualify(&raw, &profile).unwrap().join("\n");
         assert!(report.contains("No writable loaded or allocated sections"));
-        if profile != "virtual" {
-            assert!(report.contains("Expanded standalone RX"));
-        } else {
-            assert!(report.contains("RX window remaining 0 B"));
-        }
-        assert!(report.contains("Hardware pending"));
-    }
-    let hardware =
-        opendac_xtask::player::default_elf(opendac::nano_layout::Target::Hardware, &root);
-    if hardware.is_file() {
-        let raw = fs::read(&hardware).unwrap();
-        let report = qualify(&raw, "hardware").unwrap().join("\n");
         assert!(report.contains("Core A Thread PSP: [0x03008000, 0x0300a000) (8,192 B)"));
         assert!(report.contains("Native PCM reserve: [0x0301798c, 0x0301f3fc)"));
         assert!(report.contains("5,224 stereo PCM24 frames at 6 B/frame"));
         assert!(report.contains("Native compressed input to FAT link cache gap 4 B"));
+        assert!(report.contains("Hardware pending"));
     }
 }
 

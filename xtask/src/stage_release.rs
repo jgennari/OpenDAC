@@ -114,8 +114,8 @@ fn verify_player(version: &str, commit: &str, dist: &Path) -> Result<VerifiedPla
     let rx = take(&binary_name);
     let manifest = take("latest.json");
     let notices = take("THIRD_PARTY_NOTICES.md");
-    let capacity = player_rx_limit(PLAYER_PROFILE).expect("Virtual Nano player profile");
-    require(rx.len() == capacity, "Incorrect Virtual Nano player size")?;
+    let capacity = player_rx_limit(PLAYER_PROFILE).expect("player profile");
+    require(rx.len() == capacity, "Incorrect player size")?;
     require(
         manifest_matches(&manifest, version, commit, &rx),
         "Player bytes, tag or commit do not match the release manifest",

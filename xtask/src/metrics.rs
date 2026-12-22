@@ -1,7 +1,7 @@
 //! Linked player metrics shared by simulator replays and distribution staging.
 
 use crate::{memory, nano, sha256};
-use opendac::nano_layout::{PROCESS_STACK_BYTES, STACK_FLOOR, STACK_TOP, Target};
+use opendac::nano_layout::{PAGE, PROCESS_STACK_BYTES, RX_BYTES, STACK_FLOOR, STACK_TOP};
 
 pub const WORKLOAD: &str = "linked_irq_pause_back_and_same_boot_restart";
 pub const MIN_STACK_FREE_BYTES: u32 = 256;
@@ -18,8 +18,8 @@ pub struct PlayerMetrics {
 }
 
 impl PlayerMetrics {
-    pub fn collect(elf: &[u8], target: Target, msp: u32, psp: u32) -> Result<Self, String> {
-        let profile = target.profile();
+    pub fn collect(elf: &[u8], msp: u32, psp: u32) -> Result<Self, String> {
+        let profile = nano::PLAYER_PROFILE;
         let (_, low_rx_free_bytes) = memory::qualify_with_headroom(elf, profile)?;
         let metrics = Self {
             elf_sha256: sha256::digest(elf),
@@ -28,18 +28,15 @@ impl PlayerMetrics {
             msp_peak_bytes: msp,
             psp_peak_bytes: psp,
         };
-        metrics.validate(target)?;
+        metrics.validate()?;
         Ok(metrics)
     }
 
-    pub fn validate(&self, target: Target) -> Result<(), String> {
-        let profile = target.profile();
-        let minimum = memory::minimum_low_rx_free_bytes(profile);
-        if !(minimum..u64::from(target.rx_bytes() - opendac::nano_layout::PAGE))
-            .contains(&self.low_rx_free_bytes)
-        {
+    pub fn validate(&self) -> Result<(), String> {
+        let minimum = memory::MIN_LOW_RX_FREE_BYTES;
+        if !(minimum..u64::from(RX_BYTES - PAGE)).contains(&self.low_rx_free_bytes) {
             return Err(format!(
-                "{profile} invalid low RX headroom {} B (minimum {minimum} B)",
+                "player invalid low RX headroom {} B (minimum {minimum} B)",
                 self.low_rx_free_bytes
             ));
         }
@@ -49,7 +46,7 @@ impl PlayerMetrics {
         ] {
             if !(1..=capacity - MIN_STACK_FREE_BYTES).contains(&peak) || !peak.is_multiple_of(4) {
                 return Err(format!(
-                    "{profile} {name} peak {peak}/{capacity} B, requires an observed stack and {MIN_STACK_FREE_BYTES} B free"
+                    "player {name} peak {peak}/{capacity} B, requires an observed stack and {MIN_STACK_FREE_BYTES} B free"
                 ));
             }
         }
@@ -110,16 +107,15 @@ mod tests {
         };
         assert_eq!(PlayerMetrics::parse(&metrics.record()).unwrap(), metrics);
         assert!(PlayerMetrics::parse(&metrics.record().repeat(2)).is_err());
-        assert!(metrics.validate(Target::Virtual).is_ok());
-        assert!(metrics.validate(Target::Hardware).is_err());
-        metrics.low_rx_free_bytes = u64::from(opendac::nano_layout::PAGE);
-        assert!(metrics.validate(Target::Hardware).is_ok());
+        assert!(metrics.validate().is_err());
+        metrics.low_rx_free_bytes = u64::from(PAGE);
+        assert!(metrics.validate().is_ok());
         metrics.msp_peak_bytes += 4;
-        assert!(metrics.validate(Target::Hardware).is_err());
+        assert!(metrics.validate().is_err());
         metrics.msp_peak_bytes = 4;
         metrics.psp_peak_bytes = 0;
-        assert!(metrics.validate(Target::Hardware).is_err());
+        assert!(metrics.validate().is_err());
         metrics.psp_peak_bytes = PSP_BYTES - MIN_STACK_FREE_BYTES + 4;
-        assert!(metrics.validate(Target::Hardware).is_err());
+        assert!(metrics.validate().is_err());
     }
 }

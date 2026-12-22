@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-const PROFILE: &str = crate::nano::HARDWARE_PLAYER_PROFILE;
-const ELF: &str = "firmware/opendac-hardware.elf";
-const RECEIPT: &str = "firmware/opendac-hardware.replay.json";
+const PROFILE: &str = crate::nano::PLAYER_PROFILE;
+const ELF: &str = "firmware/opendac-player.elf";
+const RECEIPT: &str = "firmware/opendac-player.replay.json";
 const SCENARIOS: [(&str, &str, &str); 4] = [
     (
         "hardware-output",

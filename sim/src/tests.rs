@@ -105,9 +105,9 @@ fn cli_firmware_paths_boot_and_cycle_with_device_available() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-#[ignore = "requires two local public Virtual Nano release player binaries"]
+#[ignore = "requires two local public OpenDAC player binaries"]
 fn desktop_release_player_import_rollback_restore() {
-    use opendac::{nano_layout::compatibility::VIRTUAL_RX_BYTES, ui::Ui};
+    use opendac::{nano_layout::RX_BYTES, ui::Ui};
 
     let player = |variable| {
         let path = PathBuf::from(
@@ -119,8 +119,8 @@ fn desktop_release_player_import_rollback_restore() {
             .unwrap_or_else(|error| panic!("{variable} ({}): {error}", path.display()));
         assert_eq!(
             bytes.len(),
-            VIRTUAL_RX_BYTES as usize,
-            "{variable} must be a 152 KiB Virtual Nano player"
+            RX_BYTES as usize,
+            "{variable} must be a 192 KiB OpenDAC player"
         );
         (path, bytes)
     };

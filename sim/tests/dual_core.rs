@@ -410,9 +410,9 @@ fn linked_irq_high_rate_flac_96k_and_88k2_match_reference() {
 fn linked_irq_pause_back_and_same_boot_restart() {
     let elf = player_elf();
     let expected = high_expected();
-    let metrics_profile = std::env::var("OPENDAC_METRICS_PROFILE").ok();
+    let metrics_file = std::env::var_os("OPENDAC_METRICS_FILE");
     let mut nano = Nano::load(&elf).unwrap();
-    if metrics_profile.is_some() {
+    if metrics_file.is_some() {
         nano.enable_stack_measurement();
     }
     let mut nano = select_track(nano, "PULSE.flac", HIGH96_FLAC.to_vec());
@@ -566,33 +566,25 @@ fn linked_irq_pause_back_and_same_boot_restart() {
     nano.input(Event::Play);
     let restart_wire = play_collect(&mut nano, 220);
     verify_exact_wire(&restart_wire, &expected, "same-boot restart");
-    if let Some(profile) = metrics_profile {
-        use opendac::nano_layout::Target;
-        use opendac_xtask::{memory::minimum_low_rx_free_bytes, metrics};
+    if let Some(path) = metrics_file {
+        use opendac_xtask::{memory::MIN_LOW_RX_FREE_BYTES, metrics};
 
         assert!(nano.playback_probe().stack_floors_intact);
-        let target = Target::from_profile(&profile).expect("metrics profile: virtual or hardware");
         let peaks = nano.stack_watermarks().unwrap();
-        let report = metrics::PlayerMetrics::collect(
-            &elf,
-            target,
-            peaks.msp_peak_bytes,
-            peaks.psp_peak_bytes,
-        )
-        .unwrap();
+        let report =
+            metrics::PlayerMetrics::collect(&elf, peaks.msp_peak_bytes, peaks.psp_peak_bytes)
+                .unwrap();
         println!(
-            "{profile}: low RX free {} B (minimum {} B), Core A MSP peak {}/{} B, PSP peak {}/{} B (minimum free {} B each)",
+            "player: low RX free {} B (minimum {} B), Core A MSP peak {}/{} B, PSP peak {}/{} B (minimum free {} B each)",
             report.low_rx_free_bytes,
-            minimum_low_rx_free_bytes(&profile),
+            MIN_LOW_RX_FREE_BYTES,
             report.msp_peak_bytes,
             metrics::MSP_BYTES,
             report.psp_peak_bytes,
             metrics::PSP_BYTES,
             metrics::MIN_STACK_FREE_BYTES,
         );
-        if let Some(path) = std::env::var_os("OPENDAC_METRICS_FILE") {
-            std::fs::write(path, report.record()).expect("write linked player metrics");
-        }
+        std::fs::write(path, report.record()).expect("write linked player metrics");
     }
 }
 // The legacy host decoder goldens for the untrimmed 144000-frame fixtures

@@ -22,16 +22,12 @@ fn assert_path(output: Output, expected: &Path) {
 }
 
 #[test]
-fn paths_use_the_same_defaults_as_rust_consumers() {
-    use opendac::nano_layout::Target;
+fn path_uses_the_same_default_as_rust_consumers() {
     use opendac_xtask::player::default_elf;
     let root = opendac_xtask::util::root_dir();
-    for target in [Target::Virtual, Target::Hardware] {
-        let name = target.profile();
-        let expected = default_elf(target, &root);
-        assert!(expected.starts_with(root.join("target/player").join(name)));
-        assert_path(player(&[name, "path"], None), &expected);
-    }
+    let expected = default_elf(&root);
+    assert!(expected.starts_with(root.join("target/player")));
+    assert_path(player(&["path"], None), &expected);
 }
 
 #[test]
@@ -41,24 +37,21 @@ fn bench_gain_does_not_share_the_standard_linked_elf() {
         .join("release")
         .join("player");
     assert_path(
-        player(&["hardware", "path"], Some("target/override directory")),
+        player(&["path"], Some("target/override directory")),
         &target.join(&suffix),
     );
     assert_path(
-        player(
-            &["hardware", "path", "--bench-gain"],
-            Some("target/override directory"),
-        ),
+        player(&["path", "--bench-gain"], Some("target/override directory")),
         &target.join("bench-gain").join(suffix),
     );
 }
 
 #[test]
-fn rejects_hardware_only_actions_for_virtual() {
+fn rejects_removed_target_subcommands() {
     for args in [
-        &["virtual", "bench-check"][..],
-        &["virtual", "build", "--bench-gain"],
-        &["virtual", "check", "--elf-only"],
+        &["virtual", "build"][..],
+        &["hardware", "build"][..],
+        &["build", "--elf-only"],
     ] {
         let output = player(args, None);
         assert_eq!(output.status.code(), Some(2));

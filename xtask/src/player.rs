@@ -1,9 +1,8 @@
-//! Offline build and check recipes for the linked Cortex-M3 player.
+//! Offline build and check recipes for the unified Cortex-M3 player.
 
-use crate::nano::{self, SLOT};
+use crate::nano::{self, PLAYER_PROFILE, SLOT};
 use crate::package_hardware::{self, ARTIFACT_NAME};
 use crate::util::{read_bounded, root_dir};
-use opendac::nano_layout::Target;
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -13,17 +12,15 @@ const BIN: &str = "player";
 const FEATURES: &str = "audio-engine-output-irq";
 const RUSTFLAGS: &str = "-Cllvm-args=-inline-threshold=10 -Cllvm-args=-unroll-threshold=12 -Cllvm-args=-enable-machine-outliner=always";
 
-const USAGE: &str = "usage: player virtual <build|check|path>
-       player hardware [build|check|bench-check|path] [--bench-gain]
-       player hardware build --elf-only
+const USAGE: &str = "usage: player <build|check|bench-check|path> [--bench-gain]
 ";
 
-fn default_dir(target: Target, root: &Path) -> PathBuf {
-    root.join("target/player").join(target.profile())
+fn default_dir(root: &Path) -> PathBuf {
+    root.join("target/player")
 }
 
-pub fn default_elf(target: Target, root: &Path) -> PathBuf {
-    linked_elf(&default_dir(target, root))
+pub fn default_elf(root: &Path) -> PathBuf {
+    linked_elf(&default_dir(root))
 }
 
 fn linked_elf(dir: &Path) -> PathBuf {
@@ -34,25 +31,23 @@ fn linked_elf(dir: &Path) -> PathBuf {
 pub fn test_image() -> PathBuf {
     env::var_os("NANO_RX")
         .map(PathBuf::from)
-        .unwrap_or_else(|| default_elf(Target::Virtual, &root_dir()))
+        .unwrap_or_else(|| default_elf(&root_dir()))
 }
 
 struct Recipe {
-    target: Target,
     root: PathBuf,
     dir: PathBuf,
     bench_gain: bool,
 }
 
 impl Recipe {
-    fn new(target: Target, bench_gain: bool) -> Self {
+    fn new(bench_gain: bool) -> Self {
         let root = root_dir();
         let dir = env::var_os("CARGO_TARGET_DIR")
             .filter(|dir| !dir.is_empty())
             .map(|dir| root.join(dir))
-            .unwrap_or_else(|| default_dir(target, &root));
+            .unwrap_or_else(|| default_dir(&root));
         Self {
-            target,
             root,
             dir,
             bench_gain,
@@ -90,24 +85,13 @@ impl Recipe {
         } else {
             FEATURES.into()
         };
-        let board_opt = match self.target {
-            Target::Virtual => {
-                command.env("OPENDAC_VIRTUAL_NANO_IRQ", "1");
-                let mut flags = env::var_os("RUSTFLAGS").unwrap_or_default();
-                if !flags.is_empty() {
-                    flags.push(" ");
-                }
-                flags.push(RUSTFLAGS);
-                command.env("RUSTFLAGS", flags);
-                "profile.release.package.opendac-board.opt-level=\"z\""
-            }
-            Target::Hardware => {
-                command.env_remove("OPENDAC_VIRTUAL_NANO_IRQ");
-                command.env("RUSTFLAGS", RUSTFLAGS);
-                "profile.release.package.opendac-board.opt-level=3"
-            }
-        };
+        let mut flags = env::var_os("RUSTFLAGS").unwrap_or_default();
+        if !flags.is_empty() {
+            flags.push(" ");
+        }
+        flags.push(RUSTFLAGS);
         command
+            .env("RUSTFLAGS", flags)
             .env_remove("CARGO_ENCODED_RUSTFLAGS")
             .env("CARGO_PROFILE_RELEASE_OPT_LEVEL", "s")
             .env("CARGO_PROFILE_RELEASE_LTO", "true")
@@ -127,7 +111,7 @@ impl Recipe {
                 "--config",
                 "profile.release.package.opendac.opt-level=\"z\"",
                 "--config",
-                board_opt,
+                "profile.release.package.opendac-board.opt-level=3",
                 "--",
                 "-C",
                 "opt-level=z",
@@ -137,19 +121,13 @@ impl Recipe {
         command
     }
 
-    fn build(&self, elf: &Path, elf_only: bool) -> Result<(), Failure> {
-        run(&mut self.compiler())?;
-        if self.target == Target::Hardware && !elf_only {
-            self.verify_memory(elf)?;
-            package_hardware::package(elf, &self.package_dir(), &self.root)?;
-            self.verify_candidate()?;
-        }
-        Ok(())
+    fn build(&self) -> Result<(), Failure> {
+        run(&mut self.compiler())
     }
 
     fn verify_memory(&self, elf: &Path) -> Result<(), Failure> {
         let raw = read_bounded(elf, 32 << 20)?;
-        let report = crate::memory::qualify(&raw, self.target.profile())?;
+        let report = crate::memory::qualify(&raw, PLAYER_PROFILE)?;
         println!(
             "{}\n{}\nPASS: offline player memory layout",
             elf.display(),
@@ -162,38 +140,24 @@ impl Recipe {
         let dir = self.package_dir();
         let candidate = read_bounded(&dir.join(format!("{ARTIFACT_NAME}.candidate")), SLOT)?;
         let package_elf = read_bounded(&dir.join(format!("{ARTIFACT_NAME}.elf")), 32 << 20)?;
-        let profile = self.target.profile();
-        let rx = nano::verify(&candidate, &package_elf, profile)?;
+        let rx = nano::verify(&candidate, &package_elf, PLAYER_PROFILE)?;
         println!(
-            "PASS: {profile} candidate matches ELF, RX={} sha256={}",
+            "PASS: {PLAYER_PROFILE} candidate matches ELF, RX={} sha256={}",
             rx.len(),
             crate::sha256::digest(&rx)
         );
         Ok(())
     }
 
-    fn check_hardware(&self, bench: bool) -> Result<(), Failure> {
-        let elf = self.package_dir().join(format!("{ARTIFACT_NAME}.elf"));
-        self.verify_memory(&elf)?;
-        self.verify_candidate()?;
-        if bench {
-            run(Command::new("sh")
-                .current_dir(&self.root)
-                .arg("./scripts/bench-verify.sh")
-                .arg("loader")
-                .arg("--elf")
-                .arg(elf))?;
-        }
-        Ok(())
-    }
-
-    fn check_virtual(&self, elf: &Path) -> Result<(), Failure> {
+    fn check(&self, elf: &Path) -> Result<(), Failure> {
         self.verify_memory(elf)?;
-        let saved = crate::keep_firmware::keep(self.target.profile(), elf)?;
-        println!(
-            "Virtual Nano: {}",
-            crate::keep_firmware::display_path(&saved)
-        );
+        let saved = crate::keep_firmware::keep(elf)?;
+        println!("Player: {}", crate::keep_firmware::display_path(&saved));
+
+        run(Command::new("node")
+            .current_dir(&self.root)
+            .arg("scripts/audit-player-panics.mjs")
+            .arg(elf))?;
 
         for args in [
             &[
@@ -272,6 +236,19 @@ impl Recipe {
         }
         Ok(())
     }
+
+    fn bench_check(&self, elf: &Path) -> Result<(), Failure> {
+        self.verify_memory(elf)?;
+        package_hardware::package(elf, &self.package_dir(), &self.root)?;
+        self.verify_candidate()?;
+        let package_elf = self.package_dir().join(format!("{ARTIFACT_NAME}.elf"));
+        run(Command::new("sh")
+            .current_dir(&self.root)
+            .arg("./scripts/bench-verify.sh")
+            .arg("loader")
+            .arg("--elf")
+            .arg(package_elf))
+    }
 }
 
 enum Failure {
@@ -302,35 +279,23 @@ pub fn cli(args: &[String]) -> i32 {
         print!("{USAGE}");
         return 0;
     }
-    let [profile, options @ ..] = args.as_slice() else {
-        eprint!("{USAGE}");
-        return 2;
-    };
-    let (target, action, option) = match (Target::from_profile(profile), options) {
-        (Some(target), [action @ ("build" | "check" | "path")]) => (target, *action, ""),
-        (Some(Target::Hardware), []) => (Target::Hardware, "build", ""),
-        (Some(Target::Hardware), ["bench-check"]) => (Target::Hardware, "bench-check", ""),
-        (
-            Some(Target::Hardware),
-            [
-                action @ ("build" | "check" | "bench-check" | "path"),
-                "--bench-gain",
-            ],
-        ) => (Target::Hardware, *action, "--bench-gain"),
-        (Some(Target::Hardware), ["build", "--elf-only"]) => {
-            (Target::Hardware, "build", "--elf-only")
-        }
+    let (action, bench_gain) = match args.as_slice() {
+        [action @ ("build" | "check" | "bench-check" | "path")] => (*action, false),
+        [
+            action @ ("build" | "check" | "bench-check" | "path"),
+            "--bench-gain",
+        ] => (*action, true),
         _ => {
             eprint!("{USAGE}");
             return 2;
         }
     };
-    let recipe = Recipe::new(target, option == "--bench-gain");
+    let recipe = Recipe::new(bench_gain);
     let elf = linked_elf(&recipe.build_dir());
     let result = match action {
-        "build" => recipe.build(&elf, option == "--elf-only"),
-        "check" if target == Target::Virtual => recipe.check_virtual(&elf),
-        "check" | "bench-check" => recipe.check_hardware(action == "bench-check"),
+        "build" => recipe.build(),
+        "check" => recipe.check(&elf),
+        "bench-check" => recipe.bench_check(&elf),
         "path" => {
             println!("{}", elf.display());
             Ok(())

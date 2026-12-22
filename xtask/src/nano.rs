@@ -4,7 +4,7 @@ use crate::elf::{EM_ARM, ET_EXEC, Elf, SHF_ALLOC, SHF_WRITE, SHN_ABS, SHT_NOBITS
 use crate::sha256::digest;
 use crate::util::{absolute_lexical, read_bounded, root_dir};
 
-use opendac::nano_layout::{self as layout, Target, compatibility};
+use opendac::nano_layout::{self as layout, compatibility};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -13,30 +13,19 @@ pub const SLOT: usize = layout::SLOT_BYTES;
 pub const FACTORY: &str = "20e597ab1d62c50039f6977c7a7ee7aa4e1e2f7a576cba181810cbffbfbf3a45";
 pub const BASE: u32 = layout::RX_BASE;
 pub const SP: u32 = layout::STACK_TOP;
-pub const PLAYER_PROFILE: &str = Target::Virtual.profile();
-pub const HARDWARE_PLAYER_PROFILE: &str = Target::Hardware.profile();
+pub const PLAYER_PROFILE: &str = layout::PROFILE;
 pub const TABLE: usize = layout::SLOT_HEADER_BYTES;
 pub const CODE: usize = layout::SLOT_CODE_OFFSET;
 pub const VECTORS_SIZE: usize = layout::VECTORS_BYTES as usize;
 
-pub const PROFILES: &[&str] = &[PLAYER_PROFILE, HARDWARE_PLAYER_PROFILE];
-
-pub fn native_rx_limit(profile: &str) -> Option<usize> {
-    if matches!(profile, PLAYER_PROFILE | compatibility::VIRTUAL_PROFILE) {
-        return None;
-    }
-    player_rx_limit(profile)
-}
+pub const PROFILES: &[&str] = &[PLAYER_PROFILE];
 
 pub fn player_rx_limit(profile: &str) -> Option<usize> {
-    Target::from_profile(profile)
-        .map(Target::rx_bytes)
-        .or_else(|| compatibility::player_rx_bytes(profile))
-        .map(|bytes| bytes as usize)
-}
-
-pub fn is_native_profile(profile: &str) -> bool {
-    native_rx_limit(profile).is_some()
+    if profile == PLAYER_PROFILE {
+        Some(layout::RX_BYTES as usize)
+    } else {
+        compatibility::player_rx_bytes(profile).map(|bytes| bytes as usize)
+    }
 }
 
 pub fn is_player_profile(profile: &str) -> bool {
@@ -121,17 +110,14 @@ fn header(end: usize, label: &str) -> ([u8; TABLE], u32) {
 }
 
 pub fn pack(rx: &[u8], profile: &str) -> Result<Vec<u8>, String> {
-    let target = Target::from_profile(profile).ok_or("unknown writable profile")?;
-    canonical_slot(rx, profile, target.slot_label())
+    require(profile == PLAYER_PROFILE, "unknown writable profile")?;
+    canonical_slot(rx, profile, layout::SLOT_LABEL)
 }
 
 fn canonical_slot(rx: &[u8], profile: &str, label: &str) -> Result<Vec<u8>, String> {
     vectors(rx, profile)?;
-    if let Some(target) = Target::from_profile(profile) {
-        require(
-            rx.len() == target.rx_bytes() as usize,
-            "incorrect player RX size",
-        )?;
+    if let Some(limit) = player_rx_limit(profile) {
+        require(rx.len() == limit, "incorrect player RX size")?;
     }
     let mut slot = vec![0u8; SLOT];
     let end = (CODE + rx.len() + 3) & !3;
@@ -229,15 +215,16 @@ pub fn unpack(slot: &[u8], profile: &str) -> Result<Vec<u8>, String> {
         .next()
         .unwrap_or_default();
     let historical_label;
-    let expected_label = if let Some(target) = Target::from_profile(profile) {
-        let previous_label = compatibility::previous_slot_label(target);
-        historical_label = format!("EchoLab {}", compatibility::previous_profile(target));
-        if label == previous_label.as_bytes() {
-            previous_label
-        } else if label == historical_label.as_bytes() {
-            &historical_label
+    let expected_label = if profile == PLAYER_PROFILE {
+        layout::SLOT_LABEL
+    } else if profile == compatibility::HARDWARE_PROFILE {
+        if label == compatibility::PREVIOUS_HARDWARE_SLOT_LABEL.as_bytes() {
+            compatibility::PREVIOUS_HARDWARE_SLOT_LABEL
+        } else if label == compatibility::HARDWARE_SLOT_LABEL.as_bytes() {
+            compatibility::HARDWARE_SLOT_LABEL
         } else {
-            target.slot_label()
+            historical_label = format!("EchoLab {profile}");
+            &historical_label
         }
     } else {
         historical_label = format!("EchoLab {profile}");
@@ -347,7 +334,11 @@ pub fn elf_rx(raw: &[u8], profile: &str) -> Result<Vec<u8>, String> {
             });
         require(valid, &format!("expected player high page at {page:#010x}"))?;
         let [_, rx_kib, probe_page] = player_markers(&elf)?;
-        if is_native_profile(profile) || elf.has_symbol(rx_kib) || elf.has_symbol(probe_page) {
+        if profile == PLAYER_PROFILE
+            || compatibility::player_rx_bytes(profile).is_some()
+            || elf.has_symbol(rx_kib)
+            || elf.has_symbol(probe_page)
+        {
             let symtab = elf.section_by_name(".symtab");
             require(
                 symtab.is_some_and(|section| section.kind == SHT_SYMTAB),
@@ -467,12 +458,12 @@ impl CliError {
 }
 
 const USAGE: &str = "usage: nano <pack|unpack|verify|reference> ...
-  pack <elf> [--profile virtual|hardware] [-o PATH]
+  pack <elf> [--profile player] [-o PATH]
   unpack <slot> [--profile PROFILE] [-o PATH]
   verify <slot> <elf> [--profile PROFILE]
   reference
 
-The default profile is virtual. Unpack and verify also accept historical profiles.
+The default profile is player. Unpack and verify also accept historical profiles.
 ";
 
 fn run_cli(args: &[String]) -> Result<(), CliError> {

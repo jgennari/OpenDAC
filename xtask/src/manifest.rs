@@ -1,10 +1,10 @@
 //! Write the manifest for the local target/dist bundle.
 
 use crate::json::{format_float, quote};
-use crate::memory::minimum_low_rx_free_bytes;
+use crate::memory::MIN_LOW_RX_FREE_BYTES;
 use crate::metrics::{self, PlayerMetrics};
+use crate::nano::PLAYER_PROFILE;
 use crate::sha256::Sha256;
-use opendac::nano_layout::Target;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -249,21 +249,15 @@ fn metrics_node(dir: Option<&Path>, artifacts: &[Artifact]) -> Result<Node, Stri
     let Some(dir) = dir else {
         return Ok(Node::Object(Vec::new()));
     };
-    let mut profiles = Vec::new();
-    for (target, artifact_path) in [
-        (Target::Virtual, "firmware/player.bin"),
-        (Target::Hardware, "firmware/opendac-hardware.elf"),
+    let profile = PLAYER_PROFILE;
+    let path = dir.join(format!("{profile}.tsv"));
+    let text = fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let report = PlayerMetrics::parse(&text).map_err(|error| format!("{profile}: {error}"))?;
+    report.validate()?;
+    for (artifact_path, expected) in [
+        ("firmware/player.bin", &report.rx_sha256),
+        ("firmware/opendac-player.elf", &report.elf_sha256),
     ] {
-        let profile = target.profile();
-        let path = dir.join(format!("{profile}.tsv"));
-        let text =
-            fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-        let report = PlayerMetrics::parse(&text).map_err(|error| format!("{profile}: {error}"))?;
-        report.validate(target)?;
-        let expected = match target {
-            Target::Virtual => &report.rx_sha256,
-            Target::Hardware => &report.elf_sha256,
-        };
         if !artifacts
             .iter()
             .any(|a| a.path == artifact_path && &a.sha256 == expected)
@@ -272,44 +266,43 @@ fn metrics_node(dir: Option<&Path>, artifacts: &[Artifact]) -> Result<Node, Stri
                 "{profile} linked metrics do not match staged {artifact_path}"
             ));
         }
-        profiles.push((
-            profile.to_owned(),
-            Node::Object(vec![
-                ("elf_sha256".into(), Node::Str(report.elf_sha256)),
-                ("rx_sha256".into(), Node::Str(report.rx_sha256)),
-                (
-                    "low_rx_free_bytes".into(),
-                    Node::Int(report.low_rx_free_bytes),
-                ),
-                (
-                    "low_rx_min_free_bytes".into(),
-                    Node::Int(minimum_low_rx_free_bytes(profile)),
-                ),
-                ("workload".into(), Node::Str(metrics::WORKLOAD.into())),
-                (
-                    "msp_peak_bytes".into(),
-                    Node::Int(report.msp_peak_bytes.into()),
-                ),
-                (
-                    "msp_capacity_bytes".into(),
-                    Node::Int(metrics::MSP_BYTES.into()),
-                ),
-                (
-                    "psp_peak_bytes".into(),
-                    Node::Int(report.psp_peak_bytes.into()),
-                ),
-                (
-                    "psp_capacity_bytes".into(),
-                    Node::Int(metrics::PSP_BYTES.into()),
-                ),
-                (
-                    "stack_min_free_bytes".into(),
-                    Node::Int(metrics::MIN_STACK_FREE_BYTES.into()),
-                ),
-            ]),
-        ));
     }
-    Ok(Node::Object(profiles))
+    Ok(Node::Object(vec![(
+        profile.to_owned(),
+        Node::Object(vec![
+            ("elf_sha256".into(), Node::Str(report.elf_sha256)),
+            ("rx_sha256".into(), Node::Str(report.rx_sha256)),
+            (
+                "low_rx_free_bytes".into(),
+                Node::Int(report.low_rx_free_bytes),
+            ),
+            (
+                "low_rx_min_free_bytes".into(),
+                Node::Int(MIN_LOW_RX_FREE_BYTES),
+            ),
+            ("workload".into(), Node::Str(metrics::WORKLOAD.into())),
+            (
+                "msp_peak_bytes".into(),
+                Node::Int(report.msp_peak_bytes.into()),
+            ),
+            (
+                "msp_capacity_bytes".into(),
+                Node::Int(metrics::MSP_BYTES.into()),
+            ),
+            (
+                "psp_peak_bytes".into(),
+                Node::Int(report.psp_peak_bytes.into()),
+            ),
+            (
+                "psp_capacity_bytes".into(),
+                Node::Int(metrics::PSP_BYTES.into()),
+            ),
+            (
+                "stack_min_free_bytes".into(),
+                Node::Int(metrics::MIN_STACK_FREE_BYTES.into()),
+            ),
+        ]),
+    )]))
 }
 
 pub fn build_manifest_json(

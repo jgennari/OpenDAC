@@ -271,7 +271,7 @@ fn negative_checks(raw: &[u8], slot: &mut [u8], mirror: u32) -> Result<(), Strin
 }
 
 fn verify(elf: &Path, data: &Path) -> Result<(), Failure> {
-    let profile = nano::HARDWARE_PLAYER_PROFILE;
+    let profile = nano::PLAYER_PROFILE;
     let metadata = fs::metadata(elf).map_err(|error| format!("{}: {error}", elf.display()))?;
     nano::require(metadata.is_file(), "expected a regular ELF file")?;
     let elf = util::read_bounded(elf, 32 << 20)?;

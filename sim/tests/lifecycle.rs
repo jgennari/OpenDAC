@@ -3,8 +3,6 @@ use opendac::device_protocol::{Command, FLAG_AUDIO_AVAILABLE, FLAG_OLED_HEALTHY,
 use opendac::ui::Event;
 use opendac_sim::nano::Nano;
 
-#[path = "common/linked_memory.rs"]
-mod linked_memory;
 #[path = "common/live_tools.rs"]
 mod live_tools;
 

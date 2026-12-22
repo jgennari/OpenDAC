@@ -1,12 +1,12 @@
 //! Decode the Nano firmware image formats used by the emulator.
 
 use opendac::nano_layout::{
-    RX_BASE as BASE, SLOT_BYTES as SLOT, SLOT_CODE_OFFSET as CODE, SLOT_HEADER_BYTES as HEADER,
-    STACK_TOP as STACK, Target, VECTORS_BYTES, compatibility,
+    RX_BASE as BASE, RX_BYTES, SLOT_BYTES as SLOT, SLOT_CODE_OFFSET as CODE,
+    SLOT_HEADER_BYTES as HEADER, SLOT_LABEL, STACK_TOP as STACK, VECTORS_BYTES, compatibility,
 };
 
 const VECTORS: usize = VECTORS_BYTES as usize;
-const MAX_RX: usize = Target::Hardware.rx_bytes() as usize;
+const MAX_RX: usize = RX_BYTES as usize;
 const ELF_MAGIC: &[u8] = b"\x7fELF";
 
 /// Return the borrowed RX payload linked at 0x03050000. Accepts a canonical
@@ -71,21 +71,18 @@ fn candidate(data: &[u8]) -> Result<&[u8], String> {
     }
     let label = &data[0x30..0x50];
     let name = label.split(|&byte| byte == 0).next().unwrap_or_default();
-    let virtual_slot = name == Target::Virtual.slot_label().as_bytes()
-        || name == compatibility::previous_slot_label(Target::Virtual).as_bytes();
+    let player_slot = name == SLOT_LABEL.as_bytes();
     let historical_profile = name.strip_prefix(b"EchoLab ");
-    let limit = if virtual_slot {
-        Target::Virtual.rx_bytes() as usize
-    } else if historical_profile == Some(compatibility::VIRTUAL_PROFILE.as_bytes()) {
-        compatibility::VIRTUAL_RX_BYTES as usize
+    let limit = if player_slot {
+        MAX_RX
     } else {
         historical_profile
             .and_then(compatibility::diagnostic_rx_limit)
             .ok_or("unsupported Nano slot profile")?
     };
     let size = word(data, 0x210)? as usize;
-    if virtual_slot && size != limit {
-        return Err("invalid virtual player RX size".into());
+    if player_slot && size != limit {
+        return Err("invalid player RX size".into());
     }
     let payload = checked_slice(data, CODE, size)?;
     vectors(payload, limit)?;
@@ -303,7 +300,7 @@ mod tests {
         for (data, offset) in [
             (bare(), 0),
             (executable(), 0x80),
-            (slot(b"EchoLab menu152-player"), 0x400),
+            (slot(b"EchoLab menu"), 0x400),
         ] {
             let result = rx(&data).unwrap();
             assert_eq!(result, bare());
@@ -312,19 +309,18 @@ mod tests {
     }
 
     #[test]
-    fn accepts_only_virtual_slots_for_active_players() {
-        let virtual_size = Target::Virtual.rx_bytes() as usize;
-        let hardware_size = Target::Hardware.rx_bytes() as usize;
-        for virtual_label in [b"OpenDAC virtual", b"EchoLab virtual"] {
-            let image = slot_with_size(virtual_label, virtual_size);
-            assert_eq!(rx(&image).unwrap().len(), virtual_size);
-            assert!(rx(&slot(virtual_label)).is_err());
-            assert!(rx(&slot_with_size(virtual_label, hardware_size)).is_err());
-        }
+    fn accepts_only_unified_player_slots() {
+        let player_label = SLOT_LABEL.as_bytes();
+        let image = slot_with_size(player_label, MAX_RX);
+        assert_eq!(rx(&image).unwrap().len(), MAX_RX);
+        assert!(rx(&slot(player_label)).is_err());
+        assert!(rx(&slot_with_size(b"EchoLab menu152-player", 152 * 1024)).is_err()); // cleanup-guard: allow legacy rejection fixture
+        assert!(rx(&slot_with_size(b"OpenDAC virtual", 152 * 1024)).is_err());
+        assert!(rx(&slot_with_size(b"EchoLab virtual", 152 * 1024)).is_err());
         assert!(
             rx(&slot_with_size(
-                Target::Hardware.slot_label().as_bytes(),
-                hardware_size
+                compatibility::HARDWARE_SLOT_LABEL.as_bytes(),
+                MAX_RX
             ))
             .is_err()
         );
@@ -348,8 +344,8 @@ mod tests {
             b"EchoLab txproof",
             b"EchoLab rxproof",
             b"EchoLab menu",
-            b"EchoLab menu64",
-            b"EchoLab menu96-flac",
+            b"EchoLab menu64",      // cleanup-guard: allow legacy reader
+            b"EchoLab menu96-flac", // cleanup-guard: allow legacy reader
         ] {
             let image = slot(profile);
             assert_eq!(

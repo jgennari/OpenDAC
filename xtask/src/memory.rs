@@ -1,10 +1,7 @@
 //! Offline linked player ELF memory qualification.
 
 use crate::elf::{Elf, SHF_ALLOC, SHN_UNDEF, SHT_SYMTAB};
-use crate::nano::{
-    BASE, HARDWARE_PLAYER_PROFILE, PLAYER_PROFILE, SP, elf_rx, is_native_profile,
-    is_player_profile, require,
-};
+use crate::nano::{BASE, PLAYER_PROFILE, SP, elf_rx, is_player_profile, require};
 use crate::sha256::digest;
 use crate::util::{commas, commas_i64, read_bounded};
 use opendac::nano_layout::{self as layout, compatibility};
@@ -24,14 +21,14 @@ pub const USB_BYTES: u64 = layout::USB_BYTES as u64;
 pub const NATIVE_DMA_BYTES: u64 = 11_532;
 const PACKED_NATIVE_INPUT_BYTES: u64 = 8 * KIB;
 const PACKED_NATIVE_PCM_FRAME_BYTES: u64 = 6;
-pub const STOCK_M0_END: u64 = layout::STOCK_M0_END as u64;
 pub const STOCK_M33_DATA: u64 = layout::STOCK_M33_DATA as u64;
 pub const SYSRAM1_END: u64 = layout::SYSRAM1_END as u64;
 pub const HIGHRAM0_START: u64 = layout::HIGHRAM0_START as u64;
 pub const HIGHRAM0_END: u64 = layout::HIGHRAM0_END as u64;
 pub const CAL_RX_START: u64 = layout::CAL_RX_BASE as u64;
 pub const HIGHRAM1_END: u64 = layout::HIGHRAM1_END as u64;
-pub const EXPANDED_RX_END: u64 = layout::HARDWARE_RX_END as u64;
+pub const RX_END: u64 = layout::RX_END as u64;
+pub const MIN_LOW_RX_FREE_BYTES: u64 = PAGE;
 pub const PROOF_HASH: u32 = 0x8DB6_112E;
 
 pub const SYMBOLS: &[&str] = &[
@@ -112,7 +109,7 @@ pub fn runtime_layout(
     sp: u64,
     rx: &Span,
     high: &Span,
-    profile: &str,
+    _profile: &str,
     wav_bytes: u64,
 ) -> Result<Vec<Span>, String> {
     require(
@@ -191,13 +188,8 @@ pub fn runtime_layout(
         rx.contains(high) && high.end == rx.end && high.size() == PAGE,
         "high page must occupy the last RX page",
     )?;
-    let rx_limit = if is_native_profile(profile) {
-        EXPANDED_RX_END
-    } else {
-        STOCK_M0_END
-    };
     require(
-        rx.end <= rx_limit && rx_limit < SYSRAM1_END,
+        rx.end <= RX_END && RX_END < SYSRAM1_END,
         "player RX exceeds its address window",
     )?;
     require(
@@ -298,12 +290,8 @@ pub fn qualify(raw: &[u8], profile: &str) -> Result<Vec<String>, String> {
 }
 
 /// Required free bytes in the contiguous suffix immediately before the proof page.
-pub fn minimum_low_rx_free_bytes(profile: &str) -> u64 {
-    match profile {
-        PLAYER_PROFILE => 4,
-        HARDWARE_PLAYER_PROFILE => PAGE,
-        _ => 0,
-    }
+pub fn minimum_low_rx_free_bytes(_profile: &str) -> u64 {
+    MIN_LOW_RX_FREE_BYTES
 }
 
 fn low_rx_free_bytes(low_end: u64, high_start: u64, profile: &str) -> Result<u64, String> {
@@ -532,15 +520,9 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
         };
         let mut local_report = Vec::new();
         let has_mirror = elf.has_symbol("__cal_rx_base");
-        let standard_irq = irq
-            && matches!(
-                profile,
-                HARDWARE_PLAYER_PROFILE | compatibility::HARDWARE_PROFILE
-            );
-        require(
-            !standard_irq || has_mirror,
-            "missing hardware IRQ CAL RX mirror",
-        )?;
+        let standard_irq =
+            irq && matches!(profile, PLAYER_PROFILE | compatibility::HARDWARE_PROFILE);
+        require(!standard_irq || has_mirror, "missing IRQ CAL RX mirror")?;
         if has_mirror {
             let local = Span::new(
                 "CAL RX mirror",
@@ -604,18 +586,11 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
             "Native DMA and PCM reserve reuse the legacy workspace and compressed ring. USB and legacy playback require release of the native arena.".to_string(),
         );
     }
-    let upper_bound = if is_native_profile(profile) {
-        format!(
-            "Expanded standalone RX uses {} B beyond stock M0, with {} B to the TRM SYSRAM1 end",
-            commas(rx.end - STOCK_M0_END),
-            commas(SYSRAM1_END - rx.end)
-        )
-    } else {
-        format!(
-            "RX window remaining 0 B, with {} B to the recorded stock M0 end",
-            commas(STOCK_M0_END - rx.end)
-        )
-    };
+    let upper_bound = format!(
+        "RX ends at {:#010x} with {} B to the TRM SYSRAM1 end",
+        rx.end,
+        commas(SYSRAM1_END - rx.end)
+    );
     let mut report = vec![
         format!("ELF SHA-256 {}", digest(raw)),
         rx.to_string(),
@@ -697,7 +672,7 @@ pub fn cli(args: &[String]) -> i32 {
             }
             profile = value;
         } else if arg == "-h" || arg == "--help" {
-            println!("usage: verify-memory <elf> [--profile virtual|hardware]");
+            println!("usage: verify-memory <elf> [--profile player]");
             return 0;
         } else if arg.starts_with('-') {
             eprintln!("verify-memory: unknown option {arg}");
@@ -736,15 +711,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn low_rx_gate_uses_address_gap_and_profile_minimum() {
-        for (profile, minimum) in [(PLAYER_PROFILE, 4), (HARDWARE_PLAYER_PROFILE, PAGE)] {
-            let high = 0x0307_f000;
-            assert_eq!(
-                low_rx_free_bytes(high - minimum, high, profile),
-                Ok(minimum)
-            );
-            assert!(low_rx_free_bytes(high - minimum + 1, high, profile).is_err());
-            assert!(low_rx_free_bytes(high + 4, high, profile).is_err());
-        }
+    fn low_rx_gate_uses_address_gap_and_minimum() {
+        let high = 0x0307_f000;
+        assert_eq!(
+            low_rx_free_bytes(high - MIN_LOW_RX_FREE_BYTES, high, PLAYER_PROFILE),
+            Ok(MIN_LOW_RX_FREE_BYTES)
+        );
+        assert!(low_rx_free_bytes(high - MIN_LOW_RX_FREE_BYTES + 1, high, PLAYER_PROFILE).is_err());
+        assert!(low_rx_free_bytes(high + 4, high, PLAYER_PROFILE).is_err());
     }
 }

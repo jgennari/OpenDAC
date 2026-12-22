@@ -1,16 +1,16 @@
 //! Retain each distinct linked player payload for the local emulator picker.
 
-use crate::nano::{PLAYER_PROFILE, elf_rx, require};
+use crate::nano::{PLAYER_PROFILE, elf_rx};
 use crate::sha256::digest;
 use crate::util::{read_bounded, resolve_path, root_dir};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-pub fn keep_rx(profile: &str, rx: &[u8], folder: &Path) -> Result<PathBuf, String> {
+pub fn keep_rx(rx: &[u8], folder: &Path) -> Result<PathBuf, String> {
     let digest_hex = digest(rx);
     fs::create_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
-    let path = folder.join(format!("{profile}-{}.bin", &digest_hex[..16]));
+    let path = folder.join(format!("{PLAYER_PROFILE}-{}.bin", &digest_hex[..16]));
     match OpenOptions::new().create_new(true).write(true).open(&path) {
         Ok(mut file) => {
             file.write_all(rx)
@@ -30,19 +30,15 @@ pub fn keep_rx(profile: &str, rx: &[u8], folder: &Path) -> Result<PathBuf, Strin
     Ok(path)
 }
 
-pub fn keep(profile: &str, elf: &Path) -> Result<PathBuf, String> {
-    require(
-        profile == PLAYER_PROFILE,
-        "keep-firmware requires the virtual profile",
-    )?;
+pub fn keep(elf: &Path) -> Result<PathBuf, String> {
     let raw = read_bounded(elf, 32 << 20)?;
-    let rx = elf_rx(&raw, profile)?;
+    let rx = elf_rx(&raw, PLAYER_PROFILE)?;
     let root = resolve_path(&root_dir());
     let folder = match std::env::var_os("OPENDAC_FIRMWARE_DIR") {
         Some(value) => resolve_path(Path::new(&value)),
         None => resolve_path(&root.join("target/firmware")),
     };
-    keep_rx(profile, &rx, &folder)
+    keep_rx(&rx, &folder)
 }
 
 pub fn display_path(path: &Path) -> String {
@@ -56,12 +52,12 @@ pub fn display_path(path: &Path) -> String {
 pub fn cli(args: &[String]) -> i32 {
     match args {
         [arg] if arg == "-h" || arg == "--help" => {
-            println!("usage: keep-firmware virtual <elf>");
+            println!("usage: keep-firmware <elf>");
             0
         }
-        [profile, elf] => match keep(profile, Path::new(elf)) {
+        [elf] => match keep(Path::new(elf)) {
             Ok(path) => {
-                println!("Virtual Nano: {}", display_path(&path));
+                println!("Player: {}", display_path(&path));
                 0
             }
             Err(error) => {
@@ -70,10 +66,6 @@ pub fn cli(args: &[String]) -> i32 {
             }
         },
         [] => {
-            eprintln!("keep-firmware: missing profile and elf");
-            2
-        }
-        [_] => {
             eprintln!("keep-firmware: missing elf");
             2
         }
@@ -93,13 +85,13 @@ mod tests {
     fn keeps_distinct_firmware_and_rejects_conflicts() {
         let folder = unique_temp_dir(&std::env::temp_dir(), "keep-firmware-").unwrap();
         let rx = b"firmware bytes";
-        let path = keep_rx(PLAYER_PROFILE, rx, &folder).unwrap();
+        let path = keep_rx(rx, &folder).unwrap();
         assert_eq!(fs::read(&path).unwrap(), rx);
         assert!(
             path.file_name()
                 .unwrap()
                 .to_string_lossy()
-                .starts_with("virtual-")
+                .starts_with("player-")
         );
         assert!(
             path.file_name()
@@ -107,10 +99,10 @@ mod tests {
                 .to_string_lossy()
                 .ends_with(".bin")
         );
-        assert_eq!(keep_rx(PLAYER_PROFILE, rx, &folder).unwrap(), path);
+        assert_eq!(keep_rx(rx, &folder).unwrap(), path);
 
         fs::write(&path, b"different").unwrap();
-        let error = keep_rx(PLAYER_PROFILE, rx, &folder).unwrap_err();
+        let error = keep_rx(rx, &folder).unwrap_err();
         assert!(
             error.contains("Different firmware already exists"),
             "{error}"
