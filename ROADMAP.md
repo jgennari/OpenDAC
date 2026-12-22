@@ -16,17 +16,20 @@
 - [x] [Cache the parent page and prefetch after the wheel settles](docs/development/052-cache.md). Check latency and FLAC continuity in simulation.
 - [x] In Now Playing, click to pause or resume and hold for Back. Keep playing while browsing.
 - [x] Hold the wheel for five seconds for [standby](docs/development/052-standby.md) and click to wake.
+- [x] Stage [Home and Library redraws](docs/panel-bus.md) offscreen and [scroll long navigation labels](docs/development/052-cards.md) at a fixed size.
+- [x] Read [late FLAC comments](docs/development/052-flac-tags.md) and [group repeated artists across track batches](docs/development/metadata-coverage.md#local-follow-up-after-live-browsing).
 
 #### Hardware checks before release
 
-- [ ] Flash the final build. Check open, cancel and Back on a large card, pause, standby and wake.
+- [ ] Flash the revised build. Check Home and Library tearing, Too Sweet tags, Gracie Abrams grouping and scan latency. Check open, cancel and Back on a large card, pause, standby and wake.
 - [ ] Check fast detents during codec startup. The simulator missed a turn after the title changed and before playback was confirmed.
 - [ ] Confirm the [single-step selection change](docs/panel-bus.md) by watching the physical OLED.
 - [ ] Before shipping, compare volume feel, list refresh and channel visibility on a Nano. Check detent capture, playback continuity and power cost with meters active.
 
 ### Next library and power work
 
-- [ ] [Recover metadata beyond the first sector](docs/development/metadata-coverage.md), decode Unicode ID3 and use conservative folder and filename fallbacks only for missing fields.
+- [ ] Extend grouping to standalone Albums and across windows of distinct groups.
+- [ ] [Recover MP3 metadata beyond the first sector](docs/development/metadata-coverage.md), decode Unicode ID3 and use conservative folder and filename fallbacks only for missing fields.
 - [ ] Verify the [battery hold circuit](docs/firmware/power.md#battery-usb-and-power-hold), USB behavior and restart electrically before implementing true power-off.
 
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
