@@ -952,23 +952,16 @@ fn native_running_audio_realtime() {
         }
     }
     assert!(updated, "wheel did not affect playback UI within 1200 ms");
-    let before = screen(&input);
-    input.dispatch(Event::Back);
-    let (stopping, _, _) = pump(&mut input, Duration::from_millis(900), true);
+    input.dispatch(Event::Select);
+    let (paused, _, _) = pump(&mut input, Duration::from_millis(450), true);
     assert!(
-        audible(&stopping[..RATE / 10]),
-        "audio vanished before the guest processed Back"
+        !audible(&paused[paused.len() - RATE / 10..]),
+        "wheel click did not silence playback"
     );
-    assert!(
-        !audible(&stopping[stopping.len() - RATE / 5..]),
-        "Stop leaked queued PCM"
-    );
-    assert_ne!(screen(&input), before, "guest did not respond to Stop");
-
-    input.dispatch(Event::Play);
+    input.dispatch(Event::Select);
     assert!(
         audible(&pump(&mut input, Duration::from_millis(550), true).0),
-        "restart after Stop"
+        "wheel click did not resume playback"
     );
     input.dispatch(Event::Play);
     let (paused, _, _) = pump(&mut input, Duration::from_millis(400), true);
@@ -981,6 +974,14 @@ fn native_running_audio_realtime() {
         audible(&pump(&mut input, Duration::from_millis(400), true).0),
         "resume after Pause"
     );
+    let before = screen(&input);
+    input.dispatch(Event::Back);
+    let (browsing, _, _) = pump(&mut input, Duration::from_millis(1200), true);
+    assert!(
+        browsing.chunks(RATE / 10).all(audible),
+        "wheel hold interrupted playback"
+    );
+    assert_ne!(screen(&input), before, "wheel hold did not update OLED");
     route(&mut input, Instant::now(), WindowEvent::Focused(false));
     assert!(
         !audible(&pump(&mut input, Duration::from_millis(300), true).0),
