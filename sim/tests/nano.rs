@@ -87,3 +87,33 @@ fn guest_decodes_virtual_sd() {
         );
     }
 }
+
+#[test]
+#[ignore = "requires scripts/player.sh virtual build"]
+fn linked_player_reports_irq_stacks_and_empty_legacy_pcm_counters() {
+    use opendac::nano_layout::{PROCESS_STACK_BYTES, STACK_FLOOR, STACK_GUARD_WORDS, STACK_TOP};
+
+    let mut nano = Nano::load(&player_image()).unwrap();
+    nano.device_enumerate().unwrap();
+
+    let mut request = [0; 64];
+    request[..5].copy_from_slice(&[1, 0x11, 0x34, 0x12, 1]);
+    let stacks = nano.device_exchange(&request).unwrap();
+    assert_eq!(&stacks[..8], b"\x01\x91\x34\x12SD01");
+    let msp = u32::from_le_bytes(stacks[56..60].try_into().unwrap());
+    let psp = u32::from_le_bytes(stacks[60..64].try_into().unwrap());
+    let guard_bytes = (STACK_GUARD_WORDS * size_of::<u32>()) as u32;
+    assert!(msp <= STACK_TOP - STACK_FLOOR - guard_bytes);
+    assert!((4..=PROCESS_STACK_BYTES - guard_bytes).contains(&psp));
+    assert_eq!((msp | psp) & 3, 0);
+
+    request[4] = 0;
+    let sd = nano.device_exchange(&request).unwrap();
+    assert_eq!(&sd[..8], &stacks[..8]);
+    assert_eq!(&sd[44..60], &[0; 16]);
+
+    request[1] = 0x12;
+    let pcm = nano.device_exchange(&request).unwrap();
+    assert_eq!(&pcm[..8], b"\x01\x92\x34\x12PCM1");
+    assert_eq!(&pcm[8..], &[0; 56]);
+}

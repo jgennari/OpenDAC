@@ -14,8 +14,12 @@ pub const HARDWARE_RX_END: u32 = SYSRAM1_END - SYSRAM1_GUARD_BYTES;
 pub const STOCK_M0_END: u32 = 0x0307_66e4;
 pub const STOCK_M33_DATA: u32 = 0x0302_2fc8;
 pub const STACK_TOP: u32 = 0x0300_4000;
+pub const STACK_FILL: u32 = 0xa5a5_a5a5;
+pub const STACK_GUARD_WORDS: usize = 8;
 pub const STACK_FLOOR: u32 = STACK_TOP - PAGE;
 pub const SCRATCH_BYTES: u32 = 16 * KIB;
+// Preserve the scratch tail reservation recorded by the linked memory verifier.
+pub const PLAYER_SCRATCH_TAIL_BYTES: u32 = 4 * KIB;
 pub const PROCESS_STACK_FLOOR: u32 = 0x0300_8000;
 pub const PROCESS_STACK_BYTES: u32 = 8 * KIB;
 pub const PROCESS_STACK_TOP: u32 = PROCESS_STACK_FLOOR + PROCESS_STACK_BYTES;

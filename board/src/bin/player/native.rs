@@ -1,5 +1,7 @@
 //! Native PCM playback session. Core A owns storage service, DMA and the codec.
+
 use super::native_output::{EMERGENCY_MUTE_FAILED, Output};
+use opendac_board::registers::GRF_INTER_CON;
 
 use opendac::signal::{Live, Signal};
 use opendac_board::wav::{PcmRange, PcmSource, PcmStep};
@@ -47,12 +49,6 @@ pub struct Scratch {
     io: Mmio,
 }
 
-core::arch::global_asm!(
-    ".global __native_input_size",
-    ".set __native_input_size, {bytes}",
-    bytes = const source::BYTES,
-);
-
 // FlacArena validates this complete prefix through __flac_fat before start.
 const FAT_OFFSET: usize = (37 + 32) * 1024;
 const RESERVE_FRAMES: usize = (FAT_OFFSET - size_of::<Scratch>() - source::BYTES) / 6;
@@ -81,14 +77,6 @@ const _: () = assert!(
         && size_of::<Arena>() <= FAT_OFFSET
 );
 
-core::arch::global_asm!(
-    ".global __native_irq_scratch_size, __native_irq_storage_size",
-    ".set __native_irq_scratch_size, {scratch}",
-    ".set __native_irq_storage_size, {storage}",
-    scratch = const size_of::<Scratch>(),
-    storage = const size_of::<irq::Storage>(),
-);
-
 type Dma = Playback<'static, Mmio, fn() -> u32>;
 type Clocks = playback::Controller<playback::Mmio>;
 
@@ -101,7 +89,7 @@ const QUARANTINE: u32 = 6;
 const STORAGE: u32 = 7;
 const SHUTDOWN_TIMED: u32 = 1 << 31;
 
-const GRF_INTER: u32 = 0x5001_00c4;
+const GRF_INTER: u32 = GRF_INTER_CON;
 const HIGHRAM_RESPONSE: u32 = 3 << 14;
 
 fn ram_timing(value: u32) -> bool {
@@ -231,9 +219,12 @@ impl Player {
         )
     }
 
+    /// # Safety
+    ///
     /// The caller reserves scratch, Core B memory, DMAC1, SD, codec, I²S1,
     /// and the APLL transition boundary until busy() becomes false.
     /// The only admitted handoff is the observed USB Loader clock profile.
+    #[expect(unsafe_code)]
     pub unsafe fn start(
         &mut self,
         scratch: *mut Scratch,
@@ -252,6 +243,8 @@ impl Player {
         }
         self.digital_only = !mode.headphones();
 
+        // SAFETY: start requires exclusive ownership through retirement.
+        #[expect(unsafe_code)]
         let result = unsafe { self.arm(scratch, plan, mode) };
         if let Err(code) = result {
             self.fault(code);
@@ -266,6 +259,8 @@ impl Player {
         result
     }
 
+    // SAFETY: inherits the hardware ownership and handoff contract of start.
+    #[expect(unsafe_code)]
     unsafe fn arm(
         &mut self,
         scratch: *mut Scratch,
@@ -308,10 +303,14 @@ impl Player {
             }
         };
         let arena = timing::arena();
+        // SAFETY: the linker reservation contains this aligned field.
+        #[expect(unsafe_code)]
         let arena_scratch = unsafe { &raw mut (*arena).scratch };
         if scratch != arena_scratch {
             return Err(3);
         }
+        // SAFETY: startup owns the aligned handoff registers read by the capture.
+        #[expect(unsafe_code)]
         let handoff = unsafe { capture_hardware() };
         if handoff.validate().is_err() {
             return Err(3);
@@ -321,21 +320,24 @@ impl Player {
             return Err(4);
         }
 
-        let mut clocks =
-            playback::Controller::from_idle(unsafe { playback::Mmio::new() }).map_err(|_| 5u8)?;
+        // SAFETY: this player exclusively owns the clock tree during startup.
+        #[expect(unsafe_code)]
+        let clock_io = unsafe { playback::Mmio::new() };
+        let mut clocks = playback::Controller::from_idle(clock_io).map_err(|_| 5u8)?;
 
         let compressed = matches!(plan, TrackPlan::Compressed(..));
 
         let rx = if compressed {
-            Some(
-                unsafe { hardware::prepare_local_rx(handoff) }.map_err(|fault| {
-                    self.stats[13] = fault.code();
-                    if matches!(fault, hardware::StartFault::SramReadback(_)) {
-                        self.stats[0] = QUARANTINE;
-                    }
-                    8u8
-                })?,
-            )
+            // SAFETY: the handoff was validated and the caller reserves Core B RAM.
+            #[expect(unsafe_code)]
+            let prepared = unsafe { hardware::prepare_local_rx(handoff) };
+            Some(prepared.map_err(|fault| {
+                self.stats[13] = fault.code();
+                if matches!(fault, hardware::StartFault::SramReadback(_)) {
+                    self.stats[0] = QUARANTINE;
+                }
+                8u8
+            })?)
         } else {
             None
         };
@@ -375,7 +377,11 @@ impl Player {
                 let TrackPlan::Compressed(plan, _) = plan else {
                     unreachable!();
                 };
-                unsafe { hardware::start_compressed(plan, rx, settle) }
+                // SAFETY: rx owns the staged worker image and reserved memory.
+                #[expect(unsafe_code)]
+                unsafe {
+                    hardware::start_compressed(plan, rx, settle)
+                }
             };
             match start {
                 Ok(worker) => self.worker = Some(worker),
@@ -389,10 +395,13 @@ impl Player {
             }
         }
 
-        // SAFETY: the caller excludes the legacy and USB arena overlays.
+        // SAFETY: the caller excludes the USB arena overlay.
         // Initialize before creating any references. All subsequent borrows
         // are of disjoint fields. Core B uses its own workspace and mailbox.
-        unsafe { arena.write_bytes(0, 1) };
+        #[expect(unsafe_code)]
+        unsafe {
+            arena.write_bytes(0, 1)
+        };
         timing::rebase();
 
         let linked = matches!(plan, TrackPlan::Tool(_))
@@ -400,26 +409,24 @@ impl Player {
                 && matches!(plan, TrackPlan::Compressed(..))
                 && dma_rate.hz() >= 88_200;
 
-        // Only one transport borrows the buffer overlay and its MMIO owner.
         let render = if linked {
-            {
-                unsafe { irq::Stream::attach(&mut (*scratch).io, dma_rate) }.map(|stream| {
-                    Render::new_linked(stream, unsafe { &mut (*scratch).staged }, unsafe {
-                        &mut (*arena).reserve
-                    })
+            // SAFETY: linked DMA owns the storage union. The renderer borrows
+            // staging and reserve separately from the IRQ context.
+            #[expect(unsafe_code)]
+            unsafe {
+                irq::Stream::attach(&mut (*scratch).io, dma_rate).map(|stream| {
+                    Render::new_linked(stream, &mut (*scratch).staged, &mut (*arena).reserve)
                 })
             }
         } else {
-            let buffers = unsafe { &mut *(*scratch).buffers.direct };
-
+            // SAFETY: direct DMA is the sole owner of the initialized union.
+            // Its buffers, staging, timer and reserve occupy disjoint fields.
+            #[expect(unsafe_code)]
             unsafe {
+                let buffers = &mut *(*scratch).buffers.direct;
                 Playback::attach(&mut (*scratch).io, now_us as fn() -> u32, dma_rate, buffers)
+                    .map(|dma| Render::new(dma, &mut (*scratch).staged, &mut (*arena).reserve))
             }
-            .map(|dma| {
-                Render::new(dma, unsafe { &mut (*scratch).staged }, unsafe {
-                    &mut (*arena).reserve
-                })
-            })
         }
         .map_err(|error| {
             self.stats[12] = error as u32 + 1;
@@ -428,26 +435,31 @@ impl Player {
         self.render = Some(render);
         match plan {
             TrackPlan::Compressed(plan, _) => {
-                self.source = Some(source::Source::new(
-                    unsafe { &mut (*arena).input },
-                    plan.size(),
-                ));
+                // SAFETY: only the compressed source borrows this input field.
+                #[expect(unsafe_code)]
+                let input = unsafe { &mut (*arena).input };
+                self.source = Some(source::Source::new(input, plan.size()));
             }
 
             TrackPlan::Wav(range) => {
-                // WAV owns this part of the unused compressed read-ahead arena.
+                // SAFETY: WAV alone owns this part of the unused compressed read-ahead arena.
+                #[expect(unsafe_code)]
                 let stage = unsafe { (&mut (*arena).input)[..512].first_chunk_mut().unwrap() };
                 self.wav = Some((PcmSource::new(range, self.generation), stage));
             }
             TrackPlan::Tool(signal) => {
-                // Tools own the otherwise unused decoder input workspace.
-                // SAFETY: the input workspace contains the aligned Live slot.
-                let live = unsafe { (&raw mut (*arena).input).cast::<u8>().add(LIVE_OFFSET) }
-                    .cast::<Live>();
-                let generator = tool.unwrap();
-                // SAFETY: the arena has been proven and no other source uses it.
-                unsafe { live.write(generator) };
-                self.tool = Some((unsafe { &mut *live }, signal));
+                // SAFETY: only the tool owns the input field. LIVE_OFFSET locates
+                // an aligned slot within it, initialized before borrowing Live.
+                #[expect(unsafe_code)]
+                let live = unsafe {
+                    let ptr = (&raw mut (*arena).input)
+                        .cast::<u8>()
+                        .add(LIVE_OFFSET)
+                        .cast::<Live>();
+                    ptr.write(tool.unwrap());
+                    &mut *ptr
+                };
+                self.tool = Some((live, signal));
             }
         }
         self.output = Some(Output::new(format, digital_only));
@@ -963,4 +975,24 @@ fn worker_detail(fault: hardware::WorkerFault) -> u32 {
         hardware::WorkerFault::Core(value) => 0x3000_0000 | value,
     };
     detail & !SHUTDOWN_TIMED
+}
+
+// SAFETY: these absolute symbols describe layout and emit no executable code.
+#[expect(unsafe_code)]
+mod image_symbols {
+    use super::*;
+
+    core::arch::global_asm!(
+        ".global __native_input_size",
+        ".set __native_input_size, {bytes}",
+        bytes = const source::BYTES,
+    );
+
+    core::arch::global_asm!(
+        ".global __native_irq_scratch_size, __native_irq_storage_size",
+        ".set __native_irq_scratch_size, {scratch}",
+        ".set __native_irq_storage_size, {storage}",
+        scratch = const size_of::<Scratch>(),
+        storage = const size_of::<irq::Storage>(),
+    );
 }

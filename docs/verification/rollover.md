@@ -22,11 +22,12 @@ slot. Both fault tests exercise this same short FLAC as well as their existing
 19,200-frame FLAC. The unmute test also exercises the prior 9,617-frame
 48 kHz WAV case.
 
-The short nominal run enables 600 µs foreground stalls at the terminal of
-each full three-descriptor arm. The simulator keeps the serializer, DMA IRQ
-service and CAL running. The test requires at least four effective stalls,
-executed CAL steps during those stalls, no modeled TX underrun, a minimum of
-eight FIFO words at rearm, and at most 25 µs from IRQ entry to rearm and from
+Both nominal replays inject 600 µs foreground stalls at the terminal of
+each full three-descriptor arm. The 98,305-frame restart fixture keeps enough
+source work pending to require executed CAL steps during a foreground stall.
+Both replays require at least four effective stalls, zero modeled TX
+underruns, a minimum of eight FIFO words at rearm, and at most 25 µs from
+IRQ entry to rearm and from
 the first post-terminal request to FIFO acceptance. The conservative FIFO
 margin uses the firmware's FIFO read in the IRQ and reserves one word for the
 slot in flight. The model timestamps requests and accepted FIFO words at

@@ -5,55 +5,19 @@ use opendac::nano_layout::{PAGE as PAGE_BYTES, PROBE_LEAF_BYTES, SCRATCH_BYTES, 
 
 const SCRATCH_WORDS: usize = SCRATCH_BYTES as usize / size_of::<u32>();
 
-core::arch::global_asm!(
-    r#"
-    .pushsection .high_page,"ax",%progbits
-    .balign 4
-    .set i64word, 0x64000000
-    .rept {proof_words}
-        .word i64word
-        .set i64word, i64word + 1
-    .endr
-    .thumb
-    .global high_probe
-    .thumb_func
-high_probe:
-    rev r0, r0
-    eors r0, r1
-    bx lr
-    nop
-    .popsection
-    "#,
-    proof_words = const (PAGE_BYTES - PROBE_LEAF_BYTES) / size_of::<u32>() as u32,
-);
-
+// SAFETY: the linked assembly defines the C ABI leaf, and player.ld reserves scratch.
+#[expect(unsafe_code)]
 unsafe extern "C" {
     fn high_probe(checksum: u32, address: u32) -> u32;
     static mut __scratch: [u32; SCRATCH_WORDS];
 }
 
-const TARGET: Target = if cfg!(feature = "audio-engine-output-irq") && !cfg!(virtual_nano_irq) {
+const TARGET: Target = if !cfg!(virtual_nano_irq) {
     Target::Hardware
 } else {
     Target::Virtual
 };
 const PAGE: u32 = TARGET.proof_page();
-
-#[cfg(feature = "audio-engine-output-irq")]
-core::arch::global_asm!(
-    ".global PLAYER_PROBE_PAGE",
-    ".set PLAYER_PROBE_PAGE, {page}",
-    ".global __native_worker_start, __native_worker_end, __native_dma_size, __native_wav_ring_size",
-    ".set __native_worker_start, {worker_start}",
-    ".set __native_worker_end, {worker_end}",
-    ".set __native_dma_size, {dma_size}",
-    ".set __native_wav_ring_size, {wav_ring_size}",
-    page = const PAGE,
-    worker_start = const opendac_board::decode_core::hardware::RESERVATION.start,
-    worker_end = const opendac_board::decode_core::hardware::RESERVATION.end,
-    dma_size = const core::mem::size_of::<super::native::Scratch>(),
-    wav_ring_size = const super::pcm::CAP,
-);
 
 const ENTRY: u32 = PAGE + PAGE_BYTES - PROBE_LEAF_BYTES;
 const HASH: u32 = 0x8db6_112e;
@@ -100,6 +64,7 @@ pub fn run() -> Proof {
     let mut hash = SEED;
     for offset in 0..PAGE_BYTES {
         // SAFETY: the linker reserves the last page of the loaded RX segment.
+        #[expect(unsafe_code)]
         let byte = unsafe { ((PAGE + offset) as *const u8).read_volatile() };
         hash = mix(hash, byte.into());
     }
@@ -108,6 +73,7 @@ pub fn run() -> Proof {
     }
     // SAFETY: verified exact page checksum, entry and Thumb state. The leaf
     // uses only the two argument registers and returns directly to LR.
+    #[expect(unsafe_code)]
     let code = unsafe { high_probe(hash, ENTRY) };
     if code != CODE {
         return Proof([hash, code, 0]);
@@ -116,6 +82,7 @@ pub fn run() -> Proof {
     let mut ram = SEED;
     // SAFETY: exclusive boot-time ownership of the aligned 16 KiB above
     // the descending stack. No DMA or interrupt accesses this interval.
+    #[expect(unsafe_code)]
     unsafe {
         for i in 0..SCRATCH_WORDS {
             base.add(i).write_volatile(code ^ i as u32);
@@ -126,4 +93,47 @@ pub fn run() -> Proof {
         }
     }
     Proof([hash, code, ram])
+}
+
+// SAFETY: the assembly defines the proof leaf and absolute verifier symbols only.
+#[expect(unsafe_code)]
+mod image_symbols {
+    use super::*;
+
+    core::arch::global_asm!(
+        r#"
+        .pushsection .high_page,"ax",%progbits
+        .balign 4
+        .set i64word, 0x64000000
+        .rept {proof_words}
+            .word i64word
+            .set i64word, i64word + 1
+        .endr
+        .thumb
+        .global high_probe
+        .thumb_func
+    high_probe:
+        rev r0, r0
+        eors r0, r1
+        bx lr
+        nop
+        .popsection
+        "#,
+        proof_words = const (PAGE_BYTES - PROBE_LEAF_BYTES) / size_of::<u32>() as u32,
+    );
+
+    core::arch::global_asm!(
+        ".global PLAYER_PROBE_PAGE",
+        ".set PLAYER_PROBE_PAGE, {page}",
+        ".global __native_worker_start, __native_worker_end, __native_dma_size, __native_wav_ring_size",
+        ".set __native_worker_start, {worker_start}",
+        ".set __native_worker_end, {worker_end}",
+        ".set __native_dma_size, {dma_size}",
+        ".set __native_wav_ring_size, {wav_ring_size}",
+        page = const PAGE,
+        worker_start = const opendac_board::decode_core::hardware::RESERVATION.start,
+        worker_end = const opendac_board::decode_core::hardware::RESERVATION.end,
+        dma_size = const core::mem::size_of::<crate::native::Scratch>(),
+        wav_ring_size = const opendac::nano_layout::PLAYER_SCRATCH_TAIL_BYTES,
+    );
 }

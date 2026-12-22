@@ -1,7 +1,10 @@
-use opendac::ui::{UsbMode, UsbStatus};
+use super::*;
 
+use opendac::ui::UsbStatus;
+
+#[expect(unsafe_code)]
 unsafe extern "C" {
-    // The linker shares this with the FLAC frame arena. Slot::close drops the
+    // SAFETY: the linker shares this with the FLAC frame arena. Slot::close drops the
     // local track and raw sector owner before this workspace is borrowed.
     static mut __usb_work: [u32; 512];
 }
@@ -26,7 +29,7 @@ impl DeviceMenu {
         }
     }
 
-    fn show_control_status(&mut self) {
+    pub(super) fn show_control_status(&mut self) {
         let status = if self.usb.operational() {
             UsbStatus::Active
         } else {
@@ -36,7 +39,7 @@ impl DeviceMenu {
     }
 
     #[inline(never)]
-    fn switch_usb(&mut self) {
+    pub(super) fn switch_usb(&mut self) {
         let mode = self.menu.tools.ui.usb_mode();
         if mode == UsbMode::Control || self.loader_at_us.is_some() {
             self.usb_switch_at_us = None;
@@ -81,6 +84,7 @@ impl DeviceMenu {
         let ptr = (&raw mut __usb_work).cast::<usb::Audio>();
         // SAFETY: switch_usb released local playback. The workspace stays
         // exclusively borrowed here until the DAC mode has returned and muted.
+        #[expect(unsafe_code)]
         let audio = unsafe {
             ptr.write(usb::Audio::new(self.menu.tools.ui.music_volume()));
             &mut *ptr
@@ -152,6 +156,7 @@ impl DeviceMenu {
         let sector = (&raw mut __usb_work).cast::<[u8; 512]>();
         // SAFETY: only this synchronous mode owns the linker workspace and
         // no filesystem handle survives Slot::close.
+        #[expect(unsafe_code)]
         let sector = unsafe {
             sector.write([0; 512]);
             &mut *sector

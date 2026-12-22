@@ -35,7 +35,7 @@ pub struct File<'a> {
 
 impl<'a> File<'a> {
     pub fn new(sector: &'a mut [u8; 512]) -> Self {
-        let mut host = Controller::new(Bus::new(None));
+        let mut host = Controller::new(Bus::new());
         let card = if host.prepare().is_ok() {
             match OwnedCard::init_owned(
                 host,

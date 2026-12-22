@@ -20,49 +20,15 @@ pub fn probe_ready() -> (bool, Option<[u8; 3]>) {
     (dac_id.is_some() && result == Ok([0; 4]), dac_id)
 }
 
-/// Play one local signal. The callback reports queued source frames and requests
-/// Stop by returning true. It must return promptly to keep the I²S FIFO fed.
-/// Returns the status code, source frames queued and whether codec shutdown
-/// used the timed fallback.
-#[cfg(not(feature = "audio-engine-output-irq"))]
-#[inline(never)]
-pub fn play_tool(
-    signal: opendac::signal::Signal,
-    recovery: &mut AmpRecovery,
-    mut poll: impl FnMut(u32) -> bool,
-) -> (u8, u32, bool) {
-    let Some(generator) = opendac::signal::Generator::new(signal) else {
-        return (route::CONFIG, 0, false);
-    };
-    let mut playback = ToolPlayback {
-        generator: Some(generator),
-        frames: signal.frames(),
-        sent: 0,
-        timed: false,
-        poll: &mut poll,
-    };
-    let mut observed = 0;
-    let result = wake::run_rail(&mut playback, &mut observed, recovery);
-    (result.err().unwrap_or(0), playback.sent, playback.timed)
-}
-
 struct ToolPlayback<'a> {
-    #[cfg(not(feature = "audio-engine-output-irq"))]
-    generator: Option<opendac::signal::Generator>,
-    #[cfg(not(feature = "audio-engine-output-irq"))]
-    frames: u32,
-    #[cfg(not(feature = "audio-engine-output-irq"))]
-    sent: u32,
     timed: bool,
     poll: &'a mut dyn FnMut(u32) -> bool,
 }
 
 impl ToolPlayback<'_> {
     fn poll_idle(&mut self) -> bool {
-        #[cfg(feature = "audio-engine-output-irq")]
         let sent = 0;
-        #[cfg(not(feature = "audio-engine-output-irq"))]
-        let sent = self.sent;
+
         (self.poll)(sent)
     }
 }
@@ -73,9 +39,10 @@ pub type AmpRecovery = [u8; 11];
 mod target {
     use opendac_board::registers::{
         GPIO_EXT_PORT_OFFSET, GPIO_SWPORT_DDR_OFFSET, GPIO_SWPORT_DR_OFFSET, GPIO2_BASE,
+        GRF_GPIO2B_IOMUX,
     };
 
-    const MUX: u32 = 0x5001_0044;
+    const MUX: u32 = GRF_GPIO2B_IOMUX;
     pub(super) const LATCH: u32 = GPIO2_BASE + GPIO_SWPORT_DR_OFFSET;
     pub(super) const DIRECTION: u32 = GPIO2_BASE + GPIO_SWPORT_DDR_OFFSET;
     pub(super) const PADS: u32 = GPIO2_BASE + GPIO_EXT_PORT_OFFSET;
@@ -93,20 +60,27 @@ mod target {
 
     pub(super) fn read(address: u32) -> u32 {
         // SAFETY: callers pass aligned, readable RK NanoD GPIO or mux registers.
-        unsafe { (address as *const u32).read_volatile() }
+        #[expect(unsafe_code)]
+        unsafe {
+            (address as *const u32).read_volatile()
+        }
     }
 
     pub(super) fn drive_low(lines: u32) {
         let direction = (read(DIRECTION) & !LINES) | (lines & LINES);
         // SAFETY: DIRECTION is a mapped, writable word. The probe checked that
         // the two output latches are zero. The player entry masks interrupts.
-        unsafe { (DIRECTION as *mut u32).write_volatile(direction) };
+        #[expect(unsafe_code)]
+        unsafe {
+            (DIRECTION as *mut u32).write_volatile(direction)
+        };
     }
 
     #[inline(never)]
     pub(super) fn delay() {
         // SAFETY: fixed NOPs leave registers and memory unchanged. At the nominal
         // 48 MHz handoff this gives at least 5.33 us for standard-mode timing.
+        #[expect(unsafe_code)]
         unsafe {
             core::arch::asm!(
                 ".rept 256",
@@ -157,12 +131,6 @@ pub fn play_music(
     mut callback: impl FnMut(bool) -> bool,
 ) -> (u8, bool) {
     let mut playback = ToolPlayback {
-        #[cfg(not(feature = "audio-engine-output-irq"))]
-        generator: None,
-        #[cfg(not(feature = "audio-engine-output-irq"))]
-        frames: 0,
-        #[cfg(not(feature = "audio-engine-output-irq"))]
-        sent: 0,
         timed: false,
         poll: &mut |active| callback(active != 0),
     };

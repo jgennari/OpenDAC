@@ -34,7 +34,7 @@ impl Default for Tools {
 impl Tools {
     pub fn input(&mut self, event: Event, now: u64) {
         if self.active || self.pending.is_some() {
-            #[cfg(all(target_os = "none", feature = "audio-engine-output-irq"))]
+            #[cfg(target_os = "none")]
             if !self.stop {
                 if let Some(signal) = self.ui.live_tool_input(event) {
                     self.pending = Some(signal);
@@ -42,7 +42,7 @@ impl Tools {
                     self.cancel();
                 }
             }
-            #[cfg(not(all(target_os = "none", feature = "audio-engine-output-irq")))]
+            #[cfg(not(target_os = "none"))]
             if matches!(event, Event::Back | Event::Play) {
                 self.cancel();
             }
@@ -53,16 +53,16 @@ impl Tools {
             return;
         }
         if let Some(signal) = self.ui.nano_input(event) {
-            #[cfg(all(target_os = "none", feature = "audio-engine-output-irq"))]
+            #[cfg(target_os = "none")]
             self.ui.begin_live_tool();
             if self.ready {
-                #[cfg(all(target_os = "none", feature = "audio-engine-output-irq"))]
+                #[cfg(target_os = "none")]
                 self.ui.quiet_music_start();
                 // Finish the control input ACK before claiming the codec.
                 self.start_us = now + 20_000;
                 self.pending = Some(signal);
             } else {
-                #[cfg(all(target_os = "none", feature = "audio-engine-output-irq"))]
+                #[cfg(target_os = "none")]
                 self.ui.end_live_tool();
             }
         }
@@ -82,22 +82,22 @@ impl Tools {
             self.ui
                 .set_bench_elapsed(opendac::signal::BENCH_DURATION_MS);
         }
-        #[cfg(feature = "audio-engine-output-irq")]
+
         self.ui.end_live_tool();
     }
 
     pub fn cancel(&mut self) {
         self.stop = self.active;
-        #[cfg(all(target_os = "none", feature = "audio-engine-output-irq"))]
+        #[cfg(target_os = "none")]
         if self.active {
             return;
         }
         self.pending = None;
-        #[cfg(all(target_os = "none", feature = "audio-engine-output-irq"))]
+        #[cfg(target_os = "none")]
         self.ui.end_live_tool();
     }
 
-    #[cfg(all(target_os = "none", feature = "audio-engine-output-irq"))]
+    #[cfg(target_os = "none")]
     pub fn native_audio(&mut self, stop: bool) {
         if self.active {
             self.slot
@@ -121,7 +121,7 @@ impl Tools {
         self.slot.render(&self.ui, frame, &mut || {});
         #[cfg(not(target_os = "none"))]
         self.ui.render(frame);
-        #[cfg(not(all(target_os = "none", feature = "audio-engine-output-irq")))]
+        #[cfg(not(target_os = "none"))]
         if let Some(signal) = self.pending {
             frame.playing(signal == Signal::BenchTest);
         }

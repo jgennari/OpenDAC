@@ -1,12 +1,17 @@
 //! Open-drain CS43131 bus over the stock GPIO pins, with TX service between bits.
+
+use opendac_board::registers::{
+    CRU_BASE, GRF_GPIO1A_IOMUX, GRF_GPIO2A_IOMUX, GRF_GPIO2B_IOMUX, SYSTICK_CTRL, SYSTICK_LOAD,
+    SYSTICK_VAL,
+};
 use opendac_board::{
     codec::{ADDRESS, shutdown::Io},
     registers::{GPIO_EXT_PORT_OFFSET, GPIO1_BASE, GPIO2_BASE},
 };
 
-pub(super) const GPIO1A: u32 = 0x5001_0020;
-const GPIO2A: u32 = 0x5001_0040;
-const GPIO2B: u32 = 0x5001_0044;
+pub(super) const GPIO1A: u32 = GRF_GPIO1A_IOMUX;
+const GPIO2A: u32 = GRF_GPIO2A_IOMUX;
+const GPIO2B: u32 = GRF_GPIO2B_IOMUX;
 const DIR1: u32 = GPIO1_BASE + 4;
 const DIR2: u32 = GPIO2_BASE + 4;
 const PAD1: u32 = GPIO1_BASE + GPIO_EXT_PORT_OFFSET;
@@ -16,7 +21,7 @@ const WAKE: u32 = 1 << 2;
 const SCL: u32 = 1 << 13;
 const SDA: u32 = 1 << 12;
 const LINES: u32 = SCL | SDA;
-const TICKS: u32 = 0xe000_e018;
+const TICKS: u32 = SYSTICK_VAL;
 const TICKS_MASK: u32 = 0x00ff_ffff;
 
 const BUS_IDLE: u8 = 60;
@@ -27,12 +32,18 @@ pub(super) const GPIO: u8 = 64;
 
 pub(super) fn read(address: u32) -> u32 {
     // SAFETY: module callers use aligned, accessible GPIO, GRF, CRU, I2S and SysTick registers.
-    unsafe { (address as *const u32).read_volatile() }
+    #[expect(unsafe_code)]
+    unsafe {
+        (address as *const u32).read_volatile()
+    }
 }
 
 pub(super) fn write(address: u32, value: u32) {
     // SAFETY: exclusive foreground access to the documented writable fields.
-    unsafe { (address as *mut u32).write_volatile(value) }
+    #[expect(unsafe_code)]
+    unsafe {
+        (address as *mut u32).write_volatile(value)
+    }
 }
 
 fn drive(address: u32, mask: u32, value: u32) {
@@ -42,19 +53,19 @@ fn drive(address: u32, mask: u32, value: u32) {
 pub(super) fn preflight() -> Result<(), u8> {
     // Both supported APLL profiles leave the system core at 48 MHz. The
     // pipeline holds that profile throughout this session.
-    let cpu = read(0x4018_0014) as u16;
-    let pll = read(0x4018_0004) as u16;
-    if read(0x4018_0000) as u16 != 0x4020
-        || read(0x4018_0008) != 1
-        || read(0x4018_0010) as u16 & 0x3f01 != 1
+    let cpu = read(CRU_BASE + 0x14) as u16;
+    let pll = read(CRU_BASE + 0x4) as u16;
+    if read(CRU_BASE) as u16 != 0x4020
+        || read(CRU_BASE + 0x8) != 1
+        || read(CRU_BASE + 0x10) as u16 & 0x3f01 != 1
         || !matches!((cpu, pll), (0x0330, 0x9501) | (0x0333, 0x9441))
-        || read(0xe000_e010) & 7 != 5
-        || read(0xe000_e014) != TICKS_MASK
+        || read(SYSTICK_CTRL) & 7 != 5
+        || read(SYSTICK_LOAD) != TICKS_MASK
         || read(TICKS) == read(TICKS)
     {
         return Err(TIMER);
     }
-    if read(0x4018_00a4) & (1 << 5) != 0
+    if read(CRU_BASE + 0xa4) & (1 << 5) != 0
         || read(GPIO1A) & 0x0300 != 0
         || read(GPIO2A) & 0x0030 != 0
         || (read(GPIO1_BASE) | read(DIR1) | read(PAD1)) & RAIL != 0

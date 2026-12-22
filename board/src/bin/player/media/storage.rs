@@ -1,0 +1,162 @@
+use super::*;
+
+pub fn status(request: &Report) -> Report {
+    const CRU: u32 = CRU_BASE;
+    const GRF: u32 = GRF_BASE;
+    let mut reply = *request;
+    reply[1] = 0x91;
+    reply[4..8].copy_from_slice(b"SD01");
+    // Use only fixed GPIO input/direction, pin mux and clock registers.
+    // Never touch the SD peripheral when its bus clock might be gated.
+    for (out, address) in reply[8..].chunks_exact_mut(4).zip([
+        GPIO0_BASE + GPIO_EXT_PORT_OFFSET,
+        GPIO0_BASE + 4,
+        GRF + 4,
+        GRF + 0x20,
+        GRF + 0x24,
+        CRU + 0x30,
+        CRU + 0x84,
+        CRU + 0x98,
+        CRU + 0xc4,
+    ]) {
+        // SAFETY: every address above is aligned and readable at handoff.
+        #[expect(unsafe_code)]
+        let value = unsafe { (address as *const u32).read_volatile() };
+        out.copy_from_slice(&value.to_le_bytes());
+    }
+    let msp = stack_watermark(STACK_FLOOR, STACK_TOP);
+    let psp = stack_watermark(PROCESS_STACK_FLOOR, PROCESS_STACK_TOP);
+    reply[56..60].copy_from_slice(&msp.to_le_bytes());
+    reply[60..64].copy_from_slice(&psp.to_le_bytes());
+    reply
+}
+
+#[inline(never)]
+fn stack_watermark(mut bottom: u32, top: u32) -> u32 {
+    while bottom < top {
+        // SAFETY: Reset paints the aligned linker-reserved stacks before Rust starts.
+        #[expect(unsafe_code)]
+        let word = unsafe { (bottom as *const u32).read_volatile() };
+        if word != STACK_FILL {
+            break;
+        }
+        bottom += 4;
+    }
+    top - bottom
+}
+
+pub(crate) struct Bus {
+    pub(super) command: u32,
+    last: u32,
+    ticks: u32,
+    us: u32,
+}
+impl Bus {
+    pub(crate) fn new() -> Self {
+        Self {
+            command: 0,
+            last: ticks(),
+            ticks: 0,
+            us: 0,
+        }
+    }
+}
+
+impl Registers for Bus {
+    fn read32(&mut self, address: u32) -> u32 {
+        // SAFETY: private adapter used exclusively by Controller with fixed register addresses.
+        #[expect(unsafe_code)]
+        unsafe {
+            (address as *const u32).read_volatile()
+        }
+    }
+    fn write32(&mut self, address: u32, value: u32) {
+        if address == SDMMC_CMD {
+            self.command = value;
+        }
+        // SAFETY: sole foreground owner, same whitelist as read32.
+        #[expect(unsafe_code)]
+        unsafe {
+            (address as *mut u32).write_volatile(value)
+        }
+    }
+    fn now_us(&mut self) -> u32 {
+        let value = self.read32(SYSTICK_VAL);
+        self.ticks += self.last.wrapping_sub(value) & 0xffffff;
+        self.last = value;
+        self.us = self.us.wrapping_add(self.ticks / 48);
+        self.ticks %= 48;
+        self.us
+    }
+}
+
+pub(super) fn ticks() -> u32 {
+    // SAFETY: player's free-running 24-bit SysTick current value.
+    #[expect(unsafe_code)]
+    unsafe {
+        (SYSTICK_VAL as *const u32).read_volatile()
+    }
+}
+
+pub(super) type Volume = OwnedFat32<Disk>;
+
+pub(super) type NativeCard = RefCell<Option<sd::StreamingCard<Controller<Bus>>>>;
+
+pub(super) struct Disk {
+    pub(super) card: &'static NativeCard,
+
+    pub(super) browsing: core::cell::Cell<bool>,
+}
+
+impl BlockDevice for Disk {
+    type Error = sd::StreamingError;
+
+    fn sectors(&self) -> u64 {
+        self.card.borrow().as_ref().map_or(0, BlockDevice::sectors)
+    }
+
+    fn check_media(&mut self) -> Result<(), Self::Error> {
+        self.card
+            .borrow_mut()
+            .as_mut()
+            .ok_or(sd::StreamingError::Sd(sd::Error::Invalidated))?
+            .check_media()
+    }
+
+    fn read_sector(&mut self, lba: u64, dst: &mut [u8; 512]) -> Result<(), Self::Error> {
+        let mut slot = self.card.borrow_mut();
+        let card = slot
+            .as_mut()
+            .ok_or(sd::StreamingError::Sd(sd::Error::Invalidated))?;
+
+        if self.browsing.get() && card.pending_lba().is_some_and(|pending| pending != lba) {
+            card.retire_read()?;
+            // Let the scheduler reconsider source priority before another CMD17.
+            return Err(sd::StreamingError::Pending);
+        }
+        card.read_sector(lba, dst)
+    }
+}
+
+#[inline(never)]
+pub(super) fn install_card(slot: &NativeCard, card: OwnedCard<Controller<Bus>>) {
+    *slot.borrow_mut() = Some(sd::StreamingCard::new(card));
+}
+
+#[inline(never)]
+pub(super) fn shutdown_card(slot: &NativeCard) -> Result<(), sd::Error> {
+    slot.take()
+        .ok_or(sd::Error::Invalidated)?
+        .shutdown()
+        .power_off_checked()
+}
+
+pub(super) type DiskError = sd::StreamingError;
+
+pub(super) fn inserted() -> bool {
+    // SAFETY: aligned, read-only GPIO0 external level.
+    #[expect(unsafe_code)]
+    unsafe {
+        ((GPIO0_BASE + GPIO_EXT_PORT_OFFSET) as *const u32).read_volatile() & (1 << 11) == 0
+    }
+}

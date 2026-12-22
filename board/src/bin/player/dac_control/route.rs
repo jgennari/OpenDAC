@@ -1,23 +1,25 @@
 //! Muted PCM on I²S1A during the codec status read.
 #![cfg(target_os = "none")]
 
+use opendac_board::registers::{CRU_BASE, GRF_BASE, GRF_GPIO1A_IOMUX, GRF_IOMUX_CON, I2S1_BASE};
+
 use opendac_board::registers::{GPIO_SWPORT_DDR_OFFSET, GPIO1_BASE};
 
-const CRU: usize = 0x4018_0000;
+const CRU: usize = CRU_BASE as usize;
 const CLKSEL3: usize = CRU + 0x20;
 const FRACDIV1: usize = CRU + 0x54;
 const CLKGATE1: usize = CRU + 0x84;
 const CLOCK_SELECT_MASK: u32 = 0x937f;
 const CLOCK_GATE_MASK: u32 = 0xf;
 
-const GPIO0A: usize = 0x5001_0000;
-const GPIO1A: usize = 0x5001_0020;
-const IOMUX_CON: usize = 0x5001_00bc;
+const GPIO0A: usize = GRF_BASE as usize;
+const GPIO1A: usize = GRF_GPIO1A_IOMUX as usize;
+const IOMUX_CON: usize = GRF_IOMUX_CON as usize;
 const GPIO1_DDR: usize = (GPIO1_BASE + GPIO_SWPORT_DDR_OFFSET) as usize;
 const TX_PAD_MASK: u32 = 0x00fc;
 const TX_PAD_FUNCTIONS: u32 = 0x0054;
 
-const I2S1: usize = 0x4003_0000;
+const I2S1: usize = I2S1_BASE as usize;
 const TXCR: usize = I2S1;
 const CKR: usize = I2S1 + 0x08;
 const FIFOLR: usize = I2S1 + 0x0c;
@@ -48,12 +50,18 @@ const RESTORE: u8 = 36;
 fn read(address: usize) -> u32 {
     // SAFETY: callers use aligned MMIO registers. I²S1 reads follow the
     // loader clock guard, and Hello runs privileged with interrupts masked.
-    unsafe { (address as *const u32).read_volatile() }
+    #[expect(unsafe_code)]
+    unsafe {
+        (address as *const u32).read_volatile()
+    }
 }
 
 fn write(address: usize, value: u32) {
     // SAFETY: callers use aligned, writable MMIO registers with documented masks.
-    unsafe { (address as *mut u32).write_volatile(value) }
+    #[expect(unsafe_code)]
+    unsafe {
+        (address as *mut u32).write_volatile(value)
+    }
 }
 
 fn masked_write(address: usize, mask: u32, value: u32) {
@@ -159,78 +167,11 @@ pub(super) fn service() -> Result<(), u8> {
     Ok(())
 }
 
-#[cfg(feature = "audio-engine-output-irq")]
 pub(super) fn tool_burst(playback: &mut super::ToolPlayback<'_>) -> Result<(), u8> {
     while !(playback.poll)(1) {
         super::target::delay();
     }
     Ok(())
-}
-
-#[cfg(not(feature = "audio-engine-output-irq"))]
-/// Queue stereo slots at the guarded 48 kHz clock and drain with silence.
-pub(super) fn tool_burst(playback: &mut super::ToolPlayback<'_>) -> Result<(), u8> {
-    let Some(generator) = playback.generator.as_mut() else {
-        while !(playback.poll)(1) {
-            super::target::delay();
-        }
-        return Ok(());
-    };
-    const STOP_FADE: u32 = 64;
-    // Even full-scale PCM16 stays within the old scope path's 2^29 limit.
-    const SLOT_SHIFT: u32 = 14;
-    let mut end = playback.frames;
-    let mut queued = 0;
-    let mut next_poll = 1;
-    let mut stalled = 0;
-    let mut last = [0; 2];
-    let mut fade = 0;
-    loop {
-        let room = FIFO_WORDS - active_level()?;
-        let count = (room / 2).min(4).min(end + fade + FIFO_WORDS / 2 - queued);
-        if count == 0 {
-            stalled += 1;
-            if stalled == POLLS {
-                return Err(STALL);
-            }
-        } else {
-            stalled = 0;
-        }
-
-        let mut samples = [[0; 2]; 4];
-        let source = count.min(end - playback.sent);
-        if source != 0 {
-            generator.render(&mut samples[..source as usize]);
-        }
-        for (index, pair) in samples[..count as usize].iter().enumerate() {
-            let slots = if index < source as usize {
-                last = pair.map(|sample| i32::from(sample) << SLOT_SHIFT);
-                playback.sent += 1;
-                last
-            } else if queued < end + fade {
-                let gain = (end + fade - queued - 1) as i32;
-                last.map(|slot| (slot >> 6) * gain)
-            } else {
-                [0; 2]
-            };
-            write(TXDR, slots[0] as u32);
-            write(TXDR, slots[1] as u32);
-            queued += 1;
-        }
-        if queued >= next_poll {
-            // Refill the FIFO before servicing input, including during Stop.
-            if (playback.poll)(playback.sent) && playback.sent < end {
-                fade = (end - playback.sent).min(STOP_FADE);
-                end = playback.sent;
-            }
-            next_poll = queued + 8;
-        }
-        // Preserve the service interval through the first remute transaction.
-        super::target::delay();
-        if queued >= end + fade + FIFO_WORDS / 2 {
-            return Ok(());
-        }
-    }
 }
 
 // Exactly the PCM proof emitted by Pcm for its 100 ms, 1 kHz startup

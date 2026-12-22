@@ -2,8 +2,13 @@
 //! PRIMASK is open is between successful prefill and IRQ disarm. No mutable
 //! globals live in the image; the context has a fixed address in SYSRAM0.
 
+use opendac_board::registers::{
+    DMA_BASE, NVIC_ICER, NVIC_ICPR, NVIC_ISER, NVIC_ISPR, SCB_ICSR, SCB_ICTR, SYSTICK_CTRL,
+};
+
 use super::timing::{self, Mmio, now_us, ticks};
 use core::arch::asm;
+use opendac::nano_layout::{STACK_FILL, STACK_GUARD_WORDS};
 use opendac_board::{
     i2s::dma::{
         Error, Rate, State,
@@ -15,12 +20,12 @@ use opendac_board::{
 pub(super) type Storage = opendac_board::i2s::dma::chain::rolling::Storage<Mmio>;
 
 const IRQ: u32 = 1 << 6;
-const ISER: u32 = 0xe000_e100;
-const ICER: u32 = 0xe000_e180;
-const ISPR: u32 = 0xe000_e200;
-const ICPR: u32 = 0xe000_e280;
-const MASK_TFR: u32 = 0x6000_0310;
-const MASK_ERR: u32 = 0x6000_0330;
+const ISER: u32 = NVIC_ISER;
+const ICER: u32 = NVIC_ICER;
+const ISPR: u32 = NVIC_ISPR;
+const ICPR: u32 = NVIC_ICPR;
+const MASK_TFR: u32 = DMA_BASE + 0x310;
+const MASK_ERR: u32 = DMA_BASE + 0x330;
 const CH: u32 = 1 << 5;
 const WE: u32 = CH << 8;
 const CLEANUP_US: u32 = 2_000;
@@ -36,11 +41,16 @@ pub(super) struct Stream {
 }
 
 impl Stream {
-    /// SAFETY: Native player owns the arena, DMA, codec and clocks.
+    /// # Safety
+    ///
+    /// Native player owns the arena, DMA, codec and clocks.
+    #[expect(unsafe_code)]
     pub(super) unsafe fn attach(io: &'static mut Mmio, rate: Rate) -> Result<Self, Error> {
         if !quiet() {
             return Err(Error::Busy);
         }
+        // SAFETY: quiet verified exclusive IRQ delivery and the caller owns storage.
+        #[expect(unsafe_code)]
         let producer = unsafe { Producer::attach(io, storage())? };
         Ok(Self {
             producer,
@@ -68,12 +78,21 @@ impl Stream {
         let err = |e: Error| e as u32 + 1;
         let result = match self.state {
             State::Stopped => {
-                // IRQ still closed. Claim the channel and submit permanent silence.
                 self.at = now;
                 self.state = State::Running;
+                // SAFETY: IRQ delivery is still closed. Claim the channel and submit silence.
+                #[expect(unsafe_code)]
                 unsafe { self.producer.prefill() }.map_err(err)
             }
-            State::Running => match unsafe { self.producer.start_when_ready() }.map_err(err) {
+            State::Running => match {
+                // SAFETY: prefill acquired the producer and IRQ delivery remains closed.
+                #[expect(unsafe_code)]
+                unsafe {
+                    self.producer.start_when_ready()
+                }
+            }
+            .map_err(err)
+            {
                 Ok(true) => {
                     if self.enable() {
                         self.state = State::Finishing;
@@ -109,7 +128,13 @@ impl Stream {
     pub(super) fn fault_zeros(&mut self) -> bool {
         // Both ordinary latch and IRQ error processing leave delivery closed.
         self.disarm();
-        !self.owned_irq && unsafe { self.producer.fault_zeros() }
+        !self.owned_irq && {
+            // SAFETY: only the foreground producer can access storage with IRQ disarmed.
+            #[expect(unsafe_code)]
+            unsafe {
+                self.producer.fault_zeros()
+            }
+        }
     }
 
     pub(super) fn abort(&mut self) -> Result<bool, Error> {
@@ -135,7 +160,10 @@ impl Stream {
         }
         // IRQ can no longer rearm. Leave TX and requests live so the
         // finite arm can retire before forcing a suspended FIFO drain.
-        if unsafe { self.producer.halt(self.state == State::Draining) } {
+        // SAFETY: disarm handed storage back to the foreground.
+        #[expect(unsafe_code)]
+        let halted = unsafe { self.producer.halt(self.state == State::Draining) };
+        if halted {
             return if stack_guards_ok() && self.producer.guards_ok() {
                 Ok(true)
             } else {
@@ -149,8 +177,11 @@ impl Stream {
     }
 
     pub(super) fn halt_detail(&self) -> u32 {
-        // Called only after abort disarmed IRQ.
-        unsafe { self.producer.halt_detail() }
+        // SAFETY: called only after abort disarmed IRQ.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.producer.halt_detail()
+        }
     }
 
     fn latch(&mut self, fault: u32) -> u32 {
@@ -175,14 +206,21 @@ impl Stream {
         {
             return false;
         }
-        // All other delivery was verified closed immediately before activation.
-        unsafe { asm!("cpsie i", "isb", options(nostack, preserves_flags)) };
+        // SAFETY: all other delivery was verified closed before activation.
+        #[expect(unsafe_code)]
+        unsafe {
+            asm!("cpsie i", "isb", options(nostack, preserves_flags))
+        };
         true
     }
 
     pub(super) fn disarm(&mut self) {
         if self.owned_irq {
-            unsafe { asm!("cpsid i", options(nostack, preserves_flags)) };
+            // SAFETY: privileged Core A restores the interrupt mask it previously opened.
+            #[expect(unsafe_code)]
+            unsafe {
+                asm!("cpsid i", options(nostack, preserves_flags))
+            };
             Mmio.write(ICER, IRQ);
             Mmio.write(MASK_TFR, WE);
             Mmio.write(MASK_ERR, WE);
@@ -203,23 +241,30 @@ fn storage() -> *mut Storage {
 
 #[inline(never)]
 fn stack_guards_ok() -> bool {
+    // SAFETY: player.ld defines both symbols at aligned stack floors.
+    #[expect(unsafe_code)]
     unsafe extern "C" {
-        static __stack_floor: [u32; 8];
-        static __engine_psp_floor: [u32; 8];
+        static __stack_floor: [u32; STACK_GUARD_WORDS];
+        static __engine_psp_floor: [u32; STACK_GUARD_WORDS];
     }
     // Reset paints both stacks. Keep the first 32 bytes of each as a
     // canary so a lost margin stops DMA service before any further rearm.
     [&raw const __stack_floor, &raw const __engine_psp_floor]
         .into_iter()
         .all(|floor| {
-            // SAFETY: each symbol starts an aligned linker-reserved stack.
-            (0..8)
-                .all(|word| unsafe { floor.cast::<u32>().add(word).read_volatile() } == 0xa5a5_a5a5)
+            (0..STACK_GUARD_WORDS).all(|word| {
+                // SAFETY: the guard words fit within each aligned stack reservation.
+                #[expect(unsafe_code)]
+                let canary = unsafe { floor.cast::<u32>().add(word).read_volatile() };
+                canary == STACK_FILL
+            })
         })
 }
 
 fn quiet() -> bool {
     let (primask, basepri, faultmask): (u32, u32, u32);
+    // SAFETY: privileged MRS reads interrupt masks without modifying them.
+    #[expect(unsafe_code)]
     unsafe {
         asm!(
             "mrs {0}, primask", "mrs {1}, basepri", "mrs {2}, faultmask",
@@ -227,25 +272,40 @@ fn quiet() -> bool {
             options(nostack, preserves_flags),
         )
     };
-    let banks = (Mmio.read(0xe000_e004) & 15) + 1;
+    let banks = (Mmio.read(SCB_ICTR) & 15) + 1;
     primask == 1
         && basepri == 0
         && faultmask == 0
         && banks <= 8
-        && Mmio.read(0xe000_e010) & 2 == 0
-        && Mmio.read(0xe000_ed04) & 0x9400_01ff == 0
+        && Mmio.read(SYSTICK_CTRL) & 2 == 0
+        && Mmio.read(SCB_ICSR) & 0x9400_01ff == 0
         && (0..banks).all(|bank| Mmio.read(ISER + bank * 4) == 0)
         && Mmio.read(ISPR) & IRQ == 0
 }
 
 fn sync() {
-    unsafe { asm!("dsb", "isb", options(nostack, preserves_flags)) };
+    // SAFETY: barriers order MMIO and instruction execution without changing the stack.
+    #[expect(unsafe_code)]
+    unsafe {
+        asm!("dsb", "isb", options(nostack, preserves_flags))
+    };
 }
 
+// SAFETY: Reset installs this unique C ABI symbol at the DMAC1 vector.
+#[expect(unsafe_code)]
 #[unsafe(no_mangle)]
 extern "C" fn engine_dma_irq() {
-    let raw = Mmio.read(0x6000_02c0) | Mmio.read(0x6000_02e0);
-    if raw & CH != 0 && (!stack_guards_ok() || !unsafe { Storage::interrupt(storage(), ticks) }) {
+    let raw = Mmio.read(DMA_BASE + 0x2c0) | Mmio.read(DMA_BASE + 0x2e0);
+    if raw & CH != 0
+        && (!stack_guards_ok()
+            || !{
+                // SAFETY: this IRQ owns published rolling storage while delivery is open.
+                #[expect(unsafe_code)]
+                unsafe {
+                    Storage::interrupt(storage(), ticks)
+                }
+            })
+    {
         // Disarm the line immediately. Foreground restores the masks before
         // cleanup and sees the original fault even if halt later times out.
         Mmio.write(ICER, IRQ);

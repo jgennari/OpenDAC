@@ -8,6 +8,9 @@ mod io;
 mod tests;
 
 use io::{Bus, GPIO1A, read, write};
+use opendac_board::registers::{
+    CRU_BASE, GPIO_SWPORT_DDR_OFFSET, GPIO1_BASE, GRF_GPIO0A_IOMUX, GRF_IOMUX_CON, I2S1_BASE,
+};
 use opendac_board::{
     clocks::playback::Rate,
     codec::{
@@ -42,7 +45,7 @@ const LINKED_MUTE: u8 = 0xef;
 // The best-effort fault mute must work even when the PCM clocks have stopped.
 const FAULT_MUTE: u8 = LINKED_MUTE & !0x30;
 
-const I2S: u32 = 0x4003_0000;
+const I2S: u32 = I2S1_BASE;
 const PAD_MASK: u32 = 0x00fc;
 const PAD_I2S: u32 = 0x0054;
 const STATE: u8 = 65;
@@ -105,12 +108,12 @@ impl Output {
         io::preflight()?;
         self.route(false)?;
         if read(GPIO1A) & 0x00ff != 0
-            || read(0x4017_0004) & 0xf != 0
-            || read(0x5001_00bc) & (1 << 13) != 0
+            || read(GPIO1_BASE + GPIO_SWPORT_DDR_OFFSET) & 0xf != 0
+            || read(GRF_IOMUX_CON) & (1 << 13) != 0
         {
             return Err(ROUTE);
         }
-        let gpio0a = read(0x5001_0000);
+        let gpio0a = read(GRF_GPIO0A_IOMUX);
         if (0..5).any(|pin| (gpio0a >> (pin * 2)) & 3 == 2) {
             return Err(ROUTE);
         }
@@ -407,15 +410,15 @@ impl Output {
         if !i2s_accessible() {
             return Err(ROUTE);
         }
-        let parent = match read(0x4018_0014) & 7 {
+        let parent = match read(CRU_BASE + 0x14) & 7 {
             0 => Rate::Idle,
             3 => Rate::Playback,
             _ => return Err(ROUTE),
         };
         let (select, fraction) = self.format.i2s_clock_words(parent);
-        if read(0x4018_0020) & 0x937f != select
-            || read(0x4018_0054) != fraction
-            || read(0x4018_0084) & 0xf != 4
+        if read(CRU_BASE + 0x20) & 0x937f != select
+            || read(CRU_BASE + 0x54) != fraction
+            || read(CRU_BASE + 0x84) & 0xf != 4
             || read(I2S) != 0x401f
             || read(I2S + 8) != self.format.i2s_ckr()
             || read(I2S + 0x1c) & 7 != u32::from(running)
@@ -427,7 +430,7 @@ impl Output {
 }
 
 fn i2s_accessible() -> bool {
-    read(0x4018_00a0) & 4 == 0 && read(0x4018_00c0) & 16 == 0
+    read(CRU_BASE + 0xa0) & 4 == 0 && read(CRU_BASE + 0xc0) & 16 == 0
 }
 
 fn pad_mux(value: u32) -> Result<(), u8> {

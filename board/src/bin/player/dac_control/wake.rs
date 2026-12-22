@@ -1,6 +1,8 @@
 //! One short, guarded reproduction of the first stock pin transition.
 //! The electrical roles of these two pins remain unconfirmed.
+
 use super::target::{DIRECTION, LATCH, PADS, check_bus, delay, read};
+use opendac_board::registers::{CRU_BASE, GRF_GPIO1A_IOMUX, GRF_GPIO2A_IOMUX};
 use opendac_board::registers::{GPIO_EXT_PORT_OFFSET, GPIO_SWPORT_DDR_OFFSET, GPIO1_BASE};
 
 const DIR1: u32 = GPIO1_BASE + GPIO_SWPORT_DDR_OFFSET;
@@ -15,7 +17,10 @@ fn update(addr: u32, mask: u32, set: bool) {
     let new = if set { old | mask } else { old & !mask };
     // SAFETY: only aligned GPIO direction and latch registers are used.
     // Entry masks interrupts. The only affected bits are GPIO1.4 and GPIO2.2.
-    unsafe { (addr as *mut u32).write_volatile(new) };
+    #[expect(unsafe_code)]
+    unsafe {
+        (addr as *mut u32).write_volatile(new)
+    };
 }
 
 fn settle(n: usize) {
@@ -63,9 +68,9 @@ fn pad_levels() -> u32 {
 fn with_wake<T>(rail: bool, experiment: impl FnOnce() -> Result<T, u8>) -> Result<T, u8> {
     check_bus()?;
     // Never open a gated bank, change a mux, or take over an output.
-    let gate = read(0x4018_00a4) & (1 << 5);
-    let mux1 = read(0x5001_0020) & 0x0300;
-    let mux2 = read(0x5001_0040) & 0x0030;
+    let gate = read(CRU_BASE + 0xa4) & (1 << 5);
+    let mux1 = read(GRF_GPIO1A_IOMUX) & 0x0300;
+    let mux2 = read(GRF_GPIO2A_IOMUX) & 0x0030;
     if gate | mux1 | mux2 != 0 {
         return Err(7);
     }

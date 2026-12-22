@@ -3,6 +3,8 @@
 //! TRM chapters 2–4 and 14 cover the clock gates, PHY and 16-bit UTMI bus.
 //! The OTG core uses the Synopsys DWC2 device registers and slave-mode FIFOs.
 
+use opendac_board::registers::{CRU_BASE, GRF_BASE, USB_BASE};
+
 #[path = "usb/control.rs"]
 mod control;
 
@@ -14,9 +16,9 @@ use opendac::device_protocol::{REPORT_LEN, Report};
 
 pub use personality::{Audio, File};
 
-const USB: usize = 0x6008_0000;
-const CRU: usize = 0x4018_0000;
-const GRF: usize = 0x5001_0000;
+const USB: usize = USB_BASE as usize;
+const CRU: usize = CRU_BASE as usize;
+const GRF: usize = GRF_BASE as usize;
 
 const GAHBCFG: usize = 0x008;
 const GUSBCFG: usize = 0x00c;
@@ -223,24 +225,16 @@ impl Usb {
             && (self.phase != Phase::Setup || self.setup.is_some() || read(GINTSTS) & RX_READY != 0)
     }
 
-    #[cfg(not(feature = "audio-engine-output-irq"))]
-    pub fn poll(&mut self, mut serve: impl FnMut(&[u8; 64]) -> [u8; 64]) {
-        self.poll_inner(&mut serve, |_| {});
-    }
-
-    #[cfg(feature = "audio-engine-output-irq")]
     pub fn running(&self) -> bool {
         self.running
     }
 
-    #[cfg(feature = "audio-engine-output-irq")]
     pub fn refuse_loader(&mut self) {
         if self.reply[1] == 0x85 {
             self.reply[1] = 0xe5;
         }
     }
 
-    #[cfg(feature = "audio-engine-output-irq")]
     pub fn poll_native(
         &mut self,
         active: bool,
@@ -289,11 +283,7 @@ impl Usb {
                 self.advance_after_rx();
                 break;
             }
-            if self.receive(
-                &mut out,
-                #[cfg(not(feature = "audio-engine-output-irq"))]
-                false,
-            ) {
+            if self.receive(&mut out) {
                 self.reply = serve(&self.request);
                 self.status_in();
             }
@@ -342,49 +332,13 @@ impl Usb {
         write(DOEPCTL0, EP_ENABLE | CLEAR_NAK); // EP0 MPS encoding 0 = 64 bytes
     }
 
-    /// During SD polling the filesystem owns the UI. Progress only
-    /// transport phases. Leave a completed report in place for poll()
-    /// to dispatch exactly once after the sector returns.
-    pub fn progress(&mut self) {
-        if !self.running || self.phase == Phase::ReportReceived {
-            return;
-        }
-        let status = read(GINTSTS);
-        if status & (BUS_RESET | ENUM_DONE) != 0 {
-            return;
-        }
-        if status & RX_READY != 0 {
-            // Only ReportReceived on entry can yield true.
-            // Drain alternate endpoint data without staging it on the SD stack.
-            self.receive(
-                |_| {},
-                #[cfg(not(feature = "audio-engine-output-irq"))]
-                true,
-            );
-        } else {
-            self.advance_after_rx();
-        }
-    }
-    fn receive(
-        &mut self,
-        out: impl FnMut(&[u8]),
-        #[cfg(not(feature = "audio-engine-output-irq"))] discard_alternate: bool,
-    ) -> bool {
+    fn receive(&mut self, out: impl FnMut(&[u8])) -> bool {
         let status = read(GRXSTSP);
         let endpoint = status & 0xf;
         let count = ((status >> 4) & 0x7ff) as usize;
         let packet = (status >> 17) & 0xf;
 
-        if endpoint != 0
-            && self.receive_alternate(
-                endpoint,
-                packet,
-                count,
-                out,
-                #[cfg(not(feature = "audio-engine-output-irq"))]
-                discard_alternate,
-            )
-        {
+        if endpoint != 0 && self.receive_alternate(endpoint, packet, count, out) {
             return false;
         }
         match (endpoint, packet, count) {
@@ -610,12 +564,18 @@ fn wait(offset: usize, mask: u32, wanted: u32, limit: u32) -> bool {
 
 fn read(offset: usize) -> u32 {
     // SAFETY: callers provide aligned DWC2 MMIO offsets for this SoC.
-    unsafe { ((USB + offset) as *const u32).read_volatile() }
+    #[expect(unsafe_code)]
+    unsafe {
+        ((USB + offset) as *const u32).read_volatile()
+    }
 }
 
 fn write(offset: usize, value: u32) {
     // SAFETY: the foreground player exclusively owns this controller.
-    unsafe { ((USB + offset) as *mut u32).write_volatile(value) };
+    #[expect(unsafe_code)]
+    unsafe {
+        ((USB + offset) as *mut u32).write_volatile(value)
+    };
 }
 
 fn update(offset: usize, clear: u32, set: u32) {
@@ -624,5 +584,8 @@ fn update(offset: usize, clear: u32, set: u32) {
 
 fn masked(register: usize, mask: u32, value: u32) {
     // SAFETY: aligned CRU and GRF MMIO, with upper-half write enables.
-    unsafe { (register as *mut u32).write_volatile((mask << 16) | value) };
+    #[expect(unsafe_code)]
+    unsafe {
+        (register as *mut u32).write_volatile((mask << 16) | value)
+    };
 }

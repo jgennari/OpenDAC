@@ -291,20 +291,13 @@ impl Usb {
         packet: u32,
         count: usize,
         mut out: impl FnMut(&[u8]),
-        #[cfg(not(feature = "audio-engine-output-irq"))] discard: bool,
     ) -> bool {
         let dac = self.alternate.mode == UsbMode::Dac;
         let file = self.alternate.mode == UsbMode::File;
         if !(dac && endpoint == 2 || file && endpoint == 1) {
             return false;
         }
-        #[cfg(not(feature = "audio-engine-output-irq"))]
-        if discard && packet == RX_OUT_DATA {
-            for _ in 0..count.div_ceil(4) {
-                read(FIFO0);
-            }
-            return true;
-        }
+
         if packet == RX_OUT_DATA && count <= if dac { audio::PACKET } else { 64 } {
             let mut bytes = [0u8; audio::PACKET];
             for chunk in bytes[..count].chunks_mut(4) {

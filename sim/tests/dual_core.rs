@@ -692,7 +692,7 @@ fn linked_flac_remaining_rate_and_precision_pairs_match_reference() {
 #[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_irq_full_volume_restart_matches_ffmpeg() {
     let elf = player_elf();
-    verify_rollover_replay(&elf);
+    verify_pinned_rollover(&elf);
     // FFmpeg decoded the 96 kHz PCM24 FLAC to stereo s32le, preserving the
     // 24 source bits in the high bits of each 32-bit wire slot.
     let expected: Vec<_> = include_bytes!("../src/nano/testdata/restart-96000-24.s32le")
@@ -700,14 +700,19 @@ fn linked_irq_full_volume_restart_matches_ffmpeg() {
         .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
         .collect();
     assert_eq!(expected.len(), 98_305 * 2);
+    let restart_flac = include_bytes!("../src/nano/testdata/restart-96000-24.flac");
+    // The short fixture can reach decoder EOF before the first rollover.
+    // Use the longer stream to require actual CAL work during a stall.
+    let cal_steps = verify_rollover_replay(&elf, "PULSE.flac", restart_flac, &expected);
+    assert!(
+        cal_steps > 0,
+        "CAL did not execute during a foreground stall"
+    );
     let mut nano = Nano::load(&elf).unwrap();
     // Reproduce the witness without OLED refresh traffic.
     nano.set_oled_acknowledge(false);
-    nano.mount(vec![(
-        "PULSE.flac".into(),
-        include_bytes!("../src/nano/testdata/restart-96000-24.flac").to_vec(),
-    )])
-    .unwrap();
+    nano.mount(vec![("PULSE.flac".into(), restart_flac.to_vec())])
+        .unwrap();
 
     let run = |nano: &mut Nano, instructions| {
         let wire = run_instructions(nano, instructions);
@@ -868,17 +873,7 @@ pub fn assert_success(report: &[u32; 14]) {
     );
 }
 
-fn verify_rollover_replay(elf: &[u8]) {
-    let mut nano = boot_and_select_track(elf, "PINNED.flac", replay::PINNED_FLAC.to_vec());
-    let row = *nano.frame();
-    let idle_route = nano.playback_probe().route;
-    nano.clear_codec_events();
-    let wire_base = nano.wire_words();
-    nano.enable_rollover_replay();
-    nano.input(Event::Play);
-    let wire = play_collect(&mut nano, 120);
-    let timing = nano.finish_rollover_replay();
-
+fn verify_pinned_rollover(elf: &[u8]) {
     let expected: Vec<_> = (0..replay::PINNED_FRAMES as i32)
         .flat_map(|index| {
             [
@@ -888,21 +883,29 @@ fn verify_rollover_replay(elf: &[u8]) {
             .map(|sample| (sample << 8) as u32)
         })
         .collect();
-    verify_exact_wire(&wire, &expected, "pinned rollover");
-    verify_eof(
-        &mut nano,
-        row,
-        96_000,
-        expected.len() / 2,
-        "pinned rollover",
-    );
+    verify_rollover_replay(elf, "PINNED.flac", replay::PINNED_FLAC, &expected);
+}
+
+fn verify_rollover_replay(elf: &[u8], name: &str, flac: &[u8], expected: &[u32]) -> u64 {
+    let mut nano = boot_and_select_track(elf, name, flac.to_vec());
+    let row = *nano.frame();
+    let idle_route = nano.playback_probe().route;
+    nano.clear_codec_events();
+    let wire_base = nano.wire_words();
+    nano.enable_rollover_replay();
+    nano.input(Event::Play);
+    let wire = play_collect(&mut nano, 120);
+    let timing = nano.finish_rollover_replay();
+
+    verify_exact_wire(&wire, expected, name);
+    verify_eof(&mut nano, row, 96_000, expected.len() / 2, name);
     assert_success(&nano.device_ntv1(3).unwrap());
     replay::assert_shutdown(nano.codec_events(), &wire, wire_base, false);
     replay::assert_retired(&mut nano, idle_route);
 
     assert!(!timing.underrun, "modeled TX FIFO underrun");
     assert!(timing.foreground_stalls >= 4);
-    assert!(timing.foreground_cycles > 0 && timing.cal_steps_during_stalls > 0);
+    assert!(timing.foreground_cycles > 0);
     assert!(timing.rollovers.len() >= timing.foreground_stalls);
     let mut max_rearm = 0;
     let mut max_request = 0;
@@ -929,7 +932,7 @@ fn verify_rollover_replay(elf: &[u8]) {
         min_margin = min_margin.min(conservative_fifo_cycles - (rollover.acceptance - sample));
     }
     eprintln!(
-        "pinned rollover: {} rollovers, {} stalls ({} cycles), {} CAL steps during stalls, \
+        "{name}: {} rollovers, {} stalls ({} cycles), {} CAL steps during stalls, \
          modeled cycles: max IRQ-to-arm {max_rearm}, max request-to-acceptance {max_request}, \
          min conservative FIFO margin {min_margin}",
         timing.rollovers.len(),
@@ -937,4 +940,5 @@ fn verify_rollover_replay(elf: &[u8]) {
         timing.foreground_cycles,
         timing.cal_steps_during_stalls,
     );
+    timing.cal_steps_during_stalls
 }
