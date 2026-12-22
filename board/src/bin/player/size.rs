@@ -1,7 +1,7 @@
 //! Check the entire final RX page before calling the Thumb leaf in its last
 //! eight bytes. Keep the USB and Loader paths in low memory on failure.
 use opendac::device_protocol::Report;
-use opendac::nano_layout::{PAGE as PAGE_BYTES, PROBE_LEAF_BYTES, SCRATCH_BYTES, Target};
+use opendac::nano_layout::{PAGE as PAGE_BYTES, PROBE_LEAF_BYTES, PROOF_PAGE, SCRATCH_BYTES};
 
 const SCRATCH_WORDS: usize = SCRATCH_BYTES as usize / size_of::<u32>();
 
@@ -12,12 +12,7 @@ unsafe extern "C" {
     static mut __scratch: [u32; SCRATCH_WORDS];
 }
 
-const TARGET: Target = if !cfg!(virtual_nano_irq) {
-    Target::Hardware
-} else {
-    Target::Virtual
-};
-const PAGE: u32 = TARGET.proof_page();
+const PAGE: u32 = PROOF_PAGE;
 
 const ENTRY: u32 = PAGE + PAGE_BYTES - PROBE_LEAF_BYTES;
 const HASH: u32 = 0x8db6_112e;

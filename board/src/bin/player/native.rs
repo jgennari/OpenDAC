@@ -485,24 +485,20 @@ impl Player {
         let source = self.source.as_mut().unwrap();
         let client = self.worker.as_mut().unwrap().client();
         client.poll_input(|offset, dst| source.deliver(offset, dst));
-        let now = if cfg!(virtual_nano_irq) { 0 } else { now_us() };
+        let now = now_us();
         let mut polled = false;
         if let Some(start) = source.poll(now, |offset, dst| {
             polled = true;
             stats[11] = stats[11].saturating_add(1);
             read(offset, dst)
         }) {
-            #[cfg(not(virtual_nano_irq))]
-            {
-                stats[10] = stats[10].max(now_us().wrapping_sub(start));
-            }
-            let _ = start;
+            stats[10] = stats[10].max(now_us().wrapping_sub(start));
         }
         polled
     }
 
     pub(super) fn input_budget(&self) -> u32 {
-        if cfg!(virtual_nano_irq) || self.stats[1] < 88_200 {
+        if self.stats[1] < 88_200 {
             96 * 48
         } else if self.source.as_ref().is_some_and(|s| s.urgent(now_us())) {
             650 * 48
@@ -758,13 +754,13 @@ impl Player {
         };
 
         let percent = if paused { 0 } else { volume };
-        let high_rate_hardware = !cfg!(virtual_nano_irq) && self.stats[1] >= 88_200;
+        let high_rate = self.stats[1] >= 88_200;
         if !self.digital_only
             && self.volume.muted()
             && render.has_pcm()
             && let Some(value) = self.volume.update(percent, now_us())
         {
-            if high_rate_hardware
+            if high_rate
                 && !eof
                 && let Some(source) = &self.source
                 && !source
@@ -787,7 +783,7 @@ impl Player {
             && !self.digital_only
             && !self.volume.muted()
             && let Some(value) = self.volume.update(percent, now_us())
-            && (!high_rate_hardware
+            && (!high_rate
                 || self.volume.quiets(value)
                 || eof
                 || self.volume.ramp_due(now_us(), render.browse_reserve()))
@@ -799,12 +795,9 @@ impl Player {
                 .unwrap()
                 .set_volume(value, &mut self.stats[13], &mut || {
                     let now = timing::ticks();
-                    if cfg!(virtual_nano_irq) || timing::elapsed_ticks(serviced_at, now) >= 100 * 48
-                    {
+                    if timing::elapsed_ticks(serviced_at, now) >= 100 * 48 {
                         serviced_at = now;
-                        if !cfg!(virtual_nano_irq)
-                            && let Some(client) = client.as_deref_mut()
-                        {
+                        if let Some(client) = client.as_deref_mut() {
                             render.receive(client, eof);
                         }
                         finished |= render.service_pcm(eof, paused)?;

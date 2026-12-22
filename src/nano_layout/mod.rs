@@ -10,8 +10,9 @@ pub const SYSRAM0_START: u32 = 0x0300_0000;
 pub const RX_BASE: u32 = 0x0305_0000;
 pub const SYSRAM1_END: u32 = 0x0309_0000;
 pub const SYSRAM1_GUARD_BYTES: u32 = 64 * KIB;
-pub const HARDWARE_RX_END: u32 = SYSRAM1_END - SYSRAM1_GUARD_BYTES;
-pub const STOCK_M0_END: u32 = 0x0307_66e4;
+pub const RX_END: u32 = SYSRAM1_END - SYSRAM1_GUARD_BYTES;
+pub const RX_BYTES: u32 = RX_END - RX_BASE;
+pub const PROOF_PAGE: u32 = proof_page(RX_BYTES);
 pub const STOCK_M33_DATA: u32 = 0x0302_2fc8;
 pub const STACK_TOP: u32 = 0x0300_4000;
 pub const STACK_FILL: u32 = 0xa5a5_a5a5;
@@ -35,60 +36,22 @@ pub const USB_BYTES: u32 = 2 * KIB;
 pub const HIGHRAM0_START: u32 = 0x0100_0000;
 pub const HIGHRAM0_END: u32 = 0x0102_0000;
 pub const CAL_RX_BASE: u32 = 0x0103_0000;
+pub const CAL_RX_END: u32 = CAL_RX_BASE + (PROOF_PAGE - RX_BASE);
 pub const HIGHRAM1_END: u32 = 0x0106_0000;
+
+pub const PROFILE: &str = "player";
+pub const SLOT_LABEL: &str = "OpenDAC player";
 
 pub const SLOT_BYTES: usize = 0xb0_0000;
 pub const SLOT_HEADER_BYTES: usize = 0x200;
 pub const SLOT_CODE_OFFSET: usize = 0x400;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Target {
-    Virtual,
-    Hardware,
-}
-
-impl Target {
-    pub const fn profile(self) -> &'static str {
-        match self {
-            Self::Virtual => "virtual",
-            Self::Hardware => "hardware",
-        }
-    }
-
-    pub const fn slot_label(self) -> &'static str {
-        match self {
-            Self::Virtual => "OpenDAC virtual",
-            Self::Hardware => "OpenDAC hardware",
-        }
-    }
-
-    pub fn from_profile(profile: &str) -> Option<Self> {
-        [Self::Virtual, Self::Hardware]
-            .into_iter()
-            .find(|target| profile == target.profile())
-    }
-
-    pub const fn rx_bytes(self) -> u32 {
-        match self {
-            Self::Virtual => 152 * KIB,
-            Self::Hardware => HARDWARE_RX_END - RX_BASE,
-        }
-    }
-
-    pub const fn proof_page(self) -> u32 {
-        proof_page(self.rx_bytes())
-    }
-
-    pub const fn cal_rx_end(self) -> u32 {
-        CAL_RX_BASE + (self.proof_page() - RX_BASE)
-    }
-}
 
 pub const fn proof_page(rx_bytes: u32) -> u32 {
     RX_BASE + rx_bytes - PAGE
 }
 
 const _: () = {
-    assert!(RX_BASE + Target::Virtual.rx_bytes() <= STOCK_M0_END);
-    assert!(Target::Hardware.cal_rx_end() <= HIGHRAM1_END - PAGE);
+    assert!(RX_BYTES == 192 * KIB);
+    assert!(RX_END + SYSRAM1_GUARD_BYTES <= SYSRAM1_END);
+    assert!(CAL_RX_END <= HIGHRAM1_END - PAGE);
 };

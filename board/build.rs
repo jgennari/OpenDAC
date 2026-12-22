@@ -1,26 +1,18 @@
-use opendac::nano_layout::{self as layout, Target};
+use opendac::nano_layout as layout;
 
 fn main() {
     println!("cargo:rerun-if-changed=player.ld");
-    println!("cargo:rerun-if-env-changed=OPENDAC_VIRTUAL_NANO_IRQ");
-    println!("cargo:rustc-check-cfg=cfg(virtual_nano_irq)");
     if std::env::var_os("CARGO_FEATURE_PLAYER").is_none() {
         return;
     }
     let hardware = std::env::var_os("CARGO_FEATURE_AUDIO_ENGINE_OUTPUT_IRQ").is_some();
-    let virtual_nano = hardware && std::env::var_os("OPENDAC_VIRTUAL_NANO_IRQ").is_some();
     let thumb = std::env::var("TARGET").as_deref() == Ok("thumbv7m-none-eabi");
-    build_mp3(thumb, hardware, virtual_nano);
+    build_mp3(thumb, hardware);
     if thumb {
         let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
-        let target = if hardware && !virtual_nano {
-            Target::Hardware
-        } else {
-            Target::Virtual
-        };
         for (name, value) in [
             ("LAYOUT_RX_BASE", layout::RX_BASE),
-            ("LAYOUT_RX_BYTES", target.rx_bytes()),
+            ("LAYOUT_RX_BYTES", layout::RX_BYTES),
             ("LAYOUT_PAGE", layout::PAGE),
             ("LAYOUT_VECTORS_BYTES", layout::VECTORS_BYTES),
             ("LAYOUT_STACK_FLOOR", layout::STACK_FLOOR),
@@ -28,7 +20,6 @@ fn main() {
             ("LAYOUT_SCRATCH_BYTES", layout::SCRATCH_BYTES),
             ("LAYOUT_CAL_RX_BASE", layout::CAL_RX_BASE),
             ("LAYOUT_HIGHRAM1_END", layout::HIGHRAM1_END),
-            ("LAYOUT_STOCK_M0_END", layout::STOCK_M0_END),
             ("LAYOUT_SYSRAM1_END", layout::SYSRAM1_END),
             ("LAYOUT_SYSRAM1_GUARD_BYTES", layout::SYSRAM1_GUARD_BYTES),
             ("LAYOUT_CRASH_BASE", layout::CRASH_BASE),
@@ -46,15 +37,9 @@ fn main() {
         ] {
             println!("cargo:rustc-link-arg-bin=player=--defsym={name}={value}");
         }
-        if target == Target::Virtual {
-            println!("cargo:rustc-link-arg-bin=player=--defsym=LAYOUT_STOCK_WINDOW=1");
-        }
         if hardware {
-            let kib = target.rx_bytes() / layout::KIB;
+            let kib = layout::RX_BYTES / layout::KIB;
             println!("cargo:rustc-link-arg-bin=player=--defsym=PLAYER_RX_KIB={kib}");
-        }
-        if virtual_nano {
-            println!("cargo:rustc-cfg=virtual_nano_irq");
         }
         println!("cargo:rustc-link-arg-bin=player=-T{dir}/player.ld");
         println!("cargo:rustc-link-arg-bin=player=--defsym=PLAYER_PROFILE=1");
@@ -62,7 +47,7 @@ fn main() {
 }
 
 /// Build the Apache-licensed fixed-point decoder for firmware and host replay.
-fn build_mp3(thumb: bool, hardware: bool, virtual_nano: bool) {
+fn build_mp3(thumb: bool, hardware: bool) {
     let dir = "vendor/pvmp3";
     let mut decoder = cc::Build::new();
     decoder
@@ -133,19 +118,14 @@ fn build_mp3(thumb: bool, hardware: bool, virtual_nano: bool) {
     // Keep the tables and frame setup compact. The hot kernel optimization
     // split preserves real-time headroom without moving the RX proof page.
     let mut kernels = decoder.clone();
-    // Recover crash telemetry RX space from Virtual Nano's MP3 kernels.
-    // Keep the physical player and host optimization choices.
-    if virtual_nano {
-        kernels.flag_if_supported("-Oz");
-    } else if !thumb {
+    if !thumb {
         kernels.opt_level(3);
     }
     // Recover room for FLAC prediction without slowing the MP3 kernels.
     if thumb {
         decoder.flag_if_supported("-Oz");
     }
-    // The integrated native player needs extra MP3 throughput while retaining
-    // the compact kernels used by Virtual Nano.
+    // Boost polyphase synthesis throughput on the unified player build.
     let mut synthesis = (thumb && hardware).then(|| {
         let mut build = kernels.clone();
         build.opt_level(3);
@@ -167,9 +147,6 @@ fn build_mp3(thumb: bool, hardware: bool, virtual_nano: bool) {
             && name == "pvmp3_poly_phase_synthesis.cpp"
         {
             synthesis.file(path);
-        } else if thumb && virtual_nano && name == "pvmp3_framedecoder.cpp" {
-            // Leave RX room for catalog labels in the 152 KiB player.
-            decoder.file(path);
         } else if matches!(
             name,
             "pvmp3_alias_reduction.cpp"

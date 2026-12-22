@@ -40,10 +40,6 @@ impl DeviceMenu {
 
         let mut phase = 0;
         while self.menu.tools.slot.native_busy() {
-            // Poll at least once per 128-frame decoder publication even at
-            // 96 kHz, and resume sooner on DMA retirement or an IRQ.
-            #[cfg(virtual_nano_irq)]
-            self.menu.tools.slot.wait_for_service();
             let t = &mut self.menu.tools;
             let stop = t.stop || self.loader_at_us.is_some();
             if tool.is_some() {
@@ -153,16 +149,9 @@ impl DeviceMenu {
             tools: &mut self.menu.tools,
             low_writes: 0,
         };
-        // The virtual I²C shifter accepts a short burst between
-        // control polls. Keep physical transfers at one byte.
-        let burst = if cfg!(virtual_nano_irq) { 16 } else { 1 };
-        for _ in 0..burst {
-            self.oled_healthy = transfer.step(&mut pins, &self.frame);
-            if transfer.complete() || !self.oled_healthy {
-                return true;
-            }
-        }
-        false
+        // Keep physical transfers at one byte between control polls.
+        self.oled_healthy = transfer.step(&mut pins, &self.frame);
+        transfer.complete() || !self.oled_healthy
     }
 
     fn render_native_frame(&mut self, tool: Option<Signal>) -> Option<Refresh> {

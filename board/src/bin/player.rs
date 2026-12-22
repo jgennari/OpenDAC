@@ -3,18 +3,10 @@
 #![deny(unsafe_code)]
 
 #[cfg(all(target_os = "none", not(feature = "audio-engine-output-irq")))]
-compile_error!(
-    "Use scripts/player.sh virtual build or scripts/player.sh hardware build --elf-only for firmware."
-);
+compile_error!("Use scripts/player.sh build for firmware.");
 
 #[cfg(any(not(target_os = "none"), feature = "audio-engine-output-irq"))]
 use opendac::ui::Framebuffer;
-
-#[cfg(virtual_nano_irq)]
-// This module contains only the Cortex-M3 EABI copy and move assembly.
-#[expect(unsafe_code)]
-#[path = "player/memory.rs"]
-mod memory;
 
 #[cfg(all(target_os = "none", feature = "audio-engine-output-irq"))]
 #[path = "player/size.rs"]

@@ -148,9 +148,8 @@ impl FlacArena {
         if self.words == WORDS {
             return Ok(true);
         }
-        // Amortize foreground dispatch during the first play while keeping
-        // each physical slice short enough to return promptly to USB polling.
-        let batch = if cfg!(virtual_nano_irq) { 1024 } else { 512 };
+        // Keep each slice short enough to return promptly to USB polling.
+        let batch = 512;
         let end = (self.words + batch).min(WORDS);
         for i in self.words..end {
             let pattern = 0x6c61_4300 ^ i as u32;
@@ -311,17 +310,6 @@ impl Slot {
         self.media.as_ref().is_some_and(|m| m.native.busy())
     }
 
-    #[cfg(virtual_nano_irq)]
-    pub fn wait_for_service(&self) {
-        // Refill promptly during prebuffer and starvation. A healthy reserve
-        // permits a longer sleep, still within the 1 ms control interval.
-        let buffered = self
-            .media
-            .as_ref()
-            .is_some_and(|m| m.native.can_browse(false));
-        opendac_board::decode_core::virtual_wait(if buffered { 400 } else { 60 });
-    }
-
     #[inline(never)]
     pub fn native_start(&mut self, ui: &mut Ui, now: u64) -> bool {
         if !self.session.owns(SessionMode::Music)
@@ -374,7 +362,6 @@ impl Slot {
         }
         self.running = m.native.busy();
         if self.running {
-            #[cfg(not(virtual_nano_irq))]
             ui.set_music_format(match plan {
                 TrackPlan::Wav(_) => MusicFormat::WavPcm16Stereo48k,
                 TrackPlan::Compressed(plan, _) => plan.music_format(),

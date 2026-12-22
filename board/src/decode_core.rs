@@ -6,17 +6,6 @@ use core::{
     sync::atomic::{AtomicBool, AtomicU8, Ordering},
 };
 
-/// The virtual board clocks peripherals and the peer core while the current
-/// thread waits. Hardware uses its original polling/interrupt paths.
-#[cfg(virtual_nano_irq)]
-#[inline(always)]
-#[allow(unsafe_code)]
-pub fn virtual_wait(us: u32) {
-    // SAFETY: virtual-only, write-only aligned scheduler doorbell. The value
-    // is a bounded delay in system cycles. It never transfers guest memory.
-    unsafe { (0x5001_0ff0 as *mut u32).write_volatile(us * 48) }
-}
-
 pub mod boot;
 #[cfg(any(feature = "player", not(target_arch = "arm")))]
 pub mod flac;
@@ -283,8 +272,6 @@ impl Worker<'_> {
         }
         match self.shared.input_state.load(Ordering::Acquire) {
             INPUT_REQUEST => {
-                #[cfg(virtual_nano_irq)]
-                virtual_wait(30);
                 return Status::Running;
             }
             INPUT_FAULT => {
@@ -295,8 +282,6 @@ impl Worker<'_> {
 
         let slot = &self.shared.pcm[self.next_pcm];
         if slot.ready.load(Ordering::Acquire) {
-            #[cfg(virtual_nano_irq)]
-            virtual_wait(80);
             return Status::Running;
         }
         // SAFETY: this producer owns a free slot until it publishes it. The

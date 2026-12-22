@@ -209,10 +209,10 @@ impl Render {
         if !self.buffer(eof) || !self.tail_complete() {
             return Ok(false);
         }
-        #[cfg(all(target_arch = "arm", not(virtual_nano_irq)))]
+        #[cfg(target_arch = "arm")]
         let mut serviced_at = super::timing::ticks();
         apply(&mut || {
-            #[cfg(all(target_arch = "arm", not(virtual_nano_irq)))]
+            #[cfg(target_arch = "arm")]
             {
                 let now = super::timing::ticks();
                 if super::timing::elapsed_ticks(serviced_at, now) < 100 * 48 {

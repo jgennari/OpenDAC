@@ -78,8 +78,6 @@ impl DeviceMenu {
                 _ => {}
             }
         }
-        #[cfg(virtual_nano_irq)]
-        opendac_board::decode_core::virtual_wait(500);
         true
     }
 

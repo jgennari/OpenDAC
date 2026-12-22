@@ -541,12 +541,6 @@ extern "C" fn run() -> bool {
         if dev.menu.dirty {
             update_panel(&mut dev, false);
         }
-        // Idle between input scans. Virtual DMA retirement and IRQs
-        // wake us early, including direct DMA with its IRQ masked.
-        #[cfg(virtual_nano_irq)]
-        if dev.menu.tools.ui.transport() != Some(opendac::ui::Transport::Playing) {
-            opendac_board::decode_core::virtual_wait(500);
-        }
     }
 }
 

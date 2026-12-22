@@ -516,23 +516,9 @@ impl Slot {
             }
         }
         if m.track.is_some() {
-            #[cfg(virtual_nano_irq)]
-            let needs_format = m.track.as_ref().is_some_and(|track| track.native.is_none());
             if ui.transport() == Some(Transport::Playing) && m.poll_track_format().is_err() {
                 m.track = None;
                 ui.music_status(Transport::Failed);
-                return true;
-            }
-            #[cfg(virtual_nano_irq)]
-            if needs_format && let Some(plan) = m.track.as_ref().and_then(|track| track.native) {
-                ui.set_music_format(match plan {
-                    TrackPlan::Wav(_) => MusicFormat::WavPcm16Stereo48k,
-                    TrackPlan::Compressed(plan, _) => plan.music_format(),
-                    TrackPlan::Tool(_) => unreachable!(),
-                });
-                // Give the idle player one pass to publish the source detail
-                // before the paced OLED refresh takes over during playback.
-                self.start_at = self.start_at.max(now + 1);
                 return true;
             }
             return false;

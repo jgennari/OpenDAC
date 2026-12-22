@@ -129,8 +129,6 @@ mod arm {
 
     pub fn park() -> ! {
         loop {
-            #[cfg(virtual_nano_irq)]
-            super::super::virtual_wait(1000);
             // SAFETY: WFI touches no memory and the loop handles wakeups.
             unsafe { core::arch::asm!("wfi", options(nomem, nostack, preserves_flags)) };
         }

@@ -39,7 +39,6 @@ SECTIONS {
     ASSERT(SIZEOF(.high_page) == LAYOUT_PAGE, "missing high page")
     ASSERT(NATIVE_PLAYER == DEFINED(ENGINE_IRQ), "RX profile disagrees with IRQ engine")
     ASSERT(!NATIVE_PLAYER || PLAYER_RX_KIB * 1024 == LENGTH(IMAGE), "bad native RX size")
-    ASSERT(!DEFINED(LAYOUT_STOCK_WINDOW) || ORIGIN(IMAGE) + LENGTH(IMAGE) <= LAYOUT_STOCK_M0_END, "player RX exceeds stock M0")
     ASSERT(ORIGIN(IMAGE) + LENGTH(IMAGE) + LAYOUT_SYSRAM1_GUARD_BYTES <= LAYOUT_SYSRAM1_END, "player RX overlaps SYSRAM1 top guard")
     __scratch = ORIGIN(STACK) + LENGTH(STACK);
     __pcm_blocks = __scratch;
