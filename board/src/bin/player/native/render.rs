@@ -265,7 +265,7 @@ impl Render {
         // after a codec transfer. Bound unpacking and stereo peak work
         // between polls. IRQ playback has a separate refill path.
         let limit = match self.dma {
-            Transport::Direct(_) => PCM_FRAMES.min(32),
+            Transport::Direct(_) => PCM_FRAMES.min(64),
             #[cfg(target_arch = "arm")]
             Transport::Irq(_) => PCM_FRAMES,
         };
