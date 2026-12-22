@@ -88,10 +88,14 @@ pub unsafe extern "C" fn copy_bytes(dst: *mut u8, src: *const u8, n: usize) {
             while n - i >= 16 {
                 let a = src.add(i).cast::<MaybeUninit<u32>>();
                 let b = dst.add(i).cast::<MaybeUninit<u32>>();
-                b.write_volatile(a.read_volatile());
-                b.add(1).write_volatile(a.add(1).read_volatile());
-                b.add(2).write_volatile(a.add(2).read_volatile());
-                b.add(3).write_volatile(a.add(3).read_volatile());
+                let first = a.read_volatile();
+                let second = a.add(1).read_volatile();
+                let third = a.add(2).read_volatile();
+                let fourth = a.add(3).read_volatile();
+                b.write_volatile(first);
+                b.add(1).write_volatile(second);
+                b.add(2).write_volatile(third);
+                b.add(3).write_volatile(fourth);
                 i += 16;
             }
             while n - i >= 4 {
