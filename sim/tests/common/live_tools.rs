@@ -407,7 +407,19 @@ fn linked_live_sweep_edits_and_expiry() {
     assert!(at(5000) > 4.0 * at(2000));
     p.navigate(&[Event::Rotate(-1)]);
     p.start();
-    let linear = frequency(&p.window(), 0);
+    // Let the startup gain ramp settle before comparing edit readbacks.
+    for _ in 0..10 {
+        p.window();
+    }
+    let initial = p.volume_code();
+    assert!(audible(&p.edit(Event::Previous)));
+    assert!(
+        p.volume_code() > initial,
+        "linear sweep attenuation did not increase"
+    );
+    let linear = frequency(&p.edit(Event::Next), 0);
+    assert_eq!(p.volume_code(), initial);
+    assert!(p.nano.codec_unmuted());
     let log = frequency(&p.edit(Event::Rotate(1)), 0);
     assert!(
         linear > log * 2.0,

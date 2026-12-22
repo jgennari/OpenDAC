@@ -110,6 +110,8 @@ Choosing USB DAC or USB File disconnects the device mirror. Use the physical Bac
 
 The standard v0.2.6 hardware player boots idle and muted with codec IRQ output selected. Play starts headphone output without a USB command. The wheel controls both codec channels from mute to 0 dB at 100%, subject to **Settings → Volume Limit**. The hardware build is private for bench work. The unloaded full-scale result comes from the private gain-sweep image. [Hardware build](docs/firmware/hardware-player-build.md) · [Unloaded scope results](docs/verification/measure-tone.md#unloaded-full-scale-pcm-results)
 
+Live Signal Tools use IRQ DMA. The hardware player polls and refills audio during codec volume changes, and finishes I²C framing before attempting verified mute if a transfer times out. The private player build and offline bus regression commands are in the [Live Signal Tools verification guide](docs/verification/live-tools.md#physical-nano-v033-volume-fault).
+
 The 64 KiB WAV menu is an earlier bench build. Its card browsing, playback and scope results are recorded in [Phase 5](docs/history/phase5.md).
 
 Our test player is an **Echo Nano HW 1.0.0** originally running **SW 1.6.0**. A standalone Cortex-M3 program drew [Hello, Joey](docs/history/hello.md) on its OLED. The next build ran the interactive menu. The first try was upside down and took two clicks to move one row. The [calibrated build](docs/history/menu.md#bench-calibration) passed the same test with the wheel on the left and buttons up.

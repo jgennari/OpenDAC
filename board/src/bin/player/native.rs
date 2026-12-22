@@ -674,11 +674,19 @@ impl Player {
                 && !self.stopping
                 && let Some(value) = self.volume.update(volume, now_us())
             {
+                // The IRQ rearms TX. Poll and refill from foreground every
+                // 100 us during codec I/O, well inside a 10 ms tool block.
+                // Bus deadlines still check every edge, even on skipped polls.
+                let mut serviced_at = timing::ticks();
                 self.output.as_mut().unwrap().set_volume(
                     value,
                     &mut self.stats[13],
                     &mut || {
-                        finished |= service()?;
+                        let now = timing::ticks();
+                        if timing::elapsed_ticks(serviced_at, now) >= 100 * 48 {
+                            serviced_at = now;
+                            finished |= service()?;
+                        }
                         Ok(())
                     },
                 )?;

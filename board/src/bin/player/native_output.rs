@@ -193,7 +193,7 @@ impl Output {
     }
 
     fn start_muted(&mut self, io: &mut Bus<'_>) -> Result<(), u8> {
-        (io.0)()?;
+        (io.service)()?;
         self.running()?;
         io::awake(self.rail_possible)?;
         expect(io, MUTE, MUTED)?;
@@ -513,8 +513,11 @@ fn power_down_hp(io: &mut impl Io<Error = u8>, timed: &mut bool) -> Result<(), u
 
 fn emergency_mute(io: &mut Bus<'_>) -> Result<(), u8> {
     mute_with_retry(|service_tx| {
-        let service: &mut dyn FnMut() -> Result<(), u8> =
-            if service_tx { io.0 } else { &mut || Ok(()) };
+        let service: &mut dyn FnMut() -> Result<(), u8> = if service_tx {
+            io.service
+        } else {
+            &mut || Ok(())
+        };
         io::bounded(io::EMERGENCY_MUTE_US, service, |io| {
             set(io, MUTE, FAULT_MUTE)
         })

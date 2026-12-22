@@ -64,11 +64,15 @@ pub(super) fn ticks() -> u32 {
     read(VAL)
 }
 
+pub(super) fn elapsed_ticks(start: u32, now: u32) -> u32 {
+    start.wrapping_sub(now) & MASK
+}
+
 pub(super) fn now_us() -> u32 {
     // Exclusive Core A foreground use only, disjoint from DMA and staging.
     let t = unsafe { &mut (*scratch()).timer };
     let next = ticks();
-    let cycles = (t.last.wrapping_sub(next) & MASK) + t.ticks;
+    let cycles = elapsed_ticks(t.last, next) + t.ticks;
     t.last = next;
     t.ticks = cycles % CYCLES_PER_US;
     t.us = t.us.wrapping_add(cycles / CYCLES_PER_US);

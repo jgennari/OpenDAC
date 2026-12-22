@@ -145,7 +145,39 @@ fn wait_ticks(ticks: u32) -> Result<(), u8> {
     Err(TIMER)
 }
 
-pub(super) struct Bus<'a>(pub &'a mut dyn FnMut() -> Result<(), u8>, u8);
+pub(super) struct Bus<'a, P = Pins> {
+    pub service: &'a mut dyn FnMut() -> Result<(), u8>,
+    transfer: u8,
+    interrupted: Result<(), u8>,
+    pins: P,
+}
+
+pub(super) trait BusPins {
+    fn check(&self) -> Result<(), u8>;
+    fn drive(&mut self, low: u32);
+    fn sample(&self) -> u32;
+    fn delay(&mut self) -> Result<(), u8>;
+}
+
+pub(super) struct Pins;
+
+impl BusPins for Pins {
+    fn check(&self) -> Result<(), u8> {
+        check_bus()
+    }
+
+    fn drive(&mut self, low: u32) {
+        lines(low);
+    }
+
+    fn sample(&self) -> u32 {
+        read(PAD2)
+    }
+
+    fn delay(&mut self) -> Result<(), u8> {
+        wait_ticks(5 * 48)
+    }
+}
 
 // Internal sentinel so an accumulated deadline remains distinguishable from
 // a stalled timer in a single edge wait. Both map to the public TIMER fault.
@@ -159,25 +191,34 @@ pub(super) fn bounded<T>(
     service: &mut dyn FnMut() -> Result<(), u8>,
     operation: impl FnOnce(&mut Bus<'_>) -> Result<T, u8>,
 ) -> (Result<T, u8>, u32) {
-    bounded_with_clock(limit_us, service, || read(TICKS), operation)
+    bounded_with_clock(limit_us, service, || read(TICKS), Pins, operation)
 }
 
-fn bounded_with_clock<T>(
+fn bounded_with_clock<T, P>(
     limit_us: u32,
     service: &mut dyn FnMut() -> Result<(), u8>,
     ticks: impl Fn() -> u32,
-    operation: impl FnOnce(&mut Bus<'_>) -> Result<T, u8>,
+    pins: P,
+    operation: impl FnOnce(&mut Bus<'_, P>) -> Result<T, u8>,
 ) -> (Result<T, u8>, u32) {
     let start = ticks();
     let elapsed = || start.wrapping_sub(ticks()) & TICKS_MASK;
     let mut serviced = || {
+        if elapsed() >= limit_us * 48 {
+            return Err(DEADLINE);
+        }
         service()?;
         if elapsed() >= limit_us * 48 {
             return Err(DEADLINE);
         }
         Ok(())
     };
-    let mut bus = Bus::new(&mut serviced);
+    let mut bus = Bus {
+        service: &mut serviced,
+        transfer: 0,
+        interrupted: Ok(()),
+        pins,
+    };
     let result = operation(&mut bus);
     let ticks = elapsed();
     let result = result.and_then(|value| {
@@ -195,7 +236,7 @@ fn bounded_with_clock<T>(
             let fault = if deadline { TIMER } else { fault };
             let detail = (1 << 30)
                 | (u32::from(deadline) << 29)
-                | (u32::from(bus.1) << 24)
+                | (u32::from(bus.transfer) << 24)
                 | (u32::from(fault) << 16)
                 | time;
             (Err(fault), detail)
@@ -205,20 +246,35 @@ fn bounded_with_clock<T>(
 
 impl<'a> Bus<'a> {
     pub(super) fn new(service: &'a mut dyn FnMut() -> Result<(), u8>) -> Self {
-        Self(service, 0)
+        Self {
+            service,
+            transfer: 0,
+            interrupted: Ok(()),
+            pins: Pins,
+        }
+    }
+}
+
+impl<P: BusPins> Bus<'_, P> {
+    #[inline(never)]
+    fn service_edge(&mut self) {
+        if self.interrupted.is_ok() {
+            self.interrupted = (self.service)();
+        }
     }
 
     fn edge(&mut self, low: u32) -> Result<(), u8> {
-        lines(SCL | low);
-        (self.0)()?;
-        wait_ticks(5 * 48)?;
-        lines(low);
+        self.pins.drive(SCL | low);
+        self.service_edge();
+        self.pins.delay()?;
+        self.pins.drive(low);
         for _ in 0..128 {
-            if read(PAD2) & SCL != 0 {
-                return wait_ticks(5 * 48);
+            if self.pins.sample() & SCL != 0 {
+                return self.pins.delay();
             }
-            (self.0)()?;
-            wait_ticks(5 * 48)?;
+            self.service_edge();
+            self.interrupted?;
+            self.pins.delay()?;
         }
         Err(BUS_LINE)
     }
@@ -227,46 +283,64 @@ impl<'a> Bus<'a> {
         for bit in (0..8).rev() {
             let low = if byte & (1 << bit) == 0 { SDA } else { 0 };
             self.edge(low)?;
-            if low == 0 && read(PAD2) & SDA == 0 {
+            if low == 0 && self.pins.sample() & SDA == 0 {
                 return Err(BUS_LINE);
             }
-            lines(SCL | low);
+            self.pins.drive(SCL | low);
         }
         self.edge(0)?;
-        let ack = read(PAD2) & SDA == 0;
-        lines(SCL);
+        let ack = self.pins.sample() & SDA == 0;
+        self.pins.drive(SCL);
         if ack { Ok(()) } else { Err(NACK) }
+    }
+
+    #[inline(never)]
+    fn start(&mut self, address: u8) -> Result<(), u8> {
+        if address != ADDRESS {
+            return Err(BUS_IDLE);
+        }
+        self.transfer = (self.transfer + 1).min(15);
+        self.interrupted = Ok(());
+        (self.service)()?;
+        self.pins.check()?;
+        self.pins.delay()?;
+        self.pins.drive(SDA);
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn stop(&mut self) -> Result<(), u8> {
+        // Even after service fails, edge still clocks unstretched bits.
+        // Lower SCL before taking SDA low, then release SDA with SCL high.
+        self.pins.drive(SCL);
+        let stop = self.edge(SDA);
+        self.pins.drive(0);
+        stop?;
+        self.pins.delay()?;
+        self.pins.check()
     }
 
     fn transaction<T>(
         &mut self,
+        address: u8,
         transfer: impl FnOnce(&mut Self) -> Result<T, u8>,
     ) -> Result<T, u8> {
-        self.1 = (self.1 + 1).min(15);
-        (self.0)()?;
-        check_bus()?;
-        wait_ticks(5 * 48)?;
-        lines(SDA);
+        self.start(address)?;
         let result = (|| {
-            wait_ticks(5 * 48)?;
-            lines(LINES);
-            let result = transfer(self);
-            if matches!(result, Ok(_) | Err(NACK)) {
-                self.edge(SDA)?;
-                lines(0);
-                wait_ticks(5 * 48)?;
-                check_bus()?;
-            }
-            result
+            self.pins.delay()?;
+            self.pins.drive(LINES);
+            transfer(self)
         })();
-        if result.is_err() {
-            lines(0);
+        let stop = self.stop();
+        self.interrupted?;
+        if matches!(result, Ok(_) | Err(NACK)) {
+            stop?;
         }
         result
     }
 }
 
-impl Io for Bus<'_> {
+impl<P: BusPins> Io for Bus<'_, P> {
     type Error = u8;
 
     fn verify_output_isolated(&mut self) -> Result<(), u8> {
@@ -276,35 +350,33 @@ impl Io for Bus<'_> {
     }
 
     fn write(&mut self, address: u8, bytes: &[u8]) -> Result<(), u8> {
-        if address != ADDRESS {
-            return Err(BUS_IDLE);
-        }
-        self.transaction(|io| {
+        self.transaction(address, |io| {
             io.byte(address << 1)?;
+            io.interrupted?;
             for &byte in bytes {
                 io.byte(byte)?;
+                io.interrupted?;
             }
             Ok(())
         })
     }
 
     fn read_one(&mut self, address: u8) -> Result<u8, u8> {
-        if address != ADDRESS {
-            return Err(BUS_IDLE);
-        }
-        self.transaction(|io| {
+        self.transaction(address, |io| {
             io.byte((address << 1) | 1)?;
+            // Once a read address is ACKed, the codec can own SDA. Clock
+            // out the byte and NACK it even if service has already failed.
             let mut byte = 0;
             for _ in 0..8 {
                 io.edge(0)?;
-                byte = (byte << 1) | u8::from(read(PAD2) & SDA != 0);
-                lines(SCL);
+                byte = (byte << 1) | u8::from(io.pins.sample() & SDA != 0);
+                io.pins.drive(SCL);
             }
             io.edge(0)?;
-            if read(PAD2) & SDA == 0 {
+            if io.pins.sample() & SDA == 0 {
                 return Err(BUS_LINE);
             }
-            lines(SCL);
+            io.pins.drive(SCL);
             Ok(byte)
         })
     }
@@ -315,7 +387,7 @@ impl Io for Bus<'_> {
         // All call sites wait for less than one SysTick wrap (349 ms).
         // Keep service gaps to a few us even through the 150 ms mute guard.
         for _ in 0..minimum_us {
-            (self.0)()?;
+            (self.service)()?;
             if elapsed(start) >= ticks {
                 return Ok(());
             }
@@ -353,9 +425,10 @@ mod tests {
                     Ok(())
                 },
                 || ticks.get(),
+                Pins,
                 |bus| {
-                    bus.1 = 6;
-                    (bus.0)()
+                    bus.transfer = 6;
+                    (bus.service)()
                 },
             );
             assert_eq!(calls, 1);
@@ -372,9 +445,10 @@ mod tests {
                 UNMUTE_US,
                 &mut || Ok(()),
                 || ticks.get(),
+                Pins,
                 |bus| {
-                    bus.1 = 5;
-                    (bus.0)()?;
+                    bus.transfer = 5;
+                    (bus.service)()?;
                     ticks.set(0u32.wrapping_sub(31_000 * 48) & TICKS_MASK);
                     fault
                 },
@@ -382,5 +456,140 @@ mod tests {
         };
         assert_eq!(run(Err(TIMER)), (Err(TIMER), 0x453f_7918));
         assert_eq!(run(Ok(())), (Err(TIMER), 0x653f_7918));
+    }
+
+    #[derive(Default)]
+    struct Readback {
+        driven_low: u32,
+        clock: u8,
+        reading: bool,
+        read_value: u8,
+        active: bool,
+        stops: Vec<u8>,
+    }
+
+    impl BusPins for &mut Readback {
+        fn check(&self) -> Result<(), u8> {
+            if self.active || self.sample() != LINES {
+                return Err(BUS_IDLE);
+            }
+            Ok(())
+        }
+
+        fn drive(&mut self, low: u32) {
+            match (self.driven_low, low) {
+                (0, SDA) => {
+                    assert!(!self.active);
+                    self.active = true;
+                    self.clock = 0;
+                    self.reading = false;
+                }
+                (before, after) if before & SCL != 0 && after & SCL == 0 => {
+                    self.clock += 1;
+                    if self.clock == 8 {
+                        self.reading = after & SDA == 0;
+                    }
+                    if self.reading && self.clock == 18 {
+                        assert_eq!(after & SDA, 0, "master must NACK the read byte");
+                    }
+                }
+                (SDA, 0) if self.sample() & SCL != 0 && !self.holds_sda() => {
+                    self.stops.push(self.clock);
+                    self.active = false;
+                }
+                _ => {}
+            }
+            self.driven_low = low;
+        }
+
+        fn sample(&self) -> u32 {
+            let slave = if self.holds_sda() { SDA } else { 0 };
+            LINES & !(self.driven_low | slave)
+        }
+
+        fn delay(&mut self) -> Result<(), u8> {
+            Ok(())
+        }
+    }
+
+    impl Readback {
+        fn holds_sda(&self) -> bool {
+            self.active
+                && if self.reading {
+                    self.clock == 9
+                        || (10..=17).contains(&self.clock)
+                            && self.read_value & (1 << (17 - self.clock)) == 0
+                } else {
+                    self.clock != 0 && self.clock.is_multiple_of(9)
+                }
+        }
+    }
+
+    #[test]
+    fn deadline_during_readback_clocks_the_nack_and_stop_before_mute_can_retry() {
+        // Expire on every edge from address through STOP. The first two
+        // transfers model the gain write and readback register pointer.
+        for bit in 1..=19 {
+            let mut pins = Readback::default();
+            let ticks = Cell::new(0);
+            let mut calls = 0;
+            let expire_at = (2 + 6 * 9) + (2 + 5 * 9) + 1 + bit;
+            let actual = bounded_with_clock(
+                UPDATE_US,
+                &mut || {
+                    calls += 1;
+                    if calls == expire_at {
+                        ticks.set(0u32.wrapping_sub(UPDATE_US * 48));
+                    }
+                    Ok(())
+                },
+                || ticks.get(),
+                &mut pins,
+                |bus| {
+                    bus.write(ADDRESS, &[9, 0, 2, 1, 40])?;
+                    bus.write(ADDRESS, &[9, 0, 2, 1])?;
+                    bus.read_one(ADDRESS)
+                },
+            );
+            assert_eq!(calls, expire_at);
+            assert_eq!(actual, (Err(TIMER), 0x633f_3a98));
+            assert_eq!(pins.stops, [55, 46, 19]);
+            pins.read_value = 0xcf;
+            assert_eq!(
+                bounded_with_clock(
+                    EMERGENCY_MUTE_US,
+                    &mut || Ok(()),
+                    || 0,
+                    &mut pins,
+                    |bus| super::super::set(bus, 0x090003, 0xcf),
+                )
+                .0,
+                Ok(())
+            );
+            assert_eq!(pins.stops, [55, 46, 19, 55, 46, 19]);
+        }
+    }
+
+    #[test]
+    fn deadline_during_write_stops_after_the_current_byte() {
+        let mut pins = Readback::default();
+        let ticks = Cell::new(0);
+        let mut calls = 0;
+        let result = bounded_with_clock(
+            UPDATE_US,
+            &mut || {
+                calls += 1;
+                if calls == 12 {
+                    ticks.set(0u32.wrapping_sub(UPDATE_US * 48));
+                }
+                Ok(())
+            },
+            || ticks.get(),
+            &mut pins,
+            |bus| bus.write(ADDRESS, &[9, 0, 2, 1, 40]),
+        );
+        assert_eq!(calls, 12);
+        assert_eq!(result, (Err(TIMER), 0x613f_3a98));
+        assert_eq!(pins.stops, [19]);
     }
 }
