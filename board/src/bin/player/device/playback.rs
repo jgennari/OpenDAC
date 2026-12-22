@@ -96,6 +96,9 @@ impl DeviceMenu {
                     shown_preview = preview;
                 }
             } else if shown_preview != 0 || self.menu.dirty || now >= next_refresh {
+                if tool.is_none() && self.menu.tools.slot.native_read_pending() {
+                    continue;
+                }
                 let interrupted = shown_preview != 0;
                 shown_preview = 0;
                 if now >= next_refresh {

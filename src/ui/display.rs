@@ -503,20 +503,23 @@ fn details(frame: &mut Framebuffer, ui: &Ui) {
 }
 
 fn home(frame: &mut Framebuffer, ui: &Ui) {
+    home_serviced(frame, ui, &mut || {});
+}
+fn home_serviced(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
     let (title, subtitle, icon): (&[u8], &[u8], &str) = match ui.home_item() {
         HomeItem::Player => (b"PLAYER", player_subtitle(ui), "note"),
         HomeItem::Tools => (b"TOOLS", b"TEST SIGNALS", "wave"),
         HomeItem::Usb => (b"USB", b"CONNECT HOST", "usb"),
         HomeItem::Settings => (b"SETTINGS", b"PREFERENCES", "sliders"),
     };
-    card(
+    serviced_card(
         frame,
         b"OPENDAC",
         (ui.home_index, ui.home_len()),
-        title,
-        subtitle,
+        (title, subtitle),
         icon,
         None,
+        service,
     );
 }
 
@@ -898,8 +901,15 @@ impl Ui {
             return;
         }
         frame.bytes.fill(0);
-        music_header(frame, &mut service);
-        music_label(frame, MARGIN, 12, status, 20, &mut service);
+        let mut label = [0; 40];
+        let text = if status == "Loading" {
+            &b"READING CARD"[..]
+        } else {
+            fold(status, &mut label)
+        };
+        service();
+        notice(frame, b"SD CARD", text, b"PLEASE WAIT", "sd", b"");
+        service();
         if self.wheel_preview != 0 {
             self.render_hold_preview(frame);
             service();
@@ -1033,14 +1043,14 @@ fn standalone_music(
                 }
                 &buffer[..end]
             };
-            card(
+            serviced_card(
                 frame,
                 b"LIBRARY",
                 (browser.root_index, LibraryView::ALL.len()),
-                view.label(),
-                subtitle,
+                (view.label(), subtitle),
                 icon,
                 browser.progress,
+                service,
             );
         }
     } else {
@@ -1054,7 +1064,11 @@ fn standalone_music(
             Directory::Loaded { .. } => (b"EMPTY FOLDER", b"HOLD TO GO BACK", "folder"),
             status => (card_message(status), b"HOLD TO GO BACK", "sd"),
         };
-        notice(frame, source, message, hint, icon, b"");
+        if ui.nano && directory == Directory::Missing && browser.interrupted {
+            notice(frame, source, b"CARD REMOVED", hint, icon, b"STOPPED");
+        } else {
+            notice(frame, source, message, hint, icon, b"");
+        }
     }
     service();
 }
@@ -1160,10 +1174,17 @@ fn fold<'a>(s: &str, b: &'a mut [u8]) -> &'a [u8] {
     &b[..n]
 }
 
-fn music_header(frame: &mut Framebuffer, service: &mut dyn FnMut()) {
-    music_text(frame, MARGIN, 0, b"LIBRARY", service);
-    frame.bytes[8 * STRIDE..9 * STRIDE].fill(0xff);
-    service();
+impl Ui {
+    /// Keep foreground playback serviced while drawing the larger Home glyphs.
+    pub fn render_during_playback(&self, frame: &mut Framebuffer, service: &mut dyn FnMut()) {
+        if self.page != Page::Home || self.asleep {
+            self.render(frame);
+            return;
+        }
+        frame.bytes.fill(0);
+        home_serviced(frame, self, service);
+        self.render_hold_preview(frame);
+    }
 }
 
 const LIST_X: usize = 13;
@@ -1210,7 +1231,8 @@ fn music_rows(
     };
     let active = context.active.filter(|&i| i < 3);
     let mut parent = [0; 64];
-    heading(
+    service();
+    serviced_heading(
         frame,
         fold(context.parent, &mut parent),
         if start == pager.len() {
@@ -1225,6 +1247,7 @@ fn music_rows(
         },
         None,
         browser.progress,
+        service,
     );
     service();
 
@@ -1608,16 +1631,6 @@ fn text_width(label: &[u8], scale: usize) -> usize {
         .saturating_sub(scale)
 }
 
-const CHEVRON: [u16; 7] = [8, 4, 2, 1, 2, 4, 8];
-const FOLDER_ICON: [u16; 10] = [
-    0x3e00, 0x2200, 0x23ff, 0x2001, 0x2001, 0x2001, 0x2001, 0x2001, 0x2001, 0x3fff,
-];
-const DISC_ICON: [u16; 11] = [
-    0x03f0, 0x0c0c, 0x1002, 0x2001, 0x20c1, 0x2121, 0x20c1, 0x2001, 0x1002, 0x0c0c, 0x03f0,
-];
-const FILE_ICON: [u16; 11] = [
-    0x0ff0, 0x0818, 0x0814, 0x081e, 0x0802, 0x09fa, 0x0802, 0x09fa, 0x0802, 0x0802, 0x0ffe,
-];
 const PLAY: [u16; 7] = [8, 12, 14, 15, 14, 12, 8];
 
 fn signal_icon(signal: Signal) -> &'static [u16] {
@@ -1653,42 +1666,6 @@ const WAVE: [u16; 11] = [
     0b0000_0000_0010_0100,
     0b0000_0000_0011_1100,
     0b0000_0000_0000_0000,
-];
-
-const NOTE: [u16; 15] = [
-    0b00000011000000,
-    0b00000011100000,
-    0b00000010110000,
-    0b00000010011000,
-    0b00000010001100,
-    0b00000010000100,
-    0b00000010000100,
-    0b00000010001000,
-    0b00000010000000,
-    0b00111110000000,
-    0b01111110000000,
-    0b11111110000000,
-    0b11111100000000,
-    0b01111000000000,
-    0b00110000000000,
-];
-
-const SCREEN: [u16; 15] = [
-    0b00000000000000,
-    0b00000000000000,
-    0b01111111111110,
-    0b11000000000011,
-    0b10000000000001,
-    0b10010101010001,
-    0b10000000000001,
-    0b10010010100001,
-    0b10000000000001,
-    0b11000000000011,
-    0b01111111111110,
-    0b00000000000000,
-    0b00000111100000,
-    0b00011111111000,
-    0b00000000000000,
 ];
 
 #[test]

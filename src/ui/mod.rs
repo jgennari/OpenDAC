@@ -34,7 +34,7 @@ pub enum Event {
     /// Debounced wheel press and release, independent of the classified action.
     WheelPress,
     WheelRelease,
-    /// One of four visible hold steps.
+    /// One of ten visible hold steps.
     WheelPreview(u8),
     WheelClick,
     WheelHold,

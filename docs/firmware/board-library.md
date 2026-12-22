@@ -179,7 +179,7 @@ mixed WAV/FLAC library.
 
 Playback accepts native FLAC with two channels, 16- or 24-bit samples,
 44.1 or 48 kHz sample rates and blocks up to 4,608 samples. It supports
-constant, verbatim, fixed and LPC subframes through order 12, Rice and raw
+constant, verbatim, fixed and LPC subframes through order 32, Rice and raw
 residual partitions, and independent, left/side, right/side and mid/side
 stereo. Frame header and frame checksums are verified before samples enter
 the output queue. Audio leaves the device at 48 kHz stereo PCM16.

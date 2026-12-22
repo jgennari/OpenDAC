@@ -290,7 +290,7 @@ mod tests {
                 alarm_us: Some(start + 220_000)
             }
         );
-        for (step, offset) in [220_000, 302_500, 385_000, 467_500, 550_000]
+        for (step, offset) in core::array::from_fn::<_, 11, _>(|i| 220_000 + 33_000 * i as u64)
             .windows(2)
             .enumerate()
         {

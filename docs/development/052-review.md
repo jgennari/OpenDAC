@@ -32,3 +32,7 @@ The original 44.1 kHz, stereo 24-bit Shrike passed reference FLAC verification. 
 ## Frame comparisons
 
 Run `cargo test -p opendac --lib display::parity`. Each [reference](../../src/ui/display/reference) contains the study’s packed framebuffer, 16 bytes per row with the leftmost pixel in the high bit. Capture the outputs of `studies()` in the linked script before canvas scaling. Exclude the alternate four-row experiment. For the supplied hold screenshot also capture `holdPreview(now({levels:[9,7]}),"STOP",.62)`. The comparison counts all 4,096 bits including blank pixels. Live metadata, clock and digital peaks vary, so tests supply the study's inputs. Keep the faster local scroll cadence and check motion separately.
+
+### Local implementation
+
+The [cards and notices](052-cards.md) and listening renderer use the study fonts and glyphs. The host comparisons cover 18 frames, including all 11 proposal examples. Playback services DMA between layout stages and defers new layouts while SD has a pending sector. This protects full-catalog browsing during WAV playback. The [FLAC change](052-lpc.md) passed the original file through all 13,180,608 frames on the linked simulator with status 4 and zero fault or underrun. This establishes digital playback only.

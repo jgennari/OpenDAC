@@ -75,7 +75,16 @@ fn list_frame(parent: &str, index: usize, rows: [&str; 3], kinds: [MusicRow; 3])
 
 // Browser progress moves during playback. The header, markers, and rows must match.
 fn active_browser(nano: &Nano, expected: &Framebuffer) -> bool {
-    matches_screen(nano, expected, (0..6).chain(7..32), 128)
+    // Find the inline rule, the only run of more than five lit pixels.
+    let start = (0..=122).find(|&x| (x..x + 6).all(|i| expected.pixel(i, 2)));
+    let Some(left) = start else {
+        return exact(nano, expected);
+    };
+    let right = (left..128).find(|&i| !expected.pixel(i, 2)).unwrap_or(128);
+    matches_screen(nano, expected, 5..32, 128)
+        && matches_region(nano, expected, 0..5, 0..left)
+        && matches_region(nano, expected, 0..5, right..128)
+        && matches_region(nano, expected, 2..3, left..right)
 }
 
 fn wave() -> Vec<u8> {
@@ -177,7 +186,7 @@ fn screens() -> Screens {
     };
     ui.enable_music();
     ui.input(Event::Select);
-    let missing = render(&ui, "");
+
     ui.set_card_status(Directory::Loaded {
         folders: 1,
         tracks: 0,
@@ -208,6 +217,8 @@ fn screens() -> Screens {
     ui.input(Event::Play);
     ui.music_status(opendac::ui::Transport::Failed);
     let failed = render(&ui, "");
+    ui.set_card_status(Directory::Missing);
+    let missing = render(&ui, "");
     Screens {
         album,
         missing,
@@ -966,10 +977,14 @@ fn duplicate_catalog_titles_have_visible_file_and_folder_hints() {
         settle(&mut nano, event, "Files");
     }
     let rows = ["ALT Shared", "DIR LIVE Shared", "DIR STUDIO Shared"];
-    let expected = |index| {
+    let expected = |index: usize| {
         browser_frame(
-            rows,
-            index,
+            if index == 2 {
+                [rows[1], rows[2], "Unique"]
+            } else {
+                rows
+            },
+            index.min(1),
             "Files",
             (index as u32 + 1, 4),
             [MusicRow::Track; 3],
@@ -1023,9 +1038,9 @@ fn browse_large_card() {
         settle(&mut nano, Select, "open listing");
         row(&mut nano, files, 0, 0);
         settle(&mut nano, Rotate(3), "slide down one row");
-        row(&mut nano, files, 3, 1);
+        row(&mut nano, files, 3, 2);
         settle(&mut nano, Rotate(1), "slide down another row");
-        row(&mut nano, files, 4, 2);
+        row(&mut nano, files, 4, 3);
         settle(&mut nano, Rotate(-4), "return to first row");
         row(&mut nano, files, 0, 0);
         if files {
@@ -1038,7 +1053,7 @@ fn browse_large_card() {
         } else {
             for i in 1..=5 {
                 settle(&mut nano, Rotate(8), "next folder window");
-                row(&mut nano, files, 8 * i, 8 * i - 2);
+                row(&mut nano, files, 8 * i, 8 * i - 1);
             }
             settle(&mut nano, Rotate(-1), "previous folder window");
             row(&mut nano, files, 39, 39);
@@ -1104,7 +1119,7 @@ fn rocker_moves_one_folder_per_tap_across_pages() {
             &mut nano,
             &artists,
             at,
-            at.saturating_sub(2),
+            [0, 0, 1, 2, 3, 4, 5, 5, 7, 8, 9, 9][at],
             "Music",
             if at >= 8 { 12 } else { 0 },
         );
@@ -1118,7 +1133,7 @@ fn rocker_moves_one_folder_per_tap_across_pages() {
             &mut nano,
             &artists,
             at,
-            at.min(9),
+            [0, 0, 1, 2, 3, 4, 6, 7, 8, 8, 9][at],
             "Music",
             if at >= 8 { 12 } else { 0 },
         );
@@ -1153,14 +1168,14 @@ fn library_cursor_and_selected_marquee() {
     let first = list_frame("SD CARD", 0, rows, kinds);
     await_screen(&mut nano, &first, "load folder followed by two file rows");
     assert!(
-        first.pixel(0, 7),
+        first.pixel(1, 7),
         "focused folder has a full-width highlight"
     );
 
     let selected = list_frame("SD CARD", 1, rows, kinds);
     settle(&mut nano, Rotate(1), "select long file");
     assert!(exact(&nano, &selected));
-    assert!(!selected.pixel(0, 7) && selected.pixel(0, 15));
+    assert!(!selected.pixel(0, 7) && selected.pixel(1, 15));
     let initial = *nano.frame();
     for _ in 0..6 {
         step(&mut nano, "marquee initial dwell");
@@ -1305,7 +1320,7 @@ fn now_playing_scrolls_long_title_and_shows_temporary_volume() {
     assert!(
         (0..40).any(|_| {
             step(&mut nano, "expire listening volume");
-            matches_screen(&nano, &details, 0..16, 128)
+            matches_screen(&nano, &details, 0..16, 90)
         }),
         "secondary row did not return after volume feedback"
     );
@@ -1540,23 +1555,28 @@ fn stereo_peaks_follow_source_and_clear_when_paused() {
         settle(&mut nano, Event::Select, phase);
     }
     let widths = |nano: &Nano| {
-        [2, 66].map(|x| {
-            (x..x + 60)
-                .filter(|&i| nano.frame()[256 + i] & 6 == 6)
+        [0x0e, 0xe0].map(|mask| {
+            (0..12)
+                .filter(|&i| {
+                    let x = 128 + 91 + i * 3;
+                    (x..x + 2).all(|j| nano.frame()[j] & mask == mask)
+                        && (i == 11 || nano.frame()[x + 2] & mask == 0)
+                })
                 .count()
         })
     };
     for (event, expected) in [
-        (None, [30, 21]),
-        (Some(Event::Rotate(-5)), [30, 21]),
+        (None, [6, 5]),
+        (Some(Event::Rotate(-5)), [0, 0]),
+        (None, [6, 5]),
         (Some(Event::Play), [0, 0]),
-        (Some(Event::Play), [30, 21]),
+        (Some(Event::Play), [6, 5]),
     ] {
         if let Some(input) = event {
             settle(&mut nano, input, "meter input");
         }
         assert!(
-            (0..36).any(|_| {
+            (0..48).any(|_| {
                 step(&mut nano, "meter update");
                 widths(&nano) == expected
             }),

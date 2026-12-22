@@ -1209,11 +1209,11 @@ fn synthetic_music_status_has_a_header_and_honors_sleep() {
     let mut frame = Framebuffer::default();
     ui.render_music_status_serviced(&mut frame, "Loading", || {});
     let mut expected = Framebuffer::default();
-    expected.text(2, 0, b"LIBRARY", 1, true);
-    for x in 0..128 {
-        expected.set(x, 8, true);
-    }
-    expected.text(2, 12, b"LOADING", 1, true);
+    let mut reading = Ui::nano();
+    reading.enable_music();
+    reading.input(Select);
+    reading.set_card_status(Directory::Reading);
+    reading.render(&mut expected);
     assert_eq!(frame, expected);
 
     ui.set_music_directory(Directory::Unreadable, false, 0, 10);

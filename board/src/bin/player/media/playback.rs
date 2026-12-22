@@ -511,10 +511,32 @@ impl Slot {
         }
     }
 
+    // A page layout can outlast the SD FIFO. Finish servicing the pending
+    // sector before borrowing the foreground for a new frame.
+    pub fn native_read_pending(&self) -> bool {
+        self.media
+            .as_ref()
+            .and_then(|m| m.volume.as_ref())
+            .is_some_and(|disk| {
+                disk.device()
+                    .card
+                    .borrow()
+                    .as_ref()
+                    .and_then(sd::StreamingCard::pending_lba)
+                    .is_some()
+            })
+    }
+
     pub fn native_render(&mut self, ui: &Ui, frame: &mut opendac::ui::Framebuffer, stop: bool) {
         let m = self.media.as_mut().unwrap();
         if !ui.music_open() {
-            ui.render(frame);
+            ui.render_during_playback(frame, &mut || {
+                m.native.service(
+                    stop,
+                    ui.transport() == Some(Transport::Paused),
+                    ui.music_volume(),
+                )
+            });
             return;
         }
         let stop = stop || native_stop(ui, m.player.request);

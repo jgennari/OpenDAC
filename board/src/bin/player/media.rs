@@ -69,7 +69,7 @@ fn render_music(
     }
     if let Some((player, queue)) = media {
         let playing = ui.music_playing_index();
-        if ui.music_now_playing() {
+        if ui.music_now_playing() || !ui.music_list_open() && playing.is_some() {
             let mut rows = [""; 4];
             if let Some(i) = ui.music_playing_index() {
                 rows[0] = queue.title(player, i);

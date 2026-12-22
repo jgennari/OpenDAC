@@ -131,3 +131,40 @@ fn study_playback() {
     ui.input(Rotate(100));
     check!("volume");
 }
+
+#[test]
+fn study_cards_and_notices() {
+    let mut ui = Ui::nano();
+    ui.enable_music();
+    ui.enable_usb();
+    let mut f = Framebuffer::default();
+    macro_rules! check {
+        ($name:literal) => {{
+            ui.render(&mut f);
+            compare!(f, $name);
+        }};
+    }
+    check!("player");
+    ui.input(Select);
+    check!("missing");
+    ui.set_card_status(Directory::Loaded {
+        folders: 1,
+        tracks: 1,
+    });
+    check!("folders-card");
+    ui.input(Rotate(3));
+    check!("albums-card");
+    ui.input(Back);
+    ui.input(Rotate(2));
+    check!("usb-card");
+    ui.input(Select);
+    ui.input(Rotate(2));
+    ui.input(Select);
+    ui.set_usb_status(UsbMode::File, UsbStatus::Connected);
+    check!("usb");
+    ui.page = Page::Tool(Tool::Tone);
+    ui.hz = 1000;
+    ui.coarse = false;
+    ui.live_tool = LiveTool::Playing;
+    check!("tone");
+}

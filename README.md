@@ -102,7 +102,7 @@ cargo run --locked -p opendac-sim -- --device-loader
 
 For a physical playback check, follow the [unloaded Nano bench routine and report template](docs/verification/nano-bench.md). See the [v0.4.0 hardware results](docs/verification/v040-nano.md) for an example.
 
-The [integrated player build](docs/firmware/firmware-size.md#integrated-player) uses the same Home menu as the emulator and adds [MP3](docs/firmware/board-mp3.md), [FLAC](docs/firmware/board-library.md#native-flac-firmware) and [USB modes](docs/firmware/usb-modes.md). Now Playing shows the title, elapsed time, duration and progress. Animated bars become a pause symbol when playback pauses.
+The [integrated player build](docs/firmware/firmware-size.md#integrated-player) uses the same Home menu as the emulator and adds [MP3](docs/firmware/board-mp3.md), [FLAC](docs/firmware/board-library.md#native-flac-firmware) and [USB modes](docs/firmware/usb-modes.md). Now Playing shows the title, elapsed time, duration and progress. The play symbol beside the title changes to pause.
 
 Open **USB** to choose a mode.
 
@@ -166,7 +166,7 @@ The GitHub Actions checks use Rust 1.96.0 and are configured to retain successfu
 
 See the [OpenDAC build identity](docs/development/build-identity.md) for Cargo package names and saved firmware compatibility.
 
-For the **local v0.5.2 trial**, run `./scripts/build-dist.sh --verify --version v0.5.2` and open the emulator in `target/dist/` with its bundled player. During playback, [turn faster for larger volume steps](docs/development/052-volume.md), click to browse and [wait five seconds](docs/development/052-idle.md). Two [digital peak bars](docs/development/052-meters.md) above progress show left and right before volume adjustment. [OLED transfers](docs/panel-bus.md) skip unchanged bands. Test with `cargo test --release -p opendac-sim --test nano_endurance -- --ignored` after `./scripts/player.sh build`. Select a [long title](docs/development/music.md) and leave it focused for 750 ms to see pixel scrolling. Run `cargo test -p opendac --lib marquee` for timing and clipping. Physical feel and battery use still need evaluation.
+For the **local v0.5.2 trial**, run `./scripts/build-dist.sh --verify --version v0.5.2` and open the emulator in `target/dist/` with its bundled player. During playback, [turn faster for larger volume steps](docs/development/052-volume.md), click to browse and [wait five seconds](docs/development/052-idle.md). Two [segmented meters](docs/development/052-meters.md) beside the artist show left and right before volume adjustment. Run `cargo test -p opendac --lib display::parity` for the [study frames](docs/development/052-review.md#frame-comparisons) and `cargo test -p opendac-board --test flac_decode` for [FLAC LPC orders through 32](docs/development/052-lpc.md). [OLED transfers](docs/panel-bus.md) skip unchanged bands. Test with `cargo test --release -p opendac-sim --test nano_endurance -- --ignored` after `./scripts/player.sh build`. Select a [long title](docs/development/music.md) and leave it focused for 750 ms to see pixel scrolling. Run `cargo test -p opendac --lib marquee` for timing and clipping. Physical feel and battery use still need evaluation.
 
 Reproduce the [v0.5.1 album walk and OLED comparison](docs/verification/interface-v051.md) with the linked player. Run `./scripts/readme.sh player.bin` to regenerate the emulator captures without opening a window.
 

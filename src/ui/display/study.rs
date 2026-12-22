@@ -157,10 +157,32 @@ pub(in crate::ui) fn symbol(f: &mut Framebuffer, x: usize, y: usize, name: &str,
         _ => return,
     };
     for (j, &row) in rows.iter().enumerate() {
+        blit(f, x, y + j * z, w, row, z)
+    }
+}
+
+// A glyph spans at most three bytes of one OLED scan line. Merge its ink
+// in one pass so painting a full card stays within the audio service interval.
+fn blit(f: &mut Framebuffer, x: usize, y: usize, w: usize, mut row: u32, z: usize) {
+    if x >= 128 || y >= 32 || row == 0 {
+        return;
+    }
+    let mut width = w;
+    if z == 2 {
+        let mut doubled = 0;
         for i in 0..w {
-            if row & (1 << (w - i - 1)) != 0 {
-                f.fill(x + i * z, y + j * z, z, z, true)
-            }
+            doubled |= (((row >> i) & 1) * 3) << (2 * i);
+        }
+        row = doubled;
+        width *= 2;
+    }
+    let bits = row << (32 - width - x % 8);
+    let bytes = bits.to_be_bytes();
+    let count = (width + x % 8).div_ceil(8).min(16 - x / 8);
+    for dy in 0..z.min(32 - y) {
+        let start = (y + dy) * 16 + x / 8;
+        for (dst, src) in f.bytes[start..start + count].iter_mut().zip(bytes) {
+            *dst |= src;
         }
     }
 }
@@ -196,11 +218,7 @@ pub(in crate::ui) fn ink(
         let l = letter(c, small);
         let w = l[0] as usize;
         for (j, &bits) in l[1..].iter().enumerate() {
-            for i in 0..w {
-                if bits & (1 << (w - i - 1)) != 0 {
-                    f.fill(x + i * z, y + j * z, z, z, true)
-                }
-            }
+            blit(f, x, y + j * z, w, u32::from(bits), z);
         }
         x += (w + 1) * z;
     }
@@ -271,6 +289,17 @@ pub(super) fn heading(
     dots: Option<(usize, usize)>,
     progress: Option<(u32, u32)>,
 ) {
+    serviced_heading(f, title, side, kind, dots, progress, &mut || {})
+}
+pub(super) fn serviced_heading(
+    f: &mut Framebuffer,
+    title: &[u8],
+    side: &[u8],
+    kind: &str,
+    dots: Option<(usize, usize)>,
+    progress: Option<(u32, u32)>,
+    service: &mut dyn FnMut(),
+) {
     let mut x = 2;
     if !kind.is_empty() {
         symbol(f, 2, 0, kind, 1);
@@ -291,7 +320,9 @@ pub(super) fn heading(
         end = end.saturating_sub(measure(side, true));
         ink(f, end, 0, side, true, 1);
     }
+    service();
     let after = compact(f, x, 0, title, end.saturating_sub(x + 12), true);
+    service();
     if end > after + 10 {
         let left = after + 3;
         let w = end - after - 7;
@@ -316,17 +347,31 @@ pub(super) fn card(
     icon: &str,
     progress: Option<(u32, u32)>,
 ) {
-    heading(f, area, b"", "", Some(dots), progress);
+    serviced_card(f, area, dots, (title, sub), icon, progress, &mut || {})
+}
+pub(super) fn serviced_card(
+    f: &mut Framebuffer,
+    area: &[u8],
+    dots: (usize, usize),
+    (title, sub): (&[u8], &[u8]),
+    icon: &str,
+    progress: Option<(u32, u32)>,
+    service: &mut dyn FnMut(),
+) {
+    serviced_heading(f, area, b"", "", Some(dots), progress, service);
+    service();
     if icon == "disc" {
         symbol(f, 1, 10, "discLarge", 1)
     } else {
         symbol(f, 3, 12, icon, 2)
     }
+    service();
     if measure(title, true) * 2 <= 94 {
         ink(f, 24, 9, title, true, 2);
     } else {
         ink(f, 24, 11, title, false, 1);
     }
+    service();
     caption(f, 24, 24, sub, 91);
     symbol(f, 121, 16, "open", 1);
 }

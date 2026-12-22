@@ -272,6 +272,7 @@ pub(super) struct Browser {
     pub root_index: usize,
     pub card: Directory,
     reopen: bool,
+    pub interrupted: bool,
     queue: Option<Queue>,
     pub now_playing: bool,
     pub scroll_ms: u32,
@@ -294,6 +295,7 @@ impl Default for Browser {
             root_index: 0,
             card: Directory::Missing,
             reopen: false,
+            interrupted: false,
             queue: None,
             now_playing: false,
             scroll_ms: 0,
@@ -341,7 +343,11 @@ impl Ui {
         let Some(browser) = &mut self.music.standalone else {
             return;
         };
+        if matches!(directory, Directory::Loaded { .. }) {
+            browser.interrupted = false;
+        }
         if !matches!(directory, Directory::Loaded { .. }) {
+            browser.interrupted |= browser.queue.is_some();
             browser.reopen |= !browser.root;
             if let Some(queue) = browser.queue.take() {
                 if browser.now_playing {
@@ -644,8 +650,18 @@ impl Browser {
     }
     fn follow_cursor(&mut self, index: usize, len: usize) {
         // Retain cached neighbors across a storage window boundary.
-        let max = len.saturating_sub(3) as i32;
-        self.top = (index as i32 - 1).clamp(self.top.min(0), self.top.max(max));
+        let last_top = len as i32 - 3;
+        let lower = self.top.min(0);
+        let upper = if self.top < 0 {
+            last_top.max(lower)
+        } else {
+            self.top.max(last_top)
+        };
+        self.top = if self.top > last_top && self.top > 0 {
+            self.top.min(index as i32)
+        } else {
+            (index as i32 - 1).clamp(lower, upper)
+        };
     }
 
     pub(super) fn list_open(&self) -> bool {
