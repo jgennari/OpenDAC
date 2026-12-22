@@ -1291,3 +1291,88 @@ fn remount_reopens_folder_source_without_reusing_a_reordered_track_slot() {
     assert_eq!(player.input(&mut ui, Event::Select), Service::Flush);
     assert_eq!(player.request, Some(MusicCommand::Start(0)));
 }
+
+#[cfg(feature = "player")]
+#[test]
+fn production_catalog_reads_late_flac_tags_cooperatively() {
+    use opendac_board::library::Folders;
+
+    fn block(file: &mut Vec<u8>, kind: u8, payload: &[u8]) {
+        file.push(kind);
+        file.extend_from_slice(&(payload.len() as u32).to_be_bytes()[1..]);
+        file.extend_from_slice(payload);
+    }
+
+    let mut file = include_bytes!("fixtures/cd_audio.flac")[..42].to_vec();
+    file[4] = 0;
+    block(&mut file, 3, &[0; 463]);
+    block(&mut file, 6, &[0; 1533]);
+    assert_eq!(file.len(), 2046);
+    let fields: &[&[u8]] = &[
+        &[b'X'; 487],
+        "title=Élan".as_bytes(),
+        b"ARTIST=Solo",
+        b"ALBUMARTIST=Ensemble",
+        b"ALBUM=Late Album",
+        b"TRACKNUMBER=2/3",
+        b"DISCNUMBER=1/1",
+    ];
+    let mut comments = 0u32.to_le_bytes().to_vec();
+    comments.extend_from_slice(&(fields.len() as u32).to_le_bytes());
+    for field in fields {
+        comments.extend_from_slice(&(field.len() as u32).to_le_bytes());
+        comments.extend_from_slice(field);
+    }
+    block(&mut file, 4, &comments);
+    block(&mut file, 0x81, &[0; 512]);
+    file.push(0xff);
+
+    let (reads, removed) = (Cell::new(0), Cell::new(false));
+    let mut disk = Disk::new(&reads, &removed);
+    disk.dir_entry(2, 0, b"LATE    FLA", FIRST_WAVE, file.len() as u32);
+    let sectors = file.len().div_ceil(512);
+    for (i, bytes) in file.chunks(512).enumerate() {
+        let cluster = file_cluster(FIRST_WAVE, i);
+        disk.link(
+            cluster,
+            if i + 1 == sectors {
+                0x0fff_ffff
+            } else {
+                file_cluster(FIRST_WAVE, i + 1)
+            },
+        );
+        disk.sector(data(cluster))[..bytes.len()].copy_from_slice(bytes);
+    }
+    // Picture payload between the split picture and comment headers.
+    disk.fault = Some(data(file_cluster(FIRST_WAVE, 2)));
+    let mut volume = Fat32::mount(&mut disk).unwrap();
+    let mut player = Folders::EMPTY;
+    let mut ui = Ui::standalone();
+    player.reset(
+        &mut ui,
+        Directory::Loaded {
+            folders: 0,
+            tracks: 0,
+        },
+    );
+    let mut stage = [0; 512];
+    for _ in 0..100 {
+        stage.fill(0x55);
+        let before = reads.get();
+        player.poll(&mut volume, &mut ui, &mut stage).unwrap();
+        assert!(reads.get() - before <= 1);
+        if player.progress().complete {
+            break;
+        }
+    }
+    assert!(player.progress().complete);
+    assert_eq!(player.progress().tracks, 1);
+    assert_eq!(player.progress().skipped, 0);
+    player.input(&mut ui, Event::Rotate(2));
+    player.input(&mut ui, Event::Select);
+    assert_eq!(player.title(&ui), "Ensemble");
+    player.input(&mut ui, Event::Select);
+    assert_eq!(player.title(&ui), "Late Album");
+    player.input(&mut ui, Event::Select);
+    assert_eq!(player.title(&ui), "Élan");
+}

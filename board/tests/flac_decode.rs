@@ -1,4 +1,15 @@
-use opendac_board::flac::{BLOCK, Decoder, Invalid, StreamInfo, Workspace, index_prefix};
+use opendac_board::flac::{BLOCK, Decoder, IndexScan, Invalid, StreamInfo, Workspace};
+fn catalog_accepts(data: &[u8], size: u32) -> bool {
+    let mut scan = IndexScan::EMPTY;
+    while let Some(offset) = scan.next_sector() {
+        let offset = offset as usize;
+        let Some(sector) = data.get(offset..data.len().min(offset + 512)) else {
+            return false;
+        };
+        scan.read_sector(sector, size);
+    }
+    scan.tags().is_some()
+}
 
 const REFERENCE: &[u8] = include_bytes!("fixtures/stereo-44k1-24.flac");
 
@@ -97,7 +108,7 @@ fn corrupt_and_truncated_streams_fail() {
     for len in [0, 4, 41, 42, REFERENCE.len() - 1] {
         let short = &REFERENCE[..len];
         assert!(decode(short).is_err());
-        assert!(index_prefix(short, len as u32).is_none() || len > 42);
+        assert!(!catalog_accepts(short, len as u32) || len > 42);
     }
     let mut corrupt = REFERENCE.to_vec();
     *corrupt.last_mut().unwrap() ^= 1;
@@ -471,7 +482,7 @@ fn hires_card_samples() {
     for rate in [88200, 96000] {
         let path = format!("{}/../target/hires/{rate}.flac", env!("CARGO_MANIFEST_DIR"));
         let data = std::fs::read(path).unwrap();
-        assert!(index_prefix(&data[..512], data.len() as u32).is_some());
+        assert!(catalog_accepts(&data, data.len() as u32));
         let info = StreamInfo::parse(&data).unwrap();
         assert_eq!(info.rate, rate);
         let pcm = decode_fragmented(&data, 512, 256).unwrap();
@@ -526,7 +537,7 @@ fn high_rate_filter_preserves_timing_and_rejects_aliases() {
             .collect();
         let wide: Vec<_> = samples.iter().map(|frame| frame.map(|s| s << 8)).collect();
         let data = high_rate(rate, 24, &wide, BLOCK);
-        assert!(index_prefix(&data[..512], data.len() as u32).is_some());
+        assert!(catalog_accepts(&data, data.len() as u32));
         let pcm = decode_fragmented(&data, 512, 256).unwrap();
         assert_eq!(pcm.len(), (samples.len() * 48000).div_ceil(rate as usize));
         let short = high_rate(rate, 16, &samples, 97);
@@ -560,7 +571,7 @@ fn high_rate_short_frames_preserve_dc_and_reject_mismatched_headers() {
         assert_eq!(decode(&data), Err(Invalid));
     }
     let data = high_rate(192000, 24, &[[0; 2]; 16], 16);
-    assert!(index_prefix(&data, data.len() as u32).is_none());
+    assert!(!catalog_accepts(&data, data.len() as u32));
 }
 
 #[test]
@@ -707,4 +718,59 @@ fn native_hires_card_samples_match_libflac() {
         assert_eq!(offset, expected_frames);
         eprintln!("{rate} Hz: {offset} native frames matched libFLAC");
     }
+}
+
+#[test]
+#[ignore = "requires OPEN_DAC_LATE_FLAC to name the read-only Hozier sample"]
+fn late_comments_on_the_source_share() {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let path = std::env::var_os("OPEN_DAC_LATE_FLAC").unwrap();
+    let mut file = std::fs::File::open(path).unwrap();
+    let size = u32::try_from(file.metadata().unwrap().len()).unwrap();
+    let mut scan = IndexScan::EMPTY;
+    let mut stage = [0; 512];
+    let mut offsets = Vec::new();
+    while let Some(offset) = scan.next_sector() {
+        offsets.push(offset);
+        file.seek(SeekFrom::Start(u64::from(offset))).unwrap();
+        let n = (size - offset).min(512) as usize;
+        file.read_exact(&mut stage[..n]).unwrap();
+        scan.read_sector(&stage[..n], size);
+    }
+    let tags = scan.tags().unwrap();
+    assert_eq!(offsets, [0, 512]);
+    assert_eq!(
+        (tags.title, tags.artist, tags.album),
+        ("Too Sweet", "Hozier", "Unheard")
+    );
+    assert_eq!(
+        (tags.album_artist, tags.disc, tags.track),
+        ("Hozier", Some(1), Some(1))
+    );
+}
+
+#[test]
+fn catalog_rejects_bad_block_lengths_and_bounds_metadata_seeks() {
+    let mut data = include_bytes!("fixtures/cd_audio.flac")[..42].to_vec();
+    data[4] = 0;
+    data.extend_from_slice(&[6, 0x20, 0, 0]);
+    let mut scan = IndexScan::EMPTY;
+    scan.read_sector(&data, 0x20_0000);
+    assert_eq!(scan.next_sector(), None);
+    assert!(scan.tags().is_none());
+
+    scan.reset();
+    scan.read_sector(&data, 0x30_0000);
+    assert_eq!(scan.next_sector(), None);
+    assert_eq!(scan.tags(), Some(Default::default()));
+
+    scan.reset();
+    data[42..].copy_from_slice(&[0x84, 0, 0, 4]);
+    // A malformed Vorbis vendor length is local to comments.
+    data.extend_from_slice(&u32::MAX.to_le_bytes());
+    data.push(0xff);
+    scan.read_sector(&data, data.len() as u32);
+    assert_eq!(scan.next_sector(), None);
+    assert_eq!(scan.tags(), Some(Default::default()));
 }

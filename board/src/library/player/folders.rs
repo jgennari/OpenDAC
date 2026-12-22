@@ -1118,6 +1118,10 @@ pub struct CatalogScan {
     folders: [AliasStem; if PAGED { MAX_DEPTH + 1 } else { 0 }],
     pending: Option<Entry>,
     file: Option<FileCursor>,
+    #[cfg(feature = "player")]
+    flac: crate::flac::IndexScan,
+    #[cfg(feature = "player")]
+    scanning_flac: bool,
     progress: IndexProgress,
 }
 
@@ -1134,6 +1138,10 @@ impl CatalogScan {
         folders: [[0; 8]; if PAGED { MAX_DEPTH + 1 } else { 0 }],
         pending: None,
         file: None,
+        #[cfg(feature = "player")]
+        flac: crate::flac::IndexScan::EMPTY,
+        #[cfg(feature = "player")]
+        scanning_flac: false,
         progress: IndexProgress {
             tracks: 0,
             folders: 0,
@@ -1173,12 +1181,31 @@ impl CatalogScan {
             return Ok(false);
         }
         if let Some(file) = self.file.as_mut() {
-            let n = match volume.poll_file(file, 0, stage) {
+            #[cfg(feature = "player")]
+            let offset = if self.scanning_flac {
+                let Some(offset) = self.flac.next_sector() else {
+                    return Ok(self.parse(index, &[], service));
+                };
+                u64::from(offset)
+            } else {
+                0
+            };
+            #[cfg(not(feature = "player"))]
+            let offset = 0;
+            let n = match volume.poll_file(file, offset, stage) {
                 Ok(FileStep::Pending) => return Ok(false),
                 Ok(FileStep::Read(n)) => n,
                 Err(e @ fat::Error::Device(_)) => return Err(e),
                 Err(_) => 0,
             };
+            #[cfg(feature = "player")]
+            if self.scanning_flac && n != 0 {
+                service();
+                self.flac.read_sector(&stage[..n], file.byte_len() as u32);
+                if self.flac.next_sector().is_some() {
+                    return Ok(false);
+                }
+            }
             return Ok(self.parse(index, &stage[..n], service));
         }
         if work.owner != DirectoryOwner::Catalog {
@@ -1244,6 +1271,13 @@ impl CatalogScan {
         } else if let Ok(file) = volume.file_cursor(entry) {
             self.pending = Some(entry);
             self.file = Some(file);
+            #[cfg(feature = "player")]
+            {
+                self.scanning_flac = flac_entry(entry);
+                if self.scanning_flac {
+                    self.flac.reset();
+                }
+            }
         } else {
             self.progress.skipped += 1;
         }
@@ -1259,9 +1293,9 @@ impl CatalogScan {
         let mut inserted = false;
         let tags = match entry {
             #[cfg(feature = "player")]
-            entry if mp3_entry(*entry) => crate::mp3::index_prefix(stage, entry.size),
+            _ if self.scanning_flac => self.flac.tags(),
             #[cfg(feature = "player")]
-            entry if flac_entry(*entry) => crate::flac::index_prefix(stage, entry.size),
+            entry if mp3_entry(*entry) => crate::mp3::index_prefix(stage, entry.size),
             _ => Tags::checked_wave_prefix(stage, entry.size),
         };
         if let Some(tags) = tags {
@@ -1285,8 +1319,8 @@ impl CatalogScan {
             inserted = index.insert_serviced(entry.file_key(), tags, title, names, service);
             self.progress.tracks += usize::from(inserted);
             if !inserted {
-                // Keep the first file of the next window. The shared sector
-                // may be overwritten by playback before the next request.
+                // Keep the first file of the next window. FLAC retains its
+                // tags, while prefix formats can reread the shared sector.
                 self.progress.full = true;
                 return false;
             }

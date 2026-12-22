@@ -1,5 +1,6 @@
 //! Bounded stereo FLAC decoder with native I²S and 48 kHz PCM16 output.
-use opendac::metadata::Tags;
+mod index;
+pub use index::IndexScan;
 
 pub const BLOCK: usize = 4608;
 const MAX_LPC_ORDER: usize = 32;
@@ -131,86 +132,6 @@ impl StreamInfo {
 
 fn metadata_len(header: &[u8]) -> usize {
     u32::from_be_bytes([0, header[1], header[2], header[3]]) as usize
-}
-
-/// Like the WAV catalog, accept complete tags in the initial sector and fall
-/// back to the filename for missing fields.
-pub fn index_prefix(prefix: &[u8], size: u32) -> Option<Tags<'_>> {
-    StreamInfo::parse(prefix)?;
-    if size <= 42 {
-        return None;
-    }
-    let mut offset = 4;
-    let mut tags = Tags::default();
-    loop {
-        let Some(header) = prefix.get(offset..offset + 4) else {
-            return Some(tags);
-        };
-        let kind = header[0] & 127;
-        let end = offset + 4 + metadata_len(header);
-        if end >= size as usize || kind == 127 {
-            return None;
-        }
-        if kind == 4 {
-            tags = comments(&prefix[offset + 4..prefix.len().min(end)]);
-        }
-        if header[0] & 128 != 0 || end > prefix.len() {
-            return Some(tags);
-        }
-        offset = end;
-    }
-}
-
-fn comments(mut data: &[u8]) -> Tags<'_> {
-    fn word(data: &mut &[u8]) -> Option<usize> {
-        let (bytes, rest) = data.split_first_chunk::<4>()?;
-        *data = rest;
-        Some(u32::from_le_bytes(*bytes) as usize)
-    }
-    let mut tags = Tags::default();
-    let Some(vendor) = word(&mut data).and_then(|n| data.get(n..)) else {
-        return tags;
-    };
-    data = vendor;
-    let Some(count) = word(&mut data) else {
-        return tags;
-    };
-    for _ in 0..count {
-        let Some((field, rest)) = word(&mut data).and_then(|n| data.split_at_checked(n)) else {
-            break;
-        };
-        data = rest;
-        let Some((key, value)) = core::str::from_utf8(field)
-            .ok()
-            .and_then(|s| s.split_once('='))
-        else {
-            continue;
-        };
-        let Some(value) = opendac::metadata::clean_text_tag(value) else {
-            continue;
-        };
-        for (name, dest) in [
-            ("TITLE", &mut tags.title),
-            ("ARTIST", &mut tags.artist),
-            ("ALBUM", &mut tags.album),
-            ("ALBUMARTIST", &mut tags.album_artist),
-        ] {
-            if dest.is_empty() && key.eq_ignore_ascii_case(name) {
-                *dest = value;
-                break;
-            }
-        }
-        for (name, dest) in [
-            ("TRACKNUMBER", &mut tags.track),
-            ("DISCNUMBER", &mut tags.disc),
-        ] {
-            if dest.is_none() && key.eq_ignore_ascii_case(name) {
-                *dest = opendac::metadata::track_number(value).filter(|&n| n > 0);
-                break;
-            }
-        }
-    }
-    tags
 }
 
 pub struct Decoder<const NATIVE: bool = false> {
