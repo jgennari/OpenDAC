@@ -4,6 +4,13 @@
 
 ## v0.3.4
 
+### Playback
+
+- The player now reads ahead in an 8 KiB circular buffer and holds more decoded audio at full 24-bit precision.
+- On the private Echo Nano build, 88.2 and 96 kHz playback gives slow SD reads extra time and waits for buffered audio before raising volume. Mute and volume reductions remain immediate.
+- Live Signal Tools spend less time servicing audio during volume changes. Interrupted codec transfers now finish the current byte before emergency mute.
+- Back finishes refreshing the library screen after playback stops.
+
 ### Library clarity
 
 - In **Files**, **Albums** and **Artists**, tracks with the same title in the current catalog window now show a short filename or folder before the title. A number distinguishes matching hints. Sorting and playback order stay the same.

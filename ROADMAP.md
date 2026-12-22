@@ -4,9 +4,10 @@
 
 ## Unreleased
 
-- [x] Bound live Tools volume polling and finish interrupted codec transfers. [Unloaded Nano sweep](docs/verification/live-tools.md#unloaded-hardware-retest) completed with five volume changes and no underflows.
+## v0.3.4 — Library clarity and SD playback
 
-## v0.3.4 — Library clarity
+- [x] Adapt high-rate SD read-ahead and pace gain updates. [Three 96 kHz tracks finished on hardware](docs/verification/high-rate-sd.md#digital-hardware-results).
+- [x] Bound live Tools volume polling and finish interrupted codec transfers. [Unloaded Nano sweep](docs/verification/live-tools.md#unloaded-hardware-retest) completed with five volume changes and no underflows.
 
 - [x] Distinguish [duplicate track titles](docs/development/music.md#duplicate-titles) within each loaded catalog window. [Virtual Nano OLED and host checks](docs/development/music.md#duplicate-title-verification)
 - [x] Draw ampersands in OLED music labels and skip unsupported characters when drawing, scrolling and truncating titles. [Build and test](README.md#build-and-test)
