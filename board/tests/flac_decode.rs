@@ -199,7 +199,18 @@ fn stereo_frame_with_mode(
     data[8..12].copy_from_slice(&[2, 0, 2, 0]);
     let config = (48_000u64 << 44) | (1 << 41) | ((depth as u64 - 1) << 36) | 512;
     data[18..26].copy_from_slice(&config.to_be_bytes());
-    let mut frame = vec![0xff, 0xf8, 0x9a, mode << 4, 0];
+    append_stereo_frame(&mut data, 0, 10, mode, subframes);
+    data
+}
+
+fn append_stereo_frame(
+    data: &mut Vec<u8>,
+    number: u8,
+    rate_code: u8,
+    mode: u8,
+    subframes: impl FnOnce(&mut dyn FnMut(u32, usize)),
+) {
+    let mut frame = vec![0xff, 0xf8, 0x90 | rate_code, mode << 4, number];
     frame.push(crc(&frame, 7, 128) as u8);
     let mut bit = frame.len() * 8;
     let mut put = |value: u32, count: usize| {
@@ -214,7 +225,6 @@ fn stereo_frame_with_mode(
     subframes(&mut put);
     frame.extend(crc(&frame, 0x8005, 0x8000).to_be_bytes());
     data.extend(frame);
-    data
 }
 
 #[test]
@@ -250,13 +260,13 @@ fn short_rice_runs_yield_and_resume_at_partition_and_channel_boundaries() {
 
 #[test]
 fn high_lpc_orders_preserve_pcm_and_reject_out_of_range_samples() {
-    for order in 9..=12 {
+    for order in 9..=32 {
         for (depth, scale) in [(16, 1), (24, 128)] {
             for overflow in [false, true] {
                 let mut expected = vec![[0; 2]; 512];
                 let data = stereo_frame(depth, |put| {
-                    let mut coeff = vec![5 * scale; order];
-                    coeff[0] = (64 - 5 * (order as i64 - 1)) * scale;
+                    let mut coeff = vec![scale; order];
+                    coeff[0] = (65 - order as i64) * scale;
                     let shift = 6 + if depth == 24 { 7 } else { 0 };
                     let limit = 1i64 << (depth - 1);
                     for channel in 0..2 {
@@ -268,10 +278,10 @@ fn high_lpc_orders_preserve_pcm_and_reject_out_of_range_samples() {
                             samples.push(sample);
                             put(sample as u32, depth);
                         }
-                        put(12, 4); // 13-bit coefficient precision.
+                        put(14, 4); // 15-bit coefficient precision.
                         put(shift, 5);
                         for &tap in &coeff {
-                            put(tap as u32, 13);
+                            put(tap as u32, 15);
                         }
                         put(1, 6); // Rice method zero, partition order one.
                         for i in order..512 {
@@ -280,7 +290,7 @@ fn high_lpc_orders_preserve_pcm_and_reject_out_of_range_samples() {
                                 put(k as u32, 4);
                             }
                             let residual = if i == 400 && overflow {
-                                sign * 300
+                                sign * 1024
                             } else {
                                 (i % 11) as i64 - 4
                             };
@@ -307,7 +317,11 @@ fn high_lpc_orders_preserve_pcm_and_reject_out_of_range_samples() {
                     if overflow {
                         assert_eq!(actual, Err(Invalid), "order {order}, depth {depth}");
                     } else {
-                        assert_eq!(actual.unwrap(), expected, "order {order}, depth {depth}");
+                        assert_eq!(
+                            actual.as_ref(),
+                            Ok(&expected),
+                            "order {order}, depth {depth}"
+                        );
                     }
                 }
             }
@@ -316,21 +330,134 @@ fn high_lpc_orders_preserve_pcm_and_reject_out_of_range_samples() {
 }
 
 #[test]
+fn maximum_lpc_prelude_matches_native_and_resampled_reference_to_eof() {
+    let source: Vec<_> = (0..1024)
+        .map(|i| [8_380_000 + 277 * (i % 13), -8_380_000 + 113 * (i % 17)])
+        .collect();
+    let verbatim = high_rate(44_100, 24, &source, 512);
+    let mut data = verbatim[..42].to_vec();
+    for (number, chunk) in source.chunks_exact(512).enumerate() {
+        append_stereo_frame(&mut data, number as u8, 9, 8, |put| {
+            // Left-side stereo. The side channel needs the full 25 bits.
+            // The shorter left predictor also checks that zero padding
+            // does not retain the previous frame's side coefficients.
+            for (channel, order) in [(0, if number == 0 { 31 } else { 3 }), (1, 32)] {
+                let sample = |i: usize| chunk[i][0] - if channel == 1 { chunk[i][1] } else { 0 };
+                put(2 * (31 + order) as u32, 8);
+                for i in 0..order {
+                    put(sample(i) as u32, 24 + channel);
+                }
+                put(14, 4); // Maximum coefficient precision.
+                put(13, 5);
+                for tap in 1..=order {
+                    let coeff = if order == 3 {
+                        8192 * u32::from(tap == order)
+                    } else {
+                        4096 * u32::from(tap == 4 || tap == order)
+                    };
+                    put(coeff, 15);
+                }
+                let residual = |i| {
+                    let oldest = sample(i - order);
+                    let prediction = if order == 3 {
+                        oldest
+                    } else {
+                        (oldest + sample(i - 4)) >> 1
+                    };
+                    sample(i) - prediction
+                };
+                put(0b01_0001, 6); // Rice2, two partitions.
+                put(31, 5); // Escape.
+                put(31, 5); // Maximum raw width.
+                for i in order..256 {
+                    put(residual(i) as u32, 31);
+                }
+                put(14, 5);
+                for i in 256..512 {
+                    let residual = residual(i);
+                    let folded = ((residual << 1) ^ (residual >> 31)) as u32;
+                    assert!(folded < 1 << 14);
+                    put((1 << 14) | folded, 15);
+                }
+            }
+        });
+    }
+
+    let resampled = decode(&verbatim).unwrap();
+    let info = StreamInfo::parse(&data).unwrap();
+    for fragment in [1, 80, 164, 165, 166, 512] {
+        assert_eq!(decode_fragmented(&data, fragment, 19).unwrap(), resampled);
+        let mut pos = 0;
+        decode_into(
+            &data,
+            fragment,
+            Decoder::new_native(info),
+            |decoder, work| {
+                let mut slots = [[0; 2]; 19];
+                let n = decoder.output_i2s32(work, &mut slots);
+                for (actual, expected) in slots[..n].iter().zip(&source[pos..pos + n]) {
+                    assert_eq!(*actual, expected.map(|sample| sample << 8));
+                }
+                pos += n;
+            },
+        )
+        .unwrap();
+        assert_eq!(pos, source.len());
+    }
+
+    // Truncate in the first subframe's warm-up data, coefficients, and
+    // residuals, then at the stream footer after one complete frame.
+    for len in [49, 140, 180, 250, data.len() - 1] {
+        assert_eq!(decode_fragmented(&data[..len], 1, 19), Err(Invalid));
+    }
+}
+
+#[test]
+fn high_lpc_rejects_malformed_preludes() {
+    for (precision, shift, residual_header) in [
+        (15, 0, 0),        // Reserved coefficient precision.
+        (0, 31, 0),        // Negative prediction shift.
+        (0, 0, 0b10_0000), // Reserved Rice method.
+        (0, 0, 0b00_0100), // Partition length equal to predictor order.
+        (0, 0, 0b00_0101), // Partition length smaller than predictor order.
+    ] {
+        let data = stereo_frame(24, |put| {
+            put(126, 8);
+            for _ in 0..32 {
+                put(0, 24);
+            }
+            put(precision, 4);
+            put(shift, 5);
+            for _ in 0..32 {
+                put(0, 1);
+            }
+            put(residual_header, 6);
+        });
+        let info = StreamInfo::parse(&data).unwrap();
+        assert_eq!(decode_fragmented(&data, 1, 19), Err(Invalid));
+        let result = decode_into(&data, 1, Decoder::new_native(info), |decoder, work| {
+            assert_eq!(decoder.output_i2s32(work, &mut [[0; 2]; 19]), 0);
+        });
+        assert_eq!(result, Err(Invalid));
+    }
+}
+
+#[test]
 fn wide_lpc_prediction_cannot_wrap_into_sample_range() {
     let data = stereo_frame(24, |put| {
         for _ in 0..2 {
-            put(86, 8); // LPC order 12.
-            for _ in 0..12 {
+            put(126, 8); // LPC order 32.
+            for _ in 0..32 {
                 put(1 << 22, 24);
             }
             put(11, 4); // 12-bit coefficient precision.
             put(0, 5); // No scaling: the first prediction is 2^32.
             put(1024, 12);
-            for _ in 1..12 {
+            for _ in 1..32 {
                 put(0, 12);
             }
             put(0, 10); // Rice method, partition order and parameter zero.
-            for _ in 12..512 {
+            for _ in 32..512 {
                 put(1, 1);
             }
         }

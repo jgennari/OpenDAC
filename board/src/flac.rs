@@ -2,9 +2,11 @@
 use opendac::metadata::Tags;
 
 pub const BLOCK: usize = 4608;
-// A complete channel prelude with 12 warmup samples and 12 LPC coefficients
-// fits in 80 bytes. Residual decoding checks lookahead between samples.
+const MAX_LPC_ORDER: usize = 32;
 const LOOKAHEAD: usize = 80;
+// Subframe header, 25-bit side samples, 15-bit coefficients, precision and
+// shift, and the first residual partition's method, order and escape width.
+const CHANNEL_LOOKAHEAD: usize = (8usize + MAX_LPC_ORDER * (25 + 15) + 9 + 6 + 10).div_ceil(8);
 // Keep the 37 KiB arena fixed. Retain 31 samples before each channel
 // for FIR windows crossing a frame, plus room to extend the last frame.
 const HALF: usize = 16;
@@ -48,7 +50,7 @@ enum State {
 
 #[derive(Default)]
 struct Predictor {
-    coeff: [i32; 12],
+    coeff: [i32; MAX_LPC_ORDER],
     order: usize,
     per: usize,
     end: usize,
@@ -325,8 +327,16 @@ impl<const NATIVE: bool> Decoder<NATIVE> {
         if !self.needs_frame() {
             return Ok(());
         }
-        if !matches!(self.core.state, State::Convert | State::Constant)
-            && self.core.input.fill(&mut work.input, size, &mut read)?
+        let lookahead = match self.core.state {
+            State::Channel => CHANNEL_LOOKAHEAD,
+            State::Convert | State::Constant => 0,
+            _ => LOOKAHEAD,
+        };
+        if lookahead != 0
+            && self
+                .core
+                .input
+                .fill(&mut work.input, size, lookahead, &mut read)?
         {
             return Ok(());
         }
@@ -537,7 +547,7 @@ impl DecoderCore {
             }
             1 => State::Verbatim,
             _ => {
-                self.predictor = Predictor::start(&mut input, pcm, kind, self.depth)?;
+                self.predictor.start(&mut input, pcm, kind, self.depth)?;
                 self.i = self.predictor.order;
                 State::Predict
             }
@@ -839,12 +849,13 @@ impl Input {
         &mut self,
         buf: &mut [u8; INPUT_BYTES],
         size: u32,
+        lookahead: usize,
         read: &mut impl FnMut(u32, &mut [u8]) -> Result<usize>,
     ) -> Result<bool> {
         let buffered = self.len - self.at;
         let next = self.offset.checked_add(self.len as u32).ok_or(Invalid)?;
         self.eof = next == size;
-        if buffered >= LOOKAHEAD || self.eof {
+        if buffered >= lookahead || self.eof {
             return Ok(false);
         }
         buf.copy_within(self.at..self.len, 0);
@@ -1036,7 +1047,9 @@ impl Predictor {
         stop_at: usize,
         depth: u32,
     ) -> Result<usize> {
-        let history_len = if self.order > 8 {
+        let history_len = if self.order > 12 {
+            self.order
+        } else if self.order > 8 {
             12
         } else if self.order > 4 {
             8
@@ -1108,7 +1121,8 @@ impl Predictor {
         match history_len {
             4 => self.reconstruct::<4>(run, depth)?,
             8 => self.reconstruct::<8>(run, depth)?,
-            _ => self.reconstruct::<12>(run, depth)?,
+            12 => self.reconstruct::<12>(run, depth)?,
+            _ => self.reconstruct::<0>(run, depth)?,
         }
         Ok(i)
     }
@@ -1116,9 +1130,12 @@ impl Predictor {
     #[inline(never)]
     fn reconstruct<const N: usize>(&self, mut run: &mut [i32], depth: u32) -> Result<()> {
         let limit = 1i32 << (depth - 1);
-        let coeff = &self.coeff[..N];
-        while run.len() > N {
-            let (history, rest) = run.split_at_mut(N);
+        // Common orders use fixed windows padded by zero coefficients. High
+        // orders share one loop with a window matching the encoded order.
+        let n = if N == 0 { self.order } else { N };
+        let coeff = &self.coeff[..n];
+        while run.len() > n {
+            let (history, rest) = run.split_at_mut(n);
             let residual = rest[0];
             let taps = history.iter().rev().zip(coeff);
             let sample = if self.wide {
@@ -1137,13 +1154,18 @@ impl Predictor {
         Ok(())
     }
 
-    fn start(input: &mut Bits<'_>, pcm: &mut [i32], kind: u32, depth: u32) -> Result<Self> {
+    fn start(
+        &mut self,
+        input: &mut Bits<'_>,
+        pcm: &mut [i32],
+        kind: u32,
+        depth: u32,
+    ) -> Result<()> {
         let order = match kind {
             8..=12 => kind - 8,
-            32..=43 => kind - 31,
+            32..=63 => kind - 31,
             _ => return Err(Invalid),
         } as usize;
-        let mut coeff = [0; 12];
         for sample in pcm.get_mut(..order).ok_or(Invalid)? {
             *sample = input.signed(depth)?;
         }
@@ -1153,7 +1175,7 @@ impl Predictor {
             if precision == 16 || shift < 0 {
                 return Err(Invalid);
             }
-            for c in &mut coeff[..order] {
+            for c in &mut self.coeff[..order] {
                 *c = input.signed(precision)?;
             }
             shift as u32
@@ -1165,31 +1187,35 @@ impl Predictor {
                 [3, -3, 1, 0],
                 [4, -6, 4, -1],
             ];
-            coeff[..4].copy_from_slice(&FIXED[order]);
+            self.coeff[..4].copy_from_slice(&FIXED[order]);
             0
         };
+        if order < 12 {
+            self.coeff[order..12].fill(0);
+        }
         let method = input.get(2)?;
         if method > 1 {
             return Err(Invalid);
         }
         let partitions = 1 << input.get(4)?;
         let per = pcm.len() / partitions;
-        if !pcm.len().is_multiple_of(partitions) || per < order || per == 0 {
+        if !pcm.len().is_multiple_of(partitions) || per <= order {
             return Err(Invalid);
         }
-        let wide = coeff[..order].iter().map(|c| c.unsigned_abs()).sum::<u32>()
+        // The absolute coefficient sum bounds every partial i32 sum. At
+        // most 32 signed 15-bit taps on signed 25-bit samples fit in i64.
+        self.wide = self.coeff[..order]
+            .iter()
+            .map(|c| c.unsigned_abs())
+            .sum::<u32>()
             > (i32::MAX as u32 >> (depth - 1));
-        let mut predictor = Self {
-            coeff,
-            order,
-            per,
-            shift,
-            rice_bits: method + 4,
-            wide,
-            ..Self::default()
-        };
-        predictor.partition(input)?;
-        Ok(predictor)
+        self.order = order;
+        self.per = per;
+        self.shift = shift;
+        self.rice_bits = method + 4;
+        self.end = 0;
+        self.zeros = 0;
+        self.partition(input)
     }
 
     fn partition(&mut self, input: &mut Bits<'_>) -> Result<()> {
