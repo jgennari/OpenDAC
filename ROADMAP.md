@@ -11,7 +11,8 @@
 - [x] Skip unchanged [OLED pages](docs/panel-bus.md) and preview [left and right PCM peaks](docs/development/052-meters.md) at up to 8 Hz.
 - [x] Match the [five reference screens and related states](docs/development/052-review.md#visual-fixes) and compare paired frames before accepting visual changes.
 - [x] Decode [FLAC through LPC order 32](docs/development/052-lpc.md) and replay Shrike from stopped and during track changes in the simulator.
-- [ ] Confirm the [single-step selection change](docs/panel-bus.md) on the physical panel and replay Shrike on the Nano.
+- [x] Verify [Shrike playback and three reference frames](docs/development/052-review.md#nano-digital-check) over USB on HW 1.0.0.
+- [ ] Confirm the [single-step selection change](docs/panel-bus.md) by watching the physical OLED.
 - [ ] Before shipping, compare volume feel, list refresh and channel visibility on a Nano. Check detent capture, playback continuity and power cost with meters active.
 
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0

@@ -23,7 +23,7 @@ The [interface study](https://opendac-nano-study-jg-821.joeygennari.chatgpt.site
 
 ## FLAC compatibility
 
-The original 44.1 kHz, stereo 24-bit Shrike passed reference FLAC verification. On the Nano, direct selection, switching tracks and rocker navigation all failed with fault 21 at 10,560 credited frames. The linked simulator reproduced it using the source share copy. The [decoder](../../board/src/flac.rs) completed 16,384 frames before the fifth FLAC frame requested linear predictors of orders 30 and 29. The current limit is 12. Buffering explains why credited playback and decoded frame counts differ.
+The original 44.1 kHz, stereo 24-bit Shrike passed reference FLAC verification. On the Nano, direct selection, switching tracks and rocker navigation all failed with fault 21 at 10,560 credited frames. The linked simulator reproduced it using the source share copy. The [decoder](../../board/src/flac.rs) completed 16,384 frames before the fifth FLAC frame requested linear predictors of orders 30 and 29. The previous decoder limited predictors to order 12. Buffering explains why credited playback and decoded frame counts differ.
 
 - Support legal predictor orders through 32. Review coefficient storage, warm-up samples, input lookahead, arithmetic bounds, stack usage and decode time. Retain malformed input checks.
 - Add synthetic high-order stereo fixtures, including order 32 and truncated input. Keep the recording private. Compare decoded PCM with a reference through EOF. A lossless order-8 re-encode already matched all 13,180,608 frames in the host decoder.
@@ -36,3 +36,9 @@ Run `cargo test -p opendac --lib display::parity`. Each [reference](../../src/ui
 ### Local implementation
 
 The [cards and notices](052-cards.md) and listening renderer use the study fonts and glyphs. The host comparisons cover 18 frames, including all 11 proposal examples. Playback services DMA between layout stages and defers new layouts while SD has a pending sector. This protects full-catalog browsing during WAV playback. The [FLAC change](052-lpc.md) passed the original file through all 13,180,608 frames on the linked simulator with status 4 and zero fault or underrun. This establishes digital playback only.
+
+### Nano digital check
+
+On 2026-12-22 the verified local build `5e48ea0` matched all 18 host reference frames pixel for pixel. The linked selection test sampled only complete old and new frames. On HW 1.0.0 the USB framebuffer matched Player, Folders and Albums exactly. The USB mirror cannot show the physical panel during a bank switch.
+
+With the jack empty, direct start and rocker navigation passed the previous failure point. Selecting the original Shrike while another track played reached 13,180,608 of 13,180,608 frames without a fault or underrun. The Nano advanced automatically, then accepted Stop and returned to the original Home frame via Back. No analog output was measured.
