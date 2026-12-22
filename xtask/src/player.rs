@@ -111,7 +111,7 @@ impl Recipe {
                 "--config",
                 "profile.release.package.opendac.opt-level=\"z\"",
                 "--config",
-                "profile.release.package.opendac-board.opt-level=3",
+                "profile.release.package.opendac-board.opt-level=2",
                 "--",
                 "-C",
                 "opt-level=z",

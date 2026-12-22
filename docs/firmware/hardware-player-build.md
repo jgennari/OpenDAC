@@ -104,3 +104,7 @@ Decode NTV1 word 13 as a codec update when bit 30 is set.
 Both timeout paths keep fault 63 in word 4. Bit 29 distinguishes the whole-update deadline from a transfer-level timer failure. A successful unmute records zero for the transfer and fault fields.
 
 Cleanup error `11` is a DMA abort timeout and leaves the player quarantined. Read the original DMA detail as `stats[12] & 0xff` and the last halt gate as `(stats[12] >> 8) & 0xff`. Gate 0 has no recorded stage. Gates 1–11 are, in order, natural silent drain, suspend acknowledgement, DMA FIFO empty, channel disable, I²S request disable, serializer stop, I²S clear self-reset, I²S FIFO empty, TX underrun clear, DMA event clear, and DMA global config restore. Older captures without halt-gate instrumentation cannot identify the stage from cleanup error 11 alone.
+
+### Local library build
+
+The v0.5.2 album browser uses Rust optimization level 2 for the board library. Thumb MP3 kernels use the size profile except for polyphase synthesis, which keeps level 3. Keep the 192 KiB range, high proof page and 4 KiB margin unchanged. Validate the exact linked image with the full distribution checks, including MP3 rates, high-rate restart and sustained FLAC.

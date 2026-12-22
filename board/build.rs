@@ -118,16 +118,16 @@ fn build_mp3(thumb: bool, hardware: bool) {
     // Keep the tables and frame setup compact. The hot kernel optimization
     // split preserves real-time headroom without moving the RX proof page.
     let mut kernels = decoder.clone();
-    if !thumb {
-        kernels.opt_level(3);
-    }
-    // Recover room for FLAC prediction without slowing the MP3 kernels.
     if thumb {
+        kernels.flag_if_supported("-Oz");
         decoder.flag_if_supported("-Oz");
+    } else {
+        kernels.opt_level(3);
     }
     // Boost polyphase synthesis throughput on the unified player build.
     let mut synthesis = (thumb && hardware).then(|| {
-        let mut build = kernels.clone();
+        let mut build = decoder.clone();
+        build.flag_if_supported("-O3");
         build.opt_level(3);
         build
     });
