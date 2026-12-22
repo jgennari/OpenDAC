@@ -486,8 +486,8 @@ fn linked_irq_pause_back_and_same_boot_restart() {
     let back_start = nano.cycles();
     nano.input(Event::Back);
     // The wheel hold becomes Back at 550 ms. Allow the 575 ms simulated
-    // gesture to release and the codec's timed shutdown to finish.
-    while nano.cycles() - back_start < 48_000_000 * 2 {
+    // gesture to release and bound audio retirement independently of the OLED.
+    while nano.cycles() - back_start < 48_000_000 {
         back_wire.extend(run_instructions(&mut nano, 1_000_000));
     }
     let status = nano.device_ntv1(100).unwrap();
@@ -515,6 +515,16 @@ fn linked_irq_pause_back_and_same_boot_restart() {
             >= 960
     );
 
+    // Panel publication can finish after audio retirement. Keep a separate
+    // deadline and check that TX remains silent while the row is restored.
+    while nano.frame() != &track_frame && nano.cycles() - back_start < 48_000_000 * 2 {
+        assert!(
+            run_instructions(&mut nano, 100_000)
+                .iter()
+                .all(|&word| word == 0),
+            "wire active while restoring library row"
+        );
+    }
     assert_eq!(
         *nano.frame(),
         track_frame,

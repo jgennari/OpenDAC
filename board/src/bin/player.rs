@@ -845,13 +845,8 @@ mod target {
                 // Back can render the library while teardown is still in progress.
                 // The idle renderer compares against this mirror and will skip
                 // an identical frame, so finish publishing it before returning.
-                #[cfg(virtual_nano_irq)]
                 while self.oled_healthy && !transfer.complete() {
                     self.oled_healthy = transfer.step(&mut PanelPins, &self.frame);
-                }
-                #[cfg(not(virtual_nano_irq))]
-                {
-                    self.oled_healthy &= transfer.finish(&mut PanelPins);
                 }
             }
 
