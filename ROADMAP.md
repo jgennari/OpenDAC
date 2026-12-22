@@ -14,42 +14,54 @@ Land these safety, ownership and observability prerequisites before sustained HW
 - [ ] Wire [Power](docs/firmware/power.md) quiescence into the player and bound peripheral waits. Integrate `SilenceAudio → FinishStorage → BlankDisplay` into `board/src/bin/player/` and cover it in [endurance tests](sim/tests/nano_endurance.rs); audit `sar`, SD, I²C, USB and OLED polling loops for bounded timeouts and define RKNanoD watchdog policy for bench versus standalone battery runs.
 - [ ] Track low-RX headroom and stack high-water marks in CI and `manifest.json`. Report and gate free bytes before `.high_page` for both ELFs and peak observed `MSP`/`PSP` watermarks from linked simulator runs; decide whether [Virtual Nano](docs/firmware/firmware-size.md) should keep the 152 KiB stock M0 cap or decouple its size and optimization budget from hardware. [Engineering checks](docs/verification/quality.md)
 
-## Next hardware check
+## v0.5.0 — Digital player & signal-tool qualification on HW 1.0.0
+
+### Next hardware check
 
 - [ ] Remove the SD card during playback on the Nano, reinsert it and restart playback without rebooting. Verify mute, queue cleanup and recovery through USB. Keep headphones and speakers disconnected pending [electrical qualification](docs/verification/analog-evidence.md).
 
-## Player qualification on HW 1.0.0
+### Player qualification
 
 - [ ] Measure decoder and SD latency, minimum audio reserve, both stacks and Stop latency. Verify Core B retirement, shared memory ownership, clock changes and fault recovery under load. [Memory budget](docs/history/player-budget.md)
 - [ ] Verify probe points, ground and voltage domain before connecting probes. Independently capture LRCK, BCLK and stereo data during repeated 88.2/96 kHz plays. Require correct frame order, positive timing margin and zero underruns. [Acceptance criteria](docs/firmware/audio-engine.md#ownership-and-acceptance)
 - [ ] Extend the [standard headphone route](docs/firmware/hardware-player-build.md#playback-and-qualification-modes) tests to USB reset, cold starts, full albums, mixed-rate changes and repeated restarts. Verify sustained MP3, WAV and FLAC through exact EOF under SD, browsing and USB load. Include corrupt media and additional cards.
 - [ ] Verify lower-rate [MP3 conversion](docs/firmware/hardware-player-build.md#playback-and-qualification-modes) across the supported rates and channels. Prove the SoC and DAC clocks before extending native output.
 - [ ] Qualify autonomous DMA before enabling continuous append. Prove visibility, publication deadlines, exact retirement and safe halt under delays and faults. Repeat linked memory, Loader and candidate identity checks after integration. [Finite chains and IRQ handoff](docs/firmware/audio-engine.md#remaining-qualification)
-- [ ] Verify [USB DAC](docs/firmware/usb-modes.md) startup, packet pacing, drift and queue bounds on real hosts before sharing the PCM sink. Test read-only USB File ejection and return to USB Control.
 
-## Signal tools
+### Signal tools
 
 - [ ] Qualify [Live Signal Tools](docs/firmware/live-tools.md) on HW 1.0.0. Verify sustained battery playback, physical input, remote edits, fades, pause and Stop under load. Check silence, automatic remute and restart across consecutive runs. [Earlier streaming tests](docs/firmware/stream.md)
 - [ ] Compare both channels against the simulator for tones, noise, sweeps and the full [Bench Test](docs/development/bench.md). Verify early Stop and record timing, memory and power limits.
 
-## Library and controls
+## v0.6.0 — USB modes & cross-platform emulator parity
+
+- [ ] Verify [USB DAC](docs/firmware/usb-modes.md) startup, packet pacing, drift and queue bounds on real hosts before sharing the PCM sink. Test read-only USB File ejection and return to USB Control.
+- [ ] Test sustained desktop playback on Windows and Linux and compare timing with measured Nano output.
+
+## v0.7.0 — Large-card library & physical controls
+
+### Library and controls
 
 - [ ] Retest the rocker, wheel and WebHID during page loads and playback. Verify cursor restoration, track replacement and stable gain across wake and navigation. Check [Library and Now Playing](docs/development/music.md) timing and OLED health when a replacement display is available.
 - [ ] Benchmark cold and repeat entry on large, deep and fragmented cards. Target a usable page within 1 second of mount and input feedback within 100 ms. Record first PCM, scan time and peak RAM. Confirm unrelated albums do not delay first play and find the same track by folder, artist and album. [Scan measurements](docs/history/phase5.md)
 - [ ] Group artists and albums across [catalog windows](docs/history/large-card.md#browsing-on-nano), read tags beyond the first sector and extend duplicate detection across windows. Keep Folders usable when the index fills.
 - [ ] Show partial indexing progress, discard stale results on remount and bound background reads against refill deadlines. Measure whether repeat boots warrant a cache. Add internal music storage when available.
 
-## Standalone release gates
+## v0.9.0 — Electrical & power qualification (RC)
 
-Complete the hardening, player, signal tool and Library checks above before promoting the hardware image.
+Complete the v0.4.0–v0.7.0 checks above before running final analog and battery qualification.
 
 - [ ] Complete [electrical qualification](docs/verification/analog-evidence.md). Verify rails, channel mapping, isolation, gain, noise, distortion, clipping, DC, transients, idle current and temperature. Compare unloaded and dummy-load captures with stock and v0.2.5 on the same fixture.
 - [ ] Validate [power management](docs/firmware/power.md), charging, display timeout, low-battery shutdown and USB attach/detach. Run battery and USB endurance tests on the same build through repeated power cycles.
+
+## v1.0.0 — Standalone Echo Nano HW 1.0.0 release
+
+Complete the v0.9.0 release-candidate gates above before promoting the hardware image.
+
 - [ ] Demonstrate battery cold boot, software and button Loader entry, failed-start recovery and verified slot restoration. Publish supported USB identity, compatibility, installation and [rollback instructions](docs/recovery.md) before physical distribution.
 
 ## Virtual Nano releases
 
-- [ ] Test sustained desktop playback on Windows and Linux and compare timing with measured Nano output.
 - [ ] For each [release](docs/releases.md), verify archive checksums, desktop and browser boot, import, rollback and OpenDAC.io player identity. Keep the 192 KiB hardware image and bench receipts private.
 
 ## Verified baseline
