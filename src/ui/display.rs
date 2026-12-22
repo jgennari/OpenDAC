@@ -1032,6 +1032,14 @@ fn now_playing(
         }
     }
 
+    // Two independent strips, separated at the center, above the timeline.
+    if ui.music.now == Some(Transport::Playing) {
+        for (x, width) in [MARGIN, 66].into_iter().zip(browser.meters) {
+            frame.fill(x, 17, usize::from(width), 2, true);
+            service();
+        }
+    }
+
     let (elapsed, duration) = browser.progress.unwrap_or_default();
     let filled = super::music::progress_pixels(elapsed, duration, RIGHT - MARGIN);
     frame.fill(MARGIN, 21, RIGHT - MARGIN, 1, true);

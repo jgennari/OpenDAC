@@ -162,6 +162,11 @@ impl Render {
         self.direct_mut().abort()
     }
 
+    #[cfg(target_arch = "arm")]
+    pub(super) fn take_peaks(&mut self) -> [u16; 2] {
+        self.reserve.take_peaks()
+    }
+
     pub(super) fn frames(&self) -> u32 {
         self.completed
     }

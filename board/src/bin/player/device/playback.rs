@@ -95,7 +95,16 @@ impl DeviceMenu {
             } else if shown_preview != 0 || self.menu.dirty || now >= next_refresh {
                 let interrupted = shown_preview != 0;
                 shown_preview = 0;
-                next_refresh = now + 400_000;
+                if now >= next_refresh {
+                    let meters = tool.is_none()
+                        && self.menu.tools.ui.music_now_playing()
+                        && !self.menu.tools.ui.asleep();
+                    next_refresh = now + if meters { 125_000 } else { 400_000 };
+                    if tool.is_none() {
+                        let t = &mut self.menu.tools;
+                        self.menu.dirty |= t.ui.set_music_peaks(t.slot.native_peaks());
+                    }
+                }
                 panel = self.render_native_frame(tool, interrupted);
             }
         }

@@ -1512,3 +1512,39 @@ fn usb_shutdown_near_eof_prevents_queue_advance() {
         "codec unmuted again after shutdown was latched"
     );
 }
+
+#[test]
+#[ignore = "requires the linked player"]
+fn stereo_peaks_follow_source_and_clear_when_paused() {
+    let mut nano = Nano::load(&player_image()).unwrap();
+    mount(&mut nano, vec![("LEVELS.WAV".into(), wave_frames(480_000))]);
+    nano.run(16_000_000).unwrap();
+    for phase in ["Player", "Folders", "track"] {
+        settle(&mut nano, Event::Select, phase);
+    }
+    let widths = |nano: &Nano| {
+        [2, 66].map(|x| {
+            (x..x + 60)
+                .filter(|&i| nano.frame()[256 + i] & 6 == 6)
+                .count()
+        })
+    };
+    for (event, expected) in [
+        (None, [30, 21]),
+        (Some(Event::Rotate(-5)), [30, 21]),
+        (Some(Event::Play), [0, 0]),
+        (Some(Event::Play), [30, 21]),
+    ] {
+        if let Some(input) = event {
+            settle(&mut nano, input, "meter input");
+        }
+        assert!(
+            (0..36).any(|_| {
+                step(&mut nano, "meter update");
+                widths(&nano) == expected
+            }),
+            "meter widths {:?}",
+            widths(&nano)
+        );
+    }
+}

@@ -19,6 +19,7 @@ fn unpack([left, right, low]: PackedFrame) -> [u32; 2] {
 
 pub(super) struct Ring<'a, const N: usize> {
     data: &'a mut [PackedFrame; N],
+    peaks: [u16; 2],
     head: usize,
     len: usize,
 }
@@ -27,6 +28,7 @@ impl<'a, const N: usize> Ring<'a, N> {
     pub(super) fn new(data: &'a mut [PackedFrame; N]) -> Self {
         Self {
             data,
+            peaks: [0; 2],
             head: 0,
             len: 0,
         }
@@ -56,6 +58,10 @@ impl<'a, const N: usize> Ring<'a, N> {
         true
     }
 
+    pub(super) fn take_peaks(&mut self) -> [u16; 2] {
+        core::mem::take(&mut self.peaks)
+    }
+
     /// Pop a contiguous slice, limited to one bounded rendering step.
     pub(super) fn pop(&mut self, out: &mut [[u32; 2]]) -> usize {
         let head = self.head;
@@ -66,6 +72,10 @@ impl<'a, const N: usize> Ring<'a, N> {
             self.head = 0;
         }
         for (dst, &frame) in out.iter_mut().zip(&self.data[head..][..count]) {
+            // High words give signed 16-bit levels before codec attenuation.
+            for (peak, word) in self.peaks.iter_mut().zip(frame) {
+                *peak = (*peak).max((word as i16).unsigned_abs());
+            }
             *dst = unpack(frame);
         }
         count
@@ -75,6 +85,19 @@ impl<'a, const N: usize> Ring<'a, N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn peaks_are_per_channel_and_consume_only_popped_pcm() {
+        let mut data = [[0; 3]; 3];
+        let mut ring = Ring::new(&mut data);
+        assert!(ring.push(&[[i32::MIN, 1 << 29], [0, i32::MAX]]));
+        assert_eq!(ring.take_peaks(), [0; 2]);
+        ring.pop(&mut [[0; 2]]);
+        assert_eq!(ring.take_peaks(), [32768, 8192]);
+        ring.pop(&mut [[0; 2]]);
+        assert_eq!(ring.take_peaks(), [0, 32767]);
+        assert_eq!(ring.take_peaks(), [0; 2]);
+    }
 
     #[test]
     fn full_and_empty_preserve_stereo_order_across_wraps_and_backpressure() {

@@ -287,6 +287,12 @@ impl Slot {
             .bench_gain(code, ui.music_volume(), self.native_output_mode, playing)
     }
 
+    pub fn native_peaks(&mut self) -> [u16; 2] {
+        self.media
+            .as_mut()
+            .map_or([0; 2], |m| m.native.take_peaks())
+    }
+
     pub fn native_status(&self) -> [u32; 14] {
         let mut status = self.media.as_ref().map_or([0; 14], |m| m.native.status());
         if status[4] == 0 && self.native_fault != 0 {

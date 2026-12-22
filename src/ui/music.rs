@@ -261,6 +261,7 @@ pub(super) struct Browser {
     queue: Option<Queue>,
     pub now_playing: bool,
     pub scroll_ms: u32,
+    pub meters: [u8; 2],
     pub progress: Option<(u32, u32)>,
     pub format: Option<MusicFormat>,
     list: u32,
@@ -281,6 +282,7 @@ impl Default for Browser {
             queue: None,
             now_playing: false,
             scroll_ms: 0,
+            meters: [0; 2],
             progress: None,
             format: None,
             list: 0,
@@ -475,6 +477,26 @@ impl Ui {
         self.volume_ms = super::VOLUME_FEEDBACK_MS;
     }
 
+    /// Stereo pre-volume digital peaks. Square-root scale with immediate
+    /// attack and four pixels of release per 125 ms sample.
+    pub fn set_music_peaks(&mut self, peaks: [u16; 2]) -> bool {
+        let visible =
+            self.music_now_playing() && !self.asleep && self.music.now == Some(Transport::Playing);
+        let Some(browser) = self.music.standalone.as_mut() else {
+            return false;
+        };
+        let old = browser.meters;
+        for (level, sample) in browser.meters.iter_mut().zip(peaks) {
+            *level = if visible {
+                let width = (u32::from(sample.min(32768)) * 3600 / 32768).isqrt() as u8;
+                width.max(level.saturating_sub(4))
+            } else {
+                0
+            };
+        }
+        visible && old != browser.meters
+    }
+
     /// Publish the format of the current track once playback is prepared.
     pub fn set_music_format(&mut self, format: MusicFormat) {
         if let Some(browser) = &mut self.music.standalone {
@@ -540,6 +562,7 @@ impl Browser {
 
     fn start_queue_track(&mut self, pending: &mut Option<MusicCommand>) {
         let queue = self.queue.as_mut().unwrap();
+        self.meters = [0; 2];
         queue.needs_start = false;
         self.progress = None;
         self.format = None;

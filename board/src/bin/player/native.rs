@@ -208,6 +208,10 @@ impl Player {
         }
     }
 
+    pub fn take_peaks(&mut self) -> [u16; 2] {
+        self.render.as_mut().map_or([0; 2], Render::take_peaks)
+    }
+
     pub fn status(&self) -> [u32; 14] {
         self.stats
     }
