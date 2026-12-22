@@ -285,7 +285,12 @@ async function smoke(page, url, errors, fixtures) {
         if (activeIndex !== String(index)) {
             failures.push(`Expected active firmware index ${index}, received ${activeIndex}`);
         }
-        const home = await stableOled(`firmware ${index} home OLED`);
+        // Boot may expose the splash or a partial page for two samples.
+        const expectedHome = index === 0 ? [...await readFile(new URL(
+            '../src/ui/display/reference/player.mono', import.meta.url,
+        ))].map((byte) => byte.toString(2).padStart(8, '0')).join('') : null;
+        const home = await stableOled(`firmware ${index} home OLED`,
+            (frame) => !expectedHome || frame === expectedHome);
         await canvas.scrollIntoViewIfNeeded();
         assert.ok(await readOled(page, canvas), 'The OLED must also be visible in the composited page');
         if (index === 0) {

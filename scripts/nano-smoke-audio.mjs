@@ -355,7 +355,7 @@ export async function verifyAudio(page, fixtures, { home, waitFor, stableOled, r
     const restart = page.locator('#firmware-restart');
     const failures = [];
     const volumePixels = (frame) => frame && Array.from({ length: 7 }, (_, row) => {
-        const start = (row + 9) * 128 + 89;
+        const start = (row + 9) * 128 + 2;
         return frame.slice(start, start + 27);
     }).join('');
 
@@ -369,10 +369,10 @@ export async function verifyAudio(page, fixtures, { home, waitFor, stableOled, r
             last = await stableOled(label, (frame) => frame !== prior);
         }
         // The first discovered entry can precede end-of-directory. Require
-        // the full focus band and the slash in 1/1 before saving the reference.
+        // the inset focus band and the slash in 01/01 before saving the reference.
         last = await stableOled('complete single-track list', (frame) =>
-            frame.slice(7 * 128, 8 * 128) === '1'.repeat(128)
-            && frame[119] === '1' && frame[4 * 128 + 116] === '1');
+            frame.slice(7 * 128, 8 * 128) === '0' + '1'.repeat(126) + '0'
+            && frame[116] === '1' && frame[4 * 128 + 113] === '1');
         const idle = await snapshot(page, 'all');
         assert.deepEqual(idle.errors, []);
         const idleRows = sampleAfter(idle, startupMark);
@@ -482,7 +482,8 @@ export async function verifyAudio(page, fixtures, { home, waitFor, stableOled, r
                     await openTrack(await snapshot(page));
                     const restarted = await startTrack(page, waitFor);
                     // Pause, browse, then return to the queue without restarting audio.
-                    const title = (frame) => frame?.slice(0, 7 * 128);
+                    const title = (frame) => frame && Array.from({ length: 7 }, (_, y) =>
+                        frame.slice(y * 128 + 13, (y + 1) * 128)).join('');
                     const playing = await stableOled('Now Playing after restart',
                         (frame) => title(frame) !== title(listing), { interval: 12 });
                     await page.keyboard.press('Space');
@@ -491,7 +492,7 @@ export async function verifyAudio(page, fixtures, { home, waitFor, stableOled, r
                     assert.ok(pauseMs <= pauseLimitMs, 'Pause did not mute promptly');
                     const paused = await stableOled('Paused track',
                         (frame) => title(frame) === title(playing)
-                            && frame.slice(9 * 128 + 119, 9 * 128 + 125) === '110011');
+                            && frame.slice(2, 9) === '0110110');
                     await select();
                     await stableOled('Browse while paused',
                         (frame) => title(frame) !== title(paused) && frame !== listing);
