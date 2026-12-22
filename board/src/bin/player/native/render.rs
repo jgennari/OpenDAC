@@ -187,13 +187,17 @@ impl Render {
 
     pub(super) fn receive(&mut self, client: &mut Client<'_>, eof: bool) -> bool {
         let mut pending = false;
-        client.poll_pcm(|pcm| {
+        let _accepted = client.poll_pcm(|pcm| {
             pending = true;
             self.push_pcm(pcm)
         });
         // End may be visible while either mailbox slot still holds PCM.
         #[cfg(target_arch = "arm")]
         if matches!(self.dma, Transport::Irq(_)) {
+            // Drain the second ready slot while the IRQ owns DMA rearm.
+            if _accepted {
+                client.poll_pcm(|pcm| self.push_pcm(pcm));
+            }
             return eof && !pending;
         }
         eof
