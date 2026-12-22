@@ -548,6 +548,14 @@ impl Board {
     }
 
     fn note_write(&mut self, address: u32, bytes: u32) {
+        // A mailbox update can arrive after CAL reads it but before the
+        // candidate idle loop closes. Reject that stale sleep snapshot.
+        if self.core == Core::A
+            && self.cal_watch_tracking
+            && self.cal_track_watch.matches(address, bytes)
+        {
+            self.cal_track_watch.dirty = true;
+        }
         if self.core == Core::A && self.cal_sleep_active {
             let canonical = self.canonical_exclusive_address(address);
             if self.cal_sleep_watch.matches(canonical, bytes) {

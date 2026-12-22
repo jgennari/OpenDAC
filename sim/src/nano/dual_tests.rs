@@ -613,6 +613,39 @@ fn wfi_sleeps_core_a_until_nvic_pending_and_parks_core_b() {
 }
 
 #[test]
+fn core_a_write_during_spin_detection_prevents_stale_sleep() {
+    let mut b = Asm::default();
+    b.mov32(0, SHARED);
+    let wait = b.0.len();
+    b.ldrb(1, 0, 0);
+    b.cmp_imm(1, 0);
+    b.b_cond(0, wait);
+    b.movs(2, 0x77);
+    b.str(2, 0, 4);
+    let end = b.0.len();
+    b.b_to(end);
+
+    let mut nano = load_loop();
+    stage_core_b(&mut nano, &b);
+    release_cal(&mut nano);
+    nano.sync_cal().unwrap();
+    for _ in 0..256 {
+        nano.run_cal(1, false).unwrap();
+        if nano.board.cal_watch_tracking && nano.cal_track_steps == 1 {
+            break;
+        }
+    }
+    assert!(nano.board.cal_watch_tracking);
+    assert_eq!(nano.cal_track_steps, 1);
+    poke_high(&mut nano, SHARED + 16, 1);
+    assert!(!nano.board.cal_track_watch.dirty);
+    poke_high(&mut nano, SHARED, 1);
+    assert!(nano.board.cal_track_watch.dirty);
+    nano.run(64).unwrap();
+    assert_eq!(peek_high(&mut nano, SHARED + 4), 0x77);
+}
+
+#[test]
 fn core_b_pure_spin_loop_sleeps_and_wakes_on_core_a_write() {
     let mut b = Asm::default();
     b.mov32(0, SHARED);

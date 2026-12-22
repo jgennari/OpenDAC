@@ -11,3 +11,5 @@ Direct DMA playback unpacks at most 64 frames between service opportunities. At 
 The linked 96 kHz FLAC restart test exposed a starvation fault during a volume ramp. When the interrupt handler owns DMA rearming, the player now accepts a second ready block from the decoder after successfully buffering the first. The direct path keeps the original single poll. Run `cargo test --release -p opendac-sim --test dual_core linked_irq_full_volume_restart_matches_ffmpeg -- --ignored` against the current player to compare all 98,305 frames with FFmpeg.
 
 For the direct-folder build, accumulate the two peak values locally and write them back once per chunk. The full-volume 96 kHz restart replay caught an underrun with per-frame writes. Keep the split-pop peak test and exact restart replay together when changing this loop.
+
+The Virtual Nano must invalidate a candidate sleeping loop when Core A writes a word CAL has already sampled, even before sleep starts. The 88.2 kHz FLAC replay exposed a lost wakeup during this interval. Run `cargo test -p opendac-sim --lib spin_` and the linked audible rate tests to check both timing cases.
