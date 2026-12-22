@@ -10,6 +10,7 @@ Build the local host simulator, Virtual Nano player, web emulator with bundled
 player firmware, and hardware firmware into target/dist/.
 
   --verify   also run the exhaustive firmware, browser and simulator checks
+             (requires Rust llvm-tools or LLVM_OBJDUMP)
   --version  version stamped into archives and site (default: v0.0.0)
 
 Windows and Linux simulator archives are produced by CI on their own hosts.
@@ -252,6 +253,7 @@ verify_player() {
     xtask keep-firmware virtual "$player_elf"
 
     export NANO_RX="$player_elf"
+    cargo test --offline --locked --release -p opendac-sim --lib linked_crash -- --ignored
     cargo test --offline --locked --release -p opendac-sim \
         --test dual_core --test audible --test nano --test nano_endurance --test lifecycle -- \
         --ignored
@@ -358,6 +360,8 @@ linked_hardware_test() {
 verify_rust_hardware() {
     run_check hardware-clippy verify_hardware_clippy
     run_check hardware-memory verify_hardware_memory
+    run_check hardware-linked-crash env NANO_RX="$hardware_elf" \
+        cargo test --offline --locked --release -p opendac-sim --lib linked_crash -- --ignored
     if [ -f "$candidate" ]; then
         run_check hardware-candidate verify_hardware_candidate
     else
@@ -466,6 +470,7 @@ verify_group() {
 verify_dist() {
     local group
     export CARGO_TARGET_DIR="$root/target"
+    run_check player-panic-audit node scripts/audit-player-panics.mjs "$player_elf" "$hardware_elf"
     start_job verify_group virtual run_check virtual-nano verify_player
     start_job verify_group hardware verify_rust_hardware
     start_job verify_group bench verify_bench

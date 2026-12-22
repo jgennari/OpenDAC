@@ -8,7 +8,7 @@ use core::ops::Range;
 
 use crate::core_start::{Handoff, ReadRegisters, Refusal};
 
-use super::boot::{BootImage, VECTOR_BASE};
+use super::boot::{BootImage, FAULT_LATCH_OFFSET, VECTOR_BASE};
 
 const CRU: u32 = 0x4018_0000;
 const CLKSEL1: u32 = CRU + 0x18;
@@ -170,6 +170,11 @@ fn check_running(io: &mut impl ReadRegisters) -> Result<(), WorkerFault> {
     let status = io.read_register(CAL_STATUS);
     if status & CAL_FAULT != 0 {
         return Err(WorkerFault::Core(status));
+    }
+    // The software latch also covers a panic that parks without hardware lockup.
+    let fault = io.read_register(VECTOR_BASE + FAULT_LATCH_OFFSET);
+    if fault != 0 {
+        return Err(WorkerFault::Core(fault));
     }
     Ok(())
 }
@@ -955,6 +960,11 @@ mod tests {
             Err(StartFault::Timeout)
         );
         assert_eq!(io.delays, START_POLLS + 1);
+        io.registers.insert(VECTOR_BASE + FAULT_LATCH_OFFSET, 1);
+        assert_eq!(
+            wait_ready(&mut io, || panic!("mailbox must follow CAL latch check")),
+            Err(StartFault::Hardware(WorkerFault::Core(1)))
+        );
         io.registers.insert(CAL_STATUS, CAL_FAULT);
         assert_eq!(
             wait_ready(&mut io, || panic!("mailbox must follow CAL status check")),

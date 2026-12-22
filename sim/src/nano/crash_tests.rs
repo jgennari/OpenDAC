@@ -100,23 +100,21 @@ fn linked_crash_frame_warm_read_and_clear() {
     assert_eq!(read_crash(&mut warm_boot(&data, &mut resumed)), None);
 }
 
-#[test]
-#[ignore = "requires a freshly linked player ELF"]
-fn linked_crash_panic_parks_with_dma_and_codec_muted() {
-    use opendac::device_protocol::{Command, Reply};
-
-    let data = std::fs::read(opendac_xtask::player::test_image()).unwrap();
-    let elf = Elf::parse(&data).unwrap();
-    let park = elf.symbols_named("player_crash_park")[0].value & !1;
-    let panic = elf
-        .symtab
+fn panic_address(elf: &Elf<'_>) -> u32 {
+    elf.symtab
+        .as_ref()
         .unwrap()
         .symbols
-        .into_iter()
+        .iter()
         .find(|symbol| symbol.name.ends_with("4core9panicking9panic_fmt"))
         .expect("Rust panic_fmt carries the player panic handler in this link")
-        .value;
-    let mut nano = Nano::load(&data).unwrap();
+        .value
+}
+
+fn playing(data: &[u8]) -> Nano {
+    use opendac::device_protocol::{Command, Reply};
+
+    let mut nano = Nano::load(data).unwrap();
     nano.mount(vec![(
         "PINNED.flac".into(),
         include_bytes!("testdata/replay-96000-24.flac").to_vec(),
@@ -148,6 +146,17 @@ fn linked_crash_panic_parks_with_dma_and_codec_muted() {
     }
     assert!(nano.codec_unmuted());
     assert_eq!(nano.playback_probe().dma_channels, 1 << 5);
+    nano
+}
+
+#[test]
+#[ignore = "requires a freshly linked player ELF"]
+fn linked_crash_panic_parks_with_dma_and_codec_muted() {
+    let data = std::fs::read(opendac_xtask::player::test_image()).unwrap();
+    let elf = Elf::parse(&data).unwrap();
+    let park = elf.symbols_named("player_crash_park")[0].value & !1;
+    let panic = panic_address(&elf);
+    let mut nano = playing(&data);
     let caller = nano.cpu.pc() | 1;
     // Enter the linked Rust panic function at a clean instruction boundary.
     nano.cpu.write_register(14, caller);
@@ -169,4 +178,93 @@ fn linked_crash_panic_parks_with_dma_and_codec_muted() {
     assert_eq!(words[13], caller);
     assert_eq!(words[7..13], [0; 6]);
     assert_eq!(words[14], 0);
+}
+
+// Step the guest directly so the scheduler's vector interception cannot
+// synthesize a CAL_STATUS fault or skip the firmware's notification store.
+const CAL_STACK: std::ops::Range<u32> = 0x0100_1000..0x0100_3000;
+const LATCH: u32 = 7 * 4;
+const CAL_STATUS: u32 = 0x5001_00e4;
+
+struct CalPanicBus<'a>(&'a mut bus::Board);
+
+impl Bus for CalPanicBus<'_> {
+    fn read(&mut self, address: u32, size: u32) -> Result<u32, String> {
+        assert!(
+            CAL_STACK.contains(&address)
+                || (layout::CAL_RX_BASE..layout::HIGHRAM1_END).contains(&address)
+                || address == 0x5001_00fc,
+            "CAL panic read outside private memory or CPU ID: {address:#010x}"
+        );
+        self.0.read(address, size)
+    }
+
+    fn write(&mut self, address: u32, size: u32, value: u32) -> Result<(), String> {
+        assert!(
+            CAL_STACK.contains(&address) || (address, size, value) == (LATCH, 4, 1),
+            "CAL panic write outside private stack or fault latch: {address:#010x}"
+        );
+        self.0.write(address, size, value)
+    }
+}
+
+#[test]
+#[ignore = "requires a freshly linked player ELF"]
+fn linked_crash_cal_panic_notifies_core_a_without_touching_core_a_state() {
+    let data = std::fs::read(opendac_xtask::player::test_image()).unwrap();
+    let elf = Elf::parse(&data).unwrap();
+    let delta = layout::RX_BASE - layout::CAL_RX_BASE;
+    let panic = (panic_address(&elf) & !1) - delta;
+    let park = (elf.symbols_named("opendac_decode_core_fault_park")[0].value & !1) - delta;
+    let mut nano = playing(&data);
+    let latch = layout::HIGHRAM0_START + LATCH;
+    // A preexisting record marker must survive both panic and orderly stop.
+    let marker = 0x1234_abcd;
+    nano.board.write(layout::CRASH_BASE, 4, marker).unwrap();
+    assert_eq!(nano.board.read(latch, 4).unwrap(), 0);
+    assert_eq!(nano.board.read(CAL_STATUS, 4).unwrap(), 0);
+    let cal = nano
+        .cal
+        .as_mut()
+        .expect("CAL must be decoding the active track");
+    let caller = cal.pc() | 1;
+    cal.write_register(14, caller);
+    cal.set_pc(panic);
+    nano.board.set_core(bus::Core::B);
+    for _ in 0..64 {
+        cal.step(&mut CalPanicBus(&mut nano.board)).unwrap();
+        assert!(CAL_STACK.contains(&cal.register(13)) || cal.register(13) == CAL_STACK.end);
+        if cal.pc() == park {
+            break;
+        }
+    }
+    assert_eq!(cal.pc(), park);
+    nano.board.set_core(bus::Core::A);
+
+    assert_eq!(nano.board.read(latch, 4).unwrap(), 1);
+    assert_eq!(nano.board.read(CAL_STATUS, 4).unwrap(), 0);
+    assert_eq!(nano.board.read(layout::CRASH_BASE, 4).unwrap(), marker);
+    assert!(nano.codec_unmuted());
+    let active = nano.playback_probe();
+    assert!(active.tx);
+    assert_eq!(active.dma_channels, 1 << 5);
+
+    for _ in 0..100 {
+        nano.run(250_000).unwrap();
+        if nano.board.cal_reset_asserted() {
+            break;
+        }
+    }
+    assert!(
+        nano.board.cal_reset_asserted(),
+        "Core A must retire the faulted CAL worker"
+    );
+    let stopped = nano.playback_probe();
+    assert!(!stopped.tx);
+    assert_eq!(stopped.dma_channels, 0);
+    assert!(!nano.codec_unmuted());
+    assert_eq!(nano.board.read(layout::CRASH_BASE, 4).unwrap(), marker);
+    let status = nano.device_ntv1(15).unwrap();
+    assert_eq!(status[4], 10, "worker fault");
+    assert_eq!(status[13], 0x3000_0001, "software fault latch");
 }

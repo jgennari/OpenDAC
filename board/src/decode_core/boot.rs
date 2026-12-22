@@ -3,6 +3,8 @@
 
 /// The base of Core B's zero-address alias as seen by Core A (TRM Fig. 2-1).
 pub const VECTOR_BASE: u32 = 0x0100_0000;
+// Reserved exception slot, initialized to zero in each boot image.
+pub const FAULT_LATCH_OFFSET: u32 = 7 * 4;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InvalidBootImage {
@@ -34,7 +36,7 @@ impl BootImage {
         let mut words = [fault; 258];
         words[0] = stack_top;
         words[1] = reset;
-        for reserved in [7, 8, 9, 10, 13] {
+        for reserved in [FAULT_LATCH_OFFSET as usize / 4, 8, 9, 10, 13] {
             words[reserved] = 0;
         }
         words[256] = entry;
@@ -51,7 +53,7 @@ impl BootImage {
 mod arm {
     #![allow(unsafe_code)]
 
-    use super::{BootImage, InvalidBootImage};
+    use super::{BootImage, FAULT_LATCH_OFFSET, InvalidBootImage};
 
     core::arch::global_asm!(
         ".section .text.decode_core_reset, \"ax\"",
@@ -69,8 +71,17 @@ mod arm {
         ".thumb_func",
         "opendac_decode_core_fault:",
         "cpsid i",
+        // CAL's zero alias maps the vector page in HIGHRAM0. Use no stack.
+        "movs r0, #0",
+        "movs r1, #1",
+        "str r1, [r0, #{fault_latch}]",
+        "dsb sy",
+        ".global opendac_decode_core_fault_park",
+        ".thumb_func",
+        "opendac_decode_core_fault_park:",
         "1: wfi",
         "b 1b",
+        fault_latch = const FAULT_LATCH_OFFSET,
     );
 
     unsafe extern "C" {

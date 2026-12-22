@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 function findObjdump() {
@@ -8,7 +9,11 @@ function findObjdump() {
   const version = execFileSync('rustc', ['-vV'], { encoding: 'utf8' });
   const host = /^host: (\S+)/m.exec(version)?.[1];
   if (!host) throw new Error('cannot identify Rust host for llvm-tools');
-  return join(sysroot, 'lib', 'rustlib', host, 'bin', 'llvm-objdump');
+  const program = join(sysroot, 'lib', 'rustlib', host, 'bin', 'llvm-objdump');
+  if (!existsSync(program)) {
+    throw new Error('llvm-objdump required: run rustup component add llvm-tools or set LLVM_OBJDUMP');
+  }
+  return program;
 }
 
 const rustPanic = /(?:rust_begin_unwind|core::(?:panicking|.*::panic_[^:]*)|panic_cannot_unwind)/;
@@ -27,10 +32,12 @@ function disassemble(program, file) {
   for (const line of output.split('\n')) {
     const label = /^([0-9a-f]+) <(.+)>:$/.exec(line);
     if (label) {
-      owner = { name: label[2], edges: [], indirect: 0 };
+      owner = { name: label[2], edges: [], instructions: [], indirect: 0 };
       functions.set(Number.parseInt(label[1], 16), owner);
       continue;
     }
+    const instruction = /^\s*([0-9a-f]+):\s+([a-z].*)/.exec(line);
+    if (owner && instruction) owner.instructions.push(instruction.slice(1));
     const branch = /^\s*([0-9a-f]+):\s+b(?:l|lx|x|eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?(?:\.[nw])?\s+0x([0-9a-f]+) <(.+?)>/.exec(line);
     if (owner && branch) {
       owner.edges.push({
@@ -51,13 +58,31 @@ function audit(program, file) {
   const byName = (name) => [...functions].find(([, fn]) => name.test(fn.name));
   const fault = byName(/^fault$/);
   const entry = byName(/^player_crash_entry$/);
-  if (!fault || !entry || !byName(/^player_crash_park$/)) {
+  const calFault = byName(/^opendac_decode_core_fault$/);
+  const calPark = byName(/^opendac_decode_core_fault_park$/);
+  if (!fault || !entry || !byName(/^player_crash_park$/) || !calFault || !calPark) {
     throw new Error('missing linked crash entry symbols');
   }
   const entersCrash = (fn) => fn.edges.some((edge) => edge.target === entry[0]);
   if (!entersCrash(fault[1])) throw new Error('fault vector bypasses the crash entry');
   if (![...functions.values()].some((fn) => rustPanic.test(fn.name) && entersCrash(fn))) {
     throw new Error('no linked Rust panic handler branches to the crash entry');
+  }
+
+  const dispatch = entry[1].edges[0];
+  const stackSwitch = entry[1].instructions.findIndex(([, insn]) => /^msr\s+msp,/.test(insn));
+  const calBranch = entry[1].instructions.findIndex(([site, insn]) =>
+    site === dispatch?.site && /^bne(?:\.[nw])?\s/.test(insn));
+  if (dispatch?.target !== calFault[0] || calBranch < 0 || stackSwitch <= calBranch) {
+    throw new Error('crash entry must dispatch CAL before switching to the Core A stack');
+  }
+  const symbols = [...functions.keys()];
+  const [[, wait], [loopSite, loop]] = calPark[1].instructions;
+  if (symbols[symbols.indexOf(calFault[0]) + 1] !== calPark[0]
+      || calFault[1].edges.length || calFault[1].indirect
+      || wait.trim() !== 'wfi' || !/^b(?:\.[nw])?\s/.test(loop)
+      || !calPark[1].edges.some((edge) => edge.site === loopSite && edge.target === calPark[0])) {
+    throw new Error('CAL fault handler must fall through to its terminal park');
   }
 
   const findings = [];

@@ -1,4 +1,4 @@
-//! Core A terminal exception and panic entry. Capture before accessing peripherals.
+//! Terminal panic dispatch and Core A exception capture before audio cleanup.
 #![deny(unsafe_code)]
 
 use core::arch::asm;
@@ -30,6 +30,12 @@ fault:
 player_crash_entry:
     cpsid i
     cpsid f
+    // The CAL mirror keeps the PC-relative branch to its own fault vector.
+    // Identify the core before loading or switching to Core A's stack.
+    ldr r12, ={cpu_id}
+    ldr.w r12, [r12]
+    cmp.w r12, #0
+    bne.w opendac_decode_core_fault
     mrs r0, msp
     mrs r1, psp
     // An NMI interrupting the emergency stack must not overwrite the record.
@@ -56,6 +62,7 @@ player_crash_park:
     .size player_crash_park, . - player_crash_park
     "#,
         capture = sym super::capture,
+        cpu_id = const opendac_board::registers::GRF_BASE + 0xfc,
     );
 }
 
