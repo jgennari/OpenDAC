@@ -42,7 +42,9 @@ fn browser_frame(
     kinds: [MusicRow; 3],
     playing: Option<Option<u8>>,
 ) -> Framebuffer {
-    let mut ui = Ui::standalone();
+    let mut ui = Ui::nano();
+    ui.enable_music();
+    ui.input(Event::Select);
     let directory = Directory::Loaded {
         folders: 0,
         tracks: 3,
@@ -205,14 +207,7 @@ fn screens() -> Screens {
         folders: 0,
         tracks: 3,
     };
-    let tracks = std::array::from_fn(|i| {
-        list_frame(
-            "ALBUM",
-            i,
-            ["A-FLAC", "B-WAVE", "07 MPEG PULSE"],
-            [MusicRow::Track; 3],
-        )
-    });
+    let tracks = std::array::from_fn(|i| list_frame("ALBUM", i, TRACKS, [MusicRow::Track; 3]));
     let playing = std::array::from_fn(|i| {
         ui.set_music_directory(directory, true, i, 2);
         ui.input(Event::Play);
@@ -283,8 +278,8 @@ fn await_screen(nano: &mut Nano, expected: &Framebuffer, phase: &str) {
 
 fn open_album(nano: &mut Nano, refs: &Screens) {
     settle(nano, Event::Select, "open Player");
-    await_screen(nano, &refs.mounted, "mounted Folders card");
-    settle(nano, Event::Select, "open Folders");
+    await_screen(nano, &refs.mounted, "mounted Files card");
+    settle(nano, Event::Select, "open Files");
     assert!(exact(nano, &refs.album), "SD root did not list ALBUM");
     settle(nano, Event::Select, "open ALBUM");
     await_screen(nano, &refs.tracks[0], "load full ALBUM page");
@@ -582,7 +577,7 @@ fn cross_folder_browse_during_playback_and_stop_restores_origin() {
         step(&mut nano, "boot");
     }
     settle(&mut nano, Select, "open Player");
-    settle(&mut nano, Select, "open Folders");
+    settle(&mut nano, Select, "open Files");
 
     let directories = |index: usize, playing: bool| {
         let top = index.saturating_sub(2);
@@ -610,7 +605,7 @@ fn cross_folder_browse_during_playback_and_stop_restores_origin() {
         "first folder viewport restored",
     );
 
-    let rows = ["TEST", "ALT", ""];
+    let rows = ["TEST.wav", "ALT.wav", ""];
     let album1 = list_frame("ALBUM01", 0, rows, [MusicRow::Track; 3]);
     let album1_alt = list_frame("ALBUM01", 1, rows, [MusicRow::Track; 3]);
     let album1_playing = browser_frame(
@@ -622,7 +617,7 @@ fn cross_folder_browse_during_playback_and_stop_restores_origin() {
         Some(Some(0)),
     );
     let album2_playing = browser_frame(
-        ["OTHER", "", ""],
+        ["OTHER.wav", "", ""],
         0,
         "ALBUM02",
         (1, 1),
@@ -911,7 +906,7 @@ fn browse_full_catalog_during_playback() {
         step(&mut nano, "index");
     }
     settle(&mut nano, Select, "Player");
-    settle(&mut nano, Select, "Folders");
+    settle(&mut nano, Select, "Files");
     let expect_page = |nano: &mut Nano, expected: &Framebuffer, phase, playing| {
         for _ in 0..80 {
             if if playing {
@@ -936,7 +931,7 @@ fn browse_full_catalog_during_playback() {
     };
     let folder = |playing: Option<Option<u8>>| {
         browser_frame(
-            ["SONG00", "SONG01", "SONG02"],
+            ["SONG00.WAV", "SONG01.WAV", "SONG02.WAV"],
             0,
             "SD CARD",
             (1, 0),
@@ -1067,7 +1062,9 @@ fn browse_large_card() {
     use Event::{Rotate, Select};
     let image = player_image();
     let row = |nano: &mut Nano, albums: bool, index: usize, top: usize| {
-        let labels: [String; 3] = std::array::from_fn(|row| format!("W{:04}", top + row));
+        let extension = if albums { "" } else { ".WAV" };
+        let labels: [String; 3] =
+            std::array::from_fn(|row| format!("W{:04}{extension}", top + row));
         let position = if albums && index >= 32 {
             0
         } else {
@@ -1168,7 +1165,7 @@ fn rocker_moves_one_folder_per_tap_across_pages() {
             .collect(),
     );
     nano.run(16_000_000).unwrap();
-    for phase in ["Player", "Folders", "Music"] {
+    for phase in ["Player", "Files", "Music"] {
         settle(&mut nano, Select, phase);
     }
 
@@ -1272,7 +1269,7 @@ fn flac_navigation_latency() {
         String::from_utf8_lossy(&encoded.stderr)
     );
 
-    let mut files = vec![("ALBUM01/TEST.flac".into(), encoded.stdout)];
+    let mut files = vec![("ALBUM01/TEST_04.flac".into(), encoded.stdout)];
     for i in 2..=12 {
         files.push((format!("ALBUM{i:02}/DUMMY.wav"), wave_frames(256)));
     }
@@ -1280,17 +1277,37 @@ fn flac_navigation_latency() {
     mount(&mut nano, files);
     nano.run(16_000_000).unwrap();
     nano.device_enumerate().unwrap();
-    for phase in ["Player", "Folders", "ALBUM01"] {
+    for phase in ["Player", "Files", "ALBUM01"] {
         settle(&mut nano, Select, phase);
     }
-    let tracks = ["04 Test", "", ""];
+    let tracks = ["TEST_04.flac", "", ""];
     await_screen(
         &mut nano,
         &list_frame("ALBUM01", 0, tracks, [MusicRow::Track; 3]),
         "FLAC row",
     );
     nano.input(Play);
-    assert!((0..30).any(|_| signal(&step(&mut nano, "start FLAC")) > 100));
+    let mut ui = Ui::standalone();
+    ui.set_music_directory(
+        Directory::Loaded {
+            folders: 0,
+            tracks: 1,
+        },
+        true,
+        0,
+        1,
+    );
+    ui.input(Play);
+    let mut tagged = Framebuffer::default();
+    ui.render_music_serviced(&mut tagged, "04 Test", || {});
+    let mut audible = false;
+    assert!(
+        (0..30).any(|_| {
+            audible |= signal(&step(&mut nano, "start FLAC")) > 100;
+            audible && label(&nano, &tagged)
+        }),
+        "FLAC did not play with its tagged caption"
+    );
     settle(&mut nano, Back, "browse from Now Playing");
     let active_tracks = browser_frame(
         tracks,
@@ -1420,19 +1437,19 @@ fn flac_navigation_latency() {
 fn library_cursor_and_selected_marquee() {
     use Event::{Rotate, Select};
     let mut nano = Nano::load(&player_image()).unwrap();
-    let long = "A LONG TITLE WITH EXTRA TEXT";
-    let rows = ["FOLDER", long, "B SHORT"];
+    let long = "A LONG TITLE WITH [EXTRA_TEXT].WAV";
+    let rows = ["FOLDER", long, "B SHORT.WAV"];
     let kinds = [MusicRow::Folder, MusicRow::Track, MusicRow::Track];
     mount(
         &mut nano,
         vec![
             ("FOLDER/CHILD.WAV".into(), wave_frames(256)),
-            (format!("{long}.WAV"), wave_frames(256)),
+            (long.into(), wave_frames(256)),
             ("B SHORT.WAV".into(), wave_frames(256)),
         ],
     );
     nano.run(16_000_000).unwrap();
-    for phase in ["Player", "Folders"] {
+    for phase in ["Player", "Files"] {
         settle(&mut nano, Select, phase);
     }
     let first = list_frame("SD CARD", 0, rows, kinds);
@@ -1464,7 +1481,7 @@ fn library_cursor_and_selected_marquee() {
     let prefix = list_frame(
         "SD CARD",
         1,
-        ["FOLDER", "A LONG TITLE WITH", "B SHORT"],
+        ["FOLDER", "A LONG TITLE WITH", "B SHORT.WAV"],
         kinds,
     );
     let moved_by_pixels = (0..54).any(|_| {
@@ -1503,7 +1520,7 @@ fn library_cursor_and_selected_marquee() {
     );
 
     let mut moved = false;
-    let repeated = (0..180).any(|_| {
+    let repeated = (0..220).any(|_| {
         step(&mut nano, "marquee repeat");
         let at_start = *nano.frame() == initial;
         if !at_start {
@@ -1531,14 +1548,19 @@ fn now_playing_scrolls_long_title_and_shows_temporary_volume() {
         ],
     );
     nano.run(16_000_000).unwrap();
-    for phase in ["Player", "Folders"] {
+    for phase in ["Player", "Files"] {
         settle(&mut nano, Event::Select, phase);
     }
     let directory = Directory::Loaded {
         folders: 0,
         tracks: 2,
     };
-    let list = list_frame("SD CARD", 0, [title, "B SHORT", ""], [MusicRow::Track; 3]);
+    let list = list_frame(
+        "SD CARD",
+        0,
+        ["ABCDEFGHIJKLMNOPQRSTUV.WAV", "B SHORT.WAV", ""],
+        [MusicRow::Track; 3],
+    );
     await_screen(&mut nano, &list, "load long title");
 
     let mut ui = Ui::nano();
@@ -1835,7 +1857,7 @@ fn stereo_peaks_follow_source_and_clear_when_paused() {
     let mut nano = Nano::load(&player_image()).unwrap();
     mount(&mut nano, vec![("LEVELS.WAV".into(), wave_frames(480_000))]);
     nano.run(16_000_000).unwrap();
-    for phase in ["Player", "Folders", "track"] {
+    for phase in ["Player", "Files", "track"] {
         settle(&mut nano, Event::Select, phase);
     }
     let widths = |nano: &Nano| {
@@ -1877,7 +1899,7 @@ fn idle_return_from_home_keeps_music_running() {
     mount(&mut nano, vec![("RETURN.WAV".into(), wave_frames(720_000))]);
     nano.run(16_000_000).unwrap();
     let home = *nano.frame();
-    for phase in ["Player", "Folders", "start"] {
+    for phase in ["Player", "Files", "start"] {
         settle(&mut nano, Event::Select, phase);
     }
     for _ in 0..24 {

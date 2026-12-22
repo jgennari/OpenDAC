@@ -260,8 +260,9 @@ impl LibraryView {
         Self::cards(nano)[index]
     }
 
-    pub(super) fn label(self) -> &'static [u8] {
+    pub(super) fn label(self, nano: bool) -> &'static [u8] {
         match self {
+            Self::Folders if nano => b"FILES",
             Self::Folders => b"FOLDERS",
             Self::Artists => b"ARTISTS",
             Self::Albums => b"ALBUMS",

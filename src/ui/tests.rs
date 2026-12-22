@@ -1305,6 +1305,45 @@ fn standalone_marquee_delays_scrolls_to_tail_and_resets() {
 }
 
 #[test]
+fn nano_files_marquee_keeps_punctuation_and_extension() {
+    let mut ui = Ui::nano();
+    ui.enable_music();
+    ui.set_card_status(STANDALONE_LIST);
+    ui.input(Select);
+    ui.input(Select);
+    assert_eq!(
+        ui.take_library(),
+        Some(LibraryCommand::Open(LibraryView::Folders))
+    );
+    ui.set_music_directory(STANDALONE_LIST, false, 1, 10);
+
+    let name = "ABCDEFGHIJKLMNOPQRS_[live].flac";
+    let visible = b"ABCDEFGHIJKLMNOPQRS_[LIVE].FLAC";
+    let mut frame = Framebuffer::default();
+    let mut glyphs = Framebuffer::default();
+    study_ink(&mut glyphs, 0, 0, b"_[LIVE].FLAC", false, 1);
+    assert!(glyphs.pixel(0, 6) && !glyphs.pixel(0, 0));
+    assert!(ui.music_label_overflows("ABCDEFGHIJKLMNOPQRS.flac"));
+    assert!(!ui.music_label_overflows("ABCDEFGHIJKLMNO.WAV"));
+    ui.tick(750);
+    assert!(ui.music_scroll_changed(name, 0));
+
+    // At the final pixel, the file extension aligns with the right edge.
+    let tail = study_width(visible, false) + 1 - 115;
+    ui.tick(tail as u32 * 32);
+    ui.render_music_rows_serviced(&mut frame, ["Folder", name, "", ""], || {});
+    let suffix = 128 - study_width(b"_[LIVE].FLAC", false) - 1;
+    for y in 0..7 {
+        for x in suffix..127 {
+            assert_eq!(frame.pixel(x, y + 16), !glyphs.pixel(x - suffix, y));
+        }
+    }
+
+    ui.input(Select);
+    assert!(!ui.music_label_overflows("ABCDEFGHIJKLMNOPQRS.flac"));
+}
+
+#[test]
 fn music_labels_fold_accents_and_show_missing_glyphs() {
     assert!(same_music_label("Björk_Café", "BJORK CAFE\u{301}"));
     assert!(!same_music_label("雪A", "A"));
@@ -1879,7 +1918,7 @@ fn nano_missing_sd_shows_insert_and_requires_a_click() {
     ui.set_music_directory(STANDALONE_LIST, false, 0, 0);
     ui.input(Back);
     ui.render(&mut frame);
-    assert_study_frame(&frame, 0x90e1f317);
+    assert_study_frame(&frame, 0x5ab497c3);
     ui.input(Back);
     assert!(!ui.music_open());
 }

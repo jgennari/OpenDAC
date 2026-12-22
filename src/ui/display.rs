@@ -1020,8 +1020,20 @@ impl Ui {
         if self.asleep || !(list || self.music_now_playing()) {
             return 0;
         }
+        let filename = list
+            && self.nano
+            && self
+                .music
+                .standalone
+                .as_ref()
+                .is_some_and(|b| b.root_index == 0);
         let folder = list && self.music_index() < self.music.directory.folders();
-        music_tail(list_label(name, folder))
+        let label = if filename {
+            name
+        } else {
+            list_label(name, folder)
+        };
+        music_tail(label, filename)
     }
 }
 
@@ -1056,7 +1068,7 @@ fn library_labels<'a>(
         Some(Transport::Paused) => (&b"PAUSED"[..], song),
         _ => (subtitle, ""),
     };
-    (view.label(), subtitle, icon, song)
+    (view.label(ui.nano), subtitle, icon, song)
 }
 
 fn standalone_music(
@@ -1081,7 +1093,7 @@ fn standalone_music(
         }
         let context = MusicList {
             parent: core::str::from_utf8(
-                super::LibraryView::card(ui.nano, browser.root_index).label(),
+                super::LibraryView::card(ui.nano, browser.root_index).label(ui.nano),
             )
             .unwrap(),
             position: (music.index + 1) as u32,
@@ -1190,7 +1202,7 @@ fn now_playing(
         frame,
         LIST_X,
         0,
-        list_label(title, false),
+        (list_label(title, false), false),
         ui.music_scroll_step() as usize,
         service,
     );
@@ -1316,6 +1328,7 @@ fn music_rows(
     service: &mut dyn FnMut(),
 ) {
     let browser = ui.music.standalone.as_ref().unwrap();
+    let filename = ui.nano && browser.root_index == 0;
     let mut pager = [b'0'; 21];
     let mut start = pager.len();
     if context.position != 0 && context.total != 0 {
@@ -1370,11 +1383,16 @@ fn music_rows(
             };
             symbol(frame, 2, text_y, icon, 1);
             service();
+            let label = if filename {
+                name
+            } else {
+                list_label(name, !matches!(kind, MusicRow::Track))
+            };
             music_marquee(
                 frame,
                 LIST_X,
                 text_y,
-                list_label(name, !matches!(kind, MusicRow::Track)),
+                (label, filename),
                 if focused { step } else { 0 },
                 service,
             );
@@ -1399,13 +1417,13 @@ fn music_marquee(
     frame: &mut Framebuffer,
     x: usize,
     y: usize,
-    label: &str,
+    (label, filename): (&str, bool),
     step: usize,
     service: &mut dyn FnMut(),
 ) {
-    let tail = music_tail(label);
+    let tail = music_tail(label, filename);
     let offset = marquee_offset(step, tail);
-    let mut chars = music_characters(label);
+    let mut chars = label_characters(label, filename);
     let mut suffix = [0; 15];
     let mut start = suffix.len();
     let mut limit = 127;
@@ -1461,8 +1479,8 @@ fn marquee_offset(step: usize, tail: usize) -> Option<usize> {
     (tail != 0 && pixel < tail + 24).then_some(pixel.min(tail))
 }
 
-fn music_tail(label: &str) -> usize {
-    music_characters(label)
+fn music_tail(label: &str, filename: bool) -> usize {
+    label_characters(label, filename)
         .map(|c| pitch(c, false))
         .sum::<usize>()
         .saturating_sub(115)
@@ -1557,8 +1575,16 @@ pub fn readable_music_label(label: &str) -> bool {
 }
 
 fn music_characters(label: &str) -> impl DoubleEndedIterator<Item = u8> + Clone + '_ {
-    label.chars().filter_map(|c| {
+    label_characters(label, false)
+}
+
+fn label_characters(
+    label: &str,
+    filename: bool,
+) -> impl DoubleEndedIterator<Item = u8> + Clone + '_ {
+    label.chars().filter_map(move |c| {
         Some(match c {
+            ' '..='~' if filename => c as u8,
             'À'..='Å' | 'à'..='å' => b'A',
             'Ç' | 'ç' => b'C',
             'È'..='Ë' | 'è'..='ë' => b'E',

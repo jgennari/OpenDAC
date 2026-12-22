@@ -151,8 +151,7 @@ fn study_cards_and_notices() {
         folders: 1,
         tracks: 1,
     });
-    // The study includes Files. Extend the divider by one dot pitch and
-    // replace only the four-item pager with its three-item equivalent.
+    // Nano uses a three-item pager and labels the folder browser Files.
     for (index, reference) in [
         (0, include_bytes!("reference/folders-card.mono")),
         (2, include_bytes!("reference/albums-card.mono")),
@@ -162,6 +161,10 @@ fn study_cards_and_notices() {
         }
         ui.render(&mut f);
         let mut expected = Framebuffer { bytes: *reference };
+        if index == 0 {
+            expected.fill(24, 9, 94, 10, false);
+            ink(&mut expected, 24, 9, b"FILES", true, 2);
+        }
         expected.fill(99, 0, 27, 5, false);
         expected.fill(99, 2, 6, 1, true);
         for i in 0..3 {
