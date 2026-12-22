@@ -12,6 +12,8 @@
 - [x] Match the [five reference screens and related states](docs/development/052-review.md#visual-fixes) and compare paired frames before accepting visual changes.
 - [x] Decode [FLAC through LPC order 32](docs/development/052-lpc.md) and replay Shrike from stopped and during track changes in the simulator.
 - [x] Verify [Shrike playback and three reference frames](docs/development/052-review.md#nano-digital-check) over USB on HW 1.0.0.
+- [ ] Keep the current screen during SD reads, delay header feedback and let Back cancel navigation.
+- [ ] Cache parent views, prefetch after the wheel settles and check navigation latency and FLAC continuity.
 - [ ] Confirm the [single-step selection change](docs/panel-bus.md) by watching the physical OLED.
 - [ ] Before shipping, compare volume feel, list refresh and channel visibility on a Nano. Check detent capture, playback continuity and power cost with meters active.
 
