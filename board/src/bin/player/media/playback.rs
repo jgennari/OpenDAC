@@ -481,7 +481,11 @@ impl Slot {
                 return dirty;
             }
             poll_native_input(&mut m.native, disk, track);
-
+            // An outstanding browser sector was handled above. Keep the
+            // decoder fed while the player owns the display.
+            if ui.music_now_playing() {
+                return false;
+            }
             {
                 let (dirty, failed) =
                     native_browse(disk, &mut m.player, ui, &mut m.stage, &mut m.native, paused);

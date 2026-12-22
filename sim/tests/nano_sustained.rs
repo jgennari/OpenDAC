@@ -130,6 +130,14 @@ fn sustained_flac() {
             }
             if offset.is_some() && frames < OUTPUT_FRAMES {
                 // The signed high half of each 32-bit slot is the original PCM16 sample.
+                if pair != src[frames] {
+                    eprintln!("probe {:?}", nano.playback_probe());
+                    // Keep USB out of the measured path. On failure collect the
+                    // guest fault and underrun counts before reporting the pair.
+                    if nano.device_enumerate().is_ok() {
+                        eprintln!("NTV1 {:?}", nano.device_ntv1(12));
+                    }
+                }
                 assert_eq!(
                     pair, src[frames],
                     "mismatch at stereo frame {frames}, tick {tick}"
