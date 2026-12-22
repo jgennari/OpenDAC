@@ -18,6 +18,15 @@ fn main() {
             ("LAYOUT_STACK_FLOOR", layout::STACK_FLOOR),
             ("LAYOUT_STACK_TOP", layout::STACK_TOP),
             ("LAYOUT_SCRATCH_BYTES", layout::SCRATCH_BYTES),
+            (
+                "LAYOUT_PLAYER_SCRATCH_TAIL_BYTES",
+                layout::PLAYER_SCRATCH_TAIL_BYTES,
+            ),
+            ("LAYOUT_PLAYER_CACHE_BYTES", layout::PLAYER_CACHE_BYTES),
+            (
+                "LAYOUT_PLAYER_DIAGNOSTIC_MARKER_BYTES",
+                layout::PLAYER_DIAGNOSTIC_MARKER_BYTES,
+            ),
             ("LAYOUT_CAL_RX_BASE", layout::CAL_RX_BASE),
             ("LAYOUT_HIGHRAM1_END", layout::HIGHRAM1_END),
             ("LAYOUT_SYSRAM1_END", layout::SYSRAM1_END),

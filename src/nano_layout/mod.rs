@@ -19,8 +19,10 @@ pub const STACK_FILL: u32 = 0xa5a5_a5a5;
 pub const STACK_GUARD_WORDS: usize = 8;
 pub const STACK_FLOOR: u32 = STACK_TOP - PAGE;
 pub const SCRATCH_BYTES: u32 = 16 * KIB;
-// Preserve the scratch tail reservation recorded by the linked memory verifier.
+// After the boot proof, the player can use the tail up to the CAL marker.
 pub const PLAYER_SCRATCH_TAIL_BYTES: u32 = 4 * KIB;
+pub const PLAYER_DIAGNOSTIC_MARKER_BYTES: u32 = 32;
+pub const PLAYER_CACHE_BYTES: u32 = PLAYER_SCRATCH_TAIL_BYTES - PLAYER_DIAGNOSTIC_MARKER_BYTES;
 pub const PROCESS_STACK_FLOOR: u32 = 0x0300_8000;
 pub const PROCESS_STACK_BYTES: u32 = 8 * KIB;
 pub const PROCESS_STACK_TOP: u32 = PROCESS_STACK_FLOOR + PROCESS_STACK_BYTES;

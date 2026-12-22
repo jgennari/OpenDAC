@@ -1,9 +1,17 @@
 //! Check the entire final RX page before calling the Thumb leaf in its last
 //! eight bytes. Keep the USB and Loader paths in low memory on failure.
 use opendac::device_protocol::Report;
-use opendac::nano_layout::{PAGE as PAGE_BYTES, PROBE_LEAF_BYTES, PROOF_PAGE, SCRATCH_BYTES};
+use opendac::nano_layout::{
+    PAGE as PAGE_BYTES, PLAYER_DIAGNOSTIC_MARKER_BYTES, PROBE_LEAF_BYTES, PROOF_PAGE,
+    SCRATCH_BYTES, STACK_TOP,
+};
 
 const SCRATCH_WORDS: usize = SCRATCH_BYTES as usize / size_of::<u32>();
+const _: () = {
+    let marker = opendac_board::core_start::MARKER_LINE;
+    assert!(marker.end == STACK_TOP + SCRATCH_BYTES);
+    assert!(marker.start == marker.end - PLAYER_DIAGNOSTIC_MARKER_BYTES);
+};
 
 // SAFETY: the linked assembly defines the C ABI leaf, and player.ld reserves scratch.
 #[expect(unsafe_code)]
@@ -76,7 +84,8 @@ pub fn run() -> Proof {
     let base = (&raw mut __scratch).cast::<u32>();
     let mut ram = SEED;
     // SAFETY: exclusive boot-time ownership of the aligned 16 KiB above
-    // the descending stack. No DMA or interrupt accesses this interval.
+    // the descending stack, including the future player cache and diagnostic
+    // marker. No DMA or interrupt accesses this interval.
     #[expect(unsafe_code)]
     unsafe {
         for i in 0..SCRATCH_WORDS {
@@ -120,15 +129,13 @@ mod image_symbols {
     core::arch::global_asm!(
         ".global PLAYER_PROBE_PAGE",
         ".set PLAYER_PROBE_PAGE, {page}",
-        ".global __native_worker_start, __native_worker_end, __native_dma_size, __native_wav_ring_size",
+        ".global __native_worker_start, __native_worker_end, __native_dma_size",
         ".set __native_worker_start, {worker_start}",
         ".set __native_worker_end, {worker_end}",
         ".set __native_dma_size, {dma_size}",
-        ".set __native_wav_ring_size, {wav_ring_size}",
         page = const PAGE,
         worker_start = const opendac_board::decode_core::hardware::RESERVATION.start,
         worker_end = const opendac_board::decode_core::hardware::RESERVATION.end,
         dma_size = const core::mem::size_of::<crate::native::Scratch>(),
-        wav_ring_size = const opendac::nano_layout::PLAYER_SCRATCH_TAIL_BYTES,
     );
 }

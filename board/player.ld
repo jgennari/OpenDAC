@@ -46,6 +46,14 @@ SECTIONS {
     ASSERT((__pcm_blocks & 31) == 0 && __pcm_end <= __scratch + LAYOUT_SCRATCH_BYTES, "bad PCM pool")
     ASSERT(__scratch + LAYOUT_SCRATCH_BYTES <= ORIGIN(IMAGE), "scratch overlaps RX")
 
+    /* The boot proof owns all scratch. The player cache then owns the tail
+       up to the diagnostic marker. These symbols allocate no sections. */
+    __player_cache_start = __scratch + LAYOUT_SCRATCH_BYTES - LAYOUT_PLAYER_SCRATCH_TAIL_BYTES;
+    __player_cache_end = __scratch + LAYOUT_SCRATCH_BYTES - LAYOUT_PLAYER_DIAGNOSTIC_MARKER_BYTES;
+    ASSERT(__player_cache_start >= __pcm_end && (__player_cache_start & 31) == 0
+        && (__player_cache_end & 31) == 0
+        && __player_cache_end - __player_cache_start == LAYOUT_PLAYER_CACHE_BYTES, "bad player cache")
+
     /* FLAC workspace in SYSRAM0. No loaded or zero-init segment. */
     __flac_frame = LAYOUT_CODEC_BASE;
     __flac_ring = __flac_frame + LAYOUT_CODEC_FRAME_BYTES;

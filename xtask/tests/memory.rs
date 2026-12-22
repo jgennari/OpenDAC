@@ -11,6 +11,8 @@ fn symbols() -> BTreeMap<String, u64> {
         ("PLAYER_PROFILE", 1u64),
         ("__stack_floor", 0x0300_3000),
         ("__scratch", 0x0300_4000),
+        ("__player_cache_start", 0x0300_7000),
+        ("__player_cache_end", 0x0300_7FE0),
         ("__pcm_blocks", 0x0300_4000),
         ("__pcm_end", 0x0300_4800),
         ("__flac_frame", 0x0301_0000),
@@ -24,10 +26,10 @@ fn symbols() -> BTreeMap<String, u64> {
     .collect()
 }
 
-fn check_layout(symbols: &BTreeMap<String, u64>, wav_bytes: u64) -> Result<Vec<Span>, String> {
+fn check_layout(symbols: &BTreeMap<String, u64>) -> Result<Vec<Span>, String> {
     let rx = Span::new("RX image", 0x0305_0000, 0x0308_0000).unwrap();
     let high = Span::new("High page", 0x0307_f000, 0x0308_0000).unwrap();
-    runtime_layout(symbols, 0x0300_4000, &rx, &high, "player", wav_bytes)
+    runtime_layout(symbols, 0x0300_4000, &rx, &high, None)
 }
 
 fn span<'a>(spans: &'a [Span], name: &str) -> &'a Span {
@@ -36,19 +38,28 @@ fn span<'a>(spans: &'a [Span], name: &str) -> &'a Span {
 
 #[test]
 fn adjacent_regions_and_intentional_overlays() {
-    let spans = check_layout(&symbols(), 8192).unwrap();
+    let spans = check_layout(&symbols()).unwrap();
     assert_eq!(span(&spans, "Stack").end, span(&spans, "Scratch").start);
+    let media = span(&spans, "Media and PCM state budget");
+    let cache = span(&spans, "Player listing cache");
+    let marker = span(&spans, "CAL diagnostic marker");
     assert_eq!(
-        span(&spans, "Scratch").end,
-        span(&spans, "WAV PCM ring").end
+        (cache.start, cache.end, cache.size()),
+        (0x0300_7000, 0x0300_7fe0, 4064)
     );
+    assert_eq!(media.end, cache.start);
+    assert_eq!(
+        (marker.start, marker.end),
+        (cache.end, span(&spans, "Scratch").end)
+    );
+    assert_eq!(marker.size(), 32);
     assert!(span(&spans, "FLAC/MP3 workspace").contains(span(&spans, "USB DAC/File workspace")));
     assert!(span(&spans, "Scratch").contains(span(&spans, "Inactive diagnostic PCM pool")));
 }
 
 #[test]
 fn native_reserve_reuses_legacy_workspace_without_touching_fat() {
-    let spans = check_layout(&symbols(), 4096).unwrap();
+    let spans = check_layout(&symbols()).unwrap();
     let frame = span(&spans, "FLAC/MP3 workspace");
     let ring = span(&spans, "Compressed PCM ring");
     let fat = span(&spans, "FAT link cache");
@@ -59,12 +70,11 @@ fn native_reserve_reuses_legacy_workspace_without_touching_fat() {
     assert!(reserve.start < ring.start);
     assert_eq!(fat.start - reserve.end, 4);
     assert_eq!((frames, padding), (7390, 4));
-    assert_eq!(span(&spans, "WAV PCM ring").size(), 4096);
 }
 
 #[test]
 fn native_readahead_uses_only_its_share_of_the_reserve() {
-    let spans = check_layout(&symbols(), 4096).unwrap();
+    let spans = check_layout(&symbols()).unwrap();
     let fat = span(&spans, "FAT link cache");
     let (dma, reserve, frames, padding) = native_arena_layout(
         span(&spans, "FLAC/MP3 workspace"),
@@ -83,7 +93,7 @@ fn native_readahead_uses_only_its_share_of_the_reserve() {
 
 #[test]
 fn native_dma_size_drift_is_rejected() {
-    let spans = check_layout(&symbols(), 4096).unwrap();
+    let spans = check_layout(&symbols()).unwrap();
     for input_bytes in [None, Some(2048)] {
         for dma_bytes in [0u64, 11_528, 11_536, 37 * 1024] {
             let result = native_arena_layout(
@@ -106,7 +116,7 @@ fn native_dma_size_drift_is_rejected() {
 
 #[test]
 fn native_input_size_drift_is_rejected() {
-    let spans = check_layout(&symbols(), 4096).unwrap();
+    let spans = check_layout(&symbols()).unwrap();
     for input_bytes in [-1i64, 0, 2040, 2056, 4096, 8184, 8200, 128 * 1024] {
         let input = input_bytes as u64;
         let error = native_arena_layout(
@@ -128,6 +138,13 @@ fn overlaps_and_profile_drift() {
         ("PLAYER_PROFILE", 0u64, "profile marker"),
         ("__stack_floor", 0x0300_2FFC, "guard page overlaps Stack"),
         ("__scratch", 0x0300_3FFC, "Stack overlaps Scratch"),
+        (
+            "__player_cache_start",
+            0x0300_6FE0,
+            "player cache must fill",
+        ),
+        ("__player_cache_end", 0x0300_7FC0, "player cache must fill"),
+        ("__player_cache_end", 0x0300_8000, "player cache must fill"),
         ("__flac_frame", 0x0300_7FE0, "Scratch overlaps Codec arena"),
         (
             "__flac_end",
@@ -153,16 +170,39 @@ fn overlaps_and_profile_drift() {
     ] {
         let mut changed = symbols();
         changed.insert(name.to_string(), value);
-        let error = check_layout(&changed, 8192).unwrap_err();
+        let error = check_layout(&changed).unwrap_err();
         assert!(error.contains(expected), "{name}: {error}");
     }
+}
+
+#[test]
+fn missing_player_cache_bound_is_rejected() {
+    let mut changed = symbols();
+    changed.remove("__player_cache_end");
+    let error = check_layout(&changed).unwrap_err();
+    assert!(
+        error.contains("missing linker symbol __player_cache_end"),
+        "{error}"
+    );
+}
+
+#[test]
+fn legacy_wav_ring_reservation_is_retained() {
+    let mut legacy = symbols();
+    legacy.remove("__player_cache_start");
+    legacy.remove("__player_cache_end");
+    let rx = Span::new("RX image", 0x0305_0000, 0x0308_0000).unwrap();
+    let high = Span::new("High page", 0x0307_f000, 0x0308_0000).unwrap();
+    let spans = runtime_layout(&legacy, 0x0300_4000, &rx, &high, Some(4096)).unwrap();
+    let wav = span(&spans, "WAV PCM ring");
+    assert_eq!((wav.start, wav.end), (0x0300_7000, 0x0300_8000));
 }
 
 #[test]
 fn high_page_must_end_at_rx_end() {
     let rx = Span::new("RX image", 0x0305_0000, 0x0308_0000).unwrap();
     let high = Span::new("High page", 0x0307_EFFC, 0x0307_FFFC).unwrap();
-    let error = runtime_layout(&symbols(), 0x0300_4000, &rx, &high, "player", 8192).unwrap_err();
+    let error = runtime_layout(&symbols(), 0x0300_4000, &rx, &high, None).unwrap_err();
     assert!(error.contains("last RX page"), "{error}");
 }
 
@@ -196,6 +236,8 @@ fn optional_linked_elf_qualifies() {
         let raw = fs::read(&elf).unwrap();
         let report = qualify(&raw, &profile).unwrap().join("\n");
         assert!(report.contains("No writable loaded or allocated sections"));
+        assert!(report.contains("Player listing cache: [0x03007000, 0x03007fe0) (4,064 B)"));
+        assert!(report.contains("CAL diagnostic marker: [0x03007fe0, 0x03008000) (32 B)"));
         assert!(report.contains("Core A Thread PSP: [0x03008000, 0x0300a000) (8,192 B)"));
         assert!(report.contains("Native PCM reserve: [0x0301798c, 0x0301f3fc)"));
         assert!(report.contains("5,224 stereo PCM24 frames at 6 B/frame"));

@@ -12,7 +12,8 @@ use std::path::Path;
 pub const KIB: u64 = layout::KIB as u64;
 pub const PAGE: u64 = layout::PAGE as u64;
 pub const SCRATCH_BYTES: u64 = layout::SCRATCH_BYTES as u64;
-pub const WAV_RING_BYTES: u64 = 8 * KIB;
+const LEGACY_WAV_RING_BYTES: u64 = 8 * KIB;
+const PLAYER_CACHE_SYMBOLS: [&str; 2] = ["__player_cache_start", "__player_cache_end"];
 pub const SCRATCH_MIN_GAP: u64 = 32;
 pub const FRAME_BYTES: u64 = layout::CODEC_FRAME_BYTES as u64;
 pub const COMPRESSED_RING_BYTES: u64 = layout::COMPRESSED_RING_BYTES as u64;
@@ -109,8 +110,7 @@ pub fn runtime_layout(
     sp: u64,
     rx: &Span,
     high: &Span,
-    _profile: &str,
-    wav_bytes: u64,
+    legacy_wav_bytes: Option<u64>,
 ) -> Result<Vec<Span>, String> {
     require(
         symbol(symbols, "PLAYER_PROFILE")? == 1,
@@ -144,8 +144,32 @@ pub fn runtime_layout(
         "codec arena moved outside the player layout",
     )?;
 
-    let wav_ring = Span::new("WAV PCM ring", scratch.end - wav_bytes, scratch.end)?;
-    let media_state = Span::new("Media and PCM state budget", scratch.start, wav_ring.start)?;
+    let (tail, marker) = if let Some(wav_bytes) = legacy_wav_bytes {
+        require(
+            0 < wav_bytes && wav_bytes < scratch.size(),
+            "invalid legacy WAV PCM ring size",
+        )?;
+        (
+            Span::new("WAV PCM ring", scratch.end - wav_bytes, scratch.end)?,
+            None,
+        )
+    } else {
+        let [start, end] = PLAYER_CACHE_SYMBOLS;
+        let cache = Span::new(
+            "Player listing cache",
+            symbol(symbols, start)?,
+            symbol(symbols, end)?,
+        )?;
+        require(
+            cache.start == scratch.end - layout::PLAYER_SCRATCH_TAIL_BYTES as u64
+                && cache.size() == layout::PLAYER_CACHE_BYTES as u64
+                && cache.end == scratch.end - layout::PLAYER_DIAGNOSTIC_MARKER_BYTES as u64,
+            "player cache must fill the scratch tail up to the diagnostic marker",
+        )?;
+        let marker = Span::new("CAL diagnostic marker", cache.end, scratch.end)?;
+        (cache, Some(marker))
+    };
+    let media_state = Span::new("Media and PCM state budget", scratch.start, tail.start)?;
     let proc_start = symbol(symbols, "__pcm_blocks")?;
     let dma = Span::new(
         "Inactive diagnostic PCM pool",
@@ -178,7 +202,7 @@ pub fn runtime_layout(
         usb.start == frame.start && frame.contains(&usb),
         "USB overlay outside codec workspace",
     )?;
-    for span in [&scratch, &dma, &frame, &ring, &fat, &usb, &wav_ring] {
+    for span in [&scratch, &dma, &frame, &ring, &fat, &usb, &tail] {
         require(
             span.start % 32 == 0,
             &format!("{} is not 32-byte aligned", span.name),
@@ -196,20 +220,10 @@ pub fn runtime_layout(
         codec_guard.end <= STOCK_M33_DATA,
         "codec arena crosses recorded stock data",
     )?;
-    Ok(vec![
-        stack_guard,
-        stack,
-        scratch,
-        media_state,
-        wav_ring,
-        dma,
-        arena,
-        frame,
-        ring,
-        fat,
-        usb,
-        codec_guard,
-    ])
+    let mut spans = vec![stack_guard, stack, scratch, media_state, tail];
+    spans.extend(marker);
+    spans.extend([dma, arena, frame, ring, fat, usb, codec_guard]);
+    Ok(spans)
 }
 
 pub fn native_arena_layout(
@@ -387,28 +401,35 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
     )?;
 
     let native = elf.has_symbol(rx_marker);
-    let wav_bytes = if native {
-        checked_value(&elf, "__native_wav_ring_size")?
+    let legacy_wav_bytes = if PLAYER_CACHE_SYMBOLS.iter().any(|name| elf.has_symbol(name)) {
+        for name in PLAYER_CACHE_SYMBOLS {
+            symbols.insert(name.to_string(), checked_value(&elf, name)?);
+        }
+        None
+    } else if native {
+        Some(checked_value(&elf, "__native_wav_ring_size")?)
     } else {
-        WAV_RING_BYTES
+        Some(LEGACY_WAV_RING_BYTES)
     };
-    let spans = runtime_layout(&symbols, sp, &rx, &high, profile, wav_bytes)?;
+    let spans = runtime_layout(&symbols, sp, &rx, &high, legacy_wav_bytes)?;
     let [
         stack_guard,
         stack,
         scratch,
-        media,
-        wav,
-        dma,
+        _,
+        _,
+        ..,
+        _,
         arena,
         frame,
         ring,
         fat,
         usb,
         codec_guard,
-    ] = spans
-        .try_into()
-        .map_err(|_| "internal span count mismatch".to_string())?;
+    ] = spans.as_slice()
+    else {
+        return Err("internal span count mismatch".to_string());
+    };
     let low_end = allocated
         .iter()
         .filter(|span| span.name != ".high_page")
@@ -446,12 +467,12 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
             "incorrect IRQ player vector 22",
         )?;
         disjoint(&[
-            &stack_guard,
-            &stack,
-            &scratch,
+            stack_guard,
+            stack,
+            scratch,
             &process,
-            &arena,
-            &codec_guard,
+            arena,
+            codec_guard,
             &rx,
         ])?;
         stack_report = vec![
@@ -470,11 +491,11 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
             "native worker reservation outside HIGHRAM0",
         )?;
         disjoint(&[
-            &stack_guard,
-            &stack,
-            &scratch,
-            &arena,
-            &codec_guard,
+            stack_guard,
+            stack,
+            scratch,
+            arena,
+            codec_guard,
             &rx,
             &worker,
         ])?;
@@ -495,9 +516,9 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
             None
         };
         let (native_dma, reserve, frames, padding) = native_arena_layout(
-            &frame,
-            &ring,
-            &fat,
+            frame,
+            ring,
+            fat,
             checked_value(&elf, "__native_dma_size")?,
             input_bytes,
             irq_storage,
@@ -557,11 +578,11 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
                 )?;
             }
             disjoint(&[
-                &stack_guard,
-                &stack,
-                &scratch,
-                &arena,
-                &codec_guard,
+                stack_guard,
+                stack,
+                scratch,
+                arena,
+                codec_guard,
                 &rx,
                 &worker,
                 &local,
@@ -604,20 +625,7 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
         upper_bound,
         "No writable loaded or allocated sections".to_string(),
     ];
-    for span in [
-        &stack_guard,
-        &stack,
-        &scratch,
-        &media,
-        &wav,
-        &dma,
-        &arena,
-        &frame,
-        &ring,
-        &fat,
-        &usb,
-        &codec_guard,
-    ] {
+    for span in &spans {
         report.push(span.to_string());
     }
     report.extend(stack_report);
@@ -638,7 +646,11 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
             commas_i64(STOCK_M33_DATA as i64 - arena.end as i64),
             commas_i64(STOCK_M33_DATA as i64 - codec_guard.end as i64)
         ),
-        "Boot proof uses all scratch before Media, PCM state and WAV ring take ownership.".to_string(),
+        if legacy_wav_bytes.is_some() {
+            "Boot proof uses all scratch before Media, PCM state and WAV ring take ownership."
+        } else {
+            "Boot proof uses all scratch before Media, PCM state and the listing cache take ownership."
+        }.to_string(),
         "The diagnostic DMA pool is inactive in player and aliases the scratch prefix.".to_string(),
         "FLAC and MP3 share frame, compressed ring and FAT reservations one track at a time.".to_string(),
         "USB DAC and File share the frame prefix after local playback and SD close.".to_string(),
