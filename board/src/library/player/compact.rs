@@ -151,6 +151,34 @@ impl Compact {
         self.count = 0;
     }
 
+    pub(super) fn repeated_artists(&self) -> bool {
+        self.artists() && self.count < self.len
+    }
+
+    pub(super) fn representative(&self, row: usize) -> Option<u32> {
+        Some(self.record(self.row(row)?).file.entry().first_cluster())
+    }
+
+    // A filtered scan starts at the first track of the selected group. The
+    // first retained record then supplies exact labels for later comparisons.
+    pub(super) fn matches_group(&self, artist: &str, album: Option<&str>) -> bool {
+        let record = &self.entries[0];
+        self.label(record.artist) == artist.as_bytes()
+            && album.is_none_or(|name| self.label(record.album) == name.as_bytes())
+    }
+
+    pub(super) fn has_group(&self, name: &str, service: &mut dyn FnMut()) -> bool {
+        (0..usize::from(self.count)).any(|i| {
+            service();
+            self.title(i) == name
+        })
+    }
+
+    pub(super) fn set_depth(&mut self, depth: usize) {
+        self.artist = u8::from(depth >= 1);
+        self.album = u8::from(depth >= 2);
+    }
+
     fn label(&self, offset: u16) -> &[u8] {
         let offset = usize::from(offset);
         &self.text[offset + 1..][..usize::from(self.text[offset])]
@@ -436,6 +464,9 @@ impl Compact {
     }
 
     pub(super) fn parent(&self) -> &str {
+        if self.len == 0 {
+            return "";
+        }
         let bytes = if self.album != NONE {
             self.label(self.record(self.album).album)
         } else if self.artist != NONE {
@@ -630,7 +661,7 @@ fn name_order(a: &[u8], b: &[u8]) -> Ordering {
     a.len().cmp(&b.len()).then(exact)
 }
 
-fn fallback<'a>(value: &'a str, missing: &'a str) -> &'a str {
+pub(super) fn fallback<'a>(value: &'a str, missing: &'a str) -> &'a str {
     if value.is_empty() { missing } else { value }
 }
 

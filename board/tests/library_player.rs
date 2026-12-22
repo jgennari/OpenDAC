@@ -870,6 +870,68 @@ mod large_card {
         panic!("catalog stalled");
     }
 
+    #[test]
+    fn repeated_artists_across_windows_keep_every_album_and_track() {
+        let (reads, removed) = (Cell::new(0), Cell::new(false));
+        let mut disk = Disk::new(&reads, &removed);
+        populate(&mut disk, 70, false);
+        for i in 0..70 {
+            let first = BASE + i as u32;
+            let who = if i % 2 == 0 {
+                "Gracie Abrams"
+            } else {
+                "Hozier"
+            };
+            let size = disk.wave(first, 1, &format!("T{i:04}"), who, who, 1);
+            disk.dir_entry(
+                2,
+                i,
+                format!("F{i:07}WAV").as_bytes().try_into().unwrap(),
+                first,
+                size,
+            );
+        }
+        let mut volume = Fat32::mount(&mut disk).unwrap();
+        let (mut p, mut ui) = open(2);
+        settle(&mut p, &mut ui, &mut volume, &reads);
+        assert_eq!(viewport(&p, &ui), ["Gracie Abrams", "Hozier", ""]);
+        for (event, title) in [(Event::Select, "Same Album"), (Event::Select, "T0000")] {
+            p.input(&mut ui, event);
+            settle(&mut p, &mut ui, &mut volume, &reads);
+            assert_eq!(p.title(&ui), title);
+        }
+        for i in 0..35 {
+            if i > 0 {
+                p.input(&mut ui, Event::Next);
+                settle(&mut p, &mut ui, &mut volume, &reads);
+            }
+            assert_eq!(
+                p.entry(ui.music_index()).unwrap().first_cluster(),
+                BASE + i * 2
+            );
+        }
+        assert_eq!(p.input(&mut ui, Event::Select), Service::Flush);
+        // SAFETY: Queue is initialized to zero by the player.
+        let mut q: menu_queue::Queue = unsafe { core::mem::zeroed() };
+        q.capture(&mut p);
+        p.request.take();
+        p.input(&mut ui, Event::Select);
+        let track = ui.music_index();
+        assert_eq!(q.key(&p, track).0, BASE + 68);
+        for title in ["Same Album", "Gracie Abrams"] {
+            p.input(&mut ui, Event::Back);
+            settle(&mut p, &mut ui, &mut volume, &reads);
+            assert_eq!(p.title(&ui), title);
+        }
+        assert_eq!(q.key(&p, track).0, BASE + 68);
+        q.restore(&mut p, &mut ui, track);
+        settle(&mut p, &mut ui, &mut volume, &reads);
+        assert_eq!(
+            p.entry(ui.music_index()).unwrap().first_cluster(),
+            BASE + 68
+        );
+    }
+
     fn viewport(player: &Folders, ui: &Ui) -> [String; 3] {
         std::array::from_fn(|row| {
             let index = ui.music_viewport_start() + row as i32;

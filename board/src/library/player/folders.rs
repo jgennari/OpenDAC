@@ -166,6 +166,7 @@ impl Folders {
         self.page.path.depth = 0;
         self.rewind();
         self.scan.reset();
+        self.scan.groups = Groups::EMPTY;
         self.index.clear();
         ui.set_card_status(status);
         // The owner already retired playback before resetting its listings.
@@ -186,12 +187,36 @@ impl Folders {
             .map_or(Name::EMPTY, |(_, name)| Name::new(name))
     }
 
+    fn restart_groups(
+        &mut self,
+        ui: &mut Ui,
+        groups: Groups,
+        target: i32,
+        page: u32,
+        service: &mut dyn FnMut(),
+    ) {
+        if ui.music_playing_index().is_some() && self.catalog_origin.is_some() {
+            self.index.pin(service);
+        }
+        self.edge.clear();
+        self.scan.reset();
+        self.scan.groups = groups;
+        self.scan.target = Some(target);
+        self.scan.replay = page;
+        self.work.owner = DirectoryOwner::Idle;
+        self.index.next_page();
+        self.index.open(LibraryView::Artists);
+        self.index.set_depth(groups.depth());
+        self.show_index(ui, 0);
+    }
+
     pub fn snapshot_origin(&mut self) {
         self.index.unpin();
         self.catalog_origin = None;
         if self.metadata {
             if PAGED {
                 self.scan.origin = self.scan.page;
+                self.scan.origin_groups = self.scan.groups;
             }
             self.catalog_origin = Some(self.index.view_state());
         } else {
@@ -211,17 +236,24 @@ impl Folders {
             self.metadata = true;
             self.index.unpin();
             if PAGED
-                && (self.scan.origin != self.scan.page
+                && (self.scan.groups != self.scan.origin_groups
+                    || self.scan.origin != self.scan.page
                     || self.scan.target.is_some()
                     || self.index.rows() == 0 && !self.scan.progress.complete)
             {
                 self.scan.reset();
+                self.scan.groups = self.scan.origin_groups;
                 self.scan.replay = self.scan.origin;
                 self.scan.restore = slot;
                 self.scan.target = Some(0);
                 self.work.owner = DirectoryOwner::Idle;
                 self.index.next_page();
-                self.index.open(LibraryView::AllTracks);
+                if self.scan.groups.active {
+                    self.index.open(LibraryView::Artists);
+                    self.index.set_depth(self.scan.groups.depth());
+                } else {
+                    self.index.open(LibraryView::AllTracks);
+                }
                 self.show_index(ui, 0);
                 return;
             }
@@ -467,7 +499,7 @@ impl Folders {
             self.listing(ui, self.index.directory()),
             self.index.nested(),
             at,
-            self.index.list() ^ self.scan.page.wrapping_mul(0x100_0000),
+            self.index.list() ^ self.scan.page.wrapping_mul(0x100_0000) ^ self.scan.groups.keys[1],
         );
     }
     fn publish(&self, ui: &mut Ui) {
@@ -668,8 +700,18 @@ impl Folders {
         self.visible = true;
         self.metadata = view != LibraryView::Folders;
         if self.metadata {
+            if PAGED
+                && (self.scan.groups.active || view == LibraryView::Artists && self.scan.page != 0)
+            {
+                self.restart_groups(ui, Groups::EMPTY, 0, 0, service);
+            }
             if PAGED && let Some(target) = &mut self.scan.target {
                 *target = 0;
+            }
+            // Resolve the initial grouping before accepting a child
+            // selection, even if the background scan has only just begun.
+            if PAGED && view == LibraryView::Artists && !self.scan.progress.complete {
+                self.scan.target = Some(0);
             }
             self.index.open_serviced(view, service);
             self.show_index(ui, 0);
@@ -739,7 +781,7 @@ impl Folders {
                 }
             } else if movement != 0 {
                 if self.metadata {
-                    if PAGED && !self.index.nested() {
+                    if PAGED && (!self.index.nested() || self.scan.groups.active) {
                         self.move_catalog(ui, old as i32, movement, service);
                     }
                 } else if !self.page.depth_limit {
@@ -762,11 +804,37 @@ impl Folders {
             Some(MusicCommand::Enter(_)) if status => {}
             Some(MusicCommand::Enter(i)) if self.metadata => {
                 self.edge.clear();
+                if PAGED && self.scan.groups.active {
+                    let mut groups = self.scan.groups;
+                    let depth = groups.depth();
+                    if depth < 2
+                        && let Some(first) = self.index.representative(i)
+                    {
+                        groups.keys[depth] = first;
+                        groups.rows[depth] = i as u8;
+                        groups.pages[depth] = self.scan.page;
+                        self.restart_groups(ui, groups, 0, 0, service);
+                    }
+                    return Service::Idle;
+                }
                 self.index.enter_serviced(i, service);
                 self.show_index(ui, 0);
             }
             Some(MusicCommand::Up) if self.metadata => {
                 self.edge.clear();
+                if PAGED && self.scan.groups.active && self.scan.groups.depth() > 0 {
+                    let mut groups = self.scan.groups;
+                    let depth = groups.depth() - 1;
+                    groups.keys[depth] = 0;
+                    self.restart_groups(
+                        ui,
+                        groups,
+                        i32::from(groups.rows[depth]),
+                        groups.pages[depth],
+                        service,
+                    );
+                    return Service::Idle;
+                }
                 let pos = self.index.up_serviced(service).unwrap_or(0);
                 self.show_index(ui, pos);
             }
@@ -934,6 +1002,29 @@ impl Folders {
         let inserted = self
             .scan
             .poll(volume, &mut self.work, &mut self.index, stage, service)?;
+        // Retain the fast in-memory path for small cards. If a window
+        // overflows with repeated artists, budget slots for groups instead.
+        if PAGED
+            && self.metadata
+            && self.scan.progress.full
+            && self.scan.page == 0
+            && !self.scan.groups.active
+            && self.scan.restore == 0
+            && self.index.repeated_artists()
+        {
+            let at = self.scan.target.unwrap_or(ui.music_index() as i32);
+            self.restart_groups(
+                ui,
+                Groups {
+                    active: true,
+                    ..Groups::EMPTY
+                },
+                at,
+                0,
+                service,
+            );
+            return Ok(true);
+        }
         if PAGED && let Some(target) = self.scan.target {
             if !self.scan.progress.full && !self.scan.progress.complete {
                 return Ok(false);
@@ -1101,10 +1192,33 @@ impl Folders {
 
 use crate::fat::DirectoryPosition;
 
+// Representatives are first clusters on this mount. Replay finds the
+// first matching file without keeping another copy of its variable-length tags.
+#[derive(Clone, Copy, PartialEq)]
+struct Groups {
+    active: bool,
+    keys: [u32; 2],
+    rows: [u8; 2],
+    pages: [u32; 2],
+}
+impl Groups {
+    const EMPTY: Self = Self {
+        active: false,
+        keys: [0; 2],
+        rows: [0; 2],
+        pages: [0; 2],
+    };
+    fn depth(self) -> usize {
+        usize::from(self.keys[0] != 0) + usize::from(self.keys[1] != 0)
+    }
+}
+
 /// A single large directory cursor is shared with the foreground browser.
 /// Saved positions sit at entry boundaries, so a partially read long name
 /// can be safely reread after the visible browser preempts the catalog.
 pub struct CatalogScan {
+    groups: Groups,
+    origin_groups: Groups,
     after_next: DirectoryPosition,
     page: u32,
     origin: u32,
@@ -1127,6 +1241,8 @@ pub struct CatalogScan {
 
 impl CatalogScan {
     pub const EMPTY: Self = Self {
+        groups: Groups::EMPTY,
+        origin_groups: Groups::EMPTY,
         after_next: DirectoryPosition::EMPTY,
         page: 0,
         origin: 0,
@@ -1298,7 +1414,36 @@ impl CatalogScan {
             entry if mp3_entry(*entry) => crate::mp3::index_prefix(stage, entry.size),
             _ => Tags::checked_wave_prefix(stage, entry.size),
         };
-        if let Some(tags) = tags {
+        if let Some(mut tags) = tags {
+            if PAGED && self.groups.active {
+                use super::compact::fallback;
+                let artist = fallback(tags.album_artist, fallback(tags.artist, "Unknown Artist"));
+                let album = fallback(tags.album, "Unknown Album");
+                let depth = self.groups.depth();
+                // Only a matching entry can overflow a window. It is retried
+                // first on the next page and anchors that page's comparisons.
+                let matches = depth == 0
+                    || if index.rows() == 0 {
+                        self.page > 0 || entry.first_cluster() == self.groups.keys[depth - 1]
+                    } else {
+                        index.matches_group(artist, (depth == 2).then_some(album))
+                    };
+                let group = if depth == 0 { artist } else { album };
+                if !matches || depth < 2 && index.has_group(group, service) {
+                    self.file = None;
+                    self.pending = None;
+                    self.progress.tracks += 1;
+                    return false;
+                }
+                if depth < 2 {
+                    tags = Tags {
+                        artist,
+                        album: group,
+                        title: group,
+                        ..Tags::default()
+                    };
+                }
+            }
             let title = entry.long_name().unwrap_or_else(|| alias.text());
             if PAGED {
                 service();
