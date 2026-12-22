@@ -110,6 +110,8 @@ Choosing USB DAC or USB File disconnects the device mirror. Use the physical Bac
 
 The standard v0.2.6 hardware player boots idle and muted with codec IRQ output selected. Play starts headphone output without a USB command. The wheel controls both codec channels from mute to 0 dB at 100%, subject to **Settings → Volume Limit**. The hardware build is private for bench work. The unloaded full-scale result comes from the private gain-sweep image. [Hardware build](docs/firmware/hardware-player-build.md) · [Unloaded scope results](docs/verification/measure-tone.md#unloaded-full-scale-pcm-results)
 
+Native SD playback uses circular compressed read-ahead and a PCM reserve. On the private hardware build, 88.2 and 96 kHz playback gives more service time to a low input buffer and paces louder codec gain steps. The [high-rate SD notes](docs/firmware/hardware-player-build.md#high-rate-sd-buffering) give the host regression command, NTV1 counters and physical bench procedure.
+
 Live Signal Tools use IRQ DMA. The hardware player polls and refills audio during codec volume changes, and finishes I²C framing before attempting verified mute if a transfer times out. The private player build and offline bus regression commands are in the [Live Signal Tools verification guide](docs/verification/live-tools.md#physical-nano-v033-volume-fault).
 
 The 64 KiB WAV menu is an earlier bench build. Its card browsing, playback and scope results are recorded in [Phase 5](docs/history/phase5.md).

@@ -55,8 +55,8 @@ core::arch::global_asm!(
 
 // FlacArena validates this complete prefix through __flac_fat before start.
 const FAT_OFFSET: usize = (37 + 32) * 1024;
-const RESERVE_FRAMES: usize = (FAT_OFFSET - size_of::<Scratch>() - source::BYTES) / 8;
-type Reserve = [[i32; 2]; RESERVE_FRAMES];
+const RESERVE_FRAMES: usize = (FAT_OFFSET - size_of::<Scratch>() - source::BYTES) / 6;
+type Reserve = [ring::PackedFrame; RESERVE_FRAMES];
 
 #[repr(C)]
 struct Arena {
@@ -459,26 +459,38 @@ impl Player {
         Ok(())
     }
 
-    pub fn input(&mut self, read: impl FnOnce(u32, &mut [u8]) -> Result<usize, ()>) {
-        if self.stats[0] != PLAYING || self.stopping {
-            return;
-        }
-        // play() validates CAL before each bounded foreground input burst.
-        // The mailbox still checks STOP, terminal status and request ownership.
+    #[inline(never)]
+    pub fn input(&mut self, read: impl FnOnce(u32, &mut [u8]) -> Result<usize, ()>) -> bool {
         let stats = &mut self.stats;
         let source = self.source.as_mut().unwrap();
-
-        source.poll(|offset, dst| {
-            let result = read(offset, dst);
-
-            stats[11] = stats[11].saturating_add(1);
-
-            result
-        });
-
         let client = self.worker.as_mut().unwrap().client();
-
         client.poll_input(|offset, dst| source.deliver(offset, dst));
+        let now = if cfg!(virtual_nano_irq) { 0 } else { now_us() };
+        let mut polled = false;
+        if let Some(start) = source.poll(now, |offset, dst| {
+            polled = true;
+            stats[11] = stats[11].saturating_add(1);
+            read(offset, dst)
+        }) {
+            #[cfg(not(virtual_nano_irq))]
+            {
+                stats[10] = stats[10].max(now_us().wrapping_sub(start));
+            }
+            let _ = start;
+        }
+        polled
+    }
+
+    pub(super) fn input_budget(&self) -> u32 {
+        if cfg!(virtual_nano_irq) {
+            96 * 48
+        } else if self.stats[1] >= 88_200
+            && self.source.as_ref().is_some_and(|s| s.urgent(now_us()))
+        {
+            650 * 48
+        } else {
+            192 * 48
+        }
     }
 
     pub(super) fn wav_input(
@@ -728,11 +740,22 @@ impl Player {
         };
 
         let percent = if paused { 0 } else { volume };
+        let high_rate_hardware = !cfg!(virtual_nano_irq) && self.stats[1] >= 88_200;
         if !self.digital_only
             && self.volume.muted()
             && render.has_pcm()
             && let Some(value) = self.volume.update(percent, now_us())
         {
+            if high_rate_hardware
+                && !eof
+                && let Some(source) = &self.source
+                && !source
+                    .prefilled()
+                    .map_err(|()| 16 + Status::SourceFault as u8)?
+            {
+                render.silence()?;
+                return Ok(());
+            }
             let output = self.output.as_mut().unwrap();
             let detail = &mut self.stats[13];
             if !render.unmute(eof, |service| output.set_volume(value, detail, service))? {
@@ -746,13 +769,28 @@ impl Player {
             && !self.digital_only
             && !self.volume.muted()
             && let Some(value) = self.volume.update(percent, now_us())
+            && (!high_rate_hardware
+                || self.volume.quiets(value)
+                || eof
+                || self.volume.ramp_due(now_us(), render.browse_reserve()))
         {
+            let mut serviced_at = timing::ticks();
+            let mut client = self.worker.as_mut().map(|worker| worker.client());
             self.output
                 .as_mut()
                 .unwrap()
                 .set_volume(value, &mut self.stats[13], &mut || {
-                    // Keep refilling PCM during steady-state bus I/O.
-                    finished |= render.service_pcm(eof, paused)?;
+                    let now = timing::ticks();
+                    if cfg!(virtual_nano_irq) || timing::elapsed_ticks(serviced_at, now) >= 100 * 48
+                    {
+                        serviced_at = now;
+                        if !cfg!(virtual_nano_irq)
+                            && let Some(client) = client.as_deref_mut()
+                        {
+                            render.receive(client, eof);
+                        }
+                        finished |= render.service_pcm(eof, paused)?;
+                    }
                     Ok(())
                 })?;
             self.volume.applied(value, now_us());

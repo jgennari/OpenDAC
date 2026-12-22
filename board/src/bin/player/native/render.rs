@@ -209,7 +209,19 @@ impl Render {
         if !self.buffer(eof) || !self.tail_complete() {
             return Ok(false);
         }
-        apply(&mut || self.silence())?;
+        #[cfg(all(target_arch = "arm", not(virtual_nano_irq)))]
+        let mut serviced_at = super::timing::ticks();
+        apply(&mut || {
+            #[cfg(all(target_arch = "arm", not(virtual_nano_irq)))]
+            {
+                let now = super::timing::ticks();
+                if super::timing::elapsed_ticks(serviced_at, now) < 100 * 48 {
+                    return Ok(());
+                }
+                serviced_at = now;
+            }
+            self.silence()
+        })?;
         Ok(true)
     }
 
@@ -229,6 +241,7 @@ impl Render {
         self.reserve.free() <= RESERVE_FRAMES / 2
     }
 
+    #[inline(never)]
     pub(super) fn service_pcm(&mut self, eof: bool, paused: bool) -> Result<bool, u8> {
         if paused && !self.source_drained {
             self.buffered = false;
@@ -239,12 +252,10 @@ impl Render {
             return self.silence().map(|_| false);
         }
 
-        let pcm = self.reserve.pop(PCM_FRAMES.min(BLOCK_FRAMES - self.filled));
-        for (out, &frame) in self.staged[self.filled..].iter_mut().zip(pcm) {
-            // The decoder supplies left-justified samples for both transports.
-            *out = frame.map(|sample| sample as u32);
-        }
-        self.filled += pcm.len();
+        let count = self
+            .reserve
+            .pop(&mut self.staged[self.filled..][..PCM_FRAMES.min(BLOCK_FRAMES - self.filled)]);
+        self.filled += count;
         #[cfg(target_arch = "arm")]
         if let Transport::Irq(irq) = &mut self.dma {
             irq.producer.permit_silence(false);
@@ -261,7 +272,7 @@ impl Render {
             self.irq_tick()?;
             return Ok(self.source_drained && self.irq_snapshot.eof_drained);
         }
-        let exhausted = eof && self.filled < BLOCK_FRAMES && pcm.is_empty();
+        let exhausted = eof && self.filled < BLOCK_FRAMES && count == 0;
         if self.filled == BLOCK_FRAMES || (exhausted && self.filled != 0) {
             let staged = &self.staged[..self.filled];
             #[cfg(not(target_arch = "arm"))]

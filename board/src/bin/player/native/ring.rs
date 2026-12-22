@@ -1,14 +1,30 @@
 //! Foreground-owned ring of validated, left-justified stereo PCM.
-type Frame = [i32; 2];
+// Native PCM occupies bits 31–8. Keep all 24 bits of both channels.
+pub(super) type PackedFrame = [u16; 3];
+
+fn pack([left, right]: [i32; 2]) -> PackedFrame {
+    [
+        (left >> 16) as u16,
+        (right >> 16) as u16,
+        ((left >> 8) as u16 & 255) | (right as u16 & 0xff00),
+    ]
+}
+
+fn unpack([left, right, low]: PackedFrame) -> [u32; 2] {
+    [
+        (u32::from(left) << 16) | (u32::from(low & 255) << 8),
+        (u32::from(right) << 16) | u32::from(low & 0xff00),
+    ]
+}
 
 pub(super) struct Ring<'a, const N: usize> {
-    data: &'a mut [Frame; N],
+    data: &'a mut [PackedFrame; N],
     head: usize,
     len: usize,
 }
 
 impl<'a, const N: usize> Ring<'a, N> {
-    pub(super) fn new(data: &'a mut [Frame; N]) -> Self {
+    pub(super) fn new(data: &'a mut [PackedFrame; N]) -> Self {
         Self {
             data,
             head: 0,
@@ -21,7 +37,7 @@ impl<'a, const N: usize> Ring<'a, N> {
     }
 
     /// The producer retains the entire chunk if there is insufficient space.
-    pub(super) fn push(&mut self, pcm: &[Frame]) -> bool {
+    pub(super) fn push(&mut self, pcm: &[[i32; 2]]) -> bool {
         if pcm.len() > self.free() {
             return false;
         }
@@ -30,22 +46,29 @@ impl<'a, const N: usize> Ring<'a, N> {
             tail -= N;
         }
         let first = pcm.len().min(N - tail);
-        self.data[tail..][..first].copy_from_slice(&pcm[..first]);
-        self.data[..pcm.len() - first].copy_from_slice(&pcm[first..]);
+        for (dst, &src) in self.data[tail..][..first].iter_mut().zip(pcm) {
+            *dst = pack(src);
+        }
+        for (dst, &src) in self.data.iter_mut().zip(&pcm[first..]) {
+            *dst = pack(src);
+        }
         self.len += pcm.len();
         true
     }
 
     /// Pop a contiguous slice, limited to one bounded rendering step.
-    pub(super) fn pop(&mut self, limit: usize) -> &[Frame] {
+    pub(super) fn pop(&mut self, out: &mut [[u32; 2]]) -> usize {
         let head = self.head;
-        let count = self.len.min(limit).min(N - head);
+        let count = self.len.min(out.len()).min(N - head);
         self.len -= count;
         self.head += count;
         if self.head == N {
             self.head = 0;
         }
-        &self.data[head..][..count]
+        for (dst, &frame) in out.iter_mut().zip(&self.data[head..][..count]) {
+            *dst = unpack(frame);
+        }
+        count
     }
 }
 
@@ -54,56 +77,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wrap_reject_retry_and_partial_final_read() {
-        let mut data = [[0; 2]; 5];
+    fn full_and_empty_preserve_stereo_order_across_wraps_and_backpressure() {
+        fn frame(index: usize) -> [i32; 2] {
+            let sample = (index as i32).wrapping_mul(0x1d69) << 8;
+            [sample, !sample & !255]
+        }
+        const CAPACITY: usize = 8503;
+        let mut data = [[0; 3]; CAPACITY];
         let mut ring = Ring::new(&mut data);
-        let pcm = [[1, -1], [2, -2], [3, -3], [4, -4], [5, -5], [6, -6]];
-        assert!(ring.pop(8).is_empty());
-        assert!(ring.push(&pcm[..4]));
-        assert!(!ring.push(&pcm[4..]));
-        assert_eq!(ring.pop(1), &pcm[..1]);
-        assert!(ring.push(&pcm[4..]));
-        assert_eq!(ring.free(), 0);
-        assert!(!ring.push(&pcm[..1]));
-        assert!(ring.pop(0).is_empty());
-        assert_eq!(ring.pop(8), &pcm[1..5]);
-        assert_eq!(ring.pop(8), &pcm[5..]);
-        assert!(ring.pop(8).is_empty());
-        assert_eq!(ring.free(), 5);
-    }
-
-    #[test]
-    fn full_and_empty_preserve_stereo_order_across_all_wrap_positions() {
-        let mut data = [[0; 2]; 7390];
-        let mut ring = Ring::new(&mut data);
-        let mut written = 0_i32;
-        let mut read = 0_i32;
+        let mut written = 0;
+        let mut read = 0;
         let mut pcm = [[0; 2]; 128];
+        let mut out = [[0; 2]; 128];
+        assert_eq!(ring.pop(&mut out), 0);
         for step in 0..10_000 {
             let count = 1 + step % pcm.len();
-            for (i, frame) in pcm[..count].iter_mut().enumerate() {
-                let sample = (written + i as i32) << 8;
-                *frame = [sample, !sample & !255];
+            for (i, slot) in pcm[..count].iter_mut().enumerate() {
+                *slot = frame(written + i);
             }
             if ring.push(&pcm[..count]) {
-                written += count as i32;
+                written += count;
             }
-            if step > 120 {
-                for &frame in ring.pop(1 + step * 13 % 127) {
-                    let sample = read << 8;
-                    assert_eq!(frame, [sample, !sample & !255]);
+            if step > 150 {
+                let count = ring.pop(&mut out[..1 + step * 13 % 127]);
+                for &got in &out[..count] {
+                    assert_eq!(got, frame(read).map(|sample| sample as u32));
                     read += 1;
                 }
             }
-            assert_eq!(ring.free() + (written - read) as usize, 7390);
+            assert_eq!(ring.free() + written - read, CAPACITY);
         }
         while read != written {
-            for &frame in ring.pop(128) {
-                let sample = read << 8;
-                assert_eq!(frame, [sample, !sample & !255]);
+            let count = ring.pop(&mut out);
+            for &got in &out[..count] {
+                assert_eq!(got, frame(read).map(|sample| sample as u32));
                 read += 1;
             }
         }
-        assert_eq!(ring.free(), 7390);
+        assert_eq!(ring.free(), CAPACITY);
     }
 }

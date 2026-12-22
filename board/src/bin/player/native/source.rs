@@ -1,13 +1,13 @@
 //! Core A read-ahead for the sequential compressed audio stream.
-pub(super) const BYTES: usize = 2048;
+pub(super) const BYTES: usize = 8192;
 
 pub(super) struct Source {
     bytes: &'static mut [u8; BYTES],
     size: u32,
-    offset: u32,
-    end: usize,
-    head: usize,
+    head: u32,
+    next: u32,
     limit: u32,
+    started: u32,
     pending: bool,
     fault: bool,
 }
@@ -17,32 +17,28 @@ impl Source {
         Self {
             bytes,
             size,
-            offset: 0,
-            end: 0,
             head: 0,
+            next: 0,
             limit: 0,
+            started: 0,
             pending: false,
             fault: false,
         }
     }
 
+    #[inline(never)]
     pub(super) fn deliver(&mut self, offset: u32, out: &mut [u8]) -> Result<usize, ()> {
         if self.fault {
             return Err(());
         }
-        let next = self.offset + self.end as u32;
-        if offset < self.offset + self.head as u32 || offset > next || self.limit == 0 {
-            // A FAT cursor must finish any outstanding asynchronous sector
-            // transaction before accepting a different file offset.
+        if offset < self.head || offset > self.next || self.limit == 0 {
+            // Finish the current FAT/SD transaction before changing offsets.
             if self.pending {
                 return Ok(0);
             }
-            self.offset = offset;
-            self.head = 0;
-            self.end = 0;
-        } else {
-            self.head = (offset - self.offset) as usize;
+            self.next = offset;
         }
+        self.head = offset;
         // Four-byte metadata headers can jump past arbitrary padding or
         // seek tables. Start lookahead when the decoder asks for frame data.
         self.limit = if out.len() > 4 || self.limit == self.size {
@@ -50,33 +46,54 @@ impl Source {
         } else {
             offset.saturating_add(out.len() as u32).min(self.size)
         };
-        let count = out.len().min(self.end - self.head);
-        out[..count].copy_from_slice(&self.bytes[self.head..][..count]);
-        self.head += count;
+        let head = offset as usize & (BYTES - 1);
+        let count = out.len().min((self.next - offset) as usize);
+        let first = count.min(BYTES - head);
+        out[..first].copy_from_slice(&self.bytes[head..][..first]);
+        out[first..count].copy_from_slice(&self.bytes[..count - first]);
+        self.head += count as u32;
         Ok(count)
     }
 
-    pub(super) fn poll(&mut self, read: impl FnOnce(u32, &mut [u8]) -> Result<usize, ()>) {
+    pub(super) fn prefilled(&self) -> Result<bool, ()> {
         if self.fault {
-            return;
+            return Err(());
         }
-        if !self.pending && self.head == self.end {
-            self.offset += self.end as u32;
-            self.head = 0;
-            self.end = 0;
+        Ok(self.next == self.size || self.next - self.head >= (BYTES - 1024) as u32)
+    }
+
+    pub(super) fn urgent(&self, now: u32) -> bool {
+        // Low occupancy captures rising decoder demand or falling SD rate.
+        // An unusually slow transaction gets priority before occupancy falls.
+        self.next - self.head < (BYTES / 2) as u32
+            || (self.pending && now.wrapping_sub(self.started) >= 750)
+    }
+
+    /// Return the start time of a completed read for latency telemetry.
+    pub(super) fn poll(
+        &mut self,
+        now: u32,
+        read: impl FnOnce(u32, &mut [u8]) -> Result<usize, ()>,
+    ) -> Option<u32> {
+        let tail = self.next as usize & (BYTES - 1);
+        // File offsets and ring positions share sector alignment. Wait for
+        // room for the whole sector remainder to avoid extra partial reads.
+        let count = (self.limit.saturating_sub(self.next) as usize).min(512 - tail % 512);
+        if self.fault || count == 0 || count > BYTES - (self.next - self.head) as usize {
+            return None;
         }
-        let next = self.offset + self.end as u32;
-        let count = (self.limit.saturating_sub(next) as usize).min(BYTES - self.end);
-        if count == 0 {
-            return;
+        if !self.pending {
+            self.started = now;
         }
-        match read(next, &mut self.bytes[self.end..][..count]) {
+        match read(self.next, &mut self.bytes[tail..][..count]) {
             Ok(0) => self.pending = true,
             Ok(n) if n <= count => {
-                self.end += n;
+                self.next += n as u32;
                 self.pending = false;
+                return Some(self.started);
             }
             _ => self.fault = true,
         }
+        None
     }
 }

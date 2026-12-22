@@ -5,12 +5,13 @@ use opendac_board::{
 };
 use std::{fs, path::Path};
 
+#[allow(dead_code)]
 #[path = "../src/bin/player/native/source.rs"]
 mod source;
 
 const POLL_US: u64 = 16;
 const BASELINE_RESERVE: usize = 7390;
-const AHEAD_RESERVE: usize = BASELINE_RESERVE - source::BYTES / 8;
+const AHEAD_RESERVE: usize = (69 * 1024 - 31_116 - source::BYTES) / 6;
 
 struct Disk<'a> {
     data: &'a [u8],
@@ -99,7 +100,7 @@ fn run(data: &[u8], rate: u64, latency: u64, ahead: bool) -> Run {
         match &mut reader {
             Some(reader) => {
                 client.poll_input(|at, out| reader.deliver(at, out));
-                reader.poll(|at, out| disk.read(at, out, now));
+                reader.poll(now as u32, |at, out| disk.read(at, out, now));
                 client.poll_input(|at, out| reader.deliver(at, out));
             }
             None => {
@@ -118,7 +119,9 @@ fn run(data: &[u8], rate: u64, latency: u64, ahead: bool) -> Run {
             }
             true
         });
-        if used > capacity - 128 || status == Status::End {
+        if status == Status::End
+            || (used > capacity - 128 && reader.as_ref().is_none_or(|r| r.prefilled() == Ok(true)))
+        {
             start.get_or_insert(now);
         }
         if let Some(start) = start {

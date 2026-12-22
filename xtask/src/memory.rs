@@ -22,8 +22,8 @@ pub const COMPRESSED_RING_BYTES: u64 = layout::COMPRESSED_RING_BYTES as u64;
 pub const FAT_BYTES: u64 = layout::FAT_BYTES as u64;
 pub const USB_BYTES: u64 = layout::USB_BYTES as u64;
 pub const NATIVE_DMA_BYTES: u64 = 11_532;
-pub const NATIVE_INPUT_BYTES: u64 = 2 * KIB;
-pub const NATIVE_PCM_FRAME_BYTES: u64 = 8;
+const PACKED_NATIVE_INPUT_BYTES: u64 = 8 * KIB;
+const PACKED_NATIVE_PCM_FRAME_BYTES: u64 = 6;
 pub const STOCK_M0_END: u64 = layout::STOCK_M0_END as u64;
 pub const STOCK_M33_DATA: u64 = layout::STOCK_M33_DATA as u64;
 pub const SYSRAM1_END: u64 = layout::SYSRAM1_END as u64;
@@ -246,7 +246,7 @@ pub fn native_arena_layout(
         }
     }
     require(
-        matches!(input_bytes, None | Some(NATIVE_INPUT_BYTES)),
+        matches!(input_bytes, None | Some(2048 | PACKED_NATIVE_INPUT_BYTES)),
         "unexpected native input size",
     )?;
     let input_bytes = input_bytes.unwrap_or(0);
@@ -268,8 +268,13 @@ pub fn native_arena_layout(
         "native input outside codec workspace",
     )?;
     let available = fat.start - native_dma.end - input_bytes;
-    let frames = available / NATIVE_PCM_FRAME_BYTES;
-    let padding = available % NATIVE_PCM_FRAME_BYTES;
+    let frame_bytes = if input_bytes == PACKED_NATIVE_INPUT_BYTES {
+        PACKED_NATIVE_PCM_FRAME_BYTES
+    } else {
+        8
+    };
+    let frames = available / frame_bytes;
+    let padding = available % frame_bytes;
     let reserve = Span::new(
         "Native PCM reserve",
         native_dma.end,
@@ -562,7 +567,7 @@ pub fn qualify(raw: &[u8], profile: &str) -> Result<Vec<String>, String> {
             "{}, {} stereo PCM24 frames at {} B/frame",
             reserve,
             commas(frames),
-            NATIVE_PCM_FRAME_BYTES
+            reserve.size() / frames
         ));
         native_report.extend(input_report);
         native_report.push(

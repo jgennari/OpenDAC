@@ -1482,24 +1482,24 @@ impl Slot {
             // SAFETY: exclusive native file polling owns this cache after
             // initialization by native_start.
             let fat = unsafe { &mut *fat };
+            let budget = m.native.input_budget();
             let start = ticks();
             // Drain the SD FIFO and publish worker input without re-entering
             // UI and USB dispatch per poll. Bound both work and wall time.
-            for _ in 0..16 {
-                #[cfg(feature = "audio-engine-output-irq")]
+            for _ in 0..32 {
                 if matches!(track.native, Some(TrackPlan::Wav(_))) {
                     if !m.native.wav_input(|offset, dst| {
                         native_file(disk, &mut track.file, offset, dst, fat)
                     }) {
                         break;
                     }
-                } else {
-                    m.native.input(|offset, dst| {
-                        native_file(disk, &mut track.file, offset.into(), dst, fat)
-                            .map(|count| count.unwrap_or(0))
-                    });
+                } else if !m.native.input(|offset, dst| {
+                    native_file(disk, &mut track.file, offset.into(), dst, fat)
+                        .map(|count| count.unwrap_or(0))
+                }) {
+                    break;
                 }
-                if start.wrapping_sub(ticks()) & 0xffffff >= 96 * 48 {
+                if start.wrapping_sub(ticks()) & 0xffffff >= budget {
                     break;
                 }
             }

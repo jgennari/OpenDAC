@@ -24,9 +24,9 @@ mod ring;
 mod volume;
 
 #[cfg(feature = "audio-engine-output-irq")]
-const RESERVE_FRAMES: usize = (69 * 1024 - 11_532 - 2_048) / 8;
+const RESERVE_FRAMES: usize = (69 * 1024 - 31_116 - 8_192) / 6;
 #[cfg(feature = "audio-engine-output-irq")]
-type Reserve = [[i32; 2]; RESERVE_FRAMES];
+type Reserve = [ring::PackedFrame; RESERVE_FRAMES];
 
 // Record the blocks filled by the firmware renderer. Playback still owns
 // the buffers and programs the DMA registers through the same model.
@@ -848,7 +848,7 @@ fn gracie_flac16_matches_independent_pcm_at_dma_boundary() {
         rendered: Vec::new(),
     };
     let staged = Box::leak(Box::new([[0; 2]; BLOCK_FRAMES]));
-    let reserve = Box::leak(Box::new([[0; 2]; RESERVE_FRAMES]));
+    let reserve = Box::leak(Box::new([[0; 3]; RESERVE_FRAMES]));
     let mut render = render::Render::new(dma, staged, reserve);
     let size = compressed.len() as u32;
     let mut workspace = Box::new(Workspace::ZERO);
@@ -942,7 +942,7 @@ fn wav_staging_survives_pause_and_drains_partial_dma_tail() {
         rendered: Vec::new(),
     };
     let staged = Box::leak(Box::new([[0; 2]; BLOCK_FRAMES]));
-    let reserve = Box::leak(Box::new([[0; 2]; RESERVE_FRAMES]));
+    let reserve = Box::leak(Box::new([[0; 3]; RESERVE_FRAMES]));
     let mut render = render::Render::new(dma, staged, reserve);
     let mut source = PcmSource::new(range, 7);
     let mut stage = [0; 512];
@@ -1040,7 +1040,7 @@ fn short_eof_preserves_first_pcm_until_verified_unmute() {
             rendered: Vec::new(),
         },
         Box::leak(Box::new([[0; 2]; BLOCK_FRAMES])),
-        Box::leak(Box::new([[0; 2]; RESERVE_FRAMES])),
+        Box::leak(Box::new([[0; 3]; RESERVE_FRAMES])),
     );
     let frames = [[0x100, -0x100], [0x1234_5600, -0x1234_5600]];
     assert!(render.push_pcm(&frames));

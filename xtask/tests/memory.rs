@@ -70,15 +70,15 @@ fn native_readahead_uses_only_its_share_of_the_reserve() {
         span(&spans, "FLAC/MP3 workspace"),
         &span(&spans, "Compressed PCM ring").clone(),
         fat,
-        11_532,
-        Some(2048),
-        None,
+        31_116,
+        Some(8192),
+        Some(27_264),
     )
     .unwrap();
-    assert_eq!((dma.start, dma.end), (0x0301_0000, 0x0301_2D0C));
-    assert_eq!((reserve.start, reserve.end), (dma.end, 0x0302_0BFC));
-    assert_eq!((frames, padding), (7134, 4));
-    assert_eq!(fat.start - reserve.end, 2048 + padding);
+    assert_eq!((dma.start, dma.end), (0x0301_0000, 0x0301_798C));
+    assert_eq!((reserve.start, reserve.end), (dma.end, 0x0301_F3FC));
+    assert_eq!((frames, padding), (5224, 4));
+    assert_eq!(fat.start - reserve.end, 8192 + padding);
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn native_dma_size_drift_is_rejected() {
 #[test]
 fn native_input_size_drift_is_rejected() {
     let spans = check_layout(&symbols(), 4096).unwrap();
-    for input_bytes in [-1i64, 0, 2040, 2056, 4096, 128 * 1024] {
+    for input_bytes in [-1i64, 0, 2040, 2056, 4096, 8184, 8200, 128 * 1024] {
         let input = input_bytes as u64;
         let error = native_arena_layout(
             span(&spans, "FLAC/MP3 workspace"),
@@ -211,8 +211,8 @@ fn optional_linked_elfs_qualify() {
         let raw = fs::read(&hardware).unwrap();
         let report = qualify(&raw, "hardware").unwrap().join("\n");
         assert!(report.contains("Core A Thread PSP: [0x03008000, 0x0300a000) (8,192 B)"));
-        assert!(report.contains("Native PCM reserve: [0x0301798c, 0x03020bfc)"));
-        assert!(report.contains("4,686 stereo PCM24 frames"));
+        assert!(report.contains("Native PCM reserve: [0x0301798c, 0x0301f3fc)"));
+        assert!(report.contains("5,224 stereo PCM24 frames at 6 B/frame"));
         assert!(report.contains("Native compressed input to FAT link cache gap 4 B"));
     }
 }

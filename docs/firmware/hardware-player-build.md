@@ -67,14 +67,26 @@ The read-only NTV1 query uses opcode `0x14` and zero padding from byte 4. Reply 
 | 0 | Phase. 0 idle, 1 opening, 2 playing, 3 closing, 4 finished, 5 failed, 6 quarantined, 7 retiring storage and clocks |
 | 1–3 | Rate in Hz, completed source frames, total source frames (0 if unknown) |
 | 4–6 | First fault, DMA submission count, DMA underflows |
-| 7–8 | Maximum main service gap in µs, Core B worker status |
-| 9–11 | Cleanup error, longest input service in µs, input service calls |
+| 7–8 | Rolling IRQ timing (minimum FIFO words in the high byte, peak rearm ticks in the low 24 bits), Core B worker status |
+| 9–11 | Cleanup error, longest completed compressed input transaction in µs on hardware, input read polls |
 | 12 | DMA or renderer detail |
 | 13 | Worker, startup or codec update detail. Fault 25 records the measured startup interval in µs. Bit 31 marks timed shutdown on a finished session. |
 
 NTV1 phase 6 with word 9 equal to 72 means emergency mute could not be verified after two attempts. Word 4 preserves the first fault, either 72 if returned directly by the codec or the earlier transport fault. The player retains headphone-stage ownership and blocks route changes.
 
 The muted startup cadence guard compares DMA completions four blocks apart (1,920 silent stereo frames). It expects 43,537 µs at 44.1 kHz, 40,000 µs at 48 kHz, 21,768 µs at 88.2 kHz and 20,000 µs at 96 kHz, with a tolerance of 500 µs. Fault 25 reports a mismatch before source PCM playback.
+
+### High-rate SD buffering
+
+The hardware and Virtual Nano players use an 8 KiB circular compressed read-ahead buffer and a 5,224-frame PCM reserve in the existing codec arena. The reserve stores both channels at 24-bit precision and restores the original 32-bit I²S words when staging DMA. At 96 kHz it holds 54.4 ms of PCM, up from 48.8 ms, before counting the staging block or published DMA banks. The compressed buffer can accept the next sector as soon as the decoder has freed enough space. Short FLAC metadata reads keep their seek behavior.
+
+The private hardware player grants high-rate FLAC up to 650 µs per foreground input visit when the compressed buffer falls below half full or an outstanding read has taken at least 750 µs. High-rate hardware visits with more headroom use 192 µs. Lower-rate playback keeps its 96 µs budget. Each visit also has a 32-poll ceiling, checks time between bounded polls and returns early when the buffer cannot accept more input. The full ring is the prefetch target. Its occupancy responds to the difference between the card's delivery rate and the decoder's consumption. The Virtual Nano retains its 96 µs input budget.
+
+At 88.2 and 96 kHz on hardware, unmute waits for both the PCM startup reserve and at least 7 KiB of compressed read-ahead, with an EOF allowance. Live codec I/O continues to poll the renderer at 100 µs intervals, and steady updates also drain available worker PCM. Louder gain steps normally run at least 40 ms apart and prefer a half-full PCM reserve. A step becomes eligible after 160 ms from the previous gain write even during sustained pressure. Mute, quieter steps and reduced volume limits retain immediate eligibility. The rolling DMA fault still reports a genuine source underrun.
+
+At 24 MHz in one-bit mode the payload portion of a sector takes about 171 µs. Command response, card latency, FAT and dispatch add to that time. The previously reported 96 kHz “Here” fault credited 1,067,040 frames (11.115 s), with 45,884 input polls and rolling-bank starvation (NTV1 word 12 equal to 10). Other runs reached the next track. The baseline “Malibu” failures at 7,200 frames (75 ms) at normal volume, versus 40 s observed at 1%, make startup gain traffic a workload to replay. A baseline 1% to 15% increase also reproduced starvation around 43 s into “Malibu.” These are device observations from the prior build. The poll count includes pending reads and cannot establish SD throughput. On the new hardware player, word 10 records the longest completed compressed input transaction in µs, including foreground scheduling and FAT work.
+
+Run the [player build recipes](../build-map.md) and `cargo test --locked -p opendac-board --features audio-engine-output-irq --test native_pipeline --test native_source` to check the ring and a variable-latency source with short reads, delayed sectors and faults. For a digital bench check, play “Here” through normal-volume auto-advance into “Malibu,” exercise the wheel, and compare the final source frame counts and NTV1 fault, underflow and input timing words. Repeat with the same card and settings to sample intermittent stalls. The host tests and linked replays model digital behavior. Sustained throughput on the card and analog continuity require bench measurements.
 
 ### Codec update detail
 

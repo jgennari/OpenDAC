@@ -72,6 +72,19 @@ impl Volume {
         (next != self.applied).then_some(next)
     }
 
+    pub(super) fn quiets(&self, value: Option<u8>) -> bool {
+        match (value, self.applied) {
+            (None, _) => true,
+            (Some(next), Some(current)) => next >= current,
+            _ => false,
+        }
+    }
+
+    pub(super) fn ramp_due(&self, now: u32, reserve_ready: bool) -> bool {
+        let elapsed = now.wrapping_sub(self.changed_at);
+        elapsed >= 8 * INTERVAL_US || (reserve_ready && elapsed >= 2 * INTERVAL_US)
+    }
+
     pub(super) fn applied(&mut self, value: Option<u8>, now: u32) {
         self.applied = value;
         self.changed_at = now;
@@ -100,6 +113,20 @@ mod tests {
         assert_eq!(volume.update(0, now), Some(None));
         volume.applied(None, now);
         assert_eq!(volume.update(100, now), Some(Some(IRQ_PLAYER_QUIETEST)));
+    }
+
+    #[test]
+    fn high_rate_ramp_waits_for_reserve_with_a_bounded_deferral() {
+        let mut volume = Volume::new();
+        let start = u32::MAX - 10_000;
+        volume.applied(Some(40), start);
+        assert!(volume.quiets(None));
+        assert!(volume.quiets(Some(41)));
+        assert!(!volume.quiets(Some(39)));
+        assert!(!volume.ramp_due(start.wrapping_add(39_999), true));
+        assert!(volume.ramp_due(start.wrapping_add(40_000), true));
+        assert!(!volume.ramp_due(start.wrapping_add(159_999), false));
+        assert!(volume.ramp_due(start.wrapping_add(160_000), false));
     }
 
     #[test]
