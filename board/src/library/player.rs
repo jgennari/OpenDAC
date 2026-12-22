@@ -167,6 +167,8 @@ pub struct Folder {
     pub skip: usize,
     pub entries: [Option<Entry>; PAGE_ENTRIES],
     pub aliases: [Name; PAGE_ENTRIES],
+    #[cfg(feature = "player")]
+    pub captions: [[u8; 41]; PAGE_ENTRIES],
     pub len: usize,
     pub folders: usize,
     pub next: Option<Entry>,
@@ -181,6 +183,8 @@ impl Folder {
         skip: 0,
         entries: [None; PAGE_ENTRIES],
         aliases: [Name([0; 12]); PAGE_ENTRIES],
+        #[cfg(feature = "player")]
+        captions: [[0; 41]; PAGE_ENTRIES],
         len: 0,
         folders: 0,
         next: None,

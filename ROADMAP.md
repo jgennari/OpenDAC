@@ -18,7 +18,7 @@
 - [x] Hold the wheel for five seconds for [standby](docs/development/052-standby.md) and click to wake.
 - [x] Stage [Home and Library redraws](docs/panel-bus.md) offscreen and [scroll long navigation labels](docs/development/052-cards.md) at a fixed size.
 - [x] Read [late FLAC comments](docs/development/052-flac-tags.md) and [group repeated artists across track batches](docs/development/metadata-coverage.md#local-follow-up-after-live-browsing).
-- [x] Use Folders, Artists and Albums on Nano. [Follow real directories, cache the parent page and show track numbers](docs/development/052-cache.md#folder-track-labels).
+- [x] Use Files, Artists and Albums on Nano. [Show filenames in Files and keep track numbers for tagged views and playback](docs/development/052-cache.md#folder-track-labels).
 - [x] Hold Play for Stop and [time standby from the physical switch](docs/development/052-standby.md).
 
 #### Hardware checks before release
@@ -31,7 +31,8 @@
 ### Next library and power work
 
 - [x] [Measure mount-cache RAM candidates](docs/development/mount-cache-memory.md). Keep the 192 KiB image.
-- [ ] Prototype three shared pages in post-boot scratch. Measure repeat reads, eviction, card swaps, RX margin and audio continuity.
+- [x] [Cache three recent pages](docs/development/052-cache.md) in post-boot scratch. Check repeat reads, eviction and remounts in fixtures.
+- [ ] Check physical card swaps, cold boot and USB ownership changes with the cache populated.
 
 - [ ] Extend grouping to standalone Albums and across windows of distinct groups.
 - [ ] [Recover MP3 metadata beyond the first sector](docs/development/metadata-coverage.md), decode Unicode ID3 and use conservative folder and filename fallbacks only for missing fields.
@@ -69,7 +70,7 @@
 
 - [ ] Retest the rocker, wheel and WebHID during page loads and playback. Verify cursor restoration, track replacement and stable gain across wake and navigation. Check [Library and Now Playing](docs/development/music.md) timing and OLED health when a replacement display is available.
 - [ ] Benchmark cold and repeat entry on large, deep and fragmented cards. Target a usable page within 1 second of mount and input feedback within 100 ms. Record first PCM, scan time and peak RAM. Confirm unrelated albums do not delay first play and find the same track by folder, artist and album. [Scan measurements](docs/history/phase5.md)
-- [ ] Group artists and albums across [catalog windows](docs/history/large-card.md#browsing-on-nano), read tags beyond the first sector and extend duplicate detection across windows. Keep Folders usable when the index fills.
+- [ ] Group artists and albums across [catalog windows](docs/history/large-card.md#browsing-on-nano), read tags beyond the first sector and extend duplicate detection across windows. Keep Files usable when the index fills.
 - [ ] Show partial indexing progress, discard stale results on remount and bound background reads against refill deadlines. Measure whether repeat boots warrant a cache. Add internal music storage when available.
 
 ## v0.9.0 — Electrical & power qualification (RC)

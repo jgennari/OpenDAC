@@ -662,14 +662,6 @@ impl Entry {
         }
     }
 
-    #[cfg(feature = "player")]
-    pub(crate) fn set_caption(&mut self, prefix: &[u8], title: &str) {
-        let n = title.floor_char_boundary(DISPLAY_NAME_BYTES - prefix.len());
-        self.display_name[..prefix.len()].copy_from_slice(prefix);
-        self.display_name[prefix.len()..prefix.len() + n].copy_from_slice(&title.as_bytes()[..n]);
-        self.display_len = (prefix.len() + n) as u8;
-    }
-
     pub(crate) fn file_key(self) -> FileKey {
         FileKey {
             first: self.first,

@@ -116,6 +116,49 @@ pub struct Compact {
     album: u8,
 }
 
+// Only complete, independently rebuildable metadata windows are cached.
+// The pinned playback table always stays with the live Compact.
+#[derive(Clone, Copy)]
+pub(super) struct Snapshot {
+    records: [Record; SLOTS],
+    text: [u8; 800],
+    used: u16,
+    len: u8,
+}
+
+impl Snapshot {
+    pub(super) const EMPTY: Self = Self {
+        records: [Record {
+            performer: 0,
+            ..Record::EMPTY
+        }; SLOTS],
+        text: [0; 800],
+        used: 0,
+        len: 0,
+    };
+}
+impl Compact {
+    pub(super) fn cacheable(&self) -> bool {
+        !(self.used > 800
+            || self.len == 0
+            || self.entries[..self.len as usize]
+                .iter()
+                .any(|r| r.conflicts != 0 || r.performer == u16::MAX))
+    }
+    pub(super) fn snapshot(&self, dst: &mut Snapshot) {
+        dst.records = self.entries;
+        dst.text.copy_from_slice(&self.text[..800]);
+        dst.used = self.used;
+        dst.len = self.len;
+    }
+    pub(super) fn recover(&mut self, saved: &Snapshot, service: &mut dyn FnMut()) {
+        self.entries = saved.records;
+        self.text[..800].copy_from_slice(&saved.text);
+        self.used = saved.used;
+        self.len = saved.len;
+        self.rebuild(service);
+    }
+}
 impl Compact {
     pub const EMPTY: Self = Self {
         pinned: 0,

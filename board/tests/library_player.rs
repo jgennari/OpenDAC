@@ -871,6 +871,36 @@ mod large_card {
     }
 
     #[test]
+    fn albums_revisit_both_windows_without_reads_then_continue() {
+        let (reads, removed) = (Cell::new(0), Cell::new(false));
+        let mut disk = Disk::new(&reads, &removed);
+        populate(&mut disk, 70, false);
+        let mut volume = Fat32::mount(&mut disk).unwrap();
+        let (mut p, mut ui) = open(3);
+        settle(&mut p, &mut ui, &mut volume, &reads);
+        for i in 1..=32 {
+            p.input(&mut ui, Event::Next);
+            settle(&mut p, &mut ui, &mut volume, &reads);
+            assert_eq!(p.title(&ui), format!("Album {i:04}"));
+        }
+        let before = reads.get();
+        for (event, title) in [(Event::Previous, "Album 0031"), (Event::Next, "Album 0032")] {
+            p.input(&mut ui, event);
+            settle(&mut p, &mut ui, &mut volume, &reads);
+            assert_eq!(p.title(&ui), title);
+            assert_eq!(reads.get(), before);
+        }
+        p.input(&mut ui, Event::Rotate(32));
+        settle(&mut p, &mut ui, &mut volume, &reads);
+        assert_eq!(p.title(&ui), "Album 0064");
+        p.input(&mut ui, Event::Select);
+        assert_eq!(
+            p.entry(ui.music_index()).unwrap().first_cluster(),
+            BASE + 64
+        );
+    }
+
+    #[test]
     fn repeated_artists_across_windows_keep_every_album_and_track() {
         let (reads, removed) = (Cell::new(0), Cell::new(false));
         let mut disk = Disk::new(&reads, &removed);
@@ -899,6 +929,18 @@ mod large_card {
             p.input(&mut ui, event);
             settle(&mut p, &mut ui, &mut volume, &reads);
             assert_eq!(p.title(&ui), title);
+        }
+        let before = reads.get();
+        for (event, title) in [
+            (Event::Back, "Same Album"),
+            (Event::Back, "Gracie Abrams"),
+            (Event::Select, "Same Album"),
+            (Event::Select, "T0000"),
+        ] {
+            p.input(&mut ui, event);
+            settle(&mut p, &mut ui, &mut volume, &reads);
+            assert_eq!(p.title(&ui), title);
+            assert_eq!(reads.get(), before);
         }
         for i in 0..35 {
             if i > 0 {
@@ -934,7 +976,7 @@ mod large_card {
 
     #[cfg(feature = "player")]
     #[test]
-    fn artist_folder_shows_files_in_card_order_with_numbered_titles() {
+    fn raw_files_keep_the_numbered_playback_caption() {
         let (reads, removed) = (Cell::new(0), Cell::new(false));
         let mut disk = Disk::new(&reads, &removed);
         disk.dir_entry(2, 0, b"MAGGIE     ", 50, 0);
@@ -977,7 +1019,7 @@ mod large_card {
         for _ in 0..60 {
             p.poll(&mut volume, &mut ui, &mut [0; 512]).unwrap();
         }
-        assert_eq!(viewport(&p, &ui), ["04 The Kill", "01 Light", "02 Drunk"]);
+        assert_eq!(viewport(&p, &ui), ["469AFB20.FLA"; 3]);
         assert_eq!(p.entry(0).unwrap().first_cluster(), BASE);
         // SAFETY: Queue uses the same zero initialization on Nano.
         let mut q: menu_queue::Queue = unsafe { core::mem::zeroed() };
@@ -990,6 +1032,76 @@ mod large_card {
     }
 
     #[cfg(feature = "player")]
+    #[test]
+    fn files_evict_the_oldest_sibling_and_clear_on_remount() {
+        let (reads, removed) = (Cell::new(0), Cell::new(false));
+        let mut disk = Disk::new(&reads, &removed);
+        for i in 0..3 {
+            let dir = 50 + i;
+            disk.dir_entry(
+                2,
+                i as usize,
+                format!("DIR{i}       ").as_bytes().try_into().unwrap(),
+                dir,
+                0,
+            );
+            disk.link(dir, 0x0fff_ffff);
+            let size = disk.wave(BASE + i, 1, "Song", "Who", "Album", 1);
+            disk.dir_entry(
+                dir,
+                0,
+                format!("FILE{i}   WAV").as_bytes().try_into().unwrap(),
+                BASE + i,
+                size,
+            );
+        }
+        let mut volume = Fat32::mount(&mut disk).unwrap();
+        let (mut p, mut ui) = open(0);
+        let poll = |p: &mut Folders, ui: &mut Ui, volume: &mut Fat32<'_, Disk<'_>>| {
+            for _ in 0..40 {
+                p.poll(volume, ui, &mut [0; 512]).unwrap();
+            }
+        };
+        poll(&mut p, &mut ui, &mut volume);
+        // The parent occupies one slot. Revisit 0 to promote it ahead of 1.
+        let mut at = 0;
+        for (i, hit) in [
+            (0, false),
+            (1, false),
+            (0, true),
+            (2, false),
+            (0, true),
+            (1, false),
+        ] {
+            p.input(&mut ui, Event::Rotate(i - at));
+            at = i;
+            p.input(&mut ui, Event::Select);
+            let name = format!("FILE{i}.WAV");
+            assert_eq!(p.title(&ui) == name, hit);
+            if !hit {
+                poll(&mut p, &mut ui, &mut volume);
+            }
+            assert_eq!(p.title(&ui), name);
+            p.input(&mut ui, Event::Back);
+            assert_eq!(p.title(&ui), format!("DIR{i}"));
+        }
+        ui = Ui::standalone();
+        p.reset(
+            &mut ui,
+            Directory::Loaded {
+                folders: 0,
+                tracks: 0,
+            },
+        );
+        p.input(&mut ui, Event::Select);
+        p.input(&mut ui, Event::Select);
+        poll(&mut p, &mut ui, &mut volume);
+        p.input(&mut ui, Event::Select);
+        assert_ne!(p.title(&ui), "FILE0.WAV");
+        poll(&mut p, &mut ui, &mut volume);
+        assert_eq!(p.title(&ui), "FILE0.WAV");
+    }
+
     #[test]
     fn folder_lists_only_immediate_children_and_restores_tagged_parent() {
         let (reads, removed) = (Cell::new(0), Cell::new(false));
@@ -1006,8 +1118,8 @@ mod large_card {
         let (mut p, mut ui) = open(0);
         for rows in [
             ["MUSIC", "", ""],
-            ["REAL", "03 Loose", ""],
-            ["05 Inside", "", ""],
+            ["REAL", "LOOSE.WAV", ""],
+            ["INSIDE.WAV", "", ""],
         ] {
             for _ in 0..80 {
                 let before = reads.get();
@@ -1018,13 +1130,17 @@ mod large_card {
             if rows[0] == "REAL" {
                 p.input(&mut ui, Event::Previous);
             }
-            if rows[0] != "05 Inside" {
+            if rows[0] != "INSIDE.WAV" {
                 p.input(&mut ui, Event::Select);
             }
         }
         let before = reads.get();
         p.input(&mut ui, Event::Back);
-        assert_eq!(viewport(&p, &ui), ["REAL", "03 Loose", ""]);
+        assert_eq!(viewport(&p, &ui), ["REAL", "LOOSE.WAV", ""]);
+        p.input(&mut ui, Event::Select);
+        assert_eq!(viewport(&p, &ui), ["INSIDE.WAV", "", ""]);
+        #[cfg(feature = "player")]
+        assert_eq!(p.folder_title(0), "05 Inside");
         assert_eq!(reads.get(), before);
     }
 
@@ -1229,13 +1345,7 @@ mod large_card {
         for _ in 0..200 {
             player.poll(&mut volume, &mut ui, &mut [0; 512]).unwrap();
         }
-        let label = |i| {
-            if cfg!(feature = "player") {
-                format!("01 T{i:04}")
-            } else {
-                format!("F{i:07}.WAV")
-            }
-        };
+        let label = |i| format!("F{i:07}.WAV");
         player.input(&mut ui, Event::Rotate(7));
         assert_eq!(viewport(&player, &ui), [label(5), label(6), label(7)]);
         assert_eq!(player.browser_position(ui.music_index()), (8, 0));

@@ -1,6 +1,10 @@
-# v0.5.2 folder browser cache
+# v0.5.2 Nano library cache
 
-The browser keeps one completed parent page in scratch, including its full FAT entries, lookahead and directory position. Back restores its rows and selected item in the input handler without reading the card. A deeper visit can replace the cached parent. A cache miss uses the normal directory cursor, and a remount invalidates all cached results.
+Files, Artists and Albums share three slots for recently visited pages. The player saves completed pages on navigation and replaces the least recently used slot when full. A hit restores the listing without a directory scan. Eviction, a remount or a browser reset can make the next visit cold. The card remains authoritative and the cache never writes to it.
+
+- **Files** keeps eight directory entries per page with lookahead, the continuation position, selection and playback captions. A return to a cached directory uses its most recent page. Back beyond eight levels can still read the FAT parent link. Unfinished tag reads can continue after a listing hit.
+- **Artists and Albums** reuse the resident catalog and cache completed scan windows when paging or changing groups. Each snapshot holds up to 32 records with playable keys and 800 bytes of shared text. Windows requiring extra duplicate hints, fallback performer names or more text scan again. Moving beyond a restored window on a miss can require replaying the scan. Playback retains its own queue.
+- **Memory** combines the former parent cache with 4,064 bytes of the 4 KiB scratch tail after the boot proof. The last 32 bytes remain reserved for diagnostics. The linker and media layout assertions protect the boundary. The [20 KiB candidate](mount-cache-memory.md) stays unused.
 
 Idle polling can stage the first visible entry of the selected child folder or one extra entry beyond the existing forward page lookahead. It begins after 100 ms without a navigation input. The predicted read uses the shared FAT directory cursor and takes at most one directory step per poll. A completed result is keyed by directory cluster and page. Enter and forward paging consume only a matching result and continue from its saved position. Speculation leaves the visible page untouched and uses the same entry filter and folders-first insertion as demand reads.
 
@@ -10,7 +14,7 @@ Run `cargo test -p opendac-board --test library_player` for the host fixture tes
 
 ## Local checks
 
-The child-folder fixture returned to the completed parent with no extra card reads. With audio running the player uses the parent cache but suppresses speculative reads. Active playback keeps the existing SD arbitration.
+Host fixtures counted zero extra listing reads on cached Back and child reopen, grouped artist navigation and adjacent album window revisits. A fourth listing evicted the oldest sibling and resetting the browser forced a fresh load. With audio running the player uses the parent cache but suppresses speculative reads. Active playback keeps the existing SD arbitration.
 
 Run the following after installing the FLAC command-line encoder.
 
@@ -19,7 +23,7 @@ Run the following after installing the FLAC command-line encoder.
 NANO_RX="$(./scripts/player.sh path)" cargo test --release -p opendac-sim --test nano_endurance flac_navigation_latency -- --ignored --exact --nocapture
 ```
 
-The linked simulator measured 189.00 ms to cross an eight-entry page and 114.25 ms for the following row during 48 kHz FLAC playback. It captured 22,205 continuous stereo frames with zero faults and underruns. The previous build measured 167.25 and 114.75 ms in this scenario. This single comparison showed a slower page crossing during playback. The cache benefit was measured separately by counting reads on Back. Neither check measures the physical panel or analog output.
+Before the three-slot change, the linked simulator measured 189.00 ms to cross an eight-entry page and 114.25 ms for the following row during 48 kHz FLAC playback. It captured 22,205 continuous stereo frames with zero faults and underruns. The previous build measured 167.25 and 114.75 ms in this scenario. This single comparison showed a slower page crossing during playback. The cache benefit was measured separately by counting reads on Back. Neither check measures the physical panel or analog output.
 
 Initialize the cache and edge with their own constants. Taking the fields from the entire empty browser can link a large unused copy into the 192 KiB firmware image.
 
@@ -29,8 +33,8 @@ During playback the player retires any browser read in flight before feeding aud
 
 ## Folder track labels
 
-Folders lists the immediate subdirectories and visible WAV, FLAC and MP3 files on the card. Each eight-entry page shows folders first and preserves card order within each group. Opening an artist with loose files shows those tracks directly. A nested album appears only when it exists on the card. Artists and Albums still use the separate tag catalog.
+Files lists the immediate subdirectories and visible WAV, FLAC and MP3 files on the card. Each eight-entry page shows folders first and preserves card order within each group. Opening an artist with loose files shows those tracks directly. A nested album appears only when it exists on the card. Artists and Albums still use the separate tag catalog.
 
-Once the page is loaded, the player borrows the catalog decoder to read tags cooperatively. Each file starts with its filename and can gain a number and title without moving. A suspended catalog file resumes from the beginning. The folder queue copies the current labels at playback start. Starting immediately can capture the filename before tags arrive. Folder labels fit 96 UTF-8 bytes and queued titles fit 40. MP3 indexing reads only the first sector. Back can restore one completed parent page, including resolved labels.
+Files keeps the FAT name, including its extension and any numbers or suffixes already on disk. Long names fit up to 96 UTF-8 bytes. The player collects a separate numbered caption for Now Playing as tags arrive. The queue captures up to 40 bytes at playback start, so starting immediately can still use the filename. MP3 indexing reads only the first sector.
 
 Run `cargo test -p opendac-board --features player --test library_player` to check opaque filenames, mixed pages, cached Back and page boundaries. The linked Nano endurance tests cover tagged FLAC browsing and mixed-format playback.

@@ -2,7 +2,7 @@
 
 ## Now Playing
 
-Since v0.2.4, the player title spans the top row. Long titles initially show both ends. In the local v0.5.2 trial, the selected library row and Now Playing reveal the full start after 750 ms. The text pans one pixel every 32 ms, holds the final pixels for 768 ms and returns to the compact view. The renderer clips both edges and leaves the row icon in place. Busy displays can skip intermediate pixels. Input or a track change resets the pan. Playback started from Folders retains up to 40 UTF-8 bytes of the file label for Now Playing. Catalog titles follow the catalog’s existing limits.
+Since v0.2.4, the player title spans the top row. Long titles initially show both ends. In the local v0.5.2 trial, the selected library row and Now Playing reveal the full start after 750 ms. The text pans one pixel every 32 ms, holds the final pixels for 768 ms and returns to the compact view. The renderer clips both edges and leaves the row icon in place. Busy displays can skip intermediate pixels. Input or a track change resets the pan. Playback started from Files retains up to 40 UTF-8 bytes of the resolved caption for Now Playing. Catalog titles follow the catalog’s existing limits.
 
 The second row shows the artist or folder next to a fixed play or pause icon. Turn the wheel to see an absolute volume bar with the configured limit and a percentage, MAX or MUTE for 1.2 seconds. The clocks remain visible around the detected format. An unknown duration appears as `--:--`. [Queue metadata limits](051-listening.md)
 
@@ -18,11 +18,11 @@ The earlier Now Playing layout, used through v0.2.3, is shown below.
 
 ## Library navigation
 
-On Nano, choose Folders, Artists or Albums. Folders shows [real directories and their immediate tracks](052-cache.md#folder-track-labels). Only Artists and Albums group tracks by metadata. The desktop library also offers Files. The heading keeps the parent visible above three rows. The bright band follows the wheel. The play or pause mark stays with the queued track and moves to the heading when that track leaves the screen. File labels omit WAV, FLAC and MP3 extensions.
+On Nano, choose Files, Artists or Albums. Files shows [real directories and their immediate tracks](052-cache.md#folder-track-labels). Only Artists and Albums group tracks by metadata. The desktop library retains its separate Folders view. The heading keeps the parent visible above three rows. The bright band follows the wheel. The play or pause mark stays with the queued track and moves to the heading when that track leaves the screen. Nano Files keeps WAV, FLAC and MP3 extensions.
 
 Turn the wheel one detent or tap Previous or Next to move one entry. The viewport slides as the cursor crosses an edge. The integrated player loads folder pages of eight entries and catalog windows of up to 32 records, subject to the shared label space. Each loaded window can span several display groups. Click to open a group or play a track. Hold the wheel to go Back. [Loading and playback limits](../history/large-card.md#browsing-on-nano) · [Rocker history](../history/top-button-navigation.md)
 
-Nano’s Folders view can browse beyond eight nested directories. Back from deeper folders follows the FAT32 parent link and returns to the page and row for the folder you left. Returning from playback restores the track’s original folder and page. The background catalog scan still visits only the first eight directory levels.
+Nano’s Files view can browse beyond eight nested directories. Back from deeper folders follows the FAT32 parent link and returns to the page and row for the folder you left. Returning from playback restores the track’s original folder and page. The background catalog scan still visits only the first eight directory levels.
 
 ### Waiting for storage
 
@@ -56,7 +56,7 @@ Boot with `Ui::default()` for Home. The integrated player shows Player, and the 
 
 The desktop and browser emulator present a read-only virtual FAT32 SD card to the firmware. Drop a folder onto the desktop window, use `--firmware opendac-player-TAG.bin --sd PATH`, or use the **Virtual SD card** controls below the web emulator. Changing the card restarts the firmware. [Emulator controls](../../sim/README.md#music)
 
-The player release uses the unified 192 KiB build of `audio-engine-output-irq` for WAV, FLAC and MP3. Smaller historical builds support fewer formats. Browse **Player → Folders**. Older images may show a separate SD Card picker. For admitted formats and DMA routes, see [Hardware IRQ player](../firmware/hardware-player-build.md#playback-and-qualification-modes). [Board library](../firmware/board-library.md) · [MP3 support](../firmware/board-mp3.md)
+The player release uses the unified 192 KiB build of `audio-engine-output-irq` for WAV, FLAC and MP3. Smaller historical builds support fewer formats. Browse **Player → Files**. Older images may show a separate SD Card picker. For admitted formats and DMA routes, see [Hardware IRQ player](../firmware/hardware-player-build.md#playback-and-qualification-modes). [Board library](../firmware/board-library.md) · [MP3 support](../firmware/board-mp3.md)
 
 ## Offline validation
 

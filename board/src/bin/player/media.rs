@@ -36,6 +36,7 @@ struct Track {
 
     mp3_admission: Option<mp3::Admission>,
 }
+#[repr(C)]
 struct Media {
     arena: FlacArena,
     track: Option<Track>,
@@ -49,11 +50,25 @@ struct Media {
     player: Folders,
 }
 const SCRATCH: usize = opendac::nano_layout::SCRATCH_BYTES as usize;
-const MEDIA_LIMIT: usize =
-    SCRATCH - opendac::nano_layout::PLAYER_SCRATCH_TAIL_BYTES as usize - size_of::<NativeCard>();
-const _: () = assert!(size_of::<Media>() + 32 <= MEDIA_LIMIT && align_of::<Media>() <= 32);
-
-const _: () = assert!(MEDIA_LIMIT.is_multiple_of(align_of::<NativeCard>()));
+// NativeCard precedes Media. Only the final listing slots can extend
+// into the old WAV reservation. Leave a gap before the diagnostic marker.
+const MEDIA_BASE: usize = size_of::<NativeCard>();
+const _: () = {
+    let tail = SCRATCH - opendac::nano_layout::PLAYER_SCRATCH_TAIL_BYTES as usize;
+    assert!(
+        MEDIA_BASE.is_multiple_of(align_of::<Media>())
+            && align_of::<Media>() <= 32
+            && align_of::<NativeCard>() <= 32
+    );
+    assert!(
+        MEDIA_BASE + core::mem::offset_of!(Media, player) + core::mem::offset_of!(Folders, pages)
+            <= tail
+    );
+    assert!(
+        MEDIA_BASE + size_of::<Media>() + 32
+            <= tail + opendac::nano_layout::PLAYER_CACHE_BYTES as usize
+    );
+};
 
 #[inline(never)]
 fn render_music(
@@ -322,11 +337,12 @@ impl Slot {
             unsafe extern "C" {
                 static mut __scratch: [u32; SCRATCH / size_of::<u32>()];
             }
-            let ptr = (&raw mut __scratch).cast::<Media>();
+
             // SAFETY: initialized once after RX64 proof. The decoder DMA uses its own arena.
             #[expect(unsafe_code)]
             unsafe {
                 let base = (&raw mut __scratch).cast::<u8>();
+                let ptr = base.add(MEDIA_BASE).cast::<Media>();
                 (&raw mut (*ptr).track).write(None);
                 // Queue holds only integers and a false/true flag.
                 (&raw mut (*ptr).queue).write_bytes(0, 1);
@@ -355,7 +371,7 @@ impl Slot {
                         player
                     );
                     (&raw mut (*ptr).native).write(Player::new());
-                    let card = base.add(MEDIA_LIMIT).cast::<NativeCard>();
+                    let card = base.cast::<NativeCard>();
                     card.write(RefCell::new(None));
                     (&raw mut (*ptr).native_card).write(&*card);
                 }
@@ -377,6 +393,7 @@ impl Slot {
                     metadata,
                     scan,
                     index,
+                    pages,
                     cache,
                     edge
                 );
@@ -385,6 +402,7 @@ impl Slot {
                     path,
                     entries,
                     aliases,
+                    captions,
                     skip,
                     len,
                     folders,
@@ -396,6 +414,9 @@ impl Slot {
                 fields!(FolderPath, place, parents, depth);
                 fields!(DirectoryWork, owner, cursor);
                 let player = &raw mut (*ptr).player;
+                // Pages contains only integer keys, zero ranks and repr(u8)
+                // listings whose zero discriminant is the unit variant Empty.
+                (&raw mut (*player).pages).write_bytes(0, 1);
                 (&raw mut (*player).cache).write(Folders::EMPTY_CACHE);
                 let page = &raw mut (*player).page;
                 (&raw mut (*page).path.place).write(FolderPlace::ROOT);
@@ -406,6 +427,7 @@ impl Slot {
                 for i in 0..PAGE_ENTRIES {
                     (&raw mut (*page).entries[i]).write(None);
                 }
+                (&raw mut (*page).captions).write_bytes(0, 1);
                 (&raw mut (*page).aliases).write([Name::EMPTY; PAGE_ENTRIES]);
                 (&raw mut (*page).skip).write(0);
                 (&raw mut (*page).len).write(0);

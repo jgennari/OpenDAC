@@ -76,13 +76,76 @@ impl BrowserEdge {
     }
 }
 
-// One completed parent page and one speculative entry. Keep full entries so
-// cached and demand reads use the same names, keys and folders-first ordering.
+// Cleared as a unit on every mount. No borrowed volume data survives reset.
+#[derive(Clone, Copy)]
+#[repr(u8)]
+enum Listing {
+    Empty,
+    Files {
+        rows: [Option<Entry>; PAGE_ENTRIES],
+        next: Option<Entry>,
+        position: DirectoryPosition,
+        #[cfg(feature = "player")]
+        captions: [[u8; 41]; PAGE_ENTRIES],
+    },
+    Tags(super::compact::Snapshot, IndexProgress),
+}
+#[derive(Clone, Copy)]
+struct Slot {
+    key: [u32; 3],
+    listing: Listing,
+    row: u8,
+    focus: u8,
+}
+pub struct Pages {
+    slots: [Slot; 3],
+    order: [u8; 3],
+}
+impl Pages {
+    const EMPTY: Self = Self {
+        slots: [Slot {
+            key: [0; 3],
+            listing: Listing::Empty,
+            row: 0,
+            focus: 0,
+        }; 3],
+        order: [0; 3],
+    };
+    fn clear(&mut self) {
+        self.order = [0; 3];
+        for slot in &mut self.slots {
+            slot.listing = Listing::Empty;
+        }
+    }
+    fn find(&self, key: [u32; 3]) -> Option<usize> {
+        self.slots
+            .iter()
+            .position(|s| s.key == key && !matches!(s.listing, Listing::Empty))
+    }
+    #[inline(never)]
+    fn access(&mut self, key: [u32; 3], insert: bool) -> Option<&mut Slot> {
+        let i = match self.find(key) {
+            Some(i) => i,
+            None if insert => self
+                .order
+                .iter()
+                .position(|&n| n == 0)
+                .unwrap_or_else(|| self.order.iter().position(|&n| n == 3).unwrap()),
+            None => return None,
+        };
+        let old = self.order[i];
+        for rank in &mut self.order {
+            if *rank > 0 && (old == 0 || *rank < old) {
+                *rank += 1;
+            }
+        }
+        self.order[i] = 1;
+        self.slots[i].key = key;
+        Some(&mut self.slots[i])
+    }
+}
+
 pub struct BrowserCache {
-    parent: [Option<Entry>; PAGE_ENTRIES],
-    parent_next: Option<Entry>,
-    parent_position: DirectoryPosition,
-    parent_depth: u8,
     prefetch: Option<(u32, u16)>,
     entry: Option<Entry>,
     position: DirectoryPosition,
@@ -93,10 +156,6 @@ pub struct BrowserCache {
 
 impl BrowserCache {
     const EMPTY: Self = Self {
-        parent: [None; PAGE_ENTRIES],
-        parent_next: None,
-        parent_position: DirectoryPosition::EMPTY,
-        parent_depth: 0,
         prefetch: None,
         entry: None,
         position: DirectoryPosition::EMPTY,
@@ -115,6 +174,7 @@ pub enum FolderBack {
     Row(u32),
 }
 
+#[repr(C)]
 pub struct Folders {
     pub origin: [FolderPlaceSnapshot; MAX_DEPTH + 1],
     pub origin_depth: usize,
@@ -130,6 +190,7 @@ pub struct Folders {
     pub request: Option<MusicCommand>,
     pub edge: BrowserEdge,
     pub cache: [BrowserCache; PAGED as usize],
+    pub pages: [Pages; PAGED as usize],
 }
 impl Folders {
     // One 255-byte catalog title, the longest hint and a separating space.
@@ -158,6 +219,7 @@ impl Folders {
         visible: false,
         request: None,
         edge: Self::EMPTY_EDGE,
+        pages: [const { Pages::EMPTY }; PAGED as usize],
         cache: Self::EMPTY_CACHE,
     };
 
@@ -165,7 +227,7 @@ impl Folders {
         self.visible = false;
         self.cancel_prefetch();
         if let Some(cache) = self.cache.first_mut() {
-            cache.parent_depth = 0;
+            self.pages[0].clear();
             cache.quiet_at = 0;
             cache.quiet = false;
         }
@@ -189,6 +251,13 @@ impl Folders {
         }
     }
     pub fn folder_title(&self, index: usize) -> &str {
+        #[cfg(feature = "player")]
+        if self.page.entries[index].is_some_and(|e| e.labeled) {
+            let caption = &self.page.captions[index];
+            if caption[0] != 0 {
+                return core::str::from_utf8(&caption[1..][..caption[0] as usize]).unwrap_or("");
+            }
+        }
         self.page.title(index)
     }
 
@@ -198,6 +267,48 @@ impl Folders {
             .place
             .dir
             .map_or(Name::EMPTY, |(_, name)| Name::new(name))
+    }
+
+    // Ungrouped records can rebuild either Albums or Artists. Scoped scans
+    // use their representative clusters. FAT clusters occupy only 28 bits.
+    fn catalog_key(&self, page: u32) -> [u32; 3] {
+        let [a, b] = if self.scan.groups.active {
+            self.scan.groups.keys
+        } else {
+            [u32::MAX - 1, 0]
+        };
+        [a, b, page]
+    }
+
+    #[inline(never)]
+    fn save_tags(&mut self) {
+        if PAGED
+            && (self.scan.progress.full || self.scan.progress.complete)
+            && self.scan.target.is_none()
+            && self.index.cacheable()
+        {
+            let key = self.catalog_key(self.scan.page);
+            let slot = self.pages[0].access(key, true).unwrap();
+            slot.listing = Listing::Tags(super::compact::Snapshot::EMPTY, self.scan.progress);
+            if let Listing::Tags(saved, _) = &mut slot.listing {
+                self.index.snapshot(saved);
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn load_tags(&mut self, page: u32, service: &mut dyn FnMut()) {
+        let key = self.catalog_key(page);
+        if PAGED
+            && let Some(slot) = self.pages[0].access(key, false)
+            && let Listing::Tags(saved, progress) = &slot.listing
+        {
+            self.scan.reset();
+            self.work.owner = DirectoryOwner::Idle;
+            self.index.recover(saved, service);
+            self.scan.progress = *progress;
+            self.scan.page = page;
+        }
     }
 
     fn restart_groups(
@@ -212,6 +323,7 @@ impl Folders {
             self.index.pin(service);
         }
         self.edge.clear();
+        self.save_tags();
         self.scan.reset();
         self.scan.groups = groups;
         self.scan.target = Some(target);
@@ -220,6 +332,11 @@ impl Folders {
         self.index.next_page();
         self.index.open(LibraryView::Artists);
         self.index.set_depth(groups.depth());
+        self.load_tags(page, service);
+        if self.scan.target.is_none() {
+            self.show_index(ui, target.max(0) as usize);
+            return;
+        }
         self.show_index(ui, 0);
     }
 
@@ -289,9 +406,6 @@ impl Folders {
             || self.back != FolderBack::Idle
             || self.page.path.depth != self.origin_depth
         {
-            if let Some(cache) = self.cache.first_mut() {
-                cache.parent_depth = 0;
-            }
             let path = &mut self.page.path;
             path.depth = self.origin_depth;
             for i in 0..path.depth.min(MAX_DEPTH) {
@@ -361,32 +475,85 @@ impl Folders {
         }
     }
 
-    fn save_parent(&mut self) {
-        if let Some(cache) = self.cache.first_mut()
+    fn file_key(&self) -> [u32; 3] {
+        let place = &self.page.path.place;
+        [
+            u32::MAX,
+            place.dir.map_or(0, |dir| dir.0),
+            u32::from(place.page),
+        ]
+    }
+    #[inline(never)]
+    fn save_files(&mut self, focus: usize) {
+        if PAGED
             && matches!(self.page.status, Directory::Loaded { .. })
             && (self.page.end || self.page.next.is_some())
         {
-            for (dst, src) in cache.parent.iter_mut().zip(&self.page.entries) {
-                *dst = *src;
-            }
-            cache.parent_next = self.page.next;
-            cache.parent_position = self.scan.after_next;
-            cache.parent_depth = (self.page.path.depth + 1) as u8;
+            let key = self.file_key();
+            let slot = self.pages[0].access(key, true).unwrap();
+            slot.row = self.page.path.place.selected.min(PAGE_ENTRIES - 1) as u8;
+            slot.focus = focus.min(2) as u8;
+            slot.listing = Listing::Files {
+                rows: self.page.entries,
+                next: self.page.next,
+                position: self.scan.after_next,
+                #[cfg(feature = "player")]
+                captions: self.page.captions,
+            };
         }
     }
-
-    fn load_parent(&mut self, service: &mut dyn FnMut()) {
-        if let Some(cache) = self.cache.first_mut()
-            && usize::from(cache.parent_depth) == self.page.path.depth + 1
+    #[inline(never)]
+    fn load_files(&mut self, service: &mut dyn FnMut(), restore: bool) -> bool {
+        let mut key = self.file_key();
+        if PAGED && restore {
+            let pages = &self.pages[0];
+            let mut rank = 4;
+            for (slot, &age) in pages.slots.iter().zip(&pages.order) {
+                if age != 0 && age < rank && slot.key[0] == u32::MAX && slot.key[1] == key[1] {
+                    key = slot.key;
+                    rank = age;
+                }
+            }
+        }
+        if PAGED
+            && let Some(slot) = self.pages[0].access(key, false)
+            && let Listing::Files {
+                rows,
+                next,
+                position,
+                #[cfg(feature = "player")]
+                captions,
+            } = &slot.listing
         {
-            for entry in cache.parent.iter().flatten() {
+            self.page.clear_page();
+            for entry in rows.iter().flatten() {
                 service();
                 self.page.insert(*entry);
             }
-            self.page.next = cache.parent_next;
-            self.page.end = self.page.next.is_none();
-            self.scan.after_next = cache.parent_position;
-            cache.parent_depth = 0;
+            self.page.next = *next;
+            self.page.end = next.is_none();
+            self.scan.after_next = *position;
+            #[cfg(feature = "player")]
+            {
+                self.page.captions = *captions;
+            }
+            if restore {
+                self.page.path.place.page = key[2] as u16;
+                self.page.path.place.selected = slot.row as usize;
+            }
+            self.cancel_prefetch();
+            return true;
+        }
+        false
+    }
+
+    fn publish_visit(&self, ui: &mut Ui) {
+        self.publish(ui);
+        if PAGED && let Some(i) = self.pages[0].find(self.file_key()) {
+            let selected = self.page.path.place.selected;
+            let min = (selected + 3).saturating_sub(self.page.len).min(selected);
+            let focus = usize::from(self.pages[0].slots[i].focus).clamp(min, selected);
+            ui.set_music_viewport_focus(focus);
         }
     }
 
@@ -438,7 +605,11 @@ impl Folders {
         } else {
             return Ok(false);
         };
-        if cache.prefetch == Some(target) && cache.ready {
+        if self.pages[0]
+            .find([u32::MAX, target.0, u32::from(target.1)])
+            .is_some()
+            || cache.prefetch == Some(target) && cache.ready
+        {
             return Ok(false);
         }
         if cache.prefetch != Some(target) || self.work.owner != DirectoryOwner::Prefetch {
@@ -730,7 +901,11 @@ impl Folders {
             if PAGED
                 && (self.scan.groups.active || view == LibraryView::Artists && self.scan.page != 0)
             {
-                self.restart_groups(ui, Groups::EMPTY, 0, 0, service);
+                let groups = Groups {
+                    active: view == LibraryView::Artists && self.scan.groups.active,
+                    ..Groups::EMPTY
+                };
+                self.restart_groups(ui, groups, 0, 0, service);
             }
             if PAGED && let Some(target) = &mut self.scan.target {
                 *target = 0;
@@ -758,6 +933,7 @@ impl Folders {
         service: &mut dyn FnMut(),
     ) -> Service {
         let old = ui.music_index();
+        let focus = (old as i32 - ui.music_viewport_start()).clamp(0, 2) as usize;
         let awake = !ui.asleep();
         let browsing = ui.music_list_open();
         ui.input(event);
@@ -872,8 +1048,8 @@ impl Folders {
                     self.page.depth_limit = true;
                     return Service::Idle;
                 }
+                self.save_files(focus);
                 if self.page.path.depth < MAX_DEPTH {
-                    self.save_parent();
                     let path = &mut self.page.path;
                     path.parents[path.depth] = path.place;
                 }
@@ -884,16 +1060,19 @@ impl Folders {
                     ..FolderPlace::ROOT
                 };
                 self.rewind();
-                self.take_prefetch();
-                self.publish(ui);
+                if !self.load_files(service, true) {
+                    self.take_prefetch();
+                }
+                self.publish_visit(ui);
             }
             Some(MusicCommand::Up) if self.page.depth_limit => {
                 self.page.depth_limit = false;
-                self.publish(ui);
+                self.publish_visit(ui);
             }
             Some(MusicCommand::Up) if self.page.path.depth > 0 && self.back == FolderBack::Idle => {
                 self.edge.clear();
                 self.cancel_prefetch();
+                self.save_files(focus);
                 let path = &mut self.page.path;
                 if PAGED && path.depth > MAX_DEPTH {
                     self.back = FolderBack::Parent(path.place.dir.unwrap().0);
@@ -902,9 +1081,9 @@ impl Folders {
                     path.depth -= 1;
                     path.place = path.parents[path.depth];
                     self.rewind();
-                    self.load_parent(service);
+                    self.load_files(service, false);
                 }
-                self.publish(ui);
+                self.publish_visit(ui);
             }
             Some(cmd @ (MusicCommand::Start(_) | MusicCommand::Stop)) => {
                 self.request = Some(cmd);
@@ -919,6 +1098,7 @@ impl Folders {
         if PAGED
             && (at < 0 && self.page.path.place.page > 0 || at >= width && self.page.next.is_some())
         {
+            self.save_files(0);
             self.remember_edge(at >= width, service);
         }
         let f = &mut self.page;
@@ -935,6 +1115,12 @@ impl Folders {
             f.path.place.page = page;
             f.path.place.selected = (absolute % width) as usize;
             self.rewind();
+            if self.load_files(service, false) && self.edge.pending {
+                self.edge.pending = false;
+                self.publish(ui);
+                ui.set_music_viewport_focus(0);
+                return;
+            }
         } else {
             let mut row = at.max(0) as usize;
             if row >= PAGE_ENTRIES
@@ -942,19 +1128,22 @@ impl Folders {
             {
                 f.path.place.page += 1;
                 row -= PAGE_ENTRIES;
-                f.clear_page();
-                f.insert(first);
-                // Catalog work may have borrowed the shared cursor since lookahead.
-                if PAGED {
-                    self.work
-                        .cursor
-                        .as_mut()
-                        .unwrap()
-                        .resume(self.scan.after_next);
-                    self.work.owner = DirectoryOwner::Folder;
-                    f.skip = 0;
+                if row >= PAGE_ENTRIES || !self.load_files(service, false) {
+                    let f = &mut self.page;
+                    f.clear_page();
+                    f.insert(first);
+                    // Catalog work may have borrowed the shared cursor since lookahead.
+                    if PAGED {
+                        self.work
+                            .cursor
+                            .as_mut()
+                            .unwrap()
+                            .resume(self.scan.after_next);
+                        self.work.owner = DirectoryOwner::Folder;
+                        f.skip = 0;
+                    }
+                    row += usize::from(self.take_prefetch() && row == 0);
                 }
-                row += usize::from(self.take_prefetch() && row == 0);
             }
             let f = &mut self.page;
             f.path.place.selected = if PAGED && f.end {
@@ -978,30 +1167,37 @@ impl Folders {
             self.scan.target = Some(target);
             return;
         }
-        if target < 0 && scan.page > 0 {
-            let previous = scan.page - 1;
-            self.remember_edge(false, service);
-            self.scan.reset();
-            self.scan.replay = previous;
-            self.work.owner = DirectoryOwner::Idle;
-            self.scan.target = Some(target);
+        let (page, at) = if target < 0 && scan.page > 0 {
+            (scan.page - 1, target)
         } else if target >= self.index.rows() && !scan.progress.complete && !scan.progress.full {
-            // The wheel can outrun the first prefix reads. Resolve the requested
-            // row once this window's ordering and group count are known.
             self.scan.target = Some(target);
             self.show_index(ui, 0);
             return;
         } else if target >= self.index.rows() && scan.progress.full {
-            self.remember_edge(true, service);
-            self.scan.target = Some(target - self.index.rows());
-            self.scan.advance();
+            (scan.page + 1, target - self.index.rows())
         } else {
             return;
+        };
+        self.remember_edge(target >= 0, service);
+        self.save_tags();
+        // A restored full window has no suspended file cursor. Replay on
+        // a miss, while fresh sequential scans keep their lookahead.
+        if target >= 0 && self.scan.pending.is_some() {
+            self.scan.advance();
+        } else {
+            self.scan.reset();
+            self.scan.replay = page;
+            self.work.owner = DirectoryOwner::Idle;
         }
         if ui.music_playing_index().is_some() && self.catalog_origin.is_some() {
             self.index.pin(service);
         }
         self.index.next_page();
+        // A fast turn can span multiple windows. Resolve those normally.
+        if at == 0 || at == -1 {
+            self.load_tags(page, service);
+        }
+        self.scan.target = Some(at);
         self.show_index(ui, 0);
     }
 
@@ -1088,7 +1284,16 @@ impl Folders {
                 if ui.music_playing_index().is_some() && self.catalog_origin.is_some() {
                     self.index.pin(service);
                 }
-                self.scan.advance();
+                if self.scan.pending.is_none() {
+                    let page = self.scan.page + 1;
+                    let target = self.scan.target;
+                    self.scan.reset();
+                    self.scan.target = target;
+                    self.scan.replay = page;
+                    self.work.owner = DirectoryOwner::Idle;
+                } else {
+                    self.scan.advance();
+                }
                 self.index.next_page();
                 return Ok(false);
             }
@@ -1165,6 +1370,7 @@ impl Folders {
                 Ok(dirty) => Ok(dirty),
                 Err(e) if pending(&e) => Err(e),
                 Err(_) => {
+                    self.pages[0].clear();
                     ui.set_music_directory(Directory::Unreadable, false, 0, 0);
                     self.scan.progress.complete = true;
                     self.scan.target = None;
@@ -1185,6 +1391,9 @@ impl Folders {
             Err(e) if pending(&e) => Err(e),
             Err(_) => {
                 self.back = FolderBack::Idle;
+                if let Some(pages) = self.pages.first_mut() {
+                    pages.clear();
+                }
                 self.page.status = Directory::Unreadable;
                 self.page.end = true;
                 self.publish(ui);
@@ -1490,9 +1699,10 @@ impl CatalogScan {
             p.entries
                 .iter_mut()
                 .flatten()
-                .find(|e| !e.is_dir() && !e.labeled)
+                .zip(&mut p.captions)
+                .find(|(e, _)| !e.is_dir() && !e.labeled)
         });
-        let Some(row) = row else {
+        let Some((row, caption)) = row else {
             if self.label != 0 {
                 self.label = 0;
                 self.file = None;
@@ -1502,6 +1712,7 @@ impl CatalogScan {
             }
             return Ok(None);
         };
+        caption[0] = 0;
         if self.label == 0 || self.label != row.first_cluster() {
             self.label = row.first_cluster().max(1);
             self.start_tags(volume, *row);
@@ -1520,22 +1731,21 @@ impl CatalogScan {
         let mut buf = [0; 6];
         let start =
             super::compact::prefix(u32::from(tags.track.unwrap_or(0).wrapping_sub(1)), &mut buf);
+        let alias = Name::new(row.name);
         let title = if opendac::ui::readable_music_label(tags.title) {
             tags.title
         } else {
             if start == 6 {
                 return Ok(Some(false));
             }
-            let alias = Name::new(row.name);
-            let original = *row;
-            row.set_caption(
-                &buf[start..],
-                original.long_name().unwrap_or_else(|| alias.text()),
-            );
-            return Ok(Some(true));
+            row.long_name().unwrap_or_else(|| alias.text())
         };
-        row.set_caption(&buf[start..], title);
-        Ok(Some(true))
+        let prefix = &buf[start..];
+        let n = title.floor_char_boundary(40 - prefix.len());
+        caption[0] = (n + prefix.len()) as u8;
+        caption[1..][..prefix.len()].copy_from_slice(prefix);
+        caption[1 + prefix.len()..][..n].copy_from_slice(&title.as_bytes()[..n]);
+        Ok(Some(false))
     }
 
     #[inline(never)]

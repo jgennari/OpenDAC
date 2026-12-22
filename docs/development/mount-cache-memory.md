@@ -1,5 +1,7 @@
 # Nano mount cache memory spike
 
+The [implemented cache](052-cache.md) combines the old parent cache and post-boot scratch. The measurements below describe the earlier baseline.
+
 **Decision for bd2e616** — Keep the 192 KiB firmware window. Prototype three shared listing pages in the existing scratch tail, starting in the simulator. The capacity looks viable. Code size and physical RAM ownership still need proof. This investigation made no change to the installed firmware.
 
 ## What fits
