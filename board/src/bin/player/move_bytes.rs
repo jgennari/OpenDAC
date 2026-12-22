@@ -69,3 +69,83 @@ fn overlapping_ranges_match_slice_moves() {
         }
     }
 }
+
+/// # Safety
+/// The ranges must be valid, disjoint ordinary memory for n bytes.
+#[cfg_attr(target_os = "none", unsafe(export_name = "__aeabi_memcpy"))]
+pub unsafe extern "C" fn copy_bytes(dst: *mut u8, src: *const u8, n: usize) {
+    use core::mem::MaybeUninit;
+    let mut i = 0;
+    // SAFETY: Every word fits both ranges and is aligned. Padding may be
+    // uninitialized. Volatile accesses avoid recursive compiler libcalls.
+    unsafe {
+        if (dst.addr() ^ src.addr()) & 3 == 0 {
+            while i < n && (dst.addr() + i) & 3 != 0 {
+                let byte = src.add(i).cast::<MaybeUninit<u8>>().read_volatile();
+                dst.add(i).cast::<MaybeUninit<u8>>().write_volatile(byte);
+                i += 1;
+            }
+            while n - i >= 16 {
+                let a = src.add(i).cast::<MaybeUninit<u32>>();
+                let b = dst.add(i).cast::<MaybeUninit<u32>>();
+                b.write_volatile(a.read_volatile());
+                b.add(1).write_volatile(a.add(1).read_volatile());
+                b.add(2).write_volatile(a.add(2).read_volatile());
+                b.add(3).write_volatile(a.add(3).read_volatile());
+                i += 16;
+            }
+            while n - i >= 4 {
+                let word = src.add(i).cast::<MaybeUninit<u32>>().read_volatile();
+                dst.add(i).cast::<MaybeUninit<u32>>().write_volatile(word);
+                i += 4;
+            }
+        }
+        while i < n {
+            let byte = src.add(i).cast::<MaybeUninit<u8>>().read_volatile();
+            dst.add(i).cast::<MaybeUninit<u8>>().write_volatile(byte);
+            i += 1;
+        }
+    }
+}
+
+/// # Safety
+/// As for copy_bytes, with word-aligned addresses.
+#[cfg_attr(target_os = "none", unsafe(export_name = "__aeabi_memcpy4"))]
+pub unsafe extern "C" fn copy_aligned(dst: *mut u8, src: *const u8, n: usize) {
+    // SAFETY: copy_bytes accepts any alignment.
+    unsafe { copy_bytes(dst, src, n) }
+}
+
+/// # Safety
+/// As for copy_bytes, with doubleword-aligned addresses.
+#[cfg_attr(target_os = "none", unsafe(export_name = "__aeabi_memcpy8"))]
+pub unsafe extern "C" fn copy_double(dst: *mut u8, src: *const u8, n: usize) {
+    // SAFETY: copy_bytes accepts any alignment.
+    unsafe { copy_bytes(dst, src, n) }
+}
+
+#[test]
+fn disjoint_copies_preserve_neighbors_and_byte_tails() {
+    #[repr(align(8))]
+    struct Bytes([u8; 264]);
+    let src = Bytes(core::array::from_fn(|i| i as u8));
+    for n in 0..=256 {
+        for from in 0..8 {
+            for to in 0..8 {
+                let mut dst = Bytes([0x7f; 264]);
+                let mut expected = dst.0;
+                expected[to..to + n].copy_from_slice(&src.0[from..from + n]);
+                let f = if from | to == 0 {
+                    copy_double
+                } else if (from | to) & 3 == 0 {
+                    copy_aligned
+                } else {
+                    copy_bytes
+                };
+                // SAFETY: The separate aligned arrays cover both ranges.
+                unsafe { f(dst.0.as_mut_ptr().add(to), src.0.as_ptr().add(from), n) };
+                assert_eq!(dst.0, expected);
+            }
+        }
+    }
+}
