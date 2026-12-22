@@ -346,7 +346,7 @@ verify_player() {
     run_check player-linked-replay bash -euo pipefail -c '
         cargo test --offline --locked --release -p opendac-sim --lib linked_crash -- --ignored
         cargo test --offline --locked --release -p opendac-sim \
-            --test dual_core --test audible --test nano --test nano_endurance --test lifecycle -- \
+            --test dual_core --test audible --test nano --test nano_endurance --test lifecycle --test standby -- \
             --ignored
         cargo test --offline --locked --release -p opendac-sim --lib \
             nano::dual_tests::linked_core_b_serves_requests_and_publishes_pcm -- --ignored --exact

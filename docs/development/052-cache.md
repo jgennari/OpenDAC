@@ -19,7 +19,7 @@ Run the following after installing the FLAC command-line encoder.
 NANO_RX="$(./scripts/player.sh path)" cargo test --release -p opendac-sim --test nano_endurance flac_navigation_latency -- --ignored --exact --nocapture
 ```
 
-The linked simulator measured 203.25 ms to cross an eight-entry page and 113.25 ms for the following row during 48 kHz FLAC playback. It captured 22,778 continuous stereo frames with zero faults and underruns. The previous build measured 167.25 and 114.75 ms in this scenario. This single comparison showed a slower page crossing during playback. The cache benefit was measured separately by counting reads on Back. Neither check measures the physical panel or analog output.
+The linked simulator measured 193.50 ms to cross an eight-entry page and 118.50 ms for the following row during 48 kHz FLAC playback. It captured 22,580 continuous stereo frames with zero faults and underruns. The previous build measured 167.25 and 114.75 ms in this scenario. This single comparison showed a slower page crossing during playback. The cache benefit was measured separately by counting reads on Back. Neither check measures the physical panel or analog output.
 
 Initialize the cache and edge with their own constants. Taking the fields from the entire empty browser can link a large unused copy into the 192 KiB firmware image.
 

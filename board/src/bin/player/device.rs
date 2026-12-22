@@ -151,6 +151,7 @@ struct Menu {
 
     next_tx_input_us: u64,
     power: StartupKey,
+    wheel_pressed_at: Option<u64>,
     play: StartupKey,
 
     ladder: Ladder,
@@ -226,9 +227,20 @@ impl Menu {
         }
         .with_gpio2(pins);
 
+        let standby_enabled = !tx && self.tools.ui.usb_mode() == UsbMode::Control;
+        if !standby_enabled {
+            self.wheel_pressed_at = None;
+        }
         let mut selected = false;
         self.controls.sample(self.now_us, inputs, |event| {
             {
+                match event {
+                    Event::WheelPress if standby_enabled => {
+                        self.wheel_pressed_at = Some(self.now_us);
+                    }
+                    Event::WheelRelease => self.wheel_pressed_at = None,
+                    _ => {}
+                }
                 if tx
                     && !matches!(
                         event,
@@ -536,6 +548,7 @@ extern "C" fn run() -> bool {
             dev.menu.poll();
         }
         dev.poll_usb();
+        dev.request_wheel_standby();
         if dev.poll_power() {
             continue;
         }

@@ -51,6 +51,12 @@ impl Session {
         self.set(SessionMode::Music);
     }
 
+    #[cfg(target_os = "none")]
+    pub(super) fn wake_from_standby(&mut self) {
+        debug_assert!(self.owns(SessionMode::Quiescent));
+        self.set(SessionMode::Control);
+    }
+
     pub(super) fn release(&mut self, verified: bool) {
         if !verified {
             self.blocked = true;

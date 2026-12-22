@@ -73,6 +73,10 @@ impl DeviceMenu {
                 self.native_audio();
                 next_controls = now + 1000;
                 self.poll_native_controls(now, &mut phase, &mut last_tick);
+                self.request_wheel_standby();
+                if self.power_stopping() {
+                    continue;
+                }
             }
             let preview = self.menu.tools.ui.hold_preview_step();
             if (preview == 0) != (shown_preview == 0)

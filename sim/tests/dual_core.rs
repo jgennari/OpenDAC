@@ -590,8 +590,17 @@ fn linked_irq_pause_back_and_same_boot_restart() {
     );
     let back_start = nano.cycles();
     nano.input(Event::WheelPress);
-    while nano.cycles() - back_start < 48_000 * 450 {
-        back_wire.extend(run_instructions(&mut nano, 250_000));
+    // Sample until both segments arrive. Panel transfers are asynchronous
+    // and a sector already in flight can delay a preview by one refresh.
+    while nano.cycles() - back_start < 48_000 * 540 {
+        back_wire.extend(run_instructions(&mut nano, 100_000));
+        if nano.cycles() - back_start >= 48_000 * 300
+            && [47, 55]
+                .iter()
+                .all(|&x| nano.frame()[x] & 0x7f == 0x1f && nano.frame()[x + 6] & 0x7f == 0)
+        {
+            break;
+        }
     }
     // The first two strips have reached the OLED while the track is still active.
     // Page zero stores rows 0–7 in the bits of each column.
