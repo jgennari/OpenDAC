@@ -482,11 +482,9 @@ impl Player {
     }
 
     pub(super) fn input_budget(&self) -> u32 {
-        if cfg!(virtual_nano_irq) {
+        if cfg!(virtual_nano_irq) || self.stats[1] < 88_200 {
             96 * 48
-        } else if self.stats[1] >= 88_200
-            && self.source.as_ref().is_some_and(|s| s.urgent(now_us()))
-        {
+        } else if self.source.as_ref().is_some_and(|s| s.urgent(now_us())) {
             650 * 48
         } else {
             192 * 48

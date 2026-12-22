@@ -82,7 +82,12 @@ impl Volume {
 
     pub(super) fn ramp_due(&self, now: u32, reserve_ready: bool) -> bool {
         let elapsed = now.wrapping_sub(self.changed_at);
-        elapsed >= 8 * INTERVAL_US || (reserve_ready && elapsed >= 2 * INTERVAL_US)
+        let interval = if self.applied == Some(IRQ_PLAYER_QUIETEST) {
+            2 * INTERVAL_US
+        } else {
+            INTERVAL_US
+        };
+        elapsed >= 8 * INTERVAL_US || (reserve_ready && elapsed >= interval)
     }
 
     pub(super) fn applied(&mut self, value: Option<u8>, now: u32) {
@@ -123,10 +128,13 @@ mod tests {
         assert!(volume.quiets(None));
         assert!(volume.quiets(Some(41)));
         assert!(!volume.quiets(Some(39)));
-        assert!(!volume.ramp_due(start.wrapping_add(39_999), true));
-        assert!(volume.ramp_due(start.wrapping_add(40_000), true));
+        assert!(!volume.ramp_due(start.wrapping_add(19_999), true));
+        assert!(volume.ramp_due(start.wrapping_add(20_000), true));
         assert!(!volume.ramp_due(start.wrapping_add(159_999), false));
         assert!(volume.ramp_due(start.wrapping_add(160_000), false));
+        volume.applied(Some(IRQ_PLAYER_QUIETEST), start);
+        assert!(!volume.ramp_due(start.wrapping_add(39_999), true));
+        assert!(volume.ramp_due(start.wrapping_add(40_000), true));
     }
 
     #[test]
