@@ -428,6 +428,7 @@ fn local_dist_manifest() {
         finished: 1_700_000_012.5,
         steps_file: Some(&steps),
         checks_file: Some(&checks),
+        player_metrics_dir: None,
         verification_status: "passed",
     };
     let (text, count) = write_manifest(&tree, &options).unwrap();
@@ -522,4 +523,83 @@ fn device_usb_identity_matching() {
 fn readme_template_retains_binary_placeholder() {
     assert!(README.contains("{binary}"));
     assert!(!README.replace("{binary}", "x").contains("{binary}"));
+}
+
+#[test]
+fn dist_manifest_requires_matching_linked_player_metrics() {
+    use opendac_xtask::metrics::{PlayerMetrics, WORKLOAD};
+    use opendac_xtask::sha256::digest;
+
+    let root = temp_root("manifest-linked-metrics");
+    let dist = root.join("dist");
+    let firmware = dist.join("firmware");
+    let reports = root.join("reports");
+    fs::create_dir_all(&firmware).unwrap();
+    fs::create_dir_all(&reports).unwrap();
+    fs::write(firmware.join("player.bin"), b"virtual RX").unwrap();
+    fs::write(firmware.join("opendac-hardware.elf"), b"hardware ELF").unwrap();
+    let options = ManifestOptions {
+        version: "v0.0.0",
+        commit: COMMIT,
+        dirty: false,
+        started: 1_700_000_000.0,
+        finished: 1_700_000_002.0,
+        steps_file: None,
+        checks_file: None,
+        player_metrics_dir: Some(&reports),
+        verification_status: "not-run",
+    };
+    let virtual_report = PlayerMetrics {
+        elf_sha256: digest(b"virtual ELF"),
+        rx_sha256: digest(b"virtual RX"),
+        low_rx_free_bytes: 60,
+        msp_peak_bytes: 112,
+        psp_peak_bytes: 3712,
+    };
+    let hardware_report = PlayerMetrics {
+        elf_sha256: digest(b"hardware ELF"),
+        rx_sha256: digest(b"hardware RX"),
+        low_rx_free_bytes: 36_024,
+        ..virtual_report
+    };
+    fs::write(reports.join("virtual.tsv"), virtual_report.record()).unwrap();
+    assert!(
+        write_manifest(&dist, &options)
+            .unwrap_err()
+            .contains("hardware.tsv")
+    );
+    fs::write(reports.join("hardware.tsv"), hardware_report.record()).unwrap();
+    let (text, count) = write_manifest(&dist, &options).unwrap();
+    assert_eq!(count, 2);
+    let manifest = json::parse(&text).unwrap();
+    let metrics = manifest.get("player_metrics").unwrap();
+    let virtual_node = metrics.get("virtual").unwrap();
+    assert_eq!(
+        virtual_node.get("workload").unwrap().as_str(),
+        Some(WORKLOAD)
+    );
+    assert_eq!(
+        virtual_node.get("psp_peak_bytes").unwrap().as_f64(),
+        Some(3712.0)
+    );
+    let hardware_node = metrics.get("hardware").unwrap();
+    assert_eq!(
+        hardware_node.get("low_rx_free_bytes").unwrap().as_f64(),
+        Some(36_024.0)
+    );
+    fs::write(
+        firmware.join("opendac-hardware.elf"),
+        b"different hardware ELF",
+    )
+    .unwrap();
+    assert!(
+        write_manifest(&dist, &options)
+            .unwrap_err()
+            .contains("do not match staged")
+    );
+    assert_eq!(
+        fs::read_to_string(dist.join("manifest.json")).unwrap(),
+        text
+    );
+    fs::remove_dir_all(root).unwrap();
 }

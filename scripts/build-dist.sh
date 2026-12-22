@@ -283,6 +283,13 @@ build_hardware_elf() {
     cp "$linked_elf" "$hardware_elf"
 }
 
+measure_players() {
+    local metrics_dir="$meta_dir/player-metrics"
+    mkdir -p "$metrics_dir"
+    CARGO_TARGET_DIR="$root/target" ./scripts/player-metrics.sh virtual "$player_elf" "$metrics_dir/virtual.tsv"
+    CARGO_TARGET_DIR="$root/target" ./scripts/player-metrics.sh hardware "$hardware_elf" "$metrics_dir/hardware.tsv"
+}
+
 have_hardware_candidate_prereqs() {
     local raw found=0 backup=""
     for raw in "$root"/target/ref/NANO_*.img.raw; do
@@ -483,6 +490,7 @@ run_build_step player-build build_player_elf
 run_build_step player-package package_player
 run_build_step web-stage stage_web
 run_build_step hardware-elf build_hardware_elf
+run_build_step player-metrics measure_players
 if have_hardware_candidate_prereqs; then
     run_build_step hardware-candidate build_hardware_candidate
 else
@@ -506,6 +514,7 @@ manifest_args=(
     --finished "$build_finished"
     --steps-file "$steps_file"
     --checks-file "$checks_file"
+    --player-metrics-dir "$meta_dir/player-metrics"
     --verification-status "$verification_status"
 )
 if [ "$dirty" -eq 1 ]; then

@@ -51,7 +51,10 @@ fn run_instructions(nano: &mut Nano, instructions: u32) -> Vec<u32> {
 }
 
 fn boot_and_select_track(elf: &[u8], name: &str, data: Vec<u8>) -> Nano {
-    let mut nano = Nano::load(elf).unwrap();
+    select_track(Nano::load(elf).unwrap(), name, data)
+}
+
+fn select_track(mut nano: Nano, name: &str, data: Vec<u8>) -> Nano {
     nano.mount(vec![(name.into(), data)]).unwrap();
     for _ in 0..16 {
         let wire = run_instructions(&mut nano, 1_000_000);
@@ -407,7 +410,12 @@ fn linked_irq_high_rate_flac_96k_and_88k2_match_reference() {
 fn linked_irq_pause_back_and_same_boot_restart() {
     let elf = player_elf();
     let expected = high_expected();
-    let mut nano = boot_and_select_track(&elf, "PULSE.flac", HIGH96_FLAC.to_vec());
+    let metrics_profile = std::env::var("OPENDAC_METRICS_PROFILE").ok();
+    let mut nano = Nano::load(&elf).unwrap();
+    if metrics_profile.is_some() {
+        nano.enable_stack_measurement();
+    }
+    let mut nano = select_track(nano, "PULSE.flac", HIGH96_FLAC.to_vec());
     let track_frame = *nano.frame();
     nano.input(Event::Play);
 
@@ -558,6 +566,34 @@ fn linked_irq_pause_back_and_same_boot_restart() {
     nano.input(Event::Play);
     let restart_wire = play_collect(&mut nano, 220);
     verify_exact_wire(&restart_wire, &expected, "same-boot restart");
+    if let Some(profile) = metrics_profile {
+        use opendac::nano_layout::Target;
+        use opendac_xtask::{memory::minimum_low_rx_free_bytes, metrics};
+
+        assert!(nano.playback_probe().stack_floors_intact);
+        let target = Target::from_profile(&profile).expect("metrics profile: virtual or hardware");
+        let peaks = nano.stack_watermarks().unwrap();
+        let report = metrics::PlayerMetrics::collect(
+            &elf,
+            target,
+            peaks.msp_peak_bytes,
+            peaks.psp_peak_bytes,
+        )
+        .unwrap();
+        println!(
+            "{profile}: low RX free {} B (minimum {} B), Core A MSP peak {}/{} B, PSP peak {}/{} B (minimum free {} B each)",
+            report.low_rx_free_bytes,
+            minimum_low_rx_free_bytes(&profile),
+            report.msp_peak_bytes,
+            metrics::MSP_BYTES,
+            report.psp_peak_bytes,
+            metrics::PSP_BYTES,
+            metrics::MIN_STACK_FREE_BYTES,
+        );
+        if let Some(path) = std::env::var_os("OPENDAC_METRICS_FILE") {
+            std::fs::write(path, report.record()).expect("write linked player metrics");
+        }
+    }
 }
 // The legacy host decoder goldens for the untrimmed 144000-frame fixtures
 // (TX checksums 0x56028559 and 0x90406d5f) remain covered by

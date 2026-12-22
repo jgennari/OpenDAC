@@ -11,6 +11,7 @@ pub mod loader;
 pub mod manifest;
 pub mod measure_tone;
 pub mod memory;
+pub mod metrics;
 pub mod nano;
 pub mod notices;
 pub mod package_hardware;

@@ -1,7 +1,10 @@
 //! Write the manifest for the local target/dist bundle.
 
 use crate::json::{format_float, quote};
+use crate::memory::minimum_low_rx_free_bytes;
+use crate::metrics::{self, PlayerMetrics};
 use crate::sha256::Sha256;
+use opendac::nano_layout::Target;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -238,7 +241,75 @@ pub struct ManifestOptions<'a> {
     pub finished: f64,
     pub steps_file: Option<&'a Path>,
     pub checks_file: Option<&'a Path>,
+    pub player_metrics_dir: Option<&'a Path>,
     pub verification_status: &'a str,
+}
+
+fn metrics_node(dir: Option<&Path>, artifacts: &[Artifact]) -> Result<Node, String> {
+    let Some(dir) = dir else {
+        return Ok(Node::Object(Vec::new()));
+    };
+    let mut profiles = Vec::new();
+    for (target, artifact_path) in [
+        (Target::Virtual, "firmware/player.bin"),
+        (Target::Hardware, "firmware/opendac-hardware.elf"),
+    ] {
+        let profile = target.profile();
+        let path = dir.join(format!("{profile}.tsv"));
+        let text =
+            fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let report = PlayerMetrics::parse(&text).map_err(|error| format!("{profile}: {error}"))?;
+        report.validate(target)?;
+        let expected = match target {
+            Target::Virtual => &report.rx_sha256,
+            Target::Hardware => &report.elf_sha256,
+        };
+        if !artifacts
+            .iter()
+            .any(|a| a.path == artifact_path && &a.sha256 == expected)
+        {
+            return Err(format!(
+                "{profile} linked metrics do not match staged {artifact_path}"
+            ));
+        }
+        profiles.push((
+            profile.to_owned(),
+            Node::Object(vec![
+                ("elf_sha256".into(), Node::Str(report.elf_sha256)),
+                ("rx_sha256".into(), Node::Str(report.rx_sha256)),
+                (
+                    "low_rx_free_bytes".into(),
+                    Node::Int(report.low_rx_free_bytes),
+                ),
+                (
+                    "low_rx_min_free_bytes".into(),
+                    Node::Int(minimum_low_rx_free_bytes(profile)),
+                ),
+                ("workload".into(), Node::Str(metrics::WORKLOAD.into())),
+                (
+                    "msp_peak_bytes".into(),
+                    Node::Int(report.msp_peak_bytes.into()),
+                ),
+                (
+                    "msp_capacity_bytes".into(),
+                    Node::Int(metrics::MSP_BYTES.into()),
+                ),
+                (
+                    "psp_peak_bytes".into(),
+                    Node::Int(report.psp_peak_bytes.into()),
+                ),
+                (
+                    "psp_capacity_bytes".into(),
+                    Node::Int(metrics::PSP_BYTES.into()),
+                ),
+                (
+                    "stack_min_free_bytes".into(),
+                    Node::Int(metrics::MIN_STACK_FREE_BYTES.into()),
+                ),
+            ]),
+        ));
+    }
+    Ok(Node::Object(profiles))
 }
 
 pub fn build_manifest_json(
@@ -250,6 +321,7 @@ pub fn build_manifest_json(
     let steps = read_records(options.steps_file)?;
     let artifacts = artifact_records(directory)?;
     let artifact_count = artifacts.len();
+    let player_metrics = metrics_node(options.player_metrics_dir, &artifacts)?;
     let manifest = Node::Object(vec![
         ("schema".into(), Node::Int(SCHEMA)),
         ("version".into(), Node::Str(options.version.into())),
@@ -281,6 +353,7 @@ pub fn build_manifest_json(
                 ),
             ]),
         ),
+        ("player_metrics".into(), player_metrics),
         (
             "steps".into(),
             Node::Array(steps.iter().map(record_node).collect()),
@@ -332,6 +405,7 @@ pub fn cli(args: &[String]) -> i32 {
     let mut finished = None;
     let mut steps_file: Option<PathBuf> = None;
     let mut checks_file: Option<PathBuf> = None;
+    let mut player_metrics_dir: Option<PathBuf> = None;
     let mut verification_status = "not-run".to_string();
     let mut index = 0;
     while index < args.len() {
@@ -348,12 +422,19 @@ pub fn cli(args: &[String]) -> i32 {
             "--finished" => finished = take_value(&mut index),
             "--steps-file" => steps_file = take_value(&mut index).map(PathBuf::from),
             "--checks-file" => checks_file = take_value(&mut index).map(PathBuf::from),
+            "--player-metrics-dir" => {
+                let Some(path) = take_value(&mut index) else {
+                    eprintln!("dist-manifest: --player-metrics-dir needs a directory");
+                    return 2;
+                };
+                player_metrics_dir = Some(PathBuf::from(path));
+            }
             "--verification-status" => {
                 verification_status = take_value(&mut index).unwrap_or_default()
             }
             "-h" | "--help" => {
                 println!(
-                    "usage: dist-manifest <directory> --version V --commit SHA --started EPOCH --finished EPOCH [options]"
+                    "usage: dist-manifest <directory> --version V --commit SHA --started EPOCH --finished EPOCH [--player-metrics-dir DIR] [other options]"
                 );
                 return 0;
             }
@@ -430,6 +511,7 @@ pub fn cli(args: &[String]) -> i32 {
         finished,
         steps_file: steps_file.as_deref(),
         checks_file: checks_file.as_deref(),
+        player_metrics_dir: player_metrics_dir.as_deref(),
         verification_status: &verification_status,
     };
     match write_manifest(&directory, &options) {

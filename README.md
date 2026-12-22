@@ -132,6 +132,8 @@ Our test player is an **Echo Nano HW 1.0.0** originally running **SW 1.6.0**. A 
 
 ## Build and test
 
+Both distribution builds report free space before the proof page and peak Core A stack use in `target/dist/manifest.json`. See [player memory checks](docs/verification/metrics.md) to run the linked FLAC restart test on either ELF and interpret the simulator measurements.
+
 Build the Virtual Nano player from source with `./scripts/player.sh virtual build` and open the ELF printed by `./scripts/player.sh virtual path`. Try Live Signal Tools from **Tools**, or mount tracks with a shared title and open **Player → Files** to see their hints. Run `./scripts/build-dist.sh --verify` for linked firmware tests and packaged browser checks. [Live Tools verification](docs/verification/live-tools.md) · [Duplicate-title tests](docs/development/music.md#duplicate-title-verification)
 
 Music labels on the OLED draw `&` and `?`, skip characters outside the font, and show `UNTITLED` when a nonempty label has no visible glyphs. Run `cargo test -p opendac ui::` for the renderer tests or `./scripts/player.sh virtual build` to try the labels in Virtual Nano.

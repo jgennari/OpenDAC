@@ -9,11 +9,13 @@ mod codec;
 mod dma;
 mod image;
 mod sd;
+mod stack;
 mod usb;
 
 pub use audio::HostAudio;
 pub use bus::replay::{DmaRollover, ReplayTiming};
 pub use codec::CodecEvent;
+pub use stack::StackWatermarks;
 
 /// Check a local firmware file before adding it to a version picker.
 pub fn validate(data: &[u8]) -> Result<(), String> {
@@ -45,6 +47,7 @@ pub struct PlaybackProbe {
 
 pub struct Nano {
     cpu: Cpu,
+    stack: Option<StackWatermarks>,
     cal: Option<Cpu>,
     cal_halted: bool,
     cal_fault_vector: u32,
@@ -66,6 +69,7 @@ impl Nano {
         };
         Ok(Self {
             cpu: Cpu::new(vector()?, vector()?),
+            stack: None,
             cal: None,
             cal_halted: false,
             cal_fault_vector: 0,
@@ -73,6 +77,16 @@ impl Nano {
             cycle_budget: 0,
             board: bus::Board::new(rx),
         })
+    }
+
+    /// Enable Core A stack measurement on a freshly loaded Nano, before running it.
+    pub fn enable_stack_measurement(&mut self) {
+        assert_eq!(self.cycles(), 0, "stack measurement must start at Reset");
+        self.stack = Some(StackWatermarks::default());
+    }
+
+    pub fn stack_watermarks(&self) -> Option<StackWatermarks> {
+        self.stack
     }
 
     /// Yield regularly even if guest code is polling a peripheral or stuck.
@@ -102,6 +116,12 @@ impl Nano {
                     self.cpu
                         .step(&mut self.board)
                         .map_err(|err| format!("Nano at {pc:#010x}: {err}"))?;
+                    if let Some(stack) = &mut self.stack {
+                        let (msp, psp) = self.cpu.stack_pointers();
+                        stack
+                            .observe(msp, psp)
+                            .map_err(|error| format!("Nano at {pc:#010x}: {error}"))?;
+                    }
                     cycles = self.cpu.cycles();
                 }
                 self.board.advance_core_a(cycles);
@@ -335,6 +355,17 @@ mod tests {
         assert_eq!(first.cpu.pc(), 0x0305_0400);
         assert_eq!(next.cpu.pc(), 0x0305_0404);
         assert_eq!(first.frame(), &[0; 512]);
+    }
+
+    #[test]
+    fn stack_measurement_sees_transient_reservations_within_a_slice() {
+        // SUB SP, #64; ADD SP, #64; B .
+        let mut nano = Nano::load(&firmware(&[0xb090, 0xb010, 0xe7fe])).unwrap();
+        nano.enable_stack_measurement();
+        nano.run(1_000).unwrap();
+        assert_eq!(nano.cpu.stack_pointers().0, 0x0300_4000);
+        assert_eq!(nano.stack_watermarks().unwrap().msp_peak_bytes, 64);
+        assert_eq!(nano.stack_watermarks().unwrap().psp_peak_bytes, 0);
     }
 
     #[test]

@@ -150,12 +150,14 @@ jobs:
         env:
           PLAYER_MEMORY_TEST_ELF: ${{ env.VIRTUAL_ELF }}
         run: cargo test --offline --locked -p opendac-xtask
+      - name: Gate and report Virtual Nano headroom and Core A stack peaks
+        run: ./scripts/player-metrics.sh virtual "$VIRTUAL_ELF"
       - name: Replay Virtual Nano playback, shutdown, and USB modes
         env:
           NANO_RX: ${{ env.VIRTUAL_ELF }}
         run: |
           cargo test --offline --locked --release -p opendac-sim \
-            --test dual_core --test audible --test lifecycle -- --ignored
+            --test dual_core --test audible --test lifecycle -- --ignored --skip linked_irq_pause_back_and_same_boot_restart
           cargo test --offline --locked --release -p opendac-sim --lib \
             nano::dual_tests::linked_core_b_serves_requests_and_publishes_pcm -- --ignored --exact
 
@@ -223,12 +225,14 @@ jobs:
         run: |
           cargo test --offline --locked -p opendac-xtask
           cargo run --offline --locked --quiet -p opendac-xtask -- verify-memory "$PLAYER_MEMORY_TEST_ELF" --profile "$PLAYER_MEMORY_TEST_PROFILE"
+      - name: Gate and report hardware headroom and Core A stack peaks
+        run: ./scripts/player-metrics.sh hardware "$HARDWARE_ELF"
       - name: Replay hardware output and codec IRQ scenarios
         env:
           NANO_RX: ${{ env.HARDWARE_ELF }}
         run: |
           cargo test --offline --locked --release -p opendac-sim \
-            --test audible --test dual_core -- --ignored
+            --test audible --test dual_core -- --ignored --skip linked_irq_pause_back_and_same_boot_restart
 
   simulator:
     needs: virtual-firmware

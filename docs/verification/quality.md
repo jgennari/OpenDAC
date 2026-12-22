@@ -35,5 +35,5 @@ The report writes `target/coverage/host.lcov` and prints the xtask summary.
 
 1. Check actual OS event delivery, window drawing, audio-device changes and callback timing during a live Mac session. The deterministic tests run without a visible window or audible output.
 2. Keep media removal, invalid descriptors, failed transfers and out-of-bounds emulator writes in the regression suite. The physical SD adapter still needs a reliable media-change signal.
-3. Check compiled sizes after changes to shared rendering. The Virtual Nano player uses the 152 KiB RX layout and the hardware bench player uses 192 KiB; both reserve the final 4 KiB of RX for the boot proof.
+3. Check the linked low-RX and Core A stack margins after changes to shared rendering or playback. Both player profiles reserve the final 4 KiB of RX for the boot proof. [Metrics, gates and baseline](metrics.md)
 4. Use `cargo audit` when updating the lockfile and `actionlint` when editing workflows. Review pinned GitHub Action revisions during dependency updates.

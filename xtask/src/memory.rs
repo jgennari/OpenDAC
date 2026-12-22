@@ -294,6 +294,31 @@ fn checked_value<'a>(elf: &'a Elf<'a>, name: &str) -> Result<u64, String> {
 }
 
 pub fn qualify(raw: &[u8], profile: &str) -> Result<Vec<String>, String> {
+    qualify_with_headroom(raw, profile).map(|(report, _)| report)
+}
+
+/// Required free bytes in the contiguous suffix immediately before the proof page.
+pub fn minimum_low_rx_free_bytes(profile: &str) -> u64 {
+    match profile {
+        PLAYER_PROFILE => 4,
+        HARDWARE_PLAYER_PROFILE => PAGE,
+        _ => 0,
+    }
+}
+
+fn low_rx_free_bytes(low_end: u64, high_start: u64, profile: &str) -> Result<u64, String> {
+    let free = high_start
+        .checked_sub(low_end)
+        .ok_or("low RX crosses the high page")?;
+    let minimum = minimum_low_rx_free_bytes(profile);
+    require(
+        free >= minimum,
+        &format!("{profile} low RX has {free} B before the high page, requires {minimum} B"),
+    )?;
+    Ok(free)
+}
+
+pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, u64), String> {
     let rx_bytes = elf_rx(raw, profile)?;
     let elf = Elf::parse(raw)?;
     require(
@@ -402,6 +427,7 @@ pub fn qualify(raw: &[u8], profile: &str) -> Result<Vec<String>, String> {
         .map(|span| span.end)
         .max()
         .ok_or("missing allocated sections")?;
+    let low_rx_free = low_rx_free_bytes(low_end, high.start, profile)?;
     let mut native_report: Vec<String> = Vec::new();
     let mut stack_report: Vec<String> = Vec::new();
     let irq = elf.has_symbol("ENGINE_IRQ");
@@ -595,9 +621,10 @@ pub fn qualify(raw: &[u8], profile: &str) -> Result<Vec<String>, String> {
         rx.to_string(),
         high.to_string(),
         format!(
-            "Low RX ends at {:#010x} with {} B to the high page",
+            "Low RX ends at {:#010x} with {} B to the high page (minimum {} B)",
             low_end,
-            commas(high.start - low_end)
+            commas(low_rx_free),
+            commas(minimum_low_rx_free_bytes(profile))
         ),
         upper_bound,
         "No writable loaded or allocated sections".to_string(),
@@ -642,7 +669,7 @@ pub fn qualify(raw: &[u8], profile: &str) -> Result<Vec<String>, String> {
         "USB DAC and File share the frame prefix after local playback and SD close.".to_string(),
         "Hardware pending: standalone loader/cold boot, exclusive SRAM ownership and physical aliasing, stack high-water under real playback and USB, and SD/USB/I²S deadline margins.".to_string(),
     ]);
-    Ok(report)
+    Ok((report, low_rx_free))
 }
 
 pub fn cli(args: &[String]) -> i32 {
@@ -700,6 +727,24 @@ pub fn cli(args: &[String]) -> i32 {
         Err(error) => {
             eprintln!("Memory qualification failed: {error}");
             1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn low_rx_gate_uses_address_gap_and_profile_minimum() {
+        for (profile, minimum) in [(PLAYER_PROFILE, 4), (HARDWARE_PLAYER_PROFILE, PAGE)] {
+            let high = 0x0307_f000;
+            assert_eq!(
+                low_rx_free_bytes(high - minimum, high, profile),
+                Ok(minimum)
+            );
+            assert!(low_rx_free_bytes(high - minimum + 1, high, profile).is_err());
+            assert!(low_rx_free_bytes(high + 4, high, profile).is_err());
         }
     }
 }

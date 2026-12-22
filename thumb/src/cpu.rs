@@ -135,6 +135,11 @@ impl Cpu {
         self.primask & 1 != 0
     }
 
+    /// Read both architectural stack banks, including the inactive bank.
+    pub fn stack_pointers(&self) -> (u32, u32) {
+        (self.registers[SP], self.psp)
+    }
+
     pub fn uses_psp(&self) -> bool {
         self.exception == 0 && self.control & 2 != 0
     }
@@ -704,7 +709,7 @@ mod tests {
         assert_eq!(cpu.registers[LR], 0xffff_fffd);
         assert_eq!(cpu.registers[SP], 0x0300_9000);
         let frame = (saved_psp & !7) - 32;
-        assert_eq!(cpu.psp, frame);
+        assert_eq!(cpu.stack_pointers(), (0x0300_9000, frame));
         assert_eq!(frame_word(&bus, frame, 0), 0x1111_1111);
         assert_eq!(frame_word(&bus, frame, 1), 0x2222_2222);
         assert_eq!(frame_word(&bus, frame, 2), 0x3333_3333);
@@ -720,7 +725,7 @@ mod tests {
 
         // Handler runs on MSP with the frame left on PSP.
         cpu.step(&mut bus).unwrap();
-        assert_eq!(cpu.registers[SP], 0x0300_8ff8);
+        assert_eq!(cpu.stack_pointers(), (0x0300_8ff8, frame));
         assert_eq!(cpu.exception, 22);
         cpu.step(&mut bus).unwrap();
         assert_eq!(cpu.registers[0], 0x55);
