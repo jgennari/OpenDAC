@@ -802,7 +802,9 @@ fn full_catalog_services_audio_through_group_navigation() {
             // Equal titles must retain all tracks, with service inside the
             // comparison loop as well as between rows.
             assert!(player.entry(31).is_some());
-            assert!(calls >= 32 * 31 / 2);
+            // Equal keys always take the upper half of the binary search.
+            let comparisons: u32 = (1u32..=32).map(u32::ilog2).sum();
+            assert_eq!(calls, 32 + comparisons);
         }
     }
 }
