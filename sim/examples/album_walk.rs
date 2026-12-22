@@ -44,12 +44,13 @@ fn main() {
     let args: Vec<_> = std::env::args().collect();
     assert!(
         matches!(args.len(), 3 | 4),
-        "album_walk IMAGE OUTPUT_DIR [--v050]"
+        "album_walk IMAGE OUTPUT_DIR [--v050|--timing]"
     );
     let dir = Path::new(&args[2]);
     std::fs::create_dir_all(dir).unwrap();
     let mut nano = Nano::load(&std::fs::read(&args[1]).unwrap()).unwrap();
-    let track = wave_frames(48000 * 6);
+    let timing = args.get(3).is_some_and(|s| s == "--timing");
+    let track = wave_frames(48000 * if timing { 16 } else { 6 });
     nano.mount(
         [
             "01 Arrival",
@@ -102,6 +103,41 @@ fn main() {
     nano.run(43_000_000).unwrap();
     nano.drain();
     capture(&nano, dir, "playing");
+    if timing {
+        // Sample the changed region every ~4 ms, excluding the moving progress strip in the list header.
+        for (name, event, range) in [
+            ("volume", Rotate(-1), 128..256),
+            ("browse", Select, 128..512),
+            ("move", Next, 128..512),
+        ] {
+            let initial = nano.frame()[range.clone()].to_vec();
+            let start = nano.cycles();
+            nano.input(event);
+            let mut samples = vec![];
+            for _ in 0..220 {
+                nano.run(100_000).unwrap();
+                samples.push((
+                    (nano.cycles() - start) / 48000,
+                    nano.frame()[range.clone()].to_vec(),
+                ));
+                nano.drain();
+            }
+            let final_image = &samples.last().unwrap().1;
+            assert_ne!(initial, *final_image);
+            println!(
+                "{} settled at {} ms",
+                name,
+                samples
+                    .iter()
+                    .find(|(_, frame)| frame == final_image)
+                    .unwrap()
+                    .0
+            );
+            capture(&nano, dir, name);
+            nano.run(16_000_000).unwrap();
+        }
+        return;
+    }
     action(&mut nano, Play, "paused");
     action(&mut nano, Select, "browse");
     action(&mut nano, Next, "separate");

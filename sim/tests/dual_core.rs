@@ -407,7 +407,7 @@ fn linked_irq_high_rate_flac_96k_and_88k2_match_reference() {
 
 #[test]
 #[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
-fn linked_play_wakes_and_pauses_while_browsing() {
+fn linked_idle_return_then_sleep_and_wake_pause() {
     let mut nano = Nano::load(&player_elf()).unwrap();
     run_instructions(&mut nano, 8_000_000);
     for event in [
@@ -447,6 +447,12 @@ fn linked_play_wakes_and_pauses_while_browsing() {
     );
 
     let start = nano.cycles();
+    while nano.cycles() - start < 48_000_000 * 6 {
+        run_instructions(&mut nano, 1_000_000);
+    }
+    let playing = *nano.frame();
+    assert_ne!(playing[..128], browser[..128]);
+    assert!(playing[128 + 119..128 + 125].iter().any(|&v| v != 0));
     while nano.cycles() - start < 48_000_000 * 16 {
         run_instructions(&mut nano, 1_000_000);
     }
@@ -458,6 +464,13 @@ fn linked_play_wakes_and_pauses_while_browsing() {
     );
 
     nano.input(Event::Play);
+    for _ in 0..20 {
+        run_instructions(&mut nano, 1_000_000);
+    }
+    let paused = nano.frame();
+    assert_eq!(paused[..128], playing[..128], "wake lost Now Playing title");
+    assert_ne!(paused[247..253], playing[247..253], "pause icon missing");
+    nano.input(Event::Select);
     for _ in 0..20 {
         run_instructions(&mut nano, 1_000_000);
     }
