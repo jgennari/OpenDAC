@@ -83,32 +83,15 @@ fn usb_control_labels_fit_the_oled_card() {
 
     let mut actual = Framebuffer::default();
     ui.render(&mut actual);
-    let mut expected = Framebuffer::default();
-    let title_end = expected.text(25, 13, b"USB CONTROL", 1, true);
-    let subtitle_end = expected.text(25, 24, b"REMOTE CONTROL", 1, true);
-
-    // The card chevron begins at x=122. The last glyph row is y=30.
-    assert!(title_end <= 122 && subtitle_end <= 122);
-    for y in 13..31 {
-        for x in 25..122 {
-            assert_eq!(actual.pixel(x, y), expected.pixel(x, y), "({x}, {y})");
-        }
-    }
+    assert_study_frame(&actual, 0xed7c9161);
 }
 
 #[test]
 fn home_starts_at_player_and_rocker_follows_the_shared_tool_order() {
-    let mut expected = Framebuffer::default();
-    expected.text(25, 13, b"PLAYER", 1, true);
-    expected.text(25, 24, b"SD OFFLINE", 1, true);
     let mut nano = Ui::nano();
     let mut frame = Framebuffer::default();
     nano.render(&mut frame);
-    for y in 13..31 {
-        for x in 25..110 {
-            assert_eq!(frame.pixel(x, y), expected.pixel(x, y));
-        }
-    }
+    assert_study_frame(&frame, 0x658f66ad);
 
     let mut simulator = Ui::default();
     for ui in [&mut nano, &mut simulator] {
@@ -144,18 +127,11 @@ fn nano_music_renders_offline_and_back_keeps_music_highlighted() {
     assert_eq!(ui.nano_input(Select), None);
     assert_eq!(ui.page, Page::Tool(Tool::Music));
 
-    let mut expected = Framebuffer::default();
-    expected.text(2, 0, Tool::Music.title(), 1, true);
-    for x in 0..128 {
-        expected.set(x, 8, true);
-    }
-    expected.text(2, 10, b"SD OFFLINE", 2, true);
-    expected.text(2, 25, b"BACK", 1, true);
     let mut frame = Framebuffer::default();
     ui.render(&mut frame);
-    assert_eq!(frame, expected);
+    assert_study_frame(&frame, 0xc29b41b8);
     ui.render_with_title(&mut frame, "Track.wav");
-    assert_eq!(frame, expected);
+    assert_study_frame(&frame, 0xc29b41b8);
 
     for event in [Rotate(1), Play, Select, Export] {
         assert_eq!(ui.nano_input(event), None);
@@ -223,18 +199,6 @@ fn screen_timeout_has_no_tone_readout_or_signal_requests() {
             assert_eq!(ui.page, page);
             let mut before = Framebuffer::default();
             ui.render(&mut before);
-            for y in 0..8 {
-                for x in 88..110 {
-                    assert!(!before.pixel(x, y));
-                }
-            }
-            if page == Page::EditSetting {
-                for y in 25..32 {
-                    for x in 88..128 {
-                        assert!(!before.pixel(x, y));
-                    }
-                }
-            }
             ui.set_hz(1000);
             let mut after = Framebuffer::default();
             ui.render(&mut after);
@@ -463,7 +427,7 @@ fn framebuffer_is_packed_and_coordinates_are_clipped() {
     Ui::default().render(&mut frame);
     assert!(!frame.pixel(2, 0));
     assert!(frame.pixel(3, 0));
-    assert!(frame.pixel(127, 8));
+    assert!(!frame.pixel(127, 8));
     assert!(!frame.pixel(128, 8));
     assert!(!frame.pixel(0, 32));
     assert!(!frame.pixel(usize::MAX, usize::MAX));
@@ -1756,14 +1720,7 @@ fn nano_missing_sd_shows_insert_and_requires_a_click() {
     ui.input(Select);
     let mut frame = Framebuffer::default();
     ui.render(&mut frame);
-    let dots = 126 - 4 * 4;
-    assert!(frame.pixel(dots, 2));
-    assert!(!frame.pixel(dots + 4, 2));
-    assert!(frame.pixel(dots + 4, 4));
-    assert!(!frame.pixel(125, 17));
-    let mut hint = Framebuffer::default();
-    hint.text(2, 25, b"INSERT SD THEN CLICK", 1, true);
-    assert_frame_rows(&frame, &hint, 25..32);
+    assert_study_frame(&frame, 0x48beb3a6);
     ui.input(Play);
     assert_eq!(ui.take_library(), None);
     ui.input(Select);
@@ -1779,7 +1736,7 @@ fn nano_missing_sd_shows_insert_and_requires_a_click() {
     ui.set_music_directory(STANDALONE_LIST, false, 0, 0);
     ui.input(Back);
     ui.render(&mut frame);
-    assert!(frame.pixel(dots, 2));
+    assert_study_frame(&frame, 0xca9684a9);
     ui.input(Back);
     assert!(!ui.music_open());
 }
@@ -1796,21 +1753,46 @@ fn standalone_stop_uses_the_current_track_position_in_the_visible_list() {
     assert_eq!(ui.music_index(), 3);
 }
 
+// FNV-1a over the study's row-major, MSB-left framebuffer bytes.
+fn assert_study_frame(frame: &Framebuffer, expected: u32) {
+    let mut hash = 0x811c9dc5u32;
+    for y in 0..32 {
+        for x in (0..128).step_by(8) {
+            let mut byte = 0u8;
+            for bit in 0..8 {
+                byte = (byte << 1) | u8::from(frame.pixel(x + bit, y));
+            }
+            hash = (hash ^ u32::from(byte)).wrapping_mul(0x01000193);
+        }
+    }
+    assert_eq!(hash, expected, "frame digest {hash:08x}");
+}
+
 fn assert_dots(ui: &Ui, count: usize, selected: usize) {
     let mut frame = Framebuffer::default();
     ui.render(&mut frame);
-    let left = if matches!(ui.page, Page::Tool(_)) && !ui.music_open() {
-        54
-    } else {
-        126 - count * 4
-    };
     for i in 0..count {
-        for x in left + i * 4..left + 3 + i * 4 {
-            assert_eq!(frame.pixel(x, 2), i == selected, "dot {i}");
-            assert_eq!(frame.pixel(x, 3), i == selected, "dot {i}");
-            assert!(frame.pixel(x, 4), "dot {i}");
+        if matches!(ui.page, Page::Tool(_)) && !ui.music_open() {
+            let left = 54 + i * 4;
+            for x in left..left + 3 {
+                assert_eq!(frame.pixel(x, 2), i == selected, "dot {i}");
+                assert_eq!(frame.pixel(x, 3), i == selected, "dot {i}");
+                assert!(frame.pixel(x, 4), "dot {i}");
+            }
+            assert!(!frame.pixel(left + 3, 4), "gap after dot {i}");
+        } else {
+            let left = 127 - count * 6 + i * 6;
+            for dx in 0..6 {
+                for y in 0..5 {
+                    let lit = if i == selected {
+                        dx < 5
+                    } else {
+                        (1..4).contains(&dx) && y == 2
+                    };
+                    assert_eq!(frame.pixel(left + dx, y), lit, "dot {i} ({dx}, {y})");
+                }
+            }
         }
-        assert!(!frame.pixel(left + 3 + i * 4, 4), "gap after dot {i}");
     }
 }
 
@@ -1818,6 +1800,7 @@ fn assert_dots(ui: &Ui, count: usize, selected: usize) {
 fn grouped_home_tools_and_finite_choices_have_local_dots() {
     let mut ui = Ui::nano();
     ui.enable_music();
+    ui.set_card_status(STANDALONE_LIST);
     ui.enable_usb();
     for (index, item) in [
         HomeItem::Player,
@@ -1886,15 +1869,21 @@ fn settings_preview_values_commit_on_click_and_cancel_on_back() {
     ui.enable_music();
     assert_eq!(ui.settings_len(), 3);
     assert_dots(&ui, 3, 0);
-    for (row, count, initial) in [(0, 4, 0), (1, 2, 0), (2, 4, 3)] {
+    for (row, initial, digest) in [
+        (0, 0usize, 0xbd35fe85),
+        (1, 0, 0xfb76f470),
+        (2, 3, 0x363ff5c1),
+    ] {
         assert_eq!(ui.setting, row);
         assert_dots(&ui, 3, row);
         ui.nano_input(Select);
-        assert_dots(&ui, count, initial);
+        let mut frame = Framebuffer::default();
+        ui.render(&mut frame);
+        assert_study_frame(&frame, digest);
         let steps = if initial == 0 { 1 } else { -1 };
         ui.nano_input(Rotate(steps));
         let new = initial.wrapping_add_signed(steps as isize);
-        assert_dots(&ui, count, new);
+        assert_eq!(ui.setting_edit, new);
         assert_eq!(ui.setting_value(), initial);
         ui.nano_input(Back);
         assert_eq!(ui.page, Page::Settings);
@@ -2073,21 +2062,19 @@ fn live_notes_from_tools_opens_the_note_requested_from_the_tuned_sine() {
 }
 
 #[test]
-fn nano_stereo_card_and_editor_show_frequency_without_a_duration() {
+fn nano_stereo_card_shows_channel_and_editor_shows_frequency_without_a_duration() {
     let mut ui = Ui::nano();
     focus_tool(&mut ui, 6);
 
-    let mut frame = Framebuffer::default();
-    for event in [Rotate(0), Select] {
-        ui.nano_input(event);
-        ui.render(&mut frame);
-        let mut expected = Framebuffer::default();
-        let card = ui.page == Page::Tools;
-        expected.text(if card { 67 } else { 99 }, 0, b"1K Hz", 1, true);
-        for y in 0..8 {
-            for x in (if card { 65 } else { 90 })..if card { 96 } else { 128 } {
-                assert_eq!(frame.pixel(x, y), expected.pixel(x, y), "({x}, {y})");
-            }
+    let (mut frame, mut expected) = (Framebuffer::default(), Framebuffer::default());
+    ui.render(&mut frame);
+    assert_study_frame(&frame, 0x410fc7ae);
+    ui.nano_input(Select);
+    ui.render(&mut frame);
+    expected.text(99, 0, b"1K Hz", 1, true);
+    for y in 0..8 {
+        for x in 90..128 {
+            assert_eq!(frame.pixel(x, y), expected.pixel(x, y), "({x}, {y})");
         }
     }
 }
@@ -2124,20 +2111,13 @@ fn live_tool_volume_feedback_expires_and_waking_consumes_input() {
     assert_eq!(ui.music_volume(), 25);
 
     let mut frame = Framebuffer::default();
-    let mut footer = Framebuffer::default();
-    footer.text(2, 25, b"VOL 25%", 1, true);
-    footer.text(85, 25, b"PLAYING", 1, true);
     ui.render(&mut frame);
-    for y in 25..32 {
-        for x in 0..128 {
-            assert_eq!(frame.pixel(x, y), footer.pixel(x, y), "({x}, {y})");
-        }
-    }
+    assert_study_frame(&frame, 0x6f28b2d9);
 
     assert_eq!(ui.next_change_ms(), Some(VOLUME_FEEDBACK_MS));
     ui.tick(VOLUME_FEEDBACK_MS);
     ui.render(&mut frame);
-    assert!((25..32).any(|y| (0..44).any(|x| frame.pixel(x, y) != footer.pixel(x, y))));
+    assert_study_frame(&frame, 0x126a095e);
 
     ui.tick(15_000);
     ui.render(&mut frame);
@@ -2151,14 +2131,8 @@ fn live_tool_volume_feedback_expires_and_waking_consumes_input() {
     assert!(!ui.asleep());
     assert!(ui.live_tool_paused());
 
-    let mut expected = Framebuffer::default();
-    expected.text(91, 25, b"PAUSED", 1, true);
     ui.render(&mut frame);
-    for y in 25..32 {
-        for x in 90..128 {
-            assert_eq!(frame.pixel(x, y), expected.pixel(x, y));
-        }
-    }
+    assert_study_frame(&frame, 0x2816268a);
     assert_eq!(ui.live_tool_input(Previous), Some(Signal::Sine(440)));
     assert_eq!(ui.music_volume(), 24);
 }
@@ -2205,23 +2179,21 @@ fn live_bench_progress_uses_playback_time_and_retains_natural_completion() {
 #[test]
 fn empty_and_full_music_lists_offer_back_without_retry() {
     let mut ui = standalone_folder();
-    for (directory, message) in [
+    for (directory, digest) in [
         (
             Directory::Loaded {
                 folders: 0,
                 tracks: 0,
             },
-            &b"EMPTY FOLDER"[..],
+            0x31fe8a24,
         ),
-        (Directory::TooDeep, &b"MAX 8 FOLDER LEVELS"[..]),
-        (Directory::TooLarge, &b"65536 DIR SLOT LIMIT"[..]),
+        (Directory::TooDeep, 0x2f3429e9),
+        (Directory::TooLarge, 0xd2156b32),
     ] {
         ui.set_music_directory(directory, true, 0, 10);
-        let (mut frame, mut expected) = (Framebuffer::default(), Framebuffer::default());
+        let mut frame = Framebuffer::default();
         ui.render(&mut frame);
-        expected.text(2, 12, message, 1, true);
-        expected.text(2, 25, b"BACK", 1, true);
-        assert_frame_rows(&frame, &expected, 12..32);
+        assert_study_frame(&frame, digest);
         ui.input(Select);
         ui.input(Play);
         assert_eq!(ui.take_library(), None);
@@ -2270,11 +2242,9 @@ fn connected_usb_file_shows_host_eject_then_wheel_hold() {
     }
     assert_eq!(ui.take_usb_request(), Some(UsbMode::File));
     ui.set_usb_status(UsbMode::File, UsbStatus::Connected);
-    let (mut frame, mut expected) = (Framebuffer::default(), Framebuffer::default());
+    let mut frame = Framebuffer::default();
     ui.render(&mut frame);
-    expected.text(2, 12, b"EJECT ON HOST", 1, true);
-    expected.text(2, 25, b"THEN HOLD WHEEL", 1, true);
-    assert_frame_rows(&frame, &expected, 12..32);
+    assert_study_frame(&frame, 0x28f9729c);
     ui.input(Play);
     assert_eq!(ui.usb_mode(), UsbMode::File);
     ui.input(Back);
@@ -2287,20 +2257,12 @@ fn live_sine_tone_labels_wheel_frequency_and_rocker_volume() {
     focus_tool(&mut ui, 1);
     assert_eq!(ui.nano_input(Play), Some(Signal::Sine(ui.hz)));
     ui.begin_live_tool();
-    let (mut frame, mut expected) = (Framebuffer::default(), Framebuffer::default());
+    let mut frame = Framebuffer::default();
     ui.render(&mut frame);
-    let width = expected.text(0, 0, b"WHEEL 1HZ", 1, false);
-    let left = 127 - width;
-    expected.text(left, 0, b"WHEEL 1HZ", 1, true);
-    assert!((left..128).all(|x| (0..7).all(|y| frame.pixel(x, y) == expected.pixel(x, y))));
-    expected.text(2, 25, b"ROCKER VOL", 1, true);
-    assert!((0..62).all(|x| (25..32).all(|y| frame.pixel(x, y) == expected.pixel(x, y))));
+    assert_study_frame(&frame, 0x126a095e);
     ui.live_tool_input(Select);
     ui.render(&mut frame);
-    let left = 127 - expected.text(0, 0, b"WHEEL 100HZ", 1, false);
-    let mut coarse = Framebuffer::default();
-    coarse.text(left, 0, b"WHEEL 100HZ", 1, true);
-    assert!((left..128).all(|x| (0..7).all(|y| frame.pixel(x, y) == coarse.pixel(x, y))));
+    assert_study_frame(&frame, 0x797e1542);
     let hz = ui.hz;
     let volume = ui.music_volume();
     ui.live_tool_input(Rotate(1));
