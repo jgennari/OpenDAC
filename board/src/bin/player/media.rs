@@ -67,7 +67,8 @@ fn render_music(
         if ui.music_now_playing() {
             let mut rows = [""; 4];
             if let Some(i) = ui.music_playing_index() {
-                rows[ui.music_index() & 3] = queue.title(player, i);
+                rows[0] = queue.title(player, i);
+                rows[1] = queue.secondary(player, i);
             }
             rows
         } else {

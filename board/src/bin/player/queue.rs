@@ -1,5 +1,5 @@
 //! Playback order survives changes to the visible folder or catalog view.
-use opendac_board::library::{Folders, PAGE_ENTRIES};
+use opendac_board::library::{Folders, Name, PAGE_ENTRIES};
 
 #[derive(Clone, Copy)]
 struct FolderTrack {
@@ -12,6 +12,7 @@ struct FolderTrack {
 pub(super) struct Queue {
     // All-zero is a valid empty queue. Slot zero is reserved by the catalog.
     catalog: bool,
+    folder: Name,
     slots: [u8; 32],
     page: [FolderTrack; PAGE_ENTRIES],
 }
@@ -26,6 +27,7 @@ impl Queue {
                 *slot = player.index.selection(i).unwrap_or(0);
             }
         } else {
+            self.folder = player.folder_name();
             for i in player.page.folders..player.page.len {
                 let entry = player.page.entries[i].unwrap();
                 let row = &mut self.page[i];
@@ -45,6 +47,14 @@ impl Queue {
         } else {
             let row = &self.page[i];
             core::str::from_utf8(&row.title[..usize::from(row.len)]).unwrap_or("")
+        }
+    }
+
+    pub fn secondary<'a>(&'a self, player: &'a Folders, i: usize) -> &'a str {
+        if self.catalog {
+            player.index.secondary_for_slot(self.slots[i])
+        } else {
+            self.folder.text()
         }
     }
 

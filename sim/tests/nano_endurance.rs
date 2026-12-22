@@ -103,11 +103,21 @@ fn settle(nano: &mut Nano, event: Event, phase: &str) {
 fn matches_screen(
     nano: &Nano,
     expected: &Framebuffer,
-    mut rows: impl Iterator<Item = usize>,
+    rows: impl Iterator<Item = usize>,
     width: usize,
 ) -> bool {
+    matches_region(nano, expected, rows, 0..width)
+}
+
+fn matches_region(
+    nano: &Nano,
+    expected: &Framebuffer,
+    mut rows: impl Iterator<Item = usize>,
+    columns: std::ops::Range<usize>,
+) -> bool {
     rows.all(|y| {
-        (0..width)
+        columns
+            .clone()
             .all(|x| (nano.frame()[128 * (y / 8) + x] >> (y % 8) & 1 != 0) == expected.pixel(x, y))
     })
 }
@@ -154,7 +164,8 @@ fn screens() -> Screens {
         ui.set_music_directory(directory, true, i, 2);
         ui.input(Event::Play);
         ui.set_music_format(FORMATS[i]);
-        let frame = render(&ui, TRACKS[i]);
+        let mut frame = Framebuffer::default();
+        ui.render_music_rows_serviced(&mut frame, [TRACKS[i], "ALBUM", "", ""], || {});
         ui.input(Event::Back);
         frame
     });
@@ -172,7 +183,7 @@ fn screens() -> Screens {
 }
 
 fn label(nano: &Nano, expected: &Framebuffer) -> bool {
-    matches_screen(nano, expected, 0..15, 89)
+    matches_screen(nano, expected, 0..16, 89)
 }
 
 fn show_frame(nano: &Nano) {
@@ -291,7 +302,7 @@ fn play_album(nano: &mut Nano, refs: &Screens, phase: &str) {
     for at in 1..=ALBUM_STEPS {
         let pcm = step(nano, phase);
         assert!(
-            !matches_screen(nano, &refs.failed, 8..15, 89),
+            !matches_screen(nano, &refs.failed, 9..16, 89),
             "{phase}: OLED reported AUDIO ERROR"
         );
         // PCM can become audible before the format row reaches the OLED.
@@ -307,7 +318,7 @@ fn play_album(nano: &mut Nano, refs: &Screens, phase: &str) {
             );
             seen = i + 1;
             first_screen[i].get_or_insert(at);
-            if matches_screen(nano, &refs.playing[i], 8..15, 89) {
+            if matches_region(nano, &refs.playing[i], 25..32, 43..85) {
                 first_format[i].get_or_insert(at);
             }
             frames[i] += pcm.len() / 2;
@@ -626,7 +637,7 @@ fn cross_folder_browse_during_playback_and_stop_restores_origin() {
     ui.input(Event::Play);
     ui.set_music_format(MusicFormat::WavPcm16Stereo48k);
     let mut now = Framebuffer::default();
-    ui.render_music_serviced(&mut now, "TEST.wav", || {});
+    ui.render_music_rows_serviced(&mut now, ["TEST.wav", "ALBUM01", "", ""], || {});
     let mut now_shown = false;
     for _ in 0..80 {
         if label(&nano, &now) {

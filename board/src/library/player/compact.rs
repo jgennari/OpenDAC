@@ -72,6 +72,7 @@ struct Record {
     title: u16,
     artist: u16,
     album: u16,
+    performer: u16,
     conflicts: u8,
     number: u32,
 }
@@ -82,6 +83,7 @@ impl Record {
         title: 0,
         artist: 0,
         album: 0,
+        performer: u16::MAX,
         conflicts: 0,
         number: 0,
     };
@@ -101,6 +103,7 @@ pub struct Compact {
     pinned: u8,
     files: [FileKey; PINNED],
     titles: [[u8; 16]; PINNED],
+    secondary: [[u8; 16]; PINNED],
     entries: [Record; SLOTS],
     names: [HintNames; PINNED],
     text: [u8; TEXT_BYTES],
@@ -118,6 +121,7 @@ impl Compact {
         pinned: 0,
         files: [FileKey::EMPTY; PINNED],
         titles: [[0; 16]; PINNED],
+        secondary: [[0; 16]; PINNED],
         entries: [Record::EMPTY; SLOTS],
         names: [HintNames::EMPTY; PINNED],
         text: [0; TEXT_BYTES],
@@ -221,7 +225,15 @@ impl Compact {
         let disc = tags.disc.unwrap_or(1).max(1);
         let track = tags.track.unwrap_or(0).wrapping_sub(1);
         let mut conflicts = 0;
+        let mut performer = u16::MAX;
         if super::folders::PAGED {
+            let name = fallback(tags.artist, tags.album_artist);
+            if !name.is_empty() {
+                performer = artist;
+                if !tags.album_artist.is_empty() && name != tags.album_artist {
+                    performer = self.intern(name, service).unwrap_or(artist);
+                }
+            }
             for other in 0..slot {
                 service();
                 let previous = self.entries[other].title;
@@ -242,6 +254,7 @@ impl Compact {
             title,
             artist,
             album,
+            performer,
             conflicts,
             number: (u32::from(disc) << 16) | u32::from(track),
         };
@@ -270,6 +283,11 @@ impl Compact {
                 saved[0] = n as u8;
                 saved[1..1 + n].copy_from_slice(&title.as_bytes()[..n]);
                 self.titles[i] = saved;
+                let secondary = self.secondary_for_slot(i as u8 + 1);
+                let n = secondary.floor_char_boundary(15);
+                saved[0] = n as u8;
+                saved[1..1 + n].copy_from_slice(&secondary.as_bytes()[..n]);
+                self.secondary[i] = saved;
             }
             self.pinned = self.len;
         }
@@ -293,6 +311,29 @@ impl Compact {
             return "";
         }
         core::str::from_utf8(self.label(self.record(slot).title)).unwrap_or("")
+    }
+
+    pub fn secondary_for_slot(&self, slot: u8) -> &str {
+        if self.pinned != 0 {
+            return if slot != 0 && slot <= self.pinned {
+                let label = &self.secondary[usize::from(slot - 1)];
+                core::str::from_utf8(&label[1..][..usize::from(label[0])]).unwrap_or("")
+            } else {
+                ""
+            };
+        }
+        if slot == 0 || slot > self.len || !super::folders::PAGED {
+            return "";
+        }
+        let record = self.record(slot);
+        let bytes = if record.performer != u16::MAX {
+            self.label(record.performer)
+        } else {
+            &self.names[usize::from(slot - 1)].folder
+        };
+        core::str::from_utf8(bytes)
+            .unwrap_or("")
+            .trim_end_matches('\0')
     }
 
     pub fn selection(&self, index: usize) -> Option<u8> {
@@ -563,7 +604,7 @@ fn fallback<'a>(value: &'a str, missing: &'a str) -> &'a str {
     if value.is_empty() { missing } else { value }
 }
 
-const _: () = assert!(core::mem::size_of::<Compact>() <= 1712 + 768 + 768);
+const _: () = assert!(core::mem::size_of::<Compact>() <= 1712 + 768 + 768 + 640);
 
 #[cfg(test)]
 mod tests {
@@ -628,6 +669,50 @@ mod tests {
         assert_eq!(index.position(selected), Some(31));
         let entry = index.entry(31).unwrap();
         assert_eq!((entry.first_cluster(), entry.size), (9, 100));
+    }
+
+    #[test]
+    fn listening_labels_follow_pinned_queue_slots_after_eviction() {
+        let mut index = Compact::EMPTY;
+        let names = HintNames {
+            folder: *b"MY ALBUM",
+            ..HintNames::EMPTY
+        };
+        for (title, artist) in [("First", "Featured Soloist é"), ("Second", "")] {
+            assert!(index.insert_serviced(
+                FileKey::EMPTY,
+                Tags {
+                    title,
+                    artist,
+                    album_artist: if artist.is_empty() {
+                        ""
+                    } else {
+                        "Various Artists"
+                    },
+                    ..Tags::default()
+                },
+                title,
+                names,
+                &mut || {},
+            ));
+        }
+        assert_eq!(index.secondary_for_slot(1), "Featured Soloist é");
+        assert_eq!(index.secondary_for_slot(2), "MY ALBUM");
+
+        index.pin(&mut || {});
+        index.next_page();
+        assert!(index.insert(
+            FileKey::EMPTY,
+            Tags {
+                artist: "Different artist",
+                ..Tags::default()
+            },
+            "Different track",
+        ));
+        assert_eq!(index.secondary_for_slot(1), "Featured Solois");
+        assert_eq!(index.secondary_for_slot(2), "MY ALBUM");
+        index.unpin();
+        assert_eq!(index.secondary_for_slot(1), "Different artist");
     }
 
     #[test]

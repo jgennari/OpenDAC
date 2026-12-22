@@ -456,12 +456,20 @@ impl Ui {
             return visible
                 && previous.is_none_or(|(old_elapsed, old_duration)| {
                     old_duration != duration_ms
-                        || old_elapsed / 400 != elapsed / 400
                         || old_elapsed / 1000 != elapsed / 1000
+                        || progress_pixels(old_elapsed, old_duration, 124)
+                            != progress_pixels(elapsed, duration_ms, 124)
                 });
         }
         false
     }
+}
+
+pub(super) fn progress_pixels(elapsed: u32, duration: u32, width: usize) -> usize {
+    if duration == 0 {
+        return 0;
+    }
+    (u64::from(elapsed) * width as u64 / u64::from(duration)) as usize
 }
 
 impl Browser {

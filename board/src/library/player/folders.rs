@@ -11,6 +11,7 @@ pub(super) const PAGED: bool = cfg!(any(feature = "player", not(target_os = "non
 #[derive(Clone, Copy)]
 pub struct FolderPlaceSnapshot {
     cluster: u32,
+    name: Option<fat::ShortName>,
     page: u16,
     row: u8,
 }
@@ -19,6 +20,7 @@ impl From<FolderPlace> for FolderPlaceSnapshot {
     fn from(place: FolderPlace) -> Self {
         Self {
             cluster: place.dir.map_or(0, |d| d.0),
+            name: place.dir.map(|d| d.1),
             page: place.page,
             row: place.selected as u8,
         }
@@ -28,8 +30,7 @@ impl From<FolderPlace> for FolderPlaceSnapshot {
 impl From<FolderPlaceSnapshot> for FolderPlace {
     fn from(place: FolderPlaceSnapshot) -> Self {
         Self {
-            dir: (place.cluster != 0)
-                .then(|| (place.cluster, Entry::from_directory(place.cluster).name)),
+            dir: place.name.map(|name| (place.cluster, name)),
             page: place.page,
             selected: usize::from(place.row),
             ..Self::ROOT
@@ -57,6 +58,7 @@ impl Folders {
     pub const EMPTY: Self = Self {
         origin: [FolderPlaceSnapshot {
             cluster: 0,
+            name: None,
             page: 0,
             row: 0,
         }; MAX_DEPTH + 1],
@@ -87,6 +89,14 @@ impl Folders {
     }
     pub fn folder_title(&self, index: usize) -> &str {
         self.page.title(index)
+    }
+
+    pub fn folder_name(&self) -> Name {
+        self.page
+            .path
+            .place
+            .dir
+            .map_or(Name::EMPTY, |(_, name)| Name::new(name))
     }
 
     pub fn snapshot_origin(&mut self) {

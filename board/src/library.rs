@@ -36,7 +36,7 @@ impl Name {
         Self(bytes)
     }
 
-    fn text(&self) -> &str {
+    pub fn text(&self) -> &str {
         core::str::from_utf8(&self.0)
             .unwrap()
             .trim_end_matches('\0')

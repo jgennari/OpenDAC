@@ -741,11 +741,15 @@ impl Ui {
         service: impl FnMut(),
     ) {
         let mut rows = [""; 4];
-        rows[self.music_index() % 4] = name;
+        rows[if self.music_now_playing() {
+            0
+        } else {
+            self.music_index() % 4
+        }] = name;
         self.render_music_rows_serviced(frame, rows, service);
     }
 
-    /// Draw one aligned page of names, or the selected name on Now Playing.
+    /// Draw one aligned page of names, or the title and secondary label in the first two slots on Now Playing.
     pub fn render_music_rows_serviced(
         &self,
         frame: &mut Framebuffer,
@@ -823,57 +827,7 @@ fn standalone_music(
 ) {
     let music = &ui.music;
     if browser.now_playing {
-        use super::MusicFormat;
-        music_marquee(
-            frame,
-            0,
-            0,
-            list_label(rows[music.index % 4], false),
-            ui.music_scroll_step() as usize,
-            service,
-        );
-        let detail: &[u8] = match music.now {
-            Some(Transport::Playing | Transport::Paused) => match browser.format {
-                Some(MusicFormat::Flac16) => b"FLAC 16 BIT",
-                Some(MusicFormat::Flac24) => b"FLAC 24 BIT",
-                Some(MusicFormat::Mp3) => b"MP3",
-                Some(MusicFormat::WavPcm16Stereo48k) => b"WAV 1536 KBPS",
-                None => b"READY",
-            },
-            Some(Transport::Failed) => b"AUDIO ERROR",
-            _ => b"READY",
-        };
-        music_text(frame, MARGIN, 8, detail, service);
-        let (elapsed, duration) = browser.progress.unwrap_or_default();
-        let indicator = match music.now {
-            Some(Transport::Playing) => Some((elapsed / 400 % 3) as usize),
-            Some(Transport::Paused) => Some(3),
-            _ => None,
-        };
-        if let Some(indicator) = indicator {
-            frame.icon(117, 9, 8, &TRANSPORT_ICONS[indicator]);
-        }
-        if ui.volume_ms != 0 {
-            let mut buf = [0; 4];
-            let volume = volume_label(ui, &mut buf);
-            music_text(frame, 113 - 6 * volume.len(), 8, volume, service);
-        }
-
-        let width = RIGHT - MARGIN;
-        let filled = if duration == 0 {
-            0
-        } else {
-            (u64::from(elapsed) * width as u64 / u64::from(duration)) as usize
-        };
-        frame.fill(MARGIN, 21, width, 1, true);
-        service();
-        for y in [20, 22] {
-            frame.fill(MARGIN, y, filled, 1, true);
-            service();
-        }
-
-        music_clock(frame, browser.progress.map(|p| p.0), false, service);
-        music_clock(frame, (duration != 0).then_some(duration), true, service);
+        now_playing(frame, ui, browser, rows[0], rows[1], service);
         return;
     }
     if browser.list_open() && music.directory.len() != 0 {
@@ -923,13 +877,81 @@ fn standalone_music(
     }
 }
 
-// Three phases of the playback bars, followed by the pause mark.
-const TRANSPORT_ICONS: [[u16; 6]; 4] = [
-    [0x03, 0x03, 0x1b, 0x1b, 0xdb, 0xdb],
-    [0x18, 0x18, 0xd8, 0xd8, 0xdb, 0xdb],
-    [0xc0, 0xc0, 0xc3, 0xc3, 0xdb, 0xdb],
-    [0x66; 6],
-];
+fn now_playing(
+    frame: &mut Framebuffer,
+    ui: &Ui,
+    browser: &super::music::Browser,
+    title: &str,
+    secondary: &str,
+    service: &mut dyn FnMut(),
+) {
+    const PLAY: [u16; 7] = [0x20, 0x30, 0x3c, 0x3f, 0x3c, 0x30, 0x20];
+    const PAUSE: [u16; 7] = [0x33; 7];
+    music_marquee(
+        frame,
+        0,
+        0,
+        list_label(title, false),
+        ui.music_scroll_step() as usize,
+        service,
+    );
+
+    if let Some(icon) = match ui.music.now {
+        Some(Transport::Playing) => Some(&PLAY),
+        Some(Transport::Paused) => Some(&PAUSE),
+        _ => None,
+    } {
+        frame.icon(119, 9, 6, icon);
+    }
+    if ui.music.now == Some(Transport::Failed) {
+        music_text(frame, MARGIN, 9, b"AUDIO ERROR", service);
+    } else if ui.volume_ms != 0 {
+        listening_volume(frame, ui, service);
+    } else {
+        let mut x = MARGIN;
+        for (i, byte) in music_characters(visible_music_label(secondary)).enumerate() {
+            if x + advance(byte, 1) > 117 {
+                break;
+            }
+            x = frame.text(x, 9, &[byte], 1, true);
+            if i % 2 != 0 {
+                service();
+            }
+        }
+    }
+
+    let (elapsed, duration) = browser.progress.unwrap_or_default();
+    let filled = super::music::progress_pixels(elapsed, duration, RIGHT - MARGIN);
+    frame.fill(MARGIN, 21, RIGHT - MARGIN, 1, true);
+    service();
+    for y in [20, 22] {
+        frame.fill(MARGIN, y, filled, 1, true);
+        service();
+    }
+
+    music_clocks(frame, browser.progress, browser.format, service);
+}
+
+fn listening_volume(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
+    const START: usize = 14;
+    const BAR: usize = 70;
+    const SPEAKER: [u16; 7] = [8, 26, 41, 105, 41, 26, 8];
+    let volume = ui.music_volume();
+    let cap = ui.volume_limit();
+    let end = START + usize::from(cap) * BAR / 100;
+    frame.icon(MARGIN, 9, 7, &SPEAKER);
+    frame.fill(START, 12, BAR + 1, 1, true);
+    frame.fill(START, 10, usize::from(volume) * BAR / 100, 5, true);
+    frame.fill(end, 9, 1, 7, true);
+    service();
+    let mut buffer = [0; 4];
+    let label: &[u8] = match volume {
+        0 => b"MUTE",
+        n if n == cap => b"MAX",
+        _ => volume_label(ui, &mut buffer),
+    };
+    music_text(frame, 89, 9, label, service);
+}
 
 fn music_header(frame: &mut Framebuffer, service: &mut dyn FnMut()) {
     music_text(frame, MARGIN, 0, b"LIBRARY", service);
@@ -1032,18 +1054,38 @@ fn music_tail(label: &str, x: usize) -> usize {
 }
 
 #[inline(never)]
-fn music_clock(frame: &mut Framebuffer, ms: Option<u32>, right: bool, service: &mut dyn FnMut()) {
-    let mut time = [0; 8];
-    let text = match ms {
-        Some(ms) => music_time(ms, &mut time),
-        None => b"--:--",
+fn music_clocks(
+    frame: &mut Framebuffer,
+    progress: Option<(u32, u32)>,
+    format: Option<super::MusicFormat>,
+    service: &mut dyn FnMut(),
+) {
+    use super::MusicFormat;
+
+    let (mut left, mut right) = ([0; 8], [0; 8]);
+    let elapsed = progress.map_or(&b"--:--"[..], |(ms, _)| music_time(ms, &mut left));
+    let total = match progress {
+        Some((_, ms)) if ms != 0 => music_time(ms, &mut right),
+        _ => b"--:--",
     };
-    let x = if right {
-        RIGHT + 1 - 6 * text.len()
-    } else {
-        MARGIN
+    let total_x = RIGHT + 1 - 6 * total.len();
+    let start = MARGIN + 6 * elapsed.len() + 1;
+    let space = total_x - start - 1;
+    let format: &[u8] = match format {
+        Some(MusicFormat::Flac16) if space >= 42 => b"FLAC 16",
+        Some(MusicFormat::Flac24) if space >= 42 => b"FLAC 24",
+        Some(MusicFormat::Flac16 | MusicFormat::Flac24) => b"FLAC",
+        Some(MusicFormat::Mp3) => b"MP3",
+        Some(MusicFormat::WavPcm16Stereo48k) if space >= 36 => b"WAV 16",
+        Some(MusicFormat::WavPcm16Stereo48k) => b"WAV",
+        None => b"",
     };
-    music_text(frame, x, FOOTER_Y, text, service);
+    let format_x = (WIDTH / 2 - 3 * format.len())
+        .max(start)
+        .min(total_x - 1 - 6 * format.len());
+    music_text(frame, MARGIN, FOOTER_Y, elapsed, service);
+    music_text(frame, format_x, FOOTER_Y, format, service);
+    music_text(frame, total_x, FOOTER_Y, total, service);
 }
 
 // Use cumulative minutes so the two clocks keep their alignment on long tracks.
