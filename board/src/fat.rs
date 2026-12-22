@@ -593,6 +593,7 @@ pub struct Entry {
     pub size: u32,
     pub attributes: u8,
     first: u32,
+    pub(crate) labeled: bool,
     display_len: u8,
     display_name: [u8; DISPLAY_NAME_BYTES],
 }
@@ -626,6 +627,7 @@ impl Entry {
             size,
             name: ShortName(*b"TRACK   WAV"),
             attributes: 0,
+            labeled: false,
             display_len: 0,
             display_name: [0; DISPLAY_NAME_BYTES],
         }
@@ -640,18 +642,12 @@ impl Entry {
         }
     }
 
-    /// Non-playable, mount-local label and representative key for the browser cache.
-    pub(crate) fn album_row(first: u32, label: &str) -> Option<Self> {
-        let mut entry = Self::from_directory(first);
-        if label.is_empty() {
-            return None;
-        }
-        entry
-            .display_name
-            .get_mut(..label.len())?
-            .copy_from_slice(label.as_bytes());
-        entry.display_len = label.len() as u8;
-        Some(entry)
+    #[cfg(feature = "player")]
+    pub(crate) fn set_caption(&mut self, prefix: &[u8], title: &str) {
+        let n = title.floor_char_boundary(DISPLAY_NAME_BYTES - prefix.len());
+        self.display_name[..prefix.len()].copy_from_slice(prefix);
+        self.display_name[prefix.len()..prefix.len() + n].copy_from_slice(&title.as_bytes()[..n]);
+        self.display_len = (prefix.len() + n) as u8;
     }
 
     pub(crate) fn file_key(self) -> FileKey {
@@ -825,6 +821,7 @@ impl DirectorySlots {
                     attributes: slot[11],
                     first: (u32::from(word(slot, 20)) << 16) | u32::from(word(slot, 26)),
                     size: dword(slot, 28),
+                    labeled: false,
                     display_len,
                     display_name,
                 });

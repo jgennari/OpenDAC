@@ -209,7 +209,7 @@ fn screens() -> Screens {
         list_frame(
             "ALBUM",
             i,
-            ["A-FLAC", "B-WAVE", "C-MP3"],
+            ["A-FLAC", "B-WAVE", "07 MPEG PULSE"],
             [MusicRow::Track; 3],
         )
     });
@@ -218,7 +218,16 @@ fn screens() -> Screens {
         ui.input(Event::Play);
         ui.set_music_format(FORMATS[i]);
         let mut frame = Framebuffer::default();
-        ui.render_music_rows_serviced(&mut frame, [TRACKS[i], "ALBUM", "", ""], || {});
+        ui.render_music_rows_serviced(
+            &mut frame,
+            [
+                if i == 2 { "07 MPEG PULSE" } else { TRACKS[i] },
+                "ALBUM",
+                "",
+                "",
+            ],
+            || {},
+        );
         ui.input(Event::Back);
         frame
     });
@@ -1274,17 +1283,10 @@ fn flac_navigation_latency() {
     for phase in ["Player", "Folders", "ALBUM01"] {
         settle(&mut nano, Select, phase);
     }
-    let albums = ["North", "", ""];
-    await_screen(
-        &mut nano,
-        &list_frame("Albums", 0, albums, [MusicRow::Album; 3]),
-        "folder album row",
-    );
-    settle(&mut nano, Select, "open tagged album");
     let tracks = ["04 Test", "", ""];
     await_screen(
         &mut nano,
-        &list_frame("North", 0, tracks, [MusicRow::Track; 3]),
+        &list_frame("ALBUM01", 0, tracks, [MusicRow::Track; 3]),
         "FLAC row",
     );
     nano.input(Play);
@@ -1293,7 +1295,7 @@ fn flac_navigation_latency() {
     let active_tracks = browser_frame(
         tracks,
         0,
-        "North",
+        "ALBUM01",
         (1, 1),
         [MusicRow::Track; 3],
         Some(Some(0)),
@@ -1305,7 +1307,6 @@ fn flac_navigation_latency() {
         }),
         "Now Playing did not return to the active FLAC list"
     );
-    settle(&mut nano, Back, "return to albums");
     nano.input(Back);
 
     let page = |index: usize, top, total| {

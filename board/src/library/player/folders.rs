@@ -83,7 +83,6 @@ pub struct BrowserCache {
     parent_next: Option<Entry>,
     parent_position: DirectoryPosition,
     parent_depth: u8,
-    albums: u32,
     prefetch: Option<(u32, u16)>,
     entry: Option<Entry>,
     position: DirectoryPosition,
@@ -98,7 +97,6 @@ impl BrowserCache {
         parent_next: None,
         parent_position: DirectoryPosition::EMPTY,
         parent_depth: 0,
-        albums: 0,
         prefetch: None,
         entry: None,
         position: DirectoryPosition::EMPTY,
@@ -156,7 +154,6 @@ impl Folders {
         self.cancel_prefetch();
         if let Some(cache) = self.cache.first_mut() {
             cache.parent_depth = 0;
-            cache.albums = 0;
             cache.quiet_at = 0;
             cache.quiet = false;
         }
@@ -211,65 +208,6 @@ impl Folders {
         self.index.open(LibraryView::Artists);
         self.index.set_depth(groups.depth());
         self.show_index(ui, 0);
-    }
-
-    // The real directory page stays in place while album rows occupy
-    // the catalog. Its former parent cache can now hold the album list.
-    fn remember_albums(&mut self) {
-        if !self.scan.groups.folder
-            || self.scan.page != 0
-            || !self.scan.progress.complete
-            || self.index.rows() > PAGE_ENTRIES as i32
-        {
-            return;
-        }
-        let cache = &mut self.cache[0];
-        cache.albums = 0;
-        cache.parent_depth = 0;
-        for (i, slot) in cache.parent.iter_mut().enumerate() {
-            *slot = if let Some(key) = self.index.representative(i) {
-                let Some(entry) = Entry::album_row(key, self.index.title(i)) else {
-                    return;
-                };
-                Some(entry)
-            } else {
-                None
-            };
-        }
-        cache.albums = self.scan.groups.keys[0];
-    }
-
-    fn open_albums(&mut self, ui: &mut Ui, cluster: u32, at: i32, service: &mut dyn FnMut()) {
-        self.metadata = true;
-        self.restart_groups(
-            ui,
-            Groups {
-                active: true,
-                folder: true,
-                keys: [cluster, 0],
-                ..Groups::EMPTY
-            },
-            at,
-            0,
-            service,
-        );
-        if self.cache[0].albums != cluster {
-            return;
-        }
-        for row in self.cache[0].parent.iter().flatten() {
-            let album = row.long_name().unwrap();
-            let tags = Tags {
-                artist: "Albums",
-                album,
-                title: album,
-                ..Tags::default()
-            };
-            self.index
-                .insert_serviced(row.file_key(), tags, album, HintNames::EMPTY, service);
-        }
-        self.scan.target = None;
-        self.scan.progress.complete = true;
-        self.show_index(ui, at as usize);
     }
 
     pub fn snapshot_origin(&mut self) {
@@ -415,7 +353,6 @@ impl Folders {
             for (dst, src) in cache.parent.iter_mut().zip(&self.page.entries) {
                 *dst = *src;
             }
-            cache.albums = 0;
             cache.parent_next = self.page.next;
             cache.parent_position = self.scan.after_next;
             cache.parent_depth = (self.page.path.depth + 1) as u8;
@@ -485,9 +422,7 @@ impl Folders {
         } else {
             return Ok(false);
         };
-        if child.is_some() && cache.albums == target.0
-            || cache.prefetch == Some(target) && cache.ready
-        {
+        if cache.prefetch == Some(target) && cache.ready {
             return Ok(false);
         }
         if cache.prefetch != Some(target) || self.work.owner != DirectoryOwner::Prefetch {
@@ -883,9 +818,6 @@ impl Folders {
                     if depth < 2
                         && let Some(first) = self.index.representative(i)
                     {
-                        if depth == 1 {
-                            self.remember_albums();
-                        }
                         groups.keys[depth] = first;
                         groups.rows[depth] = i as u8;
                         groups.pages[depth] = self.scan.page;
@@ -901,16 +833,6 @@ impl Folders {
                 if PAGED && self.scan.groups.active && self.scan.groups.depth() > 0 {
                     let mut groups = self.scan.groups;
                     let depth = groups.depth() - 1;
-                    if groups.folder && depth == 0 {
-                        self.remember_albums();
-                        self.metadata = false;
-                        self.publish(ui);
-                        return Service::Idle;
-                    }
-                    if groups.folder && groups.pages[1] == 0 {
-                        self.open_albums(ui, groups.keys[0], i32::from(groups.rows[1]), service);
-                        return Service::Idle;
-                    }
                     groups.keys[depth] = 0;
                     self.restart_groups(
                         ui,
@@ -929,14 +851,6 @@ impl Folders {
                 if self.page.path.depth == MAX_DEPTH {
                     ui.set_music_directory(Directory::TooDeep, true, 0, 0);
                     self.page.depth_limit = true;
-                    return Service::Idle;
-                }
-                if PAGED
-                    && let Some(cluster) = self.page.entries[i].map(|e| e.first_cluster())
-                    && cluster != 0
-                    && self.cache[0].albums == cluster
-                {
-                    self.open_albums(ui, cluster, 0, service);
                     return Service::Idle;
                 }
                 self.save_parent();
@@ -1091,6 +1005,15 @@ impl Folders {
         stage: &mut [u8; 512],
         service: &mut dyn FnMut(),
     ) -> Result<bool, fat::Error<D::Error>> {
+        #[cfg(feature = "player")]
+        if let Some(dirty) = self.scan.label_page(
+            volume,
+            (self.visible && !self.metadata).then_some(&mut self.page),
+            stage,
+            service,
+        )? {
+            return Ok(dirty);
+        }
         let finished = self.scan.progress.complete;
         let selected = self.index.selection(ui.music_index());
         let inserted = self
@@ -1197,6 +1120,17 @@ impl Folders {
         service: &mut dyn FnMut(),
         pending: &dyn Fn(&fat::Error<D::Error>) -> bool,
     ) -> Result<bool, fat::Error<D::Error>> {
+        #[cfg(feature = "player")]
+        if self.visible
+            && !self.metadata
+            && !ui.music_now_playing()
+            && (self.page.end || self.page.next.is_some())
+        {
+            return self
+                .scan
+                .label_page(volume, Some(&mut self.page), stage, service)
+                .map(|dirty| dirty.unwrap_or(false));
+        }
         if PAGED && self.visible && self.metadata && !ui.music_now_playing() {
             return match self.poll_catalog(volume, ui, stage, service) {
                 Ok(dirty) => Ok(dirty),
@@ -1255,33 +1189,6 @@ impl Folders {
         if PAGED && self.page.next.is_some() {
             self.scan.after_next = self.work.cursor.as_ref().unwrap().position();
         }
-        #[cfg(feature = "player")]
-        if self.page.path.depth > 0
-            && self.page.path.place.page == 0
-            && self.page.folders == 0
-            && self.page.len != 0
-            && self
-                .page
-                .entries
-                .iter()
-                .flatten()
-                .all(|e| flac_entry(*e) || mp3_entry(*e))
-            && self.restore_first == 0
-            && !self.page.depth_limit
-        {
-            // Keep the old screen until the folder can be classified.
-            if !self.page.end && self.page.next.is_none() {
-                return Ok(false);
-            }
-            let path = &mut self.page.path;
-            let cluster = path.place.dir.unwrap().0;
-            path.depth -= 1;
-            path.place = path.parents[path.depth];
-            self.rewind();
-            self.load_parent(service);
-            self.open_albums(ui, cluster, 0, service);
-            return Ok(true);
-        }
         if PAGED && !self.page.depth_limit && (self.page.next.is_some() || self.page.end) {
             let row = self.page.path.place.selected;
             if row >= self.page.len {
@@ -1317,7 +1224,6 @@ use crate::fat::DirectoryPosition;
 // first matching file without keeping another copy of its variable-length tags.
 #[derive(Clone, Copy, PartialEq)]
 struct Groups {
-    folder: bool,
     active: bool,
     keys: [u32; 2],
     rows: [u8; 2],
@@ -1325,7 +1231,6 @@ struct Groups {
 }
 impl Groups {
     const EMPTY: Self = Self {
-        folder: false,
         active: false,
         keys: [0; 2],
         rows: [0; 2],
@@ -1359,6 +1264,8 @@ pub struct CatalogScan {
     flac: crate::flac::IndexScan,
     #[cfg(feature = "player")]
     scanning_flac: bool,
+    #[cfg(feature = "player")]
+    label: u32,
     progress: IndexProgress,
 }
 
@@ -1381,6 +1288,8 @@ impl CatalogScan {
         flac: crate::flac::IndexScan::EMPTY,
         #[cfg(feature = "player")]
         scanning_flac: false,
+        #[cfg(feature = "player")]
+        label: 0,
         progress: IndexProgress {
             tracks: 0,
             folders: 0,
@@ -1397,6 +1306,10 @@ impl CatalogScan {
 
     #[inline(never)]
     fn reset(&mut self) {
+        #[cfg(feature = "player")]
+        {
+            self.label = 0;
+        }
         self.page = 0;
         self.restore = 0;
         self.replay = 0;
@@ -1405,6 +1318,116 @@ impl CatalogScan {
         self.pending = None;
         self.file = None;
         self.progress = IndexProgress::default();
+    }
+
+    #[inline(never)]
+    fn poll_tags<D: BlockDevice>(
+        &mut self,
+        volume: &mut OwnedFat32<D>,
+        stage: &mut [u8; 512],
+        service: &mut dyn FnMut(),
+    ) -> Result<Option<usize>, fat::Error<D::Error>> {
+        #[cfg(not(feature = "player"))]
+        let _ = service;
+        let file = self.file.as_mut().unwrap();
+        #[cfg(feature = "player")]
+        let offset = if self.scanning_flac {
+            let Some(offset) = self.flac.next_sector() else {
+                return Ok(Some(0));
+            };
+            u64::from(offset)
+        } else {
+            0
+        };
+        #[cfg(not(feature = "player"))]
+        let offset = 0;
+        let n = match volume.poll_file(file, offset, stage) {
+            Ok(FileStep::Pending) => return Ok(None),
+            Ok(FileStep::Read(n)) => n,
+            Err(e @ fat::Error::Device(_)) => return Err(e),
+            Err(_) => 0,
+        };
+        #[cfg(feature = "player")]
+        if self.scanning_flac && n != 0 {
+            service();
+            self.flac.read_sector(&stage[..n], file.byte_len() as u32);
+            if self.flac.next_sector().is_some() {
+                return Ok(None);
+            }
+        }
+        Ok(Some(n))
+    }
+
+    #[cfg(feature = "player")]
+    fn start_tags<D: BlockDevice>(&mut self, volume: &OwnedFat32<D>, entry: Entry) {
+        self.file = volume.file_cursor(entry).ok();
+        self.scanning_flac = flac_entry(entry);
+        if self.scanning_flac {
+            self.flac.reset();
+        }
+    }
+
+    // Reuse the catalog decoder while browsing. A suspended catalog file
+    // restarts from its retained entry, including at a full window boundary.
+    #[cfg(feature = "player")]
+    #[inline(never)]
+    fn label_page<D: BlockDevice>(
+        &mut self,
+        volume: &mut OwnedFat32<D>,
+        page: Option<&mut Folder>,
+        stage: &mut [u8; 512],
+        service: &mut dyn FnMut(),
+    ) -> Result<Option<bool>, fat::Error<D::Error>> {
+        let row = page.and_then(|p| {
+            p.entries
+                .iter_mut()
+                .flatten()
+                .find(|e| !e.is_dir() && !e.labeled)
+        });
+        let Some(row) = row else {
+            if self.label != 0 {
+                self.label = 0;
+                self.file = None;
+                if let Some(entry) = self.pending {
+                    self.start_tags(volume, entry);
+                }
+            }
+            return Ok(None);
+        };
+        if self.label == 0 || self.label != row.first_cluster() {
+            self.label = row.first_cluster().max(1);
+            self.start_tags(volume, *row);
+        }
+        if self.file.is_none() {
+            row.labeled = true;
+            return Ok(Some(false));
+        }
+        let Some(n) = self.poll_tags(volume, stage, service)? else {
+            return Ok(Some(false));
+        };
+        row.labeled = true;
+        let Some(tags) = self.tags(row, &stage[..n]) else {
+            return Ok(Some(false));
+        };
+        let mut buf = [0; 6];
+        let start =
+            super::compact::prefix(u32::from(tags.track.unwrap_or(0).wrapping_sub(1)), &mut buf);
+        let title = if opendac::ui::readable_music_label(tags.title) {
+            tags.title
+        } else {
+            if start == 6 {
+                return Ok(Some(false));
+            }
+            let alias = Name::new(row.name);
+            let original = *row;
+            row.set_caption(
+                &buf[start..],
+                original.long_name().unwrap_or_else(|| alias.text()),
+            );
+            return Ok(Some(true));
+        };
+        row.set_caption(&buf[start..], title);
+        Ok(Some(true))
     }
 
     #[inline(never)]
@@ -1419,41 +1442,15 @@ impl CatalogScan {
         if self.progress.complete || self.progress.full {
             return Ok(false);
         }
-        if let Some(file) = self.file.as_mut() {
-            #[cfg(feature = "player")]
-            let offset = if self.scanning_flac {
-                let Some(offset) = self.flac.next_sector() else {
-                    return Ok(self.parse(index, &[], service));
-                };
-                u64::from(offset)
-            } else {
-                0
+        if self.file.is_some() {
+            return match self.poll_tags(volume, stage, service)? {
+                Some(n) => Ok(self.parse(index, &stage[..n], service)),
+                None => Ok(false),
             };
-            #[cfg(not(feature = "player"))]
-            let offset = 0;
-            let n = match volume.poll_file(file, offset, stage) {
-                Ok(FileStep::Pending) => return Ok(false),
-                Ok(FileStep::Read(n)) => n,
-                Err(e @ fat::Error::Device(_)) => return Err(e),
-                Err(_) => 0,
-            };
-            #[cfg(feature = "player")]
-            if self.scanning_flac && n != 0 {
-                service();
-                self.flac.read_sector(&stage[..n], file.byte_len() as u32);
-                if self.flac.next_sector().is_some() {
-                    return Ok(false);
-                }
-            }
-            return Ok(self.parse(index, &stage[..n], service));
         }
         if work.owner != DirectoryOwner::Catalog {
             if self.progress.folders == 0 {
-                let dir = self
-                    .groups
-                    .folder
-                    .then(|| Entry::from_directory(self.groups.keys[0]));
-                volume.begin_directory(&mut work.cursor, dir)?;
+                volume.begin_directory(&mut work.cursor, None)?;
                 self.positions[0] = work.cursor.as_ref().unwrap().position();
                 self.progress.folders = 1;
             } else {
@@ -1525,6 +1522,15 @@ impl CatalogScan {
             self.progress.skipped += 1;
         }
     }
+    fn tags<'a>(&'a self, entry: &Entry, stage: &'a [u8]) -> Option<Tags<'a>> {
+        match entry {
+            #[cfg(feature = "player")]
+            _ if self.scanning_flac => self.flac.tags(),
+            #[cfg(feature = "player")]
+            entry if mp3_entry(*entry) => crate::mp3::index_prefix(stage, entry.size),
+            _ => Tags::checked_wave_prefix(stage, entry.size),
+        }
+    }
     // Keep tag parser temporaries off the stack throughout the SD poll.
     #[inline(never)]
     fn parse(&mut self, index: &mut Compact, stage: &[u8], service: &mut dyn FnMut()) -> bool {
@@ -1534,27 +1540,16 @@ impl CatalogScan {
         }
         let alias = Name::new(entry.name);
         let mut inserted = false;
-        let tags = match entry {
-            #[cfg(feature = "player")]
-            _ if self.scanning_flac => self.flac.tags(),
-            #[cfg(feature = "player")]
-            entry if mp3_entry(*entry) => crate::mp3::index_prefix(stage, entry.size),
-            _ => Tags::checked_wave_prefix(stage, entry.size),
-        };
+        let tags = self.tags(entry, stage);
         if let Some(mut tags) = tags {
             if PAGED && self.groups.active {
                 use super::compact::fallback;
-                if self.groups.folder {
-                    tags.artist = fallback(tags.artist, tags.album_artist);
-                    tags.album_artist = "Albums";
-                }
                 let artist = fallback(tags.album_artist, fallback(tags.artist, "Unknown Artist"));
                 let album = fallback(tags.album, "Unknown Album");
                 let depth = self.groups.depth();
                 // Only a matching entry can overflow a window. It is retried
                 // first on the next page and anchors that page's comparisons.
                 let matches = depth == 0
-                    || self.groups.folder && depth == 1
                     || if index.rows() == 0 {
                         self.page > 0 || entry.first_cluster() == self.groups.keys[depth - 1]
                     } else {

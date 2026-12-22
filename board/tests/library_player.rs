@@ -934,7 +934,7 @@ mod large_card {
 
     #[cfg(feature = "player")]
     #[test]
-    fn artist_folder_caches_album_rows_and_numbers_tagged_tracks() {
+    fn artist_folder_shows_files_in_card_order_with_numbered_titles() {
         let (reads, removed) = (Cell::new(0), Cell::new(false));
         let mut disk = Disk::new(&reads, &removed);
         disk.dir_entry(2, 0, b"MAGGIE     ", 50, 0);
@@ -977,27 +977,55 @@ mod large_card {
         for _ in 0..60 {
             p.poll(&mut volume, &mut ui, &mut [0; 512]).unwrap();
         }
-        assert_eq!(viewport(&p, &ui), ["Don't Forget Me", "Heard It", ""]);
-        p.input(&mut ui, Event::Select);
-        settle(&mut p, &mut ui, &mut volume, &reads);
-        assert_eq!(viewport(&p, &ui), ["02 Drunk", "04 The Kill", ""]);
-        assert_eq!(p.entry(1).unwrap().first_cluster(), BASE);
+        assert_eq!(viewport(&p, &ui), ["04 The Kill", "01 Light", "02 Drunk"]);
+        assert_eq!(p.entry(0).unwrap().first_cluster(), BASE);
         // SAFETY: Queue uses the same zero initialization on Nano.
         let mut q: menu_queue::Queue = unsafe { core::mem::zeroed() };
         q.capture(&mut p);
-        assert_eq!(q.caption(&p, 1, &mut [0; 261]), "04 The Kill");
-        assert_eq!(q.secondary(&p, 1), "Maggie Rogers");
+        assert_eq!(q.caption(&p, 0, &mut [0; 261]), "04 The Kill");
         let before = reads.get();
-        for (event, label) in [
-            (Event::Back, "Don't Forget Me"),
-            (Event::Back, "MAGGIE"),
-            (Event::Select, "Don't Forget Me"),
+        p.input(&mut ui, Event::Back);
+        assert_eq!(p.title(&ui), "MAGGIE");
+        assert_eq!(reads.get(), before);
+    }
+
+    #[cfg(feature = "player")]
+    #[test]
+    fn folder_lists_only_immediate_children_and_restores_tagged_parent() {
+        let (reads, removed) = (Cell::new(0), Cell::new(false));
+        let mut disk = Disk::new(&reads, &removed);
+        disk.dir_entry(2, 0, b"MUSIC      ", 50, 0);
+        disk.link(50, 0x0fff_ffff);
+        disk.link(51, 0x0fff_ffff);
+        let size = disk.wave(BASE, 1, "Loose", "Artist", "Tagged Album", 3);
+        disk.dir_entry(50, 0, b"LOOSE   WAV", BASE, size);
+        disk.dir_entry(50, 1, b"REAL       ", 51, 0);
+        let size = disk.wave(BASE + 1, 1, "Inside", "Artist", "Tagged Album", 5);
+        disk.dir_entry(51, 0, b"INSIDE  WAV", BASE + 1, size);
+        let mut volume = Fat32::mount(&mut disk).unwrap();
+        let (mut p, mut ui) = open(0);
+        for rows in [
+            ["MUSIC", "", ""],
+            ["REAL", "03 Loose", ""],
+            ["05 Inside", "", ""],
         ] {
-            p.input(&mut ui, event);
-            assert_eq!(p.title(&ui), label);
-            p.poll(&mut volume, &mut ui, &mut [0; 512]).unwrap();
-            assert_eq!(reads.get(), before);
+            for _ in 0..80 {
+                let before = reads.get();
+                p.poll(&mut volume, &mut ui, &mut [0; 512]).unwrap();
+                assert!(reads.get() - before <= 1);
+            }
+            assert_eq!(viewport(&p, &ui), rows);
+            if rows[0] == "REAL" {
+                p.input(&mut ui, Event::Previous);
+            }
+            if rows[0] != "05 Inside" {
+                p.input(&mut ui, Event::Select);
+            }
         }
+        let before = reads.get();
+        p.input(&mut ui, Event::Back);
+        assert_eq!(viewport(&p, &ui), ["REAL", "03 Loose", ""]);
+        assert_eq!(reads.get(), before);
     }
 
     fn viewport(player: &Folders, ui: &Ui) -> [String; 3] {
@@ -1095,16 +1123,20 @@ mod large_card {
         for _ in 0..200 {
             player.poll(&mut volume, &mut ui, &mut [0; 512]).unwrap();
         }
+        let label = |i| {
+            if cfg!(feature = "player") {
+                format!("01 T{i:04}")
+            } else {
+                format!("F{i:07}.WAV")
+            }
+        };
         player.input(&mut ui, Event::Rotate(7));
-        assert_eq!(
-            viewport(&player, &ui),
-            ["F0000005.WAV", "F0000006.WAV", "F0000007.WAV"]
-        );
+        assert_eq!(viewport(&player, &ui), [label(5), label(6), label(7)]);
         assert_eq!(player.browser_position(ui.music_index()), (8, 0));
         player.input(&mut ui, Event::Next);
         assert_eq!(
             viewport(&player, &ui),
-            ["F0000006.WAV", "F0000007.WAV", "F0000008.WAV"]
+            [label(6), label(7), "F0000008.WAV".to_string()]
         );
         for _ in 0..200 {
             player.poll(&mut volume, &mut ui, &mut [0; 512]).unwrap();
@@ -1116,15 +1148,9 @@ mod large_card {
         for _ in 0..200 {
             player.poll(&mut volume, &mut ui, &mut [0; 512]).unwrap();
         }
-        assert_eq!(
-            viewport(&player, &ui),
-            ["F0000007.WAV", "F0000008.WAV", "F0000009.WAV"]
-        );
+        assert_eq!(viewport(&player, &ui), [label(7), label(8), label(9)]);
         player.input(&mut ui, Event::Previous);
-        assert_eq!(
-            viewport(&player, &ui),
-            ["F0000006.WAV", "F0000007.WAV", "F0000008.WAV"]
-        );
+        assert_eq!(viewport(&player, &ui), [label(6), label(7), label(8)]);
     }
 
     #[test]

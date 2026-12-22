@@ -18,7 +18,7 @@
 - [x] Hold the wheel for five seconds for [standby](docs/development/052-standby.md) and click to wake.
 - [x] Stage [Home and Library redraws](docs/panel-bus.md) offscreen and [scroll long navigation labels](docs/development/052-cards.md) at a fixed size.
 - [x] Read [late FLAC comments](docs/development/052-flac-tags.md) and [group repeated artists across track batches](docs/development/metadata-coverage.md#local-follow-up-after-live-browsing).
-- [x] Use Folders, Artists and Albums on Nano. [Cache folder albums and show track numbers](docs/development/052-cache.md#folder-album-rows).
+- [x] Use Folders, Artists and Albums on Nano. [Follow real directories, cache the parent page and show track numbers](docs/development/052-cache.md#folder-track-labels).
 - [x] Hold Play for Stop and [time standby from the physical switch](docs/development/052-standby.md).
 
 #### Hardware checks before release

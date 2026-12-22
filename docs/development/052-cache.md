@@ -27,10 +27,10 @@ The full-catalog WAV replay caught an audio interruption while opening a sorted 
 
 During playback the player retires any browser read in flight before feeding audio. On Now Playing it then skips the browser poll entirely. A sustained 44.1 kHz FLAC replay previously reported fault 23 at sample 1,990,560. Use `cargo test --release -p opendac-sim --test nano_sustained sustained_flac -- --ignored --exact --nocapture` with the linked ELF to check the entire stream.
 
-## Folder album rows
+## Folder track labels
 
-On the Nano, entering a subdirectory whose first page contains only FLAC or MP3 tracks opens an album list scoped to that directory. The scan follows the existing bounded traversal and groups by album within that scope. Tagged tracks show their number and title in the list and Now Playing. The card remains read-only. The root, pages containing WAV files and mixed pages with directories keep the direct file browser. Unsupported or missing tags can still leave filename labels or Unknown Album.
+Folders lists the immediate subdirectories and visible WAV, FLAC and MP3 files on the card. Each eight-entry page shows folders first and preserves card order within each group. Opening an artist with loose files shows those tracks directly. A nested album appears only when it exists on the card. Artists and Albums still use the separate tag catalog.
 
-The current directory stays in the folder page. Once the scoped scan completes, the same storage used for a parent page can hold one list of up to eight album names (96 UTF-8 bytes each) and their first track keys. Back from an album and reopening the same artist can reuse these rows. A different parent can replace them. Remount clears them. Larger lists and opening the track list require another scan. The global Artists and Albums cards keep separate catalog behavior.
+Once the page is loaded, the player borrows the catalog decoder to read tags cooperatively. Each file starts with its filename and can gain a number and title without moving. A suspended catalog file resumes from the beginning. The folder queue copies the current labels at playback start. Starting immediately can capture the filename before tags arrive. Folder labels fit 96 UTF-8 bytes and queued titles fit 40. MP3 indexing reads only the first sector. Back can restore one completed parent page, including resolved labels.
 
-Run `cargo test -p opendac-board --features player --test library_player artist_folder_caches` for an interleaved album fixture with opaque filenames. The test checks ordering, title and number on both screens, queue identity and read counts on Back and re-entry.
+Run `cargo test -p opendac-board --features player --test library_player` to check opaque filenames, mixed pages, cached Back and page boundaries. The linked Nano endurance tests cover tagged FLAC browsing and mixed-format playback.

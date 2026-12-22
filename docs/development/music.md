@@ -18,7 +18,7 @@ The earlier Now Playing layout, used through v0.2.3, is shown below.
 
 ## Library navigation
 
-On Nano, choose Folders, Artists or Albums. A flat artist folder with compressed music opens [album rows](052-cache.md#folder-album-rows). The desktop library also offers Files. The heading keeps the parent visible above three rows. The bright band follows the wheel. The play or pause mark stays with the queued track and moves to the heading when that track leaves the screen. File labels omit WAV, FLAC and MP3 extensions.
+On Nano, choose Folders, Artists or Albums. Folders shows [real directories and their immediate tracks](052-cache.md#folder-track-labels). Only Artists and Albums group tracks by metadata. The desktop library also offers Files. The heading keeps the parent visible above three rows. The bright band follows the wheel. The play or pause mark stays with the queued track and moves to the heading when that track leaves the screen. File labels omit WAV, FLAC and MP3 extensions.
 
 Turn the wheel one detent or tap Previous or Next to move one entry. The viewport slides as the cursor crosses an edge. The integrated player loads folder pages of eight entries and catalog windows of up to 32 records, subject to the shared label space. Each loaded window can span several display groups. Click to open a group or play a track. Hold the wheel to go Back. [Loading and playback limits](../history/large-card.md#browsing-on-nano) · [Rocker history](../history/top-button-navigation.md)
 
