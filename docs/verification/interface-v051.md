@@ -7,7 +7,7 @@ The [album walk](../../sim/examples/album_walk.rs) mounts five six-second stereo
 | Observation | v0.5.0 | v0.5.1 |
 | --- | ---: | ---: |
 | Actions to start track two | 6 | 5 |
-| First nonzero PCM after selection, sampled every 100,000 guest steps | 11.8 million steps | 12.1 million steps |
+| First nonzero PCM after selection, sampled every 100,000 guest steps | 11.8 million steps | 11.8 million steps |
 | Visible rows | 4 | 3 |
 | Free low RX space inside the 192 KiB image | 34,824 B | 15,356 B |
 | Main / process stack peaks in the linked pause and restart replay | 112 / 3,536 B | 112 / 3,552 B |
@@ -38,7 +38,7 @@ cargo run --release -p opendac-sim --example album_walk -- "$PLAYER_050" target/
 
 [Linked replays](../../sim/tests/nano_endurance.rs) exercise folder and catalog boundaries, audio continuity, card replacement, Stop and EOF. The [dual-core replay](../../sim/tests/dual_core.rs) checks pause from an asleep browser and full-volume 96 kHz restart against reference PCM. The latter exposed a starvation fault during integration. Limiting urgent high-rate SD visits to 400 µs restored the 98,305-frame replay. The [music and tools transition](../../sim/tests/audible.rs) also caught a missing same-card remount when returning to Player.
 
-The [sustained FLAC replay](../../sim/tests/nano_sustained.rs) exposed a 44.1 kHz DMA underrun at frame 1,668,984. An instruction trace showed SD polling and copying consuming the time available to rearm DMA. The lower-rate SD budget now ends at 48 µs between polls. The full replay checks all 10,243,548 stereo frames and their cadence.
+The [sustained FLAC replay](../../sim/tests/nano_sustained.rs) exposed a 44.1 kHz DMA underrun at frame 1,668,984. An instruction trace showed SD polling and copying consuming the time available to rearm DMA. The lower-rate SD budget now ends at 64 µs between polls. A tighter 48 µs budget stalled the short 44.1 kHz [codec replay](../../sim/tests/audible.rs). The full replay checks all 10,243,548 stereo frames and their cadence.
 
 ## Open evidence
 

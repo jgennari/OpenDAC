@@ -501,7 +501,7 @@ impl Player {
         if self.stats[1] < 88_200 {
             // Leave room for the final sector copy and DMA rearm after the
             // last budget check on the foreground-serviced path.
-            48 * 48
+            64 * 48
         } else if self.source.as_ref().is_some_and(|s| s.urgent(now_us())) {
             400 * 48
         } else {
