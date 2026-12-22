@@ -257,9 +257,17 @@ impl Render {
             return self.silence().map(|_| false);
         }
 
+        // Direct DMA must rearm within the residual FIFO time even just
+        // after a codec transfer. Bound unpacking and stereo peak work
+        // between polls. IRQ playback has a separate refill path.
+        let limit = match self.dma {
+            Transport::Direct(_) => PCM_FRAMES.min(32),
+            #[cfg(target_arch = "arm")]
+            Transport::Irq(_) => PCM_FRAMES,
+        };
         let count = self
             .reserve
-            .pop(&mut self.staged[self.filled..][..PCM_FRAMES.min(BLOCK_FRAMES - self.filled)]);
+            .pop(&mut self.staged[self.filled..][..limit.min(BLOCK_FRAMES - self.filled)]);
         self.filled += count;
         #[cfg(target_arch = "arm")]
         if let Transport::Irq(irq) = &mut self.dma {
