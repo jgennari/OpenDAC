@@ -435,7 +435,7 @@ fn linked_idle_return_then_sleep_and_wake_pause() {
         }),
         "track did not start"
     );
-    nano.input(Event::Select);
+    nano.input(Event::Back);
     for _ in 0..35 {
         run_instructions(&mut nano, 1_000_000);
     }
@@ -475,8 +475,8 @@ fn linked_idle_return_then_sleep_and_wake_pause() {
     );
     assert_ne!(paused[2..9], playing[2..9], "pause icon missing");
     assert_eq!(paused[3..9], [127, 127, 0, 127, 127, 0]);
-    nano.input(Event::Select);
-    for _ in 0..20 {
+    nano.input(Event::Back);
+    for _ in 0..35 {
         run_instructions(&mut nano, 1_000_000);
     }
     let resumed = nano.frame();
