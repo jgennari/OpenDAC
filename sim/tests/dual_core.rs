@@ -590,9 +590,9 @@ fn linked_irq_pause_back_and_same_boot_restart() {
     }
     // The first two strips have reached the OLED while the track is still active.
     // Page zero stores rows 0–7 in the bits of each column.
-    for x in [80, 92] {
-        assert_ne!(nano.frame()[x] & (1 << 5), 0);
-        assert_eq!(nano.frame()[x + 11] & (1 << 5), 0);
+    for x in [47, 55] {
+        assert_eq!(nano.frame()[x] & 0x7f, 0x1f);
+        assert_eq!(nano.frame()[x + 6] & 0x7f, 0);
     }
     while nano.cycles() - back_start < 48_000 * 575 {
         back_wire.extend(run_instructions(&mut nano, 250_000));
