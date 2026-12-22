@@ -92,6 +92,7 @@ impl Input {
             Event::Select => (PLAY | SELECT, RELEASED, 25_000, 25_000),
             Event::Back => (PLAY | SELECT, RELEASED, 575_000, 25_000),
             Event::Play => (0, RELEASED, 25_000, 45_000),
+            Event::Stop => (0, RELEASED, 575_000, 45_000),
             Event::Previous => (PLAY, 125, 45_000, 45_000),
             Event::Next => (PLAY, 35, 45_000, 45_000),
             _ => unreachable!("event has no GPIO representation"),

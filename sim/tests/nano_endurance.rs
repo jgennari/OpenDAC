@@ -827,14 +827,14 @@ fn hundred_timed_stops() {
 
 #[test]
 #[ignore = "requires the linked player ELF and a release build"]
-fn pause_resumes_before_timed_stop() {
+fn play_tap_pauses_and_resumes_then_play_hold_stops_from_library() {
     let refs = screens();
     let mut nano = boot(&refs);
     nano.suppress_power_down_done();
     settle(&mut nano, Event::Rotate(1), "select WAV");
     nano.device_enumerate().expect("enumerate Control HID");
     start_wav(&mut nano, &refs, "start before pause");
-    nano.input(Event::Select);
+    nano.input(Event::Play);
     for _ in 0..10 {
         step(&mut nano, "pause");
     }
@@ -843,13 +843,19 @@ fn pause_resumes_before_timed_stop() {
         assert!(!pcm.is_empty() && pcm.iter().all(|&v| v == 0));
     }
     assert_eq!(nano.suppressed_power_downs(), 0);
-    nano.input(Event::Select);
+    nano.input(Event::Play);
     assert!((0..12).any(|_| {
         wave_polarities(&step(&mut nano, "resume"))
             .into_iter()
             .all(|n| n > 50)
     }));
-    device_input(&mut nano, 1, Event::Back);
+    // The wheel hold browses without ending the native output session.
+    nano.input(Event::Back);
+    for _ in 0..20 {
+        step(&mut nano, "hold wheel");
+    }
+    assert!(nano.playback_probe().tx);
+    nano.input(Event::Stop);
     let mut restored = false;
     for _ in 0..36 {
         step(&mut nano, "stop after resume");

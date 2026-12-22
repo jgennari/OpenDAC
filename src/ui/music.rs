@@ -114,6 +114,16 @@ impl Ui {
         self.music.index
     }
 
+    pub(super) fn stop_music(&mut self) {
+        if let Some(mut browser) = self.music.standalone.take() {
+            if browser.queue.is_some() {
+                browser.stop(&mut self.music);
+                self.volume_wheel_ms = 0;
+            }
+            self.music.standalone = Some(browser);
+        }
+    }
+
     /// The playback session, including while browsing in standalone mode.
     pub fn transport(&self) -> Option<Transport> {
         self.music.now

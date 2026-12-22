@@ -46,7 +46,7 @@ impl Tools {
                 }
             }
             #[cfg(not(target_os = "none"))]
-            if matches!(event, Event::Back | Event::Play) {
+            if matches!(event, Event::Back | Event::Play | Event::Stop) {
                 self.cancel();
             }
             return;

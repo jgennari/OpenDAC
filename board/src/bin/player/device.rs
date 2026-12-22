@@ -20,6 +20,7 @@ const CTRL: *mut u32 = SYSTICK_CTRL as usize as *mut u32;
 const LOAD: *mut u32 = SYSTICK_LOAD as usize as *mut u32;
 const VAL: *mut u32 = SYSTICK_VAL as usize as *mut u32;
 const MASK: u32 = 0xff_ffff;
+const WHEEL_PIN: u32 = 1 << 5; // GPIO2.5, top Power switch, active high.
 const CYCLES_PER_US: u32 = 48; // HW 1.0.0 USB handoff. See docs/audio-hardware.md.
 
 mod sar {
@@ -221,26 +222,21 @@ impl Menu {
 
     fn poll_keys(&mut self, pins: u32, tx: bool) {
         let inputs = Inputs {
-            wheel: self.power.down(self.now_us, pins & (1 << 5) != 0),
+            wheel: self.power.down(self.now_us, pins & WHEEL_PIN != 0),
             play: self.play.down(self.now_us, pins & (1 << 1) == 0),
             ..Inputs::default()
         }
         .with_gpio2(pins);
 
         let standby_enabled = !tx && self.tools.ui.usb_mode() == UsbMode::Control;
-        if !standby_enabled {
+        if standby_enabled && inputs.wheel {
+            self.wheel_pressed_at.get_or_insert(self.now_us);
+        } else {
             self.wheel_pressed_at = None;
         }
         let mut selected = false;
         self.controls.sample(self.now_us, inputs, |event| {
             {
-                match event {
-                    Event::WheelPress if standby_enabled => {
-                        self.wheel_pressed_at = Some(self.now_us);
-                    }
-                    Event::WheelRelease => self.wheel_pressed_at = None,
-                    _ => {}
-                }
                 if tx
                     && !matches!(
                         event,

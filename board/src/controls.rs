@@ -100,7 +100,9 @@ pub struct Controls {
     pressed: Option<u64>,
     dragged: bool,
     preview: u8,
-    keys: [Button; 3],
+    keys: [Button; 2],
+    play: Button,
+    play_pressed: Option<u64>,
 }
 
 impl Controls {
@@ -153,15 +155,31 @@ impl Controls {
             }
         }
 
-        let keys = [
-            (input.previous, Event::Previous),
-            (input.next, Event::Next),
-            (input.play, Event::Play),
-        ];
+        let keys = [(input.previous, Event::Previous), (input.next, Event::Next)];
         for (key, (raw, event)) in self.keys.iter_mut().zip(keys) {
             if key.edge(now_us, raw).is_some() && !key.down {
                 emit(event);
             }
+        }
+
+        if let Some(at) = self.play.edge(now_us, input.play) {
+            if self.play.down {
+                self.play_pressed = Some(at);
+            } else if let Some(start) = self.play_pressed.take() {
+                emit(if at - start >= HOLD_US {
+                    Event::Stop
+                } else {
+                    Event::Play
+                });
+            }
+        }
+        if input.play
+            && self
+                .play_pressed
+                .is_some_and(|start| now_us - start >= HOLD_US)
+        {
+            self.play_pressed = None;
+            emit(Event::Stop);
         }
     }
 
@@ -181,6 +199,12 @@ impl Controls {
             .iter()
             .filter_map(Button::deadline)
             .chain(self.wheel.deadline())
+            .chain(self.play.deadline())
+            .chain(
+                self.play_pressed
+                    .filter(|_| self.play.raw)
+                    .map(|start| start.saturating_add(HOLD_US)),
+            )
             .chain(
                 self.held_start()
                     .map(|start| start.saturating_add(self.preview_offset())),
@@ -368,6 +392,25 @@ mod tests {
             &[WheelClick, WheelRelease, Previous, Next, Play],
         );
         check(&mut c, 40_000, UP, &[]);
+    }
+
+    #[test]
+    fn play_hold_fires_once_and_a_release_before_the_deadline_still_taps() {
+        let play = Inputs { play: true, ..UP };
+        let mut c = Controls::default();
+        check(&mut c, 0, play, &[]);
+        check(&mut c, 10_000, play, &[]);
+        assert_eq!(c.next_alarm_us(10_000, Wake::Edges, None), Some(HOLD_US));
+        check(&mut c, HOLD_US - 1, UP, &[]);
+        check(&mut c, HOLD_US + 9_999, UP, &[Play]);
+        let start = 600_000;
+        check(&mut c, start, play, &[]);
+        check(&mut c, start + DEBOUNCE_US, play, &[]);
+        check(&mut c, start + HOLD_US - 1, play, &[]);
+        check(&mut c, start + HOLD_US, play, &[Stop]);
+        check(&mut c, 1_200_000, play, &[]);
+        check(&mut c, 1_300_000, UP, &[]);
+        check(&mut c, 1_310_000, UP, &[]);
     }
 
     #[test]

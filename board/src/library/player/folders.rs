@@ -734,7 +734,7 @@ impl Folders {
         let awake = !ui.asleep();
         let browsing = ui.music_list_open();
         ui.input(event);
-        if !awake {
+        if !awake && event != Event::Stop {
             if event == Event::Play {
                 // Native output follows transport directly, including while browsing.
                 ui.take_music();

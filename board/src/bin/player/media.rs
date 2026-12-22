@@ -191,7 +191,7 @@ impl Slot {
         render_music(ui, frame, media, service);
     }
     pub fn input(&mut self, ui: &mut Ui, event: Event, now: u64) -> bool {
-        if ui.music_open()
+        if (ui.music_open() || event == Event::Stop)
             && let Some(m) = self.media.as_mut()
         {
             let playing = ui.music_playing_index();

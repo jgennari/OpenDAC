@@ -125,9 +125,17 @@ fn wheel_standby_retires_active_playback_and_wakes_on_a_fresh_click() {
 fn usb_shutdown_during_wheel_standby_cannot_be_woken() {
     let mut nano = player();
     advance(&mut nano, 350);
-    nano.device_enumerate().unwrap();
+    // The top switch is sampled before any host enumerates Control.
+    nano.input(Event::WheelPress);
+    advance(&mut nano, 4_800);
+    nano.input(Event::WheelRelease);
+    advance(&mut nano, 300);
+    assert_ne!(nano.frame(), &[0; 512], "a short hold entered standby");
+
     nano.input(Event::WheelPress);
     advance(&mut nano, 5_250);
+    assert_eq!(nano.frame(), &[0; 512]);
+    nano.device_enumerate().unwrap();
     assert_eq!(
         power_command(&mut nano, Command::Shutdown),
         Stage::Quiesced as u8

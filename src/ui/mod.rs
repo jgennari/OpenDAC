@@ -42,6 +42,8 @@ pub enum Event {
     WheelHold,
     Back,
     Play,
+    /// Local Play-button hold.
+    Stop,
     /// Headless WAV export and legacy wire input.
     Export,
     Previous,
@@ -287,13 +289,14 @@ impl Ui {
             return Some(self.signal());
         };
         if !(self.wake_for_input(event)
+            || event == Event::Stop
             || event == Event::Play && self.live_tool == LiveTool::Playing)
         {
             return Some(self.signal());
         }
 
         match event {
-            Event::Back => {
+            Event::Back | Event::Stop => {
                 self.end_live_tool();
                 return None;
             }
@@ -665,6 +668,10 @@ impl Ui {
             return;
         };
         let awake = self.wake_for_input(event);
+        if event == Event::Stop {
+            self.stop_music();
+            return;
+        }
         if !awake {
             if event == Event::Play && self.music.now == Some(Transport::Playing) {
                 self.music.pause();

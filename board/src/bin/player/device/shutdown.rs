@@ -59,7 +59,7 @@ impl DeviceMenu {
                 .menu
                 .wheel_pressed_at
                 .is_some_and(|start| self.menu.now_us - start >= 5_000_000)
-            && Menu::pins() & (1 << 5) != 0
+            && Menu::pins() & WHEEL_PIN != 0
         {
             self.shutdown.wheel_standby = true;
             self.shutdown.policy.request_shutdown();
@@ -110,7 +110,7 @@ impl DeviceMenu {
     #[inline(never)]
     fn poll_wheel_wake(&mut self) {
         let now = self.menu.now_us;
-        let wheel = self.menu.power.down(now, Menu::pins() & (1 << 5) != 0);
+        let wheel = self.menu.power.down(now, Menu::pins() & WHEEL_PIN != 0);
         let mut click = false;
         self.menu.controls.sample(
             now,
