@@ -183,6 +183,8 @@ pub struct Ui {
     volume_limit_index: usize,
     volume: u8,
     volume_ms: u32,
+    volume_wheel_ms: u32,
+    volume_wheel_step: i8,
     hz: u32,
     coarse: bool,
     note_index: usize,
@@ -223,6 +225,8 @@ impl Default for Ui {
             volume_limit_index: 3,
             volume: 100,
             volume_ms: 0,
+            volume_wheel_ms: 0,
+            volume_wheel_step: 0,
             hz: 440,
             coarse: false,
             note_index: nearest_note(440),
@@ -812,6 +816,7 @@ impl Ui {
 
         let scroll = !self.asleep && (self.music_now_playing() || self.music_list_visible());
         self.volume_ms = self.volume_ms.saturating_sub(elapsed_ms);
+        self.volume_wheel_ms = self.volume_wheel_ms.saturating_sub(elapsed_ms);
         if let Some(browser) = &mut self.music.standalone
             && scroll
         {

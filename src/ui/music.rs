@@ -2,6 +2,9 @@
 //! Paths, file names and audio buffers stay out of the shared state.
 use super::{Event, Page, Tool, Ui, offset_index};
 
+const VOLUME_WHEEL_WINDOW_MS: u32 = 100;
+const VOLUME_WHEEL_MAX_STEP: i8 = 4;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Directory {
     #[default]
@@ -113,6 +116,9 @@ impl Ui {
     pub fn music_status(&mut self, status: Transport) {
         if let Some(mut browser) = self.music.standalone.take() {
             browser.report_status(&mut self.music, status, !self.auto_advance_off);
+            if !browser.now_playing {
+                self.volume_wheel_ms = 0;
+            }
             self.music.standalone = Some(browser);
         } else if self.music.now.is_some() {
             self.music.now = Some(status);
@@ -139,9 +145,12 @@ impl Ui {
             if let Rotate(detents) = event
                 && self.music_now_playing()
             {
-                self.adjust_volume(detents);
-            } else if self.music.standalone_input(event, self.nano) {
-                self.page = Page::Home;
+                self.adjust_wheel_volume(detents);
+            } else {
+                self.volume_wheel_ms = 0;
+                if self.music.standalone_input(event, self.nano) {
+                    self.page = Page::Home;
+                }
             }
             return;
         }
@@ -343,6 +352,7 @@ impl Ui {
             browser.source &= browser.root;
             browser.root = true;
             browser.now_playing = false;
+            self.volume_wheel_ms = 0;
             browser.active_index = None;
             browser.top = 0;
             browser.start_from_browser = false;
@@ -467,7 +477,27 @@ impl Ui {
     pub fn quiet_music_start(&mut self) {
         if self.music.standalone.is_some() {
             self.volume = self.volume.min(15);
+            self.volume_wheel_ms = 0;
         }
+    }
+
+    fn adjust_wheel_volume(&mut self, detents: i32) {
+        // A batch carries no timing for its individual detents.
+        if !matches!(detents, -1 | 1) {
+            self.volume_wheel_ms = 0;
+            self.adjust_volume(detents);
+            return;
+        }
+
+        let direction = detents as i8;
+        let step = if self.volume_wheel_ms != 0 && self.volume_wheel_step.signum() == direction {
+            (self.volume_wheel_step.abs() + 1).min(VOLUME_WHEEL_MAX_STEP)
+        } else {
+            1
+        };
+        self.volume_wheel_ms = VOLUME_WHEEL_WINDOW_MS;
+        self.volume_wheel_step = direction * step;
+        self.adjust_volume(i32::from(self.volume_wheel_step));
     }
 
     pub(super) fn adjust_volume(&mut self, detents: i32) {

@@ -1413,6 +1413,81 @@ fn standalone_browses_and_advances_against_the_captured_queue() {
 }
 
 #[test]
+fn now_playing_volume_wheel_accelerates_and_resets_on_reverse_or_timeout() {
+    let mut ui = standalone_folder();
+    ui.input(Play);
+
+    for (delay_ms, detent, expected) in [
+        (0, 1, 16),
+        (100, 1, 17),
+        (99, 1, 19),
+        (40, 1, 22),
+        (40, 1, 26),
+        (40, 1, 30),
+        (40, -1, 29),
+        (40, -1, 27),
+        (100, -1, 26),
+        (40, -1, 24),
+    ] {
+        ui.tick(delay_ms);
+        ui.input(Rotate(detent));
+        assert_eq!(ui.music_volume(), expected);
+    }
+}
+
+#[test]
+fn now_playing_volume_wheel_clamps_and_keeps_rocker_track_steps() {
+    let mut ui = standalone_folder();
+    ui.volume_limit_index = 0;
+    ui.input(Play);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Start(1)));
+    ui.input(Play);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Pause));
+
+    for expected in [16, 18, 21, 25, 25] {
+        ui.tick(40);
+        ui.input(Rotate(1));
+        assert_eq!(ui.music_volume(), expected);
+    }
+    ui.input(Next);
+    assert_eq!(ui.music_playing_index(), Some(2));
+    assert_eq!(ui.music_volume(), 25);
+    ui.input(Previous);
+    assert_eq!(ui.music_playing_index(), Some(1));
+    assert_eq!(ui.music_volume(), 25);
+
+    for expected in [24, 22, 19, 15, 11, 7, 3, 0, 0] {
+        ui.tick(40);
+        ui.input(Rotate(-1));
+        assert_eq!(ui.music_volume(), expected);
+    }
+    ui.input(Rotate(1));
+    assert_eq!(ui.music_volume(), 1);
+}
+
+#[test]
+fn volume_wheel_batches_and_browser_navigation_keep_their_detent_counts() {
+    let mut ui = standalone_folder();
+    ui.input(Play);
+    ui.input(Rotate(1));
+    ui.input(Rotate(1));
+    assert_eq!(ui.music_volume(), 18);
+    ui.input(Rotate(3));
+    assert_eq!(ui.music_volume(), 21);
+    ui.input(Rotate(1));
+    assert_eq!(ui.music_volume(), 22);
+
+    ui.input(Select);
+    ui.input(Rotate(3));
+    assert_eq!(ui.music_index(), 4);
+    assert_eq!(ui.music_volume(), 22);
+    ui.input(Play);
+    assert!(ui.music_now_playing());
+    ui.input(Rotate(1));
+    assert_eq!(ui.music_volume(), 23);
+}
+
+#[test]
 fn standalone_paused_volume_clamps_and_wake_and_track_changes_preserve_gain() {
     let mut ui = standalone_folder();
     ui.timeout_index = 1;
