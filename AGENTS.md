@@ -2,14 +2,14 @@
 
 ## Threave subagents
 
-Use Threave for subagents. Delegate coding to **GPT-6.2-Sol**. The parent agent owns planning, review, integration and final verification. Give each coding agent a specific feature, acceptance criteria and a worktree.
+Use Threave for subagents. Delegate bounded coding tasks to a smaller, faster model tier within the parent session's provider and model family (mid/fast coding tier for implementation; flash/mini tier for documentation or mechanical cleanup), reserving stronger models for planning, review, integration and complex debugging. Discover exact model IDs with `"$THREAVE_BIN" agents options <provider>` or the harness model catalog rather than guessing names. The parent agent owns planning, review, integration and final verification. Give each coding agent a specific feature, acceptance criteria and a worktree.
 
 ```sh
-"$THREAVE_BIN" run --agent codex --model gpt-6.2-sol \
+"$THREAVE_BIN" run --agent "$agent" --model "$model" \
   --cwd "$worktree" --title "$feature" --prompt-file "$task" --detach --json
 ```
 
-Track the returned run ID with `runs wait` and `runs report`. Review the diff and test results before integrating. When work is completed and committed, archive the subagent using the CLI.
+Omit `--agent` and `--model` to inherit the parent session's defaults, or override `--model` to select a lighter tier in the same family. Track the returned run ID with `runs wait` and `runs report`. Review the diff and test results before integrating. When work is completed and committed, archive the subagent using the CLI.
 
 ## Feature tracking
 
