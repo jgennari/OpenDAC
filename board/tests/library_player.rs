@@ -1037,6 +1037,112 @@ mod large_card {
     }
 
     #[test]
+    fn deep_folder_back_and_playback_origin_restore_the_parent_window() {
+        let (reads, removed) = (Cell::new(0), Cell::new(false));
+        let mut disk = Disk::new(&reads, &removed);
+        let track = disk.wave(BASE, 1, "Deep", "Artist", "Artist", 1);
+        let filler = disk.wave(BASE + 1, 1, "Filler", "Artist", "Artist", 1);
+        let alias = |depth| format!("LEVEL{depth:03}   ");
+        let first = 50;
+        let depth = 30;
+        disk.dir_entry(2, 0, alias(1).as_bytes().try_into().unwrap(), first, 0);
+        for level in 1..=depth {
+            let dir = first + level - 1;
+            disk.link(dir, 0x0fff_ffff);
+            disk.dir_entry(dir, 0, b".          ", dir, 0);
+            disk.dir_entry(
+                dir,
+                1,
+                b"..         ",
+                if level == 1 { 0 } else { dir - 1 },
+                0,
+            );
+            let mut index = 2;
+            if level == 24 || level == depth {
+                for i in 0..9 {
+                    let name = format!("F{i:07}WAV");
+                    disk.dir_entry(
+                        dir,
+                        index,
+                        name.as_bytes().try_into().unwrap(),
+                        BASE + 1,
+                        filler,
+                    );
+                    index += 1;
+                }
+            }
+            if level == depth {
+                disk.dir_entry(dir, index, b"DEEP    WAV", BASE, track);
+            } else {
+                let name = alias(level + 1);
+                disk.dir_entry(dir, index, name.as_bytes().try_into().unwrap(), dir + 1, 0);
+            }
+        }
+        let mut volume = Fat32::mount(&mut disk).unwrap();
+        let (mut player, mut ui) = open(0);
+        let mut stage = [0; 512];
+        let mut settle = |player: &mut Folders, ui: &mut Ui| {
+            for _ in 0..80 {
+                let before = reads.get();
+                player.poll(&mut volume, ui, &mut stage).unwrap();
+                assert!(reads.get() - before <= 1);
+                if player.page.end || player.page.next.is_some() {
+                    return;
+                }
+            }
+            panic!("folder did not load");
+        };
+
+        for level in 1..=depth {
+            settle(&mut player, &mut ui);
+            if level == 25 {
+                player.input(&mut ui, Event::Rotate(8));
+                settle(&mut player, &mut ui);
+                player.input(&mut ui, Event::Previous);
+            }
+            assert_eq!(player.title(&ui), alias(level).trim_end());
+            player.input(&mut ui, Event::Select);
+        }
+        settle(&mut player, &mut ui);
+        player.input(&mut ui, Event::Rotate(8));
+        settle(&mut player, &mut ui);
+        player.input(&mut ui, Event::Next);
+        assert_eq!(player.title(&ui), "DEEP.WAV");
+        assert_eq!(player.input(&mut ui, Event::Select), Service::Flush);
+        // SAFETY: Queue is initialized to zero by the player.
+        let mut queue: menu_queue::Queue = unsafe { core::mem::zeroed() };
+        queue.capture(&mut player);
+        player.request.take();
+        let origin = ui.music_index();
+        ui.music_status(Transport::Playing);
+        assert!(ui.music_now_playing());
+        player.input(&mut ui, Event::Back);
+        assert_eq!(queue.key(&player, origin), (BASE, track));
+
+        for level in (1..=depth).rev() {
+            player.input(&mut ui, Event::Back);
+            settle(&mut player, &mut ui);
+            assert_eq!(player.title(&ui), alias(level).trim_end());
+            let (position, _) = player.browser_position(ui.music_index());
+            assert_eq!(position, if level == 25 { 9 } else { 1 });
+            if level > 1 {
+                assert_eq!(player.folder_name().text(), alias(level - 1).trim_end());
+            }
+        }
+        let mut parent = opendac_board::library::Name::EMPTY;
+        assert_eq!(player.browser_parent(&mut parent), "SD CARD");
+
+        queue.restore(&mut player, &mut ui, origin);
+        settle(&mut player, &mut ui);
+        assert_eq!(player.title(&ui), "DEEP.WAV");
+        assert_eq!(player.folder_name().text(), "LEVEL030");
+        assert_eq!(player.browser_position(ui.music_index()), (10, 10));
+        player.input(&mut ui, Event::Back);
+        settle(&mut player, &mut ui);
+        assert_eq!(player.title(&ui), "LEVEL030");
+    }
+
+    #[test]
     fn settled_child_prefetch_and_back_restore_the_parent_without_reads() {
         let (reads, removed) = (Cell::new(0), Cell::new(false));
         let mut disk = Disk::new(&reads, &removed);

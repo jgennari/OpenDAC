@@ -367,6 +367,7 @@ impl Slot {
                     Folders,
                     origin,
                     origin_depth,
+                    back,
                     catalog_origin,
                     restore_first,
                     page,
@@ -418,6 +419,7 @@ impl Slot {
                 // Folder breadcrumbs contain only integers.
                 (&raw mut (*player).origin).write_bytes(0, 1);
                 (&raw mut (*player).origin_depth).write(0);
+                (&raw mut (*player).back).write(Folders::EMPTY_BACK);
                 (&raw mut (*player).catalog_origin).write(None);
                 (&raw mut (*player).restore_first).write(0);
                 (&raw mut (*player).visible).write(false);

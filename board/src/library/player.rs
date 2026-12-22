@@ -281,6 +281,7 @@ pub enum DirectoryOwner {
     Folder,
     Catalog,
     Prefetch,
+    Back,
 }
 
 pub struct DirectoryWork {

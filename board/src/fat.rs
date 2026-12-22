@@ -329,6 +329,26 @@ impl<D: BlockDevice> OwnedFat32<D> {
         })
     }
 
+    /// Read the reserved second entry of a FAT32 subdirectory.
+    /// The listing cursor continues to hide both dot entries.
+    pub(crate) fn parent_cluster(&mut self, child: u32) -> Result<Option<u32>, Error<D::Error>> {
+        self.check_media()?;
+        let lba = self.layout.lba(child, 0)?;
+        let slot = &self.load_sector(lba)?[32..64];
+        if &slot[..11] != b"..         " || slot[11] & 0xd8 != 0x10 {
+            return Err(Error::NotDirectory);
+        }
+        let parent = (u32::from(word(slot, 20) & 0x0fff) << 16) | u32::from(word(slot, 26));
+        if parent == 0 || parent == self.layout.root {
+            return Ok(None);
+        }
+        if parent == child {
+            return Err(Error::Cycle);
+        }
+        self.layout.check(parent)?;
+        Ok(Some(parent))
+    }
+
     /// Start listing the root without reading or validating its FAT chain.
     pub fn root_cursor(&self) -> DirectoryCursor {
         DirectoryCursor::new(self.layout.root, true)

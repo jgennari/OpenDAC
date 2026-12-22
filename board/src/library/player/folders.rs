@@ -106,9 +106,19 @@ impl BrowserCache {
     };
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FolderBack {
+    Idle,
+    Parent(u32),
+    Grandparent(u32),
+    Name(u32),
+    Row(u32),
+}
+
 pub struct Folders {
     pub origin: [FolderPlaceSnapshot; MAX_DEPTH + 1],
     pub origin_depth: usize,
+    pub back: FolderBack,
     pub catalog_origin: Option<CatalogView>,
     pub restore_first: u32,
     pub index: Compact,
@@ -127,6 +137,7 @@ impl Folders {
 
     pub const EMPTY_CACHE: [BrowserCache; PAGED as usize] = [BrowserCache::EMPTY; PAGED as usize];
     pub const EMPTY_EDGE: BrowserEdge = BrowserEdge::EMPTY;
+    pub const EMPTY_BACK: FolderBack = FolderBack::Idle;
 
     pub const EMPTY: Self = Self {
         origin: [FolderPlaceSnapshot {
@@ -136,6 +147,7 @@ impl Folders {
             row: 0,
         }; MAX_DEPTH + 1],
         origin_depth: 0,
+        back: Self::EMPTY_BACK,
         catalog_origin: None,
         restore_first: 0,
         index: Compact::EMPTY,
@@ -160,6 +172,7 @@ impl Folders {
         self.edge.clear();
         self.catalog_origin = None;
         self.restore_first = 0;
+        self.back = FolderBack::Idle;
         self.request = None;
         self.metadata = false;
         self.page.path.place = FolderPlace::ROOT;
@@ -222,10 +235,11 @@ impl Folders {
         } else {
             let path = &self.page.path;
             self.origin_depth = path.depth;
-            for i in 0..path.depth {
+            // Beyond the cached ancestors, FAT supplies the path back.
+            for i in 0..path.depth.min(MAX_DEPTH) {
                 self.origin[i] = path.parents[i].into();
             }
-            self.origin[path.depth] = path.place.into();
+            self.origin[path.depth.min(MAX_DEPTH)] = path.place.into();
         }
     }
 
@@ -268,10 +282,11 @@ impl Folders {
         self.visible = true;
         self.metadata = false;
         let current = FolderPlaceSnapshot::from(self.page.path.place);
-        let restored = self.origin[self.origin_depth];
+        let restored = self.origin[self.origin_depth.min(MAX_DEPTH)];
         if current.cluster != restored.cluster
             || current.page != restored.page
             || self.page.depth_limit
+            || self.back != FolderBack::Idle
             || self.page.path.depth != self.origin_depth
         {
             if let Some(cache) = self.cache.first_mut() {
@@ -279,10 +294,11 @@ impl Folders {
             }
             let path = &mut self.page.path;
             path.depth = self.origin_depth;
-            for i in 0..path.depth {
+            for i in 0..path.depth.min(MAX_DEPTH) {
                 path.parents[i] = self.origin[i].into();
             }
             path.place = restored.into();
+            self.back = FolderBack::Idle;
             self.rewind();
         }
         self.restore_first = first;
@@ -414,7 +430,7 @@ impl Folders {
         let child = self
             .page
             .source(path.place.selected)
-            .filter(|e| e.is_dir() && path.depth < MAX_DEPTH);
+            .filter(|e| e.is_dir() && (PAGED || path.depth < MAX_DEPTH));
         let target = if let Some(entry) = child {
             (entry.first_cluster(), 0)
         } else if self.page.next.is_some() {
@@ -477,7 +493,10 @@ impl Folders {
             {
                 return Some("Loading");
             }
-        } else if self.edge.pending && !self.edge.previous || self.page.len == 0 && !self.page.end {
+        } else if self.back != FolderBack::Idle
+            || self.edge.pending && !self.edge.previous
+            || self.page.len == 0 && !self.page.end
+        {
             return Some("Loading");
         }
         None
@@ -787,7 +806,7 @@ impl Folders {
                     self.visible = false;
                     self.metadata = false;
                 }
-            } else if movement != 0 {
+            } else if movement != 0 && (self.metadata || self.back == FolderBack::Idle) {
                 if self.metadata {
                     if PAGED && (!self.index.nested() || self.scan.groups.active) {
                         self.move_catalog(ui, old as i32, movement, service);
@@ -848,14 +867,17 @@ impl Folders {
             }
             Some(MusicCommand::Enter(i)) if self.visible => {
                 self.edge.clear();
-                if self.page.path.depth == MAX_DEPTH {
+                if !PAGED && self.page.path.depth == MAX_DEPTH {
                     ui.set_music_directory(Directory::TooDeep, true, 0, 0);
                     self.page.depth_limit = true;
                     return Service::Idle;
                 }
-                self.save_parent();
+                if self.page.path.depth < MAX_DEPTH {
+                    self.save_parent();
+                    let path = &mut self.page.path;
+                    path.parents[path.depth] = path.place;
+                }
                 let path = &mut self.page.path;
-                path.parents[path.depth] = path.place;
                 path.depth += 1;
                 path.place = FolderPlace {
                     dir: self.page.entries[i].map(|e| (e.first_cluster(), e.name)),
@@ -869,14 +891,19 @@ impl Folders {
                 self.page.depth_limit = false;
                 self.publish(ui);
             }
-            Some(MusicCommand::Up) if self.page.path.depth > 0 => {
+            Some(MusicCommand::Up) if self.page.path.depth > 0 && self.back == FolderBack::Idle => {
                 self.edge.clear();
                 self.cancel_prefetch();
                 let path = &mut self.page.path;
-                path.depth -= 1;
-                core::mem::swap(&mut path.place, &mut path.parents[path.depth]);
-                self.rewind();
-                self.load_parent(service);
+                if PAGED && path.depth > MAX_DEPTH {
+                    self.back = FolderBack::Parent(path.place.dir.unwrap().0);
+                    self.rewind();
+                } else {
+                    path.depth -= 1;
+                    path.place = path.parents[path.depth];
+                    self.rewind();
+                    self.load_parent(service);
+                }
                 self.publish(ui);
             }
             Some(cmd @ (MusicCommand::Start(_) | MusicCommand::Stop)) => {
@@ -984,7 +1011,9 @@ impl Folders {
         ui: &mut Ui,
         stage: &mut [u8; 512],
     ) -> Result<bool, fat::Error<D::Error>> {
-        if ui.music_playing_index().is_some() {
+        if ui.music_playing_index().is_some()
+            || PAGED && !self.metadata && self.back != FolderBack::Idle
+        {
             return Ok(self.poll_browse(volume, ui, stage, &mut || {}));
         }
         if !self.metadata && self.visible && !self.page.end && self.page.next.is_none() {
@@ -1155,12 +1184,88 @@ impl Folders {
             Ok(dirty) => Ok(dirty),
             Err(e) if pending(&e) => Err(e),
             Err(_) => {
+                self.back = FolderBack::Idle;
                 self.page.status = Directory::Unreadable;
                 self.page.end = true;
                 self.publish(ui);
                 Ok(true)
             }
         }
+    }
+
+    /// Resolve the parent's alias from its own directory entry, then find the
+    /// child in the parent listing. Each step shares the normal FAT cursor.
+    #[inline(never)]
+    fn read_back<D: BlockDevice>(
+        &mut self,
+        volume: &mut OwnedFat32<D>,
+        ui: &mut Ui,
+    ) -> Result<bool, fat::Error<D::Error>> {
+        self.back = match self.back {
+            FolderBack::Parent(child) => {
+                let parent = volume
+                    .parent_cluster(child)?
+                    .ok_or(fat::Error::NotDirectory)?;
+                let path = &mut self.page.path;
+                path.depth -= 1;
+                path.place = FolderPlace {
+                    dir: Some((parent, Entry::from_directory(parent).name)),
+                    ..FolderPlace::ROOT
+                };
+                FolderBack::Grandparent(child)
+            }
+            FolderBack::Grandparent(child) => {
+                let parent = self.page.path.place.dir.unwrap().0;
+                let grandparent = volume.parent_cluster(parent)?.map(Entry::from_directory);
+                volume.begin_directory(&mut self.work.cursor, grandparent)?;
+                self.work.owner = DirectoryOwner::Back;
+                FolderBack::Name(child)
+            }
+            FolderBack::Name(child) if self.work.owner != DirectoryOwner::Back => {
+                FolderBack::Grandparent(child)
+            }
+            FolderBack::Name(child) => {
+                let place = &mut self.page.path.place;
+                let parent = place.dir.unwrap().0;
+                match volume.poll_dir(self.work.cursor.as_mut().unwrap())? {
+                    DirectoryStep::Entry(entry)
+                        if entry.is_dir() && entry.first_cluster() == parent =>
+                    {
+                        place.dir = Some((parent, entry.name));
+                        FolderBack::Row(child)
+                    }
+                    DirectoryStep::End => return Err(fat::Error::NotFound),
+                    _ => return Ok(false),
+                }
+            }
+            FolderBack::Row(child) => {
+                self.page
+                    .poll(volume, &mut self.work, cfg!(feature = "player"))?;
+                let next = self.page.next;
+                if next.is_none() && !self.page.end {
+                    return Ok(false);
+                }
+                if let Some(row) = self.page.entries.iter().position(|entry| {
+                    entry.is_some_and(|entry| entry.is_dir() && entry.first_cluster() == child)
+                }) {
+                    if next.is_some() {
+                        self.scan.after_next = self.work.cursor.as_ref().unwrap().position();
+                    }
+                    self.page.path.place.selected = row;
+                    self.back = FolderBack::Idle;
+                    self.publish(ui);
+                    return Ok(true);
+                }
+                let next = next.ok_or(fat::Error::NotFound)?;
+                self.page.path.place.page += 1;
+                self.page.clear_page();
+                self.page.insert(next);
+                self.page.skip = 0;
+                return Ok(false);
+            }
+            FolderBack::Idle => return Ok(false),
+        };
+        Ok(false)
     }
 
     #[inline(never)]
@@ -1170,6 +1275,9 @@ impl Folders {
         ui: &mut Ui,
         service: &mut dyn FnMut(),
     ) -> Result<bool, fat::Error<D::Error>> {
+        if PAGED && self.back != FolderBack::Idle {
+            return self.read_back(volume, ui);
+        }
         let old = self.page.len;
         let was_end = self.page.end;
         let folders = self.page.folders;

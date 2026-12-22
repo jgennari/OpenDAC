@@ -22,6 +22,8 @@ On Nano, choose Folders, Artists or Albums. Folders shows [real directories and 
 
 Turn the wheel one detent or tap Previous or Next to move one entry. The viewport slides as the cursor crosses an edge. The integrated player loads folder pages of eight entries and catalog windows of up to 32 records, subject to the shared label space. Each loaded window can span several display groups. Click to open a group or play a track. Hold the wheel to go Back. [Loading and playback limits](../history/large-card.md#browsing-on-nano) · [Rocker history](../history/top-button-navigation.md)
 
+Nano’s Folders view can browse beyond eight nested directories. Back from deeper folders follows the FAT32 parent link and returns to the page and row for the folder you left. Returning from playback restores the track’s original folder and page. The background catalog scan still visits only the first eight directory levels.
+
 ### Waiting for storage
 
 On the local v0.5.2 player, opening Player or waiting for a listing keeps the last published screen. Once a pending frame reaches the renderer, the divider stays still for 250 ms. A pulse up to 12 pixels wide then moves every 100 ms. After 1.5 seconds the heading reads READING SD. The firmware saves seven pixel rows and leaves the body in the existing framebuffer. Hold feedback takes priority. A synchronous mount can delay input and animation until the next service opportunity.
