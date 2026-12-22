@@ -5,7 +5,7 @@ use opendac::nano_layout::{
 use opendac_board::registers::{CRU_BASE, GRF_BASE, SDMMC_CMD, SYSTICK_VAL};
 use opendac_board::registers::{GPIO_EXT_PORT_OFFSET, GPIO0_BASE};
 
-use opendac::ui::{Directory, Event, Framebuffer, Transport, Ui};
+use opendac::ui::{Directory, Event, Framebuffer, MusicList, MusicRow, Transport, Ui};
 use opendac_board::{
     fat::{self, OwnedFat32},
     library::{Folders, Service},
@@ -62,36 +62,51 @@ fn render_music(
     media: Option<(&Folders, &Queue)>,
     service: &mut dyn FnMut(),
 ) {
-    let mut buffers = [[0; Folders::LABEL_BYTES]; 4];
-    let rows = if let Some((player, queue)) = media {
+    if let Some((player, queue)) = media {
+        let playing = ui.music_playing_index();
         if ui.music_now_playing() {
             let mut rows = [""; 4];
             if let Some(i) = ui.music_playing_index() {
                 rows[0] = queue.title(player, i);
                 rows[1] = queue.secondary(player, i);
             }
-            rows
-        } else {
-            if player.visible
-                && let Some(status) = player.status_row(ui)
-            {
+            ui.render_music_rows_serviced(frame, rows, service);
+            return;
+        }
+        if player.visible {
+            if let Some(status) = player.status_row(ui) {
                 ui.render_music_status_serviced(frame, status, service);
                 return;
             }
-            let mut rows = [""; 4];
-            if player.visible {
-                let base = ui.music_index() & !3;
-                for (i, (row, buffer)) in rows.iter_mut().zip(&mut buffers).enumerate() {
+            if ui.music_list_visible() {
+                let mut alias = opendac_board::library::Name::EMPTY;
+                let (position, total) = player.browser_position(ui.music_index());
+                let mut context = MusicList {
+                    parent: player.browser_parent(&mut alias),
+                    position,
+                    total,
+                    kinds: [MusicRow::Track; 3],
+                    active: None,
+                };
+                let key = playing.map_or((0, 0), |i| queue.key(player, i));
+                let mut buffers = [[0; Folders::LABEL_BYTES]; 3];
+                let mut rows = [""; 4];
+                let base = ui.music_viewport_start();
+                for (i, buffer) in buffers.iter_mut().enumerate() {
                     service();
-                    *row = player.display_row(base + i, buffer);
+                    let (label, kind, row_key) = player.browser_row(base + i as i32, buffer);
+                    rows[i] = label;
+                    context.kinds[i] = kind;
+                    if key.0 != 0 && key == row_key {
+                        context.active = Some(i as u8);
+                    }
                 }
+                ui.render_music_list_serviced(frame, rows, context, service);
+                return;
             }
-            rows
         }
-    } else {
-        [""; 4]
-    };
-    ui.render_music_rows_serviced(frame, rows, service);
+    }
+    ui.render_music_rows_serviced(frame, [""; 4], service);
 }
 
 #[derive(Default)]
@@ -161,7 +176,8 @@ impl Slot {
             if event == Event::Select && !was_now_playing {
                 let i = ui.music_index();
                 let same = playing.zip(m.player.entry(i)).is_some_and(|(p, entry)| {
-                    m.queue.key(&m.player, p) == (entry.first_cluster(), entry.size)
+                    entry.first_cluster() != 0
+                        && m.queue.key(&m.player, p) == (entry.first_cluster(), entry.size)
                 });
                 ui.set_music_active_index(same.then_some(i));
             }
@@ -330,7 +346,8 @@ impl Slot {
                     request,
                     metadata,
                     scan,
-                    index
+                    index,
+                    edge
                 );
                 fields!(
                     Folder,
@@ -377,6 +394,7 @@ impl Slot {
                 (&raw mut (*player).metadata).write(false);
                 (&raw mut (*player).scan).write(opendac_board::library::CatalogScan::EMPTY);
                 (&raw mut (*player).index).write(opendac_board::library::Compact::EMPTY);
+                (&raw mut (*player).edge).write(Folders::EMPTY.edge);
                 &mut *ptr
             }
         })

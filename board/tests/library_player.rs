@@ -868,6 +868,84 @@ mod large_card {
         panic!("catalog stalled");
     }
 
+    fn viewport(player: &Folders, ui: &Ui) -> [String; 3] {
+        std::array::from_fn(|row| {
+            let index = ui.music_viewport_start() + row as i32;
+            let mut buffer = [0; Folders::LABEL_BYTES];
+            player.browser_row(index, &mut buffer).0.to_owned()
+        })
+    }
+
+    #[test]
+    fn folder_viewport_keeps_neighbors_across_a_short_final_page() {
+        let (reads, removed) = (Cell::new(0), Cell::new(false));
+        let mut disk = Disk::new(&reads, &removed);
+        populate(&mut disk, 10, false);
+        let mut volume = Fat32::mount(&mut disk).unwrap();
+        let (mut player, mut ui) = open(0);
+        for _ in 0..200 {
+            player.poll(&mut volume, &mut ui, &mut [0; 512]).unwrap();
+        }
+        player.input(&mut ui, Event::Rotate(7));
+        assert_eq!(
+            viewport(&player, &ui),
+            ["F0000005.WAV", "F0000006.WAV", "F0000007.WAV"]
+        );
+        assert_eq!(player.browser_position(ui.music_index()), (8, 0));
+        player.input(&mut ui, Event::Next);
+        assert_eq!(
+            viewport(&player, &ui),
+            ["F0000006.WAV", "F0000007.WAV", "F0000008.WAV"]
+        );
+        for _ in 0..200 {
+            player.poll(&mut volume, &mut ui, &mut [0; 512]).unwrap();
+        }
+        player.input(&mut ui, Event::Next);
+        assert_eq!(player.browser_position(ui.music_index()), (10, 10));
+        player.input(&mut ui, Event::Previous);
+        player.input(&mut ui, Event::Previous);
+        for _ in 0..200 {
+            player.poll(&mut volume, &mut ui, &mut [0; 512]).unwrap();
+        }
+        assert_eq!(
+            viewport(&player, &ui),
+            ["F0000007.WAV", "F0000008.WAV", "F0000009.WAV"]
+        );
+        player.input(&mut ui, Event::Previous);
+        assert_eq!(
+            viewport(&player, &ui),
+            ["F0000006.WAV", "F0000007.WAV", "F0000008.WAV"]
+        );
+    }
+
+    #[test]
+    fn catalog_viewport_keeps_neighbors_across_variable_windows() {
+        for (count, long) in [(33, false), (35, true)] {
+            let (reads, removed) = (Cell::new(0), Cell::new(false));
+            let mut disk = Disk::new(&reads, &removed);
+            populate(&mut disk, count, long);
+            let mut volume = Fat32::mount(&mut disk).unwrap();
+            let (mut player, mut ui) = open(1);
+            settle(&mut player, &mut ui, &mut volume, &reads);
+            let boundary = player.progress().tracks as usize;
+            assert!(boundary < count);
+            player.input(&mut ui, Event::Rotate(boundary as i32 - 1));
+            player.input(&mut ui, Event::Next);
+            settle(&mut player, &mut ui, &mut volume, &reads);
+            for (row, id) in viewport(&player, &ui).iter().zip(boundary - 2..=boundary) {
+                assert!(row.starts_with(&format!("T{id:04}")), "{row}");
+            }
+            player.input(&mut ui, Event::Previous);
+            settle(&mut player, &mut ui, &mut volume, &reads);
+            let rows = viewport(&player, &ui);
+            assert!(rows[0].starts_with(&format!("T{:04}", boundary - 1)));
+            assert!(rows[1].starts_with(&format!("T{boundary:04}")));
+            if boundary + 1 == count {
+                assert!(rows[2].is_empty());
+            }
+        }
+    }
+
     #[test]
     fn thousands_of_distinct_files_and_groups_survive_record_and_text_boundaries() {
         let (reads, removed) = (Cell::new(0), Cell::new(false));

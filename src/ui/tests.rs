@@ -849,7 +849,9 @@ fn opt_in_uses_home_and_preserves_library_state_and_signal_tools() {
         assert_eq!(ui.take_music(), Some(MusicCommand::Stop));
         assert_eq!(ui.music_index(), 2);
         ui.input(Back);
-        ui.input(Back);
+        if !ui.nano {
+            ui.input(Back);
+        }
         ui.input(Rotate(3));
         ui.input(Back);
         assert!(ui.music_selected());
@@ -882,56 +884,91 @@ fn assert_frame_rows(first: &Framebuffer, second: &Framebuffer, rows: core::ops:
 }
 
 #[test]
-fn standalone_lists_draw_aligned_mixed_rows_and_skip_missing_labels() {
+fn standalone_lists_draw_three_rows_with_a_nine_pixel_focus_band() {
     let mut ui = standalone_folder();
-    let rows = [
-        "Northern.WAV",
-        "Blue_Train.FlAc",
-        "Night Mix.MP3",
-        "Last Song.WaV",
-    ];
     let mut frame = Framebuffer::default();
     let mut serviced = 0;
-    ui.render_music_rows_serviced(&mut frame, rows, || serviced += 1);
+    ui.render_music_rows_serviced(
+        &mut frame,
+        ["Northern.WAV", "Blue_Train.FlAc", "Night Mix.MP3", "Unused"],
+        || serviced += 1,
+    );
     assert!(serviced > 4);
+    assert!(frame.pixel(5, 7)); // Folder tab.
+    assert!(frame.pixel(127, 15));
+    assert!(frame.pixel(127, 23));
+    assert!(!frame.pixel(127, 24));
 
     let mut expected = Framebuffer::default();
-    expected.text(0, 8, b">", 1, true);
-    for (row, label) in [
-        b"NORTHERN.WAV".as_slice(),
-        b"BLUE TRAIN",
-        b"NIGHT MIX",
-        b"LAST SONG",
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        expected.text(15, row * 8, label, 1, true);
-    }
-    assert!(frame.pixel(6, 2)); // Folder tab joins the full top edge.
-    assert!(!frame.pixel(6, 0));
-    for y in 0..32 {
-        for x in (0..6).chain(13..128) {
-            assert_eq!(frame.pixel(x, y), expected.pixel(x, y), "pixel {x},{y}");
+    expected.text(13, 16, b"BLUE TRAIN", 1, true);
+    for y in 15..24 {
+        for x in 13..128 {
+            assert_eq!(frame.pixel(x, y), !expected.pixel(x, y), "pixel {x},{y}");
         }
     }
 
-    ui.render_with_title(&mut expected, rows[1]);
-    assert_frame_rows(&frame, &expected, 8..16);
-    let blank = Framebuffer::default();
-    assert_frame_rows(&expected, &blank, 0..8);
-    assert_frame_rows(&expected, &blank, 16..32);
+    ui.input(Next);
+    assert_eq!(ui.music_viewport_start(), 0);
+    ui.input(Next);
+    assert_eq!(ui.music_viewport_start(), 1);
+    ui.input(Next);
+    assert_eq!(ui.music_viewport_start(), 2);
+    ui.input(Previous);
+    assert_eq!(ui.music_viewport_start(), 2);
+    ui.input(Previous);
+    ui.input(Previous);
+    assert_eq!(ui.music_viewport_start(), 1);
+}
 
-    ui.input(Rotate(3));
-    ui.render_music_rows_serviced(&mut frame, ["Another.wav", "", "", ""], || {});
-    assert_frame_rows(&frame, &blank, 8..32);
-    assert!(frame.pixel(0, 0));
-    assert!(frame.pixel(6, 0)); // First row on the second page is a file.
-
+#[test]
+fn standalone_browser_playhead_redraws_on_pixel_change_and_root_back_returns_to_queue() {
+    let mut ui = standalone_folder();
     ui.input(Select);
-    ui.render_music_rows_serviced(&mut frame, ["Another.wav", "", "", ""], || {});
-    ui.render_with_title(&mut expected, "Another.wav");
-    assert_eq!(frame, expected);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Start(1)));
+    ui.input(Select);
+    let mut first = Framebuffer::default();
+    ui.render_music_serviced(&mut first, "Track", || {});
+    assert!(!ui.set_music_progress(7, 1270));
+    assert!(ui.set_music_progress(10, 1270));
+    assert!(!ui.set_music_progress(19, 1270));
+    let mut frame = Framebuffer::default();
+    ui.render_music_serviced(&mut frame, "Track", || {});
+    assert!(!first.pixel(0, 6));
+    assert!(frame.pixel(0, 6));
+    ui.input(Back);
+    ui.input(Back);
+    ui.input(Back);
+    assert!(ui.music_now_playing());
+    assert_eq!(ui.take_music(), None);
+}
+
+#[test]
+fn standalone_active_marker_is_independent_of_focus_and_moves_to_heading() {
+    let mut ui = standalone_folder();
+    ui.input(Select);
+    ui.take_music();
+    ui.input(Play);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Pause));
+    ui.input(Select);
+    ui.input(Next);
+
+    let mut frame = Framebuffer::default();
+    let labels = ["Folder", "Active", "Focused", ""];
+    ui.render_music_rows_serviced(&mut frame, labels, || {});
+    assert!(frame.pixel(4, 16));
+    assert!(!frame.pixel(5, 16));
+    assert!(frame.pixel(6, 16));
+    assert!(frame.pixel(127, 31));
+
+    // The same row position belongs to another folder.
+    ui.set_music_directory(STANDALONE_LIST, true, 2, 11);
+    ui.render_music_rows_serviced(&mut frame, labels, || {});
+    assert!(!frame.pixel(4, 16));
+    assert!((85..120).any(|x| frame.pixel(x, 0)));
+    ui.input(Play);
+    assert!(ui.music_now_playing());
+    assert_eq!(ui.transport(), Some(Transport::Paused));
+    assert_eq!(ui.take_music(), None);
 }
 
 #[test]
@@ -1406,9 +1443,12 @@ fn nano_missing_sd_shows_insert_and_requires_a_click() {
         ui.take_library(),
         Some(LibraryCommand::Open(LibraryView::Folders))
     );
-    ui.set_music_directory(STANDALONE_LIST, false, 0, 10);
+    ui.set_music_directory(STANDALONE_LIST, false, 0, 0);
+    ui.input(Back);
     ui.render(&mut frame);
-    assert!((25..32).all(|y| (0..128).all(|x| !frame.pixel(x, y))));
+    assert!(frame.pixel(dots, 2));
+    ui.input(Back);
+    assert!(!ui.music_open());
 }
 
 #[test]

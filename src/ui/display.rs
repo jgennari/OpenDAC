@@ -755,15 +755,17 @@ impl Ui {
         service: impl FnMut(),
     ) {
         let mut rows = [""; 4];
-        rows[if self.music_now_playing() {
+        let slot = if self.music_now_playing() {
             0
         } else {
-            self.music_index() % 4
-        }] = name;
+            self.music_index()
+                .saturating_sub_signed(self.music_viewport_start() as isize)
+        };
+        rows[slot] = name;
         self.render_music_rows_serviced(frame, rows, service);
     }
 
-    /// Draw one aligned page of names, or the title and secondary label in the first two slots on Now Playing.
+    /// Draw the sliding viewport in the first three slots, or the queued title on Now Playing.
     pub fn render_music_rows_serviced(
         &self,
         frame: &mut Framebuffer,
@@ -786,6 +788,21 @@ impl Ui {
             && let Some(browser) = &self.music.standalone
         {
             standalone_music(frame, self, browser, rows, service);
+        }
+    }
+
+    /// Draw a browser viewport with source-relative labels and playback identity.
+    pub fn render_music_list_serviced(
+        &self,
+        frame: &mut Framebuffer,
+        rows: [&str; 4],
+        context: MusicList<'_>,
+        service: &mut dyn FnMut(),
+    ) {
+        frame.bytes.fill(0);
+        service();
+        if self.music_list_visible() {
+            music_rows(frame, self, &rows, context, service);
         }
     }
 
@@ -845,7 +862,24 @@ fn standalone_music(
         return;
     }
     if browser.list_open() && music.directory.len() != 0 {
-        music_rows(frame, ui, &rows, service);
+        let top = ui.music_viewport_start();
+        let mut kinds = [MusicRow::Track; 3];
+        for (i, kind) in kinds.iter_mut().enumerate() {
+            if (top + i as i32) < music.directory.folders() as i32 {
+                *kind = MusicRow::Folder;
+            }
+        }
+        let context = MusicList {
+            parent: core::str::from_utf8(super::LibraryView::ALL[browser.root_index].label())
+                .unwrap(),
+            position: (music.index + 1) as u32,
+            total: music.directory.len() as u32,
+            kinds,
+            active: browser
+                .active_index
+                .and_then(|i| (i as i32 - top).try_into().ok()),
+        };
+        music_rows(frame, ui, &rows, context, service);
         return;
     }
     music_header(frame, service);
@@ -981,42 +1015,139 @@ fn music_header(frame: &mut Framebuffer, service: &mut dyn FnMut()) {
     service();
 }
 
-const LIST_X: usize = 15;
+const LIST_X: usize = 13;
+
+#[derive(Clone, Copy)]
+pub enum MusicRow {
+    Track,
+    Folder,
+    Artist,
+    Album,
+}
+
+pub struct MusicList<'a> {
+    pub parent: &'a str,
+    pub position: u32,
+    /// Zero when the complete list size is unknown.
+    pub total: u32,
+    pub kinds: [MusicRow; 3],
+    /// Active track's slot in the viewport, when visible.
+    pub active: Option<u8>,
+}
 
 #[inline(never)]
-fn music_rows(frame: &mut Framebuffer, ui: &Ui, rows: &[&str; 4], service: &mut dyn FnMut()) {
-    let selected = ui.music_index() % 4;
-    let base = ui.music_index() - selected;
-    let folders = ui.music.directory.folders();
+fn music_rows(
+    frame: &mut Framebuffer,
+    ui: &Ui,
+    rows: &[&str; 4],
+    context: MusicList<'_>,
+    service: &mut dyn FnMut(),
+) {
+    let browser = ui.music.standalone.as_ref().unwrap();
+    let mut pager = [0; 21];
+    let mut start = pager.len();
+    if context.position != 0 {
+        if context.total != 0 {
+            start -= decimal(context.total, &mut pager).len() + 1;
+            pager[start] = b'/';
+        }
+        start -= decimal(context.position, &mut pager[..start]).len();
+    }
+    let right = RIGHT - (pager.len() - start) * 5;
+    let playing = matches!(ui.transport(), Some(Transport::Playing | Transport::Paused));
+    let paused = ui.transport() == Some(Transport::Paused);
+    let marker = if paused {
+        &[5, 5, 5]
+    } else {
+        &[4, 6, 7, 6, 4][..]
+    };
+    let active = context.active.filter(|&i| i < 3);
+    let offscreen = playing && active.is_none();
+    browser_caption(
+        frame,
+        MARGIN,
+        right - if offscreen { 6 } else { 1 },
+        music_characters(context.parent),
+        service,
+    );
+    if offscreen {
+        frame.icon(right - 5, 0, 3, marker);
+    }
+    browser_caption(frame, right, WIDTH, pager[start..].iter().copied(), service);
+
+    let (elapsed, duration) = browser.progress.unwrap_or_default();
+    let playhead = super::music::progress_pixels(elapsed, duration, 128);
+    frame.bytes[5 * STRIDE..6 * STRIDE].fill(0x55);
+    let line = &mut frame.bytes[6 * STRIDE..7 * STRIDE];
+    for (i, byte) in line.iter_mut().enumerate() {
+        let bits = playhead.saturating_sub(i * 8).min(8);
+        *byte = (0xff00u16 >> bits) as u8;
+    }
+    service();
+
+    let selected = (ui.music_index() as i32 - ui.music_viewport_start()) as usize;
     let step = ui.music_scroll_step() as usize;
-    for (row, &name) in rows.iter().enumerate() {
-        if name.is_empty() {
-            continue;
-        }
-        let y = row * 8;
-        let folder = base + row < folders;
-        frame.icon(
-            6,
-            y,
-            7,
-            if folder {
-                &[0x38, 0x28, 0x7f, 0x41, 0x41, 0x41, 0x7f]
+    let mut y = 7;
+    for (row, (&name, kind)) in rows.iter().zip(context.kinds).enumerate() {
+        let focused = row == selected;
+        let text_y = y + usize::from(focused);
+        if !name.is_empty() {
+            let icon: &[u16] = match kind {
+                MusicRow::Folder => &[0x38, 0x28, 0x7f, 0x41, 0x41, 0x41, 0x7f],
+                MusicRow::Artist => &[0x1c, 0x14, 0x1c, 0, 0x3e, 0x22, 0x3e],
+                MusicRow::Album => &[0x1c, 0x22, 0x49, 0x55, 0x49, 0x22, 0x1c],
+                MusicRow::Track => &[0x06, 0x06, 0x0a, 0x08, 0x38, 0x78, 0x30],
+            };
+            if playing && active == Some(row as u8) {
+                frame.icon(4, text_y + 1, 3, marker);
             } else {
-                &[0x7c, 0x46, 0x5f, 0x51, 0x71, 0x41, 0x7f]
-            },
-        );
-        if row == selected {
-            frame.text(0, y, b">", 1, true);
+                frame.icon(2, text_y, 7, icon);
+            }
+            service();
+            music_marquee(
+                frame,
+                LIST_X,
+                text_y,
+                list_label(name, !matches!(kind, MusicRow::Track)),
+                if focused { step } else { 0 },
+                service,
+            );
+            if focused {
+                for line in frame.bytes[y * STRIDE..(y + 9) * STRIDE].chunks_mut(STRIDE) {
+                    for byte in line {
+                        *byte = !*byte;
+                    }
+                    service();
+                }
+            }
         }
+        y += if focused { 10 } else { 8 };
+    }
+}
+
+fn browser_caption(
+    frame: &mut Framebuffer,
+    mut x: usize,
+    right: usize,
+    text: impl Iterator<Item = u8>,
+    service: &mut dyn FnMut(),
+) {
+    for character in text {
+        let width = if matches!(character, b'M' | b'W' | b'V') {
+            5
+        } else {
+            4
+        };
+        if x + width > right {
+            break;
+        }
+        for (y, bits) in font::caption(character).iter().enumerate() {
+            for dx in 0..width {
+                frame.set(x + dx, y, bits & (1 << (width - 1 - dx)) != 0);
+            }
+        }
+        x += width + 1;
         service();
-        music_marquee(
-            frame,
-            LIST_X,
-            y,
-            list_label(name, folder),
-            if row == selected { step } else { 0 },
-            service,
-        );
     }
 }
 

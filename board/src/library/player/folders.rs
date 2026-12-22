@@ -1,6 +1,6 @@
 //! Folder-first scheduler for the integrated RX64 image.
 use super::*;
-use opendac::ui::Event;
+use opendac::ui::{Event, MusicRow};
 
 use super::compact::{AliasStem, HINT_BYTES, HintNames, alias_stem};
 
@@ -38,6 +38,44 @@ impl From<FolderPlaceSnapshot> for FolderPlace {
     }
 }
 
+#[derive(Clone, Copy)]
+struct EdgeRow {
+    title: [u8; 40],
+    len: u8,
+    kind: MusicRow,
+    key: (u32, u32),
+}
+
+impl EdgeRow {
+    const EMPTY: Self = Self {
+        title: [0; 40],
+        len: 0,
+        kind: MusicRow::Track,
+        key: (0, 0),
+    };
+}
+
+/// Two labels from the window just left by the cursor.
+pub struct BrowserEdge {
+    rows: [EdgeRow; 2],
+    previous: bool,
+    pending: bool,
+}
+
+impl BrowserEdge {
+    pub const EMPTY: Self = Self {
+        rows: [EdgeRow::EMPTY; 2],
+        previous: false,
+        pending: false,
+    };
+
+    fn clear(&mut self) {
+        self.rows[0].len = 0;
+        self.rows[1].len = 0;
+        self.pending = false;
+    }
+}
+
 pub struct Folders {
     pub origin: [FolderPlaceSnapshot; MAX_DEPTH + 1],
     pub origin_depth: usize,
@@ -50,6 +88,7 @@ pub struct Folders {
     pub work: DirectoryWork,
     pub visible: bool,
     pub request: Option<MusicCommand>,
+    pub edge: BrowserEdge,
 }
 impl Folders {
     // One 255-byte catalog title, the longest hint and a separating space.
@@ -72,10 +111,12 @@ impl Folders {
         work: DirectoryWork::EMPTY,
         visible: false,
         request: None,
+        edge: BrowserEdge::EMPTY,
     };
 
     pub fn reset(&mut self, ui: &mut Ui, status: Directory) {
         self.visible = false;
+        self.edge.clear();
         self.catalog_origin = None;
         self.restore_first = 0;
         self.request = None;
@@ -123,6 +164,7 @@ impl Folders {
     }
 
     pub fn restore_catalog(&mut self, ui: &mut Ui, slot: u8) {
+        self.edge.clear();
         if let Some(view) = self.catalog_origin {
             self.visible = true;
             self.metadata = true;
@@ -144,6 +186,7 @@ impl Folders {
     }
 
     pub fn restore_folder(&mut self, ui: &mut Ui, first: u32) {
+        self.edge.clear();
         self.visible = true;
         self.metadata = false;
         let current = FolderPlaceSnapshot::from(self.page.path.place);
@@ -197,7 +240,7 @@ impl Folders {
             {
                 return Some("Loading");
             }
-        } else if self.page.len == 0 && !self.page.end {
+        } else if self.edge.pending && !self.edge.previous || self.page.len == 0 && !self.page.end {
             return Some("Loading");
         }
         None
@@ -219,7 +262,7 @@ impl Folders {
             self.listing(ui, self.index.directory()),
             self.index.nested(),
             at,
-            self.index.list(),
+            self.index.list() ^ self.scan.page.wrapping_mul(0x100_0000),
         );
     }
     fn publish(&self, ui: &mut Ui) {
@@ -228,7 +271,7 @@ impl Folders {
             self.listing(ui, self.page.status),
             path.depth != 0,
             path.place.selected,
-            path.place.list,
+            path.place.dir.map_or(0, |dir| dir.0),
         );
     }
     pub fn entry(&self, index: usize) -> Option<Entry> {
@@ -265,18 +308,137 @@ impl Folders {
         }
     }
 
-    /// Read adjacent names from the published window without advancing the scan.
-    pub fn row_labels(&self, selected: usize, service: &mut dyn FnMut()) -> [&str; 4] {
-        let mut rows = [""; 4];
-        if self.visible {
-            let base = selected & !3;
-            for (row, title) in rows.iter_mut().enumerate() {
-                service();
-                *title = self.row_title(base + row);
+    pub fn browser_parent<'a>(&'a self, alias: &'a mut Name) -> &'a str {
+        if self.metadata {
+            self.index.parent()
+        } else if let Some((_, name)) = self.page.path.place.dir {
+            *alias = Name::new(name);
+            alias.text()
+        } else {
+            "SD CARD"
+        }
+    }
+
+    pub fn browser_position(&self, index: usize) -> (u32, u32) {
+        if self.metadata {
+            if self.scan.page != 0 {
+                return (0, 0);
+            }
+            let total = if self.scan.progress.complete && !self.scan.progress.full {
+                self.index.rows() as u32
+            } else {
+                0
+            };
+            (index as u32 + 1, total)
+        } else {
+            let offset = u32::from(self.page.path.place.page) * PAGE_ENTRIES as u32;
+            (
+                offset + index as u32 + 1,
+                if self.page.end {
+                    offset + self.page.len as u32
+                } else {
+                    0
+                },
+            )
+        }
+    }
+
+    fn browser_len(&self) -> i32 {
+        if self.metadata {
+            self.index.rows()
+        } else {
+            self.page.len as i32
+        }
+    }
+
+    fn browser_kind(&self, index: usize) -> MusicRow {
+        if self.metadata {
+            self.index.row_kind()
+        } else if index < self.page.folders {
+            MusicRow::Folder
+        } else {
+            MusicRow::Track
+        }
+    }
+
+    pub fn browser_row<'a>(
+        &'a self,
+        index: i32,
+        buffer: &'a mut [u8; Self::LABEL_BYTES],
+    ) -> (&'a str, MusicRow, (u32, u32)) {
+        let len = self.browser_len();
+        if (0..len).contains(&index) {
+            let index = index as usize;
+            (
+                self.display_row(index, buffer),
+                self.browser_kind(index),
+                self.browser_key(index),
+            )
+        } else {
+            let edge = if self.edge.previous {
+                index + 2
+            } else {
+                index - len
+            };
+            if let Some(row) = self.edge.rows.get(edge as usize).filter(|row| row.len != 0) {
+                (
+                    core::str::from_utf8(&row.title[..usize::from(row.len)]).unwrap_or(""),
+                    row.kind,
+                    row.key,
+                )
+            } else {
+                ("", MusicRow::Track, (0, 0))
             }
         }
-        rows
     }
+
+    fn browser_key(&self, index: usize) -> (u32, u32) {
+        if matches!(self.browser_kind(index), MusicRow::Track) {
+            let entry = if self.metadata {
+                self.index.entry(index)
+            } else {
+                self.page.source(index)
+            };
+            entry.map_or((0, 0), |entry| (entry.first_cluster(), entry.size))
+        } else {
+            (0, 0)
+        }
+    }
+
+    #[inline(never)]
+    fn remember_edge(&mut self, forward: bool, service: &mut dyn FnMut()) {
+        let start = if forward { self.browser_len() - 2 } else { 0 };
+        let mut buffer = [0; Self::LABEL_BYTES];
+        for slot in 0..2 {
+            service();
+            let index = start + slot as i32;
+            let mut row = EdgeRow::EMPTY;
+            if (0..self.browser_len()).contains(&index) {
+                let index = index as usize;
+                let label = self.display_row(index, &mut buffer);
+                let len = label.floor_char_boundary(row.title.len());
+                row.title[..len].copy_from_slice(&label.as_bytes()[..len]);
+                row.len = len as u8;
+                row.kind = self.browser_kind(index);
+                row.key = self.browser_key(index);
+            }
+            self.edge.rows[slot] = row;
+        }
+        self.edge.previous = forward;
+        self.edge.pending = true;
+    }
+
+    fn place_edge(&mut self, ui: &mut Ui) {
+        if core::mem::take(&mut self.edge.pending) {
+            let focus = if self.edge.previous {
+                (ui.music_index() + self.edge.rows.iter().filter(|row| row.len != 0).count()).min(2)
+            } else {
+                0
+            };
+            ui.set_music_viewport_focus(focus);
+        }
+    }
+
     pub fn display_row<'a>(
         &'a self,
         index: usize,
@@ -296,6 +458,7 @@ impl Folders {
     }
 
     fn open(&mut self, ui: &mut Ui, view: LibraryView, service: &mut dyn FnMut()) {
+        self.edge.clear();
         self.visible = true;
         self.metadata = view != LibraryView::Folders;
         if self.metadata {
@@ -321,7 +484,7 @@ impl Folders {
     ) -> Service {
         let old = ui.music_index();
         let awake = !ui.asleep();
-        let browsing = !ui.music_now_playing();
+        let browsing = ui.music_list_open();
         ui.input(event);
         if !awake {
             return Service::Idle;
@@ -349,6 +512,7 @@ impl Folders {
                 if !nested {
                     self.visible = false;
                     self.metadata = false;
+                    self.edge.clear();
                 }
             } else if movement != 0 {
                 if self.metadata {
@@ -361,7 +525,7 @@ impl Folders {
                     } else {
                         old as i32 + movement
                     };
-                    self.move_folder(ui, at);
+                    self.move_folder(ui, at, service);
                 }
             }
         }
@@ -375,14 +539,17 @@ impl Folders {
         match ui.take_music() {
             Some(MusicCommand::Enter(_)) if status => {}
             Some(MusicCommand::Enter(i)) if self.metadata => {
+                self.edge.clear();
                 self.index.enter_serviced(i, service);
                 self.show_index(ui, 0);
             }
             Some(MusicCommand::Up) if self.metadata => {
+                self.edge.clear();
                 let pos = self.index.up_serviced(service).unwrap_or(0);
                 self.show_index(ui, pos);
             }
             Some(MusicCommand::Enter(i)) if self.visible => {
+                self.edge.clear();
                 if path.depth == MAX_DEPTH {
                     ui.set_music_directory(Directory::TooDeep, true, 0, 0);
                     self.page.depth_limit = true;
@@ -402,6 +569,7 @@ impl Folders {
                 self.publish(ui);
             }
             Some(MusicCommand::Up) if path.depth > 0 => {
+                self.edge.clear();
                 path.depth -= 1;
                 core::mem::swap(&mut path.place, &mut path.parents[path.depth]);
                 self.rewind();
@@ -415,16 +583,25 @@ impl Folders {
         }
         Service::Idle
     }
-    fn move_folder(&mut self, ui: &mut Ui, at: i32) {
-        let f = &mut self.page;
+    fn move_folder(&mut self, ui: &mut Ui, at: i32, service: &mut dyn FnMut()) {
         let width = PAGE_ENTRIES as i32;
+        if PAGED
+            && (at < 0 && self.page.path.place.page > 0 || at >= width && self.page.next.is_some())
+        {
+            self.remember_edge(at >= width, service);
+        }
+        let f = &mut self.page;
         if !PAGED && at < 0 && f.path.place.page > 0 {
             f.path.place.page -= 1;
             f.path.place.selected = 0;
             self.rewind();
         } else if PAGED && at < 0 && f.path.place.page > 0 {
             let absolute = (i32::from(f.path.place.page) * width + at).max(0);
-            f.path.place.page = (absolute / width) as u16;
+            let page = (absolute / width) as u16;
+            if page + 1 != f.path.place.page {
+                self.edge.clear();
+            }
+            f.path.place.page = page;
             f.path.place.selected = (absolute % width) as usize;
             self.rewind();
         } else {
@@ -454,32 +631,37 @@ impl Folders {
             };
         }
         self.publish(ui);
+        if self.edge.previous {
+            self.place_edge(ui);
+        }
     }
 
     // Every window has its own sorted groups. A negative target counts from
     // the end of the previous window, whose row count isn't known yet.
     fn move_catalog(&mut self, ui: &mut Ui, old: i32, movement: i32, service: &mut dyn FnMut()) {
-        let scan = &mut self.scan;
+        let scan = &self.scan;
         let target = scan.target.unwrap_or(old).saturating_add(movement);
         if scan.target.is_some() {
-            scan.target = Some(target);
+            self.scan.target = Some(target);
             return;
         }
         if target < 0 && scan.page > 0 {
             let previous = scan.page - 1;
-            scan.reset();
-            scan.replay = previous;
+            self.remember_edge(false, service);
+            self.scan.reset();
+            self.scan.replay = previous;
             self.work.owner = DirectoryOwner::Idle;
-            scan.target = Some(target);
+            self.scan.target = Some(target);
         } else if target >= self.index.rows() && !scan.progress.complete && !scan.progress.full {
             // The wheel can outrun the first prefix reads. Resolve the requested
             // row once this window's ordering and group count are known.
-            scan.target = Some(target);
+            self.scan.target = Some(target);
             self.show_index(ui, 0);
             return;
         } else if target >= self.index.rows() && scan.progress.full {
-            scan.target = Some(target - self.index.rows());
-            scan.advance();
+            self.remember_edge(true, service);
+            self.scan.target = Some(target - self.index.rows());
+            self.scan.advance();
         } else {
             return;
         }
@@ -500,7 +682,7 @@ impl Folders {
             return Ok(self.poll_browse(volume, ui, stage, &mut || {}));
         }
         if !self.metadata && self.visible && !self.page.end && self.page.next.is_none() {
-            return self.read_page(volume, ui, self.page.len, self.page.folders);
+            return self.read_page(volume, ui, &mut || {});
         }
         self.poll_catalog(volume, ui, stage, &mut || {})
     }
@@ -530,6 +712,7 @@ impl Folders {
                 if self.scan.replay > 0 {
                     self.scan.replay -= 1;
                 } else {
+                    self.remember_edge(true, service);
                     self.scan.target = Some(target - rows);
                 }
                 if ui.music_playing_index().is_some() && self.catalog_origin.is_some() {
@@ -552,6 +735,7 @@ impl Folders {
                     target
                 };
                 self.show_index(ui, at as usize);
+                self.place_edge(ui);
                 return Ok(true);
             }
         } else if self.metadata && (inserted || PAGED && !finished && self.scan.progress.complete) {
@@ -615,7 +799,7 @@ impl Folders {
         {
             return Ok(false);
         }
-        match self.read_page(volume, ui, self.page.len, self.page.folders) {
+        match self.read_page(volume, ui, service) {
             Ok(dirty) => Ok(dirty),
             Err(e) if pending(&e) => Err(e),
             Err(_) => {
@@ -632,9 +816,11 @@ impl Folders {
         &mut self,
         volume: &mut OwnedFat32<D>,
         ui: &mut Ui,
-        old: usize,
-        folders: usize,
+        service: &mut dyn FnMut(),
     ) -> Result<bool, fat::Error<D::Error>> {
+        let old = self.page.len;
+        let was_end = self.page.end;
+        let folders = self.page.folders;
         match self
             .page
             .poll(volume, &mut self.work, cfg!(feature = "player"))
@@ -654,11 +840,20 @@ impl Folders {
         if PAGED && !self.page.depth_limit && (self.page.next.is_some() || self.page.end) {
             let row = self.page.path.place.selected;
             if row >= self.page.len {
-                self.move_folder(ui, row as i32);
+                self.move_folder(ui, row as i32, service);
                 return Ok(true);
             }
         }
-        if !self.visible || self.page.depth_limit || old == self.page.len {
+        if self.edge.pending && (self.page.next.is_some() || self.page.end) {
+            self.edge.pending = false;
+            self.publish(ui);
+            ui.set_music_viewport_focus(0);
+            return Ok(true);
+        }
+        if !self.visible
+            || self.page.depth_limit
+            || old == self.page.len && was_end == self.page.end
+        {
             return Ok(false);
         }
         let selected = &mut self.page.path.place.selected;
@@ -867,75 +1062,5 @@ impl CatalogScan {
         self.pending = None;
         self.file = None;
         inserted
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn labels_follow_the_published_folder_window() {
-        let mut player = Folders::EMPTY;
-        player.visible = true;
-        for (i, name) in [
-            *b"ALBUM\0\0\0\0\0\0\0",
-            *b"FIRST.WAV\0\0\0",
-            *b"SECOND.WAV\0\0",
-            *b"THIRD.WAV\0\0\0",
-            *b"FOURTH.WAV\0\0",
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let entry = if i == 0 {
-                Entry::from_directory(2)
-            } else {
-                Entry::from_file(i as u32 + 2, 100)
-            };
-            player.page.insert(entry);
-            player.page.aliases[i] = Name(name);
-        }
-        assert_eq!(
-            player.row_labels(3, &mut || {}),
-            ["ALBUM", "FIRST.WAV", "SECOND.WAV", "THIRD.WAV"]
-        );
-        assert_eq!(player.row_labels(4, &mut || {}), ["FOURTH.WAV", "", "", ""]);
-        player.visible = false;
-        assert_eq!(player.row_labels(4, &mut || {}), [""; 4]);
-    }
-
-    #[test]
-    fn labels_follow_catalog_group_and_track_order() {
-        let mut player = Folders::EMPTY;
-        player.visible = true;
-        player.metadata = true;
-        for (i, artist, album, title) in [
-            (2, "B", "Records", "Later"),
-            (1, "A", "Album", "First"),
-            (3, "A", "Album", "Second"),
-        ] {
-            player.index.insert_serviced(
-                Entry::from_file(i, 100).file_key(),
-                Tags {
-                    artist,
-                    album,
-                    title,
-                    ..Tags::default()
-                },
-                "TRACK.WAV",
-                HintNames::EMPTY,
-                &mut || {},
-            );
-        }
-        player.index.open(LibraryView::Artists);
-        assert_eq!(player.row_labels(1, &mut || {}), ["A", "B", "", ""]);
-        player.index.enter(0);
-        assert_eq!(player.row_labels(0, &mut || {}), ["Album", "", "", ""]);
-        player.index.enter(0);
-        assert_eq!(
-            player.row_labels(1, &mut || {}),
-            ["First", "Second", "", ""]
-        );
     }
 }

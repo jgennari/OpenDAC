@@ -264,7 +264,8 @@ pub(super) struct Browser {
     pub progress: Option<(u32, u32)>,
     pub format: Option<MusicFormat>,
     list: u32,
-    active_index: Option<usize>,
+    pub active_index: Option<usize>,
+    top: i32,
     start_from_browser: bool,
     pending: Option<LibraryCommand>,
 }
@@ -284,6 +285,7 @@ impl Default for Browser {
             format: None,
             list: 0,
             active_index: None,
+            top: 0,
             start_from_browser: false,
             pending: None,
         }
@@ -340,6 +342,7 @@ impl Ui {
             browser.root = true;
             browser.now_playing = false;
             browser.active_index = None;
+            browser.top = 0;
             browser.start_from_browser = false;
             if self.live_tool == super::LiveTool::Idle {
                 self.volume_ms = 0;
@@ -365,16 +368,37 @@ impl Ui {
             self.set_directory(directory, nested, index);
             return;
         };
+        if browser.root || browser.list != list {
+            browser.top = 0;
+        }
         browser.root = false;
         browser.scroll_ms = 0;
         browser.list = list;
         browser.active_index = browser
             .queue
-            .filter(|queue| queue.list == list)
+            .filter(|queue| {
+                queue.list == list && (directory.folders()..directory.len()).contains(&queue.index)
+            })
             .map(|q| q.index);
         self.music.directory = directory;
         self.music.nested = nested;
         self.music.index = index.min(directory.len().saturating_sub(1));
+        browser.follow_cursor(self.music.index);
+    }
+
+    /// First of the three displayed rows, relative to the current storage window.
+    pub fn music_viewport_start(&self) -> i32 {
+        self.music
+            .standalone
+            .as_ref()
+            .map_or(0, |browser| browser.top)
+    }
+
+    /// Place the cursor in the viewport after crossing a storage window boundary.
+    pub fn set_music_viewport_focus(&mut self, row: usize) {
+        if let Some(browser) = &mut self.music.standalone {
+            browser.top = self.music.index as i32 - row.min(2) as i32;
+        }
     }
 
     /// Override the active track's position in the visible listing, including aliases.
@@ -412,10 +436,12 @@ impl Ui {
                 .map_or(self.music.now.is_some(), |b| b.now_playing)
     }
 
-    pub(super) fn music_list_visible(&self) -> bool {
+    pub fn music_list_visible(&self) -> bool {
+        !self.asleep && self.music.directory.len() != 0 && self.music_list_open()
+    }
+
+    pub fn music_list_open(&self) -> bool {
         self.music_open()
-            && !self.asleep
-            && self.music.directory.len() != 0
             && self
                 .music
                 .standalone
@@ -459,7 +485,9 @@ impl Ui {
     /// Publish output timing and report whether Now Playing needs a redraw.
     /// Zero duration means the total is unknown. Discard reports for replaced tracks.
     pub fn set_music_progress(&mut self, elapsed_ms: u32, duration_ms: u32) -> bool {
-        let visible = self.music_now_playing() && !self.asleep;
+        let now_playing = self.music_now_playing();
+        let visible_list = self.music_list_visible();
+        let awake = !self.asleep;
         if let Some(browser) = &mut self.music.standalone
             && browser.queue.is_some_and(|queue| !queue.needs_start)
             && matches!(self.music.now, Some(Transport::Playing | Transport::Paused))
@@ -470,13 +498,20 @@ impl Ui {
                 elapsed_ms.min(duration_ms)
             };
             let previous = browser.progress.replace((elapsed, duration_ms));
-            return visible
-                && previous.is_none_or(|(old_elapsed, old_duration)| {
-                    old_duration != duration_ms
-                        || old_elapsed / 1000 != elapsed / 1000
-                        || progress_pixels(old_elapsed, old_duration, 124)
-                            != progress_pixels(elapsed, duration_ms, 124)
-                });
+            return awake
+                && if now_playing {
+                    previous.is_none_or(|(old_elapsed, old_duration)| {
+                        old_duration != duration_ms
+                            || progress_pixels(old_elapsed, old_duration, 124)
+                                != progress_pixels(elapsed, duration_ms, 124)
+                            || old_elapsed / 1000 != elapsed / 1000
+                    })
+                } else {
+                    let (old_elapsed, old_duration) = previous.unwrap_or_default();
+                    visible_list
+                        && progress_pixels(old_elapsed, old_duration, 128)
+                            != progress_pixels(elapsed, duration_ms, 128)
+                };
         }
         false
     }
@@ -493,6 +528,10 @@ impl Browser {
     pub(super) fn can_skip(&self) -> bool {
         self.queue
             .is_some_and(|q| q.directory.len() - q.directory.folders() > 1)
+    }
+    fn follow_cursor(&mut self, index: usize) {
+        let index = index as i32;
+        self.top = self.top.clamp(index - 2, index);
     }
 
     pub(super) fn list_open(&self) -> bool {
@@ -538,6 +577,7 @@ impl Browser {
             && let Some(index) = active_index
         {
             music.index = index;
+            self.follow_cursor(index);
         } else {
             self.pending = Some(LibraryCommand::Restore(queue.list, queue.index));
         }
@@ -625,9 +665,10 @@ impl Browser {
                 self.source = false;
             }
             Event::Back if self.source => self.source = false,
-            Event::Back => return self.queue.is_none(),
+            Event::Back if self.queue.is_some() => self.now_playing = true,
+            Event::Back => return true,
             _ if self.card == Directory::Reading => (),
-            Event::Select if !self.source && self.root_index == 0 && (has_card || !nano) => {
+            Event::Select if !self.source && self.root_index == 0 && !nano => {
                 self.source = true;
             }
             Event::Select | Event::Play
@@ -656,13 +697,13 @@ impl Browser {
         }
     }
 
-    fn list_input(&mut self, music: &mut Music, event: Event) {
+    fn list_input(&mut self, music: &mut Music, event: Event, sole_sd: bool) {
         let len = music.directory.len();
         match event {
             Event::Back if music.nested => music.pending = Some(MusicCommand::Up),
             Event::Back => {
                 self.root = true;
-                self.source = self.root_index == 0;
+                self.source = !sole_sd && self.root_index == 0;
             }
             Event::Select if len == 0 => {
                 if self.queue.is_none() && music.directory.can_retry() {
@@ -696,6 +737,7 @@ impl Browser {
             }
             _ => (),
         }
+        self.follow_cursor(music.index);
     }
 }
 
@@ -710,7 +752,7 @@ impl Music {
         } else if browser.root {
             home = browser.root_input(event, nano);
         } else {
-            browser.list_input(self, event);
+            browser.list_input(self, event, nano);
         }
         self.standalone = Some(browser);
         home

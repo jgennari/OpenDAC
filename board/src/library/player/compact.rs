@@ -435,6 +435,32 @@ impl Compact {
         self.artist != NONE || self.album != NONE
     }
 
+    pub(super) fn parent(&self) -> &str {
+        let bytes = if self.album != NONE {
+            self.label(self.record(self.album).album)
+        } else if self.artist != NONE {
+            self.label(self.record(self.artist).artist)
+        } else {
+            return match self.view {
+                LibraryView::Artists => "Artists",
+                LibraryView::Albums => "Albums",
+                _ => "Files",
+            };
+        };
+        core::str::from_utf8(bytes).unwrap_or("")
+    }
+
+    pub(super) fn row_kind(&self) -> opendac::ui::MusicRow {
+        use opendac::ui::MusicRow;
+        if self.artists() {
+            MusicRow::Artist
+        } else if self.groups() {
+            MusicRow::Album
+        } else {
+            MusicRow::Track
+        }
+    }
+
     pub fn title(&self, index: usize) -> &str {
         let Some(slot) = self.row(index) else {
             return "";

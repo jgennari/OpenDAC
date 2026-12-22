@@ -7,7 +7,7 @@ pub use music::{Directory, LibraryCommand, LibraryView, MusicCommand, MusicForma
 use crate::signal::BENCH_DURATION_MS;
 use crate::signal::Signal;
 
-pub use display::{Framebuffer, readable_music_label, same_music_label};
+pub use display::{Framebuffer, MusicList, MusicRow, readable_music_label, same_music_label};
 
 const MIN_HZ: u32 = 20;
 const MAX_HZ: u32 = 20_000;
