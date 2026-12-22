@@ -12,7 +12,7 @@ Start with the [project README](../README.md) for setup and use, or the [roadmap
 | [Hardware](hardware/) | [Board map](hardware/board-map.md), [audio path](hardware/audio-hardware.md), [deployment](deploy.md), [physical playback routine](verification/nano-bench.md), [recovery](recovery.md) |
 | [Verification](verification/) | [Engineering checks](verification/quality.md), [offline Loader](cleanup-loader.md), [hardware replay receipt](verification/hardware-replay.md), [wire capture](verification/i2s-capture.md), [scope procedures and results](verification/measure-tone.md) |
 
-The [release guide](releases.md) covers packaging and publishing the desktop emulators and Virtual Nano player. The [build map](build-map.md#local-build-output) describes the local distribution and its verification manifest.
+The [release guide](releases.md) covers packaging and publishing the desktop emulators and unified player binary. The [build map](build-map.md#local-build-output) describes the local distribution and its verification manifest.
 
 ## Historical procedures and evidence
 

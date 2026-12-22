@@ -1,11 +1,11 @@
 # Echo Nano board code
 
-The board crate supplies the Cortex-M3 startup, display and input drivers, storage, decoder and audio paths. There are two supported firmware builds.
+The board crate supplies the Cortex-M3 startup, display and input drivers, storage, decoder and audio paths for the unified 192 KiB IRQ player used by both the emulator and Echo Nano HW 1.0.0.
 
-- [Virtual Nano player](../docs/releases.md#reproduce-packaging-locally) uses `audio-engine-output-irq` with the 152 KiB `virtual` profile.
-- [Physical bench player](../docs/firmware/hardware-player-build.md) uses `audio-engine-output-irq` with the 192 KiB `hardware` profile.
+- [Player build](../docs/firmware/player-build.md) and [release packaging](../docs/releases.md#reproduce-packaging-locally) use `audio-engine-output-irq`.
+- [Physical bench qualification](../docs/firmware/hardware-player-build.md) tests the same player binary with hardware peripheral timing and optional private gain sweeps.
 
-Use `./scripts/player.sh virtual build` or `./scripts/player.sh hardware build --elf-only` to link an ELF. From the repository root, use `cargo test --locked -p opendac-board` for the board's host suite and `cargo test --locked -p opendac-sim` for the dual-core simulator model. The [GitHub checks](../.github/workflows/check.yml) build both linked players and run the Rust linked-firmware replays and offline memory/image checks. The `opendac-xtask` crate provides packaging and memory verification. The former `offline` and `card` Thumb binaries were synthetic proofs for the renderer, stack, FAT and WAV path. The active builds test shared models on the host and exercise the linked player playback paths separately.
+Use `./scripts/player.sh build` to link the ELF. From the repository root, use `cargo test --locked -p opendac-board` for the board's host suite and `cargo test --locked -p opendac-sim` for the dual-core simulator model. The [GitHub checks](../.github/workflows/check.yml) build the linked player and run the Rust linked-firmware replays and offline memory/image checks. The `opendac-xtask` crate provides packaging and memory verification. The former `offline` and `card` Thumb binaries were synthetic proofs for the renderer, stack, FAT and WAV path. The active build tests shared models on the host and exercises the linked player playback paths directly.
 
 ## Evidence and scope
 

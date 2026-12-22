@@ -4,25 +4,6 @@
 
 ## Unreleased
 
-## v0.4.0 — Pre-v1 firmware hardening
-
-The [unloaded HW 1.0.0 playback check](docs/verification/v040-nano.md) passed. Broader hardware and analog qualification remain open.
-
-- [x] Capture crash state in SRAM, attempt DMA halt and codec mute, and support [USB read and clear after warm restart](docs/verification/crash.md). Audit both linked ELFs for panic paths.
-- [x] Use one [session owner](docs/verification/session.md) for Music, Tools, USB modes, remount and quiescence. Block further use after unverified teardown.
-- [x] Retire legacy non-IRQ playback, split [device and media loops](docs/verification/hygiene.md), centralize MMIO and stack bounds, and deny unsafe code by default.
-- [x] Quiesce audio, storage and OLED in order through [USB Control](docs/verification/power.md). Bound peripheral waits and document [watchdog policy](docs/firmware/power.md#rknanod-watchdog-policy).
-- [x] Gate low-RX headroom and linked simulator MSP/PSP peaks for both player builds in CI and record them in the [distribution manifest](docs/verification/metrics.md). Keep the 152 KiB Virtual Nano window.
-
-## v0.5.0 — Unified single-binary firmware
-
-Run the exact same 192 KiB player binary in the emulator and on HW 1.0.0. Drop the 152 KiB vs. 192 KiB split, legacy emulator import compatibility and separate "virtual firmware" code paths; preserve `docs/history/` as an archive of earlier trials.
-
-- [ ] **Emulator readiness (`thumb/` and `sim/src/nano/`):** Implement Cortex-M3 `WFI` (`0xbf30`) sleep/wake in [thumb/src/cpu.rs](thumb/src/cpu.rs) and host-side spin-loop fast-forwarding in [sim/src/nano/bus.rs](sim/src/nano/bus.rs) for SysTick wait loops, Core B mailbox polls and Core A idle loops. Remove the `0x5001_0ff0` (`virtual_wait`) and `0x5001_0ff4` (`PANEL_SHIFT`) paravirtual registers and 152 KiB legacy import paths from `sim/src/nano/`. Verify the unmodified hardware ELF runs with real bit-banged GPIO0 OLED I²C and zero audio underruns in desktop tests (`sim/tests/dual_core.rs`, `sim/tests/nano_endurance.rs`) and Chromium WASM (`scripts/web-smoke.sh`).
-- [ ] **Remove all virtual-only firmware paths (`board/`):** Delete `virtual_nano_irq`, `OPENDAC_VIRTUAL_NANO_IRQ`, `virtual_wait`, `PANEL_SHIFT`, `board/src/bin/player/memory.rs`, `burst = 16` and every `cfg!(virtual_nano_irq)` divergence across `board/src/decode_core.rs`, `board/src/decode_core/boot.rs`, [board/src/panel_bus.rs](board/src/panel_bus.rs), [board/src/bin/player.rs](board/src/bin/player.rs), `board/src/bin/player/media.rs`, `board/src/bin/player/native.rs`, `board/src/bin/player/native/render.rs`, `board/src/bin/player/native_output/io.rs`, `board/src/bin/player/size.rs` and [board/build.rs](board/build.rs) (including `-Oz` special-casing on `pvmp3_framedecoder.cpp` and `LAYOUT_STOCK_WINDOW`).
-- [ ] **Unify layout, build, packaging, metrics and CI (`src/`, `xtask/`, `sim/`, `scripts/`, `.github/`):** Replace `Target::Virtual` vs. `Target::Hardware` and all 152 KiB constants in [src/nano_layout/mod.rs](src/nano_layout/mod.rs) and `src/nano_layout/compatibility.rs` with one player layout. Collapse [xtask/src/player.rs](xtask/src/player.rs) and [scripts/player.sh](scripts/player.sh) to a single `opt-level=3` player build (keeping opt-in `--bench-gain` for private scope runs). Update `package_player.rs`, `package_hardware.rs`, `manifest.rs`, `memory.rs`, `metrics.rs`, `sim/src/web_shell.rs`, `sim/web/app.js`, `scripts/build-dist.sh` and GitHub Actions workflows so public releases ship the raw `.bin` from that single ELF while flashable 11 MiB `.candidate` slots, `--bench-gain` builds, stock dumps and bench receipts stay private. Add regression guards in [scripts/check-cleanup.sh](scripts/check-cleanup.sh) blocking `OPENDAC_VIRTUAL_NANO_IRQ`, `Target::Virtual` and two-size firmware references.
-- [ ] **Active documentation sweep:** Remove all references to separate "virtual firmware" and the 152 KiB vs. 192 KiB firmware split across `README.md`, `AGENTS.md`, `docs/*.md`, `docs/{development,firmware,hardware,simulator,verification}/`, `sim/README.md` and `sim/web/README.md`, keeping `docs/history/` untouched as historical record. Document the single-binary public raw `.bin` vs. private flashable `.candidate` boundary. Verify with `node scripts/check-doc-links.mjs` and `./scripts/build-dist.sh --verify`.
-
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
 
 ### Next hardware check
@@ -77,13 +58,32 @@ Complete the v0.9.0 release-candidate gates above before promoting the hardware 
 
 | Area | What works |
 | --- | --- |
-| Virtual Nano v0.3.0 | [Desktop and staged web playback](docs/simulator/virtual-nano-dual-core.md#local-timing-checks) run the dual-core IRQ player. Local verification passed audio capture and rollback to v0.2.5. |
+| Unified player v0.5.0 | [Desktop and staged web playback](docs/simulator/virtual-nano-dual-core.md#local-timing-checks) run the unified single-binary 192 KiB IRQ player identically to Echo Nano HW 1.0.0. The emulator models WFI sleep, loop/delay fusion, and bit-banged GPIO0 OLED I²C with zero audio underruns. |
 | Library | [Read-only FAT32 paging and early play](docs/firmware/board-library.md#browser-and-playback-limits), [single-row navigation](docs/history/top-button-navigation.md), [bounded WAV tags](src/metadata/tests.rs) and [artist, album and track ordering](board/src/library/player/compact.rs) work within [catalog limits](docs/history/large-card.md). |
 | Playback | [Core B decodes FLAC and MP3, Core A feeds WAV](docs/history/engine-verification.md). Linked tests cover [PCM and EOF](sim/tests/dual_core.rs), [album advance, Stop and card recovery](sim/tests/nano_endurance.rs). |
-| Nano hardware | Earlier builds passed [sustained SD playback](docs/firmware/player-stop.md#sustained-sd-playback-result) and [repeated digital 88.2/96 kHz EOF and restart](docs/firmware/audio-engine.md#same-boot-hardware-results). [v0.2.7 fixed unmute](docs/firmware/hardware-player-build.md#v027-unmute-timing) and passed short 96 kHz starts and Stops. |
+| Nano hardware | Earlier builds passed [sustained SD playback](docs/firmware/player-stop.md#sustained-sd-playback-result) and [repeated digital 88.2/96 kHz EOF and restart](docs/firmware/audio-engine.md#same-boot-hardware-results). [v0.2.7 fixed unmute](docs/firmware/hardware-player-build.md#v027-unmute-timing) and passed short 96 kHz starts and Stops. The [unloaded v0.4.0 playback check](docs/verification/v040-nano.md) passed on HW 1.0.0. |
 | Signal tools | [Muted waveform, edit and pause tests](docs/firmware/stream.md) passed on hardware. The [unloaded two-channel gain sweep](docs/verification/measure-tone.md#unloaded-full-scale-pcm-results) used a private bench image. |
 
 ## Completed releases
+
+### v0.5.0 — Unified single-binary firmware
+
+Run the exact same 192 KiB player binary in the emulator and on HW 1.0.0. Drop the 152 KiB vs. 192 KiB split, legacy emulator import compatibility and separate "virtual firmware" code paths; preserve `docs/history/` as an archive of earlier trials.
+
+- [x] **Emulator readiness (`thumb/` and `sim/src/nano/`):** Implement Cortex-M3 `WFI` (`0xbf30`) sleep/wake in [thumb/src/cpu.rs](thumb/src/cpu.rs) and host-side spin-loop fast-forwarding in [sim/src/nano/bus.rs](sim/src/nano/bus.rs) for SysTick wait loops, Core B mailbox polls and Core A idle loops. Remove the `0x5001_0ff0` (`virtual_wait`) and `0x5001_0ff4` (`PANEL_SHIFT`) paravirtual registers and 152 KiB legacy import paths from `sim/src/nano/`. Verify the unmodified hardware ELF runs with real bit-banged GPIO0 OLED I²C and zero audio underruns in desktop tests (`sim/tests/dual_core.rs`, `sim/tests/nano_endurance.rs`) and Chromium WASM (`scripts/web-smoke.sh`).
+- [x] **Remove all virtual-only firmware paths (`board/`):** Delete `virtual_nano_irq`, `OPENDAC_VIRTUAL_NANO_IRQ`, `virtual_wait`, `PANEL_SHIFT`, `board/src/bin/player/memory.rs`, `burst = 16` and every `cfg!(virtual_nano_irq)` divergence across `board/src/decode_core.rs`, `board/src/decode_core/boot.rs`, [board/src/panel_bus.rs](board/src/panel_bus.rs), [board/src/bin/player.rs](board/src/bin/player.rs), `board/src/bin/player/media.rs`, `board/src/bin/player/native.rs`, `board/src/bin/player/native/render.rs`, `board/src/bin/player/native_output/io.rs`, `board/src/bin/player/size.rs` and [board/build.rs](board/build.rs) (including `-Oz` special-casing on `pvmp3_framedecoder.cpp` and `LAYOUT_STOCK_WINDOW`).
+- [x] **Unify layout, build, packaging, metrics and CI (`src/`, `xtask/`, `sim/`, `scripts/`, `.github/`):** Replace `Target::Virtual` vs. `Target::Hardware` and all 152 KiB constants in [src/nano_layout/mod.rs](src/nano_layout/mod.rs) and `src/nano_layout/compatibility.rs` with one player layout. Collapse [xtask/src/player.rs](xtask/src/player.rs) and [scripts/player.sh](scripts/player.sh) to a single `opt-level=3` player build (keeping opt-in `--bench-gain` for private scope runs). Update `package_player.rs`, `package_hardware.rs`, `manifest.rs`, `memory.rs`, `metrics.rs`, `sim/src/web_shell.rs`, `sim/web/app.js`, `scripts/build-dist.sh` and GitHub Actions workflows so public releases ship the raw `.bin` from that single ELF while flashable 11 MiB `.candidate` slots, `--bench-gain` builds, stock dumps and bench receipts stay private. Add regression guards in [scripts/check-cleanup.sh](scripts/check-cleanup.sh) blocking `OPENDAC_VIRTUAL_NANO_IRQ`, `Target::Virtual` and two-size firmware references.
+- [x] **Active documentation sweep:** Remove all references to separate "virtual firmware" and the 152 KiB vs. 192 KiB firmware split across `README.md`, `AGENTS.md`, `docs/*.md`, `docs/{development,firmware,hardware,simulator,verification}/`, `sim/README.md` and `sim/web/README.md`, keeping `docs/history/` untouched as historical record. Document the single-binary public raw `.bin` vs. private flashable `.candidate` boundary. Verify with `node scripts/check-doc-links.mjs` and `./scripts/build-dist.sh --verify`.
+
+### v0.4.0 — Pre-v1 firmware hardening
+
+The [unloaded HW 1.0.0 playback check](docs/verification/v040-nano.md) passed. Broader hardware and analog qualification remain open.
+
+- [x] Capture crash state in SRAM, attempt DMA halt and codec mute, and support [USB read and clear after warm restart](docs/verification/crash.md). Audit both linked ELFs for panic paths.
+- [x] Use one [session owner](docs/verification/session.md) for Music, Tools, USB modes, remount and quiescence. Block further use after unverified teardown.
+- [x] Retire legacy non-IRQ playback, split [device and media loops](docs/verification/hygiene.md), centralize MMIO and stack bounds, and deny unsafe code by default.
+- [x] Quiesce audio, storage and OLED in order through [USB Control](docs/verification/power.md). Bound peripheral waits and document [watchdog policy](docs/firmware/power.md#rknanod-watchdog-policy).
+- [x] Gate low-RX headroom and linked simulator MSP/PSP peaks for both player builds in CI and record them in the [distribution manifest](docs/verification/metrics.md). Keep the 152 KiB Virtual Nano window.
 
 ### v0.3.4 — Library clarity and SD playback
 

@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## v0.5.0
+
+### Unified single-binary firmware
+
+- OpenDAC now builds a single 192 KiB Cortex-M3 IRQ player binary used identically by both the emulator (desktop and OpenDAC.io WebAssembly) and Echo Nano HW 1.0.0. The separate "virtual firmware" profile and 152 KiB vs. 192 KiB split have been retired.
+- `opendac-thumb` implements real Cortex-M3 `WFI` (`0xbf30`) sleep and wake along with cycle-preserving loop/delay fusion. `opendac-sim` adds host-side spin-loop fast-forwarding for Core A and Core B, retiring the paravirtual `0x5001_0ff0` (`virtual_wait`) and `0x5001_0ff4` (`PANEL_SHIFT`) registers.
+- Desktop and browser emulators now run the exact unmodified player binary with real bit-banged GPIO0 OLED I²C and full hardware playback behavior, including adaptive high-rate SD read-ahead, volume ramp pacing, and the prefill gate.
+
+### Developer and migration notes
+
+- The emulator now expects the unified 192 KiB player binary and no longer imports older 152 KiB release images.
+- Build commands are unified: use `./scripts/player.sh build` to link the player, `./scripts/player.sh check` to audit memory bounds and run linked simulator replays, and `./scripts/player.sh path` to print the ELF path. Optional `--bench-gain` remains available for private unloaded scope runs.
+- Public releases ship the raw `opendac-player-<version>.bin` RX image for emulator use only. Flashable 11 MiB `.candidate` slot images remain private pending electrical, battery/power, and crash-recovery qualification on physical hardware.
+
 ## v0.4.0
 
 ### Playback and recovery

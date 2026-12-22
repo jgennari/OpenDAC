@@ -1,35 +1,35 @@
 # Firmware RX size and limits
 
-The current build map assigns 192 KiB to the hardware IRQ player and 152 KiB to Virtual Nano. Earlier size probes and their recipes are kept as historical evidence. [Active builds](../build-map.md) · [Headroom gates and v0.4.0 budget decision](../verification/metrics.md#v040-baseline-and-budget-decision)
+OpenDAC v0.5.0 unifies firmware onto a single 192 KiB (196,608 B) IRQ player binary used identically by both the emulator and Echo Nano HW 1.0.0. Earlier size probes and their recipes are kept as historical evidence. [Active builds](../build-map.md) · [Headroom gates and metrics](../verification/metrics.md)
 
 The [muted trial](#64-kib-hardware-trial) verified the `menu64` handoff and a separate 16 KiB scratch region on HW 1.0.0. The integrated player uses a larger opt-in profile. The earlier profiles retain their existing budgets.
 
 ## Integrated player
 
-The `virtual` profile builds the 152 KiB `player` binary with `audio-engine-output-irq`, which includes FLAC and MP3 decoding and the USB menu for USB Control, USB DAC and USB File. It loads one 155,648-byte RX segment at `0x03050000` and runs the boot proof from its final page at `0x03075000`. The segment ends at `0x03076000`, inside the recorded stock module 0 code span. The 4 KiB stack grows down from `0x03004000`, and the ELF has no writable loaded sections. [Stock memory map](../hardware/driver-layout.md)
+The unified player builds the 192 KiB `player` binary with `audio-engine-output-irq`, which includes FLAC and MP3 decoding and the USB menu for USB Control, USB DAC and USB File. It loads one 196,608-byte RX segment at `0x03050000` and runs the boot proof from its final page at `0x0307f000`. The 4 KiB stack grows down from `0x03004000`, and the ELF has no writable loaded sections. [Stock memory map](../hardware/driver-layout.md)
 
 FLAC and MP3 share the existing codec arena, PCM ring and FAT link cache. USB reserves the first 2 KiB of the codec arena at `0x03010000` while it owns the audio or file-transfer path. The firmware releases local playback and SD ownership before handing off to USB.
 
-Run `./scripts/player.sh virtual build` to link under `target/player/virtual/` and `./scripts/player.sh virtual check` to audit the linked ELF and run the Rust replays. The MP3 build uses a C++ cross-compiler. On macOS the default build uses `clang++` and the `llvm-ar` from Rust's `llvm-tools` component or from `PATH`. To pack and verify a local candidate without a device, use the Rust `opendac-xtask` slot tool.
+Run `./scripts/player.sh build` to link under `target/player/thumbv7m-none-eabi/release/` and `./scripts/player.sh check` to audit the linked ELF and run the Rust replays. The MP3 build uses a C++ cross-compiler. On macOS the default build uses `clang++` and the `llvm-ar` from Rust's `llvm-tools` component or from `PATH`. To pack and verify a local candidate without a device, use the Rust `opendac-xtask` slot tool.
 
 ```sh
-elf="$(./scripts/player.sh virtual path)"
-candidate=target/virtual.candidate
+elf="$(./scripts/player.sh path)"
+candidate=target/player.candidate
 xtask='cargo run --offline --locked --quiet -p opendac-xtask --'
-$xtask nano pack "$elf" --profile virtual -o "$candidate"
-$xtask nano verify "$candidate" "$elf" --profile virtual
+$xtask nano pack "$elf" -o "$candidate"
+$xtask nano verify "$candidate" "$elf"
 ```
 
 ## What limits RX size?
 
-**152 KiB is the largest whole-4-KiB RX window that fits within the recorded stock module 0 code span.** HW 1.0.0 has booted the 152 KiB player and an isolated 192 KiB standalone IRQ build. The 192 KiB default uses the separately audited SYSRAM1 and CAL reservations below. The maximum usable size on the device remains unmeasured. [Physical trial](../history/native-trials.md) · [Isolated RX192 IRQ spike](#isolated-rx192-irq-spike) · [Stock memory map](../hardware/driver-layout.md)
+**Historical note on 152 KiB:** Earlier releases used a 152 KiB window for Virtual Nano to stay within the recorded stock module 0 code span (`[0x03050000, 0x030766e4)`). In v0.5.0, the unified 192 KiB binary is used across both targets, utilizing the separately audited SYSRAM1 and CAL reservations below. [Physical trial](../history/native-trials.md) · [Isolated RX192 IRQ spike](#isolated-rx192-irq-spike) · [Stock memory map](../hardware/driver-layout.md)
 
 | Limit | Evidence |
 | --- | --- |
 | Flash slot | 11 MiB (`0xb00000`). This is storage for the slot container. [Slot format](../history/image.md) |
 | SYSRAM1 address span | 256 KiB at `[0x03050000, 0x03090000)`, eight separately gated 32 KiB blocks. This is the raw contiguous address capacity at the current load base. SYSRAM0 below it contains the application's stack and other workspaces. PMUSRAM above it is a separate bank and power domain. [RKNanoD TRM, Table 12-1](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf#page=261) |
-| Stock M0 bound | 157,412 B at `[0x03050000, 0x030766e4)`. The 152 KiB profile ends at `0x03076000`, leaving 1,764 B inside M0. A 156 KiB window would cross that boundary. The last 4 KiB of the profile are reserved for the high-page proof, leaving 148 KiB for low RX including vectors and read-only data. [Stock memory map](../hardware/driver-layout.md) · [Linker](../../board/player.ld) |
-| Expanded standalone bound | The `hardware` profile reaches `0x03080000` (exclusive) and leaves the top 64 KiB of SYSRAM1 for Loader margin. Its RX extends 39,196 bytes beyond stock module 0 into stock overlay destinations, including M11. Use the standalone single-module slot layout. [Build selection](../../board/build.rs) · [Memory verifier](../../xtask/src/memory.rs) · [Stock memory map](../hardware/driver-layout.md) |
+| Stock M0 bound | 157,412 B at `[0x03050000, 0x030766e4)`. The historical 152 KiB profile ended at `0x03076000`, leaving 1,764 B inside M0. The last 4 KiB of that profile were reserved for the high-page proof, leaving 148 KiB for low RX including vectors and read-only data. [Stock memory map](../hardware/driver-layout.md) · [Linker](../../board/player.ld) |
+| Expanded standalone bound | The unified player reaches `0x03080000` (exclusive) and leaves the top 64 KiB of SYSRAM1 for Loader margin. Its RX extends 39,196 bytes beyond stock module 0 into stock overlay destinations, including M11. Use the standalone single-module slot layout. [Build selection](../../board/build.rs) · [Memory verifier](../../xtask/src/memory.rs) · [Stock memory map](../hardware/driver-layout.md) |
 | CAL RX mirror | Native builds copy the whole low RX span up to the proof page at a fixed offset into `[0x01030000, 0x01060000)`, a 192 KiB reservation within the 256 KiB HIGHRAM1 bank. A 192 KiB image mirrors 188 KiB through `0x0105f000`, leaving 4 KiB. A 196 KiB image would mirror 192 KiB and fail the linker's strict end-before-boundary assertion. The CAL vectors, stack, mailbox and writable workspace are separately reserved at `[0x01000000, 0x0100d400)` in HIGHRAM0. [Linker](../../board/player.ld) · [CAL startup](../../board/src/decode_core/hardware.rs) |
 
 The pinned NandBoot2 module descriptor stores code size as a little-endian 32-bit byte count, separate from the module count and destination. Both saved copies replay the same loader implementation. Its raw and relocated vector tables both give a Loader SP of `0x03090000`. The app receives SP `0x03004000` only at handoff. In the instrumented 192 KiB linked replay, the Loader's high SP reached `0x0308f9b0` (1,616 B below its start), and Loader instructions also read a word at `0x030880d0`. Filling all of SYSRAM1 would overlap both. The replay stubs storage, cleanup and logging, so the measured footprint covers only the modeled load path. [Slot descriptor](../../xtask/src/nano.rs) · [Loader replay](../history/loader-compat.md)

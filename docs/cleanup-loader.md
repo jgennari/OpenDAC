@@ -1,6 +1,6 @@
 # Offline NandBoot2 Loader verification
 
-From the repository root, run this with a linked `hardware` ELF.
+From the repository root, run this with a linked player ELF.
 
 ```sh
 cargo run --offline --locked --quiet -p opendac-xtask -- \

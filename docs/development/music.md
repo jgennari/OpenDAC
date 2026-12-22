@@ -8,7 +8,7 @@ The second row shows `FLAC 16 BIT`, `FLAC 24 BIT`, `MP3` or `WAV 1536 KBPS` base
 
 Click the wheel to browse while playback continues. Previous and Next skip tracks, and Play pauses or resumes.
 
-On the standard v0.2.6 hardware IRQ player, the wheel controls both CS43131 channels together. Zero mutes. From 1% to 100%, the wheel spans −72.5 dB to 0 dB in equal dB steps rounded to 0.5 dB. Both DMA paths carry PCM at unity gain. **Settings → Volume Limit** caps the wheel at 25, 50, 75 or 100%. A new headphone session caps its starting target at 15%. Playback starts muted and ramps from −72.5 dB once PCM buffers. Pause mutes and resume ramps from minimum again. The standard hardware player boots idle with codec IRQ selected. Virtual Nano runs the same engine in 152 KiB; its simulator applies the modeled CS43131 attenuation and mute to host output, and a new session starts at no more than 15%. [Hardware playback behavior](../firmware/hardware-player-build.md#playback-and-qualification-modes)
+On the standard player, the wheel controls both CS43131 channels together. Zero mutes. From 1% to 100%, the wheel spans −72.5 dB to 0 dB in equal dB steps rounded to 0.5 dB. Both DMA paths carry PCM at unity gain. **Settings → Volume Limit** caps the wheel at 25, 50, 75 or 100%. A new headphone session caps its starting target at 15%. Playback starts muted and ramps from −72.5 dB once PCM buffers. Pause mutes and resume ramps from minimum again. The standard player boots idle with codec IRQ selected. The emulator runs the exact same engine; its simulator applies the modeled CS43131 attenuation and mute to host output, and a new session starts at no more than 15%. [Hardware playback behavior](../firmware/hardware-player-build.md#playback-and-qualification-modes)
 
 The earlier Now Playing layout, used through v0.2.3, is shown below.
 
@@ -46,11 +46,11 @@ Boot with `Ui::default()` for Home. The integrated player shows Player, and the 
 
 The desktop and browser emulator present a read-only virtual FAT32 SD card to the firmware. Drop a folder onto the desktop window, use `--firmware opendac-player-TAG.bin --sd PATH`, or use the **Virtual SD card** controls below the web emulator. Changing the card restarts the firmware. [Emulator controls](../../sim/README.md#music)
 
-The Virtual Nano release uses the 152 KiB `virtual` build of `audio-engine-output-irq` for WAV, FLAC and MP3. Smaller historical builds support fewer formats. Browse **Player → Folders → SD Card** or **Music → Folders → SD Card** depending on the build. For the hardware bench build’s admitted formats and DMA routes, see [Hardware IRQ player](../firmware/hardware-player-build.md#playback-and-qualification-modes). [Board library](../firmware/board-library.md) · [MP3 support](../firmware/board-mp3.md)
+The player release uses the unified 192 KiB build of `audio-engine-output-irq` for WAV, FLAC and MP3. Smaller historical builds support fewer formats. Browse **Player → Folders → SD Card** or **Music → Folders → SD Card** depending on the build. For admitted formats and DMA routes, see [Hardware IRQ player](../firmware/hardware-player-build.md#playback-and-qualification-modes). [Board library](../firmware/board-library.md) · [MP3 support](../firmware/board-mp3.md)
 
 ## Offline validation
 
-Build the 152 KiB player with `./scripts/player.sh virtual build`, then run `./scripts/player.sh virtual check` or use the [Virtual Nano tests](../simulator/virtual-nano.md#offline-regression) to check the modeled OLED, controls and virtual SD decoding. Use the [hardware build replays](../firmware/hardware-player-build.md) for the native control and playback paths. Electrical qualification remains pending. [Stereo scope procedure](../verification/measure-tone.md) · [Physical qualification](../history/pinned-deploy.md#rx192-physical-qualification)
+Build the player with `./scripts/player.sh build`, then run `./scripts/player.sh check` or use the [Virtual Nano tests](../simulator/virtual-nano.md#offline-regression) to check the modeled OLED, controls and virtual SD decoding. Use the [hardware build replays](../firmware/hardware-player-build.md) for the native control and playback paths. Electrical qualification remains pending. [Stereo scope procedure](../verification/measure-tone.md) · [Physical qualification](../history/pinned-deploy.md#rx192-physical-qualification)
 
 ### Duplicate-title verification
 
@@ -59,7 +59,7 @@ Run these from the repository root.
 ```sh
 cargo test --offline --locked -p opendac-board --features audio-engine-output-irq --test library_player
 cargo test --offline --locked -p opendac-board --lib library::player
-./scripts/player.sh virtual build
+./scripts/player.sh build
 cargo test --offline --locked --release -p opendac-sim --test nano_endurance duplicate_catalog_titles -- --ignored
 ```
 

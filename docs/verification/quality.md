@@ -16,7 +16,7 @@ Rust percentages count line records emitted by LLVM in the three source trees. T
 
 ## Run locally
 
-Run `./scripts/check.sh` for host formatting, Clippy, tests and a CLI smoke check. Use `./scripts/lint-board.sh` for the two release-mode Cortex-M3 configurations. The regular GitHub checks run linked firmware replays for both players and the `opendac-xtask` packaging, memory, image and recovery tests. [Board checks](../../board/README.md) · [CI configuration](../../.github/workflows/check.yml)
+Run `./scripts/check.sh` for host formatting, Clippy, tests and a CLI smoke check. Use `./scripts/lint-board.sh` for the release-mode Cortex-M3 configuration. The regular GitHub checks run linked firmware replays for the player and the `opendac-xtask` packaging, memory, image and recovery tests. [Board checks](../../board/README.md) · [CI configuration](../../.github/workflows/check.yml)
 
 [Run coverage on GitHub](https://github.com/jgennari/OpenDAC/actions/workflows/coverage.yml) when reviewing substantial changes. Choose **Run workflow** and open the job summary or download the coverage artifact. The manual job keeps instrumentation and tool installation out of the release path.
 
@@ -35,5 +35,5 @@ The report writes `target/coverage/host.lcov` and prints the xtask summary.
 
 1. Check actual OS event delivery, window drawing, audio-device changes and callback timing during a live Mac session. The deterministic tests run without a visible window or audible output.
 2. Keep media removal, invalid descriptors, failed transfers and out-of-bounds emulator writes in the regression suite. The physical SD adapter still needs a reliable media-change signal.
-3. Check the linked low-RX and Core A stack margins after changes to shared rendering or playback. Both player profiles reserve the final 4 KiB of RX for the boot proof. [Metrics, gates and baseline](metrics.md)
+3. Check the linked low-RX and Core A stack margins after changes to shared rendering or playback. The player reserves the final 4 KiB of RX for the boot proof. [Metrics, gates and baseline](metrics.md)
 4. Use `cargo audit` when updating the lockfile and `actionlint` when editing workflows. Review pinned GitHub Action revisions during dependency updates.

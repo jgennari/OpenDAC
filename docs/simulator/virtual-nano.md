@@ -9,17 +9,17 @@ Virtual Nano runs the executable bytes from a local OpenDAC firmware build. The 
 
 ## Selecting a build
 
-Use a trusted local OpenDAC player build. The loader accepts the linked ARM ELF (including the extensionless Cargo binary named `player`), raw RX segment (`.bin`) or an OpenDAC single-module slot (`.candidate`). The container and vectors are checked structurally. This does not authenticate the publisher. After successful verification, `scripts/player.sh virtual check` saves each distinct RX payload in `target/firmware/` using `opendac-xtask keep-firmware`. The filename identifies the build profile and the first 16 hexadecimal digits of the payload’s SHA-256. Rebuilding identical code reuses the existing file. These local files are ignored by Git; older builds remain valid file-picker imports.
+Use a trusted local OpenDAC player build. The loader accepts the linked ARM ELF (including the extensionless Cargo binary named `player`), raw RX segment (`.bin`) or an OpenDAC single-module slot (`.candidate`). The container and vectors are checked structurally. This does not authenticate the publisher. After successful verification, `scripts/player.sh check` saves each distinct RX payload in `target/firmware/` using `opendac-xtask keep-firmware`. The filename identifies the build profile and the first 16 hexadecimal digits of the payload’s SHA-256. Rebuilding identical code reuses the existing file. These local files are ignored by Git.
 
-Build the `virtual` profile (155,648 RX bytes) and verify the linked ELF. The `hardware` profile uses the same engine for private physical bench work. [Build map](../build-map.md)
+Build the unified player (196,608 RX bytes) and verify the linked ELF. The exact same player binary is used by the emulator and on physical hardware. [Build map](../build-map.md)
 
-From the project root, build, verify and open the Virtual Nano player.
+From the project root, build, verify and open the player in the emulator.
 
 ```sh
-./scripts/player.sh virtual build
-OPENDAC_REFRESH_SIM=0 ./scripts/player.sh virtual check
+./scripts/player.sh build
+OPENDAC_REFRESH_SIM=0 ./scripts/player.sh check
 cargo run --locked --release -p opendac-sim -- \
-    --firmware "$(./scripts/player.sh virtual path)"
+    --firmware "$(./scripts/player.sh path)"
 ```
 
 On desktop, drag a firmware file into the window. You can also pass multiple paths after `--firmware`. The last valid file starts first. **F5** opens the file picker and **F6** cycles through imported versions. On Mac keyboards you may need to hold Fn. Drop an audio folder or add `--sd PATH` to the launch command.
@@ -40,8 +40,8 @@ After building the integrated player, run the following without a device. The te
 
 ```sh
 cargo test --locked -p opendac-sim
-# With a built linked player ELF (152 KiB virtual or 192 KiB hardware):
-NANO_RX="$(./scripts/player.sh virtual path)" \
+# With the built linked player ELF:
+NANO_RX="$(./scripts/player.sh path)" \
   cargo test --release --locked -p opendac-sim --test dual_core --test audible -- --ignored
 cargo test --release --locked -p opendac-sim --test nano --test nano_endurance -- --ignored
 # With the browser build, Playwright cache and the linked player ELF available

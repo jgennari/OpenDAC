@@ -19,9 +19,8 @@ An unverified release retains the failed mode in the crash breadcrumb and blocks
 Build and run from the repository root.
 
 ```sh
-./scripts/player.sh virtual build
-./scripts/player.sh hardware build --elf-only
-export NANO_RX="$(./scripts/player.sh virtual path)"
+./scripts/player.sh build
+export NANO_RX="$(./scripts/player.sh path)"
 cargo test --offline --locked -p opendac-board --features audio-engine-output-irq --test session_owner --test usb_personalities
 cargo test --offline --locked -p opendac-board --lib --features audio-engine-output-irq sd::
 cargo test --offline --locked --release -p opendac-sim --lib nano::session_tests:: -- --ignored
@@ -31,4 +30,4 @@ cargo test --offline --locked --release -p opendac-sim --test nano_endurance eje
 
 Open Music with an inserted card, then leave the library and select USB File. Back returns to Control. Select USB DAC and return with Back, then reopen Music to remount the library. The linked regression follows this sequence and reads the session breadcrumb and modeled SD reset and card-clock gate. The linked Music → Live Signal Tools → Music regression checks modeled PCM and codec mute at the transitions. The controller tests cover an outstanding CMD17 and refused reset or clock-gate writes. The owner tests exercise permanent lockout after an unverified release.
 
-The USB transition test selects USB DAC without streaming packets and enters USB File without issuing BOT reads. The USB personality host tests exercise packet buffering and read-only BOT logic. Simulator results and reset, gate, DMA and codec readbacks are digital evidence. Physical codec rails, SD signal levels, device enumeration and analog mute require bench verification. The 152 KiB build is for Virtual Nano and the 192 KiB hardware ELF is private.
+The USB transition test selects USB DAC without streaming packets and enters USB File without issuing BOT reads. The USB personality host tests exercise packet buffering and read-only BOT logic. Simulator results and reset, gate, DMA and codec readbacks are digital evidence. Physical codec rails, SD signal levels, device enumeration and analog mute require bench verification. The unified 192 KiB player runs on both emulator and hardware; the flashable `.candidate` slot image is private.

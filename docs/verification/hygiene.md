@@ -1,6 +1,6 @@
 # IRQ player source hygiene
 
-Both Cortex-M3 profiles use the same IRQ-capable player. High-rate FLAC
+The Cortex-M3 player uses the IRQ-capable engine. High-rate FLAC
 uses linked DMA with an IRQ, while lower-rate FLAC, WAV and MP3 can still
 use direct DMA. USB DAC retains its existing PCM FIFO service. The Cargo
 feature `audio-engine-output-irq` enables firmware. Use the `player`
@@ -36,17 +36,15 @@ cargo check --offline --locked -p opendac-board --features player
 cargo test --offline --locked -p opendac-board --features audio-engine-output-irq \
   --lib --test library_player --test native_output_stop --test native_pipeline \
   --test native_source --test usb_personalities
-./scripts/player.sh virtual build
-OPENDAC_REFRESH_SIM=0 ./scripts/player.sh virtual check
-./scripts/player.sh hardware build --elf-only
-hardware_elf="$(./scripts/player.sh hardware path)"
-cargo run --offline --locked -p opendac-xtask -- verify-memory "$hardware_elf" --profile hardware
-NANO_RX="$hardware_elf" cargo test --offline --locked --release -p opendac-sim \
+./scripts/player.sh build
+./scripts/player.sh check
+player_elf="$(./scripts/player.sh path)"
+cargo run --offline --locked -p opendac-xtask -- verify-memory "$player_elf"
+NANO_RX="$player_elf" cargo test --offline --locked --release -p opendac-sim \
   --test audible --test dual_core -- --ignored
 ```
 
-The memory check covers the 152 KiB Virtual Nano RX window and the
-private 192 KiB hardware RX window, the aligned proof pages, and the 4 KiB
+The memory check covers the 192 KiB player RX window, the aligned proof page, and the 4 KiB
 MSP and 8 KiB PSP reservations. The linked Nano tests check boot, tool
 output, FLAC and MP3 playback, and SD01/PCM1 report compatibility. The
 [rollover replay](rollover.md) checks exact I²S samples and DMA timing
@@ -56,9 +54,9 @@ before that stall.
 
 These are host tests, linked memory checks and simulated digital
 playback. Hardware boot, physical SD and USB timing, and analog output
-require separate bench qualification. Keep the hardware ELF private.
+require separate bench qualification. Keep the flashable `.candidate` slot image private.
 
-## Verification results
+## Historical pre-v0.5.0 verification results
 
 With Rust 1.96.0 on macOS arm64, the host `player` feature checked
 successfully and the targeted board suites passed 267 tests. Five

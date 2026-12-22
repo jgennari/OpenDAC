@@ -1,9 +1,9 @@
 # Desktop release player verification
 
 Run the headless Virtual Nano check from the repository root with two local
-152 KiB release player binaries. Set `OPENDAC_DESKTOP_RELEASE_PLAYER` to the
+release player binaries. Set `OPENDAC_DESKTOP_RELEASE_PLAYER` to the
 release under test and `OPENDAC_DESKTOP_PREVIOUS_PLAYER` to the rollback
-release. For v0.4.0 qualification, use v0.4.0 and v0.3.4.
+release.
 
 The test drops the release binary through `DesktopInput`, waits for Home on
 the emulated OLED, then drops and boots the previous player. It presses
@@ -48,7 +48,7 @@ the archive and payload manifest checks.
 This is a simulator check using the native desktop worker and software
 panel renderer. It runs without a window, OS file picker, audio output or
 connected device. It covers boot with no virtual SD mounted and switching
-within one desktop session. The binaries are for Virtual Nano only.
+within one desktop session. The binaries are for emulator use only.
 For packaged desktop and browser checks, see the [release procedure](../releases.md).
 
 ## Historical release result

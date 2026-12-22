@@ -38,7 +38,7 @@ Run from the repository root before handoff. Choose one build.
 
 The build atomically replaces `target/dist/`. Never copy files into it manually. Check `target/dist/manifest.json` for the commit, dirty state, checksums, verification status and skipped private checks. A failed build leaves the previous bundle in place. See the [build map](docs/build-map.md#local-build-output).
 
-For physical installs, follow the [bench deployment](docs/deploy.md) and [recovery](docs/recovery.md) procedures. Keep the 192 KiB hardware ELF, candidate and replay receipt private. The public 152 KiB player is for Virtual Nano only.
+For physical installs, follow the [bench deployment](docs/deploy.md) and [recovery](docs/recovery.md) procedures. Keep the flashable `.candidate`, `--bench-gain` builds and replay receipt private. The public raw `.bin` player download is for the emulator until v1.0.0 hardware qualification.
 
 ## GitHub releases
 
@@ -52,4 +52,4 @@ git tag -a "$version" -m "OpenDAC $version" "$commit" &&
 git push origin "refs/tags/$version"
 ```
 
-The [release workflow](.github/workflows/release.yml) runs CI, publishes the tagged changelog entry, three desktop archives and Virtual Nano player with checksums, and deploys OpenDAC.io. Confirm the GitHub Release includes the intended notes and verify the [release assets and live player](docs/releases.md#tagged-player-and-website). If deployment fails after publication, rerun failed jobs and leave the tag in place.
+The [release workflow](.github/workflows/release.yml) runs CI, publishes the tagged changelog entry, three desktop archives and player binary with checksums, and deploys OpenDAC.io. Confirm the GitHub Release includes the intended notes and verify the [release assets and live player](docs/releases.md#tagged-player-and-website). If deployment fails after publication, rerun failed jobs and leave the tag in place.

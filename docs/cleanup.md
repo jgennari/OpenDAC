@@ -1,6 +1,6 @@
 # OpenDAC v0.3.1 cleanup
 
-The [roadmap](../ROADMAP.md) tracks this migration. Keep public Virtual Nano images separate from hardware images, Loader references, backups and replay receipts.
+The [roadmap](../ROADMAP.md) tracks this migration. Keep public player images separate from hardware slot images, Loader references, backups and replay receipts.
 
 ## Comparison with a90bdd8
 

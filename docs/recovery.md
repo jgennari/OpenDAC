@@ -24,7 +24,7 @@ Before restoring, the primary slot matched the calibrated menu and the secondary
 
 ## RX192 recovery evidence
 
-The isolated `menu192-native` bench run verified a no-write Live → USB Loader → Live round trip on HW 1.0.0. The archived receipt and both full slot readbacks are in `target/deploy/slots-lugc2aqg/`. Preserve that chain and the pinned RX152 baseline candidate and ELF for native restore. The software-requested transition depends on responsive Live firmware. Record battery cold boot and independent hardware Loader entry separately, with the installed image digest, key sequence, power conditions, enumeration and return to the expected firmware. Recovery from early application failure and interrupted writes remains open. [Isolated spike](firmware/firmware-size.md#isolated-rx192-irq-spike) · [RX152 rollback](history/pinned-deploy.md#roll-back-to-the-pinned-rx152-player)
+The isolated `menu192-native` bench run verified a no-write Live → USB Loader → Live round trip on HW 1.0.0. The archived receipt and both full slot readbacks are in `target/deploy/slots-lugc2aqg/`. Preserve that chain and the pinned baseline candidate and ELF for native restore. The software-requested transition depends on responsive Live firmware. Record battery cold boot and independent hardware Loader entry separately, with the installed image digest, key sequence, power conditions, enumeration and return to the expected firmware. Recovery from early application failure and interrupted writes remains open. [Isolated spike](firmware/firmware-size.md#isolated-rx192-irq-spike) · [RX152 rollback](history/pinned-deploy.md#roll-back-to-the-pinned-rx152-player)
 
 ## Recovery evidence
 

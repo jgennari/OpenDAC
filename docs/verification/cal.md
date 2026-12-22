@@ -1,29 +1,25 @@
 # CAL panic isolation
 
-Both player profiles run the CAL worker (Core B) from a copy of the linked RX image in HIGHRAM1. The shared panic entry reads the GRF CPU ID before reading or switching stack pointers. On CAL, a PC-relative branch reaches the relocated CAL fault vector. The vector uses no stack. It writes a one-word latch in the reserved vector slot at CAL alias `0x0000001c` (Core A address `0x0100001c`), completes the store with a DSB, and parks with interrupts masked. Each staged boot image clears the latch while CAL is held in reset.
+The player runs the CAL worker (Core B) from a copy of the linked RX image in HIGHRAM1. The shared panic entry reads the GRF CPU ID before reading or switching stack pointers. On CAL, a PC-relative branch reaches the relocated CAL fault vector. The vector uses no stack. It writes a one-word latch in the reserved vector slot at CAL alias `0x0000001c` (Core A address `0x0100001c`), completes the store with a DSB, and parks with interrupts masked. Each staged boot image clears the latch while CAL is held in reset.
 
 Core A checks the latch during CAL startup and playback, after checking the existing reset, clock gate and hardware fault status. During playback the NTV1 report records worker error `10` in word 4 and software fault detail `0x30000001` in word 13, with zero-based word indices. Core A uses its existing mute, audio shutdown and CAL retirement sequence. The retained crash report remains reserved for [Core A exceptions and panics](crash.md).
 
 ## Reproduce offline
 
-Use the regular player and simulator build dependencies, Node.js, and the Rust `llvm-tools` component. Install it for the active toolchain with `rustup component add llvm-tools`, or set `LLVM_OBJDUMP` to a compatible executable. Keep the hardware ELF local.
+Use the regular player and simulator build dependencies, Node.js, and the Rust `llvm-tools` component. Install it for the active toolchain with `rustup component add llvm-tools`, or set `LLVM_OBJDUMP` to a compatible executable. Keep candidate images and replay receipts local.
 
 ```sh
-./scripts/player.sh virtual build
-./scripts/player.sh hardware build --elf-only
-virtual_elf=$(./scripts/player.sh virtual path)
-hardware_elf=$(./scripts/player.sh hardware path)
+./scripts/player.sh build
+elf=$(./scripts/player.sh path)
 
-node scripts/audit-player-panics.mjs "$virtual_elf" "$hardware_elf"
-for elf in "$virtual_elf" "$hardware_elf"; do
-    NANO_RX="$elf" cargo test --offline --locked --release -p opendac-sim \
-        --lib linked_crash -- --ignored
-done
+node scripts/audit-player-panics.mjs "$elf"
+NANO_RX="$elf" cargo test --offline --locked --release -p opendac-sim \
+    --lib linked_crash -- --ignored
 ```
 
-[CI](../../.github/workflows/check.yml) runs the linked crash replays for both profiles. [Local distribution verification](../../scripts/build-dist.sh) runs both replays and requires both ELFs to pass the linked panic audit.
+[CI](../../.github/workflows/check.yml) runs the linked crash replays for the player. [Local distribution verification](../../scripts/build-dist.sh) runs the replays and requires the ELF to pass the linked panic audit.
 
-## Evidence and limits
+## Historical pre-v0.5.0 evidence and limits
 
 | Profile | RX image | Free before proof page | Linked crash replays |
 | --- | ---: | ---: | --- |

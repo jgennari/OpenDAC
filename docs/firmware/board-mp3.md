@@ -27,7 +27,7 @@ See the [vendor provenance, license and notices](../../board/vendor/pvmp3/README
 
 ## Offline verification
 
-Link the integrated firmware with `./scripts/player.sh virtual build` and verify it with `./scripts/player.sh virtual check`. The
+Link the integrated firmware with `./scripts/player.sh build` and verify it with `./scripts/player.sh check`. The
 retired Python/Unicorn replay exercised the short VBR track and both
 three-second CRC-protected CBR tracks against the linked ELF; current Rust
 linked MP3 coverage is in [sim/tests/dual_core.rs](../../sim/tests/dual_core.rs).

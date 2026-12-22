@@ -24,7 +24,7 @@ The [v0.2 player policy](../history/shutdown-v02.md#v02-decision) adopts the [Ec
 
 The Rust host tests compare every Bench Test frame with the individual generators. The [linked player checks](../deploy.md#optional-offline-hardware-qualification) exercise current playback, Stop, restart and fault handling. The earlier [Phase 5 verification](../history/phase5-verification.md) records the retired bench replays.
 
-For the navigation-only hardware check, use the private hardware player on a qualified bench unit. Close other USB Control clients, keep the jack empty and start from a fresh boot.
+For the navigation-only hardware check, use the player on a qualified bench unit. Close other USB Control clients, keep the jack empty and start from a fresh boot.
 
 ```sh
 cargo test --locked -p opendac-sim --test device_usb -- --ignored --nocapture nano_device_round_trip --exact

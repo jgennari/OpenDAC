@@ -1,14 +1,14 @@
-# Live Signal Tools on Virtual Nano
+# Live Signal Tools on the emulator
 
 From the repository root, build the linked IRQ player and run the release-mode simulator tests.
 
 ```sh
-./scripts/player.sh virtual build
+./scripts/player.sh build
 cargo test --offline --locked --release -p opendac-sim \
   --test lifecycle --test audible -- --ignored
 ```
 
-The harness uses the default Virtual Nano ELF. Set `NANO_RX` to the absolute path to a specific linked ELF to verify that image. The focused checks run with the same ELF and require no attached player, sound device, media encoder, or external recordings.
+The harness uses the default player ELF. Set `NANO_RX` to the absolute path to a specific linked ELF to verify that image. The focused checks run with the same ELF and require no attached player, sound device, media encoder, or external recordings.
 
 ```sh
 cargo test --offline --locked --release -p opendac-sim \
@@ -31,7 +31,7 @@ These checks exercise the linked firmware, simulated USB, I²S data and timing, 
 
 The seven linked Tools checks above passed with the 152 KiB Virtual Nano ELF. The initial 192 KiB build exposed two failures in simulation. Tools queued a tone during codec unmute verification, and switching a linear sweep to logarithmic missed a DMA deadline. Retesting the revised hardware ELF in the simulator passed both cases. The firmware now clocks silence through the checked unmute and tracks both sweep positions without a per-sample 64-bit division.
 
-The Virtual Nano player shares compact Cortex-M3 copy routines between the C and EABI entry points to fit the existing memory layout. The [linked memory test](../../sim/tests/common/linked_memory.rs) executes the ELF symbols in the Thumb interpreter and checks overlap, alignment, boundary lengths, guard bytes and register preservation. Use the unstripped Virtual Nano ELF for this test.
+Earlier Virtual Nano builds shared compact Cortex-M3 copy routines between the C and EABI entry points to fit the 152 KiB memory layout. In v0.5.0, the unified player layout and standard toolchain memory routines are verified by the memory verifier (`opendac-xtask verify-memory`).
 
 The hardware IRQ build checks 512 words of its audio workspace per foreground pass on first play. The 96 kHz FLAC replay in the simulator reached the first nonzero sample at 497.6 ms on cold start and 457.7 ms on restart. Both test limits remain 500 ms. Check physical USB responsiveness during the larger batches on the bench.
 
@@ -43,7 +43,7 @@ On a physical Nano, changing volume during a linear sweep locked out audio. The 
 
 The steady Tools volume callback now polls the foreground DMA producer at 100 µs intervals during codec I²C, while IRQ DMA rearms TX independently. The control bus checks the elapsed deadline around service calls. If service fails mid-byte, it completes the current write byte or clocks out the read byte and sends its NACK. It then attempts STOP and checks for an idle bus before returning the fault. The timed-out update still faults. Emergency mute retains its separate budget and readback, and persistent failure still quarantines audio.
 
-Build the private player from the repository root with `./scripts/build-dist.sh --verify` as described in the [hardware player build](../firmware/hardware-player-build.md). To run the host regression without a device:
+Build the player from the repository root with `./scripts/build-dist.sh --verify` as described in the [hardware player build](../firmware/hardware-player-build.md). To run the host regression without a device:
 
 ```sh
 cargo test --offline --locked -p opendac-board --features audio-engine-output-irq --test native_output_stop

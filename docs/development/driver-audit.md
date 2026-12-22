@@ -49,14 +49,13 @@ in the [build map](../build-map.md).
 
 ## Firmware feature audit
 
-`audio-engine-output-irq` selects the active player for both the public
-152 KiB Virtual Nano image and the private 192 KiB physical bench image.
-Both use the IRQ transport, Core B FLAC/MP3 decode, and Core A WAV and
-output service. `OPENDAC_VIRTUAL_NANO_IRQ` selects the Virtual Nano linker
-layout and target-specific behavior. `bench-gain` builds on the IRQ
+`audio-engine-output-irq` selects the unified 192 KiB IRQ player used by
+both the emulator and Echo Nano HW 1.0.0.
+It uses the IRQ transport, Core B FLAC/MP3 decode, and Core A WAV and
+output service. `bench-gain` builds on the IRQ
 feature and adds private gain and digital-only route controls. The build
 entry points and layout checks are listed in the [build map](../build-map.md)
-and [bench build guide](../firmware/hardware-player-build.md).
+and [player build guide](../firmware/player-build.md).
 
 Standalone `player` still compiles the non-IRQ target path. It runs
 foreground PCM and local FLAC/MP3 decode, with different SD and USB

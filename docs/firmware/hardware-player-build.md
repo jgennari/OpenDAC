@@ -1,6 +1,6 @@
 # Hardware IRQ player build
 
-The `hardware` profile builds the `player` binary for the 192 KiB Echo Nano HW 1.0.0 bench layout. The public `virtual` profile uses the same `audio-engine-output-irq` engine with a 152 KiB layout for Virtual Nano. [Build map](../build-map.md)
+The player binary uses the unified 192 KiB Cortex-M3 IRQ layout across both physical Echo Nano HW 1.0.0 and the emulator. [Build map](../build-map.md)
 
 From the repository root, use Rust 1.96.0, the `thumbv7m-none-eabi` target, a C++ cross-compiler with a compatible archiver for MP3, and cached Cargo dependencies. Set `CARGO_TARGET_DIR` to choose a different output directory.
 
@@ -8,21 +8,21 @@ From the repository root, use Rust 1.96.0, the `thumbv7m-none-eabi` target, a C+
 rustup target add thumbv7m-none-eabi
 rustup component add llvm-tools-preview
 cargo fetch --locked --target thumbv7m-none-eabi
-./scripts/player.sh hardware build --elf-only
-./scripts/player.sh hardware path
+./scripts/player.sh build
+./scripts/player.sh path
 ```
 
-The default ELF is at `target/player/hardware/thumbv7m-none-eabi/release/player`. CI runs the Rust memory verifier and linked playback, restart and injected-fault replays against the linked hardware ELF. Local fixture preparation and some sustained checks use the `flac` and `ffmpeg` command-line tools. [Hardware CI job](../../.github/workflows/check.yml)
+The default ELF is at `target/player/thumbv7m-none-eabi/release/player`. CI runs the Rust memory verifier and linked playback, restart and injected-fault replays against the linked hardware ELF. Local fixture preparation and some sustained checks use the `flac` and `ffmpeg` command-line tools. [Hardware CI job](../../.github/workflows/check.yml)
 
 For private bench packaging, the recipe uses `opendac-xtask package-hardware` and reads the installed-reference pointer from this checkout's `target/usb/backup-path`.
 
 ```sh
-./scripts/player.sh hardware build
-./scripts/player.sh hardware check
-./scripts/player.sh hardware bench-check
+./scripts/player.sh build
+./scripts/player.sh check
+./scripts/player.sh bench-check
 ```
 
-The recipe saves `opendac-hardware.elf` and `opendac-hardware.candidate` under `target/player/hardware/package-output-irq/` by default. The local check audits linked RAM and verifies the saved candidate against its ELF. The bench check adds the Rust Loader replay of the saved installed reference and ELF. Add `--bench-gain` to build or check the opt-in package in `package-bench-gain/`. Keep both reported SHA-256 values for deployment preflight. For a receipt on the standard route 2 build or to qualify an existing ELF, use the [offline hardware verifier](../deploy.md#optional-offline-hardware-qualification).
+The recipe saves `opendac-player.elf` and `opendac-player.candidate` under `target/dist/firmware/` (or `target/player/package-output-irq/` when packaging directly). The local check audits linked RAM and verifies the saved candidate against its ELF. The bench check adds the Rust Loader replay of the saved installed reference and ELF. Add `--bench-gain` to build or check the opt-in package in `package-bench-gain/`. Keep both reported SHA-256 values for deployment preflight. For a receipt on the standard route 2 build or to qualify an existing ELF, use the [offline hardware verifier](../deploy.md#optional-offline-hardware-qualification).
 
 ## Playback and qualification modes
 
@@ -30,7 +30,7 @@ The v0.2.6 native SD path admits stereo 16- or 24-bit FLAC at 44.1, 48, 88.2 or 
 
 Standard hardware boots idle in **USB Control** with codec IRQ selected (NTC1 route 2). The headphone stage stays down until Play. NTC1 supports queries and idle requests for route 2, and rejects routes 0 and 1. The private `bench-gain` build boots digital-only and retains bench route selection. [Native output on boot](../history/pinned-deploy.md#native-output-on-boot)
 
-The IRQ renderer passes left-justified PCM to direct and linked DMA at unity gain. The standard wheel uses linked stereo codec attenuation. At 1–100%, the target spans code 145 (−72.5 dB) to code 0 (0 dB), rounded to the nearest half dB. Zero mutes while playback advances. **Settings → Volume Limit** caps the target, and a new headphone session starts at no more than 15%. Virtual Nano runs the same engine in 152 KiB; the simulator applies the modeled CS43131 attenuation and mute to host output. [Volume behavior](../development/music.md#now-playing)
+The IRQ renderer passes left-justified PCM to direct and linked DMA at unity gain. The standard wheel uses linked stereo codec attenuation. At 1–100%, the target spans code 145 (−72.5 dB) to code 0 (0 dB), rounded to the nearest half dB. Zero mutes while playback advances. **Settings → Volume Limit** caps the target, and a new headphone session starts at no more than 15%. The emulator runs the exact same engine; the simulator applies the modeled CS43131 attenuation and mute to host output. [Volume behavior](../development/music.md#now-playing)
 
 Muted CS43131 setup uses `BENCH_VOLUME` (120, −60 dB). At startup and after Pause, the renderer sends silence and holds queued source frames until the codec confirms unmute at code 145, the first live ramp setting. A failed update attempts emergency mute and faults the player. If both mute attempts fail verification, the player quarantines immediately.
 
@@ -78,9 +78,9 @@ The muted startup cadence guard compares DMA completions four blocks apart (1,92
 
 ### High-rate SD buffering
 
-The hardware and Virtual Nano players use an 8 KiB circular compressed read-ahead buffer and a 5,224-frame PCM reserve in the existing codec arena. The reserve stores both channels at 24-bit precision and restores the original 32-bit I²S words when staging DMA. At 96 kHz it holds 54.4 ms of PCM, up from 48.8 ms, before counting the staging block or published DMA banks. The compressed buffer can accept the next sector as soon as the decoder has freed enough space. Short FLAC metadata reads keep their seek behavior.
+The unified player uses an 8 KiB circular compressed read-ahead buffer and a 5,224-frame PCM reserve in the existing codec arena. The reserve stores both channels at 24-bit precision and restores the original 32-bit I²S words when staging DMA. At 96 kHz it holds 54.4 ms of PCM, up from 48.8 ms, before counting the staging block or published DMA banks. The compressed buffer can accept the next sector as soon as the decoder has freed enough space. Short FLAC metadata reads keep their seek behavior.
 
-The private hardware player grants high-rate FLAC up to 650 µs per foreground input visit when the compressed buffer falls below half full or an outstanding read has taken at least 750 µs. High-rate hardware visits with more headroom use 192 µs. Lower-rate playback keeps its 96 µs budget. Each visit also has a 32-poll ceiling, checks time between bounded polls and returns early when the buffer cannot accept more input. The full ring is the prefetch target. Its occupancy responds to the difference between the card's delivery rate and the decoder's consumption. The Virtual Nano retains its 96 µs input budget.
+The player grants high-rate FLAC up to 650 µs per foreground input visit when the compressed buffer falls below half full or an outstanding read has taken at least 750 µs. High-rate visits with more headroom use 192 µs. Lower-rate playback keeps its 96 µs budget. Each visit also has a 32-poll ceiling, checks time between bounded polls and returns early when the buffer cannot accept more input. The full ring is the prefetch target. Its occupancy responds to the difference between the card's delivery rate and the decoder's consumption. Both physical hardware and the emulator execute this identical logic.
 
 At 88.2 and 96 kHz on hardware, unmute waits for both the PCM startup reserve and at least 7 KiB of compressed read-ahead, with an EOF allowance. Live codec I/O continues to poll the renderer at 100 µs intervals, and steady updates also drain available worker PCM. The first louder step after unmute waits at least 40 ms. Later steps can run 20 ms apart while the PCM reserve is at least half full. A step becomes eligible after 160 ms from the previous gain write even during sustained pressure. Mute, quieter steps and reduced volume limits retain immediate eligibility. The rolling DMA fault still reports a genuine source underrun.
 

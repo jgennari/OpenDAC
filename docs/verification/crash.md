@@ -30,19 +30,17 @@ Retention depends on the SRAM bank remaining powered and the next loader leaving
 
 ## Reproduce offline
 
-Build both profiles and use each linked ELF directly. Keep the hardware ELF private.
+Build the player and use the linked ELF directly. Keep the candidate and replay receipts private.
 
 ```sh
-./scripts/player.sh virtual build
-./scripts/player.sh hardware build --elf-only
+./scripts/player.sh build
 node scripts/audit-player-panics.mjs \
-  target/player/virtual/thumbv7m-none-eabi/release/player \
-  target/player/hardware/thumbv7m-none-eabi/release/player
+  target/player/thumbv7m-none-eabi/release/player
 
 cargo test --offline --locked -p opendac device_protocol::crash
 cargo test --offline --locked -p opendac-board --lib --features audio-engine-output-irq i2s::dma::
 cargo test --offline --locked -p opendac-sim --lib linked_crash -- --ignored
-NANO_RX="$PWD/target/player/hardware/thumbv7m-none-eabi/release/player" \
+NANO_RX="$PWD/target/player/thumbv7m-none-eabi/release/player" \
   cargo test --offline --locked -p opendac-sim --lib linked_crash -- --ignored
 cargo test --offline --locked --release -p opendac-sim --test dual_core mp3 -- --ignored
 ```
@@ -51,14 +49,14 @@ The [linked regression](../../sim/src/nano/crash_tests.rs) injects a Cortex-M3 H
 
 The [ELF audit](../../scripts/audit-player-panics.mjs) requires Rust's `llvm-tools` component or an explicit `LLVM_OBJDUMP` executable. It verifies that the linked fault and panic entry points reach the crash entry, fails on direct panic edges reachable from that entry, and flags linked unwinding, abort or C++ throw routines. Its inventory includes bounds and slice checks, RefCell borrow checks, and explicit panic sites. Review remaining foreground sites when the linked inventory changes. The direct-call audit does not resolve indirect targets or prove that an input cannot reach a listed site.
 
-The virtual MP3 C++ kernels use `-Oz` to fit crash telemetry inside the 152 KiB RX window. This favors linked size over kernel throughput. The hardware and host optimization settings stay as before. The linked MP3 fixtures check decoded PCM and modeled playback at the supported fixture rates.
+In v0.5.0, with the unified 192 KiB layout, MP3 C++ kernels compile with full `-O3` optimization without size compromises. The linked MP3 fixtures check decoded PCM and modeled playback at the supported fixture rates.
 
 
-## Crash feature branch results before integration
+## Historical crash feature branch results before integration
 
 | Linked profile | RX bytes | Space before the proof page | Direct application panic sites |
 | --- | ---: | ---: | ---: |
-| Virtual Nano | 155,648 | 1,112 | 62 |
-| Private hardware | 196,608 | 34,880 | 60 |
+| Virtual Nano (historical v0.4.0) | 155,648 | 1,112 | 62 |
+| Private hardware (historical v0.4.0) | 196,608 | 34,880 | 60 |
 
-Both linked memory checks and both crash replays passed for each profile. The panic audit found no direct panic edge from either crash entry and counted three indirect call instructions in the functions it reached for each link. All ten linked virtual MP3 tests passed, including the two CRC fixtures and seven encoded-rate cases. These are offline and simulated results.
+Both linked memory checks and both crash replays passed for each profile. The panic audit found no direct panic edge from either crash entry and counted three indirect call instructions in the functions it reached for each link. All ten linked MP3 tests passed, including the two CRC fixtures and seven encoded-rate cases. These are offline and simulated results.

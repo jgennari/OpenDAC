@@ -40,7 +40,7 @@ Run `./scripts/build-dist.sh` from the repository root to refresh all local arti
 
 `target/release/` remains Cargo's build directory. `cargo build --locked --release -p opendac-sim` builds a desktop release executable there, and `./scripts/mac-app.sh` builds and ad-hoc signs `target/release/OpenDAC.app`. Add `--offline` to use cached Cargo dependencies. Quit and reopen a running app to pick up a refreshed build. Do not copy files out of `target/release/` by hand; use `build-dist.sh` for the current bundle.
 
-Run `./scripts/player.sh virtual build` to link the ELF, then `./scripts/player.sh virtual check` to verify it and refresh the local desktop release. Set `OPENDAC_REFRESH_SIM=0` for the check to skip the desktop refresh. See the [build map](../docs/build-map.md) for the two firmware configurations. Virtual Nano still accepts supported historical firmware images through its file picker.
+Run `./scripts/player.sh build` to link the unified player ELF, then `./scripts/player.sh check` to verify it and refresh the local desktop release. Set `OPENDAC_REFRESH_SIM=0` for the check to skip the desktop refresh. See the [build map](../docs/build-map.md) for the firmware distribution. The emulator runs the exact same unmodified 192 KiB IRQ player binary used on physical hardware.
 
 ## Controls
 

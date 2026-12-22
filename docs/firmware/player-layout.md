@@ -1,32 +1,25 @@
-# Nano player layout and profiles
+# Nano player layout and profile
 
-The `opendac::nano_layout` module defines the two current player layouts.
-The board build passes its selected layout to the linker, and the firmware
+The `opendac::nano_layout` module defines the unified player layout.
+The board build passes its layout to the linker, and the firmware
 derives the startup proof address from the final RX page. The offline verifier
 checks the actual load segment, symbols, sections and proof bytes. The browser
-gets the public RX capacity from its generated WASM bindings.
+gets the RX capacity from its generated WASM bindings.
 
-- `virtual` fits the 152 KiB Virtual Nano release window below the recorded
-  stock M0 boundary. The public player package accepts this layout.
-- `hardware` uses a 192 KiB standalone RX window with 64 KiB reserved at the
-  top of SYSRAM1. The private hardware packaging path uses this profile and
-  still requires the pinned stock reference. See [bench deployment](../deploy.md).
+- The unified player uses a 192 KiB (196,608 B) standalone RX window at `[0x03050000, 0x03080000)` with 64 KiB reserved at the
+  top of SYSRAM1. The final 4 KiB proof page is at `0x0307f000`. Both the emulator and Echo Nano HW 1.0.0 run this exact binary.
+  The flashable `.candidate` slot image and replay receipt remain private. See [bench deployment](../deploy.md).
 
-Build the virtual variant with `./scripts/player.sh virtual build` or the
-hardware variant with `./scripts/player.sh hardware build --elf-only`. For offline verification, pass `--profile virtual` or `--profile hardware` to
+Build the player with `./scripts/player.sh build`. For offline verification, run
 `cargo run --offline --locked -p opendac-xtask -- verify-memory ELF` and
 `nano verify SLOT ELF`. New candidates written by `nano pack` use the
-permanent `OpenDAC virtual` or `OpenDAC hardware` slot label.
+permanent `OpenDAC player` slot label.
 
-The two current profiles accept the older EchoLab labels and earlier profile
-labels when the sizes match. Use the saved profile name explicitly for a
-retired image, including diagnostic slots and the earlier hardware capacity.
-Those names and their original capacities live in
-`src/nano_layout/compatibility.rs`. Recovery inputs still use the stock slot
+The profile accepts older EchoLab labels and earlier profile
+labels when verifying historical artifacts. Recovery inputs still use the stock slot
 format described in [recovery](../recovery.md).
 
-Both Thumb variants passed linked memory qualification and slot round trips.
-The saved hardware candidate verified against its original ELF, and the
-virtual profile rejected that pair. The Virtual Nano linked-player test
+The Thumb player passed linked memory qualification and slot round trips.
+The candidate verified against its original ELF. The linked-player test
 checked the simulated display and I²S output. A WASM target check covered
 the browser binding. These are offline digital checks.
