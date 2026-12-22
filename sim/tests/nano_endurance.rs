@@ -1,5 +1,6 @@
 //! Offline endurance checks for the linked Nano player. All inputs and outputs are virtual.
 //! Run with `cargo test --offline --locked --release -p opendac-sim --test nano_endurance -- --ignored --nocapture`.
+use opendac::device_protocol::{Command as Control, Reply};
 use opendac::ui::{Directory, Event, Framebuffer, MusicFormat, MusicList, MusicRow, Ui};
 use opendac_sim::nano::Nano;
 use std::path::{Path, PathBuf};
@@ -143,6 +144,13 @@ fn settle(nano: &mut Nano, event: Event, phase: &str) {
     for _ in 0..5 {
         step(nano, phase);
     }
+}
+
+fn device_input(nano: &mut Nano, seq: u16, event: Event) {
+    assert_eq!(
+        nano.device_command(seq, Control::Input(event)).unwrap(),
+        Reply::Ack
+    );
 }
 
 // Compare rendered OLED regions. The reference UI never controls Nano.
@@ -458,9 +466,9 @@ fn manual_stop_and_restart() {
     let refs = screens();
     let mut nano = boot(&refs);
     settle(&mut nano, Event::Rotate(1), "select WAV");
+    nano.device_enumerate().expect("enumerate Control HID");
     let start = start_wav(&mut nano, &refs, "start WAV before Stop");
-    nano.input(Event::Back);
-    // Virtual Back is a ~0.6 s hold. The selected 1.5 s file must still be playing.
+    device_input(&mut nano, 1, Event::Back);
     let mut audible_after_back = 0;
     let mut restored = false;
     for wait in 1..=36 {
@@ -560,6 +568,7 @@ fn cross_folder_browse_during_playback_and_stop_restores_origin() {
         files.push((format!("ALBUM{album:02}/DUMMY.wav"), Vec::new()));
     }
     mount(&mut nano, files);
+    nano.device_enumerate().expect("enumerate Control HID");
     for _ in 0..16 {
         step(&mut nano, "boot");
     }
@@ -638,8 +647,33 @@ fn cross_folder_browse_during_playback_and_stop_restores_origin() {
         panic!("{phase}: OLED did not show the expected page");
     };
 
-    // Return from Now Playing to the list without stopping playback.
-    nano.input(Select);
+    // Use the album browser's Back preview as the OLED reference.
+    let mut browser = Ui::standalone();
+    browser.set_music_directory(
+        Directory::Loaded {
+            folders: 0,
+            tracks: 2,
+        },
+        true,
+        0,
+        1,
+    );
+    browser.input(Event::WheelPress);
+    browser.input(Event::WheelPreview(1));
+    let mut back_preview = Framebuffer::default();
+    browser.render_hold_preview(&mut back_preview);
+    assert!((2..47).any(|x| (0..7).any(|y| back_preview.pixel(x, y))));
+
+    // The hold previews Back and returns to the list while audio continues.
+    nano.input(Back);
+    assert!(
+        (0..12).any(|_| {
+            let pcm = step(&mut nano, "preview Back");
+            assert_eq!(wave_polarities(&pcm).iter().sum::<usize>(), 2000);
+            matches_region(&nano, &back_preview, 0..7, 0..47)
+        }),
+        "Now Playing did not preview Back"
+    );
     await_playing(&mut nano, &album1_playing, "Now Playing to list");
     // Back out of ALBUM01 and cross pages while TEST keeps playing.
     nano.input(Back);
@@ -687,8 +721,23 @@ fn cross_folder_browse_during_playback_and_stop_restores_origin() {
         "browsing did not return to the original Now Playing track"
     );
 
-    // Back stops the original track and restores its row in ALBUM01.
-    nano.input(Back);
+    // Control HID Select still browses, and Back from Now Playing stops.
+    device_input(&mut nano, 1, Select);
+    assert!(
+        (0..30).any(|_| {
+            let pcm = step(&mut nano, "HID Select to list");
+            assert!(signal(&pcm) > 0, "HID Select interrupted playback");
+            active_browser(&nano, &album1_playing)
+        }),
+        "HID Select did not return to the active track list"
+    );
+    nano.input(Select);
+    assert!((0..30).any(|_| {
+        let pcm = step(&mut nano, "reopen Now Playing after HID Select");
+        assert_eq!(wave_polarities(&pcm).iter().sum::<usize>(), 2000);
+        label(&nano, &now)
+    }));
+    device_input(&mut nano, 2, Back);
     let mut audible_after_back = 0;
     for _ in 0..36 {
         audible_after_back += signal(&step(&mut nano, "Stop after cross-folder browse"));
@@ -720,6 +769,7 @@ fn cross_folder_browse_during_playback_and_stop_restores_origin() {
 fn hundred_timed_stops() {
     let refs = screens();
     let mut nano = boot(&refs);
+    nano.device_enumerate().expect("enumerate Control HID");
     nano.suppress_power_down_done();
     settle(&mut nano, Event::Rotate(1), "select WAV");
     for cycle in 1..=100 {
@@ -736,7 +786,7 @@ fn hundred_timed_stops() {
             started,
             "repeated WAV start did not produce audio at cycle {cycle}"
         );
-        nano.input(Event::Back);
+        device_input(&mut nano, cycle, Event::Back);
         let mut audible_after_back = 0;
         let mut silent = 0;
         let mut stopped = false;
@@ -761,7 +811,7 @@ fn hundred_timed_stops() {
         );
         assert_eq!(
             nano.suppressed_power_downs(),
-            cycle as u32,
+            u32::from(cycle),
             "headphone playback should complete one codec power-down per cycle at {cycle}"
         );
     }
@@ -782,8 +832,9 @@ fn pause_resumes_before_timed_stop() {
     let mut nano = boot(&refs);
     nano.suppress_power_down_done();
     settle(&mut nano, Event::Rotate(1), "select WAV");
+    nano.device_enumerate().expect("enumerate Control HID");
     start_wav(&mut nano, &refs, "start before pause");
-    nano.input(Event::Play);
+    nano.input(Event::Select);
     for _ in 0..10 {
         step(&mut nano, "pause");
     }
@@ -792,13 +843,13 @@ fn pause_resumes_before_timed_stop() {
         assert!(!pcm.is_empty() && pcm.iter().all(|&v| v == 0));
     }
     assert_eq!(nano.suppressed_power_downs(), 0);
-    nano.input(Event::Play);
+    nano.input(Event::Select);
     assert!((0..12).any(|_| {
         wave_polarities(&step(&mut nano, "resume"))
             .into_iter()
             .all(|n| n > 50)
     }));
-    nano.input(Event::Back);
+    device_input(&mut nano, 1, Event::Back);
     let mut restored = false;
     for _ in 0..36 {
         step(&mut nano, "stop after resume");
@@ -898,7 +949,7 @@ fn browse_full_catalog_during_playback() {
             );
         }
     };
-    for event in [Select, Back, Rotate(1), Select] {
+    for event in [Back, Back, Rotate(1), Select] {
         browse(&mut nano, event);
     }
     let artists = |rows, focus, position| {
@@ -1211,7 +1262,7 @@ fn flac_navigation_latency() {
     );
     nano.input(Play);
     assert!((0..30).any(|_| signal(&step(&mut nano, "start FLAC")) > 100));
-    settle(&mut nano, Select, "browse from Now Playing");
+    settle(&mut nano, Back, "browse from Now Playing");
     let active_tracks = browser_frame(
         tracks,
         0,
@@ -1800,11 +1851,11 @@ fn idle_return_from_home_keeps_music_running() {
         step(&mut nano, "playing");
     }
     let title = nano.frame()[..128].to_vec();
-    settle(&mut nano, Event::Select, "browse");
+    settle(&mut nano, Event::Back, "browse");
     settle(&mut nano, Event::Back, "library");
     settle(&mut nano, Event::Back, "home");
     assert!(
-        (0..24).any(|_| {
+        (0..48).any(|_| {
             step(&mut nano, "publish Home");
             nano.frame() == &home
         }),

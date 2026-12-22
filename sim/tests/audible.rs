@@ -556,6 +556,7 @@ fn verify_unmute_fault(elf: &[u8], name: &str, data: Vec<u8>, rate: u32, frames:
     let mut nano = boot_device(elf, vec![(name.into(), data)]);
     let mut seq = 500;
     select_track(&mut nano, seq, 5_000_000);
+    let track = *nano.frame();
     seq += 10;
     assert_eq!(nano.device_ntc1(seq, Some(2)).unwrap(), (2, 0));
     seq += 1;
@@ -585,6 +586,21 @@ fn verify_unmute_fault(elf: &[u8], name: &str, data: Vec<u8>, rate: u32, frames:
     replay::assert_shutdown(nano.codec_events(), &capture.wire, wire_base, true);
     replay::assert_retired(&mut nano, idle_route);
     nano.set_unmute_readback_fault(false);
+
+    nano.run(5_000_000).unwrap();
+    let failed = *nano.frame();
+    assert_ne!(failed, track, "unmute fault did not display a failure");
+    nano.input(Event::Select);
+    nano.run(5_000_000).unwrap();
+    assert_eq!(*nano.frame(), failed, "wheel click dismissed the failure");
+    nano.input(Event::Back);
+    assert!(
+        (0..36).any(|_| {
+            nano.run(1_000_000).unwrap();
+            nano.frame() == &track
+        }),
+        "wheel hold did not dismiss the failure and restore the track row"
+    );
 }
 
 #[test]

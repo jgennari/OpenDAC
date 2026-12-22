@@ -275,8 +275,12 @@ fn linked_tools_timed_stop_restart_and_fault_lockout() {
         }
         assert!(started, "{pass}: Tools did not reach active PCM");
         assert!(nano.codec_unmuted());
-        device_input(&mut nano, seq, Event::Back);
-        seq += 1;
+        if pass == "first" {
+            device_input(&mut nano, seq, Event::Back);
+            seq += 1;
+        } else {
+            nano.input(Event::Back);
+        }
         await_silence(&mut nano, pass);
         let _ = codec_shutdown_events(&nano);
         let events = nano.codec_events();
