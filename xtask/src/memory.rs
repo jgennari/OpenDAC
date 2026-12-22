@@ -529,7 +529,7 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
                 reserve.end,
                 reserve.end + input_bytes,
             )?;
-            disjoint(&[&native_dma, &reserve, &input_span, &fat])?;
+            disjoint(&[&native_dma, &reserve, &input_span, fat])?;
             vec![
                 input_span.to_string(),
                 format!("Native compressed input to FAT link cache gap {padding} B"),

@@ -79,6 +79,8 @@ impl BrowserEdge {
 // Cleared as a unit on every mount. No borrowed volume data survives reset.
 #[derive(Clone, Copy)]
 #[repr(u8)]
+// Fixed scratch slots have no allocator. Host fixtures omit the player captions.
+#[cfg_attr(not(feature = "player"), allow(clippy::large_enum_variant))]
 enum Listing {
     Empty,
     Files {
