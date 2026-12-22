@@ -98,6 +98,8 @@ cargo run --locked -p opendac-sim -- --device-loader
 
 ## On the Nano
 
+For a physical playback check, follow the [unloaded Nano bench routine and report template](docs/verification/nano-bench.md). See the [v0.4.0 hardware results](docs/verification/v040-nano.md) for an example.
+
 The [integrated player build](docs/firmware/firmware-size.md#integrated-player) uses the same Home menu as the emulator and adds [MP3](docs/firmware/board-mp3.md), [FLAC](docs/firmware/board-library.md#native-flac-firmware) and [USB modes](docs/firmware/usb-modes.md). Now Playing shows the title, elapsed time, duration and progress. Animated bars become a pause symbol when playback pauses.
 
 Open **USB** to choose a mode.

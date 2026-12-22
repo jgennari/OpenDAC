@@ -4,6 +4,8 @@ Build the private [192 KiB hardware player](firmware/hardware-player-build.md) f
 
 Before any physical install, review the [recovery evidence and qualification gates](recovery.md#evidence-needed-to-revisit-the-decision). Confirm the unit and Loader transport, preserve the exact rollback inputs and both full original slot readbacks, and verify the intended primary and preserved secondary by full readback after any write. Keep headphones and speakers disconnected pending electrical qualification. The [v0.2.7 installation and rollback record](history/pinned-deploy.md) documents the retired installer and the observed HW 1.0.0 trials. Those trials establish evidence for the recorded images and unit.
 
+After boot, follow the [unloaded playback routine](verification/nano-bench.md) and record the results using its report template. [Example hardware report](verification/v040-nano.md)
+
 ## Optional offline hardware qualification
 
 Run the Rust verifiers on the exact unstripped hardware ELF you intend to qualify. Give the receipt a staging path outside the active distribution.

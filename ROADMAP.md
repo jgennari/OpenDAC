@@ -6,7 +6,7 @@
 
 ## v0.4.0 — Pre-v1 firmware hardening
 
-These changes cover firmware and simulator behavior. Physical and analog qualification remain open.
+The [unloaded HW 1.0.0 playback check](docs/verification/v040-nano.md) passed. Broader hardware and analog qualification remain open.
 
 - [x] Capture crash state in SRAM, attempt DMA halt and codec mute, and support [USB read and clear after warm restart](docs/verification/crash.md). Audit both linked ELFs for panic paths.
 - [x] Use one [session owner](docs/verification/session.md) for Music, Tools, USB modes, remount and quiescence. Block further use after unverified teardown.

@@ -9,7 +9,7 @@ Start with the [project README](../README.md) for setup and use, or the [roadmap
 | [Development](development/) | [Build map](build-map.md), [music and controls](development/music.md), [Connected Device](../sim/README.md#connected-device), [test signals](development/audio.md) |
 | [Firmware](firmware/) | [Hardware player build](firmware/hardware-player-build.md), [memory limits](firmware/firmware-size.md), [audio engine](firmware/audio-engine.md) |
 | [Simulator](simulator/) | [Virtual Nano setup and regression tests](simulator/virtual-nano.md), [dual-core model](simulator/virtual-nano-dual-core.md) |
-| [Hardware](hardware/) | [Board map](hardware/board-map.md), [audio path](hardware/audio-hardware.md), [bench qualification](deploy.md), [recovery](recovery.md) |
+| [Hardware](hardware/) | [Board map](hardware/board-map.md), [audio path](hardware/audio-hardware.md), [deployment](deploy.md), [physical playback routine](verification/nano-bench.md), [recovery](recovery.md) |
 | [Verification](verification/) | [Engineering checks](verification/quality.md), [offline Loader](cleanup-loader.md), [hardware replay receipt](verification/hardware-replay.md), [wire capture](verification/i2s-capture.md), [scope procedures and results](verification/measure-tone.md) |
 
 The [release guide](releases.md) covers packaging and publishing the desktop emulators and Virtual Nano player. The [build map](build-map.md#local-build-output) describes the local distribution and its verification manifest.
