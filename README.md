@@ -36,7 +36,7 @@ With Rust and Cargo installed, run this from the repository root on macOS, Windo
 cargo run --locked -p opendac-sim
 ```
 
-Choose **Open firmware…** or drop a Nano binary onto the window. Extract `opendac-player-v0.3.2.bin` from the [v0.3.2 player archive](https://github.com/jgennari/OpenDAC/releases/tag/v0.3.2) for Live Signal Tools. Drop an audio folder to mount it as a virtual SD card and restart the firmware.
+Choose **Open firmware…** or drop a Nano binary onto the window. Extract `opendac-player-v0.4.0.bin` from the [v0.4.0 player archive](https://github.com/jgennari/OpenDAC/releases/tag/v0.4.0). Use **F6** to cycle loaded builds. [Test import and rollback](docs/verification/desktop.md). Drop an audio folder to mount it as a virtual SD card and restart the firmware.
 
 ### Try a signal or play music
 

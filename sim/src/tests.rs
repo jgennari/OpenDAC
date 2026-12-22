@@ -103,6 +103,109 @@ fn cli_firmware_paths_boot_and_cycle_with_device_available() {
     assert!(input.firmware.status().unwrap().contains("1 of 2"));
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "requires two local public Virtual Nano release player binaries"]
+fn desktop_release_player_import_rollback_restore() {
+    use opendac::{nano_layout::compatibility::VIRTUAL_RX_BYTES, ui::Ui};
+
+    let player = |variable| {
+        let path = PathBuf::from(
+            std::env::var_os(variable)
+                .unwrap_or_else(|| panic!("set {variable} to a local player .bin")),
+        );
+        assert_eq!(path.extension().and_then(|ext| ext.to_str()), Some("bin"));
+        let bytes = std::fs::read(&path)
+            .unwrap_or_else(|error| panic!("{variable} ({}): {error}", path.display()));
+        assert_eq!(
+            bytes.len(),
+            VIRTUAL_RX_BYTES as usize,
+            "{variable} must be a 152 KiB Virtual Nano player"
+        );
+        (path, bytes)
+    };
+    let (release, release_bytes) = player("OPENDAC_DESKTOP_RELEASE_PLAYER");
+    let (previous, previous_bytes) = player("OPENDAC_DESKTOP_PREVIOUS_PLAYER");
+    assert!(
+        release_bytes != previous_bytes,
+        "supply two distinct release players"
+    );
+
+    let mut ui = Ui::nano();
+    ui.enable_music();
+    ui.enable_usb(); // The player includes USB in its Home menu.
+    let mut home = Framebuffer::default();
+    ui.render(&mut home);
+    let blank = Framebuffer::default();
+    let mut input = DesktopInput::new(Instant::now());
+    let panel = Panel::new(1, input.orientation);
+    let blank_panel = panel.draw_nano(&blank, 0, None, false, Loader::Ready);
+    let wait_for_home = |input: &mut DesktopInput, phase, path: &std::path::Path, slot| {
+        let started = Instant::now();
+        let status = format!(
+            "Virtual Nano · {slot} · {} · Audio muted until Play",
+            path.display()
+        );
+        assert_eq!(
+            input.firmware.status().as_deref(),
+            Some(status.as_str()),
+            "{phase}"
+        );
+        assert_eq!(
+            input.firmware.running.as_ref().unwrap().frame,
+            blank,
+            "{phase}: expected a fresh boot"
+        );
+        loop {
+            input.tick(Instant::now());
+            assert_eq!(input.firmware.error(), None, "{phase}");
+            let guest = input.firmware.running.as_ref().unwrap();
+            assert!(guest.deadline().is_some(), "{phase}: guest halted");
+            if guest.frame == home {
+                let rendered =
+                    panel.draw_nano(&guest.frame, guest.steps, None, false, Loader::Ready);
+                assert!(
+                    rendered.data() != blank_panel.data(),
+                    "{phase}: blank panel"
+                );
+                eprintln!(
+                    "{phase}: {} rendered Home after {:?}",
+                    path.display(),
+                    started.elapsed()
+                );
+                return;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(8),
+                "{phase}: {} did not render Home",
+                path.display()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+
+    assert!(
+        route(
+            &mut input,
+            Instant::now(),
+            WindowEvent::DroppedFile(release.clone())
+        )
+        .redraw
+    );
+    wait_for_home(&mut input, "import", &release, "1 of 1");
+    assert!(
+        route(
+            &mut input,
+            Instant::now(),
+            WindowEvent::DroppedFile(previous.clone())
+        )
+        .redraw
+    );
+    wait_for_home(&mut input, "rollback", &previous, "2 of 2");
+    key(&mut input, Instant::now(), F6, ElementState::Pressed);
+    wait_for_home(&mut input, "restore", &release, "1 of 2");
+}
+
 const SELECTOR: (f64, f64) = (130., 39.);
 const EMULATOR: (f64, f64) = (130., 84.);
 const DEVICE: (f64, f64) = (130., 124.);
