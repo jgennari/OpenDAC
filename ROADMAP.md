@@ -30,6 +30,9 @@
 
 ### Next library and power work
 
+- [x] [Measure mount-cache RAM candidates](docs/development/mount-cache-memory.md). Keep the 192 KiB image.
+- [ ] Prototype three shared pages in post-boot scratch. Measure repeat reads, eviction, card swaps, RX margin and audio continuity.
+
 - [ ] Extend grouping to standalone Albums and across windows of distinct groups.
 - [ ] [Recover MP3 metadata beyond the first sector](docs/development/metadata-coverage.md), decode Unicode ID3 and use conservative folder and filename fallbacks only for missing fields.
 - [ ] Verify the [battery hold circuit](docs/firmware/power.md#battery-usb-and-power-hold), USB behavior and restart electrically before implementing true power-off.
