@@ -675,6 +675,17 @@ impl Folders {
         None
     }
 
+    // A crossing starts with just the lookahead entry. Wait for stable
+    // neighbors and pager before replacing the previous OLED frame.
+    pub fn listing_pending(&self, ui: &Ui) -> bool {
+        self.status_row(ui).is_some()
+            || PAGED
+                && !self.metadata
+                && self.page.path.place.page > 0
+                && !self.page.end
+                && self.page.next.is_none()
+    }
+
     fn listing(&self, ui: &Ui, directory: Directory) -> Directory {
         if self.status_row(ui).is_some() {
             Directory::Loaded {

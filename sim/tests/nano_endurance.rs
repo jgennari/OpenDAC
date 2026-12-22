@@ -1347,12 +1347,20 @@ fn flac_navigation_latency() {
     }
     // The parent can appear before the long Back gesture has released.
     nano.run((DWELL / 2) as u32).unwrap();
-    let edge = page(7, 5, 0);
-    for _ in 0..8 {
-        if active_browser(&nano, &edge) {
-            break;
+    // Each tap must reach its own completed frame before the next tap.
+    // A fixed five-step sleep can end during a FLAC refill or OLED transfer.
+    for at in 1usize..=7 {
+        let expected = page(at, (at - 1).min(5), 0);
+        nano.input(Next);
+        let start = nano.cycles();
+        loop {
+            step(&mut nano, "advance to edge of first folder page");
+            let elapsed = nano.cycles() - start;
+            if elapsed >= DWELL && active_browser(&nano, &expected) {
+                break;
+            }
+            assert!(elapsed < CLOCK / 2, "setup tap {at} did not settle");
         }
-        settle(&mut nano, Next, "advance to edge of first folder page");
     }
 
     let start_status = nano.device_ntv1(1).unwrap();

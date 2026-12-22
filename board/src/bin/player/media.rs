@@ -190,7 +190,7 @@ impl Slot {
             && self
                 .media
                 .as_ref()
-                .is_some_and(|m| m.player.visible && m.player.status_row(ui).is_some());
+                .is_some_and(|m| m.player.visible && m.player.listing_pending(ui));
         self.reading.retain(ui, frame, pending)
     }
     pub fn render(&mut self, ui: &Ui, frame: &mut Framebuffer, service: &mut dyn FnMut()) {

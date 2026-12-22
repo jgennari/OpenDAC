@@ -23,6 +23,8 @@ Run the following after installing the FLAC command-line encoder.
 NANO_RX="$(./scripts/player.sh path)" cargo test --release -p opendac-sim --test nano_endurance flac_navigation_latency -- --ignored --exact --nocapture
 ```
 
+On the three-slot build, Files retains the prior frame while the next page fills so that lookahead and a partial count cannot flash on screen. The 44.1 kHz FLAC simulator test checked all seven setup taps individually, then measured 211.75 ms across the page and 207.00 ms for the next row with 27,287 continuous stereo frames and zero faults and underruns. Both measurements include the simulated panel transfer and meet the 250 ms deadline.
+
 Before the three-slot change, the linked simulator measured 189.00 ms to cross an eight-entry page and 114.25 ms for the following row during 48 kHz FLAC playback. It captured 22,205 continuous stereo frames with zero faults and underruns. The previous build measured 167.25 and 114.75 ms in this scenario. This single comparison showed a slower page crossing during playback. The cache benefit was measured separately by counting reads on Back. Neither check measures the physical panel or analog output.
 
 Initialize the cache and edge with their own constants. Taking the fields from the entire empty browser can link a large unused copy into the 192 KiB firmware image.
