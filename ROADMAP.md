@@ -20,6 +20,7 @@
 #### Hardware checks before release
 
 - [ ] Flash the final build. Check open, cancel and Back on a large card, pause, standby and wake.
+- [ ] Check fast detents during codec startup. The simulator missed a turn after the title changed and before playback was confirmed.
 - [ ] Confirm the [single-step selection change](docs/panel-bus.md) by watching the physical OLED.
 - [ ] Before shipping, compare volume feel, list refresh and channel visibility on a Nano. Check detent capture, playback continuity and power cost with meters active.
 
