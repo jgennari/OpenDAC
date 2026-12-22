@@ -570,15 +570,6 @@ fn enter_loader() -> ! {
     }
 }
 
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! {
-    // SAFETY: the local assembly handler never returns or uses the stack.
-    #[expect(unsafe_code)]
-    unsafe {
-        core::arch::asm!("b fault", options(noreturn, nostack))
-    }
-}
-
 // SAFETY: Reset installs MSP, PSP and the exception vectors before entering Rust.
 #[expect(unsafe_code)]
 mod image_symbols {
@@ -614,6 +605,9 @@ mod image_symbols {
         movs r1, #0
         msr control, r1
         isb
+        ldr r1, =__crash_base
+        movs r2, #0
+        str r2, [r1, #{crash_session_offset}]
         ldr r1, ={vtor}
         str r0, [r1]
         dsb
@@ -634,19 +628,15 @@ mod image_symbols {
         msr control, r1
         isb
         bl {run}
-        cbz r0, 1f
+
 
         .global idle
         .thumb_func
     idle:
     0:  b 0b
 
-        .global fault
-        .thumb_func
-    fault:
-    1:  cpsid i
-    2:  b 2b
         "#,
+        crash_session_offset = const opendac::nano_layout::CRASH_SESSION_OFFSET,
         vtor = const SCB_VTOR,
         stack_fill = const opendac::nano_layout::STACK_FILL,
         process_stack_bytes = const opendac::nano_layout::PROCESS_STACK_BYTES,

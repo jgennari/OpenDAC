@@ -137,3 +137,14 @@ pub fn play_music(
     let result = wake::run_rail(&mut playback, &mut 0, recovery);
     (result.err().unwrap_or(0), playback.timed)
 }
+
+/// Check the codec wake pin under the caller's GPIO clock guard.
+pub(super) fn fault_codec_awake() -> bool {
+    const WAKE: u32 = 1 << 2;
+    target::read(opendac_board::registers::GRF_GPIO2A_IOMUX) & 0x0030 == 0
+        && target::read(target::DIRECTION)
+            & target::read(target::LATCH)
+            & target::read(target::PADS)
+            & WAKE
+            != 0
+}

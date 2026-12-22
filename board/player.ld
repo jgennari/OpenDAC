@@ -67,6 +67,14 @@ SECTIONS {
         && __engine_psp_top - __engine_psp_floor == LAYOUT_PROCESS_STACK_BYTES
         && (__engine_psp_top & 7) == 0), "bad IRQ player process stack")
 
+    /* Warm-start breadcrumb and an emergency stack. Nothing loads here. */
+    __crash_base = LAYOUT_CRASH_BASE;
+    __crash_stack_top = __crash_base + LAYOUT_PAGE;
+    ASSERT(__crash_base >= LAYOUT_PROCESS_STACK_TOP
+        && __crash_base >= __scratch + LAYOUT_SCRATCH_BYTES
+        && __crash_stack_top <= __flac_frame
+        && (__crash_base & (LAYOUT_PAGE - 1)) == 0, "bad crash workspace")
+
     ASSERT(!DEFINED(PLAYER_PROBE_PAGE) || PLAYER_PROBE_PAGE == ADDR(.high_page), "native proof page mismatch")
 
     .data : { *(.data .data.*) } > STACK :NONE

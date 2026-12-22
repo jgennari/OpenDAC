@@ -59,7 +59,8 @@ pub const NVIC_ISER: u32 = 0xe000_e100;
 pub const NVIC_ICER: u32 = 0xe000_e180;
 pub const NVIC_ISPR: u32 = 0xe000_e200;
 pub const NVIC_ICPR: u32 = 0xe000_e280;
-pub const SCB_ICSR: u32 = 0xe000_ed04;
+pub const SCB_BASE: u32 = 0xe000_ed00;
+pub const SCB_ICSR: u32 = SCB_BASE + 4;
 pub const SCB_VTOR: u32 = 0xe000_ed08;
 pub const SCB_AIRCR: u32 = 0xe000_ed0c;
 

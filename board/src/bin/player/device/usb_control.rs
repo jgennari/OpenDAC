@@ -32,6 +32,9 @@ impl DeviceMenu {
 
         let defer_reset = native_active && !self.menu.tools.slot.native_quarantined();
         let serve = |request: &device_protocol::Report| {
+            if let Some(reply) = crash::response(request) {
+                return reply;
+            }
             if let Some(reply) = self.proof.reply(request) {
                 return reply;
             }

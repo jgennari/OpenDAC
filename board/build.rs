@@ -31,6 +31,7 @@ fn main() {
             ("LAYOUT_STOCK_M0_END", layout::STOCK_M0_END),
             ("LAYOUT_SYSRAM1_END", layout::SYSRAM1_END),
             ("LAYOUT_SYSRAM1_GUARD_BYTES", layout::SYSRAM1_GUARD_BYTES),
+            ("LAYOUT_CRASH_BASE", layout::CRASH_BASE),
             ("LAYOUT_CODEC_BASE", layout::CODEC_BASE),
             ("LAYOUT_CODEC_FRAME_BYTES", layout::CODEC_FRAME_BYTES),
             (
@@ -132,9 +133,11 @@ fn build_mp3(thumb: bool, hardware: bool, virtual_nano: bool) {
     // Keep the tables and frame setup compact. The hot kernel optimization
     // split preserves real-time headroom without moving the RX proof page.
     let mut kernels = decoder.clone();
-    // Keep the integrated kernels at -Os to leave space for the large-card
-    // browser and high-rate converter. Host replay keeps the fast build.
-    if !thumb {
+    // Recover crash telemetry RX space from Virtual Nano's MP3 kernels.
+    // Keep the physical player and host optimization choices.
+    if virtual_nano {
+        kernels.flag_if_supported("-Oz");
+    } else if !thumb {
         kernels.opt_level(3);
     }
     // Recover room for FLAC prediction without slowing the MP3 kernels.

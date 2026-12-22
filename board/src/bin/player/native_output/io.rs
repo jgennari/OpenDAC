@@ -124,6 +124,10 @@ pub(super) fn release() -> Result<(), u8> {
     Ok(())
 }
 
+pub(super) fn exception_bus_idle() -> bool {
+    check_bus().is_ok()
+}
+
 fn check_bus() -> Result<(), u8> {
     if read(GPIO2B) & 0x0f00 != 0
         || (read(DIR2) | read(GPIO2_BASE)) & LINES != 0

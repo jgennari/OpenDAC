@@ -132,6 +132,8 @@ Our test player is an **Echo Nano HW 1.0.0** originally running **SW 1.6.0**. A 
 
 ## Build and test
 
+After a fault and a successful warm restart, use [USB Control crash reports](docs/verification/crash.md) to retrieve and clear the last record. The guide includes ELF audit and fault injection commands. Physical retention and analog mute remain unverified.
+
 Both firmware profiles use the IRQ player. The [source guide](docs/verification/hygiene.md) covers scheduling, register definitions, unsafe operations and linked replay tests.
 
 Both distribution builds report free space before the proof page and peak Core A stack use in `target/dist/manifest.json`. See [player memory checks](docs/verification/metrics.md) to run the linked FLAC restart test on either ELF and interpret the simulator measurements.

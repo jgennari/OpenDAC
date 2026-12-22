@@ -6,6 +6,8 @@ use crate::panel_bus::Registers;
 
 pub mod chain;
 mod controller;
+#[cfg(feature = "audio-engine-output-irq")]
+pub use controller::fault_halt;
 use controller::{Controller, Halt};
 
 pub const BLOCK_FRAMES: usize = BUFFER_FRAMES;

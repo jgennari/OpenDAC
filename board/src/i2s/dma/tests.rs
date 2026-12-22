@@ -1345,3 +1345,31 @@ mod linked {
         assert_eq!(chain.halt_detail(), 9);
     }
 }
+
+#[cfg(feature = "audio-engine-output-irq")]
+#[test]
+fn terminal_fault_halt_observes_refused_writes_and_preserves_foreign_dma() {
+    let mut hw = Model::new();
+    hw.set(XFER, 1);
+    hw.set(DMACR, REQUEST | 7);
+    hw.set(CH_EN, BIT);
+    hw.set(DAR, TXDR);
+    hw.set(CFG, FIFO_EMPTY);
+    hw.may_stop_tx = false;
+    hw.may_disable = false;
+    let cell = RefCell::new(hw);
+    assert_eq!(fault_halt(&mut Port(&cell)), 0b00111);
+    assert_eq!(
+        cell.borrow().writes,
+        [(DMACR, 7), (XFER, 0), (CFG, SUSPEND), (CH_EN, WE)]
+    );
+
+    let mut hw = cell.borrow_mut();
+    hw.writes.clear();
+    hw.set(CLKGATE8, 4);
+    hw.set(DAR, 0x6002_0200);
+    drop(hw);
+    assert_eq!(fault_halt(&mut Port(&cell)), 0);
+    assert!(cell.borrow().writes.is_empty());
+    assert_eq!(cell.borrow().get(CH_EN), BIT);
+}

@@ -514,6 +514,10 @@ fn power_down_hp(io: &mut impl Io<Error = u8>, timed: &mut bool) -> Result<(), u
     set(io, POWER, 0xf6)
 }
 
+pub(super) fn exception_mute() -> bool {
+    io::exception_bus_idle() && emergency_mute(&mut Bus::new(&mut || Ok(()))).is_ok()
+}
+
 fn emergency_mute(io: &mut Bus<'_>) -> Result<(), u8> {
     mute_with_retry(|service_tx| {
         let service: &mut dyn FnMut() -> Result<(), u8> = if service_tx {

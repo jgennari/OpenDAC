@@ -67,7 +67,7 @@ impl Alternate {
 
 impl Usb {
     pub fn connect(mode: UsbMode) -> Self {
-        let mut usb = Self::new();
+        let mut usb = Self::new_in_mode(mode);
         usb.alternate.mode = mode;
         usb
     }

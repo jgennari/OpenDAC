@@ -1,0 +1,172 @@
+use super::*;
+use opendac::{device_protocol::crash as wire, nano_layout as layout};
+use opendac_xtask::elf::Elf;
+
+struct InjectFault<'a>(&'a mut bus::Board);
+
+impl Bus for InjectFault<'_> {
+    fn pending_exception(&mut self) -> Option<(u32, u8)> {
+        Some((3, 0)) // One HardFault entry. Subsequent instructions use the normal board.
+    }
+
+    fn read(&mut self, address: u32, size: u32) -> Result<u32, String> {
+        self.0.read(address, size)
+    }
+
+    fn write(&mut self, address: u32, size: u32, value: u32) -> Result<(), String> {
+        self.0.write(address, size, value)
+    }
+
+    fn exception_enter(&mut self, exception: u32) {
+        self.0.exception_enter(exception);
+    }
+}
+
+fn boot(data: &[u8]) -> Nano {
+    let mut nano = Nano::load(data).unwrap();
+    nano.device_enumerate().unwrap();
+    nano
+}
+
+fn read_crash(nano: &mut Nano) -> Option<[u32; wire::WORDS]> {
+    let request = wire::request(1, wire::Operation::Read);
+    let reply = nano.device_exchange(&request).unwrap();
+    wire::decode(&reply, 1, wire::Operation::Read).unwrap()
+}
+
+fn warm_boot(data: &[u8], faulted: &mut Nano) -> Nano {
+    let mut nano = Nano::load(data).unwrap();
+    // Model the same SRAM contents through the player handoff, with fresh CPU
+    // and peripheral state. The simulator does not emulate a hardware reset.
+    for address in (layout::CRASH_BASE..layout::CRASH_BASE + layout::PAGE).step_by(4) {
+        let word = faulted.board.read(address, 4).unwrap();
+        nano.board.write(address, 4, word).unwrap();
+    }
+    nano.device_enumerate().unwrap();
+    nano
+}
+
+#[test]
+#[ignore = "requires a freshly linked player ELF"]
+fn linked_crash_frame_warm_read_and_clear() {
+    let data = std::fs::read(opendac_xtask::player::test_image()).unwrap();
+    let elf = Elf::parse(&data).unwrap();
+    let park = elf.symbols_named("player_crash_park")[0].value as u32 & !1;
+    let mut nano = boot(&data);
+    assert_eq!(read_crash(&mut nano), None);
+
+    let pc = nano.cpu.pc();
+    let sp = nano.cpu.register(13);
+    let args = [0x1122, 0x3344, 0x5566, 0x7788];
+    for (register, value) in args.into_iter().enumerate() {
+        nano.cpu.write_register(register, value);
+    }
+    let scb = [0x8080, 0x4000_0000, 0x3000_1234, 0x4000_4321];
+    for (offset, value) in [0x28, 0x2c, 0x34, 0x38].into_iter().zip(scb) {
+        nano.board.write(0xe000_ed00 + offset, 4, value).unwrap();
+    }
+    nano.cpu.step(&mut InjectFault(&mut nano.board)).unwrap();
+    nano.run(15_000).unwrap();
+    assert_eq!(nano.cpu.pc(), park);
+
+    let mut resumed = warm_boot(&data, &mut nano);
+    let words = read_crash(&mut resumed).unwrap();
+    assert_eq!(
+        words[0] & 0xff00_ffff,
+        wire::FORMAT | (1 << 12) | wire::FRAME_VALID | wire::FRAME_PSP | 3
+    );
+    assert_eq!(words[1..5], scb);
+    assert_eq!(words[5], layout::STACK_TOP);
+    assert_eq!(words[6], (sp & !7) - 32);
+    assert_eq!(words[7..11], args);
+    assert_eq!(words[13], pc);
+    assert_ne!(words[14] & (1 << 24), 0); // xPSR.T
+    assert_eq!(read_crash(&mut resumed), Some(words));
+
+    let mut malformed = wire::request(2, wire::Operation::Clear);
+    malformed[4] = 1;
+    assert_eq!(resumed.device_exchange(&malformed).unwrap()[1], 0xff);
+    assert_eq!(read_crash(&mut resumed), Some(words));
+
+    let mut corrupt = warm_boot(&data, &mut resumed);
+    let last_word = layout::CRASH_BASE + layout::CRASH_SESSION_OFFSET - 4;
+    corrupt.board.write(last_word, 4, words[14] ^ 1).unwrap();
+    assert_eq!(read_crash(&mut corrupt), None);
+
+    let clear = wire::request(3, wire::Operation::Clear);
+    let reply = resumed.device_exchange(&clear).unwrap();
+    assert_eq!(wire::decode(&reply, 3, wire::Operation::Clear), Some(None));
+    assert_eq!(read_crash(&mut resumed), None);
+    assert_eq!(read_crash(&mut warm_boot(&data, &mut resumed)), None);
+}
+
+#[test]
+#[ignore = "requires a freshly linked player ELF"]
+fn linked_crash_panic_parks_with_dma_and_codec_muted() {
+    use opendac::device_protocol::{Command, Reply};
+
+    let data = std::fs::read(opendac_xtask::player::test_image()).unwrap();
+    let elf = Elf::parse(&data).unwrap();
+    let park = elf.symbols_named("player_crash_park")[0].value & !1;
+    let panic = elf
+        .symtab
+        .unwrap()
+        .symbols
+        .into_iter()
+        .find(|symbol| symbol.name.ends_with("4core9panicking9panic_fmt"))
+        .expect("Rust panic_fmt carries the player panic handler in this link")
+        .value;
+    let mut nano = Nano::load(&data).unwrap();
+    nano.mount(vec![(
+        "PINNED.flac".into(),
+        include_bytes!("testdata/replay-96000-24.flac").to_vec(),
+    )])
+    .unwrap();
+    nano.device_enumerate().unwrap();
+    nano.run(16_000_000).unwrap();
+    for seq in 10..13 {
+        assert_eq!(
+            nano.device_command(seq, Command::Input(Event::Select))
+                .unwrap(),
+            Reply::Ack
+        );
+        nano.run(5_000_000).unwrap();
+    }
+    assert_eq!(nano.device_ntc1(13, Some(2)).unwrap(), (2, 0));
+    assert_eq!(
+        nano.device_command(14, Command::Input(Event::Play))
+            .unwrap(),
+        Reply::Ack
+    );
+
+    for _ in 0..1200 {
+        nano.run(25_000).unwrap();
+        let probe = nano.playback_probe();
+        if nano.codec_unmuted() && probe.tx && probe.dma_channels == 1 << 5 {
+            break;
+        }
+    }
+    assert!(nano.codec_unmuted());
+    assert_eq!(nano.playback_probe().dma_channels, 1 << 5);
+    let caller = nano.cpu.pc() | 1;
+    // Enter the linked Rust panic function at a clean instruction boundary.
+    nano.cpu.write_register(14, caller);
+    nano.cpu.set_pc(panic);
+    nano.run(500_000).unwrap();
+    assert_eq!(nano.cpu.pc(), park);
+    let stopped = nano.playback_probe();
+    assert!(!stopped.tx);
+    assert_eq!(stopped.dma_channels, 0);
+    assert!(!nano.codec_unmuted());
+    assert!(
+        nano.codec_events()
+            .iter()
+            .any(|event| { event.register == 0x090003 && event.value == 0xcf })
+    );
+
+    let words = read_crash(&mut warm_boot(&data, &mut nano)).unwrap();
+    assert_eq!(words[0], wire::FORMAT | 0xff << 16 | 2 << 12 | wire::PANIC);
+    assert_eq!(words[13], caller);
+    assert_eq!(words[7..13], [0; 6]);
+    assert_eq!(words[14], 0);
+}

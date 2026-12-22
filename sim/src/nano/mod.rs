@@ -326,6 +326,8 @@ impl Nano {
 }
 
 #[cfg(test)]
+mod crash_tests;
+#[cfg(test)]
 mod dual_tests;
 
 #[cfg(test)]

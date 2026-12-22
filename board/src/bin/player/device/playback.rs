@@ -11,6 +11,8 @@ impl DeviceMenu {
         let t = &mut self.menu.tools;
         t.stop = false;
         let tool = t.pending;
+        let _mode = (tool.is_some() || t.ui.transport() == Some(opendac::ui::Transport::Playing))
+            .then(crash::local_session);
         if let Some(signal) = tool {
             if self.menu.now_us < t.start_us {
                 return;

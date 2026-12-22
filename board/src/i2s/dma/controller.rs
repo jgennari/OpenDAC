@@ -89,6 +89,47 @@ enum HaltDetail {
     Terminal = 12,
 }
 
+/// Terminal Core A crash path. Quiesce the player TX and its channel in a
+/// fixed number of MMIO accesses. The caller parks and never reuses DMA RAM.
+/// Flags report pre-fault TX, TX requests, and DMA, then observed TX and DMA stop.
+#[cfg(feature = "audio-engine-output-irq")]
+pub fn fault_halt(io: &mut impl Registers) -> u16 {
+    let gate7 = io.read(CLKGATE7);
+    let gate8 = io.read(CLKGATE8);
+    let reset0 = io.read(SOFTRST0);
+    let reset1 = io.read(SOFTRST1);
+    let mut state = 0;
+    if gate8 & 4 == 0 && reset0 & 16 == 0 {
+        let requests = io.read(DMACR);
+        let xfer = io.read(XFER);
+        state |= (xfer & 1) as u16;
+        state |= u16::from(requests & REQUEST != 0) << 1;
+        if requests & REQUEST != 0 {
+            io.write(DMACR, requests & !REQUEST);
+        }
+        if xfer & 1 != 0 {
+            io.write(XFER, xfer & !1);
+        }
+        if state & 3 != 0 && io.read(XFER) & 1 == 0 && io.read(DMACR) & REQUEST == 0 {
+            state |= 1 << 3;
+        }
+    }
+    if gate7 & (1 << 13) == 0
+        && reset1 & 1 == 0
+        && io.read(CH_EN) & BIT != 0
+        && io.read(DAR) == TXDR
+    {
+        state |= 1 << 2;
+        let config = io.read(CFG) & !FIFO_EMPTY;
+        io.write(CFG, config | SUSPEND);
+        io.write(CH_EN, WE);
+        if io.read(CH_EN) & BIT == 0 {
+            state |= 1 << 4;
+        }
+    }
+    state
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Halt {
     Passive,
