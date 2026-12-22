@@ -4,6 +4,17 @@
 
 ## Unreleased
 
+## v0.5.1 — Keep your place while browsing
+
+Follow the [Echo Nano interface study](https://opendac-nano-study-jg-821.joeygennari.chatgpt.site/) against the [v0.5.0 screen inventory](docs/simulator/interface.md). A listener should be able to identify the playing song, browse another album and return without restarting.
+
+- [ ] **Draw focus and playback separately.** Invert the focused row, keep the play or pause icon with the active track and move it to the header when offscreen. Show both ends of long names before a single pan. Align card headings, icons and pagers.
+- [ ] **Slide the list one row per detent.** Update label fetching and rendering together. Compare three rows plus parent context with four dense rows across folder pages and catalog windows. Keep Folders usable before indexing finishes.
+- [ ] **Clarify Now Playing and volume.** Show artist or folder, compact format and clocks. Show the volume cap, MAX and MUTE without hiding time. Ship a fixed playback icon first.
+- [ ] **Make gestures predictable.** Preserve the browse cursor and queue independently. Preview Back, Stop or Cancel at 220 ms and commit once at 550 ms. Let Play wake and pause running audio. Test that waking never starts playback.
+- [ ] **Show the next action.** Distinguish waiting, missing media, retryable reads, empty folders, capacity limits and decode failures. Label live signal controls and show host eject before USB File exit.
+- [ ] **Verify the [interaction and test plan](docs/development/interface-v051.md).** Compare album navigation with v0.5.0, replay desktop and web scenarios and check the unified 192 KiB build. Record physical checks separately under v0.6.0 and v0.8.0. Defer stereo meters pending profiling.
+
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
 
 ### Next hardware check
