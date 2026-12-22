@@ -1388,7 +1388,14 @@ fn tone(frame: &mut Framebuffer, ui: &Ui) {
         b"STEP 1 Hz"
     };
     if ui.page == Page::Tool(Tool::Tone) && ui.live_tool != LiveTool::Idle {
-        frame.right_text(0, b"WHEEL HZ");
+        frame.right_text(
+            0,
+            if ui.coarse {
+                b"WHEEL 100HZ"
+            } else {
+                b"WHEEL 1HZ"
+            },
+        );
     } else {
         frame.right_text(0, step_label);
     }

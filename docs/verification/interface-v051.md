@@ -9,7 +9,7 @@ The [album walk](../../sim/examples/album_walk.rs) mounts five six-second stereo
 | Actions to start track two | 6 | 5 |
 | First nonzero PCM after selection, sampled every 100,000 guest steps | 11.8 million steps | 11.8 million steps |
 | Visible rows | 4 | 3 |
-| Free low RX space inside the 192 KiB image | 34,824 B | 15,344 B |
+| Free low RX space inside the 192 KiB image | 34,824 B | 15,356 B |
 | Main / process stack peaks in the linked pause and restart replay | 112 / 3,536 B | 112 / 3,552 B |
 
 The extra action in v0.5.0 opened the sole SD source. The scripted path allows the OLED to settle between actions. Guest steps measure simulator work, not listener response time.

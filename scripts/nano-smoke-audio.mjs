@@ -10,6 +10,9 @@ const controlLimitMs = 250;
 // 556 bytes per frame), so a volume update can wait up to two refreshes
 // (~1.1 s) when one is already in flight, plus browser capture latency.
 const volumeOledLimitMs = 1_500;
+// Play fires on release after a 25 ms GPIO press and 10 ms debounce.
+// Allow for the 225 ms scheduled queue and one worker/audio update.
+const pauseLimitMs = 225 + 25 + 10 + 40;
 // The guest's Back input is a 575 ms wheel hold.
 const stopLimitMs = 575 + controlLimitMs;
 // Stop teardown also runs a full bit-banged GPIO0 OLED redraw after audio mutes.
@@ -365,6 +368,11 @@ export async function verifyAudio(page, fixtures, { home, waitFor, stableOled, r
             const prior = last;
             last = await stableOled(label, (frame) => frame !== prior);
         }
+        // The first discovered entry can precede end-of-directory. Require
+        // the full focus band and the slash in 1/1 before saving the reference.
+        last = await stableOled('complete single-track list', (frame) =>
+            frame.slice(7 * 128, 8 * 128) === '1'.repeat(128)
+            && frame[119] === '1' && frame[4 * 128 + 116] === '1');
         const idle = await snapshot(page, 'all');
         assert.deepEqual(idle.errors, []);
         const idleRows = sampleAfter(idle, startupMark);
@@ -480,9 +488,10 @@ export async function verifyAudio(page, fixtures, { home, waitFor, stableOled, r
                     await page.keyboard.press('Space');
                     const pause = (await snapshot(page)).inputs.Space;
                     const pauseMs = await quietAfter(page, waitFor, pause, 'Pause before browsing');
-                    assert.ok(pauseMs <= controlLimitMs, 'Pause did not mute promptly');
+                    assert.ok(pauseMs <= pauseLimitMs, 'Pause did not mute promptly');
                     const paused = await stableOled('Paused track',
-                        (frame) => title(frame) === title(playing) && frame !== playing);
+                        (frame) => title(frame) === title(playing)
+                            && frame.slice(9 * 128 + 119, 9 * 128 + 125) === '110011');
                     await select();
                     await stableOled('Browse while paused',
                         (frame) => title(frame) !== title(paused) && frame !== listing);
