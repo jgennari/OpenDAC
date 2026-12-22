@@ -141,9 +141,9 @@ impl Panel {
 
     fn stop(&mut self) {
         self.active = false;
-        // Full refreshes end with the top page. A hold preview can send
-        // just that page while leaving the other rows in panel RAM.
-        if self.data_count == WIDTH && self.page == PAGE_COUNT - 1 {
+        // A sparse refresh may end on any page. Publish at the end of
+        // each data packet, including a partial packet before a preview.
+        if self.data_count != 0 {
             self.publish();
         }
     }
@@ -155,5 +155,23 @@ impl Panel {
                 *dst = src.reverse_bits();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn middle_page_is_visible_without_a_header_write() {
+        let mut panel = Panel {
+            enabled: true,
+            page: 1,
+            data_count: WIDTH,
+            ..Panel::default()
+        };
+        panel.ram[WIDTH] = 1;
+        panel.stop();
+        assert_eq!(panel.frame[3 * WIDTH - 1], 0x80);
     }
 }
