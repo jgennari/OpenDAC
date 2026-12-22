@@ -49,4 +49,10 @@ Build the private player from the repository root with `./scripts/build-dist.sh 
 cargo test --offline --locked -p opendac-board --features audio-engine-output-irq --test native_output_stop
 ```
 
-The scripted bus tests inject a deadline on every readback edge and during a write. They check the returned fault, completed STOP, and a subsequent verified mute. On a physical bench, use **Tools → Sweep → Linear**, adjust volume repeatedly with **Previous** and **Next** while playing, and check that the sweep completes with no gain deadline, DMA underrun, or lockout. Physical timing and analog output for this change remain unverified.
+The scripted bus tests inject a deadline on every readback edge and during a write. They check the returned fault, completed STOP, and a subsequent verified mute. On a physical bench, use **Tools → Sweep → Linear**, adjust volume repeatedly with **Previous** and **Next** while playing, and check that the sweep completes with no gain deadline, DMA underrun, or lockout.
+
+### Unloaded hardware retest
+
+On December 21, 2026, the private 192 KiB build from `b9420fa` passed `./scripts/build-dist.sh --verify` on the third run. Earlier runs recorded one desktop callback underrun and then a browser wall-clock failure. The firmware hashes stayed identical. The final desktop and browser checks passed without changing the limits.
+
+Full Loader readbacks on HW 1.0.0 matched the new primary and unchanged stock secondary. With the jack empty, USB Control reported codec IRQ route 2. The 10-second linear sweep completed all 480,000 frames at 48 kHz after five alternating volume steps starting with Previous. NTV1 recorded a 20,015 µs unmute, phase 4, zero underflows, no playback fault and no cleanup error. The original run entered phase 6 at 2,400 frames. This is a digital hardware result for one run. The test did not measure analog output or inject a physical bus fault.

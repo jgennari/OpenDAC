@@ -4,7 +4,7 @@
 
 ## Unreleased
 
-- [x] Bound live Tools volume polling and finish interrupted codec transfers. [Bus and sweep tests](docs/verification/live-tools.md#physical-nano-v033-volume-fault) pass offline. Physical retest pending.
+- [x] Bound live Tools volume polling and finish interrupted codec transfers. [Unloaded Nano sweep](docs/verification/live-tools.md#unloaded-hardware-retest) completed with five volume changes and no underflows.
 
 ## v0.3.4 — Library clarity
 
