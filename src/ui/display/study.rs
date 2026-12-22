@@ -338,24 +338,98 @@ pub(super) fn serviced_heading(
         }
     }
 }
-pub(super) fn card(
-    f: &mut Framebuffer,
-    area: &[u8],
-    dots: (usize, usize),
+const CARD_LEFT: usize = 24;
+const CARD_TITLE_WIDTH: usize = 94;
+const CARD_CAPTION_WIDTH: usize = 91;
+
+fn card_caption<'a>(sub: &'a [u8], song: &'a str) -> impl Iterator<Item = u8> + Clone + 'a {
+    sub.iter()
+        .copied()
+        .chain(
+            b"  "
+                .iter()
+                .copied()
+                .take(if song.is_empty() { 0 } else { 2 }),
+        )
+        .chain(super::music_characters(song))
+}
+
+fn card_tail(label: impl Iterator<Item = u8>, scale: usize, width: usize) -> usize {
+    let pixels = label
+        .map(|c| pitch(c, true))
+        .sum::<usize>()
+        .saturating_sub(1);
+    (pixels * scale).saturating_sub(width)
+}
+
+pub(super) fn card_scroll_changed(
     title: &[u8],
     sub: &[u8],
-    icon: &str,
-    progress: Option<(u32, u32)>,
-) {
-    serviced_card(f, area, dots, (title, sub), icon, progress, &mut || {})
+    song: &str,
+    from: usize,
+    to: usize,
+) -> bool {
+    [
+        card_tail(title.iter().copied(), 2, CARD_TITLE_WIDTH),
+        card_tail(card_caption(sub, song), 1, CARD_CAPTION_WIDTH),
+    ]
+    .into_iter()
+    .any(|tail| super::marquee_offset(from, tail) != super::marquee_offset(to, tail))
 }
+
+fn card_marquee(
+    f: &mut Framebuffer,
+    label: impl Iterator<Item = u8> + Clone,
+    y: usize,
+    scale: usize,
+    width: usize,
+    step: usize,
+    service: &mut dyn FnMut(),
+) {
+    let tail = card_tail(label.clone(), scale, width);
+    let offset = super::marquee_offset(step, tail);
+    let right = CARD_LEFT + width;
+    let mut x = CARD_LEFT as isize - offset.unwrap_or(0) as isize;
+    for (i, c) in label.enumerate() {
+        let next = x + (pitch(c, true) * scale) as isize;
+        if x >= right as isize {
+            break;
+        }
+        if tail != 0 && offset.is_none() && next as usize + 5 * scale > right {
+            ink(f, x as usize, y, &[ELLIPSIS], true, scale);
+            break;
+        }
+        let glyph_right = next - scale as isize;
+        if glyph_right > CARD_LEFT as isize {
+            if x >= CARD_LEFT as isize && glyph_right <= right as isize {
+                ink(f, x as usize, y, &[c], true, scale);
+            } else {
+                let glyph = letter(c, true);
+                let visible = (x.max(CARD_LEFT as isize)..glyph_right.min(right as isize))
+                    .map(|col| (col as usize, ((col - x) as usize / scale) as u8));
+                for (row, &bits) in glyph[1..].iter().enumerate() {
+                    for (col, source) in visible.clone() {
+                        if bits & (1 << (glyph[0] - source - 1)) != 0 {
+                            f.fill(col, y + row * scale, 1, scale, true);
+                        }
+                    }
+                }
+            }
+        }
+        if i.is_multiple_of(2) {
+            service();
+        }
+        x = next;
+    }
+}
+
 pub(super) fn serviced_card(
     f: &mut Framebuffer,
     area: &[u8],
     dots: (usize, usize),
     (title, sub): (&[u8], &[u8]),
     icon: &str,
-    progress: Option<(u32, u32)>,
+    (progress, step, song): (Option<(u32, u32)>, Option<usize>, &str),
     service: &mut dyn FnMut(),
 ) {
     serviced_heading(f, area, b"", "", Some(dots), progress, service);
@@ -366,13 +440,35 @@ pub(super) fn serviced_card(
         symbol(f, 3, 12, icon, 2)
     }
     service();
-    if measure(title, true) * 2 <= 94 {
-        ink(f, 24, 9, title, true, 2);
+    if let Some(step) = step {
+        card_marquee(
+            f,
+            title.iter().copied(),
+            9,
+            2,
+            CARD_TITLE_WIDTH,
+            step,
+            service,
+        );
+        service();
+        card_marquee(
+            f,
+            card_caption(sub, song),
+            24,
+            1,
+            CARD_CAPTION_WIDTH,
+            step,
+            service,
+        );
     } else {
-        ink(f, 24, 11, title, false, 1);
+        if measure(title, true) * 2 <= 94 {
+            ink(f, CARD_LEFT, 9, title, true, 2);
+        } else {
+            ink(f, CARD_LEFT, 11, title, false, 1);
+        }
+        service();
+        caption(f, CARD_LEFT, 24, sub, CARD_CAPTION_WIDTH);
     }
-    service();
-    caption(f, 24, 24, sub, 91);
     symbol(f, 121, 16, "open", 1);
 }
 pub(super) fn notice(

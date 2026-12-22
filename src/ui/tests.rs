@@ -1140,6 +1140,122 @@ fn standalone_active_marker_is_independent_of_focus_and_moves_to_heading() {
 }
 
 #[test]
+fn nano_navigation_cards_keep_short_home_labels_and_pan_large_titles_by_pixels() {
+    let mut ui = Ui::nano();
+    let mut desktop = Ui::default();
+    ui.enable_music();
+    ui.enable_usb();
+    desktop.enable_music();
+    desktop.enable_usb();
+    let mut frame = Framebuffer::default();
+    for _ in 0..ui.home_len() {
+        ui.render(&mut frame);
+        let home = frame.clone();
+        desktop.render(&mut frame);
+        assert_eq!(frame, home);
+        let before = ui.nav_scroll_step();
+        ui.tick(4_000);
+        assert!(!ui.nav_scroll_changed("", before));
+        ui.render(&mut frame);
+        assert_eq!(frame, home);
+        ui.nano_input(Next);
+        desktop.input(Rotate(1));
+    }
+
+    focus_tool(&mut ui, 6);
+    ui.render(&mut frame);
+    let compact = frame.clone();
+    ui.tick(749);
+    assert!(!ui.nav_scroll_changed("", 0));
+
+    let mut text = Framebuffer::default();
+    study_ink(&mut text, 0, 0, b"STEREO CHECK", true, 2);
+    for (elapsed, offset) in [(1, 0), (32, 1), (32, 2)] {
+        let before = ui.nav_scroll_step();
+        ui.tick(elapsed);
+        assert!(ui.nav_scroll_changed("", before));
+        let mut expected = compact.clone();
+        for y in 9..21 {
+            for x in 24..118 {
+                expected.set(x, y, text.pixel(x - 24 + offset, y - 9));
+            }
+        }
+        ui.render(&mut frame);
+        assert_eq!(frame, expected);
+    }
+
+    let before = ui.nav_scroll_step();
+    ui.input(WheelPress);
+    ui.tick(512);
+    assert_eq!(ui.nav_scroll_step(), before);
+    assert!(!ui.nav_scroll_changed("", before));
+    ui.input(WheelRelease);
+    ui.tick(32);
+    assert!(ui.nav_scroll_changed("", before));
+
+    ui.nano_input(Previous);
+    ui.nano_input(Next);
+    assert_eq!(ui.nav_scroll_step(), 0);
+    ui.render(&mut frame);
+    assert_eq!(frame, compact);
+}
+
+#[test]
+fn nano_library_card_scrolls_full_queued_caption_and_skips_dwell_redraws() {
+    let mut ui = Ui::nano();
+    ui.enable_music();
+    ui.set_card_status(STANDALONE_LIST);
+    ui.input(Select);
+    ui.set_music_directory(STANDALONE_LIST, false, 1, 10);
+    ui.input(Select);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Start(1)));
+    ui.input(Play);
+    assert_eq!(ui.transport(), Some(Transport::Paused));
+    ui.input(WheelHold);
+    ui.input(Back);
+    assert!(!ui.music_now_playing() && !ui.music_list_open());
+
+    let name = "ABCDEFGHIJKLMNOPQRSTUVWXYZ ABCDEFGHIJKLMNOPQRSTUVWXYZ LAST WORD";
+    let rows = [name, "", "", ""];
+    let mut frame = Framebuffer::default();
+    ui.render_music_rows_serviced(&mut frame, rows, || {});
+    let compact = frame.clone();
+    let tail = (study_width(b"PAUSED  ", true) + 1 + study_width(name.as_bytes(), true)) - 91;
+    ui.tick(750 + tail as u32 * 32);
+    assert!(ui.nav_scroll_changed(name, 0));
+    assert!(!ui.nav_scroll_changed("Short", 0));
+    ui.render_music_rows_serviced(&mut frame, rows, || {});
+
+    let mut expected = Framebuffer::default();
+    let ending = b"WXYZ LAST WORD";
+    let ending_x = 115 - study_width(ending, true);
+    study_ink(&mut expected, ending_x, 24, ending, true, 1);
+    for y in 24..30 {
+        for x in ending_x..128 {
+            assert_eq!(frame.pixel(x, y), expected.pixel(x, y), "({x}, {y})");
+        }
+    }
+    assert_frame_rows(&frame, &compact, 0..24);
+
+    let before = ui.nav_scroll_step();
+    ui.input(WheelPress);
+    ui.tick(1_000);
+    assert_eq!(ui.nav_scroll_step(), before);
+    assert!(!ui.nav_scroll_changed(name, before));
+    ui.input(WheelRelease);
+    ui.tick(24 * 32 - 1);
+    assert!(!ui.nav_scroll_changed(name, before));
+    let before = ui.nav_scroll_step();
+    ui.tick(1);
+    assert!(ui.nav_scroll_changed(name, before));
+    ui.render_music_rows_serviced(&mut frame, rows, || {});
+    assert_eq!(frame, compact);
+
+    ui.input(Rotate(1));
+    assert_eq!(ui.nav_scroll_step(), 0);
+}
+
+#[test]
 fn standalone_marquee_delays_scrolls_to_tail_and_resets() {
     let mut ui = standalone_folder();
     let live = "ABCDEFGHIJKLMNOPQRST LIVE.WAV";
@@ -2068,7 +2184,7 @@ fn nano_stereo_card_shows_channel_and_editor_shows_frequency_without_a_duration(
 
     let (mut frame, mut expected) = (Framebuffer::default(), Framebuffer::default());
     ui.render(&mut frame);
-    assert_study_frame(&frame, 0x410fc7ae);
+    assert_study_frame(&frame, 0x0a211aaa);
     ui.nano_input(Select);
     ui.render(&mut frame);
     expected.text(99, 0, b"1K Hz", 1, true);

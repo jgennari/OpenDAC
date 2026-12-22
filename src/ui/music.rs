@@ -71,6 +71,10 @@ pub(super) struct Music {
     pub standalone: Option<Browser>,
 }
 
+pub(super) fn scroll_step(elapsed_ms: u32) -> u32 {
+    elapsed_ms.saturating_sub(750 - 32) / 32
+}
+
 impl Ui {
     /// Switch to a newly supplied library. The host must release any old audio.
     pub fn open_music(&mut self, directory: Directory) {
@@ -379,7 +383,11 @@ impl Ui {
         } else if core::mem::take(&mut browser.reopen) {
             browser.pending = Some(LibraryCommand::Open(LibraryView::ALL[browser.root_index]));
         }
+        let showing_card = browser.nav_card_visible();
         browser.card = directory;
+        if self.nano && !showing_card && browser.nav_card_visible() {
+            browser.scroll_ms = 0;
+        }
     }
 
     /// Publish a listing and cursor. Use a stable ID for each list and its playback order.
@@ -537,7 +545,7 @@ impl Ui {
         self.music
             .standalone
             .as_ref()
-            .map_or(0, |browser| browser.scroll_ms.saturating_sub(750 - 32) / 32)
+            .map_or(0, |browser| scroll_step(browser.scroll_ms))
     }
 
     /// Selected music volume in percent, bounded by the current volume limit.
@@ -668,6 +676,13 @@ impl Browser {
         } else {
             (index as i32 - 1).clamp(lower, upper)
         };
+    }
+
+    pub(super) fn nav_card_visible(&self) -> bool {
+        self.root
+            && !self.source
+            && !self.now_playing
+            && matches!(self.card, Directory::Loaded { .. })
     }
 
     pub(super) fn list_open(&self) -> bool {

@@ -192,6 +192,7 @@ pub struct Ui {
     note_index: usize,
     timeout_index: usize,
     idle_ms: u32,
+    nav_scroll_ms: u32,
     asleep: bool,
     wheel_preview: u8,
     wheel_pressed: bool,
@@ -235,6 +236,7 @@ impl Default for Ui {
             note_index: nearest_note(440),
             timeout_index: 0,
             idle_ms: 0,
+            nav_scroll_ms: 0,
             asleep: false,
             wheel_preview: 0,
             wheel_pressed: false,
@@ -599,10 +601,15 @@ impl Ui {
         }
         self.idle_ms = 0;
         self.reset_music_return();
-        if let Some(browser) = &mut self.music.standalone
-            && (self.asleep || !browser.now_playing)
-        {
-            browser.scroll_ms = 0;
+        if self.asleep || event != Event::WheelPress {
+            self.nav_scroll_ms = 0;
+        }
+        if let Some(browser) = &mut self.music.standalone {
+            let holding_card =
+                self.nano && event == Event::WheelPress && browser.nav_card_visible();
+            if self.asleep || !(browser.now_playing || holding_card) {
+                browser.scroll_ms = 0;
+            }
         }
         !core::mem::take(&mut self.asleep)
     }
@@ -838,11 +845,21 @@ impl Ui {
             self.asleep = self.idle_ms >= timeout;
         }
 
+        let nav_scroll = self.nano && !self.asleep && !self.wheel_pressed;
+        let music_card = nav_scroll && self.music_open();
+        if nav_scroll
+            && matches!(
+                self.page,
+                Page::Home | Page::Tools | Page::Settings | Page::Tool(Tool::Usb)
+            )
+        {
+            self.nav_scroll_ms = self.nav_scroll_ms.saturating_add(elapsed_ms);
+        }
         let scroll = !self.asleep && (self.music_now_playing() || self.music_list_visible());
         self.volume_ms = self.volume_ms.saturating_sub(elapsed_ms);
         self.volume_wheel_ms = self.volume_wheel_ms.saturating_sub(elapsed_ms);
         if let Some(browser) = &mut self.music.standalone
-            && scroll
+            && (scroll || music_card && browser.nav_card_visible())
         {
             browser.scroll_ms = browser.scroll_ms.saturating_add(elapsed_ms);
         }

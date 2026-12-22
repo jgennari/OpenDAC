@@ -115,9 +115,11 @@ impl Tools {
     pub fn advance_ms(&mut self, elapsed: u32) -> bool {
         let change_due = self.ui.next_change_ms().is_some_and(|ms| ms <= elapsed);
         let step = self.ui.music_scroll_step();
+        let nav_step = self.ui.nav_scroll_step();
         self.ui.tick(elapsed);
         self.slot.reading.tick(elapsed)
             || change_due
+            || (nav_step != self.ui.nav_scroll_step() && self.slot.nav_scrolls(&self.ui, nav_step))
             || (step != self.ui.music_scroll_step() && self.slot.scrolls(&self.ui, step))
     }
 

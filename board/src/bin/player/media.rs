@@ -141,6 +141,18 @@ impl Slot {
         ]
     }
 
+    pub fn nav_scrolls(&self, ui: &Ui, previous: u32) -> bool {
+        let title = if ui.music_open() && !ui.music_now_playing() && !ui.music_list_open() {
+            self.media
+                .as_ref()
+                .zip(ui.music_playing_index())
+                .map_or("", |(m, i)| m.queue.title(&m.player, i))
+        } else {
+            ""
+        };
+        ui.nav_scroll_changed(title, previous)
+    }
+
     pub fn scrolls(&self, ui: &Ui, previous: u32) -> bool {
         self.media.as_ref().is_some_and(|m| {
             if ui.music_now_playing() {
