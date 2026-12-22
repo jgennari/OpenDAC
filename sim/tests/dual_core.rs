@@ -441,7 +441,7 @@ fn linked_idle_return_then_sleep_and_wake_pause() {
     }
     let browser = *nano.frame();
     assert_eq!(
-        browser[127] & 0x80,
+        browser[126] & 0x80,
         0x80,
         "OLED did not publish the selected browser row"
     );
@@ -452,7 +452,7 @@ fn linked_idle_return_then_sleep_and_wake_pause() {
     }
     let playing = *nano.frame();
     assert_ne!(playing[..128], browser[..128]);
-    assert!(playing[128 + 119..128 + 125].iter().any(|&v| v != 0));
+    assert_eq!(playing[3] & 0x7f, 0x7f, "play glyph missing");
     while nano.cycles() - start < 48_000_000 * 16 {
         run_instructions(&mut nano, 1_000_000);
     }
@@ -468,8 +468,13 @@ fn linked_idle_return_then_sleep_and_wake_pause() {
         run_instructions(&mut nano, 1_000_000);
     }
     let paused = nano.frame();
-    assert_eq!(paused[..128], playing[..128], "wake lost Now Playing title");
-    assert_ne!(paused[247..253], playing[247..253], "pause icon missing");
+    assert_eq!(
+        paused[13..128],
+        playing[13..128],
+        "wake lost Now Playing title"
+    );
+    assert_ne!(paused[2..9], playing[2..9], "pause icon missing");
+    assert_eq!(paused[3..9], [127, 127, 0, 127, 127, 0]);
     nano.input(Event::Select);
     for _ in 0..20 {
         run_instructions(&mut nano, 1_000_000);
@@ -477,13 +482,13 @@ fn linked_idle_return_then_sleep_and_wake_pause() {
     let resumed = nano.frame();
     for (i, (&before, &after)) in browser.iter().zip(resumed).enumerate() {
         // Time advanced while asleep and the active row now shows pause.
-        if (132..135).contains(&i) {
+        if (130..137).contains(&i) {
             continue;
         }
-        let mask = if i < 128 { !0x40 } else { 0xff };
+        let mask = if (39..98).contains(&i) { 0xe0 } else { 0xff };
         assert_eq!(before & mask, after & mask, "browser changed at byte {i}");
     }
-    assert_ne!(&browser[132..135], &resumed[132..135]);
+    assert_ne!(&browser[130..137], &resumed[130..137]);
     let status = nano.device_ntv1(98).unwrap();
     assert_eq!(status[0], 2, "paused output lost its session: {status:?}");
     assert!(

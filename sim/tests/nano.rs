@@ -25,9 +25,19 @@ fn player_image() -> Vec<u8> {
 #[ignore = "requires scripts/player.sh virtual build and a release build for speed"]
 fn linked_player() {
     let mut nano = Nano::load(&player_image()).unwrap();
-    // v0.5.1 Home OLED with the right-aligned four-position pager.
+    // Compare the linked OLED with the independent 128 × 32 study output.
     let home = advance(&mut nano, 24);
-    assert_eq!(home, 0x0b56_9d14);
+    let reference = include_bytes!("../../src/ui/display/reference/player.mono");
+    let frame = opendac::device_protocol::framebuffer(nano.frame());
+    for y in 0..32 {
+        for x in 0..128 {
+            assert_eq!(
+                frame.pixel(x, y),
+                reference[16 * y + x / 8] & (128 >> (x % 8)) != 0,
+                "Home at ({x},{y})"
+            );
+        }
+    }
     nano.input(Event::Rotate(1));
     let tools = advance(&mut nano, 5);
     assert_ne!(home, tools);

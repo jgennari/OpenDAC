@@ -1173,7 +1173,17 @@ fn library_cursor_and_selected_marquee() {
     );
 
     let selected = list_frame("SD CARD", 1, rows, kinds);
-    settle(&mut nano, Rotate(1), "select long file");
+    nano.input(Rotate(1));
+    // Include data packet boundaries. The highlight must never be split
+    // between the selected row and the previous one.
+    for _ in 0..500 {
+        nano.run(10_000).unwrap();
+        assert!(
+            exact(&nano, &first) || exact(&nano, &selected),
+            "partial selection repaint"
+        );
+    }
+    nano.drain();
     assert!(exact(&nano, &selected));
     assert!(!selected.pixel(0, 7) && selected.pixel(1, 15));
     let initial = *nano.frame();
