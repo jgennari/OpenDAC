@@ -29,6 +29,22 @@ impl Default for Framebuffer {
 }
 
 impl Framebuffer {
+    /// Bit zero represents the top eight rows of the upright panel.
+    pub fn changed_pages(&self, previous: &Self) -> u8 {
+        let mut changed = 0;
+        for (page, (a, b)) in self
+            .bytes
+            .chunks_exact(128)
+            .zip(previous.bytes.chunks_exact(128))
+            .enumerate()
+        {
+            if a != b {
+                changed |= 1 << page;
+            }
+        }
+        changed
+    }
+
     /// Diagnostic screen shared by the standalone startup and desktop preview.
     pub fn hello() -> Self {
         let mut frame = Self::default();

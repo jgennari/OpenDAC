@@ -10,7 +10,7 @@ use opendac::ui::Event;
 
 use opendac_board::adc::Ladder;
 use opendac_board::controls::{Controls, Inputs};
-use opendac_board::panel_bus::{Registers, refresh_with, show_with};
+use opendac_board::panel_bus::{Refresh, Registers, show_with};
 use opendac_board::registers::{GPIO_EXT_PORT_OFFSET, GPIO2_BASE};
 
 // player.ld emits SP and Reset. Cover the architectural maximum of 240 IRQs.
@@ -575,11 +575,13 @@ fn update_panel(dev: &mut DeviceMenu, initial: bool) {
         dev.menu.dirty = false;
         dev.menu.render(&mut panel_frame);
         if panel_frame != dev.frame {
+            let mut refresh = Refresh::pages(panel_frame.changed_pages(&dev.frame));
             dev.frame.clone_from(&panel_frame);
             dev.revision = dev.revision.wrapping_add(1);
             if dev.oled_healthy {
-                panel_frame.rotate_180();
-                dev.oled_healthy = refresh_with(dev, &panel_frame);
+                while dev.oled_healthy && !refresh.complete() {
+                    dev.oled_healthy = refresh.step(dev, &panel_frame);
+                }
             }
         }
     }

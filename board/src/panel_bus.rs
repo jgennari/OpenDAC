@@ -133,6 +133,7 @@ pub fn standby_with<R: Registers>(io: &mut R) -> bool {
 #[cfg(feature = "player")]
 #[derive(Default)]
 pub struct Refresh {
+    skip: u8,
     packet: usize,
     offset: usize,
     pub bytes: u32,
@@ -140,6 +141,22 @@ pub struct Refresh {
 
 #[cfg(feature = "player")]
 impl Refresh {
+    /// Send only modified eight-row pages. Skip whole packets, never part of one.
+    pub fn pages(changed: u8) -> Self {
+        let mut refresh = Self {
+            skip: !changed,
+            ..Self::default()
+        };
+        refresh.skip_clean();
+        refresh
+    }
+
+    fn skip_clean(&mut self) {
+        while self.packet < 16 && self.skip & (8 >> (self.packet / 4)) != 0 {
+            self.packet += 4;
+        }
+    }
+
     /// Update only the top eight upright rows on the rotated display.
     pub fn header() -> Self {
         Self {
@@ -192,6 +209,7 @@ impl Refresh {
         self.bytes += 1;
         if self.offset == if command == 3 { 130 } else { 3 } {
             self.packet += 1;
+            self.skip_clean();
             return self.finish(io);
         }
         true
@@ -379,6 +397,39 @@ mod tests {
         assert!(refresh.finish(&mut actual));
         assert_eq!(actual.packets, expected.packets[27..]);
         assert!(!actual.active);
+    }
+
+    #[cfg(feature = "player")]
+    #[test]
+    fn sparse_refresh_keeps_rotated_page_addresses_and_data() {
+        let frame = Framebuffer::hello();
+        assert!(Refresh::pages(frame.changed_pages(&frame)).complete());
+        let mut full = Mock::new();
+        assert!(show_with(&mut full, &Framebuffer::default()));
+        full.packets.clear();
+        let mut all = Refresh::default();
+        while !all.complete() {
+            assert!(all.step(&mut full, &frame));
+        }
+        for mask in 0..16 {
+            let mut io = Mock::new();
+            assert!(show_with(&mut io, &Framebuffer::default()));
+            io.packets.clear();
+            let mut refresh = Refresh::pages(mask);
+            while !refresh.complete() {
+                assert!(refresh.step(&mut io, &frame));
+            }
+            assert_eq!(refresh.bytes, 139 * mask.count_ones());
+            let expected: Vec<_> = full
+                .packets
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| mask & (8 >> (i / 4)) != 0)
+                .map(|(_, p)| p.clone())
+                .collect();
+            assert_eq!(io.packets, expected);
+            assert!(!io.active);
+        }
     }
 
     #[test]

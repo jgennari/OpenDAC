@@ -1,6 +1,5 @@
 use super::*;
 use opendac::signal::Signal;
-use opendac_board::panel_bus::Refresh;
 
 impl DeviceMenu {
     #[inline(never)]
@@ -82,7 +81,7 @@ impl DeviceMenu {
                 if now < next_panel_byte {
                     continue;
                 }
-                next_panel_byte = now + if shown_preview == 0 { 1000 } else { 125 };
+                next_panel_byte = now + 125;
                 if self.step_native_panel(transfer) {
                     panel = None;
                 }
@@ -94,9 +93,10 @@ impl DeviceMenu {
                     shown_preview = preview;
                 }
             } else if shown_preview != 0 || self.menu.dirty || now >= next_refresh {
+                let interrupted = shown_preview != 0;
                 shown_preview = 0;
                 next_refresh = now + 400_000;
-                panel = self.render_native_frame(tool);
+                panel = self.render_native_frame(tool, interrupted);
             }
         }
         // The transport can complete before the usual USB poll in the loop.
@@ -170,7 +170,7 @@ impl DeviceMenu {
         transfer.complete() || !self.oled_healthy
     }
 
-    fn render_native_frame(&mut self, tool: Option<Signal>) -> Option<Refresh> {
+    fn render_native_frame(&mut self, tool: Option<Signal>, interrupted: bool) -> Option<Refresh> {
         let t = &mut self.menu.tools;
         let status = t.slot.native_status();
         let changed = if let Some(signal) = tool {
@@ -185,8 +185,9 @@ impl DeviceMenu {
             let millis = |frames: u32| (frames / rate) * 1000 + (frames % rate) * 1000 / rate;
             t.ui.set_music_progress(millis(status[2]), millis(status[3]))
         };
-        if (changed || self.menu.dirty) && !self.menu.skip_panel() {
+        if (interrupted || changed || self.menu.dirty) && !self.menu.skip_panel() {
             let t = &mut self.menu.tools;
+            let previous = self.frame.clone();
             if tool.is_some() {
                 t.render(&mut self.frame);
             } else {
@@ -198,7 +199,13 @@ impl DeviceMenu {
             }
             self.revision = self.revision.wrapping_add(1);
             self.menu.dirty = false;
-            return self.oled_healthy.then(Refresh::default);
+            // A preview may have interrupted a previous frame mid-page.
+            let pages = if interrupted {
+                15
+            } else {
+                self.frame.changed_pages(&previous)
+            };
+            return (self.oled_healthy && pages != 0).then(|| Refresh::pages(pages));
         }
         None
     }
