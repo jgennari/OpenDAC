@@ -766,7 +766,11 @@ impl Ui {
     /// Visible hold step, or zero when the current frame has no preview.
     pub fn hold_preview_step(&self) -> u8 {
         let step = self.wheel_preview;
-        if self.asleep || step > 4 || self.page == Page::Home {
+        if self.asleep
+            || step > 4
+            || self.page == Page::Home
+                && (self.music.standalone.is_none() || self.music_playing_index().is_none())
+        {
             return 0;
         }
         step
@@ -778,12 +782,22 @@ impl Ui {
         if step == 0 {
             return;
         }
-        let label: &[u8] = if self.page == Page::EditSetting {
+        let label: &[u8] = if self.page == Page::Home {
+            b"NOW PLAYING"
+        } else if self.page == Page::EditSetting {
             b"CANCEL"
         } else if self.music_now_playing() || self.live_tool != super::LiveTool::Idle {
             b"STOP"
         } else if self.page == Page::UsbStatus {
             b"EXIT"
+        } else if self.music_open()
+            && self
+                .music
+                .standalone
+                .as_ref()
+                .is_some_and(|b| b.root && !b.source)
+        {
+            b"HOME"
         } else {
             b"BACK"
         };

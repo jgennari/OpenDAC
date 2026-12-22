@@ -1003,7 +1003,7 @@ fn standalone_lists_draw_three_rows_with_a_nine_pixel_focus_band() {
 }
 
 #[test]
-fn standalone_browser_playhead_redraws_on_pixel_change_and_root_back_returns_to_queue() {
+fn standalone_browser_playhead_redraws_and_back_routes_through_home() {
     let mut ui = standalone_folder();
     ui.input(Select);
     assert_eq!(ui.take_music(), Some(MusicCommand::Start(1)));
@@ -1020,6 +1020,126 @@ fn standalone_browser_playhead_redraws_on_pixel_change_and_root_back_returns_to_
     ui.input(Back);
     ui.input(Back);
     ui.input(Back);
+    assert_eq!(ui.page, Page::Home);
+    assert_eq!(ui.transport(), Some(Transport::Playing));
+    assert!(!ui.music_now_playing());
+    assert_eq!(ui.take_music(), None);
+    ui.input(WheelPress);
+    ui.input(WheelPreview(1));
+    assert_eq!(ui.hold_preview_step(), 1);
+    ui.input(WheelHold);
+    ui.input(WheelRelease);
+    assert!(ui.music_now_playing());
+    assert_eq!(ui.take_music(), None);
+}
+
+#[test]
+fn music_idle_return_preserves_queue_progress_and_nested_cursor() {
+    let mut ui = standalone_folder();
+    ui.input(Play);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Start(1)));
+    ui.input(Select);
+    ui.input(Previous);
+    ui.input(Select);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Enter(0)));
+    ui.set_music_directory(STANDALONE_LIST, true, 4, 20);
+    ui.input(Next);
+    let cursor = (ui.music_index(), ui.music_viewport_start());
+    ui.set_music_format(MusicFormat::Flac16);
+    ui.set_music_progress(1_000, 4_000);
+
+    assert_eq!(ui.next_change_ms(), Some(5_000));
+    ui.tick(4_999);
+    assert!(ui.music_list_visible());
+    assert_eq!(ui.next_change_ms(), Some(1));
+    ui.tick(1);
+    assert!(ui.music_now_playing());
+    assert_eq!(ui.transport(), Some(Transport::Playing));
+    assert_eq!(ui.music_playing_index(), Some(1));
+    assert_eq!(ui.next_change_ms(), None);
+    assert_eq!(ui.take_music(), None);
+    assert_eq!(ui.take_library(), None);
+    let browser = ui.music.standalone.as_ref().unwrap();
+    assert_eq!(browser.progress, Some((1_000, 4_000)));
+    assert_eq!(browser.format, Some(MusicFormat::Flac16));
+
+    ui.input(Select);
+    assert_eq!((ui.music_index(), ui.music_viewport_start()), cursor);
+    assert!(ui.music.nested);
+    ui.input(Back);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Up));
+}
+
+#[test]
+fn music_idle_return_from_library_and_home_resets_on_input_and_holds() {
+    for at_home in [false, true] {
+        let mut ui = standalone_folder();
+        ui.input(Play);
+        assert_eq!(ui.take_music(), Some(MusicCommand::Start(1)));
+        ui.input(Select);
+        ui.input(Back);
+        ui.input(Back);
+        if at_home {
+            ui.input(Back);
+        }
+        assert_eq!(ui.page == Page::Home, at_home);
+
+        ui.tick(4_999);
+        ui.input(Rotate(1));
+        ui.tick(4_999);
+        ui.input(WheelPress);
+        ui.input(WheelPreview(1));
+        ui.tick(6_000);
+        assert!(!ui.music_now_playing());
+        assert_eq!(ui.next_change_ms(), None);
+        ui.input(WheelRelease);
+        ui.tick(4_999);
+        assert!(!ui.music_now_playing());
+        ui.tick(1);
+        assert!(ui.music_now_playing());
+        assert_eq!(ui.music_playing_index(), Some(1));
+        assert_eq!(ui.take_music(), None);
+        assert_eq!(ui.take_library(), None);
+    }
+}
+
+#[test]
+fn music_idle_return_respects_pause_sleep_and_other_modes() {
+    let mut ui = standalone_folder();
+    ui.input(Play);
+    ui.take_music();
+    ui.input(Select);
+    ui.tick(4_000);
+    ui.music_status(Transport::Paused);
+    assert_eq!(ui.next_change_ms(), None);
+    ui.tick(6_000);
+    assert!(ui.music_list_visible());
+    ui.music_status(Transport::Playing);
+    assert_eq!(ui.next_change_ms(), Some(5_000));
+
+    ui.timeout_index = 1;
+    ui.tick(15_000);
+    assert!(ui.asleep());
+    assert!(!ui.music_now_playing());
+    ui.input(Play);
+    assert!(!ui.asleep());
+    assert_eq!(ui.transport(), Some(Transport::Paused));
+    assert_eq!(ui.take_music(), Some(MusicCommand::Pause));
+    assert!(ui.music_list_visible());
+
+    ui.music_status(Transport::Playing);
+    ui.page = Page::Settings;
+    ui.tick(6_000);
+    assert_eq!(ui.page, Page::Settings);
+    ui.page = Page::Home;
+    ui.set_usb_mode(UsbMode::Dac);
+    ui.tick(6_000);
+    assert_eq!(ui.page, Page::Home);
+    ui.set_usb_mode(UsbMode::Control);
+    assert_eq!(ui.next_change_ms(), Some(3_000));
+    ui.input(Next);
+    assert_eq!(ui.next_change_ms(), Some(5_000));
+    ui.tick(5_000);
     assert!(ui.music_now_playing());
     assert_eq!(ui.take_music(), None);
 }

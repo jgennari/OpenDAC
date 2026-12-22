@@ -229,7 +229,7 @@ fn native_browse(
     paused: bool,
 ) -> (bool, bool) {
     let volume = ui.music_volume();
-    let eligible = !ui.music_now_playing() && native.can_browse(paused);
+    let eligible = ui.music_open() && !ui.music_now_playing() && native.can_browse(paused);
     let pending = || {
         disk.device()
             .card
@@ -267,7 +267,7 @@ fn native_browse(
 }
 
 pub(super) fn native_stop(ui: &Ui, request: Option<MusicCommand>) -> bool {
-    !ui.music_open()
+    !ui.music_playback_open()
         || ui.music_playing_index().is_none()
         || matches!(request, Some(MusicCommand::Start(_) | MusicCommand::Stop))
 }

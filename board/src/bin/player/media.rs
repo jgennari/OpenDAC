@@ -539,7 +539,7 @@ impl Slot {
             return true;
         }
 
-        if !ui.music_open() {
+        if !ui.music_playback_open() {
             return false;
         }
         if let Some(cmd) = m.player.request.take() {
@@ -579,6 +579,9 @@ impl Slot {
                 ui.music_status(Transport::Failed);
                 return true;
             }
+            return false;
+        }
+        if !ui.music_open() {
             return false;
         }
         if ui.music_playing_index().is_some() {

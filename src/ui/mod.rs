@@ -192,6 +192,7 @@ pub struct Ui {
     idle_ms: u32,
     asleep: bool,
     wheel_preview: u8,
+    wheel_pressed: bool,
     choices: [usize; Tool::ALL.len()],
     pending_play: Option<Signal>,
     live_tool: LiveTool,
@@ -234,6 +235,7 @@ impl Default for Ui {
             idle_ms: 0,
             asleep: false,
             wheel_preview: 0,
+            wheel_pressed: false,
             choices: [0; Tool::ALL.len()],
             pending_play: None,
             live_tool: LiveTool::Idle,
@@ -594,6 +596,7 @@ impl Ui {
             return false;
         }
         self.idle_ms = 0;
+        self.reset_music_return();
         if let Some(browser) = &mut self.music.standalone
             && (self.asleep || !browser.now_playing)
         {
@@ -608,10 +611,15 @@ impl Ui {
         const WAKING: u8 = u8::MAX;
         match event {
             Event::WheelPress => {
+                self.wheel_pressed = true;
                 let awake = self.wake_for_input(event);
                 self.wheel_preview = if awake { 0 } else { WAKING };
             }
-            Event::WheelRelease => self.wheel_preview = 0,
+            Event::WheelRelease => {
+                self.wheel_pressed = false;
+                self.wheel_preview = 0;
+                self.reset_music_return();
+            }
             Event::WheelPreview(step) if self.wheel_preview != WAKING => {
                 self.wheel_preview = step.min(4);
             }
@@ -651,6 +659,7 @@ impl Ui {
                     Event::Rotate(steps) => {
                         self.home_index = wrap_index(self.home_index, steps, self.home_len());
                     }
+                    Event::Back if self.show_now_playing() => (),
                     Event::Select | Event::Play if self.home_item() == HomeItem::Player => {
                         self.music_input(event);
                     }
@@ -803,6 +812,9 @@ impl Ui {
         if self.volume_ms != 0 && (self.live_tool != LiveTool::Idle || self.music_now_playing()) {
             next = next.min(self.volume_ms);
         }
+        if let Some(remaining) = self.music_return_remaining() {
+            next = next.min(remaining);
+        }
         (next != u32::MAX).then_some(next)
     }
 
@@ -822,6 +834,7 @@ impl Ui {
         {
             browser.scroll_ms = browser.scroll_ms.saturating_add(elapsed_ms);
         }
+        self.tick_music_return(elapsed_ms);
         self.feedback_ms = self.feedback_ms.saturating_sub(elapsed_ms);
         if self.feedback_ms == 0 || self.asleep {
             self.feedback = None;
