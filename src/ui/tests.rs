@@ -863,7 +863,7 @@ fn hold_preview_replaces_only_header_and_turn_clears_it() {
         let mut header = Framebuffer::default();
         study_ink(&mut header, 2, 0, b"BACK", true, 1);
         for segment in 0..10 {
-            let filled = segment + 1 < usize::from(step);
+            let filled = segment < usize::from(step);
             for x in 47 + 8 * segment..53 + 8 * segment {
                 for y in if filled { 0..5 } else { 2..3 } {
                     header.set(x, y, true);
@@ -1550,7 +1550,7 @@ fn now_playing_volume_replaces_only_secondary_until_timeout() {
         assert_frame_rows(&normal, &expected, 25..32);
     }
 
-    ui.input(Rotate(100));
+    ui.input(Rotate(-100));
     ui.render_music_rows_serviced(&mut frame, rows, || {});
     assert_frame_rows(&frame, &normal, 0..9);
     assert_frame_rows(&frame, &normal, 16..32);
@@ -1573,7 +1573,7 @@ fn now_playing_volume_replaces_only_secondary_until_timeout() {
         }
     }
 
-    ui.input(Rotate(-100));
+    ui.input(Rotate(100));
     ui.tick(1199);
     ui.render_music_rows_serviced(&mut frame, rows, || {});
     assert!(frame.pixel(47, 9));
@@ -1740,16 +1740,16 @@ fn now_playing_volume_wheel_accelerates_and_resets_on_reverse_or_timeout() {
     ui.input(Play);
 
     for (delay_ms, detent, expected) in [
-        (0, 1, 16),
-        (100, 1, 17),
-        (99, 1, 19),
-        (40, 1, 22),
-        (40, 1, 26),
-        (40, 1, 30),
-        (40, -1, 29),
-        (40, -1, 27),
-        (100, -1, 26),
-        (40, -1, 24),
+        (0, -1, 16),
+        (100, -1, 17),
+        (99, -1, 19),
+        (40, -1, 22),
+        (40, -1, 26),
+        (40, -1, 30),
+        (40, 1, 29),
+        (40, 1, 27),
+        (100, 1, 26),
+        (40, 1, 24),
     ] {
         ui.tick(delay_ms);
         ui.input(Rotate(detent));
@@ -1768,7 +1768,7 @@ fn now_playing_volume_wheel_clamps_and_keeps_rocker_track_steps() {
 
     for expected in [16, 18, 21, 25, 25] {
         ui.tick(40);
-        ui.input(Rotate(1));
+        ui.input(Rotate(-1));
         assert_eq!(ui.music_volume(), expected);
     }
     ui.input(Next);
@@ -1780,10 +1780,10 @@ fn now_playing_volume_wheel_clamps_and_keeps_rocker_track_steps() {
 
     for expected in [24, 22, 19, 15, 11, 7, 3, 0, 0] {
         ui.tick(40);
-        ui.input(Rotate(-1));
+        ui.input(Rotate(1));
         assert_eq!(ui.music_volume(), expected);
     }
-    ui.input(Rotate(1));
+    ui.input(Rotate(-1));
     assert_eq!(ui.music_volume(), 1);
 }
 
@@ -1791,12 +1791,12 @@ fn now_playing_volume_wheel_clamps_and_keeps_rocker_track_steps() {
 fn volume_wheel_batches_and_browser_navigation_keep_their_detent_counts() {
     let mut ui = standalone_folder();
     ui.input(Play);
-    ui.input(Rotate(1));
-    ui.input(Rotate(1));
+    ui.input(Rotate(-1));
+    ui.input(Rotate(-1));
     assert_eq!(ui.music_volume(), 18);
-    ui.input(Rotate(3));
+    ui.input(Rotate(-3));
     assert_eq!(ui.music_volume(), 21);
-    ui.input(Rotate(1));
+    ui.input(Rotate(-1));
     assert_eq!(ui.music_volume(), 22);
 
     ui.input(Select);
@@ -1805,7 +1805,7 @@ fn volume_wheel_batches_and_browser_navigation_keep_their_detent_counts() {
     assert_eq!(ui.music_volume(), 22);
     ui.input(Play);
     assert!(ui.music_now_playing());
-    ui.input(Rotate(1));
+    ui.input(Rotate(-1));
     assert_eq!(ui.music_volume(), 23);
 }
 
@@ -1818,7 +1818,7 @@ fn standalone_paused_volume_clamps_and_wake_and_track_changes_preserve_gain() {
     ui.take_music();
     ui.input(Play);
     assert_eq!(ui.take_music(), Some(MusicCommand::Pause));
-    ui.input(Rotate(i32::MIN));
+    ui.input(Rotate(i32::MAX));
     assert_eq!(ui.music_volume(), 0);
     assert_eq!(ui.next_change_ms(), Some(1_200));
     let mut frame = Framebuffer::default();
@@ -1827,7 +1827,7 @@ fn standalone_paused_volume_clamps_and_wake_and_track_changes_preserve_gain() {
     ui.tick(1_200);
     ui.render_with_title(&mut frame, "Track.wav");
     assert_ne!(readout, frame);
-    ui.input(Rotate(i32::MAX));
+    ui.input(Rotate(i32::MIN));
     assert_eq!(ui.music_volume(), 100);
     ui.tick(15_000);
     ui.input(Rotate(-15));
@@ -1843,7 +1843,7 @@ fn standalone_paused_volume_clamps_and_wake_and_track_changes_preserve_gain() {
     ui.input(Play);
     assert!(ui.music_now_playing());
     assert_eq!(ui.take_music(), None);
-    ui.input(Rotate(-25));
+    ui.input(Rotate(25));
     ui.input(Play);
     assert_eq!(ui.take_music(), Some(MusicCommand::Start(2)));
     assert_eq!(ui.music_volume(), 75);
@@ -2133,7 +2133,7 @@ fn player_volume_limit_clamps_turns_and_discards_gain_above_the_cap() {
     let mut ui = standalone_folder();
     ui.input(Play);
     assert_eq!(ui.music_volume(), 15);
-    ui.input(Rotate(i32::MAX));
+    ui.input(Rotate(i32::MIN));
     assert_eq!(ui.music_volume(), 100);
     for event in [
         Back,
@@ -2160,12 +2160,12 @@ fn player_volume_limit_clamps_turns_and_discards_gain_above_the_cap() {
     );
     ui.set_music_directory(STANDALONE_LIST, false, 1, 10);
     ui.input(Play);
-    ui.input(Rotate(i32::MAX));
+    ui.input(Rotate(i32::MIN));
     assert_eq!(ui.music_volume(), 25);
     ui.input(Play);
-    ui.input(Rotate(i32::MIN));
+    ui.input(Rotate(i32::MAX));
     assert_eq!(ui.music_volume(), 0);
-    ui.input(Rotate(100));
+    ui.input(Rotate(-100));
     assert_eq!(ui.music_volume(), 25);
     for event in [
         Back,
@@ -2188,11 +2188,11 @@ fn player_volume_limit_clamps_turns_and_discards_gain_above_the_cap() {
 fn headphone_session_starts_quiet_and_preserves_zero() {
     let mut ui = standalone_folder();
     ui.input(Play);
-    ui.input(Rotate(85));
+    ui.input(Rotate(-85));
     assert_eq!(ui.music_volume(), 100);
     ui.quiet_music_start();
     assert_eq!(ui.music_volume(), 15);
-    ui.input(Rotate(-15));
+    ui.input(Rotate(15));
     ui.quiet_music_start();
     assert_eq!(ui.music_volume(), 0);
 }

@@ -837,7 +837,7 @@ impl Ui {
         let start = 47.max(after + 2);
         let pitch = (128 - start) / 10;
         for i in 0..10 {
-            let filled = i + 1 < usize::from(step);
+            let filled = i < usize::from(step);
             frame.fill(
                 start + i * pitch,
                 if filled { 0 } else { 2 },

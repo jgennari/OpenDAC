@@ -302,7 +302,7 @@ fn music_with_raised_volume() -> (Nano, u8) {
     navigate(&mut nano, &[Event::Select; 3]);
 
     let initial = start_music(&mut nano);
-    nano.input(Event::Rotate(12));
+    nano.input(Event::Rotate(-12));
     advance(&mut nano, 1_250);
     let raised = music_attenuation(&mut nano);
     assert!(raised < initial, "wheel did not raise Music volume");

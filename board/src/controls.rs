@@ -428,6 +428,13 @@ mod tests {
             c.next_alarm_us(11_000, Wake::Edges, Some(600_000)),
             Some(221_000)
         );
+        for step in 1..=10 {
+            let at = 1000 + PREVIEW_US + u64::from(step - 1) * STEP_US;
+            assert_eq!(c.next_alarm_us(at - 1, Wake::Edges, None), Some(at));
+            check(&mut c, at, DOWN, &[WheelPreview(step)]);
+        }
+        assert_eq!(c.next_alarm_us(550_999, Wake::Edges, None), Some(551_000));
+        check(&mut c, 550_999, DOWN, &[]);
         check(&mut c, 551_000, DOWN, &[WheelHold]);
         assert_eq!(c.next_alarm_us(551_000, Wake::Edges, None), None);
         check(&mut c, 900_000, DOWN, &[]);

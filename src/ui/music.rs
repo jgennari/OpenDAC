@@ -592,6 +592,7 @@ impl Ui {
     }
 
     fn adjust_wheel_volume(&mut self, detents: i32) {
+        let detents = detents.saturating_neg();
         // A batch carries no timing for its individual detents.
         if !matches!(detents, -1 | 1) {
             self.volume_wheel_ms = 0;

@@ -115,20 +115,20 @@ fn study_playback() {
         }};
     }
     ui.input(WheelPress);
-    ui.input(WheelPreview(7));
+    ui.input(WheelPreview(6));
     check!("hold");
     ui.input(WheelRelease);
     ui.set_music_peaks([18432, 11151]);
     check!("playing");
     ui.input(WheelPress);
-    ui.input(WheelPreview(7));
+    ui.input(WheelPreview(6));
     check!("hold-meters");
     ui.input(WheelRelease);
     ui.input(Play);
     check!("paused");
     ui.input(Play);
     ui.volume_limit_index = 1;
-    ui.input(Rotate(100));
+    ui.input(Rotate(-100));
     check!("volume");
 }
 

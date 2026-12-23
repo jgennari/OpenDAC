@@ -3,6 +3,7 @@ use super::{Directory, Framebuffer, STRIDE, Ui, WIDTH, heading};
 // Preserve the seven rows a hold preview may replace. The rest of the
 // published frame is already retained by both device render paths.
 const HEADER: usize = STRIDE * 7;
+const READING_MS: u32 = 1500;
 
 pub struct ReadFeedback {
     original: [u8; HEADER],
@@ -23,8 +24,7 @@ impl Default for ReadFeedback {
 fn phase(ms: u32) -> u32 {
     match ms {
         0..250 => 0,
-        250..1500 => 1 + (ms - 250) / 100,
-        _ => 14,
+        _ => 1 + (ms - 250) / 100,
     }
 }
 
@@ -35,7 +35,7 @@ impl ReadFeedback {
         };
         let next = old.saturating_add(ms);
         self.elapsed = Some(next);
-        phase(old) != phase(next)
+        phase(old) != phase(next) || (old < READING_MS && next >= READING_MS)
     }
 
     /// Return true when the destination must wait for a later render.
@@ -65,29 +65,30 @@ impl ReadFeedback {
             self.line = divider(frame);
         }
         frame.bytes[..HEADER].copy_from_slice(&self.original);
-        let (left, width) = self.line;
-        match phase(*self.elapsed.get_or_insert(0)) {
-            _ if failed => {
-                frame.bytes[..HEADER].fill(0);
-                let action: &[u8] = if ui.music_playing_index().is_some() {
-                    b"HOLD BACK"
-                } else {
-                    b"CLICK RETRY"
-                };
-                heading(frame, b"SD ERROR", action, None, None, None);
-                self.elapsed = Some(0);
-            }
-            0 => (),
-            14 => {
+        let elapsed = *self.elapsed.get_or_insert(0);
+        if failed {
+            frame.bytes[..HEADER].fill(0);
+            let action: &[u8] = if ui.music_playing_index().is_some() {
+                b"HOLD BACK"
+            } else {
+                b"CLICK RETRY"
+            };
+            heading(frame, b"SD ERROR", action, None, None, None);
+            self.elapsed = Some(0);
+        } else {
+            let (left, width) = if elapsed >= READING_MS {
                 frame.bytes[..HEADER].fill(0);
                 heading(frame, b"READING SD", b"", None, None, None);
-            }
-            step if width >= 6 => {
+                divider(frame)
+            } else {
+                self.line
+            };
+            let step = phase(elapsed);
+            if step != 0 && width >= 6 {
                 let size = 12.min(width / 2);
                 let x = left + (step as usize - 1) % 10 * (width - size) / 9;
                 frame.fill(x, 1, size, 3, true);
             }
-            _ => (),
         }
         ui.render_hold_preview(frame);
         true
@@ -128,16 +129,33 @@ fn retained_read_has_bounded_header_updates_and_resets() {
     assert!(feedback.tick(100));
     feedback.retain(&ui, &mut frame, true);
     assert_ne!(first, frame);
-    assert!(feedback.tick(1150));
+    assert!(feedback.tick(1100));
     feedback.retain(&ui, &mut frame, true);
-    let mut expected = original.clone();
-    expected.bytes[..HEADER].fill(0);
-    heading(&mut expected, b"READING SD", b"", None, None, None);
+    assert!(!feedback.tick(49));
+    assert!(feedback.tick(1));
+    feedback.retain(&ui, &mut frame, true);
+
+    let mut heading_only = original.clone();
+    heading_only.bytes[..HEADER].fill(0);
+    heading(&mut heading_only, b"READING SD", b"", None, None, None);
+    let (left, width) = divider(&heading_only);
+    let mut expected = heading_only.clone();
+    expected.fill(left + 2 * (width - 12) / 9, 1, 12, 3, true);
     assert_eq!(frame, expected);
-    assert!(!feedback.tick(5000));
+    assert_eq!(frame.changed_pages(&original), 1);
+
+    assert!(!feedback.tick(49));
+    assert!(feedback.tick(1));
+    feedback.retain(&ui, &mut frame, true);
+    expected = heading_only;
+    expected.fill(left + 3 * (width - 12) / 9, 1, 12, 3, true);
+    assert_eq!(frame, expected);
+    assert!(feedback.tick(5000));
     assert!(!feedback.retain(&ui, &mut frame, false));
+    assert!(!feedback.tick(5000));
+    frame.clone_from(&original);
     assert!(feedback.retain(&ui, &mut frame, true));
-    assert_eq!(frame, expected);
+    assert_eq!(frame, original);
 }
 
 #[test]
@@ -153,9 +171,15 @@ fn mount_failure_retains_context_until_back() {
     ui.set_card_status(Directory::Reading);
     assert!(feedback.retain(&ui, &mut frame, false));
     assert_eq!(frame, home);
+    assert!(feedback.tick(1500));
+    assert!(feedback.retain(&ui, &mut frame, false));
     ui.set_card_status(Directory::Unreadable);
     assert!(feedback.retain(&ui, &mut frame, false));
     assert_eq!(frame.changed_pages(&home), 1);
+    let error = frame.clone();
+    feedback.tick(1500);
+    assert!(feedback.retain(&ui, &mut frame, false));
+    assert_eq!(frame, error);
     ui.input(Event::Back);
     assert!(!feedback.retain(&ui, &mut frame, false));
 }
