@@ -228,7 +228,6 @@ void pvmp3_dequantize_sample(int32 is[SUBBANDS_NUMBER*FILTERBANK_BANDS],
     {
         int32 next_cb_boundary;
         int32 cb_begin = 0;
-        int32 cb_width = 0;
         int32 mixstart = 8;                                       /* added 2003/08/21  efs */
 
         if (info->version_x != MPEG_1)
@@ -243,7 +242,6 @@ void pvmp3_dequantize_sample(int32 is[SUBBANDS_NUMBER*FILTERBANK_BANDS],
         else
         {
             next_cb_boundary = mp3_sfBandIndex[sfreq].s[1] * 3; /* pure SHORT block */
-            cb_width = 0;
         }
 
         global_gain =  gr_info->global_gain;
@@ -263,7 +261,6 @@ void pvmp3_dequantize_sample(int32 is[SUBBANDS_NUMBER*FILTERBANK_BANDS],
                         next_cb_boundary = mp3_sfBandIndex[sfreq].s[4] * 3;
 
                         cb_begin = mp3_sfBandIndex[sfreq].s[3] * 3;
-                        cb_width = 3;
                         cb = 3;
                     }
                     else if (ss < mp3_sfBandIndex[sfreq].l[mixstart])
@@ -274,7 +271,6 @@ void pvmp3_dequantize_sample(int32 is[SUBBANDS_NUMBER*FILTERBANK_BANDS],
                     {
                         next_cb_boundary = mp3_sfBandIndex[sfreq].s[cb+1] * 3;
 
-                        cb_width = cb;
                         cb_begin = mp3_sfBandIndex[sfreq].s[cb] * 3;
                     }
 
@@ -293,7 +289,6 @@ void pvmp3_dequantize_sample(int32 is[SUBBANDS_NUMBER*FILTERBANK_BANDS],
                 else
                 {
                     next_cb_boundary = mp3_sfBandIndex[sfreq].s[cb+1] * 3;
-                    cb_width = cb;
                     cb_begin = mp3_sfBandIndex[sfreq].s[cb] * 3;
                 }
 
@@ -302,25 +297,12 @@ void pvmp3_dequantize_sample(int32 is[SUBBANDS_NUMBER*FILTERBANK_BANDS],
             /* Do long/short dependent scaling operations. */
             if ((gr_info->mixed_block_flag == 0) || (gr_info->mixed_block_flag && (ss >= mp3_sfBandIndex[sfreq].l[mixstart])))
             {
-                int32 temp2 = fxp_mul32_Q32((ss - cb_begin) << 16, mp3_shortwindBandWidths[sfreq][cb_width]);
-                temp2 = (temp2 + 1) >> 15;
-
-                /*
-                 * microMP3 FIX: temp2 is the short-block sub-window index
-                 * (0..2). In a spec-compliant stream the fxp_mul32_Q32 above
-                 * always produces one of those three values, but adversarial
-                 * input can drive it negative or past 2, causing out-of-bounds
-                 * reads on subblock_gain[3] and scalefac->s[13][cb]. Clamp.
-                 * Found by UBSan fuzzing.
-                 */
-                if (temp2 < 0)
-                {
-                    temp2 = 0;
-                }
-                else if (temp2 > 2)
-                {
-                    temp2 = 2;
-                }
+                // OpenDAC: each short band spans three equal windows.
+                // Comparing in tripled units avoids a reciprocal table and
+                // bounds the subblock index even for malformed input.
+                const int32 offset = 3 * (ss - cb_begin);
+                const int32 span = next_cb_boundary - cb_begin;
+                const int32 temp2 = (offset >= span) + (offset >= 2 * span);
 
                 global_gain  = (gr_info->global_gain);
                 global_gain -=  gr_info->subblock_gain[temp2] << 3;

@@ -293,3 +293,18 @@ fn id3_walk_stops_at_file_byte_and_frame_bounds() {
     let scan = scan_id3(&v24_tag(&frames, 0));
     assert_eq!(scan.tags().unwrap().album, "");
 }
+
+#[test]
+fn short_window_boundaries_match_legacy_reciprocals() {
+    // Cover every even width in the nine short-band layouts, including
+    // offsets before the first short window during mixed-block transitions.
+    for width in (2..=66_i64).step_by(2) {
+        let reciprocal = (i32::MAX as f32 / width as f32 - 1.0) as i64;
+        for line in -108..=576_i64 {
+            let legacy = (((((line << 16) * reciprocal) >> 32) + 1) >> 15).clamp(0, 2);
+            let span = 3 * width;
+            let window = i64::from(3 * line >= span) + i64::from(3 * line >= 2 * span);
+            assert_eq!(window, legacy, "width {width}, line {line}");
+        }
+    }
+}

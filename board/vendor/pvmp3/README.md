@@ -17,3 +17,8 @@ Cargo compiles these sources for `live-player`. Thumb builds use Clang by
 default. On macOS the target archive needs LLVM ar, available with Rust's
 `llvm-tools` component. Cargo's compiler and archiver environment overrides
 are supported.
+
+OpenDAC derives short-block window indices from the existing band boundaries.
+The three windows have equal width. Comparing three times the line offset
+against one and two band spans bounds the index to 0–2 without a second
+table of fixed-point reciprocals.
