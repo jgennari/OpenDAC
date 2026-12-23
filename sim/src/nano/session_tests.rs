@@ -1,8 +1,10 @@
 use super::*;
 use opendac::{
-    device_protocol::{Command, Reply},
-    nano_layout::{CRASH_BASE, CRASH_SESSION_OFFSET},
-    ui::Event,
+    device_protocol::{Command, Reply, diagnostic, framebuffer},
+    nano_layout::{
+        CODEC_BASE, CRASH_BASE, CRASH_SESSION_OFFSET, SCRATCH_BYTES, STACK_TOP, USB_BYTES,
+    },
+    ui::{Directory, Event, Framebuffer, MusicList, MusicRow, Ui},
 };
 const CRU_BASE: u32 = 0x4018_0000;
 
@@ -26,23 +28,125 @@ fn sd_retired(nano: &mut Nano) {
     assert_ne!(nano.board.read(CRU_BASE + 0x84, 4).unwrap() & 0x100, 0);
 }
 
-fn music_usb_file_usb_dac_music_handoff(
-    nano: &mut Nano,
-    mut checkpoint: impl FnMut(&mut Nano, &str),
-) {
-    nano.mount(vec![(
-        "TRACK.flac".into(),
-        include_bytes!("testdata/replay-96000-24.flac").to_vec(),
-    )])
-    .unwrap();
+fn words(nano: &mut Nano, start: u32, bytes: u32) -> Vec<u32> {
+    (start..start + bytes)
+        .step_by(4)
+        .map(|address| nano.board.read(address, 4).unwrap())
+        .collect()
+}
+
+fn mount(nano: &mut Nano, name: &str, flac: &[u8]) {
+    nano.mount(vec![(name.into(), flac.to_vec())]).unwrap();
+}
+
+fn open_album(nano: &mut Nano, seq: &mut u16) {
+    // Open Files, then enter the folder so the root listing is cached.
+    control_input(nano, seq, Event::Select);
+    control_input(nano, seq, Event::Select);
+}
+
+fn expect_track(nano: &mut Nano, parent: &str, title: &str) {
+    let mut ui = Ui::nano();
+    ui.enable_music();
+    ui.input(Event::Select);
+    ui.set_music_directory(
+        Directory::Loaded {
+            folders: 0,
+            tracks: 1,
+        },
+        true,
+        0,
+        1,
+    );
+    let mut expected = Framebuffer::default();
+    ui.render_music_list_serviced(
+        &mut expected,
+        [title, "", "", ""],
+        MusicList {
+            parent,
+            position: 1,
+            total: 1,
+            kinds: [MusicRow::Track; 3],
+            active: None,
+        },
+        &mut || {},
+    );
+    for _ in 0..40 {
+        if framebuffer(nano.frame()) == expected {
+            return;
+        }
+        nano.run(250_000).unwrap();
+    }
+    panic!("missing {parent}/{title} listing");
+}
+
+fn play_first_track(nano: &mut Nano, seq: &mut u16, rate: u32) {
+    assert_eq!(nano.device_ntc1(*seq, Some(2)).unwrap(), (2, 0));
+    *seq += 1;
+    control_input(nano, seq, Event::Play);
+    for _ in 0..120 {
+        let probe = nano.playback_probe();
+        if nano.codec_unmuted() && probe.tx && probe.dma_channels == 1 << 5 {
+            let status = nano.device_ntv1(*seq).unwrap();
+            *seq += 1;
+            assert_eq!(status[1], rate);
+            assert!(
+                !probe.cal_idle,
+                "compressed playback did not acquire Core B"
+            );
+            assert!(nano.drain_wire().iter().any(|&sample| sample != 0));
+            return;
+        }
+        nano.run(250_000).unwrap();
+    }
+    panic!("no active {rate} Hz playback: {:?}", nano.playback_probe());
+}
+
+fn audio_retired(nano: &mut Nano) {
+    let probe = nano.playback_probe();
+    assert!(!probe.tx && probe.dma_channels == 0, "{probe:?}");
+    assert!(probe.cal_idle && probe.irq_closed, "{probe:?}");
+    assert!(!nano.codec_unmuted());
+}
+
+fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano) {
+    mount(
+        nano,
+        "ALBUM/FIRST.flac",
+        include_bytes!("testdata/replay-96000-24.flac"),
+    );
+    for address in (STACK_TOP..STACK_TOP + SCRATCH_BYTES).step_by(4) {
+        nano.board.write(address, 4, !address).unwrap();
+    }
     nano.device_enumerate().unwrap();
     assert_eq!(owner(nano), 1);
-    checkpoint(nano, "Control before Music");
+    assert!(
+        words(nano, STACK_TOP, SCRATCH_BYTES)
+            .iter()
+            .all(|&word| word == 0),
+        "startup proof did not clear scratch before the player took ownership"
+    );
+    check_reserved(nano, "Control before Music");
     let mut seq = 1;
     control_input(nano, &mut seq, Event::Select);
     assert_eq!(owner(nano), 2);
-    checkpoint(nano, "first Music entry");
+    open_album(nano, &mut seq);
+    expect_track(nano, "ALBUM", "FIRST.flac");
+    play_first_track(nano, &mut seq, 96_000);
+    check_reserved(nano, "first playback");
     control_input(nano, &mut seq, Event::Back);
+    for _ in 0..100 {
+        let probe = nano.playback_probe();
+        if !probe.tx && probe.cal_idle {
+            break;
+        }
+        nano.run(250_000).unwrap();
+    }
+    audio_retired(nano);
+    control_input(nano, &mut seq, Event::Back);
+    control_input(nano, &mut seq, Event::Back);
+    control_input(nano, &mut seq, Event::Back);
+    let native_overlay = words(nano, CODEC_BASE, USB_BYTES);
     // Navigate from Music through Screen to the USB menu.
     for event in [
         Event::Rotate(-2),
@@ -55,13 +159,23 @@ fn music_usb_file_usb_dac_music_handoff(
     nano.run(18_000_000).unwrap();
     assert_eq!(owner(nano), 4);
     assert_eq!(nano.board.read(CRU_BASE + 0xc4, 4).unwrap() & 2, 0);
-    checkpoint(nano, "USB File");
+    audio_retired(nano);
+    let file_overlay = words(nano, CODEC_BASE, USB_BYTES);
+    assert_ne!(native_overlay[..128], file_overlay[..128]);
+    assert!(file_overlay[..128].iter().all(|&word| word == 0));
+    assert_eq!(native_overlay[128..], file_overlay[128..]);
+    check_reserved(nano, "USB File");
+    mount(
+        nano,
+        "NEW/SECOND.flac",
+        include_bytes!("testdata/audible88.flac"),
+    );
     nano.input(Event::Back);
     nano.run(18_000_000).unwrap();
     nano.device_enumerate().unwrap();
     assert_eq!(owner(nano), 1);
     sd_retired(nano);
-    checkpoint(nano, "return from USB File");
+    check_reserved(nano, "return from USB File");
 
     for event in [Event::Rotate(-1), Event::Select] {
         control_input(nano, &mut seq, event);
@@ -69,17 +183,28 @@ fn music_usb_file_usb_dac_music_handoff(
     nano.run(18_000_000).unwrap();
     assert_eq!(owner(nano), 3);
     sd_retired(nano);
-    checkpoint(nano, "USB DAC");
+    audio_retired(nano);
+    let dac_overlay = words(nano, CODEC_BASE, USB_BYTES);
+    assert_ne!(
+        file_overlay, dac_overlay,
+        "USB DAC did not initialize its queue"
+    );
+    check_reserved(nano, "USB DAC");
     nano.input(Event::Back);
     nano.run(18_000_000).unwrap();
     nano.device_enumerate().unwrap();
     assert_eq!(owner(nano), 1);
-    checkpoint(nano, "return from USB DAC");
+    audio_retired(nano);
+    check_reserved(nano, "return from USB DAC");
     for event in [Event::Back, Event::Rotate(2), Event::Select] {
         control_input(nano, &mut seq, event);
     }
     assert_eq!(owner(nano), 2);
-    checkpoint(nano, "Music re-entry");
+    open_album(nano, &mut seq);
+    expect_track(nano, "NEW", "SECOND.flac");
+    play_first_track(nano, &mut seq, 88_200);
+    assert_ne!(words(nano, CODEC_BASE, USB_BYTES), dac_overlay);
+    check_reserved(nano, "playback after USB and card replacement");
 }
 
 fn reserved_words() -> impl Iterator<Item = u32> {
@@ -109,5 +234,57 @@ fn linked_music_usb_file_usb_dac_music_handoff() {
     let data = std::fs::read(opendac_xtask::player::test_image()).unwrap();
     let mut nano = Nano::load(&data).unwrap();
     seed_reserved(&mut nano);
-    music_usb_file_usb_dac_music_handoff(&mut nano, check_reserved);
+    music_usb_file_usb_dac_music_handoff(&mut nano);
+}
+
+#[test]
+#[ignore = "requires a freshly linked player ELF"]
+fn linked_failed_retirement_keeps_the_music_overlay() {
+    let data = std::fs::read(opendac_xtask::player::test_image()).unwrap();
+    let mut nano = Nano::load(&data).unwrap();
+    mount(
+        &mut nano,
+        "ALBUM/TRACK.flac",
+        include_bytes!("testdata/replay-96000-24.flac"),
+    );
+    nano.device_enumerate().unwrap();
+    let mut seq = 1;
+    control_input(&mut nano, &mut seq, Event::Select);
+    open_album(&mut nano, &mut seq);
+    play_first_track(&mut nano, &mut seq, 96_000);
+    nano.inject_stuck_dma();
+    for _ in 0..100 {
+        nano.run(250_000).unwrap();
+        let status = nano.device_ntv1(seq).unwrap();
+        seq += 1;
+        if status[0] == 6 {
+            break;
+        }
+    }
+    assert_eq!(nano.device_ntv1(seq).unwrap()[0], 6);
+    seq += 1;
+    let overlay = words(&mut nano, CODEC_BASE, USB_BYTES);
+    for event in [
+        Event::Back,
+        Event::Back,
+        Event::Back,
+        Event::Back,
+        Event::Rotate(-2),
+        Event::Select,
+        Event::Rotate(2),
+        Event::Select,
+    ] {
+        control_input(&mut nano, &mut seq, event);
+    }
+    assert_eq!(
+        nano.device_exchange(&diagnostic::loader_request(seq))
+            .unwrap()[1],
+        0xe5,
+        "Loader accepted the quarantined session"
+    );
+    assert_eq!(owner(&mut nano), 2);
+    let probe = nano.playback_probe();
+    assert_eq!(probe.dma_channels, 1 << 5);
+    assert!(probe.irq_closed && !nano.codec_unmuted(), "{probe:?}");
+    assert_eq!(words(&mut nano, CODEC_BASE, USB_BYTES), overlay);
 }
