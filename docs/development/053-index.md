@@ -19,3 +19,9 @@ Mount a virtual SD card, enter Player and browse Files, Artists or Albums. Files
 The [linker interval](053-layout.md) leaves at least 256 bytes untouched at either end. The indexed variant compiles MP3 synthesis for size, recovering 1,032 bytes on the initial trial. The revised image has 4,380 bytes before the reserved page, 284 above the minimum. Physical MP3 timing remains open.
 
 In host fixtures, moving to item 54 of 60 in Artists or Albums and opening its album grouping required zero additional listing reads. The one-track WAV album needed two sector reads and Back needed zero. Cold reverse Files jumps in an 800-entry directory each took five reads. The tests check at most one sector per poll, cancellation, card replacement and fallback through 2,049 files. These are synthetic read counts. Hardware latency and audio deadlines need separate measurements.
+
+## Verification at 652b8b2
+
+The host suite passed. The indexed build passed 231 board unit tests, 32 library player tests, 56 linked simulator cases, four private replays, three simulated crashes and USB handoff. A separate seeded simulator run changed 4,949 interior words and preserved both 256-byte guards through USB handoff. The linked FLAC navigation fixture crossed a page in 213.25 ms with no faults or underruns. The sustained 44.1 kHz FLAC replay matched all 10,243,548 source frames.
+
+The **standard distribution is unverified** at this commit. Three verification attempts reached the Chromium audio test and reported 32, 11 and 33 destination underruns on the 30-second 96 kHz FLAC. Replaying the previously verified bundle at ad863ed on the same host produced 14 underruns. Both builds omit the index. The cause remains open. The earlier bundle stayed in place. Reproduce with `./scripts/nano-smoke.sh target/dist/web --release v0.5.3` for that baseline and rerun full verification before replacing it.

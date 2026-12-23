@@ -40,6 +40,7 @@
 
 - [x] Recover 3,084 bytes with the [Thumb recipe](docs/development/player-recipe.md) and [OLED tables](docs/development/053-display-size.md).
 - [x] Enforce [linker bounds](docs/development/053-layout.md) and [check the read-only probe on HW 1.0.0](docs/development/053-qualification.md).
+- [ ] Resolve [Chromium 96 kHz FLAC underruns](docs/development/053-index.md#verification-at-652b8b2) and reverify the standard distribution.
 - [ ] Measure remaining cache misses on the Nano.
 - [x] Test all five [guarded RAM pages](docs/development/053-qualification.md), standby, card reinsertion and USB mode changes on HW 1.0.0.
 - [x] Prototype the [asynchronous mount index and sparse Files checkpoints](docs/development/053-index.md) behind a private build option.
