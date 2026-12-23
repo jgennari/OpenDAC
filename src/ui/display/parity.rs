@@ -222,3 +222,28 @@ fn study_icons_match_original_bitmaps() {
     symbol(&mut frame, 111, 15, Icon::DiscLarge, 1);
     compare!(frame, "icons");
 }
+
+#[test]
+fn usb_dac_matches_the_supplied_mockup() {
+    let mut ui = Ui::nano();
+    let mut frame = Framebuffer::default();
+    ui.enable_usb();
+    for event in [Rotate(2), Select, Rotate(1), Select] {
+        ui.input(event);
+    }
+    ui.volume = 32;
+    ui.set_usb_status(UsbMode::Dac, UsbStatus::Connected);
+    ui.render(&mut frame);
+    compare!(frame, "dac-connected");
+
+    // L/R peaks first reach widths 50/42, then fall toward widths 44/34.
+    for peaks in [[23_000, 16_400], [18_000, 10_600], [18_000, 10_600]] {
+        assert!(ui.set_usb_dac_peaks(Some(peaks)));
+    }
+    ui.render(&mut frame);
+    compare!(frame, "dac-streaming");
+
+    ui.input(Rotate(-10));
+    ui.render(&mut frame);
+    compare!(frame, "dac-volume");
+}

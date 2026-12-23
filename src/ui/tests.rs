@@ -2500,3 +2500,90 @@ fn stage_navigation_cards_and_lists_but_keep_telemetry_sparse() {
     ui.input(Select);
     assert!(ui.stage_navigation());
 }
+
+fn usb_dac() -> Ui {
+    let mut ui = Ui::nano();
+    ui.enable_usb();
+    for event in [Rotate(2), Select, Rotate(1), Select] {
+        ui.input(event);
+    }
+    assert_eq!(ui.take_usb_request(), Some(UsbMode::Dac));
+    ui.set_usb_status(UsbMode::Dac, UsbStatus::Connected);
+    ui
+}
+
+#[test]
+fn usb_dac_volume_uses_player_controls_with_no_music_browser() {
+    let mut ui = usb_dac();
+    assert!(ui.music.standalone.is_none());
+    ui.volume = 32;
+    ui.volume_limit_index = 1;
+    let mut footer = Framebuffer::default();
+    let mut adjusted = Framebuffer::default();
+    ui.render(&mut footer);
+
+    for (event, expected) in [(Rotate(-1), 33), (Rotate(-1), 35), (Rotate(1), 34)] {
+        ui.nano_input(event);
+        assert_eq!(ui.music_volume(), expected);
+    }
+    ui.nano_input(Rotate(i32::MIN));
+    assert_eq!(ui.music_volume(), 50);
+    ui.nano_input(Rotate(18));
+    assert_eq!(ui.music_volume(), 32);
+    ui.render(&mut adjusted);
+    assert_eq!(adjusted.changed_pages(&footer), 0b1000);
+    assert!(adjusted.pixel(55, 25) && adjusted.pixel(55, 31));
+
+    assert_eq!(ui.next_change_ms(), Some(VOLUME_FEEDBACK_MS));
+    ui.tick(VOLUME_FEEDBACK_MS);
+    assert_eq!(ui.next_change_ms(), None);
+    ui.render(&mut adjusted);
+    assert_eq!(adjusted, footer);
+
+    assert!(ui.set_usb_dac_peaks(Some([32768, 8192])));
+    ui.nano_input(Rotate(-1));
+    ui.nano_input(WheelPress);
+    ui.nano_input(WheelPreview(5));
+    ui.render(&mut adjusted);
+    assert!(adjusted.pixel(11, 9) && adjusted.pixel(11, 17));
+    ui.nano_input(WheelHold);
+    assert_eq!(ui.usb_mode(), UsbMode::Control);
+    assert_eq!(ui.music_volume(), 33);
+    assert!(!ui.set_usb_dac_peaks(Some([32768; 2])));
+}
+
+#[test]
+fn usb_dac_peak_markers_expire_independently_and_reset_at_stream_stop() {
+    let mut ui = usb_dac();
+    let mut waiting = Framebuffer::default();
+    let mut frame = Framebuffer::default();
+    ui.render(&mut waiting);
+    assert!(!ui.set_usb_dac_peaks(None));
+    assert!(ui.set_usb_dac_peaks(Some([0; 2])));
+    assert!(!ui.set_usb_dac_peaks(Some([0; 2])));
+    assert!(ui.set_usb_dac_peaks(Some([32768, 0])));
+    for _ in 0..4 {
+        ui.set_usb_dac_peaks(Some([0; 2]));
+    }
+    assert!(ui.set_usb_dac_peaks(Some([0, 8192])));
+    for _ in 0..4 {
+        ui.set_usb_dac_peaks(Some([0; 2]));
+    }
+    ui.render(&mut frame);
+    assert!(!frame.pixel(126, 9));
+    assert!(frame.pixel(124, 9));
+    assert!(frame.pixel(72, 17));
+    let previous = frame.clone();
+    ui.input(Rotate(10));
+    ui.render(&mut frame);
+    assert_eq!(frame.changed_pages(&previous), 0b1000);
+
+    ui.input(Rotate(-10));
+    ui.tick(VOLUME_FEEDBACK_MS);
+    assert!(ui.set_usb_dac_peaks(None));
+    ui.render(&mut frame);
+    assert_eq!(frame, waiting);
+    assert!(ui.set_usb_dac_peaks(Some([0; 2])));
+    ui.render(&mut frame);
+    assert!(!frame.pixel(124, 9) && !frame.pixel(72, 17));
+}

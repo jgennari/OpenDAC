@@ -216,6 +216,23 @@ struct Usb {
     index: usize,
     mode: UsbMode,
     status: UsbStatus,
+    meters: Option<[UsbMeter; 2]>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct UsbMeter {
+    level: u8,
+    hold: u8,
+    hold_samples: u8,
+}
+
+impl UsbMeter {
+    fn pixels(self) -> (u8, u8) {
+        (
+            self.level.div_ceil(2).min(29),
+            self.hold.div_ceil(2).min(29),
+        )
+    }
 }
 
 impl Default for Ui {
@@ -505,6 +522,9 @@ impl Ui {
             self.usb.mode = mode;
             self.usb.pending = false;
             self.usb.status = UsbStatus::Waiting;
+            self.usb.meters = None;
+            self.volume_ms = 0;
+            self.volume_wheel_ms = 0;
             if self.page == Page::UsbStatus {
                 self.page = Page::Tool(Tool::Usb);
             }
@@ -518,6 +538,41 @@ impl Ui {
         }
     }
 
+    /// Publish stereo pre-gain PCM peaks at the Now Playing interval (125 ms).
+    /// Use `None` when audio stops and `Some([0; 2])` for streaming silence.
+    pub fn set_usb_dac_peaks(&mut self, peaks: Option<[u16; 2]>) -> bool {
+        if !self.usb_dac_open() {
+            return false;
+        }
+
+        let changed = if let Some(peaks) = peaks {
+            let mut changed = self.usb.meters.is_none();
+            let meters = self.usb.meters.get_or_insert_default();
+            for (meter, sample) in meters.iter_mut().zip(peaks) {
+                let old = meter.pixels();
+                let peak = music::meter_peak(sample);
+                meter.level = peak.max(meter.level.saturating_sub(4));
+                if peak >= meter.hold {
+                    meter.hold = peak;
+                    meter.hold_samples = 8;
+                } else if meter.hold_samples == 0 {
+                    meter.hold = meter.level.max(meter.hold.saturating_sub(4));
+                } else {
+                    meter.hold_samples -= 1;
+                }
+                changed |= old != meter.pixels();
+            }
+            changed
+        } else {
+            self.usb.meters.take().is_some()
+        };
+        changed && !self.asleep
+    }
+
+    fn usb_dac_open(&self) -> bool {
+        self.page == Page::UsbStatus && self.usb.mode == UsbMode::Dac
+    }
+
     fn usb_input(&mut self, event: Event) {
         match (self.page, event) {
             (Page::Tool(Tool::Usb), Event::Rotate(detents)) => {
@@ -529,6 +584,9 @@ impl Ui {
                 self.page = Page::UsbStatus;
             }
             (Page::Tool(Tool::Usb), Event::Back) => self.page = Page::Home,
+            (Page::UsbStatus, Event::Rotate(detents)) if self.usb_dac_open() => {
+                self.adjust_wheel_volume(detents);
+            }
             (Page::UsbStatus, Event::Play) if self.usb.mode == UsbMode::File => {}
             (Page::UsbStatus, Event::Back | Event::Play) => {
                 self.set_usb_mode(UsbMode::Control);
@@ -836,7 +894,9 @@ impl Ui {
         if self.feedback.is_some() {
             next = next.min(self.feedback_ms);
         }
-        if self.volume_ms != 0 && (self.live_tool != LiveTool::Idle || self.music_now_playing()) {
+        if self.volume_ms != 0
+            && (self.live_tool != LiveTool::Idle || self.music_now_playing() || self.usb_dac_open())
+        {
             next = next.min(self.volume_ms);
         }
         if let Some(remaining) = self.music_return_remaining() {

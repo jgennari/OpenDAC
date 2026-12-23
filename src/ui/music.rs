@@ -591,7 +591,7 @@ impl Ui {
         }
     }
 
-    fn adjust_wheel_volume(&mut self, detents: i32) {
+    pub(super) fn adjust_wheel_volume(&mut self, detents: i32) {
         let detents = detents.saturating_neg();
         // A batch carries no timing for its individual detents.
         if !matches!(detents, -1 | 1) {
@@ -629,8 +629,7 @@ impl Ui {
         let old = browser.meters;
         for (level, sample) in browser.meters.iter_mut().zip(peaks) {
             *level = if visible {
-                let width = (u32::from(sample.min(32768)) * 3600 / 32768).isqrt() as u8;
-                width.max(level.saturating_sub(4))
+                meter_peak(sample).max(level.saturating_sub(4))
             } else {
                 0
             };
@@ -686,6 +685,10 @@ pub(super) fn progress_pixels(elapsed: u32, duration: u32, width: usize) -> usiz
     }
     ((u64::from(elapsed.min(duration)) * width as u64 + u64::from(duration / 2))
         / u64::from(duration)) as usize
+}
+
+pub(super) fn meter_peak(sample: u16) -> u8 {
+    (u32::from(sample.min(32768)) * 3600 / 32768).isqrt() as u8
 }
 
 impl Browser {

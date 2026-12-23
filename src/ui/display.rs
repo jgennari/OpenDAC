@@ -676,8 +676,18 @@ fn usb(frame: &mut Framebuffer, ui: &Ui) {
     }
 
     let mode = ui.usb.mode;
+    if mode == UsbMode::Dac
+        && matches!(
+            ui.usb.status,
+            UsbStatus::Waiting | UsbStatus::Connected | UsbStatus::Active
+        )
+    {
+        usb_dac(frame, ui);
+        return;
+    }
     let title: &[u8] = match mode {
         UsbMode::File => b"USB FILE",
+        UsbMode::Dac => b"USB DAC",
         _ => b"USB",
     };
     let (main, action, badge): (&[u8], &[u8], &[u8]) = match (mode, ui.usb.status) {
@@ -685,7 +695,6 @@ fn usb(frame: &mut Framebuffer, ui: &Ui) {
             (b"EJECT ON HOST", b"THEN HOLD TO EXIT", b"READ ONLY")
         }
         (UsbMode::Control, UsbStatus::Active) => (b"CONTROL ACTIVE", b"HOLD TO EXIT", b""),
-        (UsbMode::Dac, UsbStatus::Waiting) => (b"WAITING FOR AUDIO", b"HOLD TO EXIT", b""),
         (_, status) => {
             let label: &[u8] = match status {
                 UsbStatus::Active => b"ACTIVE",
@@ -699,6 +708,55 @@ fn usb(frame: &mut Framebuffer, ui: &Ui) {
         }
     };
     notice(frame, title, main, action, Icon::Usb, badge);
+}
+
+fn usb_dac(frame: &mut Framebuffer, ui: &Ui) {
+    ink(frame, 2, 0, b"USB DAC", true, 1);
+    let (label, width): (&[u8], usize) = if ui.usb.meters.is_some() {
+        (b"48 KHZ / 16 BIT", 16)
+    } else if ui.usb.status == UsbStatus::Waiting {
+        (b"WAITING", 50)
+    } else {
+        (b"CONNECTED", 40)
+    };
+    frame.fill(39, 2, width, 1, true);
+    ink(frame, RIGHT - measure(label, true), 0, label, true, 1);
+
+    if let Some(meters) = ui.usb.meters {
+        for (channel, meter) in meters.into_iter().enumerate() {
+            let y = 9 + 8 * channel;
+            let (level, hold) = meter.pixels();
+            ink(frame, 2, y, &b"LR"[channel..=channel], true, 1);
+            for x in (12..=124).step_by(16) {
+                frame.set(x, y + 2, true);
+            }
+            for segment in 0..usize::from(level) {
+                frame.fill(11 + 4 * segment, y, 3, 5, true);
+            }
+            if hold != 0 {
+                frame.fill((12 + 4 * usize::from(hold)).min(126), y, 1, 5, true);
+            }
+        }
+    } else {
+        symbol(frame, 3, 8, Icon::Usb, 2);
+        ink(frame, 22, 12, b"WAITING FOR AUDIO", false, 1);
+    }
+
+    symbol(frame, 2, 25, Icon::Volume, 1);
+    let mut buffer = [0; 4];
+    let volume = volume_label(ui, &mut buffer);
+    let x = if ui.volume_ms == 0 {
+        ink(frame, 72, 26, b"HOLD TO EXIT", true, 1);
+        13
+    } else {
+        let level = (85 * usize::from(ui.music_volume()) + 50) / 100;
+        let limit = 85 * usize::from(ui.volume_limit()) / 100;
+        frame.fill(13, 28, 86, 1, true);
+        frame.fill(13, 26, level, 5, true);
+        frame.fill(13 + limit, 25, 1, 7, true);
+        RIGHT - measure(volume, false)
+    };
+    ink(frame, x, 25, volume, false, 1);
 }
 
 fn dots(frame: &mut Framebuffer, count: usize, selected: usize, x: usize, y: usize) {
