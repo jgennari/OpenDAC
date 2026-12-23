@@ -287,7 +287,9 @@ impl Folders {
         if PAGED
             && (self.scan.progress.full || self.scan.progress.complete)
             && self.scan.target.is_none()
-            && self.index.cacheable()
+            && self
+                .index
+                .cacheable(self.scan.groups.active && self.scan.groups.depth() < 2)
         {
             let key = self.catalog_key(self.scan.page);
             let slot = self.pages[0].access(key, true).unwrap();

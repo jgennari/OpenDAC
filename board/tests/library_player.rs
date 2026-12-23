@@ -871,6 +871,73 @@ mod large_card {
     }
 
     #[test]
+    fn grouped_back_caches_case_distinct_artists_and_preserves_track_hints() {
+        let (reads, removed) = (Cell::new(0), Cell::new(false));
+        let mut disk = Disk::new(&reads, &removed);
+        // Exceed one track window so Artists switches to grouped scans.
+        populate(&mut disk, 34, false);
+        for i in 0..34 {
+            let (artist, title) = if i < 2 {
+                ("ARTIST", "Shared Title".to_owned())
+            } else {
+                ("Artist", format!("T{i:04}"))
+            };
+            let first = BASE + i as u32;
+            let size = disk.wave(first, 1, &title, "Solo", artist, 1);
+            let alias = format!("F{i:07}WAV");
+            disk.dir_entry(2, i, alias.as_bytes().try_into().unwrap(), first, size);
+        }
+
+        let mut volume = Fat32::mount(&mut disk).unwrap();
+        let (mut p, mut ui) = open(2);
+        settle(&mut p, &mut ui, &mut volume, &reads);
+        assert_eq!(viewport(&p, &ui), ["ARTIST", "Artist", ""]);
+        for title in ["Same Album", "Shared Title"] {
+            p.input(&mut ui, Event::Select);
+            settle(&mut p, &mut ui, &mut volume, &reads);
+            assert_eq!(p.title(&ui), title);
+        }
+        let mut buffer = [0; Folders::LABEL_BYTES];
+        assert_eq!(p.display_row(0, &mut buffer), "01 F0000000 Shared Title");
+        assert_eq!(p.display_row(1, &mut buffer), "01 F0000001 Shared Title");
+
+        p.input(&mut ui, Event::Next);
+        let selected = p.entry(ui.music_index()).unwrap();
+        assert_eq!(selected.first_cluster(), BASE + 1);
+        assert_eq!(p.input(&mut ui, Event::Select), Service::Flush);
+        // SAFETY: Queue's all-zero state is its documented initialization.
+        let mut q: menu_queue::Queue = unsafe { core::mem::zeroed() };
+        q.capture(&mut p);
+        p.request.take();
+        p.input(&mut ui, Event::Select);
+
+        let before = reads.get();
+        for title in ["Same Album", "ARTIST"] {
+            p.input(&mut ui, Event::Back);
+            settle(&mut p, &mut ui, &mut volume, &reads);
+            assert_eq!(p.title(&ui), title);
+            assert_eq!(reads.get(), before, "Back to {title}");
+        }
+        assert_eq!(viewport(&p, &ui), ["ARTIST", "Artist", ""]);
+        p.input(&mut ui, Event::Next);
+        for _ in 0..2 {
+            p.input(&mut ui, Event::Select);
+            settle(&mut p, &mut ui, &mut volume, &reads);
+        }
+        assert_eq!(p.entry(0).unwrap().first_cluster(), BASE + 2);
+        assert_eq!(ui.music_playing_index(), Some(1));
+        assert_eq!(q.key(&p, 1), (BASE + 1, selected.size));
+        assert_eq!(q.secondary(&p, 1), "Solo");
+
+        q.restore(&mut p, &mut ui, 1);
+        settle(&mut p, &mut ui, &mut volume, &reads);
+        assert_eq!(ui.music_index(), 1);
+        assert_eq!(p.entry(1).unwrap().first_cluster(), BASE + 1);
+        assert_eq!(p.display_row(0, &mut buffer), "01 F0000000 Shared Title");
+        assert_eq!(p.display_row(1, &mut buffer), "01 F0000001 Shared Title");
+    }
+
+    #[test]
     fn albums_revisit_both_windows_without_reads_then_continue() {
         let (reads, removed) = (Cell::new(0), Cell::new(false));
         let mut disk = Disk::new(&reads, &removed);

@@ -138,12 +138,13 @@ impl Snapshot {
     };
 }
 impl Compact {
-    pub(super) fn cacheable(&self) -> bool {
+    pub(super) fn cacheable(&self, grouped: bool) -> bool {
         !(self.used > 800
             || self.len == 0
-            || self.entries[..self.len as usize]
-                .iter()
-                .any(|r| r.conflicts != 0 || r.performer == u16::MAX))
+            || !grouped
+                && self.entries[..self.len as usize]
+                    .iter()
+                    .any(|r| r.conflicts != 0 || r.performer == u16::MAX))
     }
     pub(super) fn snapshot(&self, dst: &mut Snapshot) {
         dst.records = self.entries;
