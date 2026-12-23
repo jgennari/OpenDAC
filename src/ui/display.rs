@@ -668,7 +668,7 @@ fn usb_labels(ui: &Ui) -> (&'static [u8], &'static [u8], Icon) {
     match UsbMode::ALL[ui.usb.index] {
         UsbMode::Control => (b"CONTROL", b"REMOTE INPUT", Icon::Usb),
         UsbMode::Dac => (b"USB DAC", b"COMPUTER AUDIO", Icon::Wave),
-        UsbMode::File => (b"USB FILE", b"READ ONLY", Icon::Sd),
+        UsbMode::File => (b"USB FILE", b"FILE TRANSFER", Icon::Sd),
     }
 }
 
@@ -707,6 +707,8 @@ fn usb(frame: &mut Framebuffer, ui: &Ui) {
         _ => b"USB",
     };
     let (main, action, badge): (&[u8], &[u8], &[u8]) = match (mode, ui.usb.status) {
+        (UsbMode::File, UsbStatus::Sharing) => (b"EJECT ON HOST", b"BEFORE EXIT", b"USB"),
+        (UsbMode::File, UsbStatus::Active) => (b"EJECTED", b"HOLD TO EXIT", b"SAFE"),
         (UsbMode::File, UsbStatus::Connected) => {
             (b"EJECT ON HOST", b"THEN HOLD TO EXIT", b"READ ONLY")
         }
@@ -717,7 +719,7 @@ fn usb(frame: &mut Framebuffer, ui: &Ui) {
                 UsbStatus::Unavailable => b"UNAVAILABLE",
                 UsbStatus::DeviceOnly => b"DEVICE ONLY",
                 UsbStatus::Waiting => b"WAITING",
-                UsbStatus::Connected => b"CONNECTED",
+                UsbStatus::Connected | UsbStatus::Sharing => b"CONNECTED",
                 UsbStatus::Error => b"USB ERROR",
             };
             (label, b"HOLD TO EXIT", b"")

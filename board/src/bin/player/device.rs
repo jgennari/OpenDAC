@@ -233,7 +233,7 @@ impl Menu {
         // Latch the request so release during disconnect cannot cancel it.
         if inputs.wheel {
             let start = *self.wheel_pressed_at.get_or_insert(self.now_us);
-            if self.now_us - start >= 5_000_000 {
+            if self.now_us - start >= 5_000_000 && !self.tools.ui.usb_file_busy() {
                 self.standby_due = true;
                 // Let the current USB owner unwind before requesting power changes.
                 self.tools.ui.set_usb_mode(UsbMode::Control);

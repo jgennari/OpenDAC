@@ -98,7 +98,7 @@ After `./scripts/player.sh build`, run `./scripts/player-metrics.sh "$(./scripts
 
 In Player, choose Artists or Albums to [group tracks across pages](docs/development/054-groups.md). Large libraries can take a full card scan per uncached page. Hold Back to cancel. Files opens folders directly. See [MP3 tags](docs/development/054-id3.md), [missing labels](docs/development/metadata-coverage.md#v054-catalog-fallbacks) and [wheel controls](docs/development/054-controls.md) for limits and targeted tests.
 
-Build with `./scripts/player.sh build` for [USB File testing](docs/firmware/usb-modes.md#file-transfer-timing). Select USB → File on the Nano to share the card. Eject it on the host before holding the wheel to exit.
+Build with `./scripts/player.sh build` for [USB File testing](docs/firmware/usb-modes.md#file-transfer-timing). Select USB → File on the Nano to share the card for reads and writes. Test [USB transfers](docs/development/scsi.md) with a backed-up card. Eject it on the host before holding the wheel to exit.
 
 In [USB DAC](docs/firmware/usb-modes.md), turn the wheel to adjust the shared player volume and hold it to exit. The [OLED meters](docs/development/055-ui.md) show stereo input levels before gain. Use the [linked PCM replay](docs/development/055-audio.md) to test streaming without hardware. On a [DAC error](docs/development/056-usb-dac-errors.md), click only when CLICK RETRY appears, or hold to exit. Run `cargo test -p opendac usb_dac` for screen and input tests. The web emulator does not act as a USB audio device.
 

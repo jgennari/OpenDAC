@@ -1,0 +1,210 @@
+//! Run the firmware BOT state machine with packet-level USB and two RAM disks.
+#![cfg(feature = "player")]
+#[path = "../src/bin/player/usb/file.rs"]
+mod file;
+use file::File;
+
+mod storage {
+    pub struct Storage([[[u8; 512]; 2]; 2]);
+    impl Storage {
+        pub fn new() -> Self {
+            Self([[[0; 512]; 2]; 2])
+        }
+        pub fn present(&self) -> bool {
+            true
+        }
+        pub fn release(&mut self) -> bool {
+            true
+        }
+        pub fn capacity(&mut self, _: usize) -> (u64, bool) {
+            (2, true)
+        }
+        pub fn read(&mut self, lun: usize, lba: u64, out: &mut [u8; 512]) -> bool {
+            *out = self.0[lun][lba as usize];
+            true
+        }
+        pub fn write(&mut self, lun: usize, lba: u64, data: &[u8; 512]) -> bool {
+            self.0[lun][lba as usize] = *data;
+            true
+        }
+    }
+}
+const DIEPCTL1: usize = 0;
+const BULK_OUT: usize = 1;
+const GRSTCTL: usize = 2;
+const EP_ENABLE: u32 = 1;
+const FLUSH_TX: u32 = 2;
+const STALL: u32 = 4;
+const BULK: u32 = 8;
+fn read(_: usize) -> u32 {
+    0
+}
+fn write(_: usize, _: u32) {}
+fn stop_in(_: usize) -> bool {
+    false
+}
+fn wait(_: usize, _: u32, _: u32, _: usize) {}
+#[derive(Default)]
+struct Alternate {
+    epoch: u32,
+    bulk_done: bool,
+    bulk_reset: bool,
+    halt_out: bool,
+}
+#[derive(Default)]
+struct Usb {
+    alternate: Alternate,
+    running: bool,
+    configured: bool,
+    dedicated_fifos: bool,
+    sector_fifo: bool,
+    packet: Option<Vec<u8>>,
+    sent: Vec<Vec<u8>>,
+    armed: bool,
+}
+impl Usb {
+    fn session(&self) -> bool {
+        true
+    }
+    fn set_bulk_halt(&mut self, input: bool, halt: bool) {
+        if !input {
+            self.alternate.halt_out = halt;
+        }
+    }
+    fn arm_bulk_out(&mut self) {
+        self.armed = !self.alternate.halt_out;
+    }
+    fn bulk_in(&mut self, data: &[u8]) -> bool {
+        self.sent.push(data.to_vec());
+        true
+    }
+    fn stop_out(&mut self, _: usize) {
+        self.armed = false;
+    }
+    fn service_out_stop(&mut self, _: usize, _: u32) {}
+    fn poll_alternate(&mut self, mut receive: impl FnMut(&[u8])) {
+        if let Some(bytes) = self.packet.take() {
+            receive(&bytes);
+            self.alternate.bulk_done = true;
+        }
+    }
+    fn send(&mut self, file: &mut File, packet: &[u8]) {
+        self.poll_file(file);
+        assert!(self.armed);
+        self.armed = false;
+        self.packet = Some(packet.to_vec());
+        self.poll_file(file);
+    }
+    fn finish(&mut self, file: &mut File, status: u8, residue: u32) -> Vec<Vec<u8>> {
+        for _ in 0..25 {
+            self.poll_file(file);
+            if self.sent.last().is_some_and(|b| b.starts_with(b"USBS")) {
+                break;
+            }
+        }
+        let csw = self.sent.pop().unwrap();
+        assert_eq!(&csw[..8], b"USBSabcd");
+        assert_eq!(&csw[8..12], &residue.to_le_bytes());
+        assert_eq!(csw[12], status);
+        self.poll_file(file);
+        std::mem::take(&mut self.sent)
+    }
+}
+fn cbw(lun: u8, op: u8, blocks: u8) -> [u8; 31] {
+    let mut b = [0; 31];
+    b[..8].copy_from_slice(b"USBCabcd");
+    b[8..12].copy_from_slice(&(u32::from(blocks) * 512).to_le_bytes());
+    if op == 0x28 {
+        b[12] = 128;
+    }
+    b[13] = lun;
+    b[14] = 10;
+    b[15] = op;
+    b[23] = blocks;
+    b
+}
+
+#[test]
+fn write_read_sync_and_eject_each_disk() {
+    for sector_fifo in [false, true] {
+        let mut usb = Usb {
+            running: true,
+            configured: true,
+            sector_fifo,
+            ..Usb::default()
+        };
+        let mut sector = [0; 512];
+        let mut file = File::new(&mut sector);
+        assert!(file.present());
+        for lun in [0, 1] {
+            usb.send(&mut file, &cbw(lun, 0x2a, 2));
+            for n in 0..16 {
+                usb.send(&mut file, &[n + 16 * lun; 64]);
+            }
+            usb.finish(&mut file, 0, 0);
+            usb.send(&mut file, &cbw(lun, 0x35, 0));
+            usb.finish(&mut file, 0, 0);
+        }
+        for lun in [0, 1] {
+            usb.send(&mut file, &cbw(lun, 0x28, 2));
+            let data = usb.finish(&mut file, 0, 0);
+            assert_eq!(data.len(), if sector_fifo { 2 } else { 16 });
+            assert_eq!(
+                data.concat(),
+                (0..16).flat_map(|n| [n + 16 * lun; 64]).collect::<Vec<_>>()
+            );
+            let mut prevent = cbw(lun, 0x1e, 0);
+            prevent[19] = 1;
+            usb.send(&mut file, &prevent);
+            usb.finish(&mut file, 0, 0);
+            let mut eject = cbw(lun, 0x1b, 0);
+            eject[19] = 2;
+            usb.send(&mut file, &eject);
+            usb.finish(&mut file, 1, 0);
+            prevent[19] = 0;
+            usb.send(&mut file, &prevent);
+            usb.finish(&mut file, 0, 0);
+            usb.send(&mut file, &eject);
+            usb.finish(&mut file, 0, 0);
+            assert_eq!(file.safe_exit(), lun == 1);
+            usb.send(&mut file, &cbw(lun, 0, 0));
+            usb.finish(&mut file, 1, 0);
+        }
+        assert!(file.safe_exit());
+        assert!(file.release());
+    }
+}
+
+#[test]
+fn reset_short_packet_and_wrong_cbw_size_cannot_publish_partial_sector() {
+    let mut usb = Usb {
+        running: true,
+        configured: true,
+        ..Usb::default()
+    };
+    let mut sector = [0; 512];
+    let mut file = File::new(&mut sector);
+    for case in 0..3 {
+        let mut cmd = cbw(0, 0x2a, 1);
+        if case == 2 {
+            cmd[8] = 1;
+        }
+        usb.send(&mut file, &cmd);
+        if case != 2 {
+            for _ in 0..7 {
+                usb.send(&mut file, &[0xaa; 64]);
+            }
+        }
+        if case == 1 {
+            usb.send(&mut file, &[0xbb; 63]);
+        }
+        if case != 0 {
+            usb.finish(&mut file, 2, if case == 2 { 513 } else { 512 });
+        }
+        usb.alternate.bulk_reset = true;
+        usb.poll_file(&mut file);
+        usb.set_bulk_halt(false, false);
+        usb.send(&mut file, &cbw(0, 0x28, 1));
+        assert_eq!(usb.finish(&mut file, 0, 0).concat(), [0; 512]);
+    }
+}

@@ -1,4 +1,4 @@
-# Read-only SDHC and SDXC sectors
+# SDHC and SDXC sectors
 
 [board/src/sd.rs](../../board/src/sd.rs) implements `crate::fat::BlockDevice` in `no_std`. The [native controller](../../board/src/sd/controller.rs) polls SDMMC0 to read one 512-byte sector per CMD17. SDXC describes the transport. Mounting an SDXC card still requires a supported filesystem.
 
@@ -23,7 +23,7 @@ The 12 MHz setting reduces the wire time of the 512-byte payload from about 1.02
 3. CMD7 selects the card. The idle wait before CMD13 covers the select busy interval. CMD13 must report transfer state and READY_FOR_DATA. R1 errors and locked cards fail closed.
 4. An LBA outside `0..sectors()` fails before host access. A valid LBA goes directly into CMD17. The transport stages 128 little-endian words in a 512-byte local buffer and only publishes them after clean DTO and an empty FIFO. Budget that sector alongside output and filesystem buffers.
 
-The controller checks command acceptance independently of command completion. It drains the FIFO by availability even below the receive watermark, preserves data events while acknowledging command done, and checks raw faults ahead of completion. No media write commands, FIFO writes, DMA, SDIO probing, voltage switching or controller 1 accesses are used.
+The controller checks command acceptance independently of command completion. It drains the FIFO by availability even below the receive watermark, preserves data events while acknowledging command done, and checks raw faults ahead of completion. USB File additionally uses [checked CMD24 sector writes](../development/sdwrite.md). The local player remains a read-only FAT client.
 
 The controller limits clock-update/reset waits to 5 ms each, command response to 20 ms, idle/busy waits to 100 ms and the whole CMD17 data phase to 100 ms from command issue. Unready ACMD41 responses get 10 ms spacing and the power-up retry window is about 1.1 s. Setup and Card waits also have iteration ceilings. Initialization issues at most `7 + 2 × attempts` card commands and a sector read makes at most `131 × polls` Card polling calls. These are synchronous bounds and do not guarantee a scheduling deadline for display, Live or audio.
 

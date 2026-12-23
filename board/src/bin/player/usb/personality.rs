@@ -4,6 +4,8 @@ mod audio;
 mod descriptors;
 #[path = "file.rs"]
 mod file;
+#[path = "storage.rs"]
+mod storage;
 pub use audio::Audio;
 pub use file::File;
 

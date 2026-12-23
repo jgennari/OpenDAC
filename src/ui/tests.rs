@@ -2481,6 +2481,11 @@ fn connected_usb_file_shows_host_eject_then_wheel_hold() {
     let mut frame = Framebuffer::default();
     ui.render(&mut frame);
     assert_study_frame(&frame, 0x28f9729c);
+    ui.set_usb_status(UsbMode::File, UsbStatus::Sharing);
+    ui.input(Back);
+    assert!(ui.usb_file_busy());
+    ui.set_usb_status(UsbMode::File, UsbStatus::Active);
+    assert!(!ui.usb_file_busy());
     ui.input(Play);
     assert_eq!(ui.usb_mode(), UsbMode::File);
     ui.input(Back);

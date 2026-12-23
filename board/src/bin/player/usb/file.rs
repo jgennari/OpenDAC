@@ -2,16 +2,13 @@
 mod bot;
 
 use super::*;
-use crate::media::Bus;
 use bot::{Action, Command, MEDIUM_ERROR, Sense};
-use opendac_board::{
-    fat::BlockDevice,
-    sd::{Controller, Limits, OwnedCard},
-};
+use storage::Storage;
 
 enum State {
     Command,
     Read(u64),
+    Write { at: usize },
     Data { at: usize, end: usize },
     ShortPacket,
     Status,
@@ -20,10 +17,15 @@ enum State {
 }
 
 pub struct File<'a> {
-    card: Option<OwnedCard<Controller<Bus>>>,
+    storage: Storage,
     sector: &'a mut [u8; 512],
     state: State,
-    sense: Sense,
+    sense: [Sense; 2],
+    lun: usize,
+    prevent: [bool; 2],
+    ejected: [bool; 2],
+    accessed: [bool; 2],
+    received: bool,
     pending: Option<Command>,
     tag: [u8; 4],
     residue: u32,
@@ -31,44 +33,20 @@ pub struct File<'a> {
     sent: u32,
     lba: Option<u64>,
     status: u8,
-    retirement_failed: bool,
 }
 
 impl<'a> File<'a> {
     pub fn new(sector: &'a mut [u8; 512]) -> Self {
-        let mut host = Controller::new(Bus::new());
-        host.require_checked_retirement();
-        let mut retirement_failed = false;
-        let card = if host.prepare().is_ok() {
-            match OwnedCard::init_owned(
-                host,
-                Limits {
-                    polls: 50_000,
-                    attempts: 256,
-                },
-            ) {
-                Ok(mut card) => {
-                    if card.start_fast_io().is_ok() {
-                        Some(card)
-                    } else {
-                        retirement_failed = card.into_host().power_off_checked().is_err();
-                        None
-                    }
-                }
-                Err((_, mut host)) => {
-                    retirement_failed = host.power_off_checked().is_err();
-                    None
-                }
-            }
-        } else {
-            retirement_failed = host.retirement_failed();
-            None
-        };
         Self {
-            card,
+            storage: Storage::new(),
             sector,
             state: State::Command,
-            sense: Sense(0, 0),
+            sense: [Sense(0, 0); 2],
+            lun: 0,
+            prevent: [false; 2],
+            ejected: [false; 2],
+            accessed: [false; 2],
+            received: false,
             pending: None,
             tag: [0; 4],
             residue: 0,
@@ -76,19 +54,24 @@ impl<'a> File<'a> {
             sent: 0,
             lba: None,
             status: 0,
-            retirement_failed,
         }
     }
 
     pub fn present(&self) -> bool {
-        self.card.is_some()
+        self.storage.present()
+    }
+    pub fn release(&mut self) -> bool {
+        self.storage.release()
     }
 
-    pub fn release(&mut self) -> bool {
-        if let Some(card) = self.card.take() {
-            self.retirement_failed |= card.into_host().power_off_checked().is_err();
-        }
-        !self.retirement_failed
+    pub fn host_owned(&self) -> bool {
+        self.accessed.contains(&true)
+    }
+
+    pub fn safe_exit(&self) -> bool {
+        self.host_owned()
+            && (0..2).all(|i| !self.accessed[i] || self.ejected[i])
+            && matches!(self.state, State::Command)
     }
 
     fn start(&mut self, cmd: Command, usb: &mut Usb) {
@@ -98,15 +81,51 @@ impl<'a> File<'a> {
         self.sent = 0;
         self.status = 0;
         self.lba = None;
-        if self
-            .card
-            .as_mut()
-            .is_some_and(|card| card.check_media().is_err())
+        self.lun = usize::from(cmd.lun);
+        let lun = self.lun;
+        let (sectors, writable) = if self.ejected[lun] {
+            (0, false)
+        } else {
+            self.storage.capacity(lun)
+        };
+        let action = cmd.action(sectors, writable, &mut self.sense[lun], self.sector);
+        if matches!(
+            action,
+            Action::Read { .. } | Action::Write { .. } | Action::Prevent(true)
+        ) && sectors != 0
         {
-            self.release();
+            self.accessed[lun] = true;
         }
-        let sectors = self.card.as_ref().map_or(0, BlockDevice::sectors);
-        let action = cmd.action(sectors, &mut self.sense, self.sector);
+        if let Action::Write { lba, blocks } = action {
+            // No media side effects until the CBW and CDB agree exactly.
+            if cmd.input || u64::from(cmd.size) != u64::from(blocks) * 512 {
+                self.status = 2;
+                if cmd.size != 0 {
+                    usb.set_bulk_halt(cmd.input, true);
+                }
+                self.state = State::Status;
+                return;
+            }
+            self.lba = Some(u64::from(lba));
+            self.received = false;
+            self.state = State::Write { at: 0 };
+            return;
+        }
+        if cmd.size == 0 {
+            match action {
+                Action::Prevent(value) => self.prevent[lun] = value,
+                Action::Eject if self.prevent[lun] => {
+                    self.sense[lun] = Sense(5, 0x53);
+                    self.status = 1;
+                }
+                Action::Eject => self.ejected[lun] = true,
+                // Each write finishes media programming before the CSW.
+                Action::Sync => (),
+                _ => (),
+            }
+        } else if matches!(action, Action::Prevent(_) | Action::Eject | Action::Sync) {
+            self.status = 2;
+        }
         let expected = match action {
             Action::Read { blocks, .. } => u64::from(blocks) * 512,
             Action::Reply(size) => size as u64,
@@ -114,7 +133,7 @@ impl<'a> File<'a> {
         };
         if cmd.size != 0 && !cmd.input {
             if let Action::Fail(sense) = action {
-                self.sense = sense;
+                self.sense[lun] = sense;
             }
             self.status = if expected == 0 { 1 } else { 2 };
             usb.set_bulk_halt(false, true);
@@ -122,7 +141,7 @@ impl<'a> File<'a> {
             return;
         }
         if let Action::Fail(sense) = action {
-            self.sense = sense;
+            self.sense[lun] = sense;
             self.status = 1;
         } else if u64::from(cmd.size) < expected {
             self.status = 2;
@@ -152,8 +171,60 @@ impl<'a> File<'a> {
         }
     }
 
+    fn packet(&mut self, packet: &[u8]) {
+        match self.state {
+            State::Command => self.pending = Command::parse(packet),
+            State::Write { at } => {
+                self.received = packet.len() == 64 && !self.received;
+                if self.received {
+                    self.sector[at..at + 64].copy_from_slice(packet);
+                }
+            }
+            _ => (),
+        }
+    }
+
+    fn write_step(&mut self, usb: &mut Usb, at: usize) {
+        if !core::mem::take(&mut usb.alternate.bulk_done) {
+            usb.arm_bulk_out();
+            return;
+        }
+        if !core::mem::take(&mut self.received) {
+            self.status = 2;
+            usb.set_bulk_halt(false, true);
+            self.state = State::Status;
+            return;
+        }
+        if at + 64 < 512 {
+            self.state = State::Write { at: at + 64 };
+            usb.arm_bulk_out();
+            return;
+        }
+        let lba = self.lba.unwrap();
+        if !self.storage.write(self.lun, lba, self.sector) {
+            if self.lun == 0 {
+                self.release();
+            }
+            self.sense[self.lun] = Sense(3, 0x0c);
+            self.status = 1;
+            if self.residue > 512 {
+                usb.set_bulk_halt(false, true);
+            }
+            self.state = State::Status;
+            return;
+        }
+        self.residue -= 512;
+        self.lba = Some(lba + 1);
+        self.state = if self.residue == 0 {
+            State::Status
+        } else {
+            State::Write { at: 0 }
+        };
+    }
+
     fn step(&mut self, usb: &mut Usb) {
         match self.state {
+            State::Write { at } => self.write_step(usb, at),
             State::Command => {
                 if core::mem::take(&mut usb.alternate.bulk_done) {
                     if let Some(command) = self.pending.take() {
@@ -170,18 +241,14 @@ impl<'a> File<'a> {
             // bulk_in copies the previous bytes into the hardware FIFO
             // before returning. The sector buffer is already free for reuse.
             State::Read(lba) => {
-                if self
-                    .card
-                    .as_mut()
-                    .is_some_and(|card| card.read_sector(lba, self.sector).is_ok())
-                {
+                if self.storage.read(self.lun, lba, self.sector) {
                     self.state = State::Data {
                         at: 0,
                         end: self.remaining.min(512) as usize,
                     };
                 } else {
                     self.release();
-                    self.sense = MEDIUM_ERROR;
+                    self.sense[self.lun] = MEDIUM_ERROR;
                     self.status = 1;
                     self.state = self.end_data();
                 }
@@ -233,11 +300,7 @@ impl<'a> File<'a> {
 impl Usb {
     pub fn poll_file(&mut self, file: &mut File<'_>) {
         let epoch = self.alternate.epoch;
-        self.poll_alternate(|packet| {
-            if matches!(file.state, State::Command) {
-                file.pending = Command::parse(packet);
-            }
-        });
+        self.poll_alternate(|packet| file.packet(packet));
         let reset = core::mem::take(&mut self.alternate.bulk_reset);
         if epoch != self.alternate.epoch || reset {
             if reset {
@@ -245,6 +308,7 @@ impl Usb {
             }
             self.alternate.bulk_done = false;
             file.pending = None;
+            file.received = false;
             file.state = State::Command;
             if reset && stop_in(DIEPCTL1) {
                 let fifo = u32::from(self.dedicated_fifos);

@@ -151,6 +151,7 @@ pub enum UsbStatus {
     #[default]
     Waiting,
     Connected,
+    Sharing,
     Error,
 }
 
@@ -603,6 +604,10 @@ impl Ui {
         changed && !self.asleep
     }
 
+    pub fn usb_file_busy(&self) -> bool {
+        self.usb.mode == UsbMode::File && self.usb.status == UsbStatus::Sharing
+    }
+
     fn usb_dac_open(&self) -> bool {
         self.page == Page::UsbStatus && self.usb.mode == UsbMode::Dac
     }
@@ -626,6 +631,7 @@ impl Ui {
             {
                 self.adjust_wheel_volume(detents);
             }
+            (Page::UsbStatus, Event::Back) if self.usb_file_busy() => {}
             (Page::UsbStatus, Event::Play) if self.usb.mode == UsbMode::File => {}
             (Page::UsbStatus, Event::Back | Event::Play) => {
                 self.set_usb_mode(UsbMode::Control);

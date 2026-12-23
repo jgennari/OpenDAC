@@ -387,6 +387,10 @@ impl<H: Host> OwnedCard<H> {
         Ok(())
     }
 
+    pub fn write_protected(&self) -> bool {
+        self.write_protected
+    }
+
     /// Synchronous, checked single-sector physical write. A failed transfer
     /// invalidates this handle because the card's contents may be uncertain.
     pub fn write_sector(&mut self, lba: u64, data: &[u8; 512]) -> Result<(), Error> {

@@ -321,8 +321,10 @@ impl DeviceMenu {
             self.usb.poll_file(&mut file);
             let status = if !self.usb.operational() || !file.present() {
                 UsbStatus::Error
-            } else if self.usb.configured() && self.usb.session() {
-                UsbStatus::Connected
+            } else if self.usb.session() && file.safe_exit() {
+                UsbStatus::Active
+            } else if self.usb.session() && file.host_owned() {
+                UsbStatus::Sharing
             } else {
                 UsbStatus::Waiting
             };
