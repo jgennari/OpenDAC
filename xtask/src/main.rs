@@ -6,6 +6,7 @@ fn usage() -> &'static str {
 commands:\n\
   nano <pack|unpack|verify|reference> ...\n\
   player <build|check|bench-check|path> [--bench-gain]\n\
+  player-size <elf> [--snapshot | --report PATH]\n\
   verify-memory <elf> [--profile player]\n\
   verify-loader --elf PATH [--data DIR]\n\
   verify-replay --elf PATH --receipt PATH [--reuse DIST] [--timings PATH]\n\
@@ -37,6 +38,7 @@ fn main() {
     let code = match command {
         "player" => opendac_xtask::player::cli(rest),
         "nano" => opendac_xtask::nano::cli(rest),
+        "player-size" => opendac_xtask::player_size::cli(rest),
         "verify-memory" => opendac_xtask::memory::cli(rest),
         "verify-loader" => opendac_xtask::loader::cli(rest),
         "package-hardware" => opendac_xtask::package_hardware::cli(rest),

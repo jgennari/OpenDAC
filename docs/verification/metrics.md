@@ -1,10 +1,10 @@
 # Linked player memory metrics
 
-The CI jobs report low-RX headroom and Core A stack peaks from the linked player ELF. The local distribution build records these metrics under `player_metrics.player` in `target/dist/manifest.json`. The measurement runs offline and needs only the ELF and the Rust simulator dependencies. [CI workflow](../../.github/workflows/check.yml) · [Build map](../build-map.md#local-build-output)
+CI and local distribution builds compare the linked player ELF against the previous release and report low RX headroom and Core A stack peaks. The distribution stores the comparison in `target/dist/firmware/player-size.json` and records its checksum in the manifest. Replay measurements appear under `player_metrics.player` in `target/dist/manifest.json`. Both measurements run offline. [CI workflow](../../.github/workflows/check.yml) · [Build map](../build-map.md#local-build-output)
 
 ## Run locally
 
-Build the player, then measure the linked image. The optional final argument to the metrics command saves one tab-separated record for manifest staging. The default prints the measurements and gate thresholds to the console.
+Build the player, then measure the linked image. The optional second argument saves the replay TSV for manifest staging. The optional third argument saves the size comparison as JSON. The default prints both measurements to the console.
 
 ```sh
 ./scripts/player.sh build
@@ -12,6 +12,26 @@ Build the player, then measure the linked image. The optional final argument to 
 ```
 
 `verify-memory ELF` from `opendac-xtask` runs the static gate by itself. For a distribution build, the manifest writer requires the report and checks it against the staged image digest. It compares the player RX digest with `firmware/player.bin` and the ELF digest with `firmware/opendac-player.elf`. The record stores the ELF and RX digests, byte counts, gate thresholds and workload name. The flashable `.candidate` and local reports remain local.
+
+## Linked size comparison
+
+`player-size` measures the exact byte lengths of the file-backed `.text` and `.rodata` output sections, including padding inside those sections. Low RX free comes from the linked memory gate. Vectors, exception index records, inter-section alignment and the startup proof also occupy the image. The fixed-size RX segment includes padding through the proof page, so the download size stays at 196,608 bytes even when low RX use changes.
+
+Feature estimates group sized ELF symbols by module and recognizable function or table names. The estimate includes compiler-generated code and constants where the symbol name identifies a feature. Bytes with conflicting symbol owners, unmatched symbols, anonymous literals or padding fall under Other or unattributed. Identical aliases count once. Link-time optimization can inline work into a different module, so the estimates describe linked symbol ownership and cannot predict the bytes freed by removing a feature. The feature rows add up to the two section totals.
+
+The console flags the five largest changed rows, ranked by absolute code plus absolute constant delta. Growth and savings both qualify. The JSON lists every row in the same order and records the two images’ ELF and RX digests. Positive deltas mean an increase in the named measurement. For free space, a positive delta means more headroom. Feature deltas are informational. The existing low RX and stack gates still determine pass or fail.
+
+### v0.5.6 release baseline
+
+The baseline records 163,286 code bytes, 23,892 constant bytes and 4,292 bytes of low RX headroom. It comes from the unstripped `player-elf` artifact of the tagged release run at `4ff26b29a16f042e5bf7d9573fb15764afc94961`. The ELF SHA-256 is `7b4c5d54f5319a5906351fe927d5123f2c7c7ce7802ff9db754fe19d6f34086b`. The extracted 196,608 RX bytes match the published ZIP’s binary byte for byte with SHA-256 `6aa9113af9924b1996ea85ada20f36b2d2a663b011e5716721c5433c2e14324a`. Compiler and host differences can contribute to deltas. A macOS rebuild of the tagged sources produced a different RX digest. [Release run](https://github.com/jgennari/OpenDAC/actions/runs/51344606998) · [Published release](https://github.com/jgennari/OpenDAC/releases/tag/v0.5.6) · [Checked-in snapshot](../../xtask/data/player-size-v0.5.6.tsv)
+
+To reproduce or refresh the baseline while the CI artifact is retained, download the tagged run’s ELF and the published player ZIP with its checksum. Check the ZIP checksum and compare its raw player with the RX bytes produced by `package-player` from that ELF. Then generate the snapshot from the linked ELF.
+
+```sh
+cargo run --offline --locked -p opendac-xtask -- player-size path/to/player --snapshot
+```
+
+When advancing the comparison to the next published release, update the baseline version, commit, snapshot and verification assertions together. Keep the baseline fixed during the development cycle so changes remain comparable. [Comparison implementation](../../xtask/src/player_size.rs)
 
 ## What the gates measure
 

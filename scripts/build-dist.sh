@@ -265,7 +265,8 @@ stage_web() {
 measure_player() {
     local metrics_dir="$meta_dir/player-metrics"
     mkdir -p "$metrics_dir"
-    CARGO_TARGET_DIR="$root/target" ./scripts/player-metrics.sh "$staged_elf" "$metrics_dir/player.tsv"
+    CARGO_TARGET_DIR="$root/target" ./scripts/player-metrics.sh \
+        "$staged_elf" "$metrics_dir/player.tsv" "$staging/firmware/player-size.json"
 }
 
 have_candidate_prereqs() {

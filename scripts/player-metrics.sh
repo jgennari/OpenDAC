@@ -1,8 +1,8 @@
 #!/bin/sh
-# Measure an already-linked player in the Rust simulator.
+# Compare the linked player with the release and measure it in the Rust simulator.
 set -eu
-if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
-    echo "usage: $0 ELF [REPORT.tsv]" >&2
+if [ "$#" -lt 1 ] || [ "$#" -gt 3 ]; then
+    echo "usage: $0 ELF [REPLAY.tsv [SIZE.json]]" >&2
     exit 2
 fi
 case "$1" in
@@ -11,11 +11,19 @@ case "$1" in
 esac
 export NANO_RX
 report=""
-if [ "$#" -eq 2 ]; then
+if [ "$#" -ge 2 ]; then
     case "$2" in
         /*) report=$2 ;;
         *) report="$PWD/$2" ;;
     esac
+fi
+if [ "$#" -eq 3 ]; then
+    case "$3" in
+        /*) set -- --report "$3" ;;
+        *) set -- --report "$PWD/$3" ;;
+    esac
+else
+    set --
 fi
 OPENDAC_METRICS_FILE=$(mktemp "${TMPDIR:-/tmp}/opendac-player-metrics.XXXXXX")
 export OPENDAC_METRICS_FILE
@@ -24,6 +32,7 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 cd "$(dirname "$0")/.."
+cargo run --offline --locked --quiet -p opendac-xtask -- player-size "$NANO_RX" "$@"
 cargo test --offline --locked --release -p opendac-sim --test dual_core \
     linked_irq_pause_back_and_same_boot_restart -- --ignored --exact --nocapture
 if [ ! -s "$OPENDAC_METRICS_FILE" ]; then
