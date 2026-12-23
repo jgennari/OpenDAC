@@ -270,17 +270,20 @@ canvas:focus-visible {
 
 .firmware-panel {
   display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 4fr);
-  gap: 0.85rem 1.5rem;
+  grid-template-columns: minmax(0, 2fr) minmax(23rem, 1fr);
+  gap: 0.85rem 0.75rem;
   margin-block: 0.35rem 1.25rem;
-  padding: 0.65rem 0.85rem;
-  border: 1px solid var(--line);
-  border-radius: 0.65rem;
+  padding-block: 0.65rem;
   font-size: 0.8125rem;
 }
 
 .firmware-section {
   min-width: 0;
+}
+
+.firmware-section + .firmware-section {
+  border-left: 1px solid var(--line);
+  padding-left: 0.75rem;
 }
 
 .firmware-section h2 {
@@ -354,9 +357,15 @@ canvas:focus-visible {
   font-size: 0.875rem;
 }
 
-@media (max-width: 48rem) {
+@media (max-width: 52rem) {
   .firmware-panel {
     grid-template-columns: 1fr;
+  }
+
+  .firmware-section + .firmware-section {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+    padding: 0.85rem 0 0;
   }
 }
 
