@@ -83,14 +83,14 @@ SECTIONS {
         && __crash_stack_top <= __flac_frame
         && (__crash_base & (LAYOUT_PAGE - 1)) == 0, "bad crash workspace")
 
-    /* Bounds only. The candidate has no linker section or runtime owner. */
-    __mount_index_start = 0x0300b000;
-    __mount_index_end = 0x03010000;
-    ASSERT(__mount_index_end - __mount_index_start == 20 * 1024
-        && __mount_index_start == __crash_stack_top
+    /* Bounds only. No linker section or runtime owner. */
+    __reserved_ram_start = 0x0300b000;
+    __reserved_ram_end = 0x03010000;
+    ASSERT(__reserved_ram_end - __reserved_ram_start == 20 * 1024
+        && __reserved_ram_start == __crash_stack_top
         && __engine_psp_top <= __crash_base
-        && __mount_index_end == __flac_frame
-        && __mount_index_end <= __usb_work, "bad mount index candidate bounds")
+        && __reserved_ram_end == __flac_frame
+        && __reserved_ram_end <= __usb_work, "bad reserved RAM bounds")
 
     ASSERT(!DEFINED(PLAYER_PROBE_PAGE) || PLAYER_PROBE_PAGE == ADDR(.high_page), "native proof page mismatch")
 

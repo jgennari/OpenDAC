@@ -22,7 +22,7 @@ Browse folders under **Player → Files** or find music by artist and album. Pla
 |:---:|:---:|:---:|
 | Now Playing | Volume | Browsing during playback |
 
-Click the wheel to pause or resume, turn it to change volume, and hold it to browse. After five seconds of inactivity during playback, the library returns to Now Playing. On the Nano, hold the side Play button to stop.
+Click the wheel to pause or resume, turn it to change volume (↑ raises it and ↓ lowers it in the desktop emulator), and hold it to browse. After five seconds of inactivity during playback, the library returns to Now Playing. On the Nano, hold the side Play button to stop.
 
 ## Signal tools
 
@@ -87,7 +87,9 @@ Install the [cross-compiler and Rust target](docs/firmware/hardware-player-build
 ./scripts/player.sh path
 ```
 
-Run `./scripts/player.sh check` for firmware verification and `./scripts/check.sh` for the host suite.
+Run `./scripts/player.sh check` for firmware verification and `./scripts/check.sh` for the host suite. Use `./scripts/build-dist.sh --verify` to build and test the full bundle. The same [player and memory layout](docs/development/player-recipe.md#player-memory) serve desktop and web.
+
+In Player, choose Artists or Albums to [group tracks across pages](docs/development/054-groups.md). Large libraries can take a full card scan per uncached page. Hold Back to cancel. Files opens folders directly. See [MP3 tags](docs/development/054-id3.md), [missing labels](docs/development/metadata-coverage.md#v054-catalog-fallbacks) and [wheel controls](docs/development/054-controls.md) for limits and targeted tests.
 
 [Web development](sim/web/README.md) · [Build map](docs/build-map.md) · [Connected Device](sim/README.md#connected-device) · [Documentation](docs/README.md)
 

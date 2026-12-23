@@ -1,6 +1,6 @@
 #![cfg(feature = "player")]
 
-use opendac_board::mp3::{Decoder, Invalid, Workspace, audio_start, index_prefix};
+use opendac_board::mp3::{Decoder, Invalid, Workspace, audio_start};
 
 const PULSE: &[u8] = include_bytes!("fixtures/mp3-pulse.mp3");
 const MONO: &[u8] = include_bytes!("fixtures/mp3-mono.mp3");
@@ -49,7 +49,8 @@ fn decode(file: &[u8]) -> Result<(Vec<[i16; 2]>, u32, u32), Invalid> {
 
 #[test]
 fn tagged_vbr_stereo_matches_duration_and_original_frequencies() {
-    let tags = index_prefix(&PULSE[..512], PULSE.len() as u32).unwrap();
+    let scan = scan_id3(PULSE);
+    let tags = scan.tags().unwrap();
     assert_eq!(tags.title, "MPEG PULSE");
     assert_eq!(tags.artist, "Fixture Artist");
     assert_eq!(tags.album, "Fixture Album");
@@ -126,7 +127,8 @@ fn crc_protected_cbr_tracks_match_host_goldens_and_fifo_words() {
         let size = fixture.len() as u32;
         let start = audio_start(&fixture[..512], size).unwrap() as usize;
         assert_eq!(fixture[start + 1] & 1, 0, "CRC protection bit");
-        let tags = index_prefix(&fixture[..512], size).unwrap();
+        let scan = scan_id3(fixture);
+        let tags = scan.tags().unwrap();
         assert_eq!(tags.title, "MPEG PULSE");
         let (pcm, duration, _) = decode(fixture).unwrap();
         assert_eq!(pcm.len(), 144_000);

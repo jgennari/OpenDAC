@@ -1,5 +1,7 @@
 # 0.5.3 mount index candidate bounds
 
+> Historical v0.5.3 experiment. Its commands and symbol names apply to that tag only. v0.5.4 uses [one player memory layout](player-recipe.md#player-memory).
+
 The standard player exports `__mount_index_start` and `__mount_index_end` for the unallocated 20 KiB SYSRAM0 candidate at `[0x0300b000, 0x03010000)`. The bounds are linker symbols only. This change adds no section, load segment, initialization, or runtime access.
 
 The Core A Thread PSP occupies `[0x03008000, 0x0300a000)`. The crash record and emergency stack occupy `[0x0300a000, 0x0300b000)`, ending at the candidate's start. The codec arena and its USB overlay start at `0x03010000`, the candidate's exclusive end.

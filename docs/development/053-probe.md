@@ -1,5 +1,7 @@
 # Private Nano RAM observation for v0.5.3
 
+> Historical v0.5.3 experiment. Its commands and symbol names apply to that tag only. v0.5.4 uses [one player memory layout](player-recipe.md#player-memory).
+
 The board feature `ram-observe` enables the `RAM1` diagnostic on the
 IRQ player. Keep the enabled firmware and capture logs private. The
 [handoff investigation](cache-20k-handoff.md) describes why physical

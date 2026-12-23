@@ -42,26 +42,6 @@ fn private_variants_do_not_share_the_standard_linked_elf() {
         &target.join(&suffix),
     );
     assert_path(
-        player(
-            &["path", "--ram-observe"],
-            Some("target/override directory"),
-        ),
-        &target.join("ram-observe").join(&suffix),
-    );
-    assert_eq!(
-        player(&["build", "--ram-observe", "--bench-gain"], None)
-            .status
-            .code(),
-        Some(2)
-    );
-    assert_path(
-        player(
-            &["path", "--ram-pattern"],
-            Some("target/override directory"),
-        ),
-        &target.join("ram-pattern").join(&suffix),
-    );
-    assert_path(
         player(&["path", "--bench-gain"], Some("target/override directory")),
         &target.join("bench-gain").join(suffix),
     );
@@ -73,6 +53,9 @@ fn rejects_removed_target_subcommands() {
         &["virtual", "build"][..],
         &["hardware", "build"][..],
         &["build", "--elf-only"],
+        &["path", "--ram-observe"],
+        &["path", "--ram-pattern"],
+        &["path", "--mount-index"],
     ] {
         let output = player(args, None);
         assert_eq!(output.status.code(), Some(2));

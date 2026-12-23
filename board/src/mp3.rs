@@ -1,7 +1,5 @@
 //! Bounded MPEG Layer III streaming with native and legacy 48 kHz PCM output.
 
-use opendac::metadata::Tags;
-
 mod index;
 pub use index::IndexScan;
 
@@ -189,71 +187,6 @@ pub fn audio_start(prefix: &[u8], size: u32) -> Option<u32> {
 pub(crate) fn first_header_rate(header: &[u8; 4], bytes_left: u32) -> Option<u32> {
     let header = Header::parse(header)?;
     (header.bytes as u32 <= bytes_left).then_some(header.rate)
-}
-
-/// Read complete ID3v2.3/2.4 text frames in the catalog's first sector.
-pub fn index_prefix(prefix: &[u8], size: u32) -> Option<Tags<'_>> {
-    let start = audio_start(prefix, size)? as usize;
-    let mut tags = Tags::default();
-    if start == 0 {
-        return Some(tags);
-    }
-    let version = prefix[3];
-    // Unsynchronized, extended-header and v2.2 tags still permit playback.
-    if version < 3 || prefix[5] & 0xc0 != 0 {
-        return Some(tags);
-    }
-    let tag_end = start
-        - if version == 4 && prefix[5] & 16 != 0 {
-            10
-        } else {
-            0
-        };
-    let mut frames = &prefix[10..tag_end.min(prefix.len())];
-    while let Some((header, rest)) = frames.split_first_chunk::<10>() {
-        let bytes = header[4..8].try_into().unwrap();
-        let count = if version == 4 {
-            synchsafe(bytes)
-        } else {
-            Some(u32::from_be_bytes(bytes))
-        };
-        let Some((data, tail)) = count.and_then(|n| rest.split_at_checked(n as usize)) else {
-            break;
-        };
-        if data.is_empty() {
-            break;
-        }
-        frames = tail;
-        if header[9] != 0 {
-            continue;
-        }
-        let text = match data[0] {
-            0 if data[1..].is_ascii() => &data[1..],
-            3 => &data[1..],
-            _ => continue,
-        };
-        let mut text = text;
-        while let Some(rest) = text.strip_prefix(&[0]) {
-            text = rest;
-        }
-        while let Some(rest) = text.strip_suffix(&[0]) {
-            text = rest;
-        }
-        let Ok(value) = core::str::from_utf8(text) else {
-            continue;
-        };
-        let value = value.trim();
-        match &header[..4] {
-            b"TIT2" => tags.title = value,
-            b"TPE1" => tags.artist = value,
-            b"TALB" => tags.album = value,
-            b"TPE2" => tags.album_artist = value,
-            b"TRCK" => tags.track = opendac::metadata::track_number(value),
-            b"TPOS" => tags.disc = opendac::metadata::track_number(value),
-            _ => {}
-        }
-    }
-    Some(tags)
 }
 
 #[repr(C, align(8))]

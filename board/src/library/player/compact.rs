@@ -8,10 +8,10 @@ use opendac::{
 use crate::fat::{Entry, FileKey};
 
 const SLOTS: usize = 32;
-const PINNED: usize = if super::folders::PAGED { SLOTS } else { 0 };
+const PINNED: usize = SLOTS;
 const NONE: u8 = 0;
 const TEXT_BYTES: usize = 1024;
-const LABEL_HEADER: u16 = 1 + super::folders::PAGED as u16;
+const LABEL_HEADER: u16 = 2;
 const DUPLICATE: u8 = 1;
 const SAME_FILE: u8 = 2;
 const SAME_FOLDER: u8 = 4;
@@ -27,6 +27,7 @@ pub(super) struct HintNames {
 }
 
 impl HintNames {
+    #[cfg(test)]
     pub const EMPTY: Self = Self {
         filename: [0; 8],
         folder: [0; 8],
@@ -367,21 +368,14 @@ impl Compact {
     fn text_label(text: &[u8], offset: u16) -> &[u8] {
         let offset = usize::from(offset);
         let mut len = usize::from(text[offset]);
-        if super::folders::PAGED {
-            len |= usize::from(text[offset + 1]) << 8;
-        }
+        len |= usize::from(text[offset + 1]) << 8;
         &text[offset + usize::from(LABEL_HEADER)..][..len]
     }
 
     fn intern_bytes(&mut self, label: &[u8], service: &mut dyn FnMut()) -> Option<u16> {
-        if !super::folders::PAGED && label.len() > 255 {
-            return None;
-        }
         let mut pos = 0;
         while pos < self.used {
-            if super::folders::PAGED {
-                service();
-            }
+            service();
             let stored = self.label(pos);
             if stored == label {
                 return Some(pos);
@@ -394,9 +388,7 @@ impl Compact {
             return None;
         }
         self.text[usize::from(pos)] = label.len() as u8;
-        if super::folders::PAGED {
-            self.text[usize::from(pos) + 1] = (label.len() >> 8) as u8;
-        }
+        self.text[usize::from(pos) + 1] = (label.len() >> 8) as u8;
         self.text[start..end].copy_from_slice(label);
         self.used = end as u16;
         Some(pos)
@@ -430,14 +422,7 @@ impl Compact {
         let artist = fallback(tags.album_artist, fallback(tags.artist, "Unknown Artist"));
         let album = fallback(tags.album, "Unknown Album");
         let (Some(title), Some(artist), Some(album)) = (
-            self.intern_bytes(
-                if super::folders::PAGED {
-                    &title.as_bytes()[..title.floor_char_boundary(255)]
-                } else {
-                    title.as_bytes()
-                },
-                service,
-            ),
+            self.intern_bytes(&title.as_bytes()[..title.floor_char_boundary(255)], service),
             self.intern_bytes(artist.as_bytes(), service),
             self.intern_bytes(album.as_bytes(), service),
         ) else {
@@ -448,31 +433,29 @@ impl Compact {
         let track = tags.track.unwrap_or(0).wrapping_sub(1);
         let mut conflicts = 0;
         let mut performer = u16::MAX;
-        if super::folders::PAGED {
-            let name = fallback(tags.artist, tags.album_artist);
-            if !name.is_empty() {
-                performer = artist;
-                if !tags.album_artist.is_empty() && name != tags.album_artist {
-                    performer = self
-                        .intern_bytes(name.as_bytes(), service)
-                        .unwrap_or(artist);
-                }
+        let name = fallback(tags.artist, tags.album_artist);
+        if !name.is_empty() {
+            performer = artist;
+            if !tags.album_artist.is_empty() && name != tags.album_artist {
+                performer = self
+                    .intern_bytes(name.as_bytes(), service)
+                    .unwrap_or(artist);
             }
-            for other in 0..slot {
-                service();
-                let previous = self.entries[other].title;
-                if title == previous
-                    || opendac::ui::same_music_label(
-                        core::str::from_utf8(self.label(title)).unwrap_or(""),
-                        core::str::from_utf8(self.label(previous)).unwrap_or(""),
-                    )
-                {
-                    conflicts |= names.conflicts(&self.hint_names(other));
-                    self.entries[other].conflicts |= self.hint_names(other).conflicts(&names);
-                }
-            }
-            self.names[slot] = [names.filename, names.folder, names.top_folder];
         }
+        for other in 0..slot {
+            service();
+            let previous = self.entries[other].title;
+            if title == previous
+                || opendac::ui::same_music_label(
+                    core::str::from_utf8(self.label(title)).unwrap_or(""),
+                    core::str::from_utf8(self.label(previous)).unwrap_or(""),
+                )
+            {
+                conflicts |= names.conflicts(&self.hint_names(other));
+                self.entries[other].conflicts |= self.hint_names(other).conflicts(&names);
+            }
+        }
+        self.names[slot] = [names.filename, names.folder, names.top_folder];
         self.entries[slot] = Record {
             file,
             title,
@@ -520,7 +503,7 @@ impl Compact {
 
     /// Resolve a stable track slot independently of the current list.
     pub fn entry_for_slot(&self, slot: u8) -> Option<Entry> {
-        if super::folders::PAGED && self.pinned != 0 {
+        if self.pinned != 0 {
             return (slot != 0 && slot <= self.pinned)
                 .then(|| self.files[usize::from(slot - 1)].entry());
         }
@@ -548,11 +531,11 @@ impl Compact {
     }
 
     pub fn title_for_slot(&self, slot: u8) -> &str {
-        if super::folders::PAGED && self.pinned != 0 && slot != 0 && slot <= self.pinned {
+        if self.pinned != 0 && slot != 0 && slot <= self.pinned {
             let title = &self.titles[usize::from(slot - 1)];
             return core::str::from_utf8(&title[1..][..usize::from(title[0])]).unwrap_or("");
         }
-        if super::folders::PAGED && self.pinned != 0 || slot == 0 || slot > self.len {
+        if self.pinned != 0 || slot == 0 || slot > self.len {
             return "";
         }
         core::str::from_utf8(self.label(self.record(slot).title)).unwrap_or("")
@@ -567,7 +550,7 @@ impl Compact {
                 ""
             };
         }
-        if slot == 0 || slot > self.len || !super::folders::PAGED {
+        if slot == 0 || slot > self.len {
             return "";
         }
         let record = self.record(slot);
@@ -725,7 +708,7 @@ impl Compact {
     }
 
     pub(super) fn hint(&self, index: usize, out: &mut [u8; HINT_BYTES]) -> usize {
-        if !super::folders::PAGED || self.groups() {
+        if self.groups() {
             return 0;
         }
         let Some(slot) = self.row(index) else {

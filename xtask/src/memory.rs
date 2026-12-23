@@ -12,9 +12,8 @@ use std::path::Path;
 pub const KIB: u64 = layout::KIB as u64;
 pub const PAGE: u64 = layout::PAGE as u64;
 pub const SCRATCH_BYTES: u64 = layout::SCRATCH_BYTES as u64;
-const LEGACY_WAV_RING_BYTES: u64 = 8 * KIB;
 const PLAYER_CACHE_SYMBOLS: [&str; 2] = ["__player_cache_start", "__player_cache_end"];
-const MOUNT_INDEX_SYMBOLS: [&str; 2] = ["__mount_index_start", "__mount_index_end"];
+const RESERVED_RAM_SYMBOLS: [&str; 2] = ["__reserved_ram_start", "__reserved_ram_end"];
 const CRASH_SYMBOLS: [&str; 2] = ["__crash_base", "__crash_stack_top"];
 const PSP_SYMBOLS: [&str; 2] = ["__engine_psp_floor", "__engine_psp_top"];
 pub const SCRATCH_MIN_GAP: u64 = 32;
@@ -121,7 +120,6 @@ pub fn runtime_layout(
     sp: u64,
     rx: &Span,
     high: &Span,
-    legacy_wav_bytes: Option<u64>,
 ) -> Result<Vec<Span>, String> {
     require(
         symbol(symbols, "PLAYER_PROFILE")? == 1,
@@ -155,32 +153,20 @@ pub fn runtime_layout(
         "codec arena moved outside the player layout",
     )?;
 
-    let (tail, marker) = if let Some(wav_bytes) = legacy_wav_bytes {
-        require(
-            0 < wav_bytes && wav_bytes < scratch.size(),
-            "invalid legacy WAV PCM ring size",
-        )?;
-        (
-            Span::new("WAV PCM ring", scratch.end - wav_bytes, scratch.end)?,
-            None,
-        )
-    } else {
-        let [start, end] = PLAYER_CACHE_SYMBOLS;
-        let cache = Span::new(
-            "Player listing cache",
-            symbol(symbols, start)?,
-            symbol(symbols, end)?,
-        )?;
-        require(
-            cache.start == scratch.end - layout::PLAYER_SCRATCH_TAIL_BYTES as u64
-                && cache.size() == layout::PLAYER_CACHE_BYTES as u64
-                && cache.end == scratch.end - layout::PLAYER_DIAGNOSTIC_MARKER_BYTES as u64,
-            "player cache must fill the scratch tail up to the diagnostic marker",
-        )?;
-        let marker = Span::new("CAL diagnostic marker", cache.end, scratch.end)?;
-        (cache, Some(marker))
-    };
-    let media_state = Span::new("Media and PCM state budget", scratch.start, tail.start)?;
+    let [start, end] = PLAYER_CACHE_SYMBOLS;
+    let cache = Span::new(
+        "Player listing cache",
+        symbol(symbols, start)?,
+        symbol(symbols, end)?,
+    )?;
+    require(
+        cache.start == scratch.end - layout::PLAYER_SCRATCH_TAIL_BYTES as u64
+            && cache.size() == layout::PLAYER_CACHE_BYTES as u64
+            && cache.end == scratch.end - layout::PLAYER_DIAGNOSTIC_MARKER_BYTES as u64,
+        "player cache must fill the scratch tail up to the diagnostic marker",
+    )?;
+    let marker = Span::new("CAL diagnostic marker", cache.end, scratch.end)?;
+    let media_state = Span::new("Media and PCM state budget", scratch.start, cache.start)?;
     let proc_start = symbol(symbols, "__pcm_blocks")?;
     let dma = Span::new(
         "Inactive diagnostic PCM pool",
@@ -213,7 +199,7 @@ pub fn runtime_layout(
         usb.start == frame.start && frame.contains(&usb),
         "USB overlay outside codec workspace",
     )?;
-    for span in [&scratch, &dma, &frame, &ring, &fat, &usb, &tail] {
+    for span in [&scratch, &dma, &frame, &ring, &fat, &usb, &cache] {
         require(
             span.start % 32 == 0,
             &format!("{} is not 32-byte aligned", span.name),
@@ -231,45 +217,39 @@ pub fn runtime_layout(
         codec_guard.end <= STOCK_M33_DATA,
         "codec arena crosses recorded stock data",
     )?;
-    let mount_index = if MOUNT_INDEX_SYMBOLS
-        .iter()
-        .any(|name| symbols.contains_key(*name))
-    {
-        let candidate = span_from_symbols(
-            symbols,
-            "Mount index candidate (unallocated)",
-            MOUNT_INDEX_SYMBOLS,
-        )?;
-        let crash = span_from_symbols(symbols, "Crash workspace", CRASH_SYMBOLS)?;
-        let psp = span_from_symbols(symbols, "Core A Thread PSP", PSP_SYMBOLS)?;
-        disjoint(&[&scratch, &psp, &crash, &candidate, &arena, rx])?;
-        disjoint(&[&candidate, &usb])?;
-        require(
-            (psp.start, psp.end)
-                == (
-                    layout::PROCESS_STACK_FLOOR as u64,
-                    layout::PROCESS_STACK_TOP as u64,
-                ),
-            "unexpected process stack bounds for mount index candidate",
-        )?;
-        require(
-            (crash.start, crash.end)
-                == (layout::CRASH_BASE as u64, layout::CRASH_BASE as u64 + PAGE),
-            "unexpected crash workspace bounds for mount index candidate",
-        )?;
-        require(
-            (candidate.start, candidate.end) == (0x0300_b000, 0x0301_0000)
-                && candidate.start == crash.end
-                && candidate.end == arena.start,
-            "unexpected mount index candidate bounds",
-        )?;
-        Some([crash, candidate])
-    } else {
-        None
-    };
-    let mut spans = vec![stack_guard, stack, scratch, media_state, tail];
-    spans.extend(marker);
-    spans.extend(mount_index.into_iter().flatten());
+    let reserved = span_from_symbols(symbols, "Reserved RAM", RESERVED_RAM_SYMBOLS)?;
+    let crash = span_from_symbols(symbols, "Crash workspace", CRASH_SYMBOLS)?;
+    let psp = span_from_symbols(symbols, "Core A Thread PSP", PSP_SYMBOLS)?;
+    disjoint(&[&scratch, &psp, &crash, &reserved, &arena, rx])?;
+    disjoint(&[&reserved, &usb])?;
+    require(
+        (psp.start, psp.end)
+            == (
+                layout::PROCESS_STACK_FLOOR as u64,
+                layout::PROCESS_STACK_TOP as u64,
+            ),
+        "unexpected process stack bounds for reserved RAM",
+    )?;
+    require(
+        (crash.start, crash.end) == (layout::CRASH_BASE as u64, layout::CRASH_BASE as u64 + PAGE),
+        "unexpected crash workspace bounds for reserved RAM",
+    )?;
+    require(
+        (reserved.start, reserved.end) == (0x0300_b000, 0x0301_0000)
+            && reserved.start == crash.end
+            && reserved.end == arena.start,
+        "unexpected reserved RAM bounds",
+    )?;
+    let mut spans = vec![
+        stack_guard,
+        stack,
+        scratch,
+        media_state,
+        cache,
+        marker,
+        crash,
+        reserved,
+    ];
     spans.extend([dma, arena, frame, ring, fat, usb, codec_guard]);
     Ok(spans)
 }
@@ -449,26 +429,15 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
     )?;
 
     let native = elf.has_symbol(rx_marker);
-    let legacy_wav_bytes = if PLAYER_CACHE_SYMBOLS.iter().any(|name| elf.has_symbol(name)) {
-        for name in PLAYER_CACHE_SYMBOLS {
-            symbols.insert(name.to_string(), checked_value(&elf, name)?);
-        }
-        None
-    } else if native {
-        Some(checked_value(&elf, "__native_wav_ring_size")?)
-    } else {
-        Some(LEGACY_WAV_RING_BYTES)
-    };
-    if MOUNT_INDEX_SYMBOLS.iter().any(|name| elf.has_symbol(name)) {
-        for name in MOUNT_INDEX_SYMBOLS
-            .into_iter()
-            .chain(CRASH_SYMBOLS)
-            .chain(PSP_SYMBOLS)
-        {
-            symbols.insert(name.to_string(), checked_value(&elf, name)?);
-        }
+    for name in PLAYER_CACHE_SYMBOLS
+        .into_iter()
+        .chain(RESERVED_RAM_SYMBOLS)
+        .chain(CRASH_SYMBOLS)
+        .chain(PSP_SYMBOLS)
+    {
+        symbols.insert(name.to_string(), checked_value(&elf, name)?);
     }
-    let spans = runtime_layout(&symbols, sp, &rx, &high, legacy_wav_bytes)?;
+    let spans = runtime_layout(&symbols, sp, &rx, &high)?;
     let [
         stack_guard,
         stack,
@@ -703,11 +672,7 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
             commas_i64(STOCK_M33_DATA as i64 - arena.end as i64),
             commas_i64(STOCK_M33_DATA as i64 - codec_guard.end as i64)
         ),
-        if legacy_wav_bytes.is_some() {
-            "Boot proof uses all scratch before Media, PCM state and WAV ring take ownership."
-        } else {
-            "Boot proof uses all scratch before Media, PCM state and the listing cache take ownership."
-        }.to_string(),
+        "Boot proof uses all scratch before Media, PCM state and the listing cache take ownership.".to_string(),
         "The diagnostic DMA pool is inactive in player and aliases the scratch prefix.".to_string(),
         "FLAC and MP3 share frame, compressed ring and FAT reservations one track at a time.".to_string(),
         "USB DAC and File share the frame prefix after local playback and SD close.".to_string(),

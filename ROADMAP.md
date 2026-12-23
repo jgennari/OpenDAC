@@ -4,27 +4,14 @@
 
 ## Unreleased
 
-### v0.5.4 — Faster library navigation
-
-The [v0.5.3 release](https://github.com/jgennari/OpenDAC/releases/tag/v0.5.3) caches three recent pages. Keep the [20 KiB mount index](docs/development/053-index.md) experimental until the physical checks pass.
+### Nano library qualification
 
 #### Cache performance and RAM ownership
 
 - [ ] Measure cache misses and SD reads on HW 1.0.0 for Files, Artists and Albums. Include Back after paging through a child folder.
 - [ ] Compare first and repeat visits while idle and during FLAC playback. Record time to the first usable row, missed inputs, stale results and audio underruns.
 - [ ] Verify a true battery cold start and fault recovery on hardware. [Standby, Loader resets and simulated crashes](docs/development/053-qualification.md) cover different conditions.
-- [ ] With the index populated, check card swaps, cold boot and USB File and DAC handoffs. Verify RAM guards and confirm no stale entries survive a remount.
-
-#### Metadata
-
-- [ ] Extend grouping to standalone Albums and across windows of distinct groups.
-- [ ] [Recover MP3 metadata beyond the first sector](docs/development/metadata-coverage.md), decode Unicode ID3 and use conservative folder and filename fallbacks only for missing fields.
-
-#### Wheel controls and animation
-
-- [ ] Reverse the wheel direction for volume adjustments only. Keep menu scrolling and volume acceleration unchanged.
-- [ ] Show all ten bars filled on the [hold-to-exit indicator](docs/development/051-input.md) before leaving the menu. Keep the existing hold duration.
-- [ ] Keep the [SD activity pulse](docs/development/music.md#waiting-for-storage) moving when the header changes to `READING SD` after 1.5 seconds. Maintain the same cadence until the read finishes, fails or is cancelled.
+- [ ] Check card swaps, cold boot and USB File and DAC handoffs with cached listings. Confirm no stale entries survive a remount and the reserved RAM stays untouched.
 
 #### Nano interface checks carried over from v0.5.2
 
@@ -65,7 +52,7 @@ The [v0.5.3 release](https://github.com/jgennari/OpenDAC/releases/tag/v0.5.3) ca
 
 - [ ] Retest the rocker, wheel and WebHID during page loads and playback. Verify cursor restoration, track replacement and stable gain across wake and navigation. Check [Library and Now Playing](docs/development/music.md) timing and OLED health when a replacement display is available.
 - [ ] Benchmark cold and repeat entry on large, deep and fragmented cards. Target a usable page within 1 second of mount and input feedback within 100 ms. Record first PCM, scan time and peak RAM. Confirm unrelated albums do not delay first play and find the same track by folder, artist and album. [Scan measurements](docs/history/phase5.md)
-- [ ] Group artists and albums across [catalog windows](docs/history/large-card.md#browsing-on-nano), read tags beyond the first sector and extend duplicate detection across windows. Keep Files usable when the index fills.
+- [ ] Extend duplicate track hints across [catalog windows](docs/history/large-card.md#browsing-on-nano).
 - [ ] Show partial indexing progress, discard stale results on remount and bound background reads against refill deadlines. Measure whether repeat boots warrant a cache. Add internal music storage when available.
 
 ## v0.9.0 — Electrical & power qualification (RC)
@@ -97,6 +84,13 @@ Complete the v0.9.0 release-candidate gates above before promoting the hardware 
 | Signal tools | [Muted waveform, edit and pause tests](docs/firmware/stream.md) passed on hardware. The [unloaded two-channel gain sweep](docs/verification/measure-tone.md#unloaded-full-scale-pcm-results) used a private bench image. |
 
 ## Completed releases
+
+### v0.5.4 — Library grouping and controls
+
+- [x] Group [artists and albums](docs/development/054-groups.md) across catalog windows, including standalone Albums.
+- [x] Read [late Unicode ID3 tags](docs/development/054-id3.md) and [fill missing labels](docs/development/metadata-coverage.md#v054-catalog-fallbacks). Compare host parser output with 738 source tracks.
+- [x] Reverse Now Playing volume, fill all ten hold bars and keep the [SD pulse moving](docs/development/054-controls.md).
+- [x] Use [one player memory layout](docs/development/player-recipe.md#player-memory) and retire the experimental index and RAM probes. Keep 20 KiB reserved pending hardware qualification.
 
 ### v0.5.3 — Player controls and library browsing
 

@@ -475,6 +475,3 @@ pub use player::{
     FolderPath, FolderPlace, Folders, INDEX_TEXT_BYTES, INDEX_TRACKS, IndexProgress, PAGE_ENTRIES,
     Player, Refill, Service,
 };
-
-#[cfg(feature = "mount-index")]
-pub use player::Mounted;

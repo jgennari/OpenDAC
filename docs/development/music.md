@@ -26,7 +26,7 @@ Nano’s Files view can browse beyond eight nested directories. Back from deeper
 
 ### Waiting for storage
 
-On the local v0.5.2 player, opening Player or waiting for a listing keeps the last published screen. Once a pending frame reaches the renderer, the divider stays still for 250 ms. A pulse up to 12 pixels wide then moves every 100 ms. After 1.5 seconds the heading reads READING SD. The firmware saves seven pixel rows and leaves the body in the existing framebuffer. Hold feedback takes priority. A synchronous mount can delay input and animation until the next service opportunity.
+On the player, opening Player or waiting for a listing keeps the last published screen. Once a pending frame reaches the renderer, the divider stays still for 250 ms. A pulse up to 12 pixels wide then moves every 100 ms. After 1.5 seconds the heading reads READING SD and the pulse continues at the same cadence. The firmware saves seven pixel rows and leaves the body in the existing framebuffer. Hold feedback takes priority. A synchronous mount can delay input and animation until the next service opportunity.
 
 An unreadable result during the wait shows SD ERROR with a retry or Back hint. A missing card still gets the dedicated insertion prompt. Hold the wheel to go Back. The display changes when the destination has rows or a definitive empty result. The pulse represents activity, not a percentage.
 

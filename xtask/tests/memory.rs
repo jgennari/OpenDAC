@@ -19,8 +19,8 @@ fn symbols() -> BTreeMap<String, u64> {
         ("__engine_psp_top", 0x0300_a000),
         ("__crash_base", 0x0300_a000),
         ("__crash_stack_top", 0x0300_b000),
-        ("__mount_index_start", 0x0300_b000),
-        ("__mount_index_end", 0x0301_0000),
+        ("__reserved_ram_start", 0x0300_b000),
+        ("__reserved_ram_end", 0x0301_0000),
         ("__flac_frame", 0x0301_0000),
         ("__flac_ring", 0x0301_9400),
         ("__flac_fat", 0x0302_1400),
@@ -35,7 +35,7 @@ fn symbols() -> BTreeMap<String, u64> {
 fn check_layout(symbols: &BTreeMap<String, u64>) -> Result<Vec<Span>, String> {
     let rx = Span::new("RX image", 0x0305_0000, 0x0308_0000).unwrap();
     let high = Span::new("High page", 0x0307_f000, 0x0308_0000).unwrap();
-    runtime_layout(symbols, 0x0300_4000, &rx, &high, None)
+    runtime_layout(symbols, 0x0300_4000, &rx, &high)
 }
 
 fn span<'a>(spans: &'a [Span], name: &str) -> &'a Span {
@@ -64,42 +64,42 @@ fn adjacent_regions_and_intentional_overlays() {
 }
 
 #[test]
-fn mount_index_candidate_abuts_crash_and_codec() {
+fn reserved_ram_abuts_crash_and_codec() {
     let spans = check_layout(&symbols()).unwrap();
-    let candidate = span(&spans, "Mount index candidate (unallocated)");
+    let reserved = span(&spans, "Reserved RAM");
     let crash = span(&spans, "Crash workspace");
     assert_eq!(
-        (candidate.start, candidate.end, candidate.size()),
+        (reserved.start, reserved.end, reserved.size()),
         (0x0300_b000, 0x0301_0000, 20 * KIB)
     );
-    assert_eq!(candidate.start, crash.end);
-    assert_eq!(candidate.end, span(&spans, "Codec arena").start);
-    assert_eq!(candidate.end, span(&spans, "USB DAC/File workspace").start);
+    assert_eq!(reserved.start, crash.end);
+    assert_eq!(reserved.end, span(&spans, "Codec arena").start);
+    assert_eq!(reserved.end, span(&spans, "USB DAC/File workspace").start);
 }
 
 #[test]
-fn mount_index_rejects_shifted_and_overlapping_bounds() {
+fn reserved_ram_rejects_shifted_and_overlapping_bounds() {
     for (name, value, expected) in [
         (
-            "__mount_index_start",
+            "__reserved_ram_start",
             0x0300_a000,
             "Crash workspace overlaps",
         ),
         (
-            "__mount_index_start",
+            "__reserved_ram_start",
             0x0300_c000,
-            "unexpected mount index candidate bounds",
+            "unexpected reserved RAM bounds",
         ),
         (
-            "__mount_index_end",
+            "__reserved_ram_end",
             0x0300_f000,
-            "unexpected mount index candidate bounds",
+            "unexpected reserved RAM bounds",
         ),
-        ("__mount_index_end", 0x0301_1000, "overlaps Codec arena"),
+        ("__reserved_ram_end", 0x0301_1000, "overlaps Codec arena"),
         (
-            "__mount_index_end",
+            "__reserved_ram_end",
             0x0300_b000,
-            "invalid Mount index candidate",
+            "invalid Reserved RAM range",
         ),
         ("__crash_base", 0x0300_9fe0, "Core A Thread PSP overlaps"),
         ("__crash_stack_top", 0x0300_b020, "Crash workspace overlaps"),
@@ -128,10 +128,10 @@ fn mount_index_rejects_shifted_and_overlapping_bounds() {
 }
 
 #[test]
-fn mount_index_requires_complete_symbol_bounds() {
+fn reserved_ram_requires_complete_symbol_bounds() {
     for name in [
-        "__mount_index_start",
-        "__mount_index_end",
+        "__reserved_ram_start",
+        "__reserved_ram_end",
         "__crash_base",
         "__crash_stack_top",
         "__engine_psp_floor",
@@ -277,23 +277,14 @@ fn missing_player_cache_bound_is_rejected() {
 }
 
 #[test]
-fn legacy_wav_ring_reservation_is_retained() {
-    let mut legacy = symbols();
-    legacy.remove("__player_cache_start");
-    legacy.remove("__player_cache_end");
-    legacy.remove("__mount_index_start");
-    legacy.remove("__mount_index_end");
-    legacy.remove("__crash_base");
-    legacy.remove("__crash_stack_top");
-    let rx = Span::new("RX image", 0x0305_0000, 0x0308_0000).unwrap();
-    let high = Span::new("High page", 0x0307_f000, 0x0308_0000).unwrap();
-    let spans = runtime_layout(&legacy, 0x0300_4000, &rx, &high, Some(4096)).unwrap();
-    let wav = span(&spans, "WAV PCM ring");
-    assert_eq!((wav.start, wav.end), (0x0300_7000, 0x0300_8000));
+fn missing_cache_cannot_select_a_legacy_ring() {
+    let mut missing = symbols();
+    missing.remove("__player_cache_start");
+    missing.remove("__player_cache_end");
     assert!(
-        spans
-            .iter()
-            .all(|span| !span.name.starts_with("Mount index"))
+        check_layout(&missing)
+            .unwrap_err()
+            .contains("missing linker symbol __player_cache_start")
     );
 }
 
@@ -301,7 +292,7 @@ fn legacy_wav_ring_reservation_is_retained() {
 fn high_page_must_end_at_rx_end() {
     let rx = Span::new("RX image", 0x0305_0000, 0x0308_0000).unwrap();
     let high = Span::new("High page", 0x0307_EFFC, 0x0307_FFFC).unwrap();
-    let error = runtime_layout(&symbols(), 0x0300_4000, &rx, &high, None).unwrap_err();
+    let error = runtime_layout(&symbols(), 0x0300_4000, &rx, &high).unwrap_err();
     assert!(error.contains("last RX page"), "{error}");
 }
 
@@ -344,27 +335,19 @@ fn optional_linked_elf_qualifies() {
         assert!(report.contains("Hardware pending"));
 
         let elf = opendac_xtask::elf::Elf::parse(&raw).unwrap();
-        let start = elf.symbols_named("__mount_index_start");
-        let end = elf.symbols_named("__mount_index_end");
-        let candidate = "Mount index candidate (unallocated): [0x0300b000, 0x03010000) (20,480 B)";
-        if let ([start], [end]) = (start.as_slice(), end.as_slice()) {
-            assert!(report.contains(candidate));
-            assert!(report.contains("Crash workspace: [0x0300a000, 0x0300b000) (4,096 B)"));
-
-            // Clear st_name to exercise a partially advertised range and a historical ELF.
-            let mut historical = raw.clone();
-            historical[start.entry_offset..start.entry_offset + 4].fill(0);
-            let error = qualify(&historical, &profile).unwrap_err();
+        let start = elf.symbols_named("__reserved_ram_start");
+        let end = elf.symbols_named("__reserved_ram_end");
+        let reserved = "Reserved RAM: [0x0300b000, 0x03010000) (20,480 B)";
+        assert!(report.contains(reserved));
+        assert!(report.contains("Crash workspace: [0x0300a000, 0x0300b000) (4,096 B)"));
+        let mut missing = raw.clone();
+        for bound in [&start[0], &end[0]] {
+            missing[bound.entry_offset..bound.entry_offset + 4].fill(0);
             assert!(
-                error.contains("expected one defined __mount_index_start"),
-                "{error}"
+                qualify(&missing, &profile)
+                    .unwrap_err()
+                    .contains("expected one defined __reserved_ram_start")
             );
-            historical[end.entry_offset..end.entry_offset + 4].fill(0);
-            let report = qualify(&historical, &profile).unwrap().join("\n");
-            assert!(!report.contains(candidate));
-        } else {
-            assert!(start.is_empty() && end.is_empty());
-            assert!(!report.contains(candidate));
         }
     }
 }

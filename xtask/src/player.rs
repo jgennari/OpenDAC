@@ -12,8 +12,7 @@ const BIN: &str = "player";
 const FEATURES: &str = "audio-engine-output-irq";
 const RUSTFLAGS: &str = "-Cllvm-args=-inline-threshold=10 -Cllvm-args=-unroll-threshold=12 -Cllvm-args=-enable-machine-outliner=always";
 
-const USAGE: &str =
-    "usage: player <build|check|bench-check|path> [--bench-gain|--ram-observe|--ram-pattern|--mount-index]
+const USAGE: &str = "usage: player <build|check|bench-check|path> [--bench-gain]
 ";
 
 fn default_dir(root: &Path) -> PathBuf {
@@ -88,6 +87,7 @@ impl Recipe {
             .env_remove("CARGO_ENCODED_RUSTFLAGS")
             .env("CARGO_PROFILE_RELEASE_OPT_LEVEL", "s")
             .env("CARGO_PROFILE_RELEASE_LTO", "true")
+            .env("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "1")
             .args([
                 "rustc",
                 "--offline",
@@ -280,9 +280,6 @@ pub fn cli(args: &[String]) -> i32 {
             let variant = match rest {
                 [] => None,
                 ["--bench-gain"] => Some("bench-gain"),
-                ["--ram-observe"] => Some("ram-observe"),
-                ["--ram-pattern"] => Some("ram-pattern"),
-                ["--mount-index"] => Some("mount-index"),
                 _ => {
                     eprint!("{USAGE}");
                     return 2;

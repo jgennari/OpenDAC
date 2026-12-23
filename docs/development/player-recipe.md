@@ -12,10 +12,21 @@ for MP3.
 ./scripts/player.sh path
 ```
 
-`build` links the unified 192 KiB Cortex-M3 IRQ player under `target/player/thumbv7m-none-eabi/release/player`. The Thumb recipe uses size optimization (`z`) for both Rust packages. The board library switch from level 2 freed 1,536 bytes before the proof page on the v0.5.2 baseline with rustc 1.96.0. The MP3 kernel flags and 4 KiB reserve are unchanged. The exact same binary is used by the emulator (desktop and OpenDAC.io WebAssembly) and on Echo Nano HW 1.0.0.
+`build` links the unified 192 KiB Cortex-M3 IRQ player under `target/player/thumbv7m-none-eabi/release/player`. The Thumb recipe uses size optimization (`z`) for both Rust packages. The board library switch from level 2 freed 1,536 bytes before the proof page on the v0.5.2 baseline with rustc 1.96.0. The v0.5.4 recipe uses one Rust code generation unit with LTO. Clang keeps polyphase synthesis at O3 with loop unrolling disabled. The 4 KiB minimum reserve remains in force. The exact same binary is used by the emulator (desktop and OpenDAC.io WebAssembly) and on Echo Nano HW 1.0.0.
 
 `check` audits linked memory headroom and panic paths, checks the ELF against the verifier, retains the RX image in `target/firmware/`, runs board host tests, and executes linked simulator replays. It requires `flac` for the sustained replay and refreshes the desktop simulator after success unless `OPENDAC_REFRESH_SIM=0`.
 
 `bench-check` runs the offline memory and panic checks, linked replays, and private offline Loader replay when local fixtures are present. Add `--bench-gain` to `build`, `check` or `bench-check` to compile or verify the opt-in unloaded scope gain-sweep build. See [bench deployment](../deploy.md#optional-offline-hardware-qualification) for the local replay prerequisites. These checks cover linked layout, candidate identity and modeled behavior. Physical playback and analog measurements require separate qualification.
 
 Use `./scripts/player.sh path` to print the linked ELF location. `CARGO_TARGET_DIR` overrides the recipe's output directory, relative to the repository root if given as a relative path. Standalone simulator tests default to the standard player ELF and accept an explicit image through `NANO_RX`. Pass `--elf` to `opendac-xtask package-player` to package from a custom directory.
+
+## Player memory
+
+v0.5.4 uses one paged catalog and [three cached listings](052-cache.md). [Group paging](054-groups.md) reuses track hint storage. FLAC and [MP3](054-id3.md) share one scanner slot. Remounting clears the listings. Build with `./scripts/player.sh build` after upgrading. The old RAM observation, pattern and mount index options have been removed. The private bench gain option changes audio policy only.
+
+The [linker](../../board/player.ld) marks the 20 KiB between the crash and codec workspaces as reserved. The memory checker requires both bounds and the current listing cache layout. Use the matching tagged checker for historical ELFs. The linked simulator seeds all 5,120 words and checks them through playback, panic, warm restart and USB handoffs. These tests do not establish physical RAM ownership.
+
+```sh
+cargo run --offline --locked -p opendac-xtask -- verify-memory "$(./scripts/player.sh path)"
+NANO_RX="$(./scripts/player.sh path)" cargo test --offline --locked --release -p opendac-sim --lib -- --ignored linked_crash linked_music_usb_file
+```

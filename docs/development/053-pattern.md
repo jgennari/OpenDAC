@@ -1,5 +1,7 @@
 # Private Nano RAM pattern probe for v0.5.3
 
+> Historical v0.5.3 experiment. Its commands and symbol names apply to that tag only. v0.5.4 uses [one player memory layout](player-recipe.md#player-memory).
+
 The opt-in board feature `ram-pattern` extends [RAM1 observation](053-probe.md).
 Use the private ELF with the linked simulator offline. The regular player
 and the observation-only player omit the pattern request.

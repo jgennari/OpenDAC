@@ -36,3 +36,7 @@ Run `cargo test -p opendac-board --features player --test library_player repeate
 In Artists and Albums the [fallback code](../../board/src/library/player/folders/fallback.rs) fills gaps without editing files. Use an artist folder with an optional album subfolder. The first three levels retain up to 19 UTF-8 bytes each. A leading Music, Audio, Artists, Albums, MP3 or FLAC directory and a final numbered CD, Disc or Disk folder are ignored within that limit. A flat artist folder supplies no album. Other layouts may give misleading labels, so tag compilations and nonstandard folders explicitly.
 
 Missing titles use the filename stem without a leading track number and separator. An artist prefix separated by ` - ` is dropped only when it matches the artist directory. Files retains the original names. Run `cargo test -p opendac-board --features player --lib metadata_fallback`.
+
+## v0.5.4 source-share check
+
+The mounted share now contains 637 FLAC and 101 MP3 files. On the host, feeding each board scanner the sectors requested by `next_sector()` and the file size produced 738 accepted tracks. Artist, Album Artist, Album and Title matched full ffprobe reads field by field, including absent Album Artist values. No grouping artist, album or title was unresolved, no values differed and no tracks were skipped. This checks the tag readers on the share. It does not measure SD latency or verify the contents of the Nano card.

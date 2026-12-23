@@ -2,10 +2,10 @@
 use super::*;
 
 // Retain three levels, enough for Music/Artist/Album or Artist/Album/Disc N.
-pub(super) struct Path([[u8; 20]; if PAGED { 3 } else { 0 }]);
+pub(super) struct Path([[u8; 20]; 3]);
 
 impl Path {
-    pub const EMPTY: Self = Self([[0; 20]; if PAGED { 3 } else { 0 }]);
+    pub const EMPTY: Self = Self([[0; 20]; 3]);
 
     pub fn enter(&mut self, depth: usize, name: &str) {
         if let Some(slot) = self.0.get_mut(depth - 1) {

@@ -1437,10 +1437,3 @@ mod compact;
 pub use compact::{CatalogView, Compact};
 mod folders;
 pub use folders::{CatalogScan, Folders};
-
-#[cfg(feature = "mount-index")]
-mod checkpoints;
-#[cfg(feature = "mount-index")]
-mod mount;
-#[cfg(feature = "mount-index")]
-pub use folders::Mounted;
