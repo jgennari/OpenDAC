@@ -283,3 +283,37 @@ fn live_pause_uses_a_clocked_block_without_retiring_source_frames() {
     assert!(f.complete(16, 0));
     assert!(f.producer.snapshot().eof_drained);
 }
+
+#[test]
+fn low_reserve_publishes_complete_blocks_before_the_next_irq() {
+    for blocks in 1..BLOCKS {
+        let mut f = Fixture::start();
+        f.bank();
+        f.bank();
+        f.producer.permit_silence(false);
+        assert!(f.complete(16, 0));
+        assert!(f.complete(16, 0));
+        assert_eq!(f.producer.refill_with_reserve(&PCM[..100], false, 0), 0);
+        for i in 0..blocks {
+            let remaining = (blocks - i) * BLOCK_FRAMES - 1;
+            assert_eq!(
+                f.producer.refill_with_reserve(&PCM, false, remaining),
+                BLOCK_FRAMES
+            );
+        }
+        // The decoder is still waiting for input at this boundary. No
+        // silence descriptor, repeated bank or artificial EOF is allowed.
+        let s = f.producer.shared();
+        let bank = s.banks[0].get();
+        assert_eq!(unsafe { (*bank).descriptors[blocks - 1].next }, 0);
+        assert!(f.complete(16, 0));
+        assert_eq!(f.producer.snapshot().retired, 2880);
+        f.bank();
+        assert!(f.complete(16, 0));
+        let snapshot = f.producer.snapshot();
+        assert_eq!(snapshot.retired, (2880 + blocks * BLOCK_FRAMES) as u32);
+        assert_eq!(snapshot.fault, 0);
+        assert!(!snapshot.eof_drained);
+        f.halt_clocked_tail();
+    }
+}

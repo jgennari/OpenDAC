@@ -48,3 +48,20 @@ foreground stalls and 279,974 CAL steps during the stalls. Its maximum
 IRQ-to-rearm interval was 712 cycles and its minimum conservative FIFO margin
 was 3,882 cycles. Every observed request was accepted at its first service
 boundary.
+
+## High-rate playback with low PCM reserve
+
+A v0.5.5 physical Nano report stopped at frame 14,208,480 of 21,443,840 (148.005 s at 96 kHz). NTV1 fault 24 with detail 10 means the IRQ needed a new bank but none was published. The underflow counter includes this condition. The 10,918 µs maximum input transaction is a track-wide maximum. It cannot identify the input latency at the failure or distinguish a slow decoder from an SD delay.
+
+Normally the foreground publishes three 480-frame blocks per bank. If less than one more full block remains buffered, v0.5.6 publishes the complete blocks already available. At 96 kHz this lets the IRQ play 5 or 10 ms of queued audio that would otherwise be private to the producer. A short final block still requires EOF. If no complete block is ready at rollover, playback still faults and mutes.
+
+The register model checks both shortened banks, resumed production and exact retirement. It also checks that true starvation still faults. For full-track simulation set `NANO_TRACK` to a local stereo 24-bit 96 kHz FLAC and install the `flac` command. The optional test checks NTV1 at EOF and compares each digital output slot with the decoded file.
+
+```sh
+cargo test --offline --locked -p opendac-board --features audio-engine-output-irq --lib rolling
+./scripts/player.sh build
+NANO_RX="$(./scripts/player.sh path)" cargo test --offline --locked --release \
+  -p opendac-sim --test local_hires -- --ignored --nocapture
+```
+
+Virtual SD timing cannot establish whether this fixes the original board. Repeat the same track on a qualified bench unit and retain the complete terminal NTV1 report. No physical or analog result is claimed for this change.
