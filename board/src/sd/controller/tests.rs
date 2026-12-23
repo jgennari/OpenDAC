@@ -35,6 +35,13 @@ struct Fake {
     bootstrap_samples: Cell<u32>,
     bootstrap_busy_through: u32,
     remove_during_bootstrap: bool,
+    written: Vec<u32>,
+    write_fault: u32,
+    write_stall: bool,
+    remove_on_write: Option<usize>,
+    protected: bool,
+    bad_write_status: bool,
+    early_write_done: bool,
 }
 
 impl Registers for Fake {
@@ -97,6 +104,15 @@ impl Registers for Fake {
             CLKDIV if !self.lose_divider => self.divider = value,
             GPIO_EOI => self.detect_edge = false,
             RINTSTS => self.raw &= !value,
+            FIFO => {
+                self.written.push(value);
+                if self.remove_on_write == Some(self.written.len()) {
+                    self.detect_edge = true;
+                }
+                if self.written.len() == 128 && !self.write_stall {
+                    self.raw |= TRANSFER_OVER | self.write_fault;
+                }
+            }
             CMD if self.stuck => self.accepted = value,
             CMD if value != UPDATE_CLOCK => {
                 self.raw |= COMMAND_DONE;
@@ -119,11 +135,32 @@ impl Registers for Fake {
                     }
                     2 => [1, 2, 3, 4],
                     3 => [0xabcd_0000, 0, 0, 0],
-                    9 => [0, 0x2345_0000, 0x5b59_0001, 0x400e_0000],
-                    7 | 13 => [0x900, 0, 0, 0],
+                    9 => [
+                        if self.protected { 0x1000 } else { 0 },
+                        0x2345_0000,
+                        0x5b59_0001,
+                        0x400e_0000,
+                    ],
+                    7 | 13 => [
+                        if self.bad_write_status && value & 63 == 13 && !self.written.is_empty() {
+                            0x700
+                        } else {
+                            0x900
+                        },
+                        0,
+                        0,
+                        0,
+                    ],
                     17 => {
                         self.words = 0;
                         if self.refill_delay_us == 0 {
+                            self.raw |= TRANSFER_OVER;
+                        }
+                        [0x900, 0, 0, 0]
+                    }
+                    24 => {
+                        self.written.clear();
+                        if self.early_write_done {
                             self.raw |= TRANSFER_OVER;
                         }
                         [0x900, 0, 0, 0]
@@ -154,6 +191,75 @@ fn ready(length: u32, fault: u32) -> OwnedCard<Controller<Fake>> {
     OwnedCard::init_owned(ctl, NATIVE_LIMITS)
         .map_err(|(err, _)| err)
         .unwrap()
+}
+
+#[test]
+fn writes_sector_and_checks_status() {
+    let mut card = ready(128, 0);
+    let data = core::array::from_fn(|i| i as u8);
+    card.write_sector(123, &data).unwrap();
+    let ctl = card.into_host();
+    assert!(ctl.regs.writes.windows(4).any(|w| w
+        == [
+            (BLKSIZ, 512),
+            (BYTCNT, 512),
+            (CMDARG, 123),
+            (CMD, Command::Write(123).word()),
+        ]));
+    assert_eq!(ctl.regs.written.len(), 128);
+    for (chunk, word) in data.chunks_exact(4).zip(&ctl.regs.written) {
+        assert_eq!(chunk, word.to_le_bytes());
+    }
+    assert!(
+        ctl.regs
+            .writes
+            .iter()
+            .any(|&(reg, value)| reg == CMD && value == Command::Status(0xabcd).word())
+    );
+}
+
+#[test]
+fn write_fault_and_timeout_invalidate_card() {
+    let mut card = ready(128, 0);
+    card.host.regs.write_fault = 1 << 7;
+    assert_eq!(
+        card.write_sector(1, &[0; 512]),
+        Err(Error::Controller(1 << 7))
+    );
+    assert_eq!(card.write_sector(1, &[0; 512]), Err(Error::Invalidated));
+
+    let mut card = ready(128, 0);
+    card.host.regs.write_stall = true;
+    assert_eq!(
+        card.write_sector(1, &[0; 512]),
+        Err(Error::Timeout(Phase::Data))
+    );
+}
+
+#[test]
+fn write_rejects_protection_removal_and_bad_completion() {
+    let mut host = ready(128, 0).into_host();
+    host.regs.protected = true;
+    let mut card = OwnedCard::init_owned(host, NATIVE_LIMITS)
+        .map_err(|(error, _)| error)
+        .unwrap();
+    assert_eq!(card.write_sector(1, &[0; 512]), Err(Error::WriteProtected));
+    assert!(card.host.regs.written.is_empty());
+
+    let mut card = ready(128, 0);
+    card.host.regs.remove_on_write = Some(1);
+    assert_eq!(card.write_sector(1, &[0; 512]), Err(Error::Removed));
+
+    let mut card = ready(128, 0);
+    card.host.regs.early_write_done = true;
+    assert_eq!(card.write_sector(1, &[0; 512]), Err(Error::BadLength));
+
+    let mut card = ready(128, 0);
+    card.host.regs.bad_write_status = true;
+    assert_eq!(
+        card.write_sector(1, &[0; 512]),
+        Err(Error::CardStatus(0x700))
+    );
 }
 
 #[test]

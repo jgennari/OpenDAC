@@ -49,8 +49,10 @@ const RAW_CLEAR: u32 = 0xffff;
 const COMMAND_DONE: u32 = 1 << 2;
 const TRANSFER_OVER: u32 = 1 << 3;
 const RX_REQUEST: u32 = 1 << 5;
+const TX_REQUEST: u32 = 1 << 4;
 const FAULTS: u32 = 0xbfc2;
 const FIFO_EMPTY: u32 = 1 << 2;
+const FIFO_FULL: u32 = 1 << 3;
 const DATA_BUSY: u32 = 1 << 9;
 const DATA_FSM_BUSY: u32 = 1 << 10;
 const CLOCK_UPDATE_US: u32 = 5_000;
@@ -99,6 +101,7 @@ enum Request {
     Idle,
     Response(Command),
     Read(u16),
+    Write(u16),
 }
 
 /// Exclusive SDMMC0 session. Call prepare before initializing a Card and
@@ -476,8 +479,10 @@ impl<R: Registers> Host for Controller<R> {
         self.raw()?;
         // Clear just completion and FIFO-service events. A racing fault
         // stays visible to poll_response, including hardware lock errors.
-        self.regs
-            .write32(RINTSTS, COMMAND_DONE | TRANSFER_OVER | RX_REQUEST);
+        self.regs.write32(
+            RINTSTS,
+            COMMAND_DONE | TRANSFER_OVER | RX_REQUEST | TX_REQUEST,
+        );
         if let Some(bytes) = command.read_bytes() {
             self.regs.write32(BLKSIZ, u32::from(bytes));
             self.regs.write32(BYTCNT, u32::from(bytes));
@@ -522,10 +527,10 @@ impl<R: Registers> Host for Controller<R> {
                 self.power_up_at = None;
             }
         }
-        self.request = if command.read_bytes().is_some() {
-            Request::Read(0)
-        } else {
-            Request::Idle
+        self.request = match command {
+            Command::Read(_) => Request::Read(0),
+            Command::Write(_) => Request::Write(0),
+            _ => Request::Idle,
         };
         Ok(Poll::Ready(response))
     }
@@ -540,6 +545,40 @@ impl<R: Registers> Host for Controller<R> {
                 Data::Word(word)
             }
         }))
+    }
+
+    fn poll_write(&mut self, data: &[u8; 512]) -> Result<Poll<()>, Error> {
+        let Request::Write(mut words) = self.request else {
+            return Err(Error::Invalidated);
+        };
+        let raw = self.raw()?;
+        if self.regs.now_us().wrapping_sub(self.command_at) >= DATA_US {
+            return Err(Error::Timeout(Phase::Data));
+        }
+        if words < 128 {
+            if raw & TRANSFER_OVER != 0 {
+                return Err(Error::BadLength);
+            }
+            // One word per observed vacancy avoids assuming a FIFO depth.
+            let status = self.regs.read32(STATUS);
+            if status & FIFO_FULL == 0 {
+                let offset = usize::from(words) * 4;
+                let word = u32::from_le_bytes(data[offset..offset + 4].try_into().unwrap());
+                self.regs.write32(FIFO, word);
+                words += 1;
+                self.request = Request::Write(words);
+            }
+            self.raw()?;
+            return Ok(Poll::Pending);
+        }
+        if raw & TRANSFER_OVER == 0 || self.regs.read32(STATUS) & (DATA_BUSY | DATA_FSM_BUSY) != 0 {
+            return Ok(Poll::Pending);
+        }
+        self.raw()?;
+        self.regs.write32(RINTSTS, TRANSFER_OVER | TX_REQUEST);
+        self.raw()?;
+        self.request = Request::Idle;
+        Ok(Poll::Ready(()))
     }
 
     #[cfg(feature = "player")]

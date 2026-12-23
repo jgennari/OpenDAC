@@ -26,6 +26,7 @@ pub enum Command {
     Select(u16),
     Status(u16),
     Read(u32),
+    Write(u32),
 }
 
 impl Command {
@@ -49,6 +50,7 @@ impl Command {
                 Self::Select(_) => CRC | 7,
                 Self::Status(_) => CRC | 13,
                 Self::Read(_) => CRC | (1 << 9) | 17,
+                Self::Write(_) => CRC | (1 << 9) | (1 << 10) | 24,
             }
     }
 
@@ -57,7 +59,7 @@ impl Command {
             Self::InterfaceCondition => IF_COND,
             Self::OperatingCondition => HIGH_CAPACITY | VOLTAGE,
             Self::SendCsd(rca) | Self::Select(rca) | Self::Status(rca) => (rca as u32) << 16,
-            Self::Read(lba) => lba,
+            Self::Read(lba) | Self::Write(lba) => lba,
             _ => 0,
         }
     }
@@ -65,7 +67,7 @@ impl Command {
     /// BLKSIZ and BYTCNT for requests with a data phase.
     pub const fn read_bytes(self) -> Option<u16> {
         match self {
-            Self::Read(_) => Some(512),
+            Self::Read(_) | Self::Write(_) => Some(512),
             _ => None,
         }
     }
@@ -106,6 +108,7 @@ pub enum Error {
     UnsupportedCard,
     InvalidCsd,
     OutOfRange,
+    WriteProtected,
     BadLength,
 }
 
@@ -122,6 +125,10 @@ pub trait Host {
     fn poll_response(&mut self) -> Result<Poll<Response>, Error>;
     /// Drain even the tail below the receive watermark before reporting Complete.
     fn poll_data(&mut self) -> Result<Poll<Data>, Error>;
+    /// Supply remaining words, then wait for data transfer completion.
+    fn poll_write(&mut self, _data: &[u8; 512]) -> Result<Poll<()>, Error> {
+        Err(Error::Invalidated)
+    }
     /// Drain available words into the unpublished sector. Ready(0) marks
     /// completion and a positive count is the number of bytes copied.
     /// Once data is available, a host may drain refills in a bounded slice.
@@ -159,6 +166,9 @@ impl<H: Host + ?Sized> Host for &mut H {
     fn poll_data(&mut self) -> Result<Poll<Data>, Error> {
         (**self).poll_data()
     }
+    fn poll_write(&mut self, data: &[u8; 512]) -> Result<Poll<()>, Error> {
+        (**self).poll_write(data)
+    }
     fn poll_data_into(&mut self, out: &mut [u8]) -> Result<Poll<usize>, Error> {
         (**self).poll_data_into(out)
     }
@@ -185,6 +195,8 @@ pub struct OwnedCard<H> {
     host: H,
     sectors: u64,
     polls: u32,
+    rca: u16,
+    write_protected: bool,
 }
 
 pub type Card<'a, H> = OwnedCard<&'a mut H>;
@@ -204,6 +216,8 @@ impl<H: Host> OwnedCard<H> {
             host,
             sectors: 0,
             polls: limits.polls,
+            rca: 0,
+            write_protected: false,
         };
         match card.identify(limits.attempts) {
             Ok(sectors) => {
@@ -318,6 +332,8 @@ impl<H: Host> OwnedCard<H> {
             return Err(Error::BadResponse(Command::SendCsd(rca)));
         };
         let sectors = capacity(csd)?;
+        self.write_protected = csd[0] & 0x3000 != 0;
+        self.rca = rca;
         self.r1(Command::Select(rca))?;
         // The idle wait before CMD13 covers CMD7's R1b busy period.
         let status = self.r1(Command::Status(rca))?;
@@ -369,6 +385,34 @@ impl<H: Host> OwnedCard<H> {
         }
         *out = sector;
         Ok(())
+    }
+
+    /// Synchronous, checked single-sector physical write. A failed transfer
+    /// invalidates this handle because the card's contents may be uncertain.
+    pub fn write_sector(&mut self, lba: u64, data: &[u8; 512]) -> Result<(), Error> {
+        if self.sectors == 0 {
+            return Err(Error::Invalidated);
+        }
+        if lba >= self.sectors {
+            return Err(Error::OutOfRange);
+        }
+        if self.write_protected {
+            return Err(Error::WriteProtected);
+        }
+        let lba = u32::try_from(lba).map_err(|_| Error::OutOfRange)?;
+        let result = (|| {
+            self.r1(Command::Write(lba))?;
+            self.wait(Phase::Data, |host| host.poll_write(data))?;
+            let status = self.r1(Command::Status(self.rca))?;
+            if (status >> 9) & 0xf != 4 || status & (1 << 8) == 0 {
+                return Err(Error::CardStatus(status));
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            self.invalidate();
+        }
+        result
     }
 }
 
