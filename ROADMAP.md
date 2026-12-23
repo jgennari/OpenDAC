@@ -20,6 +20,16 @@
 - [ ] Check fast wheel turns during codec startup. The simulator covered a single detent after a track switch.
 - [ ] Assess volume feel, list refresh and meter visibility. Measure playback continuity and power draw with meters active.
 
+## v0.5.7 — Memory management
+
+Recover room for new features in the 192 KiB player and identify which RAM regions we can safely reuse. The [v0.5.5 memory map](docs/firmware/memory-map.md) recorded 5,772 bytes free before the startup page.
+
+- [ ] Extend the [build metrics](docs/verification/metrics.md) with code, constants and approximate per-feature sizes. Compare each build with the previous release and flag the largest changes.
+- [ ] Reduce the largest code and table costs. Report bytes saved against the sprint baseline and verify playback, browsing and USB in the linked simulator.
+- [ ] Map scratch, cache, decoder and USB buffer lifetimes across boot, playback, mode changes and recovery. Test that each owner releases shared space before the next uses it.
+- [ ] Assess whether Core B can copy less than 188 KiB. Measure RAM savings separately from image savings and check worker startup, decoding and fault handling.
+- [ ] Investigate the 185 KiB SYSRAM0 gap and the [reserved 20 KiB](docs/development/cache-20k-handoff.md) separately. Keep both out of the usable budget until HW 1.0.0 checks establish ownership across cold boot, Loader return and recovery.
+
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
 
 ### Next hardware check
