@@ -48,9 +48,9 @@ except for the changes shown. Sizes are bytes.
 | Published v0.5.6 CI baseline | 163,286 | 23,892 | 4,292 |
 | Local sprint start `c0756ae` | 162,218 | 23,892 | 5,360 |
 | Derive MP3 short windows `6d4c83c` | 162,206 | 23,424 | 5,840 |
-| Also merge common instruction tails of length two | 162,138 | 23,424 | 5,908 |
+| Rejected experiment with two-instruction tail merging | 162,138 | 23,424 | 5,908 |
 
-The sprint recovered **548 bytes** locally, 80 from instructions and
+The sprint recovered **480 bytes** locally, 12 from instructions and
 468 from constants. The initial 1,068-byte difference from CI predates
 this work. Compiler and host differences affect the comparison. The
 192 KiB slot, 4 KiB startup proof, 4 KiB minimum free-space check and
@@ -60,9 +60,12 @@ The [MP3 decoder](../../board/vendor/pvmp3/README.md) previously stored
 117 reciprocals of widths already encoded in the band boundaries. The
 [new tests](../../board/tests/mp3_decode.rs) compare the bounded window
 selection with the old arithmetic and check decoded PCM and FIFO words.
-The [player recipe](../../xtask/src/player.rs) lowers LLVM's tail merge
-minimum to two instructions. An experiment rerunning machine outlining
-failed linked boot and was discarded.
+The [player recipe](../../xtask/src/player.rs) keeps the existing compiler
+settings. An extra machine outlining pass failed linked boot. Lowering
+the tail merge minimum to two instructions saved 68 more bytes but the
+[album replay](../../sim/tests/nano_endurance.rs) reported AUDIO ERROR
+on its second pass with the codec power-down completion signal suppressed.
+The baseline and MP3-only builds passed both album passes.
 
 ## Integrated linked simulator results
 
