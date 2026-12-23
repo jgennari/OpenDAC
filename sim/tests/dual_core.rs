@@ -919,7 +919,7 @@ fn linked_irq_full_volume_restart_matches_ffmpeg() {
         assert_eq!(report[4], 0, "restart guest NTV1 {report:?}");
         restart_running |= report[0] == 2;
         if !full_gain_requested && report[0] == 2 && has_gain(&nano, 124) {
-            send(&mut nano, &mut seq, Event::Rotate(100));
+            send(&mut nano, &mut seq, Event::Rotate(-100));
             full_gain_requested = true;
         }
         if restart_running && report[0] == 4 {
