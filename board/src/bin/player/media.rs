@@ -140,6 +140,8 @@ pub struct Slot {
     native_fault: u8,
 
     native_remount: bool,
+    internal: bool,
+    switching_source: bool,
 }
 impl Slot {
     /// USB control reads the last published state without advancing the filesystem.
@@ -225,12 +227,23 @@ impl Slot {
 
             let (transport, volume) = (ui.transport(), ui.music_volume());
             m.player.note_input_time(now, event);
-            match m.player.input_serviced(ui, event, &mut || {
+            let outcome = m.player.input_serviced(ui, event, &mut || {
                 if m.native.busy() {
                     m.native
                         .service(false, transport == Some(Transport::Paused), volume);
                 }
-            }) {
+            });
+            if self.internal != ui.music_internal() {
+                self.internal = ui.music_internal();
+                self.switching_source = true;
+                m.track = None;
+                if m.native.busy() {
+                    m.native.service(true, false, ui.music_volume());
+                }
+                self.schedule_mount(ui, now);
+                return true;
+            }
+            match outcome {
                 Service::Remount => self.schedule_mount(ui, now),
                 Service::Flush => {
                     if matches!(m.player.request, Some(MusicCommand::Start(_))) {
@@ -454,7 +467,8 @@ impl Slot {
 
     #[inline(never)]
     fn mount(&mut self, ui: &mut Ui) -> Result<(), sd::Error> {
-        let resume = core::mem::take(&mut self.native_remount);
+        let switching = core::mem::take(&mut self.switching_source);
+        let resume = core::mem::take(&mut self.native_remount) && !switching;
 
         if (!resume && !self.close(ui, Directory::Missing))
             || !self.session.acquire(SessionMode::SdRemount)
@@ -463,57 +477,61 @@ impl Slot {
         }
         self.metrics = [1, 0, 0, 0];
         let m = Self::ensure_media(&mut self.media);
-        // HW 1.0.0 hands off GPIO0.11 as a GPIO input, high when empty.
-        if !inserted() {
-            return Err(sd::Error::Removed);
-        }
-        let mut host = Controller::new(Bus::new());
-        host.require_checked_retirement();
-
-        let prepared = if resume {
-            host.prepare_same_card()
+        if self.internal {
+            let device = internal::Internal::open().ok_or(sd::Error::Removed)?;
+            *m.native_card.borrow_mut() = Some(storage::Source::Internal(device));
+            self.metrics[0] = 3;
+            self.metrics[1] = opendac_board::emmc::USER_END - opendac_board::emmc::USER_START;
         } else {
-            host.prepare()
-        };
-
-        prepared.inspect_err(|_| {
-            self.metrics[3] = host.registers().command;
-            if host.retirement_failed() {
-                self.session.release(false);
+            // HW 1.0.0 hands off GPIO0.11 as a GPIO input, high when empty.
+            if !inserted() {
+                return Err(sd::Error::Removed);
             }
-        })?;
-        self.metrics[0] = 2;
-        let card = OwnedCard::init_owned(host, sd::NATIVE_LIMITS).map_err(|(e, mut host)| {
-            self.metrics[3] = host.registers().command;
-            if host.power_off_checked().is_err() {
-                self.session.release(false);
-            }
-            e
-        })?;
-        self.metrics[0] = 3;
-        self.metrics[1] = card.sectors() as u32;
+            let mut host = Controller::new(Bus::new());
+            host.require_checked_retirement();
 
-        {
-            install_card(m.native_card, card);
-            Volume::mount_into(
-                Disk {
-                    card: m.native_card,
+            let prepared = if resume {
+                host.prepare_same_card()
+            } else {
+                host.prepare()
+            };
 
-                    browsing: core::cell::Cell::new(false),
-                },
-                &mut m.volume,
-            )
-            .map_err(|(e, disk)| {
-                if shutdown_card(disk.card).is_err() {
+            prepared.inspect_err(|_| {
+                self.metrics[3] = host.registers().command;
+                if host.retirement_failed() {
                     self.session.release(false);
                 }
-                match e {
-                    fat::Error::Device(sd::StreamingError::Sd(e)) => e,
-                    _ => sd::Error::UnsupportedCard,
-                }
             })?;
-        }
+            self.metrics[0] = 2;
+            let card =
+                OwnedCard::init_owned(host, sd::NATIVE_LIMITS).map_err(|(e, mut host)| {
+                    self.metrics[3] = host.registers().command;
+                    if host.power_off_checked().is_err() {
+                        self.session.release(false);
+                    }
+                    e
+                })?;
+            self.metrics[0] = 3;
+            self.metrics[1] = card.sectors() as u32;
 
+            install_card(m.native_card, card);
+        }
+        Volume::mount_into(
+            Disk {
+                card: m.native_card,
+                browsing: core::cell::Cell::new(false),
+            },
+            &mut m.volume,
+        )
+        .map_err(|(e, disk)| {
+            if shutdown_card(disk.card).is_err() {
+                self.session.release(false);
+            }
+            match e {
+                fat::Error::Device(sd::StreamingError::Sd(e)) => e,
+                _ => sd::Error::UnsupportedCard,
+            }
+        })?;
         self.session.mounted();
         self.metrics[0] = 4;
 
@@ -535,6 +553,10 @@ impl Slot {
             return false;
         }
         if self.due.is_some_and(|t| now >= t) {
+            if self.native_busy() {
+                self.due = Some(now + 20_000);
+                return false;
+            }
             self.due = None;
             if ui.music_open()
                 && let Err(e) = self.mount(ui)
@@ -572,7 +594,7 @@ impl Slot {
             let status = if matches!(
                 e,
                 fat::Error::Device(sd::StreamingError::Sd(sd::Error::Removed))
-            ) || !playback::same_insertion()
+            ) || !self.internal && !playback::same_insertion()
             {
                 Directory::Missing
             } else {
@@ -654,6 +676,9 @@ impl Slot {
 #[path = "mp3.rs"]
 mod mp3;
 
+#[path = "media/internal.rs"]
+pub(crate) mod internal;
+
 #[path = "media/storage.rs"]
 mod storage;
 pub(crate) use storage::Bus;
@@ -665,5 +690,3 @@ mod playback;
 use playback::FlacArena;
 #[cfg(feature = "bench-gain")]
 use playback::native_stop;
-#[path = "media/internal.rs"]
-pub(crate) mod internal;

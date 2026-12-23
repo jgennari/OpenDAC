@@ -1221,7 +1221,15 @@ fn library_labels<'a>(
     song: &'a str,
 ) -> (&'static [u8], &'static [u8], Icon, &'a str) {
     use super::LibraryView;
-    let source: &[u8] = if ui.nano { b"SD CARD" } else { b"LOCAL FOLDER" };
+    let source: &[u8] = if ui.nano {
+        if ui.music_internal() {
+            b"INTERNAL STORAGE"
+        } else {
+            b"SD CARD"
+        }
+    } else {
+        b"LOCAL FOLDER"
+    };
     let (subtitle, icon): (&[u8], Icon) = match view {
         LibraryView::Folders => (source, Icon::Folder),
         LibraryView::AllTracks => (b"ALL TRACKS", Icon::Note),
@@ -1276,9 +1284,33 @@ fn standalone_music(
     } else {
         music.directory
     };
-    let source: &[u8] = if ui.nano { b"SD CARD" } else { b"LOCAL FOLDER" };
-    if browser.root && matches!(directory, Directory::Loaded { .. }) {
+    let source: &[u8] = if ui.nano {
+        if ui.music_internal() {
+            b"INTERNAL STORAGE"
+        } else {
+            b"SD CARD"
+        }
+    } else {
+        b"LOCAL FOLDER"
+    };
+    if browser.root && (matches!(directory, Directory::Loaded { .. }) || browser.source) {
         if browser.source {
+            if ui.nano && browser.internal_enabled {
+                heading(frame, b"FILES", b"", None, None, None);
+                for (index, label) in [b"SD CARD".as_slice(), b"INTERNAL STORAGE"]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let y = 9 + index * 12;
+                    let selected = browser.source_index == (index == 1);
+                    frame.fill(0, y, 128, 11, selected);
+                    frame.text(4, y + 2, label, 1, !selected);
+                    if selected {
+                        frame.text(119, y + 2, b">", 1, false);
+                    }
+                }
+                return;
+            }
             heading(frame, b"FOLDERS", b"", None, None, None);
             symbol(frame, 3, 12, Icon::Folder, 2);
             if measure(source, true) * 2 <= 94 {
@@ -1333,7 +1365,16 @@ fn standalone_music(
     } else {
         let (message, hint, icon): (&[u8], &[u8], Icon) = match directory {
             Directory::Missing if !ui.nano => (b"NO LIBRARY", b"CHOOSE MUSIC FOLDER", Icon::Folder),
+            Directory::Missing if browser.internal => {
+                (b"UNAVAILABLE", b"CLICK FOR SOURCES", Icon::Folder)
+            }
+            Directory::Missing if browser.internal_enabled => {
+                (b"NO CARD", b"CLICK FOR SOURCES", Icon::Sd)
+            }
             Directory::Missing => (b"NO CARD", b"INSERT THEN CLICK", Icon::Sd),
+            Directory::Reading if browser.internal => {
+                (b"READING FILES", b"PLEASE WAIT", Icon::Folder)
+            }
             Directory::Reading => (b"READING CARD", b"PLEASE WAIT", Icon::Sd),
             Directory::Unreadable if ui.transport().is_none() => {
                 (b"CANNOT READ", b"CLICK TO RETRY", Icon::Sd)

@@ -235,7 +235,7 @@ fn native_browse(
             .card
             .borrow()
             .as_ref()
-            .and_then(sd::StreamingCard::pending_lba)
+            .and_then(storage::Source::pending_lba)
             .is_some()
     };
     if !disk.device().browsing.get() && (!eligible || pending()) {
@@ -451,7 +451,8 @@ impl Slot {
     #[inline(never)]
     pub fn native_service(&mut self, ui: &mut Ui, stop: bool) -> bool {
         let m = self.media.as_mut().unwrap();
-        let removed = m.volume.is_some() && !same_insertion();
+        let removed =
+            m.volume.as_ref().is_some_and(|v| !v.device().internal()) && !same_insertion();
         if removed {
             self.native_fault = 0xf1;
         }
@@ -526,7 +527,7 @@ impl Slot {
                     .card
                     .borrow()
                     .as_ref()
-                    .and_then(sd::StreamingCard::pending_lba)
+                    .and_then(storage::Source::pending_lba)
                     .is_some()
             })
     }

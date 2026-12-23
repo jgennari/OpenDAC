@@ -100,55 +100,95 @@ pub(super) fn ticks() -> u32 {
 
 pub(super) type Volume = OwnedFat32<Disk>;
 
-pub(super) type NativeCard = RefCell<Option<sd::StreamingCard<Controller<Bus>>>>;
+// The two sessions are mutually exclusive. Share the original streaming
+// card reservation, including its 512-byte staging buffer.
+pub(super) type NativeCard = RefCell<Option<Source>>;
+
+pub(super) enum Source {
+    Sd(sd::StreamingCard<Controller<Bus>>),
+    Internal(super::internal::Internal),
+}
+
+impl Source {
+    pub(super) fn pending_lba(&self) -> Option<u64> {
+        match self {
+            Self::Sd(card) => card.pending_lba(),
+            Self::Internal(_) => None,
+        }
+    }
+
+    pub(super) fn retire_read(&mut self) -> Result<(), sd::StreamingError> {
+        match self {
+            Self::Sd(card) => card.retire_read(),
+            Self::Internal(_) => Ok(()),
+        }
+    }
+
+    pub(super) fn start_native_streaming(&mut self) -> Result<(), sd::Error> {
+        match self {
+            Self::Sd(card) => card.start_native_streaming(),
+            Self::Internal(device) => device.check_media(),
+        }
+    }
+}
 
 pub(super) struct Disk {
     pub(super) card: &'static NativeCard,
-
     pub(super) browsing: core::cell::Cell<bool>,
+}
+
+impl Disk {
+    pub(super) fn internal(&self) -> bool {
+        matches!(self.card.borrow().as_ref(), Some(Source::Internal(_)))
+    }
 }
 
 impl BlockDevice for Disk {
     type Error = sd::StreamingError;
-
     fn sectors(&self) -> u64 {
-        self.card.borrow().as_ref().map_or(0, BlockDevice::sectors)
-    }
-
-    fn check_media(&mut self) -> Result<(), Self::Error> {
-        self.card
-            .borrow_mut()
-            .as_mut()
-            .ok_or(sd::StreamingError::Sd(sd::Error::Invalidated))?
-            .check_media()
-    }
-
-    fn read_sector(&mut self, lba: u64, dst: &mut [u8; 512]) -> Result<(), Self::Error> {
-        let mut slot = self.card.borrow_mut();
-        let card = slot
-            .as_mut()
-            .ok_or(sd::StreamingError::Sd(sd::Error::Invalidated))?;
-
-        if self.browsing.get() && card.pending_lba().is_some_and(|pending| pending != lba) {
-            card.retire_read()?;
-            // Let the scheduler reconsider source priority before another CMD17.
-            return Err(sd::StreamingError::Pending);
+        match self.card.borrow().as_ref() {
+            Some(Source::Sd(card)) => card.sectors(),
+            Some(Source::Internal(device)) => device.sectors(),
+            None => 0,
         }
-        card.read_sector(lba, dst)
+    }
+    fn check_media(&mut self) -> Result<(), Self::Error> {
+        match self.card.borrow_mut().as_mut() {
+            Some(Source::Sd(card)) => card.check_media(),
+            Some(Source::Internal(device)) => device.check_media().map_err(sd::StreamingError::Sd),
+            None => Err(sd::StreamingError::Sd(sd::Error::Invalidated)),
+        }
+    }
+    fn read_sector(&mut self, lba: u64, dst: &mut [u8; 512]) -> Result<(), Self::Error> {
+        match self.card.borrow_mut().as_mut() {
+            Some(Source::Internal(device)) => {
+                device.read_sector(lba, dst).map_err(sd::StreamingError::Sd)
+            }
+            Some(Source::Sd(card)) => {
+                if self.browsing.get() && card.pending_lba().is_some_and(|pending| pending != lba) {
+                    card.retire_read()?;
+                    return Err(sd::StreamingError::Pending);
+                }
+                card.read_sector(lba, dst)
+            }
+            None => Err(sd::StreamingError::Sd(sd::Error::Invalidated)),
+        }
     }
 }
 
 #[inline(never)]
 pub(super) fn install_card(slot: &NativeCard, card: OwnedCard<Controller<Bus>>) {
-    *slot.borrow_mut() = Some(sd::StreamingCard::new(card));
+    *slot.borrow_mut() = Some(Source::Sd(sd::StreamingCard::new(card)));
 }
 
 #[inline(never)]
 pub(super) fn shutdown_card(slot: &NativeCard) -> Result<(), sd::Error> {
-    slot.take()
-        .ok_or(sd::Error::Invalidated)?
-        .shutdown()
-        .power_off_checked()
+    match slot.take().ok_or(sd::Error::Invalidated)? {
+        Source::Sd(card) => card.shutdown().power_off_checked(),
+        Source::Internal(mut device) => {
+            device.release().then_some(()).ok_or(sd::Error::Invalidated)
+        }
+    }
 }
 
 pub(super) type DiskError = sd::StreamingError;

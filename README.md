@@ -12,7 +12,7 @@ OpenDAC is Rust firmware for the **FiiO SNOWSKY Echo Nano**. The Nano uses a [Ro
 
 ## Player screens
 
-Browse folders under **Player → Files** or find music by artist and album. Play WAV, FLAC and MP3 files. The white highlight follows the wheel while the play icon marks the track you hear.
+Browse folders under **Player → Files** or find music by artist and album. On Nano hardware, click **Files** to choose **SD Card** or **Internal Storage**, then click the chosen source to browse it. Internal Storage can be selected with no SD card inserted. Switching sources stops the current stream and remounts the chosen volume. The simulator models only the SD card and opens it directly. Play WAV, FLAC and MP3 files. The white highlight follows the wheel while the play icon marks the track you hear.
 
 | ![Player highlighted on Home](docs/simulator/screens/v053/home.png) | ![Albums selected in the library](docs/simulator/screens/v053/albums.png) | ![Midnight Train selected in Late Trains](docs/simulator/screens/v053/tracks.png) |
 |:---:|:---:|:---:|
@@ -92,7 +92,7 @@ Install the [cross-compiler and Rust target](docs/firmware/hardware-player-build
 ./scripts/player.sh path
 ```
 
-Run `./scripts/player.sh check` for firmware verification and `./scripts/check.sh` for the host suite. See [internal storage evidence and limits](docs/development/internal-storage.md#controller-and-boundaries). Test its host bounds with `cargo test -p opendac-board emmc --lib`. Use `./scripts/build-dist.sh --verify` to build and test the full bundle. The same [player and memory layout](docs/development/player-recipe.md#player-memory) serve desktop and web. See the [Nano memory map](docs/firmware/memory-map.md) for storage, RAM and approximate feature sizes.
+Run `cargo test -p opendac --lib nano_internal_source` for the storage selector. Run `./scripts/player.sh check` for firmware verification and `./scripts/check.sh` for the host suite. See [internal storage evidence and limits](docs/development/internal-storage.md#controller-and-boundaries). Test its host bounds with `cargo test -p opendac-board emmc --lib`. Use `./scripts/build-dist.sh --verify` to build and test the full bundle. The same [player and memory layout](docs/development/player-recipe.md#player-memory) serve desktop and web. See the [Nano memory map](docs/firmware/memory-map.md) for storage, RAM and approximate feature sizes.
 
 After `./scripts/player.sh build`, run `./scripts/player-metrics.sh "$(./scripts/player.sh path)"` to compare code, constants and estimated feature sizes with the previous release and replay playback in the simulator. Distribution builds save [the comparison](docs/verification/metrics.md) in `target/dist/firmware/player-size.json`. The [v0.5.7 memory investigation](docs/development/057-memory.md) covers the linked tests and RAM that still needs hardware qualification.
 

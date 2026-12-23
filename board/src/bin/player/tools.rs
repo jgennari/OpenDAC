@@ -18,6 +18,10 @@ impl Default for Tools {
     fn default() -> Self {
         let mut ui = Ui::nano();
         ui.enable_music();
+        #[cfg(target_os = "none")]
+        if opendac_board::emmc::Emmc::present(&mut super::media::Bus::new()) {
+            ui.enable_internal_storage();
+        }
         Self {
             ui,
             #[cfg(target_os = "none")]

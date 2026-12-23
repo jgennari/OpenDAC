@@ -2672,3 +2672,28 @@ fn usb_dac_errors_gate_click_clear_telemetry_and_allow_hold() {
         assert!(ui.usb.dac_error.is_none());
     }
 }
+
+#[test]
+fn nano_internal_source_is_opt_in_and_switches_from_missing_sd() {
+    let mut ui = Ui::nano();
+    ui.enable_music();
+    ui.input(Select);
+    ui.input(Select);
+    assert_eq!(ui.take_library(), Some(LibraryCommand::Retry));
+
+    let mut ui = Ui::nano();
+    ui.enable_internal_storage();
+    ui.input(Select);
+    ui.input(Select);
+    assert_eq!(ui.take_library(), None);
+    ui.input(Next);
+    ui.input(Select);
+    assert!(ui.music_internal());
+    assert_eq!(ui.take_library(), Some(LibraryCommand::Retry));
+    ui.set_card_status(STANDALONE_LIST);
+    ui.input(Select);
+    ui.input(Previous);
+    ui.input(Select);
+    assert!(!ui.music_internal());
+    assert_eq!(ui.take_library(), Some(LibraryCommand::Retry));
+}

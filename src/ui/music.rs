@@ -300,6 +300,9 @@ struct Queue {
 pub(super) struct Browser {
     pub root: bool,
     pub source: bool,
+    pub internal_enabled: bool,
+    pub internal: bool,
+    pub source_index: bool,
     pub root_index: usize,
     pub card: Directory,
     reopen: bool,
@@ -323,6 +326,9 @@ impl Default for Browser {
         Self {
             root: true,
             source: false,
+            internal_enabled: false,
+            internal: false,
+            source_index: false,
             root_index: 0,
             card: Directory::Missing,
             reopen: false,
@@ -363,6 +369,20 @@ impl Ui {
         ui.enable_music();
         ui.page = Page::Tool(Tool::Music);
         ui
+    }
+
+    /// Show SD Card and Internal Storage under Nano Files.
+    pub fn enable_internal_storage(&mut self) {
+        if self.nano {
+            self.enable_music();
+            if let Some(browser) = self.music.standalone.as_mut() {
+                browser.internal_enabled = true;
+            }
+        }
+    }
+
+    pub fn music_internal(&self) -> bool {
+        self.music.standalone.as_ref().is_some_and(|b| b.internal)
     }
 
     pub fn take_library(&mut self) -> Option<LibraryCommand> {
@@ -839,6 +859,30 @@ impl Browser {
     fn root_input(&mut self, event: Event, nano: bool) -> bool {
         let has_card = matches!(self.card, Directory::Loaded { .. });
         let len = LibraryView::card_count(nano);
+        if self.source && nano && self.internal_enabled {
+            match event {
+                Event::Back => self.source = false,
+                Event::Rotate(n) if n != 0 => self.source_index = n > 0,
+                Event::Previous => self.source_index = false,
+                Event::Next => self.source_index = true,
+                Event::Select | Event::Play => {
+                    self.source = false;
+                    if self.internal != self.source_index {
+                        self.internal = self.source_index;
+                        self.card = Directory::Reading;
+                        self.reopen = true;
+                        self.pending = Some(LibraryCommand::Retry);
+                    } else if self.card.can_retry() {
+                        self.reopen = true;
+                        self.pending = Some(LibraryCommand::Retry);
+                    } else {
+                        self.pending = Some(LibraryCommand::Open(LibraryView::Folders));
+                    }
+                }
+                _ => (),
+            }
+            return false;
+        }
         match event {
             Event::Back if !has_card => {
                 self.reopen = false;
@@ -849,10 +893,13 @@ impl Browser {
             }
             Event::Back if self.source => self.source = false,
             Event::Back => return true,
-            _ if self.card == Directory::Reading => (),
-            Event::Select if !self.source && self.root_index == 0 && !nano => {
+            Event::Select
+                if !self.source && self.root_index == 0 && (!nano || self.internal_enabled) =>
+            {
+                self.source_index = self.internal;
                 self.source = true;
             }
+            _ if self.card == Directory::Reading => (),
             Event::Select | Event::Play
                 if self.card.can_retry() && (event == Event::Select || !nano) =>
             {
@@ -888,7 +935,7 @@ impl Browser {
             Event::Back if music.nested => music.pending = Some(MusicCommand::Up),
             Event::Back => {
                 self.root = true;
-                self.source = !sole_sd && self.root_index == 0;
+                self.source = (!sole_sd || self.internal_enabled) && self.root_index == 0;
             }
             Event::Select if len == 0 => {
                 if self.queue.is_none() && music.directory.can_retry() {
