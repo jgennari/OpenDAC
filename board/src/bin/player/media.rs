@@ -478,7 +478,7 @@ impl Slot {
         self.metrics = [1, 0, 0, 0];
         let m = Self::ensure_media(&mut self.media);
         if self.internal {
-            let device = internal::Internal::open().ok_or(sd::Error::Removed)?;
+            let device = internal::Internal::probe(&mut self.metrics).ok_or(sd::Error::Removed)?;
             *m.native_card.borrow_mut() = Some(storage::Source::Internal(device));
             self.metrics[0] = 3;
             self.metrics[1] = opendac_board::emmc::USER_END - opendac_board::emmc::USER_START;
@@ -562,6 +562,7 @@ impl Slot {
                 && let Err(e) = self.mount(ui)
             {
                 self.metrics[2] = match e {
+                    _ if self.metrics[0] >= 0x100 => self.metrics[2],
                     sd::Error::Removed => 1,
                     sd::Error::Timeout(p) => 2 + p as u32,
                     sd::Error::Controller(raw) => 0x10000 | raw,

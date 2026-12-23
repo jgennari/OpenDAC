@@ -19,6 +19,12 @@ impl Internal {
             healthy: true,
         })
     }
+    pub(crate) fn probe(metrics: &mut [u32; 4]) -> Option<Self> {
+        Some(Self {
+            device: Emmc::probe(Bus::new(), metrics)?,
+            healthy: true,
+        })
+    }
     pub(crate) fn release(&mut self) -> bool {
         self.healthy = false;
         self.device.release()
@@ -30,7 +36,7 @@ impl Internal {
         if lba >= self.sectors() {
             return Err(sd::Error::OutOfRange);
         }
-        Ok(USER_START + lba as u32)
+        Ok(self.device.start() + lba as u32)
     }
     pub(crate) fn write(&mut self, lba: u64, data: &[u8; 512]) -> bool {
         let Ok(physical) = self.physical(lba) else {
