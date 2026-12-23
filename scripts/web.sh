@@ -14,7 +14,9 @@ else
     fi
 fi
 
-CARGO_TARGET_DIR="$PWD/target" cargo build --locked --release -p opendac-sim --target wasm32-unknown-unknown
+# Use whole-program optimization to reduce the browser WASM size.
+CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
+    CARGO_TARGET_DIR="$PWD/target" cargo build --locked --release -p opendac-sim --target wasm32-unknown-unknown
 out=target/web
 mkdir -p "$out"
 stage=$(mktemp -d "$out/.opendac-web.XXXXXX")
