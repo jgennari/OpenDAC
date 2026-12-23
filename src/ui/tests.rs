@@ -883,6 +883,56 @@ fn hold_preview_replaces_only_header_and_turn_clears_it() {
 }
 
 #[test]
+fn nano_folder_click_restores_listing_after_repeated_hold_previews() {
+    let rows = ["Folder", "One.wav", "Two.wav", "Three.wav"];
+    for native_preview in [true, false] {
+        let mut ui = standalone_folder();
+        ui.input(Previous);
+        assert_eq!(ui.music_index(), 0);
+        let mut frame = Framebuffer::default();
+        ui.render_music_rows_serviced(&mut frame, rows, || {});
+        let listing = frame.clone();
+        let mut feedback = ReadFeedback::default();
+
+        ui.input(WheelPress);
+        for step in [1, 3, 6, 10] {
+            ui.input(WheelPreview(step));
+            if native_preview {
+                feedback.remember_preview(&frame);
+                ui.render_hold_preview(&mut frame);
+            } else {
+                assert!(!feedback.retain(&ui, &mut frame, false));
+                ui.render_music_rows_serviced(&mut frame, rows, || {});
+            }
+            assert_frame_rows(&listing, &frame, 7..32);
+            assert_ne!(frame, listing);
+        }
+
+        ui.input(WheelClick);
+        ui.input(WheelRelease);
+        assert_eq!(ui.take_music(), Some(MusicCommand::Enter(0)));
+        assert!(feedback.retain(&ui, &mut frame, true));
+        assert_eq!(frame, listing, "preview path: native={native_preview}");
+        assert!(!feedback.tick(249));
+        assert!(feedback.tick(1));
+        assert!(feedback.retain(&ui, &mut frame, true));
+        assert_ne!(frame, listing);
+        assert_frame_rows(&listing, &frame, 7..32);
+
+        assert!(feedback.tick(1_250));
+        assert!(feedback.retain(&ui, &mut frame, true));
+        let timed_out = frame.clone();
+        assert_frame_rows(&listing, &timed_out, 7..32);
+        assert_ne!(timed_out, listing);
+        assert!(!feedback.tick(49));
+        assert!(feedback.tick(1));
+        assert!(feedback.retain(&ui, &mut frame, true));
+        assert_ne!(frame, timed_out);
+        assert_frame_rows(&listing, &frame, 7..32);
+    }
+}
+
+#[test]
 fn waking_wheel_consumes_click_hold_and_pressed_turn() {
     for action in [WheelClick, WheelHold, Rotate(1)] {
         let mut ui = standalone_folder();

@@ -109,6 +109,7 @@ Keep production builds independent of [stock fixtures](docs/history/stock-option
 
 | Area | Evidence and scope |
 | --- | --- |
+| Library heading | [Host tests](docs/development/music.md#waiting-for-storage) verify both preview paths restore the heading on click during a pending read. Physical OLED check pending. |
 | Unified player v0.5.0 | [Desktop and staged web playback](docs/simulator/virtual-nano-dual-core.md#local-timing-checks) use the same 192 KiB IRQ player image as the Nano. The emulator models WFI sleep, loop/delay fusion, and bit-banged GPIO0 OLED I²C with zero audio underruns. |
 | Library | [Read-only FAT32 paging and early play](docs/firmware/board-library.md#browser-and-playback-limits), [single-row navigation](docs/history/top-button-navigation.md), [bounded WAV tags](src/metadata/tests.rs) and [artist, album and track ordering](board/src/library/player/compact.rs) work within [catalog limits](docs/history/large-card.md). |
 | Playback | [Core B decodes FLAC and MP3, Core A feeds WAV](docs/history/engine-verification.md). Linked tests cover [PCM and EOF](sim/tests/dual_core.rs), [album advance, Stop and card recovery](sim/tests/nano_endurance.rs). |

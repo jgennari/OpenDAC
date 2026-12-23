@@ -91,6 +91,7 @@ impl DeviceMenu {
                 }
             } else if preview != 0 {
                 if preview != shown_preview {
+                    self.menu.tools.slot.reading.remember_preview(&self.frame);
                     self.menu.tools.ui.render_hold_preview(&mut self.frame);
                     self.revision = self.revision.wrapping_add(1);
                     panel = self

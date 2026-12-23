@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Clicking an artist or album restores the list heading while the SD card loads the next screen. The BACK bars disappear on release.
+
 ## v0.5.6
 
 ### USB DAC errors

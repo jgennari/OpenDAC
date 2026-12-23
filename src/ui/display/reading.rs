@@ -7,6 +7,7 @@ const READING_MS: u32 = 1500;
 
 pub struct ReadFeedback {
     original: [u8; HEADER],
+    header_saved: bool,
     elapsed: Option<u32>,
     line: (usize, usize),
 }
@@ -15,6 +16,7 @@ impl Default for ReadFeedback {
     fn default() -> Self {
         Self {
             original: [0; HEADER],
+            header_saved: false,
             elapsed: None,
             line: (0, 0),
         }
@@ -38,6 +40,15 @@ impl ReadFeedback {
         phase(old) != phase(next) || (old < READING_MS && next >= READING_MS)
     }
 
+    /// Save the unobscured header once, even if multiple hold steps are drawn.
+    /// An active read already owns the saved header.
+    pub fn remember_preview(&mut self, frame: &Framebuffer) {
+        if !self.header_saved {
+            self.original.copy_from_slice(&frame.bytes[..HEADER]);
+            self.header_saved = true;
+        }
+    }
+
     /// Return true when the destination must wait for a later render.
     pub fn retain(&mut self, ui: &Ui, frame: &mut Framebuffer, pending: bool) -> bool {
         let mounting = ui.music_open()
@@ -57,14 +68,19 @@ impl ReadFeedback {
                     .as_ref()
                     .is_some_and(|b| b.card == Directory::Unreadable));
         if !(pending || mounting || failed) || ui.asleep() {
+            if ui.hold_preview_step() != 0 {
+                self.remember_preview(frame);
+            } else {
+                self.header_saved = false;
+            }
             self.elapsed = None;
             return false;
         }
+        self.remember_preview(frame);
+        frame.bytes[..HEADER].copy_from_slice(&self.original);
         if self.elapsed.is_none() {
-            self.original.copy_from_slice(&frame.bytes[..HEADER]);
             self.line = divider(frame);
         }
-        frame.bytes[..HEADER].copy_from_slice(&self.original);
         let elapsed = *self.elapsed.get_or_insert(0);
         if failed {
             frame.bytes[..HEADER].fill(0);
