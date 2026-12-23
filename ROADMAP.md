@@ -24,7 +24,7 @@
 #### Hardware checks before release
 
 - [ ] Flash the revised build. Check Home and Library tearing, Too Sweet tags, Gracie Abrams grouping and scan latency. Check open, cancel and Back on a large card, pause, standby and wake.
-- [ ] Check fast detents during codec startup. The simulator missed a turn after the title changed and before playback was confirmed.
+- [ ] Check fast detents during codec startup. Sampling pins before audio service passed the simulator’s single-detent check after a track switch. Confirm on hardware.
 - [ ] Confirm the [single-step selection change](docs/panel-bus.md) by watching the physical OLED.
 - [ ] Before shipping, compare volume feel, list refresh and channel visibility on a Nano. Check detent capture, playback continuity and power cost with meters active.
 

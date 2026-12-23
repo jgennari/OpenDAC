@@ -68,9 +68,6 @@ impl DeviceMenu {
             let now = self.menu.now_us;
             let controls_due = now >= next_controls;
             if controls_due {
-                // Separate SD polling from marquee layout and control work
-                // so foreground DMA can rearm between the two.
-                self.native_audio();
                 next_controls = now + 1000;
                 self.poll_native_controls(now, &mut phase, &mut last_tick);
                 self.request_wheel_standby();
@@ -160,11 +157,14 @@ impl DeviceMenu {
     }
 
     fn poll_native_controls(&mut self, now: u64, phase: &mut u8, last_tick: &mut u64) {
+        // Capture the pins at the scheduled poll before SD or codec work
+        // can delay sampling. Service audio before advancing the marquee.
+        let pins = Menu::pins();
+        self.native_audio();
         let elapsed = ((now - *last_tick) / 1000) as u32;
         *last_tick += u64::from(elapsed) * 1000;
         self.menu.dirty |= self.menu.tools.advance_ms(elapsed);
 
-        let pins = Menu::pins();
         self.menu.poll_keys(pins, false);
 
         if pins & 2 == 0 {
