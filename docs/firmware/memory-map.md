@@ -1,8 +1,8 @@
 # Echo Nano memory map
 
-OpenDAC v0.5.5 on Echo Nano HW 1.0.0 has **5,772 bytes (5.6 KiB) left for code and constants** in its current 192 KiB image. The chip has **1 MiB of SRAM** in five banks. A larger music cache and a new menu draw on different parts of that budget.
+The **v0.5.7 GitHub build has 4,628 bytes free** before the fixed startup page. The player must keep 4,096 bytes free, leaving **532 bytes for growth**. The local Apple Silicon build has 1,744 bytes above the same reserve. Use the tighter build when planning features.
 
-This snapshot uses the verified, clean player build at `ffade60`. The sizes below describe linked sections and reserved address ranges. They don't measure peak usage on a running device. One KiB is 1,024 bytes.
+Both measurements use [commit e85994a](https://github.com/jgennari/OpenDAC/commit/e85994aca97eb50f23eba250152a01bd8692ca75) for Echo Nano HW 1.0.0. The clean local distribution passed verification. The [GitHub build](https://github.com/jgennari/OpenDAC/actions/runs/51371389391) uses Linux. The chip has 1 MiB of SRAM across five banks. One KiB is 1,024 bytes. Linked sizes and reservations describe the layout. Actual stack use varies by workload.
 
 ## From power-on to playback
 
@@ -35,62 +35,52 @@ Bank sizes follow [RKNanoD TRM, Table 12-1](https://rockchip.fr/Rockchip%20RKNan
 | `0x03008000` | 8 | Application stack for calls, local variables and player state |
 | `0x0300a000` | 4 | Crash record and emergency stack |
 | `0x0300b000` | 20 | Explicitly reserved, [physical ownership unresolved](../development/player-recipe.md#player-memory) |
-| `0x03010000` | 37 | Codec frame workspace |
-| `0x03019400` | 32 | Compressed audio read-ahead |
+| `0x03010000` | 37 | First part of the native playback arena |
+| `0x03019400` | 32 | Remaining native playback arena, including source input |
 | `0x03021400` | 2 | FAT filesystem buffers |
 | `0x03021c00` | 185 | Outside the allocations above, availability unconfirmed |
 
-Count shared space once. Startup tests use all 16 KiB of scratch. Later, scratch includes 2 KiB of PCM buffers, 4,064 bytes of listing cache and a 32-byte diagnostic marker. [USB file mode](../verification/session.md) reuses 2 KiB of the codec workspace after playback stops. Core B's separate 37 KiB workspace holds either FLAC or MP3 decoder state.
+Count shared space once. After the boot test clears scratch, card and media state occupy its base. The last 4 KiB accommodates listing data and a 32-byte diagnostic marker. The IRQ player puts DMA buffers in the combined 69 KiB playback arena. USB File and USB DAC reuse its first 2 KiB after retirement. Core B shares its own 37 KiB decoder workspace between FLAC and MP3. See the [buffer lifetimes and handoff tests](../development/057-lifetimes.md).
+
+The local pause, Back and restart replay used 112 of 4,096 bytes on the interrupt stack and 4,504 of 8,192 bytes on the application stack. The [20 KiB reservation and 185 KiB gap](../development/057-memory.md#sysram0-ownership) retained their test patterns at simulator checkpoints. Neither is available for allocation until ownership is established on hardware. The [Core B experiment](../development/057-coreb.md) shortened the copy by 5,360 bytes on the sprint baseline but failed the layout verifier. The shipping copy remains 188 KiB.
 
 ## What fits in the player image
 
-| Linked contents | Bytes |
-| --- | ---: |
-| Interrupt vectors | 1,024 |
-| Instructions (`.text`) | 161,430 |
-| Constants and lookup tables (`.rodata`) | 24,268 |
-| ARM exception index and alignment | 18 |
-| Gap before the fixed startup page | **5,772** |
-| Startup proof (`.high_page`) | 4,096 |
-| **Total** | **196,608** |
+| Linked contents in bytes | GitHub Linux | Local Apple Silicon |
+| --- | ---: | ---: |
+| Interrupt vectors | 1,024 | 1,024 |
+| Instructions (`.text`) | 163,418 | 162,206 |
+| Constants and lookup tables (`.rodata`) | 23,424 | 23,424 |
+| ARM exception index and alignment | 18 | 18 |
+| Gap before the fixed startup page | **4,628** | **5,840** |
+| Startup proof (`.high_page`) | 4,096 | 4,096 |
+| **Total** | **196,608** | **196,608** |
 
-The binary stays the same size as code grows. Track the gap before the proof page to see how much room remains. Expanding the image would require reviewing both the [loader margin](firmware-size.md) and Core B's copy.
+The GitHub build gained 336 bytes over published v0.5.6. Constants shrank by 468 bytes and instructions grew by 132. The [local sprint comparison](../development/057-memory.md#image-savings) gained 480 bytes against `c0756ae`. Expanding the fixed image would require reviewing the [loader margin](firmware-size.md) and Core B copy.
 
 ### Approximate feature costs
 
-These are instruction bytes grouped by symbol name, rounded to KiB. Inlining and shared functions affect attribution. Removing a feature may save a different amount. The table excludes read-only data such as MP3 lookup tables.
+The [size report](../verification/metrics.md) assigns linked bytes by symbol. Inlining, shared functions and anonymous data affect attribution. Both builds have identical constant totals per group. Removing a feature may save a different amount.
 
-| Feature | Symbol groups | KiB |
-| --- | --- | ---: |
-| MP3 | `opendac_board::mp3`, `pvmp3*` | 21.2 |
-| UI and rendering | `opendac::ui` | 20.5 |
-| Library and browsing | `opendac_board::library` | 17.9 |
-| Playback and output | `player::native`, `player::native_output` | 17.7 |
-| Device and mode control | `player::device` | 13.9 |
-| Media coordination | `player::media` | 8.4 |
-| DAC control | `player::dac_control` | 8.3 |
-| Filesystem and card | `opendac_board::fat`, `opendac_board::sd` | 7.0 |
-| USB | `player::usb` | 6.2 |
-| FLAC | `opendac_board::flac` | 6.1 |
-| Tools | `player::tools` | 4.4 |
-| Remaining instructions | Other drivers, runtime and ungrouped code | 26.2 |
+| Feature | GitHub code (B) | Local code (B) | Constants (B) |
+| --- | ---: | ---: | ---: |
+| Other or unattributed | 27,494 | 27,156 | 13,052 |
+| Playback and codec output | 35,796 | 35,796 | 0 |
+| MP3 | 23,162 | 22,288 | 9,858 |
+| Display and UI | 21,638 | 21,638 | 0 |
+| Library and queue | 19,978 | 19,978 | 0 |
+| USB | 11,998 | 11,998 | 0 |
+| SD and FAT | 9,438 | 9,438 | 0 |
+| Signal tools | 5,822 | 5,822 | 514 |
+| FLAC | 6,200 | 6,200 | 0 |
+| Core B worker | 1,892 | 1,892 | 0 |
 
 ### Refresh the snapshot
 
-Use a [verified distribution build](../build-map.md#local-build-output). Check the commit, dirty flag, verification status and ELF checksum in `target/dist/manifest.json`. With Rust's `llvm-tools-preview` component installed, run from the repository root.
+Run `./scripts/build-dist.sh --verify` from the repository root. Match the clean commit, verification status and checksums in the [distribution manifest](../build-map.md#local-build-output) to `target/dist/firmware/player-size.json`. For GitHub, download the matching workflow's `player-elf` artifact and run the same analyzer on the extracted ELF.
 
 ```sh
-elf=target/dist/firmware/opendac-player.elf
-bin="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin"
-"$bin/llvm-size" -A "$elf"
-"$bin/llvm-nm" -CS --size-sort --radix=d "$elf" |
-  awk '$3 ~ /^[Tt]$/ { split($4,a,"::"); k = ($4 ~ /^pvmp3/ ? "pvmp3" : a[1] "::" a[2]); bytes[k] += $2 }
-       END { for (k in bytes) print bytes[k], k }' | sort -rn | head -30
+cargo run --offline --locked --quiet -p opendac-xtask -- player-size /path/to/player --report ci-size.json
 ```
 
-Subtract the end address of the last section below `.high_page` from its start address to get the gap. For this build, that gives `50851840 - (50846052 + 16) = 5772` bytes.
-
-For v0.5.7, use the [linked comparison](../verification/metrics.md) and
-[measured changes](../development/057-memory.md). The [IRQ ownership
-map](../development/057-lifetimes.md) distinguishes linker reservations
-from live DMA and cache storage.
+Subtract the minimum reserve from the reported low RX free bytes to budget new code. Check the packed RX hash against the released player before using a CI report as the next release baseline.
