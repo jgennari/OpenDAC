@@ -101,6 +101,9 @@ impl Handoff {
         if self.gates[0] & (1 << 3) != 0
             || self.gates[1] & 0x1ff != 0
             || self.gates[2] & 0x1600 != 0
+            // The RX224 mirror uses an additional 32 KiB block. Require
+            // the entire gate field and the interface to be clear.
+            || self.gates[2] & 0x01ff != 0
             || self.gates[4] & 0x1ff != 0
             || self.gates[5] & 0x1dff != 0
             || self.gates[7] & 0x180 != 0

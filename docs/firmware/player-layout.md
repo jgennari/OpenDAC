@@ -6,8 +6,8 @@ derives the startup proof address from the final RX page. The offline verifier
 checks the actual load segment, symbols, sections and proof bytes. The browser
 gets the RX capacity from its generated WASM bindings.
 
-- The unified player uses a 192 KiB (196,608 B) standalone RX window at `[0x03050000, 0x03080000)` with 64 KiB reserved at the
-  top of SYSRAM1. The final 4 KiB proof page is at `0x0307f000`. Both the emulator and Echo Nano HW 1.0.0 run this exact binary.
+- The unified player uses a 224 KiB (229,376 B) standalone RX window at `[0x03050000, 0x03088000)` with 32 KiB reserved at the
+  top of SYSRAM1. The final 4 KiB proof page is at `0x03087000`. Both the emulator and Echo Nano HW 1.0.0 run this exact binary.
   The flashable `.candidate` slot image and replay receipt remain private. See [bench deployment](../deploy.md).
 
 Build the player with `./scripts/player.sh build`. For offline verification, run
@@ -15,8 +15,7 @@ Build the player with `./scripts/player.sh build`. For offline verification, run
 `nano verify SLOT ELF`. New candidates written by `nano pack` use the
 permanent `OpenDAC player` slot label.
 
-The profile accepts older EchoLab labels and earlier profile
-labels when verifying historical artifacts. Recovery inputs still use the stock slot
+The player requires its canonical slot label and exact size. Use the corresponding historical checkout for older player artifacts. Recovery inputs still use the stock slot
 format described in [recovery](../recovery.md).
 
 The Thumb player passed linked memory qualification and slot round trips.

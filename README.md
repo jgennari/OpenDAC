@@ -82,6 +82,9 @@ cargo run --locked -p opendac-sim -- --firmware player.bin --sd "$HOME/Music"
 
 ### Firmware
 
+The sole firmware profile is the 224 KiB RX player. It mirrors 220 KiB at
+`0x01028000` for Core B and leaves a 32 KiB margin for the Loader. Use matching firmware and emulator builds. For historical player slots, use the corresponding release tools. See the [build map](docs/build-map.md).
+
 Install the [cross-compiler and Rust target](docs/firmware/hardware-player-build.md), then build the player and print its path.
 
 ```sh

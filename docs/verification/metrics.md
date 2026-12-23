@@ -15,7 +15,7 @@ Build the player, then measure the linked image. The optional second argument sa
 
 ## Linked size comparison
 
-`player-size` measures the exact byte lengths of the file-backed `.text` and `.rodata` output sections, including padding inside those sections. Low RX free comes from the linked memory gate. Vectors, exception index records, inter-section alignment and the startup proof also occupy the image. The fixed-size RX segment includes padding through the proof page, so the download size stays at 196,608 bytes even when low RX use changes.
+`player-size` measures the exact byte lengths of the file-backed `.text` and `.rodata` output sections, including padding inside those sections. Low RX free comes from the linked memory gate. Vectors, exception index records, inter-section alignment and the startup proof also occupy the image. The fixed-size RX segment includes padding through the proof page, so the download size stays at 229,376 bytes even when low RX use changes.
 
 Feature estimates group sized ELF symbols by module and recognizable function or table names. The estimate includes compiler-generated code and constants where the symbol name identifies a feature. Bytes with conflicting symbol owners, unmatched symbols, anonymous literals or padding fall under Other or unattributed. Identical aliases count once. Link-time optimization can inline work into a different module, so the estimates describe linked symbol ownership and cannot predict the bytes freed by removing a feature. The feature rows add up to the two section totals.
 
@@ -35,7 +35,7 @@ When advancing the comparison to the next published release, update the baseline
 
 ## What the gates measure
 
-- **Low RX.** The verifier subtracts the highest end address of an allocated low-RX section from the start of `.high_page`. This counts only contiguous trailing space available before the proof page. The minimum is 4,096 bytes for the 192 KiB player, preserving a full page for growth.
+- **Low RX.** The verifier subtracts the highest end address of an allocated low-RX section from the start of `.high_page`. This counts only contiguous trailing space available before the proof page. The minimum is 4,096 bytes for the 224 KiB player, preserving a full page for growth.
 - **MSP and PSP.** The simulator samples both Core A SP banks after every executed instruction and exception entry, starting from Reset. It records the maximum downward displacement from each stack top, including reserved but unwritten frames and the IRQ frame on PSP. An out-of-range pointer fails the replay. The PSP reset value is ignored until startup initializes it. Both banks must show nonzero use and retain at least 256 bytes within their 4,096-byte MSP and 8,192-byte PSP reservations. The replay also checks the existing stack-floor canaries after playback.
 - **Coverage.** The workload boots the linked player, navigates a modeled SD card, plays 96 kHz FLAC with IRQ DMA, pauses, resumes through EOF, stops another play with Back, reads the framebuffer over USB Control and restarts to EOF in the same boot. It validates the digital PCM and playback behavior along the way. The peaks apply to that simulator workload. USB DAC and File mode, other formats, fault paths and Core B's stack are outside this measurement. It provides no worst-case stack bound, physical timing or measured analog output.
 

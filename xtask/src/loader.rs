@@ -29,6 +29,7 @@ const VTOR: u32 = 0xe000_ed08;
 struct Memory {
     ram: Vec<u8>,
     system: [u8; 4096],
+    lowest_guard_access: u32,
 }
 
 impl Memory {
@@ -61,12 +62,19 @@ impl Bus for Memory {
     }
 
     fn read(&mut self, address: u32, size: u32) -> Result<u32, String> {
+        // Loader reads the initial SP and reset vector during handoff.
+        if (nano::BASE + 8..STACK).contains(&address) {
+            self.lowest_guard_access = self.lowest_guard_access.min(address);
+        }
         let mut word = [0; 4];
         word[..size as usize].copy_from_slice(self.region(address, size as usize)?);
         Ok(u32::from_le_bytes(word))
     }
 
     fn write(&mut self, address: u32, size: u32, value: u32) -> Result<(), String> {
+        if (nano::BASE..STACK).contains(&address) {
+            self.lowest_guard_access = self.lowest_guard_access.min(address);
+        }
         self.region(address, size as usize)?
             .copy_from_slice(&value.to_le_bytes()[..size as usize]);
         Ok(())
@@ -94,6 +102,7 @@ fn execute(raw: &[u8], slot: &[u8]) -> Result<Execution, String> {
     let mut memory = Memory {
         ram: vec![0; (STACK - RAM_BASE) as usize],
         system: [0; 4096],
+        lowest_guard_access: STACK,
     };
     memory
         .region(LOADER_BASE, LOADER_SIZE)?
@@ -175,6 +184,14 @@ fn handoff(
         nano::require(
             run.sectors == 3 + rx.len().div_ceil(SECTOR),
             "extra sector reads",
+        )?;
+        println!(
+            "Lowest Loader CPU data access beyond startup vectors: {:#010x}",
+            run.memory.lowest_guard_access
+        );
+        nano::require(
+            run.memory.lowest_guard_access >= opendac::nano_layout::RX_END,
+            "Loader CPU overlaps player image",
         )?;
     }
     let lengths: Vec<_> = run.reads.iter().map(|&(_, size, _)| size).collect();

@@ -1,10 +1,10 @@
 # OpenDAC build map
 
-OpenDAC builds one unified 192 KiB Cortex-M3 IRQ `player` binary with the shared `audio-engine-output-irq` engine. It reserves its final 4 KiB of executable and read-only (RX) memory for a boot proof, and uses the shared menu and Library renderer. The exact same player binary runs in the emulator (desktop and OpenDAC.io WebAssembly) and on physical Echo Nano HW 1.0.0.
+OpenDAC builds one 224 KiB Cortex-M3 IRQ `player` binary with the shared `audio-engine-output-irq` engine. It reserves its final 4 KiB of executable and read-only (RX) memory for a boot proof, mirrors 220 KiB at `0x01028000` for Core B, and leaves a 32 KiB Loader margin. The exact same player binary runs in the emulator (desktop and OpenDAC.io WebAssembly) and on physical Echo Nano HW 1.0.0. This is the sole profile; there is no environment switch or old 192 KiB profile reader.
 
 | RX layout | Capacity | Where it goes |
 | --- | --- | --- |
-| `player` | 192 KiB (196,608 B) | Emulator and Echo Nano HW 1.0.0. The release workflow extracts `opendac-player-TAG.bin` (raw 192 KiB RX bytes) from the verified ELF. [Unified player build](firmware/player-build.md) |
+| `player` | 224 KiB (229,376 B) | Emulator and Echo Nano HW 1.0.0. The release workflow extracts `opendac-player-TAG.bin` (raw 224 KiB RX bytes) from the verified ELF. [Unified player build](firmware/player-build.md) |
 
 Use `./scripts/player.sh build` to link the ELF and `./scripts/player.sh check` to run memory, panic, and linked simulator checks. The standard player boots idle on codec IRQ route 2. The opt-in `--bench-gain` image has a separate bench recipe. Physical deployment and release qualification have separate gates. See the [isolated RX192 evidence](firmware/firmware-size.md#isolated-rx192-irq-spike) and [bench deployment procedure](deploy.md). Packaging, image validation, memory audits and release staging are implemented by the workspace `opendac-xtask` crate.
 

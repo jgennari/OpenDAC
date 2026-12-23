@@ -210,22 +210,9 @@ pub fn layout(slot: &[u8], expected_count: u32) -> Result<(Vec<u8>, u32), String
 
 pub fn unpack(slot: &[u8], profile: &str) -> Result<Vec<u8>, String> {
     let (rx, _) = layout(slot, 1)?;
-    let label = slot[0x30..0x50]
-        .split(|&byte| byte == 0)
-        .next()
-        .unwrap_or_default();
     let historical_label;
     let expected_label = if profile == PLAYER_PROFILE {
         layout::SLOT_LABEL
-    } else if profile == compatibility::HARDWARE_PROFILE {
-        if label == compatibility::PREVIOUS_HARDWARE_SLOT_LABEL.as_bytes() {
-            compatibility::PREVIOUS_HARDWARE_SLOT_LABEL
-        } else if label == compatibility::HARDWARE_SLOT_LABEL.as_bytes() {
-            compatibility::HARDWARE_SLOT_LABEL
-        } else {
-            historical_label = format!("EchoLab {profile}");
-            &historical_label
-        }
     } else {
         historical_label = format!("EchoLab {profile}");
         &historical_label

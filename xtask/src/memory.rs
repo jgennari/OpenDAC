@@ -4,7 +4,7 @@ use crate::elf::{Elf, SHF_ALLOC, SHN_UNDEF, SHT_SYMTAB};
 use crate::nano::{BASE, PLAYER_PROFILE, SP, elf_rx, is_player_profile, require};
 use crate::sha256::digest;
 use crate::util::{commas, commas_i64, read_bounded};
-use opendac::nano_layout::{self as layout, compatibility};
+use opendac::nano_layout as layout;
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::path::Path;
@@ -567,8 +567,7 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
         };
         let mut local_report = Vec::new();
         let has_mirror = elf.has_symbol("__cal_rx_base");
-        let standard_irq =
-            irq && matches!(profile, PLAYER_PROFILE | compatibility::HARDWARE_PROFILE);
+        let standard_irq = irq && profile == PLAYER_PROFILE;
         require(!standard_irq || has_mirror, "missing IRQ CAL RX mirror")?;
         if has_mirror {
             let local = Span::new(
@@ -746,7 +745,7 @@ mod tests {
 
     #[test]
     fn low_rx_gate_uses_address_gap_and_minimum() {
-        let high = 0x0307_f000;
+        let high = u64::from(layout::PROOF_PAGE);
         assert_eq!(
             low_rx_free_bytes(high - MIN_LOW_RX_FREE_BYTES, high, PLAYER_PROFILE),
             Ok(MIN_LOW_RX_FREE_BYTES)

@@ -251,7 +251,7 @@ impl Cpu {
         let is_mem = |addr: u32, n: u32| {
             let end = addr.checked_add(n)?;
             let in_sysram0 = addr >= 0x0300_0000 && end <= 0x0305_0000;
-            let in_rx = addr >= 0x0305_0000 && end <= 0x0308_0000;
+            let in_rx = addr >= crate::nano_layout::RX_BASE && end <= crate::nano_layout::RX_END;
             let in_high = addr >= 0x0100_0000 && end <= 0x0105_5000;
             (in_sysram0 || in_rx || in_high).then_some(())
         };

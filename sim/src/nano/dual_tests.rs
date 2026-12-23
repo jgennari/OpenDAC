@@ -2,7 +2,7 @@ use super::*;
 
 const CODE_BASE: u32 = 0x0305_0400;
 const HIGH_VECTORS: u32 = 0x0100_0000;
-const HIGH_MIRROR: u32 = 0x0103_0000;
+const HIGH_MIRROR: u32 = opendac::nano_layout::CAL_RX_BASE;
 const SHARED: u32 = 0x0100_4000;
 const CPU_ID: u32 = 0x5001_00fc;
 const CAL_STATUS: u32 = 0x5001_00e4;
@@ -691,6 +691,10 @@ fn linked_core_b_serves_requests_and_publishes_pcm() {
     let declared_frames = (packed & ((1 << 36) - 1)) as usize;
 
     let mut nano = Nano::load(&elf).unwrap();
+    use opendac::nano_layout::{CAL_RX_BASE, CAL_RX_END, RX_BASE};
+    for address in (CAL_RX_BASE - 4..CAL_RX_END + 4).step_by(4) {
+        poke_high(&mut nano, address, 0x5a5a_a5a5);
+    }
     nano.mount(vec![("track.flac".into(), file.clone())])
         .unwrap();
     for _ in 0..16 {
@@ -719,6 +723,12 @@ fn linked_core_b_serves_requests_and_publishes_pcm() {
         }
     }
     assert!(released, "linked firmware did not release CAL");
+    for address in (CAL_RX_BASE..CAL_RX_END).step_by(4) {
+        let expected = peek_board(&mut nano, RX_BASE + (address - CAL_RX_BASE));
+        assert_eq!(peek_high(&mut nano, address), expected, "{address:#010x}");
+    }
+    assert_eq!(peek_high(&mut nano, CAL_RX_BASE - 4), 0x5a5a_a5a5);
+    assert_eq!(peek_high(&mut nano, CAL_RX_END), 0x5a5a_a5a5);
     // Milestone 1 has no DMA transport yet. Park Core A after the launch so
     // the test can service the calculation core's mailbox directly.
     let park = 0x0301_0000u32;

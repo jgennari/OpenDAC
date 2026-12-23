@@ -317,13 +317,7 @@ mod tests {
         assert!(rx(&slot_with_size(b"EchoLab menu152-player", 152 * 1024)).is_err()); // cleanup-guard: allow legacy rejection fixture
         assert!(rx(&slot_with_size(b"OpenDAC virtual", 152 * 1024)).is_err());
         assert!(rx(&slot_with_size(b"EchoLab virtual", 152 * 1024)).is_err());
-        assert!(
-            rx(&slot_with_size(
-                compatibility::HARDWARE_SLOT_LABEL.as_bytes(),
-                MAX_RX
-            ))
-            .is_err()
-        );
+        assert!(rx(&slot_with_size(b"OpenDAC hardware", MAX_RX)).is_err());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Hardware IRQ player build
 
-The player binary uses the unified 192 KiB Cortex-M3 IRQ layout across both physical Echo Nano HW 1.0.0 and the emulator. [Build map](../build-map.md)
+The player binary uses the unified 224 KiB Cortex-M3 IRQ layout across both physical Echo Nano HW 1.0.0 and the emulator. [Build map](../build-map.md)
 
 From the repository root, use Rust 1.96.0, the `thumbv7m-none-eabi` target, a C++ cross-compiler with a compatible archiver for MP3, and cached Cargo dependencies. Set `CARGO_TARGET_DIR` to choose a different output directory.
 
@@ -48,7 +48,7 @@ See the [earlier hardware player checks](../history/native-player-checks.md) for
 
 ## Core B RAM
 
-The standalone package has one 192 KiB RX load at `[0x03050000, 0x03080000)` in SYSRAM1, with the high proof page at `0x0307f000`. Before boosting the APLL, Core A stages 188 KiB of low RX from `[0x03050000, 0x0307f000)` into `[0x01030000, 0x0105f000)` while CAL is held in reset. The mirror leaves 4 KiB in its HIGHRAM1 reservation. The fixed, page-aligned offset preserves PC-relative code and data references. Absolute references can still use the original image. CAL vectors, stack, mailbox and writable decoder state use a separate HIGHRAM0 reservation. [RX limits and evidence](firmware-size.md#what-limits-rx-size)
+The standalone package has one 224 KiB RX load at `[0x03050000, 0x03088000)` in SYSRAM1, with the high proof page at `0x03087000`. Before boosting the APLL, Core A stages 220 KiB of low RX from `[0x03050000, 0x03087000)` into `[0x01028000, 0x0105f000)` while CAL is held in reset. The mirror leaves 4 KiB in its HIGHRAM1 reservation. The fixed, page-aligned offset preserves PC-relative code and data references. Absolute references can still use the original image. CAL vectors, stack, mailbox and writable decoder state use a separate HIGHRAM0 reservation. [RX limits and evidence](firmware-size.md#what-limits-rx-size)
 
 Warm resets can leave older bytes in the mirror. Admission checks the idle handoff and SRAM path, compares two scans for activity and confirms CAL reset. A two-word probe checks both mirror boundaries and the corresponding SYSRAM1 and HIGHRAM0 addresses, then verifies restoration. The player reuses an exact copy or replaces stable retained bytes and verifies the copy. These checks assume exclusive ownership after Loader handoff. Observed activity refuses startup with fault 8 and detail 16 before writes or the APLL change. A probe or copy failure reports startup detail 10 and quarantines the attempt.
 

@@ -885,6 +885,19 @@ mod tests {
     }
 
     #[test]
+    fn refuses_each_highram1_clock_gate() {
+        for bit in 0..9 {
+            let mut io = Model::playback(0);
+            io.registers.insert(CRU + 0x90, 1 << bit);
+            assert_eq!(
+                preflight(&mut io),
+                Err(StartFault::Handoff(Refusal::MemoryPathGatedOrReset))
+            );
+            assert!(io.writes.is_empty());
+        }
+    }
+
+    #[test]
     fn vectors_match_boot_image_and_point_into_sysram1() {
         let rx = crate::memory::SYSRAM1;
         let vectors = Vectors {

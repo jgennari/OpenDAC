@@ -33,8 +33,8 @@ fn symbols() -> BTreeMap<String, u64> {
 }
 
 fn check_layout(symbols: &BTreeMap<String, u64>) -> Result<Vec<Span>, String> {
-    let rx = Span::new("RX image", 0x0305_0000, 0x0308_0000).unwrap();
-    let high = Span::new("High page", 0x0307_f000, 0x0308_0000).unwrap();
+    let rx = Span::new("RX image", 0x0305_0000, 0x0308_8000).unwrap();
+    let high = Span::new("High page", 0x0308_7000, 0x0308_8000).unwrap();
     runtime_layout(symbols, 0x0300_4000, &rx, &high)
 }
 
@@ -290,8 +290,8 @@ fn missing_cache_cannot_select_a_legacy_ring() {
 
 #[test]
 fn high_page_must_end_at_rx_end() {
-    let rx = Span::new("RX image", 0x0305_0000, 0x0308_0000).unwrap();
-    let high = Span::new("High page", 0x0307_EFFC, 0x0307_FFFC).unwrap();
+    let rx = Span::new("RX image", 0x0305_0000, 0x0308_8000).unwrap();
+    let high = Span::new("High page", 0x0308_6FFC, 0x0308_7FFC).unwrap();
     let error = runtime_layout(&symbols(), 0x0300_4000, &rx, &high).unwrap_err();
     assert!(error.contains("last RX page"), "{error}");
 }

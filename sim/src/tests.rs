@@ -120,7 +120,7 @@ fn desktop_release_player_import_rollback_restore() {
         assert_eq!(
             bytes.len(),
             RX_BYTES as usize,
-            "{variable} must be a 192 KiB OpenDAC player"
+            "{variable} must be a 224 KiB OpenDAC player"
         );
         (path, bytes)
     };

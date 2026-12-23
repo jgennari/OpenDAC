@@ -11,7 +11,7 @@ Virtual Nano runs the executable bytes from a local OpenDAC firmware build. The 
 
 Use a trusted local OpenDAC player build. The loader accepts the linked ARM ELF (including the extensionless Cargo binary named `player`), raw RX segment (`.bin`) or an OpenDAC single-module slot (`.candidate`). The container and vectors are checked structurally. This does not authenticate the publisher. After successful verification, `scripts/player.sh check` saves each distinct RX payload in `target/firmware/` using `opendac-xtask keep-firmware`. The filename identifies the build profile and the first 16 hexadecimal digits of the payload’s SHA-256. Rebuilding identical code reuses the existing file. These local files are ignored by Git.
 
-Build the unified player (196,608 RX bytes) and verify the linked ELF. The exact same player binary is used by the emulator and on physical hardware. [Build map](../build-map.md)
+Build the unified player (229,376 RX bytes) and verify the linked ELF. The exact same player binary is used by the emulator and on physical hardware. [Build map](../build-map.md)
 
 From the project root, build, verify and open the player in the emulator.
 

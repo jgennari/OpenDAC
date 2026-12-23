@@ -65,7 +65,7 @@ fn saved_loader_references() {
         assert!(output.contains(&format!("{name} installed PC=0x03058940 SP=0x03004000 VTOR=0x03004000 RX=157412 sectors=341 lengths=[512, 512, 512, 157412, 7532, 5852, 128, 0, 0]")));
         assert!(output.lines().any(|line| {
             line.contains(&format!("{name} player PC="))
-                && line.ends_with("SP=0x03004000 VTOR=0x03050000 RX=196608 sectors=387 lengths=[512, 512, 512, 196608, 0, 0, 0, 0, 0]")
+                && line.ends_with("SP=0x03004000 VTOR=0x03050000 RX=229376 sectors=451 lengths=[512, 512, 512, 229376, 0, 0, 0, 0, 0]")
         }));
         assert!(output.contains(&format!(
             "{name} legacy destination, signature and mirror checks passed"

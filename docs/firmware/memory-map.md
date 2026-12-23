@@ -1,13 +1,13 @@
 # Echo Nano memory map
 
-The **v0.5.7 GitHub build has 4,628 bytes free** before the fixed startup page. The player must keep 4,096 bytes free, leaving **532 bytes for growth**. The local Apple Silicon build has 1,744 bytes above the same reserve. Use the tighter build when planning features.
+The **224 KiB player** leaves **34,512 bytes for growth** in the measured Apple Silicon build after protecting the 4,096-byte minimum. The image and Core B mirror each use 32 KiB more SRAM. Writable capacity stays unchanged. The chip has 1 MiB of SRAM across five banks. One KiB is 1,024 bytes.
 
-Both measurements use [commit e85994a](https://github.com/jgennari/OpenDAC/commit/e85994aca97eb50f23eba250152a01bd8692ca75) for Echo Nano HW 1.0.0. The clean local distribution passed verification. The [GitHub build](https://github.com/jgennari/OpenDAC/actions/runs/51371389391) uses Linux. The chip has 1 MiB of SRAM across five banks. One KiB is 1,024 bytes. Linked sizes and reservations describe the layout. Actual stack use varies by workload.
+The [physical trial](../development/rx224.md) verified startup, decoding, playback and Loader return on one unloaded HW 1.0.0 Nano. Battery cold boot and recovery from an actual early crash remain open.
 
 ## From power-on to playback
 
 1. The chip starts in 16 KiB of factory boot ROM. The loader copies the player from persistent flash into SRAM, where Core A runs it.
-2. Core A copies 188 KiB of that image into a separate RAM bank for Core B, the audio decoding worker. The 4 KiB startup proof stays on Core A.
+2. Core A copies 220 KiB of that image into a separate RAM bank for Core B, the audio decoding worker. The 4 KiB startup proof stays on Core A.
 3. During playback the player reads chunks of a song from microSD into a circular buffer. The decoder turns compressed audio into PCM samples. Small PCM buffers feed the audio output while the next samples are prepared.
 4. Flash and microSD retain their contents when power is removed. The player rebuilds its working state in SRAM at startup.
 
@@ -18,9 +18,9 @@ The [bench recovery record](../recovery.md) reports 983,040 sectors, or **480 Mi
 | SRAM bank | Capacity | Player use |
 | --- | ---: | --- |
 | SYSRAM0 | 320 KiB | Core A stacks, scratch, audio and filesystem buffers |
-| SYSRAM1 | 256 KiB | 192 KiB player image and 64 KiB loader margin |
+| SYSRAM1 | 256 KiB | 224 KiB player image and 32 KiB loader margin |
 | HIGHRAM0 | 128 KiB | Core B reserves 53 KiB for vectors (4), stack (8), shared messages and context (4), and decoder workspace (37) |
-| HIGHRAM1 | 256 KiB | Core B's 188 KiB executable copy starts 64 KiB into the bank, leaving 4 KiB above it |
+| HIGHRAM1 | 256 KiB | Core B's 220 KiB executable copy starts 32 KiB into the bank, leaving 4 KiB above it |
 | PMUSRAM | 64 KiB | Separate low-power bank, outside the player budget |
 
 Bank sizes follow [RKNanoD TRM, Table 12-1](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf#page=261). See the [layout constants](../../src/nano_layout/mod.rs), [linker script](../../board/player.ld) and [Core B reservations](../../board/src/decode_core/hardware.rs). Gaps require ownership, power and clock checks before reuse.
@@ -42,44 +42,50 @@ Bank sizes follow [RKNanoD TRM, Table 12-1](https://rockchip.fr/Rockchip%20RKNan
 
 Count shared space once. After the boot test clears scratch, card and media state occupy its base. The last 4 KiB accommodates listing data and a 32-byte diagnostic marker. The IRQ player puts DMA buffers in the combined 69 KiB playback arena. USB File and USB DAC reuse its first 2 KiB after retirement. Core B shares its own 37 KiB decoder workspace between FLAC and MP3. See the [buffer lifetimes and handoff tests](../development/057-lifetimes.md).
 
-The local pause, Back and restart replay used 112 of 4,096 bytes on the interrupt stack and 4,504 of 8,192 bytes on the application stack. The [20 KiB reservation and 185 KiB gap](../development/057-memory.md#sysram0-ownership) retained their test patterns at simulator checkpoints. Neither is available for allocation until ownership is established on hardware. The [Core B experiment](../development/057-coreb.md) shortened the copy by 5,360 bytes on the sprint baseline but failed the layout verifier. The shipping copy remains 188 KiB.
+The [20 KiB reservation and 185 KiB gap](../development/057-memory.md#sysram0-ownership) retained their test patterns at simulator checkpoints. Neither is available for allocation until ownership is established on hardware. The [Core B experiment](../development/057-coreb.md) shortened the copy by 5,360 bytes on the sprint baseline but failed the layout verifier. The current layout moves the entire low image instead.
+
+## Executable ranges
+
+| Half-open range | KiB | Use |
+| --- | ---: | --- |
+| `0x03050000..0x03087000` | 220 | Core A vectors, instructions, constants, exception index and growth room |
+| `0x03087000..0x03088000` | 4 | Fixed startup proof |
+| `0x03088000..0x03090000` | 32 | Loader margin |
+| `0x01028000..0x0105f000` | 220 | Core B mirror copied before release from reset |
+| `0x0105f000..0x01060000` | 4 | Upper guard |
+
+The [Loader replay](firmware-size.md) observed a read at `0x030880d0`, just 208 bytes beyond the image. Its stack starts at `0x03090000`. The replay stubs storage, cleanup and logging. Keep the upper block reserved. The [linker](../../board/player.ld) also requires the mirror to stop before the bank ends.
 
 ## What fits in the player image
 
-| Linked contents in bytes | GitHub Linux | Local Apple Silicon |
-| --- | ---: | ---: |
-| Interrupt vectors | 1,024 | 1,024 |
-| Instructions (`.text`) | 163,418 | 162,206 |
-| Constants and lookup tables (`.rodata`) | 23,424 | 23,424 |
-| ARM exception index and alignment | 18 | 18 |
-| Gap before the fixed startup page | **4,628** | **5,840** |
-| Startup proof (`.high_page`) | 4,096 | 4,096 |
-| **Total** | **196,608** | **196,608** |
+Local RX SHA-256 is `e2b6a3166fff391ba85243199cf51e646011da8af22c0ee1e790590c040a986f`. Toolchains can change these figures. Check the CI size report before budgeting a feature.
 
-The GitHub build gained 336 bytes over published v0.5.6. Constants shrank by 468 bytes and instructions grew by 132. The [local sprint comparison](../development/057-memory.md#image-savings) gained 480 bytes against `c0756ae`. Expanding the fixed image would require reviewing the [loader margin](firmware-size.md) and Core B copy.
-
-### Could the image grow?
-
-**224 KiB is an unverified experiment.** An image of that size would end just before `0x03088000`, leaving the top 32 KiB block of SYSRAM1 untouched. The [recorded Loader replay](firmware-size.md) read a word at `0x030880d0`, only 208 bytes above that boundary. Its stack descended at least 1,616 bytes from `0x03090000`. A full 256 KiB load would overlap both. The replay stubs some operations, so these observations cannot establish the safe limit.
-
-Core B also constrains growth. With the current [linker](../../board/player.ld), a 224 KiB image would copy 220 KiB into a 192 KiB window. Even a 196 KiB image would reach the end of that window and fail the strict boundary check. A larger player needs a smaller or relocated mirror and fresh Loader, startup and recovery checks.
+| Linked contents | Bytes |
+| --- | ---: |
+| Interrupt vectors | 1,024 |
+| Instructions (`.text`) | 162,206 |
+| Constants and lookup tables (`.rodata`) | 23,424 |
+| ARM exception index and alignment | 18 |
+| Gap before the fixed startup page | **38,608** |
+| Startup proof (`.high_page`) | 4,096 |
+| **Total** | **229,376** |
 
 ### Approximate feature costs
 
-The [size report](../verification/metrics.md) assigns linked bytes by symbol. Inlining, shared functions and anonymous data affect attribution. Both builds have identical constant totals per group. Removing a feature may save a different amount.
+The [size report](../verification/metrics.md) assigns linked bytes by symbol. Inlining, shared functions and anonymous data affect attribution.
 
-| Feature | GitHub code (B) | Local code (B) | Constants (B) |
-| --- | ---: | ---: | ---: |
-| Other or unattributed | 27,494 | 27,156 | 13,052 |
-| Playback and codec output | 35,796 | 35,796 | 0 |
-| MP3 | 23,162 | 22,288 | 9,858 |
-| Display and UI | 21,638 | 21,638 | 0 |
-| Library and queue | 19,978 | 19,978 | 0 |
-| USB | 11,998 | 11,998 | 0 |
-| SD and FAT | 9,438 | 9,438 | 0 |
-| Signal tools | 5,822 | 5,822 | 514 |
-| FLAC | 6,200 | 6,200 | 0 |
-| Core B worker | 1,892 | 1,892 | 0 |
+| Feature | Local code (B) | Constants (B) |
+| --- | ---: | ---: |
+| MP3 | 22,288 | 9,858 |
+| Other or unattributed | 27,156 | 13,052 |
+| Playback and codec output | 35,796 | 0 |
+| FLAC | 6,200 | 0 |
+| Core B worker | 1,892 | 0 |
+| Library and queue | 19,978 | 0 |
+| SD and FAT | 9,438 | 0 |
+| Display and UI | 21,638 | 0 |
+| USB | 11,998 | 0 |
+| Signal tools | 5,822 | 514 |
 
 ### Refresh the snapshot
 

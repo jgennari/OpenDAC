@@ -9,7 +9,7 @@ pub const PROBE_LEAF_BYTES: u32 = 8;
 pub const SYSRAM0_START: u32 = 0x0300_0000;
 pub const RX_BASE: u32 = 0x0305_0000;
 pub const SYSRAM1_END: u32 = 0x0309_0000;
-pub const SYSRAM1_GUARD_BYTES: u32 = 64 * KIB;
+pub const SYSRAM1_GUARD_BYTES: u32 = 32 * KIB;
 pub const RX_END: u32 = SYSRAM1_END - SYSRAM1_GUARD_BYTES;
 pub const RX_BYTES: u32 = RX_END - RX_BASE;
 pub const PROOF_PAGE: u32 = proof_page(RX_BYTES);
@@ -37,7 +37,7 @@ pub const CODEC_PAGE_END: u32 = CODEC_END.next_multiple_of(PAGE);
 pub const USB_BYTES: u32 = 2 * KIB;
 pub const HIGHRAM0_START: u32 = 0x0100_0000;
 pub const HIGHRAM0_END: u32 = 0x0102_0000;
-pub const CAL_RX_BASE: u32 = 0x0103_0000;
+pub const CAL_RX_BASE: u32 = 0x0102_8000;
 pub const CAL_RX_END: u32 = CAL_RX_BASE + (PROOF_PAGE - RX_BASE);
 pub const HIGHRAM1_END: u32 = 0x0106_0000;
 
@@ -53,7 +53,7 @@ pub const fn proof_page(rx_bytes: u32) -> u32 {
 }
 
 const _: () = {
-    assert!(RX_BYTES == 192 * KIB);
+    assert!(RX_BYTES == 224 * KIB);
     assert!(RX_END + SYSRAM1_GUARD_BYTES <= SYSRAM1_END);
     assert!(CAL_RX_END <= HIGHRAM1_END - PAGE);
 };

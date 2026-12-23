@@ -257,9 +257,9 @@ fn stable_player_profile_rejects_wrong_sizes_and_legacy_profiles() {
     assert_eq!(unpack(&slot, PLAYER_PROFILE).unwrap(), rx);
     assert!(pack(&rx, "virtual").is_err());
     assert!(pack(&rx, "hardware").is_err());
-    assert!(unpack(&slot, compatibility::HARDWARE_PROFILE).is_err());
+    assert!(unpack(&slot, compatibility::EARLY_HARDWARE_PROFILE).is_err());
     assert!(pack(&rx[..rx.len() - 2], PLAYER_PROFILE).is_err());
-    assert!(pack(&rx, compatibility::HARDWARE_PROFILE).is_err());
+    assert!(pack(&rx, compatibility::EARLY_HARDWARE_PROFILE).is_err());
 }
 
 fn nano_cli(args: &[&str]) -> Output {
@@ -282,7 +282,7 @@ fn cli_help_names_writable_profile_and_default() {
 
 #[test]
 fn cli_allows_historical_profiles_only_for_readers() {
-    for profile in [compatibility::HARDWARE_PROFILE, DIAGNOSTIC_RX64] {
+    for profile in [compatibility::EARLY_HARDWARE_PROFILE, DIAGNOSTIC_RX64] {
         for (action, error) in [
             ("pack", "invalid profile"),
             ("unpack", "missing slot"),
@@ -313,15 +313,6 @@ fn saved_hardware_slots_remain_readable() {
     slot[mirror + 0x30] ^= 1;
     assert!(unpack(&slot, PLAYER_PROFILE).is_err());
 
-    let mut hw = pack(&rx, PLAYER_PROFILE).unwrap();
-    replace_slot_label(&mut hw, compatibility::HARDWARE_SLOT_LABEL);
-    assert_eq!(unpack(&hw, compatibility::HARDWARE_PROFILE).unwrap(), rx);
-    replace_slot_label(&mut hw, compatibility::PREVIOUS_HARDWARE_SLOT_LABEL);
-    assert_eq!(unpack(&hw, compatibility::HARDWARE_PROFILE).unwrap(), rx);
-    let previous = compatibility::HARDWARE_PROFILE;
-    replace_slot_label(&mut hw, &format!("EchoLab {previous}"));
-    assert_eq!(unpack(&hw, previous).unwrap(), rx);
-
     // The retired smaller hardware profile still requires explicit selection.
     let profile = compatibility::EARLY_HARDWARE_PROFILE;
     let bytes = ljust(&synthetic(), 184 * 1024);
@@ -330,7 +321,7 @@ fn saved_hardware_slots_remain_readable() {
         unpack(&slot, compatibility::EARLY_HARDWARE_PROFILE).unwrap(),
         bytes
     );
-    assert!(unpack(&slot, compatibility::HARDWARE_PROFILE).is_err());
+    assert!(unpack(&slot, PLAYER_PROFILE).is_err());
 }
 
 #[test]
@@ -462,16 +453,11 @@ fn optional_real_player_images() {
                 .contains("RX differs")
         );
         check_marker_rejection(&raw);
-        for profiles in [
-            &[PLAYER_PROFILE, compatibility::HARDWARE_PROFILE][..],
-            &[compatibility::EARLY_HARDWARE_PROFILE],
-        ] {
-            for &other in profiles {
-                if profiles.contains(&profile.as_str()) {
-                    assert_eq!(elf_rx(&raw, other).unwrap(), rx, "{other}");
-                } else {
-                    assert!(elf_rx(&raw, other).is_err(), "accepted {other}");
-                }
+        for other in [PLAYER_PROFILE, compatibility::EARLY_HARDWARE_PROFILE] {
+            if other == profile {
+                assert_eq!(elf_rx(&raw, other).unwrap(), rx, "{other}");
+            } else {
+                assert!(elf_rx(&raw, other).is_err(), "accepted {other}");
             }
         }
         let ph = first_load_offset(&raw);

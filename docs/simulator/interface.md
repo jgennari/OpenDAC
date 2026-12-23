@@ -16,7 +16,7 @@ Review the display inside the black window and the physical controls. The surrou
 | Body | FiiO SNOWSKY ECHO NANO, approximately 84 × 23 × 14 mm and 33.5 g. Horizontal, wheel on the left, buttons along the top. |
 | OLED | 0.91 inch diagonal, 128 × 32 pixels, 4∶1, monochrome. Assuming square pixels, the active image is roughly 22.4 × 5.6 mm. This is a size estimate, not a panel measurement. |
 | Inputs | One detented rotary wheel with a push switch, one two-ended Previous/Next rocker and a separate Play/Pause button near the wheel. No touch input. |
-| Processor | Rockchip RK NanoD, dual-core Arm Cortex-M3 class. The player runs in a 192 KiB executable window shared by UI, playback and other firmware code. |
+| Processor | Rockchip RK NanoD, dual-core Arm Cortex-M3 class. The player runs in a 224 KiB executable window shared by UI, playback and other firmware code. |
 | Connections | microSD, USB-C and a 3.5 mm stereo output driven by a Cirrus Logic CS43131 DAC. |
 
 [FiiO hardware specifications](https://www.fiio.com/ECHONANO_parameters) · [Board evidence](../hardware/board-evidence.md) · [Player architecture](virtual-nano-dual-core.md)

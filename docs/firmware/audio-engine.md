@@ -1,6 +1,6 @@
 # Experimental audio engine for Nano HW 1.0.0
 
-The player uses the unified [codec-output IRQ player](hardware-player-build.md). The earlier `audio-engine` and `audio-engine-irq` build profiles in these notes are historical. The standard IRQ build boots idle on codec IRQ route 2 and rejects routes 0 and 1; only the private `bench-gain` image retains digital-only route 1. The experimental route table below describes the archived build. Both the emulator and Echo Nano HW 1.0.0 run the exact same `audio-engine-output-irq` binary in the unified 192 KiB layout. [Build and release map](../build-map.md)
+The player uses the unified [codec-output IRQ player](hardware-player-build.md). The earlier `audio-engine` and `audio-engine-irq` build profiles in these notes are historical. The standard IRQ build boots idle on codec IRQ route 2 and rejects routes 0 and 1; only the private `bench-gain` image retains digital-only route 1. The experimental route table below describes the archived build. Both the emulator and Echo Nano HW 1.0.0 run the exact same `audio-engine-output-irq` binary in the unified 224 KiB layout. [Build and release map](../build-map.md)
 
 | Source | Decode and output |
 | --- | --- |

@@ -25,7 +25,7 @@ function python_path(p) {
 }
 
 function obsolete(p, line) {
-    if (line ~ /(^|[^[:alnum:]_])(menu64|menu96-flac|menu152-player|menu184-native|menu192-native)([^[:alnum:]_]|$)/ ||
+    if (line ~ /(^|[^[:alnum:]_])(menu64|menu96-flac|menu152-player|menu[0-9]+-native)([^[:alnum:]_]|$)/ ||
         line ~ /--profile[=[:space:]]+["\047]?menu([^[:alnum:]_-]|$)/)
         return "obsolete player profile"
     if (line ~ /(^|[^[:alnum:]_])(opendac_virtual_nano_irq|virtual_nano_irq)([^[:alnum:]_]|$)/)

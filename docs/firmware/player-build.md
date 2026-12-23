@@ -2,7 +2,7 @@
 
 Build the Cortex-M3 player from the repository root with
 [`scripts/player.sh`](../../scripts/player.sh). Use `build` for the
-unified 192 KiB player binary used identically by the emulator and Echo Nano HW 1.0.0.
+unified 224 KiB player binary used identically by the emulator and Echo Nano HW 1.0.0.
 The linked executable is named `player` in
 `target/player/thumbv7m-none-eabi/release/`. The Cargo feature `player` builds the
 foreground path. The recipes use `audio-engine-output-irq` for IRQ output.

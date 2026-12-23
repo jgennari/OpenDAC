@@ -53,7 +53,7 @@ python-version: '3.12'
 package-ecosystem: pip
 env:
   ECHOLAB_FIRMWARE_DIR: target
-  PROFILE: menu192-native
+  PROFILE: menu184-native
 run: |
   cargo build --features live-player
   cargo run -p opendac-xtask -- live-package
@@ -61,7 +61,7 @@ YAML
 cat > .github/workflows/player-size.yaml <<'YAML'
 run: |
   jq -e '.size == 155648' latest.json
-  jq -e '196608 != .size' latest.json
+  jq -e '229376 != .size' latest.json
 YAML
 printf '#!/usr/bin/env -S python -u\n' > 'scripts/extensionless helper'
 printf 'use echolab_board::codec;\n#[cfg(phase5_codec)]\n' > scripts/phase5_codec.rs

@@ -1,13 +1,8 @@
 //! Frozen read-side profiles for saved bench and diagnostic slots and ELFs.
 
-pub const HARDWARE_PROFILE: &str = "menu192-native"; // cleanup-guard: allow legacy reader
 pub const EARLY_HARDWARE_PROFILE: &str = "menu184-native"; // cleanup-guard: allow legacy reader
-pub const HARDWARE_SLOT_LABEL: &str = "OpenDAC hardware";
-pub const PREVIOUS_HARDWARE_SLOT_LABEL: &str = "EchoLab hardware";
-
 pub fn player_rx_bytes(profile: &str) -> Option<u32> {
     match profile {
-        HARDWARE_PROFILE => Some(192 * 1024),
         EARLY_HARDWARE_PROFILE => Some(184 * 1024),
         _ => None,
     }

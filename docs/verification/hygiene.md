@@ -44,7 +44,7 @@ NANO_RX="$player_elf" cargo test --offline --locked --release -p opendac-sim \
   --test audible --test dual_core -- --ignored
 ```
 
-The memory check covers the 192 KiB player RX window, the aligned proof page, and the 4 KiB
+The memory check covers the 224 KiB player RX window, the aligned proof page, and the 4 KiB
 MSP and 8 KiB PSP reservations. The linked Nano tests check boot, tool
 output, FLAC and MP3 playback, and SD01/PCM1 report compatibility. The
 [rollover replay](rollover.md) checks exact I²S samples and DMA timing

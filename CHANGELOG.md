@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The player now uses a 224 KiB image, adding 32 KiB for code and constants. Update the emulator and firmware together. Use the original release tools for archived player slots. The public binary remains emulator-only.
+
 ## v0.5.7
 
 ### Player
