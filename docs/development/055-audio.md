@@ -7,7 +7,7 @@ The linked Nano test configures the actual USB DAC personality over EP0 and send
 ```sh
 cargo test --offline --locked -p opendac-board \
   --features audio-engine-output-irq --test usb_personalities
-CXXFLAGS_thumbv7m_none_eabi=-fno-unroll-loops ./scripts/player.sh build
+./scripts/player.sh build
 NANO_RX="$(./scripts/player.sh path)" cargo test --offline --locked --release \
   -p opendac-sim --test nano linked_usb_dac_pcm_and_panel -- --ignored --exact
 ```

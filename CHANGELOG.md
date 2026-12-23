@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## v0.5.5
+
+### USB DAC volume and meters
+
+- Turn the wheel to adjust volume while waiting for audio or streaming. USB DAC shares the player's volume, wheel direction, acceleration and Volume Limit. Gain changes ramp during playback.
+- The OLED shows separate left and right input meters with peak hold. They measure the incoming signal before volume adjustment. Hold the wheel to return to USB Control.
+
+### Browser playback
+
+- The Virtual Nano runs common FLAC decoding loops faster, giving Chromium more time to keep the audio queue filled during 96 kHz playback. Performance still depends on your computer and browser load.
+
+### Upgrading
+
+Open OpenDAC.io or load the extracted v0.5.5 player `.bin` in the updated desktop emulator. No library conversion is needed. The public player is for the emulator only. USB DAC streaming was tested with simulated USB input and digital output. Physical host compatibility and analog output remain unverified.
+
 ## v0.5.4
 
 ### Browse artists and albums

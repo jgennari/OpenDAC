@@ -20,24 +20,6 @@
 - [ ] Check fast wheel turns during codec startup. The simulator covered a single detent after a track switch.
 - [ ] Assess volume feel, list refresh and meter visibility. Measure playback continuity and power draw with meters active.
 
-## v0.5.5 — USB DAC controls and browser playback reliability
-
-### USB DAC volume and stereo meters
-
-- [ ] Match the supplied 128 × 32 monochrome mockup pixel for pixel. Compare simulator frames for all three states at the illustrated levels and volumes.
-- [ ] **Connected, waiting** — Show `USB DAC`, a horizontal rule and `CONNECTED` above the USB icon and `WAITING FOR AUDIO`. Show the speaker, current volume (32% in the mockup) and `HOLD TO EXIT` below.
-- [ ] **Streaming** — Show `USB DAC` and `48 KHZ / 16 BIT` above segmented L/R input meters. Use the Now Playing scale and decay, dotted reference marks and independent vertical peak-hold markers. Measure before gain so volume changes leave the readings unchanged. Keep the volume and exit footer.
-- [ ] **Adjusting volume** — Use the Now Playing wheel direction and acceleration while waiting or streaming. Inherit player volume, respect Volume Limit and ramp live gain. Temporarily replace the footer with the speaker, bar, limit marker and right-aligned percentage (42% in the mockup). Keep meters visible and hold-to-exit available.
-- [ ] Verify gain and independent channel peaks with known PCM in [USB DAC](docs/firmware/usb-modes.md) replay. Check continuous digital output during redraws, clear stale peaks on stream stop and verify return to USB Control. Track physical host and analog checks separately.
-
-### Browser playback reliability
-
-- [ ] Profile WebAssembly emulation during 96 kHz FLAC playback in Chromium. Trace when the audio queue runs dry. [Previous measurements](docs/development/053-index.md#browser-playback-follow-up) · [v0.5.4 release runs](https://github.com/jgennari/OpenDAC/actions/runs/51248503379)
-- [ ] Update [Thumb loop optimizations](thumb/src/cpu/cal.rs) for current compiler output. [Compare each optimized loop](thumb/src/cpu/cal/tests.rs) with instruction-by-instruction execution, including registers, flags, memory and cycles.
-- [ ] Measure how fast the emulator can produce audio relative to real time. Track minimum queue reserve and compare results across builds to catch regressions.
-- [ ] Require consecutive [browser smoke test](scripts/nano-smoke.sh) passes on the same release candidate before tagging.
-- [ ] Keep the [zero-underrun and zero-queue-gap requirements](scripts/nano-smoke-audio.mjs) for both 48 kHz WAV and 96 kHz FLAC on every run.
-
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
 
 ### Next hardware check
@@ -102,6 +84,13 @@ Complete the v0.9.0 release-candidate gates above before promoting the hardware 
 | Signal tools | [Muted waveform, edit and pause tests](docs/firmware/stream.md) passed on hardware. The [unloaded two-channel gain sweep](docs/verification/measure-tone.md#unloaded-full-scale-pcm-results) used a private bench image. |
 
 ## Completed releases
+
+### v0.5.5 — USB DAC controls and browser playback reliability
+
+- [x] Match all three [128 × 32 USB DAC screens](docs/development/055-ui.md) pixel for pixel. Share Now Playing wheel controls and Volume Limit, and show independent pre-gain meters with peak hold.
+- [x] Check gain ramps, continuous digital output during redraws, stopped streams and return to USB Control in [linked USB replay](docs/development/055-audio.md). Physical host and analog checks remain open.
+- [x] Match current FLAC decoder loops and [compare fused execution with single steps](docs/development/055-thumb.md).
+- [x] [Measure Chromium playback headroom and queue reserve](docs/development/055-browser.md). Require consecutive pre-tag passes with zero underruns and queue gaps on both fixtures.
 
 ### v0.5.4 — Library grouping and controls
 
