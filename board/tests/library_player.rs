@@ -626,12 +626,12 @@ fn cached_folder_cursor_identity_and_volume_survive_browsing() {
     assert_eq!(ui.music_volume(), 15);
     input(&mut player, &mut volume, &mut ui, Event::Play);
     assert!(ui.music_now_playing());
-    input(&mut player, &mut volume, &mut ui, Event::Rotate(1000));
+    input(&mut player, &mut volume, &mut ui, Event::Rotate(-1000));
     assert_eq!(ui.music_volume(), 100);
     player.refill(&mut volume, &mut ui, &mut frames).unwrap();
     assert!(frames[0][0] > 2457 && frames[0][0] < 2600);
     assert_eq!(frames[479], [16384, -16384]);
-    input(&mut player, &mut volume, &mut ui, Event::Rotate(-1000));
+    input(&mut player, &mut volume, &mut ui, Event::Rotate(1000));
     assert_eq!(ui.music_volume(), 0);
     player.refill(&mut volume, &mut ui, &mut frames).unwrap();
     assert!(frames[0][0] > 16_200 && frames[0][0] < 16_384);
