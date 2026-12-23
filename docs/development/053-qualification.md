@@ -32,7 +32,7 @@ Both full slot readbacks matched the intended images after the primary-only inst
 - USB File and return to Control. macOS enumerated the read-only Nano SD Reader with a FAT32 partition. The partition was unmounted and the disk was ejected successfully. This checks the ownership transition only.
 - USB DAC and return to Control without an audio stream.
 
-The two installations exercised Loader reset. The checks did not include a true battery cold boot or a physical crash. Standby leaves power applied. No verified power-off method was available. The pattern image remains on the bench unit. Do not enable the [indexed trial](053-index.md) in normal firmware on this evidence alone. Check cold start, fault recovery and handoff with the range populated before production use.
+The two installations exercised Loader reset. The checks did not include a true battery cold boot or a physical crash. Standby leaves power applied. No verified power-off method was available. The bench unit still ran the pattern image at the end of this test. Do not enable the [indexed trial](053-index.md) in normal firmware on this evidence alone. Check cold start, fault recovery and handoff with the range populated before production use.
 
 ## Warm restart with retained SRAM
 

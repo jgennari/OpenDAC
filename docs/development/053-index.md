@@ -1,4 +1,6 @@
-# Local v0.5.3 mount index
+# Experimental mount index
+
+[v0.5.3](../../CHANGELOG.md#v053) shipped the [three-page cache](052-cache.md). The extra 20 KiB remains unallocated in the standard player. See the [v0.5.4 qualification plan](../../ROADMAP.md#cache-performance-and-ram-ownership).
 
 Use the private variant in the linked simulator. The [Nano qualification log](053-qualification.md) tracks physical checks separately. The ordinary distribution and both diagnostic builds omit the index.
 
@@ -24,7 +26,7 @@ In host fixtures, moving to item 54 of 60 in Artists or Albums and opening its a
 
 The host suite passed. The indexed build passed 231 board unit tests, 32 library player tests, 56 linked simulator cases, four private replays, three simulated crashes and USB handoff. A separate seeded simulator run changed 4,949 interior words and preserved both 256-byte guards through USB handoff. The linked FLAC navigation fixture crossed a page in 213.25 ms with no faults or underruns. The sustained 44.1 kHz FLAC replay matched all 10,243,548 source frames.
 
-The **standard distribution is unverified** at this commit. Three verification attempts reached the Chromium audio test and reported 32, 11 and 33 destination underruns on the 30-second 96 kHz FLAC. Replaying the previously verified bundle at ad863ed on the same host produced 14 underruns. Both builds omit the index. The cause remains open. The earlier bundle stayed in place. Reproduce with `./scripts/nano-smoke.sh target/dist/web --release v0.5.3` for that baseline and rerun full verification before replacing it.
+At this stage of development the standard build had yet to pass verification. Three verification attempts reached the Chromium audio test and reported 32, 11 and 33 destination underruns on the 30-second 96 kHz FLAC. Replaying the previously verified bundle at ad863ed on the same host produced 14 underruns. Both builds omit the index. The cause remains open. The earlier bundle stayed in place. Reproduce with `./scripts/nano-smoke.sh target/dist/web --release v0.5.3` for that baseline and rerun full verification before replacing it.
 
 ## Repeatable RAM checks
 
@@ -40,3 +42,5 @@ NANO_RX="$(./scripts/player.sh path --mount-index)" \
 The [web compiler recipe](../../scripts/web.sh) enables whole-program link-time optimization with one code generation unit only for the WebAssembly build. The output dropped from 1,659,803 to 1,551,647 bytes on the test Mac. Firmware flags, playback timing, queue sizes and verification thresholds are unchanged.
 
 Chromium 153 on the M1 Max completed the same WAV and 96 kHz FLAC smoke tests with zero output underruns and no queue gaps for both imported ELFs. Minimum FLAC reserve was 118.9 ms for the indexed trial and 140.5 ms for the standard player. The runs establish that both passed on this host. Host load varied between runs, so they cannot isolate a single cause of the earlier underruns.
+
+The [v0.5.3 release workflow](https://github.com/jgennari/OpenDAC/actions/runs/51237782009) recorded three browser FLAC underruns on its first run. The same tagged code passed on retry with zero underruns and zero queue gaps. The cause of the intermittent failure remains open.

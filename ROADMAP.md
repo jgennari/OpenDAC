@@ -4,57 +4,28 @@
 
 ## Unreleased
 
-### v0.5.2 — Functionally complete locally
+### v0.5.4 — Faster library navigation
 
-- [x] Accelerate [fast volume turns](docs/development/052-volume.md) and [return to the active song](docs/development/052-idle.md) after five seconds of inactivity.
-- [x] Pan [long titles](docs/development/music.md) by pixel on the selected row and Now Playing.
-- [x] Skip unchanged [OLED pages](docs/panel-bus.md) and preview [left and right PCM peaks](docs/development/052-meters.md) at up to 8 Hz.
-- [x] Match the [five reference screens and related states](docs/development/052-review.md#visual-fixes) and compare paired frames before accepting visual changes.
-- [x] Decode [FLAC through LPC order 32](docs/development/052-lpc.md) and replay Shrike from stopped and during track changes in the simulator.
-- [x] Verify [Shrike playback and three reference frames](docs/development/052-review.md#nano-digital-check) over USB on HW 1.0.0.
-- [x] Keep the current screen during [SD reads](docs/development/music.md#waiting-for-storage), delay header feedback and let Back cancel navigation.
-- [x] [Cache the parent page and prefetch after the wheel settles](docs/development/052-cache.md). Check latency and FLAC continuity in simulation.
-- [x] In Now Playing, click to pause or resume and hold for Back. Keep playing while browsing.
-- [x] Hold the wheel for five seconds for [standby](docs/development/052-standby.md) and click to wake.
-- [x] Stage [Home and Library redraws](docs/panel-bus.md) offscreen and [scroll long navigation labels](docs/development/052-cards.md) at a fixed size.
-- [x] Read [late FLAC comments](docs/development/052-flac-tags.md) and [group repeated artists across track batches](docs/development/metadata-coverage.md#local-follow-up-after-live-browsing).
-- [x] Use Files, Artists and Albums on Nano. [Show filenames in Files and keep track numbers for tagged views and playback](docs/development/052-cache.md#folder-track-labels).
-- [x] Hold Play for Stop and [time standby from the physical switch](docs/development/052-standby.md).
+The [v0.5.3 release](https://github.com/jgennari/OpenDAC/releases/tag/v0.5.3) caches three recent pages. Keep the [20 KiB mount index](docs/development/053-index.md) experimental until the physical checks pass.
 
-#### Hardware checks before release
+#### Cache performance and RAM ownership
 
-- [ ] Flash the revised build. Check Home and Library tearing, Too Sweet tags, Gracie Abrams grouping and scan latency. Check open, cancel and Back on a large card, pause, standby and wake.
-- [ ] Check fast detents during codec startup. Sampling pins before audio service passed the simulator’s single-detent check after a track switch. Confirm on hardware.
-- [ ] Confirm the [single-step selection change](docs/panel-bus.md) by watching the physical OLED.
-- [ ] Before shipping, compare volume feel, list refresh and channel visibility on a Nano. Check detent capture, playback continuity and power cost with meters active.
+- [ ] Measure cache misses and SD reads on HW 1.0.0 for Files, Artists and Albums. Include Back after paging through a child folder.
+- [ ] Compare first and repeat visits while idle and during FLAC playback. Record time to the first usable row, missed inputs, stale results and audio underruns.
+- [ ] Verify a true battery cold start and fault recovery on hardware. [Standby, Loader resets and simulated crashes](docs/development/053-qualification.md) cover different conditions.
+- [ ] With the index populated, check card swaps, cold boot and USB File and DAC handoffs. Verify RAM guards and confirm no stale entries survive a remount.
 
-#### Completed cache work and research
-
-- [x] [Measure mount-cache RAM candidates](docs/development/mount-cache-memory.md). Keep the 192 KiB image.
-- [x] [Cache three recent pages](docs/development/052-cache.md) in post-boot scratch. Check repeat reads, eviction and remounts in fixtures.
-- [x] [Probe 20 KiB in simulation and compare warm Back strategies](docs/development/cache-20k.md). Keep the range unallocated on hardware.
-- [x] [Protect the immediate Files parent and separate grouped listings from track hint checks](docs/development/052-cache.md). Verified with host read counters.
-- [x] [Trace Loader access and model sparse Files checkpoints](docs/development/cache-20k-handoff.md). Recover low RX space before bench qualification.
-
-### v0.5.3 — Local RAM qualification in progress
-
-- [x] Keep [music volume and mute](docs/development/music.md#now-playing) across tracks, Stop, display sleep and standby.
-- [x] Count one [five-second wheel hold](docs/development/052-standby.md) across all screens, including USB DAC and File.
-- [x] Recover 3,084 bytes with the [Thumb recipe](docs/development/player-recipe.md) and [OLED tables](docs/development/053-display-size.md).
-- [x] Enforce [linker bounds](docs/development/053-layout.md) and [check the read-only probe on HW 1.0.0](docs/development/053-qualification.md).
-- [x] Verify [96 kHz FLAC in Chromium](docs/development/053-index.md#browser-playback-follow-up) with standard and indexed player ELFs.
-- [ ] Measure remaining cache misses on the Nano.
-- [x] Test all five [guarded RAM pages](docs/development/053-qualification.md), standby, card reinsertion and USB mode changes on HW 1.0.0.
-- [x] Prototype the [asynchronous mount index and sparse Files checkpoints](docs/development/053-index.md) behind a private build option.
-- [ ] Finish cold-start and fault recovery qualification before enabling the extra 20 KiB in normal firmware.
-- [ ] Compare cold and warm navigation during idle and FLAC playback. Check for stale results, missed inputs and audio underruns.
-- [ ] Check physical card swaps, cold boot and USB ownership changes with the cache populated.
-
-### Library and power backlog
+#### Metadata
 
 - [ ] Extend grouping to standalone Albums and across windows of distinct groups.
 - [ ] [Recover MP3 metadata beyond the first sector](docs/development/metadata-coverage.md), decode Unicode ID3 and use conservative folder and filename fallbacks only for missing fields.
-- [ ] Verify the [battery hold circuit](docs/firmware/power.md#battery-usb-and-power-hold), USB behavior and restart electrically before implementing true power-off.
+
+#### Nano interface checks carried over from v0.5.2
+
+- [ ] Check Home and Library for tearing and confirm [single-step row changes](docs/panel-bus.md) on the physical OLED.
+- [ ] Check Too Sweet tags, Gracie Abrams grouping and scan latency on a large card. Exercise open, cancel, Back, pause, standby and wake.
+- [ ] Check fast wheel turns during codec startup. The simulator covered a single detent after a track switch.
+- [ ] Assess volume feel, list refresh and meter visibility. Measure playback continuity and power draw with meters active.
 
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
 
@@ -95,6 +66,7 @@
 
 Complete the v0.4.0–v0.8.0 checks above before running final analog and battery qualification.
 
+- [ ] Verify the [battery hold circuit](docs/firmware/power.md#battery-usb-and-power-hold), USB behavior and restart electrically before implementing true power-off.
 - [ ] Complete [electrical qualification](docs/verification/analog-evidence.md). Verify rails, channel mapping, isolation, gain, noise, distortion, clipping, DC, transients, idle current and temperature. Compare unloaded and dummy-load captures with stock and v0.2.5 on the same fixture.
 - [ ] Validate [power management](docs/firmware/power.md), charging, display timeout, low-battery shutdown and USB attach/detach. Run battery and USB endurance tests on the same build through repeated power cycles.
 
@@ -119,6 +91,23 @@ Complete the v0.9.0 release-candidate gates above before promoting the hardware 
 | Signal tools | [Muted waveform, edit and pause tests](docs/firmware/stream.md) passed on hardware. The [unloaded two-channel gain sweep](docs/verification/measure-tone.md#unloaded-full-scale-pcm-results) used a private bench image. |
 
 ## Completed releases
+
+### v0.5.3 — Player controls and library browsing
+
+[Release notes](CHANGELOG.md#v053) · [Downloads](https://github.com/jgennari/OpenDAC/releases/tag/v0.5.3) · [Release checks](https://github.com/jgennari/OpenDAC/actions/runs/51237782009)
+
+The local v0.5.2 work shipped in v0.5.3. Public player images remain emulator-only.
+
+- [x] Keep [music volume and mute](docs/development/music.md#now-playing) across tracks, Stop, sleep and standby. Hold the wheel for [five seconds from any screen](docs/development/052-standby.md) for standby.
+- [x] Browse actual folders in Files, show track numbers in tagged views and [cache three recent pages](docs/development/052-cache.md). Keep the current screen during [SD reads](docs/development/music.md#waiting-for-storage) and let Back cancel.
+- [x] Refresh the [OLED layout](docs/development/052-review.md#visual-fixes), [scroll long labels](docs/development/052-cards.md), show [stereo peaks](docs/development/052-meters.md), accelerate [volume changes](docs/development/052-volume.md) and [return to Now Playing](docs/development/052-idle.md) after five idle seconds.
+- [x] Read [late FLAC tags](docs/development/052-flac-tags.md), [group repeated artists](docs/development/metadata-coverage.md#local-follow-up-after-live-browsing) and decode [LPC through order 32](docs/development/052-lpc.md). Verify [Shrike and three OLED frames](docs/development/052-review.md#nano-digital-check) digitally on HW 1.0.0.
+
+#### Memory research and verification
+
+- [x] Recover 3,084 bytes with the [Thumb recipe](docs/development/player-recipe.md) and [OLED tables](docs/development/053-display-size.md). Keep the 192 KiB image and enforce [linker bounds](docs/development/053-layout.md).
+- [x] [Evaluate cache RAM](docs/development/mount-cache-memory.md), [model sparse checkpoints](docs/development/cache-20k.md) and [trace Loader access](docs/development/cache-20k-handoff.md). Test [five guarded pages](docs/development/053-qualification.md) through standby, card reinsertion and USB mode changes on HW 1.0.0.
+- [x] Prototype the private asynchronous index and sparse Files checkpoints. Verify [96 kHz FLAC in Chromium](docs/development/053-index.md#browser-playback-follow-up) with standard and indexed builds.
 
 ### v0.5.1 — Keep your place while browsing
 
