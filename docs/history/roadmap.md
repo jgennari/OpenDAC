@@ -1,0 +1,95 @@
+# Completed roadmap milestones
+
+[Current roadmap](../../ROADMAP.md) · [Release notes](../../CHANGELOG.md)
+
+These checklists describe each release at the time it shipped. Build limits and procedures may have changed since then.
+
+## v0.5.5 — USB DAC controls and browser playback reliability
+
+- [x] Match all three [128 × 32 USB DAC screens](../../docs/development/055-ui.md) pixel for pixel. Share Now Playing wheel controls and Volume Limit, and show independent pre-gain meters with peak hold.
+- [x] Check gain ramps, continuous digital output during redraws, stopped streams and return to USB Control in [linked USB replay](../../docs/development/055-audio.md). Physical host and analog checks remain open.
+- [x] Match current FLAC decoder loops and [compare fused execution with single steps](../../docs/development/055-thumb.md).
+- [x] [Measure Chromium playback headroom and queue reserve](../../docs/development/055-browser.md). Require consecutive pre-tag passes with zero underruns and queue gaps on both fixtures.
+
+## v0.5.4 — Library grouping and controls
+
+- [x] Group [artists and albums](../../docs/development/054-groups.md) across catalog windows, including standalone Albums.
+- [x] Read [late Unicode ID3 tags](../../docs/development/054-id3.md) and [fill missing labels](../../docs/development/metadata-coverage.md#v054-catalog-fallbacks). Compare host parser output with 738 source tracks.
+- [x] Reverse Now Playing volume, fill all ten hold bars and keep the [SD pulse moving](../../docs/development/054-controls.md).
+- [x] Use [one player memory layout](../../docs/development/player-recipe.md#player-memory) and retire the experimental index and RAM probes. Keep 20 KiB reserved pending hardware qualification.
+
+## v0.5.3 — Player controls and library browsing
+
+[Release notes](../../CHANGELOG.md#v053) · [Downloads](https://github.com/jgennari/OpenDAC/releases/tag/v0.5.3) · [Release checks](https://github.com/jgennari/OpenDAC/actions/runs/51237782009)
+
+The local v0.5.2 work shipped in v0.5.3. Public player images remain emulator-only.
+
+- [x] Keep [music volume and mute](../../docs/development/music.md#now-playing) across tracks, Stop, sleep and standby. Hold the wheel for [five seconds from any screen](../../docs/development/052-standby.md) for standby.
+- [x] Browse actual folders in Files, show track numbers in tagged views and [cache three recent pages](../../docs/development/052-cache.md). Keep the current screen during [SD reads](../../docs/development/music.md#waiting-for-storage) and let Back cancel.
+- [x] Refresh the [OLED layout](../../docs/development/052-review.md#visual-fixes), [scroll long labels](../../docs/development/052-cards.md), show [stereo peaks](../../docs/development/052-meters.md), accelerate [volume changes](../../docs/development/052-volume.md) and [return to Now Playing](../../docs/development/052-idle.md) after five idle seconds.
+- [x] Read [late FLAC tags](../../docs/development/052-flac-tags.md), [group repeated artists](../../docs/development/metadata-coverage.md#local-follow-up-after-live-browsing) and decode [LPC through order 32](../../docs/development/052-lpc.md). Verify [Shrike and three OLED frames](../../docs/development/052-review.md#nano-digital-check) digitally on HW 1.0.0.
+
+### Memory research and verification
+
+- [x] Recover 3,084 bytes with the [Thumb recipe](../../docs/development/player-recipe.md) and [OLED tables](../../docs/development/053-display-size.md). Keep the 192 KiB image and enforce [linker bounds](../../docs/development/053-layout.md).
+- [x] [Evaluate cache RAM](../../docs/development/mount-cache-memory.md), [model sparse checkpoints](../../docs/development/cache-20k.md) and [trace Loader access](../../docs/development/cache-20k-handoff.md). Test [five guarded pages](../../docs/development/053-qualification.md) through standby, card reinsertion and USB mode changes on HW 1.0.0.
+- [x] Prototype the private asynchronous index and sparse Files checkpoints. Verify [96 kHz FLAC in Chromium](../../docs/development/053-index.md#browser-playback-follow-up) with standard and indexed builds.
+
+## v0.5.1 — Keep your place while browsing
+
+[Interface study](https://opendac-nano-study-jg-821.joeygennari.chatgpt.site/) · [Implementation plan](../../docs/development/interface-v051.md) · [Linked comparison](../../docs/verification/interface-v051.md)
+
+- [x] Separate focus and playback in a [three-row sliding browser](../../docs/development/051-browser.md). Show the parent, active track and distinguishing title suffixes across page changes.
+- [x] Show [queue metadata, clocks and volume limits](../../docs/development/051-listening.md) with a fixed playback icon. Defer meters pending profiling.
+- [x] Preview [wheel holds](../../docs/development/051-input.md), pause on wake and clarify [media recovery, signal controls and USB File exit](../../docs/development/051-recovery.md).
+
+## v0.5.0 — Unified single-binary firmware
+
+Run the exact same 192 KiB player binary in the emulator and on HW 1.0.0. Drop the 152 KiB vs. 192 KiB split, legacy emulator import compatibility and separate "virtual firmware" code paths; preserve `docs/history/` as an archive of earlier trials.
+
+- [x] **Emulator readiness (`thumb/` and `sim/src/nano/`):** Implement Cortex-M3 `WFI` (`0xbf30`) sleep/wake in [thumb/src/cpu.rs](../../thumb/src/cpu.rs) and host-side spin-loop fast-forwarding in [sim/src/nano/bus.rs](../../sim/src/nano/bus.rs) for SysTick wait loops, Core B mailbox polls and Core A idle loops. Remove the `0x5001_0ff0` (`virtual_wait`) and `0x5001_0ff4` (`PANEL_SHIFT`) paravirtual registers and 152 KiB legacy import paths from `sim/src/nano/`. Verify the unmodified hardware ELF runs with real bit-banged GPIO0 OLED I²C and zero audio underruns in desktop tests (`sim/tests/dual_core.rs`, `sim/tests/nano_endurance.rs`) and Chromium WASM (`scripts/web-smoke.sh`).
+- [x] **Remove all virtual-only firmware paths (`board/`):** Delete `virtual_nano_irq`, `OPENDAC_VIRTUAL_NANO_IRQ`, `virtual_wait`, `PANEL_SHIFT`, `board/src/bin/player/memory.rs`, `burst = 16` and every `cfg!(virtual_nano_irq)` divergence across `board/src/decode_core.rs`, `board/src/decode_core/boot.rs`, [board/src/panel_bus.rs](../../board/src/panel_bus.rs), [board/src/bin/player.rs](../../board/src/bin/player.rs), `board/src/bin/player/media.rs`, `board/src/bin/player/native.rs`, `board/src/bin/player/native/render.rs`, `board/src/bin/player/native_output/io.rs`, `board/src/bin/player/size.rs` and [board/build.rs](../../board/build.rs) (including `-Oz` special-casing on `pvmp3_framedecoder.cpp` and `LAYOUT_STOCK_WINDOW`).
+- [x] **Unify layout, build, packaging, metrics and CI (`src/`, `xtask/`, `sim/`, `scripts/`, `.github/`):** Replace `Target::Virtual` vs. `Target::Hardware` and all 152 KiB constants in [src/nano_layout/mod.rs](../../src/nano_layout/mod.rs) and `src/nano_layout/compatibility.rs` with one player layout. Collapse [xtask/src/player.rs](../../xtask/src/player.rs) and [scripts/player.sh](../../scripts/player.sh) to a single `opt-level=3` player build (keeping opt-in `--bench-gain` for private scope runs). Update `package_player.rs`, `package_hardware.rs`, `manifest.rs`, `memory.rs`, `metrics.rs`, `sim/src/web_shell.rs`, `sim/web/app.js`, `scripts/build-dist.sh` and GitHub Actions workflows so public releases ship the raw `.bin` from that single ELF while flashable 11 MiB `.candidate` slots, `--bench-gain` builds, stock dumps and bench receipts stay private. Add regression guards in [scripts/check-cleanup.sh](../../scripts/check-cleanup.sh) blocking `OPENDAC_VIRTUAL_NANO_IRQ`, `Target::Virtual` and two-size firmware references.
+- [x] **Active documentation sweep:** Remove all references to separate "virtual firmware" and the 152 KiB vs. 192 KiB firmware split across `README.md`, `AGENTS.md`, `docs/*.md`, `docs/{development,firmware,hardware,simulator,verification}/`, `sim/README.md` and `sim/web/README.md`, keeping `docs/history/` untouched as historical record. Document the single-binary public raw `.bin` vs. private flashable `.candidate` boundary. Verify with `node scripts/check-doc-links.mjs` and `./scripts/build-dist.sh --verify`.
+
+## v0.4.0 — Pre-v1 firmware hardening
+
+The [unloaded HW 1.0.0 playback check](../../docs/verification/v040-nano.md) passed. Broader hardware and analog qualification remain open.
+
+- [x] Capture crash state in SRAM, attempt DMA halt and codec mute, and support [USB read and clear after warm restart](../../docs/verification/crash.md). Audit both linked ELFs for panic paths.
+- [x] Use one [session owner](../../docs/verification/session.md) for Music, Tools, USB modes, remount and quiescence. Block further use after unverified teardown.
+- [x] Retire legacy non-IRQ playback, split [device and media loops](../../docs/verification/hygiene.md), centralize MMIO and stack bounds, and deny unsafe code by default.
+- [x] Quiesce audio, storage and OLED in order through [USB Control](../../docs/verification/power.md). Bound peripheral waits and document [watchdog policy](../../docs/firmware/power.md#rknanod-watchdog-policy).
+- [x] Gate low-RX headroom and linked simulator MSP/PSP peaks for both player builds in CI and record them in the [distribution manifest](../../docs/verification/metrics.md). Keep the 152 KiB Virtual Nano window.
+
+## v0.3.4 — Library clarity and SD playback
+
+- [x] Adapt high-rate SD read-ahead and pace gain updates. [Three 96 kHz tracks finished on hardware](../../docs/verification/high-rate-sd.md#digital-hardware-results).
+- [x] Bound live Tools volume polling and finish interrupted codec transfers. [Unloaded Nano sweep](../../docs/verification/live-tools.md#unloaded-hardware-retest) completed with five volume changes and no underflows.
+- [x] Distinguish [duplicate track titles](../../docs/development/music.md#duplicate-titles) within each loaded catalog window. [Virtual Nano OLED and host checks](../../docs/development/music.md#duplicate-title-verification)
+- [x] Draw ampersands in OLED music labels and skip unsupported characters when drawing, scrolling and truncating titles. [Build and test](../../README.md#build-and-test)
+- [x] Restore readable files when extracting public player ZIPs with macOS `unzip`. [Host packaging checks](../../docs/verification/player-archive.md)
+
+## v0.3.3 — OpenDAC.io emulator controls
+
+- [x] Present Echo Nano firmware first on OpenDAC.io, with visible firmware and virtual SD controls and keyboard help in the [browser emulator toolbar](../../sim/web/README.md#use-the-emulator).
+
+## v0.3.2 — Live Signal Tools
+
+- [x] Move [Tools](../../docs/firmware/live-tools.md) to the player's IRQ output with live edits, pause, resume, Stop and shared volume limits. [Virtual Nano checks](../../docs/verification/live-tools.md)
+- [x] Publish [versioned changelog entries](../../docs/releases.md#release-notes) with GitHub Releases.
+
+## v0.3.1 — Codebase cleanup
+
+Track the [migration and verification evidence](../../docs/cleanup.md). Preserve playback behavior, recovery inputs and the boundary between public and private artifacts.
+
+- [x] Record [baseline builds and regression results](../../docs/cleanup.md#comparison-with-a90bdd8).
+- [x] Verify [release archives](../../docs/verification/player-archive.md) in Rust.
+- [x] Rename [connected device controls](../../docs/simulator/connected-device.md) and organize [research](../../docs/development/driver-audit.md) and [documentation](../../docs/README.md).
+- [x] Share the Thumb interpreter with [offline Loader verification](../../docs/cleanup-loader.md).
+- [x] Unify [player builds](../../docs/development/player-recipe.md) in Rust.
+- [x] Replace [private playback verification](../../docs/verification/hardware-replay.md) with Rust and remove the Python dependency.
+- [x] Centralize [player memory limits](../../docs/firmware/player-layout.md) and preserve compatibility with saved images.
+- [x] Rename [firmware interfaces](../../docs/firmware/player-build.md) and retire obsolete build profiles.
+- [x] Migrate [OpenDAC build names](../../docs/development/build-identity.md) and add a [regression check](../../docs/development/cleanup-guard.md).
+- [x] Verify [host, firmware, desktop and browser behavior](../../docs/cleanup.md#verified-distribution) on the integrated commit.
