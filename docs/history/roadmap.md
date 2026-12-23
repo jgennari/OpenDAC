@@ -7,7 +7,7 @@ These checklists describe each release at the time it shipped. Build limits and 
 ## v0.5.7 — Memory management
 
 - [x] Compare [linked code, constants and feature estimates](../verification/metrics.md) to the previous release and flag the largest changes.
-- [x] Recover [548 bytes locally](../development/057-memory.md#image-savings) through MP3 table removal and instruction merging.
+- [x] Recover [480 bytes locally](../development/057-memory.md#image-savings) through MP3 table removal and simpler window selection.
 - [x] Verify playback, browsing and USB with the optimized linked player.
 - [x] Map [buffer lifetimes](../development/057-lifetimes.md) and exercise successful and failed handoffs.
 - [x] Test a [shorter Core B copy](../development/057-coreb.md) including startup, decode and faults. Keep the verified layout.

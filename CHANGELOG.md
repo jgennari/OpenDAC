@@ -7,7 +7,7 @@
 ### Player
 
 - Clicking an artist or album restores the list heading while the SD card loads the next screen. The BACK bars disappear on release.
-- The MP3 decoder now calculates short-block windows from existing band boundaries. Together with smaller compiled code, this freed 548 bytes in a local comparison with the start of this release cycle. The player download remains 192 KiB.
+- The MP3 decoder now calculates short-block windows from existing band boundaries. This freed 480 bytes in the local build compared with the start of this release cycle. The player download remains 192 KiB.
 
 ### Developer tools
 
