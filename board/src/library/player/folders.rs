@@ -1,5 +1,6 @@
 //! Folder-first scheduler for the integrated RX64 image.
 use super::*;
+mod fallback;
 use opendac::ui::{Event, MusicRow};
 
 use super::compact::{AliasStem, HINT_BYTES, HintNames, alias_stem};
@@ -1725,6 +1726,7 @@ pub struct CatalogScan {
     depth: usize,
     // Root has an empty stem. Traversal and catalog replay refill deeper
     // breadcrumbs before visiting the files that refer to them.
+    path_names: fallback::Path,
     folders: [AliasStem; if PAGED { MAX_DEPTH + 1 } else { 0 }],
     pending: Option<Entry>,
     file: Option<FileCursor>,
@@ -1751,6 +1753,7 @@ impl CatalogScan {
         target: None,
         positions: [DirectoryPosition::EMPTY; MAX_DEPTH + 1],
         depth: 0,
+        path_names: fallback::Path::EMPTY,
         folders: [[0; 8]; if PAGED { MAX_DEPTH + 1 } else { 0 }],
         pending: None,
         file: None,
@@ -1993,6 +1996,11 @@ impl CatalogScan {
                 self.depth += 1;
                 if PAGED {
                     self.folders[self.depth] = alias_stem(entry.name);
+                    let alias = Name::new(entry.name);
+                    self.path_names.enter(
+                        self.depth,
+                        entry.long_name().unwrap_or_else(|| alias.text()),
+                    );
                 }
                 self.positions[self.depth] = work.cursor.as_ref().unwrap().position();
                 self.progress.folders += 1;
@@ -2022,6 +2030,23 @@ impl CatalogScan {
             _ => Tags::checked_wave_prefix(stage, entry.size),
         }
     }
+    fn catalog_tags<'a>(
+        &'a self,
+        entry: &'a Entry,
+        stage: &'a [u8],
+        alias: &'a Name,
+    ) -> Option<Tags<'a>> {
+        let tags = self.tags(entry, stage)?;
+        Some(if PAGED {
+            self.path_names.fill(
+                self.depth,
+                entry.long_name().unwrap_or_else(|| alias.text()),
+                tags,
+            )
+        } else {
+            tags
+        })
+    }
     // Keep tag parser temporaries off the stack throughout the SD poll.
     #[inline(never)]
     fn parse(&mut self, index: &mut Compact, stage: &[u8], service: &mut dyn FnMut()) -> bool {
@@ -2035,7 +2060,7 @@ impl CatalogScan {
         if self.mounted.as_deref().is_some_and(|m| m.collecting) {
             use super::compact::fallback;
             let m = self.mounted.take().unwrap();
-            if let Some(tags) = self.tags(entry, stage) {
+            if let Some(tags) = self.catalog_tags(entry, stage, &alias) {
                 let artist = fallback(tags.album_artist, fallback(tags.artist, "Unknown Artist"));
                 let album = fallback(tags.album, "Unknown Album");
                 let codec = if self.scanning_flac {
@@ -2063,7 +2088,7 @@ impl CatalogScan {
             self.file = None;
             return false;
         }
-        let tags = self.tags(entry, stage);
+        let tags = self.catalog_tags(entry, stage, &alias);
         if let Some(mut tags) = tags {
             if PAGED && self.groups.active && !self.using_index() {
                 use super::compact::fallback;

@@ -30,3 +30,9 @@ The [cooperative reader](052-flac-tags.md) recovered a grouping artist, album an
 In Artists, if the first track window fills with repeated names, the player rescans using one record per artist. Opening an artist builds one record per album for that artist. Selecting an album collects its tracks across the original window boundaries. The first file cluster identifies where to resume matching the exact stored labels. Back and playback restoration replay the saved group and page. Reads stay cooperative and Back can cancel the scan. Replaying a large card can increase time to open or return from a group.
 
 Run `cargo test -p opendac-board --features player --test library_player repeated_artists`. The generated 70-track test interleaves two artists with the same album name, visits all 35 tracks for one artist and restores its queue after Back. A window still holds at most 32 groups and 1,024 bytes of text. Repetitions can remain across distinct group windows, when the initial window has no repeated artists, and in the standalone Albums view.
+
+## v0.5.4 catalog fallbacks
+
+In Artists and Albums the [fallback code](../../board/src/library/player/folders/fallback.rs) fills gaps without editing files. Use an artist folder with an optional album subfolder. The first three levels retain up to 19 UTF-8 bytes each. A leading Music, Audio, Artists, Albums, MP3 or FLAC directory and a final numbered CD, Disc or Disk folder are ignored within that limit. A flat artist folder supplies no album. Other layouts may give misleading labels, so tag compilations and nonstandard folders explicitly.
+
+Missing titles use the filename stem without a leading track number and separator. An artist prefix separated by ` - ` is dropped only when it matches the artist directory. Files retains the original names. Run `cargo test -p opendac-board --features player --lib metadata_fallback`.
