@@ -32,3 +32,11 @@ The DAC interface follows [USB Audio Class 1.0](https://www.usb.org/sites/defaul
 A packet timeout while streaming shows E90 after the route has muted and retired cleanly. Click to return to waiting for PCM. A fresh stream can also recover automatically. A lost USB session after connection prompts a cable check. Startup and output faults offer no retry and display a diagnostic code when available. Hold the wheel to exit any error. The fixed-rate descriptor has no sample-rate control, so the device cannot infer a host rate mismatch from missing packets. The [rate guidance](../development/056-usb-dac-errors.md) is tested with an explicitly supplied cause.
 
 The linked replay above also stops sending packets with the streaming alternate selected, checks mute, TX shutdown and the E90 frame, clicks retry, then checks resumed stereo samples and exit. The host UI tests cover retry enabled and disabled for the same code and hold-to-exit across all four screen layouts.
+
+## File transfer timing
+
+The original build enumerated on macOS as Nano SD Reader with a 127.9 GB FAT32 card. FSKit timed out after 20 seconds during volume activation, before Finder could show the disk. This observation does not establish filesystem damage.
+
+USB File now selects the native 24 MHz SD clock after initialization. On a dynamic, dedicated FIFO core it reserves 128 words for EP1 and submits eight full-speed packets per 512-byte sector. Shared or fixed FIFOs retain single-packet submissions. Once the FIFO owns the last packet, the next CMD17 can proceed while USB drains it.
+
+For hardware qualification, time three cold mounts of the same card, check the mount point with `diskutil info`, and compare a large file checksum against an external reader. Record elapsed time and throughput, then eject before leaving File. The host packet-count tests do not measure physical throughput.

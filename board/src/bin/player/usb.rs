@@ -108,6 +108,7 @@ enum Phase {
 pub struct Usb {
     running: bool,
     dedicated_fifos: bool,
+    sector_fifo: bool,
     configured: bool,
     halted: bool,
     idle: u8,
@@ -124,6 +125,7 @@ impl Usb {
         Self {
             running: false,
             dedicated_fifos: false,
+            sector_fifo: false,
             configured: false,
             halted: false,
             idle: 0,
@@ -136,10 +138,10 @@ impl Usb {
         }
     }
     pub fn new() -> Self {
-        Self::new_device()
+        Self::new_device(false)
     }
 
-    fn new_device() -> Self {
+    fn new_device(file: bool) -> Self {
         let mut device = Self::idle();
 
         masked(CRU + 0x80, 1 << 7, 0); // clk_usbphy
@@ -201,9 +203,18 @@ impl Usb {
             if read(GHWCFG3) >> 16 < 256 {
                 return device;
             }
-            write(GRXFSIZ, 128);
-            write(GNPTXFSIZ, (64 << 16) | 128);
-            write(DIEPTXF1, (64 << 16) | 192);
+            if file && device.dedicated_fifos {
+                // Bulk OUT arms one 64-byte packet at a time. Reserve a
+                // whole sector on EP1 so SD can run while USB drains it.
+                write(GRXFSIZ, 96);
+                write(GNPTXFSIZ, (32 << 16) | 96);
+                write(DIEPTXF1, (128 << 16) | 128);
+                device.sector_fifo = read(DIEPTXF1) == (128 << 16) | 128;
+            } else {
+                write(GRXFSIZ, 128);
+                write(GNPTXFSIZ, (64 << 16) | 128);
+                write(DIEPTXF1, (64 << 16) | 192);
+            }
         }
         write(GINTSTS, u32::MAX);
         if !device.reset_bus() {

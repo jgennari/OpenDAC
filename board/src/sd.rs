@@ -418,6 +418,17 @@ impl<H: Host> BlockDevice for OwnedCard<H> {
     }
 }
 
+#[cfg(feature = "audio-engine-output-irq")]
+impl<R: Registers> OwnedCard<Controller<R>> {
+    /// Switch an initialized, idle SD session to the native 24 MHz clock.
+    pub fn start_fast_io(&mut self) -> Result<(), Error> {
+        self.check_media()?;
+        self.host
+            .start_fast_stream()
+            .inspect_err(|_| self.invalidate())
+    }
+}
+
 /// Result of a sector read through the opt-in native playback adapter.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StreamingError {
@@ -445,10 +456,7 @@ impl<R: Registers> StreamingCard<Controller<R>> {
         if self.streaming.get() || self.card.sectors == 0 {
             return Err(Error::Invalidated);
         }
-        if let Err(error) = self.card.host.start_fast_stream() {
-            self.card.invalidate();
-            return Err(error);
-        }
+        self.card.start_fast_io()?;
         self.enable_streaming();
         Ok(())
     }

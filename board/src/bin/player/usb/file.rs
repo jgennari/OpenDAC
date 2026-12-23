@@ -47,7 +47,14 @@ impl<'a> File<'a> {
                     attempts: 256,
                 },
             ) {
-                Ok(card) => Some(card),
+                Ok(mut card) => {
+                    if card.start_fast_io().is_ok() {
+                        Some(card)
+                    } else {
+                        retirement_failed = card.into_host().power_off_checked().is_err();
+                        None
+                    }
+                }
                 Err((_, mut host)) => {
                     retirement_failed = host.power_off_checked().is_err();
                     None
@@ -160,7 +167,9 @@ impl<'a> File<'a> {
                     usb.arm_bulk_out();
                 }
             }
-            State::Read(lba) if read(DIEPCTL1) & EP_ENABLE == 0 => {
+            // bulk_in copies the previous bytes into the hardware FIFO
+            // before returning. The sector buffer is already free for reuse.
+            State::Read(lba) => {
                 if self
                     .card
                     .as_mut()
@@ -178,7 +187,11 @@ impl<'a> File<'a> {
                 }
             }
             State::Data { at, end } => {
-                let next = (at + 64).min(end);
+                let next = if usb.sector_fifo {
+                    end
+                } else {
+                    (at + 64).min(end)
+                };
                 if usb.bulk_in(&self.sector[at..next]) {
                     let sent = (next - at) as u32;
                     self.sent += sent;

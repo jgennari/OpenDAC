@@ -19,6 +19,18 @@ pub(super) const FILE: [u8; 32] = [
     7, 5, 0x81, 2, 64, 0, 0, 7, 5, 0x01, 2, 64, 0, 0,
 ];
 
+/// DWC2 DIEPTSIZ1. A terminating zero-length packet still consumes one packet.
+pub(super) fn bulk_transfer_size(bytes: usize) -> u32 {
+    ((bytes.div_ceil(64).max(1) as u32) << 19) | bytes as u32
+}
+
+#[test]
+fn bulk_in_sector_and_short_transfers() {
+    for (bytes, packets) in [(0, 1), (13, 1), (64, 1), (65, 2), (511, 8), (512, 8)] {
+        assert_eq!(bulk_transfer_size(bytes), (packets << 19) | bytes as u32);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

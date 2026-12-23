@@ -67,7 +67,7 @@ impl Alternate {
 
 impl Usb {
     pub fn connect(mode: UsbMode) -> Self {
-        let mut usb = Self::new_device();
+        let mut usb = Self::new_device(mode == UsbMode::File);
         usb.alternate.mode = mode;
         usb
     }
@@ -382,7 +382,7 @@ impl Usb {
             return false;
         }
         write(DIEPINT1, TRANSFER_DONE);
-        write(DIEPCTL1 + 0x10, ONE_PACKET | data.len() as u32);
+        write(DIEPCTL1 + 0x10, descriptors::bulk_transfer_size(data.len()));
         write(DIEPCTL1, self.bulk_in_ctl() | EP_ENABLE | CLEAR_NAK);
         let fifo = FIFO0 + 0x1000;
         for chunk in data.chunks(4) {
