@@ -4,8 +4,10 @@
 
 ## How to update this roadmap
 
+**All updates to the roadmap must happen on the `main` branch.**
+
 1. **Plan** — Keep releases in version order, next first. Use `## vX.Y.Z — Outcome` and one `- [ ]` per testable result. Put work without a target under [Unscheduled](#unscheduled).
-2. **Verify** — In the feature commit, mark verified results `- [x]` and link evidence in `docs/`. Track simulator, digital hardware and measured analog checks separately. Leave unverified checks open.
+2. **Verify** — Include evidence in `docs/` with the feature commit. Once the feature lands on `main`, mark verified results `- [x]` here and link to the evidence. Track simulator, digital hardware and measured analog checks separately. Leave unverified checks open.
 3. **Release** — Move open items to their next target or Unscheduled. Archive finished milestones [newest first](docs/history/roadmap.md). Update the [baseline](#verified-baseline) and [changelog](CHANGELOG.md).
 
 ## v0.5.6 — USB DAC error states

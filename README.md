@@ -50,6 +50,8 @@ Found a track that skips or a title that looks wrong? [Open an issue](https://gi
 
 To send a change upstream, [fork OpenDAC](https://github.com/jgennari/OpenDAC/fork), clone your fork and create a branch. Pick a task from the [roadmap](ROADMAP.md) or start with a regression test. For example, try a title made entirely of spaces. Does the OLED show `UNTITLED`? Add a case alongside the [music label tests](src/ui/tests.rs).
 
+Include tests and documentation with your change. Leave `ROADMAP.md` out of your pull request. Maintainers [update the roadmap](ROADMAP.md#how-to-update-this-roadmap) directly on `main` after merging.
+
 Run `./scripts/check.sh` and [open a pull request](https://github.com/jgennari/OpenDAC/compare) against `jgennari/OpenDAC` on `main`. Describe what changed and how you tested it. For UI changes, include before and after screenshots.
 
 ## Build and test

@@ -13,7 +13,7 @@ Omit `--agent` and `--model` to inherit the parent session's defaults, or overri
 
 ## Feature tracking
 
-Use [ROADMAP.md](ROADMAP.md) for priorities and open work. Update it when a feature lands. Keep entries short and link detailed evidence in `docs/`. Distinguish simulator results, digital hardware checks and measured analog output.
+Read [ROADMAP.md](ROADMAP.md) on `main` for current priorities and open work. Make all roadmap edits and commits in the `main` worktree. After integrating a feature into `main`, the parent agent updates the roadmap with verified results. Keep entries short and link detailed evidence in `docs/`. Distinguish simulator results, digital hardware checks and measured analog output.
 
 ## Developer documentation
 
@@ -21,7 +21,7 @@ Keep [README.md](README.md) current for developers. When adding a feature, expla
 
 ## Git workflow
 
-- Use a separate branch and Git worktree for each concurrent feature. Start with `git worktree add -b <branch> <path> <base>`. Threave children share the parent workspace unless given their own `--cwd`.
+- Use a separate branch and Git worktree for each concurrent release (`release/v#.#.#`). Start with `git worktree add -b <branch> <path> <base>`. Threave children share the parent workspace unless given their own `--cwd`.
 - Test each feature and commit it separately with its tests and documentation. Stage only related files. Preserve unrelated changes.
 - Review and test the integrated result. Reserve version tags for releases.
 
@@ -41,6 +41,8 @@ The build atomically replaces `target/dist/`. Never copy files into it manually.
 For physical installs, follow the [bench deployment](docs/deploy.md) and [recovery](docs/recovery.md) procedures. Keep the flashable `.candidate`, `--bench-gain` builds and replay receipt private. The public raw `.bin` player download is for the emulator until v1.0.0 hardware qualification.
 
 ## GitHub releases
+
+All releases happen from the `main` branch. When a feature is ready to ship, merge that feature into `main`.
 
 Before every release, review changes since the previous tag and update [CHANGELOG.md](CHANGELOG.md). Move the relevant Unreleased items into one `## vMAJOR.MINOR.PATCH` section matching the new tag. Describe user-visible changes and migration steps. [Preview the notes](docs/releases.md#release-notes), commit the changelog and push the release commit to GitHub before tagging.
 
