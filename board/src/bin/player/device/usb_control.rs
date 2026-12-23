@@ -43,23 +43,35 @@ impl DeviceMenu {
                 return reply;
             }
             #[cfg(feature = "ram-observe")]
-            if let Some(reply) = self.boot_ram.reply(request, || {
+            {
                 use crate::session::SessionMode;
 
                 let tools = &self.menu.tools;
                 let session = &tools.slot.session;
-                !self.shutdown.requested()
-                    && self.loader_at_us.is_none()
-                    && tools.ui.usb_mode() == UsbMode::Control
-                    && !native_active
-                    && !tools.active
-                    && tools.pending.is_none()
-                    && !tools.slot.running
-                    && tools.ui.transport().is_none()
-                    && (session.owns(SessionMode::Control) || session.owns(SessionMode::Music))
-                    && tools.slot.audio_released()
-            }) {
-                return reply;
+                let idle = || {
+                    !self.shutdown.requested()
+                        && self.loader_at_us.is_none()
+                        && tools.ui.usb_mode() == UsbMode::Control
+                        && !native_active
+                        && !tools.active
+                        && tools.pending.is_none()
+                        && !tools.slot.running
+                        && tools.ui.transport().is_none()
+                        && tools.slot.audio_released()
+                };
+                #[cfg(feature = "ram-pattern")]
+                if let Some(reply) = self
+                    .boot_ram
+                    .pattern_reply(request, || session.owns(SessionMode::Control) && idle())
+                {
+                    return reply;
+                }
+                if let Some(reply) = self.boot_ram.reply(request, || {
+                    (session.owns(SessionMode::Control) || session.owns(SessionMode::Music))
+                        && idle()
+                }) {
+                    return reply;
+                }
             }
             if self.shutdown.requested() {
                 // Preserve read-only status and frame pages. No UI events, reset,

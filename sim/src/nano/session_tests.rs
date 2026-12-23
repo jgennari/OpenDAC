@@ -122,3 +122,183 @@ fn private_ram_observation_matches_seed_and_fresh_reads() {
             .unwrap();
     }
 }
+
+const PATTERN_START: u32 = 0x0300_b000;
+const PATTERN_END: u32 = 0x0301_0000;
+
+fn pattern_request(seq: u8, page: u8) -> [u8; 64] {
+    let mut request = [0; 64];
+    request[..5].copy_from_slice(&[1, 0x1e, seq, 0, page]);
+    request[5..13].copy_from_slice(b"WRAMPAT1");
+    request
+}
+
+fn pattern_reply(request: &[u8; 64], status: u8) -> [u8; 64] {
+    let mut reply = [0; 64];
+    reply[..4].copy_from_slice(&[1, 0x9e, request[2], request[3]]);
+    reply[4..8].copy_from_slice(b"RPT1");
+    reply[8] = status;
+    reply[9] = request[4];
+    reply
+}
+
+fn pattern_seed() -> (Nano, Vec<u32>) {
+    let data = std::fs::read(opendac_xtask::player::test_image()).unwrap();
+    let mut nano = Nano::load(&data).unwrap();
+    let words = (0..(PATTERN_END - PATTERN_START) / 4)
+        .map(|i| {
+            let word = i.wrapping_mul(0xa531_194d) ^ 0xdead_beef;
+            nano.board.write(PATTERN_START + i * 4, 4, word).unwrap();
+            word
+        })
+        .collect();
+    (nano, words)
+}
+
+fn assert_pattern_seed(nano: &mut Nano, words: &[u32]) {
+    for (i, &expected) in words.iter().enumerate() {
+        let address = PATTERN_START + i as u32 * 4;
+        assert_eq!(
+            nano.board.read(address, 4).unwrap(),
+            expected,
+            "{address:#x}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires a private ram-pattern ELF via NANO_RX"]
+fn private_ram_pattern_restores_every_page_and_rejects_invalid_requests() {
+    let (mut nano, mut words) = pattern_seed();
+    nano.mount(vec![(
+        "TRACK.flac".into(),
+        include_bytes!("testdata/replay-96000-24.flac").to_vec(),
+    )])
+    .unwrap();
+    nano.device_enumerate().unwrap();
+    assert_eq!(owner(&mut nano), 1);
+
+    let guards = [PATTERN_START - 4, PATTERN_END]
+        .map(|address| (address, nano.board.read(address, 4).unwrap()));
+
+    for page in 0..5 {
+        let request = pattern_request(page + 1, page);
+        assert_eq!(
+            nano.device_exchange(&request).unwrap(),
+            pattern_reply(&request, 0)
+        );
+        assert_pattern_seed(&mut nano, &words);
+        for (address, original) in guards {
+            assert_eq!(nano.board.read(address, 4).unwrap(), original);
+        }
+    }
+    assert!(nano.playback_probe().stack_floors_intact);
+
+    for (offset, value) in [(4, 5), (5, 0), (63, 1)] {
+        let mut request = pattern_request(6, 0);
+        request[offset] = value;
+        assert_eq!(
+            nano.device_exchange(&request).unwrap(),
+            pattern_reply(&request, 2)
+        );
+        assert_pattern_seed(&mut nano, &words);
+    }
+
+    let address = PATTERN_START + 137 * 4;
+    words[137] ^= 1;
+    nano.board.write(address, 4, words[137]).unwrap();
+    let request = pattern_request(7, 0);
+    assert_eq!(
+        nano.device_exchange(&request).unwrap(),
+        pattern_reply(&request, 3)
+    );
+    assert_pattern_seed(&mut nano, &words);
+    words[137] ^= 1;
+    nano.board.write(address, 4, words[137]).unwrap();
+
+    let mut seq = 8;
+    control_input(&mut nano, &mut seq, Event::Select);
+    assert_eq!(owner(&mut nano), 2);
+    let request = pattern_request(9, 0);
+    assert_eq!(
+        nano.device_exchange(&request).unwrap(),
+        pattern_reply(&request, 1)
+    );
+    assert_pattern_seed(&mut nano, &words);
+}
+
+#[test]
+#[ignore = "requires a private ram-pattern ELF via NANO_RX"]
+fn private_ram_pattern_restores_on_fault_and_latches_closed() {
+    for (fault, transient) in [
+        (PATTERN_START - 4, false),
+        (PATTERN_END, false),
+        (PATTERN_START + 0x4320, true),
+    ] {
+        let (mut nano, words) = pattern_seed();
+        nano.device_enumerate().unwrap();
+        let request = pattern_request(1, 0);
+        let original_fault_word = nano.board.read(fault, 4).unwrap();
+
+        // Deliver SET_REPORT directly so the simulator can interrupt the
+        // exchange after the first pattern store but before verification.
+        nano.board
+            .usb()
+            .setup(&[0x21, 9, 0, 3, 0, 0, 64, 0])
+            .unwrap();
+        for _ in 0..1000 {
+            nano.run(1024).unwrap();
+            let usb = nano.board.usb();
+            if usb.out_enabled() && usb.arm_out_allocated() == 64 {
+                break;
+            }
+        }
+        assert_eq!(nano.board.usb().arm_out_allocated(), 64);
+        nano.board.usb().out(&request).unwrap();
+        for _ in 0..5000 {
+            nano.run(64).unwrap();
+            if nano.board.read(PATTERN_START, 4).unwrap() != words[0] {
+                break;
+            }
+        }
+        assert_eq!(
+            nano.board.read(PATTERN_START, 4).unwrap(),
+            PATTERN_START.wrapping_mul(0x9e37_79b1)
+        );
+        nano.board.write(fault, 4, original_fault_word ^ 1).unwrap();
+        if transient {
+            // Keep the other-page change live until restoration begins.
+            for _ in 0..5000 {
+                nano.run(64).unwrap();
+                if nano.board.read(PATTERN_START, 4).unwrap() == words[0] {
+                    break;
+                }
+            }
+            assert_eq!(nano.board.read(PATTERN_START, 4).unwrap(), words[0]);
+            nano.board.write(fault, 4, original_fault_word).unwrap();
+        }
+        for _ in 0..1000 {
+            nano.run(1024).unwrap();
+            if nano.board.usb().in_ready() {
+                break;
+            }
+        }
+        assert!(nano.board.usb().take_in().unwrap().is_empty());
+        assert_eq!(
+            nano.device_receive().unwrap(),
+            pattern_reply(&request, if transient { 4 } else { 5 })
+        );
+        assert_pattern_seed(&mut nano, &words);
+
+        if !transient {
+            assert_eq!(nano.board.read(fault, 4).unwrap(), original_fault_word ^ 1);
+            nano.board.write(fault, 4, original_fault_word).unwrap();
+        }
+        let retry = pattern_request(2, 1);
+        assert_eq!(
+            nano.device_exchange(&retry).unwrap(),
+            pattern_reply(&retry, 6)
+        );
+        assert_pattern_seed(&mut nano, &words);
+    }
+}
