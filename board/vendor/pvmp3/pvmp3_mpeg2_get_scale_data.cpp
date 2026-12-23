@@ -101,7 +101,8 @@ Input
 ; Variable declaration - defined here and used outside this module
 ----------------------------------------------------------------------------*/
 
-const uint32 nr_of_sfb_block[6][3][4] =
+// OpenDAC: store the nonnegative scale-factor constants as bytes.
+const uint8 nr_of_sfb_block[6][3][4] =
 {   {{ 6,  5, 5, 5}, {  9,  9,  9, 9}, { 6,  9,  9, 9}},
     {{ 6,  5, 7, 3}, {  9,  9, 12, 6}, { 6,  9, 12, 6}},
     {{11, 10, 0, 0}, { 18, 18,  0, 0}, {15, 18,  0, 0}},
