@@ -154,6 +154,21 @@ pub enum UsbStatus {
     Error,
 }
 
+/// Only report causes that the USB transport can identify.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UsbDacCause {
+    RateUnsupported,
+    ConnectionLost,
+}
+
+/// Diagnostics and recovery capability are independent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UsbDacError {
+    pub cause: Option<UsbDacCause>,
+    pub code: Option<u8>,
+    pub retry: bool,
+}
+
 // Keep each label next to the signal that Play captures.
 type Choice = (&'static [u8], fn(u32) -> Signal);
 const WAVES: &[Choice] = &[
@@ -216,6 +231,7 @@ struct Usb {
     index: usize,
     mode: UsbMode,
     status: UsbStatus,
+    dac_error: Option<UsbDacError>,
     meters: Option<[UsbMeter; 2]>,
 }
 
@@ -521,6 +537,7 @@ impl Ui {
         if self.usb.mode != mode {
             self.usb.mode = mode;
             self.usb.pending = false;
+            self.usb.dac_error = None;
             self.usb.status = UsbStatus::Waiting;
             self.usb.meters = None;
             self.volume_ms = 0;
@@ -534,14 +551,31 @@ impl Ui {
     /// Display the current state of the requested USB function.
     pub fn set_usb_status(&mut self, mode: UsbMode, status: UsbStatus) {
         if self.usb.mode == mode {
+            if mode == UsbMode::Dac && matches!(status, UsbStatus::Error | UsbStatus::Unavailable) {
+                self.set_usb_dac_error(UsbDacError::default());
+                return;
+            }
+            self.usb.dac_error = None;
             self.usb.status = status;
+        }
+    }
+
+    /// Replace stale stream telemetry and consume any outstanding mode selection.
+    pub fn set_usb_dac_error(&mut self, error: UsbDacError) {
+        if self.usb_dac_open() {
+            self.usb.status = UsbStatus::Error;
+            self.usb.dac_error = Some(error);
+            self.usb.pending = false;
+            self.usb.meters = None;
+            self.volume_ms = 0;
+            self.volume_wheel_ms = 0;
         }
     }
 
     /// Publish stereo pre-gain PCM peaks at the Now Playing interval (125 ms).
     /// Use `None` when audio stops and `Some([0; 2])` for streaming silence.
     pub fn set_usb_dac_peaks(&mut self, peaks: Option<[u16; 2]>) -> bool {
-        if !self.usb_dac_open() {
+        if !self.usb_dac_open() || self.usb.dac_error.is_some() {
             return false;
         }
 
@@ -584,7 +618,12 @@ impl Ui {
                 self.page = Page::UsbStatus;
             }
             (Page::Tool(Tool::Usb), Event::Back) => self.page = Page::Home,
-            (Page::UsbStatus, Event::Rotate(detents)) if self.usb_dac_open() => {
+            (Page::UsbStatus, Event::Select) => {
+                self.usb.pending |= self.usb.dac_error.is_some_and(|error| error.retry);
+            }
+            (Page::UsbStatus, Event::Rotate(detents))
+                if self.usb_dac_open() && self.usb.dac_error.is_none() =>
+            {
                 self.adjust_wheel_volume(detents);
             }
             (Page::UsbStatus, Event::Play) if self.usb.mode == UsbMode::File => {}

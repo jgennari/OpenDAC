@@ -26,3 +26,9 @@ cargo test --offline --locked -p opendac-board \
 ```
 
 The DAC interface follows [USB Audio Class 1.0](https://www.usb.org/sites/default/files/audio10.pdf). The polled DWC2 OUT recovery follows the global OUT NAK and endpoint disable sequence documented in the [Linux DWC2 peripheral driver](https://kernel.googlesource.com/pub/scm/linux/kernel/git/bpf/bpf/+/d1f854ac240ea3928a99294390048e9b2aa6fa0e/drivers/usb/dwc2/gadget.c).
+
+## DAC error recovery
+
+A packet timeout while streaming shows E90 after the route has muted and retired cleanly. Click to return to waiting for PCM. A fresh stream can also recover automatically. A lost USB session after connection prompts a cable check. Startup and output faults offer no retry and display a diagnostic code when available. Hold the wheel to exit any error. The fixed-rate descriptor has no sample-rate control, so the device cannot infer a host rate mismatch from missing packets. The [rate guidance](../development/056-usb-dac-errors.md) is tested with an explicitly supplied cause.
+
+The linked replay above also stops sending packets with the streaming alternate selected, checks mute, TX shutdown and the E90 frame, clicks retry, then checks resumed stereo samples and exit. The host UI tests cover retry enabled and disabled for the same code and hold-to-exit across all four screen layouts.
