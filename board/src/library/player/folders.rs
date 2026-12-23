@@ -3,7 +3,9 @@ use super::*;
 mod fallback;
 use opendac::ui::{Event, MusicRow};
 
-use super::compact::{AliasStem, HINT_BYTES, HintNames, alias_stem};
+use super::compact::{
+    AliasStem, GroupCutoff, HINT_BYTES, HintNames, alias_stem, fallback, group_order,
+};
 
 // Keep the 64 KiB WAV diagnostic image on its original single catalog.
 // The integrated Nano player and host tests stream additional windows.
@@ -325,12 +327,11 @@ impl Folders {
         if let Some(m) = self.scan.mounted.as_deref_mut() {
             m.require_names = m.catalog.needs_names(groups.keys[1]);
         }
-        #[cfg(feature = "mount-index")]
-        if groups.keys == [u32::MAX, 0] {
+        if groups.standalone() {
             self.index.open(LibraryView::Albums);
-            return;
+        } else {
+            self.index.open(LibraryView::Artists);
         }
-        self.index.open(LibraryView::Artists);
         self.index.set_depth(groups.depth());
     }
 
@@ -980,20 +981,21 @@ impl Folders {
                 }
             }
             if PAGED
-                && (self.scan.groups.active || view == LibraryView::Artists && self.scan.page != 0)
+                && (self.scan.groups.active
+                    || matches!(view, LibraryView::Artists | LibraryView::Albums)
+                        && self.scan.page != 0)
             {
-                let groups = Groups {
-                    active: view == LibraryView::Artists && self.scan.groups.active,
-                    ..Groups::EMPTY
-                };
-                self.restart_groups(ui, groups, 0, 0, service);
+                self.restart_groups(ui, Groups::root(view), 0, 0, service);
             }
             if PAGED && let Some(target) = &mut self.scan.target {
                 *target = 0;
             }
             // Resolve the initial grouping before accepting a child
             // selection, even if the background scan has only just begun.
-            if PAGED && view == LibraryView::Artists && !self.scan.progress.complete {
+            if PAGED
+                && matches!(view, LibraryView::Artists | LibraryView::Albums)
+                && !self.scan.progress.complete
+            {
                 self.scan.target = Some(0);
             }
             self.index.open_serviced(view, service);
@@ -1247,8 +1249,7 @@ impl Folders {
         }
     }
 
-    // Every window has its own sorted groups. A negative target counts from
-    // the end of the previous window, whose row count isn't known yet.
+    // A negative target counts back from the previous window's unknown end.
     fn move_catalog(&mut self, ui: &mut Ui, old: i32, movement: i32, service: &mut dyn FnMut()) {
         let scan = &self.scan;
         let target = scan.target.unwrap_or(old).saturating_add(movement);
@@ -1271,8 +1272,8 @@ impl Folders {
         self.save_tags();
         // A restored full window has no suspended file cursor. Replay on
         // a miss, while fresh sequential scans keep their lookahead.
-        if target >= 0 && self.scan.pending.is_some() {
-            self.scan.advance();
+        if target >= 0 && (self.scan.pending.is_some() || self.scan.rescan_groups()) {
+            self.advance_catalog();
         } else {
             self.scan.reset();
             self.scan.replay = page;
@@ -1288,6 +1289,17 @@ impl Folders {
         }
         self.scan.target = Some(at);
         self.show_index(ui, 0);
+    }
+
+    fn advance_catalog(&mut self) {
+        if self.scan.rescan_groups() {
+            self.index.advance_group_cutoff(&mut self.scan.cutoff);
+            self.scan.overflow = false;
+            self.scan.progress.folders = 0;
+            self.scan.progress.skipped = 0;
+            self.work.owner = DirectoryOwner::Idle;
+        }
+        self.scan.advance();
     }
 
     pub fn poll<D: BlockDevice>(
@@ -1362,23 +1374,20 @@ impl Folders {
         let inserted = self
             .scan
             .poll(volume, &mut self.work, &mut self.index, stage, service)?;
-        // Retain the fast in-memory path for small cards. If a window
-        // overflows with repeated artists, budget slots for groups instead.
+        // Retain the in-memory path for small cards. An overflowing group
+        // view needs a full-card pass to determine its ordered first page.
         if PAGED
             && self.metadata
             && self.scan.progress.full
             && self.scan.page == 0
             && !self.scan.groups.active
             && self.scan.restore == 0
-            && self.index.repeated_artists()
+            && self.index.groups()
         {
             let at = self.scan.target.unwrap_or(ui.music_index() as i32);
             self.restart_groups(
                 ui,
-                Groups {
-                    active: true,
-                    ..Groups::EMPTY
-                },
+                Groups::root(self.index.view_state().view),
                 at,
                 0,
                 service,
@@ -1402,7 +1411,10 @@ impl Folders {
                 if ui.music_playing_index().is_some() && self.catalog_origin.is_some() {
                     self.index.pin(service);
                 }
-                if self.scan.pending.is_none() && !self.scan.using_index() {
+                if self.scan.pending.is_none()
+                    && !self.scan.using_index()
+                    && !self.scan.rescan_groups()
+                {
                     let page = self.scan.page + 1;
                     let target = self.scan.target;
                     self.scan.reset();
@@ -1410,12 +1422,16 @@ impl Folders {
                     self.scan.replay = page;
                     self.work.owner = DirectoryOwner::Idle;
                 } else {
-                    self.scan.advance();
+                    self.advance_catalog();
                 }
                 self.index.next_page();
                 return Ok(false);
             }
             self.scan.target = None;
+            if self.metadata && target < -rows && self.scan.page > 0 {
+                self.move_catalog(ui, 0, target + rows, service);
+                return Ok(false);
+            }
             if self.scan.restore != 0 {
                 let slot = core::mem::take(&mut self.scan.restore);
                 self.restore_catalog(ui, slot);
@@ -1703,6 +1719,25 @@ impl Groups {
         rows: [0; 2],
         pages: [0; 2],
     };
+    fn root(view: LibraryView) -> Self {
+        Self {
+            active: matches!(view, LibraryView::Artists | LibraryView::Albums),
+            keys: [
+                if view == LibraryView::Albums {
+                    u32::MAX
+                } else {
+                    0
+                },
+                0,
+            ],
+            ..Self::EMPTY
+        }
+    }
+
+    fn standalone(self) -> bool {
+        self.keys[0] == u32::MAX
+    }
+
     fn depth(self) -> usize {
         usize::from(self.keys[0] != 0) + usize::from(self.keys[1] != 0)
     }
@@ -1758,6 +1793,8 @@ pub struct CatalogScan {
     mounted: Option<&'static mut Mounted>,
     groups: Groups,
     origin_groups: Groups,
+    cutoff: GroupCutoff,
+    overflow: bool,
     after_next: DirectoryPosition,
     page: u32,
     origin: u32,
@@ -1785,6 +1822,8 @@ impl CatalogScan {
         mounted: None,
         groups: Groups::EMPTY,
         origin_groups: Groups::EMPTY,
+        cutoff: GroupCutoff { album: 0, end: 0 },
+        overflow: false,
         after_next: DirectoryPosition::EMPTY,
         page: 0,
         origin: 0,
@@ -1819,6 +1858,10 @@ impl CatalogScan {
         }
         false
     }
+    fn rescan_groups(&self) -> bool {
+        PAGED && self.groups.active && self.groups.depth() < 2 && !self.using_index()
+    }
+
     fn advance(&mut self) {
         self.progress.full = false;
         self.page += 1;
@@ -1841,6 +1884,8 @@ impl CatalogScan {
         self.restore = 0;
         self.replay = 0;
         self.target = None;
+        self.cutoff = GroupCutoff::default();
+        self.overflow = false;
         self.depth = 0;
         self.pending = None;
         self.file = None;
@@ -2002,7 +2047,11 @@ impl CatalogScan {
             result => {
                 self.progress.skipped += u32::from(result.is_err());
                 if self.depth == 0 {
-                    self.progress.complete = true;
+                    if self.rescan_groups() {
+                        self.progress.tracks += index.rows() as usize;
+                    }
+                    self.progress.full = self.overflow;
+                    self.progress.complete = !self.overflow;
                 } else {
                     self.depth -= 1;
                     cursor.resume(self.positions[self.depth]);
@@ -2087,7 +2136,6 @@ impl CatalogScan {
         let mut inserted = false;
         #[cfg(feature = "mount-index")]
         if self.mounted.as_deref().is_some_and(|m| m.collecting) {
-            use super::compact::fallback;
             let m = self.mounted.take().unwrap();
             if let Some(tags) = self.catalog_tags(entry, stage, &alias) {
                 let artist = fallback(tags.album_artist, fallback(tags.artist, "Unknown Artist"));
@@ -2117,35 +2165,50 @@ impl CatalogScan {
             self.file = None;
             return false;
         }
+        let grouped = PAGED && self.groups.active && !self.using_index();
+        let depth = self.groups.depth();
+        let mut overflow = self.overflow;
+        let mut cutoff = self.cutoff;
         let tags = self.catalog_tags(entry, stage, &alias);
-        if let Some(mut tags) = tags {
-            if PAGED && self.groups.active && !self.using_index() {
-                use super::compact::fallback;
-                let artist = fallback(tags.album_artist, fallback(tags.artist, "Unknown Artist"));
-                let album = fallback(tags.album, "Unknown Album");
-                let depth = self.groups.depth();
-                // Only a matching entry can overflow a window. It is retried
-                // first on the next page and anchors that page's comparisons.
-                let matches = depth == 0
-                    || if index.rows() == 0 {
-                        self.page > 0 || entry.first_cluster() == self.groups.keys[depth - 1]
-                    } else {
-                        index.matches_group(artist, (depth == 2).then_some(album))
-                    };
-                let group = if depth == 0 { artist } else { album };
-                if !matches || depth < 2 && index.has_group(group, service) {
-                    self.file = None;
-                    self.pending = None;
-                    self.progress.tracks += 1;
-                    return false;
+        if let Some(tags) = tags {
+            if grouped && depth < 2 {
+                let (album, artist) = tag_key(tags);
+                if depth == 1
+                    && !self.groups.standalone()
+                    && cutoff.end == 0
+                    && entry.first_cluster() == self.groups.keys[0]
+                {
+                    index.set_group_cutoff(&mut cutoff, (&[], artist));
                 }
-                if depth < 2 {
-                    tags = Tags {
-                        artist,
-                        album: group,
-                        title: group,
-                        ..Tags::default()
+                let floor = index.group_cutoff(cutoff);
+                if depth != 1 || self.groups.standalone() || floor.1 == artist {
+                    let key = if depth == 0 {
+                        (artist, &[][..])
+                    } else {
+                        (album, artist)
                     };
+                    if group_order(key, floor).is_gt() {
+                        index.insert_group(entry.file_key(), key, &mut overflow, service);
+                    }
+                }
+                self.cutoff = cutoff;
+                self.overflow = overflow;
+                self.pending = None;
+                self.file = None;
+                return false;
+            }
+            if grouped {
+                // Advance retries the first matching track on the next
+                // window before any other file. It anchors that window.
+                let matches = if index.rows() == 0 {
+                    self.page > 0 || entry.first_cluster() == self.groups.keys[1]
+                } else {
+                    index.matches_track_group(tag_key(tags))
+                };
+                if !matches {
+                    self.pending = None;
+                    self.file = None;
+                    return false;
                 }
             }
             let title = entry.long_name().unwrap_or_else(|| alias.text());
@@ -2180,6 +2243,13 @@ impl CatalogScan {
         self.file = None;
         inserted
     }
+}
+
+fn tag_key(tags: Tags<'_>) -> (&[u8], &[u8]) {
+    (
+        fallback(tags.album, "Unknown Album").as_bytes(),
+        fallback(tags.album_artist, fallback(tags.artist, "Unknown Artist")).as_bytes(),
+    )
 }
 
 #[cfg(feature = "mount-index")]

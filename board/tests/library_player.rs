@@ -1029,10 +1029,93 @@ mod large_card {
         settle(&mut p, &mut ui, &mut volume, &reads);
         assert_eq!(p.title(&ui), "Album 0064");
         p.input(&mut ui, Event::Select);
+        settle(&mut p, &mut ui, &mut volume, &reads);
         assert_eq!(
             p.entry(ui.music_index()).unwrap().first_cluster(),
             BASE + 64
         );
+    }
+
+    #[test]
+    fn group_windows_sort_reversed_entries_and_keep_exact_album_owners() {
+        let (reads, removed) = (Cell::new(0), Cell::new(false));
+        let mut disk = Disk::new(&reads, &removed);
+        populate(&mut disk, 110, false);
+        let artist_prefix = "x".repeat(120);
+        for i in 0..110 {
+            let id = if i < 106 { 105 - i } else { 0 };
+            let first = BASE + i as u32;
+            let artist = match i {
+                106 | 108 => format!("{artist_prefix}A"),
+                107 | 109 => format!("{artist_prefix}a"),
+                _ => "Artist".to_string(),
+            };
+            let size = disk.wave(first, 1, &format!("T{i:04}"), "Performer", &artist, 1);
+            let bytes = disk.sector(data(first));
+            let at = bytes.windows(10).position(|w| w == b"Same Album").unwrap();
+            bytes[at..at + 10].copy_from_slice(format!("Album {id:04}").as_bytes());
+            let alias = format!("F{i:07}WAV");
+            disk.dir_entry(2, i, alias.as_bytes().try_into().unwrap(), first, size);
+        }
+
+        let mut volume = Fat32::mount(&mut disk).unwrap();
+        for view in [2, 3] {
+            let (mut p, mut ui) = open(view);
+            settle(&mut p, &mut ui, &mut volume, &reads);
+            if view == 2 {
+                assert_eq!(
+                    viewport(&p, &ui),
+                    [
+                        "Artist".to_string(),
+                        format!("{artist_prefix}A"),
+                        format!("{artist_prefix}a")
+                    ]
+                );
+                p.input(&mut ui, Event::Select);
+                settle(&mut p, &mut ui, &mut volume, &reads);
+            }
+            let album_count: usize = if view == 2 { 106 } else { 108 };
+            for i in 0..album_count {
+                if i > 0 {
+                    p.input(&mut ui, Event::Next);
+                    settle(&mut p, &mut ui, &mut volume, &reads);
+                }
+                let id = if view == 2 { i } else { i.saturating_sub(2) };
+                assert_eq!(p.title(&ui), format!("Album {id:04}"));
+            }
+            assert!(p.progress().complete);
+            assert_eq!(p.progress().tracks, album_count);
+            p.input(&mut ui, Event::Rotate(-(album_count as i32 - 2)));
+            settle(&mut p, &mut ui, &mut volume, &reads);
+            assert_eq!(
+                p.title(&ui),
+                if view == 2 {
+                    "Album 0001"
+                } else {
+                    "Album 0000"
+                }
+            );
+            p.input(&mut ui, Event::Select);
+            settle(&mut p, &mut ui, &mut volume, &reads);
+            assert_eq!(
+                p.entry(0).unwrap().first_cluster(),
+                BASE + if view == 2 { 104 } else { 106 }
+            );
+            if view == 3 {
+                assert_eq!(p.entry(1).unwrap().first_cluster(), BASE + 108);
+                assert!(p.entry(2).is_none());
+            }
+            p.input(&mut ui, Event::Back);
+            settle(&mut p, &mut ui, &mut volume, &reads);
+            assert_eq!(
+                p.title(&ui),
+                if view == 2 {
+                    "Album 0001"
+                } else {
+                    "Album 0000"
+                }
+            );
+        }
     }
 
     #[test]
@@ -1616,7 +1699,7 @@ mod large_card {
             for view in 1..=3 {
                 let (mut p, mut ui) = open(view);
                 settle(&mut p, &mut ui, &mut volume, &reads);
-                assert_eq!(p.progress().tracks == 32, !long);
+                assert_eq!(p.progress().tracks == 32, !long || view != 1);
                 for i in 0..count {
                     if i != 0 {
                         p.input(&mut ui, Event::Rotate(1));
@@ -1647,9 +1730,11 @@ mod large_card {
                 }
                 if view == 2 {
                     p.input(&mut ui, Event::Select);
+                    settle(&mut p, &mut ui, &mut volume, &reads);
                 }
                 if view != 1 {
                     p.input(&mut ui, Event::Select);
+                    settle(&mut p, &mut ui, &mut volume, &reads);
                 }
                 assert_eq!(
                     p.entry(ui.music_index()).unwrap().first_cluster(),

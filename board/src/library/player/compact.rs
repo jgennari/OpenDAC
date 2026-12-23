@@ -11,6 +11,7 @@ const SLOTS: usize = 32;
 const PINNED: usize = if super::folders::PAGED { SLOTS } else { 0 };
 const NONE: u8 = 0;
 const TEXT_BYTES: usize = 1024;
+const LABEL_HEADER: u16 = 1 + super::folders::PAGED as u16;
 const DUPLICATE: u8 = 1;
 const SAME_FILE: u8 = 2;
 const SAME_FOLDER: u8 = 4;
@@ -92,9 +93,15 @@ impl Record {
 /// A metadata list selection within one mounted catalog.
 #[derive(Clone, Copy)]
 pub struct CatalogView {
-    view: LibraryView,
+    pub(super) view: LibraryView,
     artist: u8,
     album: u8,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct GroupCutoff {
+    pub(super) album: u16,
+    pub(super) end: u16,
 }
 
 pub struct Compact {
@@ -105,7 +112,8 @@ pub struct Compact {
     titles: [[u8; 16]; PINNED],
     secondary: [[u8; 16]; PINNED],
     entries: [Record; SLOTS],
-    names: [HintNames; PINNED],
+    // Track hints and the group traversal key belong to different views.
+    names: [[[u8; 8]; 3]; PINNED],
     text: [u8; TEXT_BYTES],
     used: u16,
     len: u8,
@@ -167,7 +175,7 @@ impl Compact {
         titles: [[0; 16]; PINNED],
         secondary: [[0; 16]; PINNED],
         entries: [Record::EMPTY; SLOTS],
-        names: [HintNames::EMPTY; PINNED],
+        names: [[[0; 8]; 3]; PINNED],
         text: [0; TEXT_BYTES],
         used: 0,
         len: 0,
@@ -195,49 +203,180 @@ impl Compact {
         self.count = 0;
     }
 
-    pub(super) fn repeated_artists(&self) -> bool {
-        self.artists() && self.count < self.len
+    pub(super) fn groups(&self) -> bool {
+        self.album == NONE && matches!(self.view, LibraryView::Artists | LibraryView::Albums)
     }
 
     pub(super) fn representative(&self, row: usize) -> Option<u32> {
         Some(self.record(self.row(row)?).file.entry().first_cluster())
     }
 
-    // A filtered scan starts at the first track of the selected group. The
-    // first retained record then supplies exact labels for later comparisons.
-    pub(super) fn matches_group(&self, artist: &str, album: Option<&str>) -> bool {
-        let record = &self.entries[0];
-        self.label(record.artist) == artist.as_bytes()
-            && album.is_none_or(|name| self.label(record.album) == name.as_bytes())
+    pub(super) fn group_key(&self, row: u8) -> (&[u8], &[u8]) {
+        let record = self.record(row);
+        (
+            self.label(record.album),
+            if self.artists() {
+                &[]
+            } else {
+                self.label(record.artist)
+            },
+        )
     }
 
-    pub(super) fn has_group(&self, name: &str, service: &mut dyn FnMut()) -> bool {
-        (0..usize::from(self.count)).any(|i| {
+    pub(super) fn matches_track_group(&self, (album, artist): (&[u8], &[u8])) -> bool {
+        self.group_key(1) == (album, artist)
+    }
+
+    pub(super) fn set_group_cutoff(&mut self, cutoff: &mut GroupCutoff, key: (&[u8], &[u8])) {
+        Self::write_cutoff(&mut self.names, cutoff, key);
+    }
+
+    pub(super) fn advance_group_cutoff(&mut self, cutoff: &mut GroupCutoff) {
+        let record = self.record(self.rows[usize::from(self.count - 1)]);
+        let album = record.album;
+        let artist = record.artist;
+        let key = (
+            Self::text_label(&self.text, album),
+            if self.artists() {
+                &[]
+            } else {
+                Self::text_label(&self.text, artist)
+            },
+        );
+        Self::write_cutoff(&mut self.names, cutoff, key);
+    }
+
+    fn write_cutoff(
+        names: &mut [[[u8; 8]; 3]; PINNED],
+        cutoff: &mut GroupCutoff,
+        (album, artist): (&[u8], &[u8]),
+    ) {
+        let end = album.len() + artist.len();
+        let key = names.as_flattened_mut().as_flattened_mut();
+        key[..album.len()].copy_from_slice(album);
+        key[album.len()..end].copy_from_slice(artist);
+        cutoff.album = album.len() as u16;
+        cutoff.end = end as u16;
+    }
+
+    pub(super) fn group_cutoff(&self, cutoff: GroupCutoff) -> (&[u8], &[u8]) {
+        let key = self.names.as_flattened().as_flattened();
+        let album = usize::from(cutoff.album);
+        (&key[..album], &key[album..usize::from(cutoff.end)])
+    }
+
+    pub(super) fn insert_group(
+        &mut self,
+        file: FileKey,
+        key: (&[u8], &[u8]),
+        overflow: &mut bool,
+        service: &mut dyn FnMut(),
+    ) {
+        for &row in &self.rows[..usize::from(self.count)] {
             service();
-            self.title(i) == name
-        })
+            if self.group_key(row) == key {
+                return;
+            }
+        }
+        loop {
+            let last = (self.count != 0)
+                .then(|| group_order(key, self.group_key(self.rows[usize::from(self.count - 1)])));
+            if !(*overflow && last.is_some_and(Ordering::is_gt)) {
+                let saved = self.used;
+                if self.len < SLOTS as u8
+                    && let Some(album) = self.intern_bytes(key.0, service)
+                    && let Some(artist) =
+                        self.intern_bytes(if self.artists() { key.0 } else { key.1 }, service)
+                {
+                    self.entries[usize::from(self.len)] = Record {
+                        file,
+                        album,
+                        artist,
+                        title: album,
+                        ..Record::EMPTY
+                    };
+                    self.len += 1;
+                    self.add_row(self.len, service);
+                    return;
+                }
+                self.used = saved;
+            }
+            *overflow = true;
+            // Once a key is omitted, the greatest retained key can only
+            // decrease. Every omitted key remains beyond the page boundary.
+            if last != Some(Ordering::Less) {
+                return;
+            }
+            self.remove_last_group(service);
+        }
+    }
+
+    fn remove_last_group(&mut self, service: &mut dyn FnMut()) {
+        self.count -= 1;
+        let slot = self.rows[usize::from(self.count)];
+        let removed = *self.record(slot);
+        self.entries[usize::from(slot - 1)] = *self.record(self.len);
+        for row in &mut self.rows[..usize::from(self.count)] {
+            if *row == self.len {
+                *row = slot;
+            }
+        }
+        self.len -= 1;
+
+        // Delete the unused strings from high offset to low. The lower
+        // offset stays valid even if the higher string was reclaimed.
+        self.reclaim_group_label(removed.album.max(removed.artist), service);
+        if removed.album != removed.artist {
+            self.reclaim_group_label(removed.album.min(removed.artist), service);
+        }
+    }
+
+    fn reclaim_group_label(&mut self, offset: u16, service: &mut dyn FnMut()) {
+        let records = &mut self.entries[..usize::from(self.len)];
+        for record in records.iter() {
+            service();
+            if record.album == offset || record.artist == offset {
+                return;
+            }
+        }
+        let n = self.label(offset).len() as u16 + LABEL_HEADER;
+        self.text.copy_within(
+            usize::from(offset + n)..usize::from(self.used),
+            usize::from(offset),
+        );
+        self.used -= n;
+        for record in &mut self.entries[..usize::from(self.len)] {
+            service();
+            for field in [&mut record.artist, &mut record.album, &mut record.title] {
+                if *field > offset {
+                    *field -= n;
+                }
+            }
+        }
     }
 
     pub(super) fn set_depth(&mut self, depth: usize) {
-        self.artist = u8::from(depth >= 1);
+        self.artist = u8::from(depth >= 1 && self.view == LibraryView::Artists);
         self.album = u8::from(depth >= 2);
     }
 
     fn label(&self, offset: u16) -> &[u8] {
-        let offset = usize::from(offset);
-        &self.text[offset + 1..][..usize::from(self.text[offset])]
+        Self::text_label(&self.text, offset)
     }
 
-    fn intern(&mut self, label: &str, service: &mut dyn FnMut()) -> Option<u16> {
-        // Prefix parsers may return a whole sector. Keep offsets and the
-        // one-byte length valid and guarantee any one record fits an empty page.
-        let label = if super::folders::PAGED {
-            &label.as_bytes()[..label.floor_char_boundary(255)]
-        } else if label.len() <= 255 {
-            label.as_bytes()
-        } else {
+    fn text_label(text: &[u8], offset: u16) -> &[u8] {
+        let offset = usize::from(offset);
+        let mut len = usize::from(text[offset]);
+        if super::folders::PAGED {
+            len |= usize::from(text[offset + 1]) << 8;
+        }
+        &text[offset + usize::from(LABEL_HEADER)..][..len]
+    }
+
+    fn intern_bytes(&mut self, label: &[u8], service: &mut dyn FnMut()) -> Option<u16> {
+        if !super::folders::PAGED && label.len() > 255 {
             return None;
-        };
+        }
         let mut pos = 0;
         while pos < self.used {
             if super::folders::PAGED {
@@ -247,14 +386,18 @@ impl Compact {
             if stored == label {
                 return Some(pos);
             }
-            pos += 1 + stored.len() as u16;
+            pos += LABEL_HEADER + stored.len() as u16;
         }
-        let end = usize::from(pos) + 1 + label.len();
+        let start = usize::from(pos + LABEL_HEADER);
+        let end = start + label.len();
         if end > TEXT_BYTES {
             return None;
         }
         self.text[usize::from(pos)] = label.len() as u8;
-        self.text[usize::from(pos) + 1..end].copy_from_slice(label);
+        if super::folders::PAGED {
+            self.text[usize::from(pos) + 1] = (label.len() >> 8) as u8;
+        }
+        self.text[start..end].copy_from_slice(label);
         self.used = end as u16;
         Some(pos)
     }
@@ -287,9 +430,16 @@ impl Compact {
         let artist = fallback(tags.album_artist, fallback(tags.artist, "Unknown Artist"));
         let album = fallback(tags.album, "Unknown Album");
         let (Some(title), Some(artist), Some(album)) = (
-            self.intern(title, service),
-            self.intern(artist, service),
-            self.intern(album, service),
+            self.intern_bytes(
+                if super::folders::PAGED {
+                    &title.as_bytes()[..title.floor_char_boundary(255)]
+                } else {
+                    title.as_bytes()
+                },
+                service,
+            ),
+            self.intern_bytes(artist.as_bytes(), service),
+            self.intern_bytes(album.as_bytes(), service),
         ) else {
             self.used = saved;
             return false;
@@ -303,7 +453,9 @@ impl Compact {
             if !name.is_empty() {
                 performer = artist;
                 if !tags.album_artist.is_empty() && name != tags.album_artist {
-                    performer = self.intern(name, service).unwrap_or(artist);
+                    performer = self
+                        .intern_bytes(name.as_bytes(), service)
+                        .unwrap_or(artist);
                 }
             }
             for other in 0..slot {
@@ -315,11 +467,11 @@ impl Compact {
                         core::str::from_utf8(self.label(previous)).unwrap_or(""),
                     )
                 {
-                    conflicts |= names.conflicts(&self.names[other]);
-                    self.entries[other].conflicts |= self.names[other].conflicts(&names);
+                    conflicts |= names.conflicts(&self.hint_names(other));
+                    self.entries[other].conflicts |= self.hint_names(other).conflicts(&names);
                 }
             }
-            self.names[slot] = names;
+            self.names[slot] = [names.filename, names.folder, names.top_folder];
         }
         self.entries[slot] = Record {
             file,
@@ -422,7 +574,7 @@ impl Compact {
         let bytes = if record.performer != u16::MAX {
             self.label(record.performer)
         } else {
-            &self.names[usize::from(slot - 1)].folder
+            &self.names[usize::from(slot - 1)][1]
         };
         core::str::from_utf8(bytes)
             .unwrap_or("")
@@ -584,7 +736,7 @@ impl Compact {
             return 0;
         }
 
-        let names = self.names[usize::from(slot - 1)];
+        let names = self.hint_names(usize::from(slot - 1));
         let use_folder = flags & SAME_FILE != 0 || names.filename[0] == 0;
         let same_folder = flags & SAME_FOLDER != 0;
         let same_top = flags & SAME_TOP != 0;
@@ -614,6 +766,15 @@ impl Compact {
         len + stem_len
     }
 
+    fn hint_names(&self, slot: usize) -> HintNames {
+        let [filename, folder, top_folder] = self.names[slot];
+        HintNames {
+            filename,
+            folder,
+            top_folder,
+        }
+    }
+
     pub fn track(&self, index: usize) -> Option<usize> {
         if self.groups() {
             return None;
@@ -627,10 +788,6 @@ impl Compact {
 
     fn artists(&self) -> bool {
         self.view == LibraryView::Artists && self.artist == NONE
-    }
-
-    fn groups(&self) -> bool {
-        self.album == NONE && matches!(self.view, LibraryView::Artists | LibraryView::Albums)
     }
 
     fn compare(&self, a: u8, b: u8) -> Ordering {
@@ -726,6 +883,10 @@ pub(super) fn prefix(number: u32, buf: &mut [u8]) -> usize {
     start
 }
 
+pub(super) fn group_order(a: (&[u8], &[u8]), b: (&[u8], &[u8])) -> Ordering {
+    name_order(a.0, b.0).then_with(|| name_order(a.1, b.1))
+}
+
 fn name_order(a: &[u8], b: &[u8]) -> Ordering {
     let mut exact = Ordering::Equal;
     for (&a, &b) in a.iter().zip(b) {
@@ -751,6 +912,33 @@ const _: () = assert!(core::mem::size_of::<Compact>() <= 1712 + 768 + 768 + 640)
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn group_text_eviction_keeps_exact_suffixes_and_the_first_file() {
+        let mut index = Compact::EMPTY;
+        index.open(LibraryView::Albums);
+        let mut artist = [b'x'; 271];
+        let mut overflow = false;
+        for (suffix, cluster) in b"EDCBAA".iter().zip(2..=7) {
+            artist[270] = *suffix;
+            index.insert_group(
+                Entry::from_file(cluster, 123).file_key(),
+                (b"Shared", &artist),
+                &mut overflow,
+                &mut || {},
+            );
+        }
+        assert!(overflow);
+        assert_eq!(index.rows(), 3);
+        assert_eq!(
+            [0, 1, 2].map(|row| index.representative(row)),
+            [Some(6), Some(5), Some(4)]
+        );
+        let mut cutoff = GroupCutoff::default();
+        index.advance_group_cutoff(&mut cutoff);
+        artist[270] = b'C';
+        assert_eq!(index.group_cutoff(cutoff), (&b"Shared"[..], &artist[..]));
+    }
+
     #[test]
     fn groups_keep_slots_and_disc_order() {
         let mut index = Compact::EMPTY;
