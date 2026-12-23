@@ -38,7 +38,9 @@
 
 ### v0.5.3 — Next local trial
 
-- [ ] Measure remaining cache misses on the Nano and recover enough firmware space for the [read-only RAM diagnostic](docs/development/cache-20k-handoff.md) while preserving the 4 KiB reserve.
+- [x] Reclaim 1,536 bytes in the [Thumb recipe](docs/development/player-recipe.md) and add an isolated [read-only RAM probe](docs/development/053-probe.md).
+
+- [ ] Measure remaining cache misses on the Nano.
 - [ ] Qualify the extra 20 KiB on hardware before allocating it. If it passes, prototype a [mount-local index with sparse Files checkpoints](docs/development/cache-20k-budget.md) alongside the existing page cache.
 - [ ] Compare cold and warm navigation during idle and FLAC playback. Check for stale results, missed inputs and audio underruns.
 - [ ] Check physical card swaps, cold boot and USB ownership changes with the cache populated.

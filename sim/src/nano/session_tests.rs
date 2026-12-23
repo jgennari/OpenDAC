@@ -75,3 +75,50 @@ fn linked_music_usb_file_usb_dac_music_handoff() {
     }
     assert_eq!(owner(&mut nano), 2);
 }
+
+#[test]
+#[ignore = "requires a private --ram-observe ELF via NANO_RX"]
+fn private_ram_observation_matches_seed_and_fresh_reads() {
+    let data = std::fs::read(opendac_xtask::player::test_image()).unwrap();
+    let mut nano = Nano::load(&data).unwrap();
+    let mut words = [0u32; 5120];
+    for (i, word) in words.iter_mut().enumerate() {
+        *word = (i as u32).wrapping_mul(0xa531_194d) ^ 0xdead_beef;
+        nano.board
+            .write(0x0300_b000 + i as u32 * 4, 4, *word)
+            .unwrap();
+    }
+    let summary = |words: &[u32]| {
+        let hash = words
+            .iter()
+            .fold(0x811c_9dc5u32, |h, w| (h ^ w).wrapping_mul(0x0100_0193));
+        [hash, words[0], words[5119]]
+    };
+    let initial = summary(&words);
+    nano.device_enumerate().unwrap();
+    for seq in 1..=2 {
+        let mut request = [0u8; 64];
+        request[..4].copy_from_slice(&[1, 0x1d, seq, 0]);
+        let reply = nano.device_exchange(&request).unwrap();
+        assert_eq!(reply[..4], [1, 0x9d, seq, 0]);
+        assert_eq!(&reply[4..8], b"RAM1");
+        assert_eq!(reply[8], 0);
+        let expected = initial
+            .into_iter()
+            .chain(summary(&words))
+            .flat_map(u32::to_le_bytes)
+            .collect::<Vec<_>>();
+        assert_eq!(reply[12..36], expected);
+        for (i, &word) in words.iter().enumerate() {
+            assert_eq!(
+                nano.board.read(0x0300_b000 + i as u32 * 4, 4).unwrap(),
+                word
+            );
+        }
+        // Simulate an unexpected interior write without changing either boundary.
+        words[2301] ^= 1;
+        nano.board
+            .write(0x0300_b000 + 2301 * 4, 4, words[2301])
+            .unwrap();
+    }
+}

@@ -69,3 +69,11 @@ The feature-enabled build at the initial trial baseline linked with
 regular player. The 4,096 B gate therefore requires another 560 B
 of headroom before bench use. Rerun verification after the space
 recovery. The regular player passed the static memory gate.
+
+Use the isolated recipe after the size change. The linked simulator test seeds every word and changes one interior word between observations. It checks the boot sample, both live samples and all 5,120 words after each report.
+
+```sh
+./scripts/player.sh build --ram-observe
+./scripts/player.sh bench-check --ram-observe
+NANO_RX="$(./scripts/player.sh path --ram-observe)" cargo test --offline --locked --release -p opendac-sim --lib private_ram_observation -- --ignored
+```
