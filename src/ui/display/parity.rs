@@ -247,3 +247,54 @@ fn usb_dac_matches_the_supplied_mockup() {
     ui.render(&mut frame);
     compare!(frame, "dac-volume");
 }
+
+#[test]
+fn usb_dac_errors_match_every_reference_pixel() {
+    use crate::ui::{UsbDacCause, UsbDacError};
+    let mut ui = Ui::nano();
+    ui.enable_usb();
+    for event in [Rotate(2), Select, Rotate(1), Select] {
+        ui.input(event);
+    }
+    ui.volume = 32;
+    ui.set_usb_dac_peaks(Some([32768; 2]));
+    ui.input(Rotate(1));
+    let mut frame = Framebuffer::default();
+    macro_rules! check_error {
+        ($cause:expr, $code:expr, $retry:expr, $name:literal) => {{
+            ui.set_usb_dac_error(UsbDacError {
+                cause: $cause,
+                code: $code,
+                retry: $retry,
+            });
+            ui.render(&mut frame);
+            compare!(frame, $name);
+        }};
+    }
+    check_error!(
+        Some(UsbDacCause::RateUnsupported),
+        Some(3),
+        false,
+        "dac-error-known"
+    );
+    check_error!(
+        Some(UsbDacCause::ConnectionLost),
+        None,
+        false,
+        "dac-error-cause"
+    );
+    check_error!(None, Some(12), true, "dac-error-code");
+    frame.fill(0, 26, 72, 6, false);
+    let without_retry = frame.clone();
+    ui.set_usb_dac_error(UsbDacError {
+        code: Some(12),
+        ..Default::default()
+    });
+    ui.render(&mut frame);
+    assert_eq!(frame, without_retry);
+    check_error!(None, None, false, "dac-error-generic");
+    ui.set_usb_status(UsbMode::Dac, UsbStatus::Connected);
+    ui.volume = 32;
+    ui.render(&mut frame);
+    compare!(frame, "dac-connected");
+}

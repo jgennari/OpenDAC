@@ -32,3 +32,9 @@ Use these landmarks on the upright 128 × 32 monochrome display. Positions refer
 ## Acceptance
 
 Derive four independent reference frames from the supplied sheet. Compare every pixel of the rendered frames against them, including blank areas. Require zero differences in all four cases. Test retry enabled and disabled with the same code, hold-to-exit in every state, and transitions back to normal DAC playback. Record physical OLED checks separately from simulator comparisons.
+
+## Renderer evidence
+
+The four independent 512-byte frames are in `src/ui/display/reference/dac-error-*.mono`. The `usb_dac_errors_match_every_reference_pixel` test compares all 4096 pixels in each frame and requires zero differences. It also checks that disabling retry with the same E12 code removes only the left footer, and that returning to connected DAC playback restores the existing connected reference. This is a host framebuffer comparison; physical OLED output has not been checked here.
+
+For v0.5.6, sampling the center of each 4 × 4 block at the origins above with a luminance threshold of 128 reproduced all four reference files exactly (row-major, MSB left). `cargo test -p opendac usb_dac` passed with zero differing pixels across 16,384 comparisons. The [linked simulator replay](../firmware/usb-modes.md#dac-error-recovery) passed timeout, retry, resumed digital playback and exit. These checks do not measure analog output.

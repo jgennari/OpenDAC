@@ -1,5 +1,5 @@
 use super::{Directory, NOTES, Page, Tool, Transport, Ui, nearest_note};
-use super::{HomeItem, LiveTool, SETTINGS, UsbMode, UsbStatus};
+use super::{HomeItem, LiveTool, SETTINGS, UsbDacCause, UsbMode, UsbStatus};
 use crate::signal::Signal;
 use crate::signal::{BENCH_DURATION_MS, bench_stage_label};
 
@@ -676,6 +676,10 @@ fn usb(frame: &mut Framebuffer, ui: &Ui) {
     }
 
     let mode = ui.usb.mode;
+    if let Some(error) = ui.usb.dac_error {
+        usb_dac_error(frame, error);
+        return;
+    }
     if mode == UsbMode::Dac
         && matches!(
             ui.usb.status,
@@ -708,6 +712,71 @@ fn usb(frame: &mut Framebuffer, ui: &Ui) {
         }
     };
     notice(frame, title, main, action, Icon::Usb, badge);
+}
+
+fn usb_dac_error(frame: &mut Framebuffer, error: super::UsbDacError) {
+    // render() clears the frame before dispatch, including old meters and volume hints.
+    ink(frame, 2, 0, b"USB DAC", true, 1);
+    let mut label = *b"ERROR  E000";
+    let badge = if let Some(code) = error.code {
+        let end = if code >= 100 { 11 } else { 10 };
+        decimal(code.into(), &mut label[8..end]);
+        &label[..end]
+    } else {
+        &label[..5]
+    };
+    let badge_x = WIDTH - measure(badge, true) - 6;
+    frame.fill(37, 2, badge_x - 41, 1, true);
+    ink(frame, badge_x + 3, 1, badge, true, 1);
+    for y in 0..7 {
+        for x in badge_x..WIDTH {
+            frame.set(x, y, !frame.pixel(x, y));
+        }
+    }
+
+    const WARNING: [u32; 14] = [
+        0b00000000100000000,
+        0b00000001110000000,
+        0b00000001110000000,
+        0b00000011111000000,
+        0b00000011011000000,
+        0b00000111011100000,
+        0b00001111011110000,
+        0b00001111011110000,
+        0b00011111011111000,
+        0b00011111111111000,
+        0b00111111011111100,
+        0b00111111011111100,
+        0b01111111111111110,
+        0b11111111111111111,
+    ];
+    for (row, bits) in WARNING.into_iter().enumerate() {
+        for x in 0..17 {
+            if bits & (1 << (16 - x)) != 0 {
+                frame.set(x + 2, row + 9, true);
+            }
+        }
+    }
+    let (headline, guidance): (&[u8], &[u8]) = match error.cause {
+        Some(UsbDacCause::RateUnsupported) => (b"RATE UNSUPPORTED", b"SET HOST TO 48 KHZ"),
+        Some(UsbDacCause::ConnectionLost) => (b"CONNECTION LOST", b"CHECK USB CABLE"),
+        None => (b"AUDIO UNAVAILABLE", b""),
+    };
+    ink(
+        frame,
+        24,
+        if guidance.is_empty() { 12 } else { 9 },
+        headline,
+        false,
+        1,
+    );
+    if !guidance.is_empty() {
+        ink(frame, 24, 18, guidance, true, 1);
+    }
+    if error.retry {
+        ink(frame, 2, 26, b"CLICK RETRY", true, 1);
+    }
+    ink(frame, 72, 26, b"HOLD TO EXIT", true, 1);
 }
 
 #[inline(never)]
