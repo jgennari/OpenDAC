@@ -322,10 +322,22 @@ impl Framebuffer {
     }
 
     fn fill(&mut self, x: usize, y: usize, width: usize, height: usize, lit: bool) {
-        for row in y..y + height {
-            for column in x..x + width {
-                self.set(column, row, lit);
+        // Fill a byte at a time. A full Now Playing progress bar must
+        // leave time to rearm the polled audio DMA between service calls.
+        let end = (x + width).min(WIDTH);
+        let mut column = x;
+        while column < end {
+            let count = (8 - column % 8).min(end - column);
+            let mask = (0xffu8 << (8 - count)) >> (column % 8);
+            for row in y..(y + height).min(HEIGHT) {
+                let byte = &mut self.bytes[row * STRIDE + column / 8];
+                if lit {
+                    *byte |= mask;
+                } else {
+                    *byte &= !mask;
+                }
             }
+            column += count;
         }
     }
 
@@ -2032,3 +2044,23 @@ mod parity;
 pub(super) use study::{
     Icon as StudyIcon, ink as study_ink, measure as study_width, symbol as study_symbol,
 };
+
+#[test]
+fn byte_fills_match_clipped_pixel_writes() {
+    for x in 0..=WIDTH {
+        for width in 0..=WIDTH + 1 - x {
+            for lit in [true, false] {
+                let mut frame = Framebuffer::default();
+                frame.bytes.fill(0xa5);
+                let mut expected = frame.clone();
+                for row in HEIGHT - 2..HEIGHT + 1 {
+                    for column in x..x + width {
+                        expected.set(column, row, lit);
+                    }
+                }
+                frame.fill(x, HEIGHT - 2, width, 3, lit);
+                assert_eq!(frame, expected, "x={x} width={width} lit={lit}");
+            }
+        }
+    }
+}
