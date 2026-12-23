@@ -288,6 +288,82 @@ fn wav_fixture(frames: usize) -> (Vec<u8>, Vec<u32>) {
     (wav, expected)
 }
 
+fn verify_silent_fault(mut nano: Nano, fault: u32, detail: Option<u32>, context: &str) {
+    nano.input(Event::Play);
+    for _ in 0..30 {
+        let wire = run_instructions(&mut nano, 1_000_000);
+        assert!(
+            wire.iter().all(|&word| word == 0),
+            "{context}: audio escaped"
+        );
+    }
+
+    let status = nano.device_ntv1(2).unwrap();
+    assert_eq!(status[4], fault, "{context}: NTV1 {status:?}");
+    if let Some(detail) = detail {
+        assert_eq!(status[13], detail, "{context}: fault detail");
+    }
+    assert_eq!(status[2], 0, "{context}: source frames credited on failure");
+    assert_eq!(status[9], 0, "{context}: shutdown fault");
+    let probe = nano.playback_probe();
+    assert!(probe.cal_idle && probe.sd_idle, "{context}: {probe:?}");
+    assert!(!probe.tx && probe.dma_channels == 0, "{context}: {probe:?}");
+    assert!(!nano.codec_unmuted(), "{context}: codec unmuted");
+}
+
+#[test]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
+fn linked_core_b_startup_fault_and_missing_ack_retire_silently() {
+    use opendac_xtask::elf::{Elf, PT_LOAD};
+
+    let image = player_elf();
+    let elf = Elf::parse(&image).unwrap();
+    let reset = elf.symbols_named("opendac_decode_core_reset")[0].value & !1;
+    let segment = elf
+        .segments
+        .iter()
+        .find(|segment| {
+            segment.kind == PT_LOAD
+                && (segment.vaddr..segment.vaddr + segment.filesz).contains(&reset)
+        })
+        .expect("Core B reset shim must be in Core A's image");
+    let offset = (segment.offset + reset - segment.vaddr) as usize;
+    let file = read_fixture("board/tests/fixtures/pulse.flac");
+    for (instruction, detail, context) in [
+        (0xde00_u16, 14, "CAL reset instruction fault"), // UDF
+        (0xbf30, 15, "CAL reset without acknowledgement"), // WFI
+    ] {
+        // Core A copies this shim into the mirror, then starts the actual
+        // worker launch path. Neither instruction can publish Running.
+        let mut patched = image.clone();
+        patched[offset..offset + 2].copy_from_slice(&instruction.to_le_bytes());
+        let nano = boot_and_select_track(&patched, "PULSE.flac", file.clone());
+        verify_silent_fault(nano, 8, Some(detail), context);
+    }
+}
+
+#[test]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
+fn linked_core_b_bad_first_flac_frame_retires_silently() {
+    let mut file = read_fixture("board/tests/fixtures/pulse.flac");
+    // Preserve all metadata so Core A accepts the track and Core B reaches
+    // frame decoding. Walk the FLAC metadata blocks to the first sync word.
+    let mut at = 4;
+    loop {
+        let last = file[at] & 0x80 != 0;
+        let len = u32::from_be_bytes([0, file[at + 1], file[at + 2], file[at + 3]]);
+        at += 4 + len as usize;
+        if last {
+            break;
+        }
+    }
+    assert_eq!(file[at], 0xff);
+    file[at] = 0;
+    let nano = boot_and_select_track(&player_elf(), "PULSE.flac", file);
+    // NTV1 fault 16 + worker status 5 (DecodeFault).
+    verify_silent_fault(nano, 21, None, "malformed first FLAC frame");
+}
+
 #[test]
 #[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_direct_flac_pulse_48k_matches_reference() {
