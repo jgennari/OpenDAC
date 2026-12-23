@@ -2,15 +2,29 @@
 
 **A pocket audio lab for the FiiO SNOWSKY Echo Nano, written in Rust.**
 
-[![OpenDAC emulator showing Midnight Train on Now Playing with WAV bitrate, playback bars, and progress](docs/simulator/emulator.png)](sim/README.md)
+[![Virtual Nano playing Midnight Train by Joy Bell with stereo meters and a FLAC timeline](docs/simulator/screens/v053/emulator.png)](sim/README.md)
 
-[Hardware interface guide](docs/simulator/interface.md) · Device specifications, physical controls, menu map and OLED screen gallery for designers.
+[Player screens](#player-screens) · [Hardware interface guide](docs/simulator/interface.md) · [Design study comparisons](docs/development/052-review.md#frame-comparisons)
 
 [Firmware roadmap](ROADMAP.md) · [Live Signal Tools](docs/firmware/live-tools.md) · [Try the emulator](#try-the-emulator) · [Explore the signals](docs/development/audio.md) · [See the hardware results](#on-the-nano) · [Build and test](#build-and-test)
 
 OpenDAC started with a small frustration. The Nano has a lovely click wheel, but clicking it mostly turns the player on and off. What if a click opened the highlighted tool, a hold took you back, and the screen stayed on while you worked?
 
 That interaction now runs on a real Nano. The browser and desktop emulator run Nano firmware and display the frames it writes to the OLED. The selected build determines the menus, signals and audio formats available.
+
+## Player screens
+
+These captures show the local **v0.5.3** firmware running in Virtual Nano with a generated test album named after the examples in the [interface study](https://opendac-nano-study-jg-821.joeygennari.chatgpt.site/). Each OLED frame is 128 × 32 pixels.
+
+| ![Player highlighted on Home](docs/simulator/screens/v053/home.png) | ![Albums selected in the library](docs/simulator/screens/v053/albums.png) | ![Midnight Train selected in Late Trains](docs/simulator/screens/v053/tracks.png) |
+|:---:|:---:|:---:|
+| Home | Library | Track list |
+
+| ![Joy Bell, stereo meters and the FLAC 16 timeline](docs/simulator/screens/v053/playing.png) | ![Volume at 25% with playback time still visible](docs/simulator/screens/v053/volume.png) | ![Midnight Train playing while the next track is highlighted](docs/simulator/screens/v053/browsing.png) |
+|:---:|:---:|:---:|
+| Now Playing | Volume | Browsing during playback |
+
+Click the wheel to play a track. In Now Playing, turn it to adjust volume, click to pause or resume, or hold to browse. The white row follows your selection. The play icon stays with the song you hear. After five seconds without input during playback, the player returns to Now Playing.
 
 ## Try the emulator
 
@@ -44,20 +58,20 @@ Choose **Open firmware…** or drop a Nano binary onto the window. Extract `open
 
 **Try a 1 kHz tone.** From Home in either emulator, open **Tools → Sine Tone**. Set the system volume low, press `]` to jump from 440 Hz to 1 kHz, then press **Space**. Scroll over the wheel to retune. While the tool is running, use `[` and `]` for volume, **Space** to pause or resume, and **Esc** to stop.
 
-With the v0.3.2 player, tones, notes, waveforms and stereo checks continue until you stop them. Noise runs for two seconds per take. Tools share the music player's output and **Settings → Volume Limit**. Older firmware keeps its original controls.
+Tones, notes, waveforms and stereo checks continue until you stop them. Noise runs for two seconds per take. Tools share the player's output and **Settings → Volume Limit**.
 
-| ![Home with Player selected](docs/simulator/screens/home.png) | ![Tools with Noise selected](docs/simulator/screens/tools.png) | ![Noise with Pink selected](docs/simulator/screens/noise.png) | ![Settings with Screen Timeout selected](docs/simulator/screens/settings.png) |
-|:---:|:---:|:---:|:---:|
-| Home | Tools | Noise options | Settings |
-
-| ![A4 at 440 Hz](docs/simulator/screens/pitch.png) | ![Triangle waveform](docs/simulator/screens/wave.png) | ![Right channel inverted](docs/simulator/screens/stereo.png) |
+| ![440 Hz sine tone with 1 Hz tuning steps](docs/simulator/screens/v053/tone.png) | ![A4 at 440 Hz](docs/simulator/screens/v053/notes.png) | ![Triangle waveform](docs/simulator/screens/v053/wave.png) |
 |:---:|:---:|:---:|
-| Note to Hz | Waveform | Stereo Check |
+| Sine Tone | Notes | Waveform |
+
+| ![Two seconds of pink noise](docs/simulator/screens/v053/noise.png) | ![Right channel inverted](docs/simulator/screens/v053/stereo.png) | ![Screen timeout set to Always On](docs/simulator/screens/v053/settings.png) |
+|:---:|:---:|:---:|
+| Noise | Stereo Check | Settings |
 
 - **Generate a signal.** Choose sine, square, triangle or saw. Compare white, pink and brown noise. Sweep from 20 Hz to 20 kHz in ten seconds, linearly or logarithmically.
 - **Run Bench Test.** Open **Tools → Bench Test** and press **Space**. The sequence runs for 30 seconds. Press **Esc** to stop early.
 - **Check your speakers.** Send a tone to one side at a time, then compare both channels in phase with the right channel inverted.
-- **Play an album.** Load a folder of WAV, FLAC or MP3 files. Open **Folders** to browse by filename or **Albums** to browse by tags where available. Click a track to play. In Now Playing, turn the wheel for volume, click to browse, or press **Space** to pause or resume. In v0.5.1, the bright row follows the wheel and the playback icon follows the song. Press **Space** while browsing to return without restarting. If the display is asleep, **Space** wakes and pauses running audio. Other inputs only wake it. [Now Playing](docs/development/music.md#now-playing) · [Library navigation](docs/development/music.md#library-navigation)
+- **Play an album.** Load a folder of WAV, FLAC or MP3 files. Open **Player → Files** to follow the SD card's folder structure, or choose **Artists** or **Albums** to browse by tags. Press **Space** while browsing to return to the playing song. On the Nano, hold the side Play button to stop. [Now Playing](docs/development/music.md#now-playing) · [Library navigation](docs/development/music.md#library-navigation)
 - **Find tracks with the same title.** The Virtual Nano **Files**, **Albums** and **Artists** track lists prefix duplicate titles with a short filename or folder hint when both tracks are in the loaded catalog window. [Duplicate titles](docs/development/music.md#duplicate-titles)
 - **Make it yours.** Press **R** to rotate the case. Open **Settings** to change the screen timeout, auto advance or player volume limit.
 
@@ -172,10 +186,10 @@ On the local Nano build, pause on a [long navigation label](docs/development/052
 
 The **local v0.5.3 trial** uses `./scripts/build-dist.sh --verify --version v0.5.3`. The [private read-only RAM diagnostic](docs/development/053-probe.md) builds separately with `./scripts/player.sh build --ram-observe`. The [guarded page probe](docs/development/053-pattern.md) uses a separate private `--ram-pattern` build. The normal player leaves the candidate region unallocated. The [browser build](docs/development/053-index.md#browser-playback-follow-up) applies link-time optimization only to WebAssembly. Build the [simulator index trial](docs/development/053-index.md) with `./scripts/player.sh build --mount-index` and open the ELF from `./scripts/player.sh path --mount-index`. Browse Artists or Albums after the first scan. [Hardware qualification](docs/development/053-qualification.md) is still open.
 
-For the **local v0.5.2 trial**, run `./scripts/build-dist.sh --verify --version v0.5.2` and open the emulator in `target/dist/` with its bundled player. During playback, [turn faster for larger volume steps](docs/development/052-volume.md), click to pause or resume, then hold the wheel to browse and [wait five seconds](docs/development/052-idle.md). Two [segmented meters](docs/development/052-meters.md) beside the artist show left and right before volume adjustment. Run `cargo test -p opendac --lib display::parity` for the [study frames](docs/development/052-review.md#frame-comparisons) and `cargo test -p opendac-board --test flac_decode` for [FLAC LPC orders through 32](docs/development/052-lpc.md). [OLED transfers](docs/panel-bus.md) skip unchanged bands. Test with `cargo test --release -p opendac-sim --test nano_endurance -- --ignored` after `./scripts/player.sh build`. Select a [long title](docs/development/music.md) and leave it focused for 750 ms to see pixel scrolling. Run `cargo test -p opendac --lib marquee` for timing and clipping. While opening a folder, [SD feedback](docs/development/music.md#waiting-for-storage) stays in the heading. Test it with `cargo test -p opendac --lib display::reading`. Open a folder and hold Back to try the [protected parent and idle prefetch](docs/development/052-cache.md). Physical feel and battery use still need evaluation.
+To check the [player screens](#player-screens), open the emulator in `target/dist/` with its bundled player. During playback, [turn faster for larger volume steps](docs/development/052-volume.md), click to pause or resume, then hold the wheel to browse and [wait five seconds](docs/development/052-idle.md). Two [segmented meters](docs/development/052-meters.md) beside the artist show left and right before volume adjustment. Run `cargo test -p opendac --lib display::parity` for the [study frames](docs/development/052-review.md#frame-comparisons) and `cargo test -p opendac-board --test flac_decode` for [FLAC LPC orders through 32](docs/development/052-lpc.md). [OLED transfers](docs/panel-bus.md) skip unchanged bands. Test with `cargo test --release -p opendac-sim --test nano_endurance -- --ignored` after `./scripts/player.sh build`. Select a [long title](docs/development/music.md) and leave it focused for 750 ms to see pixel scrolling. Run `cargo test -p opendac --lib marquee` for timing and clipping. While opening a folder, [SD feedback](docs/development/music.md#waiting-for-storage) stays in the heading. Test it with `cargo test -p opendac --lib display::reading`. Open a folder and hold Back to try the [protected parent and idle prefetch](docs/development/052-cache.md). Physical feel and battery use still need evaluation.
 
 Hold the wheel for five seconds to enter [standby](docs/development/052-standby.md), then release it and click to wake. The shorter Back action can occur first. Playback stays stopped after wake. Battery cutoff and power consumption remain unverified.
 
-Reproduce the [v0.5.1 album walk and OLED comparison](docs/verification/interface-v051.md) with the linked player. Run `./scripts/readme.sh player.bin` to regenerate the emulator captures without opening a window.
+Reproduce the [v0.5.1 album walk and OLED comparison](docs/verification/interface-v051.md) with the linked player. The [v0.5.3 gallery](#player-screens) uses a virtual SD card with four tagged 16-bit FLAC files. The older `./scripts/readme.sh` captures a simulator without mounted music.
 
 See [engineering checks and coverage](docs/verification/quality.md) for the measured gaps, local commands and on-demand GitHub report.
