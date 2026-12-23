@@ -89,3 +89,8 @@ bin="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/b
 ```
 
 Subtract the end address of the last section below `.high_page` from its start address to get the gap. For this build, that gives `50851840 - (50846052 + 16) = 5772` bytes.
+
+For v0.5.7, use the [linked comparison](../verification/metrics.md) and
+[measured changes](../development/057-memory.md). The [IRQ ownership
+map](../development/057-lifetimes.md) distinguishes linker reservations
+from live DMA and cache storage.

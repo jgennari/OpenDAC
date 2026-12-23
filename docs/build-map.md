@@ -23,6 +23,7 @@ target/dist/
   OpenDAC.app (macOS), OpenDAC (Linux), or OpenDAC.exe (Windows)
   firmware/
     player.bin
+    player-size.json           # comparison with the previous release
     opendac-player.elf
     opendac-player.candidate   # with private local reference inputs
     opendac-player.replay.json # after successful private replay verification

@@ -35,3 +35,31 @@ pattern test could corrupt the very state under investigation.
 
 See also the [Core B copy experiment](057-coreb.md) and
 [buffer handoffs](057-lifetimes.md).
+
+## Image savings
+
+The [size report](../verification/metrics.md) compares each build with
+the tagged release. To isolate this sprint, the following local builds
+used the same Apple Silicon host, Rust 1.96.0 and Thumb player recipe
+except for the changes shown. Sizes are bytes.
+
+| Link | Code | Constants | Free before startup page |
+| --- | ---: | ---: | ---: |
+| Published v0.5.6 CI baseline | 163,286 | 23,892 | 4,292 |
+| Local sprint start `c0756ae` | 162,218 | 23,892 | 5,360 |
+| Derive MP3 short windows `6d4c83c` | 162,206 | 23,424 | 5,840 |
+| Also merge common instruction tails of length two | 162,138 | 23,424 | 5,908 |
+
+The sprint recovered **548 bytes** locally, 80 from instructions and
+468 from constants. The initial 1,068-byte difference from CI predates
+this work. Compiler and host differences affect the comparison. The
+192 KiB slot, 4 KiB startup proof, 4 KiB minimum free-space check and
+RAM allocations are unchanged.
+
+The [MP3 decoder](../../board/vendor/pvmp3/README.md) previously stored
+117 reciprocals of widths already encoded in the band boundaries. The
+[new tests](../../board/tests/mp3_decode.rs) compare the bounded window
+selection with the old arithmetic and check decoded PCM and FIFO words.
+The [player recipe](../../xtask/src/player.rs) lowers LLVM's tail merge
+minimum to two instructions. An experiment rerunning machine outlining
+failed linked boot and was discarded.
