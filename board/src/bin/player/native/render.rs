@@ -276,11 +276,14 @@ impl Render {
         #[cfg(target_arch = "arm")]
         if let Transport::Irq(irq) = &mut self.dma {
             irq.producer.permit_silence(false);
-            let final_block = eof && self.reserve.free() == RESERVE_FRAMES;
+            let remaining = RESERVE_FRAMES - self.reserve.free();
+            let final_block = eof && remaining == 0;
             if self.filled != 0 && (self.filled == BLOCK_FRAMES || final_block) {
-                let count = irq
-                    .producer
-                    .refill(&self.staged[..self.filled], final_block);
+                let count = irq.producer.refill_with_reserve(
+                    &self.staged[..self.filled],
+                    final_block,
+                    remaining,
+                );
                 self.filled -= count;
             }
             if final_block && self.filled == 0 {

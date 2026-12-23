@@ -46,7 +46,7 @@ No music handy? Turn your computer volume down, open **Tools → Sine Tone** and
 
 ## Contribute
 
-Found a track that skips or a title that looks wrong? [Open an issue](https://github.com/jgennari/OpenDAC/issues/new) with the firmware version, emulator or device, steps to reproduce and what you expected. For playback bugs, include the file format and sample rate.
+Found a track that skips or a title that looks wrong? [Open an issue](https://github.com/jgennari/OpenDAC/issues/new) with the firmware version, emulator or device, steps to reproduce and what you expected. For playback bugs, include the file format and sample rate. For 96 kHz FLAC, [replay a local track](docs/verification/rollover.md#high-rate-playback-with-low-pcm-reserve) and compare every digital sample.
 
 To send a change upstream, [fork OpenDAC](https://github.com/jgennari/OpenDAC/fork), clone your fork and create a branch. Pick a task from the [roadmap](ROADMAP.md) or start with a regression test. For example, try a title made entirely of spaces. Does the OLED show `UNTITLED`? Add a case alongside the [music label tests](src/ui/tests.rs).
 

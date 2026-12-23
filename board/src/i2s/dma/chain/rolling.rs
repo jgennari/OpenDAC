@@ -191,6 +191,12 @@ impl<R: Registers + 'static> Producer<R> {
     /// A short block is accepted only as the final block of EOF.
     #[allow(unsafe_code)]
     pub fn refill(&mut self, pcm: &[[u32; 2]], eof: bool) -> usize {
+        self.refill_with_reserve(pcm, eof, BLOCK_FRAMES)
+    }
+
+    /// When another full block isn't buffered, make the complete blocks
+    /// available to the IRQ now. Never hand off a partial non-EOF block.
+    pub fn refill_with_reserve(&mut self, pcm: &[[u32; 2]], eof: bool, remaining: usize) -> usize {
         if pcm.is_empty()
             || pcm.len() > BLOCK_FRAMES
             || (pcm.len() < BLOCK_FRAMES && !eof)
@@ -198,7 +204,12 @@ impl<R: Registers + 'static> Producer<R> {
         {
             return 0;
         }
-        self.write_block(pcm, pcm.len(), eof, eof || self.blocks + 1 == BLOCKS);
+        self.write_block(
+            pcm,
+            pcm.len(),
+            eof,
+            eof || self.blocks + 1 == BLOCKS || remaining < BLOCK_FRAMES,
+        );
         pcm.len()
     }
 
