@@ -1,0 +1,23 @@
+# Internal storage: stock 1.6.0 evidence
+
+This is an offline inspection of the owner's installed application slot, not a hardware test. The private `slot-0.bin` was located through the main worktree's `target/usb/backup-path`; its whole-file SHA-256 is `20e597ab1d62c50039f6977c7a7ee7aa4e1e2f7a576cba181810cbffbfbf3a45`, matching the [recovery record](../recovery.md). No sectors were read from a device. The observations below use little-endian Thumb disassembly of module 0, whose code begins at file offset `0xf8c` and executes at `0x03050000`. `+` offsets are relative to that code start.
+
+## Controller and initialization
+
+The storage dispatch has two 0x28-byte records [traced previously](../hardware/audio-hardware.md#from-a-card-to-sectors). The record at file `0x249b4` has ID high half 3 and setup/read pointers to M0+11ec8/+11250; the record at `0x249dc` has ID high half 4 and setup/read pointers to +7320/+1172e. The latter passes controller **0** to +1239e and uses `0x60020000` for the removable SD path. The first calls +120d2 with controller **1** at +11ee6–11eee. At +123da–123e2, nonzero controller selects `0x60030000`. Thus controller 1 is the stock internal-storage controller candidate, distinct from SDMMC0. The stock code also selects different clock and mux setup for controller 1 at +12016–1203c. Pin mux, controller identity and code reachability do not establish actual eMMC wiring or availability on a particular unit.
+
+At +11ec8–11f9a, setup initializes controller 1 and searches up to six two-sector header reads. Candidate physical LBAs are `0x40 + n × 0x400` for `n = 0..5`. Each candidate must pass two marker comparisons at buffer offsets `0` and `0x20a`. On a match it stores header halfwords at offsets `0x216` and `0x220`, and computes a region size from the halfword at `0x202` shifted left 11. The meaning and validity range of those fields are not established. It compares that size with controller capacity minus `0x2000` sectors. If no candidate passes, setup exits without a usable header; the code does not prove which candidate is present on the owner's internal device. The scan is read-only in the inspected branch.
+
+## Address mapping and limits
+
+M0+11250 is the record's read operation. It accepts selector 0–3, a logical start, sector count and destination. It adds accumulated region sizes for selectors 1–3 (+11268–1128c), checks the resulting end against controller 1 capacity less `0x2000` (+1128e–112a4), and calls the underlying read at physical LBA **`0x2000 + logical start + preceding region sizes`** (+112aa–112b0). Selector 0's size comes from the matched header; selector 2 uses the sum of earlier sizes. The observed initialization clears the other stored region sizes (+11f60–11f68), so the disassembly alone does not establish a populated partition table or a usable music volume. `0x2000` is a stock access offset, not an MBR/GPT partition claim. The header search at `0x40...` lies outside this mapped data area.
+
+The generic controller read at +115da–1161a checks controller state and capacity, chooses sector versus byte addressing from state flags, then calls its installed read pointer. The logical read path does not visibly validate 32-bit addition overflow before `start + count` or before adding region sizes. A new reader should use checked 64-bit arithmetic, require a positive count and a known capacity, and reject any range whose end exceeds both the selected region and physical device. Never infer safety from the stock comparison alone. No filesystem format or actual partition contents were verified here.
+
+## Safe next steps
+
+1. Keep the [removable-card implementation](../firmware/sd.md) isolated from controller 1. Its power, reset, clock, pin and IRQ ownership assumptions are specific to controller 0.
+2. For an offline parser, use synthetic 512-byte sectors first. Require the two header markers, bound every field and region with checked arithmetic, and model the `0x2000` physical offset explicitly. Do not interpret the halfwords as partition metadata until their consumers are traced.
+3. Before any device access, establish controller 1 pin and power ownership, capacity and read command behavior from independently reviewed documentation or passive traces. Preserve private full-device recovery evidence and obtain separate bench authorization. Begin with bounded reads only; do not issue write, erase, partition-switch or boot-configuration commands. Compare repeated reads and stop on any inconsistent header or capacity.
+
+The current [roadmap](../../ROADMAP.md) lists internal music storage as future work. This note supplies static firmware evidence only; it does not qualify a driver, volume mount or physical access.
