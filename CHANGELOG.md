@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## v0.5.6
+
+### USB DAC errors
+
+- The OLED now shows the available cause, guidance and error code. Hold the wheel to exit any error. Click to retry only when CLICK RETRY appears.
+- If USB audio packets stop while the stream is still open, E90 offers retry after the output shuts down cleanly. Click to wait for audio or restart playback on the host. A lost connection prompts you to check the USB cable.
+
+### Web emulator
+
+- The firmware and SD controls are centered below the simulator and stack on narrower screens.
+
+### Upgrading
+
+Open OpenDAC.io or load the extracted v0.5.6 player `.bin` in the desktop emulator. No library conversion is needed. The public player is for emulator use only. Screen comparisons and USB playback recovery were tested in simulation. Physical OLED, host compatibility and analog output remain unverified.
+
 ## v0.5.5
 
 ### USB DAC volume and meters

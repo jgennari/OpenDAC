@@ -4,6 +4,12 @@
 
 These checklists describe each release at the time it shipped. Build limits and procedures may have changed since then.
 
+## v0.5.6 — USB DAC error states
+
+- [x] Match all [four error designs](../development/056-usb-dac-errors.md) with zero differing simulator pixels.
+- [x] Gate the retry prompt and click on device capability. Hold exits all four states.
+- [x] Verify timeout, retry and resumed stereo playback in the [linked simulator](../firmware/usb-modes.md#dac-error-recovery). Physical OLED verification remains open.
+
 ## v0.5.5 — USB DAC controls and browser playback reliability
 
 - [x] Match all three [128 × 32 USB DAC screens](../../docs/development/055-ui.md) pixel for pixel. Share Now Playing wheel controls and Volume Limit, and show independent pre-gain meters with peak hold.

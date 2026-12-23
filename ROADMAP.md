@@ -10,14 +10,6 @@
 2. **Verify** — Include evidence in `docs/` with the feature commit. Once the feature lands on `main`, mark verified results `- [x]` here and link to the evidence. Track simulator, digital hardware and measured analog checks separately. Leave unverified checks open.
 3. **Release** — Move open items to their next target or Unscheduled. Archive finished milestones [newest first](docs/history/roadmap.md). Update the [baseline](#verified-baseline) and [changelog](CHANGELOG.md).
 
-## v0.5.6 — USB DAC error states
-
-- [ ] Match the [four USB DAC error designs](docs/development/056-usb-dac-errors.md) pixel for pixel on the 128 × 32 one-bit display. Cover known cause with code, cause only, code only and generic failure.
-- [ ] Show and enable CLICK RETRY only when the device can retry. Keep HOLD TO EXIT available in all four states. Treat E03 and E12 as examples.
-- [ ] Compare all four simulator frames with the references. Require zero differing pixels.
-- [ ] Test retry, exit and recovery to playback in the simulator.
-- [ ] Check all four states on the physical Nano OLED.
-
 ## v0.5.7 — Memory management
 
 Recover room for new features in the 192 KiB player and identify which RAM regions we can safely reuse. The [v0.5.5 memory map](docs/firmware/memory-map.md) recorded 5,772 bytes free before the startup page.
@@ -91,6 +83,8 @@ Complete the v0.9.0 release-candidate gates above before promoting the hardware 
 
 ## Unscheduled
 
+- [ ] Check all four [USB DAC errors](docs/development/056-usb-dac-errors.md) on the physical Nano OLED.
+
 ### Cache performance and RAM ownership
 
 - [ ] Measure cache misses and SD reads on HW 1.0.0 for Files, Artists and Albums. Include Back after paging through a child folder.
@@ -118,6 +112,6 @@ Keep production builds independent of [stock fixtures](docs/history/stock-option
 | Unified player v0.5.0 | [Desktop and staged web playback](docs/simulator/virtual-nano-dual-core.md#local-timing-checks) use the same 192 KiB IRQ player image as the Nano. The emulator models WFI sleep, loop/delay fusion, and bit-banged GPIO0 OLED I²C with zero audio underruns. |
 | Library | [Read-only FAT32 paging and early play](docs/firmware/board-library.md#browser-and-playback-limits), [single-row navigation](docs/history/top-button-navigation.md), [bounded WAV tags](src/metadata/tests.rs) and [artist, album and track ordering](board/src/library/player/compact.rs) work within [catalog limits](docs/history/large-card.md). |
 | Playback | [Core B decodes FLAC and MP3, Core A feeds WAV](docs/history/engine-verification.md). Linked tests cover [PCM and EOF](sim/tests/dual_core.rs), [album advance, Stop and card recovery](sim/tests/nano_endurance.rs). |
-| USB DAC v0.5.5 | [Simulator frames](docs/development/055-ui.md) and [linked USB replay](docs/development/055-audio.md) cover controls, meters and digital output. Physical host compatibility and analog output remain open. |
+| USB DAC v0.5.6 | [Four error frames](docs/development/056-usb-dac-errors.md) and [timeout recovery](docs/firmware/usb-modes.md#dac-error-recovery) passed in simulation. [Simulator frames](docs/development/055-ui.md) and [linked USB replay](docs/development/055-audio.md) cover controls, meters and digital output. Physical host compatibility and analog output remain open. |
 | Nano hardware | Earlier builds passed [sustained SD playback](docs/firmware/player-stop.md#sustained-sd-playback-result) and [repeated digital 88.2/96 kHz EOF and restart](docs/firmware/audio-engine.md#same-boot-hardware-results). [v0.2.7 fixed unmute](docs/firmware/hardware-player-build.md#v027-unmute-timing) and passed short 96 kHz starts and Stops. The [unloaded v0.4.0 playback check](docs/verification/v040-nano.md) passed on HW 1.0.0. |
 | Signal tools | [Muted waveform, edit and pause tests](docs/firmware/stream.md) passed on hardware. The [unloaded two-channel gain sweep](docs/verification/measure-tone.md#unloaded-full-scale-pcm-results) used a private bench image. |
