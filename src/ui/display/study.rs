@@ -1,6 +1,29 @@
 // Bitmap rows from the OpenDAC Nano study. See docs/development/052-review.md.
 use super::Framebuffer;
-const BODY: [[u8; 8]; 62] = [
+// Three low bits hold the width, followed by five bits per scan line.
+const fn pack<const ROWS: usize, const COUNT: usize, const BYTES: usize>(
+    glyphs: [[u8; ROWS]; COUNT],
+) -> [[u8; BYTES]; COUNT] {
+    let mut table = [[0; BYTES]; COUNT];
+    let mut i = 0;
+    while i < COUNT {
+        let mut bits = glyphs[i][0] as u64;
+        let mut row = 1;
+        while row < ROWS {
+            bits |= (glyphs[i][row] as u64) << (3 + 5 * (row - 1));
+            row += 1;
+        }
+        let bytes = bits.to_le_bytes();
+        let mut j = 0;
+        while j < BYTES {
+            table[i][j] = bytes[j];
+            j += 1;
+        }
+        i += 1;
+    }
+    table
+}
+const BODY_ROWS: [[u8; 8]; 62] = [
     [3, 0, 0, 0, 0, 0, 0, 0],        //
     [2, 1, 1, 1, 1, 1, 0, 1],        // !
     [5, 10, 10, 0, 0, 0, 0, 0],      // "
@@ -64,7 +87,7 @@ const BODY: [[u8; 8]; 62] = [
     [5, 0, 0, 0, 12, 0, 0, 0],       // •
     [5, 31, 17, 17, 17, 17, 17, 31], // □
 ];
-const SMALL: [[u8; 6]; 62] = [
+const SMALL_ROWS: [[u8; 6]; 62] = [
     [3, 0, 0, 0, 0, 0],      //
     [2, 2, 2, 2, 0, 2],      // !
     [4, 10, 10, 0, 0, 0],    // "
@@ -128,36 +151,57 @@ const SMALL: [[u8; 6]; 62] = [
     [4, 0, 0, 4, 0, 0],      // •
     [4, 15, 9, 9, 9, 15],    // □
 ];
-pub(in crate::ui) fn symbol(f: &mut Framebuffer, x: usize, y: usize, name: &str, z: usize) {
-    let (w, rows): (usize, &[u32]) = match name {
-        "note" => (7, &[14, 11, 8, 8, 56, 120, 48]),
-        "folder" => (7, &[0, 48, 72, 127, 65, 65, 127]),
-        "disc" => (7, &[28, 34, 65, 73, 65, 34, 28]),
-        "artist" => (7, &[28, 34, 34, 28, 0, 62, 65]),
-        "play" => (7, &[32, 48, 60, 63, 60, 48, 32]),
-        "pause" => (7, &[54, 54, 54, 54, 54, 54, 54]),
-        "stop" => (7, &[0, 62, 62, 62, 62, 62, 0]),
-        "volume" => (7, &[8, 25, 58, 122, 58, 25, 8]),
-        "mute" => (7, &[8, 24, 61, 122, 61, 24, 8]),
-        "back" => (7, &[0, 16, 32, 126, 33, 17, 6]),
-        "open" => (5, &[24, 12, 6, 3, 6, 12, 24]),
-        "sd" => (7, &[30, 42, 90, 66, 66, 66, 126]),
-        "warning" => (7, &[8, 20, 20, 42, 34, 73, 127]),
-        "wave" => (7, &[0, 32, 80, 73, 5, 2, 0]),
-        "usb" => (7, &[8, 28, 9, 75, 42, 8, 28]),
-        "sliders" => (7, &[32, 127, 32, 0, 4, 127, 4]),
-        "check" => (7, &[0, 1, 2, 4, 72, 48, 0]),
-        "discLarge" => (
-            17,
-            &[
-                1984, 6192, 8200, 19460, 36866, 73729, 66433, 66625, 66881, 66625, 66433, 65545,
-                32786, 16484, 8200, 6192, 1984,
-            ],
-        ),
-        _ => return,
-    };
-    for (j, &row) in rows.iter().enumerate() {
-        blit(f, x, y + j * z, w, row, z)
+const BODY: [[u8; 5]; 62] = pack(BODY_ROWS);
+const SMALL: [[u8; 4]; 62] = pack(SMALL_ROWS);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::ui) enum Icon {
+    Note,
+    Folder,
+    Disc,
+    Artist,
+    Play,
+    Pause,
+    Volume,
+    Mute,
+    Open,
+    Sd,
+    Wave,
+    Usb,
+    Sliders,
+    DiscLarge,
+}
+
+pub(in crate::ui) fn symbol(f: &mut Framebuffer, x: usize, y: usize, icon: Icon, z: usize) {
+    // Small icon rows follow the discriminant order above.
+    const ROWS: [[u8; 7]; Icon::DiscLarge as usize] = [
+        [14, 11, 8, 8, 56, 120, 48],   // Note
+        [0, 48, 72, 127, 65, 65, 127], // Folder
+        [28, 34, 65, 73, 65, 34, 28],  // Disc
+        [28, 34, 34, 28, 0, 62, 65],   // Artist
+        [32, 48, 60, 63, 60, 48, 32],  // Play
+        [54, 54, 54, 54, 54, 54, 54],  // Pause
+        [8, 25, 58, 122, 58, 25, 8],   // Volume
+        [8, 24, 61, 122, 61, 24, 8],   // Mute
+        [24, 12, 6, 3, 6, 12, 24],     // Open
+        [30, 42, 90, 66, 66, 66, 126], // Sd
+        [0, 32, 80, 73, 5, 2, 0],      // Wave
+        [8, 28, 9, 75, 42, 8, 28],     // Usb
+        [32, 127, 32, 0, 4, 127, 4],   // Sliders
+    ];
+    if icon == Icon::DiscLarge {
+        const DISC: [u32; 17] = [
+            1984, 6192, 8200, 19460, 36866, 73729, 66433, 66625, 66881, 66625, 66433, 65545, 32786,
+            16484, 8200, 6192, 1984,
+        ];
+        for (j, row) in DISC.into_iter().enumerate() {
+            blit(f, x, y + j, 17, row, 1);
+        }
+    } else {
+        let width = if icon == Icon::Open { 5 } else { 7 };
+        for (j, &row) in ROWS[icon as usize].iter().enumerate() {
+            blit(f, x, y + j * z, width, u32::from(row), z);
+        }
     }
 }
 
@@ -188,20 +232,20 @@ fn blit(f: &mut Framebuffer, x: usize, y: usize, w: usize, mut row: u32, z: usiz
 }
 const ELLIPSIS: u8 = 0x80;
 fn letter(c: u8, small: bool) -> &'static [u8] {
-    const BRACKETS: [[u8; 8]; 6] = [
+    const BRACKETS: [[u8; 5]; 6] = pack([
         [3, 7, 4, 4, 4, 4, 4, 7],   // [
         [5, 16, 16, 8, 4, 2, 1, 1], // backslash
         [3, 7, 1, 1, 1, 1, 1, 7],   // ]
         [5, 4, 10, 17, 0, 0, 0, 0], // ^
         [5, 0, 0, 0, 0, 0, 0, 31],  // _
         [2, 2, 1, 0, 0, 0, 0, 0],   // backtick
-    ];
-    const BRACES: [[u8; 8]; 4] = [
+    ]);
+    const BRACES: [[u8; 5]; 4] = pack([
         [4, 3, 4, 4, 8, 4, 4, 3],   // {
         [1, 1, 1, 1, 1, 1, 1, 1],   // |
         [4, 12, 2, 2, 1, 2, 2, 12], // }
         [5, 0, 0, 9, 22, 0, 0, 0],  // ~
-    ];
+    ]);
     let i = match c.to_ascii_uppercase() {
         b' '..=b'Z' => usize::from(c.to_ascii_uppercase() - 32),
         b'['..=b'`' if !small => return &BRACKETS[usize::from(c - b'[')],
@@ -213,8 +257,20 @@ fn letter(c: u8, small: bool) -> &'static [u8] {
     };
     if small { &SMALL[i] } else { &BODY[i] }
 }
+fn scanlines(glyph: &[u8], small: bool) -> impl Iterator<Item = u8> {
+    let mut bits = u64::from(u32::from_le_bytes([glyph[0], glyph[1], glyph[2], glyph[3]]));
+    if !small {
+        bits |= u64::from(glyph[4]) << 32;
+    }
+    bits >>= 3;
+    (0..if small { 5 } else { 7 }).map(move |_| {
+        let row = bits as u8 & 31;
+        bits >>= 5;
+        row
+    })
+}
 pub(super) fn pitch(c: u8, small: bool) -> usize {
-    usize::from(letter(c, small)[0]) + 1
+    usize::from(letter(c, small)[0] & 7) + 1
 }
 pub(in crate::ui) fn measure(text: &[u8], small: bool) -> usize {
     text.iter()
@@ -232,8 +288,8 @@ pub(in crate::ui) fn ink(
 ) -> usize {
     for &c in text {
         let l = letter(c, small);
-        let w = l[0] as usize;
-        for (j, &bits) in l[1..].iter().enumerate() {
+        let w = (l[0] & 7) as usize;
+        for (j, bits) in scanlines(l, small).enumerate() {
             blit(f, x, y + j * z, w, u32::from(bits), z);
         }
         x += (w + 1) * z;
@@ -242,13 +298,13 @@ pub(in crate::ui) fn ink(
 }
 pub(super) fn pan(f: &mut Framebuffer, x: isize, y: usize, c: u8) {
     let l = letter(c, false);
-    for i in 0..l[0] {
-        let col = (x + i as isize) as usize;
-        if (13..127).contains(&col) {
-            for (j, bits) in l[1..].iter().enumerate() {
-                if bits & (1 << (l[0] - i - 1)) != 0 {
-                    f.set(col, y + j, true)
-                }
+    let width = l[0] & 7;
+    let left = x.max(13);
+    let right = (x + isize::from(width)).min(127);
+    for (j, bits) in scanlines(l, false).enumerate() {
+        for col in left..right {
+            if bits & (1 << (width - (col - x) as u8 - 1)) != 0 {
+                f.set(col as usize, y + j, true);
             }
         }
     }
@@ -301,7 +357,7 @@ pub(super) fn heading(
     f: &mut Framebuffer,
     title: &[u8],
     side: &[u8],
-    kind: &str,
+    kind: Option<Icon>,
     dots: Option<(usize, usize)>,
     progress: Option<(u32, u32)>,
 ) {
@@ -311,13 +367,13 @@ pub(super) fn serviced_heading(
     f: &mut Framebuffer,
     title: &[u8],
     side: &[u8],
-    kind: &str,
+    kind: Option<Icon>,
     dots: Option<(usize, usize)>,
     progress: Option<(u32, u32)>,
     service: &mut dyn FnMut(),
 ) {
     let mut x = 2;
-    if !kind.is_empty() {
+    if let Some(kind) = kind {
         symbol(f, 2, 0, kind, 1);
         x = 13;
     }
@@ -423,9 +479,9 @@ fn card_marquee(
                 let glyph = letter(c, true);
                 let visible = (x.max(CARD_LEFT as isize)..glyph_right.min(right as isize))
                     .map(|col| (col as usize, ((col - x) as usize / scale) as u8));
-                for (row, &bits) in glyph[1..].iter().enumerate() {
+                for (row, bits) in scanlines(glyph, true).enumerate() {
                     for (col, source) in visible.clone() {
-                        if bits & (1 << (glyph[0] - source - 1)) != 0 {
+                        if bits & (1 << ((glyph[0] & 7) - source - 1)) != 0 {
                             f.fill(col, y + row * scale, 1, scale, true);
                         }
                     }
@@ -444,14 +500,14 @@ pub(super) fn serviced_card(
     area: &[u8],
     dots: (usize, usize),
     (title, sub): (&[u8], &[u8]),
-    icon: &str,
+    icon: Icon,
     (progress, step, song): (Option<(u32, u32)>, Option<usize>, &str),
     service: &mut dyn FnMut(),
 ) {
-    serviced_heading(f, area, b"", "", Some(dots), progress, service);
+    serviced_heading(f, area, b"", None, Some(dots), progress, service);
     service();
-    if icon == "disc" {
-        symbol(f, 1, 10, "discLarge", 1)
+    if icon == Icon::Disc {
+        symbol(f, 1, 10, Icon::DiscLarge, 1)
     } else {
         symbol(f, 3, 12, icon, 2)
     }
@@ -485,18 +541,29 @@ pub(super) fn serviced_card(
         service();
         caption(f, CARD_LEFT, 24, sub, CARD_CAPTION_WIDTH);
     }
-    symbol(f, 121, 16, "open", 1);
+    symbol(f, 121, 16, Icon::Open, 1);
 }
 pub(super) fn notice(
     f: &mut Framebuffer,
     title: &[u8],
     main: &[u8],
     action: &[u8],
-    icon: &str,
+    icon: Icon,
     badge: &[u8],
 ) {
-    heading(f, title, badge, "", None, None);
+    heading(f, title, badge, None, None, None);
     symbol(f, 2, 12, icon, 2);
     compact(f, 22, 10, main, 105, false);
     caption(f, 22, 24, action, 105);
+}
+
+#[test]
+fn packed_glyphs_preserve_widths_and_scanlines() {
+    let alphabet = (b' '..=b'Z').chain([ELLIPSIS, 0x81, 0x7f]);
+    for (c, (body, small)) in alphabet.zip(BODY_ROWS.iter().zip(&SMALL_ROWS)) {
+        for (is_small, rows) in [(false, body.as_slice()), (true, small.as_slice())] {
+            assert_eq!(pitch(c, is_small), usize::from(rows[0]) + 1);
+            assert!(scanlines(letter(c, is_small), is_small).eq(rows[1..].iter().copied()));
+        }
+    }
 }

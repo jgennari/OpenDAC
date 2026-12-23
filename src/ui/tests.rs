@@ -1,4 +1,4 @@
-use super::display::{study_ink, study_symbol, study_width};
+use super::display::{StudyIcon, study_ink, study_symbol, study_width};
 use super::*;
 use Event::*;
 
@@ -1353,7 +1353,7 @@ fn music_labels_fold_accents_and_show_missing_glyphs() {
     let mut frame = Framebuffer::default();
     ui.render_with_title(&mut frame, "雪é.wav");
     let mut expected = Framebuffer::default();
-    study_symbol(&mut expected, 2, 0, "play", 1);
+    study_symbol(&mut expected, 2, 0, StudyIcon::Play, 1);
     study_ink(&mut expected, 13, 0, b"\x7fE", false, 1);
     assert_frame_rows(&frame, &expected, 0..7);
 }
@@ -1533,7 +1533,7 @@ fn now_playing_volume_replaces_only_secondary_until_timeout() {
         ui.set_music_format(format);
         ui.render_music_rows_serviced(&mut normal, rows, || {});
         let mut expected = Framebuffer::default();
-        study_symbol(&mut expected, 2, 0, "pause", 1);
+        study_symbol(&mut expected, 2, 0, StudyIcon::Pause, 1);
         study_ink(&mut expected, 13, 0, b"TRACK", false, 1);
         study_ink(&mut expected, 13, 10, b"SOLOIST", true, 1);
         study_ink(&mut expected, 2, 25, b"--:--", false, 1);

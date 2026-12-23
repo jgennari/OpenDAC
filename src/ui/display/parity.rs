@@ -190,3 +190,35 @@ fn study_cards_and_notices() {
     ui.live_tool = LiveTool::Playing;
     check!("tone");
 }
+
+#[test]
+fn study_icons_match_original_bitmaps() {
+    let icons = [
+        Icon::Note,
+        Icon::Folder,
+        Icon::Disc,
+        Icon::Artist,
+        Icon::Play,
+        Icon::Pause,
+        Icon::Volume,
+        Icon::Mute,
+        Icon::Open,
+        Icon::Sd,
+        Icon::Wave,
+        Icon::Usb,
+        Icon::Sliders,
+    ];
+    let mut frame = Framebuffer::default();
+    for (i, icon) in icons.into_iter().enumerate() {
+        symbol(&mut frame, 3 + i * 9, 0, icon, 1);
+        symbol(
+            &mut frame,
+            3 + i % 7 * 17,
+            7 + i / 7 * 14,
+            icon,
+            if i < 7 { 2 } else { 1 },
+        );
+    }
+    symbol(&mut frame, 111, 15, Icon::DiscLarge, 1);
+    compare!(frame, "icons");
+}

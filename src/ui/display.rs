@@ -397,7 +397,7 @@ pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
                 b"SD CARD",
                 b"SD OFFLINE",
                 b"HOLD TO GO BACK",
-                "sd",
+                Icon::Sd,
                 b"",
             );
         }
@@ -520,21 +520,21 @@ fn home_serviced(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
     );
 }
 
-fn home_labels(ui: &Ui) -> (&'static [u8], &'static [u8], &'static str) {
+fn home_labels(ui: &Ui) -> (&'static [u8], &'static [u8], Icon) {
     match ui.home_item() {
-        HomeItem::Player => (b"PLAYER", player_subtitle(ui), "note"),
-        HomeItem::Tools => (b"TOOLS", b"TEST SIGNALS", "wave"),
-        HomeItem::Usb => (b"USB", b"CONNECT HOST", "usb"),
-        HomeItem::Settings => (b"SETTINGS", b"PREFERENCES", "sliders"),
+        HomeItem::Player => (b"PLAYER", player_subtitle(ui), Icon::Note),
+        HomeItem::Tools => (b"TOOLS", b"TEST SIGNALS", Icon::Wave),
+        HomeItem::Usb => (b"USB", b"CONNECT HOST", Icon::Usb),
+        HomeItem::Settings => (b"SETTINGS", b"PREFERENCES", Icon::Sliders),
     }
 }
 
-fn settings_labels(ui: &Ui) -> (&'static [u8], &'static [u8], &'static str) {
+fn settings_labels(ui: &Ui) -> (&'static [u8], &'static [u8], Icon) {
     let (_, values) = SETTINGS[ui.setting];
-    let (title, icon): (&[u8], &str) = match ui.setting {
-        0 => (b"TIMEOUT", "sliders"),
-        1 => (b"AUTO ADVANCE", "note"),
-        _ => (b"VOL LIMIT", "volume"),
+    let (title, icon): (&[u8], Icon) = match ui.setting {
+        0 => (b"TIMEOUT", Icon::Sliders),
+        1 => (b"AUTO ADVANCE", Icon::Note),
+        _ => (b"VOL LIMIT", Icon::Volume),
     };
     (title, values[ui.setting_value()], icon)
 }
@@ -557,7 +557,7 @@ fn settings(frame: &mut Framebuffer, ui: &Ui) {
             title,
             SETTINGS[ui.setting].1[ui.setting_edit],
             b"CLICK SAVE  HOLD UNDO",
-            "sliders",
+            Icon::Sliders,
             b"EDIT",
         );
     }
@@ -582,15 +582,15 @@ fn note_name(index: usize, buffer: &mut [u8; 3]) -> &[u8] {
     &buffer[..name.len() + 1]
 }
 
-fn tool_labels<'a>(ui: &Ui, caption: &'a mut [u8; 24]) -> (&'static [u8], &'a [u8], &'static str) {
+fn tool_labels<'a>(ui: &Ui, caption: &'a mut [u8; 24]) -> (&'static [u8], &'a [u8], Icon) {
     let tool = ui.tool();
     let mut note = [0; 3];
-    let (label, icon): (&[u8], &str) = match tool {
-        Tool::Tone => (b"", "wave"),
-        Tool::Notes => (note_name(nearest_note(ui.hz), &mut note), "note"),
-        Tool::Waveform | Tool::Noise | Tool::Sweep => (ui.choice().unwrap().0, "wave"),
-        Tool::Stereo => (ui.choice().unwrap().0, "volume"),
-        Tool::Bench => (b"30 SEC", "sliders"),
+    let (label, icon): (&[u8], Icon) = match tool {
+        Tool::Tone => (b"", Icon::Wave),
+        Tool::Notes => (note_name(nearest_note(ui.hz), &mut note), Icon::Note),
+        Tool::Waveform | Tool::Noise | Tool::Sweep => (ui.choice().unwrap().0, Icon::Wave),
+        Tool::Stereo => (ui.choice().unwrap().0, Icon::Volume),
+        Tool::Bench => (b"30 SEC", Icon::Sliders),
         Tool::Music | Tool::Screen | Tool::Usb => unreachable!(),
     };
     let subtitle =
@@ -631,15 +631,15 @@ fn sine_tone(frame: &mut Framebuffer, ui: &Ui) {
     } else {
         b"STEP 1 HZ"
     };
-    heading(frame, b"SINE TONE", step, "", None, None);
+    heading(frame, b"SINE TONE", step, None, None, None);
     let mut frequency = [0; 5];
     let digits = decimal(ui.hz, &mut frequency);
     let end = ink(frame, 2, 9, digits, false, 2);
     ink(frame, end + 2, 17, b"HZ", true, 1);
-    let (icon, action): (&str, &[u8]) = match ui.live_tool {
-        LiveTool::Idle => ("wave", b"PLAY  START"),
-        LiveTool::Playing => ("play", b"ROCKER  VOL"),
-        LiveTool::Paused => ("pause", b"ROCKER  VOL"),
+    let (icon, action): (Icon, &[u8]) = match ui.live_tool {
+        LiveTool::Idle => (Icon::Wave, b"PLAY  START"),
+        LiveTool::Playing => (Icon::Play, b"ROCKER  VOL"),
+        LiveTool::Paused => (Icon::Pause, b"ROCKER  VOL"),
     };
     symbol(frame, 119, 12, icon, 1);
     if ui.volume_ms == 0 {
@@ -652,11 +652,11 @@ fn sine_tone(frame: &mut Framebuffer, ui: &Ui) {
     ink(frame, 126 - measure(action, true), 27, action, true, 1);
 }
 
-fn usb_labels(ui: &Ui) -> (&'static [u8], &'static [u8], &'static str) {
+fn usb_labels(ui: &Ui) -> (&'static [u8], &'static [u8], Icon) {
     match UsbMode::ALL[ui.usb.index] {
-        UsbMode::Control => (b"CONTROL", b"REMOTE INPUT", "usb"),
-        UsbMode::Dac => (b"USB DAC", b"COMPUTER AUDIO", "wave"),
-        UsbMode::File => (b"USB FILE", b"READ ONLY", "sd"),
+        UsbMode::Control => (b"CONTROL", b"REMOTE INPUT", Icon::Usb),
+        UsbMode::Dac => (b"USB DAC", b"COMPUTER AUDIO", Icon::Wave),
+        UsbMode::File => (b"USB FILE", b"READ ONLY", Icon::Sd),
     }
 }
 
@@ -698,7 +698,7 @@ fn usb(frame: &mut Framebuffer, ui: &Ui) {
             (label, b"HOLD TO EXIT", b"")
         }
     };
-    notice(frame, title, main, action, "usb", badge);
+    notice(frame, title, main, action, Icon::Usb, badge);
 }
 
 fn dots(frame: &mut Framebuffer, count: usize, selected: usize, x: usize, y: usize) {
@@ -931,7 +931,7 @@ impl Ui {
             fold(status, &mut label)
         };
         service();
-        notice(frame, b"SD CARD", text, b"PLEASE WAIT", "sd", b"");
+        notice(frame, b"SD CARD", text, b"PLEASE WAIT", Icon::Sd, b"");
         service();
         if self.wheel_preview != 0 {
             self.render_hold_preview(frame);
@@ -1054,14 +1054,14 @@ fn library_labels<'a>(
     ui: &Ui,
     view: super::LibraryView,
     song: &'a str,
-) -> (&'static [u8], &'static [u8], &'static str, &'a str) {
+) -> (&'static [u8], &'static [u8], Icon, &'a str) {
     use super::LibraryView;
     let source: &[u8] = if ui.nano { b"SD CARD" } else { b"LOCAL FOLDER" };
-    let (subtitle, icon): (&[u8], &str) = match view {
-        LibraryView::Folders => (source, "folder"),
-        LibraryView::AllTracks => (b"ALL TRACKS", "note"),
-        LibraryView::Artists => (source, "artist"),
-        LibraryView::Albums => (source, "disc"),
+    let (subtitle, icon): (&[u8], Icon) = match view {
+        LibraryView::Folders => (source, Icon::Folder),
+        LibraryView::AllTracks => (b"ALL TRACKS", Icon::Note),
+        LibraryView::Artists => (source, Icon::Artist),
+        LibraryView::Albums => (source, Icon::Disc),
     };
     let (subtitle, song) = match ui.music.now {
         Some(Transport::Playing) => (&b"PLAYING"[..], song),
@@ -1114,14 +1114,14 @@ fn standalone_music(
     let source: &[u8] = if ui.nano { b"SD CARD" } else { b"LOCAL FOLDER" };
     if browser.root && matches!(directory, Directory::Loaded { .. }) {
         if browser.source {
-            heading(frame, b"FOLDERS", b"", "", None, None);
-            symbol(frame, 3, 12, "folder", 2);
+            heading(frame, b"FOLDERS", b"", None, None, None);
+            symbol(frame, 3, 12, Icon::Folder, 2);
             if measure(source, true) * 2 <= 94 {
                 ink(frame, 24, 9, source, true, 2);
             } else {
                 ink(frame, 24, 11, source, false, 1);
             }
-            symbol(frame, 121, 16, "open", 1);
+            symbol(frame, 121, 16, Icon::Open, 1);
         } else {
             let (title, prefix, icon, song) = library_labels(
                 ui,
@@ -1166,15 +1166,15 @@ fn standalone_music(
             );
         }
     } else {
-        let (message, hint, icon): (&[u8], &[u8], &str) = match directory {
-            Directory::Missing if !ui.nano => (b"NO LIBRARY", b"CHOOSE MUSIC FOLDER", "folder"),
-            Directory::Missing => (b"NO CARD", b"INSERT THEN CLICK", "sd"),
-            Directory::Reading => (b"READING CARD", b"PLEASE WAIT", "sd"),
+        let (message, hint, icon): (&[u8], &[u8], Icon) = match directory {
+            Directory::Missing if !ui.nano => (b"NO LIBRARY", b"CHOOSE MUSIC FOLDER", Icon::Folder),
+            Directory::Missing => (b"NO CARD", b"INSERT THEN CLICK", Icon::Sd),
+            Directory::Reading => (b"READING CARD", b"PLEASE WAIT", Icon::Sd),
             Directory::Unreadable if ui.transport().is_none() => {
-                (b"CANNOT READ", b"CLICK TO RETRY", "sd")
+                (b"CANNOT READ", b"CLICK TO RETRY", Icon::Sd)
             }
-            Directory::Loaded { .. } => (b"EMPTY FOLDER", b"HOLD TO GO BACK", "folder"),
-            status => (card_message(status), b"HOLD TO GO BACK", "sd"),
+            Directory::Loaded { .. } => (b"EMPTY FOLDER", b"HOLD TO GO BACK", Icon::Folder),
+            status => (card_message(status), b"HOLD TO GO BACK", Icon::Sd),
         };
         if ui.nano && directory == Directory::Missing && browser.interrupted {
             notice(frame, source, b"CARD REMOVED", hint, icon, b"STOPPED");
@@ -1196,7 +1196,13 @@ fn now_playing(
     let playing = ui.music.now == Some(Transport::Playing);
     let paused = ui.music.now == Some(Transport::Paused);
     if playing || paused {
-        symbol(frame, 2, 0, if paused { "pause" } else { "play" }, 1);
+        symbol(
+            frame,
+            2,
+            0,
+            if paused { Icon::Pause } else { Icon::Play },
+            1,
+        );
     }
     music_marquee(
         frame,
@@ -1259,7 +1265,13 @@ fn now_playing(
 fn listening_volume(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
     let vol = ui.music_volume();
     let cap = ui.volume_limit();
-    symbol(frame, 2, 9, if vol == 0 { "mute" } else { "volume" }, 1);
+    symbol(
+        frame,
+        2,
+        9,
+        if vol == 0 { Icon::Mute } else { Icon::Volume },
+        1,
+    );
     frame.fill(14, 12, 68, 1, true);
     frame.fill(14, 10, (68 * usize::from(vol) + 50) / 100, 5, true);
     frame.fill(14 + 67 * usize::from(cap) / 100, 9, 1, 7, true);
@@ -1338,9 +1350,9 @@ fn music_rows(
     }
     let playing = matches!(ui.transport(), Some(Transport::Playing | Transport::Paused));
     let marker = if ui.transport() == Some(Transport::Paused) {
-        "pause"
+        Icon::Pause
     } else {
-        "play"
+        Icon::Play
     };
     let active = context.active.filter(|&i| i < 3);
     let mut parent = [0; 64];
@@ -1354,9 +1366,9 @@ fn music_rows(
             &pager[start..]
         },
         if playing && active.is_none() {
-            marker
+            Some(marker)
         } else {
-            ""
+            None
         },
         None,
         browser.progress,
@@ -1375,10 +1387,10 @@ fn music_rows(
                 marker
             } else {
                 match kind {
-                    MusicRow::Folder => "folder",
-                    MusicRow::Artist => "artist",
-                    MusicRow::Album => "disc",
-                    MusicRow::Track => "note",
+                    MusicRow::Folder => Icon::Folder,
+                    MusicRow::Artist => Icon::Artist,
+                    MusicRow::Album => Icon::Disc,
+                    MusicRow::Track => Icon::Note,
                 }
             };
             symbol(frame, 2, text_y, icon, 1);
@@ -1858,4 +1870,6 @@ fn standalone_track_labels_preserve_dots_in_metadata_titles() {
 #[cfg(test)]
 mod parity;
 #[cfg(test)]
-pub(super) use study::{ink as study_ink, measure as study_width, symbol as study_symbol};
+pub(super) use study::{
+    Icon as StudyIcon, ink as study_ink, measure as study_width, symbol as study_symbol,
+};

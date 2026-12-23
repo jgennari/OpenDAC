@@ -74,13 +74,13 @@ impl ReadFeedback {
                 } else {
                     b"CLICK RETRY"
                 };
-                heading(frame, b"SD ERROR", action, "", None, None);
+                heading(frame, b"SD ERROR", action, None, None, None);
                 self.elapsed = Some(0);
             }
             0 => (),
             14 => {
                 frame.bytes[..HEADER].fill(0);
-                heading(frame, b"READING SD", b"", "", None, None);
+                heading(frame, b"READING SD", b"", None, None, None);
             }
             step if width >= 6 => {
                 let size = 12.min(width / 2);
@@ -114,7 +114,7 @@ fn retained_read_has_bounded_header_updates_and_resets() {
     let mut feedback = ReadFeedback::default();
     let ui = Ui::nano();
     let mut frame = Framebuffer::default();
-    heading(&mut frame, b"ALBUMS", b"02/04", "", None, None);
+    heading(&mut frame, b"ALBUMS", b"02/04", None, None, None);
     frame.fill(0, 15, 128, 9, true);
     let original = frame.clone();
     assert!(feedback.retain(&ui, &mut frame, true));
@@ -132,7 +132,7 @@ fn retained_read_has_bounded_header_updates_and_resets() {
     feedback.retain(&ui, &mut frame, true);
     let mut expected = original.clone();
     expected.bytes[..HEADER].fill(0);
-    heading(&mut expected, b"READING SD", b"", "", None, None);
+    heading(&mut expected, b"READING SD", b"", None, None, None);
     assert_eq!(frame, expected);
     assert!(!feedback.tick(5000));
     assert!(!feedback.retain(&ui, &mut frame, false));
