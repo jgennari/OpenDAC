@@ -28,15 +28,22 @@
 - [ ] Confirm the [single-step selection change](docs/panel-bus.md) by watching the physical OLED.
 - [ ] Before shipping, compare volume feel, list refresh and channel visibility on a Nano. Check detent capture, playback continuity and power cost with meters active.
 
-### Next library and power work
+#### Completed cache work and research
 
 - [x] [Measure mount-cache RAM candidates](docs/development/mount-cache-memory.md). Keep the 192 KiB image.
 - [x] [Cache three recent pages](docs/development/052-cache.md) in post-boot scratch. Check repeat reads, eviction and remounts in fixtures.
 - [x] [Probe 20 KiB in simulation and compare warm Back strategies](docs/development/cache-20k.md). Keep the range unallocated on hardware.
 - [x] [Protect the immediate Files parent and separate grouped listings from track hint checks](docs/development/052-cache.md). Verified with host read counters.
 - [x] [Trace Loader access and model sparse Files checkpoints](docs/development/cache-20k-handoff.md). Recover low RX space before bench qualification.
-- [ ] Measure remaining miss reasons on the Nano and qualify RAM before adding a cooperative mount index.
+
+### v0.5.3 — Next local trial
+
+- [ ] Measure remaining cache misses on the Nano and recover enough firmware space for the [read-only RAM diagnostic](docs/development/cache-20k-handoff.md) while preserving the 4 KiB reserve.
+- [ ] Qualify the extra 20 KiB on hardware before allocating it. If it passes, prototype a [mount-local index with sparse Files checkpoints](docs/development/cache-20k-budget.md) alongside the existing page cache.
+- [ ] Compare cold and warm navigation during idle and FLAC playback. Check for stale results, missed inputs and audio underruns.
 - [ ] Check physical card swaps, cold boot and USB ownership changes with the cache populated.
+
+### Library and power backlog
 
 - [ ] Extend grouping to standalone Albums and across windows of distinct groups.
 - [ ] [Recover MP3 metadata beyond the first sector](docs/development/metadata-coverage.md), decode Unicode ID3 and use conservative folder and filename fallbacks only for missing fields.
