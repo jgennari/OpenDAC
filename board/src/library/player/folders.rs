@@ -513,9 +513,11 @@ impl Folders {
         {
             let slot = pages.access(key, true).unwrap();
             slot.focus = focus.min(2) as u8;
+            let mut place = self.page.path.place;
+            place.selected = place.selected.min(PAGE_ENTRIES - 1);
             slot.listing = Listing::Files {
                 child: entering,
-                place: self.page.path.place,
+                place,
                 rows: self.page.entries,
                 next: self.page.next,
                 position: self.scan.after_next,
