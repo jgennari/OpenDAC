@@ -45,6 +45,8 @@ pub struct Symbol {
     pub index: usize,
     pub name: String,
     pub value: u32,
+    pub size: u32,
+    pub kind: u8,
     pub shndx: u16,
     pub entry_offset: usize,
 }
@@ -290,6 +292,8 @@ impl<'a> Elf<'a> {
                 index,
                 name,
                 value,
+                size: u32::from_le_bytes([entry[8], entry[9], entry[10], entry[11]]),
+                kind: entry[12] & 0x0f,
                 shndx,
                 entry_offset: section.offset as usize + base,
             });
