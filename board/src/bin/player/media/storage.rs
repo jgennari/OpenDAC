@@ -104,6 +104,10 @@ pub(super) type Volume = OwnedFat32<Disk>;
 // card reservation, including its 512-byte staging buffer.
 pub(super) type NativeCard = RefCell<Option<Source>>;
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "exclusive fixed scratch allocation without a heap"
+)]
 pub(super) enum Source {
     Sd(sd::StreamingCard<Controller<Bus>>),
     Internal(super::internal::Internal),
