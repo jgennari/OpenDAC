@@ -3,7 +3,7 @@
 
 use crate::nano_layout::{CAL_RX_BASE, CAL_RX_END, HIGHRAM0_START as HIGH, RX_BASE, SYSRAM1_END};
 
-use super::{Bus, Cpu, LR, PC, SP};
+use super::{Bus, Cpu, LR, PC, SP, sign_extend};
 
 const RX: std::ops::Range<u32> = RX_BASE..SYSRAM1_END;
 const MIRROR: std::ops::Range<u32> = CAL_RX_BASE..CAL_RX_END;
@@ -35,18 +35,35 @@ impl Cpu {
             return 0;
         };
         match op {
-            0x1d0b if matches_code(bus, pc, &DOT32) => self.cal_dot::<false>(bus, max_steps),
-            0x1d16 if matches_code(bus, pc, &DOT64) => self.cal_dot::<true>(bus, max_steps),
+            0x1d0b if matches_code(bus, pc, &DOT32) => self.cal_dot::<false, false>(bus, max_steps),
+            0x1d16 if matches_code(bus, pc, &DOT64) => self.cal_dot::<true, false>(bus, max_steps),
+            0x1d0b if matches_outlined_dot::<false>(bus, pc) => {
+                self.cal_dot::<false, true>(bus, max_steps)
+            }
+            0x1d15 if matches_outlined_dot::<true>(bus, pc) => {
+                self.cal_dot::<true, true>(bus, max_steps)
+            }
             0xf851 if matches_code(bus, pc, &DOT64_O3) => self.cal_dot_o3::<true>(bus, max_steps),
             0xf851 if matches_code(bus, pc, &DOT32_O3) => self.cal_dot_o3::<false>(bus, max_steps),
-            0xf1ba if max_steps >= 48 && self.registers[LR] == 0 => {
-                let Some(taps) = predictor_size(bus, pc) else {
-                    return 0;
-                };
-                self.cal_predict(bus, max_steps, taps)
+            0xf1ba if max_steps >= 48 => {
+                if self.registers[LR] == 0
+                    && let Some(taps) = predictor_size::<false>(bus, pc)
+                {
+                    self.cal_predict::<false>(bus, max_steps, taps)
+                } else if max_steps >= 68
+                    && self.registers[11] == 0
+                    && let Some(taps) = predictor_size::<true>(bus, pc)
+                {
+                    self.cal_predict::<true>(bus, max_steps, taps)
+                } else {
+                    0
+                }
             }
             0x4288 if max_steps >= 35 && matches_code(bus, pc, &FAST) => {
-                self.cal_fast_samples(bus, max_steps)
+                self.cal_fast_samples::<false>(bus, max_steps)
+            }
+            0x4558 if max_steps >= 33 && matches_code(bus, pc, &FAST_SIZE_OPT) => {
+                self.cal_fast_samples::<true>(bus, max_steps)
             }
             0xf1bb
                 if max_steps >= 29 && pc >= 0x42 && matches_code(bus, pc - 0x42, &FAST_O3_BODY) =>
@@ -57,16 +74,26 @@ impl Cpu {
         }
     }
 
-    fn cal_dot<const WIDE: bool>(&mut self, bus: &mut impl Bus, max_steps: u32) -> u32 {
+    fn cal_dot<const WIDE: bool, const OUTLINED: bool>(
+        &mut self,
+        bus: &mut impl Bus,
+        max_steps: u32,
+    ) -> u32 {
         let Some(data) = bus.cal_data() else {
             return 0;
         };
         let r = &mut self.registers;
-        let (index, pointer, sample, coefficient) = if WIDE { (2, 3, 6, 4) } else { (1, 2, 3, 6) };
+        let (base, index, pointer, sample, coefficient, exit) = match (WIDE, OUTLINED) {
+            (false, false) => (5, 1, 2, 3, 6, 0x26),
+            (true, false) => (5, 2, 3, 6, 4, 0x24),
+            (false, true) => (6, 1, 2, 3, 5, 0x16),
+            (true, true) => (6, 2, 3, 5, 4, 0x18),
+        };
+        let steps = if OUTLINED { 9 } else { 7 };
         let mut count = 0;
-        while max_steps - count >= 7 && r[index].wrapping_add(4) != 0 {
+        while max_steps - count >= steps && r[index].wrapping_add(4) != 0 {
             let end = r[pointer].wrapping_add(4);
-            let address = r[5].wrapping_add(r[index]);
+            let address = r[base].wrapping_add(r[index]);
             let (Some(x), Some(y)) = (read_word(data, address), read_word(data, r[pointer])) else {
                 break;
             };
@@ -83,17 +110,22 @@ impl Cpu {
             } else {
                 r[0] = r[0].wrapping_add(x.wrapping_mul(y));
             }
-            count += 7;
+            if OUTLINED {
+                r[LR] = (r[PC] + 8) | 1;
+            }
+            count += steps;
         }
         let index_value = r[index];
         if index_value.wrapping_add(4) == 0 && max_steps - count >= 2 {
             self.registers[sample] = self.add(index_value, 4, false, true);
-            self.registers[PC] += if WIDE { 0x24 } else { 0x26 };
+            self.registers[PC] += exit;
+            self.back_edge = false;
             self.cycles = 1;
             return count + 2;
         }
         if count != 0 {
             self.add(index_value.wrapping_add(4), !4, true, true);
+            self.back_edge = true;
             self.cycles = 1;
         }
         count
@@ -139,6 +171,7 @@ impl Cpu {
         if count != 0 {
             let last_index = self.registers[index];
             self.registers[check] = self.add(last_index, 1, false, true);
+            self.back_edge = !exited;
             if exited {
                 self.registers[PC] += 0x12;
             }
@@ -147,10 +180,20 @@ impl Cpu {
         count
     }
 
-    fn cal_predict(&mut self, bus: &mut impl Bus, max_steps: u32, taps: u32) -> u32 {
-        // Eight setup instructions, two for the last (taken) dot-product
-        // branch, and ten to shift, check, store and advance the window.
-        let steps = 20 + taps * 7;
+    fn cal_predict<const OUTLINED: bool>(
+        &mut self,
+        bus: &mut impl Bus,
+        max_steps: u32,
+        taps: u32,
+    ) -> u32 {
+        // Eight setup instructions and two for the terminal dot branch.
+        // The outlined tail takes 22 instructions, including both calls.
+        let steps = if OUTLINED {
+            32 + taps * 9
+        } else {
+            20 + taps * 7
+        };
+        let (base, coeff) = if OUTLINED { (6, 5) } else { (5, 6) };
         if max_steps < steps || self.registers[10] <= taps {
             return 0;
         }
@@ -163,7 +206,7 @@ impl Cpu {
         let width = taps * 4;
         let mut count = 0;
         while max_steps - count >= steps && r[10] > taps {
-            let address = r[5];
+            let address = r[base];
             let shift_address = sp.wrapping_add(4);
             let Some(shift) = read_word(data, shift_address) else {
                 break;
@@ -188,52 +231,89 @@ impl Cpu {
             let residual = word(&samples[width as usize..]);
             let prediction = ((sum as i32) >> (shift & 0xff).min(31)) as u32;
             let value = prediction.wrapping_add(residual);
-            let biased = value.wrapping_add(r[11]);
-            if biased >= r[12] || !writable_window(address.wrapping_add(width), 4) {
+            let (bias, limit) = if OUTLINED {
+                // The range-check helper reads these before the sample store.
+                let (Some(bias), Some(limit)) = (
+                    read_word(data, sp.wrapping_add(0x0c)),
+                    read_word(data, sp.wrapping_add(0x10)),
+                ) else {
+                    break;
+                };
+                (bias, limit)
+            } else {
+                (r[11], r[12])
+            };
+            if value.wrapping_add(bias) >= limit || !writable_window(address.wrapping_add(width), 4)
+            {
                 break;
             }
 
             write_word(data, address.wrapping_add(width), value);
-            r[0] = value;
-            r[1] = biased;
-            r[2] = r[9].wrapping_add(width);
+            r[base] = address.wrapping_add(4);
+            r[coeff] = coefficient;
+            if OUTLINED {
+                r[0] = r[base];
+                r[1] = r[10] - 1;
+                r[2] = limit;
+                r[LR] = (r[PC] + 0x4e) | 1;
+            } else {
+                r[0] = value;
+                r[1] = value.wrapping_add(bias);
+                r[2] = r[9].wrapping_add(width);
+            }
             r[3] = 0;
-            r[5] = address.wrapping_add(4);
-            r[6] = coefficient;
             r[8] = residual;
             r[10] -= 1;
             count += steps;
         }
         if count != 0 {
-            let previous = r[5].wrapping_sub(4);
-            self.add(previous, 4, false, true);
+            if OUTLINED {
+                self.add(self.registers[10] + 1, !1, true, true);
+            } else {
+                self.add(self.registers[base].wrapping_sub(4), 4, false, true);
+            }
+            self.back_edge = true;
             self.cycles = 1;
         }
         count
     }
 
-    fn cal_fast_samples(&mut self, bus: &mut impl Bus, max_steps: u32) -> u32 {
+    fn cal_fast_samples<const SIZE_OPT: bool>(
+        &mut self,
+        bus: &mut impl Bus,
+        max_steps: u32,
+    ) -> u32 {
         let sp = self.reg(SP, 0);
         let Some(data) = bus.cal_data() else {
             return 0;
         };
-        // Validate the stack region once. Keep individual operations in the
-        // guest's order because the output may alias other HIGHRAM addresses.
-        if !ram_contains(data, sp, 0x30) || !writable_window(sp, 0x30) {
+        // Keep stack operations in guest order because the output may
+        // overlap spills. Only ordinary writable RAM is eligible.
+        let (end, valid_reg, input, bits_reg, zeros_reg, valid_copy) = if SIZE_OPT {
+            (11, 6, 4, 10, 9, 1)
+        } else {
+            (1, 4, 6, 9, 10, 5)
+        };
+        let (stack_size, out_slot, shift_slot, mask_slot, index_slot, base_steps) = if SIZE_OPT {
+            (0x28, 0x0c, 0x08, 0x04, 0x24, 33)
+        } else {
+            (0x30, 0x18, 0x10, 0x0c, 0x2c, 35)
+        };
+        if !ram_contains(data, sp, stack_size) || !writable_window(sp, stack_size as u32) {
             return 0;
         }
 
         let r = &mut self.registers;
         let mut count = 0;
         let mut last_index = 0;
-        while r[0] != r[1] {
-            let refill = r[4] < 16;
-            // Four loop header instructions, ten to prepare the
-            // next codeword, and twenty-one to consume it and branch.
-            // Loading another halfword adds ten instructions.
-            let steps = if refill { 45 } else { 35 };
+        while r[0] != r[end] {
+            let refill = r[valid_reg] < 16;
+            // The size-optimized layout has a 13-instruction header and a
+            // 20-instruction tail. A halfword refill adds ten in either layout.
+            let steps = base_steps + if refill { 10 } else { 0 };
             if max_steps - count < steps
-                || (!ram_contains(data, r[0], 4) || !writable_window(r[0], 4))
+                || !ram_contains(data, r[0], 4)
+                || !writable_window(r[0], 4)
             {
                 break;
             }
@@ -241,13 +321,16 @@ impl Cpu {
                 if r[8] <= 1 {
                     break;
                 }
-                let Some([a, b]) = ram_window(data, r[6], 2) else {
+                let Some([a, b]) = ram_window(data, r[input], 2) else {
                     break;
                 };
                 let next = u32::from(u16::from_be_bytes([*a, *b]));
-                (r[9] | (next << (16 - r[4])), r[4] | 16)
+                (
+                    r[bits_reg] | (next << (16 - r[valid_reg])),
+                    r[valid_reg] | 16,
+                )
             } else {
-                (r[9], r[4])
+                (r[bits_reg], r[valid_reg])
             };
             let zeros = bits.leading_zeros();
             let consumed = r[3].wrapping_add(zeros);
@@ -257,33 +340,40 @@ impl Cpu {
             }
 
             if refill {
-                r[6] = r[6].wrapping_add(2);
+                r[input] = r[input].wrapping_add(2);
                 r[8] -= 2;
             }
-            write_word(data, sp + 0x18, r[0].wrapping_add(4));
-            r[5] = valid;
-            write_word(data, sp + 0x14, r[8]);
+            write_word(data, sp + out_slot, r[0].wrapping_add(4));
+            r[valid_copy] = valid;
+            if SIZE_OPT {
+                r[5] = r[8];
+            } else {
+                write_word(data, sp + 0x14, r[8]);
+            }
 
-            let shift = read_word(data, sp + 0x10).unwrap() & 0xff;
-            let mask = read_word(data, sp + 0x0c).unwrap();
+            let shift = read_word(data, sp + shift_slot).unwrap() & 0xff;
+            let mask = read_word(data, sp + mask_slot).unwrap();
             let unary = zeros.checked_shl(shift).unwrap_or(0);
             let low = (bits >> (consumed.wrapping_neg() & 31)) & mask;
             let code = unary | low;
-            r[4] = valid.wrapping_sub(consumed);
+            r[valid_reg] = valid.wrapping_sub(consumed);
             r[12] = code;
-            r[1] = read_word(data, sp + 0x08).unwrap();
+            if !SIZE_OPT {
+                r[1] = read_word(data, sp + 0x08).unwrap();
+            }
             r[2] = (code & 1).wrapping_neg() ^ (code >> 1);
             write_word(data, r[0], r[2]);
-            r[9] = bits << (consumed & 31);
-            r[10] = zeros;
+            r[bits_reg] = bits << (consumed & 31);
+            r[zeros_reg] = zeros;
             r[LR] = consumed;
-            last_index = read_word(data, sp + 0x2c).unwrap();
-            write_word(data, sp + 0x2c, last_index.wrapping_add(1));
-            r[0] = read_word(data, sp + 0x18).unwrap();
+            last_index = read_word(data, sp + index_slot).unwrap();
+            write_word(data, sp + index_slot, last_index.wrapping_add(1));
+            r[0] = read_word(data, sp + out_slot).unwrap();
             count += steps;
         }
         if count != 0 {
             self.add(last_index, 1, false, true);
+            self.back_edge = true;
             self.cycles = 1;
         }
         count
@@ -374,6 +464,7 @@ impl Cpu {
         }
         if count != 0 {
             self.add(last_out, !last_end, true, true);
+            self.back_edge = false;
             if exited {
                 self.registers[PC] += 0x82;
             }
@@ -429,7 +520,7 @@ fn matches_code(bus: &mut impl Bus, pc: u32, code: &[u16]) -> bool {
             .all(|(i, &expected)| bus.fetch16(pc + i as u32 * 2).ok() == Some(expected))
 }
 
-fn predictor_size(bus: &mut impl Bus, pc: u32) -> Option<u32> {
+fn predictor_size<const OUTLINED: bool>(bus: &mut impl Bus, pc: u32) -> Option<u32> {
     if code_end(pc).is_none_or(|end| pc + 2 >= end) {
         return None;
     }
@@ -440,6 +531,9 @@ fn predictor_size(bus: &mut impl Bus, pc: u32) -> Option<u32> {
         _ => return None,
     };
     let width = (taps * 4) as u16;
+    if OUTLINED {
+        return matches_outlined_predictor(bus, pc, width, taps).then_some(taps);
+    }
     let head = [
         0xf1ba,
         0x0f00 | (taps + 1) as u16,
@@ -473,6 +567,76 @@ fn predictor_size(bus: &mut impl Bus, pc: u32) -> Option<u32> {
     .then_some(taps)
 }
 
+// Check the complete Thumb BL or B.W encoding, then decode its signed
+// displacement relative to the instruction's biased PC.
+fn direct_branch_target(bus: &mut impl Bus, pc: u32, link: bool) -> Option<u32> {
+    if code_end(pc).is_none_or(|end| pc + 4 > end) {
+        return None;
+    }
+    let first = u32::from(bus.fetch16(pc).ok()?);
+    let second = u32::from(bus.fetch16(pc + 2).ok()?);
+    let branch = if link { 0xd000 } else { 0x9000 };
+    if first & 0xf800 != 0xf000 || second & 0xd000 != branch {
+        return None;
+    }
+    let s = (first >> 10) & 1;
+    let i1 = 1 ^ ((second >> 13) & 1) ^ s;
+    let i2 = 1 ^ ((second >> 11) & 1) ^ s;
+    let offset =
+        (s << 24) | (i1 << 23) | (i2 << 22) | ((first & 0x3ff) << 12) | ((second & 0x7ff) << 1);
+    Some((pc + 4).wrapping_add(sign_extend(offset, 25)))
+}
+
+fn matches_call(bus: &mut impl Bus, pc: u32, body: &[u16]) -> bool {
+    direct_branch_target(bus, pc, true).is_some_and(|target| matches_code(bus, target, body))
+}
+
+fn matches_outlined_dot<const WIDE: bool>(bus: &mut impl Bus, pc: u32) -> bool {
+    let (entry, body) = if WIDE {
+        ([0x1d15, 0xd009], &DOT64_OUTLINED)
+    } else {
+        ([0x1d0b, 0xd008], &DOT32_OUTLINED)
+    };
+    matches_code(bus, pc, &entry)
+        && matches_code(bus, pc + 8, &[0xe7fa])
+        && matches_call(bus, pc + 4, body)
+}
+
+fn matches_outlined_predictor(bus: &mut impl Bus, pc: u32, width: u16, taps: u32) -> bool {
+    let head = [
+        0xf1ba,
+        0x0f00 | (taps + 1) as u16,
+        0xd326,
+        0xf8d6,
+        0x8000 | width,
+        0x2000,
+        0xf1bb,
+        0x0f00,
+        0xd007,
+    ];
+    let setup = [0x2100 | (width - 4), 0x464a];
+    let store = [0xd205, 0x6030 | (width << 4)];
+    // r11 == 0 selects the narrow setup and dot helper. Verify all
+    // instructions on that path, including the tail call's destination.
+    matches_code(bus, pc, &head)
+        && matches_code(bus, pc + 0x22, &setup)
+        && matches_outlined_dot::<false>(bus, pc + 0x26)
+        && matches_code(bus, pc + 0x3c, &[0x9901, 0x4108, 0x4440])
+        && matches_call(bus, pc + 0x42, &PREDICT_RANGE)
+        && matches_code(bus, pc + 0x46, &store)
+        && matches_code(bus, pc + 0x4e, &[0x4606, 0x468a, 0xe7d5])
+        && direct_branch_target(bus, pc + 0x4a, true).is_some_and(|target| {
+            matches_code(bus, target, &[0x4630, 0x4651])
+                && direct_branch_target(bus, target + 4, false)
+                    .is_some_and(|advance| matches_code(bus, advance, &PREDICT_ADVANCE))
+        })
+}
+
+const DOT32_OUTLINED: [u16; 6] = [0x5873, 0x3904, 0xca20, 0xfb05, 0x0003, 0x4770];
+const DOT64_OUTLINED: [u16; 6] = [0x58b5, 0x3a04, 0xcb10, 0xfbc4, 0x0105, 0x4770];
+const PREDICT_RANGE: [u16; 5] = [0x9903, 0x9a04, 0x4401, 0x4291, 0x4770];
+const PREDICT_ADVANCE: [u16; 4] = [0xb111, 0x3004, 0x3901, 0x4770];
+
 // ADDS, BEQ, LDR, SUBS, LDM, MLA/SMLAL, B back to ADDS.
 const DOT32: [u16; 8] = [
     0x1d0b, 0xd010, 0x586b, 0x3904, 0xca40, 0xfb06, 0x0003, 0xe7f7,
@@ -499,6 +663,17 @@ const FAST: [u16; 84] = [
     0x021f, 0xfa29, 0xf202, 0x4022, 0xeba1, 0x040e, 0xea4c, 0x0c02, 0x9902, 0xf00c, 0x0201, 0x4252,
     0xea82, 0x025c, 0x6002, 0xf00e, 0x001f, 0xfa09, 0xf900, 0x980b, 0x3001, 0x900b, 0x9806, 0xe7ab,
 ];
+// Size-optimized Rice loop with the remaining-input count copied into r5.
+const FAST_SIZE_OPT: [u16; 81] = [
+    0x4558, 0xf000, 0x808b, 0x2e10, 0xd210, 0xf1b8, 0x0f01, 0xd94e, 0xf834, 0x2b02, 0xf1c6, 0x0110,
+    0xf046, 0x0610, 0xf1a8, 0x0802, 0xba12, 0x0c12, 0xfa02, 0xf101, 0xea4a, 0x0a01, 0x1d01, 0xf1c6,
+    0x0c18, 0x9103, 0x4645, 0x4631, 0xfaba, 0xf98a, 0xeb03, 0x0e09, 0x4571, 0xd210, 0x2917, 0xd82c,
+    0xf1b8, 0x0f00, 0xd02b, 0xf814, 0x2b01, 0x3108, 0xf1a8, 0x0801, 0xfa02, 0xf20c, 0xea4a, 0x0a02,
+    0xf1ac, 0x0c08, 0xe7e8, 0x9a02, 0x9e01, 0xfa09, 0xfc02, 0xf1ce, 0x0200, 0xf002, 0x021f, 0xfa2a,
+    0xf202, 0x4032, 0xeba1, 0x060e, 0xea4c, 0x0c02, 0xf00c, 0x0201, 0x4252, 0xea82, 0x025c, 0x6002,
+    0xf00e, 0x001f, 0xfa0a, 0xfa00, 0x9809, 0x3001, 0x9009, 0x9803, 0xe7ae,
+];
+
 // opt-level=3 fast_samples Rice loop (pc - 0x42..pc + 0x34, entry at pc = +0x42).
 const FAST_O3_BODY: [u16; 59] = [
     0x9e07, 0xf105, 0x0c04, 0xf8dd, 0xa018, 0xebab, 0x0b03, 0xf108, 0x0801, 0x40b2, 0x425e, 0xf006,
