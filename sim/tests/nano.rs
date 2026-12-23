@@ -128,17 +128,26 @@ fn linked_player_reports_irq_stacks_and_empty_legacy_pcm_counters() {
     assert_eq!(&pcm[8..], &[0; 56]);
 }
 
-fn usb_pcm(nano: &mut Nano, millis: u32, pcm: [i16; 2]) -> Vec<u32> {
+fn usb_pcm(nano: &mut Nano, millis: u32, pcm: [i16; 2]) -> (u32, Vec<u32>) {
     let [left, right] = pcm.map(i16::to_le_bytes);
     let mut packet = [0; 192];
     for frame in packet.chunks_exact_mut(4) {
         frame.copy_from_slice(&[left[0], left[1], right[0], right[1]]);
     }
+    let mut received = 0;
     for _ in 0..millis {
-        nano.usb_iso_out(&packet);
+        received += u32::from(nano.usb_iso_out(&packet));
         nano.run(24_000).unwrap();
     }
-    nano.drain_wire()
+    (received, nano.drain_wire())
+}
+
+// Check endpoint pacing independently of the FIFO, which can mask lost packets.
+fn streaming_window(nano: &mut Nano, pcm: [i16; 2]) -> Vec<u32> {
+    let (received, wire) = usb_pcm(nano, 160, pcm);
+    assert_eq!(received, 160, "USB OUT missed a streaming frame");
+    assert_eq!(wire.len(), 160 * 48 * 2);
+    wire
 }
 
 fn usb_slots(pcm: [i16; 2], volume: u8) -> [u32; 2] {
@@ -188,8 +197,7 @@ fn linked_usb_dac_pcm_and_panel() {
     usb_pcm(&mut nano, 650, input);
     assert!(nano.codec_unmuted());
     let baseline = usb_slots(input, ui.music_volume());
-    let wire = usb_pcm(&mut nano, 160, input);
-    assert_eq!(wire.len(), 160 * 48 * 2);
+    let wire = streaming_window(&mut nano, input);
     assert!(wire.chunks_exact(2).all(|pair| pair == baseline));
     ui.set_usb_dac_peaks(Some(input.map(i16::unsigned_abs)));
     ui.render(&mut expected);
@@ -203,8 +211,7 @@ fn linked_usb_dac_pcm_and_panel() {
     ui.nano_input(Event::Rotate(-1));
     let louder = usb_slots(input, ui.music_volume());
     assert_ne!(baseline, louder);
-    let wire = usb_pcm(&mut nano, 160, input);
-    assert_eq!(wire.len(), 160 * 48 * 2);
+    let wire = streaming_window(&mut nano, input);
     let mut previous = baseline[1];
     let mut ramp_frames = 0;
     for (index, pair) in wire.chunks_exact(2).enumerate() {
@@ -253,8 +260,7 @@ fn linked_usb_dac_pcm_and_panel() {
     let swapped = [input[1], input[0]];
     nano.usb_control(1, 11, 1, 1, 0, None).unwrap();
     usb_pcm(&mut nano, 650, swapped);
-    let wire = usb_pcm(&mut nano, 160, swapped);
-    assert_eq!(wire.len(), 160 * 48 * 2);
+    let wire = streaming_window(&mut nano, swapped);
     assert!(
         wire.chunks_exact(2)
             .all(|pair| pair == usb_slots(swapped, ui.music_volume()))

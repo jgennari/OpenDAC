@@ -220,14 +220,11 @@ impl<'a> File<'a> {
 impl Usb {
     pub fn poll_file(&mut self, file: &mut File<'_>) {
         let epoch = self.alternate.epoch;
-        self.poll_inner(
-            |_| [0; REPORT_LEN],
-            |packet| {
-                if matches!(file.state, State::Command) {
-                    file.pending = Command::parse(packet);
-                }
-            },
-        );
+        self.poll_alternate(|packet| {
+            if matches!(file.state, State::Command) {
+                file.pending = Command::parse(packet);
+            }
+        });
         let reset = core::mem::take(&mut self.alternate.bulk_reset);
         if epoch != self.alternate.epoch || reset {
             if reset {

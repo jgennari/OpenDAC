@@ -13,3 +13,5 @@ NANO_RX="$(./scripts/player.sh path)" cargo test --offline --locked --release \
 ```
 
 The model advances one USB frame per injected packet and does not simulate PHY timing, host scheduling jitter, suspend, or cable removal. Guarded codec startup drops initial packets while the output powers up. Physical host interoperability, display timing, and measured analog gain remain unverified. See the [USB modes guide](../firmware/usb-modes.md).
+
+USB Control, File and DAC share one compiled polling loop with callbacks for reports and OUT packets. DAC reads the endpoint enable bit before the USB frame number and uses that snapshot through the whole poll. This avoids selecting stale frame parity when a transfer completes between register reads. Each steady 160 ms replay window checks acceptance of all 160 USB packets as well as the complete stereo output.

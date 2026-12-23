@@ -245,26 +245,27 @@ impl Usb {
         &mut self,
         active: bool,
         defer_reset: bool,
-        serve: impl FnMut(&Report) -> Report,
+        mut serve: impl FnMut(&Report) -> Report,
     ) {
-        self.poll_with_budget(serve, |_| {}, active, defer_reset);
+        self.poll_with_budget(&mut serve, &mut |_| {}, active, defer_reset);
     }
 
-    fn poll_inner(&mut self, serve: impl FnMut(&Report) -> Report, out: impl FnMut(&[u8])) {
-        self.poll_with_budget(serve, out, false, false);
+    fn poll_alternate(&mut self, mut out: impl FnMut(&[u8])) {
+        self.poll_with_budget(&mut |_| [0; REPORT_LEN], &mut out, false, false);
     }
 
+    // Share the controller and FIFO state machine across all three personalities.
+    #[inline(never)]
     fn poll_with_budget(
         &mut self,
-        mut serve: impl FnMut(&Report) -> Report,
-        out: impl FnMut(&[u8]),
+        serve: &mut dyn FnMut(&Report) -> Report,
+        out: &mut dyn FnMut(&[u8]),
         native_active: bool,
         defer_reset: bool,
     ) {
         if !self.running {
             return;
         }
-        let mut out = out;
         let status = read(GINTSTS);
         if status & BUS_RESET != 0 {
             // The player observes BUS_RESET and stops native playback. Leave
@@ -292,7 +293,7 @@ impl Usb {
                 self.advance_after_rx();
                 break;
             }
-            if self.receive(&mut out) {
+            if self.receive(out) {
                 self.reply = serve(&self.request);
                 self.status_in();
             }
@@ -346,7 +347,7 @@ impl Usb {
         write(DOEPCTL0, EP_ENABLE | CLEAR_NAK); // EP0 MPS encoding 0 = 64 bytes
     }
 
-    fn receive(&mut self, out: impl FnMut(&[u8])) -> bool {
+    fn receive(&mut self, out: &mut dyn FnMut(&[u8])) -> bool {
         let status = read(GRXSTSP);
         let endpoint = status & 0xf;
         let count = ((status >> 4) & 0x7ff) as usize;

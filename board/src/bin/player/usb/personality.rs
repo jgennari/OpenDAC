@@ -250,8 +250,11 @@ impl Usb {
         if read(GINTSTS) & INCOMPLETE_ISO_OUT != 0 {
             write(GINTSTS, INCOMPLETE_ISO_OUT);
         }
-        let frame = ((read(DSTS) >> 8) & 0x3fff) as u16;
+        // Snapshot EPENA before the frame counter. If a packet completes
+        // between reads, defer rearming to the next poll. Using an earlier
+        // frame with a newly cleared EPENA would select the wrong parity.
         let ctl = read(AUDIO_OUT);
+        let frame = ((read(DSTS) >> 8) & 0x3fff) as u16;
         if self.alternate.stopping_out {
             self.service_out_stop(AUDIO_OUT, ISO);
         } else if ctl & EP_ENABLE != 0
@@ -261,8 +264,7 @@ impl Usb {
             self.stop_out(AUDIO_OUT);
             return;
         }
-        if self.alternate.stream && !self.alternate.stopping_out && read(AUDIO_OUT) & EP_ENABLE == 0
-        {
+        if self.alternate.stream && !self.alternate.stopping_out && ctl & EP_ENABLE == 0 {
             let frame = (frame + 1) & 0x3fff;
             self.alternate.iso_frame = frame;
             write(AUDIO_OUT + 0x10, ONE_PACKET | audio::PACKET as u32);
@@ -273,7 +275,7 @@ impl Usb {
 
     pub fn poll_audio(&mut self, audio: &mut Audio) {
         let epoch = self.alternate.epoch;
-        self.poll_inner(|_| [0; REPORT_LEN], |packet| audio.receive(packet));
+        self.poll_alternate(|packet| audio.receive(packet));
         if epoch != self.alternate.epoch || !self.session() {
             audio.clear();
         }
