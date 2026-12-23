@@ -1961,6 +1961,85 @@ fn production_catalog_reads_late_flac_tags_cooperatively() {
     assert_eq!(player.title(&ui), "Élan");
 }
 
+#[cfg(feature = "player")]
+#[test]
+fn production_catalog_reads_late_id3_tags_cooperatively() {
+    use opendac_board::library::Folders;
+
+    fn frame(file: &mut Vec<u8>, id: &[u8; 4], payload: &[u8]) {
+        file.extend_from_slice(id);
+        file.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        file.extend_from_slice(&[0, 0]);
+        file.extend_from_slice(payload);
+    }
+
+    let mut file = b"ID3\x03\x00\x00\x00\x00\x00\x00".to_vec();
+    frame(&mut file, b"APIC", &[0; 1513]);
+    assert_eq!(file.len(), 1533);
+    frame(&mut file, b"TPE2", b"\x00Caf\xe9");
+    frame(&mut file, b"APIC", &[0; 474]);
+    assert_eq!(file.len(), 2032);
+    let mut title = vec![1, 0xff, 0xfe];
+    title.extend("🎵 Élan".encode_utf16().flat_map(u16::to_le_bytes));
+    frame(&mut file, b"TIT2", &title);
+    frame(&mut file, b"TALB", b"\x02\x6f\x22\x5b\x57");
+    frame(&mut file, b"TPE1", b"\x03Solo");
+    frame(&mut file, b"TRCK", b"\x002/3");
+    let size = file.len() - 10;
+    file[8] = (size >> 7) as u8;
+    file[9] = (size & 127) as u8;
+    file.extend_from_slice(&[0xff, 0xfb, 0x90, 0x64]);
+
+    let (reads, removed) = (Cell::new(0), Cell::new(false));
+    let mut disk = Disk::new(&reads, &removed);
+    disk.dir_entry(2, 0, b"LATE    MP3", FIRST_WAVE, file.len() as u32);
+    let sectors = file.len().div_ceil(512);
+    for (i, bytes) in file.chunks(512).enumerate() {
+        let cluster = file_cluster(FIRST_WAVE, i);
+        disk.link(
+            cluster,
+            if i + 1 == sectors {
+                0x0fff_ffff
+            } else {
+                file_cluster(FIRST_WAVE, i + 1)
+            },
+        );
+        disk.sector(data(cluster))[..bytes.len()].copy_from_slice(bytes);
+    }
+    // This sector lies entirely inside the first artwork payload.
+    disk.fault = Some(data(file_cluster(FIRST_WAVE, 1)));
+    let mut volume = Fat32::mount(&mut disk).unwrap();
+    let mut player = Folders::EMPTY;
+    let mut ui = Ui::standalone();
+    player.reset(
+        &mut ui,
+        Directory::Loaded {
+            folders: 0,
+            tracks: 0,
+        },
+    );
+    let mut stage = [0; 512];
+    for _ in 0..100 {
+        stage.fill(0x55);
+        let before = reads.get();
+        player.poll(&mut volume, &mut ui, &mut stage).unwrap();
+        assert!(reads.get() - before <= 1);
+        if player.progress().complete {
+            break;
+        }
+    }
+    assert!(player.progress().complete);
+    assert_eq!(player.progress().tracks, 1);
+    assert_eq!(player.progress().skipped, 0);
+    player.input(&mut ui, Event::Rotate(2));
+    player.input(&mut ui, Event::Select);
+    assert_eq!(player.title(&ui), "Café");
+    player.input(&mut ui, Event::Select);
+    assert_eq!(player.title(&ui), "漢字");
+    player.input(&mut ui, Event::Select);
+    assert_eq!(player.title(&ui), "🎵 Élan");
+}
+
 #[cfg(feature = "mount-index")]
 mod files_checkpoints {
     use super::*;

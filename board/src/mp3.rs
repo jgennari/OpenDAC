@@ -2,6 +2,9 @@
 
 use opendac::metadata::Tags;
 
+mod index;
+pub use index::IndexScan;
+
 const NATIVE_SAMPLES: usize = 1152 * 2;
 const MAX_FRAME: usize = 1441;
 const STATE_BYTES: usize = 24000;

@@ -1708,6 +1708,48 @@ impl Groups {
     }
 }
 
+#[cfg(feature = "player")]
+enum TagScan {
+    Wave,
+    Flac(crate::flac::IndexScan),
+    Mp3(crate::mp3::IndexScan),
+}
+
+#[cfg(feature = "player")]
+impl TagScan {
+    fn reset(&mut self, entry: Entry) {
+        if flac_entry(entry) {
+            match self {
+                Self::Flac(scan) => scan.reset(),
+                _ => *self = Self::Flac(crate::flac::IndexScan::EMPTY),
+            }
+        } else if mp3_entry(entry) {
+            match self {
+                Self::Mp3(scan) => scan.reset(),
+                _ => *self = Self::Mp3(crate::mp3::IndexScan::EMPTY),
+            }
+        } else {
+            *self = Self::Wave;
+        }
+    }
+
+    fn next_sector(&self) -> Option<u32> {
+        match self {
+            Self::Flac(scan) => scan.next_sector(),
+            Self::Mp3(scan) => scan.next_sector(),
+            Self::Wave => Some(0),
+        }
+    }
+
+    fn tags<'a>(&'a self, data: &'a [u8], size: u32) -> Option<Tags<'a>> {
+        match self {
+            Self::Flac(scan) => scan.tags(),
+            Self::Mp3(scan) => scan.tags(),
+            Self::Wave => Tags::checked_wave_prefix(data, size),
+        }
+    }
+}
+
 /// A single large directory cursor is shared with the foreground browser.
 /// Saved positions sit at entry boundaries, so a partially read long name
 /// can be safely reread after the visible browser preempts the catalog.
@@ -1731,9 +1773,7 @@ pub struct CatalogScan {
     pending: Option<Entry>,
     file: Option<FileCursor>,
     #[cfg(feature = "player")]
-    flac: crate::flac::IndexScan,
-    #[cfg(feature = "player")]
-    scanning_flac: bool,
+    tag_scan: TagScan,
     #[cfg(feature = "player")]
     label: u32,
     progress: IndexProgress,
@@ -1758,9 +1798,7 @@ impl CatalogScan {
         pending: None,
         file: None,
         #[cfg(feature = "player")]
-        flac: crate::flac::IndexScan::EMPTY,
-        #[cfg(feature = "player")]
-        scanning_flac: false,
+        tag_scan: TagScan::Wave,
         #[cfg(feature = "player")]
         label: 0,
         progress: IndexProgress {
@@ -1820,13 +1858,9 @@ impl CatalogScan {
         let _ = service;
         let file = self.file.as_mut().unwrap();
         #[cfg(feature = "player")]
-        let offset = if self.scanning_flac {
-            let Some(offset) = self.flac.next_sector() else {
-                return Ok(Some(0));
-            };
-            u64::from(offset)
-        } else {
-            0
+        let offset = match self.tag_scan.next_sector() {
+            Some(offset) => u64::from(offset),
+            None => return Ok(Some(0)),
         };
         #[cfg(not(feature = "player"))]
         let offset = 0;
@@ -1837,10 +1871,16 @@ impl CatalogScan {
             Err(_) => 0,
         };
         #[cfg(feature = "player")]
-        if self.scanning_flac && n != 0 {
+        if n != 0 && !matches!(self.tag_scan, TagScan::Wave) {
             service();
-            self.flac.read_sector(&stage[..n], file.byte_len() as u32);
-            if self.flac.next_sector().is_some() {
+            let data = &stage[..n];
+            let size = file.byte_len() as u32;
+            match &mut self.tag_scan {
+                TagScan::Flac(scan) => scan.read_sector(data, size),
+                TagScan::Mp3(scan) => scan.read_sector(data, size),
+                TagScan::Wave => {}
+            }
+            if self.tag_scan.next_sector().is_some() {
                 return Ok(None);
             }
         }
@@ -1850,10 +1890,7 @@ impl CatalogScan {
     #[cfg(feature = "player")]
     fn start_tags<D: BlockDevice>(&mut self, volume: &OwnedFat32<D>, entry: Entry) {
         self.file = volume.file_cursor(entry).ok();
-        self.scanning_flac = flac_entry(entry);
-        if self.scanning_flac {
-            self.flac.reset();
-        }
+        self.tag_scan.reset(entry);
     }
 
     // Reuse the catalog decoder while browsing. A suspended catalog file
@@ -2011,24 +2048,16 @@ impl CatalogScan {
             self.pending = Some(entry);
             self.file = Some(file);
             #[cfg(feature = "player")]
-            {
-                self.scanning_flac = flac_entry(entry);
-                if self.scanning_flac {
-                    self.flac.reset();
-                }
-            }
+            self.tag_scan.reset(entry);
         } else {
             self.progress.skipped += 1;
         }
     }
     fn tags<'a>(&'a self, entry: &Entry, stage: &'a [u8]) -> Option<Tags<'a>> {
-        match entry {
-            #[cfg(feature = "player")]
-            _ if self.scanning_flac => self.flac.tags(),
-            #[cfg(feature = "player")]
-            entry if mp3_entry(*entry) => crate::mp3::index_prefix(stage, entry.size),
-            _ => Tags::checked_wave_prefix(stage, entry.size),
-        }
+        #[cfg(feature = "player")]
+        return self.tag_scan.tags(stage, entry.size);
+        #[cfg(not(feature = "player"))]
+        Tags::checked_wave_prefix(stage, entry.size)
     }
     fn catalog_tags<'a>(
         &'a self,
@@ -2063,7 +2092,7 @@ impl CatalogScan {
             if let Some(tags) = self.catalog_tags(entry, stage, &alias) {
                 let artist = fallback(tags.album_artist, fallback(tags.artist, "Unknown Artist"));
                 let album = fallback(tags.album, "Unknown Album");
-                let codec = if self.scanning_flac {
+                let codec = if flac_entry(*entry) {
                     1
                 } else if mp3_entry(*entry) {
                     2
@@ -2139,8 +2168,8 @@ impl CatalogScan {
             inserted = index.insert_serviced(entry.file_key(), tags, title, names, service);
             self.progress.tracks += usize::from(inserted);
             if !inserted {
-                // Keep the first file of the next window. FLAC retains its
-                // tags, while prefix formats can reread the shared sector.
+                // Keep the first file of the next window. The scanners retain their
+                // tags, while WAV can reread the shared sector.
                 self.progress.full = true;
                 return false;
             }

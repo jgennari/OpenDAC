@@ -186,3 +186,108 @@ fn verify_independent(ffmpeg: &std::ffi::OsStr, name: &str, actual: &[[i16; 2]])
     println!("{name}: {ratio:.2} dB signal-to-error, {rms:.3} PCM16 LSB RMS, {largest} LSB max");
     assert!(ratio >= 73.0 && rms <= 1.0 && largest <= 3);
 }
+
+fn synchsafe_word(value: usize) -> [u8; 4] {
+    [21, 14, 7, 0].map(|shift| ((value >> shift) & 127) as u8)
+}
+
+fn v24_tag(frames: &[u8], flags: u8) -> Vec<u8> {
+    let mut tag = b"ID3\x04\x00".to_vec();
+    tag.push(flags);
+    tag.extend(synchsafe_word(frames.len()));
+    tag.extend(frames);
+    if flags & 0x10 != 0 {
+        tag.extend(b"3DI\x04\x00");
+        tag.push(flags);
+        tag.extend(synchsafe_word(frames.len()));
+    }
+    tag.extend([0xff, 0xfb, 0x90, 0x64]);
+    tag
+}
+
+fn v24_frame(frames: &mut Vec<u8>, id: &[u8; 4], flags: u8, payload: &[u8]) {
+    frames.extend(id);
+    frames.extend(synchsafe_word(payload.len()));
+    frames.extend([0, flags]);
+    frames.extend(payload);
+}
+
+fn scan_id3(file: &[u8]) -> opendac_board::mp3::IndexScan {
+    let mut scan = opendac_board::mp3::IndexScan::EMPTY;
+    while let Some(offset) = scan.next_sector() {
+        let offset = offset as usize;
+        scan.read_sector(
+            &file[offset..(offset + 512).min(file.len())],
+            file.len() as u32,
+        );
+        assert!(scan.next_sector().is_none_or(|next| next as usize > offset));
+    }
+    scan
+}
+
+#[test]
+fn id3_v24_extended_header_unicode_and_unusable_frames() {
+    let mut frames = vec![0, 0, 0, 6, 1, 0];
+    v24_frame(&mut frames, b"TPE1", 0x02, b"\x03Unsynchronized frame");
+    v24_frame(&mut frames, b"TALB", 0, &[b'x'; 129]);
+    v24_frame(&mut frames, b"TIT2", 0, b"\x01\xff\xfe\x00\xd8");
+    v24_frame(
+        &mut frames,
+        b"TIT2",
+        0,
+        b"\x01\xfe\xff\x65\xe5\x67\x2c\x00\x00",
+    );
+    v24_frame(&mut frames, b"TALB", 0, b"\x03\x00Album\x00Another");
+    v24_frame(&mut frames, b"TPE1", 0, b"\x00Beyonc\xe9");
+    v24_frame(
+        &mut frames,
+        b"TRCK",
+        0,
+        b"\x01\xff\xfe\x31\x00\x32\x00\x2f\x00\x32\x00\x30\x00",
+    );
+    v24_frame(&mut frames, b"TPOS", 0, b"\x02\x00\x32");
+    let file = v24_tag(&frames, 0x50);
+    let scan = scan_id3(&file);
+    let tags = scan.tags().unwrap();
+    assert_eq!(tags.title, "日本");
+    assert_eq!(tags.artist, "Beyoncé");
+    assert_eq!(tags.album, "Album");
+    assert_eq!(tags.track, Some(12));
+    assert_eq!(tags.disc, Some(2));
+}
+
+#[test]
+fn id3_walk_stops_at_file_byte_and_frame_bounds() {
+    let mut frames = Vec::new();
+    v24_frame(&mut frames, b"TIT2", 0, b"\x03Kept");
+    let start = frames.len();
+    v24_frame(&mut frames, b"APIC", 0, b"image");
+    v24_frame(&mut frames, b"TALB", 0, b"\x03Hidden");
+    for bytes in [synchsafe_word(500), [0x80, 0, 0, 5], synchsafe_word(0)] {
+        frames[start + 4..start + 8].copy_from_slice(&bytes);
+        let scan = scan_id3(&v24_tag(&frames, 0));
+        let tags = scan.tags().unwrap();
+        assert_eq!(tags.title, "Kept");
+        assert_eq!(tags.album, "");
+    }
+    let mut scan = opendac_board::mp3::IndexScan::EMPTY;
+    let mut prefix = v24_tag(&frames, 0);
+    let large = 2 * 1024 * 1024;
+    prefix[6..10].copy_from_slice(&synchsafe_word(large + 512));
+    scan.read_sector(&prefix, prefix.len() as u32);
+    assert!(scan.tags().is_none());
+    scan.reset();
+    prefix[start + 14..start + 18].copy_from_slice(&synchsafe_word(large));
+    prefix.resize(512, 0);
+    scan.read_sector(&prefix, (large + 526) as u32);
+    assert_eq!(scan.next_sector(), None);
+    assert_eq!(scan.tags().unwrap().title, "Kept");
+
+    frames.truncate(start);
+    for _ in 0..63 {
+        v24_frame(&mut frames, b"APIC", 0, b"image");
+    }
+    v24_frame(&mut frames, b"TALB", 0, b"\x03Too late");
+    let scan = scan_id3(&v24_tag(&frames, 0));
+    assert_eq!(scan.tags().unwrap().album, "");
+}
