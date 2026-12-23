@@ -87,7 +87,7 @@ Install the [cross-compiler and Rust target](docs/firmware/hardware-player-build
 ./scripts/player.sh path
 ```
 
-Run `./scripts/player.sh check` for firmware verification and `./scripts/check.sh` for the host suite. Use `./scripts/build-dist.sh --verify` to build and test the full bundle. The same [player and memory layout](docs/development/player-recipe.md#player-memory) serve desktop and web.
+Run `./scripts/player.sh check` for firmware verification and `./scripts/check.sh` for the host suite. Use `./scripts/build-dist.sh --verify` to build and test the full bundle. The same [player and memory layout](docs/development/player-recipe.md#player-memory) serve desktop and web. See the [Nano memory map](docs/firmware/memory-map.md) for storage, RAM and approximate feature sizes.
 
 In Player, choose Artists or Albums to [group tracks across pages](docs/development/054-groups.md). Large libraries can take a full card scan per uncached page. Hold Back to cancel. Files opens folders directly. See [MP3 tags](docs/development/054-id3.md), [missing labels](docs/development/metadata-coverage.md#v054-catalog-fallbacks) and [wheel controls](docs/development/054-controls.md) for limits and targeted tests.
 
