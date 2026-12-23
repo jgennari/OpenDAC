@@ -83,6 +83,8 @@ Complete the v0.9.0 release-candidate gates above before promoting the hardware 
 
 ## Unscheduled
 
+- [ ] Repeat the [96 kHz starvation check](docs/verification/rollover.md#high-rate-playback-with-low-pcm-reserve) on the affected Nano through EOF. Require no DMA underruns or cleanup errors.
+
 - [ ] Check all four [USB DAC errors](docs/development/056-usb-dac-errors.md) on the physical Nano OLED.
 
 ### Cache performance and RAM ownership

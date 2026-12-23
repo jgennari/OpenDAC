@@ -9,6 +9,11 @@
 - The OLED now shows the available cause, guidance and error code. Hold the wheel to exit any error. Click to retry only when CLICK RETRY appears.
 - If USB audio packets stop while the stream is still open, E90 offers retry after the output shuts down cleanly. Click to wait for audio or restart playback on the host. A lost connection prompts you to check the USB cable.
 
+### Playback
+
+- When buffered audio runs low during 88.2 or 96 kHz FLAC playback, the player hands complete audio blocks to DMA sooner. This reduces the risk of a fault 24 stop. A repeat test on the affected physical Nano is still pending.
+- Drawing the progress bar takes less time, helping WAV, MP3 and FLAC playback continue through screen updates.
+
 ### Web emulator
 
 - The firmware and SD controls are centered below the simulator and stack on narrower screens.
