@@ -635,17 +635,38 @@ fn cross_folder_browse_during_playback_and_stop_restores_origin() {
         step(&mut nano, "play TEST");
     }
 
+    // A Thumb instruction can straddle a drain boundary. Wire capture
+    // publishes both channels together every 1,000 cycles at 48 kHz.
+    // Require one common clock phase for every cumulative frame count.
+    let start = nano.cycles();
+    let wire = std::cell::RefCell::new(Vec::new());
+    let phase_range = std::cell::Cell::new((0i64, 0i64));
+    let check_audio = |nano: &mut Nano, phase: &str| {
+        let mut wire = wire.borrow_mut();
+        let block = step(nano, phase);
+        assert_eq!(block.len() % 2, 0);
+        assert_eq!(
+            wave_polarities(&block).iter().sum::<usize>(),
+            block.len() / 2,
+            "{phase}"
+        );
+        wire.extend(block);
+        let elapsed = nano.cycles() - start;
+        let delta = wire.len() as i64 / 2 * 1000 - elapsed as i64;
+        let (low, high) = phase_range.get();
+        let range = (low.min(delta), high.max(delta));
+        assert!(
+            range.1 - range.0 < 1000,
+            "{phase}: lost frame cadence {range:?}"
+        );
+        phase_range.set(range);
+    };
     let await_playing = |nano: &mut Nano, expected: &Framebuffer, phase: &str| {
         for _ in 0..80 {
             if active_browser(nano, expected) {
                 return;
             }
-            let pcm = step(nano, phase);
-            assert_eq!(
-                wave_polarities(&pcm).iter().sum::<usize>(),
-                2000,
-                "{phase}: lost audio while browsing"
-            );
+            check_audio(nano, phase);
         }
         show_frame(nano);
         panic!("{phase}: OLED did not show the expected page");
@@ -672,8 +693,7 @@ fn cross_folder_browse_during_playback_and_stop_restores_origin() {
     nano.input(Back);
     assert!(
         (0..12).any(|_| {
-            let pcm = step(&mut nano, "preview Back");
-            assert_eq!(wave_polarities(&pcm).iter().sum::<usize>(), 2000);
+            check_audio(&mut nano, "preview Back");
             matches_region(&nano, &back_preview, 0..7, 0..47)
         }),
         "Now Playing did not preview Back"
@@ -713,17 +733,23 @@ fn cross_folder_browse_during_playback_and_stop_restores_origin() {
             now_shown = true;
             break;
         }
-        let pcm = step(&mut nano, "original Now Playing");
-        assert_eq!(
-            wave_polarities(&pcm).iter().sum::<usize>(),
-            2000,
-            "original Now Playing lost audio"
-        );
+        check_audio(&mut nano, "original Now Playing");
     }
     assert!(
         now_shown,
         "browsing did not return to the original Now Playing track"
     );
+
+    let wire = wire.into_inner();
+    // The fixture reverses polarity every 120 frames. Check across drains.
+    assert!(wire.len() > 480);
+    for i in (240..wire.len()).step_by(2) {
+        assert_ne!(
+            wire[i] < 0,
+            wire[i - 240] < 0,
+            "wave discontinuity at sample {i}"
+        );
+    }
 
     // Control HID Select still browses, and Back from Now Playing stops.
     device_input(&mut nano, 1, Select);
