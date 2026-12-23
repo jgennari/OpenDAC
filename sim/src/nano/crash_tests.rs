@@ -38,9 +38,14 @@ fn warm_boot(data: &[u8], faulted: &mut Nano) -> Nano {
     let mut nano = Nano::load(data).unwrap();
     // Model the same SRAM contents through the player handoff, with fresh CPU
     // and peripheral state. The simulator does not emulate a hardware reset.
-    for address in (layout::CRASH_BASE..layout::CODEC_BASE).step_by(4) {
-        let word = faulted.board.read(address, 4).unwrap();
-        nano.board.write(address, 4, word).unwrap();
+    for range in [
+        layout::STACK_TOP..layout::STACK_TOP + layout::SCRATCH_BYTES,
+        layout::CRASH_BASE..layout::CODEC_END,
+    ] {
+        for address in range.step_by(4) {
+            let word = faulted.board.read(address, 4).unwrap();
+            nano.board.write(address, 4, word).unwrap();
+        }
     }
     nano.device_enumerate().unwrap();
     nano
@@ -185,7 +190,29 @@ fn linked_crash_panic_parks_with_dma_and_codec_muted() {
     );
 
     super::session_tests::check_reserved(&mut nano, "panic");
+    // Stale Media, cache and DMA bytes survive the modeled reset. The
+    // startup proof clears scratch, while the arena waits for a new owner.
+    let overlay_word = (layout::CODEC_BASE..layout::CODEC_BASE + layout::USB_BYTES)
+        .step_by(4)
+        .find_map(|address| {
+            let word = nano.board.read(address, 4).unwrap();
+            (word != 0).then_some((address, word))
+        })
+        .expect("native playback left no overlay data");
     let mut restarted = warm_boot(&data, &mut nano);
+    for address in (layout::STACK_TOP..layout::STACK_TOP + layout::SCRATCH_BYTES).step_by(4) {
+        assert_eq!(
+            restarted.board.read(address, 4).unwrap(),
+            0,
+            "stale player scratch at {address:#010x} after warm boot"
+        );
+    }
+    assert_eq!(
+        restarted.board.read(overlay_word.0, 4).unwrap(),
+        overlay_word.1
+    );
+    let empty = restarted.playback_probe();
+    assert!(!empty.tx && empty.dma_channels == 0 && empty.cal_idle);
     super::session_tests::check_reserved(&mut restarted, "warm restart");
     let words = read_crash(&mut restarted).unwrap();
     assert_eq!(words[0], wire::FORMAT | 0xff << 16 | 2 << 12 | wire::PANIC);
