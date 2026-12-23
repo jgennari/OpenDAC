@@ -1041,7 +1041,12 @@ fn duplicate_catalog_titles_have_visible_file_and_folder_hints() {
     let mut nano = Nano::load(&player_image()).unwrap();
     let tagged_wave = |title: &[u8; 6]| {
         let mut wav = wave_frames(256);
-        let info = [b"LIST\x12\0\0\0INFOINAM\x06\0\0\0".as_slice(), title].concat();
+        // Keep every track in one album even when folder fallback is available.
+        let info = [
+            b"LIST\x2e\0\0\0INFOIART\x06\0\0\0ArtistIPRD\x06\0\0\0RecordINAM\x06\0\0\0".as_slice(),
+            title,
+        ]
+        .concat();
         wav.splice(36..36, info);
         let size = (wav.len() - 8) as u32;
         wav[4..8].copy_from_slice(&size.to_le_bytes());
@@ -1060,7 +1065,7 @@ fn duplicate_catalog_titles_have_visible_file_and_folder_hints() {
     );
     nano.run(16_000_000).unwrap();
     for event in [Select, Rotate(2), Select, Select] {
-        settle(&mut nano, event, "Albums → Unknown Album");
+        settle(&mut nano, event, "Albums → Record");
     }
     let rows = ["ALT Shared", "DIR LIVE Shared", "DIR STUDIO Shared"];
     let expected = |index: usize| {
@@ -1071,7 +1076,7 @@ fn duplicate_catalog_titles_have_visible_file_and_folder_hints() {
                 rows
             },
             index.min(1),
-            "Unknown Album",
+            "Record",
             (index as u32 + 1, 4),
             [MusicRow::Track; 3],
             None,
