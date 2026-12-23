@@ -33,3 +33,9 @@ Both full slot readbacks matched the intended images after the primary-only inst
 - USB DAC and return to Control without an audio stream.
 
 The two installations exercised Loader reset. The checks did not include a true battery cold boot or a physical crash. Standby leaves power applied. No verified power-off method was available. The pattern image remains on the bench unit. Do not enable the [indexed trial](053-index.md) in normal firmware on this evidence alone. Check cold start, fault recovery and handoff with the range populated before production use.
+
+## Warm restart with retained SRAM
+
+The [simulated crash test](../../sim/src/nano/crash_tests.rs) now copies the crash page and all 20 KiB of adjacent RAM into the fresh CPU model. During 96 kHz FLAC playback it captures all 5,120 words before injecting a panic, verifies that the panic path leaves them unchanged, then checks both seeded 256-byte boundaries after restart and reads the retained crash record. All three linked crash tests passed on the index trial, guarded diagnostic and earlier standard distribution. The fresh CPU and peripheral models do not reproduce an electrical reset.
+
+A later read of the connected guarded unit still returned status zero and the original RAM1 tuple. No new hardware writes or resets were requested for this check.

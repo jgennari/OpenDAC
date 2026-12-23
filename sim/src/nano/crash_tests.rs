@@ -38,7 +38,7 @@ fn warm_boot(data: &[u8], faulted: &mut Nano) -> Nano {
     let mut nano = Nano::load(data).unwrap();
     // Model the same SRAM contents through the player handoff, with fresh CPU
     // and peripheral state. The simulator does not emulate a hardware reset.
-    for address in (layout::CRASH_BASE..layout::CRASH_BASE + layout::PAGE).step_by(4) {
+    for address in (layout::CRASH_BASE..layout::CODEC_BASE).step_by(4) {
         let word = faulted.board.read(address, 4).unwrap();
         nano.board.write(address, 4, word).unwrap();
     }
@@ -111,10 +111,28 @@ fn panic_address(elf: &Elf<'_>) -> u32 {
         .value
 }
 
+fn index_guards() -> impl Iterator<Item = u32> {
+    let start = layout::CRASH_BASE + layout::PAGE;
+    (start..start + 256)
+        .chain(layout::CODEC_BASE - 256..layout::CODEC_BASE)
+        .step_by(4)
+}
+
+fn index_snapshot(nano: &mut Nano) -> Vec<u32> {
+    (layout::CRASH_BASE + layout::PAGE..layout::CODEC_BASE)
+        .step_by(4)
+        .map(|address| nano.board.read(address, 4).unwrap())
+        .collect()
+}
+
 fn playing(data: &[u8]) -> Nano {
     use opendac::device_protocol::{Command, Reply};
 
     let mut nano = Nano::load(data).unwrap();
+    // A downward-growing emergency stack must never spill into the index.
+    for address in index_guards() {
+        nano.board.write(address, 4, !address).unwrap();
+    }
     nano.mount(vec![(
         "PINNED.flac".into(),
         include_bytes!("testdata/replay-96000-24.flac").to_vec(),
@@ -166,6 +184,7 @@ fn linked_crash_panic_parks_with_dma_and_codec_muted() {
     let park = elf.symbols_named("player_crash_park")[0].value & !1;
     let panic = panic_address(&elf);
     let mut nano = playing(&data);
+    let index = index_snapshot(&mut nano);
     let caller = nano.cpu.pc() | 1;
     // Enter the linked Rust panic function at a clean instruction boundary.
     nano.cpu.write_register(14, caller);
@@ -182,7 +201,14 @@ fn linked_crash_panic_parks_with_dma_and_codec_muted() {
             .any(|event| { event.register == 0x090003 && event.value == 0xcf })
     );
 
-    let words = read_crash(&mut warm_boot(&data, &mut nano)).unwrap();
+    // Check every word through panic. The restarted player can reinitialize
+    // the interior, but neither guard belongs to the player.
+    assert_eq!(index_snapshot(&mut nano), index);
+    let mut restarted = warm_boot(&data, &mut nano);
+    for address in index_guards() {
+        assert_eq!(restarted.board.read(address, 4).unwrap(), !address);
+    }
+    let words = read_crash(&mut restarted).unwrap();
     assert_eq!(words[0], wire::FORMAT | 0xff << 16 | 2 << 12 | wire::PANIC);
     assert_eq!(words[13], caller);
     assert_eq!(words[7..13], [0; 6]);
