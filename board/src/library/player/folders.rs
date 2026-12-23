@@ -1527,6 +1527,18 @@ impl Folders {
         if PAGED && self.back != FolderBack::Idle {
             return self.read_back(volume, ui);
         }
+        #[cfg(feature = "mount-index")]
+        if self.work.owner != DirectoryOwner::Folder {
+            let [_, directory, page] = self.file_key();
+            if page != 0
+                && let Some((start, position)) = self.checkpoints().nearest(directory, page as u16)
+                && let Some(cursor) = &mut self.work.cursor
+            {
+                cursor.resume(position);
+                self.work.owner = DirectoryOwner::Folder;
+                self.page.skip = (page as usize - usize::from(start)) * PAGE_ENTRIES + self.page.len;
+            }
+        }
         let old = self.page.len;
         let was_end = self.page.end;
         let folders = self.page.folders;
@@ -1542,6 +1554,16 @@ impl Folders {
                 return Ok(true);
             }
             Err(e) => return Err(e),
+        }
+        #[cfg(feature = "mount-index")]
+        if old + 1 == PAGE_ENTRIES && self.page.len == PAGE_ENTRIES {
+            let [_, directory, page] = self.file_key();
+            if page % 2 == 1 {
+                // The following entry's long name has yet to be read.
+                let position = self.work.cursor.as_ref().unwrap().position();
+                self.checkpoints()
+                    .remember(directory, page as u16 + 1, position);
+            }
         }
         if PAGED && self.page.next.is_some() {
             self.scan.after_next = self.work.cursor.as_ref().unwrap().position();

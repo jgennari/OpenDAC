@@ -1886,3 +1886,154 @@ fn production_catalog_reads_late_flac_tags_cooperatively() {
     player.input(&mut ui, Event::Select);
     assert_eq!(player.title(&ui), "Élan");
 }
+
+#[cfg(feature = "mount-index")]
+mod files_checkpoints {
+    use super::*;
+    use opendac_board::library::Folders;
+
+    const BASE: u32 = 1500;
+    const LONG_NAME: &str = "Long track name at a page boundary";
+
+    fn long_name(disk: &mut Disk<'_>, slot: &mut usize, alias: &[u8; 11], title: &str) {
+        let checksum = alias
+            .iter()
+            .fold(0u8, |sum, byte| sum.rotate_right(1).wrapping_add(*byte));
+        let mut units = [0xffff; 39];
+        for (dst, src) in units.iter_mut().zip(title.encode_utf16().chain([0])) {
+            *dst = src;
+        }
+        let count = (title.encode_utf16().count() + 1).div_ceil(13);
+        for order in (1..=count).rev() {
+            let sector = disk.sector(data(2 + (*slot / 16) as u32));
+            let offset = (*slot % 16) * 32;
+            let row = &mut sector[offset..offset + 32];
+            row[0] = order as u8 | if order == count { 0x40 } else { 0 };
+            row[11] = 0x0f;
+            row[13] = checksum;
+            let positions = (1..11).chain(14..26).chain(28..32).step_by(2);
+            for (pos, unit) in positions.zip(&units[(order - 1) * 13..order * 13]) {
+                row[pos..pos + 2].copy_from_slice(&unit.to_le_bytes());
+            }
+            *slot += 1;
+        }
+    }
+
+    fn populate(disk: &mut Disk<'_>, count: usize, with_filtered_rows: bool) {
+        let mut slot = 0;
+        for row in 0..count {
+            if with_filtered_rows {
+                disk.dir_entry(2, slot, b"README  TXT", BASE, 44);
+                slot += 1;
+            }
+            let alias = format!("T{row:07}WAV");
+            let alias = alias.as_bytes().try_into().unwrap();
+            if row.is_multiple_of(PAGE_ENTRIES * 2) {
+                long_name(disk, &mut slot, alias, LONG_NAME);
+            }
+            disk.dir_entry(2, slot, alias, BASE + row as u32, 44);
+            slot += 1;
+        }
+        let end = 2 + (slot / 16) as u32;
+        for cluster in 2..end {
+            disk.link(cluster, cluster + 1);
+        }
+        disk.link(end, 0x0fff_ffff);
+    }
+
+    fn open(p: &mut Folders, ui: &mut Ui) {
+        p.reset(
+            ui,
+            Directory::Loaded {
+                folders: 0,
+                tracks: 0,
+            },
+        );
+        p.input(ui, Event::Select);
+        p.input(ui, Event::Select);
+    }
+
+    fn seek(
+        p: &mut Folders,
+        ui: &mut Ui,
+        volume: &mut Fat32<'_, Disk<'_>>,
+        reads: &Cell<u32>,
+        movement: i32,
+        row: u32,
+    ) -> u32 {
+        let start = reads.get();
+        p.input(ui, Event::Rotate(movement));
+        for _ in 0..5000 {
+            if p.page.next.is_some() || p.page.end {
+                assert_eq!(
+                    p.entry(ui.music_index()).unwrap().first_cluster(),
+                    BASE + row
+                );
+                let first = row / PAGE_ENTRIES as u32 * PAGE_ENTRIES as u32;
+                for i in 0..PAGE_ENTRIES {
+                    let entry = p.entry(i).unwrap();
+                    assert_eq!(entry.first_cluster(), BASE + first + i as u32);
+                }
+                if first.is_multiple_of(PAGE_ENTRIES as u32 * 2) {
+                    assert_eq!(p.entry(0).unwrap().long_name(), Some(LONG_NAME));
+                }
+                return reads.get() - start;
+            }
+            let before = reads.get();
+            p.poll_browse_with(volume, ui, &mut [0; 512], &mut || {}, |_| false)
+                .unwrap();
+            assert!(reads.get() - before <= 1);
+        }
+        panic!("Files seek stalled");
+    }
+
+    #[test]
+    fn cold_reverse_seeks_use_nearest_checkpoint_and_keep_long_names() {
+        let (reads, removed) = (Cell::new(0), Cell::new(false));
+        let mut disk = Disk::new(&reads, &removed);
+        populate(&mut disk, 800, true);
+        let mut volume = Fat32::mount(&mut disk).unwrap();
+        let mut ui = Ui::standalone();
+        let mut folders = Folders::EMPTY;
+        open(&mut folders, &mut ui);
+        seek(&mut folders, &mut ui, &mut volume, &reads, 0, 0);
+        let forward = seek(&mut folders, &mut ui, &mut volume, &reads, 792, 792);
+        assert!(forward > 80, "forward traversal used {forward} reads");
+
+        // Both targets miss the three cached pages. The first uses an
+        // earlier checkpoint, while the second starts exactly at one.
+        let odd = seek(&mut folders, &mut ui, &mut volume, &reads, -63, 729);
+        assert!(
+            (1..=8).contains(&odd),
+            "cold odd-page reverse seek used {odd} reads"
+        );
+        let even = seek(&mut folders, &mut ui, &mut volume, &reads, -57, 672);
+        assert!(
+            (1..=5).contains(&even),
+            "cold even-page reverse seek used {even} reads"
+        );
+        eprintln!("cold reverse seeks used {odd} reads (odd page) and {even} reads (even page)");
+        seek(&mut folders, &mut ui, &mut volume, &reads, -656, 16);
+    }
+
+    #[test]
+    fn reset_drops_checkpoints_from_the_previous_mount() {
+        let (reads, removed) = (Cell::new(0), Cell::new(false));
+        let mut old = Disk::new(&reads, &removed);
+        let mut replacement = Disk::new(&reads, &removed);
+        populate(&mut old, 320, true);
+        populate(&mut replacement, 320, false);
+        let mut ui = Ui::standalone();
+        let mut folders = Folders::EMPTY;
+
+        for disk in [&mut old, &mut replacement] {
+            let mut volume = Fat32::mount(disk).unwrap();
+            open(&mut folders, &mut ui);
+            seek(&mut folders, &mut ui, &mut volume, &reads, 0, 0);
+            seek(&mut folders, &mut ui, &mut volume, &reads, 304, 304);
+            seek(&mut folders, &mut ui, &mut volume, &reads, -80, 224);
+            folders.input(&mut ui, Event::Back);
+            folders.input(&mut ui, Event::Back);
+        }
+    }
+}
