@@ -15,6 +15,7 @@ pub struct Audio {
     playing: bool,
     gain: Gain,
     last: [i16; 2],
+    peaks: [u16; 2],
     fade: u8,
 }
 
@@ -29,6 +30,7 @@ impl Audio {
             playing: false,
             gain: Gain::new(volume),
             last: [0; 2],
+            peaks: [0; 2],
             fade: 0,
         }
     }
@@ -40,6 +42,7 @@ impl Audio {
         self.playing = false;
         self.gain.restart();
         self.last = [0; 2];
+        self.peaks = [0; 2];
         self.fade = 0;
     }
 
@@ -66,10 +69,20 @@ impl Audio {
         self.len >= PREFILL
     }
 
+    pub fn set_volume(&mut self, volume: u8) {
+        self.gain.set(volume);
+    }
+
+    pub fn take_peaks(&mut self) -> [u16; 2] {
+        core::mem::take(&mut self.peaks)
+    }
+
     fn pop(&mut self) -> [i16; 2] {
         let frame = self.frames[self.head];
         self.head = (self.head + 1) % CAPACITY;
         self.len -= 1;
+        self.peaks[0] = self.peaks[0].max(frame[0].unsigned_abs());
+        self.peaks[1] = self.peaks[1].max(frame[1].unsigned_abs());
         frame
     }
 
@@ -137,6 +150,43 @@ mod tests {
         }
         assert_eq!(audio.sample(), [0; 2]);
         assert!(!audio.prefilled());
+    }
+
+    #[test]
+    fn volume_changes_ramp_and_peaks_stay_pre_gain() {
+        let mut audio = Audio::new(25);
+        let mut packet = [0; 192];
+        for frame in packet.chunks_exact_mut(4) {
+            frame.copy_from_slice(&[0, 0x80, 0, 0x20]);
+        }
+        for _ in 0..3 {
+            audio.receive(&packet);
+        }
+        let mut samples = 0;
+        let mut next = |audio: &mut Audio| {
+            if samples % 48 == 0 {
+                audio.receive(&packet);
+            }
+            samples += 1;
+            audio.sample()
+        };
+        for _ in 0..480 {
+            next(&mut audio);
+        }
+        assert_eq!(next(&mut audio), [-8192, 2048]);
+        assert_eq!(audio.take_peaks(), [32768, 8192]);
+        audio.set_volume(100);
+        for n in 1..=480 {
+            audio.set_volume(100);
+            let gain = 8192 + 24576 * n / 480;
+            assert_eq!(next(&mut audio), [(-gain) as i16, (gain / 4) as i16]);
+        }
+        assert_eq!(audio.take_peaks(), [32768, 8192]);
+        assert_eq!(audio.take_peaks(), [0; 2]);
+        next(&mut audio);
+        audio.clear();
+        assert_eq!(audio.take_peaks(), [0; 2]);
+        assert_eq!(audio.sample(), [0; 2]);
     }
 
     #[test]

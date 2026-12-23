@@ -151,6 +151,11 @@ impl DeviceMenu {
             if !failed && self.usb_selected(mode) && self.usb.streaming() && audio.prefilled() {
                 // Do not send packets collected before the rail settled.
                 audio.clear();
+                audio.set_volume(self.menu.tools.ui.music_volume());
+                let mut panel = None;
+                let mut next_panel = 0;
+                let mut next_peaks = 0;
+                let mut last_tick = self.menu.now_us;
                 let mut fault = 0;
                 let mut idle_since = self.menu.now_us;
                 let mut packet = audio.packets();
@@ -174,26 +179,87 @@ impl DeviceMenu {
                         }
                     }
                     self.usb.poll_audio(audio);
-                    self.menu.poll_tx_keys();
-                    if audio.packets() != packet {
+                    if self.menu.poll_tx_keys() {
+                        let elapsed = ((self.menu.now_us - last_tick) / 1000) as u32;
+                        last_tick += u64::from(elapsed) * 1000;
+                        self.menu.dirty |= self.menu.tools.advance_ms(elapsed);
+                        audio.set_volume(self.menu.tools.ui.music_volume());
+                    }
+                    // Codec startup can exceed the packet timeout while
+                    // the guarded route is still muted.
+                    if !active || audio.packets() != packet {
                         packet = audio.packets();
                         idle_since = self.menu.now_us;
                         packet_polls = 0;
                     } else {
                         packet_polls += 1;
                     }
-                    !self.usb_selected(mode)
+                    let now = self.menu.now_us;
+                    if !self.usb_selected(mode)
                         || !self.usb.streaming()
-                        || self.menu.now_us - idle_since >= 100_000
+                        || now - idle_since >= 100_000
                         || packet_polls >= 100_000
+                    {
+                        return true;
+                    }
+                    if !active {
+                        return false;
+                    }
+                    if now >= next_peaks {
+                        next_peaks = now + 125_000;
+                        self.menu.dirty |= self
+                            .menu
+                            .tools
+                            .ui
+                            .set_usb_dac_peaks(Some(audio.take_peaks()));
+                    }
+                    if let Some(transfer) = &mut panel {
+                        if now >= next_panel {
+                            next_panel = now + 125;
+                            if self.step_dac_panel(transfer) {
+                                panel = None;
+                            }
+                        }
+                    } else if self.menu.dirty {
+                        panel = render_panel(
+                            self,
+                            Some(&mut |usb| {
+                                if fault == 0 {
+                                    match dac_control::feed_music(|| audio.sample()) {
+                                        Ok(_) => usb.poll_audio(audio),
+                                        Err(error) => fault = error,
+                                    }
+                                }
+                            }),
+                        );
+                        if fault != 0 {
+                            return true;
+                        }
+                    }
+                    false
                 });
+                while let Some(transfer) = &mut panel {
+                    if self.step_dac_panel(transfer) {
+                        panel = None;
+                    }
+                }
                 audio.clear();
+                self.menu.dirty |= self.menu.tools.ui.set_usb_dac_peaks(None);
                 verified = power_fault == 0 && native::audio_idle();
                 failed = !verified || fault != 0;
                 self.menu.tools.ready &= !failed;
             }
         }
         verified
+    }
+
+    #[inline(never)]
+    fn step_dac_panel(&mut self, transfer: &mut Refresh) -> bool {
+        self.oled_healthy = transfer.step(&mut PanelPins, &self.frame);
+        if self.oled_healthy && transfer.complete() {
+            self.panel_bank = transfer.target_bank();
+        }
+        transfer.complete() || !self.oled_healthy
     }
 
     #[inline(never)]

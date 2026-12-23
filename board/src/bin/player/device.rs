@@ -275,12 +275,14 @@ impl Menu {
         });
     }
 
-    fn poll_tx_keys(&mut self) {
+    fn poll_tx_keys(&mut self) -> bool {
         // Keep the TX callback bounded to GPIO and the existing key decoder.
         if self.now_us >= self.next_tx_input_us {
             self.next_tx_input_us = self.now_us + 500;
             self.poll_keys(Self::pins(), true);
+            return true;
         }
+        false
     }
 
     fn poll_ladder(&mut self, pins: u32) {
@@ -578,36 +580,48 @@ extern "C" fn run() -> bool {
     }
 }
 
-// Keep the second framebuffer off the stack during PCM service.
+#[inline(never)]
+fn render_panel(
+    dev: &mut DeviceMenu,
+    service: Option<&mut dyn FnMut(&mut usb::Usb)>,
+) -> Option<Refresh> {
+    if dev.menu.skip_panel() {
+        return None;
+    }
+    let previous = dev.frame.clone();
+    dev.menu.dirty = false;
+    if let Some(service) = service {
+        dev.menu
+            .tools
+            .ui
+            .render_during_playback(&mut dev.frame, &mut || service(&mut dev.usb));
+    } else {
+        dev.menu.render(&mut dev.frame);
+    }
+    let pages = dev.frame.changed_pages(&previous);
+    if pages == 0 {
+        return None;
+    }
+    dev.revision = dev.revision.wrapping_add(1);
+    dev.oled_healthy
+        .then(|| Refresh::display(pages, dev.menu.tools.ui.stage_navigation(), dev.panel_bank))
+}
 
 #[inline(never)]
 fn update_panel(dev: &mut DeviceMenu, initial: bool) {
-    if dev.menu.skip_panel() {
-        return;
-    }
-    let mut panel_frame = dev.frame.clone();
     if initial {
-        panel_frame.rotate_180();
-        dev.oled_healthy = show_with(dev, &panel_frame);
-    } else {
-        dev.menu.dirty = false;
-        dev.menu.render(&mut panel_frame);
-        if panel_frame != dev.frame {
-            let mut refresh = Refresh::display(
-                panel_frame.changed_pages(&dev.frame),
-                dev.menu.tools.ui.stage_navigation(),
-                dev.panel_bank,
-            );
-            dev.frame.clone_from(&panel_frame);
-            dev.revision = dev.revision.wrapping_add(1);
-            if dev.oled_healthy {
-                while dev.oled_healthy && !refresh.complete() {
-                    dev.oled_healthy = refresh.step(dev, &panel_frame);
-                }
-                if dev.oled_healthy {
-                    dev.panel_bank = refresh.target_bank();
-                }
-            }
+        if !dev.menu.skip_panel() {
+            let mut panel_frame = dev.frame.clone();
+            panel_frame.rotate_180();
+            dev.oled_healthy = show_with(dev, &panel_frame);
+        }
+    } else if let Some(mut refresh) = render_panel(dev, None) {
+        let panel_frame = dev.frame.clone();
+        while dev.oled_healthy && !refresh.complete() {
+            dev.oled_healthy = refresh.step(dev, &panel_frame);
+        }
+        if dev.oled_healthy {
+            dev.panel_bank = refresh.target_bank();
         }
     }
 }

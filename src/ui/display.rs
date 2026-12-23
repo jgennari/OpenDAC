@@ -682,7 +682,7 @@ fn usb(frame: &mut Framebuffer, ui: &Ui) {
             UsbStatus::Waiting | UsbStatus::Connected | UsbStatus::Active
         )
     {
-        usb_dac(frame, ui);
+        usb_dac(frame, ui, &mut || {});
         return;
     }
     let title: &[u8] = match mode {
@@ -710,8 +710,11 @@ fn usb(frame: &mut Framebuffer, ui: &Ui) {
     notice(frame, title, main, action, Icon::Usb, badge);
 }
 
-fn usb_dac(frame: &mut Framebuffer, ui: &Ui) {
+#[inline(never)]
+fn usb_dac(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
+    service();
     ink(frame, 2, 0, b"USB DAC", true, 1);
+    service();
     let (label, width): (&[u8], usize) = if ui.usb.meters.is_some() {
         (b"48 KHZ / 16 BIT", 16)
     } else if ui.usb.status == UsbStatus::Waiting {
@@ -720,7 +723,11 @@ fn usb_dac(frame: &mut Framebuffer, ui: &Ui) {
         (b"CONNECTED", 40)
     };
     frame.fill(39, 2, width, 1, true);
-    ink(frame, RIGHT - measure(label, true), 0, label, true, 1);
+    let mut x = RIGHT - measure(label, true);
+    for part in label.chunks(4) {
+        x = ink(frame, x, 0, part, true, 1);
+        service();
+    }
 
     if let Some(meters) = ui.usb.meters {
         for (channel, meter) in meters.into_iter().enumerate() {
@@ -732,16 +739,21 @@ fn usb_dac(frame: &mut Framebuffer, ui: &Ui) {
             }
             for segment in 0..usize::from(level) {
                 frame.fill(11 + 4 * segment, y, 3, 5, true);
+                if segment % 4 == 3 {
+                    service();
+                }
             }
             if hold != 0 {
                 frame.fill((12 + 4 * usize::from(hold)).min(126), y, 1, 5, true);
             }
+            service();
         }
     } else {
         symbol(frame, 3, 8, Icon::Usb, 2);
         ink(frame, 22, 12, b"WAITING FOR AUDIO", false, 1);
     }
 
+    service();
     symbol(frame, 2, 25, Icon::Volume, 1);
     let mut buffer = [0; 4];
     let volume = volume_label(ui, &mut buffer);
@@ -752,11 +764,16 @@ fn usb_dac(frame: &mut Framebuffer, ui: &Ui) {
         let level = (85 * usize::from(ui.music_volume()) + 50) / 100;
         let limit = 85 * usize::from(ui.volume_limit()) / 100;
         frame.fill(13, 28, 86, 1, true);
-        frame.fill(13, 26, level, 5, true);
+        for y in 26..31 {
+            frame.fill(13, y, level, 1, true);
+            service();
+        }
         frame.fill(13 + limit, 25, 1, 7, true);
         RIGHT - measure(volume, false)
     };
+    service();
     ink(frame, x, 25, volume, false, 1);
+    service();
 }
 
 fn dots(frame: &mut Framebuffer, count: usize, selected: usize, x: usize, y: usize) {
@@ -865,6 +882,11 @@ impl Ui {
 
     /// Replace the top line in a previously rendered frame.
     pub fn render_hold_preview(&self, frame: &mut Framebuffer) {
+        self.render_hold_preview_serviced(frame, &mut || {});
+    }
+
+    #[inline(never)]
+    fn render_hold_preview_serviced(&self, frame: &mut Framebuffer, service: &mut dyn FnMut()) {
         let step = self.hold_preview_step();
         if step == 0 {
             return;
@@ -895,6 +917,7 @@ impl Ui {
         let start = 47.max(after + 2);
         let pitch = (128 - start) / 10;
         for i in 0..10 {
+            service();
             let filled = i < usize::from(step);
             frame.fill(
                 start + i * pitch,
@@ -904,6 +927,7 @@ impl Ui {
                 true,
             );
         }
+        service();
     }
 
     /// Render the active list or track, yielding between small groups of glyphs.
@@ -1357,15 +1381,23 @@ fn fold<'a>(s: &str, b: &'a mut [u8]) -> &'a [u8] {
 }
 
 impl Ui {
-    /// Keep foreground playback serviced while drawing the larger Home glyphs.
+    /// Allow a polled audio route to refill its FIFO while rendering.
     pub fn render_during_playback(&self, frame: &mut Framebuffer, service: &mut dyn FnMut()) {
-        if self.page != Page::Home || self.asleep {
+        if self.asleep {
             self.render(frame);
             return;
         }
-        frame.bytes.fill(0);
-        home_serviced(frame, self, service);
-        self.render_hold_preview(frame);
+        if self.usb_dac_open() && self.usb.meters.is_some() {
+            frame.bytes.fill(0);
+            usb_dac(frame, self, service);
+        } else if self.page == Page::Home {
+            frame.bytes.fill(0);
+            home_serviced(frame, self, service);
+        } else {
+            self.render(frame);
+            return;
+        }
+        self.render_hold_preview_serviced(frame, service);
     }
 }
 

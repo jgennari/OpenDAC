@@ -1,4 +1,4 @@
-//! In-process DWC2 device endpoint 0 and USB control host transactions.
+//! In-process DWC2 control transactions and full-speed isochronous OUT replay.
 //!
 //! The controller follows the general slave-mode EP0 semantics used by the
 //! linked player and the in-process USB control protocol tests.
@@ -40,6 +40,9 @@ const DIEPINT1: u32 = 0x928;
 const DOEPCTL0: u32 = 0xb00;
 const DOEPINT0: u32 = 0xb08;
 const DOEPTSIZ0: u32 = 0xb10;
+const AUDIO_OUT: u32 = DOEPCTL0 + 0x40;
+const AUDIO_INT: u32 = AUDIO_OUT + 8;
+const AUDIO_SIZE: u32 = AUDIO_OUT + 0x10;
 const FIFO0: u32 = 0x1000;
 const FIFO1: u32 = 0x2000;
 
@@ -47,10 +50,14 @@ const IN_IRQ: u32 = 1 << 18;
 const OUT_IRQ: u32 = 1 << 19;
 const BUS_RESET: u32 = 1 << 12;
 const ENUM_DONE: u32 = 1 << 13;
+const GLOBAL_OUT_NAK: u32 = 1 << 7;
+const SET_GLOBAL_OUT_NAK: u32 = 1 << 9;
+const CLEAR_GLOBAL_OUT_NAK: u32 = 1 << 10;
 const RXFLVL: u32 = 1 << 4;
 
 const EPENA: u32 = 1 << 31;
 const EPDIS: u32 = 1 << 30;
+const ODD_FRAME: u32 = 1 << 29;
 const SNAK: u32 = 1 << 27;
 const CNAK: u32 = 1 << 26;
 const STALL: u32 = 1 << 21;
@@ -71,7 +78,7 @@ pub(super) struct Controller {
     dedicated_fifos: bool,
     registers: BTreeMap<u32, u32>,
     interrupts: u32,
-    rx: VecDeque<(u32, Vec<u8>)>,
+    rx: VecDeque<(u32, u32, Vec<u8>)>,
     rx_words: VecDeque<u32>,
     tx_bytes: Vec<u8>,
     // Additional endpoint TX data is accepted for the alternate USB modes.
@@ -116,7 +123,7 @@ impl Controller {
             }
             DAINT => self.daint(),
             GRXSTSR | GRXSTSP => {
-                let Some((status, payload)) = self.rx.front().cloned() else {
+                let Some((ep, status, payload)) = self.rx.front().cloned() else {
                     return 0;
                 };
                 if offset == GRXSTSP {
@@ -129,15 +136,15 @@ impl Controller {
                     if status == RX_SETUP_DONE {
                         self.set_bits(DOEPINT0, STUP);
                     } else if status == RX_OUT_DONE {
-                        self.set_bits(DOEPINT0, XFRC);
+                        self.set_bits(DOEPINT0 + ep * 0x20, XFRC);
                     }
                 }
-                status << 17 | (payload.len() as u32) << 4
+                status << 17 | (payload.len() as u32) << 4 | ep
             }
             FIFO0 => self.rx_words.pop_front().unwrap_or(0),
             GRSTCTL => 1 << 31, // AHB idle; reset and flush self-clear.
             GOTGCTL => 1 << 19, // B-session valid.
-            DSTS => 3 << 1,     // Full speed on a 48 MHz PHY.
+            DSTS => self.reg(DSTS) | 3 << 1, // Full speed on a 48 MHz PHY.
             GHWCFG2 => 1 << 19, // Dynamic FIFO sizing.
             GHWCFG3 => 308 << 16,
             GHWCFG4 => u32::from(self.dedicated_fifos) << 25,
@@ -157,9 +164,19 @@ impl Controller {
         }
         match offset {
             GINTSTS => self.interrupts &= !value,
-            DIEPINT0 | DOEPINT0 | DIEPINT1 => {
+            DIEPINT0 | DOEPINT0 | DIEPINT1 | AUDIO_INT => {
                 let old = self.reg(offset);
                 self.registers.insert(offset, old & !value);
+            }
+            DCTL => {
+                if value & SET_GLOBAL_OUT_NAK != 0 {
+                    self.interrupts |= GLOBAL_OUT_NAK;
+                }
+                if value & CLEAR_GLOBAL_OUT_NAK != 0 {
+                    self.interrupts &= !GLOBAL_OUT_NAK;
+                }
+                self.registers
+                    .insert(offset, value & !(SET_GLOBAL_OUT_NAK | CLEAR_GLOBAL_OUT_NAK));
             }
             GRSTCTL => {
                 if value & (1 << 4) != 0 {
@@ -175,7 +192,7 @@ impl Controller {
                 self.tx_bytes.extend_from_slice(&value.to_le_bytes());
             }
             FIFO1 => self.ep1_tx.extend_from_slice(&value.to_le_bytes()),
-            DIEPCTL0 | DOEPCTL0 => {
+            DIEPCTL0 | DOEPCTL0 | AUDIO_OUT => {
                 let mut value = value;
                 if value & EPDIS != 0 {
                     value &= !EPENA;
@@ -207,6 +224,8 @@ impl Controller {
     }
 
     pub(super) fn signal_bus_reset(&mut self) {
+        self.registers.remove(&AUDIO_OUT);
+        self.registers.remove(&DSTS);
         self.interrupts |= BUS_RESET;
     }
 
@@ -256,8 +275,8 @@ impl Controller {
         self.registers.insert(DOEPCTL0, out);
         let input = self.reg(DIEPCTL0) & !STALL;
         self.registers.insert(DIEPCTL0, input);
-        self.rx.push_back((RX_SETUP, packet.to_vec()));
-        self.rx.push_back((RX_SETUP_DONE, Vec::new()));
+        self.rx.push_back((0, RX_SETUP, packet.to_vec()));
+        self.rx.push_back((0, RX_SETUP_DONE, Vec::new()));
     }
 
     pub(super) fn out(&mut self, payload: &[u8]) -> Result<(), String> {
@@ -267,9 +286,27 @@ impl Controller {
         }
         let ctl = self.reg(DOEPCTL0) & !EPENA;
         self.registers.insert(DOEPCTL0, ctl);
-        self.rx.push_back((RX_OUT_DATA, payload.to_vec()));
-        self.rx.push_back((RX_OUT_DONE, Vec::new()));
+        self.rx.push_back((0, RX_OUT_DATA, payload.to_vec()));
+        self.rx.push_back((0, RX_OUT_DONE, Vec::new()));
         Ok(())
+    }
+
+    fn iso_out(&mut self, payload: &[u8]) -> bool {
+        let frame = ((self.reg(DSTS) >> 8) + 1) & 0x3fff;
+        self.registers.insert(DSTS, frame << 8);
+        let ctl = self.reg(AUDIO_OUT);
+        let allocated = self.reg(AUDIO_SIZE) & 0x7ffff;
+        if ctl & EPENA == 0
+            || (ctl & ODD_FRAME != 0) != (frame & 1 != 0)
+            || self.has_interrupt(GLOBAL_OUT_NAK)
+            || allocated < payload.len() as u32
+        {
+            return false;
+        }
+        self.registers.insert(AUDIO_OUT, ctl & !EPENA);
+        self.rx.push_back((2, RX_OUT_DATA, payload.to_vec()));
+        self.rx.push_back((2, RX_OUT_DONE, Vec::new()));
+        true
     }
 
     pub(super) fn in_ready(&self) -> bool {
@@ -446,11 +483,7 @@ impl super::Nano {
         )
     }
 
-    /// Reset, enumerate and configure the emulated USB control device.
-    ///
-    /// This follows the transaction and descriptor checks in the USB control EP0
-    /// tests, including malformed SET_REPORT stall recovery.
-    pub fn device_enumerate(&mut self) -> Result<(), String> {
+    fn usb_reset(&mut self) -> Result<(), String> {
         // Wait for firmware to clear the initial soft disconnect.
         self.usb_wait(|board| !board.usb().soft_disconnected(), "USB attach")?;
         self.board.usb().signal_bus_reset();
@@ -464,6 +497,33 @@ impl super::Nano {
             "USB full-speed enumeration",
         )?;
 
+        Ok(())
+    }
+
+    /// Reset and configure the full-speed USB DAC personality for replay.
+    pub fn usb_enumerate_dac(&mut self) -> Result<(), String> {
+        self.usb_reset()?;
+        let device = self.descriptor(1, 0, 18, false, 0)?;
+        if device.get(12..14) != Some(&[2, 1]) {
+            return Err(format!("expected USB DAC, got {}", hex(&device)));
+        }
+        self.usb_control(0, 5, 7, 0, 0, None)?;
+        self.usb_control(0, 9, 1, 0, 0, None)?;
+        Ok(())
+    }
+
+    /// Deliver one isochronous frame if the guest armed endpoint 2.
+    /// The replay caller advances the guest clock by 1 ms between packets.
+    pub fn usb_iso_out(&mut self, pcm: &[u8]) -> bool {
+        self.board.usb().iso_out(pcm)
+    }
+
+    /// Reset, enumerate and configure the emulated USB control device.
+    ///
+    /// This follows the transaction and descriptor checks in the USB control EP0
+    /// tests, including malformed SET_REPORT stall recovery.
+    pub fn device_enumerate(&mut self) -> Result<(), String> {
+        self.usb_reset()?;
         let device = self.descriptor(1, 0, 8, false, 0)?;
         if device != [0x12, 0x01, 0x00, 0x02, 0x00, 0x00, 0x00, 0x40] {
             return Err(format!("invalid first descriptor {}", hex(&device)));
