@@ -69,7 +69,9 @@ Use the [player compiler recipe](../../xtask/src/player.rs) with the
 Point the simulator at that exact ELF.
 
 ```sh
-CARGO_TARGET_DIR=target/ram-pattern-host NANO_RX="$PWD/target/ram-pattern-fw/thumbv7m-none-eabi/release/player" \
+./scripts/player.sh build --ram-pattern
+./scripts/player.sh bench-check --ram-pattern
+NANO_RX="$(./scripts/player.sh path --ram-pattern)" \
   cargo test --offline --locked --release -p opendac-sim --lib private_ram_ -- --ignored
 ```
 

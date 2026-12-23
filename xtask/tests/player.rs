@@ -33,6 +33,7 @@ fn path_uses_the_same_default_as_rust_consumers() {
 #[test]
 fn private_variants_do_not_share_the_standard_linked_elf() {
     let target = opendac_xtask::util::root_dir().join("target/override directory");
+
     let suffix = Path::new("thumbv7m-none-eabi")
         .join("release")
         .join("player");
@@ -52,6 +53,13 @@ fn private_variants_do_not_share_the_standard_linked_elf() {
             .status
             .code(),
         Some(2)
+    );
+    assert_path(
+        player(
+            &["path", "--ram-pattern"],
+            Some("target/override directory"),
+        ),
+        &target.join("ram-pattern").join(&suffix),
     );
     assert_path(
         player(&["path", "--bench-gain"], Some("target/override directory")),
