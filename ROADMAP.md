@@ -34,6 +34,7 @@
 - [x] [Cache three recent pages](docs/development/052-cache.md) in post-boot scratch. Check repeat reads, eviction and remounts in fixtures.
 - [x] [Probe 20 KiB in simulation and compare warm Back strategies](docs/development/cache-20k.md). Keep the range unallocated on hardware.
 - [x] [Protect the immediate Files parent and separate grouped listings from track hint checks](docs/development/052-cache.md). Verified with host read counters.
+- [x] [Trace Loader access and model sparse Files checkpoints](docs/development/cache-20k-handoff.md). Recover low RX space before bench qualification.
 - [ ] Measure remaining miss reasons on the Nano and qualify RAM before adding a cooperative mount index.
 - [ ] Check physical card swaps, cold boot and USB ownership changes with the cache populated.
 

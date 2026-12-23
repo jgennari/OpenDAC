@@ -1,5 +1,7 @@
 # Nano navigation and the 20 KiB candidate
 
+[Follow-up on the flashed build](cache-20k-handoff.md) covers Loader access and supersedes the preliminary capacity budget below.
+
 **Decision for local v0.5.2 at 63626dc** — Protect the current parent first. Separate group labels from track playback hints. Pursue a mount-local index if the extra RAM passes hardware qualification. Leave the installed image and memory map unchanged during this spike.
 
 ## What made Back slow

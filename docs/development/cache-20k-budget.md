@@ -8,6 +8,19 @@ A proposed 16-byte track row holds a file key, album ID, full [16-bit disc and t
 
 The layout reserves 256 bytes at each boundary and 256 more for mount generation, counts, validity and scratch. These are planning allowances. Use mount-wide invalidation for both tables on removal, remount, media error or ownership transfer. If counts, exact identity, text or field widths cannot be represented, leave catalog coverage incomplete and use the existing scan. Checkpoints can still cover a directory whose tracks do not fit the catalog.
 
+## Recommended layout for Saturn
+
+A read-only walk of the Saturn music share on December 22 found 12 direct subdirectories with 724 non-hidden WAV, FLAC and MP3 files in total. Including the Music root gives 98 pages. These are share counts. The physical card may differ.
+
+| Save a cursor every | Positions required | Bytes including catalog and guards | Most accepted rows to skip on a covered page |
+|---|---:|---:|---:|
+| Page | 85 | 21,792 | 0 |
+| Two pages | 39 | 20,320 | 8 |
+| Three pages | 24 | 19,840 | 16 |
+| Four pages | 18 | 19,648 | 24 |
+
+**Start every two pages** and retain five spare positions. For growth, thin an existing stride-two table to every fourth page by keeping even-numbered checkpoints in sequence within each directory. Preserve the previous complete table until the new coverage is valid. The table below tests fixed strides independently. Dynamic thinning remains a proposal. Page zero always uses the directory start. Capture the cursor after the last accepted entry on the preceding page, before the next long-name sequence. The current Files `after_next` position already consumed lookahead and requires the saved entry to resume correctly.
+
 ## Run the model
 
 From the repository root, pipe the Python fence to Python 3.
@@ -132,6 +145,16 @@ assert worst_replay(((3, 321),), dense) == 320
 
 saturn = (321,) + (37,) * 7 + (36,) * 4
 assert (sum(saturn), len(saturn), sum(map(pages, saturn))) == (724, 12, 96)
+# Dec 22 read-only Saturn directory walk. Include the 12-row Music root.
+actual = (321, 80, 78, 54, 44, 35, 33, 24, 19, 16, 10, 10, 12)
+assert sum(actual[:-1]) == 724
+for stride, needed, skipped in [(2, 39, 8), (3, 24, 16), (4, 18, 24)]:
+    directories = tuple(enumerate(actual))
+    saved = populate(directories, stride, slots)
+    assert sum(map(len, saved.values())) == needed
+    assert worst_replay(directories, saved) == skipped
+    print("Saturn including root", stride, needed, skipped, layout(needed))
+assert sum(len(checkpoint_pages(n, 1)) for n in actual) == 85
 print("bytes before checkpoints", layout(0), "slots", slots)
 print("fixture stride requested retained worst_prefix_rows")
 compare("321 tracks", (321,), ((40, 40, 0), (10, 10, 24)))
