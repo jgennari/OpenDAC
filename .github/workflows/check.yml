@@ -161,7 +161,7 @@ jobs:
         run: |
           cargo test --offline --locked --release -p opendac-sim \
             --test dual_core --test audible --test lifecycle -- --ignored --skip linked_irq_pause_back_and_same_boot_restart
-          cargo test --offline --locked --release -p opendac-sim --lib -- --ignored linked_crash linked_music_usb_file
+          cargo test --offline --locked --release -p opendac-sim --lib -- --ignored linked_crash linked_music_usb_file linked_failed_retirement
           cargo test --offline --locked --release -p opendac-sim --lib \
             nano::dual_tests::linked_core_b_serves_requests_and_publishes_pcm -- --ignored --exact
 

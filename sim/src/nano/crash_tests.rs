@@ -40,7 +40,7 @@ fn warm_boot(data: &[u8], faulted: &mut Nano) -> Nano {
     // and peripheral state. The simulator does not emulate a hardware reset.
     for range in [
         layout::STACK_TOP..layout::STACK_TOP + layout::SCRATCH_BYTES,
-        layout::CRASH_BASE..layout::CODEC_END,
+        layout::CRASH_BASE..layout::RX_BASE,
     ] {
         for address in range.step_by(4) {
             let word = faulted.board.read(address, 4).unwrap();
