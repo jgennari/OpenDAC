@@ -166,7 +166,7 @@ The GitHub Actions checks use Rust 1.96.0 and are configured to retain successfu
 
 See the [OpenDAC build identity](docs/development/build-identity.md) for Cargo package names and saved firmware compatibility.
 
-The local Nano Library now offers **Files → Artists → Albums**. Files shows names as stored, including extensions. Artists and Albums group tracks by tags. Open a folder, go Back and reopen it to check the [three-page cache and playback labels](docs/development/052-cache.md). Hold the side Play button for 550 ms to stop. A five-second wheel press requests [standby](docs/development/052-standby.md). Release and click again to wake. Board power stays connected.
+The local Nano Library now offers **Files → Artists → Albums**. Files shows names as stored, including extensions. Artists and Albums group tracks by tags. See the [20 KiB spike](docs/development/cache-20k.md) for measured cache misses and proposed asynchronous indexing. Open a folder, go Back and reopen it to check the [three-page cache and playback labels](docs/development/052-cache.md). Hold the side Play button for 550 ms to stop. A five-second wheel press requests [standby](docs/development/052-standby.md). Release and click again to wake. Board power stays connected.
 
 On the local Nano build, pause on a [long navigation label](docs/development/052-cards.md) to scroll it at the original size. Home and Library stage multi-band changes offscreen. Use Artists to check [grouping across track batches](docs/development/metadata-coverage.md#local-follow-up-after-live-browsing) and [late FLAC tags](docs/development/052-flac-tags.md). Run `cargo test -p opendac-board --features player --test library_player`. Check tearing on the physical OLED since Live mirrors the source frame.
 
