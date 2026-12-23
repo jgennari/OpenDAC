@@ -40,3 +40,9 @@ Files lists the immediate subdirectories and visible WAV, FLAC and MP3 files on 
 Files keeps the FAT name, including its extension and any numbers or suffixes already on disk. Long names fit up to 96 UTF-8 bytes. The player collects a separate numbered caption for Now Playing as tags arrive. The queue captures up to 40 bytes at playback start, so starting immediately can still use the filename. MP3 indexing reads only the first sector.
 
 Run `cargo test -p opendac-board --features player --test library_player` to check opaque filenames, mixed pages, cached Back and page boundaries. The linked Nano endurance tests cover tagged FLAC browsing and mixed-format playback.
+
+## Protected Files parent
+
+Entering a child links its cluster to the completed parent page, including its path, selected row and viewport focus. Before saving a child page, the player promotes that parent in the shared three-slot cache. Paging in a large child therefore keeps the immediate parent available for Back. Older ancestors and incomplete pages can still require SD reads. A surviving link also works beyond eight levels, where a miss uses the FAT parent link.
+
+The 321-file host fixture walks all 41 pages, backs out to the second parent page without listing reads and reopens the last child page. The 30-level fixture checks that the immediate parent is ready before another poll after playback. Run the player library tests above to reproduce both.

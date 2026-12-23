@@ -1033,6 +1033,68 @@ mod large_card {
 
     #[cfg(feature = "player")]
     #[test]
+    fn back_keeps_the_selected_parent_page_through_a_long_child_walk() {
+        let (reads, removed) = (Cell::new(0), Cell::new(false));
+        let mut disk = Disk::new(&reads, &removed);
+        disk.link(2, 0x0fff_ffff);
+        for i in 0..12 {
+            disk.dir_entry(
+                2,
+                i,
+                format!("DIR{i:02}      ").as_bytes().try_into().unwrap(),
+                50 + i as u32,
+                0,
+            );
+        }
+        let size = disk.wave(BASE, 1, "Track", "Artist", "Album", 1);
+        for i in 0..321 {
+            disk.dir_entry(
+                59,
+                i,
+                format!("F{i:07}WAV").as_bytes().try_into().unwrap(),
+                BASE,
+                size,
+            );
+        }
+        for c in 59..79 {
+            disk.link(c, c + 1);
+        }
+        disk.link(79, 0x0fff_ffff);
+        let mut volume = Fat32::mount(&mut disk).unwrap();
+        let (mut p, mut ui) = open(0);
+        let mut fill = |p: &mut Folders, ui: &mut Ui| {
+            for _ in 0..100 {
+                if p.page.end || p.page.next.is_some() {
+                    return;
+                }
+                p.poll(&mut volume, ui, &mut [0; 512]).unwrap();
+            }
+            panic!("incomplete page");
+        };
+        fill(&mut p, &mut ui);
+        p.input(&mut ui, Event::Rotate(9));
+        fill(&mut p, &mut ui);
+        assert_eq!(p.title(&ui), "DIR09");
+        let rows = viewport(&p, &ui);
+        p.input(&mut ui, Event::Select);
+        fill(&mut p, &mut ui);
+        for _ in 0..40 {
+            p.input(&mut ui, Event::Rotate(8));
+            fill(&mut p, &mut ui);
+        }
+        assert_eq!(p.title(&ui), "F0000320.WAV");
+        let before = reads.get();
+        p.input(&mut ui, Event::Back);
+        fill(&mut p, &mut ui);
+        assert_eq!(reads.get(), before);
+        assert_eq!(viewport(&p, &ui), rows);
+        assert_eq!(p.title(&ui), "DIR09");
+        assert_eq!(p.browser_position(ui.music_index()), (10, 12));
+        p.input(&mut ui, Event::Select);
+        assert_eq!(p.title(&ui), "F0000320.WAV");
+    }
+
+    #[test]
     fn files_evict_the_oldest_sibling_and_clear_on_remount() {
         let (reads, removed) = (Cell::new(0), Cell::new(false));
         let mut disk = Disk::new(&reads, &removed);
@@ -1236,8 +1298,14 @@ mod large_card {
         assert_eq!(queue.key(&player, origin), (BASE, track));
 
         for level in (1..=depth).rev() {
+            let before = reads.get();
             player.input(&mut ui, Event::Back);
-            settle(&mut player, &mut ui);
+            if level == depth {
+                assert!(player.page.end);
+                assert_eq!(reads.get(), before);
+            } else {
+                settle(&mut player, &mut ui);
+            }
             assert_eq!(player.title(&ui), alias(level).trim_end());
             let (position, _) = player.browser_position(ui.music_index());
             assert_eq!(position, if level == 25 { 9 } else { 1 });

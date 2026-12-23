@@ -84,6 +84,8 @@ impl BrowserEdge {
 enum Listing {
     Empty,
     Files {
+        child: u32,
+        place: FolderPlace,
         rows: [Option<Entry>; PAGE_ENTRIES],
         next: Option<Entry>,
         position: DirectoryPosition,
@@ -96,7 +98,6 @@ enum Listing {
 struct Slot {
     key: [u32; 3],
     listing: Listing,
-    row: u8,
     focus: u8,
 }
 pub struct Pages {
@@ -108,7 +109,6 @@ impl Pages {
         slots: [Slot {
             key: [0; 3],
             listing: Listing::Empty,
-            row: 0,
             focus: 0,
         }; 3],
         order: [0; 3],
@@ -486,16 +486,34 @@ impl Folders {
         ]
     }
     #[inline(never)]
-    fn save_files(&mut self, focus: usize) {
-        if PAGED
-            && matches!(self.page.status, Directory::Loaded { .. })
+    fn save_files(&mut self, focus: usize, entering: u32) -> Option<FolderPlace> {
+        if !PAGED {
+            return None;
+        }
+        let key = self.file_key();
+        // Touch the immediate parent before every insertion, including Back.
+        // A saved child link also locates the parent beyond the breadcrumb array.
+        let pages = &mut self.pages[0];
+        let mut parent = None;
+        if key[1] != 0 {
+            for slot in &pages.slots {
+                if let Listing::Files { child, place, .. } = &slot.listing
+                    && *child == key[1]
+                {
+                    parent = Some(*place);
+                    pages.access(slot.key, false);
+                    break;
+                }
+            }
+        }
+        if matches!(self.page.status, Directory::Loaded { .. })
             && (self.page.end || self.page.next.is_some())
         {
-            let key = self.file_key();
-            let slot = self.pages[0].access(key, true).unwrap();
-            slot.row = self.page.path.place.selected.min(PAGE_ENTRIES - 1) as u8;
+            let slot = pages.access(key, true).unwrap();
             slot.focus = focus.min(2) as u8;
             slot.listing = Listing::Files {
+                child: entering,
+                place: self.page.path.place,
                 rows: self.page.entries,
                 next: self.page.next,
                 position: self.scan.after_next,
@@ -503,6 +521,7 @@ impl Folders {
                 captions: self.page.captions,
             };
         }
+        parent
     }
     #[inline(never)]
     fn load_files(&mut self, service: &mut dyn FnMut(), restore: bool) -> bool {
@@ -520,6 +539,8 @@ impl Folders {
         if PAGED
             && let Some(slot) = self.pages[0].access(key, false)
             && let Listing::Files {
+                place,
+                child: _,
                 rows,
                 next,
                 position,
@@ -540,8 +561,7 @@ impl Folders {
                 self.page.captions = *captions;
             }
             if restore {
-                self.page.path.place.page = key[2] as u16;
-                self.page.path.place.selected = slot.row as usize;
+                self.page.path.place = *place;
             }
             self.cancel_prefetch();
             return true;
@@ -1061,7 +1081,10 @@ impl Folders {
                     self.page.depth_limit = true;
                     return Service::Idle;
                 }
-                self.save_files(focus);
+                let Some(dir) = self.page.entries[i].map(|e| (e.first_cluster(), e.name)) else {
+                    return Service::Idle;
+                };
+                self.save_files(focus, dir.0);
                 if self.page.path.depth < MAX_DEPTH {
                     let path = &mut self.page.path;
                     path.parents[path.depth] = path.place;
@@ -1069,7 +1092,7 @@ impl Folders {
                 let path = &mut self.page.path;
                 path.depth += 1;
                 path.place = FolderPlace {
-                    dir: self.page.entries[i].map(|e| (e.first_cluster(), e.name)),
+                    dir: Some(dir),
                     ..FolderPlace::ROOT
                 };
                 self.rewind();
@@ -1085,14 +1108,14 @@ impl Folders {
             Some(MusicCommand::Up) if self.page.path.depth > 0 && self.back == FolderBack::Idle => {
                 self.edge.clear();
                 self.cancel_prefetch();
-                self.save_files(focus);
+                let parent = self.save_files(focus, 0);
                 let path = &mut self.page.path;
-                if PAGED && path.depth > MAX_DEPTH {
+                if PAGED && path.depth > MAX_DEPTH && parent.is_none() {
                     self.back = FolderBack::Parent(path.place.dir.unwrap().0);
                     self.rewind();
                 } else {
                     path.depth -= 1;
-                    path.place = path.parents[path.depth];
+                    path.place = parent.unwrap_or_else(|| path.parents[path.depth]);
                     self.rewind();
                     self.load_files(service, false);
                 }
@@ -1111,7 +1134,7 @@ impl Folders {
         if PAGED
             && (at < 0 && self.page.path.place.page > 0 || at >= width && self.page.next.is_some())
         {
-            self.save_files(0);
+            self.save_files(0, 0);
             self.remember_edge(at >= width, service);
         }
         let f = &mut self.page;
