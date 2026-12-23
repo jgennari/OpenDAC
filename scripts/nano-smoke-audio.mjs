@@ -191,7 +191,50 @@ async function startTrack(page, waitFor) {
     }
 }
 
-function measure(capture, mark) {
+// Measure active emulator time between the first and last PCM deliveries.
+// Include ticks producing no output, exclude waits for Web Audio credit.
+async function profilePlayback(page) {
+    const worker = page.workers().find((entry) => entry.url().endsWith('/nano-worker.js'));
+    assert.ok(worker, 'Missing Nano worker');
+    await worker.evaluate(async () => {
+        const { NanoWorker } = await import(new URL('./pkg/opendac_sim.js', self.location.href).href);
+        const tick = NanoWorker.prototype.tick;
+        const post = self.postMessage;
+        let busyMs = 0;
+        let producedSeconds = 0;
+        let lastDelivery;
+        let maxDeliveryMs = 0;
+        let activeSeconds = 0;
+        self.postMessage = function (message, ...args) {
+            if (message[0] === 'pcm') {
+                const now = performance.now();
+                if (lastDelivery !== undefined) {
+                    maxDeliveryMs = Math.max(maxDeliveryMs, now - lastDelivery);
+                }
+                lastDelivery = now;
+                for (const [rate, pcm] of message[3]) producedSeconds += pcm.length / (2 * rate);
+            }
+            return post.call(this, message, ...args);
+        };
+        NanoWorker.prototype.tick = function () {
+            const before = producedSeconds;
+            const start = performance.now();
+            const result = tick.call(this);
+            if (producedSeconds > 0) busyMs += performance.now() - start;
+            if (producedSeconds > before) activeSeconds = busyMs / 1000;
+            return result;
+        };
+        self.stopProfile = () => {
+            NanoWorker.prototype.tick = tick;
+            self.postMessage = post;
+            delete self.stopProfile;
+            return { producedSeconds, activeSeconds, maxDeliveryMs };
+        };
+    });
+    return () => worker.evaluate(() => self.stopProfile());
+}
+
+export function measure(capture, mark) {
     const rows = sampleAfter(capture, mark);
     const first = rows.findIndex(hasSignal);
     const last = rows.findLastIndex(hasSignal);
@@ -237,11 +280,19 @@ function measure(capture, mark) {
     // submissions and distinguish it from the lead after the submission.
     let queueGaps = 0;
     let minReserve = Infinity;
+    let minimumAtSeconds = null;
+    let firstGapSeconds = null;
     let priorEnd = capture.queue.find(([, start, stop]) => start <= begin && begin < stop)?.[2];
     for (const [now, start, stop] of scheduled) {
         if (priorEnd !== undefined) {
-            minReserve = Math.min(minReserve, priorEnd - now);
-            if (start - priorEnd > 1 / rate) queueGaps++;
+            if (priorEnd - now < minReserve) {
+                minReserve = priorEnd - now;
+                minimumAtSeconds = now - begin;
+            }
+            if (start - priorEnd > 1 / rate) {
+                firstGapSeconds ??= priorEnd - begin;
+                queueGaps++;
+            }
         }
         priorEnd = stop;
     }
@@ -258,6 +309,8 @@ function measure(capture, mark) {
         clockDriftFrames: endFrame - expectedFrame,
         scheduledBuffers: scheduled.length,
         queueGaps,
+        firstGapSeconds,
+        minimumAtSeconds,
         minReserveMs: Number.isFinite(minReserve) ? minReserve * 1000 : null,
     };
 }
@@ -378,6 +431,7 @@ export async function verifyAudio(page, fixtures, { home, waitFor, stableOled, r
 
     for (const { hz, file, name } of fixtures) {
         for (const check of ['EOF', 'Wheel pause, Back and focus loss']) {
+            let profile;
             try {
                 await page.evaluate(() => {
                     const state = window.nanoSmokeAudio.contexts.at(-1);
@@ -397,6 +451,7 @@ export async function verifyAudio(page, fixtures, { home, waitFor, stableOled, r
                         && await page.locator('#nano-sd-import').isEnabled();
                 });
                 const listing = await openTrack(await snapshot(page));
+                profile = check === 'EOF' && await profilePlayback(page);
                 const start = await startTrack(page, waitFor);
                 console.log(`Nano audio ${name} ${check}: Play to captured signal ${start.startMs.toFixed(1)} ms`);
 
@@ -413,8 +468,13 @@ export async function verifyAudio(page, fixtures, { home, waitFor, stableOled, r
                         eofError = error;
                     }
                     const metrics = measure(await snapshot(page, 'all'), start.mark);
+                    const timing = await profile();
+                    profile = undefined;
+                    Object.assign(metrics, timing, { realtimeFactor: timing.producedSeconds / timing.activeSeconds });
                     console.log(`Nano audio ${name} ${JSON.stringify(metrics)}`);
                     if (eofError) throw eofError;
+                    assert.ok(timing.activeSeconds > 0 && timing.producedSeconds >= seconds - 0.1,
+                        'Incomplete Nano worker playback profile');
                     assert.ok(start.startMs <= startLimitMs, 'Play to audio exceeded 1.5 s');
                     for (const [channel, expected] of hz.entries()) {
                         assert.ok(Math.abs(metrics.pitchHz[channel] - expected) <= 2,
@@ -503,6 +563,8 @@ export async function verifyAudio(page, fixtures, { home, waitFor, stableOled, r
             } catch (error) {
                 failures.push(`${name} ${check}: ${error.stack ?? error}`);
                 console.error(failures.at(-1));
+            } finally {
+                if (profile) await profile();
             }
         }
     }

@@ -15,6 +15,8 @@ Each download includes the release tag in its name.
 
 Each archive has a matching `.sha256` file. With both in the same directory, run `sha256sum -c NAME.sha256` on Linux or `shasum -a 256 -c NAME.sha256` on macOS. On Windows, compare `Get-FileHash NAME -Algorithm SHA256` against the hex digest in the sidecar.
 
+Before tagging, require [two consecutive Chromium passes](development/055-browser.md) on the same staged candidate in `./scripts/build-dist.sh --verify` and on the pushed branch. Check the WAV and FLAC metrics on both runs.
+
 ## CI downloads and license review
 
 Open a successful CI run and download the emulator archive for your runner or the static `opendac-web-TAG` artifact. Tagged Actions runs use the release tag in artifact names, including `opendac-release-site-TAG` for the staged site. Branch and pull request builds use `v0.0.0` for desktop and web artifacts. The desktop archives and web build include the bundled Liberation font license. The archives and website include [third-party notices](../THIRD_PARTY_NOTICES.md). Regenerate them with `cargo run --offline --locked --quiet -p opendac-xtask -- third-party-notices` after dependency changes; CI checks the file with `--check`. The project has no top-level source license. Before distributing builds, review project and asset provenance, the locked dependencies for the target, and which license texts and notices apply.

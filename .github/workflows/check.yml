@@ -39,8 +39,8 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
-      - name: Test changelog release notes
-        run: node --test scripts/tests/release-notes.test.mjs
+      - name: Test release notes and audio diagnostics
+        run: node --test scripts/tests/release-notes.test.mjs scripts/tests/nano-smoke-audio.test.mjs
       - name: Check Rust formatting
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt
@@ -337,6 +337,10 @@ jobs:
             --dist target/ci-player --public target/opendac-release
           ./scripts/web-smoke.sh target/opendac-release
           ./scripts/nano-smoke.sh target/opendac-release --release "$VERSION"
+          # Qualify branch candidates twice on Linux before tagging.
+          if [[ "$GITHUB_REF_TYPE" != tag ]]; then
+            ./scripts/nano-smoke.sh target/opendac-release --release "$VERSION"
+          fi
           player_sha256="$(sha256sum target/opendac-release/firmware/player.bin | cut -d ' ' -f1)"
           player_size="$(wc -c < target/opendac-release/firmware/player.bin | tr -d '[:space:]')"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"

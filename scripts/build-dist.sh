@@ -448,7 +448,10 @@ verify_dist() {
     # Keep CPU-intensive replays and the real-time audio gate apart.
     start_job run_check simulator-native-realtime verify_native_realtime
     join_jobs
+    # Require two independent launches against the same immutable staging tree.
     start_job run_check web-firmware verify_nano_smoke
+    join_jobs
+    start_job run_check web-firmware-repeat verify_nano_smoke
     join_jobs
 }
 
