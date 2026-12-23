@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## v0.5.4
+
+### Browse artists and albums
+
+- Artists and Albums now keep each group together across pages. Albums with the same title by different artists stay separate. Opening a group finds tracks from across the card.
+- Large libraries may need a full scan for an uncached group page. Hold the wheel to cancel, or choose Files to browse folders directly.
+- The player reads MP3 tags beyond the first sector, including Unicode text. When tags are missing, it can use artist and album folders and the filename. Your files stay unchanged.
+
+### Wheel and display
+
+- Now Playing reverses the volume direction. In the desktop emulator, press ↑ to raise volume and ↓ to lower it. Menu scrolling and volume acceleration are unchanged.
+- All ten bars fill before the 550 ms hold action. The activity pulse keeps moving when the heading changes to READING SD.
+
+### Upgrading
+
+Open OpenDAC.io or load the extracted v0.5.4 player `.bin` in the desktop emulator. No library conversion is needed. The public image is for Virtual Nano only.
+
+Developers can use `./scripts/player.sh build` for the unified player. The experimental mount index and RAM probe builds have been retired. Rebuild before running the current memory checker on an older checkout's output.
+
 ## v0.5.3
 
 ### Browse your SD card
