@@ -2,8 +2,25 @@
 
 ## Unreleased
 
+## v0.5.3
+
+### Browse your SD card
+
+- Open **Player → Files** to follow the card's folder structure, including folders nested more than eight levels deep. Audio files appear alongside subfolders. Choose **Artists** or **Albums** to browse by tags instead.
+- Recent listings stay cached while the card is mounted. During slower reads, the current screen stays visible and Back cancels the request.
+- The selection jumps directly to the next row. Long menu labels and song titles scroll smoothly, and tracks show their number when available in the tags.
+
+### Playback and controls
+
+- In Now Playing, click the wheel to pause or resume and hold it to go Back. On the Nano, hold the side Play button to stop. While music plays, five seconds of inactivity in the library returns you to Now Playing.
+- Turn the wheel quickly for larger volume changes or slowly for fine adjustments. Separate left and right meters show the signal before volume adjustment.
 - Music remembers volume and mute between tracks and through sleep or standby. Restarting the player restores 15% volume.
 - Hold the wheel for five seconds from any screen to enter standby. Keep holding through Back, then release and click to wake. Eject the SD volume before leaving USB File mode.
+- More FLAC tracks play without conversion, including files that use linear prediction up to order 32.
+
+### Upgrading
+
+Open OpenDAC.io for the updated player or extract the v0.5.3 player ZIP and load the `.bin` in the desktop emulator. The public image is for the Virtual Nano only. Keep your existing music folders and tags.
 
 ## v0.5.1
 
