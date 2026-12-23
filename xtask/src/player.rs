@@ -12,7 +12,7 @@ const BIN: &str = "player";
 const FEATURES: &str = "audio-engine-output-irq";
 const RUSTFLAGS: &str = "-Cllvm-args=-inline-threshold=10 -Cllvm-args=-unroll-threshold=12 -Cllvm-args=-enable-machine-outliner=always";
 
-const USAGE: &str = "usage: player <build|check|bench-check|path> [--bench-gain]
+const USAGE: &str = "usage: player <build|check|bench-check|path> [--bench-gain|--ram-observe]
 ";
 
 fn default_dir(root: &Path) -> PathBuf {
@@ -37,37 +37,29 @@ pub fn test_image() -> PathBuf {
 struct Recipe {
     root: PathBuf,
     dir: PathBuf,
-    bench_gain: bool,
+    variant: Option<&'static str>,
 }
 
 impl Recipe {
-    fn new(bench_gain: bool) -> Self {
+    fn new(variant: Option<&'static str>) -> Self {
         let root = root_dir();
         let dir = env::var_os("CARGO_TARGET_DIR")
             .filter(|dir| !dir.is_empty())
             .map(|dir| root.join(dir))
             .unwrap_or_else(|| default_dir(&root));
-        Self {
-            root,
-            dir,
-            bench_gain,
-        }
+        Self { root, dir, variant }
     }
 
     fn build_dir(&self) -> PathBuf {
-        if self.bench_gain {
-            self.dir.join("bench-gain")
-        } else {
-            self.dir.clone()
+        match self.variant {
+            Some(name) => self.dir.join(name),
+            None => self.dir.clone(),
         }
     }
 
     fn package_dir(&self) -> PathBuf {
-        self.dir.join(if self.bench_gain {
-            "package-bench-gain"
-        } else {
-            "package-output-irq"
-        })
+        self.dir
+            .join(format!("package-{}", self.variant.unwrap_or("output-irq")))
     }
 
     fn cargo(&self) -> Command {
@@ -80,8 +72,8 @@ impl Recipe {
 
     fn compiler(&self) -> Command {
         let mut command = self.cargo();
-        let features = if self.bench_gain {
-            format!("{FEATURES},bench-gain")
+        let features = if let Some(name) = self.variant {
+            format!("{FEATURES},{name}")
         } else {
             FEATURES.into()
         };
@@ -279,18 +271,28 @@ pub fn cli(args: &[String]) -> i32 {
         print!("{USAGE}");
         return 0;
     }
-    let (action, bench_gain) = match args.as_slice() {
-        [action @ ("build" | "check" | "bench-check" | "path")] => (*action, false),
+    let (action, variant) = match args.as_slice() {
         [
             action @ ("build" | "check" | "bench-check" | "path"),
-            "--bench-gain",
-        ] => (*action, true),
+            rest @ ..,
+        ] => {
+            let variant = match rest {
+                [] => None,
+                ["--bench-gain"] => Some("bench-gain"),
+                ["--ram-observe"] => Some("ram-observe"),
+                _ => {
+                    eprint!("{USAGE}");
+                    return 2;
+                }
+            };
+            (*action, variant)
+        }
         _ => {
             eprint!("{USAGE}");
             return 2;
         }
     };
-    let recipe = Recipe::new(bench_gain);
+    let recipe = Recipe::new(variant);
     let elf = linked_elf(&recipe.build_dir());
     let result = match action {
         "build" => recipe.build(),
