@@ -20,6 +20,12 @@ The [v0.5.3 release](https://github.com/jgennari/OpenDAC/releases/tag/v0.5.3) ca
 - [ ] Extend grouping to standalone Albums and across windows of distinct groups.
 - [ ] [Recover MP3 metadata beyond the first sector](docs/development/metadata-coverage.md), decode Unicode ID3 and use conservative folder and filename fallbacks only for missing fields.
 
+#### Wheel controls and animation
+
+- [ ] Reverse the wheel direction for volume adjustments only. Keep menu scrolling and volume acceleration unchanged.
+- [ ] Show all ten bars filled on the [hold-to-exit indicator](docs/development/051-input.md) before leaving the menu. Keep the existing hold duration.
+- [ ] Keep the [SD activity pulse](docs/development/music.md#waiting-for-storage) moving when the header changes to `READING SD` after 1.5 seconds. Maintain the same cadence until the read finishes, fails or is cancelled.
+
 #### Nano interface checks carried over from v0.5.2
 
 - [ ] Check Home and Library for tearing and confirm [single-step row changes](docs/panel-bus.md) on the physical OLED.
