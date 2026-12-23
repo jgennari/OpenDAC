@@ -69,7 +69,7 @@
 typedef struct
 {
     int16 l[23];
-    int16 s[14];
+    uint8 s[14];  // OpenDAC: short bands end at 192, long bands at 576.
 } mp3_scaleFactorBandIndex;
 
 

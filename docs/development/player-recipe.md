@@ -30,3 +30,9 @@ The [linker](../../board/player.ld) marks the 20 KiB between the crash and codec
 cargo run --offline --locked -p opendac-xtask -- verify-memory "$(./scripts/player.sh path)"
 NANO_RX="$(./scripts/player.sh path)" cargo test --offline --locked --release -p opendac-sim --lib -- --ignored linked_crash linked_music_usb_file
 ```
+
+## v0.5.6 firmware headroom
+
+The first DAC error build left 3,392 bytes free on Linux CI, below the 4,096-byte reserve. On macOS with Rust 1.96.0 and Apple Clang 21, increasing LLVM's inlining threshold from 10 to 15 raised the free space from 4,580 to 4,916 bytes. The original image also reported DMA underrun during navigation. All 18 linked endurance tests passed at 15.
+
+Storing small MP3 scale-factor counts and short-band indices as bytes raised local free space to 5,500 bytes. The largest short-band endpoint is 192. Long-band indices still need 16 bits for 576. C++ list initialization checks the ranges. The five `mp3_decode` tests passed, including PCM and FIFO checksums, as did the linked cross-folder, FLAC navigation and near-EOF shutdown regressions. Run `./scripts/build-dist.sh --verify` to retest the complete image. Compiler versions affect both size and timing.

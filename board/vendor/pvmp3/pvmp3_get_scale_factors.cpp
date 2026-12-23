@@ -97,7 +97,8 @@
 ; LOCAL STORE/BUFFER/POINTER DEFINITIONS
 ; Variable declaration - defined here and used outside this module
 ----------------------------------------------------------------------------*/
-const int32 slen[2][16] =
+// OpenDAC: store the nonnegative scale-factor constants as bytes.
+const uint8 slen[2][16] =
 {
     {0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4},
     {0, 1, 2, 3, 0, 1, 2, 3, 1, 2, 3, 1, 2, 3, 2, 3}
@@ -113,7 +114,7 @@ const struct
     {0, 6, 12}
 };
 
-const int32 long_sfbtable[4] = { 6, 5, 5, 5};
+const uint8 long_sfbtable[4] = { 6, 5, 5, 5};
 
 /*----------------------------------------------------------------------------
 ; EXTERNAL FUNCTION REFERENCES
