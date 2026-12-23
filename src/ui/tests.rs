@@ -2587,3 +2587,33 @@ fn usb_dac_peak_markers_expire_independently_and_reset_at_stream_stop() {
     ui.render(&mut frame);
     assert!(!frame.pixel(124, 9) && !frame.pixel(72, 17));
 }
+
+#[test]
+fn usb_dac_errors_gate_click_clear_telemetry_and_allow_hold() {
+    use UsbDacCause::*;
+    for (cause, code, retry) in [
+        (Some(RateUnsupported), Some(3), false),
+        (Some(ConnectionLost), None, false),
+        (None, Some(12), true),
+        (None, Some(12), false),
+        (None, None, false),
+        (Some(ConnectionLost), Some(42), true),
+    ] {
+        let mut ui = usb_dac();
+        ui.input(Rotate(1));
+        ui.set_usb_dac_peaks(Some([12345; 2]));
+        ui.set_usb_dac_error(UsbDacError { cause, code, retry });
+        let volume = ui.music_volume();
+        ui.input(Rotate(1));
+        assert_eq!(ui.music_volume(), volume);
+        assert_eq!(ui.volume_ms, 0);
+        assert!(ui.usb.meters.is_none());
+        assert!(!ui.set_usb_dac_peaks(Some([1; 2])));
+        ui.input(WheelClick);
+        assert_eq!(ui.take_usb_request(), retry.then_some(UsbMode::Dac));
+        assert_eq!(ui.take_usb_request(), None);
+        ui.input(WheelHold);
+        assert_eq!(ui.usb_mode(), UsbMode::Control);
+        assert!(ui.usb.dac_error.is_none());
+    }
+}

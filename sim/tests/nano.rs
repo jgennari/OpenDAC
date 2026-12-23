@@ -288,6 +288,29 @@ fn linked_usb_dac_pcm_and_panel() {
     nano.usb_control(1, 11, 1, 1, 0, None).unwrap();
     usb_pcm(&mut nano, 650, input);
     assert!(nano.codec_unmuted());
+    // With the streaming alternate still selected, stop sending packets.
+    advance(&mut nano, 28);
+    assert!(!nano.codec_unmuted());
+    assert!(!nano.playback_probe().tx);
+    ui.set_usb_dac_error(opendac::ui::UsbDacError {
+        code: Some(90),
+        retry: true,
+        cause: None,
+    });
+    ui.render(&mut expected);
+    assert_eq!(framebuffer(nano.frame()), expected, "packet timeout");
+    nano.input(Event::Select);
+    advance(&mut nano, 12);
+    ui.set_usb_status(UsbMode::Dac, UsbStatus::Connected);
+    ui.render(&mut expected);
+    assert_eq!(framebuffer(nano.frame()), expected, "retry waits for PCM");
+    usb_pcm(&mut nano, 650, input);
+    assert!(nano.codec_unmuted());
+    assert!(
+        streaming_window(&mut nano, input)
+            .chunks_exact(2)
+            .all(|pair| pair == usb_slots(input, ui.music_volume()))
+    );
     nano.input(Event::Back);
     usb_pcm(&mut nano, 1_200, input);
     assert!(!nano.playback_probe().tx);

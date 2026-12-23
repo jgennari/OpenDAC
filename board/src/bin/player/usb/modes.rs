@@ -1,7 +1,9 @@
 use super::*;
 
 use crate::session::SessionMode;
-use opendac::ui::UsbStatus;
+use opendac::ui::{UsbDacCause, UsbDacError, UsbStatus};
+
+const PACKET_TIMEOUT: u8 = 90;
 
 #[expect(unsafe_code)]
 unsafe extern "C" {
@@ -131,11 +133,20 @@ impl DeviceMenu {
         let mut failed = !self.menu.tools.ready || !self.usb.operational();
         let mut verified = true;
         let mut previous = UsbStatus::Waiting;
+        let mut timed_out = false;
         while self.usb_selected(mode) {
             self.menu.poll();
             self.usb.poll_audio(audio);
             let connected = self.usb.configured() && self.usb.session();
-            let status = if failed {
+            // A new host stream or fresh PCM also recovers without a click.
+            if timed_out
+                && (self.menu.tools.ui.take_usb_request().is_some()
+                    || !self.usb.streaming()
+                    || audio.prefilled())
+            {
+                timed_out = false;
+            }
+            let status = if failed || timed_out {
                 UsbStatus::Error
             } else if connected {
                 UsbStatus::Connected
@@ -143,8 +154,19 @@ impl DeviceMenu {
                 UsbStatus::Waiting
             };
             if status != previous {
+                if previous == UsbStatus::Connected
+                    && status == UsbStatus::Waiting
+                    && !self.usb.session()
+                {
+                    self.menu.tools.ui.set_usb_dac_error(UsbDacError {
+                        cause: Some(UsbDacCause::ConnectionLost),
+                        ..Default::default()
+                    });
+                    self.menu.dirty = true;
+                } else {
+                    self.usb_status(mode, status);
+                }
                 previous = status;
-                self.usb_status(mode, status);
             }
             if self.menu.dirty {
                 update_panel(self, false);
@@ -196,11 +218,11 @@ impl DeviceMenu {
                         packet_polls += 1;
                     }
                     let now = self.menu.now_us;
-                    if !self.usb_selected(mode)
-                        || !self.usb.streaming()
-                        || now - idle_since >= 100_000
-                        || packet_polls >= 100_000
-                    {
+                    if !self.usb_selected(mode) || !self.usb.streaming() {
+                        return true;
+                    }
+                    if now - idle_since >= 100_000 || packet_polls >= 100_000 {
+                        timed_out = true;
                         return true;
                     }
                     if !active {
@@ -249,6 +271,22 @@ impl DeviceMenu {
                 verified = power_fault == 0 && native::audio_idle();
                 failed = !verified || fault != 0;
                 self.menu.tools.ready &= !failed;
+                timed_out &= !failed;
+                if failed || timed_out {
+                    previous = UsbStatus::Error;
+                    self.menu.tools.ui.set_usb_dac_error(UsbDacError {
+                        cause: None,
+                        code: [
+                            power_fault,
+                            fault,
+                            if timed_out { PACKET_TIMEOUT } else { 0 },
+                        ]
+                        .into_iter()
+                        .find(|&value| value != 0),
+                        retry: timed_out,
+                    });
+                    self.menu.dirty = true;
+                }
             }
         }
         verified
