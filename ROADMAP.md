@@ -36,10 +36,10 @@
 - [x] [Protect the immediate Files parent and separate grouped listings from track hint checks](docs/development/052-cache.md). Verified with host read counters.
 - [x] [Trace Loader access and model sparse Files checkpoints](docs/development/cache-20k-handoff.md). Recover low RX space before bench qualification.
 
-### v0.5.3 — Next local trial
+### v0.5.3 — Local RAM qualification in progress
 
-- [x] Reclaim 1,536 bytes in the [Thumb recipe](docs/development/player-recipe.md) and add an isolated [read-only RAM probe](docs/development/053-probe.md).
-
+- [x] Recover 3,084 bytes with the [Thumb recipe](docs/development/player-recipe.md) and [OLED tables](docs/development/053-display-size.md).
+- [x] Enforce [linker bounds](docs/development/053-layout.md) and [check the read-only probe on HW 1.0.0](docs/development/053-qualification.md).
 - [ ] Measure remaining cache misses on the Nano.
 - [ ] Qualify the extra 20 KiB on hardware before allocating it. If it passes, prototype a [mount-local index with sparse Files checkpoints](docs/development/cache-20k-budget.md) alongside the existing page cache.
 - [ ] Compare cold and warm navigation during idle and FLAC playback. Check for stale results, missed inputs and audio underruns.
