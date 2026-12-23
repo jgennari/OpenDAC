@@ -37,11 +37,11 @@ fn music_usb_file_usb_dac_music_handoff(
     .unwrap();
     nano.device_enumerate().unwrap();
     assert_eq!(owner(nano), 1);
-    checkpoint(nano, "mounted Music menu");
+    checkpoint(nano, "Control before Music");
     let mut seq = 1;
     control_input(nano, &mut seq, Event::Select);
     assert_eq!(owner(nano), 2);
-    checkpoint(nano, "first Music playback");
+    checkpoint(nano, "first Music entry");
     control_input(nano, &mut seq, Event::Back);
     // Navigate from Music through Screen to the USB menu.
     for event in [
@@ -79,7 +79,7 @@ fn music_usb_file_usb_dac_music_handoff(
         control_input(nano, &mut seq, event);
     }
     assert_eq!(owner(nano), 2);
-    checkpoint(nano, "resumed Music playback");
+    checkpoint(nano, "Music re-entry");
 }
 
 #[test]

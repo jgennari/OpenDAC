@@ -25,3 +25,12 @@ In host fixtures, moving to item 54 of 60 in Artists or Albums and opening its a
 The host suite passed. The indexed build passed 231 board unit tests, 32 library player tests, 56 linked simulator cases, four private replays, three simulated crashes and USB handoff. A separate seeded simulator run changed 4,949 interior words and preserved both 256-byte guards through USB handoff. The linked FLAC navigation fixture crossed a page in 213.25 ms with no faults or underruns. The sustained 44.1 kHz FLAC replay matched all 10,243,548 source frames.
 
 The **standard distribution is unverified** at this commit. Three verification attempts reached the Chromium audio test and reported 32, 11 and 33 destination underruns on the 30-second 96 kHz FLAC. Replaying the previously verified bundle at ad863ed on the same host produced 14 underruns. Both builds omit the index. The cause remains open. The earlier bundle stayed in place. Reproduce with `./scripts/nano-smoke.sh target/dist/web --release v0.5.3` for that baseline and rerun full verification before replacing it.
+
+## Repeatable RAM checks
+
+The [USB handoff test](../../sim/src/nano/session_tests.rs) seeds the entire interval before startup. It requires writes across most of the interior and checks both guards on entry to Music, USB File and USB DAC and after returning. Use the indexed ELF for this test. See the [warm restart test](053-qualification.md#warm-restart-with-retained-sram) for separate crash coverage.
+
+```sh
+NANO_RX="$(./scripts/player.sh path --mount-index)" \
+  cargo test --offline --locked --release -p opendac-sim --lib -- --ignored linked_mount_index linked_music_usb_file linked_crash
+```
