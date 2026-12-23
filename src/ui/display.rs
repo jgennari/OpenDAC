@@ -1586,7 +1586,7 @@ pub fn readable_music_label(label: &str) -> bool {
     music_characters(label).any(|c| c > b' ' && c != 0x7f)
 }
 
-fn music_characters(label: &str) -> impl DoubleEndedIterator<Item = u8> + Clone + '_ {
+pub fn music_characters(label: &str) -> impl DoubleEndedIterator<Item = u8> + Clone + '_ {
     label_characters(label, false)
 }
 

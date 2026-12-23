@@ -22,6 +22,7 @@ struct Track {
     codec: u8,
     // Bit 0 marks a present disc and bit 1 a present track.
     present: u8,
+    fingerprint: u8,
 }
 
 impl Track {
@@ -32,6 +33,7 @@ impl Track {
         album: 0,
         codec: 0,
         present: 0,
+        fingerprint: 0,
     };
 
     // The track number breaks ties after the album, disc and presence bit.
@@ -50,6 +52,7 @@ struct Group {
     track_start: u16,
     track_count: u16,
     artist: u8,
+    names: bool,
 }
 
 impl Group {
@@ -60,6 +63,7 @@ impl Group {
         track_start: 0,
         track_count: 0,
         artist: 0,
+        names: false,
     };
 }
 
@@ -93,6 +97,10 @@ impl Catalog {
 
     pub(super) fn ready(&self) -> bool {
         self.state == READY
+    }
+
+    pub(super) fn rejected(&self) -> bool {
+        self.state == INVALID
     }
 
     /// Discard coverage. Start another build with EMPTY.
@@ -134,6 +142,7 @@ impl Catalog {
             track: track.unwrap_or(0),
             album,
             codec,
+            fingerprint: 0,
             present: u8::from(disc.is_some()) | (u8::from(track.is_some()) << 1),
         };
         let order = entry.order();
@@ -155,6 +164,30 @@ impl Catalog {
         self.tracks[id] = entry;
         self.tracks_len += 1;
         self.groups[usize::from(album)].track_count += 1;
+    }
+
+    // A collision only costs a conventional directory scan for this album.
+    // Compare the same normalized glyphs the OLED uses to identify duplicates.
+    pub(super) fn note_title(&mut self, title: &str) {
+        if self.state != BUILDING {
+            return;
+        }
+        let last = usize::from(self.tracks_len) - 1;
+        let album = self.tracks[last].album;
+        let hash = opendac::ui::music_characters(title)
+            .fold(0u8, |h, c| h.wrapping_mul(31).wrapping_add(c));
+        self.tracks[last].fingerprint = hash;
+        self.groups[usize::from(album)].names |= !opendac::ui::readable_music_label(title)
+            || self.tracks[..last]
+                .iter()
+                .any(|t| t.album == album && t.fingerprint == hash);
+    }
+
+    pub(super) fn needs_names(&self, album: u32) -> bool {
+        album != 0
+            && self.groups[ARTISTS..ARTISTS + usize::from(self.albums_len)]
+                .iter()
+                .any(|g| g.names && self.group_cluster(g) == album)
     }
 
     pub(super) fn finish(&mut self) {
@@ -228,11 +261,9 @@ impl Catalog {
         cluster(self.tracks[usize::from(group.rep)].file)
     }
 
-    #[allow(unsafe_code)]
     fn label(&self, group: &Group) -> &str {
         let bytes = &self.text[usize::from(group.text_start)..usize::from(group.text_end)];
-        // SAFETY: Group spans cover only complete str values copied into the pool.
-        unsafe { core::str::from_utf8_unchecked(bytes) }
+        core::str::from_utf8(bytes).unwrap_or("")
     }
 
     fn group(&mut self, name: &str, owner: u8) -> Option<u8> {

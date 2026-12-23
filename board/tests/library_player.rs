@@ -841,7 +841,75 @@ mod large_card {
     }
 
     fn open(view: i32) -> (Folders, Ui) {
-        let mut player = Folders::EMPTY;
+        start(Folders::EMPTY, view)
+    }
+
+    #[cfg(feature = "mount-index")]
+    fn indexed(view: i32) -> (Folders, Ui) {
+        let mut p = Folders::EMPTY;
+        p.scan
+            .attach(Box::leak(Box::new(opendac_board::library::Mounted::EMPTY)));
+        start(p, view)
+    }
+
+    #[cfg(feature = "mount-index")]
+    #[test]
+    fn mounted_groups_and_direct_track_reads() {
+        for view in [2, 3] {
+            let (reads, removed) = (Cell::new(0), Cell::new(false));
+            let mut disk = Disk::new(&reads, &removed);
+            populate(&mut disk, 60, false);
+            let mut volume = Fat32::mount(&mut disk).unwrap();
+            let (mut p, mut ui) = indexed(view);
+            settle(&mut p, &mut ui, &mut volume, &reads);
+            let before = reads.get();
+            p.input(&mut ui, Event::Rotate(53));
+            settle(&mut p, &mut ui, &mut volume, &reads);
+            if view == 2 {
+                assert_eq!(p.title(&ui), "A0053");
+                p.input(&mut ui, Event::Select);
+                settle(&mut p, &mut ui, &mut volume, &reads);
+            }
+            assert_eq!(p.title(&ui), "Album 0053");
+            assert_eq!(reads.get(), before);
+            p.input(&mut ui, Event::Select);
+            settle(&mut p, &mut ui, &mut volume, &reads);
+            assert_eq!(p.title(&ui), "T0053");
+            assert_eq!(p.entry(0).unwrap().first_cluster(), BASE + 53);
+            assert_eq!(reads.get(), before + 2);
+            p.input(&mut ui, Event::Back);
+            settle(&mut p, &mut ui, &mut volume, &reads);
+            assert_eq!(p.title(&ui), "Album 0053");
+            assert_eq!(reads.get(), before + 2);
+        }
+    }
+    #[cfg(feature = "mount-index")]
+    #[test]
+    fn mounted_cancel_retarget_and_replace_card() {
+        let (reads, removed) = (Cell::new(0), Cell::new(false));
+        let mut disk = Disk::new(&reads, &removed);
+        populate(&mut disk, 60, false);
+        let mut volume = Fat32::mount(&mut disk).unwrap();
+        let (mut p, mut ui) = indexed(2);
+        for _ in 0..35 {
+            p.poll(&mut volume, &mut ui, &mut [0; 512]).unwrap();
+        }
+        p.input(&mut ui, Event::Back);
+        assert!(!p.visible);
+        p.input(&mut ui, Event::Rotate(1));
+        p.input(&mut ui, Event::Select);
+        p.input(&mut ui, Event::Rotate(48));
+        settle(&mut p, &mut ui, &mut volume, &reads);
+        assert_eq!(p.title(&ui), "Album 0048");
+        let mut other = Disk::new(&reads, &removed);
+        populate(&mut other, 2, false);
+        let mut volume = Fat32::mount(&mut other).unwrap();
+        let (mut p, mut ui) = start(p, 2);
+        settle(&mut p, &mut ui, &mut volume, &reads);
+        assert_eq!(viewport(&p, &ui), ["A0000", "A0001", ""]);
+    }
+
+    fn start(mut player: Folders, view: i32) -> (Folders, Ui) {
         let mut ui = Ui::standalone();
         player.reset(
             &mut ui,
@@ -1534,6 +1602,12 @@ mod large_card {
 
     #[test]
     fn thousands_of_distinct_files_and_groups_survive_record_and_text_boundaries() {
+        verify_large_card(open);
+        #[cfg(feature = "mount-index")]
+        verify_large_card(indexed);
+    }
+
+    fn verify_large_card(open: fn(i32) -> (Folders, Ui)) {
         let (reads, removed) = (Cell::new(0), Cell::new(false));
         for (count, long) in [(2049, false), (805, true)] {
             let mut disk = Disk::new(&reads, &removed);
@@ -1995,6 +2069,9 @@ mod files_checkpoints {
         let mut volume = Fat32::mount(&mut disk).unwrap();
         let mut ui = Ui::standalone();
         let mut folders = Folders::EMPTY;
+        folders
+            .scan
+            .attach(Box::leak(Box::new(opendac_board::library::Mounted::EMPTY)));
         open(&mut folders, &mut ui);
         seek(&mut folders, &mut ui, &mut volume, &reads, 0, 0);
         let forward = seek(&mut folders, &mut ui, &mut volume, &reads, 792, 792);
@@ -2025,6 +2102,9 @@ mod files_checkpoints {
         populate(&mut replacement, 320, false);
         let mut ui = Ui::standalone();
         let mut folders = Folders::EMPTY;
+        folders
+            .scan
+            .attach(Box::leak(Box::new(opendac_board::library::Mounted::EMPTY)));
 
         for disk in [&mut old, &mut replacement] {
             let mut volume = Fat32::mount(disk).unwrap();

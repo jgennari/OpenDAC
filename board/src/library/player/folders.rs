@@ -226,6 +226,10 @@ impl Folders {
     };
 
     pub fn reset(&mut self, ui: &mut Ui, status: Directory) {
+        #[cfg(feature = "mount-index")]
+        if let Some(m) = self.scan.mounted.as_deref_mut() {
+            m.reset();
+        }
         self.visible = false;
         self.cancel_prefetch();
         if let Some(cache) = self.cache.first_mut() {
@@ -315,6 +319,20 @@ impl Folders {
         }
     }
 
+    fn open_groups(&mut self, groups: Groups) {
+        #[cfg(feature = "mount-index")]
+        if let Some(m) = self.scan.mounted.as_deref_mut() {
+            m.require_names = m.catalog.needs_names(groups.keys[1]);
+        }
+        #[cfg(feature = "mount-index")]
+        if groups.keys == [u32::MAX, 0] {
+            self.index.open(LibraryView::Albums);
+            return;
+        }
+        self.index.open(LibraryView::Artists);
+        self.index.set_depth(groups.depth());
+    }
+
     fn restart_groups(
         &mut self,
         ui: &mut Ui,
@@ -334,8 +352,7 @@ impl Folders {
         self.scan.replay = page;
         self.work.owner = DirectoryOwner::Idle;
         self.index.next_page();
-        self.index.open(LibraryView::Artists);
-        self.index.set_depth(groups.depth());
+        self.open_groups(groups);
         self.load_tags(page, service);
         if self.scan.target.is_none() {
             self.show_index(ui, target.max(0) as usize);
@@ -384,8 +401,7 @@ impl Folders {
                 self.work.owner = DirectoryOwner::Idle;
                 self.index.next_page();
                 if self.scan.groups.active {
-                    self.index.open(LibraryView::Artists);
-                    self.index.set_depth(self.scan.groups.depth());
+                    self.open_groups(self.scan.groups);
                 } else {
                     self.index.open(LibraryView::AllTracks);
                 }
@@ -935,6 +951,33 @@ impl Folders {
         self.visible = true;
         self.metadata = view != LibraryView::Folders;
         if self.metadata {
+            #[cfg(feature = "mount-index")]
+            if let Some(m) = self.scan.mounted.as_deref_mut() {
+                m.view = view;
+                if m.collecting {
+                    self.scan.target = Some(0);
+                    self.show_index(ui, 0);
+                    return;
+                }
+                if m.catalog.ready()
+                    && view == LibraryView::AllTracks
+                    && !self.scan.groups.active
+                    && self.index.rows() == 0
+                {
+                    self.scan.progress.complete = false;
+                }
+                if m.catalog.ready() && matches!(view, LibraryView::Artists | LibraryView::Albums) {
+                    let mut groups = Groups {
+                        active: true,
+                        ..Groups::EMPTY
+                    };
+                    if view == LibraryView::Albums {
+                        groups.keys[0] = u32::MAX;
+                    }
+                    self.restart_groups(ui, groups, 0, 0, service);
+                    return;
+                }
+            }
             if PAGED
                 && (self.scan.groups.active || view == LibraryView::Artists && self.scan.page != 0)
             {
@@ -1002,6 +1045,11 @@ impl Folders {
                 };
                 self.edge.clear();
                 self.cancel_prefetch();
+                #[cfg(feature = "mount-index")]
+                if self.scan.mounted.as_deref().is_some_and(|m| m.collecting) {
+                    // Back cancels the destination. Keep building in the background.
+                    self.scan.target = None;
+                }
                 if PAGED && self.scan.target.is_some() {
                     if ui.music_playing_index().is_some() && self.catalog_origin.is_some() {
                         self.index.pin(service);
@@ -1279,6 +1327,35 @@ impl Folders {
         )? {
             return Ok(dirty);
         }
+        #[cfg(feature = "mount-index")]
+        if self.scan.mounted.as_deref().is_some_and(|m| m.collecting) {
+            self.scan
+                .poll(volume, &mut self.work, &mut self.index, stage, service)?;
+            let m = self.scan.mounted.as_deref_mut().unwrap();
+            // Abandon speculative indexing on the first coverage gap. The
+            // normal paged browser can already serve a much larger card.
+            if self.scan.progress.skipped != 0 {
+                m.catalog.invalidate();
+            }
+            if self.scan.progress.complete || m.catalog.rejected() {
+                m.catalog.finish();
+                m.collecting = false;
+                let view = m.view;
+                let target = self.scan.target;
+                self.scan.reset();
+                self.work.owner = DirectoryOwner::Idle;
+                if self.metadata {
+                    self.open(ui, view, service);
+                    if target.is_some() {
+                        self.scan.target = target;
+                    }
+                } else if self.scan.mounted.as_deref().unwrap().catalog.ready() {
+                    self.scan.progress.complete = true;
+                }
+                return Ok(self.metadata);
+            }
+            return Ok(false);
+        }
         let finished = self.scan.progress.complete;
         let selected = self.index.selection(ui.music_index());
         let inserted = self
@@ -1324,7 +1401,7 @@ impl Folders {
                 if ui.music_playing_index().is_some() && self.catalog_origin.is_some() {
                     self.index.pin(service);
                 }
-                if self.scan.pending.is_none() {
+                if self.scan.pending.is_none() && !self.scan.using_index() {
                     let page = self.scan.page + 1;
                     let target = self.scan.target;
                     self.scan.reset();
@@ -1411,6 +1488,12 @@ impl Folders {
                 Err(e) if pending(&e) => Err(e),
                 Err(_) => {
                     self.pages[0].clear();
+                    #[cfg(feature = "mount-index")]
+                    if let Some(m) = self.scan.mounted.as_deref_mut() {
+                        m.catalog.invalidate();
+                        m.collecting = false;
+                        m.checkpoints = super::checkpoints::Checkpoints::EMPTY;
+                    }
                     ui.set_music_directory(Directory::Unreadable, false, 0, 0);
                     self.scan.progress.complete = true;
                     self.scan.target = None;
@@ -1531,12 +1614,14 @@ impl Folders {
         if self.work.owner != DirectoryOwner::Folder {
             let [_, directory, page] = self.file_key();
             if page != 0
-                && let Some((start, position)) = self.checkpoints().nearest(directory, page as u16)
+                && let Some(m) = self.scan.mounted.as_deref()
+                && let Some((start, position)) = m.checkpoints.nearest(directory, page as u16)
                 && let Some(cursor) = &mut self.work.cursor
             {
                 cursor.resume(position);
                 self.work.owner = DirectoryOwner::Folder;
-                self.page.skip = (page as usize - usize::from(start)) * PAGE_ENTRIES + self.page.len;
+                self.page.skip =
+                    (page as usize - usize::from(start)) * PAGE_ENTRIES + self.page.len;
             }
         }
         let old = self.page.len;
@@ -1558,11 +1643,13 @@ impl Folders {
         #[cfg(feature = "mount-index")]
         if old + 1 == PAGE_ENTRIES && self.page.len == PAGE_ENTRIES {
             let [_, directory, page] = self.file_key();
-            if page % 2 == 1 {
+            if page % 2 == 1
+                && page < u32::from(u16::MAX)
+                && let Some(m) = self.scan.mounted.as_deref_mut()
+            {
                 // The following entry's long name has yet to be read.
                 let position = self.work.cursor.as_ref().unwrap().position();
-                self.checkpoints()
-                    .remember(directory, page as u16 + 1, position);
+                m.checkpoints.remember(directory, page as u16 + 1, position);
             }
         }
         if PAGED && self.page.next.is_some() {
@@ -1624,6 +1711,8 @@ impl Groups {
 /// Saved positions sit at entry boundaries, so a partially read long name
 /// can be safely reread after the visible browser preempts the catalog.
 pub struct CatalogScan {
+    #[cfg(feature = "mount-index")]
+    mounted: Option<&'static mut Mounted>,
     groups: Groups,
     origin_groups: Groups,
     after_next: DirectoryPosition,
@@ -1650,6 +1739,8 @@ pub struct CatalogScan {
 
 impl CatalogScan {
     pub const EMPTY: Self = Self {
+        #[cfg(feature = "mount-index")]
+        mounted: None,
         groups: Groups::EMPTY,
         origin_groups: Groups::EMPTY,
         after_next: DirectoryPosition::EMPTY,
@@ -1678,6 +1769,15 @@ impl CatalogScan {
         },
     };
 
+    fn using_index(&self) -> bool {
+        #[cfg(feature = "mount-index")]
+        if let Some(m) = self.mounted.as_deref() {
+            return self.groups.active
+                && m.catalog.ready()
+                && (self.groups.keys[1] == 0 || !m.require_names);
+        }
+        false
+    }
     fn advance(&mut self) {
         self.progress.full = false;
         self.page += 1;
@@ -1688,6 +1788,13 @@ impl CatalogScan {
         #[cfg(feature = "player")]
         {
             self.label = 0;
+        }
+        #[cfg(feature = "mount-index")]
+        if let Some(m) = self.mounted.as_deref_mut() {
+            m.offset = 0;
+            if m.collecting {
+                m.catalog = super::mount::Catalog::EMPTY;
+            }
         }
         self.page = 0;
         self.restore = 0;
@@ -1828,6 +1935,10 @@ impl CatalogScan {
                 None => Ok(false),
             };
         }
+        #[cfg(feature = "mount-index")]
+        if self.using_index() {
+            return Ok(self.indexed_row(volume, index, service));
+        }
         if work.owner != DirectoryOwner::Catalog {
             if self.progress.folders == 0 {
                 volume.begin_directory(&mut work.cursor, None)?;
@@ -1920,9 +2031,41 @@ impl CatalogScan {
         }
         let alias = Name::new(entry.name);
         let mut inserted = false;
+        #[cfg(feature = "mount-index")]
+        if self.mounted.as_deref().is_some_and(|m| m.collecting) {
+            use super::compact::fallback;
+            let m = self.mounted.take().unwrap();
+            if let Some(tags) = self.tags(entry, stage) {
+                let artist = fallback(tags.album_artist, fallback(tags.artist, "Unknown Artist"));
+                let album = fallback(tags.album, "Unknown Album");
+                let codec = if self.scanning_flac {
+                    1
+                } else if mp3_entry(*entry) {
+                    2
+                } else {
+                    0
+                };
+                m.catalog.add(
+                    entry.file_key(),
+                    codec,
+                    artist,
+                    album,
+                    tags.disc,
+                    tags.track,
+                );
+                m.catalog.note_title(tags.title);
+                self.progress.tracks += 1;
+            } else {
+                self.progress.skipped += 1;
+            }
+            self.mounted = Some(m);
+            self.pending = None;
+            self.file = None;
+            return false;
+        }
         let tags = self.tags(entry, stage);
         if let Some(mut tags) = tags {
-            if PAGED && self.groups.active {
+            if PAGED && self.groups.active && !self.using_index() {
                 use super::compact::fallback;
                 let artist = fallback(tags.album_artist, fallback(tags.artist, "Unknown Artist"));
                 let album = fallback(tags.album, "Unknown Album");
@@ -1955,7 +2098,7 @@ impl CatalogScan {
             if PAGED {
                 service();
             }
-            let names = if PAGED {
+            let names = if PAGED && !self.using_index() {
                 HintNames {
                     filename: alias_stem(entry.name),
                     folder: self.folders[self.depth],
@@ -1981,6 +2124,94 @@ impl CatalogScan {
         }
         self.pending = None;
         self.file = None;
+        inserted
+    }
+}
+
+#[cfg(feature = "mount-index")]
+pub struct Mounted {
+    catalog: super::mount::Catalog,
+    checkpoints: super::checkpoints::Checkpoints,
+    collecting: bool,
+    require_names: bool,
+    view: LibraryView,
+    offset: u16,
+}
+
+#[cfg(feature = "mount-index")]
+const _: () = assert!(core::mem::size_of::<Mounted>() <= 20480 - 512);
+
+#[cfg(feature = "mount-index")]
+impl Mounted {
+    pub const EMPTY: Self = Self {
+        catalog: super::mount::Catalog::EMPTY,
+        checkpoints: super::checkpoints::Checkpoints::EMPTY,
+        collecting: false,
+        require_names: false,
+        view: LibraryView::Folders,
+        offset: 0,
+    };
+    fn reset(&mut self) {
+        *self = Self::EMPTY;
+        self.collecting = true;
+    }
+}
+
+#[cfg(feature = "mount-index")]
+impl CatalogScan {
+    pub fn attach(&mut self, storage: &'static mut Mounted) {
+        self.mounted = Some(storage);
+    }
+
+    fn indexed_row<D: BlockDevice>(
+        &mut self,
+        volume: &OwnedFat32<D>,
+        index: &mut Compact,
+        service: &mut dyn FnMut(),
+    ) -> bool {
+        let m = self.mounted.as_deref_mut().unwrap();
+        let mut keys = self.groups.keys;
+        let standalone = keys[0] == u32::MAX;
+        if standalone {
+            keys[0] = 0;
+        }
+        let Some((file, codec, artist, album)) =
+            m.catalog.row(keys, standalone, usize::from(m.offset))
+        else {
+            self.progress.complete = true;
+            return false;
+        };
+        if keys[1] != 0 {
+            let mut entry = file.entry();
+            entry.name = fat::ShortName::indexed(codec);
+            m.offset += 1;
+            self.pending = Some(entry);
+            self.start_tags(volume, entry);
+            return false;
+        }
+        let title = if self.groups.depth() == 0 {
+            artist
+        } else {
+            album
+        };
+        let inserted = index.insert_serviced(
+            file,
+            Tags {
+                artist,
+                album: title,
+                title,
+                ..Tags::default()
+            },
+            title,
+            HintNames::EMPTY,
+            service,
+        );
+        if inserted {
+            m.offset += 1;
+            self.progress.tracks += 1;
+        } else {
+            self.progress.full = true;
+        }
         inserted
     }
 }

@@ -13,7 +13,7 @@ const FEATURES: &str = "audio-engine-output-irq";
 const RUSTFLAGS: &str = "-Cllvm-args=-inline-threshold=10 -Cllvm-args=-unroll-threshold=12 -Cllvm-args=-enable-machine-outliner=always";
 
 const USAGE: &str =
-    "usage: player <build|check|bench-check|path> [--bench-gain|--ram-observe|--ram-pattern]
+    "usage: player <build|check|bench-check|path> [--bench-gain|--ram-observe|--ram-pattern|--mount-index]
 ";
 
 fn default_dir(root: &Path) -> PathBuf {
@@ -282,6 +282,7 @@ pub fn cli(args: &[String]) -> i32 {
                 ["--bench-gain"] => Some("bench-gain"),
                 ["--ram-observe"] => Some("ram-observe"),
                 ["--ram-pattern"] => Some("ram-pattern"),
+                ["--mount-index"] => Some("mount-index"),
                 _ => {
                     eprint!("{USAGE}");
                     return 2;

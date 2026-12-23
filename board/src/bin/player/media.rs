@@ -448,6 +448,23 @@ impl Slot {
                 (&raw mut (*player).request).write(None);
                 (&raw mut (*player).metadata).write(false);
                 (&raw mut (*player).scan).write(opendac_board::library::CatalogScan::EMPTY);
+                #[cfg(feature = "mount-index")]
+                {
+                    use opendac_board::library::Mounted;
+                    #[cfg(feature = "ram-observe")]
+                    compile_error!("RAM diagnostics and index ownership are mutually exclusive");
+                    unsafe extern "C" {
+                        static mut __mount_index_start: [u8; 20480];
+                    }
+                    // The linker bounds exclude the exception stack and DMA.
+                    // Reserve 256 bytes at each end. This is the sole Media owner.
+                    let storage = (&raw mut __mount_index_start)
+                        .cast::<u8>()
+                        .add(256)
+                        .cast::<Mounted>();
+                    storage.write(Mounted::EMPTY);
+                    (*player).scan.attach(&mut *storage);
+                }
                 (&raw mut (*player).index).write(opendac_board::library::Compact::EMPTY);
                 (&raw mut (*player).edge).write(Folders::EMPTY_EDGE);
                 &mut *ptr

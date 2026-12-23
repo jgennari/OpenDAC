@@ -134,12 +134,13 @@ fn build_mp3(thumb: bool, hardware: bool) {
         kernels.opt_level(3);
     }
     // Boost polyphase synthesis throughput on the unified player build.
-    let mut synthesis = (thumb && hardware).then(|| {
-        let mut build = decoder.clone();
-        build.flag_if_supported("-O3");
-        build.opt_level(3);
-        build
-    });
+    let mut synthesis =
+        (thumb && hardware && std::env::var_os("CARGO_FEATURE_MOUNT_INDEX").is_none()).then(|| {
+            let mut build = decoder.clone();
+            build.flag_if_supported("-O3");
+            build.opt_level(3);
+            build
+        });
 
     let mut files = std::fs::read_dir(dir)
         .unwrap()

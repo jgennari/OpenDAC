@@ -553,6 +553,14 @@ impl<D: BlockDevice> OwnedFat32<D> {
 pub struct ShortName([u8; 11]);
 
 impl ShortName {
+    #[cfg(feature = "mount-index")]
+    pub(crate) fn indexed(codec: u8) -> Self {
+        Self(match codec {
+            1 => *b"TRACK   FLA",
+            2 => *b"TRACK   MP3",
+            _ => *b"TRACK   WAV",
+        })
+    }
     fn valid(c: u8) -> bool {
         c.is_ascii_graphic() && !b"\"*+,./:;<=>?[\\]|".contains(&c)
     }

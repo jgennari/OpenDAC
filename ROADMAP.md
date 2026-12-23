@@ -41,7 +41,9 @@
 - [x] Recover 3,084 bytes with the [Thumb recipe](docs/development/player-recipe.md) and [OLED tables](docs/development/053-display-size.md).
 - [x] Enforce [linker bounds](docs/development/053-layout.md) and [check the read-only probe on HW 1.0.0](docs/development/053-qualification.md).
 - [ ] Measure remaining cache misses on the Nano.
-- [ ] Qualify the extra 20 KiB on hardware before allocating it. If it passes, prototype a [mount-local index with sparse Files checkpoints](docs/development/cache-20k-budget.md) alongside the existing page cache.
+- [x] Test all five [guarded RAM pages](docs/development/053-qualification.md), standby, card reinsertion and USB mode changes on HW 1.0.0.
+- [x] Prototype the [asynchronous mount index and sparse Files checkpoints](docs/development/053-index.md) behind a private build option.
+- [ ] Finish cold-start and fault recovery qualification before enabling the extra 20 KiB in normal firmware.
 - [ ] Compare cold and warm navigation during idle and FLAC playback. Check for stale results, missed inputs and audio underruns.
 - [ ] Check physical card swaps, cold boot and USB ownership changes with the cache populated.
 
