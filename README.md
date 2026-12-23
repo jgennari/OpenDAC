@@ -1,6 +1,6 @@
 # OpenDAC
 
-OpenDAC is Rust firmware for the **FiiO SNOWSKY Echo Nano**. Play music from a microSD card, generate test tones, or use the Nano as a USB DAC. You can run the firmware in your browser and contribute without owning the hardware.
+OpenDAC is Rust firmware for the **FiiO SNOWSKY Echo Nano**. The Nano uses a [Rockchip RK NanoD](https://rockchip.fr/RKNanoD%20datasheet%20V1.8.pdf) processor and a [Cirrus Logic CS43131](https://www.cirrus.com/products/cs43131) DAC with an integrated headphone amplifier. Play music from a microSD card, generate test tones, or use the Nano as a USB DAC. You can run the firmware in your browser and contribute without owning the hardware.
 
 [![Virtual Nano playing Midnight Train by Joy Bell with stereo meters and a FLAC timeline](docs/simulator/screens/v053/emulator.png)](https://opendac.io/)
 
