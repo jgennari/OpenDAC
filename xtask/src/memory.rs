@@ -14,6 +14,9 @@ pub const PAGE: u64 = layout::PAGE as u64;
 pub const SCRATCH_BYTES: u64 = layout::SCRATCH_BYTES as u64;
 const LEGACY_WAV_RING_BYTES: u64 = 8 * KIB;
 const PLAYER_CACHE_SYMBOLS: [&str; 2] = ["__player_cache_start", "__player_cache_end"];
+const MOUNT_INDEX_SYMBOLS: [&str; 2] = ["__mount_index_start", "__mount_index_end"];
+const CRASH_SYMBOLS: [&str; 2] = ["__crash_base", "__crash_stack_top"];
+const PSP_SYMBOLS: [&str; 2] = ["__engine_psp_floor", "__engine_psp_top"];
 pub const SCRATCH_MIN_GAP: u64 = 32;
 pub const FRAME_BYTES: u64 = layout::CODEC_FRAME_BYTES as u64;
 pub const COMPRESSED_RING_BYTES: u64 = layout::COMPRESSED_RING_BYTES as u64;
@@ -103,6 +106,14 @@ fn symbol(symbols: &BTreeMap<String, u64>, name: &str) -> Result<u64, String> {
         .get(name)
         .copied()
         .ok_or_else(|| format!("missing linker symbol {name}"))
+}
+
+fn span_from_symbols(
+    symbols: &BTreeMap<String, u64>,
+    name: &str,
+    [start, end]: [&str; 2],
+) -> Result<Span, String> {
+    Span::new(name, symbol(symbols, start)?, symbol(symbols, end)?)
 }
 
 pub fn runtime_layout(
@@ -220,8 +231,45 @@ pub fn runtime_layout(
         codec_guard.end <= STOCK_M33_DATA,
         "codec arena crosses recorded stock data",
     )?;
+    let mount_index = if MOUNT_INDEX_SYMBOLS
+        .iter()
+        .any(|name| symbols.contains_key(*name))
+    {
+        let candidate = span_from_symbols(
+            symbols,
+            "Mount index candidate (unallocated)",
+            MOUNT_INDEX_SYMBOLS,
+        )?;
+        let crash = span_from_symbols(symbols, "Crash workspace", CRASH_SYMBOLS)?;
+        let psp = span_from_symbols(symbols, "Core A Thread PSP", PSP_SYMBOLS)?;
+        disjoint(&[&scratch, &psp, &crash, &candidate, &arena, rx])?;
+        disjoint(&[&candidate, &usb])?;
+        require(
+            (psp.start, psp.end)
+                == (
+                    layout::PROCESS_STACK_FLOOR as u64,
+                    layout::PROCESS_STACK_TOP as u64,
+                ),
+            "unexpected process stack bounds for mount index candidate",
+        )?;
+        require(
+            (crash.start, crash.end)
+                == (layout::CRASH_BASE as u64, layout::CRASH_BASE as u64 + PAGE),
+            "unexpected crash workspace bounds for mount index candidate",
+        )?;
+        require(
+            (candidate.start, candidate.end) == (0x0300_b000, 0x0301_0000)
+                && candidate.start == crash.end
+                && candidate.end == arena.start,
+            "unexpected mount index candidate bounds",
+        )?;
+        Some([crash, candidate])
+    } else {
+        None
+    };
     let mut spans = vec![stack_guard, stack, scratch, media_state, tail];
     spans.extend(marker);
+    spans.extend(mount_index.into_iter().flatten());
     spans.extend([dma, arena, frame, ring, fat, usb, codec_guard]);
     Ok(spans)
 }
@@ -411,6 +459,15 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
     } else {
         Some(LEGACY_WAV_RING_BYTES)
     };
+    if MOUNT_INDEX_SYMBOLS.iter().any(|name| elf.has_symbol(name)) {
+        for name in MOUNT_INDEX_SYMBOLS
+            .into_iter()
+            .chain(CRASH_SYMBOLS)
+            .chain(PSP_SYMBOLS)
+        {
+            symbols.insert(name.to_string(), checked_value(&elf, name)?);
+        }
+    }
     let spans = runtime_layout(&symbols, sp, &rx, &high, legacy_wav_bytes)?;
     let [
         stack_guard,

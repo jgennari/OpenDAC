@@ -68,20 +68,29 @@ SECTIONS {
 
     /* The IRQ player uses PSP for Thread mode and the vector's MSP for
        exceptions. The existing CAL marker abuts this range from below. */
-    PROVIDE(__engine_psp_floor = LAYOUT_PROCESS_STACK_FLOOR);
-    PROVIDE(__engine_psp_top = LAYOUT_PROCESS_STACK_TOP);
-    ASSERT(!DEFINED(ENGINE_IRQ) || (__engine_psp_floor >= __scratch + LAYOUT_SCRATCH_BYTES
+    __engine_psp_floor = LAYOUT_PROCESS_STACK_FLOOR;
+    __engine_psp_top = LAYOUT_PROCESS_STACK_TOP;
+    ASSERT(__engine_psp_floor >= __scratch + LAYOUT_SCRATCH_BYTES
         && __engine_psp_top <= __flac_frame
         && __engine_psp_top - __engine_psp_floor == LAYOUT_PROCESS_STACK_BYTES
-        && (__engine_psp_top & 7) == 0), "bad IRQ player process stack")
+        && (__engine_psp_top & 7) == 0, "bad IRQ player process stack")
 
     /* Warm-start breadcrumb and an emergency stack. Nothing loads here. */
     __crash_base = LAYOUT_CRASH_BASE;
     __crash_stack_top = __crash_base + LAYOUT_PAGE;
-    ASSERT(__crash_base >= LAYOUT_PROCESS_STACK_TOP
+    ASSERT(__crash_base >= __engine_psp_top
         && __crash_base >= __scratch + LAYOUT_SCRATCH_BYTES
         && __crash_stack_top <= __flac_frame
         && (__crash_base & (LAYOUT_PAGE - 1)) == 0, "bad crash workspace")
+
+    /* Bounds only. The candidate has no linker section or runtime owner. */
+    __mount_index_start = 0x0300b000;
+    __mount_index_end = 0x03010000;
+    ASSERT(__mount_index_end - __mount_index_start == 20 * 1024
+        && __mount_index_start == __crash_stack_top
+        && __engine_psp_top <= __crash_base
+        && __mount_index_end == __flac_frame
+        && __mount_index_end <= __usb_work, "bad mount index candidate bounds")
 
     ASSERT(!DEFINED(PLAYER_PROBE_PAGE) || PLAYER_PROBE_PAGE == ADDR(.high_page), "native proof page mismatch")
 

@@ -15,6 +15,12 @@ fn symbols() -> BTreeMap<String, u64> {
         ("__player_cache_end", 0x0300_7FE0),
         ("__pcm_blocks", 0x0300_4000),
         ("__pcm_end", 0x0300_4800),
+        ("__engine_psp_floor", 0x0300_8000),
+        ("__engine_psp_top", 0x0300_a000),
+        ("__crash_base", 0x0300_a000),
+        ("__crash_stack_top", 0x0300_b000),
+        ("__mount_index_start", 0x0300_b000),
+        ("__mount_index_end", 0x0301_0000),
         ("__flac_frame", 0x0301_0000),
         ("__flac_ring", 0x0301_9400),
         ("__flac_fat", 0x0302_1400),
@@ -55,6 +61,90 @@ fn adjacent_regions_and_intentional_overlays() {
     assert_eq!(marker.size(), 32);
     assert!(span(&spans, "FLAC/MP3 workspace").contains(span(&spans, "USB DAC/File workspace")));
     assert!(span(&spans, "Scratch").contains(span(&spans, "Inactive diagnostic PCM pool")));
+}
+
+#[test]
+fn mount_index_candidate_abuts_crash_and_codec() {
+    let spans = check_layout(&symbols()).unwrap();
+    let candidate = span(&spans, "Mount index candidate (unallocated)");
+    let crash = span(&spans, "Crash workspace");
+    assert_eq!(
+        (candidate.start, candidate.end, candidate.size()),
+        (0x0300_b000, 0x0301_0000, 20 * KIB)
+    );
+    assert_eq!(candidate.start, crash.end);
+    assert_eq!(candidate.end, span(&spans, "Codec arena").start);
+    assert_eq!(candidate.end, span(&spans, "USB DAC/File workspace").start);
+}
+
+#[test]
+fn mount_index_rejects_shifted_and_overlapping_bounds() {
+    for (name, value, expected) in [
+        (
+            "__mount_index_start",
+            0x0300_a000,
+            "Crash workspace overlaps",
+        ),
+        (
+            "__mount_index_start",
+            0x0300_c000,
+            "unexpected mount index candidate bounds",
+        ),
+        (
+            "__mount_index_end",
+            0x0300_f000,
+            "unexpected mount index candidate bounds",
+        ),
+        ("__mount_index_end", 0x0301_1000, "overlaps Codec arena"),
+        (
+            "__mount_index_end",
+            0x0300_b000,
+            "invalid Mount index candidate",
+        ),
+        ("__crash_base", 0x0300_9fe0, "Core A Thread PSP overlaps"),
+        ("__crash_stack_top", 0x0300_b020, "Crash workspace overlaps"),
+        (
+            "__crash_stack_top",
+            0x0300_afe0,
+            "unexpected crash workspace bounds",
+        ),
+        (
+            "__engine_psp_top",
+            0x0300_9fe0,
+            "unexpected process stack bounds",
+        ),
+        ("__engine_psp_floor", 0x0300_7fe0, "Scratch overlaps"),
+        (
+            "__usb_work",
+            0x0300_ffe0,
+            "USB overlay outside codec workspace",
+        ),
+    ] {
+        let mut changed = symbols();
+        changed.insert(name.to_string(), value);
+        let error = check_layout(&changed).unwrap_err();
+        assert!(error.contains(expected), "{name}: {error}");
+    }
+}
+
+#[test]
+fn mount_index_requires_complete_symbol_bounds() {
+    for name in [
+        "__mount_index_start",
+        "__mount_index_end",
+        "__crash_base",
+        "__crash_stack_top",
+        "__engine_psp_floor",
+        "__engine_psp_top",
+    ] {
+        let mut changed = symbols();
+        changed.remove(name);
+        let error = check_layout(&changed).unwrap_err();
+        assert!(
+            error.contains(&format!("missing linker symbol {name}")),
+            "{error}"
+        );
+    }
 }
 
 #[test]
@@ -191,11 +281,20 @@ fn legacy_wav_ring_reservation_is_retained() {
     let mut legacy = symbols();
     legacy.remove("__player_cache_start");
     legacy.remove("__player_cache_end");
+    legacy.remove("__mount_index_start");
+    legacy.remove("__mount_index_end");
+    legacy.remove("__crash_base");
+    legacy.remove("__crash_stack_top");
     let rx = Span::new("RX image", 0x0305_0000, 0x0308_0000).unwrap();
     let high = Span::new("High page", 0x0307_f000, 0x0308_0000).unwrap();
     let spans = runtime_layout(&legacy, 0x0300_4000, &rx, &high, Some(4096)).unwrap();
     let wav = span(&spans, "WAV PCM ring");
     assert_eq!((wav.start, wav.end), (0x0300_7000, 0x0300_8000));
+    assert!(
+        spans
+            .iter()
+            .all(|span| !span.name.starts_with("Mount index"))
+    );
 }
 
 #[test]
@@ -243,6 +342,30 @@ fn optional_linked_elf_qualifies() {
         assert!(report.contains("5,224 stereo PCM24 frames at 6 B/frame"));
         assert!(report.contains("Native compressed input to FAT link cache gap 4 B"));
         assert!(report.contains("Hardware pending"));
+
+        let elf = opendac_xtask::elf::Elf::parse(&raw).unwrap();
+        let start = elf.symbols_named("__mount_index_start");
+        let end = elf.symbols_named("__mount_index_end");
+        let candidate = "Mount index candidate (unallocated): [0x0300b000, 0x03010000) (20,480 B)";
+        if let ([start], [end]) = (start.as_slice(), end.as_slice()) {
+            assert!(report.contains(candidate));
+            assert!(report.contains("Crash workspace: [0x0300a000, 0x0300b000) (4,096 B)"));
+
+            // Clear st_name to exercise a partially advertised range and a historical ELF.
+            let mut historical = raw.clone();
+            historical[start.entry_offset..start.entry_offset + 4].fill(0);
+            let error = qualify(&historical, &profile).unwrap_err();
+            assert!(
+                error.contains("expected one defined __mount_index_start"),
+                "{error}"
+            );
+            historical[end.entry_offset..end.entry_offset + 4].fill(0);
+            let report = qualify(&historical, &profile).unwrap().join("\n");
+            assert!(!report.contains(candidate));
+        } else {
+            assert!(start.is_empty() && end.is_empty());
+            assert!(!report.contains(candidate));
+        }
     }
 }
 
