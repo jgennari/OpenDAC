@@ -10,16 +10,16 @@
 2. **Verify** — Include evidence in `docs/` with the feature commit. Once the feature lands on `main`, mark verified results `- [x]` here and link to the evidence. Track simulator, digital hardware and measured analog checks separately. Leave unverified checks open.
 3. **Release** — Move open items to their next target or Unscheduled. Archive finished milestones [newest first](docs/history/roadmap.md). Update the [baseline](#verified-baseline) and [changelog](CHANGELOG.md).
 
-## v0.5.7 — Battery and charging on the Echo Nano
+## v0.5.8 — Battery and charging on the Echo Nano
 
-[Factory gauge trace](docs/development/057-battery.md#factory-gauge) · [Design references](docs/development/057-battery.md#pixel-verification) · [Completed memory work](docs/history/roadmap.md#v057--memory-management)
+[Factory gauge trace](docs/development/058-battery.md#factory-gauge) · [Design references](docs/development/058-battery.md#pixel-verification) · [Completed memory work](docs/history/roadmap.md#v057--memory-management)
 
 - [x] Verify all eight 128 × 32 reference frames against the designer’s sheet. All 524,288 source pixels in the display areas matched.
-- [ ] Test the [gauge model](docs/development/057-battery.md#factory-gauge) across thresholds, noisy readings, stale samples and USB transitions.
+- [ ] Test the [gauge model](docs/development/058-battery.md#factory-gauge) across thresholds, noisy readings, stale samples and USB transitions.
 - [ ] Share the ADC with the rocker and verify uninterrupted playback and responsive controls during sampling in linked replay.
-- [ ] Match [all eight designs](docs/development/057-battery.md#pixel-verification) in host UI tests with zero differing pixels per frame.
+- [ ] Match [all eight designs](docs/development/058-battery.md#pixel-verification) in host UI tests with zero differing pixels per frame.
 - [ ] Test uncalibrated and unknown states. Hide percentages until calibrated and show USB power alone when charging is unconfirmed.
-- [ ] On HW 1.0.0, compare [digital readings and OLED transitions](docs/development/057-battery.md#hardware-checks) during browsing, playback and USB attach/detach.
+- [ ] On HW 1.0.0, compare [digital readings and OLED transitions](docs/development/058-battery.md#hardware-checks) during browsing, playback and USB attach/detach.
 - [ ] Confirm charging and full indications against independent current measurements before enabling them on hardware.
 - [ ] Validate the percentage estimate against measured discharge before enabling it on hardware.
 

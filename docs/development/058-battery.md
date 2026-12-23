@@ -1,6 +1,6 @@
 # Echo Nano battery and charging display
 
-[Roadmap](../../ROADMAP.md#v057--battery-and-charging-on-the-echo-nano) · [Stock power trace](../firmware/power.md#battery-usb-and-power-hold) · [Historical low-battery replay](../firmware/power.md#battery-replay-result)
+[Roadmap](../../ROADMAP.md#v058--battery-and-charging-on-the-echo-nano) · [Stock power trace](../firmware/power.md#battery-usb-and-power-hold) · [Historical low-battery replay](../firmware/power.md#battery-replay-result)
 
 ## Factory gauge
 
