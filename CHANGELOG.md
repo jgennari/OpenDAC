@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Music remembers volume and mute between tracks and through sleep or standby. Restarting the player restores 15% volume.
 - Hold the wheel for five seconds from any screen to enter standby. Keep holding through Back, then release and click to wake. Eject the SD volume before leaving USB File mode.
 
 ## v0.5.1

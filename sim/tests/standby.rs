@@ -269,3 +269,108 @@ fn wheel_standby_from_nested_settings() {
 
     hold_through_back_and_standby(&mut nano, &settings);
 }
+
+fn music_attenuation(nano: &mut Nano) -> u8 {
+    assert!(
+        nano.playback_probe().tx && nano.codec_unmuted(),
+        "Music did not reach unmuted playback"
+    );
+    nano.codec_events()
+        .iter()
+        .rfind(|event| event.register == 0x090002)
+        .expect("missing playback attenuation write")
+        .value
+}
+
+fn start_music(nano: &mut Nano) -> u8 {
+    nano.clear_codec_events();
+    nano.input(Event::Select);
+    // Allow the codec's gradual startup gain ramp to settle.
+    advance(nano, 1_250);
+    music_attenuation(nano)
+}
+
+fn music_with_raised_volume() -> (Nano, u8) {
+    let mut nano = player();
+    nano.mount(vec![
+        ("ALBUM/FIRST.WAV".into(), wav()),
+        ("ALBUM/SECOND.WAV".into(), wav()),
+    ])
+    .unwrap();
+    advance(&mut nano, 350);
+    nano.device_enumerate().unwrap();
+    navigate(&mut nano, &[Event::Select; 3]);
+
+    let initial = start_music(&mut nano);
+    nano.input(Event::Rotate(12));
+    advance(&mut nano, 1_250);
+    let raised = music_attenuation(&mut nano);
+    assert!(raised < initial, "wheel did not raise Music volume");
+    // The public IRQ gain curve maps 15% to 124 half-dB steps.
+    assert!(raised < 124, "Music volume did not exceed 15%");
+    (nano, raised)
+}
+
+#[test]
+#[ignore = "requires a linked Virtual Nano ELF and a release build"]
+fn linked_music_volume_survives_stop_and_another_song() {
+    let (mut nano, raised) = music_with_raised_volume();
+
+    nano.input(Event::Stop);
+    advance(&mut nano, 1_000);
+    assert!(!nano.playback_probe().tx && !nano.codec_unmuted());
+    let first = *nano.frame();
+    navigate(&mut nano, &[Event::Rotate(1)]);
+    assert_ne!(*nano.frame(), first, "second track was not highlighted");
+
+    assert_eq!(
+        start_music(&mut nano),
+        raised,
+        "another song did not use the selected Music volume"
+    );
+}
+
+#[test]
+#[ignore = "requires a linked Virtual Nano ELF and a release build"]
+fn linked_music_volume_survives_wheel_standby() {
+    let (mut nano, raised) = music_with_raised_volume();
+
+    let pressed_at = nano.cycles();
+    nano.input(Event::WheelPress);
+    advance(&mut nano, 4_800);
+    assert_eq!(
+        power_command(&mut nano, Command::Status),
+        Stage::Running as u8
+    );
+    assert!(nano.playback_probe().tx, "playback stopped before standby");
+    advance_hold_to(&mut nano, pressed_at, 5_250);
+    for _ in 0..20 {
+        if power_command(&mut nano, Command::Status) == Stage::Quiesced as u8 {
+            break;
+        }
+        advance(&mut nano, 100);
+    }
+    assert_eq!(
+        power_command(&mut nano, Command::Status),
+        Stage::Quiesced as u8
+    );
+    assert_eq!(nano.frame(), &[0; 512]);
+    assert!(!nano.playback_probe().tx && !nano.codec_unmuted());
+    nano.input(Event::WheelRelease);
+    advance(&mut nano, 150);
+    click(&mut nano);
+    assert_eq!(
+        power_command(&mut nano, Command::Status),
+        Stage::Running as u8
+    );
+    advance(&mut nano, 500);
+    assert!(!nano.playback_probe().tx, "wake resumed playback");
+    // The remounted Files view opens at its root. Reenter the album.
+    navigate(&mut nano, &[Event::Select]);
+
+    assert_eq!(
+        start_music(&mut nano),
+        raised,
+        "new playback after wake did not use the selected Music volume"
+    );
+}

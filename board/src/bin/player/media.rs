@@ -234,11 +234,8 @@ impl Slot {
                 Service::Remount => self.schedule_mount(ui, now),
                 Service::Flush => {
                     if matches!(m.player.request, Some(MusicCommand::Start(_))) {
-                        if self.native_output_mode.headphones()
-                            && !matches!(transport, Some(Transport::Playing | Transport::Paused))
-                        {
-                            ui.quiet_music_start();
-                        }
+                        // Keep the selected level through Stop and standby. The
+                        // codec still ramps up from mute on every new stream.
                         if ui.music_start_from_browser() {
                             m.queue.capture(&mut m.player);
                         }
