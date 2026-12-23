@@ -20,6 +20,12 @@
 - [ ] Check fast wheel turns during codec startup. The simulator covered a single detent after a track switch.
 - [ ] Assess volume feel, list refresh and meter visibility. Measure playback continuity and power draw with meters active.
 
+## v0.5.6 — USB DAC error states
+
+- [ ] Match the [four USB DAC error designs](docs/development/056-usb-dac-errors.md) pixel for pixel on the 128 × 32 one-bit display. Cover known cause with code, cause only, code only and generic failure.
+- [ ] Show and enable CLICK RETRY only when the device can retry. Keep HOLD TO EXIT available in all four states. Treat E03 and E12 as examples.
+- [ ] Require zero differing pixels against all four reference frames. Test retry, exit and recovery to playback in the simulator and check the physical OLED separately.
+
 ## v0.5.7 — Memory management
 
 Recover room for new features in the 192 KiB player and identify which RAM regions we can safely reuse. The [v0.5.5 memory map](docs/firmware/memory-map.md) recorded 5,772 bytes free before the startup page.
