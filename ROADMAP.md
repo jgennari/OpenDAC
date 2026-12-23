@@ -33,7 +33,8 @@
 - [x] [Measure mount-cache RAM candidates](docs/development/mount-cache-memory.md). Keep the 192 KiB image.
 - [x] [Cache three recent pages](docs/development/052-cache.md) in post-boot scratch. Check repeat reads, eviction and remounts in fixtures.
 - [x] [Probe 20 KiB in simulation and compare warm Back strategies](docs/development/cache-20k.md). Keep the range unallocated on hardware.
-- [ ] Measure miss reasons on the Nano, protect parent pages and separate group caching from track hints. Qualify RAM before adding a cooperative mount index.
+- [x] [Protect the immediate Files parent and separate grouped listings from track hint checks](docs/development/052-cache.md). Verified with host read counters.
+- [ ] Measure remaining miss reasons on the Nano and qualify RAM before adding a cooperative mount index.
 - [ ] Check physical card swaps, cold boot and USB ownership changes with the cache populated.
 
 - [ ] Extend grouping to standalone Albums and across windows of distinct groups.
