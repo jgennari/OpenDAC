@@ -34,3 +34,9 @@ The [USB handoff test](../../sim/src/nano/session_tests.rs) seeds the entire int
 NANO_RX="$(./scripts/player.sh path --mount-index)" \
   cargo test --offline --locked --release -p opendac-sim --lib -- --ignored linked_mount_index linked_music_usb_file linked_crash
 ```
+
+## Browser playback follow-up
+
+The [web compiler recipe](../../scripts/web.sh) enables whole-program link-time optimization with one code generation unit only for the WebAssembly build. The output dropped from 1,659,803 to 1,551,647 bytes on the test Mac. Firmware flags, playback timing, queue sizes and verification thresholds are unchanged.
+
+Chromium 153 on the M1 Max completed the same WAV and 96 kHz FLAC smoke tests with zero output underruns and no queue gaps for both imported ELFs. Minimum FLAC reserve was 118.9 ms for the indexed trial and 140.5 ms for the standard player. The runs establish that both passed on this host. Host load varied between runs, so they cannot isolate a single cause of the earlier underruns.
