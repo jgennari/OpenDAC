@@ -58,6 +58,12 @@ The local pause, Back and restart replay used 112 of 4,096 bytes on the interrup
 
 The GitHub build gained 336 bytes over published v0.5.6. Constants shrank by 468 bytes and instructions grew by 132. The [local sprint comparison](../development/057-memory.md#image-savings) gained 480 bytes against `c0756ae`. Expanding the fixed image would require reviewing the [loader margin](firmware-size.md) and Core B copy.
 
+### Could the image grow?
+
+**224 KiB is an unverified experiment.** An image of that size would end just before `0x03088000`, leaving the top 32 KiB block of SYSRAM1 untouched. The [recorded Loader replay](firmware-size.md) read a word at `0x030880d0`, only 208 bytes above that boundary. Its stack descended at least 1,616 bytes from `0x03090000`. A full 256 KiB load would overlap both. The replay stubs some operations, so these observations cannot establish the safe limit.
+
+Core B also constrains growth. With the current [linker](../../board/player.ld), a 224 KiB image would copy 220 KiB into a 192 KiB window. Even a 196 KiB image would reach the end of that window and fail the strict boundary check. A larger player needs a smaller or relocated mirror and fresh Loader, startup and recovery checks.
+
 ### Approximate feature costs
 
 The [size report](../verification/metrics.md) assigns linked bytes by symbol. Inlining, shared functions and anonymous data affect attribution. Both builds have identical constant totals per group. Removing a feature may save a different amount.
