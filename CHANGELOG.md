@@ -2,7 +2,21 @@
 
 ## Unreleased
 
+## v0.5.7
+
+### Player
+
 - Clicking an artist or album restores the list heading while the SD card loads the next screen. The BACK bars disappear on release.
+- The MP3 decoder now calculates short-block windows from existing band boundaries. Together with smaller compiled code, this freed 548 bytes in a local comparison with the start of this release cycle. The player download remains 192 KiB.
+
+### Developer tools
+
+- Local distribution builds and CI compare code, constants and estimated feature sizes with v0.5.6. The local report is in `target/dist/firmware/player-size.json`.
+- Linked simulator tests now cover playback and USB buffer handoffs, worker startup failures and RAM preservation during recovery.
+
+### Upgrading
+
+Open OpenDAC.io or load the extracted v0.5.7 player `.bin` in the desktop emulator. No library conversion is needed. The public player is for emulator use only. Physical RAM ownership and analog output remain unverified.
 
 ## v0.5.6
 

@@ -10,17 +10,6 @@
 2. **Verify** — Include evidence in `docs/` with the feature commit. Once the feature lands on `main`, mark verified results `- [x]` here and link to the evidence. Track simulator, digital hardware and measured analog checks separately. Leave unverified checks open.
 3. **Release** — Move open items to their next target or Unscheduled. Archive finished milestones [newest first](docs/history/roadmap.md). Update the [baseline](#verified-baseline) and [changelog](CHANGELOG.md).
 
-## v0.5.7 — Memory management
-
-Recover room for new features in the 192 KiB player and identify which RAM regions we can safely reuse. The [v0.5.5 memory map](docs/firmware/memory-map.md) recorded 5,772 bytes free before the startup page.
-
-- [ ] Extend the [build metrics](docs/verification/metrics.md) with code, constants and approximate per-feature sizes. Compare each build with the previous release and flag the largest changes.
-- [ ] Reduce the largest code and table costs. Report bytes saved against the sprint baseline.
-- [ ] Verify playback, browsing and USB in the linked simulator after the size reductions.
-- [ ] Map scratch, cache, decoder and USB buffer lifetimes across boot, playback, mode changes and recovery. Test that each owner releases shared space before the next uses it.
-- [ ] Assess whether Core B can copy less than 188 KiB. Measure RAM savings separately from image savings and check worker startup, decoding and fault handling.
-- [ ] Investigate the 185 KiB SYSRAM0 gap and the [reserved 20 KiB](docs/development/cache-20k-handoff.md) separately. Keep both out of the usable budget until HW 1.0.0 checks establish ownership across cold boot, Loader return and recovery.
-
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
 
 ### Next hardware check
@@ -87,6 +76,8 @@ Complete the v0.9.0 release-candidate gates above before promoting the hardware 
 
 ### Cache performance and RAM ownership
 
+- [ ] Establish physical ownership of the [20 KiB reservation and 185 KiB SYSRAM0 gap](docs/development/057-memory.md) separately across cold boot, Loader return and recovery. Keep both out of the budget.
+
 - [ ] Measure cache misses and SD reads on HW 1.0.0 for Files, Artists and Albums. Include Back after paging through a child folder.
 - [ ] Compare first and repeat visits while idle and during FLAC playback. Record time to the first usable row, missed inputs, stale results and audio underruns.
 - [ ] Verify a true battery cold start and fault recovery on hardware. [Standby, Loader resets and simulated crashes](docs/development/053-qualification.md) cover different conditions.
@@ -109,6 +100,7 @@ Keep production builds independent of [stock fixtures](docs/history/stock-option
 
 | Area | Evidence and scope |
 | --- | --- |
+| Memory v0.5.7 | [Local build](docs/development/057-memory.md) recovered 548 bytes before the startup page. [Linked handoffs](docs/development/057-lifetimes.md) passed. The 188 KiB mirror remains in place. |
 | Library heading | [Host tests](docs/development/music.md#waiting-for-storage) verify both preview paths restore the heading on click during a pending read. Physical OLED check pending. |
 | Unified player v0.5.0 | [Desktop and staged web playback](docs/simulator/virtual-nano-dual-core.md#local-timing-checks) use the same 192 KiB IRQ player image as the Nano. The emulator models WFI sleep, loop/delay fusion, and bit-banged GPIO0 OLED I²C with zero audio underruns. |
 | Library | [Read-only FAT32 paging and early play](docs/firmware/board-library.md#browser-and-playback-limits), [single-row navigation](docs/history/top-button-navigation.md), [bounded WAV tags](src/metadata/tests.rs) and [artist, album and track ordering](board/src/library/player/compact.rs) work within [catalog limits](docs/history/large-card.md). |

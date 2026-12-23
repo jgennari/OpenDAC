@@ -63,3 +63,13 @@ selection with the old arithmetic and check decoded PCM and FIFO words.
 The [player recipe](../../xtask/src/player.rs) lowers LLVM's tail merge
 minimum to two instructions. An experiment rerunning machine outlining
 failed linked boot and was discarded.
+
+## Integrated linked simulator results
+
+The optimized link passed all five session and crash tests, including
+preservation of both intervals at every checkpoint and blocked reuse
+after failed DMA retirement. Six [dual-core tests](../../sim/tests/dual_core.rs)
+passed for startup failures, malformed FLAC, 48/88.2/96 kHz FLAC,
+44.1 kHz MP3 and pause, browser return and restart. The [USB DAC
+replay](../../sim/tests/nano.rs) passed digital PCM and screen checks.
+These tests provide no new physical Nano or analog measurements.
