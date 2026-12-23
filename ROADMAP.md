@@ -83,8 +83,6 @@ Complete the v0.9.0 release-candidate gates above before promoting the hardware 
 
 ## Unscheduled
 
-- [ ] Repeat the [96 kHz starvation check](docs/verification/rollover.md#high-rate-playback-with-low-pcm-reserve) on the affected Nano through EOF. Require no DMA underruns or cleanup errors.
-
 - [ ] Check all four [USB DAC errors](docs/development/056-usb-dac-errors.md) on the physical Nano OLED.
 
 ### Cache performance and RAM ownership
@@ -115,5 +113,5 @@ Keep production builds independent of [stock fixtures](docs/history/stock-option
 | Library | [Read-only FAT32 paging and early play](docs/firmware/board-library.md#browser-and-playback-limits), [single-row navigation](docs/history/top-button-navigation.md), [bounded WAV tags](src/metadata/tests.rs) and [artist, album and track ordering](board/src/library/player/compact.rs) work within [catalog limits](docs/history/large-card.md). |
 | Playback | [Core B decodes FLAC and MP3, Core A feeds WAV](docs/history/engine-verification.md). Linked tests cover [PCM and EOF](sim/tests/dual_core.rs), [album advance, Stop and card recovery](sim/tests/nano_endurance.rs). |
 | USB DAC v0.5.6 | [Four error frames](docs/development/056-usb-dac-errors.md) and [timeout recovery](docs/firmware/usb-modes.md#dac-error-recovery) passed in simulation. [Simulator frames](docs/development/055-ui.md) and [linked USB replay](docs/development/055-audio.md) cover controls, meters and digital output. Physical host compatibility and analog output remain open. |
-| Nano hardware | Earlier builds passed [sustained SD playback](docs/firmware/player-stop.md#sustained-sd-playback-result) and [repeated digital 88.2/96 kHz EOF and restart](docs/firmware/audio-engine.md#same-boot-hardware-results). [v0.2.7 fixed unmute](docs/firmware/hardware-player-build.md#v027-unmute-timing) and passed short 96 kHz starts and Stops. The [unloaded v0.4.0 playback check](docs/verification/v040-nano.md) passed on HW 1.0.0. |
+| Nano hardware | The [v0.5.6 unloaded retest](docs/verification/v056-nano.md) reached 96 kHz EOF on the affected Nano without underruns or cleanup errors. Earlier builds passed [sustained SD playback](docs/firmware/player-stop.md#sustained-sd-playback-result) and [repeated digital 88.2/96 kHz EOF and restart](docs/firmware/audio-engine.md#same-boot-hardware-results). [v0.2.7 fixed unmute](docs/firmware/hardware-player-build.md#v027-unmute-timing) and passed short 96 kHz starts and Stops. The [unloaded v0.4.0 playback check](docs/verification/v040-nano.md) passed on HW 1.0.0. |
 | Signal tools | [Muted waveform, edit and pause tests](docs/firmware/stream.md) passed on hardware. The [unloaded two-channel gain sweep](docs/verification/measure-tone.md#unloaded-full-scale-pcm-results) used a private bench image. |
