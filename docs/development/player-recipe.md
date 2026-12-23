@@ -12,7 +12,7 @@ for MP3.
 ./scripts/player.sh path
 ```
 
-`build` links the unified 192 KiB Cortex-M3 IRQ player under `target/player/thumbv7m-none-eabi/release/player`. The Thumb recipe uses size optimization (`z`) for both Rust packages. The board library switch from level 2 freed 1,536 bytes before the proof page on the v0.5.2 baseline with rustc 1.96.0. The v0.5.4 recipe uses one Rust code generation unit with LTO. Clang keeps polyphase synthesis at O3 with loop unrolling disabled. The 4 KiB minimum reserve remains in force. The exact same binary is used by the emulator (desktop and OpenDAC.io WebAssembly) and on Echo Nano HW 1.0.0.
+`build` links the unified 192 KiB Cortex-M3 IRQ player under `target/player/thumbv7m-none-eabi/release/player`. The Thumb recipe uses size optimization (`z`) for both Rust packages. The board library switch from level 2 freed 1,536 bytes before the proof page on the v0.5.2 baseline with rustc 1.96.0. The recipe uses one Rust code generation unit with LTO. Since v0.5.5 Clang disables loop unrolling across the Thumb MP3 decoder to leave space for the USB DAC screen. Polyphase synthesis retains O3. The 4 KiB minimum reserve remains in force. The exact same binary is used by the emulator (desktop and OpenDAC.io WebAssembly) and on Echo Nano HW 1.0.0.
 
 `check` audits linked memory headroom and panic paths, checks the ELF against the verifier, retains the RX image in `target/firmware/`, runs board host tests, and executes linked simulator replays. It requires `flac` for the sustained replay and refreshes the desktop simulator after success unless `OPENDAC_REFRESH_SIM=0`.
 

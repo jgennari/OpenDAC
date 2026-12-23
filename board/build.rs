@@ -126,6 +126,10 @@ fn build_mp3(thumb: bool, hardware: bool) {
 
     // Keep the tables and frame setup compact. The hot kernel optimization
     // split preserves real-time headroom without moving the RX proof page.
+    if thumb {
+        // Keep all Thumb kernels within the shared player RX budget.
+        decoder.flag_if_supported("-fno-unroll-loops");
+    }
     let mut kernels = decoder.clone();
     if thumb {
         kernels.flag_if_supported("-Oz");
@@ -137,7 +141,6 @@ fn build_mp3(thumb: bool, hardware: bool) {
     let mut synthesis = (thumb && hardware).then(|| {
         let mut build = decoder.clone();
         build.flag_if_supported("-O3");
-        build.flag_if_supported("-fno-unroll-loops");
         build.opt_level(3);
         build
     });
