@@ -38,6 +38,7 @@
 
 ### v0.5.3 — Local RAM qualification in progress
 
+- [x] Count one [five-second wheel hold](docs/development/052-standby.md) across all screens, including USB DAC and File.
 - [x] Recover 3,084 bytes with the [Thumb recipe](docs/development/player-recipe.md) and [OLED tables](docs/development/053-display-size.md).
 - [x] Enforce [linker bounds](docs/development/053-layout.md) and [check the read-only probe on HW 1.0.0](docs/development/053-qualification.md).
 - [x] Verify [96 kHz FLAC in Chromium](docs/development/053-index.md#browser-playback-follow-up) with standard and indexed player ELFs.

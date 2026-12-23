@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Hold the wheel for five seconds from any screen to enter standby. Keep holding through Back, then release and click to wake. Eject the SD volume before leaving USB File mode.
+
 ## v0.5.1
 
 ### Keep your place while browsing

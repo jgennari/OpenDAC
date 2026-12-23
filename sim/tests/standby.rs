@@ -1,7 +1,10 @@
 //! Physical wheel gestures against the linked Nano firmware.
 use opendac::{
-    device_protocol::power::{self, Command, Stage},
-    ui::Event,
+    device_protocol::{
+        framebuffer,
+        power::{self, Command, Stage},
+    },
+    ui::{Event, Framebuffer, Ui, UsbMode},
 };
 use opendac_sim::nano::Nano;
 
@@ -148,4 +151,121 @@ fn usb_shutdown_during_wheel_standby_cannot_be_woken() {
         Stage::Quiesced as u8
     );
     assert_eq!(nano.frame(), &[0; 512]);
+}
+
+fn navigate(nano: &mut Nano, events: &[Event]) {
+    for &event in events {
+        nano.input(event);
+        advance(nano, 250);
+    }
+}
+
+fn advance_hold_to(nano: &mut Nano, pressed_at: u64, millis: u32) {
+    // USB enumeration and status exchanges also advance the simulated clock.
+    let elapsed_ms = (nano.cycles() - pressed_at) / 48_000;
+    advance(nano, millis - u32::try_from(elapsed_ms).unwrap());
+}
+
+fn hold_through_back_and_standby(nano: &mut Nano, back_frame: &[u8; 512]) {
+    let pressed_at = nano.cycles();
+    nano.input(Event::WheelPress);
+    advance(nano, 1_200);
+    assert!(
+        nano.frame() == back_frame,
+        "shorter hold did not navigate Back"
+    );
+    nano.device_enumerate()
+        .expect("Back did not restore Control");
+    assert_eq!(power_command(nano, Command::Status), Stage::Running as u8);
+
+    advance_hold_to(nano, pressed_at, 4_950);
+    assert_ne!(
+        nano.frame(),
+        &[0; 512],
+        "entered standby before five seconds"
+    );
+    assert_eq!(power_command(nano, Command::Status), Stage::Running as u8);
+
+    advance_hold_to(nano, pressed_at, 5_250);
+    assert!(
+        nano.frame() == &[0; 512],
+        "still awake at 5.25 s from the original wheel press"
+    );
+    assert_eq!(power_command(nano, Command::Status), Stage::Quiesced as u8);
+
+    advance(nano, 650);
+    assert_eq!(nano.frame(), &[0; 512], "held wheel woke the panel");
+    nano.input(Event::WheelRelease);
+    advance(nano, 150);
+    assert_eq!(nano.frame(), &[0; 512], "old release woke the panel");
+    click(nano);
+    assert!(
+        nano.frame() == back_frame,
+        "fresh click did not restore the Back page"
+    );
+    assert_eq!(power_command(nano, Command::Status), Stage::Running as u8);
+}
+
+fn usb_hold(mode: UsbMode, detents: i32) {
+    let mut nano = player();
+    if mode == UsbMode::File {
+        nano.mount(vec![("ALBUM/TRACK.WAV".into(), wav())]).unwrap();
+    }
+    advance(&mut nano, 350);
+    let browse = [Event::Rotate(-2), Event::Select, Event::Rotate(detents)];
+    navigate(&mut nano, &browse);
+    let selector = *nano.frame();
+    nano.input(Event::Select);
+    advance(&mut nano, 1_000);
+
+    let mut ui = Ui::nano();
+    ui.enable_usb();
+    for event in browse.into_iter().chain([Event::Select]) {
+        ui.nano_input(event);
+    }
+    assert_eq!(ui.usb_mode(), mode);
+    let mut waiting = Framebuffer::default();
+    ui.render(&mut waiting);
+    assert!(
+        framebuffer(nano.frame()) == waiting,
+        "firmware did not reach the {mode:?} waiting screen"
+    );
+    hold_through_back_and_standby(&mut nano, &selector);
+}
+
+#[test]
+#[ignore = "requires a linked Virtual Nano ELF and a release build"]
+fn wheel_standby_from_usb_dac_waiting() {
+    usb_hold(UsbMode::Dac, 1);
+}
+
+#[test]
+#[ignore = "requires a linked Virtual Nano ELF and a release build"]
+fn wheel_standby_from_usb_file_waiting() {
+    usb_hold(UsbMode::File, 2);
+}
+
+#[test]
+#[ignore = "requires a linked Virtual Nano ELF and a release build"]
+fn wheel_standby_from_nested_settings() {
+    let mut nano = player();
+    advance(&mut nano, 350);
+    let browse = [Event::Rotate(-1), Event::Select];
+    navigate(&mut nano, &browse);
+    let settings = *nano.frame();
+    navigate(&mut nano, &[Event::Select]);
+
+    let mut ui = Ui::nano();
+    ui.enable_usb();
+    for event in browse.into_iter().chain([Event::Select]) {
+        ui.nano_input(event);
+    }
+    let mut editor = Framebuffer::default();
+    ui.render(&mut editor);
+    assert!(
+        framebuffer(nano.frame()) == editor,
+        "setting editor did not open"
+    );
+
+    hold_through_back_and_standby(&mut nano, &settings);
 }

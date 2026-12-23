@@ -55,11 +55,7 @@ impl DeviceMenu {
             && self.loader_at_us.is_none()
             && self.usb.is_control()
             && self.menu.tools.ui.usb_mode() == UsbMode::Control
-            && self
-                .menu
-                .wheel_pressed_at
-                .is_some_and(|start| self.menu.now_us - start >= 5_000_000)
-            && Menu::pins() & WHEEL_PIN != 0
+            && self.menu.standby_due
         {
             self.shutdown.wheel_standby = true;
             self.shutdown.policy.request_shutdown();
@@ -146,6 +142,7 @@ impl DeviceMenu {
             self.menu.controls = Controls::two_edges_per_detent();
             self.menu.play = StartupKey::default();
             self.menu.wheel_pressed_at = None;
+            self.menu.standby_due = false;
             self.menu.dirty = true;
             self.revision = self.revision.wrapping_add(1);
             self.shutdown = Shutdown::default();

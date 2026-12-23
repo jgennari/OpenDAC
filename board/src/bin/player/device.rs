@@ -153,6 +153,7 @@ struct Menu {
     next_tx_input_us: u64,
     power: StartupKey,
     wheel_pressed_at: Option<u64>,
+    standby_due: bool,
     play: StartupKey,
 
     ladder: Ladder,
@@ -228,9 +229,15 @@ impl Menu {
         }
         .with_gpio2(pins);
 
-        let standby_enabled = !tx && self.tools.ui.usb_mode() == UsbMode::Control;
-        if standby_enabled && inputs.wheel {
-            self.wheel_pressed_at.get_or_insert(self.now_us);
+        // Time the physical press across Back, screen wake and USB teardown.
+        // Latch the request so release during disconnect cannot cancel it.
+        if inputs.wheel {
+            let start = *self.wheel_pressed_at.get_or_insert(self.now_us);
+            if self.now_us - start >= 5_000_000 {
+                self.standby_due = true;
+                // Let the current USB owner unwind before requesting power changes.
+                self.tools.ui.set_usb_mode(UsbMode::Control);
+            }
         } else {
             self.wheel_pressed_at = None;
         }
