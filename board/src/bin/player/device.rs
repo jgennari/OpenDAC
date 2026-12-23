@@ -404,6 +404,8 @@ impl Registers for Menu {
 struct DeviceMenu {
     shutdown: shutdown::Shutdown,
     proof: size::Proof,
+    #[cfg(feature = "ram-observe")]
+    boot_ram: ram_observe::Sample,
 
     menu: Menu,
     usb: usb::Usb,
@@ -418,6 +420,10 @@ struct DeviceMenu {
 
     dac_id: Option<[u8; 3]>,
 }
+
+#[cfg(feature = "ram-observe")]
+#[path = "device/ram_observe.rs"]
+mod ram_observe;
 
 #[path = "device/playback.rs"]
 mod playback;
@@ -465,7 +471,7 @@ fn start() -> Menu {
 }
 
 #[inline(never)]
-fn initialize() -> DeviceMenu {
+fn initialize(#[cfg(feature = "ram-observe")] boot_ram: ram_observe::Sample) -> DeviceMenu {
     let (ready, dac_id) = dac_control::probe_ready();
 
     let proof = size::run();
@@ -474,6 +480,8 @@ fn initialize() -> DeviceMenu {
     let dev = DeviceMenu {
         shutdown: Default::default(),
         proof,
+        #[cfg(feature = "ram-observe")]
+        boot_ram,
 
         menu: start(),
         usb: usb::Usb::new(),
@@ -533,7 +541,14 @@ impl DeviceMenu {
 }
 
 extern "C" fn run() -> bool {
-    let mut dev = initialize();
+    // Reset has installed the stacks and exception vectors. Capture the
+    // handoff before DAC probing, the RX proof, and peripheral setup.
+    #[cfg(feature = "ram-observe")]
+    let boot_ram = ram_observe::sample();
+    let mut dev = initialize(
+        #[cfg(feature = "ram-observe")]
+        boot_ram,
+    );
 
     dev.menu.render(&mut dev.frame);
     update_panel(&mut dev, true);

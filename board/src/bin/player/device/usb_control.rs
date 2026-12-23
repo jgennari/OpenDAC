@@ -42,6 +42,25 @@ impl DeviceMenu {
                 }
                 return reply;
             }
+            #[cfg(feature = "ram-observe")]
+            if let Some(reply) = self.boot_ram.reply(request, || {
+                use crate::session::SessionMode;
+
+                let tools = &self.menu.tools;
+                let session = &tools.slot.session;
+                !self.shutdown.requested()
+                    && self.loader_at_us.is_none()
+                    && tools.ui.usb_mode() == UsbMode::Control
+                    && !native_active
+                    && !tools.active
+                    && tools.pending.is_none()
+                    && !tools.slot.running
+                    && tools.ui.transport().is_none()
+                    && (session.owns(SessionMode::Control) || session.owns(SessionMode::Music))
+                    && tools.slot.audio_released()
+            }) {
+                return reply;
+            }
             if self.shutdown.requested() {
                 // Preserve read-only status and frame pages. No UI events, reset,
                 // gain/route changes or other operations are committed here.
