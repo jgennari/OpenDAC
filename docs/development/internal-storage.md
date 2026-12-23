@@ -14,10 +14,14 @@ M0+11250 is the record's read operation. It accepts selector 0–3, a logical st
 
 The generic controller read at +115da–1161a checks controller state and capacity, chooses sector versus byte addressing from state flags, then calls its installed read pointer. The logical read path does not visibly validate 32-bit addition overflow before `start + count` or before adding region sizes. A new reader should use checked 64-bit arithmetic, require a positive count and a known capacity, and reject any range whose end exceeds both the selected region and physical device. Never infer safety from the stock comparison alone. No filesystem format or actual partition contents were verified here.
 
-## Safe next steps
+## Bench mapping
 
-1. Keep the [removable-card implementation](../firmware/sd.md) isolated from controller 1. Its power, reset, clock, pin and IRQ ownership assumptions are specific to controller 0.
-2. For an offline parser, use synthetic 512-byte sectors first. Require the two header markers, bound every field and region with checked arithmetic, and model the `0x2000` physical offset explicitly. Do not interpret the halfwords as partition metadata until their consumers are traced.
-3. Before any device access, establish controller 1 pin and power ownership, capacity and read command behavior from independently reviewed documentation or passive traces. Preserve private full-device recovery evidence and obtain separate bench authorization. Begin with bounded reads only; do not issue write, erase, partition-switch or boot-configuration commands. Compare repeated reads and stop on any inconsistent header or capacity.
+On 2026-12-23 the HW 1.0.0 unit enumerated in Loader as C262 with 983,040 sectors. Repeated read-only probes found an MBR at Loader LBA 462848 and one FAT32 partition at relative LBA 64 with 511936 sectors. The primary and backup boot sectors at Loader LBAs 462912 and 462918 agree on 512-byte sectors, one sector per cluster, 320 reserved sectors, two FATs of 3936 sectors and root cluster 2. The first root sector at 471104 contains the ECHO NANO label. The active primary slot matched the verified build of 85b7aae. The secondary matched the preserved original.
 
-The current [roadmap](../../ROADMAP.md) lists internal music storage as future work. This note supplies static firmware evidence only; it does not qualify a driver, volume mount or physical access.
+## Controller and boundaries
+
+The [controller](../../board/src/emmc.rs) uses the eMMC clock fields, GPIO0A1–3 and SDMMC1 registers in the [RKNanoD TRM](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf) chapters 3, 4 and 11. The clock starts at 400 kHz and rises to 12 MHz. The driver leaves the power and reset pins alone. It checks the selected eMMC user area, addressing mode, capacity, write protection, sector size and cache state.
+
+The stock 8192-sector mapping predicts a physical MBR at 471040. Initialization must read that MBR and both expected FAT32 boot sectors before publishing a disk. The only accessible physical range is [471104, 983040). Both controller and partition adapter enforce this range. USB LBA zero maps directly to the FAT32 boot sector. The MBR, firmware slots, settings and recovery region remain outside the exported partition. The controller sends no partition-switch or erase commands. Reformatting the FAT volume can invalidate these checks.
+
+Run `cargo test -p opendac-board --lib emmc` for host tests. For an offline disk image starting at the MBR, run `OPENDAC_USER_IMAGE=/private/path/internal.bin cargo test -p opendac-board --lib inspect_user_backup -- --ignored --nocapture`. This checks geometry and root traversal through the firmware FAT reader. It does not exercise the physical controller.

@@ -1,10 +1,11 @@
-use crate::media::Bus;
+use crate::media::{Bus, internal::Internal};
 use opendac_board::{
     fat::BlockDevice,
     sd::{Controller, Limits, OwnedCard},
 };
 
 pub(super) struct Storage {
+    internal: Option<Internal>,
     card: Option<OwnedCard<Controller<Bus>>>,
     retirement_failed: bool,
 }
@@ -40,32 +41,45 @@ impl Storage {
             None
         };
         Self {
+            internal: Internal::open(),
             card,
             retirement_failed,
         }
     }
 
     pub fn present(&self) -> bool {
-        self.card.is_some()
+        self.card.is_some() || self.internal.is_some()
     }
 
     pub fn release(&mut self) -> bool {
-        if let Some(card) = self.card.take() {
-            self.retirement_failed |= card.into_host().power_off_checked().is_err();
-        }
+        self.retire(0);
+        self.retire(1);
         !self.retirement_failed
     }
 
+    pub fn retire(&mut self, lun: usize) {
+        if lun == 1 {
+            if let Some(mut device) = self.internal.take() {
+                self.retirement_failed |= !device.release();
+            }
+        } else if let Some(card) = self.card.take() {
+            self.retirement_failed |= card.into_host().power_off_checked().is_err();
+        }
+    }
+
     pub fn capacity(&mut self, lun: usize) -> (u64, bool) {
-        if lun != 0 {
-            return (0, false);
+        if lun == 1 {
+            return self
+                .internal
+                .as_ref()
+                .map_or((0, false), |device| (device.sectors(), true));
         }
         if self
             .card
             .as_mut()
             .is_some_and(|card| card.check_media().is_err())
         {
-            self.release();
+            self.retire(lun);
         }
         self.card
             .as_ref()
@@ -73,6 +87,12 @@ impl Storage {
     }
 
     pub fn read(&mut self, lun: usize, lba: u64, data: &mut [u8; 512]) -> bool {
+        if lun == 1 {
+            return self
+                .internal
+                .as_mut()
+                .is_some_and(|device| device.read_sector(lba, data).is_ok());
+        }
         lun == 0
             && self
                 .card
@@ -81,6 +101,12 @@ impl Storage {
     }
 
     pub fn write(&mut self, lun: usize, lba: u64, data: &[u8; 512]) -> bool {
+        if lun == 1 {
+            return self
+                .internal
+                .as_mut()
+                .is_some_and(|device| device.write(lba, data));
+        }
         lun == 0
             && self
                 .card

@@ -665,3 +665,5 @@ mod playback;
 use playback::FlacArena;
 #[cfg(feature = "bench-gain")]
 use playback::native_stop;
+#[path = "media/internal.rs"]
+pub(crate) mod internal;

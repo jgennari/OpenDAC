@@ -202,7 +202,7 @@ impl Usb {
                 self.set_bulk_halt(index == 0x81, req == 3);
                 self.status_in();
             }
-            (0xa1, 0xfe, 0, 0, 1) if valid_iface && !dac => self.data_in(&[0], 1),
+            (0xa1, 0xfe, 0, 0, 1) if valid_iface && !dac => self.data_in(&[1], 1),
             (0x21, 0xff, 0, 0, 0) if valid_iface && !dac => {
                 // BOT Reset leaves endpoint halt states intact. CLEAR_FEATURE
                 // from the host restores both data toggles separately.

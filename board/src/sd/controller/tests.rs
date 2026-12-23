@@ -373,7 +373,10 @@ fn native_stream_uses_bypass_and_drains_bounded_bursts() {
             (CMD, UPDATE_CLOCK),
             (CLKENA, 1),
             (CMD, UPDATE_CLOCK),
-            (RINTSTS, COMMAND_DONE | TRANSFER_OVER | RX_REQUEST),
+            (
+                RINTSTS,
+                COMMAND_DONE | TRANSFER_OVER | RX_REQUEST | TX_REQUEST
+            ),
         ]));
 
     host.power_off_checked().unwrap();

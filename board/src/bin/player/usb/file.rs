@@ -202,9 +202,7 @@ impl<'a> File<'a> {
         }
         let lba = self.lba.unwrap();
         if !self.storage.write(self.lun, lba, self.sector) {
-            if self.lun == 0 {
-                self.release();
-            }
+            self.storage.retire(self.lun);
             self.sense[self.lun] = Sense(3, 0x0c);
             self.status = 1;
             if self.residue > 512 {
@@ -247,7 +245,7 @@ impl<'a> File<'a> {
                         end: self.remaining.min(512) as usize,
                     };
                 } else {
-                    self.release();
+                    self.storage.retire(self.lun);
                     self.sense[self.lun] = MEDIUM_ERROR;
                     self.status = 1;
                     self.state = self.end_data();

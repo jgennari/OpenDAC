@@ -1,0 +1,61 @@
+//! Local FAT and USB share this checked partition view, never a raw device.
+use super::Bus;
+use opendac_board::{
+    emmc::{Emmc, USER_END, USER_START},
+    fat::BlockDevice,
+    sd,
+};
+
+pub(crate) struct Internal {
+    device: Emmc<Bus>,
+    healthy: bool,
+}
+
+impl Internal {
+    #[inline(never)]
+    pub(crate) fn open() -> Option<Self> {
+        Some(Self {
+            device: Emmc::open(Bus::new())?,
+            healthy: true,
+        })
+    }
+    pub(crate) fn release(&mut self) -> bool {
+        self.healthy = false;
+        self.device.release()
+    }
+    fn physical(&self, lba: u64) -> Result<u32, sd::Error> {
+        if !self.healthy {
+            return Err(sd::Error::Invalidated);
+        }
+        if lba >= self.sectors() {
+            return Err(sd::Error::OutOfRange);
+        }
+        Ok(USER_START + lba as u32)
+    }
+    pub(crate) fn write(&mut self, lba: u64, data: &[u8; 512]) -> bool {
+        let Ok(physical) = self.physical(lba) else {
+            return false;
+        };
+        self.healthy = self.device.write(physical, data);
+        self.healthy
+    }
+}
+
+impl BlockDevice for Internal {
+    type Error = sd::Error;
+    fn sectors(&self) -> u64 {
+        u64::from(USER_END - USER_START)
+    }
+    fn check_media(&mut self) -> Result<(), Self::Error> {
+        if self.healthy {
+            Ok(())
+        } else {
+            Err(sd::Error::Invalidated)
+        }
+    }
+    fn read_sector(&mut self, lba: u64, out: &mut [u8; 512]) -> Result<(), Self::Error> {
+        let physical = self.physical(lba)?;
+        self.healthy = self.device.read(physical, out);
+        self.check_media()
+    }
+}

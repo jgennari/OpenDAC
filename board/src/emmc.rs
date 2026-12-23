@@ -1,0 +1,479 @@
+//! SDMMC1 on the Nano. Only the validated FAT32 partition is addressable.
+//! Controller setup follows RKNanoD TRM chapters 3, 4 and 11.
+
+use crate::sd::Registers;
+
+const BASE: u32 = 0x6003_0000;
+const CTRL: u32 = BASE;
+const PWREN: u32 = BASE + 0x04;
+const CLKENA: u32 = BASE + 0x10;
+const CTYPE: u32 = BASE + 0x18;
+const BLKSIZ: u32 = BASE + 0x1c;
+const BYTCNT: u32 = BASE + 0x20;
+const CMDARG: u32 = BASE + 0x28;
+const CMD: u32 = BASE + 0x2c;
+const RESP0: u32 = BASE + 0x30;
+const RINTSTS: u32 = BASE + 0x44;
+const STATUS: u32 = BASE + 0x48;
+const FIFO: u32 = BASE + 0x200;
+const START: u32 = 1 << 31;
+const DONE: u32 = 1 << 2;
+const TRANSFER: u32 = 1 << 3;
+const FAULTS: u32 = 0xbfc2;
+const EMPTY: u32 = 1 << 2;
+const FULL: u32 = 1 << 3;
+const BUSY: u32 = (1 << 9) | (1 << 10);
+const POLLS: usize = 1_000_000;
+const COMMAND_US: u32 = 20_000;
+const DATA_US: u32 = 100_000;
+pub const USER_START: u32 = 471_104;
+pub const USER_END: u32 = 983_040;
+const MBR: u32 = USER_START - 64;
+const CRU: u32 = 0x4018_0000;
+const RCA: u32 = 1 << 16;
+
+/// Controller-1 session with a verified user-area geometry.
+/// The caller must serialize all access to SDMMC1 and retain its power and mux.
+pub struct Emmc<R> {
+    regs: R,
+    sectors: u32,
+    byte_addressed: bool,
+    active: bool,
+}
+
+impl<R: Registers> Emmc<R> {
+    fn clear(&mut self, address: u32, mask: u32) -> Option<()> {
+        let start = self.regs.now_us();
+        for _ in 0..POLLS {
+            if self.regs.read32(address) & mask == 0 {
+                return Some(());
+            }
+            if self.regs.now_us().wrapping_sub(start) >= 5000 {
+                break;
+            }
+        }
+        None
+    }
+
+    fn clock(&mut self, divider: u32) -> Option<()> {
+        for (address, value) in [(CLKENA, 0), (BASE + 8, divider), (CLKENA, 1)] {
+            self.regs.write32(address, value);
+            self.regs.write32(CMD, 0x8020_2000);
+            self.clear(CMD, START)?;
+            if self.regs.read32(RINTSTS) & FAULTS != 0 {
+                return None;
+            }
+        }
+        Some(())
+    }
+
+    /// A missing controller in the simulator returns zero. Probe before
+    /// offering a source choice on a board with only removable storage.
+    pub fn present(regs: &mut R) -> bool {
+        regs.write32(CRU + 0x98, 1 << 28);
+        regs.read32(STATUS) != 0
+    }
+
+    /// Only the eMMC clock and bus gates are unmasked. Keep loader power
+    /// and reset pins untouched. SDMMC0 has separate clock and mux fields.
+    pub fn open(mut regs: R) -> Option<Self> {
+        if !Self::present(&mut regs) {
+            return None;
+        }
+        regs.write32(CRU + 0x84, 1 << 25);
+        regs.write32(CRU + 0x30, 0x9f00_8000);
+        regs.write32(0x5001_0000, 0x00fc_0054);
+        let mut this = Self {
+            regs,
+            sectors: 0,
+            byte_addressed: false,
+            active: false,
+        };
+        this.regs.write32(BASE + 0x24, 0);
+        this.regs.write32(CTRL, 7);
+        this.clear(CTRL, 7)?;
+        this.regs.write32(RINTSTS, 0xffff);
+        this.regs.write32(CTYPE, 0);
+        this.regs.write32(BASE + 0x14, 0xffff_ff40);
+        this.regs.write32(BASE + 0x4c, 0x300f_0010);
+        this.regs.write32(PWREN, 1);
+        this.clock(30)?;
+        this.command(0, 0, false, false).ok()?;
+        let began = this.regs.now_us();
+        let mut ready = false;
+        for _ in 0..2048 {
+            let ocr = this.command(1, 0x40ff_8000, false, false).ok()?;
+            if ocr & (1 << 31) != 0 {
+                if ocr & 0xff_8000 == 0 {
+                    return None;
+                }
+                this.byte_addressed = ocr & (1 << 30) == 0;
+                ready = true;
+                break;
+            }
+            if this.regs.now_us().wrapping_sub(began) > 1_100_000 {
+                break;
+            }
+            let at = this.regs.now_us();
+            for _ in 0..50000 {
+                if this.regs.now_us().wrapping_sub(at) >= 500 {
+                    break;
+                }
+            }
+        }
+        if !ready {
+            return None;
+        }
+        this.command(2, 0, false, false).ok()?;
+        this.command(3, RCA, false, false).ok()?;
+        this.command(9, RCA, false, false).ok()?;
+        let csd = [
+            this.regs.read32(RESP0),
+            this.regs.read32(RESP0 + 4),
+            this.regs.read32(RESP0 + 8),
+        ];
+        if csd[0] & 0x3000 != 0 {
+            return None;
+        }
+        this.command(7, RCA, false, false).ok()?;
+        let mut buf = [0; 512];
+        this.command(8, 0, true, false).ok()?;
+        this.read_data(&mut buf).ok()?;
+        // No partition switching, cached writes or non-512-byte data sectors.
+        if buf[179] & 7 != 0 || buf[33] & 1 != 0 || buf[61] & 1 != 0 {
+            return None;
+        }
+        this.sectors = if this.byte_addressed {
+            this.command(16, 512, false, false).ok()?;
+            let size = ((csd[2] & 1023) << 2) | (csd[1] >> 30);
+            let shift = ((csd[1] >> 15) & 7) + 2 + ((csd[2] >> 16) & 15);
+            u32::try_from(((u64::from(size) + 1) << shift) / 512).ok()?
+        } else {
+            u32::from_le_bytes(buf[212..216].try_into().ok()?)
+        };
+        if this.sectors < USER_END {
+            return None;
+        }
+        this.clock(1)?;
+        // Only initialization can read the disk header. No address supplied
+        // by an MBR, BPB or host is used to form a physical base.
+        this.fetch(MBR, &mut buf).ok()?;
+        if !valid_mbr(&buf) {
+            return None;
+        }
+        for lba in [USER_START, USER_START + 6] {
+            this.fetch(lba, &mut buf).ok()?;
+            if !valid_boot(&buf) {
+                return None;
+            }
+        }
+        this.active = true;
+        Some(this)
+    }
+
+    fn address(&self, sector: u32) -> u32 {
+        if self.byte_addressed {
+            sector * 512
+        } else {
+            sector
+        }
+    }
+
+    fn fetch(&mut self, sector: u32, out: &mut [u8; 512]) -> Result<(), ()> {
+        self.command(17, self.address(sector), true, false)?;
+        self.read_data(out)
+    }
+
+    /// Read one physical sector inside the fixed internal music window.
+    pub fn read(&mut self, physical: u32, out: &mut [u8; 512]) -> bool {
+        if !self.allowed(physical) {
+            return false;
+        }
+        self.fetch(physical, out).is_ok()
+    }
+
+    /// Write one physical sector inside the fixed internal music window.
+    pub fn write(&mut self, physical: u32, data: &[u8; 512]) -> bool {
+        if !self.allowed(physical) {
+            return false;
+        }
+        self.command(24, self.address(physical), true, true).is_ok()
+            && self.write_data(data).is_ok()
+            && self
+                .command(13, RCA, false, false)
+                .is_ok_and(|status| status & 0x1f00 == 0x900)
+    }
+
+    /// Stop the card clock and invalidate this session. Does not change power or pins.
+    pub fn release(&mut self) -> bool {
+        if !self.active {
+            return false;
+        }
+        self.active = false;
+        if self.wait_idle().is_err() {
+            return false;
+        }
+        self.regs.write32(CLKENA, 0);
+        self.regs.write32(CMD, 0x8020_2000);
+        self.clear(CMD, START).is_some() && self.regs.read32(RINTSTS) & FAULTS == 0
+    }
+
+    fn allowed(&self, sector: u32) -> bool {
+        self.active && (USER_START..USER_END).contains(&sector) && sector < self.sectors
+    }
+
+    fn command(&mut self, index: u32, arg: u32, data: bool, write: bool) -> Result<u32, ()> {
+        self.wait_idle()?;
+        if self.regs.read32(RINTSTS) & FAULTS != 0 {
+            return Err(());
+        }
+        self.regs.write32(RINTSTS, 0xffff);
+        if data {
+            self.regs.write32(BLKSIZ, 512);
+            self.regs.write32(BYTCNT, 512);
+        }
+        self.regs.write32(CMDARG, arg);
+        let response = if index == 0 { 0 } else { 1 << 6 | 1 << 13 };
+        let crc = if index == 0 || index == 1 { 0 } else { 1 << 8 };
+        let long = if matches!(index, 2 | 9) { 1 << 7 } else { 0 };
+        let mode = if data { 1 << 9 } else { 0 } | if write { 1 << 10 } else { 0 };
+        self.regs.write32(
+            CMD,
+            0xa000_0000
+                | if index == 0 { 1 << 15 } else { 0 }
+                | response
+                | crc
+                | long
+                | mode
+                | index,
+        );
+        let start = self.regs.now_us();
+        for _ in 0..POLLS {
+            let cmd = self.regs.read32(CMD);
+            let raw = self.regs.read32(RINTSTS);
+            if raw & FAULTS != 0 {
+                return Err(());
+            }
+            if cmd & START == 0 && raw & DONE != 0 {
+                let result = self.regs.read32(RESP0);
+                self.regs.write32(RINTSTS, DONE);
+                if !matches!(index, 0 | 1 | 2 | 9) && result & 0xfff9_a088 != 0 {
+                    return Err(());
+                }
+                return Ok(result);
+            }
+            if self.regs.now_us().wrapping_sub(start) >= COMMAND_US {
+                break;
+            }
+        }
+        Err(())
+    }
+
+    fn wait_idle(&mut self) -> Result<(), ()> {
+        let start = self.regs.now_us();
+        for _ in 0..POLLS {
+            if self.regs.read32(CMD) & START == 0 && self.regs.read32(STATUS) & BUSY == 0 {
+                return Ok(());
+            }
+            if self.regs.now_us().wrapping_sub(start) >= DATA_US {
+                break;
+            }
+        }
+        Err(())
+    }
+
+    fn read_data(&mut self, out: &mut [u8; 512]) -> Result<(), ()> {
+        let start = self.regs.now_us();
+        let mut words = 0;
+        for _ in 0..POLLS {
+            let raw = self.regs.read32(RINTSTS);
+            if raw & FAULTS != 0 {
+                return Err(());
+            }
+            let status = self.regs.read32(STATUS);
+            if status & EMPTY == 0 {
+                if words == 128 {
+                    return Err(());
+                }
+                out[words * 4..words * 4 + 4]
+                    .copy_from_slice(&self.regs.read32(FIFO).to_le_bytes());
+                words += 1;
+            } else if raw & TRANSFER != 0 && status & BUSY == 0 {
+                if words != 128 {
+                    return Err(());
+                }
+                self.regs.write32(RINTSTS, TRANSFER);
+                return Ok(());
+            }
+            if self.regs.now_us().wrapping_sub(start) >= DATA_US {
+                break;
+            }
+        }
+        Err(())
+    }
+
+    fn write_data(&mut self, data: &[u8; 512]) -> Result<(), ()> {
+        let start = self.regs.now_us();
+        let mut words = 0;
+        for _ in 0..POLLS {
+            let raw = self.regs.read32(RINTSTS);
+            if raw & FAULTS != 0 {
+                return Err(());
+            }
+            let status = self.regs.read32(STATUS);
+            if words < 128 {
+                if raw & TRANSFER != 0 {
+                    return Err(());
+                }
+                if status & FULL == 0 {
+                    self.regs.write32(
+                        FIFO,
+                        u32::from_le_bytes(
+                            data[words * 4..words * 4 + 4].try_into().map_err(|_| ())?,
+                        ),
+                    );
+                    words += 1;
+                }
+            } else if raw & TRANSFER != 0 && status & BUSY == 0 {
+                self.regs.write32(RINTSTS, TRANSFER);
+                return Ok(());
+            }
+            if self.regs.now_us().wrapping_sub(start) >= DATA_US {
+                break;
+            }
+        }
+        Err(())
+    }
+}
+
+fn valid_mbr(b: &[u8; 512]) -> bool {
+    b[510..] == [0x55, 0xaa]
+        && b[446] == 0
+        && b[450] == 0x0c
+        && b[454..458] == 64u32.to_le_bytes()
+        && b[458..462] == (USER_END - USER_START).to_le_bytes()
+        && b[462..510] == [0; 48]
+}
+
+fn valid_boot(b: &[u8; 512]) -> bool {
+    b[510..] == [0x55, 0xaa]
+        && b[11..17] == [0, 2, 1, 64, 1, 2]
+        && b[28..32] == 64u32.to_le_bytes()
+        && b[32..36] == (USER_END - USER_START).to_le_bytes()
+        && b[36..40] == 3936u32.to_le_bytes()
+        && b[44..48] == 2u32.to_le_bytes()
+        && b[50..52] == [6, 0]
+        && &b[82..90] == b"FAT32   "
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    struct Fake {
+        writes: usize,
+    }
+    impl Registers for Fake {
+        fn read32(&mut self, _: u32) -> u32 {
+            0
+        }
+        fn write32(&mut self, _: u32, _: u32) {
+            self.writes += 1;
+        }
+        fn now_us(&mut self) -> u32 {
+            0
+        }
+    }
+    #[test]
+    fn partition_validation_rejects_redirects_and_other_geometries() {
+        let mut mbr = [0u8; 512];
+        mbr[510..].copy_from_slice(&[0x55, 0xaa]);
+        mbr[450] = 12;
+        mbr[454] = 64;
+        mbr[458..462].copy_from_slice(&511936u32.to_le_bytes());
+        assert!(valid_mbr(&mbr));
+        for i in [446, 450, 454, 457, 458, 461, 462, 509, 510, 511] {
+            let mut bad = mbr;
+            bad[i] ^= 1;
+            assert!(!valid_mbr(&bad));
+        }
+        let mut boot = [0u8; 512];
+        boot[11..17].copy_from_slice(&[0, 2, 1, 64, 1, 2]);
+        boot[28] = 64;
+        boot[32..36].copy_from_slice(&511936u32.to_le_bytes());
+        boot[36..40].copy_from_slice(&3936u32.to_le_bytes());
+        boot[44] = 2;
+        boot[50] = 6;
+        boot[82..90].copy_from_slice(b"FAT32   ");
+        boot[510..].copy_from_slice(&[0x55, 0xaa]);
+        assert!(valid_boot(&boot));
+        for i in [
+            11, 12, 13, 14, 15, 16, 28, 31, 32, 35, 36, 39, 44, 50, 82, 510,
+        ] {
+            let mut bad = boot;
+            bad[i] ^= 1;
+            assert!(!valid_boot(&bad));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a private double-read Nano user disk image"]
+    fn inspect_user_backup() {
+        extern crate std;
+        use crate::fat::{BlockDevice, OwnedFat32};
+        use std::{
+            fs::File,
+            io::{Read, Seek, SeekFrom},
+        };
+        struct Partition(File);
+        impl BlockDevice for Partition {
+            type Error = std::io::Error;
+            fn sectors(&self) -> u64 {
+                u64::from(USER_END - USER_START)
+            }
+            fn read_sector(&mut self, lba: u64, out: &mut [u8; 512]) -> Result<(), Self::Error> {
+                assert!(lba < self.sectors());
+                self.0.seek(SeekFrom::Start((64 + lba) * 512))?;
+                self.0.read_exact(out)
+            }
+        }
+        let mut disk =
+            Partition(File::open(std::env::var_os("OPENDAC_USER_IMAGE").unwrap()).unwrap());
+        let mut sector = [0; 512];
+        disk.0.read_exact(&mut sector).unwrap();
+        assert!(valid_mbr(&sector));
+        for lba in [0, 6] {
+            disk.read_sector(lba, &mut sector).unwrap();
+            assert!(valid_boot(&sector));
+        }
+        let mut volume = OwnedFat32::mount(disk).unwrap();
+        let mut root = volume.read_dir("/").unwrap();
+        let mut entries = 0;
+        while root.next_entry().unwrap().is_some() {
+            entries += 1;
+        }
+        std::println!("Read {entries} root entries");
+    }
+
+    #[test]
+    fn unpowered_open_does_not_issue_commands() {
+        assert!(Emmc::open(Fake { writes: 0 }).is_none());
+    }
+    #[test]
+    fn physical_window_is_enforced_before_any_io() {
+        let mut dev = Emmc {
+            regs: Fake { writes: 0 },
+            sectors: USER_END,
+            byte_addressed: false,
+            active: true,
+        };
+        let mut out = [0; 512];
+        for sector in [0, USER_START - 1, USER_END, u32::MAX] {
+            assert!(!dev.read(sector, &mut out));
+            assert!(!dev.write(sector, &out));
+        }
+        assert_eq!(dev.regs.writes, 0);
+        dev.sectors = USER_START;
+        assert!(!dev.write(USER_START, &out));
+        assert_eq!(dev.regs.writes, 0);
+    }
+}

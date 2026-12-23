@@ -13,6 +13,7 @@ mod storage {
         pub fn present(&self) -> bool {
             true
         }
+        pub fn retire(&mut self, _: usize) {}
         pub fn release(&mut self) -> bool {
             true
         }

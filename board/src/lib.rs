@@ -12,6 +12,7 @@ pub mod controls;
 pub mod core_start;
 pub mod decode_core;
 pub mod display_power;
+pub mod emmc;
 pub mod fat;
 #[cfg(any(feature = "player", not(target_arch = "arm")))]
 pub mod flac;

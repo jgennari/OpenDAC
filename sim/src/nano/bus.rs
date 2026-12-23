@@ -677,6 +677,8 @@ impl Board {
                 }
                 self.local_timer().read(address)
             }
+            // No internal eMMC attached. SDMMC1 STATUS probe only.
+            0x6003_0048 => 0,
             0x6002_0000..=0x6002_0fff => {
                 if self.core == Core::A {
                     self.core_a_side_effect = true;
