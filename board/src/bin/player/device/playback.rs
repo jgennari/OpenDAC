@@ -152,6 +152,7 @@ impl DeviceMenu {
             t.slot.native_finish(&mut t.ui, self.menu.now_us);
         }
         t.slot.release_native();
+        self.menu.controls.discard_partial_turn();
         self.menu.dirty = true;
         self.menu.advance_clock();
     }

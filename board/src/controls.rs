@@ -113,6 +113,12 @@ impl Controls {
         controls
     }
 
+    /// Discard incomplete travel on a change of wheel function. Keep the
+    /// sampled phase so the next detent still takes exactly two edges on Nano.
+    pub fn discard_partial_turn(&mut self) {
+        self.encoder.steps = 0;
+    }
+
     /// Call on each capture and timer expiry. Deliver simultaneous events in order.
     pub fn sample(&mut self, now_us: u64, input: Inputs, mut emit: impl FnMut(Event)) {
         let turn = self.encoder.turn(input.a, input.b);
@@ -266,6 +272,16 @@ mod tests {
             };
             check(&mut c, i as u64, UP.with_gpio2(bits << 14), expected);
         }
+    }
+
+    #[test]
+    fn partial_volume_turn_does_not_cancel_the_first_menu_detent() {
+        let mut c = Controls::two_edges_per_detent();
+        check(&mut c, 0, UP, &[]);
+        check(&mut c, 1000, UP.with_gpio2(1 << 14), &[]);
+        c.discard_partial_turn();
+        check(&mut c, 2000, UP, &[]);
+        check(&mut c, 3000, UP.with_gpio2(2 << 14), &[Rotate(1)]);
     }
 
     #[test]

@@ -7,6 +7,7 @@
 ### USB DAC volume and meters
 
 - Turn the wheel to adjust volume while waiting for audio or streaming. USB DAC shares the player's volume, wheel direction, acceleration and Volume Limit. Gain changes ramp during playback.
+- After playback stops, a partial volume turn no longer cancels the first menu step in the opposite direction.
 - The OLED shows separate left and right input meters with peak hold. They measure the incoming signal before volume adjustment. Hold the wheel to return to USB Control.
 
 ### Browser playback

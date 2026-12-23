@@ -107,6 +107,7 @@ impl DeviceMenu {
         if disconnected {
             self.usb = usb::Usb::new();
         }
+        self.menu.controls.discard_partial_turn();
         self.menu.tools.ui.set_usb_mode(UsbMode::Control);
         if verified && disconnected {
             self.show_control_status();
