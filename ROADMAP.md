@@ -10,11 +10,19 @@
 2. **Verify** — Include evidence in `docs/` with the feature commit. Once the feature lands on `main`, mark verified results `- [x]` here and link to the evidence. Track simulator, digital hardware and measured analog checks separately. Leave unverified checks open.
 3. **Release** — Move open items to their next target or Unscheduled. Archive finished milestones [newest first](docs/history/roadmap.md). Update the [baseline](#verified-baseline) and [changelog](CHANGELOG.md).
 
+## v0.5.9 — Sleep, shutdown and battery management
+
+- [ ] Verify that display timeout blanks the OLED while music continues and that waking the screen preserves playback and selection.
+- [ ] Test [wheel standby](docs/development/052-standby.md) from playback, USB File and USB DAC. Require safe storage release, a fresh click to wake and no automatic playback restart.
+- [ ] Implement distinct Sleep and Shut Down gestures on the Nano. Check cancellation and require confirmed audio stop, storage release and display standby before reporting [shutdown](docs/firmware/power.md#player-shutdown-over-usb-control). Only Sleep should wake on a click.
+- [ ] Connect low-battery detection to the shutdown sequence. Replay sustained low readings, recovery, stale samples and USB attachment. Verify that shutdown cannot interrupt a host write.
+- [ ] On HW 1.0.0, compare [digital readings and OLED transitions](docs/development/058-battery.md#hardware-checks) during browsing, playback and USB attach/detach.
+
+Keep the rail hold unchanged until the electrical checks in v0.9.0. A blank screen or stopped player does not establish power-off.
+
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
 
 ### Next hardware check
-
-- [ ] On HW 1.0.0, compare [digital readings and OLED transitions](docs/development/058-battery.md#hardware-checks) during browsing, playback and USB attach/detach.
 
 - [ ] Remove the SD card during playback on the Nano, reinsert it and restart playback without rebooting. Verify mute, queue cleanup and recovery through USB. Keep headphones and speakers disconnected pending [electrical qualification](docs/verification/analog-evidence.md).
 
@@ -65,9 +73,11 @@ Complete the outstanding hardware checks through v0.8.0 before running final ana
 
 - [ ] Confirm charging and full indications against independent current measurements on hardware.
 - [ ] Validate the percentage estimate against measured discharge on hardware.
-- [ ] Verify the [battery hold circuit](docs/firmware/power.md#battery-usb-and-power-hold), USB behavior and restart electrically before implementing true power-off.
+- [ ] Measure the [battery hold circuit](docs/firmware/power.md#battery-usb-and-power-hold), USB power paths and restart behavior before enabling rail cutoff.
+- [ ] Once the hold circuit is verified, implement true power-off after successful shutdown. Measure rail collapse on battery, check behavior with USB attached and verify cold restart.
 - [ ] Complete [electrical qualification](docs/verification/analog-evidence.md). Verify rails, channel mapping, isolation, gain, noise, distortion, clipping, DC, transients, idle current and temperature. Compare unloaded and dummy-load captures with stock and v0.2.5 on the same fixture.
-- [ ] Validate [power management](docs/firmware/power.md), charging, display timeout, low-battery shutdown and USB attach/detach.
+- [ ] Measure current during playback, display timeout, standby and shutdown on HW 1.0.0.
+- [ ] Validate [power management](docs/firmware/power.md) under load through charging, USB attach/detach and low-battery shutdown. Confirm the cutoff threshold and check for data loss.
 - [ ] Run battery and USB endurance tests on the same build through repeated power cycles.
 
 ## v1.0.0 — Standalone Echo Nano HW 1.0.0 release
