@@ -26,7 +26,7 @@ Click the wheel to pause or resume, turn it to change volume (↑ raises it and 
 
 ### Battery and USB power
 
-Hold the wheel and release on **Sleep** (1.5 to under 2.5 seconds). Click again to wake without resuming playback. Release on **Shut Down** to cancel, or hold through four seconds and release to request battery power-off. USB power defers cutoff until unplugged. Wait at least two seconds before trying a three-second power-on hold. Eject shared drives first. See [Nano sleep and shutdown](docs/development/059-power.md) for replay commands and power limits.
+Hold the wheel and release on **Sleep** (1.5 to under 2.5 seconds). Click again to wake without resuming playback. Release on **Shut Down** to cancel, or hold through four seconds and release to request battery power-off. USB power defers cutoff until unplugged. Wait five seconds, then hold the wheel for three seconds to power on. Eject shared drives first. See [Nano sleep and shutdown](docs/development/059-power.md) for replay commands and power limits.
 
 Open **Settings → Power** to check the supply. On battery, the bars use the [factory thresholds](docs/development/058-gauge.md). A question mark means the reading is unavailable or stale. With a fresh sample, the player estimates percentage and shows charging or full on USB. A plug alone means USB is present without a fresh sample. These are estimates. On HW 1.0.0, USB readings can exceed the highest threshold and show FULL early. See the [factory trace and calibration limits](docs/development/058-gauge.md#factory-scale-and-percentage).
 

@@ -18,7 +18,7 @@
 - [x] [Low-battery replay](docs/development/059-power.md#low-battery) covers sustained low readings, recovery, stale samples and USB attachment. Packet tests check the host write and eject guard.
 - [ ] On HW 1.0.0, compare [digital readings and OLED transitions](docs/development/059-power.md#hardware-baseline) during browsing, playback and USB attach/detach.
 - [x] [Linked GPIO2.6 tests](docs/development/059-latch-sim.md) verify latch release on battery and deferral during USB power, button hold and Sleep.
-- [ ] Check [battery shutdown and normal restart](docs/development/059-power.md#battery-cutoff) on HW 1.0.0. Measure actual rail collapse and drain in v0.9.0.
+- [x] [HW 1.0.0 battery shutdown and restart](docs/development/059-power.md#battery-restart-on-hw-100) returned to Home with a three-second hold and fresh uptime. Rail collapse and drain remain open in v0.9.0.
 
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
 
