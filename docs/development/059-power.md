@@ -37,3 +37,9 @@ The linked replay passed with recovery, missed conversions, sustained USB, detac
 ## Hardware baseline
 
 On December 24, 2026 the connected OpenDAC Live unit answered 12 [read-only battery requests](058-telemetry.md) on its existing firmware. BAT1 advanced from 34935 to 34949 samples with zero supply edges, B-valid and GPIO2.3 high, raw 1004–1005 and scale 4902–4907. This baseline does not verify the new candidate. On HW 1.0.0 repeat the [hardware comparison](058-battery.md#hardware-checks) while browsing and playing with an unloaded jack. Record the physical OLED before and after disconnect and compare the retained detached sample, edge count and live readings on reconnect. No analog or rail-off measurement is implied.
+
+## HW 1.0.0 installation on December 24, 2026
+
+Before the GPIO change, the owner initiated shutdown on `cc506c9811`. USB still answered with PWR1 stage 4, blocked byte zero and a blank mirror. After the forced restart instructions, the host observed Running, uptime 1.579 seconds, Home and a clear crash record.
+
+The experimental `d7757077e2` build passed the host suite, all 18 distribution checks and 23 artifact digest comparisons. Loader C262 reported 983,040 sectors. Both full preimages matched the saved primary and stock secondary. Full readback after installation matched the new primary candidate and unchanged stock secondary. After reset, USB Control reported DAC ID 43 13 10, flags 3, route 2, Running and no crash. USB B-valid and GPIO2.3 were high. ADC0 read 1005–1006, with sample count advancing from 14 to 455 and zero supply transitions during the initial observation. The [linked latch replay](059-latch-sim.md) exercises the cutoff path separately. USB boot alone leaves battery shutdown, restart and electrical behavior unverified.
