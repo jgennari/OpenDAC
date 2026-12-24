@@ -32,3 +32,5 @@ The USB Control SD01 report carries the last internal mount stage in word 0 of i
 On hardware, 5fd1deb reached CMD1 and got a response timeout (stage 0x104, interrupt 0x100). Stock M0+12190–12286 probes SD before MMC. The internal driver now checks CMD8 and CMD55 (stages 0x120–121), negotiates SD power with ACMD41 (0x122) when APP_CMD is acknowledged, and uses the assigned RCA for selection and write status. Only standard-capacity SD with byte addressing is accepted on this path. MMC still requires the EXT_CSD checks. Both paths must pass the same fixed physical window validation.
 
 The SD CMD8 response is an R7 echo of 0x1aa. Applying the MMC R1 error mask rejects this valid echo. The data-bearing MMC CMD8 still checks R1. Run the emmc unit tests above for both response forms.
+
+On dd8fdc5, Library → Files → Internal Storage opened the validated 511936-sector FAT volume on hardware (stage 4). The filtered listing showed Empty Folder. Switching to the SD card displayed the card folders and audio files. Internal playback and a nonempty internal music listing still need testing. See [USB bench results](../firmware/usb-modes.md#nano-bench-results).
