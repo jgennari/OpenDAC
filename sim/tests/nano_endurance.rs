@@ -2040,37 +2040,58 @@ fn battery_snapshot(nano: &mut Nano, seq: u16) -> [u8; 64] {
 #[ignore = "requires linked player"]
 fn battery_supply_and_timeout() {
     use opendac::battery::{Battery, Supply};
+    let battery = Battery {
+        percent: Some(86),
+        ..BOOT_BATTERY
+    };
+    let empty = Battery {
+        level: Some(0),
+        percent: Some(0),
+        ..Battery::default()
+    };
+    let full = Battery {
+        supply: Supply::Full,
+        level: Some(4),
+        percent: Some(100),
+        ..Battery::default()
+    };
     let mut nano = Nano::load(&player_image()).unwrap();
     nano.run(24_000_000).unwrap();
     nano.device_enumerate().unwrap();
     let mut ui = Ui::nano();
     ui.enable_music();
     ui.enable_usb();
-    let mut check = |nano: &mut Nano, supply, level, label| {
-        ui.set_battery(Battery {
-            supply,
-            level,
-            ..Default::default()
-        });
+    let mut check = |nano: &mut Nano, battery, label| {
+        ui.set_battery(battery);
         let mut frame = Framebuffer::default();
         ui.render(&mut frame);
         await_screen(nano, &frame, label);
     };
-    check(&mut nano, Supply::Battery, Some(3), "battery");
+    check(&mut nano, battery, "battery");
     nano.set_power_inputs(true, true);
     nano.set_battery_adc(Some(870));
-    check(&mut nano, Supply::Usb, None, "attach");
+    for (level, label) in [(0, "attach"), (1, "charging animation")] {
+        check(
+            &mut nano,
+            Battery {
+                supply: Supply::Charging,
+                level: Some(level),
+                ..Battery::default()
+            },
+            label,
+        );
+    }
     for _ in 0..60 {
         step(&mut nano, "sustained USB");
     }
-    check(&mut nano, Supply::Usb, None, "unconfirmed termination");
+    check(&mut nano, full, "full after sustained USB");
     let r = battery_snapshot(&mut nano, 1);
     assert_eq!((r[8], r[16], r[20], r[32]), (7, 1, 1, 1));
     assert_eq!(r[22..24], 870u16.to_le_bytes());
     assert_eq!(r[34..36], 800u16.to_le_bytes());
     nano.set_battery_adc(Some(707));
     nano.set_power_inputs(false, false);
-    check(&mut nano, Supply::Battery, Some(0), "detach");
+    check(&mut nano, empty, "detach");
     let r = battery_snapshot(&mut nano, 2);
     assert_eq!((r[8], r[16]), (4, 2));
     assert_eq!(r[34..36], 707u16.to_le_bytes());
@@ -2078,9 +2099,9 @@ fn battery_supply_and_timeout() {
     for _ in 0..100 {
         step(&mut nano, "ADC timeout");
     }
-    check(&mut nano, Supply::Battery, None, "stale");
+    check(&mut nano, Battery::default(), "stale");
     nano.set_battery_adc(Some(800));
-    check(&mut nano, Supply::Battery, Some(3), "recovery");
+    check(&mut nano, battery, "recovery");
 
     for event in [
         Event::Rotate(-1),
@@ -2095,14 +2116,16 @@ fn battery_supply_and_timeout() {
     ui.render(&mut frame);
     await_screen(&mut nano, &frame, "battery detail");
     nano.set_power_inputs(true, false);
-    ui.set_battery(Battery {
-        supply: Supply::Usb,
-        ..Default::default()
-    });
+    nano.set_battery_adc(Some(870));
+    for _ in 0..60 {
+        step(&mut nano, "sustained USB with GPIO low");
+    }
+    ui.set_battery(full);
     ui.render(&mut frame);
-    await_screen(&mut nano, &frame, "USB detail");
+    await_screen(&mut nano, &frame, "full USB detail");
+    nano.set_battery_adc(Some(707));
     nano.set_power_inputs(false, true);
-    ui.set_battery(BOOT_BATTERY);
+    ui.set_battery(empty);
     ui.render(&mut frame);
     await_screen(&mut nano, &frame, "battery detail restored");
 }
