@@ -1,5 +1,7 @@
 // Unmodified 512-byte MSB-left outputs of the interface study (see 052-review.md).
+
 use super::*;
+use crate::battery::{Battery, Supply};
 use crate::ui::{Event::*, MusicFormat};
 macro_rules! compare {
     ($f:expr,$name:literal) => {{
@@ -297,4 +299,231 @@ fn usb_dac_errors_match_every_reference_pixel() {
     ui.volume = 32;
     ui.render(&mut frame);
     compare!(frame, "dac-connected");
+}
+
+const THREE_BARS: Battery = Battery {
+    supply: Supply::Battery,
+    level: Some(3),
+    low: false,
+    percent: None,
+};
+const CHARGING: Battery = Battery {
+    supply: Supply::Charging,
+    percent: Some(68),
+    ..THREE_BARS
+};
+const FULL: Battery = Battery {
+    supply: Supply::Full,
+    level: Some(4),
+    percent: Some(100),
+    ..THREE_BARS
+};
+const USB_POWER: Battery = Battery {
+    supply: Supply::Usb,
+    level: None,
+    ..THREE_BARS
+};
+const LOW: Battery = Battery {
+    level: Some(0),
+    low: true,
+    percent: Some(10),
+    ..THREE_BARS
+};
+const METADATA: [&str; 4] = ["Midnight Train", "Joy Bell", "", ""];
+
+#[test]
+fn battery_home_and_charging_browse_match_the_design() {
+    let mut ui = Ui::nano();
+    ui.enable_music();
+    ui.enable_usb();
+    let mut frame = Framebuffer::default();
+    assert!(ui.set_battery(THREE_BARS));
+    ui.render(&mut frame);
+    compare!(frame, "battery-home");
+    assert!(ui.set_battery(CHARGING));
+    ui.render(&mut frame);
+    compare!(frame, "battery-browsing");
+}
+
+#[test]
+fn battery_library_matches_the_design() {
+    let mut ui = player();
+    ui.input(Select);
+    ui.take_music();
+    ui.set_music_progress(65_000, 212_000);
+    ui.input(Select);
+    ui.input(Next);
+    assert_eq!(ui.music_index(), 2);
+    assert!(ui.set_battery(THREE_BARS));
+    let mut frame = Framebuffer::default();
+    ui.render_music_list_serviced(
+        &mut frame,
+        ["Midnight Train", "After the Last Ferry", "Sunrise", ""],
+        MusicList {
+            parent: "Late Trains",
+            position: 3,
+            total: 12,
+            kinds: [MusicRow::Track; 3],
+            active: Some(0),
+        },
+        &mut || {},
+    );
+    compare!(frame, "battery-library");
+}
+
+fn battery_playing() -> Ui {
+    let mut ui = player();
+    ui.input(Select);
+    ui.take_music();
+    ui.set_music_progress(65_000, 212_000);
+    ui.set_music_format(MusicFormat::Flac16);
+    ui.set_music_peaks([20_000, 11_151]);
+    ui
+}
+
+#[test]
+fn battery_playing_and_low_warning_match_the_design() {
+    let mut ui = battery_playing();
+    let mut frame = Framebuffer::default();
+    assert!(ui.set_battery(THREE_BARS));
+    ui.render_music_rows_serviced(&mut frame, METADATA, || {});
+    compare!(frame, "battery-playing");
+
+    assert!(ui.set_battery(LOW));
+    ui.render_music_rows_serviced(&mut frame, METADATA, || {});
+    compare!(frame, "battery-low");
+
+    assert!(ui.set_battery(THREE_BARS));
+    ui.render_music_rows_serviced(&mut frame, METADATA, || {});
+    compare!(frame, "battery-playing");
+    assert_eq!(ui.music_playing_index(), Some(1));
+}
+
+fn open_power(ui: &mut Ui) {
+    for event in [Rotate(-1), Select, Rotate(-1), Select] {
+        ui.input(event);
+    }
+    assert_eq!(ui.page, Page::Power);
+}
+
+#[test]
+fn battery_usb_charging_and_full_details_match_the_design() {
+    let mut ui = Ui::nano();
+    ui.set_battery(USB_POWER);
+    open_power(&mut ui);
+    let mut frame = Framebuffer::default();
+    ui.render(&mut frame);
+    compare!(frame, "battery-usb");
+
+    assert!(ui.set_battery(CHARGING));
+    ui.render(&mut frame);
+    compare!(frame, "battery-charging");
+
+    assert!(ui.set_battery(FULL));
+    ui.render(&mut frame);
+    compare!(frame, "battery-full");
+}
+
+#[test]
+fn battery_detail_gates_numbers_and_usb_claims_on_current_evidence() {
+    let mut ui = Ui::nano();
+    ui.set_battery(FULL);
+    open_power(&mut ui);
+    let mut frame = Framebuffer::default();
+    assert!(ui.set_battery(Battery {
+        percent: None,
+        ..FULL
+    }));
+    ui.render(&mut frame);
+    let mut expected = Framebuffer {
+        bytes: *include_bytes!("reference/battery-full.mono"),
+    };
+    expected.fill(65, 5, 63, 14, false);
+    ink(&mut expected, 67, 6, b"USB", false, 2);
+    assert_eq!(frame, expected);
+
+    // An unplugged, stale observation cannot retain the full symbol, low latch or a number.
+    assert!(ui.set_battery(Battery { level: None, ..LOW }));
+    ui.render(&mut frame);
+    assert_eq!(ui.page, Page::Power);
+    expected.fill(7, 9, 44, 14, false);
+    ink(&mut expected, 25, 11, b"?", true, 2);
+    expected.fill(65, 5, 63, 24, false);
+    ink(&mut expected, 67, 6, b"CELL", false, 2);
+    ink(&mut expected, 67, 23, b"UNKNOWN", true, 1);
+    assert_eq!(frame, expected);
+    assert!(!ui.set_battery(Battery::default()));
+
+    assert!(ui.set_battery(Battery {
+        supply: Supply::Usb,
+        ..LOW
+    }));
+    ui.render(&mut frame);
+    compare!(frame, "battery-usb");
+    assert!(!ui.set_battery(USB_POWER));
+
+    ui.input(Back);
+    assert_eq!(ui.page, Page::Settings);
+    ui.input(Select);
+    assert_eq!(ui.page, Page::Power);
+}
+
+#[test]
+fn battery_transitions_keep_playback_and_settings_navigation_live() {
+    let mut ui = battery_playing();
+    let mut frame = Framebuffer::default();
+    ui.set_battery(Battery {
+        percent: None,
+        ..LOW
+    });
+    ui.render_music_rows_serviced(&mut frame, METADATA, || {});
+    let mut expected = Framebuffer {
+        bytes: *include_bytes!("reference/battery-low.mono"),
+    };
+    expected.fill(99, 10, 29, 5, false);
+    assert_eq!(frame, expected);
+    assert!(ui.set_battery(USB_POWER));
+    assert!(ui.music_now_playing());
+    assert_eq!(ui.take_music(), None);
+    assert_eq!(ui.music_playing_index(), Some(1));
+    assert_eq!(ui.transport(), Some(Transport::Playing));
+
+    // Return to browsing and Home, then open Power while the queue keeps playing.
+    for event in [Select, Back, Back, Back] {
+        ui.input(event);
+    }
+    assert_eq!(ui.page, Page::Home);
+    open_power(&mut ui);
+    assert!(ui.music_playback_open());
+    assert!(ui.set_battery(FULL));
+    ui.input(Back);
+    ui.input(Back);
+    ui.input(Back);
+    assert!(ui.music_now_playing());
+    assert!(ui.set_battery(THREE_BARS));
+    ui.render_music_rows_serviced(&mut frame, METADATA, || {});
+    compare!(frame, "battery-playing");
+}
+
+#[test]
+fn battery_updates_keep_home_selection_and_respect_sleep() {
+    let mut ui = Ui::nano();
+    ui.enable_usb();
+    ui.input(Rotate(1));
+    assert_eq!(ui.home_item(), HomeItem::Tools);
+    assert!(ui.set_battery(THREE_BARS));
+    assert!(ui.set_battery(USB_POWER));
+    assert_eq!(ui.home_item(), HomeItem::Tools);
+    assert!(!ui.set_battery(USB_POWER));
+
+    ui.timeout_index = 1;
+    ui.tick(15_000);
+    assert!(ui.asleep());
+    assert!(!ui.set_battery(CHARGING));
+    assert!(ui.asleep());
+    ui.input(Select);
+    assert_eq!(ui.page, Page::Home);
+    assert_eq!(ui.home_item(), HomeItem::Tools);
+    assert!(!ui.asleep());
+    assert!(!ui.set_battery(CHARGING));
 }

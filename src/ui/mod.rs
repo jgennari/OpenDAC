@@ -5,6 +5,7 @@ pub mod hold;
 mod music;
 pub use music::{Directory, LibraryCommand, LibraryView, MusicCommand, MusicFormat, Transport};
 
+use crate::battery::{Battery, Supply};
 use crate::signal::BENCH_DURATION_MS;
 use crate::signal::Signal;
 
@@ -104,6 +105,7 @@ enum Page {
     Tools,
     Settings,
     EditSetting,
+    Power,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -224,6 +226,7 @@ pub struct Ui {
     feedback: Option<bool>,
     feedback_ms: u32,
     usb: Usb,
+    battery: Option<Battery>,
 }
 
 #[derive(Default)]
@@ -286,6 +289,7 @@ impl Default for Ui {
             feedback: None,
             feedback_ms: 0,
             usb: Usb::default(),
+            battery: None,
         }
     }
 }
@@ -409,6 +413,7 @@ impl Ui {
                 | Page::EditSetting
                 | Page::Tool(Tool::Usb)
                 | Page::UsbStatus
+                | Page::Power
         ) {
             return false;
         }
@@ -440,7 +445,7 @@ impl Ui {
                 HomeItem::Settings => Tool::Screen,
             },
             Page::Tools => Tool::ALL[self.tools_index + 1],
-            Page::Settings | Page::EditSetting => Tool::Screen,
+            Page::Settings | Page::EditSetting | Page::Power => Tool::Screen,
             Page::Tool(tool) => tool,
             Page::TuneWave => Tool::Waveform,
             Page::UsbStatus => Tool::Usb,
@@ -466,11 +471,51 @@ impl Ui {
 
     const TOOLS_LEN: usize = Tool::ALL.len() - 2;
 
-    fn settings_len(&self) -> usize {
+    fn preference_count(&self) -> usize {
         if self.music.standalone.is_some() {
             SETTINGS.len()
         } else {
             1
+        }
+    }
+
+    fn settings_len(&self) -> usize {
+        self.preference_count() + usize::from(self.battery.is_some())
+    }
+
+    /// Publish battery observations without waking the display or changing navigation.
+    /// Returns whether the current presentation needs a redraw.
+    pub fn set_battery(&mut self, mut battery: Battery) -> bool {
+        battery.level = battery.level.filter(|level| *level <= 4);
+        battery.percent = battery.percent.filter(|percent| *percent <= 100);
+        if battery.supply == Supply::Usb {
+            battery.level = None;
+        }
+        if battery.level.is_none() {
+            battery.percent = None;
+        }
+        battery.low &= battery.supply == Supply::Battery && battery.level.is_some();
+
+        let previous = self.battery.replace(battery);
+        if self.asleep || previous == Some(battery) {
+            return false;
+        }
+        let badge_changed =
+            || self.hold_preview_step() == 0 && display::battery_badge_changed(previous, battery);
+        match self.page {
+            Page::Settings => previous.is_none(),
+            Page::Power => true,
+            Page::Home => previous.is_none() || badge_changed(),
+            Page::Tool(Tool::Music)
+                if self.music.standalone.is_some() && self.music_now_playing() =>
+            {
+                let warning = |state: Battery| state.low.then_some(state.percent);
+                badge_changed()
+                    || self.transport() != Some(Transport::Failed)
+                        && previous.and_then(warning) != warning(battery)
+            }
+            Page::Tool(Tool::Music) if self.music_list_visible() => badge_changed(),
+            _ => false,
         }
     }
 
@@ -490,6 +535,9 @@ impl Ui {
         match (self.page, event) {
             (Page::Settings, Event::Rotate(steps)) => {
                 self.setting = wrap_index(self.setting, steps, self.settings_len());
+            }
+            (Page::Settings, Event::Select) if self.setting == self.preference_count() => {
+                self.page = Page::Power;
             }
             (Page::Settings, Event::Select) => {
                 self.setting_edit = self.setting_value();
@@ -511,7 +559,7 @@ impl Ui {
                 }
                 self.page = Page::Settings;
             }
-            (Page::EditSetting, Event::Back) => self.page = Page::Settings,
+            (Page::EditSetting | Page::Power, Event::Back) => self.page = Page::Settings,
             _ => (),
         }
     }
@@ -805,7 +853,7 @@ impl Ui {
                 }
                 return;
             }
-            Page::Settings | Page::EditSetting => return self.settings_input(event),
+            Page::Settings | Page::EditSetting | Page::Power => return self.settings_input(event),
             _ => (),
         }
 
@@ -854,7 +902,7 @@ impl Ui {
             Page::Tools => {
                 self.tools_index = wrap_index(self.tools_index, detents, Self::TOOLS_LEN)
             }
-            Page::Home | Page::Settings | Page::EditSetting => unreachable!(),
+            Page::Home | Page::Settings | Page::EditSetting | Page::Power => unreachable!(),
             Page::Tool(Tool::Tone) | Page::TuneWave => {
                 let hz = i64::from(self.hz) + i64::from(detents) * i64::from(self.tone_step());
                 self.set_hz(hz.clamp(i64::from(MIN_HZ), i64::from(MAX_HZ)) as u32);
