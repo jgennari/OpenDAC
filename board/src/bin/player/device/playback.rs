@@ -39,7 +39,6 @@ impl DeviceMenu {
         let mut shown_preview = 0;
         let mut last_tick = self.menu.now_us;
 
-        let mut phase = 0;
         while self.menu.tools.slot.native_busy() {
             let t = &mut self.menu.tools;
             let stop = t.stop || self.loader_at_us.is_some();
@@ -60,6 +59,7 @@ impl DeviceMenu {
             self.menu.advance_clock();
             self.poll_usb();
             if self.power_stopping() {
+                self.menu.cancel_adc();
                 if let Some(mut transfer) = panel.take() {
                     self.oled_healthy &= transfer.finish(&mut PanelPins);
                 }
@@ -69,7 +69,7 @@ impl DeviceMenu {
             let controls_due = now >= next_controls;
             if controls_due {
                 next_controls = now + 1000;
-                self.poll_native_controls(now, &mut phase, &mut last_tick);
+                self.poll_native_controls(now, &mut last_tick);
                 self.request_wheel_standby();
                 if self.power_stopping() {
                     continue;
@@ -118,6 +118,7 @@ impl DeviceMenu {
                 panel = self.render_native_frame(tool, interrupted);
             }
         }
+        self.menu.cancel_adc();
         // The transport can complete before the usual USB poll in the loop.
         // Service pending Control reports before native_finish can queue work.
         if self.usb.control_pending() {
@@ -141,7 +142,6 @@ impl DeviceMenu {
             self.oled_healthy &= released && (transfer.complete() || self.power_stopping());
         }
 
-        sar::music_sample(&mut phase, true);
         let t = &mut self.menu.tools;
         if let Some(signal) = tool {
             let status = t.slot.native_status();
@@ -158,7 +158,7 @@ impl DeviceMenu {
         self.menu.advance_clock();
     }
 
-    fn poll_native_controls(&mut self, now: u64, phase: &mut u8, last_tick: &mut u64) {
+    fn poll_native_controls(&mut self, now: u64, last_tick: &mut u64) {
         // Capture the pins at the scheduled poll before SD or codec work
         // can delay sampling. Service audio before advancing the marquee.
         let pins = Menu::pins();
@@ -169,20 +169,7 @@ impl DeviceMenu {
 
         self.menu.poll_keys(pins, false);
 
-        if pins & 2 == 0 {
-            sar::music_sample(phase, true);
-            self.menu.ladder.inhibit();
-        } else if now >= self.menu.next_sample {
-            if let Some(raw) = sar::music_sample(phase, false)
-                && let Some(event) = self.menu.ladder.sample(raw)
-            {
-                self.menu.tools.input(event, now);
-                self.menu.dirty = true;
-            }
-            if *phase == 0 {
-                self.menu.next_sample = now + 10000;
-            }
-        }
+        self.menu.poll_adc(pins);
         self.native_audio();
     }
 

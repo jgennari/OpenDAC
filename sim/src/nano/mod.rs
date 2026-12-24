@@ -392,6 +392,12 @@ impl Nano {
         self.board.wheel_since_us()
     }
 
+    /// Set the ten-bit input for the next channel 0 conversion.
+    /// Set `None` to simulate a converter that fails to complete on channel 0.
+    pub fn set_battery_adc(&mut self, raw: Option<u16>) {
+        self.board.set_battery_adc(raw);
+    }
+
     pub fn input(&mut self, event: Event) {
         self.board.input(event);
     }
