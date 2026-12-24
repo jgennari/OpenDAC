@@ -1638,10 +1638,13 @@ fn now_playing_scrolls_long_title_and_shows_temporary_volume() {
     ui.render_music_serviced(&mut expected, "B SHORT", || {});
     nano.input(Event::Next);
     assert!((0..48).any(|_| {
-        // The new title can appear before codec startup finishes. Check
-        // volume during actual playback, after the new source reaches I²S.
+        // The new title and nonzero I²S samples can precede the first
+        // active meter frame during a track switch. Wait for both channels
+        // at x=91 (rows 9–11 and 13–15) before testing playback controls.
         let pcm = step(&mut nano, "switch to short title");
-        signal(&pcm) > 100
+        let meters = nano.frame()[128 + 91] & 0xee == 0xee;
+        meters
+            && signal(&pcm) > 100
             && label(&nano, &expected)
             && matches_region(&nano, &expected, 25..32, 40..88)
     }));
