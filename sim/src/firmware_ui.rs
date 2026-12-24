@@ -181,7 +181,7 @@ impl<S: AudioSink> Engine<S> {
         if self.halted {
             return Ok(());
         }
-        self.advance_hold(None);
+        self.advance_loader(None);
         if self.wheel.terminal() {
             return Ok(());
         }
@@ -209,7 +209,7 @@ impl<S: AudioSink> Engine<S> {
             }
             let starting = self.transition_until.is_some();
             self.step()?;
-            self.advance_hold(None);
+            self.advance_loader(None);
             if self.wheel.terminal() {
                 break;
             }

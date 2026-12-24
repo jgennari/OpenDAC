@@ -1,24 +1,18 @@
-//! Virtual Nano only. Never route these commands through DeviceTransport.
+//! Forward wheel edges to the guest and adapt the emulator-only Loader shortcut.
 use super::*;
-use opendac::device_protocol::{diagnostic, power};
-
-// Leave the linked player's five-second standby and startup release filter intact.
-const STANDBY_RELEASE_MS: u64 = 5250;
+use opendac::device_protocol::diagnostic;
 
 #[derive(Default)]
 pub(super) struct Wheel {
-    hold: Hold,
-    pressed: Option<u64>,
-    pending: bool,
-    standby_until: Option<u64>,
-    accepted: Option<(WheelStage, Instant)>,
-    stopping: Option<u64>,
+    pressed: bool,
+    loader: Hold,
+    loader_flash_until: Option<Instant>,
     error: Option<String>,
 }
 
 impl Wheel {
     pub(super) fn terminal(&self) -> bool {
-        self.accepted.is_some()
+        self.loader_flash_until.is_some()
     }
 }
 
@@ -28,140 +22,56 @@ impl<S: AudioSink> Engine<S> {
     }
 
     pub(super) fn input(&mut self, input: VirtualInput) {
-        if self.halted
-            || self.wheel.terminal()
-            || self.wheel.stopping.is_some()
-            || self.wheel.standby_until.is_some()
-        {
+        if self.halted || self.wheel.terminal() {
             return;
         }
-        let now = self.ms();
-        let awake = self.nano.frame() != &[0; 512];
         match input {
-            VirtualInput::Loader(true) if awake && self.wheel.pressed.is_none() => {
-                self.wheel.hold.begin(Gesture::Loader, now)
+            VirtualInput::Loader(true) if !self.wheel.pressed && self.nano.frame() != &[0; 512] => {
+                self.wheel.loader.begin(Gesture::Loader, self.ms())
             }
             VirtualInput::Loader(true) => (),
-            VirtualInput::Loader(false) => self.advance_hold(Some(Gesture::Loader)),
+            VirtualInput::Loader(false) => self.advance_loader(Some(Gesture::Loader)),
             VirtualInput::Cancel => {
-                self.wheel.pending = false;
-                self.wheel.hold.cancel();
+                self.wheel.loader.cancel();
                 self.release_gpio();
             }
             VirtualInput::Button(Event::WheelPress) => {
-                if self.wheel.pressed.is_none() {
-                    self.wheel.pressed = Some(now);
-                    self.wheel.pending = awake;
+                if !self.wheel.pressed {
+                    self.wheel.loader.cancel();
+                    self.wheel.pressed = true;
                     self.gpio(Event::WheelPress);
                 }
             }
-            VirtualInput::Button(Event::WheelRelease) => {
-                self.advance_hold(Some(Gesture::Wheel));
-                if self.wheel.standby_until.is_none() {
-                    self.release_gpio();
-                }
-            }
+            VirtualInput::Button(Event::WheelRelease) => self.release_gpio(),
             VirtualInput::Button(event) => {
-                self.wheel.pending = false;
-                self.wheel.hold.cancel();
+                self.wheel.loader.cancel();
                 self.gpio(event);
             }
         }
     }
 
     fn release_gpio(&mut self) {
-        self.wheel.pending = false;
-        if self.wheel.pressed.take().is_some() {
+        if std::mem::take(&mut self.wheel.pressed) {
             self.gpio(Event::WheelRelease);
         }
     }
 
-    pub(super) fn advance_hold(&mut self, release: Option<Gesture>) {
-        let now = self.ms();
-        if let Some(until) = self.wheel.standby_until {
-            if now >= until {
-                self.release_gpio();
-                self.wheel.standby_until = None;
-            }
+    pub(super) fn advance_loader(&mut self, release: Option<Gesture>) {
+        if self.wheel.loader.advance(self.ms(), release) != Some(Action::Loader) {
             return;
         }
-        if let Some(next) = self.wheel.stopping {
-            if now >= next {
-                self.wheel.stopping = None;
-                self.power(power::Command::Status);
-            }
+        if let Err(e) = self.nano.device_enumerate() {
+            self.wheel.error = Some(e);
             return;
         }
-        if self.wheel.pending
-            && let Some(edge) = self.nano.wheel_since_us()
-        {
-            let start = edge.div_ceil(1000);
-            if self.wheel.pressed.is_some_and(|at| start >= at) {
-                self.wheel.pending = false;
-                self.wheel.pressed = Some(start);
-                self.wheel.hold.begin(Gesture::Wheel, start);
-            }
-        }
-        if let Some(action) = self.wheel.hold.advance(now, release) {
-            if action == Action::Standby {
-                // Continue the same GPIO level only after the user releases.
-                // Run bounded startup quanta until the guest samples standby.
-                let until = self.wheel.pressed.unwrap() + STANDBY_RELEASE_MS;
-                self.wheel.standby_until = Some(until);
+        match self.nano.device_exchange(&diagnostic::loader_request(1)) {
+            Ok(reply) if reply[1] == 0x85 && diagnostic::decode(&reply, 1).is_some() => {
                 self.mute();
-                self.transition_until = Some(until * BOARD_CYCLES_PER_MS);
-                return;
+                self.wheel.loader_flash_until =
+                    Some(Instant::now() + Duration::from_millis(FLASH_MS));
             }
-            self.release_gpio();
-            if let Err(e) = self.nano.device_enumerate() {
-                self.wheel.error = Some(e);
-                return;
-            }
-            if action == Action::Shutdown {
-                self.power(power::Command::Shutdown);
-            } else {
-                match self.nano.device_exchange(&diagnostic::loader_request(1)) {
-                    Ok(reply) if reply[1] == 0x85 && diagnostic::decode(&reply, 1).is_some() => {
-                        self.accept(WheelStage::EnteringLoader)
-                    }
-                    _ => self.wheel.error = Some("Loader rejected".into()),
-                }
-            }
+            _ => self.wheel.error = Some("Loader rejected".into()),
         }
-        // A waking or cancelled press must never reach legacy standby.
-        if self
-            .wheel
-            .pressed
-            .is_some_and(|start| now.saturating_sub(start) >= opendac::ui::hold::SHUTDOWN_MS)
-        {
-            self.release_gpio();
-        }
-    }
-
-    fn power(&mut self, command: power::Command) {
-        let request = power::request(1, command);
-        match self.nano.device_exchange(&request) {
-            Ok(reply) if reply == power::response(&request, power::Stage::Quiesced, false) => {
-                self.accept(WheelStage::PoweringOff)
-            }
-            Ok(reply)
-                if [
-                    power::Stage::SilenceAudio,
-                    power::Stage::FinishStorage,
-                    power::Stage::BlankDisplay,
-                ]
-                .iter()
-                .any(|&s| reply == power::response(&request, s, false)) =>
-            {
-                self.wheel.stopping = Some(self.ms() + 20)
-            }
-            _ => self.wheel.error = Some("Shutdown rejected or blocked".into()),
-        }
-    }
-
-    fn accept(&mut self, stage: WheelStage) {
-        self.mute();
-        self.wheel.accepted = Some((stage, Instant::now() + Duration::from_millis(FLASH_MS)));
     }
 }
 
@@ -171,19 +81,18 @@ impl Snapshot {
             self.error = engine.wheel.error.take();
         }
         let overlay = if self.halted || self.error.is_some() {
-            engine.wheel.pending = false;
-            engine.wheel.hold.cancel();
+            engine.wheel.loader.cancel();
             None
-        } else if let Some((stage, until)) = engine.wheel.accepted {
+        } else if let Some(until) = engine.wheel.loader_flash_until {
             if Instant::now() >= until {
                 self.pixels.fill(0);
                 self.halted = true;
                 engine.halted = true;
                 return;
             }
-            Some((stage, 21))
+            Some((WheelStage::EnteringLoader, 21))
         } else {
-            engine.wheel.hold.preview(engine.ms())
+            engine.wheel.loader.preview(engine.ms())
         };
         if let Some((stage, bars)) = overlay {
             if self.overlay != overlay {
@@ -211,20 +120,23 @@ mod tests {
         let end = e.ms() + ms;
         while e.ms() < end && !e.wheel.terminal() {
             e.step().unwrap();
-            e.advance_hold(None);
+            e.advance_loader(None);
         }
         assert!(e.wheel.error.is_none(), "{:?}", e.wheel.error);
     }
 
     #[test]
     fn unsupported_guest_never_flashes_or_retries() {
-        let nano = Nano::load(&super::super::tests::minimal_firmware()).unwrap();
+        let mut image = super::super::tests::minimal_firmware();
+        // Sleep while the clock advances. This guest never answers USB.
+        image[0x400..0x402].copy_from_slice(&[0x30, 0xbf]); // WFI
+        let nano = Nano::load(&image).unwrap();
         let mut e = Engine::new(nano, Instant::now(), NanoSound::default());
-        e.wheel.hold.begin(Gesture::Loader, 0);
+        e.wheel.loader.begin(Gesture::Loader, 0);
         e.nano.run(37_000_000).unwrap();
-        e.advance_hold(None);
+        e.advance_loader(None);
         assert!(e.wheel.error.take().is_some());
-        e.advance_hold(Some(Gesture::Loader));
+        e.advance_loader(Some(Gesture::Loader));
         assert!(!e.wheel.terminal());
         assert!(e.wheel.error.is_none());
     }
@@ -241,33 +153,47 @@ mod tests {
         e
     }
 
-    #[test]
-    #[ignore = "requires linked player"]
-    fn linked_terminal_actions() {
-        for (trigger, expected, duration) in [
-            (Loader(true), WheelStage::EnteringLoader, 1500),
-            (Button(Event::WheelPress), WheelStage::PoweringOff, 4000),
-        ] {
-            let mut e = player();
-            e.input(trigger);
-            advance(&mut e, duration - 4);
-            assert!(!e.wheel.terminal());
-            advance(&mut e, 400);
-            assert_eq!(e.wheel.accepted.unwrap().0, expected);
-            e.input(Button(Event::WheelRelease));
-            let mut s = Snapshot::new([0; 512]);
-            s.paint(&mut e);
-            assert_eq!(s.overlay, Some((expected, 21)));
-            e.wheel.accepted.as_mut().unwrap().1 = Instant::now();
-            s.paint(&mut e);
-            assert_eq!(s.pixels, [0; 512]);
-            assert!(e.halted);
+    fn assert_native_preview(e: &mut Engine<NanoSound>, stage: WheelStage) {
+        let mut s = Snapshot::new([0; 512]);
+        s.paint(e);
+        assert_eq!(s.overlay, None);
+        assert_eq!(&s.pixels, e.nano.frame());
+        let mut frame = Framebuffer::default();
+        draw_wheel_hold(&mut frame, stage, 0);
+        // The first three OLED pages contain the icon and text. Progress
+        // varies with the last guest redraw and occupies the fourth page.
+        for y in 0..24 {
+            for x in 0..128 {
+                assert_eq!(
+                    s.pixels[y / 8 * 128 + x] & (1 << (y % 8)) != 0,
+                    frame.pixel(x, y),
+                    "{stage:?} at ({x}, {y})"
+                );
+            }
         }
     }
 
     #[test]
     #[ignore = "requires linked player"]
-    fn linked_cancel_restores_post_back_view_without_click() {
+    fn linked_loader_acceptance() {
+        let mut e = player();
+        e.input(Loader(true));
+        advance(&mut e, 1496);
+        assert!(!e.wheel.terminal());
+        advance(&mut e, 400);
+        assert!(e.wheel.terminal());
+        let mut s = Snapshot::new([0; 512]);
+        s.paint(&mut e);
+        assert_eq!(s.overlay, Some((WheelStage::EnteringLoader, 21)));
+        e.wheel.loader_flash_until = Some(Instant::now());
+        s.paint(&mut e);
+        assert_eq!(s.pixels, [0; 512]);
+        assert!(e.halted);
+    }
+
+    #[test]
+    #[ignore = "requires linked v0.5.9 player"]
+    fn linked_wheel_cancel_restores_post_back_view() {
         let mut e = player();
         let home = *e.nano.frame();
         e.input(Button(Event::Select));
@@ -277,44 +203,59 @@ mod tests {
         advance(&mut e, 900);
         assert_eq!(e.nano.frame(), &home);
         advance(&mut e, 1800);
-        let mut s = Snapshot::new(home);
-        s.paint(&mut e);
-        assert_eq!(s.overlay.unwrap().0, WheelStage::Shutdown);
+        assert_native_preview(&mut e, WheelStage::Shutdown);
         e.input(Button(Event::WheelRelease));
         advance(&mut e, 400);
-        s.paint(&mut e);
-        assert_eq!(s.pixels, home);
+        assert_eq!(e.nano.frame(), &home);
+        assert!(e.nano.wheel_since_us().is_none());
+
         e.input(Button(Event::WheelPress));
-        advance(&mut e, 1600);
+        advance(&mut e, 2800);
         e.input(Cancel);
         advance(&mut e, 400);
-        assert_eq!(e.nano.frame(), &home);
-        assert!(e.wheel.standby_until.is_none());
+        assert!(e.nano.wheel_since_us().is_none());
+        assert_ne!(e.nano.frame(), &[0; 512]);
     }
 
     #[test]
-    #[ignore = "requires linked player"]
-    fn linked_cancel_standby_and_wake() {
+    #[ignore = "requires linked v0.5.9 player"]
+    fn linked_wheel_sleep_releases_gpio_and_wakes_on_fresh_click() {
         let mut e = player();
         e.input(Loader(true));
         advance(&mut e, 1400);
         e.input(Cancel);
         e.input(Button(Event::WheelPress));
-        advance(&mut e, 1800);
-        e.input(Button(Event::Rotate(1)));
-        advance(&mut e, 3600);
+        advance(&mut e, 1750);
+        assert_native_preview(&mut e, WheelStage::Sleep);
         e.input(Button(Event::WheelRelease));
-        advance(&mut e, 100);
-        assert_ne!(e.nano.frame(), &[0; 512]);
-        e.input(Button(Event::WheelPress));
-        advance(&mut e, 1550);
-        e.input(Button(Event::WheelRelease));
-        advance(&mut e, 4000);
+        advance(&mut e, 400);
+        assert!(e.nano.wheel_since_us().is_none());
         assert_eq!(e.nano.frame(), &[0; 512]);
         e.input(Button(Event::WheelPress));
         advance(&mut e, 60);
         e.input(Button(Event::WheelRelease));
         advance(&mut e, 300);
         assert_ne!(e.nano.frame(), &[0; 512]);
+    }
+
+    #[test]
+    #[ignore = "requires linked v0.5.9 player"]
+    fn linked_wheel_shutdown_stays_blank_on_fresh_click() {
+        let mut e = player();
+        e.input(Button(Event::WheelPress));
+        advance(&mut e, 3900);
+        assert_native_preview(&mut e, WheelStage::Shutdown);
+        advance(&mut e, 700);
+        assert_eq!(e.nano.frame(), &[0; 512]);
+        assert!(e.nano.wheel_since_us().is_some());
+        assert!(!e.wheel.terminal());
+        e.input(Button(Event::WheelRelease));
+        advance(&mut e, 100);
+        e.input(Button(Event::WheelPress));
+        advance(&mut e, 60);
+        e.input(Button(Event::WheelRelease));
+        advance(&mut e, 300);
+        assert!(!e.wheel.pressed);
+        assert_eq!(e.nano.frame(), &[0; 512]);
     }
 }

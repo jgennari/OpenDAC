@@ -22,7 +22,7 @@ Browse folders under **Player → Files** or find music by artist and album. On 
 |:---:|:---:|:---:|
 | Now Playing | Volume | Browsing during playback |
 
-Click the wheel to pause or resume, turn it to change volume (↑ raises it and ↓ lowers it in the desktop emulator), and hold it to browse. Playback continues while you browse the library or open Settings from Home. Press Play while browsing the library, select the active track, or use Back from Home to reopen Now Playing. On the Nano, hold the side Play button to stop, including in Settings. See [Virtual Nano wheel holds](sim/README.md#virtual-nano-wheel-holds) for emulator Sleep, shutdown and Loader controls and their hardware limits.
+Click the wheel to pause or resume, turn it to change volume (↑ raises it and ↓ lowers it in the desktop emulator), and hold it to browse. Playback continues while you browse the library or open Settings from Home. Press Play while browsing the library, select the active track, or use Back from Home to reopen Now Playing. On the Nano, hold the side Play button to stop, including in Settings. See [Virtual Nano wheel holds](sim/README.md#virtual-nano-wheel-holds) for the v0.5.9 firmware’s Sleep and Shut Down stages and the emulator’s Loader shortcut.
 
 ### Battery and USB power
 
