@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Empty folders and card errors no longer show a hold-for-Back hint.
+
 - Hold the wheel for three seconds to shut down. Release during the countdown to cancel. This replaces Sleep and the old five-second standby gesture.
 - The screen defaults to Always On. Auto Power Off defaults to five idle minutes on battery when paused or stopped.
 - The charging bolt now sits inside the battery. Settings no longer includes the Power page or editing hints. Click to save or hold to discard. USB remains on Home.

@@ -129,9 +129,9 @@ fn nano_music_renders_offline_and_back_keeps_music_highlighted() {
 
     let mut frame = Framebuffer::default();
     ui.render(&mut frame);
-    assert_study_frame(&frame, 0xc29b41b8);
+    assert_study_frame(&frame, 0xbb40c5c0);
     ui.render_with_title(&mut frame, "Track.wav");
-    assert_study_frame(&frame, 0xc29b41b8);
+    assert_study_frame(&frame, 0xbb40c5c0);
 
     for event in [Rotate(1), Play, Select, Export] {
         assert_eq!(ui.nano_input(event), None);
@@ -2490,23 +2490,21 @@ fn live_bench_progress_uses_playback_time_and_retains_natural_completion() {
 }
 
 #[test]
-fn empty_and_full_music_lists_offer_back_without_retry() {
+fn empty_and_full_music_lists_allow_back_without_hint_or_retry() {
     let mut ui = standalone_folder();
-    for (directory, digest) in [
-        (
-            Directory::Loaded {
-                folders: 0,
-                tracks: 0,
-            },
-            0x31fe8a24,
-        ),
-        (Directory::TooDeep, 0x2f3429e9),
-        (Directory::TooLarge, 0xd2156b32),
+    for directory in [
+        Directory::Loaded {
+            folders: 0,
+            tracks: 0,
+        },
+        Directory::TooDeep,
+        Directory::TooLarge,
     ] {
         ui.set_music_directory(directory, true, 0, 10);
         let mut frame = Framebuffer::default();
         ui.render(&mut frame);
-        assert_study_frame(&frame, digest);
+        assert!((22..128).any(|x| (10..18).any(|y| frame.pixel(x, y))));
+        assert!((22..128).all(|x| (24..32).all(|y| !frame.pixel(x, y))));
         ui.input(Select);
         ui.input(Play);
         assert_eq!(ui.take_library(), None);

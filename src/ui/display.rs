@@ -408,14 +408,7 @@ pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
         Page::Tool(Tool::Bench) => bench(frame, ui),
         Page::Tool(Tool::Music) if ui.music.standalone.is_some() => music(frame, ui, ""),
         Page::Tool(Tool::Music) if ui.nano => {
-            notice(
-                frame,
-                b"SD CARD",
-                b"SD OFFLINE",
-                b"HOLD TO GO BACK",
-                Icon::Sd,
-                b"",
-            );
+            notice(frame, b"SD CARD", b"SD OFFLINE", b"", Icon::Sd, b"");
         }
         Page::Tool(Tool::Music) => {
             header(frame, Tool::Music.title());
@@ -910,17 +903,9 @@ pub(super) fn music(frame: &mut Framebuffer, ui: &Ui, name: &str) {
             Directory::Loaded { .. } => b"EMPTY FOLDER",
         };
         frame.text(MARGIN, 12, message, 1, true);
-        frame.text(
-            MARGIN,
-            FOOTER_Y,
-            if m.nested {
-                b"HOLD TO GO BACK"
-            } else {
-                b"DROP MUSIC FOLDER"
-            },
-            1,
-            true,
-        );
+        if !m.nested {
+            frame.text(MARGIN, FOOTER_Y, b"DROP MUSIC FOLDER", 1, true);
+        }
         return;
     }
     let folders = m.directory.folders();
@@ -1404,8 +1389,8 @@ fn standalone_music(
             Directory::Unreadable if ui.transport().is_none() => {
                 (b"CANNOT READ", b"CLICK TO RETRY", Icon::Sd)
             }
-            Directory::Loaded { .. } => (b"EMPTY FOLDER", b"HOLD TO GO BACK", Icon::Folder),
-            status => (card_message(status), b"HOLD TO GO BACK", Icon::Sd),
+            Directory::Loaded { .. } => (b"EMPTY FOLDER", b"", Icon::Folder),
+            status => (card_message(status), b"", Icon::Sd),
         };
         if ui.nano && directory == Directory::Missing && browser.interrupted {
             notice(frame, source, b"CARD REMOVED", hint, icon, b"STOPPED");

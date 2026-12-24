@@ -85,7 +85,7 @@ impl ReadFeedback {
         if failed {
             frame.bytes[..HEADER].fill(0);
             let action: &[u8] = if ui.music_playing_index().is_some() {
-                b"HOLD BACK"
+                b""
             } else {
                 b"CLICK RETRY"
             };
