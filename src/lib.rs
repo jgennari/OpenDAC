@@ -1,6 +1,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod battery;
 pub mod device_protocol;
 pub mod metadata;
 pub mod nano_layout;
