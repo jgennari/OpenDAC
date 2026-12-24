@@ -1,7 +1,5 @@
 #[path = "audio.rs"]
 mod audio;
-#[path = "descriptors.rs"]
-mod descriptors;
 #[path = "file.rs"]
 mod file;
 #[path = "storage.rs"]

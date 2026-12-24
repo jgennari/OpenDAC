@@ -7,6 +7,8 @@ use opendac_board::registers::{CRU_BASE, GRF_BASE, USB_BASE};
 
 #[path = "usb/control.rs"]
 mod control;
+#[path = "usb/descriptors.rs"]
+mod descriptors;
 
 use control::Request;
 
