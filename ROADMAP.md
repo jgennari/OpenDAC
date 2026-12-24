@@ -18,10 +18,10 @@
 - [x] Test the [gauge model](docs/development/058-battery.md#factory-gauge) across thresholds, noisy readings, stale samples and USB transitions.
 - [x] Share the ADC with the rocker and verify uninterrupted playback and responsive controls during sampling in linked replay.
 - [x] Match [all eight designs](docs/development/058-battery.md#pixel-verification) in host UI tests with zero differing pixels per frame.
-- [x] Test uncalibrated and unknown states. Hide percentages until calibrated and show USB power alone when charging is unconfirmed.
+- [x] Show [estimated percentage and factory-style charging and full indicators](docs/development/058-gauge.md#factory-scale-and-percentage). Fall back to USB power or unknown when samples expire.
 - [ ] On HW 1.0.0, compare [digital readings and OLED transitions](docs/development/058-battery.md#hardware-checks) during browsing, playback and USB attach/detach.
-- [ ] Confirm charging and full indications against independent current measurements before enabling them on hardware.
-- [ ] Validate the percentage estimate against measured discharge before enabling it on hardware.
+- [ ] Confirm charging and full indications against independent current measurements on hardware.
+- [ ] Validate the percentage estimate against measured discharge on hardware.
 
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
 
