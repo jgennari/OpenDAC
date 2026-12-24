@@ -64,6 +64,8 @@ Run `./scripts/check.sh` and [open a pull request](https://github.com/jgennari/O
 
 ## Build and test
 
+See [display timeout verification](docs/development/059-timeout.md#linked-virtual-nano-check) for the linked Virtual Nano playback and wheel wake test.
+
 ### Native desktop
 
 Install Rust 1.96.0 and the [platform dependencies](sim/README.md#native-desktop). From the repository root, start the emulator with
