@@ -28,7 +28,7 @@ Click the wheel to pause or resume, turn it to change volume (↑ raises it and 
 
 Hold the wheel for **three seconds** to shut down. Release during the countdown to cancel. Eject shared drives first. USB power defers cutoff until unplugged. Wait five seconds, then hold the wheel for three seconds to power on. See [Nano shutdown](docs/development/059-power.md) for replay commands and hardware limits.
 
-The screen defaults to **Always On**. Under [Settings](docs/development/059-settings.md), turn to preview, click to save or hold for Back to discard. **Auto Power Off** defaults to five minutes of inactivity on battery when paused or stopped. USB power, File or DAC mode, playback and active signal generation suspend it. USB modes remain on Home.
+The screen defaults to **Always On**. The two timer lists highlight the cursor and check the saved value. Under [Settings](docs/development/059-settings.md), turn to preview, click to save or hold for Back to discard. **Auto Power Off** defaults to five minutes of inactivity on battery when paused or stopped. USB power, File or DAC mode, playback and active signal generation suspend it. USB modes remain on Home.
 
 The [battery badge](docs/development/059-badge.md) shows up to four bars on battery, a black bolt on white while charging and four bars when full. An unknown battery reading shows a question mark. USB alone shows an empty outline. HW 1.0.0 can report full early on USB. See [calibration limits](docs/development/058-gauge.md#factory-scale-and-percentage).
 

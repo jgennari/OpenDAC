@@ -559,6 +559,52 @@ fn settings_labels(ui: &Ui) -> (&'static [u8], &'static [u8], Icon) {
     (title, values[ui.setting_value()], icon)
 }
 
+fn invert_list_row(frame: &mut Framebuffer, y: usize, service: &mut dyn FnMut()) {
+    for j in y..y + 9 {
+        for byte in &mut frame.bytes[j * STRIDE..(j + 1) * STRIDE] {
+            *byte = !*byte;
+        }
+        if j == y || j == y + 8 {
+            frame.set(0, j, false);
+            frame.set(127, j, false);
+        }
+        service();
+    }
+}
+
+fn timer_choices(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
+    let (title, values) = SETTINGS[ui.setting];
+    let cursor = ui.setting_edit;
+    serviced_heading(
+        frame,
+        title,
+        b"",
+        None,
+        Some((cursor, values.len())),
+        None,
+        service,
+    );
+    // Keep the cursor centered except at either end of the list.
+    let first = cursor.saturating_sub(1).min(values.len() - 3);
+    let mut y = 7;
+    for (index, value) in values.iter().enumerate().skip(first).take(3) {
+        let focused = index == cursor;
+        let top = y + usize::from(focused);
+        let mark = if index == ui.setting_value() {
+            [127, 65, 67, 85, 73, 65, 127]
+        } else {
+            [127, 65, 65, 65, 65, 65, 127]
+        };
+        frame.icon(2, top, 7, &mark);
+        ink(frame, LIST_X, top, value, false, 1);
+        service();
+        if focused {
+            invert_list_row(frame, y, service);
+        }
+        y += if focused { 10 } else { 8 };
+    }
+}
+
 fn settings(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
     let (title, subtitle, icon) = settings_labels(ui);
     if ui.page == Page::Settings {
@@ -571,6 +617,8 @@ fn settings(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
             (None, ui.nav_card_step(), ""),
             service,
         );
+    } else if ui.setting < 2 {
+        timer_choices(frame, ui, service);
     } else {
         study::serviced_notice(
             frame,
@@ -1654,16 +1702,7 @@ fn music_rows(
                 service,
             );
             if focused {
-                for j in y..y + 9 {
-                    for byte in &mut frame.bytes[j * STRIDE..(j + 1) * STRIDE] {
-                        *byte = !*byte;
-                    }
-                    if j == y || j == y + 8 {
-                        frame.set(0, j, false);
-                        frame.set(127, j, false);
-                    }
-                    service();
-                }
+                invert_list_row(frame, y, service);
             }
         }
         y += if focused { 10 } else { 8 };

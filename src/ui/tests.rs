@@ -2161,7 +2161,9 @@ fn settings_preview_values_commit_on_click_and_cancel_on_back() {
         assert_eq!(ui.page, Page::EditSetting);
         let mut frame = Framebuffer::default();
         ui.render(&mut frame);
-        assert!((24..32).all(|y| (22..128).all(|x| !frame.pixel(x, y))));
+        if row >= 2 {
+            assert!((24..32).all(|y| (22..128).all(|x| !frame.pixel(x, y))));
+        }
         ui.nano_input(Rotate(steps));
         let new = initial.wrapping_add_signed(steps as isize);
         assert_eq!(ui.setting_edit, new);
@@ -2771,4 +2773,33 @@ fn nano_internal_source_is_opt_in_and_switches_from_missing_sd() {
     ui.input(Select);
     assert!(!ui.music_internal());
     assert_eq!(ui.take_library(), Some(LibraryCommand::Retry));
+}
+
+#[test]
+fn timer_choice_lists_distinguish_saved_value_from_cursor() {
+    let mut ui = Ui::nano();
+    for e in [Rotate(-1), Select, Select] {
+        ui.input(e);
+    }
+    let mut f = Framebuffer::default();
+    ui.render(&mut f);
+    assert!(f.pixel(100, 9) && !f.pixel(5, 12)); // checked and focused
+    ui.input(Rotate(1));
+    ui.render(&mut f);
+    assert!(!f.pixel(100, 9) && f.pixel(5, 11)); // saved value stays checked
+    assert!(f.pixel(100, 17) && f.pixel(5, 20)); // unchecked cursor
+    ui.input(Back);
+    assert_eq!(ui.timeout_index, 0);
+    ui.input(Rotate(1));
+    ui.input(Select);
+    ui.render(&mut f);
+    assert!(f.pixel(100, 17) && !f.pixel(5, 20));
+    ui.input(Rotate(2));
+    ui.render(&mut f);
+    assert!(f.pixel(100, 25) && f.pixel(5, 28));
+    ui.input(Select);
+    assert_eq!(ui.auto_power_off_ms(), 900_000);
+    ui.input(Select);
+    ui.render(&mut f);
+    assert!(f.pixel(100, 25) && !f.pixel(5, 28));
 }
