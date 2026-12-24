@@ -5,7 +5,6 @@ const SEGMENTS: usize = 21;
 /// Screen shown while the wheel is held or after an action is accepted.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum WheelStage {
-    Sleep,
     Shutdown,
     Loader,
     PoweringOff,
@@ -35,10 +34,6 @@ pub fn draw_wheel_hold_serviced(
         }
     };
     match stage {
-        WheelStage::Sleep => {
-            frame.icon(3, 2, 15, &SLEEP);
-            title(frame, 31, b"SLEEP");
-        }
         WheelStage::Shutdown | WheelStage::PoweringOff => {
             frame.icon(3, 2, 15, &POWER);
             title(frame, 24, b"SHUT");
@@ -51,7 +46,6 @@ pub fn draw_wheel_hold_serviced(
     }
 
     let instruction: &[u8] = match stage {
-        WheelStage::Sleep => b"HOLD FOR POWER OFF",
         WheelStage::Shutdown | WheelStage::Loader => b"RELEASE TO CANCEL",
         WheelStage::PoweringOff => b"POWERING OFF",
         WheelStage::EnteringLoader => b"ENTERING LOADER",
@@ -74,24 +68,6 @@ pub fn draw_wheel_hold_serviced(
         }
     }
 }
-
-const SLEEP: [u16; 15] = [
-    0b000000111000100,
-    0b000011110001110,
-    0b000111100000100,
-    0b001111000000000,
-    0b011110000000000,
-    0b011110000000001,
-    0b011110000000000,
-    0b011110000000000,
-    0b011111000000000,
-    0b001111000000000,
-    0b001111100000011,
-    0b000111111000111,
-    0b000011111111110,
-    0b000001111111100,
-    0b000000011111000,
-];
 
 const POWER: [u16; 15] = [
     0b000000110000000,
@@ -137,7 +113,7 @@ mod tests {
     fn progress_segments_have_exact_pixel_geometry() {
         let mut frame = Framebuffer::hello();
         for filled in [0, 10, 20, 21, u8::MAX, 0] {
-            draw_wheel_hold(&mut frame, WheelStage::Sleep, filled);
+            draw_wheel_hold(&mut frame, WheelStage::Shutdown, filled);
             for y in 25..32 {
                 for x in 0..WIDTH {
                     let segment = x.checked_sub(2).filter(|&offset| offset % 6 < 4);
@@ -155,12 +131,6 @@ mod tests {
         use WheelStage::*;
         let mut frame = Framebuffer::hello();
         for (stage, titles, instruction, inverted) in [
-            (
-                Sleep,
-                &[(31, &b"SLEEP"[..])][..],
-                &b"HOLD FOR POWER OFF"[..],
-                false,
-            ),
             (
                 Shutdown,
                 &[(24, &b"SHUT"[..]), (78, &b"DOWN"[..])][..],

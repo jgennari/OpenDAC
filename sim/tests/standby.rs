@@ -57,7 +57,7 @@ fn wav() -> Vec<u8> {
 
 #[test]
 #[ignore = "requires a linked Virtual Nano ELF and a release build"]
-fn wheel_standby_retires_active_playback_and_wakes_on_a_fresh_click() {
+fn wheel_shutdown_retires_active_playback_after_the_countdown() {
     let mut nano = player();
     nano.mount(vec![("ALBUM/TRACK.WAV".into(), wav())]).unwrap();
     nano.set_power_inputs(false, false);
@@ -81,9 +81,9 @@ fn wheel_standby_retires_active_playback_and_wakes_on_a_fresh_click() {
         Stage::Running as u8
     );
     assert!(nano.playback_probe().tx, "shorter Back stopped the WAV");
+    assert_stage(&nano, opendac::ui::display::WheelStage::Shutdown);
 
-    nano.input(Event::WheelRelease);
-    advance(&mut nano, 450);
+    advance(&mut nano, 1_500);
     assert_ne!(
         power_command(&mut nano, Command::Status),
         Stage::Running as u8
@@ -104,51 +104,29 @@ fn wheel_standby_retires_active_playback_and_wakes_on_a_fresh_click() {
     assert!(stopped.sd_idle && stopped.cal_idle && stopped.stack_floors_intact);
     assert!(!stopped.codec_awake && !stopped.headphone_rail && !nano.codec_unmuted());
 
+    nano.input(Event::WheelRelease);
     advance(&mut nano, 1_200);
-    assert_eq!(
-        nano.power_hold_output(),
-        Some(true),
-        "Sleep released power hold"
-    );
-    assert_eq!(nano.frame(), &[0; 512], "old release woke the panel");
-    nano.input(Event::WheelPress);
-    advance(&mut nano, 650);
-    nano.input(Event::WheelRelease);
-    advance(&mut nano, 150);
-    assert_eq!(nano.frame(), &[0; 512], "a new long hold woke the panel");
-    nano.input(Event::WheelPress);
-    advance(&mut nano, 70);
-    assert_eq!(nano.frame(), &[0; 512], "wake fired before click release");
-    nano.input(Event::WheelRelease);
-    advance(&mut nano, 250);
-    assert_ne!(nano.frame(), &[0; 512]);
-    assert_eq!(
-        power_command(&mut nano, Command::Status),
-        Stage::Running as u8
-    );
-    assert_eq!(nano.playback_probe().dma_arms, stopped.dma_arms);
-    assert_eq!(nano.power_hold_output(), Some(true), "waking from Sleep");
+    assert_eq!(nano.power_hold_output(), Some(false), "shutdown on battery");
 }
 
 #[test]
 #[ignore = "requires a linked Virtual Nano ELF and a release build"]
-fn usb_shutdown_during_wheel_standby_cannot_be_woken() {
+fn usb_shutdown_after_wheel_cancellation_cannot_be_woken() {
     let mut nano = player();
     // HID remains available regardless of the injected B-valid signal.
     nano.set_power_inputs(false, false);
     advance(&mut nano, 350);
     // The top switch is sampled before any host enumerates Control.
     nano.input(Event::WheelPress);
-    advance(&mut nano, 3_100);
-    nano.input(Event::WheelRelease);
-    advance(&mut nano, 300);
-    assert_ne!(nano.frame(), &[0; 512], "a short hold entered standby");
-
-    nano.input(Event::WheelPress);
     advance(&mut nano, 1_850);
+    assert_stage(&nano, opendac::ui::display::WheelStage::Shutdown);
     nano.input(Event::WheelRelease);
     advance(&mut nano, 350);
-    assert_eq!(nano.frame(), &[0; 512]);
+    assert_ne!(
+        nano.frame(),
+        &[0; 512],
+        "early release shut down the player"
+    );
     nano.device_enumerate().unwrap();
     assert_eq!(
         power_command(&mut nano, Command::Shutdown),
@@ -181,7 +159,7 @@ fn advance_hold_to(nano: &mut Nano, pressed_at: u64, millis: u32) {
     advance(nano, millis - u32::try_from(elapsed_ms).unwrap());
 }
 
-fn hold_through_back_and_standby(nano: &mut Nano, back_frame: &[u8; 512]) {
+fn cancel_shutdown_after_back(nano: &mut Nano, back_frame: &[u8; 512]) {
     let pressed_at = nano.cycles();
     nano.input(Event::WheelPress);
     advance(nano, 1_200);
@@ -194,26 +172,19 @@ fn hold_through_back_and_standby(nano: &mut Nano, back_frame: &[u8; 512]) {
     assert_eq!(power_command(nano, Command::Status), Stage::Running as u8);
 
     advance_hold_to(nano, pressed_at, 1_850);
-    assert_stage(nano, opendac::ui::display::WheelStage::Sleep);
-    assert_ne!(nano.frame(), &[0; 512], "entered standby before release");
+    assert_stage(nano, opendac::ui::display::WheelStage::Shutdown);
     assert_eq!(power_command(nano, Command::Status), Stage::Running as u8);
 
     nano.input(Event::WheelRelease);
-    advance(nano, 450);
-    assert!(nano.frame() == &[0; 512], "still awake after Sleep release");
-    assert_eq!(power_command(nano, Command::Status), Stage::Quiesced as u8);
-    let stopped = nano.playback_probe();
-    assert!(stopped.sd_idle && stopped.cal_idle && !stopped.tx && stopped.dma_channels == 0);
-
-    advance(nano, 800);
-    assert_eq!(nano.frame(), &[0; 512], "old release woke the panel");
-    click(nano);
+    advance(nano, 1_500);
     assert!(
         nano.frame() == back_frame,
-        "fresh click did not restore the Back page"
+        "early release did not restore the Back page"
     );
     assert_eq!(power_command(nano, Command::Status), Stage::Running as u8);
-    assert_eq!(nano.playback_probe().dma_arms, stopped.dma_arms);
+    let playback = nano.playback_probe();
+    assert!(playback.sd_idle && playback.cal_idle && !playback.tx && playback.dma_channels == 0);
+    assert_eq!(nano.power_hold_output(), Some(true));
 }
 
 fn usb_hold(mode: UsbMode, detents: i32) {
@@ -245,24 +216,24 @@ fn usb_hold(mode: UsbMode, detents: i32) {
         framebuffer(nano.frame()) == waiting,
         "firmware did not reach the {mode:?} waiting screen"
     );
-    hold_through_back_and_standby(&mut nano, &selector);
+    cancel_shutdown_after_back(&mut nano, &selector);
 }
 
 #[test]
 #[ignore = "requires a linked Virtual Nano ELF and a release build"]
-fn wheel_standby_from_usb_dac_waiting() {
+fn cancel_wheel_shutdown_from_usb_dac_waiting() {
     usb_hold(UsbMode::Dac, 1);
 }
 
 #[test]
 #[ignore = "requires a linked Virtual Nano ELF and a release build"]
-fn wheel_standby_from_usb_file_waiting() {
+fn cancel_wheel_shutdown_from_usb_file_waiting() {
     usb_hold(UsbMode::File, 2);
 }
 
 #[test]
 #[ignore = "requires a linked Virtual Nano ELF and a release build"]
-fn wheel_standby_from_nested_settings() {
+fn cancel_wheel_shutdown_from_screen_timeout_editor() {
     let mut nano = player();
     advance(&mut nano, 350);
     let browse = [Event::Rotate(-1), Event::Select];
@@ -287,7 +258,7 @@ fn wheel_standby_from_nested_settings() {
         "setting editor did not open"
     );
 
-    hold_through_back_and_standby(&mut nano, &settings);
+    cancel_shutdown_after_back(&mut nano, &settings);
 }
 
 fn music_attenuation(nano: &mut Nano) -> u8 {
@@ -352,7 +323,7 @@ fn linked_music_volume_survives_stop_and_another_song() {
 
 #[test]
 #[ignore = "requires a linked Virtual Nano ELF and a release build"]
-fn linked_music_volume_survives_wheel_standby() {
+fn linked_music_volume_survives_cancelled_wheel_shutdown() {
     let (mut nano, raised) = music_with_raised_volume();
 
     nano.input(Event::WheelPress);
@@ -361,41 +332,27 @@ fn linked_music_volume_survives_wheel_standby() {
         power_command(&mut nano, Command::Status),
         Stage::Running as u8
     );
-    assert!(
-        nano.playback_probe().tx,
-        "playback stopped before standby {:?} {:?}",
-        nano.playback_probe(),
-        nano.device_ntv1(12)
-    );
+    assert_stage(&nano, opendac::ui::display::WheelStage::Shutdown);
+    assert_eq!(music_attenuation(&mut nano), raised);
+    let dma_arms = nano.playback_probe().dma_arms;
+
     nano.input(Event::WheelRelease);
-    advance(&mut nano, 450);
-    for _ in 0..20 {
-        if power_command(&mut nano, Command::Status) == Stage::Quiesced as u8 {
-            break;
-        }
-        advance(&mut nano, 100);
-    }
-    assert_eq!(
-        power_command(&mut nano, Command::Status),
-        Stage::Quiesced as u8
-    );
-    assert_eq!(nano.frame(), &[0; 512]);
-    assert!(!nano.playback_probe().tx && !nano.codec_unmuted());
-    advance(&mut nano, 150);
-    click(&mut nano);
+    advance(&mut nano, 1_500);
     assert_eq!(
         power_command(&mut nano, Command::Status),
         Stage::Running as u8
     );
-    advance(&mut nano, 500);
-    assert!(!nano.playback_probe().tx, "wake resumed playback");
-    // The remounted Files view opens at its root. Reenter the album.
-    navigate(&mut nano, &[Event::Select]);
+    assert_eq!(music_attenuation(&mut nano), raised);
+    assert_eq!(nano.playback_probe().dma_arms, dma_arms);
 
+    nano.input(Event::Stop);
+    advance(&mut nano, 1_000);
+    assert!(!nano.playback_probe().tx && !nano.codec_unmuted());
+    navigate(&mut nano, &[Event::Rotate(1)]);
     assert_eq!(
         start_music(&mut nano),
         raised,
-        "new playback after wake did not use the selected Music volume"
+        "new playback after cancellation did not use the selected Music volume"
     );
 }
 
@@ -406,10 +363,10 @@ fn shutdown_hold_cancels_on_early_release_and_ignores_click_after_commit() {
     advance(&mut nano, 350);
     nano.device_enumerate().unwrap();
     nano.set_power_inputs(false, false);
-    for duration in [1_200, 3_100] {
+    for duration in [1_200, 2_800] {
         nano.input(Event::WheelPress);
         advance(&mut nano, duration);
-        if duration == 3_100 {
+        if duration == 2_800 {
             assert_stage(&nano, opendac::ui::display::WheelStage::Shutdown);
         }
         nano.input(Event::WheelRelease);
@@ -423,7 +380,7 @@ fn shutdown_hold_cancels_on_early_release_and_ignores_click_after_commit() {
     }
 
     nano.input(Event::WheelPress);
-    advance(&mut nano, 4_300);
+    advance(&mut nano, 3_350);
     assert_eq!(
         power_command(&mut nano, Command::Status),
         Stage::Quiesced as u8
@@ -452,7 +409,7 @@ fn wheel_shutdown_requires_continuous_usb_detach_before_latch_drop() {
     nano.device_enumerate().unwrap();
 
     nano.input(Event::WheelPress);
-    advance(&mut nano, 4_300);
+    advance(&mut nano, 3_350);
     nano.input(Event::WheelRelease);
     advance(&mut nano, 1_200);
     assert_eq!(

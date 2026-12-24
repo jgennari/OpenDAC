@@ -202,7 +202,7 @@ mod tests {
         e.input(Button(Event::WheelPress));
         advance(&mut e, 900);
         assert_eq!(e.nano.frame(), &home);
-        advance(&mut e, 1800);
+        advance(&mut e, 850);
         assert_native_preview(&mut e, WheelStage::Shutdown);
         e.input(Button(Event::WheelRelease));
         advance(&mut e, 400);
@@ -211,31 +211,28 @@ mod tests {
 
         e.input(Button(Event::WheelPress));
         advance(&mut e, 2800);
+        assert_native_preview(&mut e, WheelStage::Shutdown);
         e.input(Cancel);
         advance(&mut e, 400);
         assert!(e.nano.wheel_since_us().is_none());
-        assert_ne!(e.nano.frame(), &[0; 512]);
+        assert_eq!(e.nano.frame(), &home);
     }
 
     #[test]
     #[ignore = "requires linked v0.5.9 player"]
-    fn linked_wheel_sleep_releases_gpio_and_wakes_on_fresh_click() {
+    fn linked_loader_cancel_allows_wheel_shutdown_preview() {
         let mut e = player();
         e.input(Loader(true));
         advance(&mut e, 1400);
         e.input(Cancel);
         e.input(Button(Event::WheelPress));
         advance(&mut e, 1750);
-        assert_native_preview(&mut e, WheelStage::Sleep);
+        assert_native_preview(&mut e, WheelStage::Shutdown);
         e.input(Button(Event::WheelRelease));
         advance(&mut e, 400);
         assert!(e.nano.wheel_since_us().is_none());
-        assert_eq!(e.nano.frame(), &[0; 512]);
-        e.input(Button(Event::WheelPress));
-        advance(&mut e, 60);
-        e.input(Button(Event::WheelRelease));
-        advance(&mut e, 300);
         assert_ne!(e.nano.frame(), &[0; 512]);
+        assert!(!e.wheel.terminal());
     }
 
     #[test]
@@ -243,9 +240,9 @@ mod tests {
     fn linked_wheel_shutdown_stays_blank_on_fresh_click() {
         let mut e = player();
         e.input(Button(Event::WheelPress));
-        advance(&mut e, 3900);
+        advance(&mut e, 2850);
         assert_native_preview(&mut e, WheelStage::Shutdown);
-        advance(&mut e, 700);
+        advance(&mut e, 600);
         assert_eq!(e.nano.frame(), &[0; 512]);
         assert!(e.nano.wheel_since_us().is_some());
         assert!(!e.wheel.terminal());

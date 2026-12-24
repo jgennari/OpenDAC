@@ -13,11 +13,9 @@ fn main() -> io::Result<()> {
     use WheelStage::*;
     let mut frame = Framebuffer::default();
     for (name, stage, filled) in [
-        ("sleep-0", Sleep, 0),
-        ("sleep-10", Sleep, 10),
-        ("sleep-20", Sleep, 20),
         ("shutdown-0", Shutdown, 0),
         ("shutdown-10", Shutdown, 10),
+        ("shutdown-20", Shutdown, 20),
         ("shutdown-accepted", PoweringOff, 21),
         ("loader-0", Loader, 0),
         ("loader-10", Loader, 10),

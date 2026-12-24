@@ -58,20 +58,19 @@ The player starts with the wheel on the left and buttons above. Press **R** to s
 
 ## Virtual Nano wheel holds
 
-Use player firmware v0.5.9 in the desktop or web emulator. The wheel and Return share one press. Back still fires once at 550 ms. Continue holding for these actions.
+Use player firmware v0.5.9 in the desktop or web emulator. The wheel and Return share one press. Back still fires once at 550 ms. Keep holding to start the shutdown countdown.
 
 | Time on the emulated clock | What happens |
 |---|---|
-| 1.5 to under 2.5 s | Release on SLEEP to request standby. A fresh click wakes the player. |
-| 2.5 to under 4 s | Release on SHUT DOWN to stay on the screen reached by Back. |
-| 4 s | Keep holding to request shutdown. A wheel click cannot wake the player after shutdown. |
+| 1.5 to under 3 s | The SHUT DOWN countdown appears. Release to return to the screen reached by Back. |
+| 3 s | Shutdown begins. Restart by reloading the player. |
 | Hold **L** separately for 1.5 s | Request Loader entry. Release early to cancel. |
 
-The emulator forwards wheel presses and releases through GPIO. The firmware draws the previews and handles Sleep and Shut Down. Losing pointer capture or window focus releases the virtual wheel, so the firmware applies the current stage's release action. Older images keep their own wheel timing.
+The emulator forwards wheel presses and releases through GPIO. The firmware draws the countdown and handles shutdown. Losing pointer capture or window focus releases the virtual wheel and cancels a countdown in progress. Older images keep their own wheel timing.
 
 The **L** shortcut uses emulated Control HID. Acknowledged Loader entry ends the player session at the simulated handoff. Virtual Nano has no Loader ROM or rail-off model. Reload the player to restart after either shutdown or Loader entry.
 
-Run `./scripts/player.sh build`, then `cargo test --release -p opendac-sim --bin opendac-sim firmware_ui::wheel -- --include-ignored`. Generate the nine native 128 × 32 PBM snapshots in `target/wheel-hold/` with `cargo run -p opendac --example wheel_hold`.
+Run `./scripts/player.sh build`, then `cargo test --release -p opendac-sim --bin opendac-sim firmware_ui::wheel -- --include-ignored`. Generate the seven native 128 × 32 PBM snapshots in `target/wheel-hold/` with `cargo run -p opendac --example wheel_hold`.
 
 ## Bench Test
 
