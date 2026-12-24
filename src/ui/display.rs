@@ -3,6 +3,8 @@ use super::{HomeItem, LiveTool, SETTINGS, UsbDacCause, UsbMode, UsbStatus};
 use crate::signal::Signal;
 use crate::signal::{BENCH_DURATION_MS, bench_stage_label};
 
+mod battery;
+pub(super) use battery::badge_changed as battery_badge_changed;
 mod font;
 mod reading;
 pub use reading::ReadFeedback;
@@ -392,6 +394,7 @@ pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
         Page::Home => home(frame, ui),
         Page::Tools => tool_card(frame, ui),
         Page::Settings | Page::EditSetting => settings(frame, ui),
+        Page::Power => battery::power_screen(frame, ui.battery.unwrap(), &mut || {}),
         Page::Tool(Tool::Usb) | Page::UsbStatus => usb(frame, ui),
         Page::Tool(Tool::Notes) => {
             header(frame, b"NOTES");
@@ -523,6 +526,17 @@ fn home(frame: &mut Framebuffer, ui: &Ui) {
 }
 fn home_serviced(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
     let (title, subtitle, icon) = home_labels(ui);
+    if let Some(battery) = ui.battery {
+        battery::home_heading(frame, ui, battery, service);
+        card_body(
+            frame,
+            (title, subtitle),
+            icon,
+            (ui.nav_card_step(), ""),
+            service,
+        );
+        return;
+    }
     serviced_card(
         frame,
         b"OPENDAC",
@@ -544,6 +558,9 @@ fn home_labels(ui: &Ui) -> (&'static [u8], &'static [u8], Icon) {
 }
 
 fn settings_labels(ui: &Ui) -> (&'static [u8], &'static [u8], Icon) {
+    if ui.setting == ui.preference_count() {
+        return (b"POWER", b"BATTERY AND USB", Icon::Usb);
+    }
     let (_, values) = SETTINGS[ui.setting];
     let (title, icon): (&[u8], Icon) = match ui.setting {
         0 => (b"TIMEOUT", Icon::Sliders),
@@ -1200,7 +1217,13 @@ impl Ui {
         } else {
             list_label(name, folder)
         };
-        music_tail(label, filename)
+        let right = if list {
+            127
+        } else {
+            self.battery
+                .map_or(127, |state| battery::badge_left(state) - 2)
+        };
+        music_tail(label, filename, right - LIST_X)
     }
 }
 
@@ -1412,14 +1435,21 @@ fn now_playing(
             1,
         );
     }
+    let title_right = ui
+        .battery
+        .map_or(127, |state| battery::badge_left(state) - 2);
     music_marquee(
         frame,
-        LIST_X,
+        (LIST_X, title_right),
         0,
         (list_label(title, false), false),
         ui.music_scroll_step() as usize,
         service,
     );
+    if let Some(state) = ui.battery {
+        battery::badge(frame, state);
+        service();
+    }
     if ui.music.now == Some(Transport::Failed) {
         music_text(frame, MARGIN, 9, b"AUDIO ERROR", service);
         if browser.can_skip() {
@@ -1427,6 +1457,9 @@ fn now_playing(
         }
         frame.right_text(FOOTER_Y, b"BACK");
         return;
+    } else if let Some(state) = ui.battery.filter(|state| state.low) {
+        battery::low_warning(frame, state.percent);
+        service();
     } else if ui.volume_ms != 0 {
         listening_volume(frame, ui, service);
     } else {
@@ -1519,6 +1552,9 @@ impl Ui {
         } else if self.page == Page::Home {
             frame.bytes.fill(0);
             home_serviced(frame, self, service);
+        } else if self.page == Page::Power {
+            frame.bytes.fill(0);
+            battery::power_screen(frame, self.battery.unwrap(), service);
         } else {
             self.render(frame);
             return;
@@ -1573,23 +1609,33 @@ fn music_rows(
     let active = context.active.filter(|&i| i < 3);
     let mut parent = [0; 64];
     service();
-    serviced_heading(
-        frame,
-        fold(context.parent, &mut parent),
-        if start == pager.len() {
-            b" "
-        } else {
-            &pager[start..]
-        },
-        if playing && active.is_none() {
-            Some(marker)
-        } else {
-            None
-        },
-        None,
-        browser.progress,
-        service,
-    );
+    let parent = fold(context.parent, &mut parent);
+    let counter = if start == pager.len() {
+        b" "
+    } else {
+        &pager[start..]
+    };
+    let heading_marker = (playing && active.is_none()).then_some(marker);
+    if let Some(state) = ui.battery {
+        battery::list_heading(
+            frame,
+            state,
+            parent,
+            counter,
+            (heading_marker, browser.progress),
+            service,
+        );
+    } else {
+        serviced_heading(
+            frame,
+            parent,
+            counter,
+            heading_marker,
+            None,
+            browser.progress,
+            service,
+        );
+    }
     service();
 
     let selected = (ui.music_index() as i32 - ui.music_viewport_start()) as usize;
@@ -1618,7 +1664,7 @@ fn music_rows(
             };
             music_marquee(
                 frame,
-                LIST_X,
+                (LIST_X, 127),
                 text_y,
                 (label, filename),
                 if focused { step } else { 0 },
@@ -1643,35 +1689,35 @@ fn music_rows(
 
 fn music_marquee(
     frame: &mut Framebuffer,
-    x: usize,
+    (x, right): (usize, usize),
     y: usize,
     (label, filename): (&str, bool),
     step: usize,
     service: &mut dyn FnMut(),
 ) {
-    let tail = music_tail(label, filename);
+    let tail = music_tail(label, filename, right - x);
     let offset = marquee_offset(step, tail);
     let mut chars = label_characters(label, filename);
     let mut suffix = [0; 15];
     let mut start = suffix.len();
-    let mut limit = 127;
+    let mut limit = right;
     if tail != 0 && offset.is_none() {
         let mut used = 0;
         while let Some(c) = chars.next_back() {
             let next = used + pitch(c, false);
-            if (next - 1) * 100 >= 114 * 37 {
+            if (next - 1) * 100 >= (right - x) * 37 {
                 break;
             }
             start -= 1;
             suffix[start] = c;
             used = next;
         }
-        limit = 128 - used - 6;
+        limit = right + 1 - used - 6;
     }
     let mut cursor = x as isize - offset.unwrap_or(0) as isize;
     let mut end = x;
     for (i, c) in chars.enumerate() {
-        if cursor >= 127 {
+        if cursor >= right as isize {
             break;
         }
         let next = cursor + pitch(c, false) as isize;
@@ -1679,7 +1725,7 @@ fn music_marquee(
             break;
         }
         if next > x as isize {
-            pan(frame, cursor, y, c);
+            pan(frame, cursor, y, c, right);
         }
         if c != b' ' {
             end = next as usize
@@ -1707,11 +1753,11 @@ fn marquee_offset(step: usize, tail: usize) -> Option<usize> {
     (tail != 0 && pixel < tail + 24).then_some(pixel.min(tail))
 }
 
-fn music_tail(label: &str, filename: bool) -> usize {
+fn music_tail(label: &str, filename: bool, width: usize) -> usize {
     label_characters(label, filename)
         .map(|c| pitch(c, false))
         .sum::<usize>()
-        .saturating_sub(115)
+        .saturating_sub(width + 1)
 }
 
 #[inline(never)]

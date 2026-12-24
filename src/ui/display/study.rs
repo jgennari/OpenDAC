@@ -296,11 +296,11 @@ pub(in crate::ui) fn ink(
     }
     x
 }
-pub(super) fn pan(f: &mut Framebuffer, x: isize, y: usize, c: u8) {
+pub(super) fn pan(f: &mut Framebuffer, x: isize, y: usize, c: u8, right: usize) {
     let l = letter(c, false);
     let width = l[0] & 7;
     let left = x.max(13);
-    let right = (x + isize::from(width)).min(127);
+    let right = (x + isize::from(width)).min(right as isize);
     for (j, bits) in scanlines(l, false).enumerate() {
         for col in left..right {
             if bits & (1 << (width - (col - x) as u8 - 1)) != 0 {
@@ -506,6 +506,16 @@ pub(super) fn serviced_card(
 ) {
     serviced_heading(f, area, b"", None, Some(dots), progress, service);
     service();
+    card_body(f, (title, sub), icon, (step, song), service);
+}
+
+pub(super) fn card_body(
+    f: &mut Framebuffer,
+    (title, sub): (&[u8], &[u8]),
+    icon: Icon,
+    (step, song): (Option<usize>, &str),
+    service: &mut dyn FnMut(),
+) {
     if icon == Icon::Disc {
         symbol(f, 1, 10, Icon::DiscLarge, 1)
     } else {

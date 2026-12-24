@@ -516,7 +516,7 @@ impl Ui {
     pub fn music_playback_open(&self) -> bool {
         matches!(
             self.page,
-            Page::Home | Page::Tool(Tool::Music) | Page::Settings | Page::EditSetting
+            Page::Home | Page::Tool(Tool::Music) | Page::Settings | Page::EditSetting | Page::Power
         )
     }
 
