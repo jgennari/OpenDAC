@@ -12,13 +12,13 @@
 
 ## v0.5.8 — Battery and charging on the Echo Nano
 
-[Factory gauge trace](docs/development/058-battery.md#factory-gauge) · [Design references](docs/development/058-battery.md#pixel-verification) · [Completed memory work](docs/history/roadmap.md#v057--memory-management)
+[Factory gauge trace](docs/development/058-battery.md#factory-gauge) · [Design references](docs/development/058-battery.md#pixel-verification) · [Gauge tests](docs/development/058-gauge.md) · [Linked replay](docs/development/058-adc.md#linked-player-integration) · [OLED results](docs/development/058-ui.md) · [Hardware reader](docs/development/058-telemetry.md) · [Completed memory work](docs/history/roadmap.md#v057--memory-management)
 
 - [x] Verify all eight 128 × 32 reference frames against the designer’s sheet. All 524,288 source pixels in the display areas matched.
-- [ ] Test the [gauge model](docs/development/058-battery.md#factory-gauge) across thresholds, noisy readings, stale samples and USB transitions.
-- [ ] Share the ADC with the rocker and verify uninterrupted playback and responsive controls during sampling in linked replay.
-- [ ] Match [all eight designs](docs/development/058-battery.md#pixel-verification) in host UI tests with zero differing pixels per frame.
-- [ ] Test uncalibrated and unknown states. Hide percentages until calibrated and show USB power alone when charging is unconfirmed.
+- [x] Test the [gauge model](docs/development/058-battery.md#factory-gauge) across thresholds, noisy readings, stale samples and USB transitions.
+- [x] Share the ADC with the rocker and verify uninterrupted playback and responsive controls during sampling in linked replay.
+- [x] Match [all eight designs](docs/development/058-battery.md#pixel-verification) in host UI tests with zero differing pixels per frame.
+- [x] Test uncalibrated and unknown states. Hide percentages until calibrated and show USB power alone when charging is unconfirmed.
 - [ ] On HW 1.0.0, compare [digital readings and OLED transitions](docs/development/058-battery.md#hardware-checks) during browsing, playback and USB attach/detach.
 - [ ] Confirm charging and full indications against independent current measurements before enabling them on hardware.
 - [ ] Validate the percentage estimate against measured discharge before enabling it on hardware.
