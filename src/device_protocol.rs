@@ -4,6 +4,7 @@
 //! sequence number. The opcode determines the payload length. All trailing
 //! bytes are zero. Replies echo the request's sequence number.
 
+pub mod battery;
 pub mod crash;
 pub mod diagnostic;
 pub mod power;

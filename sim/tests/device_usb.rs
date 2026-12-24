@@ -131,22 +131,12 @@ fn render(ui: &Ui, rocker_fault: bool) -> Framebuffer {
 #[test]
 #[ignore = "requires a physical Nano running the hardware player"]
 fn nano_device_round_trip() {
-    let api = HidApi::new().expect("enumerate USB HID devices");
-    let devices: Vec<_> = api
-        .device_list()
-        .filter(|info| is_control_device(info))
-        .collect();
-    assert_eq!(devices.len(), 1, "connect exactly one OpenDAC Nano");
-    let device = devices[0].open_device(&api).expect("open the OpenDAC Nano");
-    let info = device.get_device_info().expect("read opened USB identity");
-    assert!(
-        is_control_device(&info),
-        "opened device identity did not match"
-    );
-    println!("{USB_VID:04x}:{USB_PID:04x} {info:?}");
-
-    let mut bench = Bench { device, seq: 1 };
+    let mut bench = open_bench();
     let mut ui = Ui::nano();
+    ui.set_battery(opendac::battery::Battery {
+        supply: opendac::battery::Supply::Usb,
+        ..Default::default()
+    });
     ui.enable_music();
     ui.enable_usb();
     let mut snapshot = bench.capture("Home", None);
@@ -193,4 +183,63 @@ fn nano_device_round_trip() {
         snapshot = next;
     }
     assert_eq!(snapshot.frame, starting_frame, "did not return to Home");
+}
+
+fn open_bench() -> Bench {
+    let api = HidApi::new().expect("enumerate USB HID devices");
+    let devices: Vec<_> = api
+        .device_list()
+        .filter(|info| is_control_device(info))
+        .collect();
+    assert_eq!(devices.len(), 1, "connect exactly one OpenDAC Nano");
+    let device = devices[0].open_device(&api).expect("open the OpenDAC Nano");
+    let info = device.get_device_info().expect("read opened USB identity");
+    assert!(
+        is_control_device(&info),
+        "opened device identity did not match"
+    );
+    println!("{USB_VID:04x}:{USB_PID:04x} {info:?}");
+
+    Bench { device, seq: 1 }
+}
+
+#[test]
+#[ignore = "requires one physical Nano with BAT1 telemetry"]
+fn battery_observations() {
+    use opendac::device_protocol::battery;
+    let mut bench = open_bench();
+    let mut counts = Vec::new();
+    for _ in 0..12 {
+        let r = bench.exchange(battery::request, |r, seq| {
+            let mut expected = battery::request(seq);
+            expected[1] |= 0x80;
+            (r[..4] == expected[..4] && &r[4..8] == b"BAT1").then_some(*r)
+        });
+        let word = |n: usize| u32::from_le_bytes(r[n..n + 4].try_into().unwrap());
+        counts.push(word(12));
+        assert_eq!(r[8] & 4, 4);
+        println!(
+            "samples={} edges={} B-valid={} GPIO2.3={}",
+            word(12),
+            word(16),
+            r[8] & 1,
+            (r[8] >> 1) & 1
+        );
+        for (label, n) in [("latest", 20), ("last detached", 32)] {
+            if r[n] == 0 {
+                continue;
+            }
+            let raw = word(n + 2) & 0xffff;
+            let scaled = word(n + 4) & 0xffff;
+            assert!(raw < 1024);
+            assert_eq!(scaled, raw * 5000 / 1024);
+            println!(
+                "{label} raw={raw} scaled={scaled} age_ms={} GPIO2.3={}",
+                word(n + 8),
+                r[n + 1]
+            );
+        }
+        thread::sleep(Duration::from_millis(250));
+    }
+    assert_ne!(counts.first(), counts.last(), "no fresh battery sample");
 }
