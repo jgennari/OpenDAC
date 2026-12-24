@@ -140,7 +140,6 @@ impl<R: Registers> Emmc<R> {
         }
         metrics[0] = 0x103;
         self.command(0, 0, false, false).ok()?;
-        metrics[0] = 0x104;
         // Stock probes SD first on controller 1. CMD8 can time out for
         // legacy SD and MMC, so distinguish them with APP_CMD.
         metrics[0] = 0x120;
@@ -387,9 +386,7 @@ impl<R: Registers> Emmc<R> {
             if cmd & START == 0 && raw & DONE != 0 {
                 let result = self.regs.read32(RESP0);
                 self.regs.write32(RINTSTS, DONE);
-                if !(matches!(index, 0 | 1 | 2 | 9 | 41) || index == 3 && arg == 0)
-                    && result & 0xfff9_a088 != 0
-                {
+                if response_error(index, arg, data, result) {
                     return Err(());
                 }
                 return Ok(result);
@@ -475,6 +472,17 @@ impl<R: Registers> Emmc<R> {
             }
         }
         Err(())
+    }
+}
+
+fn response_error(index: u32, arg: u32, data: bool, result: u32) -> bool {
+    match index {
+        0 | 1 | 2 | 9 | 41 => false,
+        3 if arg == 0 => false, // R6 is checked by assigned_rca.
+        // SD SEND_IF_COND returns R7. MMC SEND_EXT_CSD uses the same
+        // index with a data phase and must retain the R1 error checks.
+        8 if !data => result != 0x1aa,
+        _ => result & 0xfff9_a088 != 0,
     }
 }
 
@@ -589,6 +597,15 @@ mod tests {
             entries += 1;
         }
         std::println!("Read {entries} root entries");
+    }
+
+    #[test]
+    fn cmd8_validates_sd_echo_and_mmc_status_separately() {
+        assert!(!response_error(8, 0x1aa, false, 0x1aa));
+        assert!(response_error(8, 0x1aa, false, 0x1ab));
+        assert!(response_error(8, 0, true, 0x1aa));
+        assert!(!response_error(8, 0, true, 0x900));
+        assert!(response_error(24, 0, true, 0x8000_0000));
     }
 
     #[test]
