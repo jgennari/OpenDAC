@@ -483,7 +483,7 @@ fn linked_irq_high_rate_flac_96k_and_88k2_match_reference() {
 
 #[test]
 #[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
-fn linked_idle_return_then_sleep_and_wake_pause() {
+fn linked_browsing_stays_open_then_sleep_and_wake_pause() {
     let mut nano = Nano::load(&player_elf()).unwrap();
     run_instructions(&mut nano, 8_000_000);
     for event in [
@@ -500,7 +500,7 @@ fn linked_idle_return_then_sleep_and_wake_pause() {
     nano.input(Event::Rotate(1)); // Player
     run_instructions(&mut nano, 4_000_000);
 
-    let (wav, _) = wav_fixture(48_000 * 20);
+    let (wav, _) = wav_fixture(48_000 * 26);
     let mut nano = select_track(nano, "SLEEP.WAV", wav);
     nano.input(Event::Play);
     assert!(
@@ -526,9 +526,19 @@ fn linked_idle_return_then_sleep_and_wake_pause() {
     while nano.cycles() - start < 48_000_000 * 6 {
         run_instructions(&mut nano, 1_000_000);
     }
+    assert_eq!(
+        nano.frame()[128..],
+        browser[128..],
+        "browser closed while idle"
+    );
+    nano.input(Event::Play);
+    for _ in 0..35 {
+        run_instructions(&mut nano, 1_000_000);
+    }
     let playing = *nano.frame();
     assert_ne!(playing[..128], browser[..128]);
     assert_eq!(playing[3] & 0x7f, 0x7f, "play glyph missing");
+    let start = nano.cycles();
     while nano.cycles() - start < 48_000_000 * 16 {
         run_instructions(&mut nano, 1_000_000);
     }
