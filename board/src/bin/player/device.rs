@@ -6,7 +6,11 @@ use opendac_board::registers::{
 
 use opendac::device_protocol;
 
-use opendac::ui::Event;
+use opendac::ui::{
+    Event,
+    display::{WheelStage, draw_wheel_hold},
+    hold::{Action, Gesture, Hold},
+};
 
 use opendac_board::adc::Ladder;
 use opendac_board::controls::{Controls, Inputs};
@@ -124,8 +128,9 @@ struct Menu {
 
     next_tx_input_us: u64,
     power: StartupKey,
-    wheel_pressed_at: Option<u64>,
-    standby_due: bool,
+    hold: Hold,
+    preview: Option<(WheelStage, u8)>,
+    power_due: Option<Action>,
     play: StartupKey,
 
     ladder: Ladder,
@@ -207,18 +212,8 @@ impl Menu {
         }
         .with_gpio2(pins);
 
-        // Time the physical press across Back, screen wake and USB teardown.
-        // Latch the request so release during disconnect cannot cancel it.
-        if inputs.wheel {
-            let start = *self.wheel_pressed_at.get_or_insert(self.now_us);
-            if self.now_us - start >= 5_000_000 && !self.tools.ui.usb_file_busy() {
-                self.standby_due = true;
-                // Let the current USB owner unwind before requesting power changes.
-                self.tools.ui.set_usb_mode(UsbMode::Control);
-            }
-        } else {
-            self.wheel_pressed_at = None;
-        }
+        let now = self.now_us / 1000;
+        let mut release = None;
         let mut selected = false;
         self.controls.sample(self.now_us, inputs, |event| {
             {
@@ -234,6 +229,16 @@ impl Menu {
                     )
                 {
                     return;
+                }
+                match event {
+                    Event::WheelPress
+                        if !self.tools.ui.asleep() && !self.tools.ui.usb_file_busy() =>
+                    {
+                        self.hold.begin(Gesture::Wheel, now)
+                    }
+                    Event::WheelRelease => release = Some(Gesture::Wheel),
+                    Event::Rotate(_) | Event::Play => self.hold.cancel(),
+                    _ => {}
                 }
                 // A chord cannot supply both gestures in the same sample.
                 if event == Event::WheelClick {
@@ -251,6 +256,16 @@ impl Menu {
                 self.dirty = true;
             }
         });
+        if self.tools.ui.usb_file_busy() {
+            self.hold.cancel();
+        }
+        if let Some(action) = self.hold.advance(now, release) {
+            self.power_due = Some(action);
+            self.tools.ui.set_usb_mode(UsbMode::Control);
+        }
+        let preview = self.hold.preview(now);
+        self.dirty |= preview != self.preview;
+        self.preview = preview;
     }
 
     fn poll_tx_keys(&mut self) -> bool {
@@ -577,7 +592,7 @@ extern "C" fn run() -> bool {
             dev.menu.poll();
         }
         dev.poll_usb();
-        dev.request_wheel_standby();
+        dev.request_pending_power();
         if dev.power_stopping() {
             dev.menu.cancel_adc();
         }
@@ -618,7 +633,18 @@ fn render_panel(
     }
     let previous = dev.frame.clone();
     dev.menu.dirty = false;
-    if let Some(service) = service {
+    if let Some((stage, bars)) = dev.menu.preview {
+        if let Some(service) = service {
+            opendac::ui::display::draw_wheel_hold_serviced(
+                &mut dev.frame,
+                stage,
+                bars,
+                &mut || service(&mut dev.usb),
+            );
+        } else {
+            draw_wheel_hold(&mut dev.frame, stage, bars);
+        }
+    } else if let Some(service) = service {
         dev.menu
             .tools
             .ui

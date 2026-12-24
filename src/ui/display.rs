@@ -11,7 +11,7 @@ pub use reading::ReadFeedback;
 mod study;
 mod wheel_hold;
 use study::*;
-pub use wheel_hold::{WheelStage, draw_wheel_hold};
+pub use wheel_hold::{WheelStage, draw_wheel_hold, draw_wheel_hold_serviced};
 
 use font::{glyph, music_character};
 

@@ -322,6 +322,10 @@ impl DeviceMenu {
         let mut previous = UsbStatus::Waiting;
         while self.usb_selected(mode) {
             self.menu.poll();
+            // Once exit is selected, never accept another CBW before disconnect.
+            if !self.usb_selected(mode) {
+                break;
+            }
             file.advance_mount(self.menu.now_us.wrapping_sub(started));
             self.usb.poll_file(&mut file);
             let status = if !self.usb.operational() || !file.present() {

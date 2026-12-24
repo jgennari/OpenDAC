@@ -15,22 +15,38 @@ pub enum WheelStage {
 /// Replace the OLED frame with a wheel-hold stage and up to 21 raised segments.
 /// Accepted stages invert every pixel.
 pub fn draw_wheel_hold(frame: &mut Framebuffer, stage: WheelStage, filled: u8) {
+    draw_wheel_hold_serviced(frame, stage, filled, &mut || {});
+}
+
+/// Keep the active audio owner serviced while rasterizing the full panel.
+pub fn draw_wheel_hold_serviced(
+    frame: &mut Framebuffer,
+    stage: WheelStage,
+    filled: u8,
+    service: &mut dyn FnMut(),
+) {
     let accepted = matches!(stage, WheelStage::PoweringOff | WheelStage::EnteringLoader);
     let filled = if accepted { SEGMENTS as u8 } else { filled };
     frame.bytes.fill(0);
+    let mut title = |frame: &mut Framebuffer, mut x, text: &[u8]| {
+        for part in text.chunks(3) {
+            service();
+            x = ink(frame, x, 2, part, false, 2);
+        }
+    };
     match stage {
         WheelStage::Sleep => {
             frame.icon(3, 2, 15, &SLEEP);
-            ink(frame, 31, 2, b"SLEEP", false, 2);
+            title(frame, 31, b"SLEEP");
         }
         WheelStage::Shutdown | WheelStage::PoweringOff => {
             frame.icon(3, 2, 15, &POWER);
-            ink(frame, 24, 2, b"SHUT", false, 2);
-            ink(frame, 78, 2, b"DOWN", false, 2);
+            title(frame, 24, b"SHUT");
+            title(frame, 78, b"DOWN");
         }
         WheelStage::Loader | WheelStage::EnteringLoader => {
             frame.icon(3, 2, 15, &UPLOAD);
-            ink(frame, 27, 2, b"LOADER", false, 2);
+            title(frame, 27, b"LOADER");
         }
     }
 
@@ -40,8 +56,12 @@ pub fn draw_wheel_hold(frame: &mut Framebuffer, stage: WheelStage, filled: u8) {
         WheelStage::PoweringOff => b"POWERING OFF",
         WheelStage::EnteringLoader => b"ENTERING LOADER",
     };
-    let x = (WIDTH - measure(instruction, false)) / 2;
-    ink(frame, x, 18, instruction, false, 1);
+    let mut x = (WIDTH - measure(instruction, false)) / 2;
+    for part in instruction.chunks(4) {
+        service();
+        x = ink(frame, x, 18, part, false, 1);
+    }
+    service();
 
     for i in 0..SEGMENTS {
         let y = if i < usize::from(filled) { 28 } else { 31 };

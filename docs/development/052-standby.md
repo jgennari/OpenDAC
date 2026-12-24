@@ -1,5 +1,7 @@
 # Wheel standby
 
+For v0.5.9 and later see [Nano sleep and shutdown](059-power.md). The five-second gesture below describes earlier firmware.
+
 From any running screen, hold the physical wheel down continuously for five seconds to enter standby. The player stops audio, retires storage, and blanks the OLED through the existing shutdown sequence. The shorter Back gesture can still occur during the hold. Firmware times five seconds of continuous sampled assertion from the startup-filtered GPIO2.5 level. This is the active-high top Power switch used for wheel clicks. The 24-bit SysTick uses the 48 MHz core clock recorded at the USB loader handoff. [Board map](../hardware/board-map.md#power-click-and-side-controls) · [Clock snapshot](../hardware/audio-hardware.md#usb-handoff-on-hw-100)
 
 Release the wheel, then click it to wake the display. Firmware waits for a stable release after entry and debounces both edges of the new click. The wake click is consumed. Playback stays stopped, and the player can mount the card again when needed. USB Control stays available for status and frame reads. An explicit USB Shutdown command keeps the player quiesced until reset, including when sent during wheel standby.

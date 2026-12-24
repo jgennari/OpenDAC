@@ -50,14 +50,14 @@ impl DeviceMenu {
         self.shutdown.requested()
     }
 
-    pub(super) fn request_wheel_standby(&mut self) {
+    pub(super) fn request_pending_power(&mut self) {
         if !self.power_stopping()
             && self.loader_at_us.is_none()
             && self.usb.is_control()
             && self.menu.tools.ui.usb_mode() == UsbMode::Control
-            && self.menu.standby_due
+            && let Some(action) = self.menu.power_due.take()
         {
-            self.shutdown.wheel_standby = true;
+            self.shutdown.wheel_standby = action == Action::Standby;
             self.shutdown.policy.request_shutdown();
             self.menu.tools.cancel();
             self.menu.tools.stop = true;
@@ -141,8 +141,6 @@ impl DeviceMenu {
             t.stop = false;
             self.menu.controls = Controls::two_edges_per_detent();
             self.menu.play = StartupKey::default();
-            self.menu.wheel_pressed_at = None;
-            self.menu.standby_due = false;
             self.menu.dirty = true;
             self.revision = self.revision.wrapping_add(1);
             self.shutdown = Shutdown::default();

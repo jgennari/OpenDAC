@@ -70,7 +70,7 @@ impl DeviceMenu {
             if controls_due {
                 next_controls = now + 1000;
                 self.poll_native_controls(now, &mut last_tick);
-                self.request_wheel_standby();
+                self.request_pending_power();
                 if self.power_stopping() {
                     continue;
                 }
@@ -204,7 +204,14 @@ impl DeviceMenu {
         if (interrupted || changed || self.menu.dirty) && !self.menu.skip_panel() {
             let t = &mut self.menu.tools;
             let previous = self.frame.clone();
-            if tool.is_some() {
+            if let Some((stage, bars)) = self.menu.preview {
+                opendac::ui::display::draw_wheel_hold_serviced(
+                    &mut self.frame,
+                    stage,
+                    bars,
+                    &mut || t.native_audio(false),
+                );
+            } else if tool.is_some() {
                 t.render(&mut self.frame);
             } else {
                 t.slot.native_render(
