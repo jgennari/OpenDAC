@@ -5,6 +5,9 @@ mod file;
 use file::File;
 
 mod storage {
+    std::thread_local! {
+        pub static SD_SECTORS: std::cell::Cell<u64> = const { std::cell::Cell::new(2) };
+    }
     pub struct Storage([[[u8; 512]; 2]; 2]);
     impl Storage {
         pub fn new() -> Self {
@@ -17,8 +20,8 @@ mod storage {
         pub fn release(&mut self) -> bool {
             true
         }
-        pub fn capacity(&mut self, _: usize) -> (u64, bool) {
-            (2, true)
+        pub fn capacity(&mut self, lun: usize) -> (u64, bool) {
+            (if lun == 0 { SD_SECTORS.get() } else { 2 }, true)
         }
         pub fn read(&mut self, lun: usize, lba: u64, out: &mut [u8; 512]) -> bool {
             *out = self.0[lun][lba as usize];
@@ -239,4 +242,46 @@ fn failed_write_drains_queued_out_packets_before_next_command() {
         assert_eq!(&bytes[..512], &[if failed == 0 { 0 } else { 0x55 }; 512]);
         assert_eq!(&bytes[512..], &[0; 512]);
     }
+}
+
+#[test]
+fn large_sd_gets_one_mount_window_and_ejection_cancels_pending_media() {
+    for (sectors, eject) in [
+        (0, false),
+        (2, false),
+        (249737216, false),
+        (249737216, true),
+    ] {
+        storage::SD_SECTORS.set(sectors);
+        let mut usb = Usb {
+            running: true,
+            configured: true,
+            ..Usb::default()
+        };
+        let mut buf = [0; 512];
+        let mut file = File::new(&mut buf);
+        file.begin_mount();
+        file.advance_mount(23_999_999);
+        usb.send(&mut file, &cbw(1, 0, 0));
+        usb.finish(&mut file, u8::from(sectors > 2), 0);
+        if sectors > 2 {
+            usb.send(&mut file, &cbw(0, 0x28, 1));
+            assert_eq!(usb.finish(&mut file, 0, 0).concat(), [0; 512]);
+            if eject {
+                let mut stop = cbw(0, 0x1b, 0);
+                stop[19] = 2;
+                usb.send(&mut file, &stop);
+                usb.finish(&mut file, 0, 0);
+                assert!(file.safe_exit());
+            }
+        }
+        file.advance_mount(24_000_000);
+        usb.send(&mut file, &cbw(1, 0, 0));
+        usb.finish(&mut file, u8::from(eject), 0);
+        if !eject {
+            usb.send(&mut file, &cbw(1, 0x28, 1));
+            assert_eq!(usb.finish(&mut file, 0, 0).concat(), [0; 512]);
+        }
+    }
+    storage::SD_SECTORS.set(2);
 }

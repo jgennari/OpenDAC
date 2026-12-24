@@ -33,6 +33,7 @@ pub struct File<'a> {
     sent: u32,
     lba: Option<u64>,
     status: u8,
+    internal_pending: bool,
 }
 
 impl<'a> File<'a> {
@@ -54,6 +55,21 @@ impl<'a> File<'a> {
             sent: 0,
             lba: None,
             status: 0,
+            internal_pending: false,
+        }
+    }
+
+    // Two concurrent FAT scans can exhaust the host activation timeout.
+    // Leave the removable LUN visible and report an empty reader until
+    // the large card has had one activation window on the wire.
+    pub fn begin_mount(&mut self) {
+        self.internal_pending =
+            self.storage.capacity(0).0 > 64 * 1024 * 1024 * 2 && self.storage.capacity(1).0 != 0;
+    }
+
+    pub fn advance_mount(&mut self, elapsed_us: u64) {
+        if self.internal_pending && elapsed_us >= 24_000_000 && !self.ejected[0] {
+            self.internal_pending = false;
         }
     }
 
@@ -83,7 +99,7 @@ impl<'a> File<'a> {
         self.lba = None;
         self.lun = usize::from(cmd.lun);
         let lun = self.lun;
-        let (sectors, writable) = if self.ejected[lun] {
+        let (sectors, writable) = if self.ejected[lun] || (lun == 1 && self.internal_pending) {
             (0, false)
         } else {
             self.storage.capacity(lun)

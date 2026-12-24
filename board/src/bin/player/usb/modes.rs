@@ -313,11 +313,14 @@ impl DeviceMenu {
             &mut *sector
         };
         let mut file = usb::File::new(sector);
+        file.begin_mount();
         self.menu.advance_clock();
+        let started = self.menu.now_us;
         self.usb = usb::Usb::connect(mode);
         let mut previous = UsbStatus::Waiting;
         while self.usb_selected(mode) {
             self.menu.poll();
+            file.advance_mount(self.menu.now_us.wrapping_sub(started));
             self.usb.poll_file(&mut file);
             let status = if !self.usb.operational() || !file.present() {
                 UsbStatus::Error
