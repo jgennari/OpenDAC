@@ -10,22 +10,11 @@
 2. **Verify** — Include evidence in `docs/` with the feature commit. Once the feature lands on `main`, mark verified results `- [x]` here and link to the evidence. Track simulator, digital hardware and measured analog checks separately. Leave unverified checks open.
 3. **Release** — Move open items to their next target or Unscheduled. Archive finished milestones [newest first](docs/history/roadmap.md). Update the [baseline](#verified-baseline) and [changelog](CHANGELOG.md).
 
-## v0.5.8 — Battery and charging on the Echo Nano
-
-[Factory gauge trace](docs/development/058-battery.md#factory-gauge) · [Design references](docs/development/058-battery.md#pixel-verification) · [Gauge tests](docs/development/058-gauge.md) · [Linked replay](docs/development/058-adc.md#linked-player-integration) · [OLED results](docs/development/058-ui.md) · [Hardware reader](docs/development/058-telemetry.md) · [Completed memory work](docs/history/roadmap.md#v057--memory-management)
-
-- [x] Verify all eight 128 × 32 reference frames against the designer’s sheet. All 524,288 source pixels in the display areas matched.
-- [x] Test the [gauge model](docs/development/058-battery.md#factory-gauge) across thresholds, noisy readings, stale samples and USB transitions.
-- [x] Share the ADC with the rocker and verify uninterrupted playback and responsive controls during sampling in linked replay.
-- [x] Match [all eight designs](docs/development/058-battery.md#pixel-verification) in host UI tests with zero differing pixels per frame.
-- [x] Show [estimated percentage and factory-style charging and full indicators](docs/development/058-gauge.md#factory-scale-and-percentage). Fall back to USB power or unknown when samples expire.
-- [ ] On HW 1.0.0, compare [digital readings and OLED transitions](docs/development/058-battery.md#hardware-checks) during browsing, playback and USB attach/detach.
-- [ ] Confirm charging and full indications against independent current measurements on hardware.
-- [ ] Validate the percentage estimate against measured discharge on hardware.
-
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
 
 ### Next hardware check
+
+- [ ] On HW 1.0.0, compare [digital readings and OLED transitions](docs/development/058-battery.md#hardware-checks) during browsing, playback and USB attach/detach.
 
 - [ ] Remove the SD card during playback on the Nano, reinsert it and restart playback without rebooting. Verify mute, queue cleanup and recovery through USB. Keep headphones and speakers disconnected pending [electrical qualification](docs/verification/analog-evidence.md).
 
@@ -74,6 +63,8 @@
 
 Complete the outstanding hardware checks through v0.8.0 before running final analog and battery qualification.
 
+- [ ] Confirm charging and full indications against independent current measurements on hardware.
+- [ ] Validate the percentage estimate against measured discharge on hardware.
 - [ ] Verify the [battery hold circuit](docs/firmware/power.md#battery-usb-and-power-hold), USB behavior and restart electrically before implementing true power-off.
 - [ ] Complete [electrical qualification](docs/verification/analog-evidence.md). Verify rails, channel mapping, isolation, gain, noise, distortion, clipping, DC, transients, idle current and temperature. Compare unloaded and dummy-load captures with stock and v0.2.5 on the same fixture.
 - [ ] Validate [power management](docs/firmware/power.md), charging, display timeout, low-battery shutdown and USB attach/detach.
@@ -116,6 +107,7 @@ Keep production builds independent of [stock fixtures](docs/history/stock-option
 
 | Area | Evidence and scope |
 | --- | --- |
+| Battery v0.5.8 | [OLED and gauge tests](docs/history/roadmap.md#v058--battery-and-charging-on-the-echo-nano) passed. [USB bench readings](docs/development/058-telemetry.md#automatic-gauge-on-hw-100) reproduced FULL. Capacity and charge termination remain unverified. |
 | Player layout | [224 KiB image and 220 KiB mirror](docs/firmware/memory-map.md) passed [unloaded digital playback and rollback](docs/development/rx224.md) on one Nano. Battery cold boot and early-crash recovery remain open. |
 | Memory v0.5.7 | [Local build](docs/development/057-memory.md) recovered 480 bytes before the startup page. [Linked handoffs](docs/development/057-lifetimes.md) passed. That release retained its original mirror. |
 | Library heading | [Host tests](docs/development/music.md#waiting-for-storage) verify both preview paths restore the heading on click during a pending read. Physical OLED check pending. |

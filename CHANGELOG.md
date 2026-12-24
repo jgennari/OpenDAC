@@ -2,7 +2,22 @@
 
 ## Unreleased
 
-- The player now uses a 224 KiB image, adding 32 KiB for code and constants. Update the emulator and firmware together. Use the original release tools for archived player slots. The public binary remains emulator-only.
+## v0.5.8
+
+### Battery and power
+
+- Home, Library and Now Playing show battery status. Open **Settings → Power** for the estimated percentage, charging animation and full indicator. A low battery warning appears on Now Playing.
+- The estimate uses factory thresholds. USB power can cause FULL to appear early. Battery capacity and charging current still need independent measurement. Virtual Nano starts at a simulated 86% and does not drain over time.
+
+### Files and playback
+
+- On Nano hardware, **Player → Files** lets you choose SD Card or Internal Storage. Switching sources stops playback. Virtual Nano continues to use its virtual SD card.
+- **USB → File** shares both recognized volumes for reading and writing. With cards larger than 64 GiB, allow 24 seconds plus host mount time for internal storage. Eject both disks on the computer before leaving File mode.
+- Music continues while you browse Settings. In Virtual Nano, hold the wheel or Return for Sleep and Shut Down, or hold L for Loader. The physical wheel still requests standby after five seconds. Shutdown leaves the power rails on.
+
+### Upgrading
+
+Update the emulator and player together. The player image grew from 192 to 224 KiB. Open OpenDAC.io or load the extracted v0.5.8 player in the matching desktop emulator. Use the original release tools for archived slots. The public player binary is for emulation only.
 
 ## v0.5.7
 

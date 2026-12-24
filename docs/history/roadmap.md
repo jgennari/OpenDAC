@@ -4,6 +4,16 @@
 
 These checklists describe each release at the time it shipped. Build limits and procedures may have changed since then.
 
+## v0.5.8 — Battery and charging on the Echo Nano
+
+[Factory gauge trace](../development/058-battery.md#factory-gauge) · [Design references](../development/058-battery.md#pixel-verification) · [Gauge tests](../development/058-gauge.md) · [Linked replay](../development/058-adc.md#linked-player-integration) · [OLED results](../development/058-ui.md) · [Hardware reader](../development/058-telemetry.md) · [Completed memory work](#v057--memory-management)
+
+- [x] Verify all eight 128 × 32 reference frames against the designer’s sheet. All 524,288 source pixels in the display areas matched.
+- [x] Test the [gauge model](../development/058-battery.md#factory-gauge) across thresholds, noisy readings, stale samples and USB transitions.
+- [x] Share the ADC with the rocker and verify uninterrupted playback and responsive controls during sampling in linked replay.
+- [x] Match [all eight designs](../development/058-battery.md#pixel-verification) in host UI tests with zero differing pixels per frame.
+- [x] Show [estimated percentage and factory-style charging and full indicators](../development/058-gauge.md#factory-scale-and-percentage). Fall back to USB power or unknown when samples expire.
+
 ## v0.5.7 — Memory management
 
 - [x] Compare [linked code, constants and feature estimates](../verification/metrics.md) to the previous release and flag the largest changes.
