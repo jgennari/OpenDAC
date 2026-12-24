@@ -25,6 +25,9 @@ mod storage {
             true
         }
         pub fn write(&mut self, lun: usize, lba: u64, data: &[u8; 512]) -> bool {
+            if data == &[0xf1; 512] {
+                return false;
+            }
             self.0[lun][lba as usize] = *data;
             true
         }
@@ -207,5 +210,33 @@ fn reset_short_packet_and_wrong_cbw_size_cannot_publish_partial_sector() {
         usb.set_bulk_halt(false, false);
         usb.send(&mut file, &cbw(0, 0x28, 1));
         assert_eq!(usb.finish(&mut file, 0, 0).concat(), [0; 512]);
+    }
+}
+
+#[test]
+fn failed_write_drains_queued_out_packets_before_next_command() {
+    let mut usb = Usb {
+        running: true,
+        configured: true,
+        ..Usb::default()
+    };
+    let mut sector = [0; 512];
+    let mut file = File::new(&mut sector);
+    for failed in 0..2 {
+        usb.send(&mut file, &cbw(1, 0x2a, 2));
+        for block in 0..2 {
+            let value = if block == failed { 0xf1 } else { 0x55 };
+            for _ in 0..8 {
+                usb.send(&mut file, &[value; 64]);
+            }
+        }
+        assert!(!usb.alternate.halt_out);
+        usb.finish(&mut file, 1, (2 - failed) * 512);
+        usb.send(&mut file, &cbw(0, 0x28, 1));
+        assert_eq!(usb.finish(&mut file, 0, 0).concat(), [0; 512]);
+        usb.send(&mut file, &cbw(1, 0x28, 2));
+        let bytes = usb.finish(&mut file, 0, 0).concat();
+        assert_eq!(&bytes[..512], &[if failed == 0 { 0 } else { 0x55 }; 512]);
+        assert_eq!(&bytes[512..], &[0; 512]);
     }
 }

@@ -107,6 +107,7 @@ impl<'a> File<'a> {
                 return;
             }
             self.lba = Some(u64::from(lba));
+            self.remaining = cmd.size;
             self.received = false;
             self.state = State::Write { at: 0 };
             return;
@@ -200,20 +201,22 @@ impl<'a> File<'a> {
             usb.arm_bulk_out();
             return;
         }
-        let lba = self.lba.unwrap();
-        if !self.storage.write(self.lun, lba, self.sector) {
-            self.storage.retire(self.lun);
-            self.sense[self.lun] = Sense(3, 0x0c);
-            self.status = 1;
-            if self.residue > 512 {
-                usb.set_bulk_halt(false, true);
+        // The host may already have queued the entire OUT transfer.
+        // Drain complete packets after a media fault, keeping the full
+        // uncommitted residue and never touching the retired disk again.
+        self.remaining -= 512;
+        if let Some(lba) = self.lba {
+            if self.storage.write(self.lun, lba, self.sector) {
+                self.residue -= 512;
+                self.lba = Some(lba + 1);
+            } else {
+                self.storage.retire(self.lun);
+                self.sense[self.lun] = Sense(3, 0x0c);
+                self.status = 1;
+                self.lba = None;
             }
-            self.state = State::Status;
-            return;
         }
-        self.residue -= 512;
-        self.lba = Some(lba + 1);
-        self.state = if self.residue == 0 {
+        self.state = if self.remaining == 0 {
             State::Status
         } else {
             State::Write { at: 0 }
