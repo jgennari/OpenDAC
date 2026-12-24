@@ -50,7 +50,8 @@
 ## v0.7.0 — USB modes & cross-platform emulator parity
 
 - [ ] Verify [USB DAC](docs/firmware/usb-modes.md) startup, packet pacing, drift and queue bounds on real hosts before sharing the PCM sink.
-- [ ] Repeat [writable USB File mounts](docs/firmware/usb-modes.md#file-transfer-timing) and verify both disks across clean eject, return to Control and remount. SD checksum passed across remount. Internal mounted once with both present, then USB reset before SD mounted.
+- [x] Verify [dual writable USB File mounts](docs/firmware/usb-modes.md#nano-bench-results) on the Nano and macOS. Both volumes mounted automatically twice, passed checksum checks across eject and remount, and ejected with a steady display.
+- [ ] Measure sustained transfers and check delayed internal media detection on Windows and Linux.
 - [ ] Test sustained desktop playback on Windows and Linux and compare timing with measured Nano output.
 
 ## v0.8.0 — Large-card library & physical controls
