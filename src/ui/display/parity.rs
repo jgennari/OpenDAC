@@ -1,4 +1,4 @@
-// Unmodified 512-byte MSB-left outputs of the interface study (see 052-review.md).
+// 512-byte MSB-left references from the interface study and subsequent UI designs.
 
 use super::*;
 use crate::battery::{Battery, Supply};
@@ -332,7 +332,7 @@ const LOW: Battery = Battery {
 const METADATA: [&str; 4] = ["Midnight Train", "Joy Bell", "", ""];
 
 #[test]
-fn battery_home_and_charging_browse_match_the_design() {
+fn battery_home_supply_states_match_the_design() {
     let mut ui = Ui::nano();
     ui.enable_music();
     ui.enable_usb();
@@ -343,6 +343,46 @@ fn battery_home_and_charging_browse_match_the_design() {
     assert!(ui.set_battery(CHARGING));
     ui.render(&mut frame);
     compare!(frame, "battery-browsing");
+    assert!(!ui.set_battery(Battery {
+        level: Some(4),
+        percent: Some(92),
+        ..CHARGING
+    }));
+    assert!(!ui.set_battery(Battery {
+        level: None,
+        ..CHARGING
+    }));
+    ui.render(&mut frame);
+    compare!(frame, "battery-browsing");
+
+    assert!(ui.set_battery(Battery {
+        level: None,
+        percent: None,
+        ..FULL
+    }));
+    ui.render(&mut frame);
+    compare!(frame, "battery-home-full");
+    assert!(!ui.set_battery(FULL));
+
+    assert!(ui.set_battery(USB_POWER));
+    ui.render(&mut frame);
+    compare!(frame, "battery-home-usb");
+    let mut expected = frame.clone();
+    ink(&mut expected, 115, 1, b"?", true, 1);
+    assert!(ui.set_battery(Battery::default()));
+    ui.render(&mut frame);
+    assert_eq!(frame, expected);
+}
+
+fn replace_with_charging_badge(frame: &mut Framebuffer) {
+    let charging_home = Framebuffer {
+        bytes: *include_bytes!("reference/battery-browsing.mono"),
+    };
+    for y in 0..7 {
+        for x in 110..126 {
+            frame.set(x, y, charging_home.pixel(x, y));
+        }
+    }
 }
 
 #[test]
@@ -356,19 +396,28 @@ fn battery_library_matches_the_design() {
     assert_eq!(ui.music_index(), 2);
     assert!(ui.set_battery(THREE_BARS));
     let mut frame = Framebuffer::default();
-    ui.render_music_list_serviced(
-        &mut frame,
-        ["Midnight Train", "After the Last Ferry", "Sunrise", ""],
-        MusicList {
-            parent: "Late Trains",
-            position: 3,
-            total: 12,
-            kinds: [MusicRow::Track; 3],
-            active: Some(0),
-        },
-        &mut || {},
-    );
+    let render = |ui: &Ui, frame: &mut Framebuffer| {
+        ui.render_music_list_serviced(
+            frame,
+            ["Midnight Train", "After the Last Ferry", "Sunrise", ""],
+            MusicList {
+                parent: "Late Trains",
+                position: 3,
+                total: 12,
+                kinds: [MusicRow::Track; 3],
+                active: Some(0),
+            },
+            &mut || {},
+        );
+    };
+    render(&ui, &mut frame);
     compare!(frame, "battery-library");
+
+    let mut expected = frame.clone();
+    replace_with_charging_badge(&mut expected);
+    assert!(ui.set_battery(CHARGING));
+    render(&ui, &mut frame);
+    assert_eq!(frame, expected);
 }
 
 fn battery_playing() -> Ui {
@@ -379,6 +428,27 @@ fn battery_playing() -> Ui {
     ui.set_music_format(MusicFormat::Flac16);
     ui.set_music_peaks([20_000, 11_151]);
     ui
+}
+
+#[test]
+fn charging_keeps_the_now_playing_marquee_at_the_same_position() {
+    let mut ui = battery_playing();
+    let mut frame = Framebuffer::default();
+    let title = "The Night Train to the Northern Coast";
+    let metadata = [title, "Joy Bell", "", ""];
+    assert!(ui.set_battery(THREE_BARS));
+    let tail = ui.music_overflow_pixels(title);
+    assert!(tail > 0);
+    ui.tick(1_200);
+    assert!(ui.music_scroll_changed(title, 0));
+    ui.render_music_rows_serviced(&mut frame, metadata, || {});
+    let mut expected = frame.clone();
+    replace_with_charging_badge(&mut expected);
+
+    assert!(ui.set_battery(CHARGING));
+    assert_eq!(ui.music_overflow_pixels(title), tail);
+    ui.render_music_rows_serviced(&mut frame, metadata, || {});
+    assert_eq!(frame, expected);
 }
 
 #[test]

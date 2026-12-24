@@ -1,7 +1,7 @@
 use super::{Framebuffer, Icon, Ui, compact, decimal, ink, measure, symbol};
 use crate::battery::{Battery, Supply};
 
-const BADGE_X: usize = 110;
+pub(super) const BADGE_X: usize = 110;
 const BOLT: [u16; 7] = [2, 6, 12, 31, 6, 12, 8];
 const CHECK: [u16; 5] = [1, 2, 4, 72, 48];
 
@@ -14,32 +14,48 @@ fn bars(battery: Battery) -> Option<u8> {
     }
 }
 
-pub(in crate::ui) fn badge_changed(previous: Option<Battery>, battery: Battery) -> bool {
-    previous.is_none_or(|old| old.supply != battery.supply || bars(old) != bars(battery))
+#[derive(PartialEq)]
+enum Badge {
+    Outline(Option<u8>),
+    Charging,
 }
 
-/// Exclusive right edge for the adjacent heading.
-pub(super) fn badge_left(battery: Battery) -> usize {
-    match battery.supply {
-        Supply::Battery => BADGE_X,
-        Supply::Usb | Supply::Charging | Supply::Full => BADGE_X - 10,
+impl From<Battery> for Badge {
+    fn from(battery: Battery) -> Self {
+        match battery.supply {
+            Supply::Charging => Self::Charging,
+            Supply::Usb => Self::Outline(Some(0)),
+            _ => Self::Outline(bars(battery)),
+        }
     }
+}
+
+pub(in crate::ui) fn badge_changed(previous: Option<Battery>, battery: Battery) -> bool {
+    previous.map(Badge::from) != Some(Badge::from(battery))
 }
 
 pub(super) fn badge(frame: &mut Framebuffer, battery: Battery) {
-    outline(frame, (BADGE_X, 0), (15, 7), 1, (2, 3));
-    if let Some(bars) = bars(battery) {
-        for i in 0..usize::from(bars) {
-            frame.fill(BADGE_X + 2 + i * 3, 2, 2, 3, true);
+    match Badge::from(battery) {
+        Badge::Charging => {
+            frame.fill(BADGE_X, 0, 15, 7, true);
+            frame.fill(BADGE_X + 15, 2, 1, 3, true);
+            for (row, (x, width)) in [(7, 2), (6, 2), (5, 5), (7, 2), (6, 2)]
+                .into_iter()
+                .enumerate()
+            {
+                frame.fill(BADGE_X + x, 1 + row, width, 1, false);
+            }
         }
-    } else if battery.supply != Supply::Usb {
-        ink(frame, BADGE_X + 5, 1, b"?", true, 1);
-    }
-    match battery.supply {
-        Supply::Battery => {}
-        Supply::Usb => symbol(frame, 101, 0, Icon::Usb, 1),
-        Supply::Charging => frame.icon(102, 0, 5, &BOLT),
-        Supply::Full => frame.icon(101, 1, 7, &CHECK),
+        Badge::Outline(level) => {
+            outline(frame, (BADGE_X, 0), (15, 7), 1, (2, 3));
+            if let Some(bars) = level {
+                for i in 0..usize::from(bars) {
+                    frame.fill(BADGE_X + 2 + i * 3, 2, 2, 3, true);
+                }
+            } else {
+                ink(frame, BADGE_X + 5, 1, b"?", true, 1);
+            }
+        }
     }
 }
 
@@ -51,13 +67,7 @@ pub(super) fn home_heading(
 ) {
     let after = ink(frame, 2, 0, b"OPENDAC", true, 1);
     let count = ui.home_len();
-    let first = BADGE_X
-        - (count * 6 + 1)
-        - if battery.supply == Supply::Battery {
-            0
-        } else {
-            8
-        };
+    let first = BADGE_X - (count * 6 + 1);
     frame.fill(after + 2, 2, first - after - 6, 1, true);
     for i in 0..count {
         let x = first + 6 * i;
@@ -85,7 +95,7 @@ pub(super) fn list_heading(
         x = 13;
     }
     let counter_width = measure(counter, true);
-    let right = badge_left(battery) - 3 - counter_width;
+    let right = BADGE_X - 3 - counter_width;
     ink(frame, right, 0, counter, true, 1);
     service();
     let left = compact(frame, x, 0, title, right - x - 6, true) + 4;

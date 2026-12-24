@@ -1214,13 +1214,16 @@ impl Ui {
         } else {
             list_label(name, folder)
         };
-        let right = if list {
-            127
-        } else {
-            self.battery
-                .map_or(127, |state| battery::badge_left(state) - 2)
-        };
+        let right = if list { 127 } else { music_title_right(self) };
         music_tail(label, filename, right - LIST_X)
+    }
+}
+
+fn music_title_right(ui: &Ui) -> usize {
+    if ui.battery.is_some() {
+        battery::BADGE_X - 2
+    } else {
+        127
     }
 }
 
@@ -1432,9 +1435,7 @@ fn now_playing(
             1,
         );
     }
-    let title_right = ui
-        .battery
-        .map_or(127, |state| battery::badge_left(state) - 2);
+    let title_right = music_title_right(ui);
     music_marquee(
         frame,
         (LIST_X, title_right),

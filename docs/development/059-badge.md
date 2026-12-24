@@ -1,0 +1,11 @@
+# Compact battery badge
+
+Home, library lists and Now Playing use the same 16 × 7 badge at (110, 0). Its body spans x110–124 and its terminal occupies x125 on rows 2–4. The Home divider and pager, library heading and counter, and Now Playing title and marquee use the discharge layout for every supply state.
+
+On battery, an outline encloses zero to four 2 × 3 bars at x112, 115, 118 and 121 on rows 2–4. The low warning retains its single bar. A missing discharge reading shows a question mark inside the badge. USB power alone shows an empty outline. Confirmed charging shows a solid badge with an inset black bolt. Confirmed full shows four bars. Charging stays static as capacity readings update or expire.
+
+The [framebuffer parity tests](../../src/ui/display/parity.rs) compare complete frames against 128 × 32 monochrome fixtures. They also check the library header and Now Playing marquee through a transition to charging, using the exact charging pixels from the Home fixture.
+
+```sh
+cargo test --offline --locked -p opendac ui::display::parity
+```
