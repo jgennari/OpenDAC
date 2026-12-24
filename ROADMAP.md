@@ -15,7 +15,7 @@
 - [x] [Linked display timeout](docs/development/059-timeout.md) blanks the OLED while playback continues. Wake preserves the playing track and library selection.
 - [x] [Three-second shutdown](docs/development/059-power.md#replay) supports early cancellation and checks audio, storage and panel retirement in Virtual Nano.
 - [x] [Auto Power Off](docs/development/059-settings.md) defaults to five minutes. Linked tests verify idle reset and delayed latch release. Host tests cover playback, pause and USB exclusions.
-- [x] [Fixed battery badge](docs/development/059-badge.md) passes pixel and layout checks across charging states.
+- [x] [Fixed battery badge](docs/development/059-badge.md) keeps the bolt across all USB states. [Timer lists](docs/development/059-settings.md) distinguish the cursor from the saved value in pixel tests.
 - [x] [Low-battery replay](docs/development/059-power.md#low-battery) covers sustained low readings, recovery, stale samples and USB attachment. Packet tests check the host write and eject guard.
 - [ ] On HW 1.0.0, compare [digital readings and OLED transitions](docs/development/059-power.md#hardware-baseline) during browsing, playback and USB attach/detach.
 - [x] [Linked GPIO2.6 tests](docs/development/059-latch-sim.md) verify latch release on battery and deferral during USB power, button hold and explicit HID shutdown.
