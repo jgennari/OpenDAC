@@ -39,6 +39,7 @@ const RCA: u32 = 1 << 16;
 pub struct Emmc<R> {
     regs: R,
     sectors: u32,
+    rca: u32,
     byte_addressed: bool,
     partition: u32,
     active: bool,
@@ -102,6 +103,7 @@ impl<R: Registers> Emmc<R> {
         let mut this = Self {
             regs,
             sectors: 0,
+            rca: RCA,
             byte_addressed: false,
             partition: USER_START,
             active: false,
@@ -139,10 +141,33 @@ impl<R: Registers> Emmc<R> {
         metrics[0] = 0x103;
         self.command(0, 0, false, false).ok()?;
         metrics[0] = 0x104;
+        // Stock probes SD first on controller 1. CMD8 can time out for
+        // legacy SD and MMC, so distinguish them with APP_CMD.
+        metrics[0] = 0x120;
+        let v2 = match self.discovery(8, 0x1aa)? {
+            Some(0x1aa) => true,
+            None => false,
+            _ => return None,
+        };
+        metrics[0] = 0x121;
+        let sd = match self.discovery(55, 0)? {
+            Some(r) if r & 32 != 0 => true,
+            None if !v2 => false,
+            _ => return None,
+        };
+        metrics[0] = if sd { 0x122 } else { 0x104 };
         let began = self.regs.now_us();
         let mut ready = false;
-        for _ in 0..2048 {
-            let ocr = self.command(1, 0x40ff_8000, false, false).ok()?;
+        for attempt in 0..2048 {
+            let ocr = if sd {
+                if attempt != 0 && self.command(55, 0, false, false).ok()? & 32 == 0 {
+                    return None;
+                }
+                self.command(41, if v2 { 0x40ff_8000 } else { 0xff_8000 }, false, false)
+                    .ok()?
+            } else {
+                self.command(1, 0x40ff_8000, false, false).ok()?
+            };
             if ocr & (1 << 31) != 0 {
                 if ocr & 0xff_8000 == 0 {
                     return None;
@@ -167,30 +192,41 @@ impl<R: Registers> Emmc<R> {
         metrics[0] = 0x105;
         self.command(2, 0, false, false).ok()?;
         metrics[0] = 0x106;
-        self.command(3, RCA, false, false).ok()?;
+        if sd {
+            self.rca = assigned_rca(self.command(3, 0, false, false).ok()?)?;
+        } else {
+            self.command(3, RCA, false, false).ok()?;
+        }
         metrics[0] = 0x107;
-        self.command(9, RCA, false, false).ok()?;
+        self.command(9, self.rca, false, false).ok()?;
         let csd = [
             self.regs.read32(RESP0),
             self.regs.read32(RESP0 + 4),
             self.regs.read32(RESP0 + 8),
         ];
+        let structure = self.regs.read32(RESP0 + 12) >> 30;
         if csd[0] & 0x3000 != 0 {
             return None;
         }
         metrics[0] = 0x108;
-        self.command(7, RCA, false, false).ok()?;
+        self.command(7, self.rca, false, false).ok()?;
         let mut buf = [0; 512];
-        metrics[0] = 0x109;
-        self.command(8, 0, true, false).ok()?;
-        metrics[0] = 0x10a;
-        self.read_data(&mut buf).ok()?;
-        // No partition switching, cached writes or non-512-byte data sectors.
-        metrics[0] = 0x10b;
-        if buf[179] & 7 != 0 || buf[33] & 1 != 0 || buf[61] & 1 != 0 {
-            return None;
+        if !sd {
+            metrics[0] = 0x109;
+            self.command(8, 0, true, false).ok()?;
+            metrics[0] = 0x10a;
+            self.read_data(&mut buf).ok()?;
+            // No partition switching, cached writes or non-512-byte data sectors.
+            metrics[0] = 0x10b;
+            if buf[179] & 7 != 0 || buf[33] & 1 != 0 || buf[61] & 1 != 0 {
+                return None;
+            }
         }
         metrics[0] = 0x10c;
+        // This internal SD layout is standard capacity only.
+        if sd && (!self.byte_addressed || structure != 0) {
+            return None;
+        }
         self.sectors = if self.byte_addressed {
             self.command(16, 512, false, false).ok()?;
             let size = ((csd[2] & 1023) << 2) | (csd[1] >> 30);
@@ -272,7 +308,7 @@ impl<R: Registers> Emmc<R> {
         self.command(24, self.address(physical), true, true).is_ok()
             && self.write_data(data).is_ok()
             && self
-                .command(13, RCA, false, false)
+                .command(13, self.rca, false, false)
                 .is_ok_and(|status| status & 0x1f00 == 0x900)
     }
 
@@ -299,6 +335,19 @@ impl<R: Registers> Emmc<R> {
             && sector < self.sectors
     }
 
+    fn discovery(&mut self, index: u32, arg: u32) -> Option<Option<u32>> {
+        match self.command(index, arg, false, false) {
+            Ok(value) => Some(Some(value)),
+            Err(()) if self.regs.read32(RINTSTS) & FAULTS == 1 << 8 => {
+                // A response timeout is expected for an unsupported probe.
+                self.clear(CMD, START)?;
+                self.regs.write32(RINTSTS, 0xffff);
+                Some(None)
+            }
+            Err(()) => None,
+        }
+    }
+
     fn command(&mut self, index: u32, arg: u32, data: bool, write: bool) -> Result<u32, ()> {
         self.wait_idle()?;
         if self.regs.read32(RINTSTS) & FAULTS != 0 {
@@ -311,7 +360,11 @@ impl<R: Registers> Emmc<R> {
         }
         self.regs.write32(CMDARG, arg);
         let response = if index == 0 { 0 } else { 1 << 6 | 1 << 13 };
-        let crc = if index == 0 || index == 1 { 0 } else { 1 << 8 };
+        let crc = if matches!(index, 0 | 1 | 41) {
+            0
+        } else {
+            1 << 8
+        };
         let long = if matches!(index, 2 | 9) { 1 << 7 } else { 0 };
         let mode = if data { 1 << 9 } else { 0 } | if write { 1 << 10 } else { 0 };
         self.regs.write32(
@@ -334,7 +387,9 @@ impl<R: Registers> Emmc<R> {
             if cmd & START == 0 && raw & DONE != 0 {
                 let result = self.regs.read32(RESP0);
                 self.regs.write32(RINTSTS, DONE);
-                if !matches!(index, 0 | 1 | 2 | 9) && result & 0xfff9_a088 != 0 {
+                if !(matches!(index, 0 | 1 | 2 | 9 | 41) || index == 3 && arg == 0)
+                    && result & 0xfff9_a088 != 0
+                {
                     return Err(());
                 }
                 return Ok(result);
@@ -421,6 +476,11 @@ impl<R: Registers> Emmc<R> {
         }
         Err(())
     }
+}
+
+fn assigned_rca(r6: u32) -> Option<u32> {
+    let address = r6 & 0xffff_0000;
+    (address != 0 && r6 & 0xe000 == 0).then_some(address)
 }
 
 fn valid_mbr(b: &[u8; 512]) -> bool {
@@ -532,6 +592,13 @@ mod tests {
     }
 
     #[test]
+    fn sd_assigned_address_checks_r6_before_selection() {
+        assert_eq!(assigned_rca(0xabcd_0500), Some(0xabcd_0000));
+        assert_eq!(assigned_rca(0x0500), None);
+        assert_eq!(assigned_rca(0xabcd_2500), None);
+    }
+
+    #[test]
     fn unpowered_open_does_not_issue_commands() {
         assert!(Emmc::open(Fake { writes: 0 }).is_none());
     }
@@ -540,6 +607,7 @@ mod tests {
         let mut dev = Emmc {
             regs: Fake { writes: 0 },
             sectors: USER_END,
+            rca: RCA,
             byte_addressed: false,
             partition: USER_START,
             active: true,

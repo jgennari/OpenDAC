@@ -28,3 +28,5 @@ Run `cargo test -p opendac-board --lib emmc` for host tests. For an offline disk
 
 
 The USB Control SD01 report carries the last internal mount stage in word 0 of its metrics. Stages 0x100–0x102 cover controller presence, reset and clock setup, 0x103–0x10a cover identification through EXT_CSD, 0x10b–0x10e check configuration, capacity and transfer clock, and 0x10f–0x113 verify the mapping. On failure the remaining words hold sector count, raw interrupt status and controller status. No directory contents are exposed.
+
+On hardware, 5fd1deb reached CMD1 and got a response timeout (stage 0x104, interrupt 0x100). Stock M0+12190–12286 probes SD before MMC. The internal driver now checks CMD8 and CMD55 (stages 0x120–121), negotiates SD power with ACMD41 (0x122) when APP_CMD is acknowledged, and uses the assigned RCA for selection and write status. Only standard-capacity SD with byte addressing is accepted on this path. MMC still requires the EXT_CSD checks. Both paths must pass the same fixed physical window validation.
