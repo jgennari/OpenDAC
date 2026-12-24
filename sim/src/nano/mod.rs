@@ -404,6 +404,11 @@ impl Nano {
         self.board.gpio23 = gpio23;
     }
 
+    /// GPIO2.6 output latch level when selected as a GPIO output.
+    pub fn power_hold_output(&self) -> Option<bool> {
+        self.board.power_hold_output()
+    }
+
     pub fn input(&mut self, event: Event) {
         self.board.input(event);
     }

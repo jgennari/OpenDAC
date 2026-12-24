@@ -102,6 +102,10 @@ impl Default for Audio {
 }
 
 impl Audio {
+    pub(super) fn power_hold_output(&self) -> Option<bool> {
+        (self.gpio_direction & POWER_HOLD != 0).then_some(self.gpio_data & POWER_HOLD != 0)
+    }
+
     fn master_pins(&self) -> u32 {
         (self.gpio_data & self.gpio_direction) | ((SDA | SCL) & !self.gpio_direction)
     }

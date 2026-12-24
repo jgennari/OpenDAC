@@ -17,7 +17,9 @@ fn advance(nano: &mut Nano, millis: u32) {
 
 fn player() -> Nano {
     let image = std::fs::read(opendac_xtask::player::test_image()).unwrap();
-    Nano::load(&image).unwrap()
+    let nano = Nano::load(&image).unwrap();
+    assert_eq!(nano.power_hold_output(), Some(true), "loader latch");
+    nano
 }
 
 fn power_command(nano: &mut Nano, command: Command) -> u8 {
@@ -58,6 +60,7 @@ fn wav() -> Vec<u8> {
 fn wheel_standby_retires_active_playback_and_wakes_on_a_fresh_click() {
     let mut nano = player();
     nano.mount(vec![("ALBUM/TRACK.WAV".into(), wav())]).unwrap();
+    nano.set_power_inputs(false, false);
 
     advance(&mut nano, 350);
     nano.device_enumerate().unwrap();
@@ -101,7 +104,12 @@ fn wheel_standby_retires_active_playback_and_wakes_on_a_fresh_click() {
     assert!(stopped.sd_idle && stopped.cal_idle && stopped.stack_floors_intact);
     assert!(!stopped.codec_awake && !stopped.headphone_rail && !nano.codec_unmuted());
 
-    advance(&mut nano, 800);
+    advance(&mut nano, 1_200);
+    assert_eq!(
+        nano.power_hold_output(),
+        Some(true),
+        "Sleep released power hold"
+    );
     assert_eq!(nano.frame(), &[0; 512], "old release woke the panel");
     nano.input(Event::WheelPress);
     advance(&mut nano, 650);
@@ -119,12 +127,15 @@ fn wheel_standby_retires_active_playback_and_wakes_on_a_fresh_click() {
         Stage::Running as u8
     );
     assert_eq!(nano.playback_probe().dma_arms, stopped.dma_arms);
+    assert_eq!(nano.power_hold_output(), Some(true), "waking from Sleep");
 }
 
 #[test]
 #[ignore = "requires a linked Virtual Nano ELF and a release build"]
 fn usb_shutdown_during_wheel_standby_cannot_be_woken() {
     let mut nano = player();
+    // HID remains available regardless of the injected B-valid signal.
+    nano.set_power_inputs(false, false);
     advance(&mut nano, 350);
     // The top switch is sampled before any host enumerates Control.
     nano.input(Event::WheelPress);
@@ -143,13 +154,18 @@ fn usb_shutdown_during_wheel_standby_cannot_be_woken() {
         power_command(&mut nano, Command::Shutdown),
         Stage::Quiesced as u8
     );
-    advance(&mut nano, 150);
+    advance(&mut nano, 1_200);
     click(&mut nano);
     assert_eq!(
         power_command(&mut nano, Command::Status),
         Stage::Quiesced as u8
     );
     assert_eq!(nano.frame(), &[0; 512]);
+    assert_eq!(
+        nano.power_hold_output(),
+        Some(true),
+        "explicit HID Shutdown"
+    );
 }
 
 fn navigate(nano: &mut Nano, events: &[Event]) {
@@ -389,28 +405,74 @@ fn shutdown_hold_cancels_on_early_release_and_ignores_click_after_commit() {
     let mut nano = player();
     advance(&mut nano, 350);
     nano.device_enumerate().unwrap();
-    for duration in [1200, 3100, 4300] {
+    nano.set_power_inputs(false, false);
+    for duration in [1_200, 3_100] {
         nano.input(Event::WheelPress);
         advance(&mut nano, duration);
-        if duration == 3100 {
+        if duration == 3_100 {
             assert_stage(&nano, opendac::ui::display::WheelStage::Shutdown);
         }
         nano.input(Event::WheelRelease);
         advance(&mut nano, 300);
-        if duration < 4000 {
-            assert_eq!(
-                power_command(&mut nano, Command::Status),
-                Stage::Running as u8
-            );
-            assert_ne!(nano.frame(), &[0; 512]);
-        }
+        assert_eq!(
+            power_command(&mut nano, Command::Status),
+            Stage::Running as u8
+        );
+        assert_ne!(nano.frame(), &[0; 512]);
+        assert_eq!(nano.power_hold_output(), Some(true));
     }
+
+    nano.input(Event::WheelPress);
+    advance(&mut nano, 4_300);
+    assert_eq!(
+        power_command(&mut nano, Command::Status),
+        Stage::Quiesced as u8
+    );
+    advance(&mut nano, 1_200);
+    assert_eq!(nano.power_hold_output(), Some(true), "wheel still pressed");
+
+    nano.input(Event::WheelRelease);
+    advance(&mut nano, 1_200);
+    assert_eq!(nano.power_hold_output(), Some(false), "shutdown on battery");
     click(&mut nano);
     assert_eq!(
         power_command(&mut nano, Command::Status),
         Stage::Quiesced as u8
     );
     assert_eq!(nano.frame(), &[0; 512]);
+    assert_eq!(nano.power_hold_output(), Some(false));
+}
+
+#[test]
+#[ignore = "requires a linked Virtual Nano ELF and a release build"]
+fn wheel_shutdown_requires_continuous_usb_detach_before_latch_drop() {
+    let mut nano = player();
+    nano.set_power_inputs(true, false);
+    advance(&mut nano, 350);
+    nano.device_enumerate().unwrap();
+
+    nano.input(Event::WheelPress);
+    advance(&mut nano, 4_300);
+    nano.input(Event::WheelRelease);
+    advance(&mut nano, 1_200);
+    assert_eq!(
+        power_command(&mut nano, Command::Status),
+        Stage::Quiesced as u8
+    );
+    assert_eq!(nano.power_hold_output(), Some(true), "USB still attached");
+
+    nano.set_power_inputs(false, false);
+    advance(&mut nano, 600);
+    assert_eq!(nano.power_hold_output(), Some(true));
+    nano.set_power_inputs(true, false);
+    advance(&mut nano, 100);
+    assert_eq!(nano.power_hold_output(), Some(true));
+
+    nano.set_power_inputs(false, false);
+    advance(&mut nano, 950);
+    assert_eq!(nano.power_hold_output(), Some(true), "USB detach settle");
+    advance(&mut nano, 150);
+    assert_eq!(nano.power_hold_output(), Some(false), "USB detach settled");
 }
 
 fn assert_stage(nano: &Nano, stage: opendac::ui::display::WheelStage) {
@@ -448,6 +510,7 @@ fn low_battery_needs_an_uninterrupted_run_and_stops_playback_until_reset() {
             power_command(&mut nano, Command::Status),
             Stage::Running as u8
         );
+        assert_eq!(nano.power_hold_output(), Some(true));
     }
     navigate(&mut nano, &[Event::Select; 3]);
     nano.input(Event::Play);
@@ -460,14 +523,31 @@ fn low_battery_needs_an_uninterrupted_run_and_stops_playback_until_reset() {
         power_command(&mut nano, Command::Status),
         Stage::Running as u8
     );
-    advance(&mut nano, 1000);
-    assert_eq!(
-        power_command(&mut nano, Command::Status),
-        Stage::Quiesced as u8
-    );
+    let mut stage = Stage::Running as u8;
+    for _ in 0..50 {
+        advance(&mut nano, 20);
+        stage = power_command(&mut nano, Command::Status);
+        if stage == Stage::Quiesced as u8 {
+            break;
+        }
+    }
+    assert_eq!(stage, Stage::Quiesced as u8);
+    assert_eq!(nano.power_hold_output(), Some(true), "just quiesced");
     let stopped = nano.playback_probe();
     assert!(!stopped.tx && stopped.dma_channels == 0 && stopped.irq_closed);
     assert!(stopped.sd_idle && stopped.cal_idle && !stopped.codec_awake);
+    advance(&mut nano, 900);
+    assert_eq!(
+        nano.power_hold_output(),
+        Some(true),
+        "low-battery shutdown settle"
+    );
+    advance(&mut nano, 250);
+    assert_eq!(
+        nano.power_hold_output(),
+        Some(false),
+        "low-battery shutdown settled"
+    );
     nano.set_power_inputs(true, false);
     click(&mut nano);
     assert_eq!(nano.frame(), &[0; 512]);
@@ -475,4 +555,5 @@ fn low_battery_needs_an_uninterrupted_run_and_stops_playback_until_reset() {
         power_command(&mut nano, Command::Status),
         Stage::Quiesced as u8
     );
+    assert_eq!(nano.power_hold_output(), Some(false));
 }

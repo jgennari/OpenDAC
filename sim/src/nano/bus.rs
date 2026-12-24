@@ -36,6 +36,10 @@ const GPIO1_DIR: u32 = GPIO1 + 4;
 const GPIO1_INPUT: u32 = GPIO1 + 0x50;
 const GPIO1_RAIL: u32 = 1 << 4;
 const GPIO2_INPUT: u32 = 0x5003_0050;
+const POWER_HOLD_MUX: u32 = 0x5001_0040;
+const POWER_HOLD_MUX_MASK: u32 = 3 << 12;
+const WDT_CONTROL: u32 = 0x4012_0000;
+const WDT_EOI: u32 = WDT_CONTROL + 0x14;
 const OLED_MUX: u32 = 0x5001_000c;
 const CARD_DETECT: u32 = 1 << 11;
 const ADC_DATA: u32 = 0x400d_0000;
@@ -48,6 +52,8 @@ const ADC_DONE: u32 = 1 << 6;
 const ADC_CONVERSION_CYCLES: u64 = 32;
 const CRU: u32 = 0x4018_0000;
 const CRU_GATE0: u32 = CRU + 0x80;
+const CRU_GATE8: u32 = CRU + 0xa0;
+const WDT_GATE: u32 = 1 << 15;
 const SDMMC_RESET: u32 = CRU + 0xc4;
 const CRU_RESET3: u32 = CRU + 0xcc;
 const CAL: u32 = 1 << 2;
@@ -204,6 +210,10 @@ impl Board {
             ram: vec![0; RAM_BYTES],
             registers: BTreeMap::from([
                 (OLED_MUX, 0x000f),
+                (POWER_HOLD_MUX, 0),
+                // Inherit an idle watchdog. MMIO stores register values only.
+                (WDT_CONTROL, 0),
+                (CRU_GATE8, WDT_GATE),
                 (CRU, 0x4020),
                 (CRU + 0x0004, 0x9501),
                 (CRU + 0x0008, 1),
@@ -261,6 +271,13 @@ impl Board {
         };
         board.audio.set_rail(false);
         board
+    }
+
+    pub(super) fn power_hold_output(&self) -> Option<bool> {
+        if self.register(POWER_HOLD_MUX) & POWER_HOLD_MUX_MASK != 0 {
+            return None;
+        }
+        self.audio.power_hold_output()
     }
 
     pub(super) fn usb(&mut self) -> &mut UsbController {
@@ -849,6 +866,7 @@ impl Board {
 
 fn register_block(address: u32) -> bool {
     matches!(address,
+        WDT_CONTROL..=WDT_EOI |
         0x4016_0000..=0x4018_0fff |
         0x5001_0000..=0x5003_0fff |
         0x6000_0000..=0x6000_0fff |
@@ -1071,6 +1089,32 @@ fn gcd(mut a: u64, mut b: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn power_hold_output_uses_inherited_gpio_and_watchdog_state() {
+        let mut board = Board::new(&[]);
+        assert_eq!(board.power_hold_output(), Some(true));
+        assert_eq!(board.read(CRU_GATE8, 4).unwrap() & WDT_GATE, WDT_GATE);
+        assert_eq!(board.read(WDT_CONTROL, 4).unwrap() & 1, 0);
+        board.write(WDT_CONTROL, 4, 0).unwrap();
+        board
+            .write(CRU_GATE8, 4, (WDT_GATE << 16) | WDT_GATE)
+            .unwrap();
+
+        let mux_write_mask = POWER_HOLD_MUX_MASK << 16;
+        board
+            .write(POWER_HOLD_MUX, 4, mux_write_mask | (1 << 12))
+            .unwrap();
+        assert_eq!(board.power_hold_output(), None);
+        board.write(POWER_HOLD_MUX, 4, mux_write_mask).unwrap();
+        assert_eq!(board.power_hold_output(), Some(true));
+
+        let data = board.read(0x5003_0000, 4).unwrap();
+        board.write(0x5003_0000, 4, data & !(1 << 6)).unwrap();
+        assert_eq!(board.power_hold_output(), Some(false));
+        board.write(0x5003_0004, 4, 0).unwrap();
+        assert_eq!(board.power_hold_output(), None);
+    }
 
     #[test]
     fn saradc_latches_each_channel_and_waits_for_completion() {
