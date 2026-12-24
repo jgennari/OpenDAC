@@ -2,17 +2,6 @@ use super::{Framebuffer, Icon, Ui, compact, decimal, ink, measure, symbol};
 use crate::battery::{Battery, Supply};
 
 pub(super) const BADGE_X: usize = 110;
-const BOLT: [u16; 7] = [2, 6, 12, 31, 6, 12, 8];
-const CHECK: [u16; 5] = [1, 2, 4, 72, 48];
-
-fn bars(battery: Battery) -> Option<u8> {
-    match battery.supply {
-        Supply::Usb => None,
-        Supply::Full => Some(4),
-        _ if battery.low => Some(1),
-        _ => battery.level,
-    }
-}
 
 #[derive(PartialEq)]
 enum Badge {
@@ -25,7 +14,8 @@ impl From<Battery> for Badge {
         match battery.supply {
             Supply::Charging => Self::Charging,
             Supply::Usb => Self::Outline(Some(0)),
-            _ => Self::Outline(bars(battery)),
+            Supply::Full => Self::Outline(Some(4)),
+            Supply::Battery => Self::Outline(battery.level),
         }
     }
 }
@@ -47,7 +37,11 @@ pub(super) fn badge(frame: &mut Framebuffer, battery: Battery) {
             }
         }
         Badge::Outline(level) => {
-            outline(frame, (BADGE_X, 0), (15, 7), 1, (2, 3));
+            frame.fill(BADGE_X, 0, 15, 1, true);
+            frame.fill(BADGE_X, 6, 15, 1, true);
+            frame.fill(BADGE_X, 1, 1, 5, true);
+            frame.fill(BADGE_X + 14, 1, 1, 5, true);
+            frame.fill(BADGE_X + 15, 2, 1, 3, true);
             if let Some(bars) = level {
                 for i in 0..usize::from(bars) {
                     frame.fill(BADGE_X + 2 + i * 3, 2, 2, 3, true);
@@ -114,26 +108,6 @@ pub(super) fn list_heading(
     }
     service();
     badge(frame, battery);
-}
-
-fn outline(
-    frame: &mut Framebuffer,
-    (x, y): (usize, usize),
-    (width, height): (usize, usize),
-    line: usize,
-    (terminal_y, terminal_height): (usize, usize),
-) {
-    frame.fill(x, y, width, line, true);
-    frame.fill(x, y + height - line, width, line, true);
-    frame.fill(x, y + line, line, height - 2 * line, true);
-    frame.fill(x + width - line, y + line, line, height - 2 * line, true);
-    frame.fill(
-        x + width,
-        y + terminal_y,
-        if line == 1 { 1 } else { 3 },
-        terminal_height,
-        true,
-    );
 }
 
 fn percent_label(percent: u8, buffer: &mut [u8; 4]) -> &[u8] {
