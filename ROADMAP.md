@@ -10,14 +10,15 @@
 2. **Verify** — Include evidence in `docs/` with the feature commit. Once the feature lands on `main`, mark verified results `- [x]` here and link to the evidence. Track simulator, digital hardware and measured analog checks separately. Leave unverified checks open.
 3. **Release** — Move open items to their next target or Unscheduled. Archive finished milestones [newest first](docs/history/roadmap.md). Update the [baseline](#verified-baseline) and [changelog](CHANGELOG.md).
 
-## v0.5.9 — Sleep, shutdown and battery management
+## v0.5.9 — Auto Power Off, shutdown and battery management
 
 - [x] [Linked display timeout](docs/development/059-timeout.md) blanks the OLED while playback continues. Wake preserves the playing track and library selection.
-- [x] [Linked wheel standby](docs/development/059-power.md#replay) retires storage from playback and USB File and DAC waiting screens. A fresh click wakes without restarting playback.
-- [x] [Nano Sleep and Shut Down](docs/development/059-power.md) support cancellation and check audio stop, storage release and OLED standby. Only Sleep wakes on a click.
+- [x] [Three-second shutdown](docs/development/059-power.md#replay) supports early cancellation and checks audio, storage and panel retirement in Virtual Nano.
+- [x] [Auto Power Off](docs/development/059-settings.md) defaults to five minutes. Linked tests verify idle reset and delayed latch release. Host tests cover playback, pause and USB exclusions.
+- [x] [Fixed battery badge](docs/development/059-badge.md) passes pixel and layout checks across charging states.
 - [x] [Low-battery replay](docs/development/059-power.md#low-battery) covers sustained low readings, recovery, stale samples and USB attachment. Packet tests check the host write and eject guard.
 - [ ] On HW 1.0.0, compare [digital readings and OLED transitions](docs/development/059-power.md#hardware-baseline) during browsing, playback and USB attach/detach.
-- [x] [Linked GPIO2.6 tests](docs/development/059-latch-sim.md) verify latch release on battery and deferral during USB power, button hold and Sleep.
+- [x] [Linked GPIO2.6 tests](docs/development/059-latch-sim.md) verify latch release on battery and deferral during USB power, button hold and explicit HID shutdown.
 - [x] [HW 1.0.0 battery shutdown and restart](docs/development/059-power.md#battery-restart-on-hw-100) returned to Home with a three-second hold and fresh uptime. Rail collapse and drain remain open in v0.9.0.
 
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
