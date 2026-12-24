@@ -58,6 +58,8 @@
 
 ### Library and controls
 
+- [x] Verify [persistent browsing, Settings playback and wheel holds](docs/development/music.md#now-playing) in Virtual Nano. Physical power and Loader gestures remain unqualified.
+
 - [ ] Compare v0.5.0 and v0.5.1 with a first-time listener. Record wrong turns, time to first audio, recognition of the active song and version suffix, and asleep pause behavior. [Simulator comparison](docs/verification/interface-v051.md)
 - [ ] Retest the rocker, wheel and WebHID during page loads and playback. Verify cursor restoration, track replacement and stable gain across wake and navigation.
 - [ ] Check [Library and Now Playing](docs/development/music.md) timing and OLED health when a replacement display is available.
