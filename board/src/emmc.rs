@@ -26,6 +26,9 @@ const BUSY: u32 = (1 << 9) | (1 << 10);
 const POLLS: usize = 1_000_000;
 const COMMAND_US: u32 = 20_000;
 const DATA_US: u32 = 100_000;
+// Flash programming can outlast a data transfer. Keep a separate bound
+// while the card holds DAT0 low or reports PRG via SEND_STATUS.
+const PROGRAM_US: u32 = 500_000;
 pub const USER_START: u32 = 471_104;
 pub const USER_END: u32 = 983_040;
 const MBR: u32 = USER_START - 64;
@@ -306,9 +309,25 @@ impl<R: Registers> Emmc<R> {
         }
         self.command(24, self.address(physical), true, true).is_ok()
             && self.write_data(data).is_ok()
-            && self
-                .command(13, self.rca, false, false)
-                .is_ok_and(|status| status & 0x1f00 == 0x900)
+            && self.program_complete()
+    }
+
+    fn program_complete(&mut self) -> bool {
+        let start = self.regs.now_us();
+        for _ in 0..POLLS {
+            if self.regs.now_us().wrapping_sub(start) >= PROGRAM_US {
+                break;
+            }
+            let Ok(status) = self.command(13, self.rca, false, false) else {
+                return false;
+            };
+            match status & 0x1f00 {
+                0x900 => return true,      // TRAN and READY_FOR_DATA
+                0xe00 | 0x800 => continue, // PRG or TRAN without READY
+                _ => return false,
+            }
+        }
+        false
     }
 
     /// Stop the card clock and invalidate this session. Does not change power or pins.
@@ -471,7 +490,8 @@ impl<R: Registers> Emmc<R> {
                 self.regs.write32(RINTSTS, TRANSFER);
                 return Ok(());
             }
-            if self.regs.now_us().wrapping_sub(start) >= DATA_US {
+            let limit = if words == 128 { PROGRAM_US } else { DATA_US };
+            if self.regs.now_us().wrapping_sub(start) >= limit {
                 break;
             }
         }
@@ -530,6 +550,72 @@ mod tests {
         }
         fn now_us(&mut self) -> u32 {
             0
+        }
+    }
+    #[test]
+    fn internal_write_waits_for_programming_but_never_replays_a_write() {
+        struct Chip {
+            now: u32,
+            writes: u32,
+            queries: u32,
+            response: u32,
+            first: u32,
+        }
+        impl Registers for Chip {
+            fn read32(&mut self, address: u32) -> u32 {
+                match address {
+                    CMD => 0,
+                    STATUS if self.writes == 128 && self.now < 180_000 => BUSY,
+                    STATUS => 0,
+                    RINTSTS => DONE | if self.writes == 128 { TRANSFER } else { 0 },
+                    RESP0 => match self.queries {
+                        0 => 0x900,
+                        1 => self.first,
+                        _ => self.response,
+                    },
+                    _ => panic!(),
+                }
+            }
+            fn write32(&mut self, address: u32, value: u32) {
+                match address {
+                    FIFO => self.writes += 1,
+                    CMD if value & 63 == 13 => self.queries += 1,
+                    CMD => {
+                        assert_eq!(value & 63, 24);
+                        assert_eq!(self.writes, 0);
+                    }
+                    _ => (),
+                }
+            }
+            fn now_us(&mut self) -> u32 {
+                self.now += 500;
+                self.now
+            }
+        }
+        for (first, response, ready) in [
+            (0xe00, 0x900, true),
+            (0x800, 0x900, true),
+            (0xe00, 0xe00, false),
+            (0x400, 0x900, false),
+            (0x80000900, 0x900, false),
+        ] {
+            let mut device = Emmc {
+                regs: Chip {
+                    now: 0,
+                    writes: 0,
+                    queries: 0,
+                    response,
+                    first,
+                },
+                sectors: USER_END,
+                rca: RCA,
+                byte_addressed: true,
+                partition: USER_START,
+                active: true,
+            };
+            assert_eq!(device.write(USER_START, &[0; 512]), ready);
+            assert_eq!(device.regs.writes, 128);
+            assert!(device.regs.now < 700_000);
         }
     }
     #[test]

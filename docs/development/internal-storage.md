@@ -36,3 +36,7 @@ The SD CMD8 response is an R7 echo of 0x1aa. Applying the MMC R1 error mask reje
 On dd8fdc5, Library → Files → Internal Storage opened the validated 511936-sector FAT volume on hardware (stage 4). The filtered listing showed Empty Folder. Switching to the SD card displayed the card folders and audio files. Internal playback and a nonempty internal music listing still need testing. See [USB bench results](../firmware/usb-modes.md#nano-bench-results).
 
 The SDMMC1 read path drains up to 32 occupied FIFO words per status sample. It checks the remaining sector length before reading, requires exactly 128 words and rejects transfer faults. The host FIFO test simulates short, oversized, faulted and complete transfers. Physical timing still requires a Nano retest.
+
+An internal-only run on f1486b5 read 2,066,432 bytes and completed five host writes totaling 66,048 bytes before USB re-enumeration. The card reader transferred zero bytes. This reproduces the stall independently of simultaneous card traffic. No test file was created.
+
+The revised controller allows up to 500 ms for programming after the last word, retaining the 100 ms FIFO feed limit. It polls CMD13 through programming or transfer without ready, fails closed on other states and errors, and never retries CMD24. The host register test simulates busy, ready, error and timeout responses. The cause of the physical stall remains unconfirmed.
