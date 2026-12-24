@@ -145,8 +145,10 @@ fn write_read_sync_and_eject_each_disk() {
         assert!(file.present());
         for lun in [0, 1] {
             usb.send(&mut file, &cbw(lun, 0x2a, 2));
+            assert!(file.blocks_exit(true));
             for n in 0..16 {
                 usb.send(&mut file, &[n + 16 * lun; 64]);
+                assert!(file.blocks_exit(true), "LUN {lun}, packet {n}");
             }
             usb.finish(&mut file, 0, 0);
             usb.send(&mut file, &cbw(lun, 0x35, 0));
@@ -172,11 +174,12 @@ fn write_read_sync_and_eject_each_disk() {
             usb.send(&mut file, &prevent);
             usb.finish(&mut file, 0, 0);
             usb.send(&mut file, &eject);
-            assert!(!file.safe_exit());
+            assert!(file.blocks_exit(true));
             usb.poll_file(&mut file);
-            assert!(!file.safe_exit());
+            assert!(file.blocks_exit(true));
             usb.finish(&mut file, 0, 0);
-            assert_eq!(file.safe_exit(), lun == 1);
+            assert_eq!(file.blocks_exit(true), lun == 0);
+            assert!(!file.blocks_exit(false));
             for _ in 0..3 {
                 usb.send(&mut file, &cbw(lun, 0, 0));
                 assert_eq!(file.safe_exit(), lun == 1);

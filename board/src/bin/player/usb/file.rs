@@ -86,6 +86,12 @@ impl<'a> File<'a> {
         self.accessed.contains(&true)
     }
 
+    /// Keep the host in control until all accessed LUNs are ejected and
+    /// acknowledged, or the physical session is gone.
+    pub fn blocks_exit(&self, session: bool) -> bool {
+        session && self.host_owned() && !self.safe_exit()
+    }
+
     pub fn safe_exit(&self) -> bool {
         self.host_owned()
             && (0..2).all(|i| !self.accessed[i] || self.ejected[i])

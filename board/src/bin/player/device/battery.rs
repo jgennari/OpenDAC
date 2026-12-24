@@ -1,4 +1,4 @@
-use super::Menu;
+use super::{Action, Menu, UsbMode};
 use opendac::{battery::Gauge, device_protocol::battery::Log};
 use opendac_board::registers::GRF_BASE;
 
@@ -25,6 +25,13 @@ impl Menu {
         monitor.log.observe(sample, usb, gpio);
         let ms = (self.now_us / 1000) as u32;
         monitor.gauge.observe(ms, sample.map(|s| s.0), usb, gpio);
-        self.dirty |= self.tools.ui.set_battery(monitor.gauge.factory_display(ms));
+        let battery = monitor.gauge.factory_display(ms);
+        self.dirty |= self.tools.ui.set_battery(battery);
+        // Only commit a fresh low event outside host ownership. Keep sampling
+        // during sharing so recovery, stale data or USB can withdraw it.
+        if battery.low && !self.tools.ui.usb_file_busy() {
+            self.power_due = Some(Action::Shutdown);
+            self.tools.ui.set_usb_mode(UsbMode::Control);
+        }
     }
 }

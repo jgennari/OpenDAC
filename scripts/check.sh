@@ -9,7 +9,7 @@ cargo clippy --offline --locked -p opendac-board --all-targets --features audio-
 cargo test --offline --locked --workspace
 cargo test --offline --locked -p opendac-board --features audio-engine-output-irq
 cargo test --offline --locked -p opendac-board --features player \
-    --test flac_decode --test mp3_decode --test usb_personalities
+    --test flac_decode --test mp3_decode --test usb_personalities --test usb_file
 cargo test --offline --locked -p opendac-board --lib --features player sd::
 cargo test --offline --locked -p opendac-board --example codec_trace
 cargo run --offline --locked --quiet -p opendac-sim -- --help

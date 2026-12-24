@@ -328,12 +328,13 @@ impl DeviceMenu {
             }
             file.advance_mount(self.menu.now_us.wrapping_sub(started));
             self.usb.poll_file(&mut file);
-            let status = if !self.usb.operational() || !file.present() {
-                UsbStatus::Error
-            } else if self.usb.session() && file.safe_exit() {
-                UsbStatus::Active
-            } else if self.usb.session() && file.host_owned() {
+            let session = self.usb.session();
+            let status = if file.blocks_exit(session) {
                 UsbStatus::Sharing
+            } else if !self.usb.operational() || !file.present() {
+                UsbStatus::Error
+            } else if session && file.safe_exit() {
+                UsbStatus::Active
             } else {
                 UsbStatus::Waiting
             };

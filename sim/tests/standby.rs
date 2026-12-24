@@ -423,3 +423,56 @@ fn assert_stage(nano: &Nano, stage: opendac::ui::display::WheelStage) {
         "missing {stage:?} preview"
     );
 }
+
+#[test]
+#[ignore = "requires a linked Virtual Nano ELF and a release build"]
+fn low_battery_needs_an_uninterrupted_run_and_stops_playback_until_reset() {
+    let mut nano = player();
+    nano.mount(vec![("ALBUM/TRACK.WAV".into(), wav())]).unwrap();
+    advance(&mut nano, 350);
+    nano.device_enumerate().unwrap();
+    // Each low interval alone falls short of 21 conversions, but any two
+    // combined exceed the threshold. Exercise each reset independently.
+    for (sample, usb, duration) in [
+        (Some(706), false, 3100),
+        (Some(707), false, 500),
+        (Some(706), false, 3100),
+        (None, false, 2400),
+        (Some(706), false, 3100),
+        (Some(706), true, 5500),
+    ] {
+        nano.set_power_inputs(usb, false);
+        nano.set_battery_adc(sample);
+        advance(&mut nano, duration);
+        assert_eq!(
+            power_command(&mut nano, Command::Status),
+            Stage::Running as u8
+        );
+    }
+    navigate(&mut nano, &[Event::Select; 3]);
+    nano.input(Event::Play);
+    advance(&mut nano, 500);
+    assert!(nano.playback_probe().tx);
+    nano.set_power_inputs(false, false);
+    advance(&mut nano, 4700);
+    assert!(nano.playback_probe().tx);
+    assert_eq!(
+        power_command(&mut nano, Command::Status),
+        Stage::Running as u8
+    );
+    advance(&mut nano, 1000);
+    assert_eq!(
+        power_command(&mut nano, Command::Status),
+        Stage::Quiesced as u8
+    );
+    let stopped = nano.playback_probe();
+    assert!(!stopped.tx && stopped.dma_channels == 0 && stopped.irq_closed);
+    assert!(stopped.sd_idle && stopped.cal_idle && !stopped.codec_awake);
+    nano.set_power_inputs(true, false);
+    click(&mut nano);
+    assert_eq!(nano.frame(), &[0; 512]);
+    assert_eq!(
+        power_command(&mut nano, Command::Status),
+        Stage::Quiesced as u8
+    );
+}
