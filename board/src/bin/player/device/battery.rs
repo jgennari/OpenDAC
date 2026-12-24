@@ -1,4 +1,4 @@
-use super::{Action, Menu, UsbMode};
+use super::{Menu, UsbMode};
 use opendac::{battery::Gauge, device_protocol::battery::Log};
 use opendac_board::registers::GRF_BASE;
 
@@ -10,6 +10,14 @@ pub(super) struct Monitor {
 }
 
 impl Menu {
+    pub(super) fn usb_present() -> bool {
+        // SAFETY: aligned read of GRF USB status. No charger or mux writes.
+        #[expect(unsafe_code)]
+        unsafe {
+            ((GRF_BASE + 0xe8) as *const u32).read_volatile() & 2 != 0
+        }
+    }
+
     pub(super) fn poll_adc(&mut self, pins: u32) {
         self.poll_adc_step(pins);
         let monitor = &mut self.battery;
@@ -17,9 +25,8 @@ impl Menu {
             return;
         }
         monitor.next_check_us = self.now_us + 20_000;
-        // SAFETY: aligned read of GRF USB status. No charger or mux writes.
-        #[expect(unsafe_code)]
-        let usb = unsafe { ((GRF_BASE + 0xe8) as *const u32).read_volatile() & 2 != 0 };
+        let usb = Self::usb_present();
+        self.tools.update_idle_shutdown(self.now_us, usb);
         let gpio = pins & (1 << 3) != 0;
         let sample = self.battery_sample.take();
         monitor.log.observe(sample, usb, gpio);
@@ -30,7 +37,7 @@ impl Menu {
         // Only commit a fresh low event outside host ownership. Keep sampling
         // during sharing so recovery, stale data or USB can withdraw it.
         if battery.low && !self.tools.ui.usb_file_busy() {
-            self.power_due = Some(Action::Shutdown);
+            self.power_due = true;
             self.tools.ui.set_usb_mode(UsbMode::Control);
         }
     }

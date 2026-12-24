@@ -130,7 +130,7 @@ struct Menu {
     power: StartupKey,
     hold: Hold,
     preview: Option<(WheelStage, u8)>,
-    power_due: Option<Action>,
+    power_due: bool,
     play: StartupKey,
 
     ladder: Ladder,
@@ -259,8 +259,8 @@ impl Menu {
         if self.tools.ui.usb_file_busy() {
             self.hold.cancel();
         }
-        if let Some(action) = self.hold.advance(now, release) {
-            self.power_due = Some(action);
+        if self.hold.advance(now, release) == Some(Action::Shutdown) {
+            self.power_due = true;
             self.tools.ui.set_usb_mode(UsbMode::Control);
         }
         let preview = self.hold.preview(now);

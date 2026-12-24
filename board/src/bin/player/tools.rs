@@ -11,6 +11,7 @@ pub(super) struct Tools {
     pub pending: Option<Signal>,
     pub active: bool,
     pub start_us: u64,
+    idle_deadline_us: Option<u64>,
     pub stop: bool,
 }
 
@@ -30,13 +31,43 @@ impl Default for Tools {
             pending: None,
             active: false,
             start_us: 0,
+            idle_deadline_us: None,
             stop: false,
         }
     }
 }
 
 impl Tools {
+    /// Sample eligibility alongside B-valid, independently of OLED inactivity.
+    #[cfg(any(target_os = "none", test))]
+    pub fn update_idle_shutdown(&mut self, now: u64, usb: bool) {
+        use opendac::ui::{Transport, UsbMode};
+        let delay = self.ui.auto_power_off_ms();
+        let generating = self.pending.is_some() && !self.ui.live_tool_paused();
+        if delay == 0
+            || usb
+            || self.ui.usb_mode() != UsbMode::Control
+            || self.ui.transport() == Some(Transport::Playing)
+            || generating
+        {
+            self.idle_deadline_us = None;
+        } else {
+            self.idle_deadline_us
+                .get_or_insert(now + u64::from(delay) * 1000);
+        }
+    }
+
+    /// Evaluate after Control HID input so activity on the deadline wins.
+    #[cfg(any(target_os = "none", test))]
+    pub fn idle_shutdown_due(&self, now: u64) -> bool {
+        self.idle_deadline_us.is_some_and(|at| now >= at)
+    }
+
     pub fn input(&mut self, event: Event, now: u64) {
+        // Include wake-only clicks, cancelled holds and remote input.
+        if event != Event::Rotate(0) {
+            self.idle_deadline_us = None;
+        }
         let Some(event) = self.ui.wheel_input(event) else {
             return;
         };
@@ -136,5 +167,82 @@ impl Tools {
         if let Some(signal) = self.pending {
             frame.playing(signal == Signal::BenchTest);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opendac::ui::{Directory, Transport, UsbMode};
+
+    const FIVE_MIN: u64 = 300_000_000;
+
+    #[test]
+    fn idle_power_off_restarts_after_input_and_usb_activity() {
+        let mut t = Tools::default();
+        t.update_idle_shutdown(0, false);
+        assert!(!t.idle_shutdown_due(FIVE_MIN - 1));
+        assert!(t.idle_shutdown_due(FIVE_MIN));
+        t.input(Event::WheelPress, FIVE_MIN);
+        assert!(!t.idle_shutdown_due(FIVE_MIN));
+        t.input(Event::WheelRelease, FIVE_MIN + 1);
+        for mode in [UsbMode::Control, UsbMode::Dac, UsbMode::File] {
+            t.ui.set_usb_mode(mode);
+            t.update_idle_shutdown(FIVE_MIN + 1, mode == UsbMode::Control);
+            assert!(!t.idle_shutdown_due(3 * FIVE_MIN));
+        }
+        t.ui.set_usb_mode(UsbMode::Control);
+        t.update_idle_shutdown(3 * FIVE_MIN, false);
+        assert!(!t.idle_shutdown_due(4 * FIVE_MIN - 1));
+        assert!(t.idle_shutdown_due(4 * FIVE_MIN));
+    }
+
+    #[test]
+    fn playing_and_generating_suspend_timer_but_pause_restarts_it() {
+        let mut t = Tools {
+            ui: Ui::default(),
+            ..Default::default()
+        };
+        t.ui.open_music(Directory::Loaded {
+            folders: 0,
+            tracks: 1,
+        });
+        t.input(Event::Play, 0);
+        assert_eq!(t.ui.transport(), Some(Transport::Playing));
+        t.update_idle_shutdown(0, false);
+        assert!(!t.idle_shutdown_due(FIVE_MIN));
+        t.input(Event::Play, FIVE_MIN);
+        assert_eq!(t.ui.transport(), Some(Transport::Paused));
+        t.update_idle_shutdown(FIVE_MIN, false);
+        assert!(t.idle_shutdown_due(2 * FIVE_MIN));
+
+        let mut t = Tools {
+            pending: Some(Signal::Sine(440)),
+            ..Default::default()
+        };
+        t.ui.begin_live_tool();
+        t.update_idle_shutdown(0, false);
+        assert!(!t.idle_shutdown_due(FIVE_MIN));
+        t.ui.live_tool_input(Event::Play);
+        t.update_idle_shutdown(FIVE_MIN, false);
+        assert!(t.idle_shutdown_due(2 * FIVE_MIN));
+    }
+
+    #[test]
+    fn off_disables_auto_power_off() {
+        let mut t = Tools::default();
+        for e in [
+            Event::Rotate(-1),
+            Event::Select,
+            Event::Rotate(1),
+            Event::Select,
+            Event::Rotate(-3),
+            Event::Select,
+        ] {
+            t.input(e, 0);
+        }
+        assert_eq!(t.ui.auto_power_off_ms(), 0);
+        t.update_idle_shutdown(0, false);
+        assert!(!t.idle_shutdown_due(u64::MAX));
     }
 }

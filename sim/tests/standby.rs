@@ -130,7 +130,7 @@ fn usb_shutdown_after_wheel_cancellation_cannot_be_woken() {
     nano.device_enumerate().unwrap();
     assert_eq!(
         power_command(&mut nano, Command::Shutdown),
-        Stage::Quiesced as u8
+        Stage::SilenceAudio as u8
     );
     advance(&mut nano, 1_200);
     click(&mut nano);
@@ -343,7 +343,8 @@ fn linked_music_volume_survives_cancelled_wheel_shutdown() {
         Stage::Running as u8
     );
     assert_eq!(music_attenuation(&mut nano), raised);
-    assert_eq!(nano.playback_probe().dma_arms, dma_arms);
+    assert!(nano.playback_probe().dma_arms > dma_arms);
+    assert!(nano.playback_probe().tx);
 
     nano.input(Event::Stop);
     advance(&mut nano, 1_000);

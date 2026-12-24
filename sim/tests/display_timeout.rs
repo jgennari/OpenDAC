@@ -164,3 +164,39 @@ fn display_timeout_and_wheel_wake_preserve_playback_and_library_cursor() {
         "wake lost the library cursor"
     );
 }
+
+#[test]
+#[ignore = "requires a linked Virtual Nano ELF and a release build"]
+fn idle_shutdown_restarts_after_input_and_releases_hold() {
+    use Event::{Rotate, Select};
+    use opendac::device_protocol::power::{self, Command, Stage};
+    let image = std::fs::read(opendac_xtask::player::test_image()).unwrap();
+    let mut nano = Nano::load(&image).unwrap();
+    advance(&mut nano, 350, false);
+    nano.device_enumerate().unwrap();
+    // Default Always On, Auto Power Off changed from five minutes to one.
+    for e in [Rotate(-1), Select, Rotate(1), Select, Rotate(-2), Select] {
+        nano.input(e);
+        advance(&mut nano, 250, false);
+    }
+    advance(&mut nano, 3_000, false);
+    nano.input(Rotate(1));
+    advance(&mut nano, 59_500, false);
+    assert_ne!(nano.frame(), &BLANK);
+    assert_eq!(nano.power_hold_output(), Some(true));
+    let status = |nano: &mut Nano| {
+        let report = nano
+            .device_exchange(&power::request(1, Command::Status))
+            .unwrap();
+        assert_eq!(&report[4..8], b"PWR1");
+        assert_eq!(report[9], 0);
+        report[8]
+    };
+    assert_eq!(status(&mut nano), Stage::Running as u8);
+    advance(&mut nano, 950, false);
+    assert_eq!(status(&mut nano), Stage::Quiesced as u8);
+    assert_eq!(nano.frame(), &BLANK);
+    assert_eq!(nano.power_hold_output(), Some(true));
+    advance(&mut nano, 1_100, false);
+    assert_eq!(nano.power_hold_output(), Some(false));
+}

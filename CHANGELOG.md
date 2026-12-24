@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- The Nano now uses the same wheel holds as Virtual Nano. Release on Sleep (1.5 to under 2.5 seconds) and click to wake with playback stopped. Release on Shut Down to cancel. Holding through four seconds replaces the old five-second standby gesture and requests power-off after release on battery.
+- Hold the wheel for three seconds to shut down. Release during the countdown to cancel. This replaces Sleep and the old five-second standby gesture.
+- The screen defaults to Always On. Auto Power Off defaults to five idle minutes on battery when paused or stopped.
+- The charging bolt now sits inside the battery. Settings no longer includes the Power page or editing hints. Click to save or hold to discard. USB remains on Home.
 - Sustained low readings on battery now stop the player. Eject shared drives before leaving USB File mode. USB power defers the experimental GPIO2.6 cutoff until unplugged.
 
 ## v0.5.8

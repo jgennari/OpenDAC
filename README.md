@@ -22,13 +22,15 @@ Browse folders under **Player → Files** or find music by artist and album. On 
 |:---:|:---:|:---:|
 | Now Playing | Volume | Browsing during playback |
 
-Click the wheel to pause or resume, turn it to change volume (↑ raises it and ↓ lowers it in the desktop emulator), and hold it to browse. Playback continues while you browse the library or open Settings from Home. Press Play while browsing the library, select the active track, or use Back from Home to reopen Now Playing. On the Nano, hold the side Play button to stop, including in Settings. See [Virtual Nano wheel holds](sim/README.md#virtual-nano-wheel-holds) for the v0.5.9 firmware’s Sleep and Shut Down stages and the emulator’s Loader shortcut.
+Click the wheel to pause or resume, turn it to change volume (↑ raises it and ↓ lowers it in the desktop emulator), and hold it to browse. Playback continues while you browse the library or open Settings from Home. Press Play while browsing the library, select the active track, or use Back from Home to reopen Now Playing. On the Nano, hold the side Play button to stop, including in Settings. See [Virtual Nano wheel holds](sim/README.md#virtual-nano-wheel-holds) for the v0.5.9 firmware’s shutdown countdown and the emulator’s Loader shortcut.
 
 ### Battery and USB power
 
-Hold the wheel and release on **Sleep** (1.5 to under 2.5 seconds). Click again to wake without resuming playback. Release on **Shut Down** to cancel, or hold through four seconds and release to request battery power-off. USB power defers cutoff until unplugged. Wait five seconds, then hold the wheel for three seconds to power on. Eject shared drives first. See [Nano sleep and shutdown](docs/development/059-power.md) for replay commands and power limits.
+Hold the wheel for **three seconds** to shut down. Release during the countdown to cancel. Eject shared drives first. USB power defers cutoff until unplugged. Wait five seconds, then hold the wheel for three seconds to power on. See [Nano shutdown](docs/development/059-power.md) for replay commands and hardware limits.
 
-Open **Settings → Power** to check the supply. On battery, the bars use the [factory thresholds](docs/development/058-gauge.md). A question mark means the reading is unavailable or stale. With a fresh sample, the player estimates percentage and shows charging or full on USB. A plug alone means USB is present without a fresh sample. These are estimates. On HW 1.0.0, USB readings can exceed the highest threshold and show FULL early. See the [factory trace and calibration limits](docs/development/058-gauge.md#factory-scale-and-percentage).
+The screen defaults to **Always On**. Under [Settings](docs/development/059-settings.md), turn to preview, click to save or hold for Back to discard. **Auto Power Off** defaults to five minutes of inactivity on battery when paused or stopped. USB power, File or DAC mode, playback and active signal generation suspend it. USB modes remain on Home.
+
+The [battery badge](docs/development/059-badge.md) shows up to four bars on battery, a black bolt on white while charging and four bars when full. An unknown battery reading shows a question mark. USB alone shows an empty outline. HW 1.0.0 can report full early on USB. See [calibration limits](docs/development/058-gauge.md#factory-scale-and-percentage).
 
 On battery, 21 consecutive fresh low readings request [shutdown](docs/development/059-power.md#low-battery). USB attachment, recovery or stale data clears the count. The factory threshold is provisional.
 
@@ -120,7 +122,7 @@ Full verification runs the [Chromium playback checks](docs/development/055-brows
 
 ## On the Nano
 
-**Public `.bin` downloads are for the emulator only.** Physical firmware is experimental. Keep headphones and speakers disconnected during bench tests. Standby leaves the power rails on. Recovery from arbitrary boot failures remains unverified.
+**Public `.bin` downloads are for the emulator only.** Physical firmware is experimental. Keep headphones and speakers disconnected during bench tests. USB Control shutdown retains the power latch. Recovery from arbitrary boot failures remains unverified.
 
 We’ve checked the display, controls and digital playback on Echo Nano HW 1.0.0. The [unloaded analog measurements](docs/verification/measure-tone.md#unloaded-full-scale-pcm-results) used a separate bench build.
 
