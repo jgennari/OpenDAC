@@ -15,7 +15,7 @@ pub(super) struct Input {
     phase: usize,
     turn_edge: bool,
     hold: Option<Hold>,
-    wheel_down: bool,
+    pub(super) wheel_since_us: Option<u64>,
     startup: Option<u64>,
     ready_at: u64,
 }
@@ -46,7 +46,8 @@ impl Input {
             self.advance(now_us);
         }
         let pins = self.hold.as_ref().map_or(PLAY, |hold| hold.pins);
-        pins | (u32::from(self.wheel_down) * SELECT) | [0, 1 << 15, 3 << 14, 1 << 14][self.phase]
+        pins | (u32::from(self.wheel_since_us.is_some()) * SELECT)
+            | [0, 1 << 15, 3 << 14, 1 << 14][self.phase]
     }
 
     pub(super) fn adc(&self) -> u16 {
@@ -72,7 +73,7 @@ impl Input {
         };
         let (pins, adc, hold_us, release_us) = match event {
             Event::WheelPress | Event::WheelRelease => {
-                self.wheel_down = *event == Event::WheelPress;
+                self.wheel_since_us = (*event == Event::WheelPress).then_some(now_us);
                 self.ready_at = now_us + 25_000;
                 self.queue.pop_front();
                 return;

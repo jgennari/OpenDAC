@@ -56,6 +56,23 @@ The player starts with the wheel on the left and buttons above. Press **R** to s
 | Previous / next | Left / right end of the rocker | `[` / `]` |
 | Play / Pause | Short button near the wheel | Space |
 
+## Virtual Nano wheel holds
+
+Use the current player in the desktop or web emulator. The wheel and Return share one press. Back still fires once at 550 ms. Continue holding for these actions.
+
+| Time on the emulated clock | What happens |
+|---|---|
+| 1.5 to under 2.5 s | Release on SLEEP to request standby. A fresh click wakes the player. |
+| 2.5 to under 4 s | Release on SHUT DOWN to stay on the screen reached by Back. |
+| 4 s | Request USB quiescence. Only a confirmed stop flashes POWERING OFF. |
+| Hold **L** separately for 1.5 s | Request Loader entry. Release early to cancel. |
+
+A turn or lost capture cancels the countdown. The guest keeps rendering underneath. The emulator completes the existing five-second GPIO standby hold in accelerated guest time after a Sleep release, so blanking may take a moment. The final two actions use the emulated Control HID interface. Acknowledged Loader entry ends the player session at the simulated handoff. Virtual Nano has no Loader ROM or rail-off model. Reload the player to restart.
+
+Physical controls and Device mode retain their existing behavior. The hardware wheel still requests standby at five seconds. USB shutdown leaves the rails on. There is no verified timed hardware Loader gesture.
+
+Run `./scripts/player.sh build`, then `cargo test --release -p opendac-sim --bin opendac-sim firmware_ui::wheel -- --include-ignored`. Generate the nine native 128 × 32 PBM snapshots in `target/wheel-hold/` with `cargo run -p opendac --example wheel_hold`.
+
 ## Bench Test
 
 Open **Tools → Bench Test**, then press **Space** or Play. The test stops automatically after 30 seconds of playback. In player firmware v0.3.2 and later, Play pauses or resumes the sequence and Back stops it early.

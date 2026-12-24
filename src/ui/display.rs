@@ -7,7 +7,9 @@ mod font;
 mod reading;
 pub use reading::ReadFeedback;
 mod study;
+mod wheel_hold;
 use study::*;
+pub use wheel_hold::{WheelStage, draw_wheel_hold};
 
 use font::{glyph, music_character};
 

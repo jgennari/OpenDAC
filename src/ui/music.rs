@@ -1,8 +1,6 @@
 //! The host supplies one sorted directory at a time, with folders first.
 //! Paths, file names and audio buffers stay out of the shared state.
-use super::{Event, LiveTool, Page, Tool, Ui, UsbMode, offset_index};
-
-const RETURN_TO_PLAYER_MS: u32 = 5_000;
+use super::{Event, Page, Tool, Ui, offset_index};
 
 const VOLUME_WHEEL_WINDOW_MS: u32 = 100;
 const VOLUME_WHEEL_MAX_STEP: i8 = 4;
@@ -131,9 +129,6 @@ impl Ui {
 
     pub fn music_status(&mut self, status: Transport) {
         if let Some(mut browser) = self.music.standalone.take() {
-            if !matches!(status, Transport::Playing | Transport::Finished) {
-                browser.return_ms = 0;
-            }
             browser.report_status(&mut self.music, status, !self.auto_advance_off);
             if !browser.now_playing {
                 self.volume_wheel_ms = 0;
@@ -311,7 +306,6 @@ pub(super) struct Browser {
     pub now_playing: bool,
     pub scroll_ms: u32,
     pub meters: [u8; 2],
-    return_ms: u32,
     pub progress: Option<(u32, u32)>,
     pub format: Option<MusicFormat>,
     list: u32,
@@ -337,7 +331,6 @@ impl Default for Browser {
             now_playing: false,
             scroll_ms: 0,
             meters: [0; 2],
-            return_ms: 0,
             progress: None,
             format: None,
             list: 0,
@@ -417,7 +410,6 @@ impl Ui {
             browser.root = true;
             browser.now_playing = false;
             self.volume_wheel_ms = 0;
-            browser.return_ms = 0;
             browser.active_index = None;
             browser.top = 0;
             browser.start_from_browser = false;
@@ -520,9 +512,12 @@ impl Ui {
                 .map_or(self.music.now.is_some(), |b| b.now_playing)
     }
 
-    /// Music may keep playing from Home while its screen is closed.
+    /// Pages that allow the music session to keep using the audio output.
     pub fn music_playback_open(&self) -> bool {
-        matches!(self.page, Page::Home | Page::Tool(Tool::Music))
+        matches!(
+            self.page,
+            Page::Home | Page::Tool(Tool::Music) | Page::Settings | Page::EditSetting
+        )
     }
 
     pub(super) fn show_now_playing(&mut self) -> bool {
@@ -533,47 +528,17 @@ impl Ui {
             return false;
         }
         browser.now_playing = true;
-        browser.return_ms = 0;
         browser.scroll_ms = 0;
         self.page = Page::Tool(Tool::Music);
         true
     }
 
-    pub(super) fn reset_music_return(&mut self) {
-        if let Some(browser) = &mut self.music.standalone {
-            browser.return_ms = 0;
-        }
-    }
-
-    pub(super) fn music_return_remaining(&self) -> Option<u32> {
-        let browser = self.music.standalone.as_ref()?;
-        (!self.asleep
-            && !self.wheel_pressed
-            && self.live_tool == LiveTool::Idle
-            && self.usb_mode() == UsbMode::Control
-            && self.music_playback_open()
-            && !browser.now_playing
-            && browser.queue.is_some()
-            && self.music.now == Some(Transport::Playing))
-        .then(|| RETURN_TO_PLAYER_MS.saturating_sub(browser.return_ms))
-    }
-
-    pub(super) fn tick_music_return(&mut self, elapsed_ms: u32) {
-        match self.music_return_remaining() {
-            Some(remaining) if elapsed_ms >= remaining => {
-                self.show_now_playing();
-            }
-            Some(_) => {
-                self.music.standalone.as_mut().unwrap().return_ms += elapsed_ms;
-            }
-            None => self.reset_music_return(),
-        }
-    }
-
     /// Home, Library cards and the lists beneath them span multiple OLED bands.
     /// Keep time-sensitive Now Playing telemetry on the sparse update path.
     pub fn stage_navigation(&self) -> bool {
-        !self.asleep && self.music_playback_open() && !self.music_now_playing()
+        !self.asleep
+            && matches!(self.page, Page::Home | Page::Tool(Tool::Music))
+            && !self.music_now_playing()
     }
 
     pub fn music_list_visible(&self) -> bool {

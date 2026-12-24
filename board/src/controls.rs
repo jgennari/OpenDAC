@@ -336,6 +336,7 @@ mod tests {
             (549_000, WheelClick),
             (549_999, WheelClick),
             (550_000, WheelHold),
+            (551_000, WheelHold),
             (800_000, WheelHold),
         ] {
             let mut c = Controls::default();

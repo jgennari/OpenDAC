@@ -1,6 +1,7 @@
 //! State and rendering for the 128 × 32 OpenDAC OLED.
 
-mod display;
+pub mod display;
+pub mod hold;
 mod music;
 pub use music::{Directory, LibraryCommand, LibraryView, MusicCommand, MusicFormat, Transport};
 
@@ -707,7 +708,6 @@ impl Ui {
             return false;
         }
         self.idle_ms = 0;
-        self.reset_music_return();
         if self.asleep || event != Event::WheelPress {
             self.nav_scroll_ms = 0;
         }
@@ -734,7 +734,6 @@ impl Ui {
             Event::WheelRelease => {
                 self.wheel_pressed = false;
                 self.wheel_preview = 0;
-                self.reset_music_return();
             }
             Event::WheelPreview(step) if self.wheel_preview != WAKING => {
                 self.wheel_preview = step.min(10);
@@ -944,9 +943,6 @@ impl Ui {
         {
             next = next.min(self.volume_ms);
         }
-        if let Some(remaining) = self.music_return_remaining() {
-            next = next.min(remaining);
-        }
         (next != u32::MAX).then_some(next)
     }
 
@@ -976,7 +972,6 @@ impl Ui {
         {
             browser.scroll_ms = browser.scroll_ms.saturating_add(elapsed_ms);
         }
-        self.tick_music_return(elapsed_ms);
         self.feedback_ms = self.feedback_ms.saturating_sub(elapsed_ms);
         if self.feedback_ms == 0 || self.asleep {
             self.feedback = None;

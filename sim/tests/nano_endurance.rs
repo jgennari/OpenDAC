@@ -1638,10 +1638,13 @@ fn now_playing_scrolls_long_title_and_shows_temporary_volume() {
     ui.render_music_serviced(&mut expected, "B SHORT", || {});
     nano.input(Event::Next);
     assert!((0..48).any(|_| {
-        // The new title can appear before codec startup finishes. Check
-        // volume during actual playback, after the new source reaches I²S.
+        // The new title and nonzero I²S samples can precede the first
+        // active meter frame during a track switch. Wait for both channels
+        // at x=91 (rows 9–11 and 13–15) before testing playback controls.
         let pcm = step(&mut nano, "switch to short title");
-        signal(&pcm) > 100
+        let meters = nano.frame()[128 + 91] & 0xee == 0xee;
+        meters
+            && signal(&pcm) > 100
             && label(&nano, &expected)
             && matches_region(&nano, &expected, 25..32, 40..88)
     }));
@@ -1933,7 +1936,7 @@ fn stereo_peaks_follow_source_and_clear_when_paused() {
 
 #[test]
 #[ignore = "requires the linked player"]
-fn idle_return_from_home_keeps_music_running() {
+fn settings_and_home_keep_music_running_until_explicit_return() {
     let mut nano = Nano::load(&player_image()).unwrap();
     mount(&mut nano, vec![("RETURN.WAV".into(), wave_frames(720_000))]);
     nano.run(16_000_000).unwrap();
@@ -1955,17 +1958,44 @@ fn idle_return_from_home_keeps_music_running() {
         }),
         "Home unreachable"
     );
-    for _ in 0..85 {
+    let start = nano.cycles();
+    while nano.cycles() - start < 6 * 48_000_000 {
         let pcm = step(&mut nano, "idle at Home");
         assert!(signal(&pcm) > 0, "audio stopped at Home");
         assert_eq!(*nano.frame(), home);
     }
+    let mut ui = Ui::nano();
+    ui.enable_music();
+    ui.enable_usb();
+    for event in [
+        Event::Rotate(-1),
+        Event::Select,
+        Event::Select,
+        Event::Rotate(1),
+        Event::Select,
+        Event::Back,
+    ] {
+        ui.input(event);
+        let mut expected = Framebuffer::default();
+        ui.render(&mut expected);
+        nano.input(event);
+        assert!(
+            (0..48).any(|_| {
+                let pcm = step(&mut nano, "navigate Settings");
+                assert!(signal(&pcm) > 0, "audio stopped in Settings");
+                // The linked player also renders battery and rocker status.
+                matches_screen(&nano, &expected, 8..32, 128)
+            }),
+            "Settings did not publish after {event:?}"
+        );
+    }
+    nano.input(Event::Back);
     assert!(
         (0..48).any(|_| {
             let pcm = step(&mut nano, "return");
             assert!(signal(&pcm) > 0);
             nano.frame()[..128] == title
         }),
-        "title missing after inactivity"
+        "title missing after explicit return"
     );
 }
