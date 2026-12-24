@@ -41,6 +41,11 @@ const CARD_DETECT: u32 = 1 << 11;
 const ADC_DATA: u32 = 0x400d_0000;
 const ADC_STATUS: u32 = ADC_DATA + 4;
 const ADC_CTRL: u32 = ADC_DATA + 8;
+const ADC_POWER: u32 = 1 << 3;
+const ADC_START: u32 = 1 << 4;
+const ADC_DONE: u32 = 1 << 6;
+// Synthetic peripheral latency used to exercise busy and ready reads.
+const ADC_CONVERSION_CYCLES: u64 = 32;
 const CRU: u32 = 0x4018_0000;
 const CRU_GATE0: u32 = CRU + 0x80;
 const SDMMC_RESET: u32 = CRU + 0xc4;
@@ -176,6 +181,8 @@ pub struct Board {
     next_flush_cycles: u32,
     adc_control: u32,
     adc_sample: u16,
+    adc_pending: Option<(u64, u16)>,
+    battery_adc: Option<u16>,
     card_present: bool,
     nvic: Nvic,
     dmac: Dmac,
@@ -236,7 +243,9 @@ impl Board {
             pending_cycles: 0,
             next_flush_cycles: 1,
             adc_control: 0,
-            adc_sample: 1023,
+            adc_sample: 0,
+            adc_pending: None,
+            battery_adc: Some(800),
             card_present: false,
             nvic: Nvic::default(),
             dmac: Dmac::default(),
@@ -588,6 +597,36 @@ impl Board {
     }
 
     /// First guest sample of the current continuous wheel press, excluding queued time.
+    pub(super) fn set_battery_adc(&mut self, raw: Option<u16>) {
+        self.battery_adc = raw.map(|raw| raw & 0x3ff);
+    }
+
+    fn update_adc(&mut self) {
+        if let Some((ready_at, raw)) = self.adc_pending
+            && self.cycles() >= ready_at
+        {
+            self.adc_pending = None;
+            self.adc_sample = raw;
+            self.adc_control = (self.adc_control & !ADC_START) | ADC_DONE;
+        }
+    }
+
+    fn write_adc_control(&mut self, value: u32) {
+        self.update_adc();
+        let was_powered = self.adc_control & ADC_POWER != 0;
+        self.adc_control = value & !ADC_DONE;
+        if value & ADC_POWER == 0 {
+            self.adc_pending = None;
+        } else if !was_powered || (value & ADC_START != 0 && self.adc_pending.is_none()) {
+            let raw = match value & 7 {
+                0 => self.battery_adc,
+                1 => Some(self.input.adc()),
+                _ => None,
+            };
+            self.adc_pending = raw.map(|raw| (self.cycles() + ADC_CONVERSION_CYCLES, raw));
+        }
+    }
+
     pub fn wheel_since_us(&self) -> Option<u64> {
         self.input.wheel_since_us
     }
@@ -661,14 +700,17 @@ impl Board {
                     | if self.sd.present() { 0 } else { CARD_DETECT }
             }
             GPIO1_INPUT => self.register(GPIO1) & self.register(GPIO1 + 4),
-            ADC_DATA => {
+            ADC_DATA | ADC_STATUS | ADC_CTRL => {
                 if self.core == Core::A {
                     self.core_a_side_effect = true;
                 }
-                self.adc_sample.into()
+                self.update_adc();
+                match address {
+                    ADC_DATA => self.adc_sample.into(),
+                    ADC_STATUS => u32::from(self.adc_pending.is_some()),
+                    _ => self.adc_control,
+                }
             }
-            ADC_STATUS => 0,
-            ADC_CTRL => self.adc_control | if self.adc_control != 0 { 1 << 6 } else { 0 },
             0xe000_e010 => {
                 if self.core == Core::A {
                     self.core_a_side_effect = true;
@@ -750,10 +792,7 @@ impl Board {
                 let rail = self.register(GPIO1) & self.register(GPIO1_DIR) & GPIO1_RAIL != 0;
                 self.audio.set_rail(rail);
             }
-            ADC_CTRL => {
-                self.adc_control = value & !(1 << 6);
-                self.adc_sample = self.input.adc();
-            }
+            ADC_CTRL => self.write_adc_control(value),
             0xe000_e010 | 0xe000_e014 | 0xe000_e018 => self.local_timer().write(address, value),
             0xe000_ed0c if value >> 16 == 0x05fa && value & 4 != 0 => {
                 return Err("Nano firmware requested a system reset".into());
@@ -1020,4 +1059,63 @@ fn gcd(mut a: u64, mut b: u64) -> u64 {
         b = remainder;
     }
     a
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saradc_latches_each_channel_and_waits_for_completion() {
+        let mut board = Board::new(&[]);
+        board.set_battery_adc(Some(706));
+        board.input.enqueue(Event::Next);
+        board.input.pins(0, true);
+        board.input.pins(40_000, true);
+        assert_eq!(board.input.adc(), 35);
+
+        board.write(ADC_CTRL, 4, 0x28).unwrap();
+        assert_eq!(board.read(ADC_CTRL, 4).unwrap(), 0x28);
+        assert_eq!(board.read(ADC_STATUS, 4).unwrap(), 1);
+        board.set_battery_adc(Some(707));
+        board.advance_core_a(ADC_CONVERSION_CYCLES as u32);
+        assert_eq!(board.read(ADC_STATUS, 4).unwrap(), 0);
+        assert_eq!(board.read(ADC_CTRL, 4).unwrap(), 0x68);
+        assert_eq!(board.read(ADC_DATA, 4).unwrap(), 706);
+
+        board.write(ADC_CTRL, 4, 0).unwrap();
+        assert_eq!(board.read(ADC_CTRL, 4).unwrap(), 0);
+        board.write(ADC_CTRL, 4, 0x29).unwrap();
+        board.advance_core_a(ADC_CONVERSION_CYCLES as u32);
+        assert_eq!(board.read(ADC_CTRL, 4).unwrap(), 0x69);
+        assert_eq!(board.read(ADC_DATA, 4).unwrap(), 35);
+
+        board.write(ADC_CTRL, 4, 0).unwrap();
+        board.write(ADC_CTRL, 4, 0x28).unwrap();
+        board.advance_core_a(ADC_CONVERSION_CYCLES as u32);
+        assert_eq!(board.read(ADC_DATA, 4).unwrap(), 707);
+    }
+
+    #[test]
+    fn saradc_cancellation_and_missing_battery_allow_rocker_conversion() {
+        let mut board = Board::new(&[]);
+        board.write(ADC_CTRL, 4, 0x28).unwrap();
+        board.write(ADC_CTRL, 4, 0).unwrap();
+        board.advance_core_a(ADC_CONVERSION_CYCLES as u32);
+        assert_eq!(board.read(ADC_CTRL, 4).unwrap(), 0);
+        assert_eq!(board.read(ADC_DATA, 4).unwrap(), 0);
+
+        board.set_battery_adc(None);
+        for control in [0x28, 0x38] {
+            board.write(ADC_CTRL, 4, control).unwrap();
+            board.advance_core_a(ADC_CONVERSION_CYCLES as u32);
+            assert_eq!(board.read(ADC_CTRL, 4).unwrap(), control);
+            assert_eq!(board.read(ADC_STATUS, 4).unwrap(), 0);
+        }
+        board.write(ADC_CTRL, 4, 0).unwrap();
+        board.write(ADC_CTRL, 4, 0x39).unwrap();
+        board.advance_core_a(ADC_CONVERSION_CYCLES as u32);
+        assert_eq!(board.read(ADC_CTRL, 4).unwrap(), 0x69);
+        assert_eq!(board.read(ADC_DATA, 4).unwrap(), 1023);
+    }
 }

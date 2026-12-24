@@ -32,7 +32,7 @@ mod sar {
 
     pub fn setup() {
         // SAFETY: aligned masked writes from installed M1+a4e..a74.
-        // Exclusive converter ownership, PRIMASK stays set. See docs/adc.md.
+        // Exclusive converter ownership, PRIMASK stays set. See docs/history/adc.md.
         #[expect(unsafe_code)]
         unsafe {
             ((CRU_BASE + 0x2c) as usize as *mut u32).write_volatile(0x00ff_0017);
@@ -46,77 +46,49 @@ mod sar {
         }
     }
 
-    #[inline(never)]
-    fn wait_for_sample(limit: usize) -> Result<u16, u8> {
-        // SAFETY: called only with the ADC powered and owned by this module.
-        #[expect(unsafe_code)]
-        unsafe {
-            let mut ctrl = 0;
-            for _ in 0..limit {
-                ctrl = CONTROL.read_volatile();
-                if ctrl & (1 << 6) != 0 && STATUS.read_volatile() & 1 == 0 {
-                    return Ok((DATA.read_volatile() & 0x3ff) as u16);
-                }
-            }
-            Err(ctrl as u8)
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub enum Channel {
+        Battery,
+        Rocker,
+    }
+
+    impl Channel {
+        fn control(self) -> u32 {
+            0x28 | self as u32
         }
     }
 
-    #[inline(never)]
-    fn retry_if_idle(ctrl: u8) {
-        // SAFETY: same exclusive ownership as sample, channel still powered.
+    pub fn start(channel: Channel) {
+        // SAFETY: the menu owns the aligned SARADC registers after setup.
         #[expect(unsafe_code)]
         unsafe {
-            if ctrl == 0x29 && STATUS.read_volatile() & 1 == 0 {
-                CONTROL.write_volatile(0x39);
-            }
+            CONTROL.write_volatile(channel.control());
         }
     }
 
-    // One conversion phase per music control tick. Never busy-wait while
-    // the DAC consumes a 16-frame FIFO. Leave the ADC off on every exit.
-
-    pub fn music_sample(phase: &mut u8, cancel: bool) -> Option<u16> {
-        // SAFETY: same converter ownership and SOC interlock as sample().
+    pub fn stop() {
+        // SAFETY: same ownership as start. Clear completion and power down.
         #[expect(unsafe_code)]
         unsafe {
-            if cancel {
-                if *phase != 0 {
-                    CONTROL.write_volatile(0);
+            CONTROL.write_volatile(0);
+        }
+    }
+
+    pub fn poll(channel: Channel, retry: bool) -> Option<u16> {
+        // SAFETY: one outstanding conversion on this channel, owned by the menu.
+        #[expect(unsafe_code)]
+        unsafe {
+            let ctrl = CONTROL.read_volatile();
+            if STATUS.read_volatile() & 1 == 0 {
+                if ctrl & 0x47 == ((channel as u32) | (1 << 6)) {
+                    return Some((DATA.read_volatile() & 0x3ff) as u16);
                 }
-                *phase = 0;
-            } else if *phase == 0 {
-                CONTROL.write_volatile(0x29);
-                *phase = 1;
-            } else if let Ok(value) = wait_for_sample(1) {
-                CONTROL.write_volatile(0);
-                *phase = 0;
-                return Some(value);
-            } else if *phase == 1 {
-                retry_if_idle(CONTROL.read_volatile() as u8);
-                *phase = 2;
-            } else {
-                CONTROL.write_volatile(0);
-                *phase = 0;
+                if retry && ctrl == channel.control() {
+                    CONTROL.write_volatile(ctrl | (1 << 4));
+                }
             }
         }
         None
-    }
-
-    pub fn sample() -> Result<u16, u8> {
-        // SAFETY: aligned SARADC registers after setup. TRM §§17.4–17.6.
-        #[expect(unsafe_code)]
-        unsafe {
-            CONTROL.write_volatile(0x29);
-            let result = wait_for_sample(1024).or_else(|ctrl| {
-                // Only issue SOC on an idle, powered channel.
-                retry_if_idle(ctrl);
-                wait_for_sample(7168)
-            });
-            // Clear completion, disable interrupt source and power down.
-            CONTROL.write_volatile(0);
-            result
-        }
     }
 }
 
@@ -158,9 +130,14 @@ struct Menu {
 
     ladder: Ladder,
 
-    next_sample: u64,
-
-    adc_failures: u8,
+    next_rocker_us: u64,
+    next_battery_us: u64,
+    // Latest successful channel 0 count and observation time in now_us units.
+    battery_sample: Option<(u16, u64)>,
+    adc_channel: Option<sar::Channel>,
+    adc_phase_at: u32,
+    adc_retried: bool,
+    rocker_failures: u8,
 
     dirty: bool,
     panel_asleep: bool,
@@ -209,7 +186,7 @@ impl Menu {
 
         self.poll_keys(pins, false);
 
-        self.poll_ladder(pins);
+        self.poll_adc(pins);
     }
 
     #[inline(never)]
@@ -276,41 +253,85 @@ impl Menu {
     }
 
     fn poll_tx_keys(&mut self) -> bool {
-        // Keep the TX callback bounded to GPIO and the existing key decoder.
         if self.now_us >= self.next_tx_input_us {
             self.next_tx_input_us = self.now_us + 500;
-            self.poll_keys(Self::pins(), true);
+            let pins = Self::pins();
+            self.poll_keys(pins, true);
+            self.poll_adc(pins);
             return true;
         }
         false
     }
 
-    fn poll_ladder(&mut self, pins: u32) {
-        if pins & (1 << 1) == 0 {
-            self.ladder.inhibit();
-            return;
+    fn cancel_adc(&mut self) {
+        if self.adc_channel.take().is_some() {
+            sar::stop();
         }
-        if self.now_us < self.next_sample {
-            return;
-        }
-        let Ok(raw) = sar::sample() else {
-            // A missing sample invalidates any pending press. Require a
-            // new stable idle period before accepting another gesture.
+    }
+
+    #[inline(never)]
+    fn poll_adc(&mut self, pins: u32) {
+        use sar::Channel::{Battery, Rocker};
+
+        // The physical Play key has priority over the rocker only.
+        let play_down = pins & (1 << 1) == 0;
+        if play_down {
             self.ladder.inhibit();
-            self.adc_failures += 1;
-            self.next_sample = if self.adc_failures >= 3 {
-                u64::MAX
+            if self.adc_channel == Some(Rocker) {
+                self.cancel_adc();
+                return;
+            }
+        }
+
+        let now = self.now_us;
+        let tick = now as u32;
+        if let Some(channel) = self.adc_channel {
+            // Wait between observations using the foreground clock. Each
+            // service call performs at most one conversion phase.
+            if tick.wrapping_sub(self.adc_phase_at) < 500 {
+                return;
+            }
+            let raw = sar::poll(channel, !self.adc_retried);
+            if raw.is_none() && !self.adc_retried {
+                self.adc_phase_at = tick;
+                self.adc_retried = true;
+                return;
+            }
+            self.cancel_adc();
+            match (channel, raw) {
+                (Battery, Some(raw)) => self.battery_sample = Some((raw, now)),
+                (Battery, None) => (),
+                (Rocker, Some(raw)) => {
+                    self.rocker_failures = 0;
+                    self.next_rocker_us = now + 10_000;
+                    if let Some(event) = self.ladder.sample(raw) {
+                        self.tools.input(event, now);
+                        self.dirty = true;
+                    }
+                }
+                (Rocker, None) => {
+                    self.ladder.inhibit();
+                    self.rocker_failures += 1;
+                    self.next_rocker_us = if self.rocker_failures >= 3 {
+                        u64::MAX
+                    } else {
+                        now + 50_000
+                    };
+                }
+            }
+        } else {
+            let channel = if now >= self.next_battery_us {
+                self.next_battery_us = now + 250_000;
+                Battery
+            } else if !play_down && now >= self.next_rocker_us {
+                Rocker
             } else {
-                self.now_us + 50_000
+                return;
             };
-            return;
-        };
-        // Match the original working menu's 480,000-cycle scan spacing.
-        self.adc_failures = 0;
-        self.next_sample = self.now_us + 10_000;
-        if let Some(event) = self.ladder.sample(raw) {
-            self.tools.input(event, self.now_us);
-            self.dirty = true;
+            sar::start(channel);
+            self.adc_channel = Some(channel);
+            self.adc_phase_at = tick;
+            self.adc_retried = false;
         }
     }
 }
@@ -554,6 +575,9 @@ extern "C" fn run() -> bool {
         }
         dev.poll_usb();
         dev.request_wheel_standby();
+        if dev.power_stopping() {
+            dev.menu.cancel_adc();
+        }
         if dev.poll_power() {
             continue;
         }
@@ -572,6 +596,7 @@ extern "C" fn run() -> bool {
         }
 
         if dev.loader_at_us.is_some_and(|at| dev.menu.now_us >= at) {
+            dev.menu.cancel_adc();
             enter_loader();
         }
         if dev.menu.dirty {

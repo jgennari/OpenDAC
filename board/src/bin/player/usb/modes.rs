@@ -24,6 +24,7 @@ impl DeviceMenu {
     }
 
     fn disconnect_usb(&mut self) -> bool {
+        self.menu.cancel_adc();
         if !self.usb.disconnect() {
             return false;
         }
@@ -261,6 +262,7 @@ impl DeviceMenu {
                     }
                     false
                 });
+                self.menu.cancel_adc();
                 while let Some(transfer) = &mut panel {
                     if self.step_dac_panel(transfer) {
                         panel = None;
