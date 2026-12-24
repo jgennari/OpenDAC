@@ -19,6 +19,32 @@ pub(super) const FILE: [u8; 32] = [
     7, 5, 0x81, 2, 64, 0, 0, 7, 5, 0x01, 2, 64, 0, 0,
 ];
 
+/// Dynamic DWC2 layout in words. Shared cores route both bulk and EP0
+/// through the nonperiodic queue. Leave space for EP0 beside a full sector.
+pub(super) fn file_fifos(dedicated: bool) -> [u32; 3] {
+    if dedicated {
+        [96, (32 << 16) | 96, (128 << 16) | 128]
+    } else {
+        [96, (144 << 16) | 96, (16 << 16) | 240]
+    }
+}
+
+#[test]
+fn file_fifo_layout_has_sector_space_and_no_overlap() {
+    for dedicated in [false, true] {
+        let [rx, shared, ep1] = file_fifos(dedicated);
+        assert_eq!(rx, shared & 0xffff);
+        assert_eq!(rx + (shared >> 16), ep1 & 0xffff);
+        assert_eq!((ep1 & 0xffff) + (ep1 >> 16), 256);
+        assert!(shared >> 16 >= 16);
+        assert!(if dedicated {
+            ep1 >> 16 >= 128
+        } else {
+            shared >> 16 >= 144
+        });
+    }
+}
+
 /// DWC2 DIEPTSIZ1. A terminating zero-length packet still consumes one packet.
 pub(super) fn bulk_transfer_size(bytes: usize) -> u32 {
     ((bytes.div_ceil(64).max(1) as u32) << 19) | bytes as u32

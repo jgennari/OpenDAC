@@ -203,13 +203,14 @@ impl Usb {
             if read(GHWCFG3) >> 16 < 256 {
                 return device;
             }
-            if file && device.dedicated_fifos {
-                // Bulk OUT arms one 64-byte packet at a time. Reserve a
-                // whole sector on EP1 so SD can run while USB drains it.
-                write(GRXFSIZ, 96);
-                write(GNPTXFSIZ, (32 << 16) | 96);
-                write(DIEPTXF1, (128 << 16) | 128);
-                device.sector_fifo = read(DIEPTXF1) == (128 << 16) | 128;
+            if file {
+                let [rx, nonperiodic, ep1] = descriptors::file_fifos(device.dedicated_fifos);
+                write(GRXFSIZ, rx);
+                write(GNPTXFSIZ, nonperiodic);
+                write(DIEPTXF1, ep1);
+                device.sector_fifo = read(GRXFSIZ) == rx
+                    && read(GNPTXFSIZ) == nonperiodic
+                    && (!device.dedicated_fifos || read(DIEPTXF1) == ep1);
             } else {
                 write(GRXFSIZ, 128);
                 write(GNPTXFSIZ, (64 << 16) | 128);

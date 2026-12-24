@@ -37,7 +37,7 @@ The linked replay above also stops sending packets with the streaming alternate 
 
 The original build enumerated on macOS as Nano SD Reader with a 127.9 GB FAT32 card. FSKit timed out after 20 seconds during volume activation, before Finder could show the disk. This observation does not establish filesystem damage.
 
-USB File now selects the native 24 MHz SD clock after initialization. On a dynamic, dedicated FIFO core it reserves 128 words for EP1 and submits eight full-speed packets per 512-byte sector. Shared or fixed FIFOs retain single-packet submissions. Once the FIFO owns the last packet, the next CMD17 can proceed while USB drains it.
+USB File now selects the native 24 MHz SD clock after initialization. On a dynamic, dedicated FIFO core it reserves 128 words for EP1 and submits eight full-speed packets per 512-byte sector. Dynamic shared FIFOs reserve 144 nonperiodic words for a sector plus an EP0 packet. Fixed FIFOs and unconfirmed layouts retain single-packet submissions. Once the FIFO owns the last packet, the next CMD17 can proceed while USB drains it.
 
 For hardware qualification, time three cold mounts of the same card, check the mount point with `diskutil info`, and compare a large file checksum against an external reader. Record elapsed time and throughput, then eject before leaving File. The host packet-count tests do not measure physical throughput.
 
