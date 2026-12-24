@@ -30,7 +30,7 @@ Hold the wheel for **three seconds** to shut down. Release during the countdown 
 
 The screen defaults to **Always On**. The two timer lists highlight the cursor and check the saved value. Under [Settings](docs/development/059-settings.md), turn to preview, click to save or hold for Back to discard. **Auto Power Off** defaults to five minutes of inactivity on battery when paused or stopped. USB power, File or DAC mode, playback and active signal generation suspend it. USB modes remain on Home.
 
-The [battery badge](docs/development/059-badge.md) shows up to four bars on battery, a black bolt on white while charging and four bars when full. An unknown battery reading shows a question mark. USB alone shows an empty outline. HW 1.0.0 can report full early on USB. See [calibration limits](docs/development/058-gauge.md#factory-scale-and-percentage).
+The [battery badge](docs/development/059-badge.md) shows up to four bars on battery. An unknown reading shows a question mark. The bolt stays visible whenever USB is connected, even at full charge.
 
 On battery, 21 consecutive fresh low readings request [shutdown](docs/development/059-power.md#low-battery). USB attachment, recovery or stale data clears the count. The factory threshold is provisional.
 

@@ -6,7 +6,7 @@
 
 - Hold the wheel for three seconds to shut down. Release during the countdown to cancel. This replaces Sleep and the old five-second standby gesture.
 - The screen defaults to Always On. Auto Power Off defaults to five idle minutes on battery when paused or stopped.
-- The charging bolt now sits inside the battery. Settings no longer includes the Power page or editing hints. Click to save or hold to discard. USB remains on Home.
+- The bolt stays inside the battery whenever USB is connected. Timeout and Auto Power Off use scrolling lists with a checkmark for the saved value. Settings no longer includes the Power page or editing hints. Click to save or hold to discard. USB remains on Home.
 - Sustained low readings on battery now stop the player. Eject shared drives before leaving USB File mode. USB power defers the experimental GPIO2.6 cutoff until unplugged.
 
 ## v0.5.8
