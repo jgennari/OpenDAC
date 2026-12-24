@@ -355,7 +355,7 @@ fn battery_home_supply_states_match_the_design() {
     ui.render(&mut frame);
     compare!(frame, "battery-browsing");
 
-    assert!(ui.set_battery(Battery {
+    assert!(!ui.set_battery(Battery {
         level: None,
         percent: None,
         ..FULL
@@ -363,12 +363,15 @@ fn battery_home_supply_states_match_the_design() {
     ui.render(&mut frame);
     compare!(frame, "battery-home-full");
     assert!(!ui.set_battery(FULL));
+    assert_eq!(ui.battery, Some(FULL));
 
-    assert!(ui.set_battery(USB_POWER));
+    assert!(!ui.set_battery(USB_POWER));
+    assert_eq!(ui.battery, Some(USB_POWER));
     ui.render(&mut frame);
     compare!(frame, "battery-home-usb");
     let mut expected = frame.clone();
-    ink(&mut expected, 115, 1, b"?", true, 1);
+    expected.fill(110, 0, 16, 7, false);
+    battery::badge(&mut expected, Battery::default());
     assert!(ui.set_battery(Battery::default()));
     ui.render(&mut frame);
     assert_eq!(frame, expected);

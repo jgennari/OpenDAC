@@ -12,9 +12,7 @@ enum Badge {
 impl From<Battery> for Badge {
     fn from(battery: Battery) -> Self {
         match battery.supply {
-            Supply::Charging => Self::Charging,
-            Supply::Usb => Self::Outline(Some(0)),
-            Supply::Full => Self::Outline(Some(4)),
+            Supply::Charging | Supply::Usb | Supply::Full => Self::Charging,
             Supply::Battery => Self::Outline(battery.level),
         }
     }
