@@ -24,6 +24,7 @@ pub struct File<'a> {
     lun: usize,
     prevent: [bool; 2],
     ejected: [bool; 2],
+    eject_in_flight: bool,
     accessed: [bool; 2],
     received: bool,
     pending: Option<Command>,
@@ -46,6 +47,7 @@ impl<'a> File<'a> {
             lun: 0,
             prevent: [false; 2],
             ejected: [false; 2],
+            eject_in_flight: false,
             accessed: [false; 2],
             received: false,
             pending: None,
@@ -87,7 +89,9 @@ impl<'a> File<'a> {
     pub fn safe_exit(&self) -> bool {
         self.host_owned()
             && (0..2).all(|i| !self.accessed[i] || self.ejected[i])
-            && matches!(self.state, State::Command)
+            // TEST UNIT READY and REQUEST SENSE continue after eject.
+            // Only the eject acknowledgement itself must finish first.
+            && !self.eject_in_flight
     }
 
     fn start(&mut self, cmd: Command, usb: &mut Usb) {
@@ -135,7 +139,10 @@ impl<'a> File<'a> {
                     self.sense[lun] = Sense(5, 0x53);
                     self.status = 1;
                 }
-                Action::Eject => self.ejected[lun] = true,
+                Action::Eject => {
+                    self.eject_in_flight = !self.ejected[lun];
+                    self.ejected[lun] = true;
+                }
                 // Each write finishes media programming before the CSW.
                 Action::Sync => (),
                 _ => (),
@@ -303,6 +310,7 @@ impl<'a> File<'a> {
                 }
             }
             State::StatusInFlight if read(DIEPCTL1) & EP_ENABLE == 0 => {
+                self.eject_in_flight = false;
                 self.state = if self.status == 2 {
                     State::ResetRequired
                 } else {
@@ -325,6 +333,7 @@ impl Usb {
             }
             self.alternate.bulk_done = false;
             file.pending = None;
+            file.eject_in_flight = false;
             file.received = false;
             file.state = State::Command;
             if reset && stop_in(DIEPCTL1) {

@@ -172,10 +172,27 @@ fn write_read_sync_and_eject_each_disk() {
             usb.send(&mut file, &prevent);
             usb.finish(&mut file, 0, 0);
             usb.send(&mut file, &eject);
+            assert!(!file.safe_exit());
+            usb.poll_file(&mut file);
+            assert!(!file.safe_exit());
             usb.finish(&mut file, 0, 0);
             assert_eq!(file.safe_exit(), lun == 1);
-            usb.send(&mut file, &cbw(lun, 0, 0));
-            usb.finish(&mut file, 1, 0);
+            for _ in 0..3 {
+                usb.send(&mut file, &cbw(lun, 0, 0));
+                assert_eq!(file.safe_exit(), lun == 1);
+                usb.poll_file(&mut file);
+                assert_eq!(file.safe_exit(), lun == 1);
+                usb.finish(&mut file, 1, 0);
+                let mut sense = cbw(lun, 3, 0);
+                sense[8] = 18;
+                sense[12] = 128;
+                sense[19] = 18;
+                usb.send(&mut file, &sense);
+                assert_eq!(file.safe_exit(), lun == 1);
+                usb.poll_file(&mut file);
+                assert_eq!(file.safe_exit(), lun == 1);
+                usb.finish(&mut file, 0, 0);
+            }
         }
         assert!(file.safe_exit());
         assert!(file.release());
