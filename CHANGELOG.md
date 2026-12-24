@@ -2,12 +2,19 @@
 
 ## Unreleased
 
-- Empty folders and card errors no longer show a hold-for-Back hint.
+## v0.5.9
 
-- Hold the wheel for three seconds to shut down. Release during the countdown to cancel. This replaces Sleep and the old five-second standby gesture.
-- The screen defaults to Always On. Auto Power Off defaults to five idle minutes on battery when paused or stopped.
-- The bolt stays inside the battery whenever USB is connected. Timeout and Auto Power Off use scrolling lists with a checkmark for the saved value. Settings no longer includes the Power page or editing hints. Click to save or hold to discard. USB remains on Home.
-- Sustained low readings on battery now stop the player. Eject shared drives before leaving USB File mode. USB power defers the experimental GPIO2.6 cutoff until unplugged.
+### Power and playback
+
+- Hold the wheel for three seconds to shut down. Release during the countdown to cancel. This replaces Sleep and the five-second standby gesture. A click still wakes a timed-out display.
+- The screen defaults to Always On. Auto Power Off defaults to five minutes of inactivity on battery while paused or stopped. Playback, active signal generation and USB power suspend the timer.
+- Sustained low battery readings now request shutdown. Eject shared drives before leaving USB File mode. USB power defers experimental battery cutoff until unplugged.
+
+### Settings and battery display
+
+- The battery shows a lightning bolt whenever USB is connected, even at full charge. On battery, it shows up to four bars.
+- Timeout and Auto Power Off use scrolling lists. The highlight follows the wheel and the checkmark shows the saved value. Click to save or hold for Back to discard.
+- Removed the Power page, editing hints and Back hints on empty folders and card errors. USB modes remain on Home.
 
 ## v0.5.8
 

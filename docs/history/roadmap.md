@@ -4,6 +4,16 @@
 
 These checklists describe each release at the time it shipped. Build limits and procedures may have changed since then.
 
+## v0.5.9 — Auto Power Off, shutdown and battery management
+
+- [x] [Linked display timeout](../development/059-timeout.md) blanks the OLED while playback continues. Wake preserves the playing track and library selection.
+- [x] [Three-second shutdown](../development/059-power.md#replay) supports early cancellation and checks audio, storage and panel retirement in Virtual Nano.
+- [x] [Auto Power Off](../development/059-settings.md) defaults to five minutes. Linked tests verify idle reset and delayed latch release. Host tests cover playback, pause and USB exclusions.
+- [x] [Fixed battery badge](../development/059-badge.md) keeps the bolt across all USB states. [Timer lists](../development/059-settings.md) distinguish the cursor from the saved value in pixel tests.
+- [x] [Low-battery replay](../development/059-power.md#low-battery) covers sustained low readings, recovery, stale samples and USB attachment. Packet tests check the host write and eject guard.
+- [x] [Linked GPIO2.6 tests](../development/059-latch-sim.md) verify latch release on battery and deferral during USB power, button hold and explicit HID shutdown.
+- [x] [HW 1.0.0 battery shutdown and restart](../development/059-power.md#battery-restart-on-hw-100) returned to Home with a three-second hold and fresh uptime. Rail collapse and drain remain open in v0.9.0.
+
 ## v0.5.8 — Battery and charging on the Echo Nano
 
 [Factory gauge trace](../development/058-battery.md#factory-gauge) · [Design references](../development/058-battery.md#pixel-verification) · [Gauge tests](../development/058-gauge.md) · [Linked replay](../development/058-adc.md#linked-player-integration) · [OLED results](../development/058-ui.md) · [Hardware reader](../development/058-telemetry.md) · [Completed memory work](#v057--memory-management)

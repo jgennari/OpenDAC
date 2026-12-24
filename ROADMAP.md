@@ -10,21 +10,11 @@
 2. **Verify** — Include evidence in `docs/` with the feature commit. Once the feature lands on `main`, mark verified results `- [x]` here and link to the evidence. Track simulator, digital hardware and measured analog checks separately. Leave unverified checks open.
 3. **Release** — Move open items to their next target or Unscheduled. Archive finished milestones [newest first](docs/history/roadmap.md). Update the [baseline](#verified-baseline) and [changelog](CHANGELOG.md).
 
-## v0.5.9 — Auto Power Off, shutdown and battery management
-
-- [x] [Linked display timeout](docs/development/059-timeout.md) blanks the OLED while playback continues. Wake preserves the playing track and library selection.
-- [x] [Three-second shutdown](docs/development/059-power.md#replay) supports early cancellation and checks audio, storage and panel retirement in Virtual Nano.
-- [x] [Auto Power Off](docs/development/059-settings.md) defaults to five minutes. Linked tests verify idle reset and delayed latch release. Host tests cover playback, pause and USB exclusions.
-- [x] [Fixed battery badge](docs/development/059-badge.md) keeps the bolt across all USB states. [Timer lists](docs/development/059-settings.md) distinguish the cursor from the saved value in pixel tests.
-- [x] [Low-battery replay](docs/development/059-power.md#low-battery) covers sustained low readings, recovery, stale samples and USB attachment. Packet tests check the host write and eject guard.
-- [ ] On HW 1.0.0, compare [digital readings and OLED transitions](docs/development/059-power.md#hardware-baseline) during browsing, playback and USB attach/detach.
-- [x] [Linked GPIO2.6 tests](docs/development/059-latch-sim.md) verify latch release on battery and deferral during USB power, button hold and explicit HID shutdown.
-- [x] [HW 1.0.0 battery shutdown and restart](docs/development/059-power.md#battery-restart-on-hw-100) returned to Home with a three-second hold and fresh uptime. Rail collapse and drain remain open in v0.9.0.
-
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
 
 ### Next hardware check
 
+- [ ] On HW 1.0.0, compare [digital readings and OLED transitions](docs/development/059-power.md#hardware-baseline) during browsing, playback and USB attach/detach.
 - [ ] Remove the SD card during playback on the Nano, reinsert it and restart playback without rebooting. Verify mute, queue cleanup and recovery through USB. Keep headphones and speakers disconnected pending [electrical qualification](docs/verification/analog-evidence.md).
 
 ### Player qualification
@@ -118,6 +108,7 @@ Keep production builds independent of [stock fixtures](docs/history/stock-option
 
 | Area | Evidence and scope |
 | --- | --- |
+| Power v0.5.9 | [Shutdown and timers](docs/development/059-power.md) passed linked tests. The [USB badge](docs/development/059-badge.md) and [timer lists](docs/development/059-settings.md) were checked through the Nano display mirror. |
 | Battery v0.5.8 | [OLED and gauge tests](docs/history/roadmap.md#v058--battery-and-charging-on-the-echo-nano) passed. [USB bench readings](docs/development/058-telemetry.md#automatic-gauge-on-hw-100) reproduced FULL. Capacity and charge termination remain unverified. |
 | Player layout | [224 KiB image and 220 KiB mirror](docs/firmware/memory-map.md) passed [unloaded digital playback and rollback](docs/development/rx224.md) on one Nano. Battery cold boot and early-crash recovery remain open. |
 | Memory v0.5.7 | [Local build](docs/development/057-memory.md) recovered 480 bytes before the startup page. [Linked handoffs](docs/development/057-lifetimes.md) passed. That release retained its original mirror. |
