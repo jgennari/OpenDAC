@@ -561,9 +561,24 @@ pub(super) fn notice(
     icon: Icon,
     badge: &[u8],
 ) {
+    serviced_notice(f, title, main, action, icon, badge, &mut || {});
+}
+
+pub(super) fn serviced_notice(
+    f: &mut Framebuffer,
+    title: &[u8],
+    main: &[u8],
+    action: &[u8],
+    icon: Icon,
+    badge: &[u8],
+    service: &mut dyn FnMut(),
+) {
     heading(f, title, badge, None, None, None);
+    service();
     symbol(f, 2, 12, icon, 2);
+    service();
     compact(f, 22, 10, main, 105, false);
+    service();
     caption(f, 22, 24, action, 105);
 }
 

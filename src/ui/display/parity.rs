@@ -527,3 +527,22 @@ fn battery_updates_keep_home_selection_and_respect_sleep() {
     assert!(!ui.asleep());
     assert!(!ui.set_battery(CHARGING));
 }
+
+#[test]
+fn settings_and_power_service_audio_while_preserving_pixels() {
+    let mut ui = Ui::nano();
+    ui.enable_music();
+    ui.enable_usb();
+    ui.set_battery(THREE_BARS);
+    for event in [Rotate(-1), Select, Select, Back, Rotate(-1), Select] {
+        ui.input(event);
+        let mut expected = Framebuffer::default();
+        ui.render(&mut expected);
+        let mut frame = Framebuffer::default();
+        let mut calls = 0;
+        ui.render_during_playback(&mut frame, &mut || calls += 1);
+        assert_eq!(frame, expected);
+        assert!(calls >= 2, "{:?} serviced audio {calls} times", ui.page);
+    }
+    assert_eq!(ui.page, Page::Power);
+}

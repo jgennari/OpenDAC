@@ -393,7 +393,7 @@ pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
     match ui.page {
         Page::Home => home(frame, ui),
         Page::Tools => tool_card(frame, ui),
-        Page::Settings | Page::EditSetting => settings(frame, ui),
+        Page::Settings | Page::EditSetting => settings(frame, ui, &mut || {}),
         Page::Power => battery::power_screen(frame, ui.battery.unwrap(), &mut || {}),
         Page::Tool(Tool::Usb) | Page::UsbStatus => usb(frame, ui),
         Page::Tool(Tool::Notes) => {
@@ -570,7 +570,7 @@ fn settings_labels(ui: &Ui) -> (&'static [u8], &'static [u8], Icon) {
     (title, values[ui.setting_value()], icon)
 }
 
-fn settings(frame: &mut Framebuffer, ui: &Ui) {
+fn settings(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
     let (title, subtitle, icon) = settings_labels(ui);
     if ui.page == Page::Settings {
         serviced_card(
@@ -580,16 +580,17 @@ fn settings(frame: &mut Framebuffer, ui: &Ui) {
             (title, subtitle),
             icon,
             (None, ui.nav_card_step(), ""),
-            &mut || {},
+            service,
         );
     } else {
-        notice(
+        study::serviced_notice(
             frame,
             title,
             SETTINGS[ui.setting].1[ui.setting_edit],
             b"CLICK SAVE  HOLD UNDO",
             Icon::Sliders,
             b"EDIT",
+            service,
         );
     }
 }
@@ -1552,6 +1553,9 @@ impl Ui {
         } else if self.page == Page::Home {
             frame.bytes.fill(0);
             home_serviced(frame, self, service);
+        } else if matches!(self.page, Page::Settings | Page::EditSetting) {
+            frame.bytes.fill(0);
+            settings(frame, self, service);
         } else if self.page == Page::Power {
             frame.bytes.fill(0);
             battery::power_screen(frame, self.battery.unwrap(), service);
