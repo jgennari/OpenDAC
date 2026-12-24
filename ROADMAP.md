@@ -12,11 +12,11 @@
 
 ## v0.5.9 — Sleep, shutdown and battery management
 
-- [ ] Verify that display timeout blanks the OLED while music continues and that waking the screen preserves playback and selection.
-- [ ] Test [wheel standby](docs/development/052-standby.md) from playback, USB File and USB DAC. Require safe storage release, a fresh click to wake and no automatic playback restart.
-- [ ] Implement distinct Sleep and Shut Down gestures on the Nano. Check cancellation and require confirmed audio stop, storage release and display standby before reporting [shutdown](docs/firmware/power.md#player-shutdown-over-usb-control). Only Sleep should wake on a click.
-- [ ] Connect low-battery detection to the shutdown sequence. Replay sustained low readings, recovery, stale samples and USB attachment. Verify that shutdown cannot interrupt a host write.
-- [ ] On HW 1.0.0, compare [digital readings and OLED transitions](docs/development/058-battery.md#hardware-checks) during browsing, playback and USB attach/detach.
+- [x] [Linked display timeout](docs/development/059-timeout.md) blanks the OLED while playback continues. Wake preserves the playing track and library selection.
+- [x] [Linked wheel standby](docs/development/059-power.md#replay) retires storage from playback and USB File and DAC waiting screens. A fresh click wakes without restarting playback.
+- [x] [Nano Sleep and Shut Down](docs/development/059-power.md) support cancellation and check audio stop, storage release and OLED standby. Only Sleep wakes on a click.
+- [x] [Low-battery replay](docs/development/059-power.md#low-battery) covers sustained low readings, recovery, stale samples and USB attachment. Packet tests check the host write and eject guard.
+- [ ] On HW 1.0.0, compare [digital readings and OLED transitions](docs/development/059-power.md#hardware-baseline) during browsing, playback and USB attach/detach.
 
 Keep the rail hold unchanged until the electrical checks in v0.9.0. A blank screen or stopped player does not establish power-off.
 
