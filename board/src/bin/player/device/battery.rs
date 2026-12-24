@@ -1,0 +1,30 @@
+use super::Menu;
+use opendac::{battery::Gauge, device_protocol::battery::Log};
+use opendac_board::registers::GRF_BASE;
+
+#[derive(Default)]
+pub(super) struct Monitor {
+    gauge: Gauge,
+    pub(super) log: Log,
+    next_check_us: u64,
+}
+
+impl Menu {
+    pub(super) fn poll_adc(&mut self, pins: u32) {
+        self.poll_adc_step(pins);
+        let monitor = &mut self.battery;
+        if self.now_us < monitor.next_check_us && self.battery_sample.is_none() {
+            return;
+        }
+        monitor.next_check_us = self.now_us + 20_000;
+        // SAFETY: aligned read of GRF USB status. No charger or mux writes.
+        #[expect(unsafe_code)]
+        let usb = unsafe { ((GRF_BASE + 0xe8) as *const u32).read_volatile() & 2 != 0 };
+        let gpio = pins & (1 << 3) != 0;
+        let sample = self.battery_sample.take();
+        monitor.log.observe(sample, usb, gpio);
+        let ms = (self.now_us / 1000) as u32;
+        monitor.gauge.observe(ms, sample.map(|s| s.0), usb, gpio);
+        self.dirty |= self.tools.ui.set_battery(monitor.gauge.display(ms));
+    }
+}

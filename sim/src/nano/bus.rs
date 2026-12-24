@@ -182,6 +182,8 @@ pub struct Board {
     adc_control: u32,
     adc_sample: u16,
     adc_pending: Option<(u64, u16)>,
+    pub(super) b_valid: bool,
+    pub(super) gpio23: bool,
     battery_adc: Option<u16>,
     card_present: bool,
     nvic: Nvic,
@@ -245,6 +247,8 @@ impl Board {
             adc_control: 0,
             adc_sample: 0,
             adc_pending: None,
+            b_valid: false,
+            gpio23: false,
             battery_adc: Some(800),
             card_present: false,
             nvic: Nvic::default(),
@@ -662,12 +666,15 @@ impl Board {
         if address == CAL_STATUS {
             return Ok(self.cal_status);
         }
+        if address == 0x5001_00e8 {
+            return Ok(u32::from(self.b_valid) << 1);
+        }
         if address == GPIO2_INPUT {
             let audio = self.audio.read(address).unwrap_or_default();
             let pins = self
                 .input
                 .pins(self.cycles / CYCLES_PER_US, self.timer.enabled());
-            return Ok((audio & !input::PINS) | pins);
+            return Ok(((audio & !input::PINS) | pins) & !8 | (u32::from(self.gpio23) << 3));
         }
         if let Some(value) = self.audio.read(address) {
             if address == super::audio::FIFO_LEVEL

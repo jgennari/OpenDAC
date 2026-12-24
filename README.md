@@ -24,6 +24,12 @@ Browse folders under **Player → Files** or find music by artist and album. On 
 
 Click the wheel to pause or resume, turn it to change volume (↑ raises it and ↓ lowers it in the desktop emulator), and hold it to browse. Playback continues while you browse the library or open Settings from Home. Press Play while browsing the library, select the active track, or use Back from Home to reopen Now Playing. On the Nano, hold the side Play button to stop, including in Settings. See [Virtual Nano wheel holds](sim/README.md#virtual-nano-wheel-holds) for emulator Sleep, shutdown and Loader controls and their hardware limits.
 
+### Battery and USB power
+
+Open **Settings → Power** to check the supply. On battery, the bars use the [factory thresholds](docs/development/058-gauge.md). A question mark means the reading is unavailable or stale. USB power alone shows a plug. Charging, full and percentage readings still need independent measurements on HW 1.0.0.
+
+Build and replay with `./scripts/build-dist.sh --verify`. Run `cargo test --offline --locked -p opendac battery` for focused host checks. See the [OLED comparisons](docs/development/058-ui.md), [shared ADC replay](docs/development/058-adc.md) and [read-only hardware test](docs/development/058-telemetry.md).
+
 ## Signal tools
 
 Tune a sine wave, pick a note, compare waveforms, or check your stereo channels. Noise plays in two-second bursts. Music and tools share the volume limit in Settings.

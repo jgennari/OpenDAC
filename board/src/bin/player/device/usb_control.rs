@@ -52,6 +52,9 @@ impl DeviceMenu {
                 }
                 return reply;
             }
+            if let Some(reply) = self.menu.battery.log.response(request, self.menu.now_us) {
+                return reply;
+            }
             if let Some(reply) = crash::response(request) {
                 return reply;
             }

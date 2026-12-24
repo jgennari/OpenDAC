@@ -288,7 +288,7 @@ async function smoke(page, url, errors, fixtures) {
         }
         // Boot may expose the splash or a partial page for two samples.
         const expectedHome = index === 0 ? [...await readFile(new URL(
-            '../src/ui/display/reference/player.mono', import.meta.url,
+            '../src/ui/display/reference/battery-home.mono', import.meta.url,
         ))].map((byte) => byte.toString(2).padStart(8, '0')).join('') : null;
         const home = await stableOled(`firmware ${index} home OLED`,
             (frame) => !expectedHome || frame === expectedHome);

@@ -47,6 +47,10 @@ fn open_album(nano: &mut Nano, seq: &mut u16) {
 
 fn expect_track(nano: &mut Nano, parent: &str, title: &str) {
     let mut ui = Ui::nano();
+    ui.set_battery(opendac::battery::Battery {
+        level: Some(3), // Virtual Nano boots with 800 counts.
+        ..Default::default()
+    });
     ui.enable_music();
     ui.input(Event::Select);
     ui.set_music_directory(

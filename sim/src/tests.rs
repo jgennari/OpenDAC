@@ -136,6 +136,13 @@ fn desktop_release_player_import_rollback_restore() {
     ui.enable_usb(); // The player includes USB in its Home menu.
     let mut home = Framebuffer::default();
     ui.render(&mut home);
+    // Imported binaries may predate the battery indicator.
+    let mut battery_home = Framebuffer::default();
+    ui.set_battery(opendac::battery::Battery {
+        level: Some(3),
+        ..Default::default()
+    });
+    ui.render(&mut battery_home);
     let blank = Framebuffer::default();
     let mut input = DesktopInput::new(Instant::now());
     let panel = Panel::new(1, input.orientation);
@@ -161,7 +168,7 @@ fn desktop_release_player_import_rollback_restore() {
             assert_eq!(input.firmware.error(), None, "{phase}");
             let guest = input.firmware.running.as_ref().unwrap();
             assert!(guest.deadline().is_some(), "{phase}: guest halted");
-            if guest.frame == home {
+            if guest.frame == home || guest.frame == battery_home {
                 let rendered =
                     panel.draw_nano(&guest.frame, guest.steps, None, false, Loader::Ready);
                 assert!(

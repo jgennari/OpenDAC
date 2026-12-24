@@ -5,6 +5,13 @@ use opendac::ui::{Directory, Event, Framebuffer, MusicFormat, MusicList, MusicRo
 use opendac_sim::nano::Nano;
 use std::path::{Path, PathBuf};
 
+// The default Virtual Nano conversion is 800 counts, in the third band.
+const BOOT_BATTERY: opendac::battery::Battery = opendac::battery::Battery {
+    supply: opendac::battery::Supply::Battery,
+    level: Some(3),
+    percent: None,
+    low: false,
+};
 const STEP: u32 = 1_000_000;
 // The fixtures contain 2.6 s of PCM. Allow for codec preparation and teardown
 // on each track as well. The linked player returned to the browser at ~166M.
@@ -43,6 +50,7 @@ fn browser_frame(
     playing: Option<Option<u8>>,
 ) -> Framebuffer {
     let mut ui = Ui::nano();
+    ui.set_battery(BOOT_BATTERY);
     ui.enable_music();
     ui.input(Event::Select);
     let directory = Directory::Loaded {
@@ -189,6 +197,7 @@ struct Screens {
 
 fn screens() -> Screens {
     let mut ui = Ui::nano();
+    ui.set_battery(BOOT_BATTERY);
     let render = |ui: &Ui, name| {
         let mut frame = Framebuffer::default();
         ui.render_music_serviced(&mut frame, name, || {});
@@ -674,6 +683,7 @@ fn cross_folder_browse_during_playback_and_stop_restores_origin() {
 
     // Use the album browser's Back preview as the OLED reference.
     let mut browser = Ui::standalone();
+    browser.set_battery(BOOT_BATTERY);
     browser.set_music_directory(
         Directory::Loaded {
             folders: 0,
@@ -718,6 +728,7 @@ fn cross_folder_browse_during_playback_and_stop_restores_origin() {
     nano.input(Select);
 
     let mut ui = Ui::standalone();
+    ui.set_battery(BOOT_BATTERY);
     let directory = Directory::Loaded {
         folders: 0,
         tracks: 2,
@@ -1319,6 +1330,7 @@ fn flac_navigation_latency() {
     );
     nano.input(Play);
     let mut ui = Ui::standalone();
+    ui.set_battery(BOOT_BATTERY);
     ui.set_music_directory(
         Directory::Loaded {
             folders: 0,
@@ -1394,6 +1406,7 @@ fn flac_navigation_latency() {
         }
     }
 
+    let before_samples = battery_snapshot(&mut nano, 31);
     let start_status = nano.device_ntv1(1).unwrap();
     nano.drain();
     assert_eq!(&start_status[..2], &[2, RATE as u32], "{start_status:?}");
@@ -1413,11 +1426,20 @@ fn flac_navigation_latency() {
             page(8, 7, 12),
             page(9, 8, 12),
         ),
+        (
+            "rocker during sampling",
+            Next,
+            page(9, 8, 12),
+            page(10, 9, 12),
+        ),
     ] {
         if !active_browser(&nano, &old) {
             show_frame(&nano);
             panic!("{phase}: wrong starting page");
         }
+        // The simulated rocker is held for 45 ms and fires on release.
+        // Preserve the 250 ms wheel deadline and apply it from rocker release.
+        let deadline = DEADLINE + if event == Next { 45 * CLOCK / 1000 } else { 0 };
         let start = nano.cycles();
         nano.input(event);
         let mut published = None;
@@ -1438,7 +1460,7 @@ fn flac_navigation_latency() {
             frames += captured;
             if active_browser(&nano, &new) {
                 if published.is_none() {
-                    assert!(elapsed <= DEADLINE, "{phase}: exceeded 250 ms");
+                    assert!(elapsed <= deadline, "{phase}: missed input deadline");
                     published = Some(elapsed);
                 }
             } else if published.is_none() && active_browser(&nano, &old) {
@@ -1454,7 +1476,7 @@ fn flac_navigation_latency() {
                     break;
                 }
             } else {
-                assert!(elapsed < DEADLINE, "{phase}: exceeded 250 ms");
+                assert!(elapsed < deadline, "{phase}: missed input deadline");
             }
         }
     }
@@ -1468,6 +1490,9 @@ fn flac_navigation_latency() {
     // NTV1 reports firmware faults and underruns at words 4 and 6.
     assert_eq!([end_status[4], end_status[6]], [0, 0], "{end_status:?}");
     assert!(end_status[2] > start_status[2], "FLAC stopped advancing");
+    let after_samples = battery_snapshot(&mut nano, 32);
+    assert_ne!(before_samples[12..16], after_samples[12..16]);
+    assert_eq!(after_samples[22..24], 800u16.to_le_bytes());
     eprintln!("{frames} continuous stereo frames, zero faults and underruns");
 }
 
@@ -1603,6 +1628,7 @@ fn now_playing_scrolls_long_title_and_shows_temporary_volume() {
     await_screen(&mut nano, &list, "load long title");
 
     let mut ui = Ui::nano();
+    ui.set_battery(BOOT_BATTERY);
     ui.enable_music();
     ui.input(Event::Select);
     ui.set_music_directory(directory, false, 0, 1);
@@ -1965,6 +1991,7 @@ fn settings_and_home_keep_music_running_until_explicit_return() {
         assert_eq!(*nano.frame(), home);
     }
     let mut ui = Ui::nano();
+    ui.set_battery(BOOT_BATTERY);
     ui.enable_music();
     ui.enable_usb();
     for event in [
@@ -1998,4 +2025,84 @@ fn settings_and_home_keep_music_running_until_explicit_return() {
         }),
         "title missing after explicit return"
     );
+}
+
+fn battery_snapshot(nano: &mut Nano, seq: u16) -> [u8; 64] {
+    let mut request = opendac::device_protocol::battery::request(seq);
+    let reply = nano.device_exchange(&request).unwrap();
+    request[1] |= 0x80;
+    assert_eq!(reply[..4], request[..4]);
+    assert_eq!(&reply[4..8], b"BAT1");
+    reply
+}
+
+#[test]
+#[ignore = "requires linked player"]
+fn battery_supply_and_timeout() {
+    use opendac::battery::{Battery, Supply};
+    let mut nano = Nano::load(&player_image()).unwrap();
+    nano.run(24_000_000).unwrap();
+    nano.device_enumerate().unwrap();
+    let mut ui = Ui::nano();
+    ui.enable_music();
+    ui.enable_usb();
+    let mut check = |nano: &mut Nano, supply, level, label| {
+        ui.set_battery(Battery {
+            supply,
+            level,
+            ..Default::default()
+        });
+        let mut frame = Framebuffer::default();
+        ui.render(&mut frame);
+        await_screen(nano, &frame, label);
+    };
+    check(&mut nano, Supply::Battery, Some(3), "battery");
+    nano.set_power_inputs(true, true);
+    nano.set_battery_adc(Some(870));
+    check(&mut nano, Supply::Usb, None, "attach");
+    for _ in 0..60 {
+        step(&mut nano, "sustained USB");
+    }
+    check(&mut nano, Supply::Usb, None, "unconfirmed termination");
+    let r = battery_snapshot(&mut nano, 1);
+    assert_eq!((r[8], r[16], r[20], r[32]), (7, 1, 1, 1));
+    assert_eq!(r[22..24], 870u16.to_le_bytes());
+    assert_eq!(r[34..36], 800u16.to_le_bytes());
+    nano.set_battery_adc(Some(707));
+    nano.set_power_inputs(false, false);
+    check(&mut nano, Supply::Battery, Some(0), "detach");
+    let r = battery_snapshot(&mut nano, 2);
+    assert_eq!((r[8], r[16]), (4, 2));
+    assert_eq!(r[34..36], 707u16.to_le_bytes());
+    nano.set_battery_adc(None);
+    for _ in 0..100 {
+        step(&mut nano, "ADC timeout");
+    }
+    check(&mut nano, Supply::Battery, None, "stale");
+    nano.set_battery_adc(Some(800));
+    check(&mut nano, Supply::Battery, Some(3), "recovery");
+
+    for event in [
+        Event::Rotate(-1),
+        Event::Select,
+        Event::Rotate(-1),
+        Event::Select,
+    ] {
+        settle(&mut nano, event, "open Settings > Power");
+        ui.input(event);
+    }
+    let mut frame = Framebuffer::default();
+    ui.render(&mut frame);
+    await_screen(&mut nano, &frame, "battery detail");
+    nano.set_power_inputs(true, false);
+    ui.set_battery(Battery {
+        supply: Supply::Usb,
+        ..Default::default()
+    });
+    ui.render(&mut frame);
+    await_screen(&mut nano, &frame, "USB detail");
+    nano.set_power_inputs(false, true);
+    ui.set_battery(BOOT_BATTERY);
+    ui.render(&mut frame);
+    await_screen(&mut nano, &frame, "battery detail restored");
 }

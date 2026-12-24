@@ -398,6 +398,12 @@ impl Nano {
         self.board.set_battery_adc(raw);
     }
 
+    /// Inject digital observations independently of the simulated HID transport.
+    pub fn set_power_inputs(&mut self, b_valid: bool, gpio23: bool) {
+        self.board.b_valid = b_valid;
+        self.board.gpio23 = gpio23;
+    }
+
     pub fn input(&mut self, event: Event) {
         self.board.input(event);
     }

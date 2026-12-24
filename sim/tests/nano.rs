@@ -27,7 +27,7 @@ fn linked_player() {
     let mut nano = Nano::load(&player_image()).unwrap();
     // Compare the linked OLED with the independent 128 × 32 study output.
     let home = advance(&mut nano, 24);
-    let reference = include_bytes!("../../src/ui/display/reference/player.mono");
+    let reference = include_bytes!("../../src/ui/display/reference/battery-home.mono");
     let frame = opendac::device_protocol::framebuffer(nano.frame());
     for y in 0..32 {
         for x in 0..128 {
@@ -166,6 +166,10 @@ fn linked_usb_dac_pcm_and_panel() {
     let mut nano = Nano::load(&player_image()).unwrap();
     nano.device_enumerate().unwrap();
     let mut ui = Ui::nano();
+    ui.set_battery(opendac::battery::Battery {
+        level: Some(3), // Virtual Nano boots with 800 counts.
+        ..Default::default()
+    });
     ui.enable_music();
     ui.enable_usb();
     for (seq, event) in [

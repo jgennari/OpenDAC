@@ -132,7 +132,8 @@ struct Menu {
 
     next_rocker_us: u64,
     next_battery_us: u64,
-    // Latest successful channel 0 count and observation time in now_us units.
+    battery: battery::Monitor,
+    // Pending channel 0 count and observation time in now_us units.
     battery_sample: Option<(u16, u64)>,
     adc_channel: Option<sar::Channel>,
     adc_phase_at: u32,
@@ -270,7 +271,7 @@ impl Menu {
     }
 
     #[inline(never)]
-    fn poll_adc(&mut self, pins: u32) {
+    fn poll_adc_step(&mut self, pins: u32) {
         use sar::Channel::{Battery, Rocker};
 
         // The physical Play key has priority over the rocker only.
@@ -449,6 +450,8 @@ struct DeviceMenu {
     dac_id: Option<[u8; 3]>,
 }
 
+#[path = "device/battery.rs"]
+mod battery;
 #[path = "device/playback.rs"]
 mod playback;
 #[path = "device/session.rs"]

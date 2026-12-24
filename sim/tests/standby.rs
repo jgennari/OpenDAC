@@ -219,6 +219,10 @@ fn usb_hold(mode: UsbMode, detents: i32) {
     advance(&mut nano, 1_000);
 
     let mut ui = Ui::nano();
+    ui.set_battery(opendac::battery::Battery {
+        level: Some(3), // Virtual Nano boots with 800 counts.
+        ..Default::default()
+    });
     ui.enable_music();
     ui.enable_usb();
     for event in browse.into_iter().chain([Event::Select]) {
@@ -257,6 +261,10 @@ fn wheel_standby_from_nested_settings() {
     navigate(&mut nano, &[Event::Select]);
 
     let mut ui = Ui::nano();
+    ui.set_battery(opendac::battery::Battery {
+        level: Some(3), // Virtual Nano boots with 800 counts.
+        ..Default::default()
+    });
     ui.enable_music();
     ui.enable_usb();
     for event in browse.into_iter().chain([Event::Select]) {
