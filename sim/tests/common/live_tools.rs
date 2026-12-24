@@ -199,7 +199,7 @@ fn linked_live_tone_controls_and_volume_limit() {
     p.navigate(&[
         Event::Rotate(-1),
         Event::Select, // Settings
-        Event::Rotate(-2),
+        Event::Rotate(-1),
         Event::Select, // Volume limit
         Event::Rotate(-3),
         Event::Select, // 25%

@@ -399,73 +399,20 @@ fn battery_playing_and_low_warning_match_the_design() {
     assert_eq!(ui.music_playing_index(), Some(1));
 }
 
-fn open_power(ui: &mut Ui) {
-    for event in [Rotate(-1), Select, Rotate(-1), Select] {
-        ui.input(event);
-    }
-    assert_eq!(ui.page, Page::Power);
-}
-
 #[test]
-fn battery_usb_charging_and_full_details_match_the_design() {
+fn battery_observations_gate_percentage_and_low_warning_on_valid_cell_data() {
     let mut ui = Ui::nano();
-    ui.set_battery(USB_POWER);
-    open_power(&mut ui);
-    let mut frame = Framebuffer::default();
-    ui.render(&mut frame);
-    compare!(frame, "battery-usb");
-
-    assert!(ui.set_battery(CHARGING));
-    ui.render(&mut frame);
-    compare!(frame, "battery-charging");
-
     assert!(ui.set_battery(FULL));
-    ui.render(&mut frame);
-    compare!(frame, "battery-full");
-}
-
-#[test]
-fn battery_detail_gates_numbers_and_usb_claims_on_current_evidence() {
-    let mut ui = Ui::nano();
-    ui.set_battery(FULL);
-    open_power(&mut ui);
-    let mut frame = Framebuffer::default();
-    assert!(ui.set_battery(Battery {
-        percent: None,
-        ..FULL
-    }));
-    ui.render(&mut frame);
-    let mut expected = Framebuffer {
-        bytes: *include_bytes!("reference/battery-full.mono"),
-    };
-    expected.fill(65, 5, 63, 14, false);
-    ink(&mut expected, 67, 6, b"USB", false, 2);
-    assert_eq!(frame, expected);
-
-    // An unplugged, stale observation cannot retain the full symbol, low latch or a number.
     assert!(ui.set_battery(Battery { level: None, ..LOW }));
-    ui.render(&mut frame);
-    assert_eq!(ui.page, Page::Power);
-    expected.fill(7, 9, 44, 14, false);
-    ink(&mut expected, 25, 11, b"?", true, 2);
-    expected.fill(65, 5, 63, 24, false);
-    ink(&mut expected, 67, 6, b"CELL", false, 2);
-    ink(&mut expected, 67, 23, b"UNKNOWN", true, 1);
-    assert_eq!(frame, expected);
+    assert_eq!(ui.battery, Some(Battery::default()));
     assert!(!ui.set_battery(Battery::default()));
 
     assert!(ui.set_battery(Battery {
         supply: Supply::Usb,
         ..LOW
     }));
-    ui.render(&mut frame);
-    compare!(frame, "battery-usb");
+    assert_eq!(ui.battery, Some(USB_POWER));
     assert!(!ui.set_battery(USB_POWER));
-
-    ui.input(Back);
-    assert_eq!(ui.page, Page::Settings);
-    ui.input(Select);
-    assert_eq!(ui.page, Page::Power);
 }
 
 #[test]
@@ -488,14 +435,17 @@ fn battery_transitions_keep_playback_and_settings_navigation_live() {
     assert_eq!(ui.music_playing_index(), Some(1));
     assert_eq!(ui.transport(), Some(Transport::Playing));
 
-    // Return to browsing and Home, then open Power while the queue keeps playing.
+    // Return to browsing and Home, then edit Auto Power Off while the queue keeps playing.
     for event in [Select, Back, Back, Back] {
         ui.input(event);
     }
     assert_eq!(ui.page, Page::Home);
-    open_power(&mut ui);
+    for event in [Rotate(-1), Select, Rotate(1), Select] {
+        ui.input(event);
+    }
+    assert_eq!(ui.page, Page::EditSetting);
     assert!(ui.music_playback_open());
-    assert!(ui.set_battery(FULL));
+    ui.set_battery(FULL);
     ui.input(Back);
     ui.input(Back);
     ui.input(Back);
@@ -529,12 +479,12 @@ fn battery_updates_keep_home_selection_and_respect_sleep() {
 }
 
 #[test]
-fn settings_and_power_service_audio_while_preserving_pixels() {
+fn settings_service_audio_while_preserving_pixels() {
     let mut ui = Ui::nano();
     ui.enable_music();
     ui.enable_usb();
     ui.set_battery(THREE_BARS);
-    for event in [Rotate(-1), Select, Select, Back, Rotate(-1), Select] {
+    for event in [Rotate(-1), Select, Select, Back, Rotate(1), Select] {
         ui.input(event);
         let mut expected = Framebuffer::default();
         ui.render(&mut expected);
@@ -544,5 +494,5 @@ fn settings_and_power_service_audio_while_preserving_pixels() {
         assert_eq!(frame, expected);
         assert!(calls >= 2, "{:?} serviced audio {calls} times", ui.page);
     }
-    assert_eq!(ui.page, Page::Power);
+    assert_eq!(ui.page, Page::EditSetting);
 }

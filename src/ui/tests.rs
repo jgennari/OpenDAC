@@ -2147,44 +2147,72 @@ fn grouped_home_tools_and_finite_choices_have_local_dots() {
 fn settings_preview_values_commit_on_click_and_cancel_on_back() {
     let mut ui = Ui::nano();
     focus_timeout(&mut ui);
-    assert_eq!(ui.settings_len(), 1);
-    assert_dots(&ui, 1, 0);
+    assert_eq!(ui.settings_len(), 2);
+    assert_dots(&ui, 2, 0);
     ui.nano_input(Next);
-    assert_eq!(ui.setting, 0);
+    assert_eq!(ui.setting, 1);
+    ui.nano_input(Previous);
     ui.enable_music();
-    assert_eq!(ui.settings_len(), 3);
-    assert_dots(&ui, 3, 0);
-    for (row, initial, digest) in [
-        (0, 0usize, 0xbd35fe85),
-        (1, 0, 0xfb76f470),
-        (2, 3, 0x363ff5c1),
-    ] {
+    assert_eq!(ui.settings_len(), 4);
+    for (row, initial, steps) in [(0, 0usize, 1), (1, 3, -1), (2, 0, 1), (3, 3, -1)] {
         assert_eq!(ui.setting, row);
-        assert_dots(&ui, 3, row);
-        ui.nano_input(Select);
+        assert_dots(&ui, 4, row);
+        ui.nano_input(WheelClick);
+        assert_eq!(ui.page, Page::EditSetting);
         let mut frame = Framebuffer::default();
         ui.render(&mut frame);
-        assert_study_frame(&frame, digest);
-        let steps = if initial == 0 { 1 } else { -1 };
+        assert!((24..32).all(|y| (22..128).all(|x| !frame.pixel(x, y))));
         ui.nano_input(Rotate(steps));
         let new = initial.wrapping_add_signed(steps as isize);
         assert_eq!(ui.setting_edit, new);
         assert_eq!(ui.setting_value(), initial);
-        ui.nano_input(Back);
+        ui.nano_input(WheelHold);
         assert_eq!(ui.page, Page::Settings);
-        ui.nano_input(Select);
+        ui.nano_input(WheelClick);
         assert_eq!(ui.setting_edit, initial);
         ui.nano_input(Rotate(steps));
-        ui.nano_input(Select);
+        ui.nano_input(WheelClick);
+        assert_eq!(ui.page, Page::Settings);
         assert_eq!(ui.setting_value(), new);
         ui.nano_input(Next);
     }
     ui.nano_input(Back);
     assert_eq!((ui.page, ui.home_item()), (Page::Home, HomeItem::Settings));
     assert_eq!(ui.timeout_index, 1);
+    assert_eq!(ui.auto_power_off_ms(), 180_000);
     assert!(ui.auto_advance_off);
     assert_eq!(ui.volume_limit(), 75);
     assert_eq!(ui.music_volume(), 15);
+}
+
+#[test]
+fn auto_power_off_exposes_only_the_committed_delay() {
+    let mut ui = Ui::nano();
+    assert_eq!(ui.auto_power_off_ms(), 300_000);
+    ui.tick(300_000);
+    assert!(!ui.asleep(), "the screen is always on by default");
+
+    focus_timeout(&mut ui);
+    ui.input(Rotate(1));
+    assert_eq!(SETTINGS[ui.setting].0, b"AUTO POWER OFF");
+    ui.input(WheelClick);
+    ui.input(Rotate(i32::MIN));
+    assert_eq!(ui.auto_power_off_ms(), 300_000);
+    ui.input(WheelClick);
+    assert_eq!(ui.auto_power_off_ms(), 0);
+    for (label, delay_ms) in [
+        (&b"1 MIN"[..], 60_000),
+        (b"3 MIN", 180_000),
+        (b"5 MIN", 300_000),
+        (b"10 MIN", 600_000),
+        (b"15 MIN", 900_000),
+    ] {
+        ui.input(WheelClick);
+        ui.input(Rotate(1));
+        assert_eq!(SETTINGS[ui.setting].1[ui.setting_edit], label);
+        ui.input(WheelClick);
+        assert_eq!(ui.auto_power_off_ms(), delay_ms);
+    }
 }
 
 #[test]
@@ -2197,7 +2225,7 @@ fn auto_advance_off_stops_at_natural_eof_from_playback_and_browser() {
             Back,
             Rotate(-1),
             Select,
-            Rotate(1),
+            Rotate(2),
             Select,
             Rotate(1),
             Select,

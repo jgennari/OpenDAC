@@ -18,6 +18,7 @@ const MIN_HZ: u32 = 20;
 const MAX_HZ: u32 = 20_000;
 const PRESETS: [u32; 10] = [20, 50, 100, 250, 440, 1_000, 2_000, 5_000, 10_000, 20_000];
 const TIMEOUTS: [u32; 4] = [0, 15_000, 30_000, 60_000];
+const AUTO_POWER_OFF_MS: [u32; 6] = [0, 60_000, 180_000, 300_000, 600_000, 900_000];
 const EXPORT_FEEDBACK_MS: u32 = 1_800;
 const VOLUME_FEEDBACK_MS: u32 = 1_200;
 
@@ -105,7 +106,6 @@ enum Page {
     Tools,
     Settings,
     EditSetting,
-    Power,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -124,12 +124,13 @@ enum HomeItem {
 }
 
 const SETTINGS: &[(&[u8], &[&[u8]])] = &[
+    (b"TIMEOUT", &[b"ALWAYS ON", b"15 SEC", b"30 SEC", b"60 SEC"]),
     (
-        b"SCREEN TIMEOUT",
-        &[b"ALWAYS ON", b"15 SEC", b"30 SEC", b"60 SEC"],
+        b"AUTO POWER OFF",
+        &[b"OFF", b"1 MIN", b"3 MIN", b"5 MIN", b"10 MIN", b"15 MIN"],
     ),
     (b"AUTO ADVANCE", &[b"ON", b"OFF"]),
-    (b"VOLUME LIMIT", &[b"25%", b"50%", b"75%", b"100%"]),
+    (b"VOL LIMIT", &[b"25%", b"50%", b"75%", b"100%"]),
 ];
 
 /// USB function requested by the menu.
@@ -213,6 +214,7 @@ pub struct Ui {
     coarse: bool,
     note_index: usize,
     timeout_index: usize,
+    auto_power_off_index: usize,
     idle_ms: u32,
     nav_scroll_ms: u32,
     asleep: bool,
@@ -276,6 +278,7 @@ impl Default for Ui {
             coarse: false,
             note_index: nearest_note(440),
             timeout_index: 0,
+            auto_power_off_index: 3,
             idle_ms: 0,
             nav_scroll_ms: 0,
             asleep: false,
@@ -413,7 +416,6 @@ impl Ui {
                 | Page::EditSetting
                 | Page::Tool(Tool::Usb)
                 | Page::UsbStatus
-                | Page::Power
         ) {
             return false;
         }
@@ -445,7 +447,7 @@ impl Ui {
                 HomeItem::Settings => Tool::Screen,
             },
             Page::Tools => Tool::ALL[self.tools_index + 1],
-            Page::Settings | Page::EditSetting | Page::Power => Tool::Screen,
+            Page::Settings | Page::EditSetting => Tool::Screen,
             Page::Tool(tool) => tool,
             Page::TuneWave => Tool::Waveform,
             Page::UsbStatus => Tool::Usb,
@@ -471,16 +473,12 @@ impl Ui {
 
     const TOOLS_LEN: usize = Tool::ALL.len() - 2;
 
-    fn preference_count(&self) -> usize {
+    fn settings_len(&self) -> usize {
         if self.music.standalone.is_some() {
             SETTINGS.len()
         } else {
-            1
+            2
         }
-    }
-
-    fn settings_len(&self) -> usize {
-        self.preference_count() + usize::from(self.battery.is_some())
     }
 
     /// Publish battery observations without waking the display or changing navigation.
@@ -503,8 +501,6 @@ impl Ui {
         let badge_changed =
             || self.hold_preview_step() == 0 && display::battery_badge_changed(previous, battery);
         match self.page {
-            Page::Settings => previous.is_none(),
-            Page::Power => true,
             Page::Home => previous.is_none() || badge_changed(),
             Page::Tool(Tool::Music)
                 if self.music.standalone.is_some() && self.music_now_playing() =>
@@ -522,9 +518,15 @@ impl Ui {
     fn setting_value(&self) -> usize {
         match self.setting {
             0 => self.timeout_index,
-            1 => usize::from(self.auto_advance_off),
+            1 => self.auto_power_off_index,
+            2 => usize::from(self.auto_advance_off),
             _ => self.volume_limit_index,
         }
+    }
+
+    /// The committed auto power-off delay, in milliseconds. Zero disables it.
+    pub fn auto_power_off_ms(&self) -> u32 {
+        AUTO_POWER_OFF_MS[self.auto_power_off_index]
     }
 
     fn volume_limit(&self) -> u8 {
@@ -535,9 +537,6 @@ impl Ui {
         match (self.page, event) {
             (Page::Settings, Event::Rotate(steps)) => {
                 self.setting = wrap_index(self.setting, steps, self.settings_len());
-            }
-            (Page::Settings, Event::Select) if self.setting == self.preference_count() => {
-                self.page = Page::Power;
             }
             (Page::Settings, Event::Select) => {
                 self.setting_edit = self.setting_value();
@@ -551,7 +550,8 @@ impl Ui {
             (Page::EditSetting, Event::Select) => {
                 match self.setting {
                     0 => self.timeout_index = self.setting_edit,
-                    1 => self.auto_advance_off = self.setting_edit != 0,
+                    1 => self.auto_power_off_index = self.setting_edit,
+                    2 => self.auto_advance_off = self.setting_edit != 0,
                     _ => {
                         self.volume_limit_index = self.setting_edit;
                         self.volume = self.volume.min(self.volume_limit());
@@ -559,7 +559,7 @@ impl Ui {
                 }
                 self.page = Page::Settings;
             }
-            (Page::EditSetting | Page::Power, Event::Back) => self.page = Page::Settings,
+            (Page::EditSetting, Event::Back) => self.page = Page::Settings,
             _ => (),
         }
     }
@@ -853,7 +853,7 @@ impl Ui {
                 }
                 return;
             }
-            Page::Settings | Page::EditSetting | Page::Power => return self.settings_input(event),
+            Page::Settings | Page::EditSetting => return self.settings_input(event),
             _ => (),
         }
 
@@ -902,7 +902,7 @@ impl Ui {
             Page::Tools => {
                 self.tools_index = wrap_index(self.tools_index, detents, Self::TOOLS_LEN)
             }
-            Page::Home | Page::Settings | Page::EditSetting | Page::Power => unreachable!(),
+            Page::Home | Page::Settings | Page::EditSetting => unreachable!(),
             Page::Tool(Tool::Tone) | Page::TuneWave => {
                 let hz = i64::from(self.hz) + i64::from(detents) * i64::from(self.tone_step());
                 self.set_hz(hz.clamp(i64::from(MIN_HZ), i64::from(MAX_HZ)) as u32);

@@ -1997,9 +1997,10 @@ fn settings_and_home_keep_music_running_until_explicit_return() {
     for event in [
         Event::Rotate(-1),
         Event::Select,
-        Event::Select,
         Event::Rotate(1),
         Event::Select,
+        Event::Rotate(1),
+        Event::Back,
         Event::Back,
     ] {
         ui.input(event);
@@ -2103,29 +2104,13 @@ fn battery_supply_and_timeout() {
     nano.set_battery_adc(Some(800));
     check(&mut nano, battery, "recovery");
 
-    for event in [
-        Event::Rotate(-1),
-        Event::Select,
-        Event::Rotate(-1),
-        Event::Select,
-    ] {
-        settle(&mut nano, event, "open Settings > Power");
-        ui.input(event);
-    }
-    let mut frame = Framebuffer::default();
-    ui.render(&mut frame);
-    await_screen(&mut nano, &frame, "battery detail");
     nano.set_power_inputs(true, false);
     nano.set_battery_adc(Some(870));
     for _ in 0..60 {
         step(&mut nano, "sustained USB with GPIO low");
     }
-    ui.set_battery(full);
-    ui.render(&mut frame);
-    await_screen(&mut nano, &frame, "full USB detail");
+    check(&mut nano, full, "full with GPIO low");
     nano.set_battery_adc(Some(707));
     nano.set_power_inputs(false, true);
-    ui.set_battery(empty);
-    ui.render(&mut frame);
-    await_screen(&mut nano, &frame, "battery detail restored");
+    check(&mut nano, empty, "battery supply restored");
 }

@@ -394,7 +394,6 @@ pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
         Page::Home => home(frame, ui),
         Page::Tools => tool_card(frame, ui),
         Page::Settings | Page::EditSetting => settings(frame, ui, &mut || {}),
-        Page::Power => battery::power_screen(frame, ui.battery.unwrap(), &mut || {}),
         Page::Tool(Tool::Usb) | Page::UsbStatus => usb(frame, ui),
         Page::Tool(Tool::Notes) => {
             header(frame, b"NOTES");
@@ -558,14 +557,11 @@ fn home_labels(ui: &Ui) -> (&'static [u8], &'static [u8], Icon) {
 }
 
 fn settings_labels(ui: &Ui) -> (&'static [u8], &'static [u8], Icon) {
-    if ui.setting == ui.preference_count() {
-        return (b"POWER", b"BATTERY AND USB", Icon::Usb);
-    }
-    let (_, values) = SETTINGS[ui.setting];
-    let (title, icon): (&[u8], Icon) = match ui.setting {
-        0 => (b"TIMEOUT", Icon::Sliders),
-        1 => (b"AUTO ADVANCE", Icon::Note),
-        _ => (b"VOL LIMIT", Icon::Volume),
+    let (title, values) = SETTINGS[ui.setting];
+    let icon = match ui.setting {
+        0 | 1 => Icon::Sliders,
+        2 => Icon::Note,
+        _ => Icon::Volume,
     };
     (title, values[ui.setting_value()], icon)
 }
@@ -587,7 +583,7 @@ fn settings(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
             frame,
             title,
             SETTINGS[ui.setting].1[ui.setting_edit],
-            b"CLICK SAVE  HOLD UNDO",
+            b"",
             Icon::Sliders,
             b"EDIT",
             service,
@@ -1556,9 +1552,6 @@ impl Ui {
         } else if matches!(self.page, Page::Settings | Page::EditSetting) {
             frame.bytes.fill(0);
             settings(frame, self, service);
-        } else if self.page == Page::Power {
-            frame.bytes.fill(0);
-            battery::power_screen(frame, self.battery.unwrap(), service);
         } else {
             self.render(frame);
             return;
