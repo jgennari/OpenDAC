@@ -6,13 +6,20 @@ With the screen awake, press and hold the wheel. Back still acts after 550 ms. R
 |---|---|---|
 | 1.5 to under 2.5 seconds | SLEEP | Release to stop playback and sleep. A fresh click wakes the display and leaves playback stopped. |
 | 2.5 to under 4 seconds | SHUT DOWN | Release to cancel. Earlier navigation stays in effect. |
-| 4 seconds | Shutdown requested | Wait for retirement. Reset is required to restart. |
+| 4 seconds | Shutdown requested | Release the wheel. USB power defers battery cutoff until unplugged. |
 
-Eject every shared volume on the host first. A hold begun during sharing is ignored for power actions. Back can leave the File or DAC waiting screen before the power action. The [Control shutdown sequence](../firmware/power.md#player-shutdown-over-usb-control) checks audio stop, storage retirement and OLED standby in order. Only PWR1 Quiesced with the blocked byte clear confirms completion. A blank screen alone proves neither successful retirement nor loss of power. GPIO2.6 stays unchanged.
+Eject every shared volume on the host first. A hold begun during sharing is ignored for power actions. Back can leave the File or DAC waiting screen before the power action. The [Control shutdown sequence](../firmware/power.md#player-shutdown-over-usb-control) checks audio stop, storage retirement and OLED standby in order. Only PWR1 Quiesced with the blocked byte clear confirms completion. A blank screen alone proves neither successful retirement nor loss of power.
+
+## Battery cutoff
+
+The [cutoff code](../../board/src/bin/player/device/cutoff.rs) runs only after successful shutdown from a wheel hold or low battery. Sleep and standalone USB Control Shutdown never arm it. PWR1 Quiesced confirms peripheral retirement only. The player waits for both USB B-valid and the power button to go low. It checks that GPIO2.6 is already a GPIO output latched high, masks IRQ 8, disables the watchdog if clocked and gates its clock. After one continuous second with USB absent and the button released, it rechecks the pin configuration and gate, then clears only latch bit 6. A mismatch sets the blocked flag. The delay is a bench choice informed by the [stock sequence](../firmware/power.md#battery-usb-and-power-hold). Stock passes 1000 to M0+19238 and polls the button after the drop. This build waits for release first.
+
+On HW 1.0.0, keep the jack empty. Check Home and Settings → Power over USB, unplug, observe battery status and shut down with the wheel. Release when the screen blanks. Wait five seconds, then try a short click. If still dark, hold the wheel for three seconds and release. Record the first successful action. Reconnect USB and check uptime, crash record and Home. If needed, use the [ten-second forced restart](https://www.fiio.com/newsinfo/1132454.html) without touching the rocker. A fresh boot supports functional restart. Voltage and current measurements are still needed to establish rail collapse and off-state drain.
 
 ## Replay
 
 ```sh
+cargo test --offline --locked -p opendac-board --test cutoff
 ./scripts/player.sh build
 cargo test --offline --locked --release -p opendac-sim --test standby -- --ignored
 cargo test --offline --locked --release -p opendac-sim --test nano_endurance usb_shutdown -- --ignored

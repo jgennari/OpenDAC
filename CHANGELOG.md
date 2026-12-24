@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- The Nano now uses the same wheel holds as Virtual Nano. Release on Sleep (1.5 to under 2.5 seconds) and click to wake with playback stopped. Release on Shut Down to cancel. Holding through four seconds replaces the old five-second standby gesture and requires a reset to restart.
-- Sustained low readings on battery now stop the player. Eject shared drives before leaving USB File mode. Shutdown keeps the board power rails on.
+- The Nano now uses the same wheel holds as Virtual Nano. Release on Sleep (1.5 to under 2.5 seconds) and click to wake with playback stopped. Release on Shut Down to cancel. Holding through four seconds replaces the old five-second standby gesture and requests power-off after release on battery.
+- Sustained low readings on battery now stop the player. Eject shared drives before leaving USB File mode. USB power defers the experimental GPIO2.6 cutoff until unplugged.
 
 ## v0.5.8
 

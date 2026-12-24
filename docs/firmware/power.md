@@ -2,7 +2,7 @@
 
 The player accepts an explicit shutdown command over USB Control. It stops local playback, retires storage and sends the OLED standby command. [Power](../../board/src/power.rs) enforces the order. The player keeps USB Control available for status after quiescence.
 
-The firmware keeps the rail hold and charger configuration as inherited. The [wheel gestures and low-battery trigger](../development/059-power.md) use the same checked shutdown steps. Automatic inactivity shutdown and the offline dimming policy remain model-only. See [verification](../verification/power.md) for reproduction and evidence limits.
+USB Control shutdown and Sleep preserve the inherited rail hold. Wheel shutdown and sustained low battery request [experimental cutoff](../development/059-power.md#battery-cutoff) with USB absent. Charger configuration stays unchanged. The [wheel gestures and low-battery trigger](../development/059-power.md) use the same checked shutdown steps. Automatic inactivity shutdown and the offline dimming policy remain model-only. See [verification](../verification/power.md) for reproduction and evidence limits.
 
 ## Power sprint
 

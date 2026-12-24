@@ -2,7 +2,28 @@ use super::*;
 use opendac::device_protocol::power::{self, Command, Stage};
 use opendac_board::power::{Power, State, Step};
 
+#[path = "cutoff.rs"]
+mod cutoff;
+use cutoff::Cutoff;
+
+struct PowerBus;
+
+impl cutoff::Bus for PowerBus {
+    #[expect(unsafe_code)]
+    fn read(&self, address: u32) -> u32 {
+        // SAFETY: private adapter used only by cutoff with aligned MMIO constants.
+        unsafe { (address as *const u32).read_volatile() }
+    }
+
+    #[expect(unsafe_code)]
+    fn write(&mut self, address: u32, value: u32) {
+        // SAFETY: only after audio, storage and panel owners have retired.
+        unsafe { (address as *mut u32).write_volatile(value) }
+    }
+}
+
 pub(super) struct Shutdown {
+    cutoff: Cutoff,
     policy: Power,
     blocked: bool,
     wheel_standby: bool,
@@ -11,6 +32,7 @@ pub(super) struct Shutdown {
 impl Default for Shutdown {
     fn default() -> Self {
         Self {
+            cutoff: Cutoff::Disabled,
             policy: Power::new(0, 0, 0),
             blocked: false,
             wheel_standby: false,
@@ -57,6 +79,9 @@ impl DeviceMenu {
             && self.menu.tools.ui.usb_mode() == UsbMode::Control
             && let Some(action) = self.menu.power_due.take()
         {
+            if action == Action::Shutdown {
+                self.shutdown.cutoff = Cutoff::Pending;
+            }
             self.shutdown.wheel_standby = action == Action::Standby;
             self.shutdown.policy.request_shutdown();
             self.menu.tools.cancel();
@@ -97,7 +122,11 @@ impl DeviceMenu {
                     }
                 }
                 State::Quiesced(_) if self.shutdown.wheel_standby => self.poll_wheel_wake(),
-                _ => {}
+                State::Quiesced(_) => {
+                    self.shutdown.blocked =
+                        !self.shutdown.cutoff.poll(&mut PowerBus, self.menu.now_us);
+                }
+                State::Running => {}
             }
         }
         true
