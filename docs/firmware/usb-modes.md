@@ -40,3 +40,9 @@ The original build enumerated on macOS as Nano SD Reader with a 127.9 GB FAT32 c
 USB File now selects the native 24 MHz SD clock after initialization. On a dynamic, dedicated FIFO core it reserves 128 words for EP1 and submits eight full-speed packets per 512-byte sector. Shared or fixed FIFOs retain single-packet submissions. Once the FIFO owns the last packet, the next CMD17 can proceed while USB drains it.
 
 For hardware qualification, time three cold mounts of the same card, check the mount point with `diskutil info`, and compare a large file checksum against an external reader. Record elapsed time and throughput, then eject before leaving File. The host packet-count tests do not measure physical throughput.
+
+### Nano bench results
+
+On macOS, ac11f76 mounted the 127.9 GB SD card writable. A 256 KiB test file passed an immediate SHA-256 check after fsync. A background sync process held the volume open and the disk was force-ejected after sync. A fresh read after remount and cleanup remain pending. Pause automatic music sync during testing. The second disk enumerated without a medium. See the [internal controller measurements](../development/internal-storage.md#controller-and-boundaries).
+
+The host suite and all 18 distribution checks passed on dea453e. The private backup test read four root entries. These results do not establish physical transfer speed, internal writes or reliable ejection. After testing the internal source on 5fd1deb, a software Loader request returned a USB device with bcdUSB 0x0200 instead of the verified 0x0201. The installer stopped before writing. Use the [physical recovery procedure](../recovery.md) if the expected Loader is unavailable.

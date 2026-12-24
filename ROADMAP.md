@@ -50,7 +50,7 @@
 ## v0.7.0 — USB modes & cross-platform emulator parity
 
 - [ ] Verify [USB DAC](docs/firmware/usb-modes.md) startup, packet pacing, drift and queue bounds on real hosts before sharing the PCM sink.
-- [ ] Test read-only USB File ejection and return to USB Control.
+- [ ] Repeat [writable USB File mounts](docs/firmware/usb-modes.md#file-transfer-timing) and verify both disks across clean eject, return to Control and remount. One SD mount and immediate checksum passed on macOS.
 - [ ] Test sustained desktop playback on Windows and Linux and compare timing with measured Nano output.
 
 ## v0.8.0 — Large-card library & physical controls
@@ -65,7 +65,7 @@
 - [ ] Extend duplicate track hints across [catalog windows](docs/history/large-card.md#browsing-on-nano).
 - [ ] Show partial indexing progress, discard stale results on remount and bound background reads against refill deadlines.
 - [ ] Measure whether repeat boots warrant a cache.
-- [ ] Add internal music storage when available.
+- [ ] Qualify [internal storage](docs/development/internal-storage.md#controller-and-boundaries) in Library → Files. The source selector works on the Nano. Internal browsing still needs hardware verification.
 
 ## v0.9.0 — Electrical & power qualification (RC)
 
