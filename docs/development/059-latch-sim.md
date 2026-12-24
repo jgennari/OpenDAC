@@ -1,7 +1,7 @@
 # Virtual Nano power hold
 
 Virtual Nano starts with GPIO2.6 selected as GPIO and set to output high in
-GPIO2 DR and DDR. The watchdog starts disabled and clock-gated. Its MMIO model
+GPIO2 DR and DDR. The watchdog starts disabled with its clock ungated, matching the observed USB handoff clock register. Its MMIO model
 stores register values without simulating watchdog expiry.
 
 The [linked standby tests](../../sim/tests/standby.rs) observe GPIO2.6 through

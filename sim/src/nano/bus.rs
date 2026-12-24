@@ -53,6 +53,7 @@ const ADC_CONVERSION_CYCLES: u64 = 32;
 const CRU: u32 = 0x4018_0000;
 const CRU_GATE0: u32 = CRU + 0x80;
 const CRU_GATE8: u32 = CRU + 0xa0;
+#[cfg(test)]
 const WDT_GATE: u32 = 1 << 15;
 const SDMMC_RESET: u32 = CRU + 0xc4;
 const CRU_RESET3: u32 = CRU + 0xcc;
@@ -213,7 +214,7 @@ impl Board {
                 (POWER_HOLD_MUX, 0),
                 // Inherit an idle watchdog. MMIO stores register values only.
                 (WDT_CONTROL, 0),
-                (CRU_GATE8, WDT_GATE),
+                (CRU_GATE8, 0),
                 (CRU, 0x4020),
                 (CRU + 0x0004, 0x9501),
                 (CRU + 0x0008, 1),
@@ -1094,12 +1095,13 @@ mod tests {
     fn power_hold_output_uses_inherited_gpio_and_watchdog_state() {
         let mut board = Board::new(&[]);
         assert_eq!(board.power_hold_output(), Some(true));
-        assert_eq!(board.read(CRU_GATE8, 4).unwrap() & WDT_GATE, WDT_GATE);
+        assert_eq!(board.read(CRU_GATE8, 4).unwrap() & WDT_GATE, 0);
         assert_eq!(board.read(WDT_CONTROL, 4).unwrap() & 1, 0);
         board.write(WDT_CONTROL, 4, 0).unwrap();
         board
             .write(CRU_GATE8, 4, (WDT_GATE << 16) | WDT_GATE)
             .unwrap();
+        assert_eq!(board.read(CRU_GATE8, 4).unwrap() & WDT_GATE, WDT_GATE);
 
         let mux_write_mask = POWER_HOLD_MUX_MASK << 16;
         board
