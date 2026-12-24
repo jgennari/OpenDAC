@@ -17,8 +17,8 @@
 - [x] [Nano Sleep and Shut Down](docs/development/059-power.md) support cancellation and check audio stop, storage release and OLED standby. Only Sleep wakes on a click.
 - [x] [Low-battery replay](docs/development/059-power.md#low-battery) covers sustained low readings, recovery, stale samples and USB attachment. Packet tests check the host write and eject guard.
 - [ ] On HW 1.0.0, compare [digital readings and OLED transitions](docs/development/059-power.md#hardware-baseline) during browsing, playback and USB attach/detach.
-
-Keep the rail hold unchanged until the electrical checks in v0.9.0. A blank screen or stopped player does not establish power-off.
+- [x] [Linked GPIO2.6 tests](docs/development/059-latch-sim.md) verify latch release on battery and deferral during USB power, button hold and Sleep.
+- [ ] Check [battery shutdown and normal restart](docs/development/059-power.md#battery-cutoff) on HW 1.0.0. Measure actual rail collapse and drain in v0.9.0.
 
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
 
@@ -73,8 +73,8 @@ Complete the outstanding hardware checks through v0.8.0 before running final ana
 
 - [ ] Confirm charging and full indications against independent current measurements on hardware.
 - [ ] Validate the percentage estimate against measured discharge on hardware.
-- [ ] Measure the [battery hold circuit](docs/firmware/power.md#battery-usb-and-power-hold), USB power paths and restart behavior before enabling rail cutoff.
-- [ ] Once the hold circuit is verified, implement true power-off after successful shutdown. Measure rail collapse on battery, check behavior with USB attached and verify cold restart.
+- [ ] Measure the [battery hold circuit](docs/firmware/power.md#battery-usb-and-power-hold), USB power paths and restart behavior to qualify the experimental cutoff.
+- [ ] Verify physical power-off after successful shutdown. Measure rail collapse on battery, check behavior with USB attached and verify cold restart.
 - [ ] Complete [electrical qualification](docs/verification/analog-evidence.md). Verify rails, channel mapping, isolation, gain, noise, distortion, clipping, DC, transients, idle current and temperature. Compare unloaded and dummy-load captures with stock and v0.2.5 on the same fixture.
 - [ ] Measure current during playback, display timeout, standby and shutdown on HW 1.0.0.
 - [ ] Validate [power management](docs/firmware/power.md) under load through charging, USB attach/detach and low-battery shutdown. Confirm the cutoff threshold and check for data loss.
