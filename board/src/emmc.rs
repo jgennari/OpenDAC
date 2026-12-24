@@ -421,14 +421,18 @@ impl<R: Registers> Emmc<R> {
             }
             let status = self.regs.read32(STATUS);
             if status & EMPTY == 0 {
-                if words == 128 {
+                // As on SDMMC0, STATUS[29:17] counts occupied FIFO words.
+                // A nonempty sample is sufficient for at least one word.
+                let count = ((status >> 17) & 0x1fff).clamp(1, 32) as usize;
+                if count > 128 - words {
                     return Err(());
                 }
-                out[words * 4..words * 4 + 4]
-                    .copy_from_slice(&self.regs.read32(FIFO).to_le_bytes());
-                words += 1;
+                for dst in out[words * 4..(words + count) * 4].chunks_exact_mut(4) {
+                    dst.copy_from_slice(&self.regs.read32(FIFO).to_le_bytes());
+                }
+                words += count;
             } else if raw & TRANSFER != 0 && status & BUSY == 0 {
-                if words != 128 {
+                if words != 128 || self.regs.read32(RINTSTS) & FAULTS != 0 {
                     return Err(());
                 }
                 self.regs.write32(RINTSTS, TRANSFER);
@@ -526,6 +530,69 @@ mod tests {
         }
         fn now_us(&mut self) -> u32 {
             0
+        }
+    }
+    #[test]
+    fn fifo_bursts_require_one_complete_sector_and_clean_completion() {
+        struct Source {
+            total: u32,
+            read: u32,
+            polls: u32,
+            fault: bool,
+        }
+        impl Registers for Source {
+            fn read32(&mut self, address: u32) -> u32 {
+                match address {
+                    STATUS => {
+                        self.polls += 1;
+                        if self.read == self.total {
+                            EMPTY
+                        } else {
+                            (self.total - self.read).min(32) << 17
+                        }
+                    }
+                    RINTSTS if self.read == self.total => {
+                        TRANSFER | if self.fault { 1 << 7 } else { 0 }
+                    }
+                    RINTSTS => 0,
+                    FIFO => {
+                        assert!(self.read < self.total);
+                        self.read += 1;
+                        self.read
+                    }
+                    _ => panic!(),
+                }
+            }
+            fn write32(&mut self, address: u32, value: u32) {
+                assert_eq!((address, value), (RINTSTS, TRANSFER));
+            }
+            fn now_us(&mut self) -> u32 {
+                0
+            }
+        }
+        for (total, fault) in [(128, false), (127, false), (129, false), (128, true)] {
+            let mut device = Emmc {
+                regs: Source {
+                    total,
+                    read: 0,
+                    polls: 0,
+                    fault,
+                },
+                sectors: USER_END,
+                rca: RCA,
+                byte_addressed: true,
+                partition: USER_START,
+                active: true,
+            };
+            let mut buf = [0; 512];
+            let valid = device.read_data(&mut buf).is_ok();
+            assert_eq!(valid, total == 128 && !fault);
+            if valid {
+                assert_eq!(device.regs.polls, 5);
+                for (i, word) in buf.chunks_exact(4).enumerate() {
+                    assert_eq!(word, (i as u32 + 1).to_le_bytes());
+                }
+            }
         }
     }
     #[test]

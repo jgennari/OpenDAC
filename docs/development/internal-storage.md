@@ -34,3 +34,5 @@ On hardware, 5fd1deb reached CMD1 and got a response timeout (stage 0x104, inter
 The SD CMD8 response is an R7 echo of 0x1aa. Applying the MMC R1 error mask rejects this valid echo. The data-bearing MMC CMD8 still checks R1. Run the emmc unit tests above for both response forms.
 
 On dd8fdc5, Library → Files → Internal Storage opened the validated 511936-sector FAT volume on hardware (stage 4). The filtered listing showed Empty Folder. Switching to the SD card displayed the card folders and audio files. Internal playback and a nonempty internal music listing still need testing. See [USB bench results](../firmware/usb-modes.md#nano-bench-results).
+
+The SDMMC1 read path drains up to 32 occupied FIFO words per status sample. It checks the remaining sector length before reading, requires exactly 128 words and rejects transfer faults. The host FIFO test simulates short, oversized, faulted and complete transfers. Physical timing still requires a Nano retest.
