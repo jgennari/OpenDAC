@@ -1,6 +1,7 @@
 //! State and rendering for the 128 × 32 OpenDAC OLED.
 
 pub mod display;
+pub mod hold;
 mod music;
 pub use music::{Directory, LibraryCommand, LibraryView, MusicCommand, MusicFormat, Transport};
 

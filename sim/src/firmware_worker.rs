@@ -84,6 +84,7 @@ impl WindowAudio {
 
     fn receive(&mut self, worker: &Worker, data: Array) {
         match data.get(0).as_string().as_deref() {
+            Some("halted") => self.snapshot.halted = true,
             Some("frame") => Uint8Array::from(data.get(1)).copy_to(&mut self.snapshot.pixels),
             Some("error") => {
                 let error = js_error(data.get(1));
@@ -214,25 +215,29 @@ impl Runner {
         Ok(runner)
     }
 
-    pub(super) fn input(&mut self, event: Event) {
+    pub(super) fn input(&mut self, event: VirtualInput) {
         let mut state = self.state.borrow_mut();
         let (kind, steps) = match event {
-            Event::Play => {
-                if let Err(error) = state.sound.prepare() {
-                    state.audio_result(&self.worker, Err(error));
-                    return;
+            VirtualInput::Cancel => ("cancel", 0),
+            VirtualInput::Loader(down) => ("loader", i32::from(down)),
+            VirtualInput::Button(event) => match event {
+                Event::Play => {
+                    if let Err(error) = state.sound.prepare() {
+                        state.audio_result(&self.worker, Err(error));
+                        return;
+                    }
+                    state.enabled = true;
+                    ("play", 0)
                 }
-                state.enabled = true;
-                ("play", 0)
-            }
-            Event::Rotate(steps) => ("rotate", steps),
-            Event::Select => ("select", 0),
-            Event::Back => ("back", 0),
-            Event::Previous => ("previous", 0),
-            Event::Next => ("next", 0),
-            Event::WheelPress => ("wheel-press", 0),
-            Event::WheelRelease => ("wheel-release", 0),
-            _ => return,
+                Event::Rotate(steps) => ("rotate", steps),
+                Event::Select => ("select", 0),
+                Event::Back => ("back", 0),
+                Event::Previous => ("previous", 0),
+                Event::Next => ("next", 0),
+                Event::WheelPress => ("wheel-press", 0),
+                Event::WheelRelease => ("wheel-release", 0),
+                _ => return,
+            },
         };
         if let Err(error) = self.worker.post_message(&message(
             "input",
@@ -408,15 +413,19 @@ impl NanoWorker {
             }
             Some("input") if generation == self.engine.sound.generation => {
                 let event = match data.get(2).as_string().as_deref() {
-                    Some("play") => Event::Play,
-                    Some("rotate") => Event::Rotate(number(&data, 3) as i32),
-                    Some("select") => Event::Select,
-                    Some("back") => Event::Back,
-                    Some("previous") => Event::Previous,
-                    Some("next") => Event::Next,
-                    Some("wheel-press") => Event::WheelPress,
-                    Some("wheel-release") => Event::WheelRelease,
-                    _ => return,
+                    Some("cancel") => VirtualInput::Cancel,
+                    Some("loader") => VirtualInput::Loader(number(&data, 3) != 0.0),
+                    kind => VirtualInput::Button(match kind {
+                        Some("play") => Event::Play,
+                        Some("rotate") => Event::Rotate(number(&data, 3) as i32),
+                        Some("select") => Event::Select,
+                        Some("back") => Event::Back,
+                        Some("previous") => Event::Previous,
+                        Some("next") => Event::Next,
+                        Some("wheel-press") => Event::WheelPress,
+                        Some("wheel-release") => Event::WheelRelease,
+                        _ => return,
+                    }),
                 };
                 self.engine.input(event);
             }
@@ -447,6 +456,7 @@ impl NanoWorker {
             ))?;
         }
         Ok(if self.snapshot.halted {
+            sound.scope.post_message(&message("halted", []))?;
             -1
         } else if self.engine.transition_until.is_some()
             || (self.engine.feeding && sound.queued() < RESERVE)

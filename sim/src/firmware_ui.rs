@@ -6,6 +6,18 @@ use opendac_sim::nano::Nano;
 use web_time::{Duration, Instant};
 
 use crate::nano_sound::NanoSound;
+use opendac::ui::{
+    display::{WheelStage, draw_wheel_hold},
+    hold::{Action, FLASH_MS, Gesture, Hold},
+};
+mod wheel;
+
+#[derive(Clone, Copy)]
+pub(crate) enum VirtualInput {
+    Button(Event),
+    Loader(bool),
+    Cancel,
+}
 
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 const QUANTUM: Duration = Duration::from_millis(4);
@@ -62,6 +74,7 @@ impl AudioSink for NanoSound {
 
 struct Engine<S> {
     nano: Nano,
+    wheel: wheel::Wheel,
     sound: S,
     audio_enabled: bool,
     next_quantum: Instant,
@@ -76,6 +89,7 @@ impl<S: AudioSink> Engine<S> {
         nano.set_host_muted(true);
         Self {
             nano,
+            wheel: Default::default(),
             sound,
             audio_enabled: false,
             next_quantum: now,
@@ -86,7 +100,7 @@ impl<S: AudioSink> Engine<S> {
         }
     }
 
-    fn input(&mut self, event: Event) {
+    fn gpio(&mut self, event: Event) {
         if event == Event::Play {
             self.transition_until = if !self.feeding {
                 Some(self.nano.cycles() + STARTUP_CYCLES)
@@ -167,6 +181,10 @@ impl<S: AudioSink> Engine<S> {
         if self.halted {
             return Ok(());
         }
+        self.advance_hold(None);
+        if self.wheel.terminal() {
+            return Ok(());
+        }
         self.sound.service()?;
         self.next_quantum = self
             .next_quantum
@@ -191,6 +209,10 @@ impl<S: AudioSink> Engine<S> {
             }
             let starting = self.transition_until.is_some();
             self.step()?;
+            self.advance_hold(None);
+            if self.wheel.terminal() {
+                break;
+            }
             if starting {
                 self.next_quantum = now + QUANTUM;
             } else {
@@ -205,6 +227,7 @@ impl<S: AudioSink> Engine<S> {
 }
 
 struct Snapshot {
+    overlay: Option<(WheelStage, u8)>,
     pixels: [u8; 512],
     error: Option<String>,
     halted: bool,
@@ -214,6 +237,7 @@ impl Snapshot {
     fn new(pixels: [u8; 512]) -> Self {
         Self {
             pixels,
+            overlay: None,
             error: None,
             halted: false,
         }
@@ -229,7 +253,7 @@ impl Snapshot {
             });
         }
         self.halted = engine.halted;
-        self.pixels = *engine.nano.frame();
+        self.paint(engine);
     }
 }
 
@@ -242,7 +266,7 @@ mod runner {
     };
 
     enum Command {
-        Input(Event),
+        Input(VirtualInput),
         Mute(mpsc::SyncSender<()>),
         #[cfg(test)]
         HostMuted(mpsc::SyncSender<bool>),
@@ -305,7 +329,7 @@ mod runner {
             }
         }
 
-        pub(super) fn input(&mut self, event: Event) {
+        pub(super) fn input(&mut self, event: VirtualInput) {
             let _ = self.commands.send(Command::Input(event));
         }
 
@@ -418,7 +442,13 @@ impl Running {
             self.steps = self.steps.wrapping_add(steps);
         }
         self.audio_enabled |= event == Event::Play;
-        self.runner.input(event);
+        self.runner.input(VirtualInput::Button(event));
+    }
+
+    pub(crate) fn gesture(&mut self, input: VirtualInput) {
+        if self.next_frame.is_some() {
+            self.runner.input(input);
+        }
     }
 
     pub fn mute(&mut self) {
@@ -730,7 +760,7 @@ pub mod local {
 mod tests {
     use super::*;
 
-    fn minimal_firmware() -> Vec<u8> {
+    pub(super) fn minimal_firmware() -> Vec<u8> {
         let mut rx = vec![0; 0x404];
         for (index, word) in rx[..0x400].chunks_exact_mut(4).enumerate() {
             let value: u32 = match index {
@@ -750,7 +780,7 @@ mod tests {
         let mut running = Engine::new(nano, Instant::now(), NanoSound::default());
         assert!(running.nano.host_muted());
         assert!(!running.audio_enabled);
-        running.input(Event::Play);
+        running.input(VirtualInput::Button(Event::Play));
         assert!(running.audio_enabled);
         assert!(!running.nano.host_muted());
         // Mute is used by focus loss, config switches and fatal exits.

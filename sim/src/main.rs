@@ -260,6 +260,7 @@ struct WindowResponse {
 }
 
 struct DesktopInput {
+    loader_held: bool,
     orientation: Orientation,
     cursor: (f32, f32),
     pressed: Option<Press>,
@@ -291,6 +292,7 @@ impl DesktopInput {
             target_pressed: None,
             #[cfg(target_arch = "wasm32")]
             touch_id: None,
+            loader_held: false,
         }
     }
     fn enter_device(&mut self, transport: Box<dyn DeviceTransport>, now: Instant) {
@@ -425,14 +427,17 @@ impl DesktopInput {
     }
 
     fn cancel_gesture(&mut self) {
-        if self
+        let wheel = self
             .pressed
             .take()
-            .is_some_and(|p| p.control == Control::Wheel)
+            .is_some_and(|p| p.control == Control::Wheel);
+        if (wheel || self.loader_held)
             && self.device.is_none()
+            && let Some(guest) = &mut self.firmware.running
         {
-            self.dispatch(Event::WheelRelease);
+            guest.gesture(firmware_ui::VirtualInput::Cancel);
         }
+        self.loader_held = false;
         self.target_pressed = None;
         #[cfg(target_arch = "wasm32")]
         {
@@ -507,7 +512,7 @@ impl DesktopInput {
         now: Instant,
     ) -> bool {
         match state {
-            ElementState::Pressed if self.pressed.is_none() => {
+            ElementState::Pressed if self.pressed.is_none() && !self.loader_held => {
                 self.pressed = key
                     .filter(|_| self.controls_available())
                     .map(|control| Press::new(control, source, self.cursor, now));
@@ -578,6 +583,17 @@ impl DesktopInput {
             return;
         }
         if down && self.modified && (key == Space || cfg!(target_arch = "wasm32")) {
+            return;
+        }
+        if key == KeyL
+            && self.device.is_none()
+            && !repeat
+            && down != self.loader_held
+            && (!down || (!self.modified && self.pressed.is_none()))
+            && let Some(guest) = &mut self.firmware.running
+        {
+            self.loader_held = down;
+            guest.gesture(firmware_ui::VirtualInput::Loader(down));
             return;
         }
         let event = match key {

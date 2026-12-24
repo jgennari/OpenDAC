@@ -587,6 +587,11 @@ impl Board {
         }
     }
 
+    /// First guest sample of the current continuous wheel press, excluding queued time.
+    pub fn wheel_since_us(&self) -> Option<u64> {
+        self.input.wheel_since_us
+    }
+
     pub fn input(&mut self, event: Event) {
         self.input.enqueue(event);
     }
