@@ -20,10 +20,12 @@ measurements. The charging table sets the animation floor on wrap. The timed
 full check latches from GPIO2.3 or a fresh reading above 4200 scaled units and
 resets on unplug.
 
-Hardware uses `Gauge::display`, which shows USB power when attached and omits
-percentages. `display_with_evidence` accepts an injected percentage for a fresh
-reading and independent confirmation of active charging or termination for the
-current USB connection. Full also requires the model's full latch. The model
-stores no calibration curve and uses 20 bytes of state.
+## Factory scale and percentage
+
+The installed 1.6.0 M0 module at slot offset `0xf8c` matched the [recorded code digest](../hardware/audio-bus.md). The SARADC handler at M0+0x153dc reads 0x400d0000 and stores a halfword in the channel cache at 0x03007c90 (+0x153ea). The accessor at +0x1546c returns that halfword. At +0x13f9c the gauge reads channel zero, doubles it, multiplies by 2500 and shifts right ten bits. On leaving charging, +0x13ec8 repeats a half-weight average ten times using that same cache. The two [threshold tables](058-battery.md#factory-gauge) contain ten little-endian halfwords at slot 0x2ce48. No per-unit coefficient or calibrated percentage lookup was found in this path.
+
+The hardware calls `Gauge::factory_display`. OpenDAC assigns 0, 25, 50, 75 and 100 percent to the five thresholds in the selected table and linearly interpolates between adjacent anchors. The assignments are provisional. The estimate uses the scaled sample independently of the animated bars. With USB and a fresh reading it assumes charging until the full latch, capping the estimate at 99 percent until then. A missing or expired reading falls back to USB POWER or UNKNOWN. Unplug clears the latch.
+
+The [USB observations](058-telemetry.md#hw-100-digital-observations) exceed the top charging anchor even under load. FULL can appear after the first check regardless of actual charge. Battery current, termination and usable capacity still need measurement. Replace the interpolation with measured capacity data when available. The percentage and icons never drive charging, power hold or shutdown.
 
 Run `cargo test --offline --locked -p opendac battery::` for the host model tests.

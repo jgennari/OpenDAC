@@ -134,8 +134,11 @@ fn nano_device_round_trip() {
     let mut bench = open_bench();
     let mut ui = Ui::nano();
     ui.set_battery(opendac::battery::Battery {
-        supply: opendac::battery::Supply::Usb,
-        ..Default::default()
+        // Stable USB bench fixture with GPIO2.3 high for at least one second.
+        supply: opendac::battery::Supply::Full,
+        level: Some(4),
+        percent: Some(100),
+        low: false,
     });
     ui.enable_music();
     ui.enable_usb();

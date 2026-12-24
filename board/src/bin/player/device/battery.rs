@@ -25,6 +25,6 @@ impl Menu {
         monitor.log.observe(sample, usb, gpio);
         let ms = (self.now_us / 1000) as u32;
         monitor.gauge.observe(ms, sample.map(|s| s.0), usb, gpio);
-        self.dirty |= self.tools.ui.set_battery(monitor.gauge.display(ms));
+        self.dirty |= self.tools.ui.set_battery(monitor.gauge.factory_display(ms));
     }
 }

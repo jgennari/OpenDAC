@@ -32,10 +32,10 @@ The supplied 1248 × 1160 PNG has SHA-256 `d6ae302f0ee5952cffe9ff7cac1c5bb8bbe7c
 
 Add eight cases to the [display parity suite](../../src/ui/display/parity.rs) using the [USB DAC precedent](055-ui.md#host-ui-verification). Freeze animation, scrolling, meter peaks and playback at 1:05 of 3:32, FLAC 16. Inject calibrated sample values for the percentage frames. Render through the real UI and compare all 512 bytes per case, including blank regions. Require zero XOR bits across all 4,096 pixels per frame. Run `cargo test --offline --locked -p opendac ui::` and record each result. Keep the source fixtures independent of renderer output.
 
-Also test missing calibration, stale ADC, USB without confirmed charging, unplug while full and recovery from low. Suppress unsupported numbers and clear obsolete icons without losing the current selection or playback position.
+Also test missing calibration, stale ADC, USB without confirmed charging, unplug while full and recovery from low. Suppress stale numbers and clear obsolete icons without losing the current selection or playback position.
 
 ## Hardware checks
 
 1. Schedule channel 0 between [rocker conversions](../../board/src/bin/player/device.rs) with one ADC owner and bounded work. Log raw counts, sample age, scaled value, B-valid and available GPIO2.3 observations. Compare battery-only, USB attach, sustained USB and detach. Check controls, audio underruns and the physical OLED separately from host pixels.
-2. Compare readings with independent voltage and battery current measurements under idle and playback loads. USB input includes system consumption. Record evidence for active charging and termination separately. Until confirmed, use USB POWER for USB presence and omit the bolt and FULL.
+2. Compare readings with independent voltage and battery current measurements under idle and playback loads. USB input includes system consumption. Record evidence for active charging and termination separately. Compare the [provisional indications](058-gauge.md#factory-scale-and-percentage) against those measurements.
 3. Validate a percentage curve against remaining usable capacity over repeated matched runs with qualified low-battery protection. Keep percentages hidden until validated. Follow the [runtime protocol](../history/power-bench.md) for workload controls. Shutdown and endurance qualification remain later roadmap work.

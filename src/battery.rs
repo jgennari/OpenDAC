@@ -1,4 +1,4 @@
-//! Battery observations and evidence-gated display state.
+//! Battery observations, factory gauge and estimated display state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Supply {
     #[default]
@@ -14,7 +14,7 @@ pub struct Battery {
     /// Factory threshold band from zero to four, when fresh.
     pub level: Option<u8>,
     pub low: bool,
-    /// Available only with independent calibration.
+    /// Estimated remaining percentage, absent without a fresh reading.
     pub percent: Option<u8>,
 }
 
@@ -123,7 +123,39 @@ impl Gauge {
         }
     }
 
-    /// Uncalibrated output suitable for hardware.
+    /// Estimate capacity by interpolating between the five factory anchors.
+    /// These percentages are an OpenDAC approximation, independent of the
+    /// animated charge bars. No charger or shutdown decisions use this value.
+    pub fn factory_display(&self, now_ms: u32) -> Battery {
+        let mut out = self.display(now_ms);
+        if !self.fresh(now_ms) {
+            return out;
+        }
+        let thresholds = if self.usb {
+            if self.full {
+                return Battery {
+                    supply: Supply::Full,
+                    level: Some(MAX_LEVEL),
+                    percent: Some(100),
+                    low: false,
+                };
+            }
+            out.supply = Supply::Charging;
+            out.level = Some(self.animation_level(now_ms));
+            CHARGING_THRESHOLDS
+        } else {
+            BATTERY_THRESHOLDS
+        };
+        let band = Self::threshold_level(self.scaled, &thresholds).min(3) as usize;
+        let base = thresholds[band];
+        let width = thresholds[band + 1] - base;
+        let offset = self.scaled.saturating_sub(base).min(width);
+        let percent = 25 * band as u8 + (25 * offset / width) as u8;
+        out.percent = Some(if self.usb { percent.min(99) } else { percent });
+        out
+    }
+
+    /// Raw bands and USB presence, without estimates.
     pub fn display(&self, now_ms: u32) -> Battery {
         if self.usb {
             return Battery {
@@ -518,7 +550,7 @@ mod tests {
     }
 
     #[test]
-    fn evidence_is_explicit_and_does_not_change_the_hardware_output() {
+    fn injected_evidence_does_not_change_raw_bands() {
         let mut gauge = Gauge::new();
         gauge.observe(0, Some(800), false, false);
         assert_eq!(
@@ -557,5 +589,35 @@ mod tests {
             }
         );
         assert_eq!(gauge.display(1).supply, Supply::Usb);
+    }
+
+    #[test]
+    fn factory_estimates_cover_both_tables_and_clear_on_detach_or_timeout() {
+        for usb in [false, true] {
+            let mut previous = 0;
+            for raw in 0..=1023 {
+                let mut g = Gauge::new();
+                g.observe(0, Some(raw), usb, false);
+                let pct = g.factory_display(0).percent.unwrap();
+                assert!((previous..=100).contains(&pct));
+                previous = pct;
+                if raw == 800 {
+                    assert_eq!(pct, if usb { 44 } else { 86 });
+                }
+            }
+            assert_eq!(previous, if usb { 99 } else { 100 });
+        }
+        for (raw, gpio) in [(800, true), (870, false)] {
+            let mut g = Gauge::new();
+            g.observe(0, Some(raw), true, gpio);
+            assert_eq!(g.factory_display(0).supply, Supply::Charging);
+            assert_eq!(g.factory_display(0).percent, g.factory_display(250).percent);
+            g.observe(1000, Some(raw), true, gpio);
+            assert_eq!(g.factory_display(1000).supply, Supply::Full);
+            assert_eq!(g.factory_display(1000).percent, Some(100));
+            assert_eq!(g.factory_display(3000), g.display(3000));
+            g.observe(3001, None, false, false);
+            assert_eq!(g.factory_display(3001), Battery::default());
+        }
     }
 }
