@@ -382,6 +382,11 @@ fn play_album(nano: &mut Nano, refs: &Screens, phase: &str) {
             !matches_screen(nano, &refs.failed, 9..16, 89),
             "{phase}: OLED reported AUDIO ERROR"
         );
+        // At a gapless transition, the WAV can reach I²S while the
+        // OLED still shows FLAC. Count the stereo pattern on the wire.
+        for (total, count) in wave.iter_mut().zip(wave_polarities(&pcm)) {
+            *total += count;
+        }
         // PCM can become audible before the format row reaches the OLED.
         if let Some(i) = refs
             .playing
@@ -404,11 +409,6 @@ fn play_album(nano: &mut Nano, refs: &Screens, phase: &str) {
             if count > 0 {
                 first_signal[i].get_or_insert(at);
                 last_signal[i] = Some(at);
-            }
-            if i == 1 {
-                for (total, count) in wave.iter_mut().zip(wave_polarities(&pcm)) {
-                    *total += count;
-                }
             }
         } else if seen == TRACKS.len() && exact(nano, &refs.tracks[2]) {
             browser_at = Some(at);
@@ -443,7 +443,8 @@ fn play_album(nano: &mut Nano, refs: &Screens, phase: &str) {
         );
     }
     assert!(
-        wave.into_iter().all(|count| count > 30_000),
+        wave.into_iter()
+            .all(|count| count.abs_diff(WAV_FRAMES / 2) <= 100),
         "{phase}: missing WAV stereo pattern: {wave:?}"
     );
     quiet(nano, &refs.tracks[2], phase);
