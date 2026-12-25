@@ -151,6 +151,8 @@ fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano) {
     control_input(nano, &mut seq, Event::Back);
     control_input(nano, &mut seq, Event::Back);
     let native_overlay = words(nano, CODEC_BASE, USB_BYTES);
+    nano.attach_emmc(EmmcImage::formatted());
+    nano.file_utmi();
     // Navigate from Music through Screen to the USB menu.
     for event in [
         Event::Rotate(-2),
@@ -167,6 +169,7 @@ fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano) {
     let file_overlay = words(nano, CODEC_BASE, USB_BYTES);
     assert_ne!(native_overlay, file_overlay);
     assert!(file_overlay.iter().all(|&word| word == 0));
+    nano.replay_file_transfers();
     check_reserved(nano, "USB File");
     mount(
         nano,
@@ -179,6 +182,7 @@ fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano) {
     assert_eq!(owner(nano), 1);
     sd_retired(nano);
     check_reserved(nano, "return from USB File");
+    nano.take_emmc().unwrap();
 
     for event in [Event::Rotate(-1), Event::Select] {
         control_input(nano, &mut seq, event);
@@ -240,9 +244,12 @@ pub(super) fn check_reserved(nano: &mut Nano, stage: &str) {
 #[ignore = "requires a freshly linked player ELF"]
 fn linked_music_usb_file_usb_dac_music_handoff() {
     let data = std::fs::read(opendac_xtask::player::test_image()).unwrap();
-    let mut nano = Nano::load(&data).unwrap();
-    seed_reserved(&mut nano);
-    music_usb_file_usb_dac_music_handoff(&mut nano);
+    for dedicated in [true, false] {
+        let mut nano = Nano::load(&data).unwrap();
+        *nano.board.usb() = usb::Controller::new(dedicated);
+        seed_reserved(&mut nano);
+        music_usb_file_usb_dac_music_handoff(&mut nano);
+    }
 }
 
 #[test]

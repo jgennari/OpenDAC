@@ -19,6 +19,8 @@ const GRSTCTL: u32 = 0x010;
 const GINTSTS: u32 = 0x014;
 const GRXSTSR: u32 = 0x01c;
 const GRXSTSP: u32 = 0x020;
+const GNPTXFSIZ: u32 = 0x028;
+const DIEPTXF1: u32 = 0x104;
 const GNPTXSTS: u32 = 0x02c;
 const GSNPSID: u32 = 0x040;
 const GHWCFG2: u32 = 0x048;
@@ -37,6 +39,8 @@ const DIEPTSIZ0: u32 = 0x910;
 const DTXFSTS0: u32 = 0x918;
 const DIEPCTL1: u32 = 0x920;
 const DIEPINT1: u32 = 0x928;
+const FILE_OUT: u32 = 0xb20;
+const DTXFSTS1: u32 = 0x938;
 const DOEPCTL0: u32 = 0xb00;
 const DOEPINT0: u32 = 0xb08;
 const DOEPTSIZ0: u32 = 0xb10;
@@ -75,6 +79,10 @@ pub(super) const SOFT_DISCONNECT: u32 = 1 << 1;
 
 /// A DWC2 device controller with polled slave-mode FIFOs.
 pub(super) struct Controller {
+    #[cfg(test)]
+    utmi: bool,
+    #[cfg(test)]
+    high_speed: bool,
     dedicated_fifos: bool,
     registers: BTreeMap<u32, u32>,
     interrupts: u32,
@@ -97,6 +105,10 @@ impl Controller {
         let mut registers = BTreeMap::new();
         registers.insert(DCTL, SOFT_DISCONNECT);
         Self {
+            #[cfg(test)]
+            utmi: false,
+            #[cfg(test)]
+            high_speed: false,
             dedicated_fifos,
             registers,
             interrupts: 0,
@@ -144,11 +156,20 @@ impl Controller {
             FIFO0 => self.rx_words.pop_front().unwrap_or(0),
             GRSTCTL => 1 << 31, // AHB idle; reset and flush self-clear.
             GOTGCTL => 1 << 19, // B-session valid.
+            #[cfg(test)]
+            DSTS if self.high_speed && self.reg(DCFG) & 3 == 0 => self.reg(DSTS),
             DSTS => self.reg(DSTS) | 3 << 1, // Full speed on a 48 MHz PHY.
+            #[cfg(test)]
+            GHWCFG2 if self.utmi => (1 << 19) | (1 << 6),
             GHWCFG2 => 1 << 19, // Dynamic FIFO sizing.
             GHWCFG3 => 308 << 16,
             GHWCFG4 => u32::from(self.dedicated_fifos) << 25,
             GSNPSID => 0x4f54_280a,
+            DTXFSTS1 => (self.reg(DIEPTXF1) >> 16).saturating_sub(self.ep1_tx.len() as u32 / 4),
+            GNPTXSTS if !self.dedicated_fifos && self.reg(GNPTXFSIZ) != 0 => {
+                let used = (self.tx_bytes.len() + self.ep1_tx.len()) as u32 / 4;
+                (1 << 16) | (self.reg(GNPTXFSIZ) >> 16).saturating_sub(used)
+            }
             DTXFSTS0 | GNPTXSTS => {
                 let words = 64u32.saturating_sub((self.tx_bytes.len() / 4) as u32);
                 words | if offset == GNPTXSTS { 1 << 16 } else { 0 }
@@ -192,7 +213,7 @@ impl Controller {
                 self.tx_bytes.extend_from_slice(&value.to_le_bytes());
             }
             FIFO1 => self.ep1_tx.extend_from_slice(&value.to_le_bytes()),
-            DIEPCTL0 | DOEPCTL0 | AUDIO_OUT => {
+            DIEPCTL0 | DOEPCTL0 | FILE_OUT | AUDIO_OUT => {
                 let mut value = value;
                 if value & EPDIS != 0 {
                     value &= !EPENA;
@@ -224,6 +245,7 @@ impl Controller {
     }
 
     pub(super) fn signal_bus_reset(&mut self) {
+        self.registers.remove(&FILE_OUT);
         self.registers.remove(&AUDIO_OUT);
         self.registers.remove(&DSTS);
         self.interrupts |= BUS_RESET;
@@ -785,6 +807,108 @@ fn hex(bytes: &[u8]) -> String {
         let _ = write!(text, "{byte:02x}");
     }
     text
+}
+
+#[cfg(test)]
+impl super::Nano {
+    pub(super) fn file_utmi(&mut self) {
+        self.board.usb().utmi = true;
+        self.board.usb().high_speed = true;
+    }
+
+    fn file_cbw(&mut self, mps: u32, lun: u8, op: u8) {
+        self.usb_wait(|b| b.usb().reg(FILE_OUT) & EPENA != 0, "File CBW")
+            .unwrap();
+        let usb = self.board.usb();
+        assert_eq!(usb.reg(FILE_OUT + 16), (1 << 19) | mps);
+        let mut cmd = vec![0; 31];
+        cmd[..8].copy_from_slice(b"USBCtest");
+        cmd[13] = lun;
+        cmd[14] = 10;
+        cmd[15] = op;
+        if op == 0x1b {
+            cmd[19] = 2;
+        } else {
+            cmd[8..12].copy_from_slice(&1024u32.to_le_bytes());
+            if op == 0x28 {
+                cmd[12] = 128;
+            }
+            if lun == 1 {
+                cmd[17..21].copy_from_slice(&16384u32.to_be_bytes());
+            }
+            cmd[23] = 2;
+        }
+        usb.registers.insert(FILE_OUT, usb.reg(FILE_OUT) & !EPENA);
+        usb.rx.push_back((1, RX_OUT_DATA, cmd));
+        usb.rx.push_back((1, RX_OUT_DONE, vec![]));
+    }
+
+    fn file_in(&mut self, mps: u32, len: u32) -> Vec<u8> {
+        self.usb_wait(|b| b.usb().ep1_tx.len() >= len as usize, "File IN")
+            .unwrap();
+        let usb = self.board.usb();
+        assert_eq!(usb.reg(DIEPCTL1) & (EPENA | 0x7ff), EPENA | mps);
+        assert_eq!(usb.reg(DIEPCTL1 + 16), len | (len.div_ceil(mps) << 19));
+        usb.registers.insert(DIEPCTL1, usb.reg(DIEPCTL1) & !EPENA);
+        usb.set_bits(DIEPINT1, XFRC);
+        let mut data = std::mem::take(&mut usb.ep1_tx);
+        assert_eq!(data.len(), len.next_multiple_of(4) as usize);
+        data.truncate(len as usize);
+        data
+    }
+
+    pub(super) fn replay_file_transfers(&mut self) {
+        let mut reference = None;
+        for mps in [512u32, 64] {
+            assert_eq!(self.usb_read(DCFG) & 3, 0);
+            self.usb_reset().unwrap();
+            self.usb_control(0, 5, 7, 0, 0, None).unwrap();
+            let config = self.descriptor(2, 0, 32, false, 0).unwrap();
+            assert_eq!(&config[22..24], &(mps as u16).to_le_bytes());
+            self.usb_control(0, 9, 1, 0, 0, None).unwrap();
+            self.file_cbw(mps, 0, 0x28);
+            let pair = [self.file_in(mps, 512), self.file_in(mps, 512)].concat();
+            assert_eq!(&pair[510..512], &[0x55, 0xaa]);
+            assert_eq!(self.file_in(mps, 13), b"USBStest\0\0\0\0\0");
+            if let Some(first) = reference.take() {
+                assert_eq!(pair, first);
+            }
+            reference = Some(pair);
+            self.file_cbw(mps, 1, 0x2a);
+            let sectors = [
+                core::array::from_fn(|i| (i as u8) ^ (mps / 8) as u8),
+                [0x65; 512],
+            ];
+            for data in &sectors {
+                self.usb_wait(|b| b.usb().reg(FILE_OUT) & EPENA != 0, "File WRITE")
+                    .unwrap();
+                let usb = self.board.usb();
+                assert_eq!(usb.reg(FILE_OUT + 16), 512 | ((512 / mps) << 19));
+                usb.registers.insert(FILE_OUT, usb.reg(FILE_OUT) & !EPENA);
+                for packet in data.chunks(mps as usize) {
+                    usb.rx.push_back((1, RX_OUT_DATA, packet.to_vec()));
+                }
+                usb.rx.push_back((1, RX_OUT_DONE, vec![]));
+            }
+            assert_eq!(self.file_in(mps, 13), b"USBStest\0\0\0\0\0");
+            self.file_cbw(mps, 1, 0x28);
+            for data in sectors {
+                assert_eq!(self.file_in(mps, 512), data);
+            }
+            assert_eq!(self.file_in(mps, 13), b"USBStest\0\0\0\0\0");
+            if mps == 512 {
+                self.file_cbw(mps, 0, 0x28);
+                self.file_in(mps, 512);
+                // Reset between the sectors, then enumerate at Full-Speed.
+                self.board.usb().high_speed = false;
+            }
+        }
+        self.file_cbw(64, 1, 0x1b);
+        assert_eq!(self.file_in(64, 13), b"USBStest\0\0\0\0\0");
+        self.file_cbw(64, 0, 0x1b);
+        assert_eq!(self.file_in(64, 13), b"USBStest\0\0\0\0\0");
+        self.run(100_000).unwrap();
+    }
 }
 
 #[cfg(test)]
