@@ -23,6 +23,9 @@
 
 ### Player qualification
 
+- [x] Verify [gapless FLAC, WAV and MP3 transitions](docs/verification/gapless.md) at matching output rates in Virtual Nano.
+- [ ] Verify gapless transitions on HW 1.0.0 with a digital capture across track boundaries.
+
 - [x] Verify [OLED navigation while playing and paused](docs/development/oled-navigation.md) in Virtual Nano. Both FLAC wheel steps took at most 145 ms with zero reported underruns.
 
 - [ ] Measure decoder and SD latency, minimum audio reserve, both stacks and Stop latency.
@@ -71,6 +74,7 @@ Complete the outstanding hardware checks through v0.8.0 before running final ana
 - [ ] Confirm charging and full indications against independent current measurements on hardware.
 - [ ] Validate the percentage estimate against measured discharge on hardware.
 - [ ] Measure the [battery hold circuit](docs/firmware/power.md#battery-usb-and-power-hold), USB power paths and restart behavior to qualify the experimental cutoff.
+- [ ] Verify the [three-second USB restart](docs/firmware/power.md) after shutdown in Virtual Nano and on HW 1.0.0. Check early release, USB removal and battery restart.
 - [ ] Verify physical power-off after successful shutdown. Measure rail collapse on battery, check behavior with USB attached and verify cold restart.
 - [ ] Complete [electrical qualification](docs/verification/analog-evidence.md). Verify rails, channel mapping, isolation, gain, noise, distortion, clipping, DC, transients, idle current and temperature. Compare unloaded and dummy-load captures with stock and v0.2.5 on the same fixture.
 - [ ] Measure current during playback, display timeout, standby and shutdown on HW 1.0.0.
