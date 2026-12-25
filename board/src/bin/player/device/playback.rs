@@ -174,7 +174,7 @@ impl DeviceMenu {
     }
 
     fn step_native_panel(&mut self, transfer: &mut Refresh) -> bool {
-        // Burst only for hidden-bank navigation. Keep periodic playback
+        // Burst for hidden-bank navigation and sleep. Keep periodic playback
         // updates at one byte per pass with audio service every other bit.
         let navigation = transfer.staged();
         let mut pins = NativePanel {
@@ -239,8 +239,13 @@ impl DeviceMenu {
             } else {
                 self.frame.changed_pages(&previous)
             };
-            return (self.oled_healthy && pages != 0)
-                .then(|| Refresh::display(pages, t.ui.stage_navigation(), self.panel_bank));
+            return (self.oled_healthy && pages != 0).then(|| {
+                Refresh::display(
+                    pages,
+                    t.ui.asleep() || t.ui.stage_navigation(),
+                    self.panel_bank,
+                )
+            });
         }
         None
     }
