@@ -417,10 +417,11 @@ impl Registers for NativePanel<'_> {
 
     fn write(&mut self, address: u32, value: u32) {
         PanelPins.write(address, value);
-        // Extend SCL low every other bit without sampling input or SD.
+        // Service audio about once per byte, only while SCL is low.
+        // Each bit drives SCL low and sets up SDA with SCL still low.
         if value & (1 << 25) != 0 {
             self.low_writes += 1;
-            if self.low_writes == 4 {
+            if self.low_writes == 16 {
                 self.low_writes = 0;
                 self.tools.native_audio(self.stop);
             }

@@ -49,6 +49,18 @@ fn browser_frame(
     kinds: [MusicRow; 3],
     playing: Option<Option<u8>>,
 ) -> Framebuffer {
+    transport_frame(rows, focus, parent, position, kinds, playing, false)
+}
+
+fn transport_frame(
+    rows: [&str; 3],
+    focus: usize,
+    parent: &str,
+    position: (u32, u32),
+    kinds: [MusicRow; 3],
+    playing: Option<Option<u8>>,
+    paused: bool,
+) -> Framebuffer {
     let mut ui = Ui::nano();
     ui.set_battery(BOOT_BATTERY);
     ui.enable_music();
@@ -60,6 +72,9 @@ fn browser_frame(
     ui.set_music_directory(directory, true, focus, 1);
     if playing.is_some() {
         ui.input(Event::Play);
+        if paused {
+            ui.input(Event::Play);
+        }
         ui.input(Event::Select);
     }
     let [first, second, third] = rows;
@@ -1266,18 +1281,12 @@ fn rocker_moves_one_folder_per_tap_across_pages() {
 #[test]
 #[ignore = "requires flac, a linked player ELF and a release build"]
 fn flac_navigation_latency() {
-    use Event::{Back, Next, Play, Rotate, Select};
     use std::{
         io::Write,
         process::{Command, Stdio},
     };
 
     const RATE: u64 = 44_100;
-    const CLOCK: u64 = 48_000_000;
-    const SAMPLE: u32 = 6_000; // Approximately 0.25 ms of board time.
-    const DEADLINE: u64 = CLOCK / 4;
-    const DWELL: u64 = CLOCK / 10; // Watch the new page through subsequent redraws.
-
     // Encode a long version of the stereo fixture so no action is close to EOF.
     let mut encoder = Command::new("flac")
         .args([
@@ -1311,7 +1320,19 @@ fn flac_navigation_latency() {
         String::from_utf8_lossy(&encoded.stderr)
     );
 
-    let mut files = vec![("ALBUM01/TEST_04.flac".into(), encoded.stdout)];
+    check_flac_navigation(encoded.stdout.clone(), false);
+    check_flac_navigation(encoded.stdout, true);
+}
+
+fn check_flac_navigation(flac: Vec<u8>, paused: bool) {
+    use Event::{Back, Next, Play, Rotate, Select};
+    const RATE: u64 = 44_100;
+    const CLOCK: u64 = 48_000_000;
+    const SAMPLE: u32 = 6_000; // Approximately 0.25 ms of board time.
+    const DEADLINE: u64 = 170 * CLOCK / 1000;
+    const DWELL: u64 = CLOCK / 10; // Watch the new page through subsequent redraws.
+
+    let mut files = vec![("ALBUM01/TEST_04.flac".into(), flac)];
     for i in 2..=12 {
         files.push((format!("ALBUM{i:02}/DUMMY.wav"), wave_frames(256)));
     }
@@ -1351,14 +1372,24 @@ fn flac_navigation_latency() {
         }),
         "FLAC did not play with its tagged caption"
     );
+    if paused {
+        settle(&mut nano, Select, "pause on Now Playing");
+        nano.run(6_000_000).unwrap();
+        assert_eq!(
+            signal(&nano.drain()),
+            0,
+            "FLAC remained audible after pause"
+        );
+    }
     settle(&mut nano, Back, "browse from Now Playing");
-    let active_tracks = browser_frame(
+    let active_tracks = transport_frame(
         tracks,
         0,
         "ALBUM01",
         (1, 1),
         [MusicRow::Track; 3],
         Some(Some(0)),
+        paused,
     );
     assert!(
         (0..30).any(|_| {
@@ -1371,13 +1402,14 @@ fn flac_navigation_latency() {
 
     let page = |index: usize, top, total| {
         let rows: [String; 3] = std::array::from_fn(|i| format!("ALBUM{:02}", top + i + 1));
-        browser_frame(
+        transport_frame(
             rows.each_ref().map(String::as_str),
             index - top,
             "SD CARD",
             (index as u32 + 1, total),
             [MusicRow::Folder; 3],
             Some(None),
+            paused,
         )
     };
     let root = page(0, 0, 0);
@@ -1438,7 +1470,7 @@ fn flac_navigation_latency() {
             panic!("{phase}: wrong starting page");
         }
         // The simulated rocker is held for 45 ms and fires on release.
-        // Preserve the 250 ms wheel deadline and apply it from rocker release.
+        // Apply the wheel deadline from rocker release.
         let deadline = DEADLINE + if event == Next { 45 * CLOCK / 1000 } else { 0 };
         let start = nano.cycles();
         nano.input(event);
@@ -1454,9 +1486,12 @@ fn flac_navigation_latency() {
             assert!(
                 pcm.len().is_multiple_of(2)
                     && (expected / CLOCK..=expected.div_ceil(CLOCK)).contains(&captured)
-                    && signal(&pcm) > 0,
+                    && (paused || signal(&pcm) > 0),
                 "{phase}: I²S gap at {elapsed} cycles with {captured} frames"
             );
+            if paused {
+                assert_eq!(signal(&pcm), 0, "{phase}: audio during pause");
+            }
             frames += captured;
             if active_browser(&nano, &new) {
                 if published.is_none() {
@@ -1489,11 +1524,13 @@ fn flac_navigation_latency() {
     assert_eq!(&end_status[..2], &[2, RATE as u32], "{end_status:?}");
     // NTV1 reports firmware faults and underruns at words 4 and 6.
     assert_eq!([end_status[4], end_status[6]], [0, 0], "{end_status:?}");
-    assert!(end_status[2] > start_status[2], "FLAC stopped advancing");
+    if !paused {
+        assert!(end_status[2] > start_status[2], "FLAC stopped advancing");
+    }
     let after_samples = battery_snapshot(&mut nano, 32);
     assert_ne!(before_samples[12..16], after_samples[12..16]);
     assert_eq!(after_samples[22..24], 800u16.to_le_bytes());
-    eprintln!("{frames} continuous stereo frames, zero faults and underruns");
+    eprintln!("{frames} continuous stereo frames, paused={paused}, zero faults and underruns");
 }
 
 #[test]

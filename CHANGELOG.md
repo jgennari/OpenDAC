@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Faster menu redraws while music plays or is paused.
+
 ## v0.5.12
 
 ### Settings survive a reboot

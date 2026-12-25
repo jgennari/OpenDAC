@@ -52,6 +52,8 @@ Tune a sine wave, pick a note, compare waveforms, or check your stereo channels.
 
 All 12 screens come from the 128 × 32 OLED framebuffer in Virtual Nano running v0.5.3.
 
+For faster menu redraws during playback and pause, the firmware now sends short OLED bursts. See [navigation timings and the linked firmware test](docs/development/oled-navigation.md).
+
 ## Try the emulator
 
 [Open Virtual Nano](https://opendac.io/) and use **Virtual SD card** below the emulator to add music. Open **Player → Files**, scroll over the wheel and click a track.

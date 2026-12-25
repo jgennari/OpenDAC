@@ -35,7 +35,7 @@ impl DeviceMenu {
         let mut panel: Option<Refresh> = None;
         let mut next_controls = 0;
         let mut next_refresh = 0;
-        let mut next_panel_byte = 0;
+        let mut next_panel_burst = 0;
         let mut shown_preview = 0;
         let mut last_tick = self.menu.now_us;
 
@@ -82,10 +82,10 @@ impl DeviceMenu {
                 self.oled_healthy &= transfer.finish(&mut PanelPins);
             }
             if let Some(transfer) = &mut panel {
-                if now < next_panel_byte {
+                if now < next_panel_burst {
                     continue;
                 }
-                next_panel_byte = now + if transfer.staged() { 0 } else { 125 };
+                next_panel_burst = now + if transfer.staged() { 0 } else { 125 };
                 if self.step_native_panel(transfer) {
                     panel = None;
                 }
@@ -179,7 +179,14 @@ impl DeviceMenu {
             tools: &mut self.menu.tools,
             low_writes: 0,
         };
-        self.oled_healthy = transfer.step(&mut pins, &self.frame);
+        // Amortize SD, USB and input polling over a short burst. NativePanel
+        // still services audio within the burst, including the bank flip.
+        for _ in 0..4 {
+            self.oled_healthy = transfer.step(&mut pins, &self.frame);
+            if !self.oled_healthy || transfer.complete() {
+                break;
+            }
+        }
         if self.oled_healthy && transfer.complete() {
             self.panel_bank = transfer.target_bank();
         }
