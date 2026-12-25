@@ -7,6 +7,7 @@ mod audio;
 mod bus;
 mod codec;
 mod dma;
+mod emmc;
 mod image;
 mod sd;
 mod stack;
@@ -15,6 +16,7 @@ mod usb;
 pub use audio::HostAudio;
 pub use bus::replay::{DmaRollover, ReplayTiming};
 pub use codec::CodecEvent;
+pub use emmc::EmmcImage;
 pub use stack::StackWatermarks;
 
 /// Check a local firmware file before adding it to a version picker.
@@ -429,6 +431,16 @@ impl Nano {
 
     pub fn mount(&mut self, files: Vec<(String, Vec<u8>)>) -> Result<(), String> {
         self.board.sd.mount(files)
+    }
+
+    /// Attach internal media with a fresh controller. Call before running firmware.
+    pub fn attach_emmc(&mut self, image: EmmcImage) {
+        self.board.emmc = Some(Box::new(emmc::Controller::new(image)));
+    }
+
+    /// Eject internal media, retaining complete sector writes for a fresh Nano.
+    pub fn take_emmc(&mut self) -> Option<EmmcImage> {
+        self.board.emmc.take().map(|controller| controller.image)
     }
 
     /// Wire PCM16 capture, coherent with the raw I²S slot boundary.

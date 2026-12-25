@@ -8,7 +8,7 @@ use opendac::nano_layout::{
 };
 use opendac::ui::Event;
 
-use super::{Bus, audio::Audio, dma::Dmac, sd::Sd, usb::Controller as UsbController};
+use super::{Bus, audio::Audio, dma::Dmac, emmc, sd::Sd, usb::Controller as UsbController};
 
 mod input;
 mod nvic;
@@ -198,6 +198,7 @@ pub struct Board {
     stuck_at: Option<(u64, u64)>,
     pub(super) replay: Option<replay::Replay>,
     pub(super) sd: Sd,
+    pub(super) emmc: Option<Box<emmc::Controller>>,
     pub(super) audio: Audio,
     usb: UsbController,
 }
@@ -267,6 +268,7 @@ impl Board {
             stuck_at: None,
             replay: None,
             sd: Sd::default(),
+            emmc: None,
             audio: Audio::default(),
             usb: UsbController::default(),
         };
@@ -749,8 +751,14 @@ impl Board {
                 }
                 self.local_timer().read(address)
             }
-            // No internal eMMC attached. SDMMC1 STATUS probe only.
-            0x6003_0048 => 0,
+            emmc::BASE..=0x6003_0fff if self.emmc.is_some() => {
+                if self.core == Core::A {
+                    self.core_a_side_effect = true;
+                }
+                self.emmc.as_mut().unwrap().read(address - emmc::BASE)
+            }
+            // With no media, only the STATUS presence probe is mapped.
+            address if address == emmc::BASE + emmc::STATUS => 0,
             0x6002_0000..=0x6002_0fff => {
                 if self.core == Core::A {
                     self.core_a_side_effect = true;
@@ -823,6 +831,12 @@ impl Board {
                 return Err("Nano firmware requested a system reset".into());
             }
             0x6002_0000..=0x6002_0fff => self.sd.write_at(address, value, self.cycles),
+            emmc::BASE..=0x6003_0fff if self.emmc.is_some() => {
+                self.emmc
+                    .as_mut()
+                    .unwrap()
+                    .write(address - emmc::BASE, value);
+            }
             0x4018_0054 => {
                 self.registers.insert(address, value);
                 self.refresh_audio_clock();
@@ -836,6 +850,9 @@ impl Board {
                 self.registers.insert(address, new);
                 if address == SDMMC_RESET && value & 0x0002_0002 == 0x0002_0002 {
                     self.sd.reset_controller();
+                    if let Some(controller) = &mut self.emmc {
+                        controller.reset();
+                    }
                 }
                 if address == CRU_GATE0 {
                     self.cal_gated = new & CAL != 0;
