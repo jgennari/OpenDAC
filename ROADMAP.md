@@ -20,7 +20,7 @@
 
 - [x] Restore a [card-specific SD catalog](docs/development/0511-library.md) and verify directory changes in the background. Host fixtures cover 813 tracks and edited, added, deleted, renamed and moved files.
 - [x] Queue a manual [Rebuild Library](docs/development/0511-settings.md) from Settings. UI tests and host rebuild tests pass.
-- [ ] Time cached Artists and Albums on the Nano against the 250 ms target and exercise manual rebuild.
+- [x] Verify [cached views on the Nano](docs/development/0511-library.md#nano-digital-measurements). Artists and Albums opened in 71–109 ms from Select across four restarts. Manual rebuild restored 813 tracks.
 
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
 
