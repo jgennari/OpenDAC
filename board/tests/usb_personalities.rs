@@ -64,7 +64,7 @@ fn high_speed_file_fifos_require_utmi_dynamic_sizing_and_fit_in_308_words() {
         assert_eq!(rx, nonperiodic & 0xffff);
         assert_eq!(rx + nonperiodic_words, ep1 & 0xffff);
         assert_eq!(rx + nonperiodic_words + ep1_words, 308);
-        assert!(rx >= 13 + (512 / 4 + 1) + 2 * 2 + 1);
+        assert!(rx > 13 + (512 / 4 + 1) + 2 * 2);
         assert!(nonperiodic_words >= if dedicated { 16 } else { 16 + 128 });
         assert!(ep1_words >= if dedicated { 128 } else { 16 });
     }
