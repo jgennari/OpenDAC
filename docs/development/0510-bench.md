@@ -19,3 +19,18 @@ NANO_RX="$(./scripts/player.sh path)" cargo test --offline --locked --release -p
 ```
 
 The host test compares the previous scanner and the [mount catalog](0510-core.md) on identical 70-track FAT32 fixtures. Both views dropped from 316 reads to zero after indexing. Other fixtures cover the one-sector poll limit, scrolling across pages, same-name albums, cancelling during a walk, card replacement and a long-title overflow where the last file must sort first.
+
+## Nano HW 1.0.0 digital check
+
+On 2026-12-24 the local USB-powered Nano ran the verified v0.5.10 candidate from commit `686577e`. Full 11 MiB readbacks matched the previous v0.5.9 candidate before installation and the new primary afterward. The secondary matched the original 1.6.0 backup both times.
+
+The host sent Select via OpenDAC Live and timed the first changed 32-byte chunk in the list area (chunk 5). A subsequent framebuffer capture confirmed the expected rows. Single samples include USB polling latency and do not measure physical OLED refresh.
+
+| First open after waiting at Library | v0.5.9 | v0.5.10 |
+| --- | ---: | ---: |
+| Artists | 7,626 ms | 61 ms |
+| Albums | 7,637 ms | 62 ms |
+
+On v0.5.10 the host observed completion 4.96 seconds after entering Player with 813 tracks, 17 folders and zero skips. Reopening Artists took 51 ms. The test also crossed the 32-album page boundary, entered an album and returned to the selected row, browsed albums under an artist and opened the SD root via Files.
+
+After a Loader reset the catalog started empty. Selecting Artists while only 53 tracks were indexed took 6.54 seconds with continuous display polling. After Back the catalog again reported 813 tracks and Albums took 35 ms. No crash record was present. The unit returned to Home. This test covered digital browsing only. Physical playback under load, battery behavior, card replacement and analog output remain unqualified.
