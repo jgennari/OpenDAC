@@ -2811,6 +2811,7 @@ fn settings_rebuild_library_queues_once_and_acknowledges_click() {
         focus_timeout(&mut ui);
         ui.input(Rotate(-1));
         assert_eq!(ui.setting, REBUILD_LIBRARY);
+        assert!(!ui.nav_scroll_changed("", 50));
         assert!(!ui.take_rebuild_library());
         let mut prompt = Framebuffer::default();
         ui.render(&mut prompt);
