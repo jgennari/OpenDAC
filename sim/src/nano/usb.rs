@@ -19,6 +19,8 @@ const GRSTCTL: u32 = 0x010;
 const GINTSTS: u32 = 0x014;
 const GRXSTSR: u32 = 0x01c;
 const GRXSTSP: u32 = 0x020;
+const GNPTXFSIZ: u32 = 0x028;
+const DIEPTXF1: u32 = 0x104;
 const GNPTXSTS: u32 = 0x02c;
 const GSNPSID: u32 = 0x040;
 const GHWCFG2: u32 = 0x048;
@@ -163,7 +165,11 @@ impl Controller {
             GHWCFG3 => 308 << 16,
             GHWCFG4 => u32::from(self.dedicated_fifos) << 25,
             GSNPSID => 0x4f54_280a,
-            DTXFSTS1 => (self.reg(0x104) >> 16).saturating_sub(self.ep1_tx.len() as u32 / 4),
+            DTXFSTS1 => (self.reg(DIEPTXF1) >> 16).saturating_sub(self.ep1_tx.len() as u32 / 4),
+            GNPTXSTS if !self.dedicated_fifos && self.reg(GNPTXFSIZ) != 0 => {
+                let used = (self.tx_bytes.len() + self.ep1_tx.len()) as u32 / 4;
+                (1 << 16) | (self.reg(GNPTXFSIZ) >> 16).saturating_sub(used)
+            }
             DTXFSTS0 | GNPTXSTS => {
                 let words = 64u32.saturating_sub((self.tx_bytes.len() / 4) as u32);
                 words | if offset == GNPTXSTS { 1 << 16 } else { 0 }
@@ -810,22 +816,27 @@ impl super::Nano {
         self.board.usb().high_speed = true;
     }
 
-    fn file_cbw(&mut self, mps: u32, read: bool) {
+    fn file_cbw(&mut self, mps: u32, lun: u8, op: u8) {
         self.usb_wait(|b| b.usb().reg(FILE_OUT) & EPENA != 0, "File CBW")
             .unwrap();
         let usb = self.board.usb();
         assert_eq!(usb.reg(FILE_OUT + 16), (1 << 19) | mps);
         let mut cmd = vec![0; 31];
         cmd[..8].copy_from_slice(b"USBCtest");
+        cmd[13] = lun;
         cmd[14] = 10;
-        if read {
-            cmd[8..12].copy_from_slice(&1024u32.to_le_bytes());
-            cmd[12] = 128;
-            cmd[15] = 0x28;
-            cmd[23] = 2;
-        } else {
-            cmd[15] = 0x1b;
+        cmd[15] = op;
+        if op == 0x1b {
             cmd[19] = 2;
+        } else {
+            cmd[8..12].copy_from_slice(&1024u32.to_le_bytes());
+            if op == 0x28 {
+                cmd[12] = 128;
+            }
+            if lun == 1 {
+                cmd[17..21].copy_from_slice(&16384u32.to_be_bytes());
+            }
+            cmd[23] = 2;
         }
         usb.registers.insert(FILE_OUT, usb.reg(FILE_OUT) & !EPENA);
         usb.rx.push_back((1, RX_OUT_DATA, cmd));
@@ -846,7 +857,7 @@ impl super::Nano {
         data
     }
 
-    pub(super) fn replay_file_reads(&mut self) {
+    pub(super) fn replay_file_transfers(&mut self) {
         let mut reference = None;
         for mps in [512u32, 64] {
             assert_eq!(self.usb_read(DCFG) & 3, 0);
@@ -855,7 +866,7 @@ impl super::Nano {
             let config = self.descriptor(2, 0, 32, false, 0).unwrap();
             assert_eq!(&config[22..24], &(mps as u16).to_le_bytes());
             self.usb_control(0, 9, 1, 0, 0, None).unwrap();
-            self.file_cbw(mps, true);
+            self.file_cbw(mps, 0, 0x28);
             let pair = [self.file_in(mps, 512), self.file_in(mps, 512)].concat();
             assert_eq!(&pair[510..512], &[0x55, 0xaa]);
             assert_eq!(self.file_in(mps, 13), b"USBStest\0\0\0\0\0");
@@ -863,14 +874,38 @@ impl super::Nano {
                 assert_eq!(pair, first);
             }
             reference = Some(pair);
+            self.file_cbw(mps, 1, 0x2a);
+            let sectors = [
+                core::array::from_fn(|i| (i as u8) ^ (mps / 8) as u8),
+                [0x65; 512],
+            ];
+            for data in &sectors {
+                self.usb_wait(|b| b.usb().reg(FILE_OUT) & EPENA != 0, "File WRITE")
+                    .unwrap();
+                let usb = self.board.usb();
+                assert_eq!(usb.reg(FILE_OUT + 16), 512 | ((512 / mps) << 19));
+                usb.registers.insert(FILE_OUT, usb.reg(FILE_OUT) & !EPENA);
+                for packet in data.chunks(mps as usize) {
+                    usb.rx.push_back((1, RX_OUT_DATA, packet.to_vec()));
+                }
+                usb.rx.push_back((1, RX_OUT_DONE, vec![]));
+            }
+            assert_eq!(self.file_in(mps, 13), b"USBStest\0\0\0\0\0");
+            self.file_cbw(mps, 1, 0x28);
+            for data in sectors {
+                assert_eq!(self.file_in(mps, 512), data);
+            }
+            assert_eq!(self.file_in(mps, 13), b"USBStest\0\0\0\0\0");
             if mps == 512 {
-                self.file_cbw(mps, true);
+                self.file_cbw(mps, 0, 0x28);
                 self.file_in(mps, 512);
                 // Reset between the sectors, then enumerate at Full-Speed.
                 self.board.usb().high_speed = false;
             }
         }
-        self.file_cbw(64, false);
+        self.file_cbw(64, 1, 0x1b);
+        assert_eq!(self.file_in(64, 13), b"USBStest\0\0\0\0\0");
+        self.file_cbw(64, 0, 0x1b);
         assert_eq!(self.file_in(64, 13), b"USBStest\0\0\0\0\0");
         self.run(100_000).unwrap();
     }
