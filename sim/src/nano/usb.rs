@@ -160,6 +160,8 @@ impl Controller {
             DSTS if self.high_speed && self.reg(DCFG) & 3 == 0 => self.reg(DSTS),
             DSTS => self.reg(DSTS) | 3 << 1, // Full speed on a 48 MHz PHY.
             #[cfg(test)]
+            GHWCFG2 if self.utmi && !self.dedicated_fifos => 1 << 6,
+            #[cfg(test)]
             GHWCFG2 if self.utmi => (1 << 19) | (1 << 6),
             GHWCFG2 => 1 << 19, // Dynamic FIFO sizing.
             GHWCFG3 => 308 << 16,
@@ -812,7 +814,14 @@ fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 impl super::Nano {
     pub(super) fn file_utmi(&mut self) {
-        self.board.usb().utmi = true;
+        let usb = self.board.usb();
+        if !usb.dedicated_fifos {
+            // Model fixed shared FIFOs with no dynamic sizing capability.
+            usb.registers.insert(0x024, 164);
+            usb.registers.insert(GNPTXFSIZ, (128 << 16) | 164);
+            usb.registers.insert(DIEPTXF1, (16 << 16) | 292);
+        }
+        usb.utmi = true;
         self.board.usb().high_speed = true;
     }
 
@@ -866,6 +875,10 @@ impl super::Nano {
             let config = self.descriptor(2, 0, 32, false, 0).unwrap();
             assert_eq!(&config[22..24], &(mps as u16).to_le_bytes());
             self.usb_control(0, 9, 1, 0, 0, None).unwrap();
+            let report = self.usb_control(0xc0, 0x51, 0, 0, 32, None).unwrap();
+            assert_eq!(report.len(), 32);
+            assert_eq!(report[24] & 3, 0);
+            assert_eq!(report[28] & 6, if mps == 512 { 0 } else { 6 });
             self.file_cbw(mps, 0, 0x28);
             let pair = [self.file_in(mps, 512), self.file_in(mps, 512)].concat();
             assert_eq!(&pair[510..512], &[0x55, 0xaa]);

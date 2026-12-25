@@ -37,7 +37,7 @@ The linked replay above also stops sending packets with the streaming alternate 
 
 The original build enumerated on macOS as Nano SD Reader with a 127.9 GB FAT32 card. FSKit timed out after 20 seconds during volume activation, before Finder could show the disk. This observation does not establish filesystem damage.
 
-File selects the native 24 MHz SD clock after initialization and attempts [High-Speed negotiation](../development/0513-hs.md). Each 512-byte OUT transfer accepts eight Full-Speed packets or one High-Speed packet. Two 1 KiB banks share the existing USB overlay. The next OUT sector can enter the RX FIFO while storage programs the previous bank. IN transfers copy up to one sector into the TX FIFO before fetching the next bank. Fixed Full-Speed FIFOs retain single-packet IN submissions.
+File selects the native 24 MHz SD clock after initialization and attempts [High-Speed negotiation](../development/0513-hs.md). Each 512-byte OUT transfer accepts eight Full-Speed packets or one High-Speed packet. Two 1 KiB banks share the existing USB overlay. The next OUT sector can enter the RX FIFO while storage programs the previous bank. IN transfers copy up to one sector into the TX FIFO before fetching the next bank. Full-Speed TX FIFOs smaller than one sector retain single-packet IN submissions.
 
 [SD batches](../development/0513-sd.md) use two sectors with a single-sector tail. Internal storage keeps single-sector transactions. The host receives success only after media completion. Reset discards incomplete banks. A synchronous media transaction already started can finish before reset is serviced. A failed batch counts as unconfirmed in the residue and retires the disk. A partial write may have reached media.
 

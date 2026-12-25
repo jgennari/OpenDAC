@@ -77,6 +77,11 @@ fn file_fifo_layout_has_sector_space_and_no_overlap() {
     }
 }
 
+/// Shared IN space is checked before each EP0 or bulk submission.
+pub(super) fn file_hs_ready(hwcfg2: u32, rx: u32, tx: u32) -> bool {
+    matches!((hwcfg2 >> 6) & 3, 1 | 3) && rx >= 148 && tx >= 128
+}
+
 /// File mode uses two OUT endpoints. 148 RX words cover a 512-byte
 /// packet, SETUP/status entries, and global NAK. Both IN layouts reserve
 /// 16 words for EP0 and 128 for bulk. Shared cores also reserve 16 words

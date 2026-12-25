@@ -206,27 +206,37 @@ impl Usb {
         write(DCTL, SOFT_DISCONNECT);
         device.dedicated_fifos = read(GHWCFG4) & (1 << 25) != 0;
         let hwcfg2 = read(GHWCFG2);
-        if hwcfg2 & (1 << 19) != 0 {
-            let fifo_words = read(GHWCFG3) >> 16;
-            if fifo_words < 256 {
-                return device;
+        let dynamic = hwcfg2 & (1 << 19) != 0;
+        let words = read(GHWCFG3) >> 16;
+        if dynamic && words < 256 {
+            return device;
+        }
+        if file {
+            if dynamic {
+                let [rx, nonperiodic, ep1] =
+                    descriptors::file_hs_fifos(hwcfg2, words, device.dedicated_fifos)
+                        .unwrap_or_else(|| descriptors::file_fifos(device.dedicated_fifos));
+                write(GRXFSIZ, rx);
+                write(GNPTXFSIZ, nonperiodic);
+                write(DIEPTXF1, ep1);
             }
-            if file {
-                if let Some(layout) =
-                    descriptors::file_hs_fifos(hwcfg2, fifo_words, device.dedicated_fifos)
-                {
-                    device.hs_capable = device.program_file_fifos(layout);
-                }
-                device.sector_fifo = device.hs_capable
-                    || device.program_file_fifos(descriptors::file_fifos(device.dedicated_fifos));
-                if device.hs_capable {
-                    write(DCFG, HIGH_SPEED_UTMI | STALL_NONZERO_STATUS);
-                }
+            // Fixed cores also expose their FIFO depths. Use the actual layout
+            // after reset or programming, including any hardware rounding.
+            let rx = read(GRXFSIZ) & 0xffff;
+            let tx = read(if device.dedicated_fifos {
+                DIEPTXF1
             } else {
-                write(GRXFSIZ, 128);
-                write(GNPTXFSIZ, (64 << 16) | 128);
-                write(DIEPTXF1, (64 << 16) | 192);
+                GNPTXFSIZ
+            }) >> 16;
+            device.sector_fifo = tx >= 128;
+            device.hs_capable = descriptors::file_hs_ready(hwcfg2, rx, tx);
+            if device.hs_capable {
+                write(DCFG, HIGH_SPEED_UTMI | STALL_NONZERO_STATUS);
             }
+        } else if dynamic {
+            write(GRXFSIZ, 128);
+            write(GNPTXFSIZ, (64 << 16) | 128);
+            write(DIEPTXF1, (64 << 16) | 192);
         }
         write(GINTSTS, u32::MAX);
         if !device.reset_bus() {
@@ -241,15 +251,6 @@ impl Usb {
         write(DCTL, CLEAR_GLOBAL_IN_NAK | CLEAR_GLOBAL_OUT_NAK);
         device.running = true;
         device
-    }
-
-    fn program_file_fifos(&self, [rx, nonperiodic, ep1]: [u32; 3]) -> bool {
-        write(GRXFSIZ, rx);
-        write(GNPTXFSIZ, nonperiodic);
-        write(DIEPTXF1, ep1);
-        read(GRXFSIZ) == rx
-            && read(GNPTXFSIZ) == nonperiodic
-            && (!self.dedicated_fifos || read(DIEPTXF1) == ep1)
     }
 
     pub fn configured(&self) -> bool {

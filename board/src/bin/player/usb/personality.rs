@@ -135,6 +135,16 @@ impl Usb {
                 matches!(index, 1 | 0x81)
             };
         match (kind, req, value, index, len) {
+            // Read-only File link diagnostics, independent of disk state.
+            (0xc0, 0x51, 0, 0, 32) if !dac => {
+                let mut report = [0; 32];
+                for (dst, reg) in report.chunks_exact_mut(4).zip([
+                    GHWCFG2, GHWCFG3, GHWCFG4, GRXFSIZ, GNPTXFSIZ, DIEPTXF1, DCFG, DSTS,
+                ]) {
+                    dst.copy_from_slice(&read(reg).to_le_bytes());
+                }
+                self.data_in(&report, len);
+            }
             (0x80, 6, 0x100, 0, 1..) => {
                 self.data_in(if dac { &DAC_DEVICE } else { &FILE_DEVICE }, len);
             }
