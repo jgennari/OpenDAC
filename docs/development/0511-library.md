@@ -26,3 +26,22 @@ cargo test --offline --locked -p opendac --lib settings
 ```
 
 The 813-track host fixture requires first-page results before verification finishes, no audio metadata reads and no writes on a subsequent unchanged mount. Other tests cover manual rebuilding, new files, timestamp changes, renames, moves, deleted representatives, stale playback, corrupt snapshots, card and volume mismatches, mirrored FATs and failed writes. The virtual Nano advertises write protection on its synthetic read-only SD card. Hardware timing requires a separate run using the [bench procedure](../deploy.md).
+
+## Nano digital measurements
+
+On 2026-12-25, a USB-powered HW 1.0.0 Nano with 813 tracks across 17 directories ran the v0.5.11 candidate from `3991e87`. All 18 distribution checks passed, including private checks. All 23 manifest hashes matched. Full readbacks of the primary and secondary matched the new candidate and the original secondary respectively.
+
+The first implementation waited for Player entry to mount the card. From Home, Artists took 427 ms and Albums took 353 ms. Moving read-only preload to Home let the device prepare the library before the first navigation command.
+
+Each row below used a separate Loader restart with USB still connected. The last health reading before each run showed 2.17 to 2.34 seconds of uptime. The host verified a complete 813-track index on Home, then sent Select, Rotate and Select back to back over USB Control. The timer stopped when the mirrored display returned the expected first-row pixels in chunk 5. A separate framebuffer capture confirmed all three rows.
+
+| Cached view | From Home | From final Select |
+| --- | ---: | ---: |
+| Artists | 112 ms | 89 ms |
+| Albums | 135 ms | 109 ms |
+| Artists after manual rebuild | 143 ms | 71 ms |
+| Albums after manual rebuild | 127 ms | 71 ms |
+
+An additional run with explicit pauses between commands and variable USB latency took 317 ms from Home and 62 ms from final Select. The 250 ms target covers opening the cached view. These are host-observed samples, not guarantees for power-on, the initial scan, navigation before preload finishes or the physical display refresh.
+
+One click on Rebuild Library showed Request Accepted. The index dropped from 813 tracks to 77 at the first sample, then completed with 813 tracks, 17 folders and zero skips. Rebooting preserved the result. Opening an album and briefly playing a 44.1 kHz track credited 163,680 frames. Stop reported phase 4 with no first fault, underflows, cleanup or renderer errors. No crash record was present. The device returned to Home. File mutations and interrupted writes were tested on synthetic cards only. No analog output was measured.
