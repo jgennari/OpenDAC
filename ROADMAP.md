@@ -23,6 +23,8 @@
 
 ### Player qualification
 
+- [x] Verify [OLED navigation while playing and paused](docs/development/oled-navigation.md) in Virtual Nano. Both FLAC wheel steps took at most 129 ms with zero reported underruns.
+
 - [ ] Measure decoder and SD latency, minimum audio reserve, both stacks and Stop latency.
 - [ ] Verify Core B retirement, shared memory ownership, clock changes and fault recovery under load. [Memory budget](docs/history/player-budget.md)
 - [ ] Verify probe points, ground and voltage domain before connecting probes. Independently capture LRCK, BCLK and stereo data during repeated 88.2/96 kHz plays. Require correct frame order, positive timing margin and zero underruns. [Acceptance criteria](docs/firmware/audio-engine.md#ownership-and-acceptance)
