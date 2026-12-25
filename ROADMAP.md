@@ -16,6 +16,12 @@
 - [x] Verify [first-open latency](docs/development/0510-bench.md) on the linked Virtual Nano. Both views needed zero additional sector reads after indexing 256 tracks. Host tests cover card replacement and overflow.
 - [x] Measure [USB-powered Nano browsing](docs/development/0510-bench.md#nano-hw-100-digital-check) on 813 tracks. After indexing, Artists opened in 61 ms and Albums in 62 ms. Artists took 6.54 s during a fresh scan.
 
+## v0.5.11 — Persistent library and incremental verification
+
+- [x] Restore a [card-specific SD catalog](docs/development/0511-library.md) and verify directory changes in the background. Host fixtures cover 813 tracks and edited, added, deleted, renamed and moved files.
+- [x] Queue a manual [Rebuild Library](docs/development/0511-settings.md) from Settings. UI tests and host rebuild tests pass.
+- [ ] Time cached Artists and Albums on the Nano against the 250 ms target and exercise manual rebuild.
+
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
 
 ### Next hardware check
