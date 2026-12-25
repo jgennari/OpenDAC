@@ -1,4 +1,4 @@
-//! Native SD memory, one 512-byte read at a time. See docs/sd.md.
+//! Native SD memory with single- and two-sector transfers.
 
 mod controller;
 
@@ -13,7 +13,7 @@ const HIGH_CAPACITY: u32 = 1 << 30;
 const POWER_UP: u32 = 1 << 31;
 const APP_CMD: u32 = 1 << 5;
 
-/// Closed set of requests. Addresses in Read are sector numbers.
+/// Closed set of requests. Data commands use sector addresses.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Command {
     Idle,
@@ -27,6 +27,9 @@ pub enum Command {
     Status(u16),
     Read(u32),
     Write(u32),
+    ReadMultiple(u32),
+    WriteMultiple(u32),
+    StopTransmission,
 }
 
 impl Command {
@@ -51,6 +54,10 @@ impl Command {
                 Self::Status(_) => CRC | 13,
                 Self::Read(_) => CRC | (1 << 9) | 17,
                 Self::Write(_) => CRC | (1 << 9) | (1 << 10) | 24,
+                Self::ReadMultiple(_) => CRC | (1 << 9) | 18,
+                Self::WriteMultiple(_) => CRC | (1 << 9) | (1 << 10) | 25,
+                // STOP_ABORT_CMD, with WAIT_PRVDATA_COMPLETE cleared.
+                Self::StopTransmission => (1 << 14) | (1 << 8) | (1 << 6) | 12,
             }
     }
 
@@ -59,15 +66,19 @@ impl Command {
             Self::InterfaceCondition => IF_COND,
             Self::OperatingCondition => HIGH_CAPACITY | VOLTAGE,
             Self::SendCsd(rca) | Self::Select(rca) | Self::Status(rca) => (rca as u32) << 16,
-            Self::Read(lba) | Self::Write(lba) => lba,
+            Self::Read(lba)
+            | Self::Write(lba)
+            | Self::ReadMultiple(lba)
+            | Self::WriteMultiple(lba) => lba,
             _ => 0,
         }
     }
 
-    /// BLKSIZ and BYTCNT for requests with a data phase.
+    /// BYTCNT for requests with a data phase. BLKSIZ is always 512.
     pub const fn read_bytes(self) -> Option<u16> {
         match self {
             Self::Read(_) | Self::Write(_) => Some(512),
+            Self::ReadMultiple(_) | Self::WriteMultiple(_) => Some(1024),
             _ => None,
         }
     }
@@ -474,6 +485,81 @@ impl<H: Host> BlockDevice for OwnedCard<H> {
         if let Err(error) = self.receive(lba, out) {
             self.invalidate();
             return Err(error);
+        }
+        Ok(())
+    }
+}
+
+impl<R: Registers> OwnedCard<Controller<R>> {
+    /// Read one or two contiguous sectors. The destination is published only
+    /// after data and card completion have both been checked.
+    pub fn read_sectors(&mut self, lba: u64, data: &mut [[u8; 512]]) -> Result<(), Error> {
+        if let [sector] = data {
+            return self.read_sector(lba, sector);
+        }
+        let lba = self.pair_address(lba, data.len())?;
+        let mut staged = [[0; 512]; 2];
+        let result: Result<(), Error> = (|| {
+            let out = staged.as_flattened_mut();
+            self.r1(Command::ReadMultiple(lba))?;
+            let mut filled = 0;
+            loop {
+                let n = self.wait(Phase::Data, |host| {
+                    host.poll_read_bytes(&mut out[filled..], 16)
+                })?;
+                if n == 0 {
+                    break;
+                }
+                filled += n;
+            }
+            self.stop_multiple()?;
+            data.copy_from_slice(&staged);
+            Ok(())
+        })();
+        result.inspect_err(|_| self.invalidate())
+    }
+
+    /// Write one or two contiguous sectors. A failed transaction can have
+    /// modified media and requires a fresh card session.
+    pub fn write_sectors(&mut self, lba: u64, data: &[[u8; 512]]) -> Result<(), Error> {
+        if let [sector] = data {
+            return self.write_sector(lba, sector);
+        }
+        let lba = self.pair_address(lba, data.len())?;
+        if self.write_protected {
+            return Err(Error::WriteProtected);
+        }
+        let result = (|| {
+            self.r1(Command::WriteMultiple(lba))?;
+            self.wait(Phase::Data, |host| {
+                host.poll_write_bytes(data.as_flattened())
+            })?;
+            self.stop_multiple()
+        })();
+        result.inspect_err(|_| self.invalidate())
+    }
+
+    fn pair_address(&self, lba: u64, len: usize) -> Result<u32, Error> {
+        if self.sectors == 0 {
+            return Err(Error::Invalidated);
+        }
+        if len != 2 {
+            return Err(Error::BadLength);
+        }
+        if lba.checked_add(1).is_none_or(|last| last >= self.sectors) {
+            return Err(Error::OutOfRange);
+        }
+        u32::try_from(lba).map_err(|_| Error::OutOfRange)
+    }
+
+    fn stop_multiple(&mut self) -> Result<(), Error> {
+        self.host.start(Command::StopTransmission)?;
+        let response = self.wait(Phase::Response, Controller::poll_response)?;
+        Self::checked_r1(response, Command::StopTransmission)?;
+        // CMD13 goes through the normal idle wait, including the R1b DAT0 busy.
+        let status = self.r1(Command::Status(self.rca))?;
+        if (status >> 9) & 0xf != 4 || status & (1 << 8) == 0 {
+            return Err(Error::CardStatus(status));
         }
         Ok(())
     }

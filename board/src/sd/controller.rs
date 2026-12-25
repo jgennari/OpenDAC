@@ -58,6 +58,9 @@ const DATA_FSM_BUSY: u32 = 1 << 10;
 const CLOCK_UPDATE_US: u32 = 5_000;
 const COMMAND_US: u32 = 20_000;
 const DATA_US: u32 = 100_000;
+// Allow for card programming between blocks and after the stop response.
+const PAIR_WRITE_US: u32 = 500_000;
+const STOP_BUSY_US: u32 = 500_000;
 #[cfg(feature = "player")]
 const NATIVE_DATA_SLICE_US: u32 = 90;
 #[cfg(feature = "player")]
@@ -100,14 +103,16 @@ pub trait Registers {
 enum Request {
     Idle,
     Response(Command),
-    Read(u16),
-    Write(u16),
+    Read { words: u16, total: u16 },
+    Write { words: u16, total: u16 },
+    StopPending,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum IdleWait {
     None,
     Busy,
+    StopBusy,
     Retry,
 }
 
@@ -457,11 +462,16 @@ impl<R: Registers> Host for Controller<R> {
             self.idle_wait = IdleWait::None;
             return Ok(Poll::Ready(()));
         }
-        if self.idle_wait != IdleWait::Busy {
-            self.phase_at = now;
-            self.idle_wait = IdleWait::Busy;
-        }
-        if now.wrapping_sub(self.phase_at) >= IDLE_US {
+        let timeout = match self.idle_wait {
+            IdleWait::StopBusy => STOP_BUSY_US,
+            IdleWait::Busy => IDLE_US,
+            _ => {
+                self.phase_at = now;
+                self.idle_wait = IdleWait::Busy;
+                IDLE_US
+            }
+        };
+        if now.wrapping_sub(self.phase_at) >= timeout {
             return Err(Error::Timeout(Phase::Idle));
         }
         Ok(Poll::Pending)
@@ -470,10 +480,14 @@ impl<R: Registers> Host for Controller<R> {
     fn start(&mut self, command: Command) -> Result<(), Error> {
         self.check_ready()?;
         self.check_present()?;
-        if self.request != Request::Idle {
+        let stopping = command == Command::StopTransmission;
+        if stopping {
+            if self.request != Request::StopPending || self.regs.read32(CMD) & START != 0 {
+                return Err(Error::Invalidated);
+            }
+        } else if self.request != Request::Idle {
             return Err(Error::Invalidated);
-        }
-        if !self.idle_status()? {
+        } else if !self.idle_status()? {
             if command != Command::Idle {
                 return Err(Error::Invalidated);
             }
@@ -489,7 +503,7 @@ impl<R: Registers> Host for Controller<R> {
             COMMAND_DONE | TRANSFER_OVER | RX_REQUEST | TX_REQUEST,
         );
         if let Some(bytes) = command.read_bytes() {
-            self.regs.write32(BLKSIZ, u32::from(bytes));
+            self.regs.write32(BLKSIZ, 512);
             self.regs.write32(BYTCNT, u32::from(bytes));
         }
         self.phase_at = self.regs.now_us();
@@ -534,9 +548,19 @@ impl<R: Registers> Host for Controller<R> {
                 self.power_up_at = None;
             }
         }
+        if command == Command::StopTransmission {
+            self.phase_at = self.regs.now_us();
+            self.idle_wait = IdleWait::StopBusy;
+        }
         self.request = match command {
-            Command::Read(_) => Request::Read(0),
-            Command::Write(_) => Request::Write(0),
+            Command::Read(_) | Command::ReadMultiple(_) => Request::Read {
+                words: 0,
+                total: command.read_bytes().unwrap() / 4,
+            },
+            Command::Write(_) | Command::WriteMultiple(_) => Request::Write {
+                words: 0,
+                total: command.read_bytes().unwrap() / 4,
+            },
             _ => Request::Idle,
         };
         Ok(Poll::Ready(response))
@@ -555,37 +579,7 @@ impl<R: Registers> Host for Controller<R> {
     }
 
     fn poll_write(&mut self, data: &[u8; 512]) -> Result<Poll<()>, Error> {
-        let Request::Write(mut words) = self.request else {
-            return Err(Error::Invalidated);
-        };
-        let raw = self.raw()?;
-        if self.regs.now_us().wrapping_sub(self.phase_at) >= DATA_US {
-            return Err(Error::Timeout(Phase::Data));
-        }
-        if words < 128 {
-            if raw & TRANSFER_OVER != 0 {
-                return Err(Error::BadLength);
-            }
-            // One word per observed vacancy avoids assuming a FIFO depth.
-            let status = self.regs.read32(STATUS);
-            if status & FIFO_FULL == 0 {
-                let offset = usize::from(words) * 4;
-                let word = u32::from_le_bytes(data[offset..offset + 4].try_into().unwrap());
-                self.regs.write32(FIFO, word);
-                words += 1;
-                self.request = Request::Write(words);
-            }
-            self.raw()?;
-            return Ok(Poll::Pending);
-        }
-        if raw & TRANSFER_OVER == 0 || self.regs.read32(STATUS) & (DATA_BUSY | DATA_FSM_BUSY) != 0 {
-            return Ok(Poll::Pending);
-        }
-        self.raw()?;
-        self.regs.write32(RINTSTS, TRANSFER_OVER | TX_REQUEST);
-        self.raw()?;
-        self.request = Request::Idle;
-        Ok(Poll::Ready(()))
+        self.poll_write_bytes(data)
     }
 
     #[cfg(feature = "player")]
@@ -612,7 +606,7 @@ impl<R: Registers> Host for Controller<R> {
             // across refills, then validate DTO on the next call after the tail.
             if !fast
                 || words == room
-                || self.request == Request::Read(128)
+                || matches!(self.request, Request::Read { words, total } if words == total)
                 || self.regs.now_us().wrapping_sub(start) >= NATIVE_DATA_SLICE_US
             {
                 break;
@@ -641,13 +635,79 @@ impl<R: Registers> Host for Controller<R> {
 }
 
 impl<R: Registers> Controller<R> {
+    fn finish_data(&mut self, total: u16) {
+        // Multi-block commands leave the card in its data state until CMD12.
+        self.request = if total == 128 {
+            Request::Idle
+        } else {
+            Request::StopPending
+        };
+    }
+
+    pub(super) fn poll_write_bytes(&mut self, data: &[u8]) -> Result<Poll<()>, Error> {
+        let Request::Write { mut words, total } = self.request else {
+            return Err(Error::Invalidated);
+        };
+        if data.len() != usize::from(total) * 4 {
+            return Err(Error::BadLength);
+        }
+        let raw = self.raw()?;
+        let timeout = if total == 128 { DATA_US } else { PAIR_WRITE_US };
+        if self.regs.now_us().wrapping_sub(self.phase_at) >= timeout {
+            return Err(Error::Timeout(Phase::Data));
+        }
+        if words < total {
+            if raw & TRANSFER_OVER != 0 {
+                return Err(Error::BadLength);
+            }
+            // One word per observed vacancy avoids assuming a FIFO depth.
+            let status = self.regs.read32(STATUS);
+            if status & FIFO_FULL == 0 {
+                let offset = usize::from(words) * 4;
+                let word = u32::from_le_bytes(data[offset..offset + 4].try_into().unwrap());
+                self.regs.write32(FIFO, word);
+                words += 1;
+                self.request = Request::Write { words, total };
+            }
+            self.raw()?;
+            return Ok(Poll::Pending);
+        }
+        if raw & TRANSFER_OVER == 0 {
+            return Ok(Poll::Pending);
+        }
+        let status = self.regs.read32(STATUS);
+        if total == 128 && status & (DATA_BUSY | DATA_FSM_BUSY) != 0 {
+            return Ok(Poll::Pending);
+        }
+        if status & FIFO_EMPTY == 0 {
+            return Err(Error::BadLength);
+        }
+        self.raw()?;
+        self.regs.write32(RINTSTS, TRANSFER_OVER | TX_REQUEST);
+        self.raw()?;
+        self.finish_data(total);
+        Ok(Poll::Ready(()))
+    }
+
+    pub(super) fn poll_read_bytes(
+        &mut self,
+        out: &mut [u8],
+        burst: usize,
+    ) -> Result<Poll<usize>, Error> {
+        let mut dst = out.chunks_exact_mut(4);
+        self.poll_data_words(burst, dst.len(), |word| {
+            dst.next().unwrap().copy_from_slice(&word.to_le_bytes());
+        })
+        .map(|poll| poll.map(|words| words * 4))
+    }
+
     fn poll_data_words(
         &mut self,
         burst: usize,
         room: usize,
         mut consume: impl FnMut(u32),
     ) -> Result<Poll<usize>, Error> {
-        let Request::Read(words) = self.request else {
+        let Request::Read { words, total } = self.request else {
             return Err(Error::Invalidated);
         };
         let status = self.regs.read32(STATUS);
@@ -659,30 +719,33 @@ impl<R: Registers> Controller<R> {
             // STATUS reports the number of occupied entries in bits 29:17.
             // Retain the single-word read if a sample shows only !EMPTY.
             let count = (((status >> 17) & 0x1fff) as usize).clamp(1, burst);
-            if count > room || count > usize::from(128 - words) {
+            if count > room || count > usize::from(total - words) {
                 return Err(Error::BadLength);
             }
             for _ in 0..count {
                 consume(self.regs.read32(FIFO));
             }
             self.raw()?;
-            self.request = Request::Read(words + count as u16);
+            self.request = Request::Read {
+                words: words + count as u16,
+                total,
+            };
             return Ok(Poll::Ready(count));
         }
         if raw & TRANSFER_OVER != 0 {
             // DTO can cross the register interface after the first STATUS
             // sample. Re-sample the FIFO before judging length or completion.
             let final_status = self.regs.read32(STATUS);
-            if final_status & FIFO_EMPTY == 0 || final_status & DATA_FSM_BUSY != 0 {
+            if final_status & FIFO_EMPTY == 0 || total == 128 && final_status & DATA_FSM_BUSY != 0 {
                 return Ok(Poll::Pending);
             }
             self.raw()?;
-            if words != 128 {
+            if words != total {
                 return Err(Error::BadLength);
             }
             self.regs.write32(RINTSTS, TRANSFER_OVER | RX_REQUEST);
             self.raw()?;
-            self.request = Request::Idle;
+            self.finish_data(total);
             return Ok(Poll::Ready(0));
         }
         Ok(Poll::Pending)

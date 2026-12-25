@@ -42,6 +42,12 @@ struct Fake {
     protected: bool,
     bad_write_status: bool,
     early_write_done: bool,
+    write_words: usize,
+    multi_active: bool,
+    stop_busy_reads: u32,
+    stop_busy_stall: bool,
+    stop_status: u32,
+    remove_on_stop: bool,
 }
 
 impl Registers for Fake {
@@ -66,7 +72,13 @@ impl Registers for Fake {
             }
             CMD => self.accepted,
             RINTSTS => self.raw,
-            STATUS if self.words == self.length => FIFO_EMPTY,
+            STATUS if self.stop_busy_reads != 0 => {
+                self.stop_busy_reads = self.stop_busy_reads.saturating_sub(1);
+                FIFO_EMPTY | DATA_BUSY
+            }
+            STATUS if self.words == self.length => {
+                FIFO_EMPTY | if self.multi_active { DATA_FSM_BUSY } else { 0 }
+            }
             STATUS
                 if self.words != 0
                     && self.words.is_multiple_of(16)
@@ -109,10 +121,11 @@ impl Registers for Fake {
                 if self.remove_on_write == Some(self.written.len()) {
                     self.detect_edge = true;
                 }
-                if self.written.len() == 128 && !self.write_stall {
+                if self.written.len() == self.write_words && !self.write_stall {
                     self.raw |= TRANSFER_OVER | self.write_fault;
                 }
             }
+            BYTCNT => self.write_words = value as usize / 4,
             CMD if self.stuck => self.accepted = value,
             CMD if value != UPDATE_CLOCK => {
                 self.raw |= COMMAND_DONE;
@@ -141,24 +154,39 @@ impl Registers for Fake {
                         0x5b59_0001,
                         0x400e_0000,
                     ],
-                    7 | 13 => [
-                        if self.bad_write_status && value & 63 == 13 && !self.written.is_empty() {
+                    7 | 13 => {
+                        assert!(!self.multi_active);
+                        assert_eq!(self.stop_busy_reads, 0);
+                        let status = if self.bad_write_status
+                            && value & 63 == 13
+                            && !self.written.is_empty()
+                        {
                             0x700
                         } else {
                             0x900
-                        },
-                        0,
-                        0,
-                        0,
-                    ],
-                    17 => {
+                        };
+                        [status, 0, 0, 0]
+                    }
+                    12 => {
+                        assert!(self.multi_active);
+                        assert_eq!(value, 0xa000_414c);
+                        self.multi_active = false;
+                        self.stop_busy_reads = if self.stop_busy_stall { u32::MAX } else { 3 };
+                        if self.remove_on_stop {
+                            self.detect_edge = true;
+                        }
+                        [self.stop_status, 0, 0, 0]
+                    }
+                    17 | 18 => {
+                        self.multi_active = value & 63 == 18;
                         self.words = 0;
                         if self.refill_delay_us == 0 {
                             self.raw |= TRANSFER_OVER;
                         }
                         [0x900, 0, 0, 0]
                     }
-                    24 => {
+                    24 | 25 => {
+                        self.multi_active = value & 63 == 25;
                         self.written.clear();
                         if self.early_write_done {
                             self.raw |= TRANSFER_OVER;
@@ -694,4 +722,123 @@ fn failed_checked_prepare_preserves_retirement_evidence() {
             assert_eq!(host.power_off_checked(), Ok(()));
         }
     }
+}
+
+fn commands(card: &OwnedCard<Controller<Fake>>) -> Vec<u32> {
+    card.host
+        .regs
+        .writes
+        .iter()
+        .filter_map(|&(reg, value)| (reg == CMD && value != UPDATE_CLOCK).then_some(value & 63))
+        .collect()
+}
+
+#[test]
+fn reads_and_writes_pairs_with_one_data_command_and_explicit_stop() {
+    let mut card = ready(256, 0);
+    let mut pair = [[0; 512]; 2];
+    card.read_sectors(123, &mut pair).unwrap();
+    assert!(commands(&card).ends_with(&[18, 12, 13]));
+    for (index, bytes) in pair.as_flattened().chunks_exact(4).enumerate() {
+        assert_eq!(bytes, (index as u32).to_le_bytes());
+    }
+
+    card.write_sectors(456, &pair).unwrap();
+    assert!(commands(&card).ends_with(&[25, 12, 13]));
+    assert_eq!(card.host.regs.written, (0..256).collect::<Vec<_>>());
+    for (lba, command) in [(123, 0xa000_2352), (456, 0xa000_2759)] {
+        assert!(card.host.regs.writes.windows(4).any(
+            |writes| writes == [(BLKSIZ, 512), (BYTCNT, 1024), (CMDARG, lba), (CMD, command),]
+        ));
+    }
+
+    card.write_sectors(7, &pair[..1]).unwrap();
+    assert!(commands(&card).ends_with(&[24, 13]));
+}
+
+#[test]
+fn pairs_check_input_before_issuing_commands() {
+    let mut card = ready(256, 0);
+    let mut data = [[0; 512]; 3];
+    let initial = commands(&card);
+    assert_eq!(card.read_sectors(0, &mut data[..0]), Err(Error::BadLength));
+    assert_eq!(card.write_sectors(0, &data), Err(Error::BadLength));
+    assert_eq!(
+        card.read_sectors(u64::MAX, &mut data[..2]),
+        Err(Error::OutOfRange)
+    );
+    assert_eq!(
+        card.write_sectors(card.sectors() - 1, &data[..2]),
+        Err(Error::OutOfRange)
+    );
+    card.write_protected = true;
+    assert_eq!(
+        card.write_sectors(0, &data[..2]),
+        Err(Error::WriteProtected)
+    );
+    assert_eq!(commands(&card), initial);
+}
+
+#[test]
+fn pair_read_failures_leave_both_sectors_unpublished() {
+    for (length, fault, remove_at, expected) in [
+        (255, 0, None, Error::BadLength),
+        (256, 1 << 7, None, Error::Controller(1 << 7)),
+        (256, 0, Some(129), Error::Removed),
+    ] {
+        let mut card = ready(length, fault);
+        card.host.regs.remove_at = remove_at;
+        let mut pair = [[0xa5; 512]; 2];
+        assert_eq!(card.read_sectors(0, &mut pair), Err(expected));
+        assert_eq!(pair, [[0xa5; 512]; 2]);
+        assert_eq!(card.read_sectors(0, &mut pair), Err(Error::Invalidated));
+        assert!(commands(&card).ends_with(&[18]));
+        assert!(!card.host.powered);
+    }
+}
+
+#[test]
+fn pairs_require_successful_stop_and_post_stop_readiness() {
+    let mut pair = [[0xa5; 512]; 2];
+    let mut card = ready(256, 0);
+    card.host.regs.stop_status = 1 << 22;
+    assert_eq!(
+        card.read_sectors(0, &mut pair),
+        Err(Error::CardStatus(1 << 22))
+    );
+    assert_eq!(pair, [[0xa5; 512]; 2]);
+    assert!(commands(&card).ends_with(&[18, 12]));
+
+    let mut card = ready(256, 0);
+    card.host.regs.remove_on_stop = true;
+    assert_eq!(card.write_sectors(0, &pair), Err(Error::Removed));
+    assert!(commands(&card).ends_with(&[25, 12]));
+
+    let mut card = ready(256, 0);
+    card.host.regs.stop_busy_stall = true;
+    assert_eq!(
+        card.write_sectors(0, &pair),
+        Err(Error::Timeout(Phase::Idle))
+    );
+    assert!(commands(&card).ends_with(&[25, 12]));
+    assert!(!card.host.powered);
+
+    let mut card = ready(256, 0);
+    card.host.regs.bad_write_status = true;
+    assert_eq!(card.write_sectors(0, &pair), Err(Error::CardStatus(0x700)));
+    assert!(commands(&card).ends_with(&[25, 12, 13]));
+}
+
+#[test]
+fn pair_write_rejects_short_completion_and_reports_data_faults() {
+    let pair = [[0; 512]; 2];
+    let mut card = ready(256, 0);
+    card.host.regs.early_write_done = true;
+    assert_eq!(card.write_sectors(0, &pair), Err(Error::BadLength));
+    assert!(commands(&card).ends_with(&[25]));
+
+    let mut card = ready(256, 0);
+    card.host.regs.write_fault = 1 << 7;
+    assert_eq!(card.write_sectors(0, &pair), Err(Error::Controller(1 << 7)));
+    assert!(commands(&card).ends_with(&[25]));
 }
