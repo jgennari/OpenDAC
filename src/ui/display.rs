@@ -550,6 +550,14 @@ fn home_labels(ui: &Ui) -> (&'static [u8], &'static [u8], Icon) {
 }
 
 fn settings_labels(ui: &Ui) -> (&'static [u8], &'static [u8], Icon) {
+    if ui.setting == super::REBUILD_LIBRARY {
+        let subtitle: &[u8] = if ui.rebuild_accepted {
+            b"REQUEST ACCEPTED"
+        } else {
+            b"CLICK TO REBUILD"
+        };
+        return (b"REBUILD LIBRARY", subtitle, Icon::Note);
+    }
     let (title, values) = SETTINGS[ui.setting];
     let icon = match ui.setting {
         0 | 1 => Icon::Sliders,

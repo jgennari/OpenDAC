@@ -133,6 +133,8 @@ const SETTINGS: &[(&[u8], &[&[u8]])] = &[
     (b"VOL LIMIT", &[b"25%", b"50%", b"75%", b"100%"]),
 ];
 
+const REBUILD_LIBRARY: usize = SETTINGS.len();
+
 /// USB function requested by the menu.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum UsbMode {
@@ -204,6 +206,8 @@ pub struct Ui {
     tools_index: usize,
     setting: usize,
     setting_edit: usize,
+    rebuild_pending: bool,
+    rebuild_accepted: bool,
     auto_advance_off: bool,
     volume_limit_index: usize,
     volume: u8,
@@ -268,6 +272,8 @@ impl Default for Ui {
             tools_index: 0,
             setting: 0,
             setting_edit: 0,
+            rebuild_pending: false,
+            rebuild_accepted: false,
             auto_advance_off: false,
             volume_limit_index: 3,
             volume: 100,
@@ -475,7 +481,7 @@ impl Ui {
 
     fn settings_len(&self) -> usize {
         if self.music.standalone.is_some() {
-            SETTINGS.len()
+            REBUILD_LIBRARY + 1
         } else {
             2
         }
@@ -533,16 +539,29 @@ impl Ui {
         25 * (self.volume_limit_index as u8 + 1)
     }
 
+    /// Consume one library rebuild request. Repeated clicks coalesce until taken.
+    pub fn take_rebuild_library(&mut self) -> bool {
+        core::mem::take(&mut self.rebuild_pending)
+    }
+
     fn settings_input(&mut self, event: Event) {
         match (self.page, event) {
             (Page::Settings, Event::Rotate(steps)) => {
                 self.setting = wrap_index(self.setting, steps, self.settings_len());
+                self.rebuild_accepted &= self.setting == REBUILD_LIBRARY;
+            }
+            (Page::Settings, Event::Select) if self.setting == REBUILD_LIBRARY => {
+                self.rebuild_pending = true;
+                self.rebuild_accepted = true;
             }
             (Page::Settings, Event::Select) => {
                 self.setting_edit = self.setting_value();
                 self.page = Page::EditSetting;
             }
-            (Page::Settings, Event::Back) => self.page = Page::Home,
+            (Page::Settings, Event::Back) => {
+                self.rebuild_accepted = false;
+                self.page = Page::Home;
+            }
             (Page::EditSetting, Event::Rotate(steps)) => {
                 self.setting_edit =
                     offset_index(self.setting_edit, steps, SETTINGS[self.setting].1.len());

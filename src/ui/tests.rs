@@ -1106,7 +1106,7 @@ fn playback_continues_while_browsing_home_library_and_settings() {
     assert_eq!(ui.page, Page::Home);
 
     focus_timeout(&mut ui);
-    ui.input(Rotate(-1));
+    ui.input(Rotate(3)); // Volume limit
     ui.input(Select);
     ui.input(Rotate(-3));
     ui.tick(6_000);
@@ -2153,10 +2153,10 @@ fn settings_preview_values_commit_on_click_and_cancel_on_back() {
     assert_eq!(ui.setting, 1);
     ui.nano_input(Previous);
     ui.enable_music();
-    assert_eq!(ui.settings_len(), 4);
+    assert_eq!(ui.settings_len(), 5);
     for (row, initial, steps) in [(0, 0usize, 1), (1, 3, -1), (2, 0, 1), (3, 3, -1)] {
         assert_eq!(ui.setting, row);
-        assert_dots(&ui, 4, row);
+        assert_dots(&ui, 5, row);
         ui.nano_input(WheelClick);
         assert_eq!(ui.page, Page::EditSetting);
         let mut frame = Framebuffer::default();
@@ -2271,7 +2271,7 @@ fn player_volume_limit_clamps_turns_and_discards_gain_above_the_cap() {
         Back,
         Rotate(-1),
         Select,
-        Rotate(-1),
+        Rotate(3), // Volume limit
         Select,
         Rotate(i32::MIN),
         Select,
@@ -2802,4 +2802,37 @@ fn timer_choice_lists_distinguish_saved_value_from_cursor() {
     ui.input(Select);
     ui.render(&mut f);
     assert!(f.pixel(100, 25) && !f.pixel(5, 28));
+}
+
+#[test]
+fn settings_rebuild_library_queues_once_and_acknowledges_click() {
+    for mut ui in [Ui::nano(), Ui::default()] {
+        ui.enable_music();
+        focus_timeout(&mut ui);
+        ui.input(Rotate(-1));
+        assert_eq!(ui.setting, REBUILD_LIBRARY);
+        assert!(!ui.take_rebuild_library());
+        let mut prompt = Framebuffer::default();
+        ui.render(&mut prompt);
+
+        ui.nano_input(WheelClick);
+        ui.input(Select);
+        assert_eq!(ui.page, Page::Settings);
+        assert!(ui.take_rebuild_library());
+        assert!(!ui.take_rebuild_library());
+        let mut accepted = Framebuffer::default();
+        ui.render(&mut accepted);
+        assert_ne!(accepted, prompt);
+        let mut serviced = Framebuffer::default();
+        ui.render_during_playback(&mut serviced, &mut || {});
+        assert_eq!(serviced, accepted);
+
+        ui.input(Rotate(1));
+        ui.input(Rotate(-1));
+        ui.render(&mut serviced);
+        assert_eq!(serviced, prompt);
+        ui.input(Select);
+        ui.input(Back);
+        assert!(ui.take_rebuild_library());
+    }
 }
