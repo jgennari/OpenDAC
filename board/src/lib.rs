@@ -27,6 +27,7 @@ pub mod native_session;
 pub mod oled;
 pub mod panel_bus;
 pub mod power;
+pub mod preferences;
 pub mod rails;
 pub mod registers;
 pub mod sd;
