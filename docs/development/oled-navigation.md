@@ -2,6 +2,8 @@
 
 For hidden-bank menu transitions the player takes two OLED steps per foreground pass. Periodic meter updates retain the original single step and more frequent audio checks. During navigation it checks audio every 14 low-clock GPIO writes (about seven bits), including during the final bank switch. This leaves the bus edge delays and ACK checks intact. A failed transfer stops the burst immediately. The next pass services storage, USB and due controls. Pause keeps the transport running on silence and uses the same path.
 
+Settings cards and value editors use the same hidden OLED bank as Home when multiple pages change. Single-page updates stay on the visible bank. Settings transitions and scrolling still need verification during playback and on the physical display.
+
 ## Virtual Nano
 
 On the 44.1 kHz FLAC fixture, elapsed simulated milliseconds from input enqueue to the first complete destination screen were:

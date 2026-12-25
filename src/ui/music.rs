@@ -543,11 +543,14 @@ impl Ui {
         true
     }
 
-    /// Home, Library cards and the lists beneath them span multiple OLED bands.
+    /// Stage multi-band Home, Settings, editor and Library updates offscreen.
     /// Keep time-sensitive Now Playing telemetry on the sparse update path.
     pub fn stage_navigation(&self) -> bool {
         !self.asleep
-            && matches!(self.page, Page::Home | Page::Tool(Tool::Music))
+            && matches!(
+                self.page,
+                Page::Home | Page::Settings | Page::EditSetting | Page::Tool(Tool::Music)
+            )
             && !self.music_now_playing()
     }
 

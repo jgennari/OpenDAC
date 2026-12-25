@@ -2874,13 +2874,48 @@ fn timer_choice_lists_distinguish_saved_value_from_cursor() {
 }
 
 #[test]
+fn nano_settings_stage_cards_editors_and_scrolling_rebuild_title() {
+    let mut ui = Ui::nano();
+    ui.enable_music();
+    focus_timeout(&mut ui);
+    assert!(ui.stage_navigation());
+    ui.input(Select);
+    assert_eq!(ui.page, Page::EditSetting);
+    assert!(ui.stage_navigation());
+    ui.input(Back);
+    ui.input(Rotate(-1));
+    assert_eq!(ui.setting, REBUILD_LIBRARY);
+    assert!(ui.stage_navigation());
+
+    let mut text = Framebuffer::default();
+    study_ink(&mut text, 0, 0, b"REBUILD LIBRARY", true, 2);
+    ui.tick(749);
+    assert!(!ui.nav_scroll_changed("", 0));
+    for (elapsed, offset) in [(1, 0), (32, 1)] {
+        let previous = ui.nav_scroll_step();
+        ui.tick(elapsed);
+        assert!(ui.nav_scroll_changed("", previous));
+        let mut frame = Framebuffer::default();
+        ui.render(&mut frame);
+        for y in 9..21 {
+            for x in 24..118 {
+                assert_eq!(frame.pixel(x, y), text.pixel(x - 24 + offset, y - 9));
+            }
+        }
+        let mut serviced = Framebuffer::default();
+        ui.render_during_playback(&mut serviced, &mut || {});
+        assert_eq!(serviced, frame);
+    }
+}
+
+#[test]
 fn settings_rebuild_library_queues_once_and_acknowledges_click() {
     for mut ui in [Ui::nano(), Ui::default()] {
         ui.enable_music();
         focus_timeout(&mut ui);
         ui.input(Rotate(-1));
         assert_eq!(ui.setting, REBUILD_LIBRARY);
-        assert!(!ui.nav_scroll_changed("", 50));
+        assert_eq!(ui.nav_scroll_changed("", 2), ui.nano);
         assert!(!ui.take_rebuild_library());
         let mut prompt = Framebuffer::default();
         ui.render(&mut prompt);

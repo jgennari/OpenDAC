@@ -1181,9 +1181,7 @@ impl Ui {
     }
 
     fn nav_card_step(&self) -> Option<usize> {
-        // Keep the complete action visible without waiting for a marquee.
-        (self.nano && !(self.page == Page::Settings && self.setting == super::REBUILD_LIBRARY))
-            .then(|| self.nav_scroll_step() as usize)
+        self.nano.then(|| self.nav_scroll_step() as usize)
     }
 
     /// Compare visible card offsets without drawing a framebuffer.
