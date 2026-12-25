@@ -22,9 +22,8 @@
 ### USB File performance
 
 - [x] Implement [File-only High-Speed negotiation](docs/development/0513-hs.md), sector OUT arms, two transfer banks and [two-sector SD commands](docs/development/0513-sd.md). Host tests cover packet sizing, reset, completion, removal and faults.
-- [ ] Complete the [HW 1.0.0 baseline](docs/firmware/usb-modes.md#v0513-transfer-measurements). First 8 MiB writes measured 0.200 MB/s on SD and 0.184 MB/s internally.
-
-- [ ] Measure fresh sequential reads on both volumes. Time three cold mounts per configuration and compare with the [earlier macOS measurements](docs/firmware/usb-modes.md#nano-bench-results).
+- [x] [HW 1.0.0 baseline](docs/firmware/usb-modes.md#v0513-transfer-measurements) over three File sessions. SD read/write 0.442/0.200 MB/s, internal 0.398/0.184 MB/s. Both files matched twice after eject.
+- [ ] Time three cold mounts per candidate configuration and compare against the baseline.
 - [ ] Confirm 480 Mb/s negotiation and 12 Mb/s Full-Speed fallback on hardware. Verify USB Control and DAC still work unchanged.
 - [ ] Measure sustained throughput at both USB speeds.
 - [ ] Check CMD18/CMD25 completion, fault recovery, card removal and USB reset on hardware.
