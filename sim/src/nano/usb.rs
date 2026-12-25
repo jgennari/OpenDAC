@@ -862,6 +862,7 @@ impl super::Nano {
         usb.set_bits(DIEPINT1, XFRC);
         let mut data = std::mem::take(&mut usb.ep1_tx);
         assert_eq!(data.len(), len.next_multiple_of(4) as usize);
+        assert!(data[len as usize..].iter().all(|byte| *byte == 0));
         data.truncate(len as usize);
         data
     }

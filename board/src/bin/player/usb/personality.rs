@@ -317,8 +317,13 @@ impl Usb {
         let mps = if dac { audio::PACKET } else { self.bulk_mps() };
         if packet == RX_OUT_DATA && count <= mps {
             let mut bytes = [0u8; descriptors::HIGH_SPEED_BULK_MPS];
-            for chunk in bytes[..count].chunks_mut(4) {
-                chunk.copy_from_slice(&read(FIFO0).to_le_bytes()[..chunk.len()]);
+            // Keep variable-length copies out of the sector hot path.
+            let (words, tail) = bytes[..count].as_chunks_mut::<4>();
+            for word in words {
+                *word = read(FIFO0).to_le_bytes();
+            }
+            if !tail.is_empty() {
+                tail.copy_from_slice(&read(FIFO0).to_le_bytes()[..tail.len()]);
             }
             if self.configured && (self.alternate.bulk_armed || self.alternate.stream) {
                 out(&bytes[..count]);
@@ -428,9 +433,13 @@ impl Usb {
         );
         write(DIEPCTL1, self.bulk_in_ctl() | EP_ENABLE | CLEAR_NAK);
         let fifo = FIFO0 + 0x1000;
-        for chunk in data.chunks(4) {
+        let (words, tail) = data.as_chunks::<4>();
+        for word in words {
+            write(fifo, u32::from_le_bytes(*word));
+        }
+        if !tail.is_empty() {
             let mut word = [0; 4];
-            word[..chunk.len()].copy_from_slice(chunk);
+            word[..tail.len()].copy_from_slice(tail);
             write(fifo, u32::from_le_bytes(word));
         }
         true
