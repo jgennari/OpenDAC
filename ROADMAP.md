@@ -10,6 +10,18 @@
 2. **Verify** — Include evidence in `docs/` with the feature commit. Once the feature lands on `main`, mark verified results `- [x]` here and link to the evidence. Track simulator, digital hardware and measured analog checks separately. Leave unverified checks open.
 3. **Release** — Move open items to their next target or Unscheduled. Archive finished milestones [newest first](docs/history/roadmap.md). Update the [baseline](#verified-baseline) and [changelog](CHANGELOG.md).
 
+## v0.5.13 — Faster USB File transfers and mounts
+
+- [ ] Baseline large sequential reads and writes on SD and internal storage on HW 1.0.0. Time three cold mounts per configuration and compare with the [earlier macOS measurements](docs/firmware/usb-modes.md#nano-bench-results).
+- [ ] Enable USB 2.0 High-Speed for File only. Confirm 480 Mb/s negotiation and 12 Mb/s Full-Speed fallback on hardware. Verify USB Control and DAC still work unchanged.
+- [ ] Batch incoming USB packets and double-buffer transfers to overlap USB and storage I/O. Measure sustained throughput at both USB speeds.
+- [ ] Add multi-sector SD reads (CMD18) and writes (CMD25). Test completion, error recovery, card removal and USB reset during transfers.
+- [ ] Check whether HW 1.0.0 wires all four SD data lines. If supported, benchmark four-bit mode against the current one-bit path.
+- [ ] Reassess the [24-second internal mount delay](docs/firmware/usb-modes.md#file-transfer-timing) for cards over 64 GiB. Verify both volumes mount automatically and eject cleanly.
+- [ ] Verify large-file SHA-256 checksums on both volumes after eject and reconnect.
+
+Provisional sustained SD transfer targets are 0.7–1.0 MB/s at Full-Speed, 1.5–2.5 MB/s at High-Speed with one-bit SD and 4–8 MB/s with four-bit SD if available. Report measured reads and writes separately.
+
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
 
 ### Next hardware check
