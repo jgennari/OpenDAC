@@ -104,6 +104,13 @@ enum Request {
     Write(u16),
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum IdleWait {
+    None,
+    Busy,
+    Retry,
+}
+
 /// Exclusive SDMMC0 session. Call prepare before initializing a Card and
 /// power_off when leaving Music or before handing off the machine.
 pub struct Controller<R> {
@@ -111,10 +118,9 @@ pub struct Controller<R> {
     powered: bool,
     present: bool,
     request: Request,
-    command_at: u32,
-    busy_at: Option<u32>,
+    phase_at: u32,
+    idle_wait: IdleWait,
     power_up_at: Option<u32>,
-    retry_at: Option<u32>,
     #[cfg(any(feature = "audio-engine-output-irq", test))]
     checked_retirement: bool,
     #[cfg(any(feature = "audio-engine-output-irq", test))]
@@ -130,10 +136,9 @@ impl<R: Registers> Controller<R> {
             powered: false,
             present: false,
             request: Request::Idle,
-            command_at: 0,
-            busy_at: None,
+            phase_at: 0,
+            idle_wait: IdleWait::None,
             power_up_at: None,
-            retry_at: None,
             #[cfg(any(feature = "audio-engine-output-irq", test))]
             checked_retirement: false,
             #[cfg(any(feature = "audio-engine-output-irq", test))]
@@ -231,9 +236,8 @@ impl<R: Registers> Controller<R> {
     pub fn power_off(&mut self) {
         self.present = false;
         self.request = Request::Idle;
-        self.busy_at = None;
+        self.idle_wait = IdleWait::None;
         self.power_up_at = None;
-        self.retry_at = None;
         if self.powered {
             // PWREN may be inaccessible if preparation failed in reset.
             // Releasing reset before the explicit off write is safe: reset
@@ -293,9 +297,8 @@ impl<R: Registers> Controller<R> {
         }
         self.present = false;
         self.request = Request::Idle;
-        self.busy_at = None;
+        self.idle_wait = IdleWait::None;
         self.power_up_at = None;
-        self.retry_at = None;
         if self.regs.read32(RESET) & 2 == 0 || self.regs.read32(CARD_GATE) & 0x100 == 0 {
             self.retirement_failed = true;
             return Err(Error::Invalidated);
@@ -439,24 +442,26 @@ impl<R: Registers> Host for Controller<R> {
         }
         self.raw()?;
         let now = self.regs.now_us();
-        if let Some(at) = self.retry_at {
+        if self.idle_wait == IdleWait::Retry {
             if self
                 .power_up_at
                 .is_some_and(|start| now.wrapping_sub(start) >= POWER_UP_US)
             {
                 return Err(Error::Timeout(Phase::PowerUp));
             }
-            if now.wrapping_sub(at) < RETRY_US {
+            if now.wrapping_sub(self.phase_at) < RETRY_US {
                 return Ok(Poll::Pending);
             }
-            self.retry_at = None;
         }
         if self.idle_status()? {
-            self.busy_at = None;
+            self.idle_wait = IdleWait::None;
             return Ok(Poll::Ready(()));
         }
-        let at = *self.busy_at.get_or_insert(now);
-        if now.wrapping_sub(at) >= IDLE_US {
+        if self.idle_wait != IdleWait::Busy {
+            self.phase_at = now;
+            self.idle_wait = IdleWait::Busy;
+        }
+        if now.wrapping_sub(self.phase_at) >= IDLE_US {
             return Err(Error::Timeout(Phase::Idle));
         }
         Ok(Poll::Pending)
@@ -487,9 +492,10 @@ impl<R: Registers> Host for Controller<R> {
             self.regs.write32(BLKSIZ, u32::from(bytes));
             self.regs.write32(BYTCNT, u32::from(bytes));
         }
-        self.command_at = self.regs.now_us();
+        self.phase_at = self.regs.now_us();
+        self.idle_wait = IdleWait::None;
         if command == Command::OperatingCondition {
-            self.power_up_at.get_or_insert(self.command_at);
+            self.power_up_at.get_or_insert(self.phase_at);
         }
         self.regs.write32(CMDARG, command.argument());
         self.regs.write32(CMD, command.word());
@@ -503,7 +509,7 @@ impl<R: Registers> Host for Controller<R> {
         };
         let accepted = self.regs.read32(CMD) & START == 0;
         let raw = self.raw()?;
-        if self.regs.now_us().wrapping_sub(self.command_at) >= COMMAND_US {
+        if self.regs.now_us().wrapping_sub(self.phase_at) >= COMMAND_US {
             return Err(Error::Timeout(Phase::Response));
         }
         if !accepted || raw & COMMAND_DONE == 0 {
@@ -522,7 +528,8 @@ impl<R: Registers> Host for Controller<R> {
         self.regs.write32(RINTSTS, COMMAND_DONE);
         if command == Command::OperatingCondition {
             if matches!(response, Response::Short(ocr) if ocr & super::POWER_UP == 0) {
-                self.retry_at = Some(self.regs.now_us());
+                self.phase_at = self.regs.now_us();
+                self.idle_wait = IdleWait::Retry;
             } else {
                 self.power_up_at = None;
             }
@@ -552,7 +559,7 @@ impl<R: Registers> Host for Controller<R> {
             return Err(Error::Invalidated);
         };
         let raw = self.raw()?;
-        if self.regs.now_us().wrapping_sub(self.command_at) >= DATA_US {
+        if self.regs.now_us().wrapping_sub(self.phase_at) >= DATA_US {
             return Err(Error::Timeout(Phase::Data));
         }
         if words < 128 {
@@ -645,7 +652,7 @@ impl<R: Registers> Controller<R> {
         };
         let status = self.regs.read32(STATUS);
         let raw = self.raw()?;
-        if self.regs.now_us().wrapping_sub(self.command_at) >= DATA_US {
+        if self.regs.now_us().wrapping_sub(self.phase_at) >= DATA_US {
             return Err(Error::Timeout(Phase::Data));
         }
         if status & FIFO_EMPTY == 0 {

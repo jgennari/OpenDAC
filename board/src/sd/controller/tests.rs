@@ -194,6 +194,25 @@ fn ready(length: u32, fault: u32) -> OwnedCard<Controller<Fake>> {
 }
 
 #[test]
+fn cache_identifies_card_and_writes_only_before_streaming() {
+    let mut card = crate::sd::StreamingCard::new(ready(128, 0));
+    assert_eq!(card.cache_id(), Some([1, 2, 3, 4]));
+    assert!(card.cache_write(42, &[0x55; 512]));
+    card.enable_streaming();
+    let count = card.card.host.regs.writes.len();
+    assert!(!card.cache_write(43, &[0; 512]));
+    assert_eq!(card.card.host.regs.writes.len(), count);
+}
+
+#[test]
+fn failed_cache_write_invalidates_identity() {
+    let mut card = ready(128, 0);
+    card.host.regs.bad_write_status = true;
+    assert!(!card.cache_write(42, &[0; 512]));
+    assert_eq!(card.cache_id(), None);
+}
+
+#[test]
 fn writes_sector_and_checks_status() {
     let mut card = ready(128, 0);
     let data = core::array::from_fn(|i| i as u8);

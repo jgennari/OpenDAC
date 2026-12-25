@@ -149,6 +149,23 @@ impl Disk {
 
 impl BlockDevice for Disk {
     type Error = sd::StreamingError;
+    fn cache_id(&self) -> Option<[u32; 4]> {
+        match self.card.borrow().as_ref() {
+            Some(Source::Sd(card)) => card.cache_id(),
+            _ => None,
+        }
+    }
+
+    fn cache_writable(&self) -> bool {
+        matches!(self.card.borrow().as_ref(),Some(Source::Sd(card)) if card.cache_writable())
+    }
+    fn cache_write(&mut self, lba: u64, data: &[u8; 512]) -> bool {
+        match self.card.borrow_mut().as_mut() {
+            Some(Source::Sd(card)) => card.cache_write(lba, data),
+            _ => false,
+        }
+    }
+
     fn sectors(&self) -> u64 {
         match self.card.borrow().as_ref() {
             Some(Source::Sd(card)) => card.sectors(),

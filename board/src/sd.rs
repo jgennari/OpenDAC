@@ -193,6 +193,7 @@ pub struct Limits {
 /// transport failure, drop the card and prepare the host again before opening.
 pub struct OwnedCard<H> {
     host: H,
+    cid: [u32; 4],
     sectors: u64,
     polls: u32,
     rca: u16,
@@ -214,6 +215,7 @@ impl<H: Host> OwnedCard<H> {
     pub fn init_owned(host: H, limits: Limits) -> Result<Self, (Error, H)> {
         let mut card = Self {
             host,
+            cid: [0; 4],
             sectors: 0,
             polls: limits.polls,
             rca: 0,
@@ -320,7 +322,7 @@ impl<H: Host> OwnedCard<H> {
         }
         self.power_up(attempts)?;
         match self.command(Command::AllSendCid)? {
-            Response::Long(cid) if cid != [0; 4] && cid != [u32::MAX; 4] => {}
+            Response::Long(cid) if cid != [0; 4] && cid != [u32::MAX; 4] => self.cid = cid,
             _ => return Err(Error::BadResponse(Command::AllSendCid)),
         }
         let r6 = self.short(Command::SendRca)?;
@@ -436,6 +438,17 @@ fn capacity([_, resp1, resp2, resp3]: [u32; 4]) -> Result<u64, Error> {
 
 impl<H: Host> BlockDevice for OwnedCard<H> {
     type Error = Error;
+
+    fn cache_id(&self) -> Option<[u32; 4]> {
+        (self.sectors != 0).then_some(self.cid)
+    }
+
+    fn cache_writable(&self) -> bool {
+        !self.write_protected()
+    }
+    fn cache_write(&mut self, lba: u64, data: &[u8; 512]) -> bool {
+        self.write_sector(lba, data).is_ok()
+    }
 
     fn sectors(&self) -> u64 {
         self.sectors
@@ -640,6 +653,17 @@ impl<H: Host> StreamingCard<H> {
 
 impl<H: Host> BlockDevice for StreamingCard<H> {
     type Error = StreamingError;
+
+    fn cache_id(&self) -> Option<[u32; 4]> {
+        self.card.cache_id()
+    }
+
+    fn cache_writable(&self) -> bool {
+        !self.streaming.get() && self.card.cache_writable()
+    }
+    fn cache_write(&mut self, lba: u64, data: &[u8; 512]) -> bool {
+        !self.streaming.get() && self.card.cache_write(lba, data)
+    }
 
     fn sectors(&self) -> u64 {
         self.card.sectors()

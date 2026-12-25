@@ -463,7 +463,7 @@ impl Volume {
         // Start with the capacity advertised by the firmware replay fixture.
         let size = (self.total_sectors.div_ceil(1024) - 1).max(0x1_2345);
         [
-            0,
+            0x1000, // Temporary write protection on the read-only virtual card.
             (size & 0xffff) << 16,
             0x5b59_0000 | (size >> 16),
             0x400e_0000,
@@ -667,7 +667,7 @@ mod tests {
             (0xa000_2069, 0x40ff_8000, 0xc0ff_8000),
             (0xa000_21c2, 0, 1),
             (0xa000_2143, 0, RCA),
-            (0xa000_21c9, RCA, 0),
+            (0xa000_21c9, RCA, 0x1000),
             (0xa000_2147, RCA, READY),
             (0xa000_214d, RCA, READY),
         ] {
