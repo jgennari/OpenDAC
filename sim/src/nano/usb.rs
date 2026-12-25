@@ -867,6 +867,17 @@ impl super::Nano {
         data
     }
 
+    fn file_pair(&mut self, mps: u32) -> Vec<u8> {
+        let len = if self.board.usb().dedicated_fifos {
+            512
+        } else {
+            mps
+        };
+        (0..1024 / len)
+            .flat_map(|_| self.file_in(mps, len))
+            .collect()
+    }
+
     pub(super) fn replay_file_transfers(&mut self) {
         let mut reference = None;
         for mps in [512u32, 64] {
@@ -876,12 +887,8 @@ impl super::Nano {
             let config = self.descriptor(2, 0, 32, false, 0).unwrap();
             assert_eq!(&config[22..24], &(mps as u16).to_le_bytes());
             self.usb_control(0, 9, 1, 0, 0, None).unwrap();
-            let report = self.usb_control(0xc0, 0x51, 0, 0, 32, None).unwrap();
-            assert_eq!(report.len(), 32);
-            assert_eq!(report[24] & 3, 0);
-            assert_eq!(report[28] & 6, if mps == 512 { 0 } else { 6 });
             self.file_cbw(mps, 0, 0x28);
-            let pair = [self.file_in(mps, 512), self.file_in(mps, 512)].concat();
+            let pair = self.file_pair(mps);
             assert_eq!(&pair[510..512], &[0x55, 0xaa]);
             assert_eq!(self.file_in(mps, 13), b"USBStest\0\0\0\0\0");
             if let Some(first) = reference.take() {
@@ -906,9 +913,7 @@ impl super::Nano {
             }
             assert_eq!(self.file_in(mps, 13), b"USBStest\0\0\0\0\0");
             self.file_cbw(mps, 1, 0x28);
-            for data in sectors {
-                assert_eq!(self.file_in(mps, 512), data);
-            }
+            assert_eq!(self.file_pair(mps), sectors.concat());
             assert_eq!(self.file_in(mps, 13), b"USBStest\0\0\0\0\0");
             if mps == 512 {
                 self.file_cbw(mps, 0, 0x28);

@@ -130,6 +130,12 @@ fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano) {
             .all(|&word| word == 0),
         "startup proof did not clear scratch before the player took ownership"
     );
+    let mut request = [0; 64];
+    request[..4].copy_from_slice(&[1, 0x1e, 0xaa, 0xbb]);
+    let report = nano.device_exchange(&request).unwrap();
+    assert_eq!(&report[..8], b"\x01\x9e\xaa\xbbUSB1");
+    assert_eq!(&report[12..16], &(308u32 << 16).to_le_bytes());
+    assert_eq!(report[32] & 3, 1);
     check_reserved(nano, "Control before Music");
     let mut seq = 1;
     control_input(nano, &mut seq, Event::Select);

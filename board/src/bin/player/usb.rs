@@ -228,7 +228,9 @@ impl Usb {
             } else {
                 GNPTXFSIZ
             }) >> 16;
-            device.sector_fifo = tx >= 128;
+            // A whole FS sector needs eight tokens. Keep packet-by-packet
+            // service on fixed layouts until their queue depth is proven.
+            device.sector_fifo = dynamic && tx >= 128;
             device.hs_capable = descriptors::file_hs_ready(hwcfg2, rx, tx);
             if device.hs_capable {
                 write(DCFG, HIGH_SPEED_UTMI | STALL_NONZERO_STATUS);
@@ -251,6 +253,15 @@ impl Usb {
         write(DCTL, CLEAR_GLOBAL_IN_NAK | CLEAR_GLOBAL_OUT_NAK);
         device.running = true;
         device
+    }
+
+    /// Read the active Control layout before switching to File.
+    pub fn link_report(reply: &mut Report) {
+        for (dst, reg) in reply[8..].chunks_exact_mut(4).zip([
+            GHWCFG2, GHWCFG3, GHWCFG4, GRXFSIZ, GNPTXFSIZ, DIEPTXF1, DCFG, DSTS, GNPTXSTS, GUSBCFG,
+        ]) {
+            dst.copy_from_slice(&read(reg).to_le_bytes());
+        }
     }
 
     pub fn configured(&self) -> bool {

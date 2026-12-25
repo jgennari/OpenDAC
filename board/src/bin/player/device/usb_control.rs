@@ -81,6 +81,14 @@ impl DeviceMenu {
                 return reply;
             }
 
+            if request[..2] == [1, 0x1e] && request[4..].iter().all(|&b| b == 0) {
+                let mut reply = *request;
+                reply[1] |= 0x80;
+                reply[4..8].copy_from_slice(b"USB1");
+                usb::Usb::link_report(&mut reply);
+                return reply;
+            }
+
             if request[..2] == [1, 0x14] && request[4..].iter().all(|&b| b == 0) {
                 let mut reply = *request;
                 reply[1] |= 0x80;
