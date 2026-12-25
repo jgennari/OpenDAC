@@ -660,15 +660,19 @@ impl<R: Registers> Controller<R> {
             if raw & TRANSFER_OVER != 0 {
                 return Err(Error::BadLength);
             }
-            // One word per observed vacancy avoids assuming a FIFO depth.
-            let status = self.regs.read32(STATUS);
-            if status & FIFO_FULL == 0 {
+            // Amortize timer and card-detect reads for CMD25. Observe
+            // each vacancy, without assuming the FIFO depth.
+            let burst = if total == 128 { 1 } else { 16 };
+            for _ in 0..burst {
+                if words == total || self.regs.read32(STATUS) & FIFO_FULL != 0 {
+                    break;
+                }
                 let offset = usize::from(words) * 4;
                 let word = u32::from_le_bytes(data[offset..offset + 4].try_into().unwrap());
                 self.regs.write32(FIFO, word);
                 words += 1;
-                self.request = Request::Write { words, total };
             }
+            self.request = Request::Write { words, total };
             self.raw()?;
             return Ok(Poll::Pending);
         }

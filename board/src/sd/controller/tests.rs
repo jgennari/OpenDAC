@@ -48,6 +48,7 @@ struct Fake {
     stop_busy_stall: bool,
     stop_status: u32,
     remove_on_stop: bool,
+    full_at: Option<usize>,
 }
 
 impl Registers for Fake {
@@ -72,6 +73,10 @@ impl Registers for Fake {
             }
             CMD => self.accepted,
             RINTSTS => self.raw,
+            STATUS if self.full_at == Some(self.written.len()) => {
+                self.full_at = None;
+                FIFO_FULL
+            }
             STATUS if self.stop_busy_reads != 0 => {
                 self.stop_busy_reads = self.stop_busy_reads.saturating_sub(1);
                 FIFO_EMPTY | DATA_BUSY
@@ -743,7 +748,9 @@ fn reads_and_writes_pairs_with_one_data_command_and_explicit_stop() {
         assert_eq!(bytes, (index as u32).to_le_bytes());
     }
 
+    card.host.regs.full_at = Some(7);
     card.write_sectors(456, &pair).unwrap();
+    assert_eq!(card.host.regs.full_at, None);
     assert!(commands(&card).ends_with(&[25, 12, 13]));
     assert_eq!(card.host.regs.written, (0..256).collect::<Vec<_>>());
     for (lba, command) in [(123, 0xa000_2352), (456, 0xa000_2759)] {
