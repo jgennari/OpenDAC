@@ -2153,10 +2153,17 @@ fn settings_preview_values_commit_on_click_and_cancel_on_back() {
     assert_eq!(ui.setting, 1);
     ui.nano_input(Previous);
     ui.enable_music();
-    assert_eq!(ui.settings_len(), 5);
-    for (row, initial, steps) in [(0, 0usize, 1), (1, 3, -1), (2, 0, 1), (3, 3, -1)] {
+    assert_eq!(ui.settings_len(), 7);
+    for (row, initial, steps) in [
+        (0, 0usize, 1),
+        (1, 3, -1),
+        (2, 0, 1),
+        (3, 3, -1),
+        (STARTUP_VOLUME, 0, 2),
+        (FIXED_VOLUME, 15, 25),
+    ] {
         assert_eq!(ui.setting, row);
-        assert_dots(&ui, 5, row);
+        assert_dots(&ui, 7, row);
         ui.nano_input(WheelClick);
         assert_eq!(ui.page, Page::EditSetting);
         let mut frame = Framebuffer::default();
@@ -2185,6 +2192,65 @@ fn settings_preview_values_commit_on_click_and_cancel_on_back() {
     assert!(ui.auto_advance_off);
     assert_eq!(ui.volume_limit(), 75);
     assert_eq!(ui.music_volume(), 15);
+    assert_eq!(ui.settings_bytes(), [1, 15, 2, 1, 2, 1, 2, 40]);
+
+    let mut boot = Ui::nano();
+    assert!(boot.restore_settings(ui.settings_bytes()));
+    assert_eq!(boot.music_volume(), 40);
+    boot.enable_music();
+    assert_eq!(boot.settings_bytes(), [1, 40, 2, 1, 2, 1, 2, 40]);
+    boot.quiet_music_start();
+    assert_eq!(boot.music_volume(), 15);
+}
+
+#[test]
+fn settings_restore_applies_each_startup_mode_and_limit() {
+    let mut ui = Ui::nano();
+    ui.enable_music();
+    assert_eq!(ui.settings_bytes(), [1, 15, 3, 0, 3, 0, 0, 15]);
+    for (mode, last, fixed, expected) in [
+        (0, 70, 90, 15),
+        (0, 8, 90, 8),
+        (0, 0, 90, 0),
+        (1, 0, 90, 0),
+        (1, 24, 90, 24),
+        (1, 70, 90, 25),
+        (2, 1, 90, 25),
+        (2, 1, 11, 11),
+        (2, 1, 0, 0),
+    ] {
+        assert!(ui.restore_settings([1, last, 0, 3, 5, 1, mode, fixed]));
+        assert_eq!(ui.settings_bytes(), [1, expected, 0, 3, 5, 1, mode, fixed]);
+        assert_eq!(ui.music_volume(), expected);
+    }
+}
+
+#[test]
+fn settings_restore_rejects_invalid_payloads_before_mutation() {
+    let mut ui = Ui::nano();
+    ui.enable_music();
+    let original = [1, 0, 2, 2, 4, 0, 1, 35];
+    assert!(ui.restore_settings(original));
+
+    let valid = [1, 50, 3, 3, 5, 1, 1, 100];
+    for (index, invalid) in [
+        (0, 0),
+        (0, 2),
+        (1, 101),
+        (2, 4),
+        (3, 4),
+        (4, 6),
+        (5, 2),
+        (6, 3),
+        (7, 101),
+    ] {
+        let mut bytes = valid;
+        bytes[index] = invalid;
+        assert!(!ui.restore_settings(bytes), "accepted invalid byte {index}");
+        assert_eq!(ui.settings_bytes(), original);
+    }
+    assert!(ui.restore_settings(valid));
+    assert_eq!(ui.settings_bytes(), valid);
 }
 
 #[test]

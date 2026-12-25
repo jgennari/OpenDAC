@@ -549,7 +549,7 @@ fn home_labels(ui: &Ui) -> (&'static [u8], &'static [u8], Icon) {
     }
 }
 
-fn settings_labels(ui: &Ui) -> (&'static [u8], &'static [u8], Icon) {
+fn settings_labels<'a>(ui: &Ui, buffer: &'a mut [u8]) -> (&'static [u8], &'a [u8], Icon) {
     if ui.setting == super::REBUILD_LIBRARY {
         let subtitle: &[u8] = if ui.rebuild_accepted {
             b"REQUEST ACCEPTED"
@@ -564,7 +564,17 @@ fn settings_labels(ui: &Ui) -> (&'static [u8], &'static [u8], Icon) {
         2 => Icon::Note,
         _ => Icon::Volume,
     };
-    (title, values[ui.setting_value()], icon)
+    let index = if ui.page == Page::EditSetting {
+        ui.setting_edit
+    } else {
+        ui.setting_value()
+    };
+    let value = if ui.setting == super::FIXED_VOLUME {
+        percent_label(index as u8, buffer)
+    } else {
+        values[index]
+    };
+    (title, value, icon)
 }
 
 fn invert_list_row(frame: &mut Framebuffer, y: usize, service: &mut dyn FnMut()) {
@@ -614,7 +624,8 @@ fn timer_choices(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
 }
 
 fn settings(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
-    let (title, subtitle, icon) = settings_labels(ui);
+    let mut buffer = [0; 4];
+    let (title, subtitle, icon) = settings_labels(ui, &mut buffer);
     if ui.page == Page::Settings {
         serviced_card(
             frame,
@@ -628,15 +639,7 @@ fn settings(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
     } else if ui.setting < 2 {
         timer_choices(frame, ui, service);
     } else {
-        study::serviced_notice(
-            frame,
-            title,
-            SETTINGS[ui.setting].1[ui.setting_edit],
-            b"",
-            Icon::Sliders,
-            b"EDIT",
-            service,
-        );
+        study::serviced_notice(frame, title, subtitle, b"", Icon::Sliders, b"EDIT", service);
     }
 }
 
@@ -1202,7 +1205,7 @@ impl Ui {
                 (title, sub, "")
             }
             Page::Settings => {
-                let (title, sub, _) = settings_labels(self);
+                let (title, sub, _) = settings_labels(self, &mut buffer);
                 (title, sub, "")
             }
             Page::Tool(Tool::Usb) => {
@@ -2030,8 +2033,12 @@ fn live_volume(frame: &mut Framebuffer, ui: &Ui) -> bool {
 }
 
 fn volume_label<'a>(ui: &Ui, buffer: &'a mut [u8; 4]) -> &'a [u8] {
+    percent_label(ui.music_volume(), buffer)
+}
+
+fn percent_label(value: u8, buffer: &mut [u8]) -> &[u8] {
     buffer[3] = b'%';
-    let len = decimal(u32::from(ui.music_volume()), &mut buffer[..3]).len();
+    let len = decimal(u32::from(value), &mut buffer[..3]).len();
     &buffer[3 - len..]
 }
 

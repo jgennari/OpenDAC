@@ -557,7 +557,23 @@ fn settings_service_audio_while_preserving_pixels() {
     ui.enable_music();
     ui.enable_usb();
     ui.set_battery(THREE_BARS);
-    for event in [Rotate(-1), Select, Select, Back, Rotate(1), Select] {
+    for event in [
+        Rotate(-1),
+        Select,
+        Select,
+        Back,
+        Rotate(1),
+        Select,
+        Back,
+        Rotate(3),
+        Select,
+        Rotate(2),
+        Back,
+        Rotate(1),
+        Select,
+        Rotate(i32::MAX),
+        Rotate(i32::MIN),
+    ] {
         ui.input(event);
         let mut expected = Framebuffer::default();
         ui.render(&mut expected);

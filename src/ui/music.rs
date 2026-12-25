@@ -352,7 +352,9 @@ impl Ui {
                 standalone: Some(Browser::default()),
                 ..Music::default()
             };
-            self.quiet_music_start();
+            if !self.settings_restored {
+                self.quiet_music_start();
+            }
         }
     }
 
@@ -568,10 +570,10 @@ impl Ui {
         self.volume
     }
 
-    /// Return to the quiet startup level when beginning a headphone session.
+    /// Cap signal tools at the quiet startup level.
     pub fn quiet_music_start(&mut self) {
         if self.music.standalone.is_some() {
-            self.volume = self.volume.min(15);
+            self.volume = self.volume.min(super::SAFE_VOLUME);
             self.volume_wheel_ms = 0;
         }
     }

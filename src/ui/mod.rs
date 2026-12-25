@@ -131,9 +131,22 @@ const SETTINGS: &[(&[u8], &[&[u8]])] = &[
     ),
     (b"AUTO ADVANCE", &[b"ON", b"OFF"]),
     (b"VOL LIMIT", &[b"25%", b"50%", b"75%", b"100%"]),
+    (b"STARTUP VOLUME", &[b"SAFE", b"LAST USED", b"FIXED"]),
+    (b"FIXED VOLUME", &[]),
 ];
 
+const STARTUP_VOLUME: usize = 4;
+const FIXED_VOLUME: usize = 5;
 const REBUILD_LIBRARY: usize = SETTINGS.len();
+const SAFE_VOLUME: u8 = 15;
+
+#[derive(Clone, Copy)]
+#[repr(u8)]
+enum StartupVolume {
+    Safe,
+    LastUsed,
+    Fixed,
+}
 
 /// USB function requested by the menu.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -211,6 +224,9 @@ pub struct Ui {
     auto_advance_off: bool,
     volume_limit_index: usize,
     volume: u8,
+    startup_volume: StartupVolume,
+    fixed_volume: u8,
+    settings_restored: bool,
     volume_ms: u32,
     volume_wheel_ms: u32,
     volume_wheel_step: i8,
@@ -277,6 +293,9 @@ impl Default for Ui {
             auto_advance_off: false,
             volume_limit_index: 3,
             volume: 100,
+            startup_volume: StartupVolume::Safe,
+            fixed_volume: SAFE_VOLUME,
+            settings_restored: false,
             volume_ms: 0,
             volume_wheel_ms: 0,
             volume_wheel_step: 0,
@@ -526,6 +545,8 @@ impl Ui {
             0 => self.timeout_index,
             1 => self.auto_power_off_index,
             2 => usize::from(self.auto_advance_off),
+            STARTUP_VOLUME => self.startup_volume as usize,
+            FIXED_VOLUME => self.fixed_volume as usize,
             _ => self.volume_limit_index,
         }
     }
@@ -537,6 +558,73 @@ impl Ui {
 
     fn volume_limit(&self) -> u8 {
         25 * (self.volume_limit_index as u8 + 1)
+    }
+
+    /// Encode the committed preferences and current volume for persistent storage.
+    pub fn settings_bytes(&self) -> [u8; 8] {
+        [
+            1,
+            self.volume,
+            self.volume_limit_index as u8,
+            self.timeout_index as u8,
+            self.auto_power_off_index as u8,
+            u8::from(self.auto_advance_off),
+            self.startup_volume as u8,
+            self.fixed_volume,
+        ]
+    }
+
+    /// Restore valid preferences and apply the startup volume. Call during setup.
+    /// An invalid payload leaves the UI unchanged.
+    pub fn restore_settings(&mut self, bytes: [u8; 8]) -> bool {
+        let [
+            version,
+            last,
+            limit,
+            timeout,
+            power_off,
+            advance_off,
+            mode,
+            fixed,
+        ] = bytes;
+        let Some(startup_volume) = Self::startup_volume_mode(mode as usize) else {
+            return false;
+        };
+        if version != 1
+            || last > 100
+            || limit >= 4
+            || timeout as usize >= TIMEOUTS.len()
+            || power_off as usize >= AUTO_POWER_OFF_MS.len()
+            || advance_off > 1
+            || fixed > 100
+        {
+            return false;
+        }
+
+        self.volume_limit_index = limit as usize;
+        self.timeout_index = timeout as usize;
+        self.auto_power_off_index = power_off as usize;
+        self.auto_advance_off = advance_off != 0;
+        self.startup_volume = startup_volume;
+        self.fixed_volume = fixed;
+        self.volume = match startup_volume {
+            StartupVolume::Safe => last.min(SAFE_VOLUME),
+            StartupVolume::LastUsed => last,
+            StartupVolume::Fixed => fixed,
+        }
+        .min(self.volume_limit());
+        self.volume_wheel_ms = 0;
+        self.settings_restored = true;
+        true
+    }
+
+    fn startup_volume_mode(index: usize) -> Option<StartupVolume> {
+        match index {
+            0 => Some(StartupVolume::Safe),
+            1 => Some(StartupVolume::LastUsed),
+            2 => Some(StartupVolume::Fixed),
+            _ => None,
+        }
     }
 
     /// Consume one library rebuild request. Repeated clicks coalesce until taken.
@@ -563,14 +651,22 @@ impl Ui {
                 self.page = Page::Home;
             }
             (Page::EditSetting, Event::Rotate(steps)) => {
-                self.setting_edit =
-                    offset_index(self.setting_edit, steps, SETTINGS[self.setting].1.len());
+                let len = if self.setting == FIXED_VOLUME {
+                    101
+                } else {
+                    SETTINGS[self.setting].1.len()
+                };
+                self.setting_edit = offset_index(self.setting_edit, steps, len);
             }
             (Page::EditSetting, Event::Select) => {
                 match self.setting {
                     0 => self.timeout_index = self.setting_edit,
                     1 => self.auto_power_off_index = self.setting_edit,
                     2 => self.auto_advance_off = self.setting_edit != 0,
+                    STARTUP_VOLUME => {
+                        self.startup_volume = Self::startup_volume_mode(self.setting_edit).unwrap();
+                    }
+                    FIXED_VOLUME => self.fixed_volume = self.setting_edit as u8,
                     _ => {
                         self.volume_limit_index = self.setting_edit;
                         self.volume = self.volume.min(self.volume_limit());
