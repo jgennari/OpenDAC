@@ -464,9 +464,9 @@ impl Slot {
                         [u32; opendac_board::library::CatalogStorage::WORDS],
                     >;
                 }
-                (&raw mut (*player).mount).write(opendac_board::library::CatalogStorage::attach(
-                    &mut *(&raw mut __catalog_start),
-                ));
+                let arena = &raw mut __catalog_start;
+                (&raw mut (*player).mount)
+                    .write(opendac_board::library::CatalogStorage::attach(&mut *arena));
                 (&raw mut (*player).scan).write(opendac_board::library::CatalogScan::EMPTY);
                 (&raw mut (*player).index).write(opendac_board::library::Compact::EMPTY);
                 (&raw mut (*player).edge).write(Folders::EMPTY_EDGE);
