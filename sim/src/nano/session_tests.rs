@@ -212,10 +212,13 @@ fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano) {
 }
 
 fn reserved_words() -> impl Iterator<Item = u32> {
-    use opendac::nano_layout::{CODEC_BASE, CODEC_END, CRASH_BASE, PAGE, RX_BASE};
+    use opendac::nano_layout::{
+        CATALOG_BASE, CATALOG_BYTES, CODEC_BASE, CODEC_END, CRASH_BASE, PAGE, RX_BASE,
+    };
     (CRASH_BASE + PAGE..CODEC_BASE)
         .step_by(4)
-        .chain((CODEC_END..RX_BASE).step_by(4))
+        .chain((CODEC_END..CATALOG_BASE).step_by(4))
+        .chain((CATALOG_BASE + CATALOG_BYTES..RX_BASE).step_by(4))
 }
 
 pub(super) fn seed_reserved(nano: &mut Nano) {

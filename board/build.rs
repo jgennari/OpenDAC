@@ -40,6 +40,8 @@ fn main() {
             ),
             ("LAYOUT_FAT_BYTES", layout::FAT_BYTES),
             ("LAYOUT_USB_BYTES", layout::USB_BYTES),
+            ("LAYOUT_CATALOG_BASE", layout::CATALOG_BASE),
+            ("LAYOUT_CATALOG_BYTES", layout::CATALOG_BYTES),
             ("LAYOUT_PROCESS_STACK_FLOOR", layout::PROCESS_STACK_FLOOR),
             ("LAYOUT_PROCESS_STACK_TOP", layout::PROCESS_STACK_TOP),
             ("LAYOUT_PROCESS_STACK_BYTES", layout::PROCESS_STACK_BYTES),

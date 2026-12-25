@@ -83,6 +83,16 @@ SECTIONS {
         && __crash_stack_top <= __flac_frame
         && (__crash_base & (LAYOUT_PAGE - 1)) == 0, "bad crash workspace")
 
+    /* Mount catalog in SYSRAM0. Bounds only; no loaded section. */
+    __catalog_start = LAYOUT_CATALOG_BASE;
+    __catalog_end = __catalog_start + LAYOUT_CATALOG_BYTES;
+    ASSERT(__catalog_start == 0x03024000
+        && __catalog_end == 0x03044000
+        && LAYOUT_CATALOG_BYTES == 128 * 1024
+        && (__catalog_start & (LAYOUT_PAGE - 1)) == 0
+        && __catalog_start >= __flac_end + LAYOUT_PAGE
+        && __catalog_end <= ORIGIN(IMAGE), "bad catalog bounds")
+
     /* Bounds only. No linker section or runtime owner. */
     __reserved_ram_start = 0x0300b000;
     __reserved_ram_end = 0x03010000;

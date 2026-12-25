@@ -35,6 +35,8 @@ pub const FAT_BYTES: u32 = 2 * KIB;
 pub const CODEC_END: u32 = CODEC_BASE + CODEC_FRAME_BYTES + COMPRESSED_RING_BYTES + FAT_BYTES;
 pub const CODEC_PAGE_END: u32 = CODEC_END.next_multiple_of(PAGE);
 pub const USB_BYTES: u32 = 2 * KIB;
+pub const CATALOG_BASE: u32 = 0x0302_4000;
+pub const CATALOG_BYTES: u32 = 128 * KIB;
 pub const HIGHRAM0_START: u32 = 0x0100_0000;
 pub const HIGHRAM0_END: u32 = 0x0102_0000;
 pub const CAL_RX_BASE: u32 = 0x0102_8000;
@@ -56,4 +58,6 @@ const _: () = {
     assert!(RX_BYTES == 224 * KIB);
     assert!(RX_END + SYSRAM1_GUARD_BYTES <= SYSRAM1_END);
     assert!(CAL_RX_END <= HIGHRAM1_END - PAGE);
+    assert!(CODEC_PAGE_END < CATALOG_BASE);
+    assert!(CATALOG_BASE + CATALOG_BYTES < RX_BASE);
 };

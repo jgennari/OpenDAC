@@ -14,6 +14,7 @@ pub const PAGE: u64 = layout::PAGE as u64;
 pub const SCRATCH_BYTES: u64 = layout::SCRATCH_BYTES as u64;
 const PLAYER_CACHE_SYMBOLS: [&str; 2] = ["__player_cache_start", "__player_cache_end"];
 const RESERVED_RAM_SYMBOLS: [&str; 2] = ["__reserved_ram_start", "__reserved_ram_end"];
+const CATALOG_SYMBOLS: [&str; 2] = ["__catalog_start", "__catalog_end"];
 const CRASH_SYMBOLS: [&str; 2] = ["__crash_base", "__crash_stack_top"];
 const PSP_SYMBOLS: [&str; 2] = ["__engine_psp_floor", "__engine_psp_top"];
 pub const SCRATCH_MIN_GAP: u64 = 32;
@@ -217,10 +218,30 @@ pub fn runtime_layout(
         codec_guard.end <= STOCK_M33_DATA,
         "codec arena crosses recorded stock data",
     )?;
+    let catalog = span_from_symbols(symbols, "Mount catalog", CATALOG_SYMBOLS)?;
+    require(
+        (catalog.start, catalog.end)
+            == (
+                layout::CATALOG_BASE as u64,
+                (layout::CATALOG_BASE + layout::CATALOG_BYTES) as u64,
+            )
+            && catalog.start >= codec_guard.end + 8 * KIB
+            && catalog.end + 48 * KIB <= rx.start,
+        "unexpected mount catalog bounds or gaps",
+    )?;
     let reserved = span_from_symbols(symbols, "Reserved RAM", RESERVED_RAM_SYMBOLS)?;
     let crash = span_from_symbols(symbols, "Crash workspace", CRASH_SYMBOLS)?;
     let psp = span_from_symbols(symbols, "Core A Thread PSP", PSP_SYMBOLS)?;
-    disjoint(&[&scratch, &psp, &crash, &reserved, &arena, rx])?;
+    disjoint(&[
+        &scratch,
+        &psp,
+        &crash,
+        &reserved,
+        &arena,
+        &codec_guard,
+        &catalog,
+        rx,
+    ])?;
     disjoint(&[&reserved, &usb])?;
     require(
         (psp.start, psp.end)
@@ -250,7 +271,7 @@ pub fn runtime_layout(
         crash,
         reserved,
     ];
-    spans.extend([dma, arena, frame, ring, fat, usb, codec_guard]);
+    spans.extend([dma, arena, frame, ring, fat, usb, codec_guard, catalog]);
     Ok(spans)
 }
 
@@ -432,6 +453,7 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
     for name in PLAYER_CACHE_SYMBOLS
         .into_iter()
         .chain(RESERVED_RAM_SYMBOLS)
+        .chain(CATALOG_SYMBOLS)
         .chain(CRASH_SYMBOLS)
         .chain(PSP_SYMBOLS)
     {
@@ -452,6 +474,7 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
         fat,
         usb,
         codec_guard,
+        catalog,
     ] = spans.as_slice()
     else {
         return Err("internal span count mismatch".to_string());
@@ -499,6 +522,7 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
             &process,
             arena,
             codec_guard,
+            catalog,
             &rx,
         ])?;
         stack_report = vec![
@@ -522,6 +546,7 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
             scratch,
             arena,
             codec_guard,
+            catalog,
             &rx,
             &worker,
         ])?;

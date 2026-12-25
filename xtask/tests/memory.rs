@@ -21,6 +21,8 @@ fn symbols() -> BTreeMap<String, u64> {
         ("__crash_stack_top", 0x0300_b000),
         ("__reserved_ram_start", 0x0300_b000),
         ("__reserved_ram_end", 0x0301_0000),
+        ("__catalog_start", 0x0302_4000),
+        ("__catalog_end", 0x0304_4000),
         ("__flac_frame", 0x0301_0000),
         ("__flac_ring", 0x0301_9400),
         ("__flac_fat", 0x0302_1400),
@@ -144,6 +146,36 @@ fn reserved_ram_requires_complete_symbol_bounds() {
             error.contains(&format!("missing linker symbol {name}")),
             "{error}"
         );
+    }
+}
+
+#[test]
+fn catalog_bounds_and_guards() {
+    let spans = check_layout(&symbols()).unwrap();
+    let catalog = span(&spans, "Mount catalog");
+    assert_eq!(
+        (catalog.start, catalog.end, catalog.size()),
+        (0x0302_4000, 0x0304_4000, 128 * KIB)
+    );
+    assert_eq!(catalog.start - span(&spans, "Codec page tail").end, 8 * KIB);
+    assert_eq!(0x0305_0000 - catalog.end, 48 * KIB);
+    for (name, value) in [
+        ("__catalog_start", 0x0302_3000),
+        ("__catalog_start", 0x0302_5000),
+        ("__catalog_end", 0x0304_3000),
+        ("__catalog_end", 0x0305_0000),
+    ] {
+        let mut changed = symbols();
+        changed.insert(name.into(), value);
+        assert!(
+            check_layout(&changed).unwrap_err().contains("catalog"),
+            "{name}"
+        );
+    }
+    for name in ["__catalog_start", "__catalog_end"] {
+        let mut changed = symbols();
+        changed.remove(name);
+        assert!(check_layout(&changed).unwrap_err().contains(name));
     }
 }
 
