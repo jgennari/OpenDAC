@@ -8,10 +8,10 @@ mod storage {
     std::thread_local! {
         pub static SD_SECTORS: std::cell::Cell<u64> = const { std::cell::Cell::new(2) };
     }
-    pub struct Storage([[[u8; 512]; 2]; 2]);
+    pub struct Storage([[[u8; 512]; 5]; 2]);
     impl Storage {
         pub fn new() -> Self {
-            Self([[[0; 512]; 2]; 2])
+            Self([[[0; 512]; 5]; 2])
         }
         pub fn present(&self) -> bool {
             true
@@ -119,7 +119,7 @@ impl Usb {
         self.poll_file(file);
     }
     fn finish(&mut self, file: &mut File, status: u8, residue: u32) -> Vec<Vec<u8>> {
-        for _ in 0..25 {
+        for _ in 0..60 {
             self.poll_file(file);
             if self.sent.last().is_some_and(|b| b.starts_with(b"USBS")) {
                 break;
@@ -378,4 +378,37 @@ fn high_speed_partial_read_uses_negotiated_short_packet_boundary() {
     cmd[8..12].copy_from_slice(&1024u32.to_le_bytes());
     usb.send(&mut file, &cmd);
     assert_eq!(usb.finish(&mut file, 0, 512), [vec![0; 512], vec![]]);
+}
+
+#[test]
+fn alternating_pairs_and_single_tail_preserve_order_and_failed_batch_residue() {
+    storage::SD_SECTORS.set(5);
+    for high in [false, true] {
+        for fail in [false, true] {
+            let mut usb = Usb {
+                running: true,
+                configured: true,
+                high,
+                sector_fifo: high,
+                ..Usb::default()
+            };
+            let mut banks = [[[0; 512]; 2]; 2];
+            let mut file = File::new(&mut banks);
+            usb.send(&mut file, &cbw(0, 0x2a, 5));
+            for block in 1..=5 {
+                let value = if fail && block == 4 { 0xf1 } else { block };
+                for packet in [value; 512].chunks(usb.bulk_mps()) {
+                    usb.send(&mut file, packet);
+                }
+            }
+            usb.finish(&mut file, u8::from(fail), if fail { 1536 } else { 0 });
+            usb.send(&mut file, &cbw(0, 0x28, 5));
+            let bytes = usb.finish(&mut file, 0, 0).concat();
+            let expected: Vec<_> = (1..=5)
+                .flat_map(|n| [if fail && n > 2 { 0 } else { n }; 512])
+                .collect();
+            assert_eq!(bytes, expected);
+        }
+    }
+    storage::SD_SECTORS.set(2);
 }
