@@ -1329,7 +1329,7 @@ fn check_flac_navigation(flac: Vec<u8>, paused: bool) {
     const RATE: u64 = 44_100;
     const CLOCK: u64 = 48_000_000;
     const SAMPLE: u32 = 6_000; // Approximately 0.25 ms of board time.
-    const DEADLINE: u64 = 170 * CLOCK / 1000;
+    const DEADLINE: u64 = 145 * CLOCK / 1000;
     const DWELL: u64 = CLOCK / 10; // Watch the new page through subsequent redraws.
 
     let mut files = vec![("ALBUM01/TEST_04.flac".into(), flac)];

@@ -405,6 +405,7 @@ impl Registers for PanelPins {
 }
 
 struct NativePanel<'a> {
+    service_interval: u8,
     tools: &'a mut super::tools::Tools,
     stop: bool,
     low_writes: u8,
@@ -417,11 +418,11 @@ impl Registers for NativePanel<'_> {
 
     fn write(&mut self, address: u32, value: u32) {
         PanelPins.write(address, value);
-        // Service audio every seven bits, only while SCL is low.
+        // Service audio at the selected interval, only while SCL is low.
         // Each bit drives SCL low and sets up SDA with SCL still low.
         if value & (1 << 25) != 0 {
             self.low_writes += 1;
-            if self.low_writes == 14 {
+            if self.low_writes == self.service_interval {
                 self.low_writes = 0;
                 self.tools.native_audio(self.stop);
             }

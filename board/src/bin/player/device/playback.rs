@@ -35,7 +35,7 @@ impl DeviceMenu {
         let mut panel: Option<Refresh> = None;
         let mut next_controls = 0;
         let mut next_refresh = 0;
-        let mut next_panel_burst = 0;
+        let mut next_panel_byte = 0;
         let mut shown_preview = 0;
         let mut last_tick = self.menu.now_us;
 
@@ -82,10 +82,10 @@ impl DeviceMenu {
                 self.oled_healthy &= transfer.finish(&mut PanelPins);
             }
             if let Some(transfer) = &mut panel {
-                if now < next_panel_burst {
+                if now < next_panel_byte {
                     continue;
                 }
-                next_panel_burst = now + if transfer.staged() { 0 } else { 125 };
+                next_panel_byte = now + if transfer.staged() { 0 } else { 125 };
                 if self.step_native_panel(transfer) {
                     panel = None;
                 }
@@ -174,14 +174,18 @@ impl DeviceMenu {
     }
 
     fn step_native_panel(&mut self, transfer: &mut Refresh) -> bool {
+        // Burst only for hidden-bank navigation. Keep periodic playback
+        // updates at one byte per pass with audio service every other bit.
+        let navigation = transfer.staged();
         let mut pins = NativePanel {
+            service_interval: if navigation { 14 } else { 4 },
             stop: self.menu.tools.stop || self.loader_at_us.is_some(),
             tools: &mut self.menu.tools,
             low_writes: 0,
         };
         // Amortize SD, USB and input polling over a short burst. NativePanel
         // still services audio within the burst, including the bank flip.
-        for _ in 0..2 {
+        for _ in 0..if navigation { 2 } else { 1 } {
             self.oled_healthy = transfer.step(&mut pins, &self.frame);
             if !self.oled_healthy || transfer.complete() {
                 break;
