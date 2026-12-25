@@ -15,6 +15,7 @@ const PULSE_FNV: u64 = 0x497e_824c_7410_a47c;
 const FLAC24_44K1_WORDS: usize = 814;
 const FLAC24_44K1_FNV: u64 = 0x24d3_b578_6b64_1710;
 const MP3_FRAMES: usize = 27_342;
+const SYNTHETIC_FLAC_FRAMES: usize = 4097;
 
 const HIGH96_FLAC: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -54,8 +55,12 @@ fn boot_and_select_track(elf: &[u8], name: &str, data: Vec<u8>) -> Nano {
     select_track(Nano::load(elf).unwrap(), name, data)
 }
 
-fn select_track(mut nano: Nano, name: &str, data: Vec<u8>) -> Nano {
-    nano.mount(vec![(name.into(), data)]).unwrap();
+fn select_track(nano: Nano, name: &str, data: Vec<u8>) -> Nano {
+    select_first_track(nano, vec![(name.into(), data)], 5)
+}
+
+fn select_first_track(mut nano: Nano, media: Vec<(String, Vec<u8>)>, settle_slices: usize) -> Nano {
+    nano.mount(media).unwrap();
     for _ in 0..16 {
         let wire = run_instructions(&mut nano, 1_000_000);
         assert!(
@@ -68,7 +73,7 @@ fn select_track(mut nano: Nano, name: &str, data: Vec<u8>) -> Nano {
     assert_eq!(nano.device_ntc1(1, None).unwrap(), (2, 0));
     for _ in 0..2 {
         nano.input(Event::Select);
-        for _ in 0..5 {
+        for _ in 0..settle_slices {
             run_instructions(&mut nano, 1_000_000);
         }
     }
@@ -219,11 +224,16 @@ fn verify_mp3_wire<'a>(wire: &'a [u32], expected: &[i16], name: &str) -> &'a [u3
     assert!(wire[..begin].iter().all(|&word| word == 0));
     assert!(wire[end..].iter().all(|&word| word == 0));
     assert_ne!(&expected[..2], &[0, 0], "{name}: ambiguous MP3 start");
+    compare_mp3_slots(&wire[begin..end], expected, name);
+    &wire[begin..end]
+}
 
+fn compare_mp3_slots(wire: &[u32], expected: &[i16], name: &str) {
+    assert_eq!(wire.len(), expected.len(), "{name}: MP3 slot count");
     // Match the linked VBR check's 3-LSB bound at every native slot.
     // The separate board decoder tests apply their 1-LSB RMS limit to the
     // sustained CRC fixtures after conversion to 48 kHz.
-    for (index, (&word, &expected)) in wire[begin..end].iter().zip(expected).enumerate() {
+    for (index, (&word, &expected)) in wire.iter().zip(expected).enumerate() {
         assert_eq!(word & 0xffff, 0, "{name}: PCM16 wire slot {index}");
         let actual = (word as i32) >> 16;
         let error = actual - i32::from(expected);
@@ -232,7 +242,6 @@ fn verify_mp3_wire<'a>(wire: &'a [u32], expected: &[i16], name: &str) -> &'a [u3
             "{name}: slot {index}, {actual} vs {expected}"
         );
     }
-    &wire[begin..end]
 }
 
 fn flac_reference(name: &str) -> Vec<u32> {
@@ -241,6 +250,19 @@ fn flac_reference(name: &str) -> Vec<u32> {
     bytes
         .chunks_exact(4)
         .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
+        .collect()
+}
+
+fn synthetic_flac_slots(bits: u32) -> Vec<u32> {
+    // The stereo source documented in testdata/reference-pcm.md.
+    (0..SYNTHETIC_FLAC_FRAMES as i32)
+        .flat_map(|i| {
+            [
+                (i * 197 + 761) % 8009 - 4004,
+                (i * 421 + 1201) % 5011 - 2505,
+            ]
+            .map(|sample| (sample << (32 - bits)) as u32)
+        })
         .collect()
 }
 
@@ -258,7 +280,7 @@ fn high_expected() -> Vec<u32> {
     expected
 }
 
-fn wav_fixture(frames: usize) -> (Vec<u8>, Vec<u32>) {
+fn wav_fixture(frames: usize, rate: u32) -> (Vec<u8>, Vec<u32>) {
     let data_size = (frames * 4) as u32;
     let mut wav = Vec::with_capacity(44 + data_size as usize);
     wav.extend(b"RIFF");
@@ -267,8 +289,8 @@ fn wav_fixture(frames: usize) -> (Vec<u8>, Vec<u32>) {
     wav.extend(16_u32.to_le_bytes());
     wav.extend(1_u16.to_le_bytes()); // PCM
     wav.extend(2_u16.to_le_bytes()); // stereo
-    wav.extend(48_000_u32.to_le_bytes());
-    wav.extend(192_000_u32.to_le_bytes());
+    wav.extend(rate.to_le_bytes());
+    wav.extend((rate * 4).to_le_bytes());
     wav.extend(4_u16.to_le_bytes());
     wav.extend(16_u16.to_le_bytes());
     wav.extend(b"data");
@@ -442,9 +464,152 @@ fn linked_direct_mp3_44k1_matches_reference() {
 
 #[test]
 #[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
+fn linked_gapless_auto_advance_at_48k() {
+    for (mp3, channels, rate, settle) in [("mp3-48000", 2, 48000, 5), ("mp3-11025", 1, 11025, 12)] {
+        check_album(mp3, channels, rate, settle);
+    }
+}
+
+fn check_album(mp3_name: &str, channels: usize, rate: usize, settle: usize) {
+    const RATE: u32 = 48_000;
+    const SYSTEM_HZ: u64 = 48_000_000;
+    const DMA_BLOCK: usize = 480;
+
+    let (wav, wav_slots) = wav_fixture(9_617, RATE);
+    let flac = reference("flac-48000-24.flac");
+    let flac_slots = synthetic_flac_slots(24);
+    let mp3 = reference(&format!("{mp3_name}.mp3"));
+    let mp3_samples = mp3_reference(mp3_name, channels, rate);
+
+    // Numbering determines the firmware's folder order. The playlist covers
+    // all six directed format changes using one Play event.
+    let tracks = [
+        ("01.wav", &wav, wav_slots.len()),
+        ("02.flac", &flac, flac_slots.len()),
+        ("03.mp3", &mp3, mp3_samples.len()),
+        ("04.wav", &wav, wav_slots.len()),
+        ("05.mp3", &mp3, mp3_samples.len()),
+        ("06.flac", &flac, flac_slots.len()),
+        ("07.wav", &wav, wav_slots.len()),
+    ];
+    let total_slots = tracks.iter().map(|track| track.2).sum::<usize>();
+    let media = tracks
+        .iter()
+        .map(|(name, data, _)| ((*name).into(), (*data).clone()))
+        .collect();
+    let mut nano = select_first_track(Nano::load(&player_elf()).unwrap(), media, settle);
+    let before = nano.playback_probe();
+    nano.input(Event::Play);
+    let mut wire = Vec::new();
+    let mut windows = Vec::new();
+    let mut quiet_ticks = 0;
+    for _ in 0..800 {
+        let start_cycle = nano.cycles();
+        let start_slot = wire.len();
+        wire.extend(run_instructions(&mut nano, 240_000));
+        let elapsed = nano.cycles() - start_cycle;
+        windows.push((start_slot, wire.len(), elapsed));
+        if wire.len() == start_slot && start_slot != 0 {
+            quiet_ticks += 1;
+            if quiet_ticks == 60 {
+                break;
+            }
+        } else {
+            quiet_ticks = 0;
+        }
+    }
+    let after = nano.playback_probe();
+    let status = nano.device_ntv1(2).unwrap();
+    assert_eq!(
+        &status[..5],
+        &[4, RATE, 9617, 9617, 0],
+        "{status:?} wire {}",
+        wire.len()
+    );
+    assert_eq!(status[6], 0);
+    let starts = after.dma_starts - before.dma_starts;
+    assert!(
+        wire.iter().any(|&slot| slot != 0),
+        "no album PCM: {after:?}, NTV1 {:?}",
+        nano.device_ntv1(2)
+    );
+    let begin = source_begin(&wire, &wav_slots);
+    let end = begin + total_slots;
+    assert!(
+        end <= wire.len(),
+        "short album PCM: expected {total_slots} slots, captured {} after startup, {starts} DMA starts",
+        wire.len() - begin
+    );
+
+    // Locate the first track once. Each successor must begin at its exact
+    // predicted offset even if the capture contains another matching marker.
+    let mut offset = begin;
+    for (name, _, slots) in tracks {
+        if offset != begin {
+            assert_ne!(
+                ((offset - begin) / 2) % DMA_BLOCK,
+                0,
+                "{name}: aligned seam"
+            );
+        }
+        let actual = &wire[offset..offset + slots];
+        if name.ends_with(".mp3") {
+            compare_mp3_slots(actual, &mp3_samples, name);
+        } else {
+            let expected = if name.ends_with(".wav") {
+                &wav_slots
+            } else {
+                &flac_slots
+            };
+            for (slot, (actual, expected)) in actual.iter().zip(expected).enumerate() {
+                assert_eq!(actual, expected, "{name}: slot {slot}, {starts} DMA starts");
+            }
+        }
+        offset += slots;
+    }
+
+    // An empty FIFO can leave holes in time with no corresponding wire slots.
+    // Check cumulative cadence over the windows wholly inside the source PCM.
+    let mut elapsed = 0;
+    let mut frames = 0;
+    for (start, stop, cycles) in windows {
+        if start <= begin || stop >= end {
+            continue;
+        }
+        elapsed += cycles;
+        let captured = ((stop - start) / 2) as u64;
+        frames += captured;
+        let scaled = elapsed * u64::from(RATE);
+        let scaled_window = cycles * u64::from(RATE);
+        assert!(
+            (scaled / SYSTEM_HZ..=scaled.div_ceil(SYSTEM_HZ)).contains(&frames)
+                && (scaled_window / SYSTEM_HZ..=scaled_window.div_ceil(SYSTEM_HZ))
+                    .contains(&captured),
+            "I²S cadence interrupted near source frame {} ({starts} DMA starts)",
+            (stop - begin) / 2
+        );
+    }
+    assert!(frames > 0, "no active cadence windows");
+    assert_eq!(starts, 1, "unexpected DMA transport restart: {after:?}");
+    assert!(
+        after.dma_arms > before.dma_arms + 1,
+        "expected normal DMA rearms"
+    );
+    assert!(
+        quiet_ticks >= 60 && !after.tx && after.dma_channels == 0,
+        "album did not retire: {after:?}"
+    );
+    assert!(
+        wire[end..].iter().all(|&slot| slot == 0),
+        "extra PCM after the album"
+    );
+}
+
+#[test]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_wav_48k_matches_synthesized_pcm() {
     let elf = player_elf();
-    let (wav, expected) = wav_fixture(9_617);
+    let (wav, expected) = wav_fixture(9_617, 48_000);
     let mut nano = boot_and_select_track(&elf, "TEST.wav", wav);
     let track_frame = *nano.frame();
     nano.input(Event::Play);
@@ -500,7 +665,7 @@ fn linked_browsing_stays_open_then_sleep_and_wake_pause() {
     nano.input(Event::Rotate(1)); // Player
     run_instructions(&mut nano, 4_000_000);
 
-    let (wav, _) = wav_fixture(48_000 * 26);
+    let (wav, _) = wav_fixture(48_000 * 26, 48_000);
     let mut nano = select_track(nano, "SLEEP.WAV", wav);
     nano.input(Event::Play);
     assert!(
@@ -872,23 +1037,14 @@ linked_mp3_rates! {
 #[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_flac_remaining_rate_and_precision_pairs_match_reference() {
     let elf = player_elf();
-    let frames = 4097;
     for (rate, bits) in [(44_100, 16), (48_000, 24), (88_200, 16), (96_000, 16)] {
         let name = format!("flac-{rate}-{bits}.flac");
-        let expected: Vec<_> = (0..frames as i32)
-            .flat_map(|i| {
-                [
-                    (i * 197 + 761) % 8009 - 4004,
-                    (i * 421 + 1201) % 5011 - 2505,
-                ]
-                .map(|sample| (sample << (32 - bits)) as u32)
-            })
-            .collect();
+        let expected = synthetic_flac_slots(bits);
         let mut nano = boot_and_select_track(&elf, "PULSE.flac", reference(&name));
         let track_frame = *nano.frame();
         nano.input(Event::Play);
         let wire = play_collect(&mut nano, 150);
-        verify_eof(&mut nano, track_frame, rate, frames, &name);
+        verify_eof(&mut nano, track_frame, rate, SYNTHETIC_FLAC_FRAMES, &name);
         verify_exact_wire(&wire, &expected, &name);
     }
 }
@@ -1146,4 +1302,68 @@ fn verify_rollover_replay(elf: &[u8], name: &str, flac: &[u8], expected: &[u32])
         timing.cal_steps_during_stalls,
     );
     timing.cal_steps_during_stalls
+}
+
+#[test]
+#[ignore = "requires a linked IRQ player ELF and a release build"]
+fn linked_gapless_repeated_formats() {
+    let elf = player_elf();
+    let (wav, expected) = wav_fixture(9_617, 48_000);
+    for (ext, file, samples, rate) in [
+        ("WAV", wav, expected, 48_000),
+        ("FLAC", HIGH96_FLAC.to_vec(), high_expected(), 96_000),
+        ("FLAC", HIGH88_FLAC.to_vec(), high_expected(), 88_200),
+        (
+            "MP3",
+            read_fixture("board/tests/fixtures/mp3-pulse.mp3"),
+            vec![],
+            44_100,
+        ),
+    ] {
+        let media = (1..=2)
+            .map(|i| (format!("0{i}.{ext}"), file.clone()))
+            .collect();
+        let mut nano = select_first_track(Nano::load(&elf).unwrap(), media, 5);
+        nano.input(Event::Play);
+        let wire = play_collect(&mut nano, 560);
+        let status = nano.device_ntv1(2).unwrap();
+        assert_eq!(status[6], 0, "{rate}: {status:?}");
+        assert_eq!(status[1], rate);
+        assert_eq!(nano.playback_probe().dma_starts, 1, "{rate}: {status:?}");
+        if ext == "MP3" {
+            verify_mp3_wire(&wire, &mp3_reference("mp3-pulse", 2, 44_100).repeat(2), ext);
+        } else {
+            verify_exact_wire(&wire, &samples.repeat(2), ext);
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a linked IRQ player ELF and a release build"]
+fn linked_gapless_rate_change_restarts() {
+    let (wav, expected) = wav_fixture(9617, 48_000);
+    let mut nano = select_first_track(
+        Nano::load(&player_elf()).unwrap(),
+        vec![
+            ("01.WAV".into(), wav),
+            (
+                "02.MP3".into(),
+                read_fixture("board/tests/fixtures/mp3-pulse.mp3"),
+            ),
+        ],
+        5,
+    );
+    nano.input(Event::Play);
+    let mut wire = vec![];
+    for _ in 0..240 {
+        wire.extend(run_instructions(&mut nano, 1_000_000));
+    }
+    assert_eq!(nano.playback_probe().dma_starts, 2);
+    let at = source_begin(&wire, &expected) + expected.len();
+    verify_exact_wire(&wire[..at + 960], &expected, "WAV before rate change");
+    verify_mp3_wire(
+        &wire[at..],
+        &mp3_reference("mp3-pulse", 2, 44_100),
+        "MP3 after rate change",
+    );
 }

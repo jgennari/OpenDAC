@@ -194,6 +194,11 @@ impl<'a, R: Registers, C: FnMut() -> u32> Playback<'a, R, C> {
         self.rate
     }
 
+    /// Age of the active DMA block in the playback clock domain.
+    pub fn block_age_us(&self, now: u32) -> u32 {
+        now.wrapping_sub(self.since)
+    }
+
     pub fn counters(&self) -> Counters {
         self.counters
     }

@@ -14,7 +14,67 @@ pub(super) fn same_insertion() -> bool {
     }
 }
 
+fn publish_format(ui: &mut Ui, plan: TrackPlan) {
+    ui.set_music_format(match plan {
+        TrackPlan::Wav(_) => MusicFormat::WavPcm16Stereo48k,
+        TrackPlan::Compressed(plan, _) => plan.music_format(),
+        TrackPlan::Tool(_) => unreachable!(),
+    });
+}
+
+pub(super) fn probe_read(
+    v: &mut Volume,
+    file: &mut FileCursor,
+    offset: u64,
+    dst: &mut [u8],
+) -> Result<FileStep, fat::Error<DiskError>> {
+    match v.poll_file(file, offset, dst) {
+        Err(fat::Error::Device(sd::StreamingError::Pending)) => Ok(FileStep::Pending),
+        result => result,
+    }
+}
+
 impl Media {
+    fn successor(&mut self, ui: &Ui) -> Result<(), ()> {
+        if !self.native.probing {
+            let i = ui.music_successor().ok_or(())?;
+            let disk = self.volume.as_mut().ok_or(())?;
+            // A decoder can finish with a speculative SD transaction in flight.
+            match self
+                .native_card
+                .borrow_mut()
+                .as_mut()
+                .ok_or(())?
+                .retire_read()
+            {
+                Err(sd::StreamingError::Pending) => return Ok(()),
+                Err(_) => return Err(()),
+                Ok(()) => {}
+            }
+            let (first, size) = self.queue.key(&self.player, i);
+            if self.queue.catalog {
+                match self
+                    .player
+                    .check_cached_start(disk, &mut self.stage, first, size)
+                {
+                    None => return Ok(()),
+                    Some(false) => return Err(()),
+                    Some(true) => {}
+                }
+            }
+            let file = disk
+                .file_cursor(Entry::from_file(first, size))
+                .map_err(|_| ())?;
+            self.track = Some(Track::new(file));
+            self.native.probing = true;
+        }
+        self.poll_track_format()?;
+        if let Some(plan) = self.track.as_ref().and_then(|t| t.native) {
+            self.native.chain(plan);
+        }
+        Ok(())
+    }
+
     #[inline(never)]
     pub(super) fn poll_track_format(&mut self) -> Result<(), ()> {
         let v = self.volume.as_mut().ok_or(())?;
@@ -25,9 +85,8 @@ impl Media {
         }
 
         if !t.format_checked {
-            let FileStep::Read(n) = v
-                .poll_file(&mut t.file, 0, &mut self.stage[..42])
-                .map_err(|_| ())?
+            let FileStep::Read(n) =
+                probe_read(v, &mut t.file, 0, &mut self.stage[..42]).map_err(|_| ())?
             else {
                 return Ok(());
             };
@@ -67,7 +126,7 @@ impl Media {
             if let Some(range) = t
                 .header
                 .poll(t.file.byte_len(), |offset, dst| {
-                    match v.poll_file(&mut t.file, offset, dst)? {
+                    match probe_read(v, &mut t.file, offset, dst)? {
                         FileStep::Read(n) => Ok::<_, fat::Error<DiskError>>(Some(n)),
                         FileStep::Pending => Ok(None),
                     }
@@ -348,7 +407,14 @@ impl Slot {
         // SAFETY: Music owns the verified arena until native teardown and
         // checked SD retirement. USB must acquire the same owner first.
         #[expect(unsafe_code)]
-        let started = unsafe { m.native.start(scratch, plan, self.native_output_mode) };
+        let started = unsafe {
+            m.native.start(
+                scratch,
+                plan,
+                self.native_output_mode,
+                ui.music_successor().is_some(),
+            )
+        };
         match started {
             Ok(()) => {
                 let fat = (&raw mut __flac_fat).cast::<fat::FatLinkCache>();
@@ -368,11 +434,7 @@ impl Slot {
         }
         self.running = m.native.busy();
         if self.running {
-            ui.set_music_format(match plan {
-                TrackPlan::Wav(_) => MusicFormat::WavPcm16Stereo48k,
-                TrackPlan::Compressed(plan, _) => plan.music_format(),
-                TrackPlan::Tool(_) => unreachable!(),
-            });
+            publish_format(ui, plan);
         } else {
             m.track = None;
             ui.music_status(Transport::Failed);
@@ -404,8 +466,12 @@ impl Slot {
             // SAFETY: LiveTools owns the verified arena after SD retirement.
             #[expect(unsafe_code)]
             unsafe {
-                m.native
-                    .start(scratch, TrackPlan::Tool(signal), self.native_output_mode)
+                m.native.start(
+                    scratch,
+                    TrackPlan::Tool(signal),
+                    self.native_output_mode,
+                    false,
+                )
             }?;
             Ok(true)
         })();
@@ -480,6 +546,22 @@ impl Slot {
                     self.native_fault = 0xf2;
                 }
                 return dirty;
+            }
+            if !paused
+                && let Some(plan) = track.native
+                && m.native.crossed(plan)
+            {
+                ui.music_status(Transport::Finished);
+                ui.take_music();
+                publish_format(ui, plan);
+                m.native.chaining = ui.music_successor().is_some();
+                return true;
+            }
+            if m.native.track_end {
+                if !paused && m.native.chaining && m.successor(ui).is_err() {
+                    m.native.chaining = false;
+                }
+                return false;
             }
             poll_native_input(&mut m.native, disk, track);
             // An outstanding browser sector was handled above. Keep the

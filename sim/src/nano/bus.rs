@@ -195,6 +195,7 @@ pub struct Board {
     card_present: bool,
     nvic: Nvic,
     dmac: Dmac,
+    dma_starts: u64,
     stuck_at: Option<(u64, u64)>,
     pub(super) replay: Option<replay::Replay>,
     pub(super) sd: Sd,
@@ -265,6 +266,7 @@ impl Board {
             card_present: false,
             nvic: Nvic::default(),
             dmac: Dmac::default(),
+            dma_starts: 0,
             stuck_at: None,
             replay: None,
             sd: Sd::default(),
@@ -441,6 +443,7 @@ impl Board {
             tx: self.audio.tx_running(),
             dma_channels: self.dmac.read(0x6000_03a0).unwrap(),
             dma_arms: self.dmac.arms,
+            dma_starts: self.dma_starts,
             stuck_at: self.stuck_at,
             irq_closed: nvic_closed && dma_masked && cpu.interrupts_masked(),
             psp_selected: cpu.uses_psp(),
@@ -778,7 +781,11 @@ impl Board {
                 self.flush_cycles();
             }
         }
+        let dma_requested = self.audio.dma_requested();
         if self.audio.write(address, value) {
+            if !dma_requested && self.audio.dma_requested() {
+                self.dma_starts += 1;
+            }
             if matches!(address, 0x4003_0000 | 0x4003_0008) {
                 self.refresh_audio_clock();
             }

@@ -26,6 +26,18 @@ use opendac_board::{
     wav::Header,
 };
 
+impl Track {
+    fn new(file: FileCursor) -> Self {
+        Self {
+            file,
+            header: Header::new(),
+            native: None,
+            format_checked: false,
+            mp3_admission: None,
+        }
+    }
+}
+
 struct Track {
     file: FileCursor,
     header: Header,
@@ -680,16 +692,7 @@ impl Slot {
                     m.track = v
                         .file_cursor(Entry::from_file(first, size))
                         .ok()
-                        .map(|file| Track {
-                            file,
-                            header: Header::new(),
-
-                            native: None,
-
-                            format_checked: false,
-
-                            mp3_admission: None,
-                        });
+                        .map(Track::new);
                     if m.track.is_none() {
                         ui.music_status(Transport::Failed);
                     }

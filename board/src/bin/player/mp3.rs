@@ -28,13 +28,13 @@ impl Admission {
         let size = file.byte_len() as u32;
         let left = size - self.offset;
         let want = (left as usize).min(DURATION_PREFIX);
-        let n = match volume
-            .poll_file(
-                file,
-                u64::from(self.offset) + self.filled as u64,
-                &mut stage[self.filled..want],
-            )
-            .map_err(|_| ())?
+        let n = match super::playback::probe_read(
+            volume,
+            file,
+            u64::from(self.offset) + self.filled as u64,
+            &mut stage[self.filled..want],
+        )
+        .map_err(|_| ())?
         {
             FileStep::Pending => return Ok(None),
             FileStep::Read(0) => return Err(()),

@@ -147,6 +147,31 @@ With v0.2.4 player firmware, Now Playing scrolls long titles and shows the detec
 cargo run --locked --release -p opendac-sim -- --firmware player.bin --sd "$HOME/Music"
 ```
 
+### Gapless firmware regression
+
+Run from the repository root. Leave `NANO_RX` unset to use the local player.
+
+```sh
+./scripts/player.sh build
+cargo test --locked --release -p opendac-sim --test dual_core linked_gapless -- --ignored
+```
+
+Each seven-track playlist runs from one Play event and exercises all six
+directions between WAV, FLAC and MP3 at a 48 kHz output rate. One uses native
+48 kHz MP3 and the other converts 11.025 kHz mono. Each transition falls inside
+a 480-frame DMA block. The tests check exact WAV and FLAC wire samples, trimmed
+MP3 within three PCM16 counts, uninterrupted I²S cadence and one DMA start.
+Separate runs repeat WAV, 44.1 kHz MP3 and 88.2/96 kHz FLAC, and verify a
+restart for 48 to 44.1 kHz.
+
+At decoder EOF, Core A admits the next file while buffered samples play.
+Direct DMA reserves at least half a block for decoder handoff. The renderer
+retains its partial block and skips terminal padding until the queue ends or
+the rate changes. Now Playing follows retired DMA frames. If an entire short
+successor decodes before the boundary retires, the display can advance early
+to let the next file fill the same block. Slow physical media can still
+exhaust the reserve. These checks cover simulated digital output only.
+
 ## Tools
 
 Starting with v0.3.2 player firmware, Play opens the live editor for the selected signal. Turn the wheel to adjust the signal and use Previous / Next for volume within the limit in Settings. Play pauses or resumes and Back stops. Sine Tone, Note to Hz, Waveform and Stereo Check sustain until stopped. Noise plays for two seconds, Sweep for ten seconds and Bench Test for 30 seconds. Older imported players use their own controls.

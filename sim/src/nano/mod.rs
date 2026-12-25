@@ -35,6 +35,8 @@ pub struct PlaybackProbe {
     pub tx: bool,
     pub dma_channels: u32,
     pub dma_arms: u64,
+    /// Times firmware enabled I²S TX DMA requests.
+    pub dma_starts: u64,
     pub stuck_at: Option<(u64, u64)>,
     pub irq_closed: bool,
     pub psp_selected: bool,

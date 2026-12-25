@@ -160,6 +160,12 @@ pub struct Player {
     saved_ram_timing: u16,
     pacing_start: u32,
     route: Option<ClockRestore>,
+    rx: Option<hardware::PreparedRx>,
+    pub(super) chaining: bool,
+    pub(super) probing: bool,
+    pub(super) track_end: bool,
+    origin: u32,
+    boundary: Option<u32>,
     worker: Option<hardware::HardwareWorker>,
     output: Option<Output>,
     render: Option<Render>,
@@ -187,6 +193,12 @@ impl Player {
             saved_ram_timing: 0,
             pacing_start: 0,
             route: None,
+            rx: None,
+            chaining: false,
+            probing: false,
+            track_end: false,
+            origin: 0,
+            boundary: None,
             worker: None,
             output: None,
             render: None,
@@ -238,6 +250,7 @@ impl Player {
         scratch: *mut Scratch,
         plan: TrackPlan,
         mode: OutputMode,
+        chaining: bool,
     ) -> Result<(), u8> {
         if self.busy() {
             return Err(1);
@@ -245,6 +258,7 @@ impl Player {
 
         let generation = self.generation.wrapping_add(1);
         *self = Self::new();
+        self.chaining = chaining;
 
         {
             self.generation = generation;
@@ -339,7 +353,7 @@ impl Player {
 
         let compressed = matches!(plan, TrackPlan::Compressed(..));
 
-        let rx = if compressed {
+        let rx = if compressed || self.chaining {
             // SAFETY: the handoff was validated and the caller reserves Core B RAM.
             #[expect(unsafe_code)]
             let prepared = unsafe { hardware::prepare_local_rx(handoff) };
@@ -384,29 +398,8 @@ impl Player {
             }
         };
 
-        if let Some(rx) = rx {
-            let start = {
-                let TrackPlan::Compressed(plan, _) = plan else {
-                    unreachable!();
-                };
-                // SAFETY: rx owns the staged worker image and reserved memory.
-                #[expect(unsafe_code)]
-                unsafe {
-                    hardware::start_compressed(plan, rx, settle)
-                }
-            };
-            match start {
-                Ok(worker) => self.worker = Some(worker),
-                Err(mut error) => {
-                    self.stats[13] = error.fault.code();
-                    if error.cleanup.is_err() && error.retry_retire(settle).is_err() {
-                        self.quarantine(12);
-                    }
-                    return Err(8);
-                }
-            }
-        }
-
+        self.rx = rx;
+        self.launch(plan)?;
         // SAFETY: the caller excludes the USB arena overlay.
         // Initialize before creating any references. All subsequent borrows
         // are of disjoint fields. Core B uses its own workspace and mailbox.
@@ -445,6 +438,49 @@ impl Player {
             9u8
         })?;
         self.render = Some(render);
+        self.install_source(plan, tool);
+        self.output = Some(Output::new(format, digital_only));
+        if let Err(error) = self.output.as_mut().unwrap().prepare() {
+            self.fault(error);
+            self.stopping = true;
+        }
+        self.stats[0] = OPENING;
+        Ok(())
+    }
+
+    fn launch(&mut self, plan: TrackPlan) -> Result<(), u8> {
+        if let TrackPlan::Compressed(plan, _) = plan {
+            let start = {
+                let rx = self.rx.as_ref().ok_or(8u8)?;
+                // SAFETY: rx owns the staged worker image and reserved memory.
+                #[expect(unsafe_code)]
+                unsafe {
+                    hardware::start_compressed(plan, rx, settle)
+                }
+            };
+            match start {
+                Ok(worker) => self.worker = Some(worker),
+                Err(mut error) => {
+                    self.stats[13] = error.fault.code();
+                    if error.cleanup.is_err() && error.retry_retire(settle).is_err() {
+                        // A handoff can fail with DMA still running. Close the
+                        // output before quarantining the shared reservation.
+                        if self.render.is_some() {
+                            self.stats[9] = 12;
+                        } else {
+                            self.quarantine(12);
+                        }
+                    }
+                    return Err(8);
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    fn install_source(&mut self, plan: TrackPlan, tool: Option<Live>) {
+        let arena = timing::arena();
         match plan {
             TrackPlan::Compressed(plan, _) => {
                 // SAFETY: only the compressed source borrows this input field.
@@ -474,13 +510,76 @@ impl Player {
                 self.tool = Some((live, signal));
             }
         }
-        self.output = Some(Output::new(format, digital_only));
-        if let Err(error) = self.output.as_mut().unwrap().prepare() {
-            self.fault(error);
-            self.stopping = true;
+    }
+
+    // Only switch producers after all mailbox PCM is in the shared reserve.
+    // Keep the renderer, partial block, clocks and output gain intact.
+    pub(super) fn chain(&mut self, plan: TrackPlan) {
+        let rate = match plan {
+            TrackPlan::Compressed(p, _) => p.output_hz(),
+            TrackPlan::Wav(_) => PcmSource::RATE_HZ,
+            TrackPlan::Tool(_) => unreachable!(),
+        };
+        // Direct DMA needs foreground service near the end of each 10 ms
+        // block. Leave at least half a block for CAL reset and startup.
+        if rate == self.stats[1]
+            && rate <= 48_000
+            && self
+                .render
+                .as_ref()
+                .unwrap()
+                .direct()
+                .block_age_us(now_us())
+                >= 5000
+        {
+            return;
         }
-        self.stats[0] = OPENING;
-        Ok(())
+        self.chaining = false;
+        if rate != self.stats[1] || self.rx.is_none() {
+            return;
+        }
+        if let Some(worker) = &mut self.worker
+            && worker.retire(settle).is_err()
+        {
+            self.fault(12);
+            self.stopping = true;
+            return;
+        }
+        self.worker = None;
+        self.source = None;
+        self.wav = None;
+        if let Err(code) = self.launch(plan) {
+            self.fault(code);
+            self.stopping = true;
+            return;
+        }
+        self.boundary = Some(self.render.as_ref().unwrap().accepted);
+        self.generation = self.generation.wrapping_add(1);
+        self.install_source(plan, None);
+        self.wav_eof = false;
+        self.track_end = false;
+        self.probing = false;
+    }
+
+    pub(super) fn crossed(&mut self, plan: TrackPlan) -> bool {
+        let Some(end) = self.boundary else {
+            return false;
+        };
+        let rendered = self.render.as_ref().unwrap().frames();
+        // A short successor can finish before the first block retires.
+        // Release the single pending boundary then so we can fill that block.
+        if rendered < end && !self.track_end {
+            return false;
+        }
+        self.boundary = None;
+        self.origin = end;
+        self.stats[2] = rendered.saturating_sub(end);
+        self.stats[3] = match plan {
+            TrackPlan::Compressed(_, frames) => frames,
+            TrackPlan::Wav(range) => range.frames,
+            TrackPlan::Tool(_) => unreachable!(),
+        };
+        true
     }
 
     #[inline(never)]
@@ -603,7 +702,7 @@ impl Player {
             _ => self.close(),
         };
         if let Some(render) = self.render.as_mut() {
-            self.stats[2] = render.frames();
+            self.stats[2] = render.frames().saturating_sub(self.origin);
             self.stats[5] = render.submissions;
             self.stats[6] = render.underflows();
 
@@ -736,13 +835,17 @@ impl Player {
                     return Err(26);
                 }
             } else {
-                self.worker.as_mut().unwrap().client().request_stop();
+                if let Some(worker) = self.worker.as_mut() {
+                    worker.client().request_stop();
+                }
             }
             self.stats[0] = CLOSING;
             return Ok(());
         }
         let render = self.render.as_mut().unwrap();
-        let eof = if self.wav.is_some() {
+        self.track_end = if self.track_end {
+            true
+        } else if self.wav.is_some() {
             self.wav_eof
         } else {
             let worker = self.worker.as_mut().unwrap();
@@ -759,6 +862,7 @@ impl Player {
             render.receive(client, status == Status::End)
         };
 
+        let eof = self.track_end && !self.chaining && self.boundary.is_none();
         let percent = if paused { 0 } else { volume };
         let high_rate = self.stats[1] >= 88_200;
         if !self.digital_only
@@ -883,6 +987,10 @@ impl Player {
     /// storage and all other APLL clients quiescent through the transition.
     pub fn storage_idle(&mut self) {
         if self.stats[0] != STORAGE {
+            return;
+        }
+        if self.stats[9] == 12 {
+            self.quarantine(12);
             return;
         }
         if let Some(worker) = self.worker.as_mut()

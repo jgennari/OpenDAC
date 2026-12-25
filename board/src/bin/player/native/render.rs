@@ -34,6 +34,7 @@ pub(super) struct Render {
     pub(super) error: u32,
     enqueued: u64,
     real: [Option<Marker>; 2],
+    pub(super) accepted: u32,
     completed: u32,
     heard_pcm: bool,
     last_pcm_end: u64,
@@ -72,6 +73,7 @@ impl Render {
             error: 0,
             enqueued: 0,
             real: [None; 2],
+            accepted: 0,
             completed: 0,
             heard_pcm: false,
             last_pcm_end: 0,
@@ -200,7 +202,7 @@ impl Render {
             }
             return eof && !pending;
         }
-        eof
+        eof && !pending
     }
 
     pub(super) fn has_pcm(&self) -> bool {
@@ -242,7 +244,11 @@ impl Render {
     }
 
     pub(super) fn push_pcm(&mut self, pcm: &[[i32; 2]]) -> bool {
-        self.reserve.push(pcm)
+        if !self.reserve.push(pcm) {
+            return false;
+        }
+        self.accepted = self.accepted.saturating_add(pcm.len() as u32);
+        true
     }
 
     #[cfg(target_arch = "arm")]

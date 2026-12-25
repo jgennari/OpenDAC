@@ -1818,6 +1818,7 @@ fn standalone_browses_and_advances_against_the_captured_queue() {
     assert_eq!(ui.music_index(), 4);
     assert!(!ui.music_now_playing());
 
+    assert_eq!(ui.music_successor(), Some(2));
     ui.music_status(Transport::Finished);
     assert_eq!(ui.take_music(), Some(MusicCommand::Start(2)));
     assert!(!ui.music_start_from_browser());
@@ -1961,6 +1962,7 @@ fn standalone_natural_end_stops_and_card_removal_clears_playback() {
     ui.input(Rotate(i32::MAX));
     ui.input(Select);
     assert_eq!(ui.take_music(), Some(MusicCommand::Start(12)));
+    assert_eq!(ui.music_successor(), None);
     ui.music_status(Transport::Finished);
     assert_eq!(ui.take_music(), Some(MusicCommand::Stop));
     assert_eq!(ui.transport(), None);
@@ -2316,6 +2318,7 @@ fn auto_advance_off_stops_at_natural_eof_from_playback_and_browser() {
         if browse {
             ui.input(Select);
         }
+        assert_eq!(ui.music_successor(), None);
         ui.music_status(Transport::Finished);
         assert_eq!(ui.take_music(), Some(MusicCommand::Stop));
         assert_eq!(ui.music_playing_index(), None);

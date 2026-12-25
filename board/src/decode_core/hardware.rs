@@ -226,7 +226,7 @@ pub use arm::{HardwareWorker, StartError, prepare_local_rx, start};
     target_os = "none",
     feature = "audio-engine-output-irq"
 ))]
-pub use arm::{CompressedPlan, start_compressed};
+pub use arm::{CompressedPlan, PreparedRx, start_compressed};
 
 #[cfg(all(target_arch = "arm", target_os = "none"))]
 #[allow(unsafe_code)]
@@ -466,7 +466,7 @@ mod arm {
         }
     }
 
-    /// Proof that this track staged the CAL image under reset at idle clocks.
+    /// Proof that this session staged the CAL image under reset at idle clocks.
     pub struct PreparedRx(());
 
     /// Validate the idle Loader handoff and stage the mirror with CAL held reset.
@@ -585,12 +585,12 @@ mod arm {
         #[cfg(feature = "audio-engine-output-irq")]
         {
             let plan = CompressedPlan::flac(info, size).map_err(refused)?;
-            unsafe { start_compressed(plan, rx, settle) }
+            unsafe { start_compressed(plan, &rx, settle) }
         }
         #[cfg(not(feature = "audio-engine-output-irq"))]
         {
             validate_flac(info, size).map_err(refused)?;
-            unsafe { launch(info, size, rx, settle) }
+            unsafe { launch(info, size, &rx, settle) }
         }
     }
 
@@ -602,7 +602,7 @@ mod arm {
     #[cfg(feature = "audio-engine-output-irq")]
     pub unsafe fn start_compressed(
         plan: CompressedPlan,
-        rx: PreparedRx,
+        rx: &PreparedRx,
         settle: impl FnMut(),
     ) -> Result<HardwareWorker, StartError> {
         unsafe { launch(plan.codec, plan.size, rx, settle) }
@@ -631,7 +631,7 @@ mod arm {
     unsafe fn launch(
         codec: Codec,
         size: u32,
-        _rx: PreparedRx,
+        _rx: &PreparedRx,
         settle: impl FnMut(),
     ) -> Result<HardwareWorker, StartError> {
         let mut io = Mmio(settle);

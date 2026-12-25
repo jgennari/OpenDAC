@@ -497,6 +497,14 @@ impl Ui {
             .is_none_or(|b| b.start_from_browser)
     }
 
+    /// Natural successor in the captured queue, independent of the visible page.
+    pub fn music_successor(&self) -> Option<usize> {
+        let queue = self.music.standalone.as_ref()?.queue?;
+        let next = queue.index + 1;
+        (!self.auto_advance_off && !queue.needs_start && next < queue.directory.len())
+            .then_some(next)
+    }
+
     /// Track position in the list captured at playback start.
     pub fn music_playing_index(&self) -> Option<usize> {
         match &self.music.standalone {

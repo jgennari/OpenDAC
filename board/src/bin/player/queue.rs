@@ -6,7 +6,6 @@ struct FolderTrack {
     first: u32,
     size: u32,
     title: [u8; 40],
-    len: u8,
 }
 
 pub(super) struct Queue {
@@ -35,8 +34,8 @@ impl Queue {
                 row.size = entry.size;
                 let title = player.folder_title(i);
                 let len = title.floor_char_boundary(row.title.len());
+                row.title.fill(0);
                 row.title[..len].copy_from_slice(&title.as_bytes()[..len]);
-                row.len = len as u8;
             }
         }
     }
@@ -46,7 +45,11 @@ impl Queue {
             player.index.title_for_slot(self.slots[i])
         } else {
             let row = &self.page[i];
-            core::str::from_utf8(&row.title[..usize::from(row.len)]).unwrap_or("")
+            // FAT titles cannot contain NUL. Padding keeps each entry at
+            // 48 bytes without reserving a separate aligned length field.
+            core::str::from_utf8(&row.title)
+                .unwrap_or("")
+                .trim_end_matches('\0')
         }
     }
 
