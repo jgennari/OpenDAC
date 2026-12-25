@@ -8,7 +8,7 @@ use storage::Storage;
 enum State {
     Command,
     Read(u64),
-    Write { at: usize },
+    Write { sector: usize },
     Data { at: usize, end: usize },
     ShortPacket,
     Status,
@@ -18,7 +18,9 @@ enum State {
 
 pub struct File<'a> {
     storage: Storage,
-    sector: &'a mut [u8; 512],
+    banks: &'a mut [[[u8; 512]; 2]; 2],
+    bank: usize,
+    mps: usize,
     state: State,
     sense: [Sense; 2],
     lun: usize,
@@ -26,7 +28,7 @@ pub struct File<'a> {
     ejected: [bool; 2],
     eject_in_flight: bool,
     accessed: [bool; 2],
-    received: bool,
+    received: usize,
     pending: Option<Command>,
     tag: [u8; 4],
     residue: u32,
@@ -38,10 +40,12 @@ pub struct File<'a> {
 }
 
 impl<'a> File<'a> {
-    pub fn new(sector: &'a mut [u8; 512]) -> Self {
+    pub fn new(banks: &'a mut [[[u8; 512]; 2]; 2]) -> Self {
         Self {
             storage: Storage::new(),
-            sector,
+            banks,
+            bank: 0,
+            mps: 64,
             state: State::Command,
             sense: [Sense(0, 0); 2],
             lun: 0,
@@ -49,7 +53,7 @@ impl<'a> File<'a> {
             ejected: [false; 2],
             eject_in_flight: false,
             accessed: [false; 2],
-            received: false,
+            received: 0,
             pending: None,
             tag: [0; 4],
             residue: 0,
@@ -101,6 +105,7 @@ impl<'a> File<'a> {
     }
 
     fn start(&mut self, cmd: Command, usb: &mut Usb) {
+        self.mps = usb.bulk_mps();
         self.tag = cmd.tag;
         self.residue = cmd.size;
         self.remaining = 0;
@@ -114,7 +119,12 @@ impl<'a> File<'a> {
         } else {
             self.storage.capacity(lun)
         };
-        let action = cmd.action(sectors, writable, &mut self.sense[lun], self.sector);
+        let action = cmd.action(
+            sectors,
+            writable,
+            &mut self.sense[lun],
+            &mut self.banks[self.bank][0],
+        );
         if matches!(
             action,
             Action::Read { .. } | Action::Write { .. } | Action::Prevent(true)
@@ -134,8 +144,8 @@ impl<'a> File<'a> {
             }
             self.lba = Some(u64::from(lba));
             self.remaining = cmd.size;
-            self.received = false;
-            self.state = State::Write { at: 0 };
+            self.received = 0;
+            self.state = State::Write { sector: 0 };
             return;
         }
         if cmd.size == 0 {
@@ -181,10 +191,7 @@ impl<'a> File<'a> {
             self.end_data()
         } else {
             match action {
-                Action::Read { lba, .. } => {
-                    self.lba = Some(u64::from(lba) + 1);
-                    State::Read(u64::from(lba))
-                }
+                Action::Read { lba, .. } => State::Read(u64::from(lba)),
                 _ => State::Data {
                     at: 0,
                     end: self.remaining as usize,
@@ -194,7 +201,7 @@ impl<'a> File<'a> {
     }
 
     fn end_data(&self) -> State {
-        if self.residue != 0 && self.sent.is_multiple_of(64) {
+        if self.residue != 0 && self.sent.is_multiple_of(self.mps as u32) {
             State::ShortPacket
         } else {
             State::Status
@@ -204,40 +211,64 @@ impl<'a> File<'a> {
     fn packet(&mut self, packet: &[u8]) {
         match self.state {
             State::Command => self.pending = Command::parse(packet),
-            State::Write { at } => {
-                self.received = packet.len() == 64 && !self.received;
-                if self.received {
-                    self.sector[at..at + 64].copy_from_slice(packet);
+            State::Write { sector } => {
+                let at = self.received;
+                if packet.len() == self.mps && at < 512 {
+                    self.banks[self.bank][sector][at..at + self.mps].copy_from_slice(packet);
+                    self.received += self.mps;
+                } else {
+                    // Reject the complete batch even if more packets follow.
+                    self.received = usize::MAX;
                 }
             }
             _ => (),
         }
     }
 
-    fn write_step(&mut self, usb: &mut Usb, at: usize) {
+    fn batch(&self) -> usize {
+        if self.lun == 0 && self.remaining > 512 {
+            2
+        } else {
+            1
+        }
+    }
+
+    fn write_step(&mut self, usb: &mut Usb, sector: usize) {
         if !core::mem::take(&mut usb.alternate.bulk_done) {
-            usb.arm_bulk_out();
+            usb.arm_bulk_out(512);
             return;
         }
-        if !core::mem::take(&mut self.received) {
+        let blocks = self.batch();
+        if core::mem::take(&mut self.received) != 512 {
             self.status = 2;
             usb.set_bulk_halt(false, true);
             self.state = State::Status;
             return;
         }
-        if at + 64 < 512 {
-            self.state = State::Write { at: at + 64 };
-            usb.arm_bulk_out();
+        if sector + 1 < blocks {
+            self.state = State::Write { sector: sector + 1 };
+            usb.arm_bulk_out(512);
             return;
+        }
+        // Arm the next sector before programming this bank. RX FIFO
+        // backpressure bounds what can arrive while the CPU is in storage.
+        let ready = self.bank;
+        self.bank ^= 1;
+        let bytes = (blocks * 512) as u32;
+        self.remaining -= bytes;
+        if self.remaining != 0 {
+            usb.arm_bulk_out(512);
         }
         // The host may already have queued the entire OUT transfer.
         // Drain complete packets after a media fault, keeping the full
         // uncommitted residue and never touching the retired disk again.
-        self.remaining -= 512;
         if let Some(lba) = self.lba {
-            if self.storage.write(self.lun, lba, self.sector) {
-                self.residue -= 512;
-                self.lba = Some(lba + 1);
+            if self
+                .storage
+                .write(self.lun, lba, &self.banks[ready][..blocks])
+            {
+                self.residue -= bytes;
+                self.lba = Some(lba + blocks as u64);
             } else {
                 self.storage.retire(self.lun);
                 self.sense[self.lun] = Sense(3, 0x0c);
@@ -248,13 +279,13 @@ impl<'a> File<'a> {
         self.state = if self.remaining == 0 {
             State::Status
         } else {
-            State::Write { at: 0 }
+            State::Write { sector: 0 }
         };
     }
 
     fn step(&mut self, usb: &mut Usb) {
         match self.state {
-            State::Write { at } => self.write_step(usb, at),
+            State::Write { sector } => self.write_step(usb, sector),
             State::Command => {
                 if core::mem::take(&mut usb.alternate.bulk_done) {
                     if let Some(command) = self.pending.take() {
@@ -265,16 +296,22 @@ impl<'a> File<'a> {
                         self.state = State::ResetRequired;
                     }
                 } else {
-                    usb.arm_bulk_out();
+                    usb.arm_bulk_out(usb.bulk_mps());
                 }
             }
             // bulk_in copies the previous bytes into the hardware FIFO
             // before returning. The sector buffer is already free for reuse.
             State::Read(lba) => {
-                if self.storage.read(self.lun, lba, self.sector) {
+                let blocks = self.batch();
+                self.bank ^= 1;
+                if self
+                    .storage
+                    .read(self.lun, lba, &mut self.banks[self.bank][..blocks])
+                {
+                    self.lba = Some(lba + blocks as u64);
                     self.state = State::Data {
                         at: 0,
-                        end: self.remaining.min(512) as usize,
+                        end: self.remaining.min(blocks as u32 * 512) as usize,
                     };
                 } else {
                     self.storage.retire(self.lun);
@@ -284,12 +321,12 @@ impl<'a> File<'a> {
                 }
             }
             State::Data { at, end } => {
-                let next = if usb.sector_fifo {
-                    end
+                let next = if usb.sector_fifo || self.mps == 512 {
+                    (at + 512).min(end)
                 } else {
                     (at + 64).min(end)
                 };
-                if usb.bulk_in(&self.sector[at..next]) {
+                if usb.bulk_in(&self.banks[self.bank].as_flattened()[at..next]) {
                     let sent = (next - at) as u32;
                     self.sent += sent;
                     self.remaining -= sent;
@@ -297,9 +334,7 @@ impl<'a> File<'a> {
                     self.state = if next < end {
                         State::Data { at: next, end }
                     } else if self.remaining != 0 {
-                        let lba = self.lba.unwrap();
-                        self.lba = Some(lba + 1);
-                        State::Read(lba)
+                        State::Read(self.lba.unwrap())
                     } else {
                         self.end_data()
                     };
@@ -340,7 +375,7 @@ impl Usb {
             self.alternate.bulk_done = false;
             file.pending = None;
             file.eject_in_flight = false;
-            file.received = false;
+            file.received = 0;
             file.state = State::Command;
             if reset && stop_in(DIEPCTL1) {
                 let fifo = u32::from(self.dedicated_fifos);
@@ -350,7 +385,7 @@ impl Usb {
         }
         if self.running {
             let halt = if self.alternate.halt_out { STALL } else { 0 };
-            self.service_out_stop(BULK_OUT, BULK | halt);
+            self.service_out_stop(BULK_OUT, self.bulk_ctl() | halt);
         }
         if self.configured && self.session() {
             file.step(self);

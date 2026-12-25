@@ -165,9 +165,8 @@ fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano) {
     assert_eq!(nano.board.read(CRU_BASE + 0xc4, 4).unwrap() & 2, 0);
     audio_retired(nano);
     let file_overlay = words(nano, CODEC_BASE, USB_BYTES);
-    assert_ne!(native_overlay[..128], file_overlay[..128]);
-    assert!(file_overlay[..128].iter().all(|&word| word == 0));
-    assert_eq!(native_overlay[128..], file_overlay[128..]);
+    assert_ne!(native_overlay, file_overlay);
+    assert!(file_overlay.iter().all(|&word| word == 0));
     check_reserved(nano, "USB File");
     mount(
         nano,

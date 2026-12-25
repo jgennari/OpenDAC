@@ -309,12 +309,12 @@ impl DeviceMenu {
     #[inline(never)]
     fn usb_file(&mut self) -> bool {
         let mode = UsbMode::File;
-        let sector = (&raw mut __usb_work).cast::<[u8; 512]>();
+        let sector = (&raw mut __usb_work).cast::<[[[u8; 512]; 2]; 2]>();
         // SAFETY: UsbFile owns the overlay after the previous card owner
         // completed checked retirement.
         #[expect(unsafe_code)]
         let sector = unsafe {
-            sector.write([0; 512]);
+            sector.write([[[0; 512]; 2]; 2]);
             &mut *sector
         };
         let mut file = usb::File::new(sector);
@@ -330,7 +330,11 @@ impl DeviceMenu {
                 break;
             }
             file.advance_mount(self.menu.now_us.wrapping_sub(started));
-            self.usb.poll_file(&mut file);
+            // Drain a bounded burst between menu samples. Each poll still
+            // checks bus reset and services EP0 before advancing BOT.
+            for _ in 0..4 {
+                self.usb.poll_file(&mut file);
+            }
             let session = self.usb.session();
             let status = if file.blocks_exit(session) {
                 UsbStatus::Sharing

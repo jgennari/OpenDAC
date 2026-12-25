@@ -23,15 +23,15 @@ mod storage {
         pub fn capacity(&mut self, lun: usize) -> (u64, bool) {
             (if lun == 0 { SD_SECTORS.get() } else { 2 }, true)
         }
-        pub fn read(&mut self, lun: usize, lba: u64, out: &mut [u8; 512]) -> bool {
-            *out = self.0[lun][lba as usize];
+        pub fn read(&mut self, lun: usize, lba: u64, out: &mut [[u8; 512]]) -> bool {
+            out.copy_from_slice(&self.0[lun][lba as usize..][..out.len()]);
             true
         }
-        pub fn write(&mut self, lun: usize, lba: u64, data: &[u8; 512]) -> bool {
-            if data == &[0xf1; 512] {
+        pub fn write(&mut self, lun: usize, lba: u64, data: &[[u8; 512]]) -> bool {
+            if data.contains(&[0xf1; 512]) {
                 return false;
             }
-            self.0[lun][lba as usize] = *data;
+            self.0[lun][lba as usize..][..data.len()].copy_from_slice(data);
             true
         }
     }
@@ -68,6 +68,9 @@ struct Usb {
     packet: Option<Vec<u8>>,
     sent: Vec<Vec<u8>>,
     armed: bool,
+    left: usize,
+    high: bool,
+    arms: Vec<usize>,
 }
 impl Usb {
     fn session(&self) -> bool {
@@ -78,7 +81,18 @@ impl Usb {
             self.alternate.halt_out = halt;
         }
     }
-    fn arm_bulk_out(&mut self) {
+    fn bulk_mps(&self) -> usize {
+        if self.high { 512 } else { 64 }
+    }
+    fn bulk_ctl(&self) -> u32 {
+        BULK
+    }
+    fn arm_bulk_out(&mut self, bytes: usize) {
+        if self.armed {
+            return;
+        }
+        self.left = bytes;
+        self.arms.push(bytes);
         self.armed = !self.alternate.halt_out;
     }
     fn bulk_in(&mut self, data: &[u8]) -> bool {
@@ -92,7 +106,9 @@ impl Usb {
     fn poll_alternate(&mut self, mut receive: impl FnMut(&[u8])) {
         if let Some(bytes) = self.packet.take() {
             receive(&bytes);
-            self.alternate.bulk_done = true;
+            self.left -= bytes.len();
+            self.alternate.bulk_done = self.left == 0 || bytes.len() < self.bulk_mps();
+            self.armed = !self.alternate.bulk_done;
         }
     }
     fn send(&mut self, file: &mut File, packet: &[u8]) {
@@ -140,7 +156,7 @@ fn write_read_sync_and_eject_each_disk() {
             sector_fifo,
             ..Usb::default()
         };
-        let mut sector = [0; 512];
+        let mut sector = [[[0; 512]; 2]; 2];
         let mut file = File::new(&mut sector);
         assert!(file.present());
         for lun in [0, 1] {
@@ -209,7 +225,7 @@ fn reset_short_packet_and_wrong_cbw_size_cannot_publish_partial_sector() {
         configured: true,
         ..Usb::default()
     };
-    let mut sector = [0; 512];
+    let mut sector = [[[0; 512]; 2]; 2];
     let mut file = File::new(&mut sector);
     for case in 0..3 {
         let mut cmd = cbw(0, 0x2a, 1);
@@ -243,7 +259,7 @@ fn failed_write_drains_queued_out_packets_before_next_command() {
         configured: true,
         ..Usb::default()
     };
-    let mut sector = [0; 512];
+    let mut sector = [[[0; 512]; 2]; 2];
     let mut file = File::new(&mut sector);
     for failed in 0..2 {
         usb.send(&mut file, &cbw(1, 0x2a, 2));
@@ -278,7 +294,7 @@ fn large_sd_gets_one_mount_window_and_ejection_cancels_pending_media() {
             configured: true,
             ..Usb::default()
         };
-        let mut buf = [0; 512];
+        let mut buf = [[[0; 512]; 2]; 2];
         let mut file = File::new(&mut buf);
         file.begin_mount();
         file.advance_mount(23_999_999);
@@ -304,4 +320,62 @@ fn large_sd_gets_one_mount_window_and_ejection_cancels_pending_media() {
         }
     }
     storage::SD_SECTORS.set(2);
+}
+
+#[test]
+fn sector_arms_pair_sd_and_reset_discards_incomplete_batch() {
+    for high in [false, true] {
+        let mut usb = Usb {
+            running: true,
+            configured: true,
+            high,
+            sector_fifo: true,
+            ..Usb::default()
+        };
+        let mut banks = [[[0; 512]; 2]; 2];
+        let mut file = File::new(&mut banks);
+        let mps = usb.bulk_mps();
+        for cut in [true, false] {
+            usb.arms.clear();
+            usb.send(&mut file, &cbw(0, 0x2a, 2));
+            for packet in [0x37; 512].chunks(mps) {
+                usb.send(&mut file, packet);
+            }
+            assert_eq!(usb.arms, [mps, 512, 512]);
+            if cut {
+                usb.alternate.bulk_reset = true;
+                usb.poll_file(&mut file);
+            } else {
+                for packet in [0xa1; 512].chunks(mps) {
+                    usb.send(&mut file, packet);
+                }
+                usb.finish(&mut file, 0, 0);
+            }
+            usb.send(&mut file, &cbw(0, 0x28, 2));
+            let data = usb.finish(&mut file, 0, 0);
+            assert_eq!(
+                data,
+                [
+                    vec![if cut { 0 } else { 0x37 }; 512],
+                    vec![if cut { 0 } else { 0xa1 }; 512]
+                ]
+            );
+        }
+    }
+}
+
+#[test]
+fn high_speed_partial_read_uses_negotiated_short_packet_boundary() {
+    let mut usb = Usb {
+        running: true,
+        configured: true,
+        high: true,
+        ..Usb::default()
+    };
+    let mut banks = [[[0; 512]; 2]; 2];
+    let mut file = File::new(&mut banks);
+    let mut cmd = cbw(0, 0x28, 1);
+    cmd[8..12].copy_from_slice(&1024u32.to_le_bytes());
+    usb.send(&mut file, &cmd);
+    assert_eq!(usb.finish(&mut file, 0, 512), [vec![0; 512], vec![]]);
 }

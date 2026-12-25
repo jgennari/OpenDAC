@@ -86,31 +86,31 @@ impl Storage {
             .map_or((0, false), |card| (card.sectors(), !card.write_protected()))
     }
 
-    pub fn read(&mut self, lun: usize, lba: u64, data: &mut [u8; 512]) -> bool {
+    pub fn read(&mut self, lun: usize, lba: u64, data: &mut [[u8; 512]]) -> bool {
         if lun == 1 {
             return self
                 .internal
                 .as_mut()
-                .is_some_and(|device| device.read_sector(lba, data).is_ok());
+                .is_some_and(|device| device.read_sector(lba, &mut data[0]).is_ok());
         }
         lun == 0
             && self
                 .card
                 .as_mut()
-                .is_some_and(|card| card.read_sector(lba, data).is_ok())
+                .is_some_and(|card| card.read_sectors(lba, data).is_ok())
     }
 
-    pub fn write(&mut self, lun: usize, lba: u64, data: &[u8; 512]) -> bool {
+    pub fn write(&mut self, lun: usize, lba: u64, data: &[[u8; 512]]) -> bool {
         if lun == 1 {
             return self
                 .internal
                 .as_mut()
-                .is_some_and(|device| device.write(lba, data));
+                .is_some_and(|device| device.write(lba, &data[0]));
         }
         lun == 0
             && self
                 .card
                 .as_mut()
-                .is_some_and(|card| card.write_sector(lba, data).is_ok())
+                .is_some_and(|card| card.write_sectors(lba, data).is_ok())
     }
 }
