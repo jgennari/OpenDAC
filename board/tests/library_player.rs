@@ -879,6 +879,37 @@ mod large_card {
             }
         }
         #[test]
+        fn home_preload_never_creates_or_repairs_a_snapshot() {
+            let (reads, removed) = (Cell::new(0), Cell::new(false));
+            let mut c = card(&reads, &removed, 70);
+            for stage in 0..3 {
+                if stage == 2 {
+                    c.disk.sector(data(2))[22] += 1;
+                }
+                let (mut p, mut ui) = boot(&mut c);
+                {
+                    let mut v = OwnedFat32::mount(&mut c).unwrap();
+                    for _ in 0..600 {
+                        p.preload_catalog(&mut v, &mut [0; 512]).unwrap();
+                    }
+                }
+                assert!(c.tags.is_empty() && c.writes.is_empty());
+                if stage == 1 {
+                    assert_eq!(p.progress().tracks, 70);
+                    let before = reads.get();
+                    p.input(&mut ui, Event::Rotate(2));
+                    p.input(&mut ui, Event::Select);
+                    poll(&mut c, &mut p, &mut ui, 35);
+                    assert_eq!(p.title(&ui), "A0000");
+                    assert_eq!(reads.get() - before, 1); // fixture remount only
+                } else {
+                    poll(&mut c, &mut p, &mut ui, 4000);
+                    assert!(!c.writes.is_empty());
+                }
+            }
+        }
+
+        #[test]
         fn reboot_cached_groups_precede_verification_and_rebuild_ignores_cache() {
             let (reads, removed) = (Cell::new(0), Cell::new(false));
             let mut c = card(&reads, &removed, 813);

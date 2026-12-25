@@ -82,6 +82,23 @@ impl Folders {
         }
     }
 
+    /// Home may restore and verify an existing snapshot. Creating an index,
+    /// reading audio tags or rewriting the card waits for explicit navigation.
+    pub fn preload_catalog<D: BlockDevice>(
+        &mut self,
+        v: &mut OwnedFat32<D>,
+        stage: &mut [u8; 512],
+    ) -> Result<(), fat::Error<D::Error>> {
+        if let Some(m) = self.mount.0.as_deref_mut() {
+            match m.state.phase {
+                Phase::Open => m.open(v, stage),
+                Phase::Verify => m.step(v, &mut self.index, stage, &mut || {})?,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     pub fn rebuild_library(&mut self) {
         if let Some(m) = self.mount.0.as_deref_mut() {
             m.catalog.reset();

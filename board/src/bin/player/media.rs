@@ -143,6 +143,7 @@ pub struct Slot {
     internal: bool,
     switching_source: bool,
     rebuild: bool,
+    preloading: bool,
 }
 impl Slot {
     /// USB control reads the last published state without advancing the filesystem.
@@ -280,6 +281,7 @@ impl Slot {
         false
     }
     pub fn opened(&mut self, ui: &mut Ui, now: u64) {
+        self.preloading = false;
         if self.media.as_ref().is_none_or(|m| m.volume.is_none()) {
             self.schedule_mount(ui, now);
         }
@@ -564,13 +566,27 @@ impl Slot {
             return false;
         }
         self.rebuild |= ui.take_rebuild_library();
+        // Home is already interactive, USB enumeration has had a chance to
+        // finish and the startup RAM proof passed. Try only once per boot.
+        let preload = self.media.is_none()
+            && self.due.is_none()
+            && !self.internal
+            && now >= 500_000
+            && ui.music_selected()
+            && !ui.music_open()
+            && !ui.asleep()
+            && inserted();
+        if preload {
+            self.due = Some(now);
+        }
         if self.due.is_some_and(|t| now >= t) {
             if self.native_busy() {
                 self.due = Some(now + 20_000);
                 return false;
             }
             self.due = None;
-            if ui.music_open()
+            self.preloading = preload;
+            if (ui.music_open() || preload)
                 && let Err(e) = self.mount(ui)
             {
                 self.metrics[2] = match e {
@@ -620,6 +636,13 @@ impl Slot {
         if !ui.music_playback_open() {
             return false;
         }
+        if self.preloading && !self.rebuild {
+            if m.player.preload_catalog(v, &mut m.stage).is_err() {
+                self.close(ui, Directory::Unreadable);
+                return true;
+            }
+            return false;
+        }
         if self.rebuild
             && !self.internal
             && !m.player.visible
@@ -628,6 +651,7 @@ impl Slot {
             && !m.native.busy()
         {
             self.rebuild = false;
+            self.preloading = false;
             m.player.rebuild_library();
         }
         if let Some(cmd) = m.player.request.take() {
