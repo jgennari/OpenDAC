@@ -834,18 +834,16 @@ impl Player {
                 if self.stats[4] != 0 {
                     return Err(26);
                 }
-            } else {
-                if let Some(worker) = self.worker.as_mut() {
-                    worker.client().request_stop();
-                }
+            } else if let Some(worker) = self.worker.as_mut() {
+                worker.client().request_stop();
             }
             self.stats[0] = CLOSING;
             return Ok(());
         }
         let render = self.render.as_mut().unwrap();
-        self.track_end = if self.track_end {
-            true
-        } else if self.wav.is_some() {
+        // CAL can still fault after publishing End. Monitor it until reset,
+        // including while the renderer drains the final buffered frames.
+        self.track_end = if self.wav.is_some() {
             self.wav_eof
         } else {
             let worker = self.worker.as_mut().unwrap();
