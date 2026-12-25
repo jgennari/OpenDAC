@@ -23,7 +23,7 @@
 
 ### Player qualification
 
-- [x] Verify [OLED navigation while playing and paused](docs/development/oled-navigation.md) in Virtual Nano. Both FLAC wheel steps took at most 129 ms with zero reported underruns.
+- [x] Verify [OLED navigation while playing and paused](docs/development/oled-navigation.md) in Virtual Nano. Both FLAC wheel steps took at most 144 ms with zero reported underruns.
 
 - [ ] Measure decoder and SD latency, minimum audio reserve, both stacks and Stop latency.
 - [ ] Verify Core B retirement, shared memory ownership, clock changes and fault recovery under load. [Memory budget](docs/history/player-budget.md)
