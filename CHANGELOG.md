@@ -2,7 +2,15 @@
 
 ## Unreleased
 
-- Player starts indexing in the background when storage mounts. Artists and Albums share the same scan and open from memory once it finishes. Files still browses folders directly. On writable FAT32 SD cards, the player saves a hidden 128 KiB OPENDAC.IDX file and restores the catalog after reboot. It checks for changes in the background. Use Settings → Rebuild Library to force a new scan. Libraries that exceed the 128 KiB budget retain paged browsing.
+## v0.5.11
+
+### Faster music browsing
+
+- Artists and Albums share a 128 KiB in-memory catalog. Files still opens folders directly. Larger libraries fall back to paged browsing.
+- On supported writable FAT32 SD cards, the first scan creates a hidden 128 KiB `OPENDAC.IDX` file. On later boots, the player can load it from Home and check for changed files in the background. No manual migration is needed.
+- Choose **Settings → Rebuild Library** to force a fresh scan, especially after editing tags without changing file sizes or timestamps.
+
+The emulator’s virtual SD card is read-only. It builds the in-memory catalog again each session. The public player download remains for emulator use only.
 
 ## v0.5.9
 

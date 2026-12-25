@@ -4,6 +4,18 @@
 
 These checklists describe each release at the time it shipped. Build limits and procedures may have changed since then.
 
+## v0.5.11 — Persistent library and incremental verification
+
+- [x] Restore a [card-specific SD catalog](../development/0511-library.md) and verify directory changes in the background. Host fixtures cover 813 tracks and edited, added, deleted, renamed and moved files.
+- [x] Queue a manual [Rebuild Library](../development/0511-settings.md) from Settings. UI tests and host rebuild tests pass.
+- [x] Verify [cached views on the Nano](../development/0511-library.md#nano-digital-measurements). Artists and Albums opened in 71–109 ms from Select across four restarts. Manual rebuild restored 813 tracks.
+
+## v0.5.10 — Faster first Artists and Albums open
+
+- [x] Reserve [128 KiB for the mount catalog](../development/0510-memory.md) and keep Files independent of [background indexing](../development/0510-core.md).
+- [x] Verify [first-open latency](../development/0510-bench.md) on the linked Virtual Nano. Both views needed zero additional sector reads after indexing 256 tracks. Host tests cover card replacement and overflow.
+- [x] Measure [USB-powered Nano browsing](../development/0510-bench.md#nano-hw-100-digital-check) on 813 tracks. After indexing, Artists opened in 61 ms and Albums in 62 ms. Artists took 6.54 s during a fresh scan.
+
 ## v0.5.9 — Auto Power Off, shutdown and battery management
 
 - [x] [Linked display timeout](../development/059-timeout.md) blanks the OLED while playback continues. Wake preserves the playing track and library selection.

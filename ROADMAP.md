@@ -10,18 +10,6 @@
 2. **Verify** — Include evidence in `docs/` with the feature commit. Once the feature lands on `main`, mark verified results `- [x]` here and link to the evidence. Track simulator, digital hardware and measured analog checks separately. Leave unverified checks open.
 3. **Release** — Move open items to their next target or Unscheduled. Archive finished milestones [newest first](docs/history/roadmap.md). Update the [baseline](#verified-baseline) and [changelog](CHANGELOG.md).
 
-## v0.5.10 — Faster first Artists and Albums open
-
-- [x] Reserve [128 KiB for the mount catalog](docs/development/0510-memory.md) and keep Files independent of [background indexing](docs/development/0510-core.md).
-- [x] Verify [first-open latency](docs/development/0510-bench.md) on the linked Virtual Nano. Both views needed zero additional sector reads after indexing 256 tracks. Host tests cover card replacement and overflow.
-- [x] Measure [USB-powered Nano browsing](docs/development/0510-bench.md#nano-hw-100-digital-check) on 813 tracks. After indexing, Artists opened in 61 ms and Albums in 62 ms. Artists took 6.54 s during a fresh scan.
-
-## v0.5.11 — Persistent library and incremental verification
-
-- [x] Restore a [card-specific SD catalog](docs/development/0511-library.md) and verify directory changes in the background. Host fixtures cover 813 tracks and edited, added, deleted, renamed and moved files.
-- [x] Queue a manual [Rebuild Library](docs/development/0511-settings.md) from Settings. UI tests and host rebuild tests pass.
-- [x] Verify [cached views on the Nano](docs/development/0511-library.md#nano-digital-measurements). Artists and Albums opened in 71–109 ms from Select across four restarts. Manual rebuild restored 813 tracks.
-
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
 
 ### Next hardware check
@@ -122,6 +110,7 @@ Keep production builds independent of [stock fixtures](docs/history/stock-option
 
 | Area | Evidence and scope |
 | --- | --- |
+| Library v0.5.11 | [Host cache tests and Nano measurements](docs/development/0511-library.md) cover incremental verification, cached browsing and manual rebuild. |
 | Power v0.5.9 | [Shutdown and timers](docs/development/059-power.md) passed linked tests. The [USB badge](docs/development/059-badge.md) and [timer lists](docs/development/059-settings.md) were checked through the Nano display mirror. |
 | Battery v0.5.8 | [OLED and gauge tests](docs/history/roadmap.md#v058--battery-and-charging-on-the-echo-nano) passed. [USB bench readings](docs/development/058-telemetry.md#automatic-gauge-on-hw-100) reproduced FULL. Capacity and charge termination remain unverified. |
 | Player layout | [224 KiB image and 220 KiB mirror](docs/firmware/memory-map.md) passed [unloaded digital playback and rollback](docs/development/rx224.md) on one Nano. Battery cold boot and early-crash recovery remain open. |
