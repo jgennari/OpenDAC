@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## v0.5.12
+
+### Settings survive a reboot
+
+- Nano firmware remembers volume, Vol Limit, Screen Timeout, Auto Power Off and Auto Advance on internal storage. No SD card or manual migration is required.
+- Choose **Settings → Startup Volume**. **Safe** defaults to the last level capped at 15%. **Last Used** restores the previous level, including mute. **Fixed** uses the percentage you choose under **Fixed Volume**. Vol Limit caps every mode. Last Used and Fixed can start loud.
+- Stop playback and allow two seconds to save, or use normal shutdown. Abrupt power loss can discard pending changes. The hidden `OPENDAC.CFG` file requires a supported writable internal FAT32 volume.
+
+Cold boots were tested in Virtual Nano. Desktop and web emulators still start without internal storage. The public player download remains for emulator use only.
+
 ## v0.5.11
 
 ### Faster music browsing

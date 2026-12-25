@@ -4,6 +4,11 @@
 
 These checklists describe each release at the time it shipped. Build limits and procedures may have changed since then.
 
+## v0.5.12 — Persistent settings
+
+- [x] Save and restore [player preferences](../development/0512-ui.md) on internal storage. [Host tests](../development/0512-fat.md) cover validation and an offline backup overlay.
+- [x] Verify [startup volume](../development/0512-settings.md) across linked Virtual Nano cold boots and normal shutdown.
+
 ## v0.5.11 — Persistent library and incremental verification
 
 - [x] Restore a [card-specific SD catalog](../development/0511-library.md) and verify directory changes in the background. Host fixtures cover 813 tracks and edited, added, deleted, renamed and moved files.

@@ -14,6 +14,8 @@
 
 ### Next hardware check
 
+- [ ] Verify [eMMC settings](docs/development/0512-settings.md) on backed-up HW 1.0.0 across idle saves, shutdown, USB File and cold boots with no SD card. Check interrupted writes separately.
+
 - [ ] Check catalog RAM ownership under load, playback continuity and remount behavior on HW 1.0.0.
 
 - [ ] On HW 1.0.0, compare [digital readings and OLED transitions](docs/development/059-power.md#hardware-baseline) during browsing, playback and USB attach/detach.
@@ -110,6 +112,7 @@ Keep production builds independent of [stock fixtures](docs/history/stock-option
 
 | Area | Evidence and scope |
 | --- | --- |
+| Settings v0.5.12 | [Virtual Nano cold boots](docs/development/0512-settings.md) verified Fixed, Last Used and Safe. The offline backup passed in-memory updates. |
 | Library v0.5.11 | [Host cache tests and Nano measurements](docs/development/0511-library.md) cover incremental verification, cached browsing and manual rebuild. |
 | Power v0.5.9 | [Shutdown and timers](docs/development/059-power.md) passed linked tests. The [USB badge](docs/development/059-badge.md) and [timer lists](docs/development/059-settings.md) were checked through the Nano display mirror. |
 | Battery v0.5.8 | [OLED and gauge tests](docs/history/roadmap.md#v058--battery-and-charging-on-the-echo-nano) passed. [USB bench readings](docs/development/058-telemetry.md#automatic-gauge-on-hw-100) reproduced FULL. Capacity and charge termination remain unverified. |
