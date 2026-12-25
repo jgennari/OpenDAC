@@ -465,8 +465,8 @@ fn mixed_album_auto_advances_and_restarts() {
     play_album(&mut nano, &refs, "second album pass");
     assert_eq!(
         nano.suppressed_power_downs(),
-        TRACKS.len() as u32,
-        "each track on the replay should complete one timed codec power-down"
+        2,
+        "48 kHz FLAC and WAV share one power-down, then 44.1 kHz MP3 has its own"
     );
 }
 
@@ -1680,7 +1680,9 @@ fn now_playing_scrolls_long_title_and_shows_temporary_volume() {
     }));
 
     ui.tick(750);
-    let scrolled_titles: [Framebuffer; 3] = std::array::from_fn(|_| {
+    // Cover two 125 ms display refreshes in 32 ms marquee steps. A queued
+    // WAV now stages the decoder mirror before the first meter update.
+    let scrolled_titles: [Framebuffer; 8] = std::array::from_fn(|_| {
         let mut frame = Framebuffer::default();
         ui.tick(32);
         ui.render_music_serviced(&mut frame, title, || {});
