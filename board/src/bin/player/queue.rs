@@ -11,7 +11,7 @@ struct FolderTrack {
 
 pub(super) struct Queue {
     // All-zero is a valid empty queue. Slot zero is reserved by the catalog.
-    catalog: bool,
+    pub(super) catalog: bool,
     folder: Name,
     slots: [u8; 32],
     page: [FolderTrack; PAGE_ENTRIES],

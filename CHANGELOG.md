@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Player starts indexing in the background when storage mounts. Artists and Albums share the same scan and open from memory once it finishes. Files still browses folders directly. The index clears on power-off or media change. Libraries that exceed the 128 KiB budget retain paged browsing.
+- Player starts indexing in the background when storage mounts. Artists and Albums share the same scan and open from memory once it finishes. Files still browses folders directly. On writable FAT32 SD cards, the player saves a hidden 128 KiB OPENDAC.IDX file and restores the catalog after reboot. It checks for changes in the background. Use Settings → Rebuild Library to force a new scan. Libraries that exceed the 128 KiB budget retain paged browsing.
 
 ## v0.5.9
 

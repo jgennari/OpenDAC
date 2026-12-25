@@ -142,6 +142,7 @@ pub struct Slot {
     native_remount: bool,
     internal: bool,
     switching_source: bool,
+    rebuild: bool,
 }
 impl Slot {
     /// USB control reads the last published state without advancing the filesystem.
@@ -562,6 +563,7 @@ impl Slot {
         if !self.session.owns(SessionMode::Music) && !self.session.owns(SessionMode::Control) {
             return false;
         }
+        self.rebuild |= ui.take_rebuild_library();
         if self.due.is_some_and(|t| now >= t) {
             if self.native_busy() {
                 self.due = Some(now + 20_000);
@@ -618,6 +620,16 @@ impl Slot {
         if !ui.music_playback_open() {
             return false;
         }
+        if self.rebuild
+            && !self.internal
+            && !m.player.visible
+            && m.track.is_none()
+            && ui.music_playing_index().is_none()
+            && !m.native.busy()
+        {
+            self.rebuild = false;
+            m.player.rebuild_library();
+        }
         if let Some(cmd) = m.player.request.take() {
             match cmd {
                 MusicCommand::Start(i) => {
@@ -628,6 +640,19 @@ impl Slot {
                         return true;
                     }
                     let (first, size) = m.queue.key(&m.player, i);
+                    if m.queue.catalog {
+                        match m.player.check_cached_start(v, &mut m.stage, first, size) {
+                            None => {
+                                m.player.request = Some(cmd);
+                                return false;
+                            }
+                            Some(false) => {
+                                ui.music_status(Transport::Failed);
+                                return true;
+                            }
+                            Some(true) => {}
+                        }
+                    }
                     m.track = v
                         .file_cursor(Entry::from_file(first, size))
                         .ok()

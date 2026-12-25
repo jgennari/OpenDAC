@@ -816,6 +816,211 @@ mod large_card {
     use super::*;
     use opendac_board::library::Folders;
 
+    #[cfg(feature = "player")]
+    mod persistent {
+        use super::*;
+        use opendac_board::fat::OwnedFat32;
+        struct Card<'a> {
+            disk: Disk<'a>,
+            cid: u32,
+            tags: Vec<u64>,
+            writes: Vec<u64>,
+        }
+        impl BlockDevice for Card<'_> {
+            type Error = ();
+            fn sectors(&self) -> u64 {
+                self.disk.sectors()
+            }
+            fn read_sector(&mut self, lba: u64, out: &mut [u8; 512]) -> Result<(), ()> {
+                if lba >= data(BASE) {
+                    self.tags.push(lba);
+                }
+                self.disk.read_sector(lba, out)
+            }
+            fn cache_id(&self) -> Option<[u32; 4]> {
+                Some([1, 2, 3, self.cid])
+            }
+            fn cache_write(&mut self, lba: u64, b: &[u8; 512]) -> bool {
+                self.writes.push(lba);
+                *self.disk.sector(lba) = *b;
+                true
+            }
+        }
+        fn card<'a>(reads: &'a Cell<u32>, removed: &'a Cell<bool>, count: usize) -> Card<'a> {
+            let mut disk = Disk::new(reads, removed);
+            populate(&mut disk, count, false);
+            disk.link(1, 0x0fff_ffff);
+            Card {
+                disk,
+                cid: 4,
+                tags: vec![],
+                writes: vec![],
+            }
+        }
+        fn boot(c: &mut Card<'_>) -> (Folders, Ui) {
+            c.tags.clear();
+            c.writes.clear();
+            let mut p = Folders::EMPTY;
+            let mut ui = Ui::standalone();
+            p.enable_catalog();
+            p.reset(
+                &mut ui,
+                Directory::Loaded {
+                    folders: 0,
+                    tracks: 0,
+                },
+            );
+            (p, ui)
+        }
+        fn poll(c: &mut Card<'_>, p: &mut Folders, ui: &mut Ui, count: usize) {
+            let mut v = OwnedFat32::mount(c).unwrap();
+            for _ in 0..count {
+                p.poll(&mut v, ui, &mut [0; 512]).unwrap();
+            }
+        }
+        #[test]
+        fn reboot_cached_groups_precede_verification_and_rebuild_ignores_cache() {
+            let (reads, removed) = (Cell::new(0), Cell::new(false));
+            let mut c = card(&reads, &removed, 813);
+            let (mut p, mut ui) = boot(&mut c);
+            poll(&mut c, &mut p, &mut ui, 20000);
+            assert_eq!(p.progress().tracks, 813);
+            assert!(!c.writes.is_empty());
+            for view in [2, 3] {
+                let (mut p, mut ui) = boot(&mut c);
+                p.input(&mut ui, Event::Rotate(view));
+                p.input(&mut ui, Event::Select);
+                let before = reads.get();
+                poll(&mut c, &mut p, &mut ui, 35);
+                assert_eq!(p.title(&ui), if view == 2 { "A0000" } else { "Album 0000" });
+                eprintln!("cached view {view}: {} sectors", reads.get() - before);
+                assert!(reads.get() - before < 290);
+                p.input(&mut ui, Event::Back);
+                poll(&mut c, &mut p, &mut ui, 4000);
+                assert_eq!(p.progress().tracks, 813);
+                assert!(c.tags.is_empty() && c.writes.is_empty());
+            }
+            let (mut p, mut ui) = boot(&mut c);
+            p.rebuild_library();
+            poll(&mut c, &mut p, &mut ui, 20000);
+            assert!(!c.writes.is_empty() && c.tags.contains(&data(BASE + 812)));
+        }
+
+        #[test]
+        fn reconcile_only_changed_tracks_and_reject_stale_keys() {
+            let (reads, removed) = (Cell::new(0), Cell::new(false));
+            let mut c = card(&reads, &removed, 70);
+            let (mut p, mut ui) = boot(&mut c);
+            poll(&mut c, &mut p, &mut ui, 4000);
+            // Edited tag with identical file size but a new FAT modification time.
+            let block = c.disk.sector(data(BASE));
+            let pos = block.windows(5).position(|x| x == b"A0000").unwrap();
+            block[pos..pos + 5].copy_from_slice(b"00000");
+            let dir = c.disk.sector(data(2));
+            dir[22] = 42;
+            let size = u32::from_le_bytes(dir[28..32].try_into().unwrap());
+            dir[32] = 0xe5;
+            dir[64] = b'Z';
+            let n = c.disk.wave(BASE + 80, 1, "Added", "Solo", "New", 1);
+            c.disk.dir_entry(2, 71, b"ADDED   WAV", BASE + 80, n);
+            let (mut p, mut ui) = boot(&mut c);
+            poll(&mut c, &mut p, &mut ui, 1);
+            {
+                let mut v = OwnedFat32::mount(&mut c).unwrap();
+                let mut valid = None;
+                for _ in 0..200 {
+                    valid = p.check_cached_start(&mut v, &mut [0; 512], BASE, size);
+                    if valid.is_some() {
+                        break;
+                    }
+                }
+                assert_eq!(valid, Some(false));
+                assert_eq!(
+                    p.check_cached_start(&mut v, &mut [0; 512], BASE + 1, size),
+                    Some(false)
+                );
+                assert_eq!(
+                    p.check_cached_start(&mut v, &mut [0; 512], BASE + 3, size),
+                    Some(true)
+                );
+            }
+            poll(&mut c, &mut p, &mut ui, 4000);
+            c.tags.sort();
+            c.tags.dedup();
+            assert_eq!(c.tags, [data(BASE), data(BASE + 2), data(BASE + 80)]);
+            assert!(!c.writes.is_empty());
+            assert_eq!(p.progress().tracks, 70);
+            let (mut p, mut ui) = boot(&mut c);
+            poll(&mut c, &mut p, &mut ui, 4000);
+            assert!(c.tags.is_empty() && c.writes.is_empty());
+            p.input(&mut ui, Event::Rotate(2));
+            p.input(&mut ui, Event::Select);
+            poll(&mut c, &mut p, &mut ui, 50);
+            assert_eq!(p.title(&ui), "00000");
+        }
+
+        #[test]
+        fn moving_a_file_and_deleting_a_representative_preserves_shared_labels() {
+            let (reads, removed) = (Cell::new(0), Cell::new(false));
+            let mut c = card(&reads, &removed, 5);
+            for (i, owner) in ["Shared", "Solo", "Shared", "Other", "Shared"]
+                .into_iter()
+                .enumerate()
+            {
+                let n = c.disk.wave(BASE + i as u32, 1, "Title", owner, owner, 1);
+                let alias = format!("F{i:07}WAV");
+                c.disk.dir_entry(
+                    2,
+                    i,
+                    alias.as_bytes().try_into().unwrap(),
+                    BASE + i as u32,
+                    n,
+                );
+            }
+            let (mut p, mut ui) = boot(&mut c);
+            poll(&mut c, &mut p, &mut ui, 500);
+            let dir = c.disk.sector(data(2));
+            dir[0] = 0xe5;
+            let moved: [u8; 32] = dir[96..128].try_into().unwrap();
+            dir[96] = 0xe5;
+            c.disk.dir_entry(2, 6, b"NEWFOLD    ", 900, 0);
+            c.disk.link(900, 0x0fff_ffff);
+            c.disk.sector(data(900))[..32].copy_from_slice(&moved);
+            for first in [true, false] {
+                let (mut p, mut ui) = boot(&mut c);
+                poll(&mut c, &mut p, &mut ui, 500);
+                assert_eq!(p.progress().tracks, 4);
+                c.tags.dedup();
+                if first {
+                    assert_eq!(c.tags, [data(BASE + 3)]);
+                } else {
+                    assert!(c.tags.is_empty() && c.writes.is_empty());
+                }
+            }
+        }
+
+        #[test]
+        fn invalid_snapshot_wrong_volume_or_card_forces_fresh_walk() {
+            let (reads, removed) = (Cell::new(0), Cell::new(false));
+            let mut c = card(&reads, &removed, 70);
+            for i in 0..4 {
+                match i {
+                    1 => c.cid += 1,
+                    2 => c.disk.sector(0)[67] += 1,
+                    3 => {
+                        let header = *c.writes.last().unwrap();
+                        c.disk.sector(header + 1)[5] ^= 1;
+                    }
+                    _ => {}
+                }
+                let (mut p, mut ui) = boot(&mut c);
+                poll(&mut c, &mut p, &mut ui, 4000);
+                assert!(!c.tags.is_empty() && !c.writes.is_empty());
+                assert_eq!(p.progress().tracks, 70);
+            }
+        }
+    }
+
     const BASE: u32 = 1024;
 
     fn populate(disk: &mut Disk<'_>, count: usize, long: bool) {

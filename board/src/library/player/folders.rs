@@ -1289,7 +1289,7 @@ impl Folders {
             return Ok(dirty);
         }
         #[cfg(feature = "player")]
-        if self.mount_step(volume, stage, service)? {
+        if self.mount_step(volume, ui.music_playing_index().is_none(), stage, service)? {
             return Ok(false);
         }
         let finished = self.scan.progress.complete;
@@ -1878,7 +1878,7 @@ impl CatalogScan {
         index: &mut Compact,
         stage: &mut [u8; 512],
         service: &mut dyn FnMut(),
-        #[cfg(feature = "player")] catalog: Option<&mut super::mount::Catalog>,
+        #[cfg(feature = "player")] catalog: Option<(&mut super::mount::Catalog, &mut ram::State)>,
     ) -> Result<bool, fat::Error<D::Error>> {
         if self.progress.complete || self.progress.full {
             return Ok(false);
@@ -1887,7 +1887,7 @@ impl CatalogScan {
             return match self.poll_tags(volume, stage, service)? {
                 Some(n) => {
                     #[cfg(feature = "player")]
-                    if let Some(catalog) = catalog {
+                    if let Some((catalog, state)) = catalog {
                         let entry = self.pending.as_ref().unwrap();
                         let alias = Name::new(entry.name);
                         if let Some(tags) = self.catalog_tags(entry, &stage[..n], &alias) {
@@ -1898,6 +1898,7 @@ impl CatalogScan {
                                 self.hints(entry),
                                 service,
                             ) {
+                                catalog.set_stamp(state.stamp());
                                 self.progress.tracks = catalog.len();
                             } else {
                                 self.progress.full = true;
@@ -1931,7 +1932,19 @@ impl CatalogScan {
         match volume.poll_dir(cursor) {
             Ok(DirectoryStep::Pending) => {}
             Ok(DirectoryStep::Entry(entry)) => {
+                #[cfg(feature = "player")]
+                let modified = volume.modified(cursor);
+                #[cfg(feature = "player")]
+                let depth = self.depth;
                 self.visit(volume, work, &entry);
+                #[cfg(feature = "player")]
+                if let Some((catalog, state)) = catalog {
+                    state.visit(depth, &entry, modified);
+                    if self.file.is_some() && state.reuse(catalog, &entry, &mut self.progress) {
+                        self.pending = None;
+                        self.file = None;
+                    }
+                }
             }
             Err(e @ fat::Error::Device(_)) => return Err(e),
             result => {

@@ -6,13 +6,16 @@ use crate::fat::FileKey;
 
 use super::compact::{HintNames, fallback, group_order};
 
-const TRACKS: usize = 1200;
+mod refresh;
+mod snapshot;
+pub(super) const TRACKS: usize = 1200;
 const ARTISTS: usize = 1024;
 const ALBUMS: usize = 1024;
 const TEXT: usize = 45 * 1024;
 
 #[derive(Clone, Copy)]
 struct Record {
+    stamp: u32,
     file: FileKey,
     title: u16,
     performer: u16,
@@ -21,12 +24,13 @@ struct Record {
     disc: u16,
     track: u16,
     present: u8,
-    names: HintNames,
+    names: [u8; 18],
 }
 
 #[cfg(test)]
 impl Record {
     const EMPTY: Self = Self {
+        stamp: 0,
         file: FileKey::EMPTY,
         title: 0,
         performer: 0,
@@ -35,11 +39,7 @@ impl Record {
         disc: 0,
         track: 0,
         present: 0,
-        names: HintNames {
-            filename: [0; 8],
-            folder: [0; 8],
-            top_folder: [0; 8],
-        },
+        names: [0; 18],
     };
 }
 
@@ -157,6 +157,7 @@ impl Catalog {
             id
         };
         self.records[self.len()] = Record {
+            stamp: 0,
             file,
             title: title_id,
             performer: performer_id,
@@ -165,7 +166,7 @@ impl Catalog {
             disc: tags.disc.unwrap_or(0),
             track: tags.track.unwrap_or(0),
             present: u8::from(tags.disc.is_some()) | (u8::from(tags.track.is_some()) << 1),
-            names,
+            names: pack(names),
         };
         self.tracks_len += 1;
         self.keys[bucket] = self.tracks_len;
@@ -244,7 +245,7 @@ impl Catalog {
                 disc: (r.present & 1 != 0).then_some(r.disc),
                 track: (r.present & 2 != 0).then_some(r.track),
             },
-            r.names,
+            r.hints(),
         )
     }
     fn cluster(&self, id: u16) -> u32 {
@@ -360,6 +361,53 @@ impl Catalog {
 const _: () = assert!(core::mem::size_of::<Catalog>() <= 122 * 1024);
 const _: () = assert!(!core::mem::needs_drop::<Catalog>());
 
+/// The short-name alphabet fits six bits. Packing four characters in
+/// three bytes leaves the original text budget intact with 32-bit stamps.
+fn pack(hints: HintNames) -> [u8; 18] {
+    let mut result = [0; 18];
+    for (dst, src) in
+        result
+            .chunks_exact_mut(6)
+            .zip([hints.filename, hints.folder, hints.top_folder])
+    {
+        for (bytes, chars) in dst.chunks_exact_mut(3).zip(src.chunks_exact(4)) {
+            let mut word = 0u32;
+            for &c in chars {
+                word = word << 6 | u32::from(c & 63);
+            }
+            bytes.copy_from_slice(&word.to_le_bytes()[..3]);
+        }
+    }
+    result
+}
+
+impl Record {
+    fn hints(&self) -> HintNames {
+        let mut hints = HintNames {
+            filename: [0; 8],
+            folder: [0; 8],
+            top_folder: [0; 8],
+        };
+        for (dst, src) in [
+            &mut hints.filename,
+            &mut hints.folder,
+            &mut hints.top_folder,
+        ]
+        .into_iter()
+        .zip(self.names.chunks_exact(6))
+        {
+            for (chars, bytes) in dst.chunks_exact_mut(4).zip(src.chunks_exact(3)) {
+                let mut word = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], 0]);
+                for ch in chars.iter_mut().rev() {
+                    let c = (word & 63) as u8;
+                    *ch = if (1..=26).contains(&c) { c + 64 } else { c };
+                    word >>= 6;
+                }
+            }
+        }
+        hints
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

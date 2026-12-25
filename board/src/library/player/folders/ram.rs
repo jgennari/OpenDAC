@@ -13,6 +13,7 @@ pub struct Storage(Option<Owner>);
 
 struct Mount {
     catalog: Catalog,
+    state: State,
     walk: CatalogScan,
     work: DirectoryWork,
 }
@@ -45,6 +46,7 @@ impl Storage {
         // Walk and cursor contain enums and must be initialized explicitly.
         unsafe {
             (&raw mut (*ptr).catalog).write_bytes(0, 1);
+            (&raw mut (*ptr).state).write(State::EMPTY);
             (&raw mut (*ptr).walk).write(CatalogScan::EMPTY);
             (&raw mut (*ptr).work).write(DirectoryWork::EMPTY);
             (*ptr).catalog.reset();
@@ -54,8 +56,7 @@ impl Storage {
     pub(super) fn reset(&mut self) {
         if let Some(m) = self.0.as_deref_mut() {
             m.catalog.reset();
-            m.walk.reset();
-            m.work.owner = DirectoryOwner::Idle;
+            m.restart(Phase::Open);
         }
     }
 
@@ -81,12 +82,49 @@ impl Folders {
         }
     }
 
-    /// Run at most one storage step per call. A rejected walk falls back to
+    pub fn rebuild_library(&mut self) {
+        if let Some(m) = self.mount.0.as_deref_mut() {
+            m.catalog.reset();
+            m.restart(Phase::Scan);
+        }
+    }
+
+    /// A restored file key cannot reach the audio pipeline until a matching
+    /// directory entry has been observed on this mount.
+    pub fn check_cached_start<D: BlockDevice>(
+        &mut self,
+        v: &mut OwnedFat32<D>,
+        stage: &mut [u8; 512],
+        first: u32,
+        size: u32,
+    ) -> Option<bool> {
+        let Some(m) = self.mount.0.as_deref_mut() else {
+            return Some(true);
+        };
+        if m.state.phase == Phase::Verify {
+            if m.step(v, &mut self.index, stage, &mut || {}).is_err() {
+                return Some(false);
+            }
+            return None;
+        }
+        if m.state.phase == Phase::Changed {
+            return Some(
+                m.catalog
+                    .find_file(first, size)
+                    .is_some_and(|(i, _)| m.state.seen(i)),
+            );
+        }
+        Some(true)
+    }
+
+    /// Walk one directory or tag step per call. Idle snapshot I/O uses a
+    /// bounded synchronous transfer. A rejected walk falls back to
     /// the ordinary scanner without ever exposing a partial catalog.
     #[inline(never)]
     pub(super) fn mount_step<D: BlockDevice>(
         &mut self,
         volume: &mut OwnedFat32<D>,
+        idle: bool,
         stage: &mut [u8; 512],
         service: &mut dyn FnMut(),
     ) -> Result<bool, fat::Error<D::Error>> {
@@ -96,16 +134,39 @@ impl Folders {
         if m.walk.progress.full {
             return Ok(false);
         }
-        if !m.walk.progress.complete {
-            m.walk.poll(
-                volume,
-                &mut m.work,
-                &mut self.index,
-                stage,
-                service,
-                Some(&mut m.catalog),
-            )?;
-            return Ok(true);
+        if m.state.phase == Phase::Open {
+            if idle {
+                m.open(volume, stage);
+            } else {
+                m.state.phase = Phase::Scan;
+            }
+        }
+        // Publish the verified snapshot immediately. Directory checks yield to
+        // foreground page fills and never mutate a visible group or queue.
+        let filling = self.metadata && self.scan.target.is_some();
+        match m.state.phase {
+            Phase::Verify if idle && !filling => m.step(volume, &mut self.index, stage, service)?,
+            Phase::Changed if idle && !self.metadata => {
+                m.catalog.retain_verified(|i| m.state.seen(i));
+                m.restart(Phase::Repair);
+                m.walk.progress.tracks = m.catalog.len();
+            }
+            Phase::Scan | Phase::Repair => {
+                m.step(volume, &mut self.index, stage, service)?;
+                if idle
+                    && m.walk.progress.full
+                    && volume.device().cache_writable()
+                    && let Some(f) = volume.cache_file(false)
+                {
+                    // Do not resurrect an obsolete partial library on reboot.
+                    stage.fill(0);
+                    stage[..8].copy_from_slice(b"ODIDX011");
+                    volume.cache_disk().cache_write(f.lba, stage);
+                }
+                return Ok(true);
+            }
+            Phase::Save if idle && !filling => m.save(volume, stage),
+            _ => {}
         }
         if !self.metadata {
             return Ok(true);
@@ -145,5 +206,146 @@ fn fill(catalog: &Catalog, scan: &mut CatalogScan, index: &mut Compact, service:
     }
     if !progress.full {
         progress.tracks += 1;
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Open,
+    Scan,
+    Verify,
+    Changed,
+    Repair,
+    Save,
+    Ready,
+}
+
+pub(super) struct State {
+    phase: Phase,
+    path: [u32; MAX_DEPTH + 1],
+    stamp: u32,
+    seen: [u8; super::super::mount::TRACKS / 8],
+    changed: bool,
+}
+impl State {
+    const EMPTY: Self = Self {
+        phase: Phase::Open,
+        path: [2166136261; MAX_DEPTH + 1],
+        stamp: 0,
+        seen: [0; super::super::mount::TRACKS / 8],
+        changed: false,
+    };
+
+    fn seen(&self, i: usize) -> bool {
+        self.seen[i / 8] & (1 << (i % 8)) != 0
+    }
+
+    pub(super) fn visit(&mut self, depth: usize, e: &Entry, modified: u32) {
+        let mut stamp = self.path[depth];
+        for &byte in e
+            .name
+            .as_bytes()
+            .iter()
+            .chain(e.long_name().unwrap_or("").as_bytes())
+            .chain(&e.first_cluster().to_le_bytes())
+        {
+            stamp = (stamp ^ u32::from(byte)).wrapping_mul(16777619);
+        }
+        if e.is_dir() {
+            if depth < MAX_DEPTH {
+                self.path[depth + 1] = stamp;
+            }
+        } else {
+            self.stamp = stamp ^ modified;
+        }
+    }
+}
+
+impl Mount {
+    fn restart(&mut self, phase: Phase) {
+        self.walk.reset();
+        self.work.owner = DirectoryOwner::Idle;
+        self.state = State {
+            phase,
+            ..State::EMPTY
+        };
+    }
+    #[inline(never)]
+    fn open<D: BlockDevice>(&mut self, v: &mut OwnedFat32<D>, stage: &mut [u8; 512]) {
+        self.state.phase = Phase::Scan;
+        if let Some(id) = v.cache_identity()
+            && let Some(f) = v.cache_file(false)
+            && self.catalog.load(id, stage, |n, b| {
+                v.cache_disk().read_sector(f.lba + u64::from(n), b).is_ok()
+            })
+        {
+            self.state.phase = Phase::Verify;
+        }
+    }
+    #[inline(never)]
+    fn save<D: BlockDevice>(&mut self, v: &mut OwnedFat32<D>, stage: &mut [u8; 512]) {
+        self.state.phase = Phase::Ready;
+        if v.device().cache_writable()
+            && let Some(id) = v.cache_identity()
+            && let Some(f) = v.cache_file(true)
+        {
+            self.catalog.save(id, stage, |n, b| {
+                v.cache_disk().cache_write(f.lba + u64::from(n), b)
+            });
+        }
+    }
+
+    fn step<D: BlockDevice>(
+        &mut self,
+        v: &mut OwnedFat32<D>,
+        index: &mut Compact,
+        stage: &mut [u8; 512],
+        service: &mut dyn FnMut(),
+    ) -> Result<(), fat::Error<D::Error>> {
+        self.walk.poll(
+            v,
+            &mut self.work,
+            index,
+            stage,
+            service,
+            Some((&mut self.catalog, &mut self.state)),
+        )?;
+        if self.walk.progress.complete {
+            self.state.phase = if self.state.phase == Phase::Verify {
+                if self.state.changed || self.walk.progress.tracks != self.catalog.len() {
+                    Phase::Changed
+                } else {
+                    Phase::Ready
+                }
+            } else {
+                Phase::Save
+            };
+        }
+        Ok(())
+    }
+}
+
+impl State {
+    pub(super) fn reuse(&mut self, c: &Catalog, e: &Entry, p: &mut IndexProgress) -> bool {
+        if !matches!(self.phase, Phase::Verify | Phase::Repair) {
+            return false;
+        }
+        if let Some((i, stamp)) = c.find_file(e.first_cluster(), e.size)
+            && stamp == self.stamp
+        {
+            if self.phase == Phase::Verify {
+                if self.seen(i) {
+                    self.changed = true;
+                }
+                self.seen[i / 8] |= 1 << (i % 8);
+                p.tracks += 1;
+            }
+            return true;
+        }
+        self.changed = true;
+        self.phase == Phase::Verify
+    }
+    pub(super) fn stamp(&self) -> u32 {
+        self.stamp
     }
 }
