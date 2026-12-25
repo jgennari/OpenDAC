@@ -630,7 +630,7 @@ extern "C" fn run() -> bool {
 
         if dev.loader_at_us.is_some_and(|at| dev.menu.now_us >= at) {
             dev.menu.cancel_adc();
-            enter_loader();
+            reset_to_rom(true);
         }
         if dev.menu.dirty {
             update_panel(&mut dev, false);
@@ -695,7 +695,7 @@ fn update_panel(dev: &mut DeviceMenu, initial: bool) {
     }
 }
 
-fn enter_loader() -> ! {
+fn reset_to_rom(loader: bool) -> ! {
     const REMAP: *mut u32 = GRF_INTER_CON as *mut u32;
     const VTOR: *mut u32 = SCB_VTOR as *mut u32;
     const PMU_SYS_REG3: *mut u32 = (PMU_BASE + 0x4c) as *mut u32;
@@ -707,7 +707,11 @@ fn enter_loader() -> ! {
     unsafe {
         REMAP.write_volatile(1 << 24); // Write-enable for noc_remap, selecting ROM at zero.
         VTOR.write_volatile(0);
-        PMU_SYS_REG3.write_volatile(0xffff_18af);
+        // Only the explicit Loader command requests service mode. Normal
+        // restart follows the stock reset path without writing a boot flag.
+        if loader {
+            PMU_SYS_REG3.write_volatile(0xffff_18af);
+        }
         core::arch::asm!("dsb sy", "isb sy", options(nostack, preserves_flags));
         // Cortex-M3 AIRCR key and SYSRESETREQ. Leave the debug-only bits clear.
         AIRCR.write_volatile(0x05fa_0004);

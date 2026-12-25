@@ -4,7 +4,7 @@ use opendac_board::power::{Power, State, Step};
 
 #[path = "cutoff.rs"]
 mod cutoff;
-use cutoff::Cutoff;
+use cutoff::{Cutoff, UsbRestart};
 
 struct PowerBus;
 
@@ -24,6 +24,7 @@ impl cutoff::Bus for PowerBus {
 
 pub(super) struct Shutdown {
     cutoff: Cutoff,
+    restart: UsbRestart,
     policy: Power,
     blocked: bool,
 }
@@ -32,6 +33,7 @@ impl Default for Shutdown {
     fn default() -> Self {
         Self {
             cutoff: Cutoff::Disabled,
+            restart: UsbRestart::default(),
             policy: Power::new(0, 0, 0),
             blocked: false,
         }
@@ -113,8 +115,14 @@ impl DeviceMenu {
                     }
                 }
                 State::Quiesced(_) => {
-                    self.shutdown.blocked =
-                        !self.shutdown.cutoff.poll(&mut PowerBus, self.menu.now_us);
+                    let now = self.menu.now_us;
+                    if !self.shutdown.cutoff.poll(&mut PowerBus, now) {
+                        self.shutdown.blocked = true;
+                    } else if !matches!(self.shutdown.cutoff, Cutoff::Released)
+                        && self.shutdown.restart.poll(&PowerBus, now)
+                    {
+                        reset_to_rom(false);
+                    }
                 }
                 State::Running => {}
             }

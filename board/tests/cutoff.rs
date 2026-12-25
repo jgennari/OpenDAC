@@ -116,3 +116,31 @@ fn mismatches_block_cutoff() {
         assert!(m.writes.is_empty());
     }
 }
+
+#[test]
+fn usb_restart_requires_a_fresh_continuous_three_second_hold() {
+    let mut bus = Model::new();
+    let mut restart = cutoff::UsbRestart::default();
+    let mut poll = |now, usb, down| {
+        bus.regs.insert(USB, if usb { 2 } else { 0 });
+        bus.regs.insert(BUTTON, if down { 1 << 5 } else { 0 });
+        restart.poll(&bus, now)
+    };
+    assert!(!poll(0, true, true));
+    assert!(!poll(4_000_000, true, true));
+    assert!(!poll(4_010_000, true, false));
+    assert!(!poll(4_011_000, true, true)); // switch bounce
+    assert!(!poll(7_011_000, true, true));
+    assert!(!poll(7_020_000, true, false));
+    assert!(!poll(7_040_000, true, true));
+    assert!(!poll(9_900_000, true, false));
+    assert!(!poll(9_920_000, true, true));
+    assert!(!poll(10_040_000, true, true));
+    assert!(!poll(12_900_000, false, true));
+    assert!(!poll(13_000_000, true, true));
+    assert!(!poll(13_100_000, true, false));
+    assert!(!poll(13_120_000, true, true));
+    assert!(!poll(16_119_999, true, true));
+    assert!(poll(16_120_000, true, true));
+    assert!(bus.writes.is_empty());
+}

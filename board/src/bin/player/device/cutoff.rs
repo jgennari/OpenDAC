@@ -1,4 +1,4 @@
-//! HW 1.0.0 battery shutdown only. Called after checked peripheral retirement.
+//! HW 1.0.0 battery cutoff and USB restart after checked peripheral retirement.
 use opendac_board::registers::{
     CRU_BASE, GPIO_EXT_PORT_OFFSET, GPIO_SWPORT_DDR_OFFSET, GPIO2_BASE, GRF_BASE, GRF_GPIO2A_IOMUX,
     NVIC_ICER, NVIC_ISER,
@@ -84,5 +84,34 @@ impl Cutoff {
             Self::Settling(_) => {}
         }
         true
+    }
+}
+
+/// A shutdown hold must end before a USB-powered restart can begin.
+#[derive(Clone, Copy, Default)]
+pub enum UsbRestart {
+    #[default]
+    WaitRelease,
+    Released(u64),
+    Holding(u64),
+}
+
+impl UsbRestart {
+    pub fn poll(&mut self, bus: &impl Bus, now_us: u64) -> bool {
+        if bus.read(USB_STATUS) & 2 == 0 {
+            *self = Self::WaitRelease;
+            return false;
+        }
+        let down = bus.read(GPIO2_BASE + GPIO_EXT_PORT_OFFSET) & BUTTON != 0;
+        match (*self, down) {
+            (Self::WaitRelease | Self::Holding(_), false) => *self = Self::Released(now_us),
+            (Self::Released(since), true) if now_us - since >= 10_000 => {
+                *self = Self::Holding(now_us);
+            }
+            (Self::Released(_), true) => *self = Self::WaitRelease,
+            (Self::Holding(since), true) => return now_us - since >= 3_000_000,
+            _ => {}
+        }
+        false
     }
 }
