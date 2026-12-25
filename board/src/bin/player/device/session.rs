@@ -16,6 +16,9 @@ impl DeviceMenu {
         }
         t.cancel();
         t.slot.close(&mut t.ui, opendac::ui::Directory::Missing)
+            && self
+                .preferences
+                .poll(&mut t.slot, &t.ui, self.menu.now_us, true)
             && t.slot.session.acquire(SessionMode::Quiescent)
     }
 }

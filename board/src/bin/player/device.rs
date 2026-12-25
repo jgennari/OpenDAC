@@ -448,6 +448,7 @@ impl Registers for Menu {
 }
 
 struct DeviceMenu {
+    preferences: crate::media::preferences::Preferences,
     shutdown: shutdown::Shutdown,
     proof: size::Proof,
 
@@ -520,6 +521,7 @@ fn initialize() -> DeviceMenu {
 
     let ready = ready && proof.passed();
     let dev = DeviceMenu {
+        preferences: Default::default(),
         shutdown: Default::default(),
         proof,
 
@@ -583,6 +585,10 @@ impl DeviceMenu {
 extern "C" fn run() -> bool {
     let mut dev = initialize();
 
+    if dev.proof.passed() {
+        let t = &mut dev.menu.tools;
+        dev.preferences.boot(&mut t.slot, &mut t.ui);
+    }
     dev.menu.render(&mut dev.frame);
     update_panel(&mut dev, true);
 
@@ -605,6 +611,13 @@ extern "C" fn run() -> bool {
                 update_panel(&mut dev, false);
             }
             continue;
+        }
+        if !dev.usb.control_pending() && dev.loader_at_us.is_none() {
+            let t = &mut dev.menu.tools;
+            if !t.slot.native_busy() && t.pending.is_none() {
+                dev.preferences
+                    .poll(&mut t.slot, &t.ui, dev.menu.now_us, false);
+            }
         }
         dev.switch_usb();
 

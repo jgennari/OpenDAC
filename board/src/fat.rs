@@ -201,6 +201,11 @@ impl<D: BlockDevice> OwnedFat32<D> {
         &mut self.disk
     }
 
+    /// Drop a stale sector after an exclusive settings transaction.
+    pub fn invalidate_cache(&mut self) {
+        self.cached = None;
+    }
+
     /// Only valid immediately after poll_dir emits an entry.
     #[cfg(feature = "player")]
     pub(crate) fn modified(&self, cursor: &DirectoryCursor) -> u32 {

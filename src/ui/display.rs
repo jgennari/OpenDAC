@@ -2039,7 +2039,7 @@ fn volume_label<'a>(ui: &Ui, buffer: &'a mut [u8; 4]) -> &'a [u8] {
 fn percent_label(value: u8, buffer: &mut [u8]) -> &[u8] {
     buffer[3] = b'%';
     let len = decimal(u32::from(value), &mut buffer[..3]).len();
-    &buffer[3 - len..]
+    &buffer[3 - len..4]
 }
 
 fn decimal(mut value: u32, buffer: &mut [u8]) -> &[u8] {

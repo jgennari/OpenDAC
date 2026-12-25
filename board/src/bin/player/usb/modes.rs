@@ -82,6 +82,9 @@ impl DeviceMenu {
             return;
         }
         if !t.slot.close(&mut t.ui, opendac::ui::Directory::Missing)
+            || !self
+                .preferences
+                .poll(&mut t.slot, &t.ui, self.menu.now_us, true)
             || !t.slot.session.acquire(owner)
         {
             self.usb_status(mode, UsbStatus::Error);

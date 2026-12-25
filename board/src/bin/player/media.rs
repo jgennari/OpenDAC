@@ -739,6 +739,8 @@ mod mp3;
 #[path = "media/internal.rs"]
 pub(crate) mod internal;
 
+#[path = "media/preferences.rs"]
+pub(crate) mod preferences;
 #[path = "media/storage.rs"]
 mod storage;
 pub(crate) use storage::Bus;

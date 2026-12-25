@@ -585,3 +585,10 @@ fn settings_service_audio_while_preserving_pixels() {
     }
     assert_eq!(ui.page, Page::EditSetting);
 }
+
+#[test]
+fn fixed_volume_label_excludes_unused_marquee_buffer() {
+    let mut buffer = [0; 24];
+    assert_eq!(percent_label(0, &mut buffer), b"0%");
+    assert_eq!(percent_label(100, &mut buffer), b"100%");
+}

@@ -65,3 +65,12 @@ impl BlockDevice for Internal {
         self.check_media()
     }
 }
+
+impl opendac_board::preferences::Storage for Internal {
+    fn read_sector(&mut self, lba: u32, data: &mut [u8; 512]) -> bool {
+        BlockDevice::read_sector(self, lba.into(), data).is_ok()
+    }
+    fn write_sector(&mut self, lba: u32, data: &[u8; 512]) -> bool {
+        self.write(lba.into(), data)
+    }
+}

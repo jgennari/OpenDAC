@@ -2200,3 +2200,78 @@ fn first_group_load_reuses_background_scan() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires the linked player"]
+fn emmc_settings_survive_cold_boot() {
+    use Event::{Back, Rotate, Select};
+    use opendac::device_protocol::power::{Command, Stage};
+    use opendac_sim::nano::EmmcImage;
+    let image = player_image();
+    let cold_boot = |storage| {
+        let mut n = Nano::load(&image).unwrap();
+        n.attach_emmc(storage);
+        n.enable_stack_measurement();
+        mount(&mut n, vec![("LEVEL.WAV".into(), wave_frames(240_000))]);
+        n.run(16_000_000).unwrap();
+        n
+    };
+    fn play(n: &mut Nano, percent: u8) {
+        n.clear_codec_events();
+        for phase in ["Player", "Files", "SD Card", "play"] {
+            settle(n, Select, phase);
+        }
+        n.run(20_000_000).unwrap();
+        let target = ((100 - percent) as u16 * 145 + 49) / 99;
+        assert!(n.codec_unmuted());
+        // The firmware links both channels to the A volume register.
+        let register = 0x090002;
+        assert_eq!(
+            n.codec_events()
+                .iter()
+                .rfind(|e| e.register == register)
+                .unwrap()
+                .value,
+            target as u8,
+            "expected {percent}%"
+        );
+    }
+    fn shutdown(n: &mut Nano) -> EmmcImage {
+        n.device_enumerate().unwrap();
+        power_report(n, 1, Command::Shutdown);
+        for seq in 2..60 {
+            step(n, "save before shutdown");
+            if power_report(n, seq, Command::Status) == [Stage::Quiesced as u8, 0] {
+                eprintln!("settings stack {:?}", n.stack_watermarks().unwrap());
+                return n.take_emmc().unwrap();
+            }
+        }
+        panic!("shutdown did not quiesce");
+    }
+    fn edit(n: &mut Nano, delta: i32) {
+        for event in [Rotate(-1), Select, Rotate(4), Select, Rotate(delta), Select] {
+            settle(n, event, "startup volume");
+        }
+    }
+
+    let mut n = cold_boot(EmmcImage::formatted());
+    edit(&mut n, 2);
+    for event in [Rotate(1), Select, Rotate(3), Select] {
+        settle(&mut n, event, "fixed volume 18%");
+    }
+    // Idle save without a shutdown signal. Only the medium crosses resets.
+    n.run(100_000_000).unwrap();
+    let mut n = cold_boot(n.take_emmc().unwrap());
+    edit(&mut n, -1);
+    settle(&mut n, Back, "Home");
+    settle(&mut n, Rotate(1), "Player");
+    play(&mut n, 18);
+    settle(&mut n, Rotate(-1), "raise to 19%");
+    let mut n = cold_boot(shutdown(&mut n));
+    edit(&mut n, -1);
+    settle(&mut n, Back, "Home");
+    settle(&mut n, Rotate(1), "Player");
+    play(&mut n, 19);
+    let mut n = cold_boot(shutdown(&mut n));
+    play(&mut n, 15);
+}

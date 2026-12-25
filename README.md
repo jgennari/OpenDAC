@@ -12,7 +12,7 @@ OpenDAC is Rust firmware for the **FiiO SNOWSKY Echo Nano**. The Nano uses a [Ro
 
 ## Player screens
 
-Browse folders under **Player → Files** or find music by artist and album. On Nano hardware, click **Files** to choose **SD Card** or **Internal Storage**, then click the chosen source to browse it. Internal Storage can be selected with no SD card inserted. Switching sources stops the current stream and remounts the chosen volume. The simulator models only the SD card and opens it directly. Play WAV, FLAC and MP3 files. The white highlight follows the wheel while the play icon marks the track you hear.
+Browse folders under **Player → Files** or find music by artist and album. On Nano hardware, click **Files** to choose **SD Card** or **Internal Storage**, then click the chosen source to browse it. Internal Storage can be selected with no SD card inserted. Switching sources stops the current stream and remounts the chosen volume. The desktop and web emulators open the SD card directly. Linked tests can also attach a virtual eMMC. Play WAV, FLAC and MP3 files. The white highlight follows the wheel while the play icon marks the track you hear.
 
 | ![Player highlighted on Home](docs/simulator/screens/v053/home.png) | ![Albums selected in the library](docs/simulator/screens/v053/albums.png) | ![Midnight Train selected in Late Trains](docs/simulator/screens/v053/tracks.png) |
 |:---:|:---:|:---:|
@@ -23,6 +23,8 @@ Browse folders under **Player → Files** or find music by artist and album. On 
 | Now Playing | Volume | Browsing during playback |
 
 Click the wheel to pause or resume, turn it to change volume (↑ raises it and ↓ lowers it in the desktop emulator), and hold it to browse. Playback continues while you browse the library or open Settings from Home. Press Play while browsing the library, select the active track, or use Back from Home to reopen Now Playing. On the Nano, hold the side Play button to stop, including in Settings. See [Virtual Nano wheel holds](sim/README.md#virtual-nano-wheel-holds) for the v0.5.9 firmware’s shutdown countdown and the emulator’s Loader shortcut.
+
+On the Nano, **Settings → Startup Volume** offers **Safe** (the last level up to 15%, the default), **Last Used** (including mute), or **Fixed** (set **Fixed Volume** from 0% to 100%). Vol Limit applies to all three. Last Used and Fixed can start loud. The player saves volume, limit, startup choices, screen timeout, auto power off and auto advance on internal storage without an SD card. Stop playback and allow two seconds for a save, or use normal shutdown. [Build, reboot test and storage limits](docs/development/0512-settings.md)
 
 ### Battery and USB power
 
