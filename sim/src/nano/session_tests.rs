@@ -151,6 +151,7 @@ fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano) {
     control_input(nano, &mut seq, Event::Back);
     control_input(nano, &mut seq, Event::Back);
     let native_overlay = words(nano, CODEC_BASE, USB_BYTES);
+    nano.file_utmi();
     // Navigate from Music through Screen to the USB menu.
     for event in [
         Event::Rotate(-2),
@@ -167,6 +168,7 @@ fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano) {
     let file_overlay = words(nano, CODEC_BASE, USB_BYTES);
     assert_ne!(native_overlay, file_overlay);
     assert!(file_overlay.iter().all(|&word| word == 0));
+    nano.replay_file_reads();
     check_reserved(nano, "USB File");
     mount(
         nano,
