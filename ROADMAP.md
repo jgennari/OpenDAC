@@ -10,9 +10,16 @@
 2. **Verify** — Include evidence in `docs/` with the feature commit. Once the feature lands on `main`, mark verified results `- [x]` here and link to the evidence. Track simulator, digital hardware and measured analog checks separately. Leave unverified checks open.
 3. **Release** — Move open items to their next target or Unscheduled. Archive finished milestones [newest first](docs/history/roadmap.md). Update the [baseline](#verified-baseline) and [changelog](CHANGELOG.md).
 
+## v0.5.10 — Faster first Artists and Albums open
+
+- [x] Reserve [128 KiB for the mount catalog](docs/development/0510-memory.md) and keep Files independent of [background indexing](docs/development/0510-core.md).
+- [x] Verify [first-open latency](docs/development/0510-bench.md) on the linked Virtual Nano. Both views needed zero additional sector reads after indexing 256 tracks. Host tests cover card replacement and overflow.
+
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
 
 ### Next hardware check
+
+- [ ] Confirm catalog RAM ownership and measure first-open time, playback continuity and remount behavior on HW 1.0.0.
 
 - [ ] On HW 1.0.0, compare [digital readings and OLED transitions](docs/development/059-power.md#hardware-baseline) during browsing, playback and USB attach/detach.
 - [ ] Remove the SD card during playback on the Nano, reinsert it and restart playback without rebooting. Verify mute, queue cleanup and recovery through USB. Keep headphones and speakers disconnected pending [electrical qualification](docs/verification/analog-evidence.md).
