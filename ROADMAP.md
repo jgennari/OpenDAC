@@ -10,7 +10,16 @@
 2. **Verify** — Include evidence in `docs/` with the feature commit. Once the feature lands on `main`, mark verified results `- [x]` here and link to the evidence. Track simulator, digital hardware and measured analog checks separately. Leave unverified checks open.
 3. **Release** — Move open items to their next target or Unscheduled. Archive finished milestones [newest first](docs/history/roadmap.md). Update the [baseline](#verified-baseline) and [changelog](CHANGELOG.md).
 
-## v0.5.13 — Faster USB File transfers and mounts
+## v0.5.13 — Gapless playback, USB restart, Settings and faster file transfers
+
+### Implemented
+
+- [x] [Gapless FLAC, WAV and MP3 playback](docs/verification/gapless.md) at matching output rates.
+- [x] [Three-second USB-powered restart](docs/firmware/power.md) with a fresh wheel hold after shutdown.
+- [x] [Settings screen tearing fix](docs/development/oled-navigation.md) using the same offscreen updates as Home.
+- [x] [Full-size scrolling Rebuild Library title](docs/development/0511-settings.md).
+
+### USB File performance
 
 - [ ] Baseline large sequential reads and writes on SD and internal storage on HW 1.0.0. Time three cold mounts per configuration and compare with the [earlier macOS measurements](docs/firmware/usb-modes.md#nano-bench-results).
 - [ ] Enable USB 2.0 High-Speed for File only. Confirm 480 Mb/s negotiation and 12 Mb/s Full-Speed fallback on hardware. Verify USB Control and DAC still work unchanged.
