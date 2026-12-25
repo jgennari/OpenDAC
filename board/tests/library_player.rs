@@ -873,6 +873,214 @@ mod large_card {
         panic!("catalog stalled");
     }
 
+    // Counts reads at the storage boundary, including FAT and metadata sectors.
+    // Keep the default fixture path separate from the opt-in background catalog.
+    #[cfg(feature = "player")]
+    fn catalog_cost(disk: &mut Disk<'_>, view: i32, preindex: bool, reads: &Cell<u32>) -> u32 {
+        let mut volume = Fat32::mount(disk).unwrap();
+        let mut p = Folders::EMPTY;
+        let mut ui = Ui::standalone();
+        p.reset(
+            &mut ui,
+            Directory::Loaded {
+                folders: 0,
+                tracks: 0,
+            },
+        );
+        if preindex {
+            p.enable_catalog();
+            for _ in 0..20000 {
+                let before = reads.get();
+                p.poll(&mut volume, &mut ui, &mut [0; 512]).unwrap();
+                assert!(reads.get() - before <= 1, "idle poll exceeded one sector");
+                if p.progress().complete {
+                    break;
+                }
+            }
+            assert!(p.progress().complete, "idle catalog did not finish");
+            assert!(!p.metadata, "idle scan changed the visible source");
+        }
+        p.input(&mut ui, Event::Rotate(view));
+        let before = reads.get();
+        p.input(&mut ui, Event::Select);
+        settle(&mut p, &mut ui, &mut volume, reads);
+        assert_eq!(p.title(&ui), if view == 2 { "A0000" } else { "Album 0000" });
+        reads.get() - before
+    }
+
+    #[test]
+    #[cfg(feature = "player")]
+    fn idle_catalog_preserves_pending_walk_but_forgets_previous_mount() {
+        let (reads, removed) = (Cell::new(0), Cell::new(false));
+        let mut disk = Disk::new(&reads, &removed);
+        populate(&mut disk, 70, false);
+        let mut volume = Fat32::mount(&mut disk).unwrap();
+        let mut p = Folders::EMPTY;
+        p.enable_catalog();
+        let (mut p, mut ui) = start(p, 2);
+        for _ in 0..80 {
+            p.poll(&mut volume, &mut ui, &mut [0; 512]).unwrap();
+        }
+        let scanned = p.progress().tracks;
+        assert!((1..70).contains(&scanned));
+        p.input(&mut ui, Event::Back);
+        assert!(!p.metadata);
+        assert_eq!(p.progress().tracks, scanned);
+        settle(&mut p, &mut ui, &mut volume, &reads);
+        assert_eq!(p.progress().tracks, 70);
+
+        let mut replacement = Disk::new(&reads, &removed);
+        let size = replacement.wave(BASE, 1, "New", "Other", "Replacement", 1);
+        replacement.dir_entry(2, 0, b"OTHER   WAV", BASE, size);
+        let mut volume = Fat32::mount(&mut replacement).unwrap();
+        let (mut p, mut ui) = start(p, 2);
+        assert_eq!(p.progress().tracks, 0);
+        settle(&mut p, &mut ui, &mut volume, &reads);
+        assert_eq!(p.title(&ui), "Replacement");
+    }
+
+    #[test]
+    #[cfg(feature = "player")]
+    fn idle_catalog_text_overflow_keeps_groups_beyond_capacity() {
+        let (reads, removed) = (Cell::new(0), Cell::new(false));
+        let mut disk = Disk::new(&reads, &removed);
+        populate(&mut disk, 500, true);
+        // Make the last file sort first, beyond the text arena's capacity.
+        let bytes = disk.sector(data(BASE + 499));
+        let at = bytes.windows(5).position(|w| w == b"A0499").unwrap();
+        bytes[at..at + 5].copy_from_slice(b"00000");
+        let mut volume = Fat32::mount(&mut disk).unwrap();
+        let mut p = Folders::EMPTY;
+        p.enable_catalog();
+        let (mut p, mut ui) = start(p, 2);
+        settle(&mut p, &mut ui, &mut volume, &reads);
+        assert_eq!(p.title(&ui), "00000");
+    }
+
+    #[test]
+    #[cfg(feature = "player")]
+    fn idle_catalog_reduces_first_group_open_reads() {
+        for view in [2, 3] {
+            let (cold_reads, cold_removed) = (Cell::new(0), Cell::new(false));
+            let mut cold_disk = Disk::new(&cold_reads, &cold_removed);
+            populate(&mut cold_disk, 70, false);
+            let cold = catalog_cost(&mut cold_disk, view, false, &cold_reads);
+            let (warm_reads, warm_removed) = (Cell::new(0), Cell::new(false));
+            let mut warm_disk = Disk::new(&warm_reads, &warm_removed);
+            populate(&mut warm_disk, 70, false);
+            let warm = catalog_cost(&mut warm_disk, view, true, &warm_reads);
+            eprintln!(
+                "view {view}: default cold open {cold} reads; idle-indexed first open {warm} reads"
+            );
+            assert!(cold > 0);
+            assert_eq!(warm, 0);
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "player")]
+    fn idle_catalog_keeps_group_pages_and_reentry_without_reads() {
+        let (reads, removed) = (Cell::new(0), Cell::new(false));
+        let mut disk = Disk::new(&reads, &removed);
+        populate(&mut disk, 70, false);
+        let mut volume = Fat32::mount(&mut disk).unwrap();
+        let mut p = Folders::EMPTY;
+        let mut ui = Ui::standalone();
+        p.reset(
+            &mut ui,
+            Directory::Loaded {
+                folders: 0,
+                tracks: 0,
+            },
+        );
+        p.enable_catalog();
+        for _ in 0..20000 {
+            let before = reads.get();
+            p.poll(&mut volume, &mut ui, &mut [0; 512]).unwrap();
+            assert!(reads.get() - before <= 1);
+            if p.progress().complete {
+                break;
+            }
+        }
+        assert!(p.progress().complete);
+        p.input(&mut ui, Event::Rotate(3));
+        p.input(&mut ui, Event::Select);
+        settle(&mut p, &mut ui, &mut volume, &reads);
+        for i in 1..=33 {
+            p.input(&mut ui, Event::Next);
+            settle(&mut p, &mut ui, &mut volume, &reads);
+            assert_eq!(p.title(&ui), format!("Album {i:04}"));
+        }
+        let before = reads.get();
+        p.input(&mut ui, Event::Previous);
+        settle(&mut p, &mut ui, &mut volume, &reads);
+        assert_eq!(p.title(&ui), "Album 0032");
+        p.input(&mut ui, Event::Back);
+        settle(&mut p, &mut ui, &mut volume, &reads);
+        p.input(&mut ui, Event::Select);
+        settle(&mut p, &mut ui, &mut volume, &reads);
+        assert_eq!(p.title(&ui), "Album 0000");
+        assert_eq!(
+            reads.get(),
+            before,
+            "cached page navigation or re-entry read the card"
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "player")]
+    fn idle_catalog_keeps_shared_album_under_each_artist() {
+        let (reads, removed) = (Cell::new(0), Cell::new(false));
+        let mut disk = Disk::new(&reads, &removed);
+        populate(&mut disk, 70, false);
+        for (i, artist) in ["0 Artist A", "0 Artist B"].into_iter().enumerate() {
+            let first = BASE + i as u32;
+            let size = disk.wave(first, 1, &format!("T{i:04}"), "Performer", artist, 1);
+            let alias = format!("F{i:07}WAV");
+            disk.dir_entry(2, i, alias.as_bytes().try_into().unwrap(), first, size);
+        }
+        let mut volume = Fat32::mount(&mut disk).unwrap();
+        let mut p = Folders::EMPTY;
+        let mut ui = Ui::standalone();
+        p.reset(
+            &mut ui,
+            Directory::Loaded {
+                folders: 0,
+                tracks: 0,
+            },
+        );
+        p.enable_catalog();
+        for _ in 0..20000 {
+            let before = reads.get();
+            p.poll(&mut volume, &mut ui, &mut [0; 512]).unwrap();
+            assert!(reads.get() - before <= 1);
+            if p.progress().complete {
+                break;
+            }
+        }
+        assert!(p.progress().complete);
+        p.input(&mut ui, Event::Rotate(2));
+        p.input(&mut ui, Event::Select);
+        settle(&mut p, &mut ui, &mut volume, &reads);
+        for (i, artist) in ["0 Artist A", "0 Artist B"].into_iter().enumerate() {
+            if i > 0 {
+                p.input(&mut ui, Event::Next);
+                settle(&mut p, &mut ui, &mut volume, &reads);
+            }
+            assert_eq!(p.title(&ui), artist);
+            p.input(&mut ui, Event::Select);
+            settle(&mut p, &mut ui, &mut volume, &reads);
+            assert_eq!(p.title(&ui), "Same Album");
+            p.input(&mut ui, Event::Select);
+            settle(&mut p, &mut ui, &mut volume, &reads);
+            assert_eq!(p.entry(0).unwrap().first_cluster(), BASE + i as u32);
+            p.input(&mut ui, Event::Back);
+            settle(&mut p, &mut ui, &mut volume, &reads);
+            p.input(&mut ui, Event::Back);
+            settle(&mut p, &mut ui, &mut volume, &reads);
+        }
+    }
+
     #[test]
     fn grouped_back_caches_case_distinct_artists_and_preserves_track_hints() {
         let (reads, removed) = (Cell::new(0), Cell::new(false));

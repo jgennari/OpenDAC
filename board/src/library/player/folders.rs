@@ -1,7 +1,11 @@
 //! Folder-first scheduler for the integrated RX64 image.
 use super::*;
 mod fallback;
+#[cfg(feature = "player")]
+mod ram;
 use opendac::ui::{Event, MusicRow};
+#[cfg(feature = "player")]
+pub use ram::Storage;
 
 use super::compact::{
     AliasStem, GroupCutoff, HINT_BYTES, HintNames, alias_stem, fallback, group_order,
@@ -191,6 +195,8 @@ pub struct Folders {
     pub request: Option<MusicCommand>,
     pub edge: BrowserEdge,
     pub cache: BrowserCache,
+    #[cfg(feature = "player")]
+    pub mount: Storage,
     pub pages: Pages,
 }
 impl Folders {
@@ -220,6 +226,8 @@ impl Folders {
         visible: false,
         request: None,
         edge: Self::EMPTY_EDGE,
+        #[cfg(feature = "player")]
+        mount: Storage::EMPTY,
         pages: Pages::EMPTY,
         cache: Self::EMPTY_CACHE,
     };
@@ -229,6 +237,8 @@ impl Folders {
         self.cancel_prefetch();
         let cache = &mut self.cache;
         self.pages.clear();
+        #[cfg(feature = "player")]
+        self.mount.reset();
         cache.quiet_at = 0;
         cache.quiet = false;
         self.edge.clear();
@@ -280,8 +290,19 @@ impl Folders {
         [a, b, page]
     }
 
+    fn indexed(&self) -> bool {
+        #[cfg(feature = "player")]
+        if self.scan.groups.active && self.mount.available() {
+            return true;
+        }
+        false
+    }
+
     #[inline(never)]
     fn save_tags(&mut self) {
+        if self.indexed() {
+            return;
+        }
         if (self.scan.progress.full || self.scan.progress.complete)
             && self.scan.target.is_none()
             && self
@@ -299,6 +320,9 @@ impl Folders {
 
     #[inline(never)]
     fn load_tags(&mut self, page: u32, service: &mut dyn FnMut()) {
+        if self.indexed() {
+            return;
+        }
         let key = self.catalog_key(page);
         if let Some(slot) = self.pages.access(key, false)
             && let Listing::Tags(saved, progress) = &slot.listing
@@ -660,6 +684,13 @@ impl Folders {
     }
 
     pub fn progress(&self) -> IndexProgress {
+        #[cfg(feature = "player")]
+        if let Some(progress) = self.mount.progress()
+            && !progress.full
+            && (!self.metadata || !progress.complete)
+        {
+            return progress;
+        }
         self.scan.progress
     }
 
@@ -916,6 +947,12 @@ impl Folders {
         self.visible = true;
         self.metadata = view != LibraryView::Folders;
         if self.metadata {
+            #[cfg(feature = "player")]
+            if self.mount.available() && matches!(view, LibraryView::Artists | LibraryView::Albums)
+            {
+                self.restart_groups(ui, Groups::root(view), 0, 0, service);
+                return;
+            }
             if self.scan.groups.active
                 || matches!(view, LibraryView::Artists | LibraryView::Albums) && self.scan.page != 0
             {
@@ -1179,7 +1216,9 @@ impl Folders {
         self.save_tags();
         // A restored full window has no suspended file cursor. Replay on
         // a miss, while fresh sequential scans keep their lookahead.
-        if target >= 0 && (self.scan.pending.is_some() || self.scan.rescan_groups()) {
+        if target >= 0
+            && (self.indexed() || self.scan.pending.is_some() || self.scan.rescan_groups())
+        {
             self.advance_catalog();
         } else {
             self.scan.reset();
@@ -1199,6 +1238,10 @@ impl Folders {
     }
 
     fn advance_catalog(&mut self) {
+        if self.indexed() {
+            self.scan.advance();
+            return;
+        }
         if self.scan.rescan_groups() {
             self.index.advance_group_cutoff(&mut self.scan.cutoff);
             self.scan.overflow = false;
@@ -1245,11 +1288,21 @@ impl Folders {
         )? {
             return Ok(dirty);
         }
+        #[cfg(feature = "player")]
+        if self.mount_step(volume, stage, service)? {
+            return Ok(false);
+        }
         let finished = self.scan.progress.complete;
         let selected = self.index.selection(ui.music_index());
-        let inserted = self
-            .scan
-            .poll(volume, &mut self.work, &mut self.index, stage, service)?;
+        let inserted = self.scan.poll(
+            volume,
+            &mut self.work,
+            &mut self.index,
+            stage,
+            service,
+            #[cfg(feature = "player")]
+            None,
+        )?;
         // Retain the in-memory path for small cards. An overflowing group
         // view needs a full-card pass to determine its ordered first page.
         if self.metadata
@@ -1286,7 +1339,7 @@ impl Folders {
                 if ui.music_playing_index().is_some() && self.catalog_origin.is_some() {
                     self.index.pin(service);
                 }
-                if self.scan.pending.is_none() && !self.scan.rescan_groups() {
+                if !self.indexed() && self.scan.pending.is_none() && !self.scan.rescan_groups() {
                     let page = self.scan.page + 1;
                     let target = self.scan.target;
                     self.scan.reset();
@@ -1825,13 +1878,39 @@ impl CatalogScan {
         index: &mut Compact,
         stage: &mut [u8; 512],
         service: &mut dyn FnMut(),
+        #[cfg(feature = "player")] catalog: Option<&mut super::mount::Catalog>,
     ) -> Result<bool, fat::Error<D::Error>> {
         if self.progress.complete || self.progress.full {
             return Ok(false);
         }
         if self.file.is_some() {
             return match self.poll_tags(volume, stage, service)? {
-                Some(n) => Ok(self.parse(index, &stage[..n], service)),
+                Some(n) => {
+                    #[cfg(feature = "player")]
+                    if let Some(catalog) = catalog {
+                        let entry = self.pending.as_ref().unwrap();
+                        let alias = Name::new(entry.name);
+                        if let Some(tags) = self.catalog_tags(entry, &stage[..n], &alias) {
+                            if catalog.add(
+                                entry.file_key(),
+                                tags,
+                                entry.long_name().unwrap_or_else(|| alias.text()),
+                                self.hints(entry),
+                                service,
+                            ) {
+                                self.progress.tracks = catalog.len();
+                            } else {
+                                self.progress.full = true;
+                            }
+                        } else {
+                            self.progress.skipped += 1;
+                        }
+                        self.pending = None;
+                        self.file = None;
+                        return Ok(false);
+                    }
+                    Ok(self.parse(index, &stage[..n], service))
+                }
                 None => Ok(false),
             };
         }
@@ -1930,6 +2009,17 @@ impl CatalogScan {
             tags,
         ))
     }
+    fn hints(&self, entry: &Entry) -> HintNames {
+        HintNames {
+            filename: alias_stem(entry.name),
+            folder: self.folders[self.depth],
+            top_folder: if self.depth == 0 {
+                [0; 8]
+            } else {
+                self.folders[1]
+            },
+        }
+    }
     // Keep tag parser temporaries off the stack throughout the SD poll.
     #[inline(never)]
     fn parse(&mut self, index: &mut Compact, stage: &[u8], service: &mut dyn FnMut()) -> bool {
@@ -1985,15 +2075,7 @@ impl CatalogScan {
             }
             let title = entry.long_name().unwrap_or_else(|| alias.text());
             service();
-            let names = HintNames {
-                filename: alias_stem(entry.name),
-                folder: self.folders[self.depth],
-                top_folder: if self.depth == 0 {
-                    [0; 8]
-                } else {
-                    self.folders[1]
-                },
-            };
+            let names = self.hints(entry);
             inserted = index.insert_serviced(entry.file_key(), tags, title, names, service);
             self.progress.tracks += usize::from(inserted);
             if !inserted {

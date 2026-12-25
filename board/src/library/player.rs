@@ -1436,4 +1436,9 @@ fn path_selection(folder: &Folder) -> usize {
 mod compact;
 pub use compact::{CatalogView, Compact};
 mod folders;
+#[cfg(feature = "player")]
+mod mount;
 pub use folders::{CatalogScan, Folders};
+
+#[cfg(feature = "player")]
+pub use folders::Storage;

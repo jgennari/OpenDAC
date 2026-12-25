@@ -404,6 +404,7 @@ impl Slot {
                     scan,
                     index,
                     pages,
+                    mount,
                     cache,
                     edge
                 );
@@ -457,6 +458,15 @@ impl Slot {
                 (&raw mut (*player).visible).write(false);
                 (&raw mut (*player).request).write(None);
                 (&raw mut (*player).metadata).write(false);
+                // Linker-owned, exclusive for the lifetime of the single Media.
+                unsafe extern "C" {
+                    static mut __catalog_start: core::mem::MaybeUninit<
+                        [u32; opendac_board::library::CatalogStorage::WORDS],
+                    >;
+                }
+                (&raw mut (*player).mount).write(opendac_board::library::CatalogStorage::attach(
+                    &mut *(&raw mut __catalog_start),
+                ));
                 (&raw mut (*player).scan).write(opendac_board::library::CatalogScan::EMPTY);
                 (&raw mut (*player).index).write(opendac_board::library::Compact::EMPTY);
                 (&raw mut (*player).edge).write(Folders::EMPTY_EDGE);
@@ -647,7 +657,7 @@ impl Slot {
             }
             return false;
         }
-        if !ui.music_open() {
+        if !ui.music_open() && (ui.music_playing_index().is_some() || m.player.visible) {
             return false;
         }
         if ui.music_playing_index().is_some() {

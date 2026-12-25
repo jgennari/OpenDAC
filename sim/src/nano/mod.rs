@@ -422,6 +422,11 @@ impl Nano {
         self.board.oled_transfer_active()
     }
 
+    /// CMD17 sector requests since the last virtual card insertion.
+    pub fn sd_reads(&self) -> u64 {
+        self.board.sd.sector_reads
+    }
+
     pub fn mount(&mut self, files: Vec<(String, Vec<u8>)>) -> Result<(), String> {
         self.board.sd.mount(files)
     }

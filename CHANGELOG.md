@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Player starts indexing in the background when storage mounts. Artists and Albums share the same scan and open from memory once it finishes. Files still browses folders directly. The index clears on power-off or media change. Libraries that exceed the 128 KiB budget retain paged browsing.
+
 ## v0.5.9
 
 ### Power and playback

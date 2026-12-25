@@ -51,6 +51,7 @@ struct Paced {
 /// A virtual card slot. A default slot has no media.
 #[derive(Default)]
 pub struct Sd {
+    pub(super) sector_reads: u64,
     volume: Option<Volume>,
     regs: [u32; 20],
     response: [u32; 4],
@@ -255,6 +256,7 @@ impl Sd {
                     && self.regs[reg_index(BLKSIZ)] == SECTOR_SIZE as u32
                     && self.regs[reg_index(BYTCNT)] == SECTOR_SIZE as u32 =>
             {
+                self.sector_reads += 1;
                 let Some(sector) = volume.sector(lba) else {
                     self.raw |= RESPONSE_ERROR;
                     return;

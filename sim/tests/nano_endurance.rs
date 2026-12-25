@@ -2114,3 +2114,89 @@ fn battery_supply_and_timeout() {
     nano.set_power_inputs(false, true);
     check(&mut nano, empty, "battery supply restored");
 }
+
+#[test]
+#[ignore = "requires the linked Virtual Nano ELF"]
+fn first_group_load_reuses_background_scan() {
+    use Event::{Back, Rotate, Select};
+    let image = player_image();
+    let files = || {
+        (0..256)
+            .rev()
+            .map(|i| {
+                let mut wav = wave_frames(128);
+                let info =
+                    format!("LIST\x20\0\0\0INFOIART\x05\0\0\0A{i:04}\0IPRD\x05\0\0\0B{i:04}\0");
+                wav.splice(36..36, info.bytes());
+                let size = (wav.len() - 8) as u32;
+                wav[4..8].copy_from_slice(&size.to_le_bytes());
+                (format!("S{i:04}.WAV"), wav)
+            })
+            .collect()
+    };
+    for view in [1, 2] {
+        let expected = if view == 1 {
+            browser_frame(
+                ["A0000", "A0001", "A0002"],
+                0,
+                "Artists",
+                (1, 0),
+                [MusicRow::Artist; 3],
+                None,
+            )
+        } else {
+            browser_frame(
+                ["B0000", "B0001", "B0002"],
+                0,
+                "Albums",
+                (1, 0),
+                [MusicRow::Album; 3],
+                None,
+            )
+        };
+        let mut total = None;
+        for idle in [0, 4_000_000, 12_000_000] {
+            let mut nano = Nano::load(&image).unwrap();
+            mount(&mut nano, files());
+            nano.run(16_000_000).unwrap();
+            nano.input(Select);
+            nano.run(2_000_000).unwrap();
+            nano.input(Rotate(view));
+            nano.run(2_000_000 + idle).unwrap();
+            for visit in 0..2 {
+                let before = nano.sd_reads();
+                let start = nano.cycles();
+                nano.input(Select);
+                for _ in 0..800 {
+                    nano.run(100_000).unwrap();
+                    if exact(&nano, &expected) {
+                        break;
+                    }
+                }
+                let elapsed = nano.cycles() - start;
+                let reads = nano.sd_reads() - before;
+                eprintln!(
+                    "view={view} idle={idle} visit={visit} cycles={elapsed} reads={reads} total={}",
+                    nano.sd_reads()
+                );
+                assert!(exact(&nano, &expected));
+                // All schedules must finish the same single pass.
+                assert_eq!(*total.get_or_insert(nano.sd_reads()), nano.sd_reads());
+                if idle >= 12_000_000 || visit > 0 {
+                    assert_eq!(reads, 0);
+                    assert!(elapsed < 6_000_000);
+                } else if idle > 0 {
+                    assert!(reads > 0 && reads < 600);
+                } else {
+                    assert!(elapsed < 21_000_000);
+                }
+                if visit == 0 {
+                    nano.input(Back);
+                    // A physical Back is a 575 ms hold followed by release.
+                    nano.run(18_000_000).unwrap();
+                    assert!(!exact(&nano, &expected));
+                }
+            }
+        }
+    }
+}

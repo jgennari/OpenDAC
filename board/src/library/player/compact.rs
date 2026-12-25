@@ -266,6 +266,38 @@ impl Compact {
         (&key[..album], &key[album..usize::from(cutoff.end)])
     }
 
+    /// Catalog rows are already unique and in group_order. Copy only the
+    /// visible page, with no duplicate search or insertion sort.
+    #[cfg(feature = "player")]
+    pub(super) fn append_group(&mut self, file: FileKey, key: (&[u8], &[u8])) -> bool {
+        if self.len == SLOTS as u8 {
+            return false;
+        }
+        let saved = self.used;
+        let Some(album) = self.append_bytes(key.0) else {
+            return false;
+        };
+        let artist = if self.artists() {
+            album
+        } else if let Some(offset) = self.append_bytes(key.1) {
+            offset
+        } else {
+            self.used = saved;
+            return false;
+        };
+        self.entries[usize::from(self.len)] = Record {
+            file,
+            album,
+            artist,
+            title: album,
+            ..Record::EMPTY
+        };
+        self.len += 1;
+        self.rows[usize::from(self.count)] = self.len;
+        self.count += 1;
+        true
+    }
+
     pub(super) fn insert_group(
         &mut self,
         file: FileKey,
@@ -382,6 +414,11 @@ impl Compact {
             }
             pos += LABEL_HEADER + stored.len() as u16;
         }
+        self.append_bytes(label)
+    }
+
+    fn append_bytes(&mut self, label: &[u8]) -> Option<u16> {
+        let pos = self.used;
         let start = usize::from(pos + LABEL_HEADER);
         let end = start + label.len();
         if end > TEXT_BYTES {
