@@ -14,12 +14,13 @@
 
 - [x] Reserve [128 KiB for the mount catalog](docs/development/0510-memory.md) and keep Files independent of [background indexing](docs/development/0510-core.md).
 - [x] Verify [first-open latency](docs/development/0510-bench.md) on the linked Virtual Nano. Both views needed zero additional sector reads after indexing 256 tracks. Host tests cover card replacement and overflow.
+- [x] Measure [USB-powered Nano browsing](docs/development/0510-bench.md#nano-hw-100-digital-check) on 813 tracks. After indexing, Artists opened in 61 ms and Albums in 62 ms. Artists took 6.54 s during a fresh scan.
 
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
 
 ### Next hardware check
 
-- [ ] Confirm catalog RAM ownership and measure first-open time, playback continuity and remount behavior on HW 1.0.0.
+- [ ] Check catalog RAM ownership under load, playback continuity and remount behavior on HW 1.0.0.
 
 - [ ] On HW 1.0.0, compare [digital readings and OLED transitions](docs/development/059-power.md#hardware-baseline) during browsing, playback and USB attach/detach.
 - [ ] Remove the SD card during playback on the Nano, reinsert it and restart playback without rebooting. Verify mute, queue cleanup and recovery through USB. Keep headphones and speakers disconnected pending [electrical qualification](docs/verification/analog-evidence.md).
