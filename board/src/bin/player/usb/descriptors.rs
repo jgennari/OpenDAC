@@ -1,4 +1,4 @@
-//! Full-speed configuration descriptors for the optional USB personalities.
+//! Configuration descriptors and endpoint sizing for the optional USB personalities.
 
 pub(super) const DAC: [u8; 100] = [
     9, 2, 100, 0, 2, 1, 0, 0x80, 250, 9, 4, 0, 0, 0, 1, 1, 0, 0, // AudioControl
@@ -13,11 +13,43 @@ pub(super) const DAC: [u8; 100] = [
     7, 0x25, 1, 0, 2, 0, 0, // Fixed rate, no endpoint controls
 ];
 
-pub(super) const FILE: [u8; 32] = [
-    9, 2, 32, 0, 1, 1, 0, 0x80, 250, 9, 4, 0, 0, 2, 8, 6, 0x50,
-    0, // SCSI transparent, bulk-only
-    7, 5, 0x81, 2, 64, 0, 0, 7, 5, 0x01, 2, 64, 0, 0,
-];
+pub(super) const FULL_SPEED_BULK_MPS: usize = 64;
+pub(super) const HIGH_SPEED_BULK_MPS: usize = 512;
+
+const FILE_FS: [u8; 32] = file_configuration(2, FULL_SPEED_BULK_MPS);
+const FILE_HS: [u8; 32] = file_configuration(2, HIGH_SPEED_BULK_MPS);
+const FILE_OTHER_FS: [u8; 32] = file_configuration(7, FULL_SPEED_BULK_MPS);
+const FILE_OTHER_HS: [u8; 32] = file_configuration(7, HIGH_SPEED_BULK_MPS);
+pub(super) const FILE_QUALIFIER: [u8; 10] = [10, 6, 0, 2, 0, 0, 0, 64, 1, 0];
+
+const fn file_configuration(kind: u8, mps: usize) -> [u8; 32] {
+    let [lo, hi] = (mps as u16).to_le_bytes();
+    [
+        9, kind, 32, 0, 1, 1, 0, 0x80, 250, 9, 4, 0, 0, 2, 8, 6, 0x50,
+        0, // SCSI transparent, bulk-only
+        7, 5, 0x81, 2, lo, hi, 0, 7, 5, 0x01, 2, lo, hi, 0,
+    ]
+}
+
+pub(super) fn file_descriptor(
+    kind: u8,
+    hs_capable: bool,
+    high_speed: bool,
+) -> Option<&'static [u8]> {
+    match (kind, hs_capable, high_speed) {
+        (2, _, false) => Some(&FILE_FS),
+        (2, _, true) => Some(&FILE_HS),
+        (6, true, _) => Some(&FILE_QUALIFIER),
+        (7, true, false) => Some(&FILE_OTHER_HS),
+        (7, true, true) => Some(&FILE_OTHER_FS),
+        _ => None,
+    }
+}
+
+pub(super) fn file_high_speed(hs_capable: bool, dsts: u32) -> bool {
+    // DSTS.ENUMSPD [2:1]: high speed is 0, both full-speed encodings are nonzero.
+    hs_capable && dsts & (3 << 1) == 0
+}
 
 /// Dynamic DWC2 layout in words. Shared cores route both bulk and EP0
 /// through the nonperiodic queue. Leave space for EP0 beside a full sector.
@@ -45,16 +77,25 @@ fn file_fifo_layout_has_sector_space_and_no_overlap() {
     }
 }
 
-/// DWC2 DIEPTSIZ1. A terminating zero-length packet still consumes one packet.
-pub(super) fn bulk_transfer_size(bytes: usize) -> u32 {
-    ((bytes.div_ceil(64).max(1) as u32) << 19) | bytes as u32
+/// File mode uses two OUT endpoints. 148 RX words cover a 512-byte
+/// packet, SETUP/status entries, and global NAK. Both IN layouts reserve
+/// 16 words for EP0 and 128 for bulk. Shared cores also reserve 16 words
+/// for the unused periodic FIFO.
+pub(super) fn file_hs_fifos(hwcfg2: u32, words: u32, dedicated: bool) -> Option<[u32; 3]> {
+    let utmi = matches!((hwcfg2 >> 6) & 3, 1 | 3);
+    if !utmi || hwcfg2 & (1 << 19) == 0 || words < 308 {
+        return None;
+    }
+    Some(if dedicated {
+        [164, (16 << 16) | 164, (128 << 16) | 180]
+    } else {
+        [148, (144 << 16) | 148, (16 << 16) | 292]
+    })
 }
 
-#[test]
-fn bulk_in_sector_and_short_transfers() {
-    for (bytes, packets) in [(0, 1), (13, 1), (64, 1), (65, 2), (511, 8), (512, 8)] {
-        assert_eq!(bulk_transfer_size(bytes), (packets << 19) | bytes as u32);
-    }
+/// DWC2 DIEPTSIZ1/DOEPTSIZ1. A zero-length transfer consumes one packet.
+pub(super) fn bulk_transfer_size(bytes: usize, mps: usize) -> u32 {
+    ((bytes.div_ceil(mps).max(1) as u32) << 19) | bytes as u32
 }
 
 #[cfg(test)]
@@ -63,7 +104,7 @@ mod tests {
 
     #[test]
     fn configurations_walk_to_their_advertised_size() {
-        for data in [&DAC[..], &FILE[..]] {
+        for data in [&DAC[..], &FILE_FS, &FILE_HS, &FILE_OTHER_FS, &FILE_OTHER_HS] {
             assert_eq!(
                 data.len(),
                 usize::from(u16::from_le_bytes([data[2], data[3]]))

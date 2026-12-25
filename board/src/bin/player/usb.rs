@@ -1,4 +1,4 @@
-//! RKNanoD full-speed USB device, serviced by the player's foreground loop.
+//! RKNanoD USB device, serviced by the player's foreground loop.
 //!
 //! TRM chapters 2–4 and 14 cover the clock gates, PHY and 16-bit UTMI bus.
 //! The OTG core uses the Synopsys DWC2 device registers and slave-mode FIFOs.
@@ -39,6 +39,7 @@ const DIEPTXF1: usize = 0x104;
 
 const DCFG: usize = 0x800;
 const DCTL: usize = 0x804;
+const DSTS: usize = 0x808;
 const DIEPMSK: usize = 0x810;
 const DOEPMSK: usize = 0x814;
 const DAINTMSK: usize = 0x81c;
@@ -68,6 +69,7 @@ const SOFT_DISCONNECT: u32 = 1 << 1;
 const CLEAR_GLOBAL_IN_NAK: u32 = 1 << 8;
 const CLEAR_GLOBAL_OUT_NAK: u32 = 1 << 10;
 const POWER_ON_PROGRAM_DONE: u32 = 1 << 11;
+const HIGH_SPEED_UTMI: u32 = 0;
 const FULL_SPEED_UTMI: u32 = 1;
 const STALL_NONZERO_STATUS: u32 = 1 << 2;
 const ADDRESS_MASK: u32 = 0x7f << 4;
@@ -111,6 +113,8 @@ pub struct Usb {
     running: bool,
     dedicated_fifos: bool,
     sector_fifo: bool,
+    hs_capable: bool,
+    high_speed: bool,
     configured: bool,
     halted: bool,
     idle: u8,
@@ -128,6 +132,8 @@ impl Usb {
             running: false,
             dedicated_fifos: false,
             sector_fifo: false,
+            hs_capable: false,
+            high_speed: false,
             configured: false,
             halted: false,
             idle: 0,
@@ -199,20 +205,23 @@ impl Usb {
         }
         write(DCTL, SOFT_DISCONNECT);
         device.dedicated_fifos = read(GHWCFG4) & (1 << 25) != 0;
-        if read(GHWCFG2) & (1 << 19) != 0 {
-            // TRM §14.1.1 specifies 308 FIFO words. RX, nonperiodic IN
-            // (EP0), and periodic/dedicated IN (EP1) use 256 words total.
-            if read(GHWCFG3) >> 16 < 256 {
+        let hwcfg2 = read(GHWCFG2);
+        if hwcfg2 & (1 << 19) != 0 {
+            let fifo_words = read(GHWCFG3) >> 16;
+            if fifo_words < 256 {
                 return device;
             }
             if file {
-                let [rx, nonperiodic, ep1] = descriptors::file_fifos(device.dedicated_fifos);
-                write(GRXFSIZ, rx);
-                write(GNPTXFSIZ, nonperiodic);
-                write(DIEPTXF1, ep1);
-                device.sector_fifo = read(GRXFSIZ) == rx
-                    && read(GNPTXFSIZ) == nonperiodic
-                    && (!device.dedicated_fifos || read(DIEPTXF1) == ep1);
+                if let Some(layout) =
+                    descriptors::file_hs_fifos(hwcfg2, fifo_words, device.dedicated_fifos)
+                {
+                    device.hs_capable = device.program_file_fifos(layout);
+                }
+                device.sector_fifo = device.hs_capable
+                    || device.program_file_fifos(descriptors::file_fifos(device.dedicated_fifos));
+                if device.hs_capable {
+                    write(DCFG, HIGH_SPEED_UTMI | STALL_NONZERO_STATUS);
+                }
             } else {
                 write(GRXFSIZ, 128);
                 write(GNPTXFSIZ, (64 << 16) | 128);
@@ -232,6 +241,15 @@ impl Usb {
         write(DCTL, CLEAR_GLOBAL_IN_NAK | CLEAR_GLOBAL_OUT_NAK);
         device.running = true;
         device
+    }
+
+    fn program_file_fifos(&self, [rx, nonperiodic, ep1]: [u32; 3]) -> bool {
+        write(GRXFSIZ, rx);
+        write(GNPTXFSIZ, nonperiodic);
+        write(DIEPTXF1, ep1);
+        read(GRXFSIZ) == rx
+            && read(GNPTXFSIZ) == nonperiodic
+            && (!self.dedicated_fifos || read(DIEPTXF1) == ep1)
     }
 
     pub fn configured(&self) -> bool {
@@ -295,6 +313,7 @@ impl Usb {
         }
         if status & ENUM_DONE != 0 {
             write(GINTSTS, ENUM_DONE);
+            self.high_speed = descriptors::file_high_speed(self.hs_capable, read(DSTS));
             self.arm_setup();
         }
 
@@ -341,6 +360,7 @@ impl Usb {
             write(register, u32::MAX);
         }
 
+        self.high_speed = false;
         self.reset_alternate();
         self.configured = false;
         self.halted = false;

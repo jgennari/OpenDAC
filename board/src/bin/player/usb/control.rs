@@ -160,6 +160,16 @@ mod tests {
     }
 
     #[test]
+    fn control_rejects_dual_speed_descriptors() {
+        for kind in [6, 7] {
+            assert_eq!(
+                decode([0x80, 6, 0, kind, 0, 0, 64, 0], false),
+                Request::Stall
+            );
+        }
+    }
+
+    #[test]
     fn only_unnumbered_feature_reports_use_the_control_transport() {
         let set = [0x21, 9, 0, 3, 0, 0, 64, 0];
         assert_eq!(decode(set, true), Request::SetReport);

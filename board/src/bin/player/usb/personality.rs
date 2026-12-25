@@ -10,7 +10,6 @@ pub use file::File;
 use super::*;
 use opendac::ui::UsbMode;
 
-const DSTS: usize = 0x808;
 const AUDIO_OUT: usize = DOEPCTL0 + 0x40;
 const BULK_OUT: usize = DOEPCTL0 + 0x20;
 const SET_GLOBAL_OUT_NAK: u32 = 1 << 9;
@@ -18,7 +17,6 @@ const GLOBAL_OUT_NAK: u32 = 1 << 7;
 const INCOMPLETE_ISO_OUT: u32 = 1 << 21;
 const ODD_FRAME: u32 = 1 << 29;
 const ISO: u32 = ACTIVE | (1 << 18) | audio::PACKET as u32;
-const BULK: u32 = ACTIVE | (2 << 18) | 64;
 
 // bcdDevice separates these descriptors from the USB control interface.
 // The three modes share OpenDAC's VID/PID and use distinct product strings.
@@ -140,16 +138,21 @@ impl Usb {
             (0x80, 6, 0x100, 0, 1..) => {
                 self.data_in(if dac { &DAC_DEVICE } else { &FILE_DEVICE }, len);
             }
-            (0x80, 6, 0x200, 0, 1..) => {
-                let config: &[u8] = if dac {
-                    &descriptors::DAC
-                } else {
-                    &descriptors::FILE
-                };
+            (0x80, 6, 0x200, 0, 1..) if dac => {
+                let config = &descriptors::DAC;
                 let count = config.len().min(usize::from(len));
                 let first = count.min(64);
                 self.data_in(&config[..first], first as u16);
                 self.alternate.descriptor_tail = &config[first..count];
+            }
+            (0x80, 6, 0x200 | 0x600 | 0x700, 0, 1..) if !dac => {
+                if let Some(data) =
+                    descriptors::file_descriptor(vh, self.hs_capable, self.high_speed)
+                {
+                    self.data_in(data, len);
+                } else {
+                    self.stall();
+                }
             }
             (0x80, 6, 0x302, 0x409, 1..) => {
                 const DAC_NAME: [u8; 28] = control::usb_string("Echo Nano DAC");
@@ -301,12 +304,13 @@ impl Usb {
             return false;
         }
 
-        if packet == RX_OUT_DATA && count <= if dac { audio::PACKET } else { 64 } {
-            let mut bytes = [0u8; audio::PACKET];
+        let mps = if dac { audio::PACKET } else { self.bulk_mps() };
+        if packet == RX_OUT_DATA && count <= mps {
+            let mut bytes = [0u8; descriptors::HIGH_SPEED_BULK_MPS];
             for chunk in bytes[..count].chunks_mut(4) {
                 chunk.copy_from_slice(&read(FIFO0).to_le_bytes()[..chunk.len()]);
             }
-            if self.configured && (file || self.alternate.stream) {
+            if self.configured && (self.alternate.bulk_armed || self.alternate.stream) {
                 out(&bytes[..count]);
             }
         } else {
@@ -316,10 +320,11 @@ impl Usb {
         }
         if packet == RX_OUT_DONE {
             write(if dac { AUDIO_OUT } else { BULK_OUT } + 8, TRANSFER_DONE);
-            if file {
-                self.alternate.bulk_armed = false;
+            // DWC2 emits one completion status for the arm, after the last
+            // packet or an early short packet.
+            if file && core::mem::take(&mut self.alternate.bulk_armed) {
+                self.alternate.bulk_done = true;
             }
-            self.alternate.bulk_done = file;
         }
         true
     }
@@ -332,13 +337,29 @@ impl Usb {
         self.alternate.epoch = self.alternate.epoch.wrapping_add(1);
     }
 
+    pub(super) fn bulk_mps(&self) -> usize {
+        if self.high_speed {
+            descriptors::HIGH_SPEED_BULK_MPS
+        } else {
+            descriptors::FULL_SPEED_BULK_MPS
+        }
+    }
+
+    pub(super) fn bulk_ctl(&self) -> u32 {
+        ACTIVE | (2 << 18) | self.bulk_mps() as u32
+    }
+
     fn bulk_in_ctl(&self) -> u32 {
-        BULK | if self.dedicated_fifos { 1 << 22 } else { 0 }
+        self.bulk_ctl() | if self.dedicated_fifos { 1 << 22 } else { 0 }
     }
 
     fn set_bulk_halt(&mut self, input: bool, halt: bool) {
         let ep = if input { DIEPCTL1 } else { BULK_OUT };
-        let base = if input { self.bulk_in_ctl() } else { BULK };
+        let base = if input {
+            self.bulk_in_ctl()
+        } else {
+            self.bulk_ctl()
+        };
         if input {
             self.alternate.halt_in = halt;
             if stop_in(ep) {
@@ -354,21 +375,30 @@ impl Usb {
         write(ep, base | SET_NAK | if halt { STALL } else { DATA0 });
     }
 
-    fn arm_bulk_out(&mut self) {
+    pub(super) fn arm_bulk_out(&mut self, bytes: usize) {
+        debug_assert!(bytes == self.bulk_mps() || bytes == descriptors::HIGH_SPEED_BULK_MPS);
         if !self.alternate.stopping_out
             && !self.alternate.halt_out
             && !self.alternate.bulk_armed
             && read(BULK_OUT) & EP_ENABLE == 0
         {
-            write(BULK_OUT + 0x10, ONE_PACKET | 64);
-            write(BULK_OUT, BULK | EP_ENABLE | CLEAR_NAK);
+            write(
+                BULK_OUT + 0x10,
+                descriptors::bulk_transfer_size(bytes, self.bulk_mps()),
+            );
+            write(BULK_OUT, self.bulk_ctl() | EP_ENABLE | CLEAR_NAK);
             // EPENA may clear before the RX FIFO completion is serviced.
             self.alternate.bulk_armed = true;
         }
     }
 
     fn bulk_in(&mut self, data: &[u8]) -> bool {
-        if self.alternate.halt_in || read(DIEPCTL1) & EP_ENABLE != 0 {
+        let limit = if self.sector_fifo || self.high_speed {
+            descriptors::HIGH_SPEED_BULK_MPS
+        } else {
+            self.bulk_mps()
+        };
+        if data.len() > limit || self.alternate.halt_in || read(DIEPCTL1) & EP_ENABLE != 0 {
             return false;
         }
         let available = read(if self.dedicated_fifos {
@@ -382,7 +412,10 @@ impl Usb {
             return false;
         }
         write(DIEPINT1, TRANSFER_DONE);
-        write(DIEPCTL1 + 0x10, descriptors::bulk_transfer_size(data.len()));
+        write(
+            DIEPCTL1 + 0x10,
+            descriptors::bulk_transfer_size(data.len(), self.bulk_mps()),
+        );
         write(DIEPCTL1, self.bulk_in_ctl() | EP_ENABLE | CLEAR_NAK);
         let fifo = FIFO0 + 0x1000;
         for chunk in data.chunks(4) {
