@@ -1,8 +1,12 @@
-//! Read-only FAT32 on 512-byte media. See docs/firmware/fat.md for the supported subset.
+//! FAT32 with opt-in SD catalog storage on 512-byte media. See docs/firmware/fat.md for the supported subset.
 
 use crate::wav::ReadAt;
 use core::fmt;
 
+#[cfg(feature = "player")]
+mod cache;
+#[cfg(feature = "player")]
+pub use cache::CacheFile;
 mod long_name;
 mod stream;
 
@@ -10,10 +14,20 @@ mod stream;
 pub use stream::FatLinkCache;
 pub use stream::{BoundFile, FileCursor, FileStep, OwnedBoundFile};
 
-/// A stable, read-only view of one medium. Report removal or replacement as
+/// A stable view of one medium. Report removal or replacement as
 /// an error, even when the replacement card has the same capacity.
 pub trait BlockDevice {
     type Error;
+    /// Only the removable, idle SD transport opts in to catalog persistence.
+    fn cache_id(&self) -> Option<[u32; 4]> {
+        None
+    }
+    fn cache_writable(&self) -> bool {
+        self.cache_id().is_some()
+    }
+    fn cache_write(&mut self, _lba: u64, _data: &[u8; 512]) -> bool {
+        false
+    }
     fn sectors(&self) -> u64;
     /// Check for media change before serving cached bytes. Fixed media can
     /// use the default. Removable devices should check their change latch.
@@ -25,6 +39,15 @@ pub trait BlockDevice {
 
 impl<D: BlockDevice + ?Sized> BlockDevice for &mut D {
     type Error = D::Error;
+    fn cache_id(&self) -> Option<[u32; 4]> {
+        (**self).cache_id()
+    }
+    fn cache_writable(&self) -> bool {
+        (**self).cache_writable()
+    }
+    fn cache_write(&mut self, lba: u64, data: &[u8; 512]) -> bool {
+        (**self).cache_write(lba, data)
+    }
 
     fn sectors(&self) -> u64 {
         (**self).sectors()
@@ -164,6 +187,26 @@ pub struct OwnedFat32<D> {
 }
 
 impl<D: BlockDevice> OwnedFat32<D> {
+    #[cfg(feature = "player")]
+    pub(crate) fn cache_identity(&mut self) -> Option<[u32; 5]> {
+        let [a, b, c, d] = self.disk.cache_id()?;
+        self.cached = None;
+        Self::read_layout(&mut self.disk, &mut self.sector).ok()?;
+        Some([a, b, c, d, dword(&self.sector, 67)])
+    }
+
+    #[cfg(feature = "player")]
+    pub(crate) fn cache_disk(&mut self) -> &mut D {
+        self.cached = None;
+        &mut self.disk
+    }
+
+    /// Only valid immediately after poll_dir emits an entry.
+    #[cfg(feature = "player")]
+    pub(crate) fn modified(&self, cursor: &DirectoryCursor) -> u32 {
+        dword(&self.sector, (cursor.slots.index + 480) % 512 + 22)
+    }
+
     /// Use a sector-zero BPB or the first primary FAT32 partition (0B/0C).
     pub fn mount(mut disk: D) -> Result<Self, Error<D::Error>> {
         let mut b = [0; 512];

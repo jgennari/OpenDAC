@@ -1,6 +1,6 @@
-# Read-only FAT32 for the board
+# FAT32 for the board
 
-[board/src/fat.rs](../../board/src/fat.rs) mounts one volume over a `BlockDevice`. The device reports a count of 512-byte logical sectors and fills one sector per successful read. There is no write operation, allocator, global state or unsafe code. The same interface serves the SD model and synthetic disks.
+[board/src/fat.rs](../../board/src/fat.rs) mounts one volume over a `BlockDevice`. The device reports a count of 512-byte logical sectors and fills one sector per successful read. Music browsing uses read-only operations. The player also supports [limited allocation and writes for the SD catalog](../development/0511-fat.md). The same interface serves the SD model and synthetic disks.
 
 Firmware can store `OwnedFat32<D>` next to its directory and file cursors. `OwnedFat32::mount(device)` moves the device into the volume, and `volume.into_device()` returns it after unmounting. Use `OwnedFat32::try_mount(device)` to recover the device with the error on a failed mount. A recovered device may need reinitialization after a transport error. `Fat32<'a, D>` aliases `OwnedFat32<&'a mut D>` and retains the existing borrowed mount API.
 
