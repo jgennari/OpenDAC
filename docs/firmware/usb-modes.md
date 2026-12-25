@@ -66,3 +66,16 @@ On 22e9635 the host suite and all 18 distribution checks passed. Primary and sto
 The 22e9635 OLED alternated between Ejected and Eject on host during polling after successful ejection. The revised status waits for the eject acknowledgement and remains steady during subsequent readiness and sense commands. A second accessed disk still blocks exit until ejected.
 
 On 296fbf2, the second automatic mount took 22.27 seconds for SD and 38.74 seconds for internal storage, measured from selecting File. Both 256 KiB files from 22e9635 matched their original SHA-256 values after eject, restart and the primary-slot update. The reads took 0.86 seconds and 0.71 seconds respectively. Both files were removed, macOS ejected both disks normally and the owner confirmed a steady Ejected display. The host suite and all 18 distribution checks passed. The primary readback matched the candidate and the recovery slot matched stock. These measurements cover one Nano and one macOS host with automatic music sync disabled. Other hosts may differ in how they poll for newly available media.
+
+### v0.5.13 transfer measurements
+
+On HW 1.0.0 with the installed 755c1ad baseline, macOS reported a 12 Mb/s link. The 127.9 GB SD volume first appeared at 21.14 s. The host started the SD write while internal activation was in progress. Internal storage required a manual mount retry. Both volumes ejected normally.
+
+| Baseline volume | 8 MiB write including fsync | Decimal MB/s |
+| --- | ---: | ---: |
+| SD | 41.906 s | 0.200 |
+| Internal | 45.654 s | 0.184 |
+
+The immediate checksums matched. Cached reads are excluded. The earlier 296fbf2 measurements used 256 KiB files, with automatic mounts at 22.27 s and 38.74 s. Retain the 24-second delay until repeated simultaneous mount tests support changing it.
+
+For each build and link speed, pause automatic sync, time three fresh File sessions from selection and record the negotiated link speed. On macOS inspect `ioreg -p IOUSB -l -w0` for the File device’s `UsbLinkSpeed`. Wait for both real mounts in `mount` before starting I/O. An empty directory under `/Volumes` can appear during activation. Write a unique random 8 MiB file per volume, time through fsync, eject both, exit File and re-enter. Time each first sequential read and compare SHA-256 with the saved source. Remove only verified test files and eject normally. Use a Full-Speed-only connection for fallback testing.

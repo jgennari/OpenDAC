@@ -21,10 +21,13 @@
 
 ### USB File performance
 
-- [ ] Baseline large sequential reads and writes on SD and internal storage on HW 1.0.0. Time three cold mounts per configuration and compare with the [earlier macOS measurements](docs/firmware/usb-modes.md#nano-bench-results).
-- [ ] Enable USB 2.0 High-Speed for File only. Confirm 480 Mb/s negotiation and 12 Mb/s Full-Speed fallback on hardware. Verify USB Control and DAC still work unchanged.
-- [ ] Batch incoming USB packets and double-buffer transfers to overlap USB and storage I/O. Measure sustained throughput at both USB speeds.
-- [ ] Add multi-sector SD reads (CMD18) and writes (CMD25). Test completion, error recovery, card removal and USB reset during transfers.
+- [x] Implement [File-only High-Speed negotiation](docs/development/0513-hs.md), sector OUT arms, two transfer banks and [two-sector SD commands](docs/development/0513-sd.md). Host tests cover packet sizing, reset, completion, removal and faults.
+- [ ] Complete the [HW 1.0.0 baseline](docs/firmware/usb-modes.md#v0513-transfer-measurements). First 8 MiB writes measured 0.200 MB/s on SD and 0.184 MB/s internally.
+
+- [ ] Measure fresh sequential reads on both volumes. Time three cold mounts per configuration and compare with the [earlier macOS measurements](docs/firmware/usb-modes.md#nano-bench-results).
+- [ ] Confirm 480 Mb/s negotiation and 12 Mb/s Full-Speed fallback on hardware. Verify USB Control and DAC still work unchanged.
+- [ ] Measure sustained throughput at both USB speeds.
+- [ ] Check CMD18/CMD25 completion, fault recovery, card removal and USB reset on hardware.
 - [ ] Check whether HW 1.0.0 wires all four SD data lines. If supported, benchmark four-bit mode against the current one-bit path.
 - [ ] Reassess the [24-second internal mount delay](docs/firmware/usb-modes.md#file-transfer-timing) for cards over 64 GiB. Verify both volumes mount automatically and eject cleanly.
 - [ ] Verify large-file SHA-256 checksums on both volumes after eject and reconnect.
