@@ -693,18 +693,6 @@ impl<R: Registers> Controller<R> {
         Ok(Poll::Ready(()))
     }
 
-    pub(super) fn poll_read_bytes(
-        &mut self,
-        out: &mut [u8],
-        burst: usize,
-    ) -> Result<Poll<usize>, Error> {
-        let mut dst = out.chunks_exact_mut(4);
-        self.poll_data_words(burst, dst.len(), |word| {
-            dst.next().unwrap().copy_from_slice(&word.to_le_bytes());
-        })
-        .map(|poll| poll.map(|words| words * 4))
-    }
-
     fn poll_data_words(
         &mut self,
         burst: usize,

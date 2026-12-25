@@ -362,28 +362,31 @@ impl<H: Host> OwnedCard<H> {
         Ok(sectors)
     }
 
+    fn receive_bytes(&mut self, sector: &mut [u8]) -> Result<(), Error> {
+        let mut filled = 0;
+        loop {
+            let n = self.wait(Phase::Data, |host| {
+                host.poll_data_into(&mut sector[filled..])
+            })?;
+            if n == 0 {
+                if filled != sector.len() {
+                    return Err(Error::BadLength);
+                }
+                break;
+            }
+            if n > sector.len() - filled || n % 4 != 0 {
+                return Err(Error::BadLength);
+            }
+            filled += n;
+        }
+        Ok(())
+    }
+
     fn receive(&mut self, lba: u32, out: &mut [u8; 512]) -> Result<(), Error> {
         self.r1(Command::Read(lba))?;
         let mut sector = [0; 512];
         #[cfg(feature = "player")]
-        {
-            let mut filled = 0;
-            loop {
-                let n = self.wait(Phase::Data, |host| {
-                    host.poll_data_into(&mut sector[filled..])
-                })?;
-                if n == 0 {
-                    if filled != sector.len() {
-                        return Err(Error::BadLength);
-                    }
-                    break;
-                }
-                if n > sector.len() - filled || n % 4 != 0 {
-                    return Err(Error::BadLength);
-                }
-                filled += n;
-            }
-        }
+        self.receive_bytes(&mut sector)?;
         #[cfg(not(feature = "player"))]
         {
             for bytes in sector.chunks_exact_mut(4) {
@@ -500,18 +503,8 @@ impl<R: Registers> OwnedCard<Controller<R>> {
         let lba = self.pair_address(lba, data.len())?;
         let mut staged = [[0; 512]; 2];
         let result: Result<(), Error> = (|| {
-            let out = staged.as_flattened_mut();
             self.r1(Command::ReadMultiple(lba))?;
-            let mut filled = 0;
-            loop {
-                let n = self.wait(Phase::Data, |host| {
-                    host.poll_read_bytes(&mut out[filled..], 16)
-                })?;
-                if n == 0 {
-                    break;
-                }
-                filled += n;
-            }
+            self.receive_bytes(staged.as_flattened_mut())?;
             self.stop_multiple()?;
             data.copy_from_slice(&staged);
             Ok(())
