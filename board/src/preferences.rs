@@ -97,6 +97,7 @@ struct Volume<'a, D> {
     device: &'a mut D,
     sector: &'a mut Sector,
     fsinfo: bool,
+    dirty: bool,
 }
 
 impl<'a, D: Storage> Volume<'a, D> {
@@ -122,13 +123,18 @@ impl<'a, D: Storage> Volume<'a, D> {
             device,
             sector,
             fsinfo: info == 1,
+            dirty: false,
         };
         for lba in [RESERVED, RESERVED + FAT_SIZE] {
             volume.read(lba)?;
-            // Require the clean and no-I/O-error bits in FAT[1].
-            if dword(volume.sector, 4) & MASK != MASK {
+            // Some stock media lack the clean-shutdown bit in both copies.
+            // Never clear a flag or accept a reported hard I/O error.
+            let flags = dword(volume.sector, 4) & MASK;
+            let dirty = flags != MASK;
+            if flags | (1 << 27) != MASK || (lba != RESERVED && volume.dirty != dirty) {
                 return None;
             }
+            volume.dirty = dirty;
         }
         Some(volume)
     }
@@ -216,11 +222,37 @@ impl<'a, D: Storage> Volume<'a, D> {
     }
 
     fn free(&mut self) -> Option<u32> {
-        for page in 0..64 {
+        // Music often occupies the first few MiB. Sample across the FAT,
+        // including its last page, without scanning the whole partition.
+        for sample in 0..64 {
+            let mut page = sample * (FAT_SIZE - 1) / 63;
+            if self.dirty {
+                // Avoid the occupied prefix and partially mirrored music chains.
+                page = FAT_SIZE - 1 - page;
+                self.read(RESERVED + FAT_SIZE + page)?;
+                if self.sector.iter().any(|&b| b != 0) {
+                    continue;
+                }
+                self.read(RESERVED + page)?;
+                if self.sector.iter().any(|&b| b != 0) {
+                    continue;
+                }
+                let cluster = page * 128;
+                self.read(data_lba(cluster))?;
+                if matches!(self.sector[0], 0 | 0xff)
+                    && self.sector.iter().all(|&b| b == self.sector[0])
+                {
+                    return Some(cluster);
+                }
+                continue;
+            }
             self.read(RESERVED + page)?;
             for i in if page == 0 { 3..128 } else { 0..128 } {
                 if dword(self.sector, i * 4) & MASK == 0 {
                     let cluster = page * 128 + i as u32;
+                    if cluster >= END {
+                        break;
+                    }
                     return (self.link(cluster)? == 0).then_some(cluster);
                 }
             }
@@ -518,11 +550,76 @@ mod tests {
     }
 
     #[test]
+    fn stock_unclean_volume_requires_empty_mirrored_page_and_blank_data() {
+        let mut disk = Disk::new();
+        let flags = MASK ^ (1 << 27);
+        put32(disk.at(RESERVED), 4, flags);
+        disk.rejected();
+        disk.set_link(1, flags);
+        let tail = (FAT_SIZE - 1) * 128;
+        disk.at(data_lba(tail))[1] = 1;
+        assert!(save(&mut disk, *b"settings"));
+        assert_eq!(load(&mut disk), Some(*b"settings"));
+        assert_eq!(disk.at(data_lba(tail))[1], 1);
+        assert_eq!(dword(disk.at(RESERVED), 4), flags);
+        disk.set_link(1, MASK ^ (1 << 26));
+        disk.rejected();
+    }
+
+    #[test]
+    fn allocation_reaches_beyond_the_first_four_mib() {
+        let mut disk = Disk::new();
+        for page in 0..64 {
+            for copy in [RESERVED, RESERVED + FAT_SIZE] {
+                disk.at(copy + page)[if page == 0 { 12 } else { 0 }..].fill(0xff);
+            }
+        }
+        assert!(save(&mut disk, *b"settings"));
+        assert_eq!(load(&mut disk), Some(*b"settings"));
+    }
+
+    #[test]
     fn failed_update_preserves_the_old_record_if_the_write_did_not_land() {
         let mut disk = Disk::new();
         assert!(save(&mut disk, *b"settings"));
         disk.fail_write = disk.writes.len();
         assert!(!save(&mut disk, *b"updated!"));
         assert_eq!(load(&mut disk), Some(*b"settings"));
+    }
+
+    #[test]
+    #[ignore = "requires OPENDAC_USER_IMAGE, an offline backup starting at the MBR"]
+    fn user_backup_settings_overlay() {
+        use std::{
+            fs::File,
+            io::{Read, Seek, SeekFrom},
+        };
+        struct Overlay(File, BTreeMap<u32, Sector>);
+        impl Storage for Overlay {
+            fn read_sector(&mut self, lba: u32, data: &mut Sector) -> bool {
+                assert!(lba < USER_END - USER_START);
+                if let Some(bytes) = self.1.get(&lba) {
+                    *data = *bytes;
+                } else {
+                    self.0
+                        .seek(SeekFrom::Start(u64::from(lba + 64) * 512))
+                        .unwrap();
+                    self.0.read_exact(data).unwrap();
+                }
+                true
+            }
+            fn write_sector(&mut self, lba: u32, data: &Sector) -> bool {
+                assert!(lba < USER_END - USER_START);
+                self.1.insert(lba, *data);
+                true
+            }
+        }
+        let image = File::open(std::env::var_os("OPENDAC_USER_IMAGE").unwrap()).unwrap();
+        let mut disk = Overlay(image, BTreeMap::new());
+        for mode in 0..3 {
+            let bytes = [1, 20, 3, 0, 3, 0, mode, 15];
+            assert!(save(&mut disk, bytes));
+            assert_eq!(load(&mut disk), Some(bytes));
+        }
     }
 }
