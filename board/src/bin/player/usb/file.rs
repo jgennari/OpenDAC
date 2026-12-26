@@ -68,6 +68,10 @@ impl<'a> File<'a> {
         }
     }
 
+    pub fn internal_mhz(&mut self) -> u8 {
+        self.storage.internal_mhz()
+    }
+
     // Two concurrent FAT scans can exhaust the host activation timeout.
     // Leave the removable LUN visible and report an empty reader until
     // the large card has had one activation window on the wire.

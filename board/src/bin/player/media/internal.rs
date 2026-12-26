@@ -19,6 +19,15 @@ impl Internal {
             healthy: true,
         })
     }
+    pub(crate) fn open_file() -> Option<Self> {
+        Some(Self {
+            device: Emmc::open_file(Bus::new())?,
+            healthy: true,
+        })
+    }
+    pub(crate) fn clock_mhz(&mut self) -> u8 {
+        self.device.clock_mhz()
+    }
     pub(crate) fn probe(metrics: &mut [u32; 4]) -> Option<Self> {
         Some(Self {
             device: Emmc::probe(Bus::new(), metrics)?,

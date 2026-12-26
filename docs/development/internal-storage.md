@@ -43,7 +43,7 @@ The revised controller allows up to 500 ms for programming after the last word, 
 
 ## File transfers
 
-The active driver uses the 12 MHz single-sector path for File. The following experiment on aeb4e4a is disabled after an [interrupted dual mount](../firmware/usb-modes.md#interrupted-file-session-on-aeb4e4a).
+The active driver uses single-sector commands for File. Only internal SD reporting CSD speed 0x32 can use 24 MHz after the original 12 MHz validation. File checks the divider and both FAT boot sectors again at the new rate. MMC, other SD cards and local use retain 12 MHz. The following experiment on aeb4e4a is disabled after an [interrupted dual mount](../firmware/usb-modes.md#interrupted-file-session-on-aeb4e4a).
 
 ### Experimental internal batches
 

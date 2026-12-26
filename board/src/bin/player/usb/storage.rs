@@ -42,12 +42,15 @@ impl Storage {
             None
         };
         Self {
-            internal: Internal::open(),
+            internal: Internal::open_file(),
             card,
             retirement_failed,
         }
     }
 
+    pub fn internal_mhz(&mut self) -> u8 {
+        self.internal.as_mut().map_or(0, Internal::clock_mhz)
+    }
     pub fn present(&self) -> bool {
         self.card.is_some() || self.internal.is_some()
     }

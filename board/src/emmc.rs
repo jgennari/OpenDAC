@@ -89,7 +89,15 @@ impl<R: Registers> Emmc<R> {
 
     /// Diagnostic fields are stage, capacity, controller interrupts and
     /// status. No user bytes, CID or raw addresses are exported.
-    pub fn probe(mut regs: R, metrics: &mut [u32; 4]) -> Option<Self> {
+    pub fn probe(regs: R, metrics: &mut [u32; 4]) -> Option<Self> {
+        Self::open_mode(regs, metrics, false)
+    }
+
+    pub fn open_file(regs: R) -> Option<Self> {
+        Self::open_mode(regs, &mut [0; 4], true)
+    }
+
+    fn open_mode(mut regs: R, metrics: &mut [u32; 4], file: bool) -> Option<Self> {
         *metrics = [0x100, 0, 0, 0];
         regs.write32(CRU + 0xc4, 0x0002_0000);
         if !Self::present(&mut regs) {
@@ -111,7 +119,7 @@ impl<R: Registers> Emmc<R> {
             partition: USER_START,
             active: false,
         };
-        if this.identify(metrics).is_none() {
+        if this.identify(metrics, file).is_none() {
             metrics[2] = this.regs.read32(RINTSTS);
             metrics[3] = this.regs.read32(STATUS);
             this.regs.write32(BASE + 0x24, 0);
@@ -123,7 +131,7 @@ impl<R: Registers> Emmc<R> {
         Some(this)
     }
 
-    fn identify(&mut self, metrics: &mut [u32; 4]) -> Option<()> {
+    fn identify(&mut self, metrics: &mut [u32; 4], file: bool) -> Option<()> {
         metrics[0] = 0x101;
         self.regs.write32(BASE + 0x24, 0);
         self.regs.write32(CTRL, 7);
@@ -206,7 +214,9 @@ impl<R: Registers> Emmc<R> {
             self.regs.read32(RESP0 + 4),
             self.regs.read32(RESP0 + 8),
         ];
-        let structure = self.regs.read32(RESP0 + 12) >> 30;
+        let high = self.regs.read32(RESP0 + 12);
+        let structure = high >> 30;
+        let speed = high as u8;
         if csd[0] & 0x3000 != 0 {
             return None;
         }
@@ -273,7 +283,26 @@ impl<R: Registers> Emmc<R> {
         }
         metrics[0] = 0x110;
         self.partition = selected?;
+        // SD CSD TRAN_SPEED 0x32 indicates 25 MHz. Keep other devices at 12 MHz.
+        if file && sd && speed == 0x32 && self.clock_mhz() == 12 {
+            self.enable_file_clock(&mut buf)?;
+        }
         self.active = true;
+        Some(())
+    }
+
+    fn enable_file_clock(&mut self, buf: &mut [u8; 512]) -> Option<()> {
+        self.wait_idle().ok()?;
+        self.clock(0)?;
+        if self.clock_mhz() != 24 {
+            return None;
+        }
+        for lba in [self.partition, self.partition + 6] {
+            self.fetch(lba, buf).ok()?;
+            if !valid_boot(buf) {
+                return None;
+            }
+        }
         Some(())
     }
 
@@ -288,6 +317,15 @@ impl<R: Registers> Emmc<R> {
     fn fetch(&mut self, sector: u32, out: &mut [u8; 512]) -> Result<(), ()> {
         self.command(17, self.address(sector), true, false)?;
         self.read_data(out)
+    }
+
+    /// Nominal transfer clock from the active controller divider.
+    pub fn clock_mhz(&mut self) -> u8 {
+        match self.regs.read32(BASE + 8) {
+            0 => 24,
+            1 => 12,
+            _ => 0,
+        }
     }
 
     pub fn start(&self) -> u32 {
@@ -538,6 +576,96 @@ fn valid_boot(b: &[u8; 512]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn boot_fixture() -> [u8; 512] {
+        let mut boot = [0u8; 512];
+        boot[11..17].copy_from_slice(&[0, 2, 1, 64, 1, 2]);
+        boot[28] = 64;
+        boot[32..36].copy_from_slice(&511936u32.to_le_bytes());
+        boot[36..40].copy_from_slice(&3936u32.to_le_bytes());
+        boot[44] = 2;
+        boot[50] = 6;
+        boot[82..90].copy_from_slice(b"FAT32   ");
+        boot[510..].copy_from_slice(&[0x55, 0xaa]);
+        boot
+    }
+    #[test]
+    fn file_clock_requires_divider_and_both_boot_copies() {
+        struct Clock {
+            divider: u32,
+            ignore: bool,
+            bad: u32,
+            lba: u32,
+            words: usize,
+            reads: u32,
+            boot: [u8; 512],
+        }
+        impl Registers for Clock {
+            fn now_us(&mut self) -> u32 {
+                0
+            }
+            fn write32(&mut self, reg: u32, v: u32) {
+                match reg {
+                    r if r == BASE + 8 && !self.ignore => self.divider = v,
+                    CMDARG => self.lba = v / 512,
+                    CMD if v & 63 == 17 => {
+                        assert_eq!(self.lba, USER_START + self.reads * 6);
+                        self.reads += 1;
+                        self.words = 0;
+                    }
+                    _ => (),
+                }
+            }
+            fn read32(&mut self, reg: u32) -> u32 {
+                match reg {
+                    r if r == BASE + 8 => self.divider,
+                    RINTSTS => DONE | if self.words == 128 { TRANSFER } else { 0 },
+                    STATUS => {
+                        if self.words == 128 {
+                            EMPTY
+                        } else {
+                            32 << 17
+                        }
+                    }
+                    FIFO => {
+                        let i = self.words * 4;
+                        self.words += 1;
+                        if self.bad == self.reads {
+                            0
+                        } else {
+                            u32::from_le_bytes(self.boot[i..i + 4].try_into().unwrap())
+                        }
+                    }
+                    _ => 0,
+                }
+            }
+        }
+        for (ignore, bad, reads, ok) in [
+            (true, 0, 0, false),
+            (false, 1, 1, false),
+            (false, 2, 2, false),
+            (false, 0, 2, true),
+        ] {
+            let regs = Clock {
+                divider: 1,
+                ignore,
+                bad,
+                lba: 0,
+                words: 128,
+                reads: 0,
+                boot: boot_fixture(),
+            };
+            let mut dev = Emmc {
+                regs,
+                sectors: USER_END,
+                rca: RCA,
+                byte_addressed: true,
+                partition: USER_START,
+                active: false,
+            };
+            assert_eq!(dev.enable_file_clock(&mut [0; 512]).is_some(), ok);
+            assert_eq!(dev.regs.reads, reads);
+        }
+    }
     struct Fake {
         writes: usize,
     }
@@ -694,15 +822,7 @@ mod tests {
             bad[i] ^= 1;
             assert!(!valid_mbr(&bad));
         }
-        let mut boot = [0u8; 512];
-        boot[11..17].copy_from_slice(&[0, 2, 1, 64, 1, 2]);
-        boot[28] = 64;
-        boot[32..36].copy_from_slice(&511936u32.to_le_bytes());
-        boot[36..40].copy_from_slice(&3936u32.to_le_bytes());
-        boot[44] = 2;
-        boot[50] = 6;
-        boot[82..90].copy_from_slice(b"FAT32   ");
-        boot[510..].copy_from_slice(&[0x55, 0xaa]);
+        let boot = boot_fixture();
         assert!(valid_boot(&boot));
         for i in [
             11, 12, 13, 14, 15, 16, 28, 31, 32, 35, 36, 39, 44, 50, 82, 510,
