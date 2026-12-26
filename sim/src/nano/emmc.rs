@@ -1,4 +1,4 @@
-//! Sparse sector-addressed MMC and polled SDMMC1 PIO for the Nano player.
+//! Sparse internal media and polled SDMMC1 PIO for the Nano player.
 
 use std::collections::BTreeMap;
 
@@ -23,6 +23,7 @@ const DONE: u32 = 1 << 2;
 const TRANSFER: u32 = 1 << 3;
 const TIMEOUT: u32 = 1 << 8;
 const DATA_ERROR: u32 = 1 << 7;
+const DATA_TIMEOUT: u32 = 1 << 9;
 const FIFO_ERROR: u32 = 1 << 11;
 const EMPTY: u32 = 1 << 2;
 const FULL: u32 = 1 << 3;
@@ -31,6 +32,12 @@ const BUSY: u32 = 1 << 9;
 const SECTOR_BYTES: usize = 512;
 type Sector = [u8; SECTOR_BYTES];
 const RCA: u32 = 1 << 16;
+const SD_RCA: u32 = 0x1234 << 16;
+const SENDING: u32 = 5 << 9;
+const RECEIVING: u32 = 6 << 9;
+const PROGRAMMING: u32 = 7 << 9;
+const STOP: u32 = 1 << 14;
+const STOP_MODE: u32 = 63 | DATA | WRITE | (3 << 13);
 const READY_TRAN: u32 = 0x900;
 const USER_START: u32 = 471_104;
 const SECTORS: u32 = 983_040;
@@ -38,9 +45,42 @@ const PARTITION_LEN: u32 = SECTORS - USER_START;
 const RESERVED: u32 = 320;
 const FAT_SECTORS: u32 = 3936;
 
+// CSD v1 with 512-byte blocks, C_SIZE_MULT=6 and 25 MHz TRAN_SPEED.
+const SD_C_SIZE: u32 = SECTORS / 256 - 1;
+const SD_CSD: [u32; 4] = [
+    0,
+    ((SD_C_SIZE & 3) << 30) | (6 << 15),
+    (9 << 16) | (SD_C_SIZE >> 2),
+    0x32,
+];
+
+#[derive(Default)]
+struct SdFaults {
+    stop_timeout: bool,
+    stuck_busy: bool,
+    data: Option<DataFault>,
+}
+
+struct DataFault {
+    command: u32,
+    lba: u32,
+    after_words: u32,
+    interrupt: u32,
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum Busy {
+    #[default]
+    Clear,
+    Polls(u8),
+    Stuck,
+}
+
 /// Host-owned SDMMC1 media. Untouched sectors occupy no storage and read as zero.
 pub struct EmmcImage {
     sectors: BTreeMap<u32, Sector>,
+    byte_addressed_sd: bool,
+    sd_faults: SdFaults,
 }
 
 impl EmmcImage {
@@ -48,6 +88,8 @@ impl EmmcImage {
     pub fn formatted() -> Self {
         let mut image = Self {
             sectors: BTreeMap::new(),
+            byte_addressed_sd: false,
+            sd_faults: SdFaults::default(),
         };
 
         let mut mbr = [0; SECTOR_BYTES];
@@ -97,6 +139,51 @@ impl EmmcImage {
         image
     }
 
+    /// Create the same FAT32 geometry on an opt-in byte-addressed internal SD card.
+    pub fn formatted_internal_sd() -> Self {
+        Self {
+            byte_addressed_sd: true,
+            ..Self::formatted()
+        }
+    }
+
+    /// Time out the next valid SD CMD12. A later stop can still finish the transfer.
+    pub fn with_stop_timeout(mut self) -> Self {
+        self.sd_faults.stop_timeout = true;
+        self
+    }
+
+    /// Hold the next SD post-write or post-stop busy period until reset.
+    pub fn with_stuck_busy(mut self) -> Self {
+        self.sd_faults.stuck_busy = true;
+        self
+    }
+
+    /// Raise a data CRC interrupt after this many FIFO words of the matching SD command.
+    pub fn with_data_crc_error(self, command: u32, lba: u32, after_words: u32) -> Self {
+        self.with_data_fault(command, lba, after_words, DATA_ERROR)
+    }
+
+    /// Raise a data timeout after this many FIFO words of the matching SD command.
+    pub fn with_data_timeout(self, command: u32, lba: u32, after_words: u32) -> Self {
+        self.with_data_fault(command, lba, after_words, DATA_TIMEOUT)
+    }
+
+    /// Signal data completion early after this many FIFO words of the matching SD command.
+    pub fn with_short_transfer(self, command: u32, lba: u32, after_words: u32) -> Self {
+        self.with_data_fault(command, lba, after_words, TRANSFER)
+    }
+
+    fn with_data_fault(mut self, command: u32, lba: u32, after_words: u32, interrupt: u32) -> Self {
+        self.sd_faults.data = Some(DataFault {
+            command,
+            lba,
+            after_words,
+            interrupt,
+        });
+        self
+    }
+
     /// Inspect a physical sector. Returns `None` beyond the advertised capacity.
     pub fn read_sector(&self, lba: u32) -> Option<[u8; 512]> {
         (lba < SECTORS).then(|| self.sectors.get(&lba).copied().unwrap_or([0; SECTOR_BYTES]))
@@ -134,6 +221,12 @@ enum Transfer {
 pub(super) struct Controller {
     pub(super) image: EmmcImage,
     card: Card,
+    app_cmd: bool,
+    long_csd: bool,
+    busy: Busy,
+    sd_faults: SdFaults,
+    data_fault: Option<DataFault>,
+    stop_state: u32,
     power: bool,
     clock: bool,
     divider: u32,
@@ -152,10 +245,16 @@ pub(super) struct Controller {
 }
 
 impl Controller {
-    pub(super) fn new(image: EmmcImage) -> Self {
+    pub(super) fn new(mut image: EmmcImage) -> Self {
         Self {
+            sd_faults: std::mem::take(&mut image.sd_faults),
             image,
             card: Card::Idle,
+            app_cmd: false,
+            long_csd: false,
+            busy: Busy::Clear,
+            data_fault: None,
+            stop_state: 0,
             power: false,
             clock: false,
             divider: 0,
@@ -176,6 +275,11 @@ impl Controller {
 
     pub(super) fn reset(&mut self) {
         self.card = Card::Idle;
+        self.app_cmd = false;
+        self.long_csd = false;
+        self.busy = Busy::Clear;
+        self.data_fault = None;
+        self.stop_state = 0;
         self.stop_pending = false;
         self.command = 0;
         self.response = 0;
@@ -189,16 +293,32 @@ impl Controller {
             8 => self.divider,
             CMD => self.command,
             RESP0 => self.response,
-            // Long response upper words describe an unprotected card.
+            0x34 | 0x38 | 0x3c if self.long_csd => SD_CSD[((offset - RESP0) / 4) as usize],
             RINTSTS => self.interrupts,
             STATUS => match self.transfer {
                 Transfer::Read => {
-                    let words = ((SECTOR_BYTES - self.offset) / 4).min(32) as u32;
+                    let mut words = ((SECTOR_BYTES - self.offset) / 4).min(32) as u32;
+                    if let Some(fault) = &self.data_fault {
+                        words = words.min(fault.after_words);
+                    }
                     BUSY | (words << 17) | if words == 32 { FULL } else { 0 }
                 }
                 Transfer::Write(_) => BUSY | EMPTY,
                 Transfer::None if self.stop_pending => BUSY | EMPTY,
-                Transfer::None => EMPTY,
+                Transfer::None => {
+                    if let Busy::Polls(remaining) = self.busy {
+                        self.busy = if remaining == 1 {
+                            Busy::Clear
+                        } else {
+                            Busy::Polls(remaining - 1)
+                        };
+                        BUSY | EMPTY
+                    } else if self.busy == Busy::Stuck {
+                        BUSY | EMPTY
+                    } else {
+                        EMPTY
+                    }
+                }
             },
             FIFO => self.read_fifo(),
             _ => 0,
@@ -232,6 +352,11 @@ impl Controller {
             return;
         }
         self.response = 0;
+        self.long_csd = false;
+        let sd = self.image.byte_addressed_sd;
+        if sd && self.power && self.clock && self.sd_transfer_command(value) {
+            return;
+        }
         if !matches!(self.transfer, Transfer::None) {
             self.interrupts |= DATA_ERROR;
             return;
@@ -242,7 +367,7 @@ impl Controller {
         }
         let mode = value & (DATA | WRITE);
         if self.stop_pending {
-            if value & (63 | DATA | WRITE | (3 << 13)) == (12 | (1 << 14)) && self.argument == 0 {
+            if value & STOP_MODE == 12 | STOP && self.argument == 0 {
                 self.stop_pending = false;
                 self.interrupts |= DONE;
                 self.response = READY_TRAN;
@@ -251,21 +376,59 @@ impl Controller {
             }
             return;
         }
+        let app_cmd = std::mem::take(&mut self.app_cmd);
+        let rca = if sd { SD_RCA } else { RCA };
         match (value & 63, mode, &self.card) {
             (0, 0, _) => self.card = Card::Idle,
-            (1, 0, Card::Idle | Card::Ready) => {
+            (1, 0, Card::Idle | Card::Ready) if !sd => {
                 self.card = Card::Ready;
                 self.response = 0xc0ff_8000; // Ready, sector addressing, supported voltage.
             }
+            (8, 0, Card::Idle) if sd && self.argument == 0x1aa => self.response = self.argument,
+            (55, 0, Card::Idle | Card::Ready) if sd && self.argument == 0 => {
+                self.app_cmd = true;
+                self.response = 1 << 5;
+            }
+            (41, 0, Card::Idle | Card::Ready)
+                if sd && app_cmd && self.argument & 0x00ff_8000 != 0 =>
+            {
+                self.card = Card::Ready;
+                self.response = 0x80ff_8000;
+            }
             (2, 0, Card::Ready) => self.card = Card::Identification,
-            (3, 0, Card::Identification) if self.argument == RCA => self.card = Card::Standby,
-            (9, 0, Card::Standby) if self.argument == RCA => {}
-            (7, 0, Card::Standby) if self.argument == RCA => {
+            (3, 0, Card::Identification) if !sd && self.argument == rca => {
+                self.card = Card::Standby
+            }
+            (3, 0, Card::Identification) if sd && self.argument == 0 => {
+                self.card = Card::Standby;
+                self.response = rca | (3 << 9);
+            }
+            (9, 0, Card::Standby) if self.argument == rca => {
+                self.long_csd = sd;
+                if sd {
+                    self.response = SD_CSD[0];
+                }
+            }
+            (7, 0, Card::Standby) if self.argument == rca => {
                 self.card = Card::Transfer;
                 self.response = READY_TRAN;
             }
-            (13, 0, Card::Transfer) if self.argument == RCA => self.response = READY_TRAN,
-            (index @ (8 | 17 | 18 | 24 | 25), _, Card::Transfer) if mode & DATA != 0 => {
+            (13, 0, Card::Transfer) if self.argument == rca => self.response = READY_TRAN,
+            (16, 0, Card::Transfer) if sd && self.argument == SECTOR_BYTES as u32 => {
+                self.response = READY_TRAN;
+            }
+            (index @ (8 | 17 | 18 | 24 | 25), _, Card::Transfer)
+                if mode & DATA != 0 && (!sd || index != 8) =>
+            {
+                let lba = if sd {
+                    if !self.argument.is_multiple_of(SECTOR_BYTES as u32) {
+                        self.interrupts |= DATA_ERROR;
+                        return;
+                    }
+                    self.argument / SECTOR_BYTES as u32
+                } else {
+                    self.argument
+                };
                 let multi = matches!(index, 18 | 25);
                 let count = self.byte_count / 512;
                 let expected = if matches!(index, 24 | 25) {
@@ -277,14 +440,11 @@ impl Controller {
                     || self.block_size != SECTOR_BYTES as u32
                     || !self.byte_count.is_multiple_of(512)
                     || if multi {
-                        !(2..=8).contains(&count) || self.argument < USER_START
+                        !(2..=8).contains(&count) || lba < USER_START
                     } else {
                         count != 1
                     }
-                    || self
-                        .argument
-                        .checked_add(count)
-                        .is_none_or(|end| end > SECTORS)
+                    || lba.checked_add(count).is_none_or(|end| end > SECTORS)
                     || (index == 8 && self.argument != 0)
                 {
                     self.interrupts |= DATA_ERROR;
@@ -292,8 +452,9 @@ impl Controller {
                 }
                 self.offset = 0;
                 self.remaining = count;
-                self.next_sector = self.argument;
+                self.next_sector = lba;
                 self.stop_pending = multi;
+                self.stop_state = if expected == DATA { SENDING } else { RECEIVING };
                 self.response = READY_TRAN;
                 self.transfer = match index {
                     8 => {
@@ -304,19 +465,80 @@ impl Controller {
                         Transfer::Read
                     }
                     17 | 18 => {
-                        self.sector = self.image.read_sector(self.argument).unwrap();
+                        self.sector = self.image.read_sector(lba).unwrap();
                         Transfer::Read
                     }
-                    _ => Transfer::Write(self.argument),
+                    _ => Transfer::Write(lba),
                 };
+                if sd
+                    && self.sd_faults.data.as_ref().is_some_and(|fault| {
+                        fault.command == index
+                            && fault.lba == lba
+                            && fault.after_words < self.byte_count / 4
+                    })
+                {
+                    self.data_fault = self.sd_faults.data.take();
+                    self.check_data_fault(0);
+                }
             }
             _ => {
-                // The initial SD SEND_IF_COND (CMD8) and APP_CMD probes time out.
+                // Unsupported commands, including SD probes on MMC, time out.
                 self.interrupts |= TIMEOUT;
                 return;
             }
         }
         self.interrupts |= DONE;
+    }
+
+    fn sd_transfer_command(&mut self, value: u32) -> bool {
+        let mode = value & STOP_MODE;
+        if self.stop_pending && mode == 12 | STOP && self.argument == 0 {
+            if std::mem::take(&mut self.sd_faults.stop_timeout) {
+                self.interrupts |= TIMEOUT;
+                return true;
+            }
+            self.stop_pending = false;
+            self.transfer = Transfer::None;
+            self.data_fault = None;
+            self.response = READY_TRAN;
+            self.interrupts |= DONE;
+            self.begin_busy();
+        } else if (self.stop_pending || self.busy != Busy::Clear)
+            && value & (63 | DATA | WRITE) == 13
+            && self.argument == SD_RCA
+        {
+            self.response = if self.stop_pending {
+                self.stop_state
+            } else {
+                PROGRAMMING
+            };
+            self.interrupts |= DONE;
+        } else if self.busy != Busy::Clear {
+            self.interrupts |= DATA_ERROR;
+        } else {
+            return false;
+        }
+        true
+    }
+
+    fn begin_busy(&mut self) {
+        self.busy = if std::mem::take(&mut self.sd_faults.stuck_busy) {
+            Busy::Stuck
+        } else {
+            Busy::Polls(2)
+        };
+    }
+
+    fn check_data_fault(&mut self, words: u32) {
+        if let Some(fault) = &mut self.data_fault {
+            if words >= fault.after_words {
+                self.interrupts |= fault.interrupt;
+                self.data_fault = None;
+                self.transfer = Transfer::None;
+            } else {
+                fault.after_words -= words;
+            }
+        }
     }
 
     fn read_fifo(&mut self) -> u32 {
@@ -345,6 +567,7 @@ impl Controller {
     fn advance_fifo(&mut self) {
         self.offset += 4;
         if self.offset == SECTOR_BYTES {
+            let write = matches!(self.transfer, Transfer::Write(_));
             if let Transfer::Write(lba) = self.transfer {
                 self.image.store(lba, self.sector);
             }
@@ -352,6 +575,9 @@ impl Controller {
             if self.remaining == 0 {
                 self.transfer = Transfer::None;
                 self.interrupts |= TRANSFER;
+                if self.image.byte_addressed_sd && write && !self.stop_pending {
+                    self.begin_busy();
+                }
             } else {
                 self.offset = 0;
                 self.next_sector += 1;
@@ -362,6 +588,7 @@ impl Controller {
                 }
             }
         }
+        self.check_data_fault(1);
     }
 }
 

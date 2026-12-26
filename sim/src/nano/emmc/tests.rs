@@ -194,3 +194,275 @@ fn multi_block_requires_a_bounded_range_and_stop() {
     command(b, 12, 0, 1 << 14, DONE);
     assert_eq!(command(b, 13, RCA, 0, DONE), READY_TRAN);
 }
+
+fn identify_sd(board: &mut Board) {
+    assert_eq!(read(board, STATUS), EMPTY);
+    write(board, PWREN, 1);
+    write(board, CLKENA, 1);
+    command(board, 0, 0, 0, DONE);
+    assert_eq!(command(board, 8, 0x1aa, 0, DONE), 0x1aa);
+    command(board, 1, 0x40ff_8000, 0, TIMEOUT);
+    command(board, 41, 0x40ff_8000, 0, TIMEOUT);
+    assert_eq!(command(board, 55, 0, 0, DONE), 1 << 5);
+    assert_eq!(command(board, 41, 0x40ff_8000, 0, DONE), 0x80ff_8000);
+    command(board, 2, 0, 0, DONE);
+    command(board, 3, RCA, 0, TIMEOUT);
+    assert_eq!(command(board, 3, 0, 0, DONE) & 0xffff_0000, SD_RCA);
+    let low = command(board, 9, SD_RCA, 0, DONE);
+    let middle = read(board, RESP0 + 4);
+    let upper = read(board, RESP0 + 8);
+    assert_eq!(read(board, RESP0 + 12), 0x32);
+    assert_eq!(low & 0x3000, 0);
+    let size = ((upper & 1023) << 2) | (middle >> 30);
+    let shift = ((middle >> 15) & 7) + 2 + ((upper >> 16) & 15);
+    assert_eq!(((size + 1) << shift) / 512, SECTORS);
+    command(board, 7, SD_RCA, 0, DONE);
+    assert_eq!(read(board, RESP0 + 12), 0);
+    command(board, 16, 1024, 0, TIMEOUT);
+    assert_eq!(command(board, 16, 512, 0, DONE), READY_TRAN);
+    command(board, 13, RCA, 0, TIMEOUT);
+    assert_eq!(command(board, 13, SD_RCA, 0, DONE), READY_TRAN);
+    write(board, BLKSIZ, 512);
+    write(board, BYTCNT, 512);
+    command(board, 8, 0, DATA, TIMEOUT);
+}
+
+fn sd_busy_then_ready(board: &mut Board) {
+    assert_eq!(command(board, 13, SD_RCA, 0, DONE), PROGRAMMING);
+    assert_eq!(read(board, STATUS), BUSY | EMPTY);
+    assert_eq!(read(board, STATUS), BUSY | EMPTY);
+    assert_eq!(read(board, STATUS), EMPTY);
+    assert_eq!(command(board, 13, SD_RCA, 0, DONE), READY_TRAN);
+}
+
+#[test]
+fn internal_sd_single_block_uses_aligned_byte_addresses() {
+    let mut nano = nano();
+    nano.attach_emmc(EmmcImage::formatted_internal_sd());
+    let b = &mut nano.board;
+    identify_sd(b);
+
+    let mbr = receive(b, 17, (USER_START - 64) * 512);
+    assert_eq!(mbr[510..], [0x55, 0xaa]);
+    let last = (SECTORS - 1) * 512;
+    for bad in [
+        USER_START,
+        last + 1,
+        SECTORS * 512,
+        u32::MAX & !511,
+        u32::MAX,
+    ] {
+        command(b, 17, bad, DATA, DATA_ERROR);
+        command(b, 24, bad, DATA | WRITE, DATA_ERROR);
+    }
+    assert_eq!(read(b, STATUS), EMPTY);
+    command(b, 24, last, DATA | WRITE, DONE);
+    for word in 0..128 {
+        write(b, FIFO, word);
+    }
+    assert_eq!(read(b, RINTSTS), TRANSFER);
+    sd_busy_then_ready(b);
+    let sector = receive(b, 17, last);
+    for (index, word) in sector.chunks_exact(4).enumerate() {
+        assert_eq!(word, (index as u32).to_le_bytes());
+    }
+
+    let image = nano.take_emmc().unwrap();
+    let mut fresh = self::nano();
+    fresh.attach_emmc(image);
+    identify_sd(&mut fresh.board);
+    assert_eq!(receive(&mut fresh.board, 17, last), sector);
+    assert_eq!(receive(&mut fresh.board, 17, last - 512), [0; 512]);
+}
+
+#[test]
+fn internal_sd_multi_block_requires_explicit_stop() {
+    let mut nano = nano();
+    nano.attach_emmc(EmmcImage::formatted_internal_sd());
+    let b = &mut nano.board;
+    identify_sd(b);
+    for count in [2, 4, 8] {
+        let end = (SECTORS - count) * 512;
+        write(b, BYTCNT, count * 512);
+        for bad in [(USER_START - 1) * 512, end + 1, end + 512] {
+            command(b, 18, bad, DATA, DATA_ERROR);
+            command(b, 25, bad, DATA | WRITE, DATA_ERROR);
+        }
+        command(b, 25, end, DATA | WRITE, DONE);
+        for word in 0..count * 128 {
+            write(b, FIFO, word);
+        }
+        assert_eq!(read(b, RINTSTS), TRANSFER);
+        assert_eq!(read(b, STATUS), BUSY | EMPTY);
+        assert_eq!(command(b, 13, SD_RCA, 0, DONE), RECEIVING);
+        command(b, 12, 0, 1 << 13, DATA_ERROR);
+        command(b, 12, 1, STOP, DATA_ERROR);
+        command(b, 18, end, DATA, DATA_ERROR);
+        command(b, 12, 0, STOP, DONE);
+        sd_busy_then_ready(b);
+
+        command(b, 18, end, DATA, DONE);
+        for word in 0..count * 128 {
+            assert_eq!(read(b, FIFO), word);
+        }
+        assert_eq!(read(b, RINTSTS), TRANSFER);
+        assert_eq!(command(b, 13, SD_RCA, 0, DONE), SENDING);
+        command(b, 12, 0, STOP, DONE);
+        sd_busy_then_ready(b);
+    }
+
+    for bytes in [0, 512, 1020, 9 * 512] {
+        write(b, BYTCNT, bytes);
+        command(b, 18, USER_START * 512, DATA, DATA_ERROR);
+    }
+}
+
+#[test]
+fn internal_sd_stop_timeout_keeps_busy_until_stop_or_reset() {
+    for retry in [false, true] {
+        let mut nano = nano();
+        nano.attach_emmc(EmmcImage::formatted_internal_sd().with_stop_timeout());
+        let b = &mut nano.board;
+        identify_sd(b);
+        write(b, BYTCNT, 1024);
+        let lba = SECTORS - 2;
+        command(b, 25, lba * 512, DATA | WRITE, DONE);
+        for _ in 0..128 {
+            write(b, FIFO, 0x0101_0101);
+        }
+        if retry {
+            for _ in 0..128 {
+                write(b, FIFO, 0x0404_0404);
+            }
+            assert_eq!(read(b, RINTSTS), TRANSFER);
+        } else {
+            write(b, FIFO, 0xffff_ffff);
+        }
+        command(b, 12, 0, STOP, TIMEOUT);
+        assert_eq!(read(b, STATUS), BUSY | EMPTY);
+        assert_eq!(command(b, 13, SD_RCA, 0, DONE), RECEIVING);
+        command(b, 24, lba * 512, DATA | WRITE, DATA_ERROR);
+        if retry {
+            command(b, 12, 0, STOP, DONE);
+            assert_eq!(read(b, RINTSTS), 0);
+            sd_busy_then_ready(b);
+        } else {
+            write(b, CTRL, 7);
+            identify_sd(b);
+        }
+        write(b, BYTCNT, 512);
+        assert_eq!(receive(b, 17, lba * 512), [1; 512]);
+        assert_eq!(
+            receive(b, 17, (lba + 1) * 512),
+            [if retry { 4 } else { 0 }; 512]
+        );
+    }
+}
+
+#[test]
+fn internal_sd_stuck_busy_recovers_after_controller_reset_or_power_cycle() {
+    for multi in [false, true] {
+        let mut nano = nano();
+        nano.attach_emmc(EmmcImage::formatted_internal_sd().with_stuck_busy());
+        let b = &mut nano.board;
+        identify_sd(b);
+        let lba = SECTORS - 2;
+        if multi {
+            write(b, BYTCNT, 1024);
+            command(b, 18, lba * 512, DATA, DONE);
+            command(b, 12, 0, STOP, DONE);
+        } else {
+            command(b, 24, lba * 512, DATA | WRITE, DONE);
+            for _ in 0..128 {
+                write(b, FIFO, 0x0202_0202);
+            }
+            assert_eq!(read(b, RINTSTS), TRANSFER);
+        }
+        for _ in 0..16 {
+            assert_eq!(read(b, STATUS), BUSY | EMPTY);
+            assert_eq!(command(b, 13, SD_RCA, 0, DONE), PROGRAMMING);
+        }
+        command(b, 17, lba * 512, DATA, DATA_ERROR);
+        if multi {
+            write(b, PWREN, 0);
+            command(b, 13, SD_RCA, 0, TIMEOUT);
+        } else {
+            write(b, CTRL, 7);
+        }
+        assert_eq!(read(b, RINTSTS), if multi { TIMEOUT } else { 0 });
+        identify_sd(b);
+        assert_eq!(receive(b, 17, lba * 512), [if multi { 0 } else { 2 }; 512]);
+        command(b, 24, lba * 512, DATA | WRITE, DONE);
+        for _ in 0..128 {
+            write(b, FIFO, 0);
+        }
+        sd_busy_then_ready(b);
+    }
+}
+
+#[test]
+fn internal_sd_data_faults_preserve_only_completed_write_sectors() {
+    let lba = SECTORS - 2;
+    let mut nano = nano();
+    nano.attach_emmc(EmmcImage::formatted_internal_sd().with_data_crc_error(25, lba, 129));
+    let b = &mut nano.board;
+    identify_sd(b);
+    write(b, BYTCNT, 1024);
+    command(b, 25, lba * 512 + 1, DATA | WRITE, DATA_ERROR);
+    command(b, 25, lba * 512, DATA | WRITE, DONE);
+    for _ in 0..128 {
+        write(b, FIFO, 0x0303_0303);
+    }
+    assert_eq!(read(b, RINTSTS), 0);
+    write(b, FIFO, 0xffff_ffff);
+    assert_eq!(read(b, RINTSTS), DATA_ERROR);
+    write(b, FIFO, 0);
+    assert_eq!(read(b, RINTSTS), DATA_ERROR | FIFO_ERROR);
+    assert_eq!(command(b, 13, SD_RCA, 0, DONE), RECEIVING);
+    command(b, 12, 0, STOP, DONE);
+    sd_busy_then_ready(b);
+    write(b, BYTCNT, 512);
+    assert_eq!(receive(b, 17, lba * 512), [3; 512]);
+    assert_eq!(receive(b, 17, (lba + 1) * 512), [0; 512]);
+}
+
+#[test]
+fn internal_sd_read_faults_signal_timeout_or_short_completion() {
+    let lba = SECTORS - 2;
+    let timeout = EmmcImage::formatted_internal_sd().with_data_timeout(17, lba, 0);
+    let short = EmmcImage::formatted_internal_sd().with_short_transfer(18, lba, 3);
+    for (image, index, len) in [(timeout, 17, 512), (short, 18, 1024)] {
+        let mut nano = nano();
+        nano.attach_emmc(image);
+        let b = &mut nano.board;
+        identify_sd(b);
+        write(b, BYTCNT, len);
+        if index == 17 {
+            command(b, index, lba * 512, DATA, DONE | DATA_TIMEOUT);
+            assert_eq!(read(b, STATUS), EMPTY);
+            assert_eq!(read(b, RINTSTS), DATA_TIMEOUT);
+        } else {
+            command(b, index, lba * 512, DATA, DONE);
+            assert_eq!((read(b, STATUS) >> 17) & 0x1fff, 3);
+            for _ in 0..3 {
+                assert_eq!(read(b, FIFO), 0);
+            }
+            assert_eq!(read(b, RINTSTS), TRANSFER);
+            assert_eq!(read(b, STATUS), BUSY | EMPTY);
+            assert_eq!(command(b, 13, SD_RCA, 0, DONE), SENDING);
+        }
+        write(b, CTRL, 7);
+        identify_sd(b);
+        assert_eq!(receive(b, 17, lba * 512), [0; 512]);
+        write(b, BYTCNT, len);
+        command(b, index, lba * 512, DATA, DONE);
+        for _ in 0..len / 4 {
+            assert_eq!(read(b, FIFO), 0);
+        }
+        assert_eq!(read(b, RINTSTS), TRANSFER);
+        if index == 18 {
+            command(b, 12, 0, STOP, DONE);
+            sd_busy_then_ready(b);
+        }
+    }
+}
