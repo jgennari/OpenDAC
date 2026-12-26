@@ -21,7 +21,8 @@
 
 ### USB File performance
 
-- [ ] Isolate the [dual-volume stall on aeb4e4a](docs/firmware/usb-modes.md#interrupted-file-session-on-aeb4e4a). Keep 2976d76 as the measured checkpoint. Verify volume integrity before further transfer tests.
+- [ ] Isolate the [dual-volume stall on aeb4e4a](docs/firmware/usb-modes.md#interrupted-file-session-on-aeb4e4a). Restoring 2976d76 allowed both FAT volumes to pass verification. Internal batching and clock changes remain unqualified.
+- [x] [32-sector SD bench](docs/firmware/usb-modes.md#removable-sd-bench-on-b6794dc) passed three mounts on b6794dc. SD read/write 2.213/1.416 MB/s with both mounted and 2.208/1.575 MB/s after internal eject.
 
 - [x] Implement [File-only High-Speed negotiation](docs/development/0513-hs.md), sector OUT arms, two transfer banks and [two-sector SD commands](docs/development/0513-sd.md). Host tests cover packet sizing, reset, completion, removal and faults.
 - [x] [HW 1.0.0 baseline](docs/firmware/usb-modes.md#v0513-transfer-measurements) over three File sessions. SD read/write 0.442/0.200 MB/s, internal 0.398/0.184 MB/s. Both files matched twice after eject.
