@@ -323,7 +323,7 @@ impl DeviceMenu {
         self.file_internal_mhz = file.internal_mhz();
         file.read_probe = core::mem::take(&mut self.next_read_probe);
         file.begin_mount();
-        let mut last_busy = self.menu.now_us;
+        let mut last_owned = self.menu.now_us;
         self.menu.advance_clock();
         let started = self.menu.now_us;
         self.usb = usb::Usb::connect(mode);
@@ -341,10 +341,11 @@ impl DeviceMenu {
                 self.usb.poll_file(&mut file);
             }
             let session = self.usb.session();
-            // Allow trailing host status requests to finish before disconnect.
-            if !session || !self.usb.operational() || !file.auto_return() {
-                last_busy = self.menu.now_us;
-            } else if self.menu.now_us.wrapping_sub(last_busy) >= 750_000 {
+            // TEST UNIT READY and REQUEST SENSE can continue indefinitely.
+            // Keep the grace period running, then exit between commands.
+            if !session || !file.safe_exit() {
+                last_owned = self.menu.now_us;
+            } else if self.menu.now_us.wrapping_sub(last_owned) >= 750_000 && file.auto_return() {
                 break;
             }
             let status = if file.blocks_exit(session) {

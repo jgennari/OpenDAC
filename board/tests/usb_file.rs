@@ -456,6 +456,13 @@ fn automatic_return_requires_each_offered_disk_and_completed_eject() {
             usb.send(&mut file, &eject);
             usb.finish(&mut file, 0, 0);
             assert_eq!(file.auto_return(), lun != first);
+            if lun != first {
+                usb.send(&mut file, &cbw(lun, 0, 0));
+                assert!(file.safe_exit());
+                assert!(!file.auto_return());
+                usb.finish(&mut file, 1, 0);
+                assert!(file.auto_return());
+            }
         }
     }
 }
