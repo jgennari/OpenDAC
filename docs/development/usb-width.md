@@ -1,0 +1,27 @@
+# Removable SD bus width
+
+File continues to use one-bit SD signaling at 24 MHz. The four-bit sequence in this change runs only in Rust unit tests against a register fake.
+
+## Evidence and open questions
+
+- The stock trace maps SDMMC0 CMD, CLK and DAT0 to GPIO1.5–.7 and DAT1–DAT3 to GPIO1.8–.10. Stock selects all six mux functions and initializes CTYPE for one-bit signaling. OpenDAC uses the same SD mux fields. The GPIO1A mask preserves the lower audio fields. The GPIO1B mask `0x003f` preserves GPIO1B3, which the internal eMMC driver uses for reset with mask `0x00c0`. [Stock trace](../hardware/audio-hardware.md#from-a-card-to-sectors) · [SD bring-up](0513-sd.md#bus-width)
+- The SCR advertises card support. The model checks the eight-byte wire-order record for SCR structure zero and the mandatory one-bit capability, then uses SD_BUS_WIDTHS bit 2 for four-bit support. The fake packs the first wire byte in the low byte of each FIFO word, matching the sector driver's byte order. The SCR byte order on the physical controller remains to be verified.
+- Socket continuity for DAT1–DAT3, their pull configuration and signal levels, possible board revision differences, and a reliable card reset procedure remain open. Checked controller retirement verifies reset and clock-gate readback. It may clear PWREN when idle, but readback of those controller registers cannot establish card power loss or that the card reset its bus width.
+- The existing HW 1.0.0 File trial measured 2.209 MB/s SD reads and 1.547 MB/s writes at one bit. At 24 MHz, the raw four-bit ceiling is 12 MB/s before overhead. Four-bit physical throughput is unmeasured. [Bench results](../firmware/usb-modes.md#internal-clock-bench-on-eb559f5)
+
+## Offline verification
+
+After normal identification and CMD13 ready/transfer status, the model sends CMD55 with the selected RCA and checks APP_CMD before ACMD51. It programs BLKSIZ and BYTCNT to eight and checks FIFO length, DTO, final status and errors. A valid one-bit-only SCR keeps the current session. With four-bit capability, a fresh RCA-addressed CMD55 precedes ACMD6 with argument 2. The host changes CTYPE only after a successful card response, then checks a known sector against the one-bit reference in scratch memory. The native-profile success test keeps the 24 MHz clock across both reads.
+
+The register fake covers rejected CMD55 and ACMD6, response timeout after a possible card switch, SCR CRC, short or extra FIFO data, missing DTO, a stuck data state, a latched removal/reinsertion edge, and a sector mismatch. The model invalidates the handle on failure and issues no further card command on that session. Recovery requires checked retirement, independent simulated card reset evidence, fresh one-bit preparation and identification, and a matching known sector. Lost reset or clock-gate writes block recovery. Ordinary initialization still writes only CTYPE=0, preserves neighboring mux fields and uses 512-byte blocks for sector reads and writes.
+
+```sh
+CARGO_BUILD_JOBS=2 cargo test -p opendac-board --lib sd::
+CARGO_BUILD_JOBS=2 cargo test -p opendac-board --lib --features audio-engine-output-irq sd::
+```
+
+## Gate for a future read-only probe
+
+1. Review socket continuity and pin ownership, pulls and voltage for the exact board revision. Establish a way to verify that the card physically resets to one bit independently of controller reset. Keep four-bit probing disabled while either gate is open.
+2. Use a backed-up test card in an isolated read-only probe. Record several known sectors at one bit and 24 MHz. Confirm SCR byte order and card capability, then negotiate in card-before-host order and compare the same sectors at four bits and 24 MHz. Keep writable USB storage out of the probe.
+3. Stop the session on timeout, CRC, media change, data mismatch or any other ambiguous result. Verify retirement and card reset, initialize from scratch with CTYPE=0, then reread the known sectors at 24 MHz. Stop if retirement, reset or comparison fails. Repeat the read checks across cards, resets and removal/reinsertion before considering writes. Measure throughput separately from correctness.

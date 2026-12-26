@@ -1,6 +1,8 @@
 //! Native SD memory with single- and batched-sector transfers.
 
 mod controller;
+#[cfg(test)]
+mod width;
 
 pub use controller::{Controller, NATIVE_LIMITS, Registers};
 
@@ -19,6 +21,12 @@ pub enum Command {
     Idle,
     InterfaceCondition,
     App,
+    #[cfg(test)]
+    AppSelected(u16),
+    #[cfg(test)]
+    SendScr,
+    #[cfg(test)]
+    SetFourBit,
     OperatingCondition,
     AllSendCid,
     SendRca,
@@ -46,6 +54,12 @@ impl Command {
                 Self::Idle => (1 << 15) | (1 << 8),
                 Self::InterfaceCondition => CRC | 8,
                 Self::App => CRC | 55,
+                #[cfg(test)]
+                Self::AppSelected(_) => CRC | 55,
+                #[cfg(test)]
+                Self::SendScr => CRC | (1 << 9) | 51,
+                #[cfg(test)]
+                Self::SetFourBit => CRC | 6,
                 Self::OperatingCondition => SHORT | 41,
                 Self::AllSendCid => LONG | 2,
                 Self::SendRca => CRC | 3,
@@ -64,6 +78,10 @@ impl Command {
     pub const fn argument(self) -> u32 {
         match self {
             Self::InterfaceCondition => IF_COND,
+            #[cfg(test)]
+            Self::AppSelected(rca) => (rca as u32) << 16,
+            #[cfg(test)]
+            Self::SetFourBit => 2,
             Self::OperatingCondition => HIGH_CAPACITY | VOLTAGE,
             Self::SendCsd(rca) | Self::Select(rca) | Self::Status(rca) => (rca as u32) << 16,
             Self::Read(lba)
@@ -74,9 +92,11 @@ impl Command {
         }
     }
 
-    /// BYTCNT for requests with a data phase. BLKSIZ is always 512.
+    /// BYTCNT for requests with a data phase. Sector commands use BLKSIZ=512.
     pub const fn read_bytes(self) -> Option<u16> {
         match self {
+            #[cfg(test)]
+            Self::SendScr => Some(width::SCR_BYTES as u16),
             Self::Read(_) | Self::Write(_) => Some(512),
             Self::ReadMultiple(_, sectors) | Self::WriteMultiple(_, sectors) => {
                 (sectors as u16).checked_mul(512)

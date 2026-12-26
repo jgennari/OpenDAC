@@ -508,7 +508,14 @@ impl<R: Registers> Host for Controller<R> {
             COMMAND_DONE | TRANSFER_OVER | RX_REQUEST | TX_REQUEST,
         );
         if let Some(bytes) = command.read_bytes() {
-            self.regs.write32(BLKSIZ, 512);
+            let block_size = 512;
+            #[cfg(test)]
+            let block_size = if command == Command::SendScr {
+                bytes.into()
+            } else {
+                block_size
+            };
+            self.regs.write32(BLKSIZ, block_size);
             self.regs.write32(BYTCNT, u32::from(bytes));
         }
         self.phase_at = self.regs.now_us();
@@ -558,6 +565,11 @@ impl<R: Registers> Host for Controller<R> {
             self.idle_wait = IdleWait::StopBusy;
         }
         self.request = match command {
+            #[cfg(test)]
+            Command::SendScr => Request::Read {
+                words: 0,
+                total: super::width::SCR_WORDS,
+            },
             Command::Read(_) | Command::ReadMultiple(_, _) => Request::Read {
                 words: 0,
                 total: command.read_bytes().unwrap() / 4,
@@ -733,7 +745,10 @@ impl<R: Registers> Controller<R> {
             // DTO can cross the register interface after the first STATUS
             // sample. Re-sample the FIFO before judging length or completion.
             let final_status = self.regs.read32(STATUS);
-            if final_status & FIFO_EMPTY == 0 || total == 128 && final_status & DATA_FSM_BUSY != 0 {
+            let single = total == 128;
+            #[cfg(test)]
+            let single = single || total == super::width::SCR_WORDS;
+            if final_status & FIFO_EMPTY == 0 || single && final_status & DATA_FSM_BUSY != 0 {
                 return Ok(Poll::Pending);
             }
             self.raw()?;
@@ -742,10 +757,32 @@ impl<R: Registers> Controller<R> {
             }
             self.regs.write32(RINTSTS, TRANSFER_OVER | RX_REQUEST);
             self.raw()?;
+            #[cfg(test)]
+            if total == super::width::SCR_WORDS {
+                self.request = Request::Idle;
+                return Ok(Poll::Ready(0));
+            }
             self.finish_data(total);
             return Ok(Poll::Ready(0));
         }
         Ok(Poll::Pending)
+    }
+}
+
+#[cfg(test)]
+impl<R: Registers> Controller<R> {
+    pub(super) fn model_set_four_bit(&mut self) -> Result<(), Error> {
+        self.check_ready()?;
+        self.check_present()?;
+        self.raw()?;
+        if self.request != Request::Idle || !self.idle_status()? {
+            return Err(Error::Invalidated);
+        }
+        self.regs.write32(CTYPE, 1);
+        if self.regs.read32(CTYPE) != 1 {
+            return Err(Error::Invalidated);
+        }
+        self.check_present()
     }
 }
 
