@@ -453,6 +453,53 @@ impl<R: Registers> Emmc<R> {
         self.partition
     }
 
+    /// Read up to eight consecutive physical sectors. Discard all output on failure.
+    pub fn read_batch(&mut self, start: u32, out: &mut [[u8; 512]]) -> bool {
+        if let [sector] = out {
+            return self.read(start, sector);
+        }
+        batch::transfer(self, start, out.len(), 8, false, |dev| {
+            let mut words = 0;
+            let result = dev.read_batch_data(out.as_flattened_mut(), &mut words);
+            dev.fifo_progress(words);
+            result
+        })
+    }
+
+    fn read_batch_data(&mut self, out: &mut [u8], words: &mut usize) -> Result<(), FailureKind> {
+        let start = self.regs.now_us();
+        for _ in 0..POLLS {
+            let raw = self.regs.read32(RINTSTS);
+            if raw & FAULTS != 0 {
+                return Err(FailureKind::Interrupt);
+            }
+            let status = self.regs.read32(STATUS);
+            if status & EMPTY == 0 {
+                let count = ((status >> 17) & 0x1fff).clamp(1, 32) as usize;
+                if count > out.len() / 4 - *words {
+                    return Err(FailureKind::Length);
+                }
+                for dst in out[*words * 4..(*words + count) * 4].chunks_exact_mut(4) {
+                    dst.copy_from_slice(&self.regs.read32(FIFO).to_le_bytes());
+                }
+                *words += count;
+            } else if raw & TRANSFER != 0 {
+                if *words != out.len() / 4 {
+                    return Err(FailureKind::Length);
+                }
+                return if self.regs.read32(RINTSTS) & FAULTS == 0 {
+                    Ok(())
+                } else {
+                    Err(FailureKind::Interrupt)
+                };
+            }
+            if self.regs.now_us().wrapping_sub(start) >= DATA_US {
+                break;
+            }
+        }
+        Err(FailureKind::Timeout)
+    }
+
     /// Read one physical sector inside the verified internal music window.
     pub fn read(&mut self, physical: u32, out: &mut [u8; 512]) -> bool {
         if !self.allowed(physical) {
@@ -1325,6 +1372,256 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn batch_read_protocol_and_fault_cleanup() {
+        #[derive(Clone, Copy)]
+        enum Fault {
+            None,
+            Command,
+            Data,
+            Late,
+            Short,
+            Excess,
+            Empty,
+            Stop,
+            Busy,
+            Start,
+        }
+
+        struct Chip {
+            now: u32,
+            frozen: bool,
+            fault: Fault,
+            reg_writes: usize,
+            cmd: u32,
+            arg: u32,
+            bytes: usize,
+            words: usize,
+            commands: [u32; 3],
+            count: usize,
+            data_irq_reads: usize,
+            acknowledged_before_stop: bool,
+        }
+
+        impl Registers for Chip {
+            fn now_us(&mut self) -> u32 {
+                if !self.frozen {
+                    self.now = self.now.wrapping_add(25);
+                }
+                self.now
+            }
+
+            fn write32(&mut self, address: u32, value: u32) {
+                self.reg_writes += 1;
+                match address {
+                    CMDARG if self.count == 0 => self.arg = value,
+                    BLKSIZ => assert_eq!(value, 512),
+                    BYTCNT => self.bytes = value as usize,
+                    RINTSTS if self.cmd == 18 && value & FAULTS == FAULTS => {
+                        self.acknowledged_before_stop = true;
+                    }
+                    CMD => {
+                        self.cmd = value & 63;
+                        self.commands[self.count] = self.cmd;
+                        self.count += 1;
+                        if self.cmd == 12 {
+                            assert_eq!(value & (3 << 13), 1 << 14);
+                            assert!(self.acknowledged_before_stop);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            fn read32(&mut self, address: u32) -> u32 {
+                let total = match self.fault {
+                    Fault::Short => (self.bytes / 4).saturating_sub(1),
+                    Fault::Excess => self.bytes / 4 + 1,
+                    Fault::Empty => 0,
+                    _ => self.bytes / 4,
+                };
+                match address {
+                    CMD if self.cmd == 18 && matches!(self.fault, Fault::Start) => START,
+                    RINTSTS if self.cmd == 18 && matches!(self.fault, Fault::Command) => 1 << 6,
+                    RINTSTS if self.cmd == 12 && matches!(self.fault, Fault::Stop) => 1 << 8,
+                    RINTSTS
+                        if self.cmd == 18
+                            && self.words >= 34
+                            && matches!(self.fault, Fault::Data) =>
+                    {
+                        1 << 7
+                    }
+                    RINTSTS if self.cmd == 12 => DONE,
+                    RINTSTS if self.cmd == 17 => {
+                        DONE | if self.words == total { TRANSFER } else { 0 }
+                    }
+                    RINTSTS
+                        if self.cmd == 18
+                            && self.words == total
+                            && !matches!(self.fault, Fault::Empty) =>
+                    {
+                        self.data_irq_reads += 1;
+                        if self.data_irq_reads > 1 && matches!(self.fault, Fault::Late) {
+                            TRANSFER | 1 << 7
+                        } else {
+                            DONE | TRANSFER
+                        }
+                    }
+                    RINTSTS if self.cmd == 18 => DONE,
+                    STATUS if matches!(self.cmd, 17 | 18) => {
+                        (if self.cmd == 18 { BUSY } else { 0 })
+                            | if self.words == total {
+                                EMPTY
+                            } else {
+                                ((total - self.words).min(17) as u32) << 17
+                            }
+                    }
+                    STATUS if self.cmd == 12 && matches!(self.fault, Fault::Busy) => BUSY,
+                    STATUS => EMPTY,
+                    FIFO => {
+                        self.words += 1;
+                        self.words as u32
+                    }
+                    RESP0 => 0x900,
+                    _ => 0,
+                }
+            }
+        }
+
+        for (blocks, byte_addressed, fault, failure, commands) in [
+            (1, true, Fault::None, None, &[17][..]),
+            (2, true, Fault::None, None, &[18, 12][..]),
+            (4, false, Fault::None, None, &[18, 12][..]),
+            (8, true, Fault::None, None, &[18, 12][..]),
+            (
+                2,
+                true,
+                Fault::Command,
+                Some((Phase::Command, FailureKind::Interrupt)),
+                &[18, 12][..],
+            ),
+            (
+                2,
+                true,
+                Fault::Data,
+                Some((Phase::Fifo, FailureKind::Interrupt)),
+                &[18, 12][..],
+            ),
+            (
+                2,
+                true,
+                Fault::Late,
+                Some((Phase::Fifo, FailureKind::Interrupt)),
+                &[18, 12][..],
+            ),
+            (
+                2,
+                true,
+                Fault::Short,
+                Some((Phase::Fifo, FailureKind::Length)),
+                &[18, 12][..],
+            ),
+            (
+                2,
+                true,
+                Fault::Excess,
+                Some((Phase::Fifo, FailureKind::Length)),
+                &[18, 12][..],
+            ),
+            (
+                2,
+                true,
+                Fault::Empty,
+                Some((Phase::Fifo, FailureKind::Timeout)),
+                &[18, 12][..],
+            ),
+            (
+                2,
+                true,
+                Fault::Stop,
+                Some((Phase::Stop, FailureKind::Interrupt)),
+                &[18, 12][..],
+            ),
+            (
+                2,
+                true,
+                Fault::Busy,
+                Some((Phase::Busy, FailureKind::Timeout)),
+                &[18, 12][..],
+            ),
+            (
+                2,
+                true,
+                Fault::Start,
+                Some((Phase::Command, FailureKind::Timeout)),
+                &[18][..],
+            ),
+        ] {
+            let chip = Chip {
+                now: u32::MAX - 100,
+                frozen: matches!(fault, Fault::Start),
+                fault,
+                reg_writes: 0,
+                cmd: 0,
+                arg: 0,
+                bytes: 0,
+                words: 0,
+                commands: [0; 3],
+                count: 0,
+                data_irq_reads: 0,
+                acknowledged_before_stop: false,
+            };
+            let partition = if byte_addressed {
+                USER_START - LOADER_OFFSET
+            } else {
+                USER_START
+            };
+            let end = partition + PARTITION_LEN;
+            let mut dev = Emmc {
+                regs: chip,
+                sectors: end,
+                rca: RCA,
+                byte_addressed,
+                partition,
+                active: true,
+                diagnostics: Some(Diagnostics::default()),
+            };
+            let mut out = [[0; 512]; 9];
+            for (start, count) in [
+                (partition, 0),
+                (partition, 9),
+                (partition - 1, 2),
+                (end - 1, 2),
+                (u32::MAX, 2),
+            ] {
+                assert!(!dev.read_batch(start, &mut out[..count]));
+            }
+            assert_eq!(dev.regs.reg_writes, 0);
+            let start = end - blocks as u32;
+            assert_eq!(dev.read_batch(start, &mut out[..blocks]), failure.is_none());
+            assert_eq!(&dev.regs.commands[..dev.regs.count], commands);
+            assert_eq!(dev.regs.bytes, blocks * 512);
+            assert_eq!(
+                dev.regs.arg,
+                if byte_addressed { start * 512 } else { start }
+            );
+            let captured = dev.diagnostics().unwrap().first_failure;
+            assert_eq!(captured.map(|f| (f.phase, f.kind)), failure);
+            if let Some(captured) = captured {
+                if matches!(fault, Fault::Data) {
+                    assert_eq!(captured.trace.fifo_words, 34);
+                    assert_eq!(captured.raw_interrupt, 1 << 7);
+                }
+                assert!(!dev.read(partition, &mut out[0]));
+                assert_eq!(&dev.regs.commands[..dev.regs.count], commands);
+            } else {
+                for (i, word) in out[..blocks].as_flattened().chunks_exact(4).enumerate() {
+                    assert_eq!(word, (i as u32 + 1).to_le_bytes());
+                }
+            }
+        }
+    }
+
     #[test]
     fn partition_validation_rejects_redirects_and_other_geometries() {
         let mut mbr = [0u8; 512];
