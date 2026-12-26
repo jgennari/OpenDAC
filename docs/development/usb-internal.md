@@ -2,6 +2,14 @@
 
 The internal controller keeps its existing clock selection and single-sector commands. File open still checks both boot copies after selecting 24 MHz on the supported internal SD card.
 
+## Write batches
+
+`write_batch` delegates one sector to CMD24 and caps CMD25 at two sectors. It sends one FIFO word at a time. A submitted batch always goes through bounded STOP handling, including after a CRC error or short transfer. Success requires the controller to leave busy and CMD13 to report TRAN with READY_FOR_DATA using the assigned RCA. The busy and readiness checks share a 500 ms deadline and a finite poll budget. A failed write can have committed a prefix. The driver retires the session for I/O and never resubmits the write.
+
+USB File needs adapter integration to use batching. The register fixtures model faults and an accepted write prefix. They do not establish SDMMC1 behavior on a physical card, throughput, dual-volume recovery or USB reset timing. Establish the repeated single-sector baseline before probing write-protected reads at two, four and eight sectors. Qualify single-sector writable File use before attempting two-sector writes. [Internal storage bench history](../firmware/usb-modes.md)
+
+## Diagnostics
+
 `Emmc::diagnostics()` returns a volatile snapshot initialized on every File open. Each bucket reports a saturating sample count, total microseconds and maximum microseconds. Command measures submission through response, FIFO measures the data phase, Busy measures controller idle waits and the write tail after transfer completion, and Ready measures the entire CMD13 readiness operation. Ready includes its nested command and idle samples. The last attempted command and first failure include FIFO progress. The failure also records the interrupt register, controller status and response. A nonissued command can have a stale response register.
 
 A failed identification returns no driver instance. A successful open retains its snapshot through release while the caller holds the driver. Control reporting, retaining a snapshot after dropping the driver, and correlating USB resets belong to the adapter integration. The snapshot lives in ordinary RAM. Forced-restart retention is unverified. The driver writes no diagnostics to storage.

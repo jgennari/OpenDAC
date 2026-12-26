@@ -518,6 +518,50 @@ impl<R: Registers> Emmc<R> {
             && self.program_complete()
     }
 
+    /// Write one or two consecutive sectors. Failure may have committed a prefix.
+    pub fn write_batch(&mut self, start: u32, data: &[[u8; 512]]) -> bool {
+        if let [sector] = data {
+            return self.write(start, sector);
+        }
+        batch::transfer(self, start, data.len(), 2, true, |dev| {
+            let mut words = 0;
+            let result = dev.write_batch_data(data.as_flattened(), &mut words);
+            dev.fifo_progress(words);
+            result
+        })
+    }
+
+    fn write_batch_data(&mut self, data: &[u8], words: &mut usize) -> Result<(), FailureKind> {
+        let start = self.regs.now_us();
+        let expected = data.len() / 4;
+        for _ in 0..POLLS {
+            let raw = self.regs.read32(RINTSTS);
+            if raw & FAULTS != 0 {
+                return Err(FailureKind::Interrupt);
+            }
+            if raw & TRANSFER != 0 {
+                if *words != expected {
+                    return Err(FailureKind::Length);
+                }
+                return if self.regs.read32(RINTSTS) & FAULTS == 0 {
+                    Ok(())
+                } else {
+                    Err(FailureKind::Interrupt)
+                };
+            }
+            if *words < expected && self.regs.read32(STATUS) & FULL == 0 {
+                let offset = *words * 4;
+                let word = u32::from_le_bytes(data[offset..offset + 4].try_into().unwrap());
+                self.regs.write32(FIFO, word);
+                *words += 1;
+            }
+            if self.regs.now_us().wrapping_sub(start) >= DATA_US {
+                break;
+            }
+        }
+        Err(FailureKind::Timeout)
+    }
+
     fn program_complete(&mut self) -> bool {
         let start = self.regs.now_us();
         let result = self.ready(start);
@@ -1241,6 +1285,278 @@ mod tests {
             0
         }
     }
+    #[test]
+    fn batch_write_requires_stop_and_ready_without_replaying_a_prefix() {
+        #[derive(Clone, Copy, Debug)]
+        enum Case {
+            Single,
+            Ready,
+            PrefixCrc,
+            Early,
+            Full,
+            StopFault,
+            Busy,
+            Programming,
+            FrozenProgramming,
+            SlowStatus,
+            NotReady,
+            WrongState,
+            ResponseError,
+        }
+
+        struct Chip {
+            case: Case,
+            now: u32,
+            cmd: u32,
+            arg: u32,
+            bytes: u32,
+            blocks: u32,
+            data_commands: u32,
+            stops: u32,
+            queries: u32,
+            fifo_words: u32,
+            committed: u32,
+            status_at: u32,
+            ready_at: u32,
+        }
+
+        impl Registers for Chip {
+            fn now_us(&mut self) -> u32 {
+                if !matches!(self.case, Case::FrozenProgramming) {
+                    self.now = self.now.wrapping_add(100);
+                }
+                self.now
+            }
+
+            fn write32(&mut self, address: u32, value: u32) {
+                match address {
+                    CMDARG => self.arg = value,
+                    BLKSIZ => assert_eq!(value, 512),
+                    BYTCNT => self.bytes = value,
+                    CMD => {
+                        self.cmd = value & 63;
+                        match self.cmd {
+                            24 | 25 => {
+                                assert_ne!(value & (1 << 13), 0);
+                                assert_eq!(value & (3 << 9), 3 << 9);
+                                self.blocks = self.bytes / 512;
+                                assert_eq!(
+                                    self.arg,
+                                    (USER_START + PARTITION_LEN - self.blocks) * 512
+                                );
+                                self.data_commands += 1;
+                            }
+                            12 => {
+                                assert_eq!(value & (3 << 13), 1 << 14);
+                                assert_eq!(self.arg, 0);
+                                self.stops += 1;
+                                self.ready_at = self.now;
+                            }
+                            13 => {
+                                assert_eq!(self.arg, 0x1234_0000);
+                                if !matches!(self.case, Case::Single) {
+                                    assert_eq!(self.stops, 1);
+                                }
+                                self.queries += 1;
+                                self.status_at = self.now;
+                            }
+                            _ => panic!(),
+                        }
+                    }
+                    FIFO => {
+                        assert_eq!(
+                            value,
+                            if self.fifo_words < 128 {
+                                0x1111_1111
+                            } else {
+                                0x2222_2222
+                            }
+                        );
+                        self.fifo_words += 1;
+                        self.committed = self.fifo_words / 128;
+                    }
+                    _ => {}
+                }
+            }
+
+            fn read32(&mut self, address: u32) -> u32 {
+                match address {
+                    STATUS if self.cmd == 25 && matches!(self.case, Case::Full) => FULL,
+                    STATUS if self.cmd == 25 && self.fifo_words == 256 => BUSY,
+                    STATUS if self.cmd == 12 && matches!(self.case, Case::Busy) => BUSY,
+                    STATUS
+                        if self.cmd == 12
+                            && self.now.wrapping_sub(self.ready_at) < 1_000
+                            && !matches!(self.case, Case::FrozenProgramming) =>
+                    {
+                        BUSY
+                    }
+                    RINTSTS
+                        if self.cmd == 25
+                            && self.fifo_words == 150
+                            && matches!(self.case, Case::PrefixCrc) =>
+                    {
+                        1 << 7
+                    }
+                    RINTSTS
+                        if self.cmd == 25
+                            && self.fifo_words == 128
+                            && matches!(self.case, Case::Early) =>
+                    {
+                        DONE | TRANSFER
+                    }
+                    RINTSTS if matches!(self.cmd, 24 | 25) && self.fifo_words == self.bytes / 4 => {
+                        DONE | TRANSFER
+                    }
+                    RINTSTS if self.cmd == 12 && matches!(self.case, Case::StopFault) => 1 << 8,
+                    RINTSTS
+                        if self.cmd == 13
+                            && matches!(self.case, Case::SlowStatus)
+                            && self.now.wrapping_sub(self.status_at) < 18_000 =>
+                    {
+                        0
+                    }
+                    RINTSTS if self.cmd != 0 => DONE,
+                    RESP0 if self.cmd == 13 => match self.case {
+                        Case::Programming | Case::FrozenProgramming | Case::SlowStatus => 0xe00,
+                        Case::NotReady => 0x800,
+                        Case::WrongState => 0x400,
+                        Case::ResponseError => 0x8000_0900,
+                        _ if self.queries == 1 => 0xe00,
+                        _ if self.queries == 2 => 0x800,
+                        _ => 0x900,
+                    },
+                    RESP0 => 0x900,
+                    _ => 0,
+                }
+            }
+        }
+
+        for (case, words, expected_failure) in [
+            (Case::Single, 128, None),
+            (Case::Ready, 256, None),
+            (
+                Case::PrefixCrc,
+                150,
+                Some((Phase::Fifo, FailureKind::Interrupt)),
+            ),
+            (Case::Early, 128, Some((Phase::Fifo, FailureKind::Length))),
+            (Case::Full, 0, Some((Phase::Fifo, FailureKind::Timeout))),
+            (
+                Case::StopFault,
+                256,
+                Some((Phase::Stop, FailureKind::Interrupt)),
+            ),
+            (Case::Busy, 256, Some((Phase::Busy, FailureKind::Timeout))),
+            (
+                Case::Programming,
+                256,
+                Some((Phase::Ready, FailureKind::Timeout)),
+            ),
+            (
+                Case::FrozenProgramming,
+                256,
+                Some((Phase::Ready, FailureKind::Timeout)),
+            ),
+            (
+                Case::SlowStatus,
+                256,
+                Some((Phase::Command, FailureKind::Timeout)),
+            ),
+            (
+                Case::NotReady,
+                256,
+                Some((Phase::Ready, FailureKind::Timeout)),
+            ),
+            (
+                Case::WrongState,
+                256,
+                Some((Phase::Ready, FailureKind::State)),
+            ),
+            (
+                Case::ResponseError,
+                256,
+                Some((Phase::Command, FailureKind::Response)),
+            ),
+        ] {
+            let mut dev = Emmc {
+                regs: Chip {
+                    case,
+                    now: u32::MAX - 25_000,
+                    cmd: 0,
+                    arg: 0,
+                    bytes: 0,
+                    blocks: 0,
+                    data_commands: 0,
+                    stops: 0,
+                    queries: 0,
+                    fifo_words: 0,
+                    committed: 0,
+                    status_at: 0,
+                    ready_at: 0,
+                },
+                sectors: USER_END,
+                rca: 0x1234_0000,
+                byte_addressed: true,
+                partition: USER_START,
+                active: true,
+                diagnostics: Some(Diagnostics::default()),
+            };
+
+            let data = [[0x11; 512], [0x22; 512], [0x33; 512]];
+            for (start, count) in [
+                (USER_START, 0),
+                (USER_START, 3),
+                (USER_START - 1, 2),
+                (USER_END - 1, 2),
+                (u32::MAX, 2),
+            ] {
+                assert!(!dev.write_batch(start, &data[..count]));
+            }
+            assert_eq!(dev.regs.cmd, 0);
+            let blocks = if matches!(case, Case::Single) { 1 } else { 2 };
+            let start = USER_END - blocks as u32;
+            assert_eq!(
+                dev.write_batch(start, &data[..blocks]),
+                expected_failure.is_none(),
+                "{case:?}"
+            );
+            assert_eq!(dev.regs.blocks, blocks as u32);
+            assert_eq!(dev.regs.stops, (blocks == 2) as u32);
+            assert_eq!(dev.regs.fifo_words, words);
+            assert_eq!(dev.regs.committed, words / 128);
+            let failure = dev.diagnostics().unwrap().first_failure;
+            if matches!(
+                case,
+                Case::Programming | Case::FrozenProgramming | Case::SlowStatus | Case::NotReady
+            ) {
+                let timed_out = failure.unwrap();
+                assert_eq!(timed_out.kind, FailureKind::Timeout);
+                assert_eq!(timed_out.trace.index, 13);
+                assert!(matches!(
+                    timed_out.phase,
+                    Phase::Ready | Phase::Command | Phase::Busy
+                ));
+                assert!(dev.regs.now.wrapping_sub(dev.regs.ready_at) <= PROGRAM_US + 1_000);
+            } else {
+                assert_eq!(
+                    failure.map(|f| (f.phase, f.kind)),
+                    expected_failure,
+                    "{case:?}"
+                );
+            }
+            if let Some(failure) = failure {
+                if matches!(case, Case::PrefixCrc) {
+                    assert_eq!(failure.trace.fifo_words, 150);
+                    assert_eq!(failure.raw_interrupt, 1 << 7);
+                }
+                assert!(!dev.write_batch(start, &data[..blocks]));
+                assert!(!dev.write(start, &data[0]));
+            }
+            assert_eq!(dev.regs.data_commands, 1);
+        }
+    }
+
     #[test]
     fn internal_write_waits_for_programming_but_never_replays_a_write() {
         struct Chip {
