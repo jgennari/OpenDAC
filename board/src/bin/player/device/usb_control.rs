@@ -81,14 +81,16 @@ impl DeviceMenu {
                 return reply;
             }
 
-            if request[..2] == [1, 0x1f] && request[4..].iter().all(|&b| b == 0) {
+            if request[..2] == [1, 0x1f] && request[4] < 3 && request[5..].iter().all(|&b| b == 0) {
                 let mut reply = *request;
                 reply[1] |= 0x80;
                 reply[4..8].copy_from_slice(b"IO01");
                 reply[56] = self.file_internal_mhz;
+                reply[57] = request[4];
+                reply[60..].copy_from_slice(&self.file_resets.to_le_bytes());
                 for (word, value) in reply[8..]
                     .chunks_exact_mut(4)
-                    .zip(self.file_profile.as_flattened())
+                    .zip(self.file_profile[usize::from(request[4])].as_flattened())
                 {
                     word.copy_from_slice(&value.to_le_bytes());
                 }

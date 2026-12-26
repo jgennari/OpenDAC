@@ -208,6 +208,23 @@ fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano, internal_sd: bool) {
     // Two 32+1 reads and the first bank of the interrupted read.
     assert_eq!(counts, [(5, 98), (0, 0), (18, 18), (18, 18)]);
     assert_eq!(reply[56], if internal_sd { 24 } else { 12 });
+    let resets = u32::from_le_bytes(reply[60..64].try_into().unwrap());
+    assert!(resets >= 2);
+    for page in [1, 2] {
+        request[4] = page;
+        let reply = nano.device_exchange(&request).unwrap();
+        assert_eq!(&reply[4..8], b"IO01");
+        assert_eq!(reply[57], page);
+        assert_eq!(
+            u32::from_le_bytes(reply[60..64].try_into().unwrap()),
+            resets
+        );
+        assert_ne!(u32::from_le_bytes(reply[8..12].try_into().unwrap()), 0);
+        assert_ne!(u32::from_le_bytes(reply[12..16].try_into().unwrap()), 0);
+        if page == 2 {
+            assert_eq!(reply[40], 0, "unexpected internal driver failure");
+        }
+    }
     nano.take_emmc().unwrap();
 
     for event in [Event::Rotate(-1), Event::Select] {

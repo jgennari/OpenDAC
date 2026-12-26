@@ -18,6 +18,7 @@ enum State {
 }
 
 pub struct File<'a> {
+    pub resets: u32,
     pub profile: [[u32; 3]; 4],
     storage: Storage,
     banks: &'a mut FileBanks,
@@ -45,6 +46,7 @@ pub struct File<'a> {
 impl<'a> File<'a> {
     pub fn new(banks: &'a mut FileBanks) -> Self {
         Self {
+            resets: 0,
             profile: [[0; 3]; 4],
             storage: Storage::new(),
             banks,
@@ -92,6 +94,11 @@ impl<'a> File<'a> {
     pub fn present(&self) -> bool {
         self.storage.present()
     }
+    #[cfg(not(test))]
+    pub fn diagnostics(&self) -> Option<opendac_board::emmc::Diagnostics> {
+        self.storage.diagnostics
+    }
+
     pub fn release(&mut self) -> bool {
         self.storage.release()
     }
@@ -407,6 +414,7 @@ impl Usb {
         self.poll_alternate(|packet| file.packet(packet));
         let reset = core::mem::take(&mut self.alternate.bulk_reset);
         if epoch != self.alternate.epoch || reset {
+            file.resets = file.resets.saturating_add(1);
             if reset {
                 self.stop_out(BULK_OUT);
             }

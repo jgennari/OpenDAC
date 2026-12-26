@@ -9,6 +9,7 @@ pub(super) struct Storage {
     internal: Option<Internal>,
     card: Option<OwnedCard<Controller<Bus>>>,
     retirement_failed: bool,
+    pub diagnostics: Option<opendac_board::emmc::Diagnostics>,
 }
 
 impl Storage {
@@ -45,6 +46,7 @@ impl Storage {
             internal: Internal::open_file(),
             card,
             retirement_failed,
+            diagnostics: None,
         }
     }
 
@@ -65,6 +67,7 @@ impl Storage {
         if lun == 1 {
             if let Some(mut device) = self.internal.take() {
                 self.retirement_failed |= !device.release();
+                self.diagnostics = device.diagnostics();
             }
         } else if let Some(card) = self.card.take() {
             self.retirement_failed |= card.into_host().power_off_checked().is_err();

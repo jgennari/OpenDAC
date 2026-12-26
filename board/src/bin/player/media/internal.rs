@@ -25,6 +25,9 @@ impl Internal {
             healthy: true,
         })
     }
+    pub(crate) fn diagnostics(&self) -> Option<opendac_board::emmc::Diagnostics> {
+        self.device.diagnostics()
+    }
     pub(crate) fn clock_mhz(&mut self) -> u8 {
         self.device.clock_mhz()
     }

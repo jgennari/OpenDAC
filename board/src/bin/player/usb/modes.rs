@@ -366,7 +366,28 @@ impl DeviceMenu {
         // Withdraw the LUN before powering off the SD controller. Still
         // attempt SD retirement if USB disconnect readback failed.
         let disconnected = self.usb.disconnect();
-        self.file_profile = file.profile;
-        file.release() && disconnected
+        let released = file.release();
+        self.file_profile = [file.profile, [[0; 3]; 4], [[0; 3]; 4]];
+        if let Some(diag) = file.diagnostics() {
+            let pages = &mut self.file_profile[1..];
+            for (dst, t) in pages.as_flattened_mut().iter_mut().zip(diag.timings()) {
+                *dst = [t.count, t.total_us, t.max_us];
+            }
+            let (cmd, error) = if let Some(f) = diag.first_failure {
+                pages[1][3] = [f.raw_interrupt, f.status, f.response];
+                (f.trace, [1, f.phase as u8, f.kind as u8, 0])
+            } else {
+                (diag.last, [0; 4])
+            };
+            pages[1][2] = [
+                cmd.argument,
+                u32::from(cmd.index)
+                    | (u32::from(cmd.blocks) << 8)
+                    | (u32::from(cmd.fifo_words) << 16),
+                u32::from_le_bytes(error),
+            ];
+        }
+        self.file_resets = file.resets;
+        released && disconnected
     }
 }

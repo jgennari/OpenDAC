@@ -19,3 +19,9 @@ Use `CARGO_BUILD_JOBS=2 cargo test --offline --locked -p opendac-board --lib emm
 ## Read batches
 
 `read_batch` accepts one through eight consecutive sectors within the selected physical partition. One sector uses CMD17. Larger requests use CMD18 with exact BYTCNT and require the expected FIFO length and clean data completion. CMD12 bypasses the previous-data busy wait even after a data error. A submitted batch that fails retires the driver for I/O while leaving release available. The caller must discard its entire read buffer on failure.
+
+## Control snapshot
+
+After File exit, read Control opcode 0x1f with page number in byte 4. Page zero keeps the four existing volume counters. Pages 1 and 2 report internal operations from identification through release. Each reply echoes the page at byte 57 and gives the File reset or epoch-change count as a little-endian u32 at byte 60, including enumeration. A warm session snapshot is overwritten on the next File exit. Use host logs across power loss.
+
+Four triples of little-endian u32 at byte 8 on page 1 give count, total microseconds and maximum microseconds for command, FIFO, stop and busy. Page 2 starts with the same triples for ready and release. A zero count means no samples. Bytes 32–35 give the argument of the first failed command, or the last command if no failure was recorded. Bytes 36, 37 and 38–39 hold command index, block count and FIFO words. Byte 40 indicates failure. Bytes 41 and 42 give the zero-based phase and failure kind from the driver enums. Bytes 44–55 give raw interrupt, status and response as three u32 values. A missing controller has no snapshot and returns zeroes for those fields. Check page zero for the clock and transfer counts before interpreting a zero report.

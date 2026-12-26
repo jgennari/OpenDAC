@@ -456,8 +456,9 @@ struct DeviceMenu {
 
     menu: Menu,
     usb: usb::Usb,
+    file_resets: u32,
     file_internal_mhz: u8,
-    file_profile: [[u32; 3]; 4],
+    file_profile: [[[u32; 3]; 4]; 3],
     frame: Framebuffer,
     revision: u32,
     oled_healthy: bool,
@@ -531,8 +532,9 @@ fn initialize() -> DeviceMenu {
 
         menu: start(),
         usb: usb::Usb::new(),
+        file_resets: 0,
         file_internal_mhz: 0,
-        file_profile: [[0; 3]; 4],
+        file_profile: [[[0; 3]; 4]; 3],
 
         frame: Framebuffer::default(),
         revision: 1,

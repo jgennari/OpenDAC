@@ -91,6 +91,10 @@ pub struct Diagnostics {
 }
 
 impl Diagnostics {
+    pub fn timings(&self) -> &[Timing; 6] {
+        &self.timings
+    }
+
     pub fn timing(&self, phase: Phase) -> Timing {
         self.timings
             .get(phase as usize)
