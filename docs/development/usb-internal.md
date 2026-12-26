@@ -1,12 +1,12 @@
 # Internal USB File storage
 
-The internal controller keeps its existing clock selection and single-sector commands. File open still checks both boot copies after selecting 24 MHz on the supported internal SD card.
+The internal controller keeps its existing clock selection and single-sector writes. Normal File reads use up to eight sectors at 24 MHz and one at 12 MHz. File open still checks both boot copies after selecting 24 MHz on the supported internal SD card.
 
 ## Write batches
 
 `write_batch` delegates one sector to CMD24 and caps CMD25 at two sectors. It sends one FIFO word at a time. A submitted batch always goes through bounded STOP handling, including after a CRC error or short transfer. Success requires the controller to leave busy and CMD13 to report TRAN with READY_FOR_DATA using the assigned RCA. The busy and readiness checks share a 500 ms deadline and a finite poll budget. A failed write can have committed a prefix. The driver retires the session for I/O and never resubmits the write.
 
-USB File needs adapter integration to use batching. The register fixtures model faults and an accepted write prefix. They do not establish SDMMC1 behavior on a physical card, throughput, dual-volume recovery or USB reset timing. Establish the repeated single-sector baseline before probing write-protected reads at two, four and eight sectors. Qualify single-sector writable File use before attempting two-sector writes. [Internal storage bench history](../firmware/usb-modes.md)
+The normal USB File adapter never submits a multi-sector internal write. The register fixtures model faults and an accepted write prefix. They do not establish SDMMC1 behavior on a physical card, throughput, dual-volume recovery or USB reset timing. The isolated two-sector write trial stalled on hardware. Keep CMD25 disabled in File. [Internal storage bench history](../firmware/usb-modes.md)
 
 ## Diagnostics
 
@@ -32,4 +32,4 @@ Unused metadata slots now share the zero-valued record used by the snapshot cach
 
 ## Read-only internal trial
 
-Send Control report 0x20 with ASCII IRD1 at bytes 4–7 and a sector cap of 1, 2, 4 or 8 at byte 8. Keep the tail zero. Check for opcode 0xa0 and echoed settings. Zero cancels a pending trial. The next File session consumes the selection. Internal storage reports write protection and rejects writes for that session. SD remains writable. Reboot or a later File session restores normal single-sector operation. Run `cargo test -p opendac-board --features player --test usb_file` for packet coverage and use the [linked replay](usb-sim.md#linked-file-replay) with a fresh ELF to check 9-sector reads with each cap, including the single-sector tail, both link speeds and automatic eject.
+Send Control report 0x20 with ASCII IRD1 at bytes 4–7 and a sector cap of 1, 2, 4 or 8 at byte 8. Keep the tail zero. Check for opcode 0xa0 and echoed settings. Zero cancels a pending trial. The next File session consumes the selection. Internal storage reports write protection and rejects writes for that session. SD remains writable. Reboot or a later File session restores normal writable operation and the clock-specific read cap. Run `cargo test -p opendac-board --features player --test usb_file` for packet coverage and use the [linked replay](usb-sim.md#linked-file-replay) with a fresh ELF to check 9-sector reads with each cap, including the single-sector tail, both link speeds and automatic eject.

@@ -43,7 +43,7 @@ The revised controller allows up to 500 ms for programming after the last word, 
 
 ## File transfers
 
-The active driver uses single-sector commands for File. Only internal SD reporting CSD speed 0x32 can use 24 MHz after the original 12 MHz validation. File checks the divider and both FAT boot sectors again at the new rate. MMC, other SD cards and local use retain 12 MHz. The [Control counters](0513-hs.md#file-storage-timing) report the nominal internal rate after leaving File. See the [single-sector hardware results](../firmware/usb-modes.md#internal-clock-bench-on-eb559f5).
+File reads up to eight sectors per call on validated 24 MHz internal SD. Ordinary 12 MHz reads and all internal File writes use one sector per call. Only internal SD reporting CSD speed 0x32 can use 24 MHz after the original 12 MHz validation. File checks the divider and both FAT boot sectors again at the new rate. MMC, other SD cards and local use retain 12 MHz. The [Control counters](0513-hs.md#file-storage-timing) report the nominal internal rate after leaving File. See the [single-sector hardware results](../firmware/usb-modes.md#internal-clock-bench-on-eb559f5).
 
 ### Experimental internal batches
 

@@ -221,7 +221,12 @@ fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano, internal_sd: bool, prob
         })
         .collect();
     // Two 32+1 reads and the first bank of the interrupted read.
-    let reads = 2 * 9u32.div_ceil(u32::from(probe.max(1)));
+    let cap = match (internal_sd, probe) {
+        (true, 0) => 8,
+        (false, 0) => 1,
+        (_, cap) => cap,
+    };
+    let reads = 2 * 9u32.div_ceil(u32::from(cap));
     let writes = if probe == 0 { 18 } else { 0 };
     assert_eq!(counts, [(5, 98), (0, 0), (reads, 18), (writes, writes)]);
     assert_eq!(reply[56], if internal_sd { 24 } else { 12 });

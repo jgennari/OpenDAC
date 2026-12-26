@@ -263,16 +263,13 @@ impl<'a> File<'a> {
         }
     }
 
-    fn batch(&self) -> usize {
-        if self.lun == 0 {
-            (self.remaining as usize)
-                .div_ceil(512)
-                .min(FILE_BANK_SECTORS)
+    fn batch(&self, internal_limit: usize) -> usize {
+        let limit = if self.lun == 0 {
+            FILE_BANK_SECTORS
         } else {
-            (self.remaining as usize)
-                .div_ceil(512)
-                .min(usize::from(self.read_probe.max(1)))
-        }
+            internal_limit
+        };
+        (self.remaining as usize).div_ceil(512).min(limit)
     }
 
     fn write_step(&mut self, usb: &mut Usb, sector: usize) {
@@ -280,7 +277,7 @@ impl<'a> File<'a> {
             usb.arm_bulk_out(512);
             return;
         }
-        let blocks = self.batch();
+        let blocks = self.batch(1);
         if core::mem::take(&mut self.received) != 512 {
             self.status = 2;
             usb.set_bulk_halt(false, true);
@@ -346,7 +343,11 @@ impl<'a> File<'a> {
             // bulk_in copies the previous bytes into the hardware FIFO
             // before returning. The sector buffer is already free for reuse.
             State::Read(lba) => {
-                let blocks = self.batch();
+                let limit = match self.read_probe {
+                    0 if self.lun == 1 && self.storage.internal_mhz() == 24 => 8,
+                    cap => usize::from(cap.max(1)),
+                };
+                let blocks = self.batch(limit);
                 self.bank ^= 1;
                 let start = storage::ticks();
                 if self
