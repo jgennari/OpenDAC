@@ -80,6 +80,14 @@ struct Record {
 }
 
 impl Record {
+    // Slots beyond len are overwritten in full before use. Keep them zero
+    // so the player can clear the index without a full-size RX template.
+    // Live group records still need EMPTY's missing-performer sentinel.
+    const UNUSED: Self = Self {
+        performer: 0,
+        ..Self::EMPTY
+    };
+
     const EMPTY: Self = Self {
         file: FileKey::EMPTY,
         title: 0,
@@ -137,10 +145,7 @@ pub(super) struct Snapshot {
 
 impl Snapshot {
     pub(super) const EMPTY: Self = Self {
-        records: [Record {
-            performer: 0,
-            ..Record::EMPTY
-        }; SLOTS],
+        records: [Record::UNUSED; SLOTS],
         text: [0; 800],
         used: 0,
         len: 0,
@@ -175,7 +180,7 @@ impl Compact {
         files: [FileKey::EMPTY; PINNED],
         titles: [[0; 16]; PINNED],
         secondary: [[0; 16]; PINNED],
-        entries: [Record::EMPTY; SLOTS],
+        entries: [Record::UNUSED; SLOTS],
         names: [[[0; 8]; 3]; PINNED],
         text: [0; TEXT_BYTES],
         used: 0,
@@ -957,6 +962,29 @@ mod tests {
         index.advance_group_cutoff(&mut cutoff);
         artist[270] = b'C';
         assert_eq!(index.group_cutoff(cutoff), (&b"Shared"[..], &artist[..]));
+    }
+
+    #[test]
+    fn unused_slots_do_not_supply_performer_metadata_after_recovery() {
+        let mut index = Compact::EMPTY;
+        index.open(LibraryView::Albums);
+        index.insert_group(
+            Entry::from_file(2, 123).file_key(),
+            (b"Album", b"Artist"),
+            &mut false,
+            &mut || {},
+        );
+        assert_eq!(index.len, 1);
+        assert_eq!(index.entries[0].performer, u16::MAX);
+        let mut snapshot = Snapshot::EMPTY;
+        index.snapshot(&mut snapshot);
+        index.clear();
+        index.open(LibraryView::Albums);
+        index.recover(&snapshot, &mut || {});
+        assert_eq!(index.rows(), 1);
+        assert_eq!(index.title(0), "Album");
+        assert_eq!(index.entries[0].performer, u16::MAX);
+        assert_eq!(index.track(1), None);
     }
 
     #[test]
