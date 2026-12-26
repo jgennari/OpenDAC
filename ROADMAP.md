@@ -21,6 +21,7 @@
 
 ### USB File performance
 
+- [ ] Compare [internal batching, four-bit SD feasibility and USB pipelining](docs/development/usb-performance-plan.md) against repeated single-change hardware trials.
 - [x] [24 MHz single-sector internal bench](docs/firmware/usb-modes.md#internal-clock-bench-on-eb559f5) passed three mounts on eb559f5. SD read/write 2.209/1.547 MB/s, internal 1.330/0.354 MB/s.
 - [ ] Measure internal write latency across repeated trials. The timed write was slower than on 2976d76 despite faster reads.
 - [ ] Isolate the [dual-volume stall on aeb4e4a](docs/firmware/usb-modes.md#interrupted-file-session-on-aeb4e4a). Restoring 2976d76 allowed both FAT volumes to pass verification. Internal batching remains disabled.
