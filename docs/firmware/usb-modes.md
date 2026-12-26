@@ -156,3 +156,14 @@ Compared with 2976d76, SD reads improved 12% and writes 22%. Internal reads impr
 On the first remount the internal clock report again showed 24 MHz. Driver reads reached 2.748 MB/s for SD (39,263 sectors in 1,608 calls) and 1.698 MB/s for internal (26,140 single-sector calls). At one bit per 24 MHz cycle the raw limit is 3 MB/s per bus. SD reached 92% inside the driver and 74% in the timed file read. Internal reached 57% and 44% respectively. The two measures cover different sets of reads.
 
 All three sessions negotiated 480 Mb/s. Automatic SD/internal mounts took 6.67/27.18 s, 6.74/26.98 s and 6.64/27.14 s. Both SHA-256 values matched on each remount. Third-session reads took 3.811 s and 5.795 s. Both test files were removed and both disks ejected normally in every session after testing. The earlier stall remains unexplained.
+
+### Repeated eb559f5 baseline
+
+Three distinct 8 MiB random files per volume alternated SD then internal on the same HW 1.0.0 Nano. Writes include fsync. Each file was read once per remount and matched SHA-256 twice before removal. Values below are medians and ranges in decimal MB/s. Trials share a mount and do not measure run-to-run variation across boots.
+
+| Volume | Write | First remount read | Cleanup read |
+| --- | ---: | ---: | ---: |
+| SD | 1.418 (1.355–1.439) | 2.059 (1.915–2.210) | 2.181 (2.070–2.201) |
+| Internal | 0.458 (0.453–0.460) | 1.401 (1.350–1.449) | 1.450 (1.439–1.450) |
+
+Mounts took 6.64/27.00, 6.46/27.24 and 6.25/27.15 seconds for SD/internal at 480 Mb/s. Both disks ejected normally each time. The first two Control reports indicated 24 MHz internal. The first remount averaged 2.774 MB/s SD and 1.708 MB/s internal inside the drivers across all reads. Earlier single-file results fall outside several of these ranges, so retain matched controls for hardware comparisons.
