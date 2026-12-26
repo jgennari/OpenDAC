@@ -45,3 +45,29 @@ Internal batching and the larger File banks left 3,528 bytes before the
 proof page on the local macOS build. [Packing MP3 code lengths](../../board/vendor/pvmp3/README.md)
 raised this to 4,184 bytes with the existing compiler flags, memory layout
 and 4,096-byte reserve. The host decoder tests passed with unchanged goldens.
+
+### Identical RX folding
+
+The player linker folds identical code (`--icf=all`) and permits folding
+identical read-only data (`--ignore-data-address-equality`). Firmware must
+use function and constant contents rather than distinct addresses as identity;
+do not add function-pointer or constant-pointer identity comparisons. Writable
+storage, linker reservations and the 4,096-byte reserve are unchanged. Folding
+shares existing instruction sequences without adding calls or decompression.
+The note-name renderer also uses two-byte names instead of twelve slices.
+
+On the local Rust 1.96.0 macOS toolchain, these changes recover **1,244 bytes**
+against the 4,456-byte baseline: low RX ends at `0x030859bc`, leaving **5,700
+bytes** before the proof page. Folding alone recovers 1,088 bytes; the compact
+note names recover another 156 bytes in the combined link. Linux CI must
+remeasure its own image; applying the local saving to its reported 3,344-byte
+baseline would leave 4,588 bytes, but that is not a Linux measurement.
+
+Validation: `./scripts/player.sh build`, `verify-memory --profile player`,
+119 UI tests (including all 88 note names), the three player recipe tests,
+and linked MP3/CRC, high-rate FLAC, gapless format transitions and IRQ
+pause/back/restart replays passed. Six linked panic and Music/File/DAC
+handoff tests also passed. Baseline and candidate IRQ restart replays
+both used 112/4,096 bytes MSP and 6,464/8,192 bytes PSP. Audio service points,
+loops and compiler optimization settings are unchanged. These are linked
+simulator results, not measured analog or physical deadline evidence.

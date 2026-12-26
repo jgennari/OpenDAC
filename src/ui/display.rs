@@ -653,13 +653,16 @@ fn player_subtitle(ui: &Ui) -> &'static [u8] {
 
 fn note_name(index: usize, buffer: &mut [u8; 3]) -> &[u8] {
     let midi = index + 21;
-    let names: [&[u8]; 12] = [
-        b"C", b"C#", b"D", b"D#", b"E", b"F", b"F#", b"G", b"G#", b"A", b"A#", b"B",
+    // Fixed-width names avoid twelve slice pointers and lengths in low RX.
+    const NAMES: [[u8; 2]; 12] = [
+        *b"C ", *b"C#", *b"D ", *b"D#", *b"E ", *b"F ", *b"F#", *b"G ", *b"G#", *b"A ", *b"A#",
+        *b"B ",
     ];
-    let name = names[midi % 12];
-    buffer[..name.len()].copy_from_slice(name);
-    buffer[name.len()] = b'0' + (midi / 12 - 1) as u8;
-    &buffer[..name.len() + 1]
+    let name = NAMES[midi % 12];
+    let len = if name[1] == b'#' { 2 } else { 1 };
+    buffer[..2].copy_from_slice(&name);
+    buffer[len] = b'0' + (midi / 12 - 1) as u8;
+    &buffer[..len + 1]
 }
 
 fn tool_labels<'a>(ui: &Ui, caption: &'a mut [u8; 24]) -> (&'static [u8], &'a [u8], Icon) {
@@ -2190,5 +2193,20 @@ fn byte_fills_match_clipped_pixel_writes() {
                 assert_eq!(frame, expected, "x={x} width={width} lit={lit}");
             }
         }
+    }
+}
+
+#[test]
+fn compact_note_names_preserve_all_piano_keys() {
+    let names = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
+    for index in 0..88 {
+        let midi = index + 21;
+        let name = names[midi % 12].as_bytes();
+        let mut expected = [0; 3];
+        expected[..name.len()].copy_from_slice(name);
+        expected[name.len()] = b'0' + (midi / 12 - 1) as u8;
+        assert_eq!(note_name(index, &mut [0; 3]), &expected[..name.len() + 1]);
     }
 }

@@ -109,7 +109,11 @@ impl Recipe {
                 "-C",
                 "opt-level=z",
                 "-C",
-                "link-arg=--icf=safe",
+                // Firmware dispatches by function/data contents, never by unique
+                // addresses. Fold identical RX sections without extra calls.
+                "link-arg=--icf=all",
+                "-C",
+                "link-arg=--ignore-data-address-equality",
             ]);
         command
     }
