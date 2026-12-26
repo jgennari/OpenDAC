@@ -180,3 +180,19 @@ Using the repeated baseline procedure on HW 1.0.0, all three sessions negotiated
 | Internal | 0.461 (0.422–0.464) | 1.355 (1.336–1.420) | 1.418 (1.418–1.418) |
 
 All sessions reported 24 MHz internal, two reset or epoch observations and no recorded internal fault. The write session included 54,823 internal writes over 66.408 seconds inside the driver. Session-wide internal timing showed 47.309 seconds busy (maximum 162.934 ms), 18.575 seconds FIFO and 1.007 seconds command. Busy includes idle waits for other commands, so these are not additive components of the timed writes. On readback the OS still issued 7,504 and 3,014 internal sector writes. Busy time across those sessions was 24.060 and 10.768 seconds. See [counter definitions](../development/usb-internal.md#control-snapshot).
+
+### Read-only internal baseline on 43060e1
+
+All 1,381 active host tests and 18 distribution checks passed. The first distribution attempt timed out waiting for the browser sine-tone editor to resume. The unchanged rerun passed both browser runs. Complete primary and secondary readbacks matched the new candidate and stock recovery. Control returned after a second Loader reset.
+
+The one-sector IRD1 trial negotiated 480 Mb/s. SD and internal mounted in 6.43 and 27.18 seconds. macOS reported the internal disk and volume read-only and recorded zero internal writes. All three 8 MiB internal files matched in 5.930, 5.927 and 5.927 seconds (median 1.415 MB/s). Both disks ejected without reported errors. Control did not reappear automatically. The Mac's successful eject alone cannot establish exactly which SCSI commands reached the device. The OLED state and device timing report were unavailable at this point.
+
+Code review found that trailing status requests could restart the 750 ms timer. The change in c98b234 lets the grace period run after safe eject and still checks for a gap between commands. The 2f8381e build passed 1,381 host tests and 18 distribution checks including linked handoff, with 5,884 bytes free. Its effect on the physical read-only case is unverified.
+
+### Separate experiments
+
+The combined prototype on 7805bb2 left 3,332 bytes below the proof page, short of the required 4,096 bytes. Its successful packet and handoff tests did not qualify it for hardware.
+
+The isolated SD read overlap trial c09bdc8 on feat/usb-sd-trial retains single-sector internal I/O and removes the internal read selector. It fills an unpublished bank one bounded storage step per File poll while the previous bank drains. Reset discards an unfinished bank before another command can start. The host suite passed 1,391 tests and all 18 distribution checks passed with 5,196 bytes free. This establishes simulator and software coverage only. Use the same three files and mounted volumes as the synchronous control. Recheck ejection, media integrity, decoder reuse and reset behavior.
+
+The isolated two-sector write trial 783eec3 on feat/usb-write-trial passed 1,383 host tests and linked replay for both USB speeds. No paired-write hardware trial is qualified. Finish read-only steps and the writable single-sector comparison before an experimental paired write. Four-bit operation remains gated on the [physical wiring and reset evidence](../development/usb-width.md#evidence-and-open-questions).
