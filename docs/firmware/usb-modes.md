@@ -89,3 +89,16 @@ On ea253e8 the Mac enumerated File at 12 Mb/s. A File-mode diagnostic request du
 On c2eae53 the full primary readback matched the verified image and secondary matched stock. Control returned the [fixed FIFO geometry](../development/0513-hs.md). Echo Nano DAC enumerated at 12 Mb/s and macOS Core Audio returned 304 ten-millisecond buffers of silent PCM16 stereo at 48 kHz. The operator reported no OLED error and Control resumed. This checks digital host streaming only. File still selected Full-Speed with the old 148-word threshold. Automatic mounts took 16.50/30.39 s. The 8 MiB writes including fsync took 21.174 s on SD and 24.887 s internally (0.396/0.337 MB/s). Both disks ejected normally. On re-entry, automatic mounts took 16.81/30.03 s. Fresh reads took 13.934 s on SD (0.602 MB/s) and 16.562 s internally (0.506 MB/s). Both hashes matched, both test files were removed and both disks ejected normally. This intermediate build had two File sessions.
 
 The corrected 147-word threshold on 1b078a1 passed the host suite and 18 distribution checks, including both browser runs and linked ARM File replay. Earlier verification attempts on preceding candidates encountered intermittent Chromium playback underruns and a native pause timeout. The suite retained the same timing limits. The mixed-album test now counts WAV polarity across the gapless transition independently of display timing.
+
+### High-Speed bench on 1b078a1
+
+The primary slot matched the verified candidate and the secondary slot matched stock on full readback. Control returned after reboot. On the same HW 1.0.0 Nano and Mac, File negotiated 480 Mb/s. These are decimal MB/s from one 8 MiB file per volume. Writes include fsync and reads use the first remount. The baseline SD write overlapped internal activation, while this run waited for both mounts.
+
+| Volume | Write time | Write MB/s | Read time | Read MB/s |
+| --- | ---: | ---: | ---: | ---: |
+| SD | 16.656 s | 0.504 | 6.360 s | 1.319 |
+| Internal | 24.682 s | 0.340 | 9.317 s | 0.900 |
+
+Neither SD direction reached the provisional 1.5 MB/s lower target. Internal write speed barely changed from c2eae53. The firmware writes one internal sector per operation and up to two SD sectors. These wall times include host filesystem activity and do not isolate controller latency. The earlier 12 Mb/s runs used different builds. No Full-Speed-only hub was available to exercise fallback on this image.
+
+The first two automatic mounts took 9.02/27.79 s and 9.03/28.01 s (SD/internal). Both sessions negotiated 480 Mb/s and both disks ejected normally each time. Both SHA-256 values matched after reconnect. The 24-second delay remains in place. These measurements show earlier SD readiness but do not test overlapping activation with a reduced delay.
