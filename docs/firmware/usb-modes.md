@@ -167,3 +167,16 @@ Three distinct 8 MiB random files per volume alternated SD then internal on the 
 | Internal | 0.458 (0.453–0.460) | 1.401 (1.350–1.449) | 1.450 (1.439–1.450) |
 
 Mounts took 6.64/27.00, 6.46/27.24 and 6.25/27.15 seconds for SD/internal at 480 Mb/s. Both disks ejected normally each time. The first two Control reports indicated 24 MHz internal. The first remount averaged 2.774 MB/s SD and 1.708 MB/s internal inside the drivers across all reads. Earlier single-file results fall outside several of these ranges, so retain matched controls for hardware comparisons.
+
+### Automatic return and internal timing on 69f6bd1
+
+The host suite passed 1,355 tests with 124 ignored and all 18 distribution checks passed. Earlier da7d2af browser checks reported WAV underruns and FLAC timeouts during concurrent builds. Native and both browser passes succeeded on 69f6bd1. No timing limits were relaxed. The full primary readback matched and secondary stayed stock. A second Loader reset restored Control.
+
+Using the repeated baseline procedure on HW 1.0.0, all three sessions negotiated 480 Mb/s and mounted both volumes at 6.27/27.27, 6.66/26.96 and 6.65/27.26 seconds. Every SD eject left internal available. Every final eject returned to Control without wheel input. Both remounts matched all six SHA-256 values. The checks below used the same files for subsequent trials.
+
+| Volume | Write MB/s | First remount read MB/s | Second remount read MB/s |
+| --- | ---: | ---: | ---: |
+| SD | 1.284 (1.276–1.478) | 2.197 (2.125–2.197) | 2.189 (2.065–2.201) |
+| Internal | 0.461 (0.422–0.464) | 1.355 (1.336–1.420) | 1.418 (1.418–1.418) |
+
+All sessions reported 24 MHz internal, two reset or epoch observations and no recorded internal fault. The write session included 54,823 internal writes over 66.408 seconds inside the driver. Session-wide internal timing showed 47.309 seconds busy (maximum 162.934 ms), 18.575 seconds FIFO and 1.007 seconds command. Busy includes idle waits for other commands, so these are not additive components of the timed writes. On readback the OS still issued 7,504 and 3,014 internal sector writes. Busy time across those sessions was 24.060 and 10.768 seconds. See [counter definitions](../development/usb-internal.md#control-snapshot).
