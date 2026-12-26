@@ -320,6 +320,7 @@ fn large_sd_gets_one_mount_window_and_ejection_cancels_pending_media() {
                 usb.send(&mut file, &stop);
                 usb.finish(&mut file, 0, 0);
                 assert!(file.safe_exit());
+                assert!(!file.auto_return());
             }
         }
         file.advance_mount(24_000_000);
@@ -425,4 +426,36 @@ fn alternating_banks_and_single_tail_preserve_order_and_failed_batch_residue() {
         }
     }
     storage::SD_SECTORS.set(2);
+}
+
+#[test]
+fn automatic_return_requires_each_offered_disk_and_completed_eject() {
+    for first in [0, 1] {
+        let mut usb = Usb {
+            running: true,
+            configured: true,
+            ..Usb::default()
+        };
+        let mut banks = [[[0; 512]; FILE_BANK_SECTORS]; 2];
+        let mut file = File::new(&mut banks);
+        file.begin_mount();
+        assert!(!file.auto_return());
+        for lun in [first, 1 - first] {
+            usb.send(&mut file, &cbw(lun, 0x28, 1));
+            usb.finish(&mut file, 0, 0);
+            let mut eject = cbw(lun, 0x1b, 0);
+            eject[19] = 2;
+            usb.send(&mut file, &eject);
+            usb.poll_file(&mut file);
+            assert!(!file.auto_return());
+            usb.alternate.bulk_reset = true;
+            usb.poll_file(&mut file);
+            usb.sent.clear();
+            assert!(file.blocks_exit(true));
+            assert!(!file.auto_return());
+            usb.send(&mut file, &eject);
+            usb.finish(&mut file, 0, 0);
+            assert_eq!(file.auto_return(), lun != first);
+        }
+    }
 }

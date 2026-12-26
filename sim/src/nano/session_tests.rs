@@ -186,8 +186,8 @@ fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano, internal_sd: bool) {
         "NEW/SECOND.flac",
         include_bytes!("testdata/audible88.flac"),
     );
-    nano.input(Event::Back);
-    nano.run(18_000_000).unwrap();
+    // The last acknowledged eject must return to Control without wheel input.
+    nano.run(60_000_000).unwrap();
     nano.device_enumerate().unwrap();
     assert_eq!(owner(nano), 1);
     sd_retired(nano);

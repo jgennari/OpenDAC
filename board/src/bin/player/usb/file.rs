@@ -28,6 +28,7 @@ pub struct File<'a> {
     lun: usize,
     prevent: [bool; 2],
     ejected: [bool; 2],
+    offered: [bool; 2],
     eject_in_flight: bool,
     accessed: [bool; 2],
     received: usize,
@@ -54,6 +55,7 @@ impl<'a> File<'a> {
             lun: 0,
             prevent: [false; 2],
             ejected: [false; 2],
+            offered: [false; 2],
             eject_in_flight: false,
             accessed: [false; 2],
             received: 0,
@@ -76,8 +78,9 @@ impl<'a> File<'a> {
     // Leave the removable LUN visible and report an empty reader until
     // the large card has had one activation window on the wire.
     pub fn begin_mount(&mut self) {
-        self.internal_pending =
-            self.storage.capacity(0).0 > 64 * 1024 * 1024 * 2 && self.storage.capacity(1).0 != 0;
+        let sd = self.storage.capacity(0).0;
+        self.offered = [sd != 0, self.storage.capacity(1).0 != 0];
+        self.internal_pending = sd > 64 * 1024 * 1024 * 2 && self.offered[1];
     }
 
     pub fn advance_mount(&mut self, elapsed_us: u64) {
@@ -109,6 +112,16 @@ impl<'a> File<'a> {
             // TEST UNIT READY and REQUEST SENSE continue after eject.
             // Only the eject acknowledgement itself must finish first.
             && !self.eject_in_flight
+    }
+
+    // A host may still be discovering the second disk. Require an actual
+    // completed eject for every offered medium, even before its first read.
+    pub fn auto_return(&self) -> bool {
+        self.safe_exit()
+            && !self.internal_pending
+            && (0..2).all(|i| !self.offered[i] || self.ejected[i])
+            && matches!(self.state, State::Command)
+            && self.pending.is_none()
     }
 
     fn start(&mut self, cmd: Command, usb: &mut Usb) {
@@ -163,8 +176,7 @@ impl<'a> File<'a> {
                     self.status = 1;
                 }
                 Action::Eject => {
-                    self.eject_in_flight = !self.ejected[lun];
-                    self.ejected[lun] = true;
+                    self.eject_in_flight = sectors != 0;
                 }
                 // Each write finishes media programming before the CSW.
                 Action::Sync => (),
@@ -374,7 +386,10 @@ impl<'a> File<'a> {
                 }
             }
             State::StatusInFlight if read(DIEPCTL1) & EP_ENABLE == 0 => {
-                self.eject_in_flight = false;
+                // A reset before CSW completion must leave the disk owned.
+                if core::mem::take(&mut self.eject_in_flight) {
+                    self.ejected[self.lun] = true;
+                }
                 self.state = if self.status == 2 {
                     State::ResetRequired
                 } else {

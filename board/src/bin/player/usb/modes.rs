@@ -322,6 +322,7 @@ impl DeviceMenu {
         let mut file = usb::File::new(sector);
         self.file_internal_mhz = file.internal_mhz();
         file.begin_mount();
+        let mut last_busy = self.menu.now_us;
         self.menu.advance_clock();
         let started = self.menu.now_us;
         self.usb = usb::Usb::connect(mode);
@@ -339,6 +340,12 @@ impl DeviceMenu {
                 self.usb.poll_file(&mut file);
             }
             let session = self.usb.session();
+            // Allow trailing host status requests to finish before disconnect.
+            if !session || !self.usb.operational() || !file.auto_return() {
+                last_busy = self.menu.now_us;
+            } else if self.menu.now_us.wrapping_sub(last_busy) >= 750_000 {
+                break;
+            }
             let status = if file.blocks_exit(session) {
                 UsbStatus::Sharing
             } else if !self.usb.operational() || !file.present() {
