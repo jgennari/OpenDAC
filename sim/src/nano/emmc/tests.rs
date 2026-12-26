@@ -245,13 +245,7 @@ fn internal_sd_single_block_uses_aligned_byte_addresses() {
     let mbr = receive(b, 17, (USER_START - 64) * 512);
     assert_eq!(mbr[510..], [0x55, 0xaa]);
     let last = (SECTORS - 1) * 512;
-    for bad in [
-        USER_START,
-        last + 1,
-        SECTORS * 512,
-        u32::MAX & !511,
-        u32::MAX,
-    ] {
+    for bad in [USER_START, last + 1, SECTORS * 512, !511u32, u32::MAX] {
         command(b, 17, bad, DATA, DATA_ERROR);
         command(b, 24, bad, DATA | WRITE, DATA_ERROR);
     }
