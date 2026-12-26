@@ -29,3 +29,7 @@ Four triples of little-endian u32 at byte 8 on page 1 give count, total microsec
 ## Firmware space
 
 Unused metadata slots now share the zero-valued record used by the snapshot cache. Inserts replace the entire record before advancing the logical length. Live group records retain the missing-performer sentinel. This removes a large initial record template from firmware. Run `cargo test -p opendac-board --lib --features audio-engine-output-irq compact::` to check labels, group order, eviction and cache recovery.
+
+## Read-only internal trial
+
+Send Control report 0x20 with ASCII IRD1 at bytes 4–7 and a sector cap of 1, 2, 4 or 8 at byte 8. Keep the tail zero. Check for opcode 0xa0 and echoed settings. Zero cancels a pending trial. The next File session consumes the selection. Internal storage reports write protection and rejects writes for that session. SD remains writable. Reboot or a later File session restores normal single-sector operation. Run `cargo test -p opendac-board --features player --test usb_file` for packet coverage and use the [linked replay](usb-sim.md#linked-file-replay) with a fresh ELF to check 9-sector reads with each cap, including the single-sector tail, both link speeds and automatic eject.

@@ -456,6 +456,7 @@ struct DeviceMenu {
 
     menu: Menu,
     usb: usb::Usb,
+    next_read_probe: u8,
     file_resets: u32,
     file_internal_mhz: u8,
     file_profile: [[[u32; 3]; 4]; 3],
@@ -532,6 +533,7 @@ fn initialize() -> DeviceMenu {
 
         menu: start(),
         usb: usb::Usb::new(),
+        next_read_probe: 0,
         file_resets: 0,
         file_internal_mhz: 0,
         file_profile: [[[0; 3]; 4]; 3],

@@ -98,7 +98,7 @@ impl Storage {
             return self
                 .internal
                 .as_mut()
-                .is_some_and(|device| device.read_sector(lba, &mut data[0]).is_ok());
+                .is_some_and(|device| device.read_batch(lba, data));
         }
         lun == 0
             && self

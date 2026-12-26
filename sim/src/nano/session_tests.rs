@@ -113,7 +113,7 @@ fn audio_retired(nano: &mut Nano) {
     assert!(!nano.codec_unmuted());
 }
 
-fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano, internal_sd: bool) {
+fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano, internal_sd: bool, probe: u8) {
     mount(
         nano,
         "ALBUM/FIRST.flac",
@@ -157,11 +157,26 @@ fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano, internal_sd: bool) {
     control_input(nano, &mut seq, Event::Back);
     control_input(nano, &mut seq, Event::Back);
     let native_overlay = words(nano, CODEC_BASE, USB_BYTES);
-    nano.attach_emmc(if internal_sd {
+    let mut image = if internal_sd {
         EmmcImage::formatted_internal_sd()
     } else {
         EmmcImage::formatted()
-    });
+    };
+    if probe != 0 {
+        for n in 0..9 {
+            image.store(
+                471104 + 16384 + n,
+                core::array::from_fn(|i| i as u8 ^ n as u8),
+            );
+        }
+        let mut request = [0; 64];
+        request[..8].copy_from_slice(b"\x01\x20\x43\x10IRD1");
+        request[8] = probe;
+        let reply = nano.device_exchange(&request).unwrap();
+        assert_eq!(reply[1], 0xa0);
+        assert_eq!(&reply[4..9], &request[4..9]);
+    }
+    nano.attach_emmc(image);
     nano.file_utmi();
     // Navigate from Music through Screen to the USB menu.
     for event in [
@@ -179,7 +194,7 @@ fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano, internal_sd: bool) {
     let file_overlay = words(nano, CODEC_BASE, USB_BYTES);
     assert_ne!(native_overlay, file_overlay);
     assert!(file_overlay.iter().all(|&word| word == 0));
-    nano.replay_file_transfers();
+    nano.replay_file_transfers(probe);
     check_reserved(nano, "USB File");
     mount(
         nano,
@@ -206,7 +221,9 @@ fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano, internal_sd: bool) {
         })
         .collect();
     // Two 32+1 reads and the first bank of the interrupted read.
-    assert_eq!(counts, [(5, 98), (0, 0), (18, 18), (18, 18)]);
+    let reads = 2 * 9u32.div_ceil(u32::from(probe.max(1)));
+    let writes = if probe == 0 { 18 } else { 0 };
+    assert_eq!(counts, [(5, 98), (0, 0), (reads, 18), (writes, writes)]);
     assert_eq!(reply[56], if internal_sd { 24 } else { 12 });
     let resets = u32::from_le_bytes(reply[60..64].try_into().unwrap());
     assert!(resets >= 2);
@@ -219,8 +236,10 @@ fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano, internal_sd: bool) {
             u32::from_le_bytes(reply[60..64].try_into().unwrap()),
             resets
         );
-        assert_ne!(u32::from_le_bytes(reply[8..12].try_into().unwrap()), 0);
-        assert_ne!(u32::from_le_bytes(reply[12..16].try_into().unwrap()), 0);
+        if page == 1 || probe == 0 {
+            assert_ne!(u32::from_le_bytes(reply[8..12].try_into().unwrap()), 0);
+            assert_ne!(u32::from_le_bytes(reply[12..16].try_into().unwrap()), 0);
+        }
         if page == 2 {
             assert_eq!(reply[40], 0, "unexpected internal driver failure");
         }
@@ -291,7 +310,7 @@ fn linked_music_usb_file_usb_dac_music_handoff() {
         let mut nano = Nano::load(&data).unwrap();
         *nano.board.usb() = usb::Controller::new(dedicated);
         seed_reserved(&mut nano);
-        music_usb_file_usb_dac_music_handoff(&mut nano, false);
+        music_usb_file_usb_dac_music_handoff(&mut nano, false, 0);
     }
 }
 
@@ -302,7 +321,7 @@ fn linked_music_usb_file_internal_sd() {
     let mut nano = Nano::load(&data).unwrap();
     *nano.board.usb() = usb::Controller::new(true);
     seed_reserved(&mut nano);
-    music_usb_file_usb_dac_music_handoff(&mut nano, true);
+    music_usb_file_usb_dac_music_handoff(&mut nano, true, 0);
 }
 
 #[test]
@@ -355,4 +374,16 @@ fn linked_failed_retirement_keeps_the_music_overlay() {
     assert_eq!(probe.dma_channels, 1 << 5);
     assert!(probe.irq_closed && !nano.codec_unmuted(), "{probe:?}");
     assert_eq!(words(&mut nano, CODEC_BASE, USB_BYTES), overlay);
+}
+
+#[test]
+#[ignore = "requires a freshly linked player ELF"]
+fn linked_music_usb_file_internal_probes() {
+    let data = std::fs::read(opendac_xtask::player::test_image()).unwrap();
+    for probe in [1, 2, 4, 8] {
+        let mut nano = Nano::load(&data).unwrap();
+        *nano.board.usb() = usb::Controller::new(true);
+        seed_reserved(&mut nano);
+        music_usb_file_usb_dac_music_handoff(&mut nano, true, probe);
+    }
 }

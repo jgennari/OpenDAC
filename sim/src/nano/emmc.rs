@@ -189,7 +189,7 @@ impl EmmcImage {
         (lba < SECTORS).then(|| self.sectors.get(&lba).copied().unwrap_or([0; SECTOR_BYTES]))
     }
 
-    fn store(&mut self, lba: u32, bytes: Sector) {
+    pub(super) fn store(&mut self, lba: u32, bytes: Sector) {
         if bytes == [0; SECTOR_BYTES] {
             self.sectors.remove(&lba);
         } else {

@@ -25,6 +25,20 @@ impl Internal {
             healthy: true,
         })
     }
+    pub(crate) fn read_batch(&mut self, lba: u64, out: &mut [[u8; 512]]) -> bool {
+        if out.is_empty()
+            || lba
+                .checked_add(out.len() as u64)
+                .is_none_or(|end| end > self.sectors())
+        {
+            return false;
+        }
+        let Ok(start) = self.physical(lba) else {
+            return false;
+        };
+        self.healthy = self.device.read_batch(start, out);
+        self.healthy
+    }
     pub(crate) fn diagnostics(&self) -> Option<opendac_board::emmc::Diagnostics> {
         self.device.diagnostics()
     }

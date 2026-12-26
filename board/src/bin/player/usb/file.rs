@@ -18,6 +18,7 @@ enum State {
 }
 
 pub struct File<'a> {
+    pub read_probe: u8,
     pub resets: u32,
     pub profile: [[u32; 3]; 4],
     storage: Storage,
@@ -46,6 +47,7 @@ pub struct File<'a> {
 impl<'a> File<'a> {
     pub fn new(banks: &'a mut FileBanks) -> Self {
         Self {
+            read_probe: 0,
             resets: 0,
             profile: [[0; 3]; 4],
             storage: Storage::new(),
@@ -148,7 +150,7 @@ impl<'a> File<'a> {
         };
         let action = cmd.action(
             sectors,
-            writable,
+            writable && (lun == 0 || self.read_probe == 0),
             &mut self.sense[lun],
             &mut self.banks[self.bank][0],
         );
@@ -267,7 +269,9 @@ impl<'a> File<'a> {
                 .div_ceil(512)
                 .min(FILE_BANK_SECTORS)
         } else {
-            1
+            (self.remaining as usize)
+                .div_ceil(512)
+                .min(usize::from(self.read_probe.max(1)))
         }
     }
 

@@ -459,3 +459,24 @@ fn automatic_return_requires_each_offered_disk_and_completed_eject() {
         }
     }
 }
+
+#[test]
+fn internal_read_probe_rejects_writes_and_preserves_batch_tail() {
+    for cap in [1, 2, 4, 8] {
+        let mut usb = Usb {
+            running: true,
+            configured: true,
+            ..Usb::default()
+        };
+        let mut banks = [[[0; 512]; FILE_BANK_SECTORS]; 2];
+        let mut file = File::new(&mut banks);
+        file.read_probe = cap;
+        usb.send(&mut file, &cbw(1, 0x28, 2));
+        assert_eq!(usb.finish(&mut file, 0, 0).concat(), [0; 1024]);
+        assert_eq!(file.profile[2][0], if cap == 1 { 2 } else { 1 });
+        usb.send(&mut file, &cbw(1, 0x2a, 1));
+        assert!(usb.alternate.halt_out);
+        usb.finish(&mut file, 1, 512);
+        assert_eq!(file.profile[3], [0; 3]);
+    }
+}

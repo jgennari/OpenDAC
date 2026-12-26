@@ -879,7 +879,7 @@ impl super::Nano {
             .collect()
     }
 
-    pub(super) fn replay_file_transfers(&mut self) {
+    pub(super) fn replay_file_transfers(&mut self, probe: u8) {
         let mut reference = None;
         for mps in [512u32, 64] {
             assert_eq!(self.usb_read(DCFG) & 3, 0);
@@ -896,22 +896,26 @@ impl super::Nano {
                 assert_eq!(data, first);
             }
             reference = Some(data);
-            self.file_cbw(mps, 1, 0x2a);
             let sectors: [[u8; 512]; 9] = core::array::from_fn(|n| {
-                core::array::from_fn(|i| (i as u8) ^ (mps / 8) as u8 ^ n as u8)
+                core::array::from_fn(|i| {
+                    (i as u8) ^ (if probe == 0 { (mps / 8) as u8 } else { 0 }) ^ n as u8
+                })
             });
-            for data in &sectors {
-                self.usb_wait(|b| b.usb().reg(FILE_OUT) & EPENA != 0, "File WRITE")
-                    .unwrap();
-                let usb = self.board.usb();
-                assert_eq!(usb.reg(FILE_OUT + 16), 512 | ((512 / mps) << 19));
-                usb.registers.insert(FILE_OUT, usb.reg(FILE_OUT) & !EPENA);
-                for packet in data.chunks(mps as usize) {
-                    usb.rx.push_back((1, RX_OUT_DATA, packet.to_vec()));
+            if probe == 0 {
+                self.file_cbw(mps, 1, 0x2a);
+                for data in &sectors {
+                    self.usb_wait(|b| b.usb().reg(FILE_OUT) & EPENA != 0, "File WRITE")
+                        .unwrap();
+                    let usb = self.board.usb();
+                    assert_eq!(usb.reg(FILE_OUT + 16), 512 | ((512 / mps) << 19));
+                    usb.registers.insert(FILE_OUT, usb.reg(FILE_OUT) & !EPENA);
+                    for packet in data.chunks(mps as usize) {
+                        usb.rx.push_back((1, RX_OUT_DATA, packet.to_vec()));
+                    }
+                    usb.rx.push_back((1, RX_OUT_DONE, vec![]));
                 }
-                usb.rx.push_back((1, RX_OUT_DONE, vec![]));
+                assert_eq!(self.file_in(mps, 13), b"USBStest\0\0\0\0\0");
             }
-            assert_eq!(self.file_in(mps, 13), b"USBStest\0\0\0\0\0");
             self.file_cbw(mps, 1, 0x28);
             assert_eq!(self.file_sectors(mps, 9), sectors.concat());
             assert_eq!(self.file_in(mps, 13), b"USBStest\0\0\0\0\0");

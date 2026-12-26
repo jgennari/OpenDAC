@@ -321,6 +321,7 @@ impl DeviceMenu {
         };
         let mut file = usb::File::new(sector);
         self.file_internal_mhz = file.internal_mhz();
+        file.read_probe = core::mem::take(&mut self.next_read_probe);
         file.begin_mount();
         let mut last_busy = self.menu.now_us;
         self.menu.advance_clock();

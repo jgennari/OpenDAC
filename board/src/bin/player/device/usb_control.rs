@@ -81,6 +81,17 @@ impl DeviceMenu {
                 return reply;
             }
 
+            // One File session only. Zero cancels the read-only probe.
+            if request[..2] == [1, 0x20]
+                && &request[4..8] == b"IRD1"
+                && matches!(request[8], 0 | 1 | 2 | 4 | 8)
+                && request[9..].iter().all(|&b| b == 0)
+            {
+                self.next_read_probe = request[8];
+                let mut reply = *request;
+                reply[1] |= 0x80;
+                return reply;
+            }
             if request[..2] == [1, 0x1f] && request[4] < 3 && request[5..].iter().all(|&b| b == 0) {
                 let mut reply = *request;
                 reply[1] |= 0x80;
