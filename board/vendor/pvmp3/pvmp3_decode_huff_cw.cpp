@@ -408,7 +408,7 @@ uint16 pvmp3_decode_huff_cw_tab10(tmp3Bits *pMainData)
         tmp = (tmp) + 72;
     }
 
-    cw = *(huffTable_10 + tmp);
+    cw = huffTable_10[tmp];
     pMainData->usedBits -= (11 - (cw & 0xFF));
 
     return(cw >> 8);
@@ -448,7 +448,7 @@ uint16 pvmp3_decode_huff_cw_tab11(tmp3Bits *pMainData)
     {
         tmp = (tmp & 0xFF) + 100;
     }
-    cw = *(huffTable_11 + tmp);
+    cw = huffTable_11[tmp];
     pMainData->usedBits -= (11 - (cw & 0xFF));
 
     return(cw >> 8);
@@ -489,7 +489,7 @@ uint16 pvmp3_decode_huff_cw_tab12(tmp3Bits *pMainData)
         tmp = (tmp & 0x1F) + 102;
 
     }
-    cw = *(huffTable_12 + tmp);
+    cw = huffTable_12[tmp];
     pMainData->usedBits -= (10 - (cw & 0xFF));
 
     return(cw >> 8);
@@ -554,7 +554,7 @@ uint16 pvmp3_decode_huff_cw_tab13(tmp3Bits *pMainData)
         tmp = (tmp & 0x7) + 483;
     }
 
-    cw = *(huffTable_13 + tmp);
+    cw = huffTable_13[tmp];
     pMainData->usedBits -= (19 - (cw & 0xFF));
 
     return(cw >> 8);
@@ -599,7 +599,7 @@ uint16 pvmp3_decode_huff_cw_tab15(tmp3Bits *pMainData)
         tmp = (tmp & 0x3f) + 357;
     }
 
-    cw = *(huffTable_15 + tmp);
+    cw = huffTable_15[tmp];
     pMainData->usedBits -= (13 - (cw & 0xFF));
 
     return(cw >> 8);
@@ -666,7 +666,7 @@ uint16 pvmp3_decode_huff_cw_tab16(tmp3Bits *pMainData)
         tmp = ((tmp >> 6) & 0x3f) + 411;
     }
 
-    cw = *(huffTable_16 + tmp);
+    cw = huffTable_16[tmp];
     pMainData->usedBits -= (17 - (cw & 0xFF));
 
     return(cw >> 8);
@@ -719,7 +719,7 @@ uint16 pvmp3_decode_huff_cw_tab24(tmp3Bits *pMainData)
         tmp = ((tmp >> 4) & 0x3f) + 434;
     }
 
-    cw = *(huffTable_24 + tmp);
+    cw = huffTable_24[tmp];
     pMainData->usedBits -= (12 - (cw & 0xFF));
 
     return(cw >> 8);

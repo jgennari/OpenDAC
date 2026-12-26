@@ -22,3 +22,11 @@ OpenDAC derives short-block window indices from the existing band boundaries.
 The three windows have equal width. Comparing three times the line offset
 against one and two band spans bounds the index to 0–2 without a second
 table of fixed-point reciprocals.
+
+OpenDAC stores Huffman tables 10–13, 15, 16 and 24 with one byte per
+symbol and two code lengths per byte. Indices below 256 store the length
+directly. Higher indices subtract four to accommodate lengths up to 19.
+Each table has a compile-time round-trip check against every original entry.
+Run `cargo test -p opendac-board --features player --test mp3_decode`
+for PCM and FIFO regressions and verify linked playback with
+`./scripts/build-dist.sh --verify`.

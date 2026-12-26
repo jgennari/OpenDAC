@@ -487,7 +487,7 @@ const uint16 huffTable_9[53] =
 };
 
 
-const uint16 huffTable_10[96] =
+static constexpr uint16 raw_huffTable_10[96] =
 {
     0x0001,
     0x1104,
@@ -586,9 +586,11 @@ const uint16 huffTable_10[96] =
     0x630a,
     0x630a
 };
+constexpr PackedHuffman<96> huffTable_10(raw_huffTable_10);
+static_assert(huffTable_10.matches(raw_huffTable_10));
 
 
-const uint16 huffTable_11[116] =
+static constexpr uint16 raw_huffTable_11[116] =
 {
     0x1103,
     0x0103,
@@ -708,8 +710,10 @@ const uint16 huffTable_11[116] =
     0x550b  /*    111  */
 
 };
+constexpr PackedHuffman<116> huffTable_11(raw_huffTable_11);
+static_assert(huffTable_11.matches(raw_huffTable_11));
 
-const uint16 huffTable_12[134] =
+static constexpr uint16 raw_huffTable_12[134] =
 {
 
     0x1103,     /*  101          */
@@ -847,10 +851,12 @@ const uint16 huffTable_12[134] =
     0x2708,
     0x2708,
 };
+constexpr PackedHuffman<134> huffTable_12(raw_huffTable_12);
+static_assert(huffTable_12.matches(raw_huffTable_12));
 
 
 
-const uint16 huffTable_13[491] =
+static constexpr uint16 raw_huffTable_13[491] =
 {
     0x0001,
     0x1104,
@@ -1345,10 +1351,12 @@ const uint16 huffTable_13[491] =
     0xed11
 
 };
+constexpr PackedHuffman<491> huffTable_13(raw_huffTable_13);
+static_assert(huffTable_13.matches(raw_huffTable_13));
 
 
 
-const uint16 huffTable_15[421] =
+static constexpr uint16 raw_huffTable_15[421] =
 {
     0x1103,
     0x1103,
@@ -1772,8 +1780,10 @@ const uint16 huffTable_15[421] =
     0xae0d,     /*    11110       */
     0x0f0d
 };
+constexpr PackedHuffman<421> huffTable_15(raw_huffTable_15);
+static_assert(huffTable_15.matches(raw_huffTable_15));
 
-const uint16 huffTable_16[465] =
+static constexpr uint16 raw_huffTable_16[465] =
 {
     0x0001,
     0x1104,
@@ -2241,10 +2251,12 @@ const uint16 huffTable_16[465] =
     0x3f0a,
     0x3f0a
 };
+constexpr PackedHuffman<465> huffTable_16(raw_huffTable_16);
+static_assert(huffTable_16.matches(raw_huffTable_16));
 
 
 
-const uint16 huffTable_24[478] =
+static constexpr uint16 raw_huffTable_24[478] =
 {
 
     0x2206,     /*  101               */
@@ -2727,6 +2739,8 @@ const uint16 huffTable_24[478] =
     0xf008
 
 };
+constexpr PackedHuffman<478> huffTable_24(raw_huffTable_24);
+static_assert(huffTable_24.matches(raw_huffTable_24));
 
 
 const uint16 huffTable_32[33] =

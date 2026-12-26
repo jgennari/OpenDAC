@@ -74,6 +74,33 @@ typedef struct
 
 
 
+// OpenDAC: preserve each symbol and pack two code lengths per byte.
+// The second group of 256 entries has lengths in [4,19].
+template<unsigned N>
+struct PackedHuffman {
+    uint8 symbols[N];
+    uint8 lengths[(N + 1) / 2];
+
+    constexpr PackedHuffman(const uint16 (&raw)[N]) : symbols{}, lengths{} {
+        for (unsigned i = 0; i < N; ++i) {
+            symbols[i] = raw[i] >> 8;
+            unsigned length = (raw[i] & 255) - 4 * (i >> 8);
+            lengths[i / 2] |= (length & 15) << (4 * (i & 1));
+        }
+    }
+
+    constexpr uint16 operator[](unsigned i) const {
+        unsigned length = (lengths[i / 2] >> (4 * (i & 1))) & 15;
+        return (symbols[i] << 8) | (length + 4 * (i >> 8));
+    }
+
+    constexpr bool matches(const uint16 (&raw)[N]) const {
+        for (unsigned i = 0; i < N; ++i)
+            if ((*this)[i] != raw[i]) return false;
+        return true;
+    }
+};
+
 /*----------------------------------------------------------------------------
 ; GLOBAL FUNCTION DEFINITIONS
 ; Function Prototype declaration
@@ -101,13 +128,13 @@ extern "C"
     extern const uint16 huffTable_7[];
     extern const uint16 huffTable_8[];
     extern const uint16 huffTable_9[];
-    extern const uint16 huffTable_10[];
-    extern const uint16 huffTable_11[];
-    extern const uint16 huffTable_12[];
-    extern const uint16 huffTable_13[];
-    extern const uint16 huffTable_15[];
-    extern const uint16 huffTable_16[];
-    extern const uint16 huffTable_24[];
+    extern const PackedHuffman<96> huffTable_10;
+    extern const PackedHuffman<116> huffTable_11;
+    extern const PackedHuffman<134> huffTable_12;
+    extern const PackedHuffman<491> huffTable_13;
+    extern const PackedHuffman<421> huffTable_15;
+    extern const PackedHuffman<465> huffTable_16;
+    extern const PackedHuffman<478> huffTable_24;
     extern const uint16 huffTable_32[];
     extern const uint16 huffTable_33[];
 

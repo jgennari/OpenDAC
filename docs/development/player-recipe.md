@@ -38,3 +38,10 @@ The first DAC error build left 3,392 bytes free on Linux CI, below the 4,096-byt
 Storing small MP3 scale-factor counts and short-band indices as bytes raised local free space to 5,500 bytes. The largest short-band endpoint is 192. Long-band indices still need 16 bits for 576. C++ list initialization checks the ranges. The five `mp3_decode` tests passed, including PCM and FIFO checksums, as did the linked cross-folder, FLAC navigation and near-EOF shutdown regressions. Run `./scripts/build-dist.sh --verify` to retest the complete image. Compiler versions affect both size and timing.
 
 A longer run exposed an additional timing limit. The Linux-built player reported an underrun while filling the Now Playing frame near MP3 EOF. Rectangles now update up to eight OLED pixels per byte between audio service calls. The `byte_fills_match_clipped_pixel_writes` test checks every horizontal start and width through one pixel past the right edge, both ink values and bottom clipping against individual pixel writes. The three navigation and shutdown replays also passed with this change.
+
+## v0.5.13 firmware headroom
+
+Internal batching and the larger File banks left 3,528 bytes before the
+proof page on the local macOS build. [Packing MP3 code lengths](../../board/vendor/pvmp3/README.md)
+raised this to 4,184 bytes with the existing compiler flags, memory layout
+and 4,096-byte reserve. The host decoder tests passed with unchanged goldens.
