@@ -121,3 +121,9 @@ The first session recorded 19,069 SD sectors written in 2,396 calls (7.96 sector
 On the first remount the controller reported 39,242 SD sectors read in 4,970 calls over 8.262 s (7.90 sectors per call, 2.432 MB/s). Internal reads took 11.082 s for 21,420 single-sector calls (0.990 MB/s). Both directions on SD were close to the eight-sector ceiling for average batch size.
 
 All three sessions negotiated 480 Mb/s. Automatic mounts took 6.73/27.92 s, 6.61/27.69 s and 6.73/28.12 s (SD/internal). The 24-second internal delay was unchanged. Both SHA-256 values matched on both remounts. On the third session reads took 4.249 s and 9.349 s respectively. Both test files were removed. Both disks ejected normally in every session.
+
+### Interrupted File session on aeb4e4a
+
+This revision increased removable transfers to 32 sectors and internal transfers to eight. It also added conditional 24 MHz internal SD operation. The host suite passed 1,313 tests and all 18 distribution checks passed. The full primary readback matched and the recovery slot matched stock. Linked replay used simulated MMC and did not establish physical compatibility.
+
+On HW 1.0.0 the Mac negotiated 480 Mb/s and mounted SD at 6.60 s and internal at 26.87 s. Host disk identification then stalled and USB re-enumerated repeatedly. SD counters stopped at 12,025,344 bytes read and 845,824 written. Internal counters stopped at 2,140,160 read and 27,648 written. The Mac reported SD read errors and internal read and write errors. Neither normal eject completed successfully. Both disks disappeared. The benchmark stopped before creating any test file, but the OS had issued filesystem writes. No throughput or data-integrity conclusion can be drawn. Avoid this build for File until the failure is isolated.

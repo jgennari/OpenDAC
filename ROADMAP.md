@@ -21,6 +21,8 @@
 
 ### USB File performance
 
+- [ ] Isolate the [dual-volume stall on aeb4e4a](docs/firmware/usb-modes.md#interrupted-file-session-on-aeb4e4a). Keep 2976d76 as the measured checkpoint. Verify volume integrity before further transfer tests.
+
 - [x] Implement [File-only High-Speed negotiation](docs/development/0513-hs.md), sector OUT arms, two transfer banks and [two-sector SD commands](docs/development/0513-sd.md). Host tests cover packet sizing, reset, completion, removal and faults.
 - [x] [HW 1.0.0 baseline](docs/firmware/usb-modes.md#v0513-transfer-measurements) over three File sessions. SD read/write 0.442/0.200 MB/s, internal 0.398/0.184 MB/s. Both files matched twice after eject.
 - [x] Time three fresh File sessions at 480 Mb/s. SD mounted in 8.95–9.03 s and internal in 27.79–28.80 s. Both ejected normally each time.
