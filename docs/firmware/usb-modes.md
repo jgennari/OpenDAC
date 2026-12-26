@@ -101,4 +101,6 @@ The primary slot matched the verified candidate and the secondary slot matched s
 
 Neither SD direction reached the provisional 1.5 MB/s lower target. Internal write speed barely changed from c2eae53. The firmware writes one internal sector per operation and up to two SD sectors. These wall times include host filesystem activity and do not isolate controller latency. The earlier 12 Mb/s runs used different builds. No Full-Speed-only hub was available to exercise fallback on this image.
 
-The first two automatic mounts took 9.02/27.79 s and 9.03/28.01 s (SD/internal). Both sessions negotiated 480 Mb/s and both disks ejected normally each time. Both SHA-256 values matched after reconnect. The 24-second delay remains in place. These measurements show earlier SD readiness but do not test overlapping activation with a reduced delay.
+All three File sessions negotiated 480 Mb/s. Automatic mounts took 9.02/27.79 s, 9.03/28.01 s and 8.95/28.80 s (SD/internal) with USB power connected throughout. SD mounted about 12 seconds earlier than the baseline. Internal storage mounted about 9–11 seconds earlier than on the two baseline sessions that needed no retry. Both disks ejected normally each time.
+
+Both SHA-256 values matched on both remounts. The third session repeated the reads in 6.391 s on SD and 9.328 s internally before removing both files. Retain the 24-second delay for cards over 64 GiB. The current setting allowed both volumes to mount reliably here. A shorter delay remains untested, particularly on slower links.

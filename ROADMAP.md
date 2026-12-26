@@ -23,14 +23,15 @@
 
 - [x] Implement [File-only High-Speed negotiation](docs/development/0513-hs.md), sector OUT arms, two transfer banks and [two-sector SD commands](docs/development/0513-sd.md). Host tests cover packet sizing, reset, completion, removal and faults.
 - [x] [HW 1.0.0 baseline](docs/firmware/usb-modes.md#v0513-transfer-measurements) over three File sessions. SD read/write 0.442/0.200 MB/s, internal 0.398/0.184 MB/s. Both files matched twice after eject.
-- [ ] Time three cold mounts per candidate configuration and compare against the baseline.
+- [x] Time three fresh File sessions at 480 Mb/s. SD mounted in 8.95–9.03 s and internal in 27.79–28.80 s. Both ejected normally each time.
+- [ ] Time three fresh mounts on the same candidate at 12 Mb/s and compare against the baseline.
 - [x] [Control and DAC digital checks](docs/firmware/usb-modes.md#first-v0513-candidates) on c2eae53. Measured fixed RX capacity of 147 words and updated the File threshold.
 - [x] [480 Mb/s on HW 1.0.0](docs/firmware/usb-modes.md#high-speed-bench-on-1b078a1) with 1b078a1. SD read/write 1.319/0.504 MB/s, internal 0.900/0.340 MB/s.
 - [ ] Confirm 12 Mb/s Full-Speed fallback on hardware with the corrected threshold.
 - [ ] Measure sustained throughput at both USB speeds.
 - [ ] Check CMD18/CMD25 completion, fault recovery, card removal and USB reset on hardware.
 - [ ] Check whether HW 1.0.0 wires all four SD data lines. If supported, benchmark four-bit mode against the current one-bit path.
-- [ ] Reassess the [24-second internal mount delay](docs/firmware/usb-modes.md#file-transfer-timing) for cards over 64 GiB. Verify both volumes mount automatically and eject cleanly.
+- [x] Retain the [24-second internal mount delay](docs/firmware/usb-modes.md#file-transfer-timing) for cards over 64 GiB. Three automatic dual mounts passed at High-Speed. Shorter delays remain untested.
 - [x] Verify 8 MiB SHA-256 checksums on both volumes after eject and reconnect at 480 Mb/s.
 
 Provisional sustained SD transfer targets are 0.7–1.0 MB/s at Full-Speed, 1.5–2.5 MB/s at High-Speed with one-bit SD and 4–8 MB/s with four-bit SD if available. Report measured reads and writes separately.
