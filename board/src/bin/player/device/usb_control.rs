@@ -81,6 +81,19 @@ impl DeviceMenu {
                 return reply;
             }
 
+            if request[..2] == [1, 0x1f] && request[4..].iter().all(|&b| b == 0) {
+                let mut reply = *request;
+                reply[1] |= 0x80;
+                reply[4..8].copy_from_slice(b"IO01");
+                for (word, value) in reply[8..]
+                    .chunks_exact_mut(4)
+                    .zip(self.file_profile.as_flattened())
+                {
+                    word.copy_from_slice(&value.to_le_bytes());
+                }
+                return reply;
+            }
+
             if request[..2] == [1, 0x1e] && request[4..].iter().all(|&b| b == 0) {
                 let mut reply = *request;
                 reply[1] |= 0x80;

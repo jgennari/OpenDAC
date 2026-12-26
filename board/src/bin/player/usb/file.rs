@@ -18,6 +18,7 @@ enum State {
 }
 
 pub struct File<'a> {
+    pub profile: [[u32; 3]; 4],
     storage: Storage,
     banks: &'a mut FileBanks,
     bank: usize,
@@ -43,6 +44,7 @@ pub struct File<'a> {
 impl<'a> File<'a> {
     pub fn new(banks: &'a mut FileBanks) -> Self {
         Self {
+            profile: [[0; 3]; 4],
             storage: Storage::new(),
             banks,
             bank: 0,
@@ -226,6 +228,16 @@ impl<'a> File<'a> {
         }
     }
 
+    // Successful media calls only. SysTick counts down at 48 MHz and
+    // wraps every ~350 ms. A long stall may therefore be undercounted.
+    fn record(&mut self, write: bool, blocks: usize, start: u32) {
+        let ticks = start.wrapping_sub(storage::ticks()) & 0xff_ffff;
+        let row = &mut self.profile[2 * self.lun + usize::from(write)];
+        for (total, delta) in row.iter_mut().zip([1, blocks as u32, ticks / 48]) {
+            *total = total.saturating_add(delta);
+        }
+    }
+
     fn batch(&self) -> usize {
         if self.lun == 0 {
             (self.remaining as usize)
@@ -266,10 +278,12 @@ impl<'a> File<'a> {
         // Drain complete packets after a media fault, keeping the full
         // uncommitted residue and never touching the retired disk again.
         if let Some(lba) = self.lba {
+            let start = storage::ticks();
             if self
                 .storage
                 .write(self.lun, lba, &self.banks[ready][..blocks])
             {
+                self.record(true, blocks, start);
                 self.residue -= bytes;
                 self.lba = Some(lba + blocks as u64);
             } else {
@@ -307,10 +321,12 @@ impl<'a> File<'a> {
             State::Read(lba) => {
                 let blocks = self.batch();
                 self.bank ^= 1;
+                let start = storage::ticks();
                 if self
                     .storage
                     .read(self.lun, lba, &mut self.banks[self.bank][..blocks])
                 {
+                    self.record(false, blocks, start);
                     self.lba = Some(lba + blocks as u64);
                     self.state = State::Data {
                         at: 0,

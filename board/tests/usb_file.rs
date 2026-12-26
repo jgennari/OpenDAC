@@ -6,6 +6,12 @@ use file::File;
 use opendac::nano_layout::FILE_BANK_SECTORS;
 
 mod storage {
+    pub fn ticks() -> u32 {
+        std::thread_local! { static CLOCK: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+        let start = CLOCK.get();
+        CLOCK.set(start.wrapping_sub(96) & 0xff_ffff);
+        start
+    }
     std::thread_local! {
         pub static SD_SECTORS: std::cell::Cell<u64> = const { std::cell::Cell::new(2) };
     }
@@ -409,6 +415,9 @@ fn alternating_banks_and_single_tail_preserve_order_and_failed_batch_residue() {
                 .flat_map(|n| [if fail && n > 8 { 0 } else { n }; 512])
                 .collect();
             assert_eq!(bytes, expected);
+            assert_eq!(file.profile[0], [3, 17, 6]);
+            assert_eq!(file.profile[1], if fail { [1, 8, 2] } else { [3, 17, 6] });
+            assert_eq!(file.profile[2..], [[0; 3]; 2]);
         }
     }
     storage::SD_SECTORS.set(2);

@@ -188,6 +188,21 @@ fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano) {
     assert_eq!(owner(nano), 1);
     sd_retired(nano);
     check_reserved(nano, "return from USB File");
+    let mut request = [0; 64];
+    request[..4].copy_from_slice(&[1, 0x1f, 0x55, 0xaa]);
+    let reply = nano.device_exchange(&request).unwrap();
+    assert_eq!(&reply[..8], b"\x01\x9f\x55\xaaIO01");
+    let counts: Vec<_> = reply[8..56]
+        .chunks_exact(12)
+        .map(|row| {
+            (
+                u32::from_le_bytes(row[..4].try_into().unwrap()),
+                u32::from_le_bytes(row[4..8].try_into().unwrap()),
+            )
+        })
+        .collect();
+    // Two 8+1 reads and the first bank of the interrupted read.
+    assert_eq!(counts, [(5, 26), (0, 0), (4, 4), (4, 4)]);
     nano.take_emmc().unwrap();
 
     for event in [Event::Rotate(-1), Event::Select] {

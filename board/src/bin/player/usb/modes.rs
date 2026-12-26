@@ -358,6 +358,7 @@ impl DeviceMenu {
         // Withdraw the LUN before powering off the SD controller. Still
         // attempt SD retirement if USB disconnect readback failed.
         let disconnected = self.usb.disconnect();
+        self.file_profile = file.profile;
         file.release() && disconnected
     }
 }

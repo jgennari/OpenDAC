@@ -90,7 +90,7 @@ impl Registers for Bus {
     }
 }
 
-pub(super) fn ticks() -> u32 {
+pub(crate) fn ticks() -> u32 {
     // SAFETY: player's free-running 24-bit SysTick current value.
     #[expect(unsafe_code)]
     unsafe {

@@ -1,3 +1,4 @@
+pub(super) use crate::media::ticks;
 use crate::media::{Bus, internal::Internal};
 use opendac_board::{
     fat::BlockDevice,

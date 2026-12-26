@@ -746,9 +746,9 @@ pub(crate) mod internal;
 pub(crate) mod preferences;
 #[path = "media/storage.rs"]
 mod storage;
-pub(crate) use storage::Bus;
 pub use storage::status;
-use storage::{Disk, DiskError, NativeCard, Volume, inserted, install_card, shutdown_card, ticks};
+pub(crate) use storage::{Bus, ticks};
+use storage::{Disk, DiskError, NativeCard, Volume, inserted, install_card, shutdown_card};
 
 #[path = "media/playback.rs"]
 mod playback;
