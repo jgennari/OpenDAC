@@ -766,7 +766,7 @@ fn reads_and_writes_pairs_with_one_data_command_and_explicit_stop() {
 #[test]
 fn pairs_check_input_before_issuing_commands() {
     let mut card = ready(256, 0);
-    let mut data = [[0; 512]; 9];
+    let mut data = [[0; 512]; 33];
     assert_eq!(card.read_batch(0, &mut data), Err(Error::BadLength));
     assert_eq!(
         card.read_batch(card.sectors() - 7, &mut data[..8]),
@@ -861,13 +861,13 @@ fn pair_write_rejects_short_completion_and_reports_data_faults() {
 
 #[test]
 fn file_batches_use_exact_sector_counts_and_retire_on_late_removal() {
-    for count in 1..=8 {
+    for count in 1..=32 {
         let words = count as u32 * 128;
         let mut card = ready(words, 0);
         // The non-player host samples time once per word. At 100 us
-        // per sample, 1024 words alone exceed the 100 ms data budget.
+        // per sample, 4096 words alone exceed the 100 ms data budget.
         card.host.regs.tick_us = Some(10);
-        let mut sectors = [[0; 512]; 8];
+        let mut sectors = [[0; 512]; 32];
         let data = &mut sectors[..count];
         let start = card.sectors() - count as u64;
         card.read_batch(start, data).unwrap();
@@ -876,18 +876,19 @@ fn file_batches_use_exact_sector_counts_and_retire_on_late_removal() {
         assert!(commands(&card).ends_with(if count == 1 { &[24, 13] } else { &[25, 12, 13] }));
         assert_eq!(card.host.regs.written, (0..words).collect::<Vec<_>>());
     }
-    let mut card = ready(1024, 0);
-    card.host.regs.remove_at = Some(970);
-    assert_eq!(card.read_batch(0, &mut [[0; 512]; 8]), Err(Error::Removed));
+    let mut card = ready(4096, 0);
+    card.host.regs.tick_us = Some(10);
+    card.host.regs.remove_at = Some(4070);
+    assert_eq!(card.read_batch(0, &mut [[0; 512]; 32]), Err(Error::Removed));
     assert!(!card.host.powered);
 }
 
 #[test]
 fn full_bank_keeps_the_data_deadline() {
-    let mut card = ready(1024, 0);
+    let mut card = ready(4096, 0);
     card.host.regs.tick_us = Some(2_000);
     assert_eq!(
-        card.read_batch(0, &mut [[0; 512]; 8]),
+        card.read_batch(0, &mut [[0; 512]; 32]),
         Err(Error::Timeout(Phase::Data))
     );
     assert!(!card.host.powered);

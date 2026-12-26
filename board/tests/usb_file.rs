@@ -15,10 +15,10 @@ mod storage {
     std::thread_local! {
         pub static SD_SECTORS: std::cell::Cell<u64> = const { std::cell::Cell::new(2) };
     }
-    pub struct Storage([[[u8; 512]; 17]; 2]);
+    pub struct Storage([[[u8; 512]; 65]; 2]);
     impl Storage {
         pub fn new() -> Self {
-            Self([[[0; 512]; 17]; 2])
+            Self([[[0; 512]; 65]; 2])
         }
         pub fn internal_mhz(&mut self) -> u8 {
             12
@@ -129,7 +129,7 @@ impl Usb {
         self.poll_file(file);
     }
     fn finish(&mut self, file: &mut File, status: u8, residue: u32) -> Vec<Vec<u8>> {
-        for _ in 0..160 {
+        for _ in 0..600 {
             self.poll_file(file);
             if self.sent.last().is_some_and(|b| b.starts_with(b"USBS")) {
                 break;
@@ -393,7 +393,7 @@ fn high_speed_partial_read_uses_negotiated_short_packet_boundary() {
 
 #[test]
 fn alternating_banks_and_single_tail_preserve_order_and_failed_batch_residue() {
-    storage::SD_SECTORS.set(17);
+    storage::SD_SECTORS.set(65);
     for high in [false, true] {
         for fail in [false, true] {
             let mut usb = Usb {
@@ -405,22 +405,22 @@ fn alternating_banks_and_single_tail_preserve_order_and_failed_batch_residue() {
             };
             let mut banks = [[[0; 512]; FILE_BANK_SECTORS]; 2];
             let mut file = File::new(&mut banks);
-            usb.send(&mut file, &cbw(0, 0x2a, 17));
-            for block in 1..=17 {
-                let value = if fail && block == 16 { 0xf1 } else { block };
+            usb.send(&mut file, &cbw(0, 0x2a, 65));
+            for block in 1..=65 {
+                let value = if fail && block == 64 { 0xf1 } else { block };
                 for packet in [value; 512].chunks(usb.bulk_mps()) {
                     usb.send(&mut file, packet);
                 }
             }
-            usb.finish(&mut file, u8::from(fail), if fail { 9 * 512 } else { 0 });
-            usb.send(&mut file, &cbw(0, 0x28, 17));
+            usb.finish(&mut file, u8::from(fail), if fail { 33 * 512 } else { 0 });
+            usb.send(&mut file, &cbw(0, 0x28, 65));
             let bytes = usb.finish(&mut file, 0, 0).concat();
-            let expected: Vec<_> = (1..=17)
-                .flat_map(|n| [if fail && n > 8 { 0 } else { n }; 512])
+            let expected: Vec<_> = (1..=65)
+                .flat_map(|n| [if fail && n > 32 { 0 } else { n }; 512])
                 .collect();
             assert_eq!(bytes, expected);
-            assert_eq!(file.profile[0], [3, 17, 6]);
-            assert_eq!(file.profile[1], if fail { [1, 8, 2] } else { [3, 17, 6] });
+            assert_eq!(file.profile[0], [3, 65, 6]);
+            assert_eq!(file.profile[1], if fail { [1, 32, 2] } else { [3, 65, 6] });
             assert_eq!(file.profile[2..], [[0; 3]; 2]);
         }
     }

@@ -511,7 +511,7 @@ impl<R: Registers> OwnedCard<Controller<R>> {
         Ok(())
     }
 
-    /// Read one through eight contiguous sectors directly into caller memory.
+    /// Read one through 32 contiguous sectors directly into caller memory.
     /// Discard the full destination if this returns an error.
     pub fn read_batch(&mut self, lba: u64, data: &mut [[u8; 512]]) -> Result<(), Error> {
         if let [sector] = data {
@@ -526,7 +526,7 @@ impl<R: Registers> OwnedCard<Controller<R>> {
         result.inspect_err(|_| self.invalidate())
     }
 
-    /// Write one through eight contiguous sectors. A failed transaction can have
+    /// Write one through 32 contiguous sectors. A failed transaction can have
     /// modified media and requires a fresh card session.
     pub fn write_sectors(&mut self, lba: u64, data: &[[u8; 512]]) -> Result<(), Error> {
         if let [sector] = data {
@@ -550,7 +550,7 @@ impl<R: Registers> OwnedCard<Controller<R>> {
         if self.sectors == 0 {
             return Err(Error::Invalidated);
         }
-        if !(2..=8).contains(&len) {
+        if !(2..=32).contains(&len) {
             return Err(Error::BadLength);
         }
         if lba

@@ -838,7 +838,7 @@ impl super::Nano {
         if op == 0x1b {
             cmd[19] = 2;
         } else {
-            let blocks = 9u8;
+            let blocks = if lun == 0 { 33u8 } else { 9 };
             cmd[8..12].copy_from_slice(&(u32::from(blocks) * 512).to_le_bytes());
             if op == 0x28 {
                 cmd[12] = 128;
@@ -889,7 +889,7 @@ impl super::Nano {
             assert_eq!(&config[22..24], &(mps as u16).to_le_bytes());
             self.usb_control(0, 9, 1, 0, 0, None).unwrap();
             self.file_cbw(mps, 0, 0x28);
-            let data = self.file_sectors(mps, 9);
+            let data = self.file_sectors(mps, 33);
             assert_eq!(&data[510..512], &[0x55, 0xaa]);
             assert_eq!(self.file_in(mps, 13), b"USBStest\0\0\0\0\0");
             if let Some(first) = reference.take() {

@@ -8,7 +8,7 @@ The [muted trial](#64-kib-hardware-trial) verified the `menu64` handoff and a se
 
 The unified player builds the 224 KiB `player` binary with `audio-engine-output-irq`, which includes FLAC and MP3 decoding and the USB menu for USB Control, USB DAC and USB File. It loads one 229,376-byte RX segment at `0x03050000` and runs the boot proof from its final page at `0x03087000`. The 4 KiB stack grows down from `0x03004000`, and the ELF has no writable loaded sections. [Stock memory map](../hardware/driver-layout.md)
 
-FLAC and MP3 share the existing codec arena, PCM ring and FAT link cache. USB reserves the first 8 KiB of the codec arena at `0x03010000` while it owns the audio or file-transfer path. The firmware releases local playback and SD ownership before handing off to USB.
+FLAC and MP3 share the existing codec arena, PCM ring and FAT link cache. USB reserves the first 32 KiB of the codec arena at `0x03010000` while it owns the audio or file-transfer path. The firmware releases local playback and SD ownership before handing off to USB.
 
 Run `./scripts/player.sh build` to link under `target/player/thumbv7m-none-eabi/release/` and `./scripts/player.sh check` to audit the linked ELF and run the Rust replays. The MP3 build uses a C++ cross-compiler. On macOS the default build uses `clang++` and the `llvm-ar` from Rust's `llvm-tools` component or from `PATH`. To pack and verify a local candidate without a device, use the Rust `opendac-xtask` slot tool.
 

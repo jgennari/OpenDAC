@@ -479,7 +479,7 @@ impl<R: Registers> Host for Controller<R> {
 
     fn start(&mut self, command: Command) -> Result<(), Error> {
         if let Command::ReadMultiple(_, count) | Command::WriteMultiple(_, count) = command
-            && !(2..=8).contains(&count)
+            && !(2..=32).contains(&count)
         {
             return Err(Error::BadLength);
         }

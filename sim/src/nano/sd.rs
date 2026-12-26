@@ -43,7 +43,7 @@ const SHORT_INVALID: &[u8] = b"\"*+,./:;<=>?[\\]|";
 type Sector = [u8; SECTOR_SIZE];
 
 struct ReadData {
-    sectors: [Sector; 8],
+    sectors: Vec<Sector>,
     words: usize,
 }
 
@@ -283,16 +283,16 @@ impl Sd {
                 };
                 if self.regs[reg_index(BLKSIZ)] != SECTOR_SIZE as u32
                     || (word == 0xa000_2351 && self.regs[reg_index(BYTCNT)] != SECTOR_SIZE as u32)
-                    || (word == 0xa000_2352 && !(2..=8).contains(&blocks))
+                    || (word == 0xa000_2352 && !(2..=32).contains(&blocks))
                 {
                     self.raw |= RESPONSE_ERROR;
                     return;
                 }
                 let mut data = ReadData {
-                    sectors: [[0; SECTOR_SIZE]; 8],
+                    sectors: Vec::with_capacity(blocks),
                     words: blocks * SECTOR_SIZE / 4,
                 };
-                for (index, out) in data.sectors[..blocks].iter_mut().enumerate() {
+                for index in 0..blocks {
                     let Some(sector) = lba
                         .checked_add(index as u32)
                         .and_then(|lba| volume.sector(lba))
@@ -300,7 +300,7 @@ impl Sd {
                         self.raw |= RESPONSE_ERROR;
                         return;
                     };
-                    *out = sector;
+                    data.sectors.push(sector);
                     self.sector_reads += 1;
                 }
                 self.response[0] = READY;
@@ -856,15 +856,15 @@ mod tests {
     }
 
     #[test]
-    fn cmd18_accepts_two_through_eight_sectors_only() {
+    fn cmd18_accepts_two_through_32_sectors_only() {
         let mut sd = Sd::default();
         sd.mount(vec![("BLOCKS.WAV".into(), vec![0x5a; 10 * SECTOR_SIZE])])
             .unwrap();
         init(&mut sd);
-        for blocks in [1usize, 2, 8, 9] {
+        for blocks in [1usize, 2, 8, 32, 33] {
             sd.write(BYTCNT, (blocks * SECTOR_SIZE) as u32);
             issue(&mut sd, 0xa000_2352, 545);
-            if (2..=8).contains(&blocks) {
+            if (2..=32).contains(&blocks) {
                 assert_eq!(sd.read(RAW), CMD_DONE | DTO | RX_REQUEST);
                 for _ in 0..blocks * SECTOR_SIZE / 4 {
                     sd.read(FIFO);
