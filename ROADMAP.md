@@ -29,7 +29,8 @@
 - [x] [Repeated writes and internal counters](docs/firmware/usb-modes.md#automatic-return-and-internal-timing-on-69f6bd1) on 69f6bd1. Median internal write 0.461 MB/s. Busy waits reached 163 ms.
 - [x] Verify automatic return after both writable disks eject on 69f6bd1 across three mounts. [File mode](docs/firmware/usb-modes.md) retains manual exit for hosts that omit an eject.
 - [x] Exercise [internal SD simulation](docs/development/usb-sim.md) at 24 MHz through linked File replay and [four-bit SD negotiation](docs/development/usb-width.md) in register tests.
-- [ ] Confirm D1–D3 connectivity, pull configuration and repeatable card reset before any physical width probe.
+- [x] Confirm DAT1–DAT3 signaling with [four-bit hardware reads](docs/development/usb-width.md#isolated-hardware-diagnostic-on-596b04a) on one HW 1.0.0 unit and card. All three sectors matched at 24 MHz and after restoring one bit.
+- [ ] Characterize pulls, repeatable reset and error recovery across cards before four-bit writes.
 - [ ] Isolate the [dual-volume stall on aeb4e4a](docs/firmware/usb-modes.md#interrupted-file-session-on-aeb4e4a). Restoring 2976d76 allowed both FAT volumes to pass verification. Internal batching remains disabled.
 - [x] [32-sector SD bench](docs/firmware/usb-modes.md#removable-sd-bench-on-b6794dc) passed three mounts on b6794dc. SD read/write 2.213/1.416 MB/s with both mounted and 2.208/1.575 MB/s after internal eject.
 
@@ -44,7 +45,7 @@
 - [ ] Confirm 12 Mb/s Full-Speed fallback on hardware with the corrected threshold.
 - [ ] Measure sustained throughput at both USB speeds.
 - [ ] Check CMD18/CMD25 completion, fault recovery, card removal and USB reset on hardware.
-- [ ] Check whether HW 1.0.0 wires all four SD data lines. If supported, benchmark four-bit mode against the current one-bit path.
+- [ ] Benchmark sustained four-bit SD reads against the one-bit path on multiple cards.
 - [x] Retain the [24-second internal mount delay](docs/firmware/usb-modes.md#file-transfer-timing) for cards over 64 GiB. Three automatic dual mounts passed at High-Speed. Shorter delays remain untested.
 - [x] Verify 8 MiB SHA-256 checksums on both volumes after eject and reconnect at 480 Mb/s.
 

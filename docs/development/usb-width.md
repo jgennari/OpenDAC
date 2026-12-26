@@ -1,12 +1,12 @@
 # Removable SD bus width
 
-File continues to use one-bit SD signaling at 24 MHz. The four-bit sequence in this change runs only in Rust unit tests against a register fake.
+File continues to use one-bit SD signaling at 24 MHz. Main keeps the four-bit sequence in register tests. A [separate bench image](#isolated-hardware-diagnostic-on-596b04a) demonstrated read-only operation at 24 MHz.
 
 ## Evidence and open questions
 
 - The stock trace maps SDMMC0 CMD, CLK and DAT0 to GPIO1.5–.7 and DAT1–DAT3 to GPIO1.8–.10. Stock selects all six mux functions and initializes CTYPE for one-bit signaling. OpenDAC uses the same SD mux fields. The GPIO1A mask preserves the lower audio fields. The GPIO1B mask `0x003f` preserves GPIO1B3, which the internal eMMC driver uses for reset with mask `0x00c0`. [Stock trace](../hardware/audio-hardware.md#from-a-card-to-sectors) · [SD bring-up](0513-sd.md#bus-width)
-- The SCR advertises card support. The model checks the eight-byte wire-order record for SCR structure zero and the mandatory one-bit capability, then uses SD_BUS_WIDTHS bit 2 for four-bit support. The fake packs the first wire byte in the low byte of each FIFO word, matching the sector driver's byte order. The SCR byte order on the physical controller remains to be verified.
-- Socket continuity for DAT1–DAT3, their pull configuration and signal levels, possible board revision differences, and a reliable card reset procedure remain open. Checked controller retirement verifies reset and clock-gate readback. It may clear PWREN when idle, but readback of those controller registers cannot establish card power loss or that the card reset its bus width.
+- The SCR advertises card support. The model checks the eight-byte wire-order record for SCR structure zero and the mandatory one-bit capability, then uses SD_BUS_WIDTHS bit 2 for four-bit support. The fake packs the first wire byte in the low byte of each FIFO word, matching the sector driver's byte order. The isolated probe confirmed this byte order on one physical controller.
+- The trial established functional DAT1–DAT3 signaling. Pull configuration, signal levels, board revision differences and automatic card reset remain open. Checked controller retirement verifies reset and clock-gate readback. It may clear PWREN when idle, but readback of those controller registers cannot establish card power loss or that the card reset its bus width.
 - The existing HW 1.0.0 File trial measured 2.209 MB/s SD reads and 1.547 MB/s writes at one bit. At 24 MHz, the raw four-bit ceiling is 12 MB/s before overhead. Four-bit physical throughput is unmeasured. [Bench results](../firmware/usb-modes.md#internal-clock-bench-on-eb559f5)
 
 ## Offline verification
@@ -20,9 +20,9 @@ CARGO_BUILD_JOBS=2 cargo test -p opendac-board --lib sd::
 CARGO_BUILD_JOBS=2 cargo test -p opendac-board --lib --features audio-engine-output-irq sd::
 ```
 
-## Gate for a future read-only probe
+## Read-only qualification plan
 
-1. Review socket continuity and pin ownership, pulls and voltage for the exact board revision. Establish a way to verify that the card physically resets to one bit independently of controller reset. Keep four-bit probing disabled while either gate is open.
+1. Review socket continuity and pin ownership, pulls and voltage for the exact board revision. Establish a way to verify that the card physically resets to one bit independently of controller reset. The first isolated trial used the stock four-bit path as evidence of pin ownership and physical card removal for reset. No schematic or electrical measurements were available.
 2. Use a backed-up test card in an isolated read-only probe. Record several known sectors at one bit and 24 MHz. Confirm SCR byte order and card capability, then negotiate in card-before-host order and compare the same sectors at four bits and 24 MHz. Keep writable USB storage out of the probe.
 3. Stop the session on timeout, CRC, media change, data mismatch or any other ambiguous result. Verify retirement and card reset, initialize from scratch with CTYPE=0, then reread the known sectors at 24 MHz. Stop if retirement, reset or comparison fails. Repeat the read checks across cards, resets and removal/reinsertion before considering writes. Measure throughput separately from correctness.
 
@@ -40,3 +40,26 @@ I followed the removable SD path beyond identification in the preserved secondar
 | +12de8–12e62 | Stock reads the SCR again. Success sets a flag in record word +0x2c. One failure path attempts CMD55, ACMD6(0) and a one-bit host setting. |
 
 This is a conditional four-bit transfer path in the exact stock image. Static code cannot show which branches ran on this unit or establish pull resistances and rail timing. For the isolated read experiment keep the same mux, supply settings and clock. Do not drive the extra data pins as GPIO. Compare reads in RAM, explicitly restore one bit after success and verify the same data again. On ambiguous failure retire the controller and physically remove and reinsert the card with the device off before further use. Never rely on controller reset alone to change card width.
+
+## Isolated hardware diagnostic on 596b04a
+
+The private feat/width-bench build temporarily replaces scrolling menu cards with static labels to leave 4,368 bytes free in low RX. It passed 1,393 host tests. A first distribution run missed the browser audio-clock tolerance on the repeated WAV playback check. An unchanged rerun passed all 18 checks with no skips. All 23 artifact hashes matched. Both full slot checks before and after installation matched the expected images, with stock recovery unchanged.
+
+The Control diagnostic requires exclusive ownership before starting. On this unit the idle Player had already preloaded the removable card. The first selector 1 request returned 0xff with diagnostic state still zero. That response is a refusal before any test command, not evidence of a failed SD transfer.
+
+On HW 1.0.0, the GPIO0.11 removal observation lasted 7.34 seconds. Checked retirement released the preloaded session. With the same SDXC card reinserted, Control selector 1 completed a fresh one-bit initialization, 24 MHz CMD17 reads of LBAs 0, 1 and 2 and ACMD51. The wire-order SCR was `02 45 84 43 00 00 00 00`. The low nibble of byte 1 was 5, advertising both one-bit and four-bit transfers.
+
+Selector 4 repeated the baseline in a new session, then performed CMD55 and ACMD6(2), read back CTYPE, compared each 512-byte sector against its RAM copy, issued CMD55 and ACMD6(0), and compared all three sectors once more. Neither probe exposed USB mass storage or sent media writes.
+
+| Hardware observation | Result |
+| --- | --- |
+| Control state, final stage, error, flags | 5, 14, 0, 0x0f |
+| CTYPE before, during, after | 0, 1, 0 |
+| One-bit read, four-bit match, restored match masks | 0x07, 0x07, 0x07 |
+| Pairwise difference mask | 0x03. LBA 0 differed from both 1 and 2. LBAs 1 and 2 were identical. |
+| Variation within LBA 0 | OR of word differences was 0xffffffff |
+| Control after probe | Health flags 3, no crash record, PSP peak 4,848 bytes, uptime advanced without reboot |
+
+This establishes functional DAT1–DAT3 signaling for short reads on this unit and card. It does not measure signal margin, other board revisions, sustained throughput or write reliability. Keep one-bit defaults. Next compare larger, diverse read-only ranges across power cycles and additional cards, then measure multi-sector throughput. Require independent recovery testing before any four-bit writes.
+
+After the experiment, the primary was restored to the verified 9fa3a15 image. Both complete slots matched the pre-experiment images byte for byte. OpenDAC Live returned with flags 3, an empty crash record and SD01 reporting 249,737,216 sectors with no mount error.
