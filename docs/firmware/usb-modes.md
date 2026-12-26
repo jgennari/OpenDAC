@@ -139,3 +139,20 @@ Using the same 8 MiB test procedure with both volumes mounted, the SD write thro
 In session two, 43,515 SD sectors read in 1,761 calls took 8.094 s (2.753 MB/s inside the driver). With internal storage ejected, a second 8 MiB file took 5.328 s to write through fsync (1.575 MB/s). Its first fresh read on the third mount, also after internal eject, took 3.800 s (2.208 MB/s). These single trials do not establish a causal effect of ejection. The original file matched again in 3.824 s with both mounted. Both test files were removed after verification.
 
 All three sessions negotiated 480 Mb/s. SD/internal automatic mount times were 6.90/27.94 s, 6.48/28.28 s and 6.57/28.86 s. Both disks ejected normally each time. This isolates a working configuration without identifying the cause of the earlier stall.
+
+### Internal clock bench on eb559f5
+
+On the same HW 1.0.0 Nano, File retained 32-sector SD batches and single-sector internal commands. Control reported a nominal 24 MHz internal clock after the first session. The full primary readback matched the verified build and the secondary matched stock. The host suite passed 1,315 tests with 123 ignored. All 18 distribution checks passed on the unchanged rerun. Earlier runs had browser WAV and native playback underruns and a native Pause timeout. No test thresholds changed.
+
+Both volumes were mounted for these 8 MiB transfers. Writes include fsync. Reads use the first remount. Rates are decimal MB/s.
+
+| Volume | Write time | Write MB/s | Read time | Read MB/s |
+| --- | ---: | ---: | ---: | ---: |
+| SD | 5.422 s | 1.547 | 3.797 s | 2.209 |
+| Internal | 23.680 s | 0.354 | 6.308 s | 1.330 |
+
+Compared with 2976d76, SD reads improved 12% and writes 22%. Internal reads improved 49%, while the timed internal write was 16% slower. Internal writes varied across runs. Session-wide internal write throughput inside the driver rose from 0.357 to 0.379 MB/s across 22,724 single-sector calls on the new build. These counters include filesystem activity. This trial cannot establish the clock's effect on write performance.
+
+On the first remount the internal clock report again showed 24 MHz. Driver reads reached 2.748 MB/s for SD (39,263 sectors in 1,608 calls) and 1.698 MB/s for internal (26,140 single-sector calls). At one bit per 24 MHz cycle the raw limit is 3 MB/s per bus. SD reached 92% inside the driver and 74% in the timed file read. Internal reached 57% and 44% respectively. The two measures cover different sets of reads.
+
+All three sessions negotiated 480 Mb/s. Automatic SD/internal mounts took 6.67/27.18 s, 6.74/26.98 s and 6.64/27.14 s. Both SHA-256 values matched on each remount. Third-session reads took 3.811 s and 5.795 s. Both test files were removed and both disks ejected normally in every session after testing. The earlier stall remains unexplained.
