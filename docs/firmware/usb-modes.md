@@ -187,14 +187,48 @@ All 1,381 active host tests and 18 distribution checks passed. The first distrib
 
 The one-sector IRD1 trial negotiated 480 Mb/s. SD and internal mounted in 6.43 and 27.18 seconds. macOS reported the internal disk and volume read-only and recorded zero internal writes. All three 8 MiB internal files matched in 5.930, 5.927 and 5.927 seconds (median 1.415 MB/s). Both disks ejected without reported errors. Control did not reappear automatically. The Mac's successful eject alone cannot establish exactly which SCSI commands reached the device. The OLED state and device timing report were unavailable at this point.
 
-Code review found that trailing status requests could restart the 750 ms timer. The change in c98b234 lets the grace period run after safe eject and still checks for a gap between commands. The 2f8381e build passed 1,381 host tests and 18 distribution checks including linked handoff, with 5,884 bytes free. Its effect on the physical read-only case is unverified.
+Code review found that trailing status requests could restart the 750 ms timer. The change in c98b234 lets the grace period run after safe eject and still checks for a gap between commands. The 2f8381e build passed 1,381 host tests and 18 distribution checks including linked handoff, with 5,884 bytes free. The [read-only retest](#internal-read-caps-and-return-timer-on-2f8381e) passed at all four caps.
 
 ### Separate experiments
 
 The combined prototype on 7805bb2 left 3,332 bytes below the proof page, short of the required 4,096 bytes. Its successful packet and handoff tests did not qualify it for hardware.
 
-The isolated SD read overlap trial c09bdc8 on feat/usb-sd-trial retains single-sector internal I/O and removes the internal read selector. It fills an unpublished bank one bounded storage step per File poll while the previous bank drains. Reset discards an unfinished bank before another command can start. The host suite passed 1,391 tests and all 18 distribution checks passed with 5,196 bytes free. This establishes simulator and software coverage only. Use the same three files and mounted volumes as the synchronous control. Recheck ejection, media integrity, decoder reuse and reset behavior.
+The isolated SD read overlap trial c09bdc8 on feat/usb-sd-trial retains single-sector internal I/O and removes the internal read selector. It fills an unpublished bank one bounded storage step per File poll while the previous bank drains. Reset discards an unfinished bank before another command can start. The host suite passed 1,391 tests and all 18 distribution checks passed with 5,196 bytes free. The [hardware comparison](#sd-read-overlap-on-c09bdc8) ruled out this implementation.
 
-The isolated two-sector write trial 783eec3 on feat/usb-write-trial passed 1,383 host tests and all 18 distribution checks, including linked replay for both USB speeds. It left 4,916 bytes free before the proof page. No paired-write hardware trial is qualified. Finish read-only steps and the writable single-sector comparison before an experimental paired write. Four-bit operation remains gated on the [physical wiring and reset evidence](../development/usb-width.md#evidence-and-open-questions).
+The isolated two-sector write trial 783eec3 on feat/usb-write-trial passed 1,383 host tests and all 18 distribution checks, including linked replay for both USB speeds. It left 4,916 bytes free before the proof page. The [physical trial](#paired-internal-writes-on-783eec3) stalled. Four-bit operation remains gated on the [physical wiring and reset evidence](../development/usb-width.md#evidence-and-open-questions).
 
 The clean 2f8381e, c09bdc8 and 783eec3 manifests each recorded 18 passing checks with no skips. All 23 artifact hashes in each bundle matched the files on disk. Each replay receipt matched the corresponding unstripped ELF. These checks cover the separate candidates only.
+
+### Internal read caps and return timer on 2f8381e
+
+The verified primary and unchanged stock secondary matched full readbacks. A second Loader reset returned Control. Using the same three 8 MiB files on HW 1.0.0 with both disks mounted, each one-session read cap was requested through Control. macOS reported write protection for internal storage. Each read matched SHA-256. All sessions used 480 Mb/s and a reported internal clock of 24 MHz. Rates are decimal MB/s.
+
+| Sectors per request, maximum | SD/internal mount seconds | Median read (range) | Internal driver rate | Calls for 53,738 sectors |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 6.64/27.08 | 1.403 (1.398–1.405) | 1.670 | 53,738 |
+| 2 | 6.59/27.07 | 1.645 (1.639–1.645) | 1.996 | 26,894 |
+| 4 | 6.61/26.87 | 1.902 (1.900–1.904) | 2.382 | 13,473 |
+| 8 | 6.64/26.47 | 2.061 (2.058–2.062) | 2.637 | 6,766 |
+
+Eight sectors improved median file reads 47% over one. The controller reached 88% of the 3 MB/s raw ceiling across all session reads. There were zero internal writes. The next ordinary mount at 6.27/27.05 seconds restored writable single-sector operation. All six original test files matched again before removal. For all five sessions, SD eject left internal available and final eject returned Control automatically. Each reported two reset or epoch observations, no host I/O errors and no recorded internal failure. The recovered one-sector report from 43060e1 also showed zero internal writes and no internal failure. These observations do not isolate the cause of the earlier aeb4e4a stall.
+
+### Paired internal writes on 783eec3
+
+The primary and preserved stock secondary matched both rounds of full readback. In normal single-sector mode, three alternating 8 MiB files per volume gave the following medians and ranges at 480 Mb/s with both disks mounted. Each file matched SHA-256 on both fresh mounts before cleanup.
+
+| Volume | Write through fsync (MB/s) | First fresh read (MB/s) |
+| --- | ---: | ---: |
+| SD | 1.216 (1.178–1.299) | 2.191 (2.185–2.199) |
+| Internal | 0.427 (0.366–0.434) | 1.402 (1.386–1.408) |
+
+Mount times in seconds were 6.35/27.17, 6.27/27.16 and 6.59/27.27 (SD/internal). All returned automatically after eject. Spotlight delayed ejection and unmount. Normal retries and read-only filesystem checks succeeded. Internal writes spent 75.251 of 96.845 driver seconds waiting for busy to clear across 61,195 sectors, with a 164 ms maximum. Session totals include filesystem traffic.
+
+With paired writes armed, both disks mounted at 6.44/27.01 seconds. The host recorded 37,376 internal bytes written while the test was still identifying the disks. USB repeatedly re-enumerated and a normal eject failed. No benchmark files were created. Both disks disappeared and the Nano needed a ten-second restart. The reboot cleared the counters, so the failing command is unknown. Reject paired writes and keep internal File writes single-sector.
+
+After restart, ordinary File mounted both disks and the counters confirmed single-sector internal I/O. Spotlight briefly held internal storage. A normal unmount retry succeeded. Both unmounted volumes passed `fsck_msdos -n` with exit code zero, both ejected normally and Control returned automatically.
+
+### SD read overlap on c09bdc8
+
+The isolated one-bit [overlap prototype](../development/usb-performance-plan.md#usb-pipeline) passed full primary and stock secondary readback. With both volumes mounted at 480 Mb/s, three alternating 8 MiB writes through fsync gave SD 1.253 (1.239–1.321) and internal 0.414 (0.411–0.436) MB/s. First fresh reads gave SD 0.836 (0.831–0.839) and internal 1.377 (1.304–1.383) MB/s. All hashes matched. The median SD read fell 62% from the synchronous control's 2.191 MB/s. The driver reported 1.299 MB/s across 72,188 SD sectors, excluding waits between polls. The distribution verification suite was running on the Mac during this trial. Keep synchronous SD transfers. This result applies to this cooperative implementation only.
+
+Mount times in seconds were 6.95/27.36, 6.80/27.26 and 6.81/27.18. All six files matched again before removal. SD cleanup reads took 10.024–10.088 seconds per file. A Spotlight hold on the first internal eject cleared on normal retry. All three sessions returned automatically with two reset observations each, no host errors and no internal driver fault.

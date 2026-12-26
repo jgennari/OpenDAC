@@ -21,9 +21,9 @@
 
 ### USB File performance
 
-- [ ] Retest [automatic return with read-only internal storage](docs/firmware/usb-modes.md#read-only-internal-baseline-on-43060e1) on 2f8381e. The one-sector control on 43060e1 read at 1.415 MB/s but stayed in File after host eject.
-- [x] Verify the [isolated paired-write build](docs/firmware/usb-modes.md#separate-experiments) 783eec3 in software. Physical testing awaits the read-only trials and single-sector control.
-- [x] Verify the [isolated SD overlap build](docs/firmware/usb-modes.md#separate-experiments) c09bdc8 in software. Physical performance and reset behavior remain open.
+- [x] [Read-only internal trials](docs/firmware/usb-modes.md#internal-read-caps-and-return-timer-on-2f8381e) on 2f8381e returned automatically at all four caps. Median reads rose from 1.403 to 2.061 MB/s.
+- [x] Reject [paired internal writes](docs/firmware/usb-modes.md#paired-internal-writes-on-783eec3) after a hardware stall. Both volumes passed read-only checks after restart.
+- [x] Retain synchronous SD reads. [Cooperative overlap](docs/firmware/usb-modes.md#sd-read-overlap-on-c09bdc8) dropped median reads from 2.191 to 0.836 MB/s.
 - [ ] Compare [internal batching, four-bit SD feasibility and USB pipelining](docs/development/usb-performance-plan.md) against repeated single-change hardware trials.
 - [x] [24 MHz single-sector internal bench](docs/firmware/usb-modes.md#internal-clock-bench-on-eb559f5) passed three mounts on eb559f5. SD read/write 2.209/1.547 MB/s, internal 1.330/0.354 MB/s.
 - [x] [Repeated writes and internal counters](docs/firmware/usb-modes.md#automatic-return-and-internal-timing-on-69f6bd1) on 69f6bd1. Median internal write 0.461 MB/s. Busy waits reached 163 ms.
