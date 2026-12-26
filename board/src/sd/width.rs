@@ -75,6 +75,7 @@ impl<R: Registers> OwnedCard<Controller<R>> {
         if sector != baseline {
             return Err(Error::WidthValidation);
         }
+        self.wide = four;
         Ok(())
     }
 

@@ -84,7 +84,7 @@ impl DeviceMenu {
             // One File session only. Zero cancels the read-only probe.
             if request[..2] == [1, 0x20]
                 && &request[4..8] == b"IRD1"
-                && matches!(request[8], 0 | 1 | 2 | 4 | 8)
+                && matches!(request[8], 0 | 1 | 2 | 4 | 8 | 0x80)
                 && request[9..].iter().all(|&b| b == 0)
             {
                 self.next_read_probe = request[8];
@@ -98,6 +98,7 @@ impl DeviceMenu {
                 reply[4..8].copy_from_slice(b"IO01");
                 reply[56] = self.file_internal_mhz;
                 reply[57] = request[4];
+                reply[58] = self.file_sd_width;
                 reply[60..].copy_from_slice(&self.file_resets.to_le_bytes());
                 for (word, value) in reply[8..]
                     .chunks_exact_mut(4)

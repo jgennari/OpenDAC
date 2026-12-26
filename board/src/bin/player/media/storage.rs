@@ -205,7 +205,7 @@ pub(super) fn install_card(slot: &NativeCard, card: OwnedCard<Controller<Bus>>) 
 #[inline(never)]
 pub(super) fn shutdown_card(slot: &NativeCard) -> Result<(), sd::Error> {
     match slot.take().ok_or(sd::Error::Invalidated)? {
-        Source::Sd(card) => card.shutdown().power_off_checked(),
+        Source::Sd(card) => card.finish_removable(),
         Source::Internal(mut device) => {
             device.release().then_some(()).ok_or(sd::Error::Invalidated)
         }

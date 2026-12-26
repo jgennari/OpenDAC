@@ -20,6 +20,9 @@ mod storage {
         pub fn new() -> Self {
             Self([[[0; 512]; 65]; 2])
         }
+        pub fn sd_width(&self) -> u8 {
+            4
+        }
         pub fn internal_mhz(&mut self) -> u8 {
             12
         }
@@ -307,6 +310,7 @@ fn large_sd_gets_one_mount_window_and_ejection_cancels_pending_media() {
         let mut buf = [[[0; 512]; FILE_BANK_SECTORS]; 2];
         let mut file = File::new(&mut buf);
         assert_eq!(file.internal_mhz(), 12);
+        assert_eq!(file.sd_width(), 4);
         file.begin_mount();
         file.advance_mount(23_999_999);
         usb.send(&mut file, &cbw(1, 0, 0));
@@ -484,6 +488,27 @@ fn internal_read_probe_rejects_writes_and_preserves_batch_tail() {
         usb.send(&mut file, &cbw(1, 0x2a, 1));
         assert!(usb.alternate.halt_out);
         usb.finish(&mut file, 1, 512);
+        assert_eq!(file.profile[3], [0; 3]);
+    }
+}
+
+#[test]
+fn dual_read_probe_protects_both_disks() {
+    for lun in [0, 1] {
+        let mut usb = Usb {
+            running: true,
+            configured: true,
+            ..Usb::default()
+        };
+        let mut banks = [[[0; 512]; FILE_BANK_SECTORS]; 2];
+        let mut file = File::new(&mut banks);
+        file.read_probe = 0x80;
+        usb.send(&mut file, &cbw(lun, 0x28, 2));
+        assert_eq!(usb.finish(&mut file, 0, 0).concat(), [0; 1024]);
+        usb.send(&mut file, &cbw(lun, 0x2a, 1));
+        assert!(usb.alternate.halt_out);
+        usb.finish(&mut file, 1, 512);
+        assert_eq!(file.profile[1], [0; 3]);
         assert_eq!(file.profile[3], [0; 3]);
     }
 }

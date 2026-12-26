@@ -238,6 +238,8 @@ pub struct OwnedCard<H> {
     sectors: u64,
     polls: u32,
     rca: u16,
+    #[cfg(any(feature = "audio-engine-output-irq", test))]
+    wide: bool,
     write_protected: bool,
 }
 
@@ -260,6 +262,8 @@ impl<H: Host> OwnedCard<H> {
             sectors: 0,
             polls: limits.polls,
             rca: 0,
+            #[cfg(any(feature = "audio-engine-output-irq", test))]
+            wide: false,
             write_protected: false,
         };
         match card.identify(limits.attempts) {
@@ -604,6 +608,29 @@ impl<R: Registers> OwnedCard<Controller<R>> {
 
 #[cfg(feature = "audio-engine-output-irq")]
 impl<R: Registers> OwnedCard<Controller<R>> {
+    pub fn start_removable(&mut self) -> Result<(), Error> {
+        self.start_fast_io()?;
+        self.enable_wide().map(|_| ())
+    }
+
+    pub fn bus_width(&self) -> u8 {
+        if self.wide { 4 } else { 1 }
+    }
+
+    pub fn finish_removable(mut self) -> Result<(), Error> {
+        // Invalidated and removed cards must receive no more commands.
+        let restored = if self.wide && self.sectors != 0 {
+            self.restore_narrow()
+        } else {
+            Ok(())
+        };
+        self.host.power_off_checked()?;
+        match restored {
+            Err(Error::Removed) => Ok(()),
+            other => other,
+        }
+    }
+
     /// Switch an initialized, idle SD session to the native 24 MHz clock.
     pub fn start_fast_io(&mut self) -> Result<(), Error> {
         self.check_media()?;
@@ -633,6 +660,12 @@ pub struct StreamingCard<H> {
 
 #[cfg(feature = "audio-engine-output-irq")]
 impl<R: Registers> StreamingCard<Controller<R>> {
+    pub fn finish_removable(mut self) -> Result<(), Error> {
+        // The per-phase countdown and controller deadlines bound this drain.
+        while let Err(StreamingError::Pending) = self.retire_read() {}
+        self.card.finish_removable()
+    }
+
     /// Select the 24 MHz native playback clock and bounded CMD17 polling.
     /// Call once after synchronous metadata reads and before the first
     /// native source read. A clock setup failure invalidates the mount.

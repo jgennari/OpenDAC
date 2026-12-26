@@ -321,6 +321,7 @@ impl DeviceMenu {
         };
         let mut file = usb::File::new(sector);
         self.file_internal_mhz = file.internal_mhz();
+        self.file_sd_width = file.sd_width();
         file.read_probe = core::mem::take(&mut self.next_read_probe);
         file.begin_mount();
         let mut last_owned = self.menu.now_us;

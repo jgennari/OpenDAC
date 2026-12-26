@@ -1,6 +1,10 @@
 # Removable SD bus width
 
-File continues to use one-bit SD signaling at 24 MHz. Main keeps the four-bit sequence in register tests. A [separate bench image](#isolated-hardware-diagnostic-on-596b04a) demonstrated read-only operation at 24 MHz.
+The hardware player uses the same SDMMC0 setup for library access, playback and USB File. Use `./scripts/build-dist.sh --verify` before bench deployment. No setting is required. SDMMC1 internal storage is unchanged.
+
+After identification, the player selects 24 MHz and reads the SCR. A valid one-bit-only card stays narrow. For a capable card the driver reads LBA 0, rejects a uniform baseline, sends CMD55 and ACMD6(2), sets and reads back CTYPE, then requires the same 512 bytes before exposing the volume. Normal close drains pending playback reads within the existing command and data budgets and reverses the sequence with ACMD6(0). Removed or invalidated media receive no further commands. An ambiguous switch fails the session. Remove and reinsert the card before retrying after a width fault.
+
+For a read-only comparison, send Control opcode 0x20 with IRD1 and byte 8 set to 0x80, tail zero. The next USB File session write-protects both disks. Confirm host write protection before measuring reads. After eject, byte 58 of the [IO01 report](0513-hs.md#file-storage-timing) gives the negotiated SD width (0 absent, 1 or 4). Check both error counters and hashes after fresh mounts. The simulator models a write-protected card and independent card and controller widths. Linked handoff tests check library access, playback, File transfers and return to one bit.
 
 ## Evidence and open questions
 
@@ -13,7 +17,7 @@ File continues to use one-bit SD signaling at 24 MHz. Main keeps the four-bit se
 
 After normal identification and CMD13 ready/transfer status, the model sends CMD55 with the selected RCA and checks APP_CMD before ACMD51. It programs BLKSIZ and BYTCNT to eight and checks FIFO length, DTO, final status and errors. A valid one-bit-only SCR keeps the current session. With four-bit capability, a fresh RCA-addressed CMD55 precedes ACMD6 with argument 2. The host changes CTYPE only after a successful card response, then checks a known sector against the one-bit reference in scratch memory. The native-profile success test keeps the 24 MHz clock across both reads.
 
-The register fake covers rejected CMD55 and ACMD6, response timeout after a possible card switch, SCR CRC, short or extra FIFO data, missing DTO, a stuck data state, a latched removal/reinsertion edge, and a sector mismatch. The model invalidates the handle on failure and issues no further card command on that session. Recovery requires checked retirement, independent simulated card reset evidence, fresh one-bit preparation and identification, and a matching known sector. Lost reset or clock-gate writes block recovery. Ordinary initialization still writes only CTYPE=0, preserves neighboring mux fields and uses 512-byte blocks for sector reads and writes.
+The register fake covers rejected CMD55 and ACMD6, response timeout after a possible card switch, SCR CRC, short or extra FIFO data, missing DTO, a stuck data state, a latched removal/reinsertion edge, and a sector mismatch. The model invalidates the handle on failure and issues no further card command on that session. Recovery requires checked retirement, independent simulated card reset evidence, fresh one-bit preparation and identification, and a matching known sector. Lost reset or clock-gate writes block recovery. Identification still writes only CTYPE=0, preserves neighboring mux fields and uses 512-byte blocks for sector reads and writes.
 
 ```sh
 CARGO_BUILD_JOBS=2 cargo test -p opendac-board --lib sd::

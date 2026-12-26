@@ -140,9 +140,11 @@ fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano, internal_sd: bool, prob
     let mut seq = 1;
     control_input(nano, &mut seq, Event::Select);
     assert_eq!(owner(nano), 2);
+    assert_eq!(nano.board.sd.card_width(), 4);
     open_album(nano, &mut seq);
     expect_track(nano, "ALBUM", "FIRST.flac");
     play_first_track(nano, &mut seq, 96_000);
+    assert_eq!(nano.board.sd.card_width(), 4);
     check_reserved(nano, "first playback");
     control_input(nano, &mut seq, Event::Back);
     for _ in 0..100 {
@@ -194,18 +196,20 @@ fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano, internal_sd: bool, prob
     let file_overlay = words(nano, CODEC_BASE, USB_BYTES);
     assert_ne!(native_overlay, file_overlay);
     assert!(file_overlay.iter().all(|&word| word == 0));
+    assert_eq!(nano.board.sd.card_width(), 4);
     nano.replay_file_transfers(probe);
     check_reserved(nano, "USB File");
-    mount(
-        nano,
-        "NEW/SECOND.flac",
-        include_bytes!("testdata/audible88.flac"),
-    );
     // The last acknowledged eject must return to Control without wheel input.
     nano.run(60_000_000).unwrap();
     nano.device_enumerate().unwrap();
     assert_eq!(owner(nano), 1);
     sd_retired(nano);
+    assert_eq!(nano.board.sd.card_width(), 1);
+    mount(
+        nano,
+        "NEW/SECOND.flac",
+        include_bytes!("testdata/audible88.flac"),
+    );
     check_reserved(nano, "return from USB File");
     let mut request = [0; 64];
     request[..4].copy_from_slice(&[1, 0x1f, 0x55, 0xaa]);
@@ -229,6 +233,7 @@ fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano, internal_sd: bool, prob
     let reads = 2 * 9u32.div_ceil(u32::from(cap));
     let writes = if probe == 0 { 18 } else { 0 };
     assert_eq!(counts, [(5, 98), (0, 0), (reads, 18), (writes, writes)]);
+    assert_eq!(reply[58], 4);
     assert_eq!(reply[56], if internal_sd { 24 } else { 12 });
     let resets = u32::from_le_bytes(reply[60..64].try_into().unwrap());
     assert!(resets >= 2);

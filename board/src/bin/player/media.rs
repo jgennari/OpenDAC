@@ -528,7 +528,7 @@ impl Slot {
                 }
             })?;
             self.metrics[0] = 2;
-            let card =
+            let mut card =
                 OwnedCard::init_owned(host, sd::NATIVE_LIMITS).map_err(|(e, mut host)| {
                     self.metrics[3] = host.registers().command;
                     if host.power_off_checked().is_err() {
@@ -536,6 +536,12 @@ impl Slot {
                     }
                     e
                 })?;
+            if let Err(error) = card.start_removable() {
+                if card.into_host().power_off_checked().is_err() {
+                    self.session.release(false);
+                }
+                return Err(error);
+            }
             self.metrics[0] = 3;
             self.metrics[1] = card.sectors() as u32;
 

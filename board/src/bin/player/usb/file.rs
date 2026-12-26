@@ -74,6 +74,10 @@ impl<'a> File<'a> {
         }
     }
 
+    pub fn sd_width(&self) -> u8 {
+        self.storage.sd_width()
+    }
+
     pub fn internal_mhz(&mut self) -> u8 {
         self.storage.internal_mhz()
     }
@@ -150,7 +154,7 @@ impl<'a> File<'a> {
         };
         let action = cmd.action(
             sectors,
-            writable && (lun == 0 || self.read_probe == 0),
+            writable && (self.read_probe == 0 || lun == 0 && self.read_probe != 0x80),
             &mut self.sense[lun],
             &mut self.banks[self.bank][0],
         );
@@ -344,8 +348,8 @@ impl<'a> File<'a> {
             // before returning. The sector buffer is already free for reuse.
             State::Read(lba) => {
                 let limit = match self.read_probe {
-                    0 if self.lun == 1 && self.storage.internal_mhz() == 24 => 8,
-                    cap => usize::from(cap.max(1)),
+                    0 | 0x80 if self.lun == 1 && self.storage.internal_mhz() == 24 => 8,
+                    cap => usize::from(cap.clamp(1, 8)),
                 };
                 let blocks = self.batch(limit);
                 self.bank ^= 1;

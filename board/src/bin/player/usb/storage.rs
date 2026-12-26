@@ -26,7 +26,7 @@ impl Storage {
                 },
             ) {
                 Ok(mut card) => {
-                    if card.start_fast_io().is_ok() {
+                    if card.start_removable().is_ok() {
                         Some(card)
                     } else {
                         retirement_failed = card.into_host().power_off_checked().is_err();
@@ -50,6 +50,10 @@ impl Storage {
         }
     }
 
+    pub fn sd_width(&self) -> u8 {
+        self.card.as_ref().map_or(0, OwnedCard::bus_width)
+    }
+
     pub fn internal_mhz(&mut self) -> u8 {
         self.internal.as_mut().map_or(0, Internal::clock_mhz)
     }
@@ -70,7 +74,7 @@ impl Storage {
                 self.diagnostics = device.diagnostics();
             }
         } else if let Some(card) = self.card.take() {
-            self.retirement_failed |= card.into_host().power_off_checked().is_err();
+            self.retirement_failed |= card.finish_removable().is_err();
         }
     }
 
