@@ -864,6 +864,9 @@ fn file_batches_use_exact_sector_counts_and_retire_on_late_removal() {
     for count in 1..=8 {
         let words = count as u32 * 128;
         let mut card = ready(words, 0);
+        // The non-player host samples time once per word. At 100 us
+        // per sample, 1024 words alone exceed the 100 ms data budget.
+        card.host.regs.tick_us = Some(10);
         let mut sectors = [[0; 512]; 8];
         let data = &mut sectors[..count];
         let start = card.sectors() - count as u64;
@@ -876,5 +879,16 @@ fn file_batches_use_exact_sector_counts_and_retire_on_late_removal() {
     let mut card = ready(1024, 0);
     card.host.regs.remove_at = Some(970);
     assert_eq!(card.read_batch(0, &mut [[0; 512]; 8]), Err(Error::Removed));
+    assert!(!card.host.powered);
+}
+
+#[test]
+fn full_bank_keeps_the_data_deadline() {
+    let mut card = ready(1024, 0);
+    card.host.regs.tick_us = Some(2_000);
+    assert_eq!(
+        card.read_batch(0, &mut [[0; 512]; 8]),
+        Err(Error::Timeout(Phase::Data))
+    );
     assert!(!card.host.powered);
 }
