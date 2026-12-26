@@ -37,6 +37,68 @@ const PARTITION_LEN: u32 = USER_END - USER_START;
 const CRU: u32 = 0x4018_0000;
 const RCA: u32 = 1 << 16;
 
+/// Timing buckets. Ready is inclusive of its command and idle waits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Command,
+    Fifo,
+    Stop,
+    Busy,
+    Ready,
+    Release,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FailureKind {
+    Timeout,
+    Interrupt,
+    Response,
+    Length,
+    State,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Timing {
+    pub count: u32,
+    pub total_us: u32,
+    pub max_us: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CommandTrace {
+    pub argument: u32,
+    pub index: u8,
+    pub blocks: u8,
+    pub fifo_words: u16,
+    pub issued: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Failure {
+    pub trace: CommandTrace,
+    pub raw_interrupt: u32,
+    pub status: u32,
+    pub response: u32,
+    pub phase: Phase,
+    pub kind: FailureKind,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Diagnostics {
+    timings: [Timing; 6],
+    pub last: CommandTrace,
+    pub first_failure: Option<Failure>,
+}
+
+impl Diagnostics {
+    pub fn timing(&self, phase: Phase) -> Timing {
+        self.timings
+            .get(phase as usize)
+            .copied()
+            .unwrap_or_default()
+    }
+}
+
 /// Controller-1 session with a verified user-area geometry.
 /// The caller must serialize all access to SDMMC1 and retain its power and mux.
 pub struct Emmc<R> {
@@ -46,9 +108,66 @@ pub struct Emmc<R> {
     byte_addressed: bool,
     partition: u32,
     active: bool,
+    diagnostics: Option<Diagnostics>,
 }
 
 impl<R: Registers> Emmc<R> {
+    /// Volatile snapshot for this File open, including identification.
+    pub fn diagnostics(&self) -> Option<Diagnostics> {
+        self.diagnostics
+    }
+
+    #[inline(never)]
+    fn time(&mut self, phase: Phase, start: u32) {
+        if self.diagnostics.is_some() {
+            let elapsed = self.regs.now_us().wrapping_sub(start);
+            self.record_time(phase, elapsed);
+        }
+    }
+
+    fn record_time(&mut self, phase: Phase, elapsed: u32) {
+        if let Some(diag) = &mut self.diagnostics {
+            let timing = &mut diag.timings[phase as usize];
+            timing.count = timing.count.saturating_add(1);
+            timing.total_us = timing.total_us.saturating_add(elapsed);
+            timing.max_us = timing.max_us.max(elapsed);
+        }
+    }
+
+    #[inline(never)]
+    fn fail(&mut self, phase: Phase, kind: FailureKind) {
+        if let Some(diag) = &mut self.diagnostics
+            && diag.first_failure.is_none()
+        {
+            diag.first_failure = Some(Failure {
+                trace: diag.last,
+                raw_interrupt: self.regs.read32(RINTSTS),
+                status: self.regs.read32(STATUS),
+                response: self.regs.read32(RESP0),
+                phase,
+                kind,
+            });
+        }
+    }
+
+    #[allow(dead_code)]
+    fn trace_command(&mut self, index: u32, argument: u32, blocks: u8) {
+        if let Some(diag) = &mut self.diagnostics {
+            diag.last = CommandTrace {
+                index: index as u8,
+                argument,
+                blocks,
+                ..CommandTrace::default()
+            };
+        }
+    }
+
+    fn fifo_progress(&mut self, words: usize) {
+        if let Some(diag) = &mut self.diagnostics {
+            diag.last.fifo_words = words as u16;
+        }
+    }
+
     fn clear(&mut self, address: u32, mask: u32) -> Option<()> {
         let start = self.regs.now_us();
         for _ in 0..POLLS {
@@ -118,6 +237,7 @@ impl<R: Registers> Emmc<R> {
             byte_addressed: false,
             partition: USER_START,
             active: false,
+            diagnostics: file.then(Diagnostics::default),
         };
         if this.identify(metrics, file).is_none() {
             metrics[2] = this.regs.read32(RINTSTS);
@@ -314,6 +434,7 @@ impl<R: Registers> Emmc<R> {
         }
     }
 
+    #[inline(never)]
     fn fetch(&mut self, sector: u32, out: &mut [u8; 512]) -> Result<(), ()> {
         self.command(17, self.address(sector), true, false)?;
         self.read_data(out)
@@ -352,6 +473,12 @@ impl<R: Registers> Emmc<R> {
 
     fn program_complete(&mut self) -> bool {
         let start = self.regs.now_us();
+        let result = self.ready(start);
+        self.time(Phase::Ready, start);
+        result
+    }
+
+    fn ready(&mut self, start: u32) -> bool {
         for _ in 0..POLLS {
             if self.regs.now_us().wrapping_sub(start) >= PROGRAM_US {
                 break;
@@ -362,9 +489,13 @@ impl<R: Registers> Emmc<R> {
             match status & 0x1f00 {
                 0x900 => return true,      // TRAN and READY_FOR_DATA
                 0xe00 | 0x800 => continue, // PRG or TRAN without READY
-                _ => return false,
+                _ => {
+                    self.fail(Phase::Ready, FailureKind::State);
+                    return false;
+                }
             }
         }
+        self.fail(Phase::Ready, FailureKind::Timeout);
         false
     }
 
@@ -379,7 +510,11 @@ impl<R: Registers> Emmc<R> {
         }
         self.regs.write32(CLKENA, 0);
         self.regs.write32(CMD, 0x8020_2000);
-        self.clear(CMD, START).is_some() && self.regs.read32(RINTSTS) & FAULTS == 0
+        let stopped = self.clear(CMD, START).is_some() && self.regs.read32(RINTSTS) & FAULTS == 0;
+        if !stopped {
+            self.fail(Phase::Release, FailureKind::State);
+        }
+        stopped
     }
 
     fn allowed(&self, sector: u32) -> bool {
@@ -398,15 +533,29 @@ impl<R: Registers> Emmc<R> {
                 // A response timeout is expected for an unsupported probe.
                 self.clear(CMD, START)?;
                 self.regs.write32(RINTSTS, 0xffff);
+                // All earlier identification failures abort the open.
+                if let Some(diag) = &mut self.diagnostics {
+                    diag.first_failure = None;
+                }
                 Some(None)
             }
             Err(()) => None,
         }
     }
 
+    #[inline(never)]
     fn command(&mut self, index: u32, arg: u32, data: bool, write: bool) -> Result<u32, ()> {
+        if let Some(diag) = &mut self.diagnostics {
+            diag.last = CommandTrace {
+                index: index as u8,
+                argument: arg,
+                blocks: u8::from(data),
+                ..CommandTrace::default()
+            };
+        }
         self.wait_idle()?;
         if self.regs.read32(RINTSTS) & FAULTS != 0 {
+            self.fail(Phase::Command, FailureKind::Interrupt);
             return Err(());
         }
         self.regs.write32(RINTSTS, 0xffff);
@@ -423,6 +572,9 @@ impl<R: Registers> Emmc<R> {
         };
         let long = if matches!(index, 2 | 9) { 1 << 7 } else { 0 };
         let mode = if data { 1 << 9 } else { 0 } | if write { 1 << 10 } else { 0 };
+        if let Some(diag) = &mut self.diagnostics {
+            diag.last.issued = true;
+        }
         self.regs.write32(
             CMD,
             0xa000_0000
@@ -434,17 +586,34 @@ impl<R: Registers> Emmc<R> {
                 | index,
         );
         let start = self.regs.now_us();
+        let result = self.command_response(index, arg, data, start);
+        if let Err(kind) = result {
+            self.fail(Phase::Command, kind);
+        }
+        if matches!(result, Ok(_) | Err(FailureKind::Response)) {
+            self.regs.write32(RINTSTS, DONE);
+        }
+        self.time(Phase::Command, start);
+        result.map_err(|_| ())
+    }
+
+    fn command_response(
+        &mut self,
+        index: u32,
+        arg: u32,
+        data: bool,
+        start: u32,
+    ) -> Result<u32, FailureKind> {
         for _ in 0..POLLS {
             let cmd = self.regs.read32(CMD);
             let raw = self.regs.read32(RINTSTS);
             if raw & FAULTS != 0 {
-                return Err(());
+                return Err(FailureKind::Interrupt);
             }
             if cmd & START == 0 && raw & DONE != 0 {
                 let result = self.regs.read32(RESP0);
-                self.regs.write32(RINTSTS, DONE);
                 if response_error(index, arg, data, result) {
-                    return Err(());
+                    return Err(FailureKind::Response);
                 }
                 return Ok(result);
             }
@@ -452,29 +621,34 @@ impl<R: Registers> Emmc<R> {
                 break;
             }
         }
-        Err(())
+        Err(FailureKind::Timeout)
     }
 
     fn wait_idle(&mut self) -> Result<(), ()> {
         let start = self.regs.now_us();
         for _ in 0..POLLS {
             if self.regs.read32(CMD) & START == 0 && self.regs.read32(STATUS) & BUSY == 0 {
+                self.time(Phase::Busy, start);
                 return Ok(());
             }
             if self.regs.now_us().wrapping_sub(start) >= DATA_US {
                 break;
             }
         }
+        self.time(Phase::Busy, start);
+        self.fail(Phase::Busy, FailureKind::Timeout);
         Err(())
     }
 
     fn read_data(&mut self, out: &mut [u8; 512]) -> Result<(), ()> {
         let start = self.regs.now_us();
         let mut words = 0;
+        let mut result = Err(FailureKind::Timeout);
         for _ in 0..POLLS {
             let raw = self.regs.read32(RINTSTS);
             if raw & FAULTS != 0 {
-                return Err(());
+                result = Err(FailureKind::Interrupt);
+                break;
             }
             let status = self.regs.read32(STATUS);
             if status & EMPTY == 0 {
@@ -482,58 +656,330 @@ impl<R: Registers> Emmc<R> {
                 // A nonempty sample is sufficient for at least one word.
                 let count = ((status >> 17) & 0x1fff).clamp(1, 32) as usize;
                 if count > 128 - words {
-                    return Err(());
+                    result = Err(FailureKind::Length);
+                    break;
                 }
                 for dst in out[words * 4..(words + count) * 4].chunks_exact_mut(4) {
                     dst.copy_from_slice(&self.regs.read32(FIFO).to_le_bytes());
                 }
                 words += count;
             } else if raw & TRANSFER != 0 && status & BUSY == 0 {
-                if words != 128 || self.regs.read32(RINTSTS) & FAULTS != 0 {
-                    return Err(());
-                }
-                self.regs.write32(RINTSTS, TRANSFER);
-                return Ok(());
+                result = if words != 128 {
+                    Err(FailureKind::Length)
+                } else if self.regs.read32(RINTSTS) & FAULTS != 0 {
+                    Err(FailureKind::Interrupt)
+                } else {
+                    self.regs.write32(RINTSTS, TRANSFER);
+                    Ok(())
+                };
+                break;
             }
             if self.regs.now_us().wrapping_sub(start) >= DATA_US {
                 break;
             }
         }
-        Err(())
+        self.finish_data(start, start, words, result)
     }
 
     fn write_data(&mut self, data: &[u8; 512]) -> Result<(), ()> {
         let start = self.regs.now_us();
         let mut words = 0;
+        let mut busy_at = start;
+        let mut result = Err(FailureKind::Timeout);
         for _ in 0..POLLS {
             let raw = self.regs.read32(RINTSTS);
             if raw & FAULTS != 0 {
-                return Err(());
+                result = Err(FailureKind::Interrupt);
+                break;
             }
             let status = self.regs.read32(STATUS);
             if words < 128 {
                 if raw & TRANSFER != 0 {
-                    return Err(());
+                    result = Err(FailureKind::Length);
+                    break;
                 }
                 if status & FULL == 0 {
                     self.regs.write32(
                         FIFO,
-                        u32::from_le_bytes(
-                            data[words * 4..words * 4 + 4].try_into().map_err(|_| ())?,
-                        ),
+                        u32::from_le_bytes(data[words * 4..words * 4 + 4].try_into().unwrap()),
                     );
                     words += 1;
                 }
-            } else if raw & TRANSFER != 0 && status & BUSY == 0 {
-                self.regs.write32(RINTSTS, TRANSFER);
-                return Ok(());
+            } else if raw & TRANSFER != 0 {
+                if status & BUSY != 0 {
+                    if busy_at == start && self.diagnostics.is_some() {
+                        busy_at = self.regs.now_us();
+                    }
+                } else {
+                    self.regs.write32(RINTSTS, TRANSFER);
+                    result = Ok(());
+                    break;
+                }
             }
             let limit = if words == 128 { PROGRAM_US } else { DATA_US };
             if self.regs.now_us().wrapping_sub(start) >= limit {
                 break;
             }
         }
-        Err(())
+        self.finish_data(start, busy_at, words, result)
+    }
+
+    #[inline(never)]
+    fn finish_data(
+        &mut self,
+        start: u32,
+        busy_at: u32,
+        words: usize,
+        result: Result<(), FailureKind>,
+    ) -> Result<(), ()> {
+        self.fifo_progress(words);
+        let phase = if busy_at == start {
+            self.time(Phase::Fifo, start);
+            Phase::Fifo
+        } else {
+            self.record_time(Phase::Fifo, busy_at.wrapping_sub(start));
+            self.time(Phase::Busy, busy_at);
+            Phase::Busy
+        };
+        result.map_err(|kind| self.fail(phase, kind))
+    }
+}
+
+// Shared by the independently selectable batch entry points.
+#[allow(dead_code)]
+mod batch {
+    use super::*;
+
+    const STOP_ABORT: u32 = 1 << 14;
+    const WAIT_PREVIOUS: u32 = 1 << 13;
+
+    #[derive(PartialEq, Eq)]
+    enum IssueError {
+        BeforeStart,
+        AfterStart,
+    }
+
+    struct Wait {
+        start: u32,
+        limit: u32,
+        polls: usize,
+    }
+
+    impl Wait {
+        fn new<R: Registers>(regs: &mut R, limit: u32) -> Self {
+            Self {
+                start: regs.now_us(),
+                limit,
+                polls: POLLS,
+            }
+        }
+
+        fn poll<R: Registers>(&mut self, regs: &mut R) -> bool {
+            let available = self.polls != 0 && regs.now_us().wrapping_sub(self.start) < self.limit;
+            self.polls = self.polls.saturating_sub(1);
+            available
+        }
+    }
+
+    /// A failure after submission may leave the card in its data state.
+    /// Preserve the original fault before the STOP path acknowledges flags.
+    pub(super) fn transfer<R: Registers>(
+        dev: &mut Emmc<R>,
+        start: u32,
+        blocks: usize,
+        cap: usize,
+        write: bool,
+        data: impl FnOnce(&mut Emmc<R>) -> Result<(), FailureKind>,
+    ) -> bool {
+        if !(2..=cap).contains(&blocks) {
+            return false;
+        }
+        let Some(end) = start.checked_add(blocks as u32 - 1) else {
+            return false;
+        };
+        if !dev.allowed(start) || !dev.allowed(end) {
+            return false;
+        }
+        let index = if write { 25 } else { 18 };
+        let arg = dev.address(start);
+        dev.trace_command(index, arg, blocks as u8);
+        if dev.wait_idle().is_err() {
+            dev.sectors = 0;
+            return false;
+        }
+        if dev.regs.read32(RINTSTS) & FAULTS != 0 {
+            dev.fail(Phase::Command, FailureKind::Interrupt);
+            dev.sectors = 0;
+            return false;
+        }
+        dev.regs.write32(BLKSIZ, 512);
+        dev.regs.write32(BYTCNT, blocks as u32 * 512);
+        let mut wait = Wait::new(&mut dev.regs, COMMAND_US);
+        let accepted = issue(
+            dev,
+            index,
+            arg,
+            if write { 3 << 9 } else { 1 << 9 },
+            &mut wait,
+        );
+        if accepted == Err(IssueError::BeforeStart) {
+            dev.sectors = 0;
+            return false;
+        }
+        let mut complete = false;
+        if accepted.is_ok() {
+            let at = dev.regs.now_us();
+            let result = data(dev);
+            dev.time(Phase::Fifo, at);
+            if let Err(kind) = result {
+                dev.fail(Phase::Fifo, kind);
+            }
+            complete = result.is_ok();
+        }
+        let stopped = stop(dev);
+        let ready = stopped && finish(dev, write);
+        if !(complete && ready) {
+            // Preserve geometry and allow clock shutdown through release().
+            // The capacity check rejects all further I/O until a fresh open.
+            dev.sectors = 0;
+            return false;
+        }
+        true
+    }
+
+    fn stop<R: Registers>(dev: &mut Emmc<R>) -> bool {
+        let at = dev.regs.now_us();
+        dev.trace_command(12, 0, 0);
+        let stopped = if dev.clear(CMD, START).is_some() {
+            let mut wait = Wait::new(&mut dev.regs, COMMAND_US);
+            issue(dev, 12, 0, 0, &mut wait).is_ok()
+        } else {
+            dev.fail(Phase::Stop, FailureKind::Timeout);
+            false
+        };
+        dev.time(Phase::Stop, at);
+        stopped
+    }
+
+    fn finish<R: Registers>(dev: &mut Emmc<R>, write: bool) -> bool {
+        let mut wait = Wait::new(&mut dev.regs, if write { PROGRAM_US } else { DATA_US });
+        let ok = idle(dev, &mut wait);
+        if !write || !ok {
+            return ok;
+        }
+        let at = dev.regs.now_us();
+        let ready = ready(dev, &mut wait);
+        dev.time(Phase::Ready, at);
+        ready
+    }
+
+    fn idle<R: Registers>(dev: &mut Emmc<R>, wait: &mut Wait) -> bool {
+        let at = dev.regs.now_us();
+        let failure = loop {
+            if !wait.poll(&mut dev.regs) {
+                break FailureKind::Timeout;
+            }
+            if dev.regs.read32(RINTSTS) & FAULTS != 0 {
+                break FailureKind::Interrupt;
+            }
+            if dev.regs.read32(CMD) & START == 0 && dev.regs.read32(STATUS) & BUSY == 0 {
+                dev.time(Phase::Busy, at);
+                return true;
+            }
+        };
+        dev.fail(Phase::Busy, failure);
+        dev.time(Phase::Busy, at);
+        false
+    }
+
+    fn ready<R: Registers>(dev: &mut Emmc<R>, wait: &mut Wait) -> bool {
+        let rca = dev.rca;
+        while wait.poll(&mut dev.regs) {
+            dev.trace_command(13, rca, 0);
+            if !idle(dev, wait) {
+                return false;
+            }
+            let Ok(status) = issue(dev, 13, rca, 0, wait) else {
+                return false;
+            };
+            match status & 0x1f00 {
+                0x900 => return true,
+                0xe00 | 0x800 => continue,
+                _ => {
+                    dev.fail(Phase::Ready, FailureKind::State);
+                    return false;
+                }
+            }
+        }
+        dev.fail(Phase::Ready, FailureKind::Timeout);
+        false
+    }
+
+    fn issue<R: Registers>(
+        dev: &mut Emmc<R>,
+        index: u32,
+        arg: u32,
+        mode: u32,
+        wait: &mut Wait,
+    ) -> Result<u32, IssueError> {
+        let phase = if index == 12 {
+            Phase::Stop
+        } else {
+            Phase::Command
+        };
+        let at = dev.regs.now_us();
+        if !wait.poll(&mut dev.regs) {
+            dev.fail(phase, FailureKind::Timeout);
+            return Err(IssueError::BeforeStart);
+        }
+        if index != 12 && dev.regs.read32(RINTSTS) & FAULTS != 0 {
+            dev.fail(phase, FailureKind::Interrupt);
+            return Err(IssueError::BeforeStart);
+        }
+        // In particular, clear a prior data fault before STOP_ABORT.
+        // STOP ignores the previous-data wait, but START must be clear.
+        let stale = DONE | TRANSFER | if index == 12 { FAULTS } else { 0 };
+        dev.regs.write32(RINTSTS, stale);
+        dev.regs.write32(CMDARG, arg);
+        if let Some(diag) = &mut dev.diagnostics {
+            diag.last.issued = true;
+        }
+        let flags = if index == 12 {
+            STOP_ABORT
+        } else {
+            WAIT_PREVIOUS
+        };
+        dev.regs.write32(CMD, 0xa000_0140 | flags | mode | index);
+        let result = loop {
+            if !wait.poll(&mut dev.regs) || dev.regs.now_us().wrapping_sub(at) >= COMMAND_US {
+                break Err(FailureKind::Timeout);
+            }
+            let command = dev.regs.read32(CMD);
+            let raw = dev.regs.read32(RINTSTS);
+            if raw & FAULTS != 0 {
+                break Err(FailureKind::Interrupt);
+            }
+            if command & START == 0 && raw & DONE != 0 {
+                let response = dev.regs.read32(RESP0);
+                break if dev.regs.read32(RINTSTS) & FAULTS != 0 {
+                    Err(FailureKind::Interrupt)
+                } else if response_error(index, arg, mode != 0, response) {
+                    Err(FailureKind::Response)
+                } else {
+                    Ok(response)
+                };
+            }
+        };
+        if let Err(kind) = result {
+            dev.fail(phase, kind);
+        }
+        if matches!(result, Ok(_) | Err(FailureKind::Response)) {
+            dev.regs.write32(RINTSTS, DONE);
+        }
+        if index != 12 {
+            dev.time(phase, at);
+        }
+        result.map_err(|_| IssueError::AfterStart)
     }
 }
 
@@ -661,11 +1107,79 @@ mod tests {
                 byte_addressed: true,
                 partition: USER_START,
                 active: false,
+                diagnostics: None,
             };
             assert_eq!(dev.enable_file_clock(&mut [0; 512]).is_some(), ok);
             assert_eq!(dev.regs.reads, reads);
         }
     }
+    #[test]
+    fn diagnostics_capture_timed_out_command_across_wrap_and_preserve_first_failure() {
+        struct Chip {
+            now: u32,
+            status: u32,
+        }
+        impl Registers for Chip {
+            fn read32(&mut self, address: u32) -> u32 {
+                match address {
+                    STATUS => self.status,
+                    RESP0 => 0x900,
+                    _ => 0,
+                }
+            }
+            fn write32(&mut self, _: u32, _: u32) {}
+            fn now_us(&mut self) -> u32 {
+                self.now = self.now.wrapping_add(1_000);
+                self.now
+            }
+        }
+        let mut dev = Emmc {
+            regs: Chip {
+                now: u32::MAX - 7_000,
+                status: EMPTY,
+            },
+            sectors: USER_END,
+            rca: RCA,
+            byte_addressed: true,
+            partition: USER_START,
+            active: true,
+            diagnostics: Some(Diagnostics::default()),
+        };
+        assert!(!dev.read(USER_START, &mut [0; 512]));
+        let snapshot = dev.diagnostics().unwrap();
+        let failure = snapshot.first_failure.unwrap();
+        assert_eq!(failure.phase, Phase::Command);
+        assert_eq!(failure.kind, FailureKind::Timeout);
+        assert_eq!(
+            failure.trace,
+            CommandTrace {
+                argument: USER_START * 512,
+                index: 17,
+                blocks: 1,
+                fifo_words: 0,
+                issued: true,
+            }
+        );
+        assert_eq!(failure.status, EMPTY);
+        assert_eq!(failure.response, 0x900);
+        assert_eq!(
+            snapshot.timing(Phase::Command),
+            Timing {
+                count: 1,
+                total_us: 21_000,
+                max_us: 21_000,
+            }
+        );
+        dev.regs.status |= BUSY;
+        assert!(!dev.write(USER_START, &[0; 512]));
+        assert!(!dev.release());
+        let snapshot = dev.diagnostics().unwrap();
+        assert_eq!(snapshot.first_failure, Some(failure));
+        assert_eq!(snapshot.last.index, 24);
+        assert!(!snapshot.last.issued);
+        assert_eq!(snapshot.timing(Phase::Busy).count, 3);
+    }
+
     struct Fake {
         writes: usize,
     }
@@ -740,6 +1254,7 @@ mod tests {
                 byte_addressed: true,
                 partition: USER_START,
                 active: true,
+                diagnostics: None,
             };
             assert_eq!(device.write(USER_START, &[0; 512]), ready);
             assert_eq!(device.regs.writes, 128);
@@ -797,6 +1312,7 @@ mod tests {
                 byte_addressed: true,
                 partition: USER_START,
                 active: true,
+                diagnostics: None,
             };
             let mut buf = [0; 512];
             let valid = device.read_data(&mut buf).is_ok();
@@ -901,6 +1417,7 @@ mod tests {
             byte_addressed: false,
             partition: USER_START,
             active: true,
+            diagnostics: None,
         };
         let mut out = [0; 512];
         for sector in [0, USER_START - 1, USER_END, u32::MAX] {
