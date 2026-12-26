@@ -37,3 +37,7 @@ CARGO_BUILD_JOBS=2 cargo test -p opendac-sim --lib nano::emmc
 The MMIO tests cover SD discovery and geometry, single-block I/O, two-, four- and eight-block batches, alignment, capacity and user-area bounds, explicit stop, CMD13, interrupted writes, read timeout and short completion, and controller reset and power-cycle recovery. Three MMC regression tests exercise the original fixture.
 
 Busy is driven by STATUS reads and models command ordering. The fixture provides no timing or throughput estimate. Its faults model controller-visible symptoms and whole-sector persistence. The tests exercise SDMMC1 register traffic. Linked USB File replay, removable-media behavior and hardware qualification are outside this lane.
+
+## Linked File replay
+
+With a freshly built player ELF, run `cargo test --offline --locked --release -p opendac-sim --lib -- --ignored linked_music_usb_file`. The internal SD case checks a 24 MHz report and both USB speeds through the same playback, File, DAC and playback sequence used for the 12 MHz MMC control. Both passed with the eb559f5 player. These are digital simulator checks.
