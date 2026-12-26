@@ -6331,4 +6331,5 @@ OpenDAC modifications
   with caller-owned workspace, cooperative output service callbacks, and a
   block-floating 32-bit polyphase window. The retained source files include
   the original PacketVideo copyright and license headers.
+  OpenDAC also packs selected Huffman code lengths at compile time.
 ~~~
