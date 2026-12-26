@@ -25,3 +25,18 @@ CARGO_BUILD_JOBS=2 cargo test -p opendac-board --lib --features audio-engine-out
 1. Review socket continuity and pin ownership, pulls and voltage for the exact board revision. Establish a way to verify that the card physically resets to one bit independently of controller reset. Keep four-bit probing disabled while either gate is open.
 2. Use a backed-up test card in an isolated read-only probe. Record several known sectors at one bit and 24 MHz. Confirm SCR byte order and card capability, then negotiate in card-before-host order and compare the same sectors at four bits and 24 MHz. Keep writable USB storage out of the probe.
 3. Stop the session on timeout, CRC, media change, data mismatch or any other ambiguous result. Verify retirement and card reset, initialize from scratch with CTYPE=0, then reread the known sectors at 24 MHz. Stop if retirement, reset or comparison fails. Repeat the read checks across cards, resets and removal/reinsertion before considering writes. Measure throughput separately from correctness.
+
+## Stock four-bit path on HW 1.0
+
+I followed the removable SD path beyond identification in the preserved secondary slot. The whole 11 MiB image matched the [stock SHA-256](../recovery.md). Offsets are hexadecimal relative to M0 at file offset 0xf8c, as in the [stock SD trace](../firmware/sd.md#stock-160-evidence).
+
+| M0 offset | Observation |
+| --- | --- |
+| +7324, +7340–7344, +1239e–123e2 | Setup calls +1239e with both arguments zero. Controller 0 gets current width 1 at record byte 8 and maximum width 4 at byte 9. The other setup selects 8. |
+| +12004–12072, +12118–12126 | Controller 0 uses the existing six SD mux fields and starts at one bit. +11a30 changes PWREN and clock gating without measuring the socket supply. |
+| +12c42–12cb8 | The SD path checks card status after CMD55 and ACMD42. A set response bit 25 skips the call to +12cca. |
+| +12cee–12d3c, +12d60–12da0 | CMD55 and an eight-byte ACMD51 (descriptor 0x2373) read the SCR. Stock reverses its bytes and tests bit 2 of byte 6, equivalent to bit 2 of FIFO byte 1. It skips width switching for record word +4 equal to 0x200 or an unsuitable maximum width read through +11a52. |
+| +12dac–12de2, +122bc–122fc | After CMD55, descriptor 0x2146 with argument 2 selects four bits on the card. On success stock calls the width setter with 4, writing 1 to CTYPE at controller offset 0x18. |
+| +12de8–12e62 | Stock reads the SCR again. Success sets a flag in record word +0x2c. One failure path attempts CMD55, ACMD6(0) and a one-bit host setting. |
+
+This is a conditional four-bit transfer path in the exact stock image. Static code cannot show which branches ran on this unit or establish pull resistances and rail timing. For the isolated read experiment keep the same mux, supply settings and clock. Do not drive the extra data pins as GPIO. Compare reads in RAM, explicitly restore one bit after success and verify the same data again. On ambiguous failure retire the controller and physically remove and reinsert the card with the device off before further use. Never rely on controller reset alone to change card width.

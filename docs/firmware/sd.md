@@ -46,6 +46,8 @@ Static Thumb inspection of the local slot matching the [recorded SHA-256](../rec
 | +12300–1238a | CTRL reset mask 7, FIFOTH `0x300f0010` (RX watermark 15), CTYPE 0, TMOUT `0xffffff40`, raw status clear, INTMASK `0x283c`, controller 0 callback +1192c and CTRL interrupt enable. +11fd2 maps controller 0 to vector 0x14, consistent with IRQ 4. |
 | +738c → +120d2 | +11a30 controls PWREN and calls +114c0 for CRU +0x84 bit 8. +122bc(0,1) selects one bit. +11934 takes 400, consistent with the TRM's 400 kHz identification rate. +119ea updates CLKDIV and +11dc0 updates CLKENA using clock-only command `0x80202000`. Actual rail sequencing and clock rates remain unverified. |
 
+The one-bit setting applies during identification. See the [conditional four-bit switch](../development/usb-width.md#stock-four-bit-path-on-hw-10) after selection.
+
 ### Command path
 
 Stock +12152 sends descriptor `0x8100` for CMD0 and +12196 supplies `0x1aa` to CMD8. Stock also probes CMD5. The SD path at +12964 selects `0x41ff8000` or `0x00ff8000`, checks APP_CMD at +129b8, submits ACMD41 at +129ce and caps retries at 0x7f8. The model deliberately clears the voltage-switch request, requires high capacity and uses caller-supplied limits. It skips stock's CMD16 at +12c30 because the supported cards use fixed 512-byte sectors. The explicit CMD13 check is a model choice based on the TRM's data-transfer guidance.
