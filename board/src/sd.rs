@@ -1,10 +1,14 @@
 //! Native SD memory with single- and batched-sector transfers.
 
 mod controller;
+#[cfg(any(feature = "audio-engine-output-irq", test))]
+mod poll_batch;
 #[cfg(test)]
 mod width;
 
 pub use controller::{Controller, NATIVE_LIMITS, Registers};
+#[cfg(any(feature = "audio-engine-output-irq", test))]
+pub use poll_batch::BatchReader;
 
 use crate::fat::BlockDevice;
 use core::{cell::Cell, task::Poll};
@@ -143,6 +147,8 @@ pub enum Error {
     OutOfRange,
     WriteProtected,
     BadLength,
+    /// A cooperative batch owns the controller until completion or cancellation.
+    BatchInProgress,
 }
 
 /// Each method must return promptly. Report controller faults even if completion
@@ -329,6 +335,13 @@ impl<H: Host> OwnedCard<H> {
         Ok(status)
     }
 
+    fn check_transfer_status(status: u32) -> Result<(), Error> {
+        if (status >> 9) & 0xf != 4 || status & (1 << 8) == 0 {
+            return Err(Error::CardStatus(status));
+        }
+        Ok(())
+    }
+
     fn power_up(&mut self, attempts: u16) -> Result<(), Error> {
         for _ in 0..attempts {
             if self.r1(Command::App)? & APP_CMD == 0 {
@@ -445,11 +458,7 @@ impl<H: Host> OwnedCard<H> {
         let result = (|| {
             self.r1(Command::Write(lba))?;
             self.wait(Phase::Data, |host| host.poll_write(data))?;
-            let status = self.r1(Command::Status(self.rca))?;
-            if (status >> 9) & 0xf != 4 || status & (1 << 8) == 0 {
-                return Err(Error::CardStatus(status));
-            }
-            Ok(())
+            Self::check_transfer_status(self.r1(Command::Status(self.rca))?)
         })();
         if result.is_err() {
             self.invalidate();
@@ -570,7 +579,7 @@ impl<R: Registers> OwnedCard<Controller<R>> {
         if self.sectors == 0 {
             return Err(Error::Invalidated);
         }
-        if !(2..=32).contains(&len) {
+        if !(1..=32).contains(&len) {
             return Err(Error::BadLength);
         }
         if lba
@@ -587,11 +596,7 @@ impl<R: Registers> OwnedCard<Controller<R>> {
         let response = self.wait(Phase::Response, Controller::poll_response)?;
         Self::checked_r1(response, Command::StopTransmission)?;
         // CMD13 goes through the normal idle wait, including the R1b DAT0 busy.
-        let status = self.r1(Command::Status(self.rca))?;
-        if (status >> 9) & 0xf != 4 || status & (1 << 8) == 0 {
-            return Err(Error::CardStatus(status));
-        }
-        Ok(())
+        Self::check_transfer_status(self.r1(Command::Status(self.rca))?)
     }
 }
 
