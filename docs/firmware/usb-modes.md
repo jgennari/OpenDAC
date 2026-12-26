@@ -104,3 +104,20 @@ Neither SD direction reached the provisional 1.5 MB/s lower target. Internal wri
 All three File sessions negotiated 480 Mb/s. Automatic mounts took 9.02/27.79 s, 9.03/28.01 s and 8.95/28.80 s (SD/internal) with USB power connected throughout. SD mounted about 12 seconds earlier than the baseline. Internal storage mounted about 9–11 seconds earlier than on the two baseline sessions that needed no retry. Both disks ejected normally each time.
 
 Both SHA-256 values matched on both remounts. The third session repeated the reads in 6.391 s on SD and 9.328 s internally before removing both files. Retain the 24-second delay for cards over 64 GiB. The current setting allowed both volumes to mount reliably here. A shorter delay remains untested, particularly on slower links.
+
+### Eight-sector bench on 2976d76
+
+The full primary readback matched the verified image and the recovery slot matched stock. Control returned with zeroed [storage counters](../development/0513-hs.md#file-storage-timing). The Mac used the same HW 1.0.0 Nano, card and 8 MiB procedure as on 1b078a1. Writes include fsync. Reads use the first remount. Rates are decimal MB/s.
+
+| Volume | Write time | Write MB/s | Read time | Read MB/s |
+| --- | ---: | ---: | ---: | ---: |
+| SD | 6.622 s | 1.267 | 4.243 s | 1.977 |
+| Internal | 19.912 s | 0.421 | 9.375 s | 0.895 |
+
+Compared with 1b078a1, SD reads were 1.50× faster and writes 2.52× faster. Reads reached the 1.5–2.5 MB/s target. Writes remained below it. The internal path still uses one sector per call. Its write timing varied between runs, so the difference cannot be attributed to SD batching.
+
+The first session recorded 19,069 SD sectors written in 2,396 calls (7.96 sectors per call) and 5.766 s inside successful SD writes (1.693 MB/s). Internal writes took 30.636 s for 21,385 sectors in 21,385 calls (0.357 MB/s). These totals include mount, filesystem and eject activity outside the timed copies. They cannot be subtracted from the file times to estimate USB overhead.
+
+On the first remount the controller reported 39,242 SD sectors read in 4,970 calls over 8.262 s (7.90 sectors per call, 2.432 MB/s). Internal reads took 11.082 s for 21,420 single-sector calls (0.990 MB/s). Both directions on SD were close to the eight-sector ceiling for average batch size.
+
+All three sessions negotiated 480 Mb/s. Automatic mounts took 6.73/27.92 s, 6.61/27.69 s and 6.73/28.12 s (SD/internal). The 24-second internal delay was unchanged. Both SHA-256 values matched on both remounts. On the third session reads took 4.249 s and 9.349 s respectively. Both test files were removed. Both disks ejected normally in every session.

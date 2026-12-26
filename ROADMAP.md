@@ -28,7 +28,7 @@
 - [x] [Control and DAC digital checks](docs/firmware/usb-modes.md#first-v0513-candidates) on c2eae53. Measured fixed RX capacity of 147 words and updated the File threshold.
 - [x] [480 Mb/s on HW 1.0.0](docs/firmware/usb-modes.md#high-speed-bench-on-1b078a1) with 1b078a1. SD read/write 1.319/0.504 MB/s, internal 0.900/0.340 MB/s.
 - [x] Verify [eight-sector SD batches](docs/development/0513-sd.md#verification) and [File storage counters](docs/development/0513-hs.md#file-storage-timing) in host tests and linked replay on 2976d76.
-- [ ] Benchmark 2976d76 on hardware against 1b078a1. Compare SD calls, media time, wall time and checksums on both disks.
+- [x] [Eight-sector hardware bench](docs/firmware/usb-modes.md#eight-sector-bench-on-2976d76) on 2976d76. SD read/write 1.977/1.267 MB/s, internal 0.895/0.421 MB/s. SD averaged 7.96 sectors per write.
 - [ ] Confirm 12 Mb/s Full-Speed fallback on hardware with the corrected threshold.
 - [ ] Measure sustained throughput at both USB speeds.
 - [ ] Check CMD18/CMD25 completion, fault recovery, card removal and USB reset on hardware.
