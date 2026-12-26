@@ -24,7 +24,8 @@
 - [x] Implement [File-only High-Speed negotiation](docs/development/0513-hs.md), sector OUT arms, two transfer banks and [two-sector SD commands](docs/development/0513-sd.md). Host tests cover packet sizing, reset, completion, removal and faults.
 - [x] [HW 1.0.0 baseline](docs/firmware/usb-modes.md#v0513-transfer-measurements) over three File sessions. SD read/write 0.442/0.200 MB/s, internal 0.398/0.184 MB/s. Both files matched twice after eject.
 - [ ] Time three cold mounts per candidate configuration and compare against the baseline.
-- [ ] Confirm 480 Mb/s negotiation and 12 Mb/s Full-Speed fallback on hardware. Verify USB Control and DAC still work unchanged.
+- [x] [Control and DAC digital checks](docs/firmware/usb-modes.md#first-v0513-candidates) on c2eae53. Measured fixed RX capacity of 147 words and updated the File threshold.
+- [ ] Confirm 480 Mb/s negotiation and 12 Mb/s Full-Speed fallback on hardware with the corrected threshold.
 - [ ] Measure sustained throughput at both USB speeds.
 - [ ] Check CMD18/CMD25 completion, fault recovery, card removal and USB reset on hardware.
 - [ ] Check whether HW 1.0.0 wires all four SD data lines. If supported, benchmark four-bit mode against the current one-bit path.
