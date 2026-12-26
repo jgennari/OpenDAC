@@ -27,11 +27,15 @@ const CMD_DONE: u32 = 1 << 2;
 const DTO: u32 = 1 << 3;
 const RX_REQUEST: u32 = 1 << 5;
 const RESPONSE_ERROR: u32 = 1 << 1;
+const DATA_CRC: u32 = 1 << 7;
 const RESPONSE_TIMEOUT: u32 = 1 << 8;
 const FIFO_EMPTY: u32 = 1 << 2;
 const DATA_FSM_BUSY: u32 = 1 << 10;
 const RCA: u32 = 0xabcd_0000;
 const READY: u32 = 0x900;
+const APP_CMD: u32 = 1 << 5;
+// SCR structure 0, SD spec 2.0, and both one-bit and four-bit support.
+const SCR: [u8; 8] = [0x02, 0x05, 0, 0, 0, 0, 0, 0];
 
 const SECTOR_SIZE: usize = 512;
 const FAT_START: u32 = 32;
@@ -42,15 +46,25 @@ const MAX_DIR_SLOTS: usize = 65_536;
 const SHORT_INVALID: &[u8] = b"\"*+,./:;<=>?[\\]|";
 type Sector = [u8; SECTOR_SIZE];
 
-struct ReadData {
-    sectors: Vec<Sector>,
-    words: usize,
+enum ReadData {
+    Sectors(Vec<Sector>),
+    Scr,
 }
 
 impl ReadData {
+    fn words(&self) -> usize {
+        match self {
+            Self::Sectors(sectors) => sectors.len() * SECTOR_SIZE / 4,
+            Self::Scr => SCR.len() / 4,
+        }
+    }
+
     fn word(&self, index: usize) -> u32 {
-        let offset = index * 4;
-        let bytes = &self.sectors.as_flattened()[offset..][..4];
+        let bytes = match self {
+            Self::Sectors(sectors) => sectors.as_flattened(),
+            Self::Scr => &SCR,
+        };
+        let bytes = &bytes[index * 4..][..4];
         u32::from_le_bytes(bytes.try_into().unwrap())
     }
 }
@@ -60,6 +74,7 @@ struct Paced {
     fetched: usize,
     read: usize,
     word_at: u64,
+    word_ticks: u64,
 }
 
 /// A virtual card slot. A default slot has no media.
@@ -75,6 +90,7 @@ pub struct Sd {
     paced: Option<Paced>,
     app_command: bool,
     selected: bool,
+    four_bit: bool,
 }
 
 impl Sd {
@@ -107,12 +123,21 @@ impl Sd {
         !self.stop_pending && !self.read_active() && self.raw == 0
     }
 
+    pub(super) fn card_width(&self) -> u8 {
+        if self.four_bit { 4 } else { 1 }
+    }
+
+    fn width_matches(&self) -> bool {
+        // CTYPE uses bit 0 for four-bit and bit 16 for eight-bit slot 0.
+        self.regs[reg_index(CTYPE)] & 0x0001_0001 == u32::from(self.four_bit)
+    }
+
     fn read_active(&self) -> bool {
         self.fifo.is_some()
             || self
                 .paced
                 .as_ref()
-                .is_some_and(|transfer| transfer.read < transfer.data.words)
+                .is_some_and(|transfer| transfer.read < transfer.data.words())
     }
 
     pub fn present(&self) -> bool {
@@ -143,7 +168,7 @@ impl Sd {
                     }
                 } else {
                     self.fifo.as_ref().map_or(FIFO_EMPTY, |(data, read)| {
-                        ((data.words - read).min(SECTOR_SIZE / 4) as u32) << 17
+                        ((data.words() - read).min(SECTOR_SIZE / 4) as u32) << 17
                     })
                 };
                 fifo | if self.stop_pending { DATA_FSM_BUSY } else { 0 }
@@ -206,19 +231,19 @@ impl Sd {
         if let Some(paced) = &mut self.paced {
             loop {
                 let occupancy = paced.fetched - paced.read;
-                if paced.fetched < paced.data.words && occupancy < 32 && now >= paced.word_at {
+                if paced.fetched < paced.data.words() && occupancy < 32 && now >= paced.word_at {
                     paced.fetched += 1;
-                    paced.word_at += 64;
+                    paced.word_at += paced.word_ticks;
                 } else {
                     break;
                 }
             }
             let occupancy = paced.fetched - paced.read;
-            if paced.fetched < paced.data.words && occupancy >= 32 {
-                paced.word_at = paced.word_at.max(now + 64);
+            if paced.fetched < paced.data.words() && occupancy >= 32 {
+                paced.word_at = paced.word_at.max(now + paced.word_ticks);
             }
             fifo_nonempty = occupancy != 0;
-            done = paced.fetched == paced.data.words && paced.word_at != 0;
+            done = paced.fetched == paced.data.words() && paced.word_at != 0;
             if done {
                 paced.word_at = 0;
             }
@@ -249,17 +274,44 @@ impl Sd {
         }
 
         match (word, arg) {
-            (0xa000_8100, 0) => self.selected = false,        // CMD0
-            (0xa000_2148, 0x1aa) => self.response[0] = 0x1aa, // CMD8
-            (0xa000_2177, 0) => {
-                // CMD55
-                self.app_command = true;
-                self.response[0] = 1 << 5;
+            (0xa000_8100, 0) => {
+                // CMD0 resets the card independently of CTYPE.
+                self.selected = false;
+                self.four_bit = false;
             }
-            (0xa000_2069, 0x40ff_8000) if was_app => self.response[0] = 0xc0ff_8000, // ACMD41
-            (0xa000_21c2, 0) => self.response = [1, 2, 3, 4],                        // CMD2
-            (0xa000_2143, 0) => self.response[0] = RCA,                              // CMD3
-            (0xa000_21c9, RCA) => self.response = volume.csd(),                      // CMD9
+            (0xa000_2148, 0x1aa) => self.response[0] = 0x1aa, // CMD8
+            (0xa000_2177, 0) if !self.selected => {
+                self.app_command = true;
+                self.response[0] = APP_CMD;
+            }
+            (0xa000_2177, RCA) if self.selected => {
+                self.app_command = true;
+                self.response[0] = READY | APP_CMD;
+            }
+            (0xa000_2069, 0x40ff_8000) if was_app && !self.selected => {
+                self.response[0] = 0xc0ff_8000;
+            }
+            (0xa000_2146, width @ (0 | 2)) if was_app && self.selected => {
+                self.four_bit = width == 2;
+                self.response[0] = READY;
+            }
+            (0xa000_2373, 0) if was_app && self.selected => {
+                let size = SCR.len() as u32;
+                if self.regs[reg_index(BLKSIZ)] != size || self.regs[reg_index(BYTCNT)] != size {
+                    self.raw |= RESPONSE_ERROR;
+                    return;
+                }
+                if !self.width_matches() {
+                    self.response[0] = READY;
+                    self.raw |= CMD_DONE | DATA_CRC;
+                    return;
+                }
+                self.response[0] = READY;
+                self.start_read(ReadData::Scr, now);
+            }
+            (0xa000_21c2, 0) => self.response = [1, 2, 3, 4], // CMD2
+            (0xa000_2143, 0) => self.response[0] = RCA,       // CMD3
+            (0xa000_21c9, RCA) => self.response = volume.csd(), // CMD9
             (0xa000_2147, RCA) => {
                 // CMD7
                 self.selected = true;
@@ -288,10 +340,12 @@ impl Sd {
                     self.raw |= RESPONSE_ERROR;
                     return;
                 }
-                let mut data = ReadData {
-                    sectors: Vec::with_capacity(blocks),
-                    words: blocks * SECTOR_SIZE / 4,
-                };
+                if !self.width_matches() {
+                    self.response[0] = READY;
+                    self.raw |= CMD_DONE | DATA_CRC;
+                    return;
+                }
+                let mut sectors = Vec::with_capacity(blocks);
                 for index in 0..blocks {
                     let Some(sector) = lba
                         .checked_add(index as u32)
@@ -300,25 +354,12 @@ impl Sd {
                         self.raw |= RESPONSE_ERROR;
                         return;
                     };
-                    data.sectors.push(sector);
+                    sectors.push(sector);
                     self.sector_reads += 1;
                 }
                 self.response[0] = READY;
                 self.stop_pending = word == 0xa000_2352;
-                if self.paced_enabled() {
-                    self.raw &= !(DTO | RX_REQUEST);
-                    self.paced = Some(Paced {
-                        data,
-                        fetched: 0,
-                        read: 0,
-                        // One-bit SDMMC data at 24 MHz, 64 card clocks for
-                        // response/start, then one FIFO word per 64 ticks.
-                        word_at: now.wrapping_add(128 + 64),
-                    });
-                } else {
-                    self.fifo = Some((data, 0));
-                    self.raw |= DTO | RX_REQUEST;
-                }
+                self.start_read(ReadData::Sectors(sectors), now);
             }
             _ => {
                 self.raw |= RESPONSE_ERROR;
@@ -326,6 +367,25 @@ impl Sd {
             }
         }
         self.raw |= CMD_DONE;
+    }
+
+    fn start_read(&mut self, data: ReadData, now: u64) {
+        if self.paced_enabled() {
+            self.raw &= !(DTO | RX_REQUEST);
+            let word_ticks = 64 / u64::from(self.card_width());
+            self.paced = Some(Paced {
+                data,
+                fetched: 0,
+                read: 0,
+                // Keep the 64 card clocks of response/start latency at 24 MHz.
+                word_at: now.wrapping_add(128 + word_ticks),
+                word_ticks,
+            });
+        } else {
+            self.paced = None;
+            self.fifo = Some((data, 0));
+            self.raw |= DTO | RX_REQUEST;
+        }
     }
 
     fn read_fifo(&mut self) -> u32 {
@@ -342,7 +402,7 @@ impl Sd {
         };
         let word = data.word(*read);
         *read += 1;
-        if *read == data.words {
+        if *read == data.words() {
             self.fifo = None;
         }
         word
@@ -750,6 +810,159 @@ mod tests {
         let word =
             |offset: usize| u32::from(u16::from_le_bytes(slot[offset..][..2].try_into().unwrap()));
         (word(20) << 16) | word(26)
+    }
+
+    fn selected_card() -> Sd {
+        let mut sd = Sd::default();
+        sd.mount(vec![("CARD.WAV".into(), vec![0x42])]).unwrap();
+        init(&mut sd);
+        sd
+    }
+
+    fn app_cmd(sd: &mut Sd) {
+        issue(sd, 0xa000_2177, RCA);
+        assert_eq!(sd.read(RAW), CMD_DONE);
+        assert_eq!(sd.read(RESP0), READY | APP_CMD);
+    }
+
+    fn set_card_width(sd: &mut Sd, arg: u32) {
+        app_cmd(sd);
+        issue(sd, 0xa000_2146, arg);
+        assert_eq!(sd.read(RAW), CMD_DONE);
+        assert_eq!(sd.read(RESP0), READY);
+    }
+
+    #[test]
+    fn reads_scr_and_round_trips_between_one_bit_and_four_bits() {
+        let mut sd = selected_card();
+        let one_bit = read_sector(&mut sd, 0);
+
+        sd.write(BLKSIZ, 8);
+        sd.write(BYTCNT, 8);
+        app_cmd(&mut sd);
+        issue(&mut sd, 0xa000_2373, 0);
+        assert_eq!(sd.read(RAW), CMD_DONE | DTO | RX_REQUEST);
+        assert_eq!(sd.read(RESP0), READY);
+        assert_eq!(sd.read(STATUS), 2 << 17);
+        assert_eq!(sd.read(FIFO), 0x0000_0502);
+        assert_eq!(sd.read(STATUS), 1 << 17);
+        assert_eq!(sd.read(FIFO), 0);
+        assert_eq!(sd.read(STATUS), FIFO_EMPTY);
+        assert_eq!(sd.sector_reads, 1);
+
+        sd.write(BLKSIZ, 512);
+        sd.write(BYTCNT, 512);
+        set_card_width(&mut sd, 2);
+        assert_eq!(sd.card_width(), 4);
+        assert_eq!(sd.read(CTYPE), 0);
+        sd.write(CTYPE, 1);
+        assert_eq!(read_sector(&mut sd, 0), one_bit);
+
+        set_card_width(&mut sd, 0);
+        assert_eq!(sd.card_width(), 1);
+        assert_eq!(sd.read(CTYPE), 1);
+        sd.write(CTYPE, 0);
+        assert_eq!(read_sector(&mut sd, 0), one_bit);
+    }
+
+    #[test]
+    fn paces_scr_at_native_clock_in_both_widths() {
+        let mut sd = selected_card();
+        sd.write(CLKDIV, 0);
+        sd.write(BLKSIZ, 8);
+        sd.write(BYTCNT, 8);
+        for (arg, host, word_ticks, start) in [(0, 0, 64, 1_000), (2, 1, 16, 2_000)] {
+            set_card_width(&mut sd, arg);
+            sd.write(CTYPE, host);
+            app_cmd(&mut sd);
+            sd.write_at(RAW, u32::MAX, start);
+            sd.write_at(CMDARG, 0, start);
+            sd.write_at(CMD, 0xa000_2373, start);
+            assert_eq!(sd.read_at(RAW, start), CMD_DONE);
+            let first = start + 128 + word_ticks;
+            assert_eq!(sd.read_at(STATUS, first - 1), FIFO_EMPTY);
+            assert_eq!(sd.read_at(STATUS, first), 1 << 17);
+            assert_eq!(sd.read_at(FIFO, first), 0x0000_0502);
+            let last = first + word_ticks;
+            assert_eq!(sd.read_at(RAW, last - 1) & DTO, 0);
+            assert_eq!(sd.read_at(STATUS, last), 1 << 17);
+            assert_eq!(sd.read_at(FIFO, last), 0);
+            assert_eq!(sd.read_at(RAW, last), CMD_DONE | DTO | RX_REQUEST);
+            assert_eq!(sd.read_at(STATUS, last), FIFO_EMPTY);
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_application_commands_and_consumes_the_prefix() {
+        let mut sd = selected_card();
+        sd.write(BLKSIZ, 8);
+        sd.write(BYTCNT, 8);
+        for arg in [0, RCA >> 1] {
+            issue(&mut sd, 0xa000_2177, arg);
+            assert_eq!(sd.read(RAW), RESPONSE_ERROR);
+            issue(&mut sd, 0xa000_2373, 0);
+            assert_eq!(sd.read(RAW), RESPONSE_ERROR);
+        }
+        issue(&mut sd, 0xa000_2146, 2);
+        assert_eq!(sd.read(RAW), RESPONSE_ERROR);
+        app_cmd(&mut sd);
+        issue(&mut sd, 0xa000_2146, 1);
+        assert_eq!(sd.read(RAW), RESPONSE_ERROR);
+        issue(&mut sd, 0xa000_2146, 2);
+        assert_eq!(sd.read(RAW), RESPONSE_ERROR);
+
+        for (block_size, byte_count, arg) in [(8, 8, 1), (512, 8, 0), (8, 512, 0)] {
+            sd.write(BLKSIZ, block_size);
+            sd.write(BYTCNT, byte_count);
+            app_cmd(&mut sd);
+            issue(&mut sd, 0xa000_2373, arg);
+            assert_eq!(sd.read(RAW), RESPONSE_ERROR);
+            assert_eq!(sd.read(STATUS), FIFO_EMPTY);
+        }
+        assert_eq!(sd.card_width(), 1);
+        issue(&mut sd, 0xa000_8100, 0);
+        issue(&mut sd, 0xa000_2177, RCA);
+        assert_eq!(sd.read(RAW), RESPONSE_ERROR);
+        issue(&mut sd, 0xa000_2177, 0);
+        assert_eq!(sd.read(RESP0), APP_CMD);
+        issue(&mut sd, 0xa000_2146, 2);
+        assert_eq!(sd.read(RAW), RESPONSE_ERROR);
+    }
+
+    #[test]
+    fn mismatched_width_rejects_data_and_cmd0_resets_only_the_card_width() {
+        let mut sd = selected_card();
+        for (host, card_arg) in [(1, 0), (0, 2), (1 << 16, 2)] {
+            sd.write(CTYPE, host);
+            set_card_width(&mut sd, card_arg);
+            for (word, byte_count) in [(0xa000_2351, 512), (0xa000_2352, 1024)] {
+                sd.write(BYTCNT, byte_count);
+                issue(&mut sd, word, 0);
+                assert_eq!(sd.read(RAW), CMD_DONE | DATA_CRC);
+                assert_eq!(sd.read(STATUS), FIFO_EMPTY);
+            }
+            sd.write(BLKSIZ, 8);
+            sd.write(BYTCNT, 8);
+            app_cmd(&mut sd);
+            issue(&mut sd, 0xa000_2373, 0);
+            assert_eq!(sd.read(RAW), CMD_DONE | DATA_CRC);
+            assert_eq!(sd.read(STATUS), FIFO_EMPTY);
+            sd.write(BLKSIZ, 512);
+        }
+        assert_eq!(sd.sector_reads, 0);
+        sd.reset_controller();
+        assert_eq!(sd.card_width(), 4);
+        assert_eq!(sd.read(CTYPE), 0);
+        sd.write(CTYPE, 1);
+        sd.write(PWREN, 1);
+        sd.write(CLKENA, 1);
+        issue(&mut sd, 0xa000_8100, 0);
+        assert_eq!(sd.read(RAW), CMD_DONE);
+        assert_eq!(sd.card_width(), 1);
+        assert_eq!(sd.read(CTYPE), 1);
+        sd.write(CTYPE, 0);
+        init(&mut sd);
+        assert_eq!(&read_sector(&mut sd, 0)[510..], &[0x55, 0xaa]);
     }
 
     #[test]
