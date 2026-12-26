@@ -68,6 +68,10 @@ impl<'a> File<'a> {
         }
     }
 
+    pub fn internal_mhz(&mut self) -> u8 {
+        self.storage.internal_mhz()
+    }
+
     // Two concurrent FAT scans can exhaust the host activation timeout.
     // Leave the removable LUN visible and report an empty reader until
     // the large card has had one activation window on the wire.
@@ -239,13 +243,8 @@ impl<'a> File<'a> {
     }
 
     fn batch(&self) -> usize {
-        if self.lun == 0 {
-            (self.remaining as usize)
-                .div_ceil(512)
-                .min(FILE_BANK_SECTORS)
-        } else {
-            1
-        }
+        let limit = if self.lun == 0 { FILE_BANK_SECTORS } else { 8 };
+        (self.remaining as usize).div_ceil(512).min(limit)
     }
 
     fn write_step(&mut self, usb: &mut Usb, sector: usize) {

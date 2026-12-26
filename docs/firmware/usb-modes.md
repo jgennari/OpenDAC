@@ -39,7 +39,7 @@ The original build enumerated on macOS as Nano SD Reader with a 127.9 GB FAT32 c
 
 File selects the native 24 MHz SD clock after initialization and attempts [High-Speed negotiation](../development/0513-hs.md). Each 512-byte OUT transfer accepts eight Full-Speed packets or one High-Speed packet. Two 4 KiB banks share the idle codec arena. The next OUT sector can enter the RX FIFO while storage programs the previous bank. IN transfers copy up to one sector into the TX FIFO before fetching the next bank. Fixed layouts and small TX FIFOs retain single-packet IN submissions at Full-Speed.
 
-[SD batches](../development/0513-sd.md) use up to eight sectors, with CMD17 or CMD24 for a single remaining sector. Internal storage keeps single-sector transactions. The host receives success only after media completion. Reset discards incomplete banks. A synchronous media transaction already started can finish before reset is serviced. A failed batch counts as unconfirmed in the residue and retires the disk. A partial write may have reached media.
+[SD batches](../development/0513-sd.md) use up to eight sectors, with CMD17 or CMD24 for a single remaining sector. The [internal File path](../development/internal-storage.md#file-transfers) batches up to eight sectors. The host receives success only after media completion. Reset discards incomplete banks. A synchronous media transaction already started can finish before reset is serviced. A failed batch counts as unconfirmed in the residue and retires the disk. A partial write may have reached media.
 
 For hardware qualification, time three cold mounts of the same card, check the mount point with `diskutil info`, and compare a large file checksum against an external reader. Record elapsed time and throughput, then eject before leaving File. The host packet-count tests do not measure physical throughput.
 
@@ -114,7 +114,7 @@ The full primary readback matched the verified image and the recovery slot match
 | SD | 6.622 s | 1.267 | 4.243 s | 1.977 |
 | Internal | 19.912 s | 0.421 | 9.375 s | 0.895 |
 
-Compared with 1b078a1, SD reads were 1.50× faster and writes 2.52× faster. Reads reached the 1.5–2.5 MB/s target. Writes remained below it. The internal path still uses one sector per call. Its write timing varied between runs, so the difference cannot be attributed to SD batching.
+Compared with 1b078a1, SD reads were 1.50× faster and writes 2.52× faster. Reads reached the 1.5–2.5 MB/s target. Writes remained below it. That build used one sector per internal call. Its write timing varied between runs, so the difference cannot be attributed to SD batching.
 
 The first session recorded 19,069 SD sectors written in 2,396 calls (7.96 sectors per call) and 5.766 s inside successful SD writes (1.693 MB/s). Internal writes took 30.636 s for 21,385 sectors in 21,385 calls (0.357 MB/s). These totals include mount, filesystem and eject activity outside the timed copies. They cannot be subtracted from the file times to estimate USB overhead.
 

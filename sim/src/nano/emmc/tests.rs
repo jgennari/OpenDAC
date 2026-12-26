@@ -167,3 +167,30 @@ fn complete_fifo_write_survives_a_fresh_nano() {
     assert_eq!(receive(&mut second.board, 17, LBA - 1), [0; 512]);
     assert_eq!(second.take_emmc().unwrap().sectors.len(), 8);
 }
+
+#[test]
+fn multi_block_requires_a_bounded_range_and_stop() {
+    let mut nano = nano();
+    nano.attach_emmc(EmmcImage::formatted());
+    let b = &mut nano.board;
+    identify(b);
+    write(b, BYTCNT, 4096);
+    for start in [USER_START - 1, SECTORS - 7, u32::MAX] {
+        command(b, 25, start, DATA | WRITE, DATA_ERROR);
+    }
+    command(b, 25, SECTORS - 8, DATA | WRITE, DONE);
+    for i in 0..1024 {
+        write(b, FIFO, i);
+    }
+    assert_eq!(read(b, RINTSTS), TRANSFER);
+    command(b, 13, RCA, 0, DATA_ERROR);
+    command(b, 12, 0, 1 << 13, DATA_ERROR);
+    command(b, 12, 0, 1 << 14, DONE);
+    command(b, 18, SECTORS - 8, DATA, DONE);
+    for i in 0..1024 {
+        assert_eq!(read(b, FIFO), i);
+    }
+    assert_eq!(read(b, RINTSTS), TRANSFER);
+    command(b, 12, 0, 1 << 14, DONE);
+    assert_eq!(command(b, 13, RCA, 0, DONE), READY_TRAN);
+}

@@ -320,6 +320,7 @@ impl DeviceMenu {
             &mut *sector
         };
         let mut file = usb::File::new(sector);
+        self.file_internal_mhz = file.internal_mhz();
         file.begin_mount();
         self.menu.advance_clock();
         let started = self.menu.now_us;

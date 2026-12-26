@@ -40,3 +40,11 @@ The SDMMC1 read path drains up to 32 occupied FIFO words per status sample. It c
 An internal-only run on f1486b5 read 2,066,432 bytes and completed five host writes totaling 66,048 bytes before USB re-enumeration. The card reader transferred zero bytes. This reproduces the stall independently of simultaneous card traffic. No test file was created.
 
 The revised controller allows up to 500 ms for programming after the last word, retaining the 100 ms FIFO feed limit. It polls CMD13 through programming or transfer without ready, fails closed on other states and errors, and never retries CMD24. The host register test simulates busy, ready, error and timeout responses. The cause of the physical stall remains unconfirmed.
+
+## File transfers
+
+The File session validates the original partition at 12 MHz. Only an SD device reporting a 25 MHz transfer speed (CSD TRAN_SPEED 0x32) and the expected divider can switch to the 24 MHz crystal. The driver reads back the new divider and validates the boot sector again before exposing that volume. MMC and local playback retain 12 MHz. The [Control counters](0513-hs.md#file-storage-timing) report the nominal internal rate after leaving File.
+
+The partition adapter checks the full logical range. The controller checks both physical endpoints and limits each transfer to eight sectors. One sector uses CMD17 or CMD24. Larger requests use CMD18 or CMD25 and an explicit CMD12 before checking readiness with CMD13. A failed batch retires the volume. Neither retries nor partial success are reported. The host must treat a failed batch as potentially modified.
+
+Run `cargo test -p opendac-board --lib emmc` and `cargo test -p opendac-sim --lib nano::emmc`. The [linked replay](../verification/session.md) uses sector-addressed MMC. It does not qualify the faster clock or byte-addressed internal SD on hardware.

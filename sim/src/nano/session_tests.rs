@@ -202,7 +202,8 @@ fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano) {
         })
         .collect();
     // Two 8+1 reads and the first bank of the interrupted read.
-    assert_eq!(counts, [(5, 26), (0, 0), (4, 4), (4, 4)]);
+    assert_eq!(counts, [(5, 26), (0, 0), (4, 18), (4, 18)]);
+    assert_eq!(reply[56], 12);
     nano.take_emmc().unwrap();
 
     for event in [Event::Rotate(-1), Event::Select] {

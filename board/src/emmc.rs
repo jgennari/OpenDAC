@@ -89,7 +89,15 @@ impl<R: Registers> Emmc<R> {
 
     /// Diagnostic fields are stage, capacity, controller interrupts and
     /// status. No user bytes, CID or raw addresses are exported.
-    pub fn probe(mut regs: R, metrics: &mut [u32; 4]) -> Option<Self> {
+    pub fn probe(regs: R, metrics: &mut [u32; 4]) -> Option<Self> {
+        Self::open_mode(regs, metrics, false)
+    }
+
+    pub fn open_file(regs: R) -> Option<Self> {
+        Self::open_mode(regs, &mut [0; 4], true)
+    }
+
+    fn open_mode(mut regs: R, metrics: &mut [u32; 4], file: bool) -> Option<Self> {
         *metrics = [0x100, 0, 0, 0];
         regs.write32(CRU + 0xc4, 0x0002_0000);
         if !Self::present(&mut regs) {
@@ -111,7 +119,7 @@ impl<R: Registers> Emmc<R> {
             partition: USER_START,
             active: false,
         };
-        if this.identify(metrics).is_none() {
+        if this.identify(metrics, file).is_none() {
             metrics[2] = this.regs.read32(RINTSTS);
             metrics[3] = this.regs.read32(STATUS);
             this.regs.write32(BASE + 0x24, 0);
@@ -123,7 +131,7 @@ impl<R: Registers> Emmc<R> {
         Some(this)
     }
 
-    fn identify(&mut self, metrics: &mut [u32; 4]) -> Option<()> {
+    fn identify(&mut self, metrics: &mut [u32; 4], file: bool) -> Option<()> {
         metrics[0] = 0x101;
         self.regs.write32(BASE + 0x24, 0);
         self.regs.write32(CTRL, 7);
@@ -206,7 +214,9 @@ impl<R: Registers> Emmc<R> {
             self.regs.read32(RESP0 + 4),
             self.regs.read32(RESP0 + 8),
         ];
-        let structure = self.regs.read32(RESP0 + 12) >> 30;
+        let high = self.regs.read32(RESP0 + 12);
+        let structure = high >> 30;
+        let speed = high as u8;
         if csd[0] & 0x3000 != 0 {
             return None;
         }
@@ -273,6 +283,18 @@ impl<R: Registers> Emmc<R> {
         }
         metrics[0] = 0x110;
         self.partition = selected?;
+        // SD CSD TRAN_SPEED 0x32 indicates 25 MHz. Keep other devices at 12 MHz.
+        if file && sd && self.regs.read32(BASE + 8) == 1 && speed == 0x32 {
+            self.wait_idle().ok()?;
+            self.clock(0)?;
+            if self.clock_mhz() != 24 {
+                return None;
+            }
+            self.fetch(self.partition, &mut buf).ok()?;
+            if !valid_boot(&buf) {
+                return None;
+            }
+        }
         self.active = true;
         Some(())
     }
@@ -288,6 +310,15 @@ impl<R: Registers> Emmc<R> {
     fn fetch(&mut self, sector: u32, out: &mut [u8; 512]) -> Result<(), ()> {
         self.command(17, self.address(sector), true, false)?;
         self.read_data(out)
+    }
+
+    /// Nominal transfer clock from the active controller divider.
+    pub fn clock_mhz(&mut self) -> u8 {
+        match self.regs.read32(BASE + 8) {
+            0 => 24,
+            1 => 12,
+            _ => 0,
+        }
     }
 
     pub fn start(&self) -> u32 {
@@ -310,6 +341,44 @@ impl<R: Registers> Emmc<R> {
         self.command(24, self.address(physical), true, true).is_ok()
             && self.write_data(data).is_ok()
             && self.program_complete()
+    }
+
+    fn allowed_batch(&self, start: u32, count: usize) -> bool {
+        (1..=8).contains(&count)
+            && self.allowed(start)
+            && start
+                .checked_add(count as u32 - 1)
+                .is_some_and(|last| self.allowed(last))
+    }
+
+    /// The caller must discard all output on failure and retire the session.
+    pub fn read_batch(&mut self, start: u32, out: &mut [[u8; 512]]) -> bool {
+        if let [sector] = out {
+            return self.read(start, sector);
+        }
+        self.allowed_batch(start, out.len())
+            && self
+                .issue(18, self.address(start), out.len() as u32, false)
+                .is_ok()
+            && self.read_data(out.as_flattened_mut()).is_ok()
+            && self.stop_batch()
+    }
+
+    /// A failed write may have programmed a prefix. Never retry it here.
+    pub fn write_batch(&mut self, start: u32, data: &[[u8; 512]]) -> bool {
+        if let [sector] = data {
+            return self.write(start, sector);
+        }
+        self.allowed_batch(start, data.len())
+            && self
+                .issue(25, self.address(start), data.len() as u32, true)
+                .is_ok()
+            && self.write_data(data.as_flattened()).is_ok()
+            && self.stop_batch()
+    }
+
+    fn stop_batch(&mut self) -> bool {
+        self.command(12, 0, false, false).is_ok() && self.program_complete()
     }
 
     fn program_complete(&mut self) -> bool {
@@ -367,17 +436,30 @@ impl<R: Registers> Emmc<R> {
     }
 
     fn command(&mut self, index: u32, arg: u32, data: bool, write: bool) -> Result<u32, ()> {
-        self.wait_idle()?;
+        self.issue(index, arg, u32::from(data), write)
+    }
+    fn issue(&mut self, index: u32, arg: u32, blocks: u32, write: bool) -> Result<u32, ()> {
+        let data = blocks != 0;
+        if index == 12 {
+            // STOP_ABORT_CMD must reach a card still in the data state.
+            self.clear(CMD, START).ok_or(())?;
+        } else {
+            self.wait_idle_for(if index == 13 { PROGRAM_US } else { DATA_US })?;
+        }
         if self.regs.read32(RINTSTS) & FAULTS != 0 {
             return Err(());
         }
         self.regs.write32(RINTSTS, 0xffff);
         if data {
             self.regs.write32(BLKSIZ, 512);
-            self.regs.write32(BYTCNT, 512);
+            self.regs.write32(BYTCNT, blocks * 512);
         }
         self.regs.write32(CMDARG, arg);
-        let response = if index == 0 { 0 } else { 1 << 6 | 1 << 13 };
+        let response = match index {
+            0 => 0,
+            12 => 1 << 6 | 1 << 14,
+            _ => 1 << 6 | 1 << 13,
+        };
         let crc = if matches!(index, 0 | 1 | 41) {
             0
         } else {
@@ -418,19 +500,22 @@ impl<R: Registers> Emmc<R> {
     }
 
     fn wait_idle(&mut self) -> Result<(), ()> {
+        self.wait_idle_for(DATA_US)
+    }
+    fn wait_idle_for(&mut self, limit: u32) -> Result<(), ()> {
         let start = self.regs.now_us();
         for _ in 0..POLLS {
             if self.regs.read32(CMD) & START == 0 && self.regs.read32(STATUS) & BUSY == 0 {
                 return Ok(());
             }
-            if self.regs.now_us().wrapping_sub(start) >= DATA_US {
+            if self.regs.now_us().wrapping_sub(start) >= limit {
                 break;
             }
         }
         Err(())
     }
 
-    fn read_data(&mut self, out: &mut [u8; 512]) -> Result<(), ()> {
+    fn read_data(&mut self, out: &mut [u8]) -> Result<(), ()> {
         let start = self.regs.now_us();
         let mut words = 0;
         for _ in 0..POLLS {
@@ -443,15 +528,15 @@ impl<R: Registers> Emmc<R> {
                 // As on SDMMC0, STATUS[29:17] counts occupied FIFO words.
                 // A nonempty sample is sufficient for at least one word.
                 let count = ((status >> 17) & 0x1fff).clamp(1, 32) as usize;
-                if count > 128 - words {
+                if count > out.len() / 4 - words {
                     return Err(());
                 }
                 for dst in out[words * 4..(words + count) * 4].chunks_exact_mut(4) {
                     dst.copy_from_slice(&self.regs.read32(FIFO).to_le_bytes());
                 }
                 words += count;
-            } else if raw & TRANSFER != 0 && status & BUSY == 0 {
-                if words != 128 || self.regs.read32(RINTSTS) & FAULTS != 0 {
+            } else if raw & TRANSFER != 0 && (out.len() > 512 || status & BUSY == 0) {
+                if words != out.len() / 4 || self.regs.read32(RINTSTS) & FAULTS != 0 {
                     return Err(());
                 }
                 self.regs.write32(RINTSTS, TRANSFER);
@@ -464,7 +549,7 @@ impl<R: Registers> Emmc<R> {
         Err(())
     }
 
-    fn write_data(&mut self, data: &[u8; 512]) -> Result<(), ()> {
+    fn write_data(&mut self, data: &[u8]) -> Result<(), ()> {
         let start = self.regs.now_us();
         let mut words = 0;
         for _ in 0..POLLS {
@@ -473,11 +558,14 @@ impl<R: Registers> Emmc<R> {
                 return Err(());
             }
             let status = self.regs.read32(STATUS);
-            if words < 128 {
+            if words < data.len() / 4 {
                 if raw & TRANSFER != 0 {
                     return Err(());
                 }
-                if status & FULL == 0 {
+                for _ in 0..16 {
+                    if words == data.len() / 4 || self.regs.read32(STATUS) & FULL != 0 {
+                        break;
+                    }
                     self.regs.write32(
                         FIFO,
                         u32::from_le_bytes(
@@ -486,11 +574,18 @@ impl<R: Registers> Emmc<R> {
                     );
                     words += 1;
                 }
-            } else if raw & TRANSFER != 0 && status & BUSY == 0 {
+            } else if raw & TRANSFER != 0 && (data.len() > 512 || status & BUSY == 0) {
+                if self.regs.read32(RINTSTS) & FAULTS != 0 {
+                    return Err(());
+                }
                 self.regs.write32(RINTSTS, TRANSFER);
                 return Ok(());
             }
-            let limit = if words == 128 { PROGRAM_US } else { DATA_US };
+            let limit = if words == data.len() / 4 {
+                PROGRAM_US
+            } else {
+                DATA_US
+            };
             if self.regs.now_us().wrapping_sub(start) >= limit {
                 break;
             }
@@ -788,6 +883,18 @@ mod tests {
             assert!(!dev.write(sector, &out));
         }
         assert_eq!(dev.regs.writes, 0);
+        let mut bank = [[0; 512]; 9];
+        for (start, len) in [
+            (USER_START - 1, 2),
+            (USER_END - 7, 8),
+            (USER_START, 9),
+            (USER_START, 0),
+            (u32::MAX, 8),
+        ] {
+            assert!(!dev.read_batch(start, &mut bank[..len]));
+            assert!(!dev.write_batch(start, &bank[..len]));
+        }
+        assert!(dev.allowed_batch(USER_END - 8, 8));
         assert!(dev.allowed(USER_START));
         assert!(dev.allowed(USER_END - 1));
         dev.partition = USER_START - LOADER_OFFSET;

@@ -85,6 +85,7 @@ impl DeviceMenu {
                 let mut reply = *request;
                 reply[1] |= 0x80;
                 reply[4..8].copy_from_slice(b"IO01");
+                reply[56] = self.file_internal_mhz;
                 for (word, value) in reply[8..]
                     .chunks_exact_mut(4)
                     .zip(self.file_profile.as_flattened())

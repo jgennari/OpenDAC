@@ -838,7 +838,7 @@ impl super::Nano {
         if op == 0x1b {
             cmd[19] = 2;
         } else {
-            let blocks = if lun == 0 { 9u8 } else { 2 };
+            let blocks = 9u8;
             cmd[8..12].copy_from_slice(&(u32::from(blocks) * 512).to_le_bytes());
             if op == 0x28 {
                 cmd[12] = 128;
@@ -897,10 +897,9 @@ impl super::Nano {
             }
             reference = Some(data);
             self.file_cbw(mps, 1, 0x2a);
-            let sectors = [
-                core::array::from_fn(|i| (i as u8) ^ (mps / 8) as u8),
-                [0x65; 512],
-            ];
+            let sectors: [[u8; 512]; 9] = core::array::from_fn(|n| {
+                core::array::from_fn(|i| (i as u8) ^ (mps / 8) as u8 ^ n as u8)
+            });
             for data in &sectors {
                 self.usb_wait(|b| b.usb().reg(FILE_OUT) & EPENA != 0, "File WRITE")
                     .unwrap();
@@ -914,7 +913,7 @@ impl super::Nano {
             }
             assert_eq!(self.file_in(mps, 13), b"USBStest\0\0\0\0\0");
             self.file_cbw(mps, 1, 0x28);
-            assert_eq!(self.file_sectors(mps, 2), sectors.concat());
+            assert_eq!(self.file_sectors(mps, 9), sectors.concat());
             assert_eq!(self.file_in(mps, 13), b"USBStest\0\0\0\0\0");
             if mps == 512 {
                 self.file_cbw(mps, 0, 0x28);

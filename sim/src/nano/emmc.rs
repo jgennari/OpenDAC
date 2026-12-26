@@ -136,6 +136,8 @@ pub(super) struct Controller {
     card: Card,
     power: bool,
     clock: bool,
+    divider: u32,
+    next_sector: u32,
     block_size: u32,
     byte_count: u32,
     argument: u32,
@@ -144,6 +146,8 @@ pub(super) struct Controller {
     interrupts: u32,
     transfer: Transfer,
     offset: usize,
+    remaining: u32,
+    stop_pending: bool,
     sector: Sector,
 }
 
@@ -154,6 +158,8 @@ impl Controller {
             card: Card::Idle,
             power: false,
             clock: false,
+            divider: 0,
+            next_sector: 0,
             block_size: 0,
             byte_count: 0,
             argument: 0,
@@ -162,12 +168,15 @@ impl Controller {
             interrupts: 0,
             transfer: Transfer::None,
             offset: 0,
+            remaining: 0,
+            stop_pending: false,
             sector: [0; SECTOR_BYTES],
         }
     }
 
     pub(super) fn reset(&mut self) {
         self.card = Card::Idle;
+        self.stop_pending = false;
         self.command = 0;
         self.response = 0;
         self.interrupts = 0;
@@ -177,6 +186,7 @@ impl Controller {
     pub(super) fn read(&mut self, offset: u32) -> u32 {
         match offset {
             CTRL => 0, // Reset completes synchronously.
+            8 => self.divider,
             CMD => self.command,
             RESP0 => self.response,
             // Long response upper words describe an unprotected card.
@@ -187,6 +197,7 @@ impl Controller {
                     BUSY | (words << 17) | if words == 32 { FULL } else { 0 }
                 }
                 Transfer::Write(_) => BUSY | EMPTY,
+                Transfer::None if self.stop_pending => BUSY | EMPTY,
                 Transfer::None => EMPTY,
             },
             FIFO => self.read_fifo(),
@@ -203,6 +214,7 @@ impl Controller {
                     self.reset();
                 }
             }
+            8 => self.divider = value,
             CLKENA => self.clock = value & 1 != 0,
             BLKSIZ => self.block_size = value,
             BYTCNT => self.byte_count = value,
@@ -229,6 +241,16 @@ impl Controller {
             return;
         }
         let mode = value & (DATA | WRITE);
+        if self.stop_pending {
+            if value & (63 | DATA | WRITE | (3 << 13)) == (12 | (1 << 14)) && self.argument == 0 {
+                self.stop_pending = false;
+                self.interrupts |= DONE;
+                self.response = READY_TRAN;
+            } else {
+                self.interrupts |= DATA_ERROR;
+            }
+            return;
+        }
         match (value & 63, mode, &self.card) {
             (0, 0, _) => self.card = Card::Idle,
             (1, 0, Card::Idle | Card::Ready) => {
@@ -243,18 +265,35 @@ impl Controller {
                 self.response = READY_TRAN;
             }
             (13, 0, Card::Transfer) if self.argument == RCA => self.response = READY_TRAN,
-            (index @ (8 | 17 | 24), _, Card::Transfer) if mode & DATA != 0 => {
-                let expected = if index == 24 { DATA | WRITE } else { DATA };
+            (index @ (8 | 17 | 18 | 24 | 25), _, Card::Transfer) if mode & DATA != 0 => {
+                let multi = matches!(index, 18 | 25);
+                let count = self.byte_count / 512;
+                let expected = if matches!(index, 24 | 25) {
+                    DATA | WRITE
+                } else {
+                    DATA
+                };
                 if mode != expected
                     || self.block_size != SECTOR_BYTES as u32
-                    || self.byte_count != SECTOR_BYTES as u32
-                    || self.argument >= SECTORS
+                    || !self.byte_count.is_multiple_of(512)
+                    || if multi {
+                        !(2..=8).contains(&count) || self.argument < USER_START
+                    } else {
+                        count != 1
+                    }
+                    || self
+                        .argument
+                        .checked_add(count)
+                        .is_none_or(|end| end > SECTORS)
                     || (index == 8 && self.argument != 0)
                 {
                     self.interrupts |= DATA_ERROR;
                     return;
                 }
                 self.offset = 0;
+                self.remaining = count;
+                self.next_sector = self.argument;
+                self.stop_pending = multi;
                 self.response = READY_TRAN;
                 self.transfer = match index {
                     8 => {
@@ -264,7 +303,7 @@ impl Controller {
                         put32(&mut self.sector, 212, SECTORS);
                         Transfer::Read
                     }
-                    17 => {
+                    17 | 18 => {
                         self.sector = self.image.read_sector(self.argument).unwrap();
                         Transfer::Read
                     }
@@ -309,8 +348,19 @@ impl Controller {
             if let Transfer::Write(lba) = self.transfer {
                 self.image.store(lba, self.sector);
             }
-            self.transfer = Transfer::None;
-            self.interrupts |= TRANSFER;
+            self.remaining -= 1;
+            if self.remaining == 0 {
+                self.transfer = Transfer::None;
+                self.interrupts |= TRANSFER;
+            } else {
+                self.offset = 0;
+                self.next_sector += 1;
+                if matches!(self.transfer, Transfer::Read) {
+                    self.sector = self.image.read_sector(self.next_sector).unwrap();
+                } else {
+                    self.transfer = Transfer::Write(self.next_sector);
+                }
+            }
         }
     }
 }
