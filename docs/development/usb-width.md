@@ -11,7 +11,7 @@ For a read-only comparison, send Control opcode 0x20 with IRD1 and byte 8 set to
 - The stock trace maps SDMMC0 CMD, CLK and DAT0 to GPIO1.5–.7 and DAT1–DAT3 to GPIO1.8–.10. Stock selects all six mux functions and initializes CTYPE for one-bit signaling. OpenDAC uses the same SD mux fields. The GPIO1A mask preserves the lower audio fields. The GPIO1B mask `0x003f` preserves GPIO1B3, which the internal eMMC driver uses for reset with mask `0x00c0`. [Stock trace](../hardware/audio-hardware.md#from-a-card-to-sectors) · [SD bring-up](0513-sd.md#bus-width)
 - The SCR advertises card support. The model checks the eight-byte wire-order record for SCR structure zero and the mandatory one-bit capability, then uses SD_BUS_WIDTHS bit 2 for four-bit support. The fake packs the first wire byte in the low byte of each FIFO word, matching the sector driver's byte order. The isolated probe confirmed this byte order on one physical controller.
 - The trial established functional DAT1–DAT3 signaling. Pull configuration, signal levels, board revision differences and automatic card reset remain open. Checked controller retirement verifies reset and clock-gate readback. It may clear PWREN when idle, but readback of those controller registers cannot establish card power loss or that the card reset its bus width.
-- The existing HW 1.0.0 File trial measured 2.209 MB/s SD reads and 1.547 MB/s writes at one bit. At 24 MHz, the raw four-bit ceiling is 12 MB/s before overhead. Four-bit physical throughput is unmeasured. [Bench results](../firmware/usb-modes.md#internal-clock-bench-on-eb559f5)
+- The existing HW 1.0.0 File trial measured 2.209 MB/s SD reads and 1.547 MB/s writes at one bit. At 24 MHz, the raw four-bit ceiling is 12 MB/s before overhead. See the [integrated hardware comparison](#integrated-four-bit-sd-on-9e579d7). [Bench results](../firmware/usb-modes.md#internal-clock-bench-on-eb559f5)
 
 ## Offline verification
 
@@ -64,6 +64,25 @@ Selector 4 repeated the baseline in a new session, then performed CMD55 and ACMD
 | Variation within LBA 0 | OR of word differences was 0xffffffff |
 | Control after probe | Health flags 3, no crash record, PSP peak 4,848 bytes, uptime advanced without reboot |
 
-This establishes functional DAT1–DAT3 signaling for short reads on this unit and card. It does not measure signal margin, other board revisions, sustained throughput or write reliability. Keep one-bit defaults. Next compare larger, diverse read-only ranges across power cycles and additional cards, then measure multi-sector throughput. Require independent recovery testing before any four-bit writes.
+This establishes functional DAT1–DAT3 signaling for short reads on this unit and card. It does not measure signal margin, other board revisions, sustained throughput or write reliability. The isolated image kept one-bit defaults. The integrated trial below covers multi-sector reads and writes on this card.
 
 After the experiment, the primary was restored to the verified 9fa3a15 image. Both complete slots matched the pre-experiment images byte for byte. OpenDAC Live returned with flags 3, an empty crash record and SD01 reporting 249,737,216 sectors with no mount error.
+
+## Integrated four-bit SD on 9e579d7
+
+The clean release worktree passed 1,390 host tests and all 18 distribution checks with 4,456 bytes free in low RX. All 23 artifacts matched their checksums. The linked simulator checked four-bit library access, playback and File transfers, a return to one bit on exit, and exact sustained FLAC playback through 210 seconds. Full primary and secondary readbacks matched before and after installation on HW 1.0.0. The stock secondary was preserved.
+
+One 127.9 GB SDXC card, both disks mounted at 480 Mb/s on the same Mac. Each row gives the median and range in decimal MB/s for three 8 MiB files. Writes include fsync. Reads used a fresh mount and SHA-256 comparisons.
+
+| Firmware and session | Read | Write |
+| --- | ---: | ---: |
+| 9fa3a15 one-bit control | 2.190 (2.185–2.197) | 1.307 (1.170–1.496) |
+| 9e579d7 four-bit, both disks protected | 4.417 (4.408–4.455) | — |
+| Same files, second protected mount | 4.431 (4.429–4.436) | — |
+| 9e579d7 four-bit, new files on writable SD | 4.018 (3.889–4.436) | 1.478 (0.465–1.496) |
+
+Both protected runs recorded zero writes. The SD driver reached 7.875 and 7.880 MB/s across all session reads. The file results include USB and host overhead. One four-bit write took 18.035 seconds. The range and small sample make write acceleration uncertain. The six files matched again on the last mount before deletion. All five four-bit sessions reported width 4, two USB reset observations, zero host I/O errors and automatic return after both disks ejected. The SD mount took 4.44–5.29 seconds and internal storage 26.51–26.88 seconds.
+
+After File exit, the device browsed SD folders and played a 44.1 kHz track. Across 61 status samples the frame count rose from 272,160 to 3,121,920. Stop reached phase 4 at 3,123,360 frames. First fault, underflow, cleanup and renderer error fields stayed zero. The PSP high-water mark was 6,464 of 8,192 bytes. Artists displayed 24 entries. Home returned with health flags 3 and an empty crash report. This digital check did not measure analog output or time a full catalog rebuild.
+
+Physical coverage is limited to this card and board. Other cards, hardware Full-Speed fallback, electrical margin and interruption recovery under load need separate testing.

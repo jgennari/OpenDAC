@@ -21,6 +21,7 @@
 
 ### USB File performance
 
+- [x] [Shared four-bit SD on 9e579d7](docs/development/usb-width.md#integrated-four-bit-sd-on-9e579d7) passed library browsing, digital playback and five File mounts on HW 1.0.0. Same-file median reads rose from 2.190 to 4.417 MB/s.
 - [x] [Read-only internal trials](docs/firmware/usb-modes.md#internal-read-caps-and-return-timer-on-2f8381e) on 2f8381e returned automatically at all four caps. Median reads rose from 1.403 to 2.061 MB/s.
 - [x] Reject [paired internal writes](docs/firmware/usb-modes.md#paired-internal-writes-on-783eec3) after a hardware stall. Both volumes passed read-only checks after restart.
 - [x] Retain synchronous SD reads. [Cooperative overlap](docs/firmware/usb-modes.md#sd-read-overlap-on-c09bdc8) dropped median reads from 2.191 to 0.836 MB/s.
@@ -30,7 +31,7 @@
 - [x] Verify automatic return after both writable disks eject on 69f6bd1 across three mounts. [File mode](docs/firmware/usb-modes.md) retains manual exit for hosts that omit an eject.
 - [x] Exercise [internal SD simulation](docs/development/usb-sim.md) at 24 MHz through linked File replay and [four-bit SD negotiation](docs/development/usb-width.md) in register tests.
 - [x] Confirm DAT1–DAT3 signaling with [four-bit hardware reads](docs/development/usb-width.md#isolated-hardware-diagnostic-on-596b04a) on one HW 1.0.0 unit and card. All three sectors matched at 24 MHz and after restoring one bit.
-- [ ] Characterize pulls, repeatable reset and error recovery across cards before four-bit writes.
+- [ ] Characterize pulls, repeatable reset and error recovery across additional cards under four-bit write load.
 - [ ] Isolate the [dual-volume stall on aeb4e4a](docs/firmware/usb-modes.md#interrupted-file-session-on-aeb4e4a). Restoring 2976d76 allowed both FAT volumes to pass verification. Internal batching remains disabled.
 - [x] [32-sector SD bench](docs/firmware/usb-modes.md#removable-sd-bench-on-b6794dc) passed three mounts on b6794dc. SD read/write 2.213/1.416 MB/s with both mounted and 2.208/1.575 MB/s after internal eject.
 
@@ -49,7 +50,7 @@
 - [x] Retain the [24-second internal mount delay](docs/firmware/usb-modes.md#file-transfer-timing) for cards over 64 GiB. Three automatic dual mounts passed at High-Speed. Shorter delays remain untested.
 - [x] Verify 8 MiB SHA-256 checksums on both volumes after eject and reconnect at 480 Mb/s.
 
-Provisional sustained SD transfer targets are 0.7–1.0 MB/s at Full-Speed, 1.5–2.5 MB/s at High-Speed with one-bit SD and 4–8 MB/s with four-bit SD if available. Report measured reads and writes separately.
+Provisional sustained SD transfer targets are 0.7–1.0 MB/s at Full-Speed, 1.5–2.5 MB/s at High-Speed with one-bit SD and 4–8 MB/s with four-bit SD. Report measured reads and writes separately.
 
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
 
