@@ -4,6 +4,39 @@
 
 These checklists describe each release at the time it shipped. Build limits and procedures may have changed since then.
 
+## v0.5.13 — Gapless playback, USB restart, Settings and faster file transfers
+
+### Implemented
+
+- [x] [Gapless FLAC, WAV and MP3 playback](../verification/gapless.md) at matching output rates.
+- [x] [Three-second USB-powered restart](../firmware/power.md) with a fresh wheel hold after shutdown.
+- [x] [Settings screen tearing fix](../development/oled-navigation.md) using the same offscreen updates as Home.
+- [x] [Full-size scrolling Rebuild Library title](../development/0511-settings.md).
+
+### USB File performance
+
+- [x] [Shared four-bit SD on 9e579d7](../development/usb-width.md#integrated-four-bit-sd-on-9e579d7) passed library browsing, digital playback and five File mounts on HW 1.0.0. Same-file median reads rose from 2.190 to 4.417 MB/s.
+- [x] [Read-only internal trials](../firmware/usb-modes.md#internal-read-caps-and-return-timer-on-2f8381e) on 2f8381e returned automatically at all four caps. Median reads rose from 1.403 to 2.061 MB/s.
+- [x] Reject [paired internal writes](../firmware/usb-modes.md#paired-internal-writes-on-783eec3) after a hardware stall. Both volumes passed read-only checks after restart.
+- [x] Retain synchronous SD reads. [Cooperative overlap](../firmware/usb-modes.md#sd-read-overlap-on-c09bdc8) dropped median reads from 2.191 to 0.836 MB/s.
+- [x] [Writable eight-sector reads on 9fa3a15](../firmware/usb-modes.md#writable-eight-sector-reads-on-9fa3a15) reached 2.010 MB/s internally (+43%). All six files matched twice after remount and all three sessions returned automatically. See the [performance plan](../development/usb-performance-plan.md).
+- [x] [24 MHz single-sector internal bench](../firmware/usb-modes.md#internal-clock-bench-on-eb559f5) passed three mounts on eb559f5. SD read/write 2.209/1.547 MB/s, internal 1.330/0.354 MB/s.
+- [x] [Repeated writes and internal counters](../firmware/usb-modes.md#automatic-return-and-internal-timing-on-69f6bd1) on 69f6bd1. Median internal write 0.461 MB/s. Busy waits reached 163 ms.
+- [x] Verify automatic return after both writable disks eject on 69f6bd1 across three mounts. [File mode](../firmware/usb-modes.md) retains manual exit for hosts that omit an eject.
+- [x] Exercise [internal SD simulation](../development/usb-sim.md) at 24 MHz through linked File replay and [four-bit SD negotiation](../development/usb-width.md) in register tests.
+- [x] Confirm DAT1–DAT3 signaling with [four-bit hardware reads](../development/usb-width.md#isolated-hardware-diagnostic-on-596b04a) on one HW 1.0.0 unit and card. All three sectors matched at 24 MHz and after restoring one bit.
+- [x] [32-sector SD bench](../firmware/usb-modes.md#removable-sd-bench-on-b6794dc) passed three mounts on b6794dc. SD read/write 2.213/1.416 MB/s with both mounted and 2.208/1.575 MB/s after internal eject.
+
+- [x] Implement [File-only High-Speed negotiation](../development/0513-hs.md), sector OUT arms, two transfer banks and [two-sector SD commands](../development/0513-sd.md). Host tests cover packet sizing, reset, completion, removal and faults.
+- [x] [HW 1.0.0 baseline](../firmware/usb-modes.md#v0513-transfer-measurements) over three File sessions. SD read/write 0.442/0.200 MB/s, internal 0.398/0.184 MB/s. Both files matched twice after eject.
+- [x] Time three fresh File sessions at 480 Mb/s. SD mounted in 8.95–9.03 s and internal in 27.79–28.80 s. Both ejected normally each time.
+- [x] [Control and DAC digital checks](../firmware/usb-modes.md#first-v0513-candidates) on c2eae53. Measured fixed RX capacity of 147 words and updated the File threshold.
+- [x] [480 Mb/s on HW 1.0.0](../firmware/usb-modes.md#high-speed-bench-on-1b078a1) with 1b078a1. SD read/write 1.319/0.504 MB/s, internal 0.900/0.340 MB/s.
+- [x] Verify [eight-sector SD batches](../development/0513-sd.md#verification) and [File storage counters](../development/0513-hs.md#file-storage-timing) in host tests and linked replay on 2976d76.
+- [x] [Eight-sector hardware bench](../firmware/usb-modes.md#eight-sector-bench-on-2976d76) on 2976d76. SD read/write 1.977/1.267 MB/s, internal 0.895/0.421 MB/s. SD averaged 7.96 sectors per write.
+- [x] Retain the [24-second internal mount delay](../firmware/usb-modes.md#file-transfer-timing) for cards over 64 GiB. Three automatic dual mounts passed at High-Speed. Shorter delays remain untested.
+- [x] Verify 8 MiB SHA-256 checksums on both volumes after eject and reconnect at 480 Mb/s.
+
 ## v0.5.12 — Persistent settings
 
 - [x] Save and restore [player preferences](../development/0512-ui.md) on internal storage. [Host tests](../development/0512-fat.md) cover validation and an offline backup overlay.

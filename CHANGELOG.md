@@ -2,7 +2,20 @@
 
 ## Unreleased
 
-- Faster menu redraws while music plays or is paused.
+## v0.5.13
+
+### Gapless playback and smoother menus
+
+- Play queued FLAC, WAV and MP3 tracks without a gap when their output sample rates match. Changing the output rate still restarts playback.
+- Menus redraw faster during playback and while paused. Settings updates avoid screen tearing, and the Rebuild Library title scrolls at full size.
+
+### USB transfers and restart
+
+- USB File mode now supports High-Speed USB and faster reads from SD cards and internal storage. On one Nano and SDXC card, four-bit SD doubled median reads of the same files from 2.19 to 4.42 MB/s. Write speeds varied.
+- Eject both drives to return to USB Control automatically. Manual exit remains available if the host omits an eject.
+- To restart after shutdown while USB power is connected, release the wheel and hold it again for three seconds.
+
+Virtual Nano verified gapless transitions. Physical gapless playback, USB restart and analog output remain unverified. The public player download is for emulator use only.
 
 ## v0.5.12
 
