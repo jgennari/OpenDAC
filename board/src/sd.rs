@@ -3,7 +3,7 @@
 mod controller;
 #[cfg(any(feature = "audio-engine-output-irq", test))]
 mod poll_batch;
-#[cfg(test)]
+#[cfg(any(feature = "audio-engine-output-irq", test))]
 mod width;
 
 pub use controller::{Controller, NATIVE_LIMITS, Registers};
@@ -25,12 +25,12 @@ pub enum Command {
     Idle,
     InterfaceCondition,
     App,
-    #[cfg(test)]
+    #[cfg(any(feature = "audio-engine-output-irq", test))]
     AppSelected(u16),
-    #[cfg(test)]
+    #[cfg(any(feature = "audio-engine-output-irq", test))]
     SendScr,
-    #[cfg(test)]
-    SetFourBit,
+    #[cfg(any(feature = "audio-engine-output-irq", test))]
+    SetBusWidth(bool),
     OperatingCondition,
     AllSendCid,
     SendRca,
@@ -58,12 +58,12 @@ impl Command {
                 Self::Idle => (1 << 15) | (1 << 8),
                 Self::InterfaceCondition => CRC | 8,
                 Self::App => CRC | 55,
-                #[cfg(test)]
+                #[cfg(any(feature = "audio-engine-output-irq", test))]
                 Self::AppSelected(_) => CRC | 55,
-                #[cfg(test)]
+                #[cfg(any(feature = "audio-engine-output-irq", test))]
                 Self::SendScr => CRC | (1 << 9) | 51,
-                #[cfg(test)]
-                Self::SetFourBit => CRC | 6,
+                #[cfg(any(feature = "audio-engine-output-irq", test))]
+                Self::SetBusWidth(_) => CRC | 6,
                 Self::OperatingCondition => SHORT | 41,
                 Self::AllSendCid => LONG | 2,
                 Self::SendRca => CRC | 3,
@@ -82,10 +82,10 @@ impl Command {
     pub const fn argument(self) -> u32 {
         match self {
             Self::InterfaceCondition => IF_COND,
-            #[cfg(test)]
+            #[cfg(any(feature = "audio-engine-output-irq", test))]
             Self::AppSelected(rca) => (rca as u32) << 16,
-            #[cfg(test)]
-            Self::SetFourBit => 2,
+            #[cfg(any(feature = "audio-engine-output-irq", test))]
+            Self::SetBusWidth(four) => (four as u32) << 1,
             Self::OperatingCondition => HIGH_CAPACITY | VOLTAGE,
             Self::SendCsd(rca) | Self::Select(rca) | Self::Status(rca) => (rca as u32) << 16,
             Self::Read(lba)
@@ -99,7 +99,7 @@ impl Command {
     /// BYTCNT for requests with a data phase. Sector commands use BLKSIZ=512.
     pub const fn read_bytes(self) -> Option<u16> {
         match self {
-            #[cfg(test)]
+            #[cfg(any(feature = "audio-engine-output-irq", test))]
             Self::SendScr => Some(width::SCR_BYTES as u16),
             Self::Read(_) | Self::Write(_) => Some(512),
             Self::ReadMultiple(_, sectors) | Self::WriteMultiple(_, sectors) => {
@@ -149,6 +149,8 @@ pub enum Error {
     BadLength,
     /// A cooperative batch owns the controller until completion or cancellation.
     BatchInProgress,
+    /// Invalid SCR or inadequate sector evidence for a bus-width change.
+    WidthValidation,
 }
 
 /// Each method must return promptly. Report controller faults even if completion
