@@ -232,3 +232,20 @@ After restart, ordinary File mounted both disks and the counters confirmed singl
 The isolated one-bit [overlap prototype](../development/usb-performance-plan.md#usb-pipeline) passed full primary and stock secondary readback. With both volumes mounted at 480 Mb/s, three alternating 8 MiB writes through fsync gave SD 1.253 (1.239–1.321) and internal 0.414 (0.411–0.436) MB/s. First fresh reads gave SD 0.836 (0.831–0.839) and internal 1.377 (1.304–1.383) MB/s. All hashes matched. The median SD read fell 62% from the synchronous control's 2.191 MB/s. The driver reported 1.299 MB/s across 72,188 SD sectors, excluding waits between polls. The distribution verification suite was running on the Mac during this trial. Keep synchronous SD transfers. This result applies to this cooperative implementation only.
 
 Mount times in seconds were 6.95/27.36, 6.80/27.26 and 6.81/27.18. All six files matched again before removal. SD cleanup reads took 10.024–10.088 seconds per file. A Spotlight hold on the first internal eject cleared on normal retry. All three sessions returned automatically with two reset observations each, no host errors and no internal driver fault.
+
+### Writable eight-sector reads on 9fa3a15
+
+The clean main build passed the host suite, three linked File handoff tests and 18 distribution checks with no skips. All 23 artifact checksums matched. Low RX had 5,820 bytes free against the 4,096-byte minimum. Full preimages and postimages matched, including the stock recovery slot. A second Loader reset returned Control.
+
+On HW 1.0.0, File used 480 Mb/s USB, synchronous one-bit SD and validated 24 MHz internal SD. Only internal reads changed from the single-sector control. Three alternating 8 MiB files per disk with both mounted gave the following decimal MB/s medians and ranges.
+
+| Volume | Write through fsync | First fresh read |
+| --- | ---: | ---: |
+| SD | 1.286 (0.524–1.407) | 2.151 (2.101–2.186) |
+| Internal | 0.443 (0.413–0.449) | 2.010 (1.954–2.037) |
+
+Internal reads gained 43% over the 1.402 MB/s writable control. The driver read 55,178 internal sectors in 7,055 calls at 2.627 MB/s during fresh verification. SD writes varied, including a 16.013-second outlier. Internal writes spent 62.898 of 83.265 driver seconds busy across 58,267 single-sector calls, peaking at 164 ms. The 0.8 MB/s write target remains unmet.
+
+SD/internal mount times in seconds were 6.40/26.80, 6.66/26.34 and 6.69/26.83. All six files matched SHA-256 immediately and after both remounts. The last pass removed them. SD eject left internal storage available. Spotlight delayed the final internal eject until a normal retry. All three final ejections returned to Control automatically. Each session reported two reset observations, zero host I/O errors and no internal driver fault.
+
+After File, 44.1 kHz SD playback advanced from 156,000 to 207,840 frames and stopped in phase 4 at 231,360 frames. Fault, underflow, cleanup and renderer error fields stayed zero. Echo Nano DAC enumerated and Core Audio returned 304 ten-millisecond buffers of silent stereo PCM16 at 48 kHz. These are digital checks. Analog output was unmeasured. Full-Speed fallback passed linked replay only because no Full-Speed-only hub was available. Four-bit testing remains blocked by [wiring and card reset questions](../development/usb-width.md#evidence-and-open-questions).
