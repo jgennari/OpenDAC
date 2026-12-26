@@ -43,6 +43,10 @@ The revised controller allows up to 500 ms for programming after the last word, 
 
 ## File transfers
 
+The active driver uses the 12 MHz single-sector path for File. The following experiment on aeb4e4a is disabled after an [interrupted dual mount](../firmware/usb-modes.md#interrupted-file-session-on-aeb4e4a).
+
+### Experimental internal batches
+
 The File session validates the original partition at 12 MHz. Only an SD device reporting a 25 MHz transfer speed (CSD TRAN_SPEED 0x32) and the expected divider can switch to the 24 MHz crystal. The driver reads back the new divider and validates the boot sector again before exposing that volume. MMC and local playback retain 12 MHz. The [Control counters](0513-hs.md#file-storage-timing) report the nominal internal rate after leaving File.
 
 The partition adapter checks the full logical range. The controller checks both physical endpoints and limits each transfer to eight sectors. One sector uses CMD17 or CMD24. Larger requests use CMD18 or CMD25 and an explicit CMD12 before checking readiness with CMD13. A failed batch retires the volume. Neither retries nor partial success are reported. The host must treat a failed batch as potentially modified.

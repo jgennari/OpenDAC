@@ -19,36 +19,6 @@ impl Internal {
             healthy: true,
         })
     }
-    pub(crate) fn open_file() -> Option<Self> {
-        Some(Self {
-            device: Emmc::open_file(Bus::new())?,
-            healthy: true,
-        })
-    }
-    pub(crate) fn clock_mhz(&mut self) -> u8 {
-        self.device.clock_mhz()
-    }
-    fn batch_start(&self, lba: u64, len: usize) -> Option<u32> {
-        let end = lba.checked_add(len as u64)?;
-        if len == 0 || end > self.sectors() {
-            return None;
-        }
-        self.physical(lba).ok()
-    }
-    pub(crate) fn read_batch(&mut self, lba: u64, out: &mut [[u8; 512]]) -> bool {
-        let Some(start) = self.batch_start(lba, out.len()) else {
-            return false;
-        };
-        self.healthy = self.device.read_batch(start, out);
-        self.healthy
-    }
-    pub(crate) fn write_batch(&mut self, lba: u64, data: &[[u8; 512]]) -> bool {
-        let Some(start) = self.batch_start(lba, data.len()) else {
-            return false;
-        };
-        self.healthy = self.device.write_batch(start, data);
-        self.healthy
-    }
     pub(crate) fn probe(metrics: &mut [u32; 4]) -> Option<Self> {
         Some(Self {
             device: Emmc::probe(Bus::new(), metrics)?,

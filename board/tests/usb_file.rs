@@ -20,9 +20,6 @@ mod storage {
         pub fn new() -> Self {
             Self([[[0; 512]; 65]; 2])
         }
-        pub fn internal_mhz(&mut self) -> u8 {
-            12
-        }
         pub fn present(&self) -> bool {
             true
         }
@@ -280,12 +277,12 @@ fn failed_write_drains_queued_out_packets_before_next_command() {
             }
         }
         assert!(!usb.alternate.halt_out);
-        usb.finish(&mut file, 1, 1024);
+        usb.finish(&mut file, 1, (2 - failed) * 512);
         usb.send(&mut file, &cbw(0, 0x28, 1));
         assert_eq!(usb.finish(&mut file, 0, 0).concat(), [0; 512]);
         usb.send(&mut file, &cbw(1, 0x28, 2));
         let bytes = usb.finish(&mut file, 0, 0).concat();
-        assert_eq!(&bytes[..512], &[0; 512]);
+        assert_eq!(&bytes[..512], &[if failed == 0 { 0 } else { 0x55 }; 512]);
         assert_eq!(&bytes[512..], &[0; 512]);
     }
 }
@@ -306,7 +303,6 @@ fn large_sd_gets_one_mount_window_and_ejection_cancels_pending_media() {
         };
         let mut buf = [[[0; 512]; FILE_BANK_SECTORS]; 2];
         let mut file = File::new(&mut buf);
-        assert_eq!(file.internal_mhz(), 12);
         file.begin_mount();
         file.advance_mount(23_999_999);
         usb.send(&mut file, &cbw(1, 0, 0));
