@@ -43,7 +43,7 @@ const SHORT_INVALID: &[u8] = b"\"*+,./:;<=>?[\\]|";
 type Sector = [u8; SECTOR_SIZE];
 
 struct ReadData {
-    sectors: [Sector; 2],
+    sectors: [Sector; 8],
     words: usize,
 }
 
@@ -271,15 +271,25 @@ impl Sd {
                 self.response[0] = READY;
             }
             (0xa000_2351 | 0xa000_2352, lba) if self.selected => {
-                let blocks = if word == 0xa000_2352 { 2 } else { 1 };
+                let blocks = if word == 0xa000_2352 {
+                    let bytes = self.regs[reg_index(BYTCNT)];
+                    if !bytes.is_multiple_of(SECTOR_SIZE as u32) {
+                        self.raw |= RESPONSE_ERROR;
+                        return;
+                    }
+                    (bytes / SECTOR_SIZE as u32) as usize
+                } else {
+                    1
+                };
                 if self.regs[reg_index(BLKSIZ)] != SECTOR_SIZE as u32
-                    || self.regs[reg_index(BYTCNT)] != blocks as u32 * SECTOR_SIZE as u32
+                    || (word == 0xa000_2351 && self.regs[reg_index(BYTCNT)] != SECTOR_SIZE as u32)
+                    || (word == 0xa000_2352 && !(2..=8).contains(&blocks))
                 {
                     self.raw |= RESPONSE_ERROR;
                     return;
                 }
                 let mut data = ReadData {
-                    sectors: [[0; SECTOR_SIZE]; 2],
+                    sectors: [[0; SECTOR_SIZE]; 8],
                     words: blocks * SECTOR_SIZE / 4,
                 };
                 for (index, out) in data.sectors[..blocks].iter_mut().enumerate() {
@@ -294,7 +304,7 @@ impl Sd {
                     self.sector_reads += 1;
                 }
                 self.response[0] = READY;
-                self.stop_pending = blocks == 2;
+                self.stop_pending = word == 0xa000_2352;
                 if self.paced_enabled() {
                     self.raw &= !(DTO | RX_REQUEST);
                     self.paced = Some(Paced {
@@ -843,6 +853,31 @@ mod tests {
         assert_eq!(sd.read(RAW), RESPONSE_ERROR);
         sd.write(BYTCNT, 512);
         assert_eq!(read_sector(&mut sd, file_lba), [0x42; 512]);
+    }
+
+    #[test]
+    fn cmd18_accepts_two_through_eight_sectors_only() {
+        let mut sd = Sd::default();
+        sd.mount(vec![("BLOCKS.WAV".into(), vec![0x5a; 10 * SECTOR_SIZE])])
+            .unwrap();
+        init(&mut sd);
+        for blocks in [1usize, 2, 8, 9] {
+            sd.write(BYTCNT, (blocks * SECTOR_SIZE) as u32);
+            issue(&mut sd, 0xa000_2352, 545);
+            if (2..=8).contains(&blocks) {
+                assert_eq!(sd.read(RAW), CMD_DONE | DTO | RX_REQUEST);
+                for _ in 0..blocks * SECTOR_SIZE / 4 {
+                    sd.read(FIFO);
+                }
+                sd.write(RAW, DTO | RX_REQUEST);
+                issue(&mut sd, 0xa000_414c, 0);
+                assert_eq!(sd.read(RAW), CMD_DONE);
+            } else {
+                assert_eq!(sd.read(RAW), RESPONSE_ERROR);
+            }
+        }
+        sd.write(BYTCNT, 512);
+        assert_eq!(read_sector(&mut sd, 545)[0], 0x5a);
     }
 
     #[test]

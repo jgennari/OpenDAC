@@ -3,15 +3,16 @@
 #[path = "../src/bin/player/usb/file.rs"]
 mod file;
 use file::File;
+use opendac::nano_layout::FILE_BANK_SECTORS;
 
 mod storage {
     std::thread_local! {
         pub static SD_SECTORS: std::cell::Cell<u64> = const { std::cell::Cell::new(2) };
     }
-    pub struct Storage([[[u8; 512]; 5]; 2]);
+    pub struct Storage([[[u8; 512]; 17]; 2]);
     impl Storage {
         pub fn new() -> Self {
-            Self([[[0; 512]; 5]; 2])
+            Self([[[0; 512]; 17]; 2])
         }
         pub fn present(&self) -> bool {
             true
@@ -119,7 +120,7 @@ impl Usb {
         self.poll_file(file);
     }
     fn finish(&mut self, file: &mut File, status: u8, residue: u32) -> Vec<Vec<u8>> {
-        for _ in 0..60 {
+        for _ in 0..160 {
             self.poll_file(file);
             if self.sent.last().is_some_and(|b| b.starts_with(b"USBS")) {
                 break;
@@ -156,7 +157,7 @@ fn write_read_sync_and_eject_each_disk() {
             sector_fifo,
             ..Usb::default()
         };
-        let mut sector = [[[0; 512]; 2]; 2];
+        let mut sector = [[[0; 512]; FILE_BANK_SECTORS]; 2];
         let mut file = File::new(&mut sector);
         assert!(file.present());
         for lun in [0, 1] {
@@ -225,7 +226,7 @@ fn reset_short_packet_and_wrong_cbw_size_cannot_publish_partial_sector() {
         configured: true,
         ..Usb::default()
     };
-    let mut sector = [[[0; 512]; 2]; 2];
+    let mut sector = [[[0; 512]; FILE_BANK_SECTORS]; 2];
     let mut file = File::new(&mut sector);
     for case in 0..3 {
         let mut cmd = cbw(0, 0x2a, 1);
@@ -259,7 +260,7 @@ fn failed_write_drains_queued_out_packets_before_next_command() {
         configured: true,
         ..Usb::default()
     };
-    let mut sector = [[[0; 512]; 2]; 2];
+    let mut sector = [[[0; 512]; FILE_BANK_SECTORS]; 2];
     let mut file = File::new(&mut sector);
     for failed in 0..2 {
         usb.send(&mut file, &cbw(1, 0x2a, 2));
@@ -294,7 +295,7 @@ fn large_sd_gets_one_mount_window_and_ejection_cancels_pending_media() {
             configured: true,
             ..Usb::default()
         };
-        let mut buf = [[[0; 512]; 2]; 2];
+        let mut buf = [[[0; 512]; FILE_BANK_SECTORS]; 2];
         let mut file = File::new(&mut buf);
         file.begin_mount();
         file.advance_mount(23_999_999);
@@ -332,7 +333,7 @@ fn sector_arms_pair_sd_and_reset_discards_incomplete_batch() {
             sector_fifo: true,
             ..Usb::default()
         };
-        let mut banks = [[[0; 512]; 2]; 2];
+        let mut banks = [[[0; 512]; FILE_BANK_SECTORS]; 2];
         let mut file = File::new(&mut banks);
         let mps = usb.bulk_mps();
         for cut in [true, false] {
@@ -372,7 +373,7 @@ fn high_speed_partial_read_uses_negotiated_short_packet_boundary() {
         high: true,
         ..Usb::default()
     };
-    let mut banks = [[[0; 512]; 2]; 2];
+    let mut banks = [[[0; 512]; FILE_BANK_SECTORS]; 2];
     let mut file = File::new(&mut banks);
     let mut cmd = cbw(0, 0x28, 1);
     cmd[8..12].copy_from_slice(&1024u32.to_le_bytes());
@@ -381,8 +382,8 @@ fn high_speed_partial_read_uses_negotiated_short_packet_boundary() {
 }
 
 #[test]
-fn alternating_pairs_and_single_tail_preserve_order_and_failed_batch_residue() {
-    storage::SD_SECTORS.set(5);
+fn alternating_banks_and_single_tail_preserve_order_and_failed_batch_residue() {
+    storage::SD_SECTORS.set(17);
     for high in [false, true] {
         for fail in [false, true] {
             let mut usb = Usb {
@@ -392,20 +393,20 @@ fn alternating_pairs_and_single_tail_preserve_order_and_failed_batch_residue() {
                 sector_fifo: high,
                 ..Usb::default()
             };
-            let mut banks = [[[0; 512]; 2]; 2];
+            let mut banks = [[[0; 512]; FILE_BANK_SECTORS]; 2];
             let mut file = File::new(&mut banks);
-            usb.send(&mut file, &cbw(0, 0x2a, 5));
-            for block in 1..=5 {
-                let value = if fail && block == 4 { 0xf1 } else { block };
+            usb.send(&mut file, &cbw(0, 0x2a, 17));
+            for block in 1..=17 {
+                let value = if fail && block == 16 { 0xf1 } else { block };
                 for packet in [value; 512].chunks(usb.bulk_mps()) {
                     usb.send(&mut file, packet);
                 }
             }
-            usb.finish(&mut file, u8::from(fail), if fail { 1536 } else { 0 });
-            usb.send(&mut file, &cbw(0, 0x28, 5));
+            usb.finish(&mut file, u8::from(fail), if fail { 9 * 512 } else { 0 });
+            usb.send(&mut file, &cbw(0, 0x28, 17));
             let bytes = usb.finish(&mut file, 0, 0).concat();
-            let expected: Vec<_> = (1..=5)
-                .flat_map(|n| [if fail && n > 2 { 0 } else { n }; 512])
+            let expected: Vec<_> = (1..=17)
+                .flat_map(|n| [if fail && n > 8 { 0 } else { n }; 512])
                 .collect();
             assert_eq!(bytes, expected);
         }

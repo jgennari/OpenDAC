@@ -478,6 +478,11 @@ impl<R: Registers> Host for Controller<R> {
     }
 
     fn start(&mut self, command: Command) -> Result<(), Error> {
+        if let Command::ReadMultiple(_, count) | Command::WriteMultiple(_, count) = command
+            && !(2..=8).contains(&count)
+        {
+            return Err(Error::BadLength);
+        }
         self.check_ready()?;
         self.check_present()?;
         let stopping = command == Command::StopTransmission;
@@ -553,11 +558,11 @@ impl<R: Registers> Host for Controller<R> {
             self.idle_wait = IdleWait::StopBusy;
         }
         self.request = match command {
-            Command::Read(_) | Command::ReadMultiple(_) => Request::Read {
+            Command::Read(_) | Command::ReadMultiple(_, _) => Request::Read {
                 words: 0,
                 total: command.read_bytes().unwrap() / 4,
             },
-            Command::Write(_) | Command::WriteMultiple(_) => Request::Write {
+            Command::Write(_) | Command::WriteMultiple(_, _) => Request::Write {
                 words: 0,
                 total: command.read_bytes().unwrap() / 4,
             },

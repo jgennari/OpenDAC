@@ -1,4 +1,4 @@
-//! Native SD memory with single- and two-sector transfers.
+//! Native SD memory with single- and batched-sector transfers.
 
 mod controller;
 
@@ -27,8 +27,8 @@ pub enum Command {
     Status(u16),
     Read(u32),
     Write(u32),
-    ReadMultiple(u32),
-    WriteMultiple(u32),
+    ReadMultiple(u32, u8),
+    WriteMultiple(u32, u8),
     StopTransmission,
 }
 
@@ -54,8 +54,8 @@ impl Command {
                 Self::Status(_) => CRC | 13,
                 Self::Read(_) => CRC | (1 << 9) | 17,
                 Self::Write(_) => CRC | (1 << 9) | (1 << 10) | 24,
-                Self::ReadMultiple(_) => CRC | (1 << 9) | 18,
-                Self::WriteMultiple(_) => CRC | (1 << 9) | (1 << 10) | 25,
+                Self::ReadMultiple(_, _) => CRC | (1 << 9) | 18,
+                Self::WriteMultiple(_, _) => CRC | (1 << 9) | (1 << 10) | 25,
                 // STOP_ABORT_CMD, with WAIT_PRVDATA_COMPLETE cleared.
                 Self::StopTransmission => (1 << 14) | (1 << 8) | (1 << 6) | 12,
             }
@@ -68,8 +68,8 @@ impl Command {
             Self::SendCsd(rca) | Self::Select(rca) | Self::Status(rca) => (rca as u32) << 16,
             Self::Read(lba)
             | Self::Write(lba)
-            | Self::ReadMultiple(lba)
-            | Self::WriteMultiple(lba) => lba,
+            | Self::ReadMultiple(lba, _)
+            | Self::WriteMultiple(lba, _) => lba,
             _ => 0,
         }
     }
@@ -78,7 +78,9 @@ impl Command {
     pub const fn read_bytes(self) -> Option<u16> {
         match self {
             Self::Read(_) | Self::Write(_) => Some(512),
-            Self::ReadMultiple(_) | Self::WriteMultiple(_) => Some(1024),
+            Self::ReadMultiple(_, sectors) | Self::WriteMultiple(_, sectors) => {
+                (sectors as u16).checked_mul(512)
+            }
             _ => None,
         }
     }
@@ -500,30 +502,42 @@ impl<R: Registers> OwnedCard<Controller<R>> {
         if let [sector] = data {
             return self.read_sector(lba, sector);
         }
-        let lba = self.pair_address(lba, data.len())?;
+        if data.len() != 2 {
+            return Err(Error::BadLength);
+        }
         let mut staged = [[0; 512]; 2];
-        let result: Result<(), Error> = (|| {
-            self.r1(Command::ReadMultiple(lba))?;
-            self.receive_bytes(staged.as_flattened_mut())?;
-            self.stop_multiple()?;
-            data.copy_from_slice(&staged);
-            Ok(())
+        self.read_batch(lba, &mut staged)?;
+        data.copy_from_slice(&staged);
+        Ok(())
+    }
+
+    /// Read one through eight contiguous sectors directly into caller memory.
+    /// Discard the full destination if this returns an error.
+    pub fn read_batch(&mut self, lba: u64, data: &mut [[u8; 512]]) -> Result<(), Error> {
+        if let [sector] = data {
+            return self.read_sector(lba, sector);
+        }
+        let lba = self.batch_address(lba, data.len())?;
+        let result = (|| {
+            self.r1(Command::ReadMultiple(lba, data.len() as u8))?;
+            self.receive_bytes(data.as_flattened_mut())?;
+            self.stop_multiple()
         })();
         result.inspect_err(|_| self.invalidate())
     }
 
-    /// Write one or two contiguous sectors. A failed transaction can have
+    /// Write one through eight contiguous sectors. A failed transaction can have
     /// modified media and requires a fresh card session.
     pub fn write_sectors(&mut self, lba: u64, data: &[[u8; 512]]) -> Result<(), Error> {
         if let [sector] = data {
             return self.write_sector(lba, sector);
         }
-        let lba = self.pair_address(lba, data.len())?;
+        let lba = self.batch_address(lba, data.len())?;
         if self.write_protected {
             return Err(Error::WriteProtected);
         }
         let result = (|| {
-            self.r1(Command::WriteMultiple(lba))?;
+            self.r1(Command::WriteMultiple(lba, data.len() as u8))?;
             self.wait(Phase::Data, |host| {
                 host.poll_write_bytes(data.as_flattened())
             })?;
@@ -532,14 +546,17 @@ impl<R: Registers> OwnedCard<Controller<R>> {
         result.inspect_err(|_| self.invalidate())
     }
 
-    fn pair_address(&self, lba: u64, len: usize) -> Result<u32, Error> {
+    fn batch_address(&self, lba: u64, len: usize) -> Result<u32, Error> {
         if self.sectors == 0 {
             return Err(Error::Invalidated);
         }
-        if len != 2 {
+        if !(2..=8).contains(&len) {
             return Err(Error::BadLength);
         }
-        if lba.checked_add(1).is_none_or(|last| last >= self.sectors) {
+        if lba
+            .checked_add(len as u64 - 1)
+            .is_none_or(|last| last >= self.sectors)
+        {
             return Err(Error::OutOfRange);
         }
         u32::try_from(lba).map_err(|_| Error::OutOfRange)

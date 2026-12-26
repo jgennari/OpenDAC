@@ -1,4 +1,5 @@
 use super::*;
+use opendac::nano_layout::{FileBanks, USB_BYTES};
 
 use crate::session::SessionMode;
 use opendac::ui::{UsbDacCause, UsbDacError, UsbStatus};
@@ -8,10 +9,11 @@ const PACKET_TIMEOUT: u8 = 90;
 #[expect(unsafe_code)]
 unsafe extern "C" {
     // SAFETY: only the UsbDac or UsbFile session can borrow this overlay.
-    static mut __usb_work: [u32; 512];
+    static mut __usb_work: [u32; USB_BYTES as usize / 4];
 }
 
-const _: () = assert!(size_of::<usb::Audio>() <= 2048 && align_of::<usb::Audio>() <= 32);
+const _: () =
+    assert!(size_of::<usb::Audio>() <= USB_BYTES as usize && align_of::<usb::Audio>() <= 32);
 
 impl DeviceMenu {
     fn usb_selected(&self, mode: UsbMode) -> bool {
@@ -309,12 +311,12 @@ impl DeviceMenu {
     #[inline(never)]
     fn usb_file(&mut self) -> bool {
         let mode = UsbMode::File;
-        let sector = (&raw mut __usb_work).cast::<[[[u8; 512]; 2]; 2]>();
+        let sector = (&raw mut __usb_work).cast::<FileBanks>();
         // SAFETY: UsbFile owns the overlay after the previous card owner
         // completed checked retirement.
         #[expect(unsafe_code)]
         let sector = unsafe {
-            sector.write([[[0; 512]; 2]; 2]);
+            sector.write_bytes(0, 1);
             &mut *sector
         };
         let mut file = usb::File::new(sector);

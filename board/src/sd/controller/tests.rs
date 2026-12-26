@@ -766,7 +766,16 @@ fn reads_and_writes_pairs_with_one_data_command_and_explicit_stop() {
 #[test]
 fn pairs_check_input_before_issuing_commands() {
     let mut card = ready(256, 0);
-    let mut data = [[0; 512]; 3];
+    let mut data = [[0; 512]; 9];
+    assert_eq!(card.read_batch(0, &mut data), Err(Error::BadLength));
+    assert_eq!(
+        card.read_batch(card.sectors() - 7, &mut data[..8]),
+        Err(Error::OutOfRange)
+    );
+    assert_eq!(
+        card.write_sectors(u64::MAX - 5, &data[..8]),
+        Err(Error::OutOfRange)
+    );
     let initial = commands(&card);
     assert_eq!(card.read_sectors(0, &mut data[..0]), Err(Error::BadLength));
     assert_eq!(card.write_sectors(0, &data), Err(Error::BadLength));
@@ -848,4 +857,24 @@ fn pair_write_rejects_short_completion_and_reports_data_faults() {
     card.host.regs.write_fault = 1 << 7;
     assert_eq!(card.write_sectors(0, &pair), Err(Error::Controller(1 << 7)));
     assert!(commands(&card).ends_with(&[25]));
+}
+
+#[test]
+fn file_batches_use_exact_sector_counts_and_retire_on_late_removal() {
+    for count in 1..=8 {
+        let words = count as u32 * 128;
+        let mut card = ready(words, 0);
+        let mut sectors = [[0; 512]; 8];
+        let data = &mut sectors[..count];
+        let start = card.sectors() - count as u64;
+        card.read_batch(start, data).unwrap();
+        assert!(commands(&card).ends_with(if count == 1 { &[17] } else { &[18, 12, 13] }));
+        card.write_sectors(start, data).unwrap();
+        assert!(commands(&card).ends_with(if count == 1 { &[24, 13] } else { &[25, 12, 13] }));
+        assert_eq!(card.host.regs.written, (0..words).collect::<Vec<_>>());
+    }
+    let mut card = ready(1024, 0);
+    card.host.regs.remove_at = Some(970);
+    assert_eq!(card.read_batch(0, &mut [[0; 512]; 8]), Err(Error::Removed));
+    assert!(!card.host.powered);
 }

@@ -37,9 +37,9 @@ The linked replay above also stops sending packets with the streaming alternate 
 
 The original build enumerated on macOS as Nano SD Reader with a 127.9 GB FAT32 card. FSKit timed out after 20 seconds during volume activation, before Finder could show the disk. This observation does not establish filesystem damage.
 
-File selects the native 24 MHz SD clock after initialization and attempts [High-Speed negotiation](../development/0513-hs.md). Each 512-byte OUT transfer accepts eight Full-Speed packets or one High-Speed packet. Two 1 KiB banks share the existing USB overlay. The next OUT sector can enter the RX FIFO while storage programs the previous bank. IN transfers copy up to one sector into the TX FIFO before fetching the next bank. Fixed layouts and small TX FIFOs retain single-packet IN submissions at Full-Speed.
+File selects the native 24 MHz SD clock after initialization and attempts [High-Speed negotiation](../development/0513-hs.md). Each 512-byte OUT transfer accepts eight Full-Speed packets or one High-Speed packet. Two 4 KiB banks share the idle codec arena. The next OUT sector can enter the RX FIFO while storage programs the previous bank. IN transfers copy up to one sector into the TX FIFO before fetching the next bank. Fixed layouts and small TX FIFOs retain single-packet IN submissions at Full-Speed.
 
-[SD batches](../development/0513-sd.md) use two sectors with a single-sector tail. Internal storage keeps single-sector transactions. The host receives success only after media completion. Reset discards incomplete banks. A synchronous media transaction already started can finish before reset is serviced. A failed batch counts as unconfirmed in the residue and retires the disk. A partial write may have reached media.
+[SD batches](../development/0513-sd.md) use up to eight sectors, with CMD17 or CMD24 for a single remaining sector. Internal storage keeps single-sector transactions. The host receives success only after media completion. Reset discards incomplete banks. A synchronous media transaction already started can finish before reset is serviced. A failed batch counts as unconfirmed in the residue and retires the disk. A partial write may have reached media.
 
 For hardware qualification, time three cold mounts of the same card, check the mount point with `diskutil info`, and compare a large file checksum against an external reader. Record elapsed time and throughput, then eject before leaving File. The host packet-count tests do not measure physical throughput.
 
@@ -99,7 +99,7 @@ The primary slot matched the verified candidate and the secondary slot matched s
 | SD | 16.656 s | 0.504 | 6.360 s | 1.319 |
 | Internal | 24.682 s | 0.340 | 9.317 s | 0.900 |
 
-Neither SD direction reached the provisional 1.5 MB/s lower target. Internal write speed barely changed from c2eae53. The firmware writes one internal sector per operation and up to two SD sectors. These wall times include host filesystem activity and do not isolate controller latency. The earlier 12 Mb/s runs used different builds. No Full-Speed-only hub was available to exercise fallback on this image.
+Neither SD direction reached the provisional 1.5 MB/s lower target. Internal write speed barely changed from c2eae53. That build wrote one internal sector per operation and up to two SD sectors. These wall times include host filesystem activity and do not isolate controller latency. The earlier 12 Mb/s runs used different builds. No Full-Speed-only hub was available to exercise fallback on this image.
 
 All three File sessions negotiated 480 Mb/s. Automatic mounts took 9.02/27.79 s, 9.03/28.01 s and 8.95/28.80 s (SD/internal) with USB power connected throughout. SD mounted about 12 seconds earlier than the baseline. Internal storage mounted about 9–11 seconds earlier than on the two baseline sessions that needed no retry. Both disks ejected normally each time.
 

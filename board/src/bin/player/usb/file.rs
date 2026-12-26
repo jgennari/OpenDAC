@@ -3,6 +3,7 @@ mod bot;
 
 use super::*;
 use bot::{Action, Command, MEDIUM_ERROR, Sense};
+use opendac::nano_layout::{FILE_BANK_SECTORS, FileBanks};
 use storage::Storage;
 
 enum State {
@@ -18,7 +19,7 @@ enum State {
 
 pub struct File<'a> {
     storage: Storage,
-    banks: &'a mut [[[u8; 512]; 2]; 2],
+    banks: &'a mut FileBanks,
     bank: usize,
     mps: usize,
     state: State,
@@ -40,7 +41,7 @@ pub struct File<'a> {
 }
 
 impl<'a> File<'a> {
-    pub fn new(banks: &'a mut [[[u8; 512]; 2]; 2]) -> Self {
+    pub fn new(banks: &'a mut FileBanks) -> Self {
         Self {
             storage: Storage::new(),
             banks,
@@ -226,8 +227,10 @@ impl<'a> File<'a> {
     }
 
     fn batch(&self) -> usize {
-        if self.lun == 0 && self.remaining > 512 {
-            2
+        if self.lun == 0 {
+            (self.remaining as usize)
+                .div_ceil(512)
+                .min(FILE_BANK_SECTORS)
         } else {
             1
         }

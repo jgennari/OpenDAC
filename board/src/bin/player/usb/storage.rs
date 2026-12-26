@@ -97,7 +97,7 @@ impl Storage {
             && self
                 .card
                 .as_mut()
-                .is_some_and(|card| card.read_sectors(lba, data).is_ok())
+                .is_some_and(|card| card.read_batch(lba, data).is_ok())
     }
 
     pub fn write(&mut self, lun: usize, lba: u64, data: &[[u8; 512]]) -> bool {
