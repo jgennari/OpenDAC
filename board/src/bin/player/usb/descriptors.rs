@@ -79,7 +79,10 @@ fn file_fifo_layout_has_sector_space_and_no_overlap() {
 
 /// Shared IN space is checked before each EP0 or bulk submission.
 pub(super) fn file_hs_ready(hwcfg2: u32, rx: u32, tx: u32) -> bool {
-    matches!((hwcfg2 >> 6) & 3, 1 | 3) && rx >= 148 && tx >= 128
+    // Setup overhead, one maximum OUT packet with status, two OUT
+    // endpoints (EP0 and EP1), and the global OUT NAK status word.
+    const MIN_RX: u32 = 13 + (512 / 4 + 1) + 2 * 2 + 1;
+    matches!((hwcfg2 >> 6) & 3, 1 | 3) && rx >= MIN_RX && tx >= 128
 }
 
 /// File mode uses two OUT endpoints. 148 RX words cover a 512-byte

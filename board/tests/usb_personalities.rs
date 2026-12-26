@@ -94,7 +94,9 @@ fn fixed_fifo_file_requires_a_whole_packet_in_both_directions() {
     let utmi = 1 << 6;
     assert!(descriptors::file_hs_ready(utmi, 148, 128));
     assert!(descriptors::file_hs_ready(utmi | (1 << 19), 164, 128));
-    assert!(!descriptors::file_hs_ready(utmi, 147, 128));
-    assert!(!descriptors::file_hs_ready(utmi, 148, 127));
+    // HW 1.0.0, read through the USB1 report on c2eae53.
+    assert!(descriptors::file_hs_ready(0x0820_cc42, 147, 128));
+    assert!(!descriptors::file_hs_ready(utmi, 146, 128));
+    assert!(!descriptors::file_hs_ready(utmi, 147, 127));
     assert!(!descriptors::file_hs_ready(0, 164, 144));
 }

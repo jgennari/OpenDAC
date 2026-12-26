@@ -160,7 +160,7 @@ impl Controller {
             DSTS if self.high_speed && self.reg(DCFG) & 3 == 0 => self.reg(DSTS),
             DSTS => self.reg(DSTS) | 3 << 1, // Full speed on a 48 MHz PHY.
             #[cfg(test)]
-            GHWCFG2 if self.utmi && !self.dedicated_fifos => 1 << 6,
+            GHWCFG2 if self.utmi && !self.dedicated_fifos => 0x0820_cc42,
             #[cfg(test)]
             GHWCFG2 if self.utmi => (1 << 19) | (1 << 6),
             GHWCFG2 => 1 << 19, // Dynamic FIFO sizing.
@@ -817,9 +817,9 @@ impl super::Nano {
         let usb = self.board.usb();
         if !usb.dedicated_fifos {
             // Model fixed shared FIFOs with no dynamic sizing capability.
-            usb.registers.insert(0x024, 164);
-            usb.registers.insert(GNPTXFSIZ, (128 << 16) | 164);
-            usb.registers.insert(DIEPTXF1, (16 << 16) | 292);
+            usb.registers.insert(0x024, 147);
+            usb.registers.insert(GNPTXFSIZ, (128 << 16) | 147);
+            usb.registers.insert(DIEPTXF1, (16 << 16) | 275);
         }
         usb.utmi = true;
         self.board.usb().high_speed = true;
