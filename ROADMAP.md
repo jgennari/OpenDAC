@@ -26,6 +26,8 @@
 - [x] Verify [gapless FLAC, WAV and MP3 transitions](docs/verification/gapless.md) at matching output rates in Virtual Nano.
 - [ ] Verify gapless transitions on HW 1.0.0 with a digital capture across track boundaries.
 
+- [x] Check [Settings titles and scrolling](docs/development/059-settings.md) in host framebuffer tests.
+
 - [x] Verify [battery icon pixels](docs/development/059-badge.md) across menus and editors in host tests.
 
 - [x] Check [Home, Tools and Settings boundaries](docs/development/oled-navigation.md#menu-boundaries) with wheel and rocker input in host tests.

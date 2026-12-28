@@ -2922,10 +2922,23 @@ fn nano_settings_stage_cards_editors_and_scrolling_rebuild_title() {
     assert_eq!(ui.setting, REBUILD_LIBRARY);
     assert!(ui.stage_navigation());
 
-    let mut text = Framebuffer::default();
-    study_ink(&mut text, 0, 0, b"REBUILD LIBRARY", true, 2);
+    let prefix = b"REBUILD LI";
+    assert!(study_width(prefix, true) * 2 <= 94);
+    assert!(study_width(b"REBUILD LIB", true) * 2 > 94);
+    let mut idle_title = Framebuffer::default();
+    study_ink(&mut idle_title, 24, 9, prefix, true, 2);
     ui.tick(749);
     assert!(!ui.nav_scroll_changed("", 0));
+    let mut frame = Framebuffer::default();
+    ui.render(&mut frame);
+    for y in 9..21 {
+        for x in 24..121 {
+            assert_eq!(frame.pixel(x, y), idle_title.pixel(x, y), "({x}, {y})");
+        }
+    }
+
+    let mut text = Framebuffer::default();
+    study_ink(&mut text, 0, 0, b"REBUILD LIBRARY", true, 2);
     for (elapsed, offset) in [(1, 0), (32, 1)] {
         let previous = ui.nav_scroll_step();
         ui.tick(elapsed);

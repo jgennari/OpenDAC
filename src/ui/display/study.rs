@@ -1,5 +1,5 @@
 // Bitmap rows from the OpenDAC Nano study. See docs/development/052-review.md.
-use super::{Framebuffer, Ui};
+use super::{Framebuffer, Page, Ui};
 // Three low bits hold the width, followed by five bits per scan line.
 const fn pack<const ROWS: usize, const COUNT: usize, const BYTES: usize>(
     glyphs: [[u8; ROWS]; COUNT],
@@ -386,7 +386,9 @@ pub(super) fn serviced_heading(
         ink(f, end, 0, side, true, 1);
     }
     service();
-    let after = compact(f, x, 0, title, end.saturating_sub(x + 12), true);
+    // Settings editors can drop the divider to fit the full setting name.
+    let gap = if ui.page == Page::EditSetting { 3 } else { 12 };
+    let after = compact(f, x, 0, title, end.saturating_sub(x + gap), true);
     service();
     if end > after + 10 {
         let left = after + 3;
@@ -445,26 +447,33 @@ pub(super) fn card_scroll_changed(
 fn card_marquee(
     f: &mut Framebuffer,
     label: impl Iterator<Item = u8> + Clone,
-    y: usize,
-    scale: usize,
-    width: usize,
+    (y, scale, width): (usize, usize, usize),
     step: usize,
+    ellipsis: bool,
     service: &mut dyn FnMut(),
 ) {
     let tail = card_tail(label.clone(), scale, width);
     let offset = super::marquee_offset(step, tail);
     let right = CARD_LEFT + width;
+    // While stationary, fit only whole letters and any trailing ellipsis.
+    let reserve = if ellipsis {
+        pitch(ELLIPSIS, true) * scale
+    } else {
+        0
+    };
     let mut x = CARD_LEFT as isize - offset.unwrap_or(0) as isize;
     for (i, c) in label.enumerate() {
         let next = x + (pitch(c, true) * scale) as isize;
         if x >= right as isize {
             break;
         }
-        if tail != 0 && offset.is_none() && next as usize + 5 * scale > right {
-            ink(f, x as usize, y, &[ELLIPSIS], true, scale);
+        let glyph_right = next - scale as isize;
+        if tail != 0 && offset.is_none() && glyph_right as usize + reserve > right {
+            if ellipsis {
+                ink(f, x as usize, y, &[ELLIPSIS], true, scale);
+            }
             break;
         }
-        let glyph_right = next - scale as isize;
         if glyph_right > CARD_LEFT as isize {
             if x >= CARD_LEFT as isize && glyph_right <= right as isize {
                 ink(f, x as usize, y, &[c], true, scale);
@@ -494,19 +503,20 @@ pub(super) fn serviced_card(
     (area, dots): (&[u8], (usize, usize)),
     (title, sub): (&[u8], &[u8]),
     icon: Icon,
-    (progress, step, song): (Option<(u32, u32)>, Option<usize>, &str),
+    (progress, song): (Option<(u32, u32)>, &str),
     service: &mut dyn FnMut(),
 ) {
     serviced_heading(f, ui, (area, b""), None, Some(dots), progress, service);
     service();
-    card_body(f, (title, sub), icon, (step, song), service);
+    card_body(f, ui, (title, sub), icon, song, service);
 }
 
 pub(super) fn card_body(
     f: &mut Framebuffer,
+    ui: &Ui,
     (title, sub): (&[u8], &[u8]),
     icon: Icon,
-    (step, song): (Option<usize>, &str),
+    song: &str,
     service: &mut dyn FnMut(),
 ) {
     if icon == Icon::Disc {
@@ -515,24 +525,22 @@ pub(super) fn card_body(
         symbol(f, 3, 12, icon, 2)
     }
     service();
-    if let Some(step) = step {
+    if let Some(step) = ui.nav_card_step() {
         card_marquee(
             f,
             title.iter().copied(),
-            9,
-            2,
-            CARD_TITLE_WIDTH,
+            (9, 2, CARD_TITLE_WIDTH),
             step,
+            ui.page != Page::Settings,
             service,
         );
         service();
         card_marquee(
             f,
             card_caption(sub, song),
-            24,
-            1,
-            CARD_CAPTION_WIDTH,
+            (24, 1, CARD_CAPTION_WIDTH),
             step,
+            true,
             service,
         );
     } else {

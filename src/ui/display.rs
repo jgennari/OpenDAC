@@ -547,13 +547,7 @@ fn home_serviced(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
     let (title, subtitle, icon) = home_labels(ui);
     if let Some(battery) = ui.battery {
         battery::home_heading(frame, ui, battery, service);
-        card_body(
-            frame,
-            (title, subtitle),
-            icon,
-            (ui.nav_card_step(), ""),
-            service,
-        );
+        card_body(frame, ui, (title, subtitle), icon, "", service);
         return;
     }
     serviced_card(
@@ -562,7 +556,7 @@ fn home_serviced(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
         (b"OPENDAC", (ui.home_index, ui.home_len())),
         (title, subtitle),
         icon,
-        (None, ui.nav_card_step(), ""),
+        (None, ""),
         service,
     );
 }
@@ -660,7 +654,7 @@ fn settings(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
             (b"SETTINGS", (ui.setting, ui.settings_len())),
             (title, subtitle),
             icon,
-            (None, ui.nav_card_step(), ""),
+            (None, ""),
             service,
         );
     } else if ui.setting < 2 {
@@ -738,7 +732,7 @@ fn tool_card(frame: &mut Framebuffer, ui: &Ui) {
         (b"TOOLS", (ui.tools_index, Ui::TOOLS_LEN)),
         (title, subtitle),
         icon,
-        (None, ui.nav_card_step(), ""),
+        (None, ""),
         &mut || {},
     );
 }
@@ -787,7 +781,7 @@ fn usb(frame: &mut Framebuffer, ui: &Ui) {
             (b"USB", (ui.usb.index, UsbMode::ALL.len())),
             (title, subtitle),
             icon,
-            (None, ui.nav_card_step(), ""),
+            (None, ""),
             &mut || {},
         );
         return;
@@ -1485,7 +1479,7 @@ fn standalone_music(
                 ),
                 (title, subtitle),
                 icon,
-                (browser.progress, ui.nav_card_step(), song),
+                (browser.progress, song),
                 service,
             );
         }

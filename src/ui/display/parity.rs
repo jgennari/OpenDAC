@@ -458,6 +458,24 @@ fn battery_tools_menu_and_editors() {
 }
 
 #[test]
+fn auto_power_off_heading_fits_before_pager_and_battery() {
+    let mut ui = Ui::nano();
+    ui.set_battery(THREE_BARS);
+    for event in [Rotate(2), Select, Rotate(1), Select] {
+        ui.input(event);
+    }
+    let mut actual = Framebuffer::default();
+    ui.render(&mut actual);
+    let mut expected = Framebuffer::default();
+    ink(&mut expected, 2, 0, b"AUTO POWER OFF", true, 1);
+    for y in 0..7 {
+        for x in 0..72 {
+            assert_eq!(actual.pixel(x, y), expected.pixel(x, y), "({x}, {y})");
+        }
+    }
+}
+
+#[test]
 fn battery_settings_menu_and_editors() {
     let mut ui = Ui::nano();
     ui.enable_music();
