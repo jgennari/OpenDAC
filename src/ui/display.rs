@@ -1419,12 +1419,11 @@ fn standalone_music(
                     .into_iter()
                     .enumerate()
                 {
-                    let y = 9 + index * 12;
-                    let selected = browser.source_index == (index == 1);
-                    frame.fill(0, y, 128, 11, selected);
-                    frame.text(4, y + 2, label, 1, !selected);
-                    if selected {
-                        frame.text(119, y + 2, b">", 1, false);
+                    let y = 10 + index * 12;
+                    frame.text(4, y + 1, label, 1, true);
+                    if browser.source_index == (index == 1) {
+                        frame.text(119, y + 1, b">", 1, true);
+                        invert_list_row(frame, y, service);
                     }
                 }
                 return;

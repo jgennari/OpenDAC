@@ -12,7 +12,7 @@ OpenDAC is Rust firmware for the **FiiO SNOWSKY Echo Nano**. The Nano uses a [Ro
 
 ## Player screens
 
-Browse folders under **Player → Files** or find music by artist and album. On Nano hardware, click **Files** to choose **SD Card** or **Internal Storage**, then click the chosen source to browse it. Internal Storage can be selected with no SD card inserted. Switching sources stops the current stream and remounts the chosen volume. The desktop and web emulators open the SD card directly. Linked tests can also attach a virtual eMMC. Play WAV, FLAC and MP3 files. The white highlight follows the wheel while the play icon marks the track you hear.
+Browse folders under **Player → Files** or find music by artist and album. On Nano hardware, click **Files** to choose **SD Card** or **Internal Storage**, then click the chosen source to browse it. Internal Storage can be selected with no SD card inserted. Switching sources stops the current stream and remounts the chosen volume. The desktop and web emulators open the SD card directly. Linked tests can also attach a virtual eMMC. Play WAV, FLAC and MP3 files. The same rounded highlight follows the wheel in the storage selector, artist and album lists, and track lists. The play icon marks the track you hear.
 
 | ![Player highlighted on Home](docs/simulator/screens/v053/home.png) | ![Albums selected in the library](docs/simulator/screens/v053/albums.png) | ![Midnight Train selected in Late Trains](docs/simulator/screens/v053/tracks.png) |
 |:---:|:---:|:---:|

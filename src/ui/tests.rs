@@ -2881,6 +2881,28 @@ fn nano_internal_source_is_opt_in_and_switches_from_missing_sd() {
 }
 
 #[test]
+fn nano_internal_sources_draw_a_rounded_nine_pixel_focus_band() {
+    let mut ui = Ui::nano();
+    ui.enable_internal_storage();
+    ui.input(Select);
+    ui.input(Select);
+
+    let mut frame = Framebuffer::default();
+    for (event, top) in [(Previous, 10), (Next, 22)] {
+        ui.input(event);
+        ui.render(&mut frame);
+        // These columns avoid both source labels and the selection arrow.
+        for y in 9..32 {
+            let band = (top..top + 9).contains(&y);
+            let edge = (top + 1..top + 8).contains(&y);
+            for (x, lit) in [(0, edge), (110, band), (127, edge)] {
+                assert_eq!(frame.pixel(x, y), lit, "band at y={top}, pixel {x},{y}");
+            }
+        }
+    }
+}
+
+#[test]
 fn timer_choice_lists_distinguish_saved_value_from_cursor() {
     let mut ui = Ui::nano();
     focus_timeout(&mut ui);

@@ -27,3 +27,7 @@ To repeat on a qualified device, play a track in Files, hold the wheel to browse
 ## Menu boundaries
 
 Run `cargo test -p opendac --lib ui::` to check Home, Tools and Settings on the host. The tests cover wheel turns past both ends, Previous and Next at the edges, and returning to the focused tool with Back. They exercise both Settings layouts, with and without the music library.
+
+## Files storage selector
+
+The SD Card and Internal Storage rows use the same nine-pixel highlight as Artists and Albums. The host tests in `cargo test -p opendac --lib ui::` check both selections, including the four clear corner pixels.
