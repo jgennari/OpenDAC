@@ -1,5 +1,5 @@
 // Bitmap rows from the OpenDAC Nano study. See docs/development/052-review.md.
-use super::Framebuffer;
+use super::{Framebuffer, Ui};
 // Three low bits hold the width, followed by five bits per scan line.
 const fn pack<const ROWS: usize, const COUNT: usize, const BYTES: usize>(
     glyphs: [[u8; ROWS]; COUNT],
@@ -353,20 +353,13 @@ pub(super) fn compact(
 pub(super) fn caption(f: &mut Framebuffer, x: usize, y: usize, t: &[u8], w: usize) {
     compact(f, x, y, t, w, true);
 }
-pub(super) fn heading(
-    f: &mut Framebuffer,
-    title: &[u8],
-    side: &[u8],
-    kind: Option<Icon>,
-    dots: Option<(usize, usize)>,
-    progress: Option<(u32, u32)>,
-) {
-    serviced_heading(f, title, side, kind, dots, progress, &mut || {})
+pub(super) fn heading(f: &mut Framebuffer, ui: &Ui, title: &[u8], side: &[u8]) {
+    serviced_heading(f, ui, (title, side), None, None, None, &mut || {})
 }
 pub(super) fn serviced_heading(
     f: &mut Framebuffer,
-    title: &[u8],
-    side: &[u8],
+    ui: &Ui,
+    (title, side): (&[u8], &[u8]),
     kind: Option<Icon>,
     dots: Option<(usize, usize)>,
     progress: Option<(u32, u32)>,
@@ -377,7 +370,7 @@ pub(super) fn serviced_heading(
         symbol(f, 2, 0, kind, 1);
         x = 13;
     }
-    let mut end = 126usize;
+    let mut end = ui.header_right(f);
     if let Some((idx, n)) = dots {
         end -= n * 6 - 1;
         for i in 0..n {
@@ -497,14 +490,14 @@ fn card_marquee(
 
 pub(super) fn serviced_card(
     f: &mut Framebuffer,
-    area: &[u8],
-    dots: (usize, usize),
+    ui: &Ui,
+    (area, dots): (&[u8], (usize, usize)),
     (title, sub): (&[u8], &[u8]),
     icon: Icon,
     (progress, step, song): (Option<(u32, u32)>, Option<usize>, &str),
     service: &mut dyn FnMut(),
 ) {
-    serviced_heading(f, area, b"", None, Some(dots), progress, service);
+    serviced_heading(f, ui, (area, b""), None, Some(dots), progress, service);
     service();
     card_body(f, (title, sub), icon, (step, song), service);
 }
@@ -555,25 +548,25 @@ pub(super) fn card_body(
 }
 pub(super) fn notice(
     f: &mut Framebuffer,
-    title: &[u8],
+    ui: &Ui,
+    (title, badge): (&[u8], &[u8]),
     main: &[u8],
     action: &[u8],
     icon: Icon,
-    badge: &[u8],
 ) {
-    serviced_notice(f, title, main, action, icon, badge, &mut || {});
+    serviced_notice(f, ui, (title, badge), main, action, icon, &mut || {});
 }
 
 pub(super) fn serviced_notice(
     f: &mut Framebuffer,
-    title: &[u8],
+    ui: &Ui,
+    (title, badge): (&[u8], &[u8]),
     main: &[u8],
     action: &[u8],
     icon: Icon,
-    badge: &[u8],
     service: &mut dyn FnMut(),
 ) {
-    heading(f, title, badge, None, None, None);
+    heading(f, ui, title, badge);
     service();
     symbol(f, 2, 12, icon, 2);
     service();

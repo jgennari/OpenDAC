@@ -523,21 +523,14 @@ impl Ui {
         if self.asleep || previous == Some(battery) {
             return false;
         }
-        let badge_changed =
-            || self.hold_preview_step() == 0 && display::battery_badge_changed(previous, battery);
-        match self.page {
-            Page::Home => previous.is_none() || badge_changed(),
-            Page::Tool(Tool::Music)
-                if self.music.standalone.is_some() && self.music_now_playing() =>
-            {
-                let warning = |state: Battery| state.low.then_some(state.percent);
-                badge_changed()
-                    || self.transport() != Some(Transport::Failed)
-                        && previous.and_then(warning) != warning(battery)
-            }
-            Page::Tool(Tool::Music) if self.music_list_visible() => badge_changed(),
-            _ => false,
+        if display::battery_badge_changed(previous, battery) {
+            return true;
         }
+        let warning = |state: Battery| state.low.then_some(state.percent);
+        self.music_now_playing()
+            && self.music.standalone.is_some()
+            && self.transport() != Some(Transport::Failed)
+            && previous.and_then(warning) != warning(battery)
     }
 
     fn setting_value(&self) -> usize {

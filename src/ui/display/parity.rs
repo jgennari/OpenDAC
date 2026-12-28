@@ -388,6 +388,132 @@ fn replace_with_charging_badge(frame: &mut Framebuffer) {
     }
 }
 
+fn check_page_battery(ui: &mut Ui) {
+    let page = ui.page;
+    // Start each page with no observation, then cover both distinct badge shapes.
+    ui.battery = None;
+    for (state, reference) in [
+        (THREE_BARS, include_bytes!("reference/battery-home.mono")),
+        (CHARGING, include_bytes!("reference/battery-browsing.mono")),
+    ] {
+        assert!(
+            ui.set_battery(state),
+            "{page:?} should redraw for {state:?}"
+        );
+        assert!(!ui.set_battery(state), "{page:?} redrew for the same state");
+        let mut frame = Framebuffer::default();
+        ui.render(&mut frame);
+        let expected = Framebuffer { bytes: *reference };
+        for y in 0..7 {
+            for x in 110..126 {
+                assert_eq!(
+                    frame.pixel(x, y),
+                    expected.pixel(x, y),
+                    "{page:?} {state:?} at ({x}, {y})"
+                );
+            }
+        }
+
+        let mut serviced = Framebuffer::default();
+        let mut calls = 0;
+        if page == Page::Tool(Tool::Music) {
+            ui.render_music_rows_serviced(&mut serviced, [""; 4], || calls += 1);
+        } else {
+            ui.render_during_playback(&mut serviced, &mut || calls += 1);
+        }
+        assert_eq!(serviced, frame, "{page:?} serviced rendering");
+        if matches!(
+            page,
+            Page::Settings | Page::EditSetting | Page::Tool(Tool::Music)
+        ) {
+            assert!(calls >= 2, "{page:?} serviced audio {calls} times");
+        }
+    }
+    assert!(
+        !ui.set_battery(USB_POWER),
+        "{page:?} redrew for the same badge"
+    );
+}
+
+#[test]
+fn battery_tools_menu_and_editors() {
+    let mut ui = Ui::nano();
+    ui.input(Rotate(1));
+    ui.input(Select);
+    for &tool in &Tool::ALL[1..1 + Ui::TOOLS_LEN] {
+        assert_eq!(ui.page, Page::Tools);
+        check_page_battery(&mut ui);
+        ui.input(Select);
+        assert_eq!(ui.page, Page::Tool(tool));
+        check_page_battery(&mut ui);
+        if tool == Tool::Waveform {
+            ui.input(Select);
+            assert_eq!(ui.page, Page::TuneWave);
+            check_page_battery(&mut ui);
+            ui.input(Back);
+        }
+        ui.input(Back);
+        ui.input(Rotate(1));
+    }
+}
+
+#[test]
+fn battery_settings_menu_and_editors() {
+    let mut ui = Ui::nano();
+    ui.enable_music();
+    ui.input(Rotate(2));
+    ui.input(Select);
+    for setting in 0..SETTINGS.len() {
+        assert_eq!(ui.page, Page::Settings);
+        assert_eq!(ui.setting, setting);
+        check_page_battery(&mut ui);
+        ui.input(Select);
+        assert_eq!(ui.page, Page::EditSetting);
+        check_page_battery(&mut ui);
+        ui.input(Back);
+        ui.input(Rotate(1));
+    }
+    assert_eq!(ui.setting, SETTINGS.len());
+    check_page_battery(&mut ui);
+}
+
+#[test]
+fn battery_library_root_and_usb_menu() {
+    let mut ui = Ui::nano();
+    ui.enable_music();
+    ui.enable_usb();
+    ui.set_card_status(Directory::Loaded {
+        folders: 1,
+        tracks: 1,
+    });
+    ui.input(Select);
+    assert_eq!(ui.page, Page::Tool(Tool::Music));
+    assert!(!ui.music_list_visible());
+    check_page_battery(&mut ui);
+
+    ui.input(Back);
+    assert_eq!(ui.page, Page::Home);
+    ui.input(Rotate(2));
+    ui.input(Select);
+    assert_eq!(ui.page, Page::Tool(Tool::Usb));
+    check_page_battery(&mut ui);
+    ui.input(Rotate(1));
+    ui.input(Select);
+    ui.set_usb_status(UsbMode::Dac, UsbStatus::Connected);
+    ui.set_usb_dac_peaks(Some([32768, 8192]));
+    check_page_battery(&mut ui);
+    ui.input(WheelPreview(8));
+    assert_eq!(ui.hold_preview_step(), 8);
+    check_page_battery(&mut ui);
+    ui.input(WheelPreview(0));
+    ui.set_usb_dac_error(crate::ui::UsbDacError {
+        cause: None,
+        code: Some(123),
+        retry: false,
+    });
+    check_page_battery(&mut ui);
+}
+
 #[test]
 fn battery_library_matches_the_design() {
     let mut ui = player();
@@ -492,10 +618,10 @@ fn battery_observations_gate_percentage_and_low_warning_on_valid_cell_data() {
 fn battery_transitions_keep_playback_and_settings_navigation_live() {
     let mut ui = battery_playing();
     let mut frame = Framebuffer::default();
-    ui.set_battery(Battery {
+    assert!(ui.set_battery(Battery {
         percent: None,
         ..LOW
-    });
+    }));
     ui.render_music_rows_serviced(&mut frame, METADATA, || {});
     let mut expected = Framebuffer {
         bytes: *include_bytes!("reference/battery-low.mono"),
@@ -518,7 +644,7 @@ fn battery_transitions_keep_playback_and_settings_navigation_live() {
     }
     assert_eq!(ui.page, Page::EditSetting);
     assert!(ui.music_playback_open());
-    ui.set_battery(FULL);
+    assert!(!ui.set_battery(FULL));
     ui.input(Back);
     ui.input(Back);
     ui.input(Back);
@@ -556,7 +682,7 @@ fn settings_service_audio_while_preserving_pixels() {
     let mut ui = Ui::nano();
     ui.enable_music();
     ui.enable_usb();
-    ui.set_battery(THREE_BARS);
+    assert!(ui.set_battery(THREE_BARS));
     for event in [
         Rotate(3),
         Select,

@@ -1,4 +1,4 @@
-use super::{Directory, Framebuffer, STRIDE, Ui, WIDTH, heading};
+use super::{Directory, Framebuffer, STRIDE, Ui, WIDTH, battery, heading};
 
 // Preserve the seven rows a hold preview may replace. The rest of the
 // published frame is already retained by both device render paths.
@@ -79,7 +79,7 @@ impl ReadFeedback {
         self.remember_preview(frame);
         frame.bytes[..HEADER].copy_from_slice(&self.original);
         if self.elapsed.is_none() {
-            self.line = divider(frame);
+            self.line = divider(frame, ui);
         }
         let elapsed = *self.elapsed.get_or_insert(0);
         if failed {
@@ -89,14 +89,19 @@ impl ReadFeedback {
             } else {
                 b"CLICK RETRY"
             };
-            heading(frame, b"SD ERROR", action, None, None, None);
+            heading(frame, ui, b"SD ERROR", action);
             self.elapsed = Some(0);
         } else {
             let (left, width) = if elapsed >= READING_MS {
                 frame.bytes[..HEADER].fill(0);
-                heading(frame, b"READING SD", b"", None, None, None);
-                divider(frame)
+                heading(frame, ui, b"READING SD", b"");
+                divider(frame, ui)
             } else {
+                // The saved header may predate a supply change.
+                if let Some(state) = ui.battery {
+                    frame.fill(battery::BADGE_X, 0, 16, 7, false);
+                    battery::badge(frame, state);
+                }
                 self.line
             };
             let step = phase(elapsed);
@@ -113,10 +118,15 @@ impl ReadFeedback {
 
 // The title, pager and playing marker have variable widths. Locate the
 // longest uninterrupted rule in the actual published heading.
-fn divider(frame: &Framebuffer) -> (usize, usize) {
+fn divider(frame: &Framebuffer, ui: &Ui) -> (usize, usize) {
     let mut best = (0, 0);
     let mut start = 0;
-    for x in 0..WIDTH {
+    let end = if ui.battery.is_some() {
+        battery::BADGE_X
+    } else {
+        WIDTH
+    };
+    for x in 0..end {
         if !frame.pixel(x, 2) {
             start = x + 1;
         } else if x + 1 - start > best.1 {
@@ -131,7 +141,7 @@ fn retained_read_has_bounded_header_updates_and_resets() {
     let mut feedback = ReadFeedback::default();
     let ui = Ui::nano();
     let mut frame = Framebuffer::default();
-    heading(&mut frame, b"ALBUMS", b"02/04", None, None, None);
+    heading(&mut frame, &ui, b"ALBUMS", b"02/04");
     frame.fill(0, 15, 128, 9, true);
     let original = frame.clone();
     assert!(feedback.retain(&ui, &mut frame, true));
@@ -153,8 +163,8 @@ fn retained_read_has_bounded_header_updates_and_resets() {
 
     let mut heading_only = original.clone();
     heading_only.bytes[..HEADER].fill(0);
-    heading(&mut heading_only, b"READING SD", b"", None, None, None);
-    let (left, width) = divider(&heading_only);
+    heading(&mut heading_only, &ui, b"READING SD", b"");
+    let (left, width) = divider(&heading_only, &ui);
     let mut expected = heading_only.clone();
     expected.fill(left + 2 * (width - 12) / 9, 1, 12, 3, true);
     assert_eq!(frame, expected);
@@ -198,4 +208,25 @@ fn mount_failure_retains_context_until_back() {
     assert_eq!(frame, error);
     ui.input(Event::Back);
     assert!(!feedback.retain(&ui, &mut frame, false));
+}
+
+#[test]
+fn retained_header_tracks_supply_changes() {
+    use crate::battery::{Battery, Supply};
+    let mut ui = Ui::nano();
+    let mut feedback = ReadFeedback::default();
+    let mut frame = Framebuffer::default();
+    for supply in [Supply::Battery, Supply::Charging, Supply::Battery] {
+        assert!(ui.set_battery(Battery {
+            supply,
+            ..Battery::default()
+        }));
+        let mut expected = Framebuffer::default();
+        heading(&mut expected, &ui, b"FILES", b"");
+        if feedback.elapsed.is_none() {
+            frame = expected.clone();
+        }
+        assert!(feedback.retain(&ui, &mut frame, true));
+        assert_eq!(frame, expected);
+    }
 }

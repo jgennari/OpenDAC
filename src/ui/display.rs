@@ -372,6 +372,10 @@ impl Framebuffer {
         self.text(RIGHT - text_width(label, 1), y, label, 1, true);
     }
 
+    fn header_value(&mut self, right: usize, label: &[u8]) {
+        self.text(right - text_width(label, 1), 0, label, 1, true);
+    }
+
     fn icon(&mut self, x: usize, y: usize, width: usize, rows: &[u16]) {
         for (row, &bits) in rows.iter().enumerate() {
             for column in 0..width {
@@ -379,6 +383,18 @@ impl Framebuffer {
                     self.set(x + column, y + row, true);
                 }
             }
+        }
+    }
+}
+
+impl Ui {
+    /// Draw the badge and return the exclusive right edge for header content.
+    fn header_right(&self, frame: &mut Framebuffer) -> usize {
+        if let Some(state) = self.battery {
+            battery::badge(frame, state);
+            battery::BADGE_X - 3
+        } else {
+            RIGHT
         }
     }
 }
@@ -398,7 +414,8 @@ pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
         Page::Tool(Tool::Notes) => {
             header(frame, b"NOTES");
             notes(frame, ui);
-            active_tone(frame, ui.hz, true, RIGHT);
+            let right = ui.header_right(frame);
+            active_tone(frame, ui.hz, true, right);
         }
         Page::Tool(Tool::Tone) => sine_tone(frame, ui),
         Page::TuneWave => {
@@ -408,16 +425,19 @@ pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
         Page::Tool(Tool::Bench) => bench(frame, ui),
         Page::Tool(Tool::Music) if ui.music.standalone.is_some() => music(frame, ui, ""),
         Page::Tool(Tool::Music) if ui.nano => {
-            notice(frame, b"SD CARD", b"SD OFFLINE", b"", Icon::Sd, b"");
+            notice(frame, ui, (b"SD CARD", b""), b"SD OFFLINE", b"", Icon::Sd);
         }
         Page::Tool(Tool::Music) => {
+            ui.header_right(frame);
             header(frame, Tool::Music.title());
             frame.text(MARGIN, 12, b"NO LIBRARY", 1, true);
         }
         Page::Tool(Tool::Screen) => unreachable!(),
         Page::Tool(_) => {
             let title = tool.title();
-            let title = if tool == Tool::Stereo {
+            let title = if tool == Tool::Waveform && ui.battery.is_some() {
+                b"WAVE"
+            } else if tool == Tool::Stereo {
                 b"STEREO"
             } else {
                 title
@@ -427,7 +447,12 @@ pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
             let (name, _) = ui.choice().unwrap();
             frame.text(MARGIN, 10, name, 2, true);
             // Detail screens also have a right-aligned value.
-            dots(frame, ui.options().len(), ui.choices[tool as usize], 54, 4);
+            let x = if ui.battery.is_some() {
+                MARGIN + text_width(title, 1) + 4
+            } else {
+                54
+            };
+            dots(frame, ui.options().len(), ui.choices[tool as usize], x, 4);
             footer(
                 frame,
                 ui,
@@ -452,8 +477,9 @@ pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
 
 fn bench(frame: &mut Framebuffer, ui: &Ui) {
     header(frame, b"BENCH TEST");
+    let right = ui.header_right(frame);
     let Some(elapsed) = ui.bench_elapsed else {
-        frame.right_text(0, b"30 SEC");
+        frame.header_value(right, b"30 SEC");
         frame.text(MARGIN, 10, b"READY", 2, true);
         footer(frame, ui, b"BACK");
         return;
@@ -461,9 +487,9 @@ fn bench(frame: &mut Framebuffer, ui: &Ui) {
 
     let mut buffer = [0; 2];
     let seconds = decimal(elapsed / 1000, &mut buffer);
-    let x = RIGHT - text_width(b"/30S", 1) - 1 - text_width(seconds, 1);
+    let x = right - text_width(b"/30S", 1) - 1 - text_width(seconds, 1);
     frame.text(x, 0, seconds, 1, true);
-    frame.right_text(0, b"/30S");
+    frame.header_value(right, b"/30S");
     let action: &[u8] = if let Some(label) = bench_stage_label(elapsed) {
         frame.text(MARGIN, 10, label, 2, true);
         b"STOP"
@@ -504,12 +530,13 @@ fn active_tone(frame: &mut Framebuffer, hz: u32, with_label: bool, right: usize)
 }
 
 fn details(frame: &mut Framebuffer, ui: &Ui) {
+    let right = ui.header_right(frame);
     match ui.tool() {
-        Tool::Noise => frame.right_text(0, b"2 SEC"),
-        Tool::Sweep => frame.right_text(0, b"20-20K 10S"),
-        Tool::Stereo if !ui.nano => frame.right_text(0, b"1K 2S"),
-        Tool::Stereo => frame.right_text(0, b"1K Hz"),
-        _ => active_tone(frame, ui.hz, false, RIGHT),
+        Tool::Noise => frame.header_value(right, b"2 SEC"),
+        Tool::Sweep => frame.header_value(right, b"20-20K 10S"),
+        Tool::Stereo if !ui.nano => frame.header_value(right, b"1K 2S"),
+        Tool::Stereo => frame.header_value(right, b"1K Hz"),
+        _ => active_tone(frame, ui.hz, false, right),
     }
 }
 
@@ -531,8 +558,8 @@ fn home_serviced(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
     }
     serviced_card(
         frame,
-        b"OPENDAC",
-        (ui.home_index, ui.home_len()),
+        ui,
+        (b"OPENDAC", (ui.home_index, ui.home_len())),
         (title, subtitle),
         icon,
         (None, ui.nav_card_step(), ""),
@@ -595,8 +622,8 @@ fn timer_choices(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
     let cursor = ui.setting_edit;
     serviced_heading(
         frame,
-        title,
-        b"",
+        ui,
+        (title, b""),
         None,
         Some((cursor, values.len())),
         None,
@@ -629,8 +656,8 @@ fn settings(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
     if ui.page == Page::Settings {
         serviced_card(
             frame,
-            b"SETTINGS",
-            (ui.setting, ui.settings_len()),
+            ui,
+            (b"SETTINGS", (ui.setting, ui.settings_len())),
             (title, subtitle),
             icon,
             (None, ui.nav_card_step(), ""),
@@ -639,7 +666,15 @@ fn settings(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
     } else if ui.setting < 2 {
         timer_choices(frame, ui, service);
     } else {
-        study::serviced_notice(frame, title, subtitle, b"", Icon::Sliders, b"EDIT", service);
+        study::serviced_notice(
+            frame,
+            ui,
+            (title, b"EDIT"),
+            subtitle,
+            b"",
+            Icon::Sliders,
+            service,
+        );
     }
 }
 
@@ -699,8 +734,8 @@ fn tool_card(frame: &mut Framebuffer, ui: &Ui) {
     let (title, subtitle, icon) = tool_labels(ui, &mut buffer);
     serviced_card(
         frame,
-        b"TOOLS",
-        (ui.tools_index, Ui::TOOLS_LEN),
+        ui,
+        (b"TOOLS", (ui.tools_index, Ui::TOOLS_LEN)),
         (title, subtitle),
         icon,
         (None, ui.nav_card_step(), ""),
@@ -714,7 +749,7 @@ fn sine_tone(frame: &mut Framebuffer, ui: &Ui) {
     } else {
         b"STEP 1 HZ"
     };
-    heading(frame, b"SINE TONE", step, None, None, None);
+    heading(frame, ui, b"SINE TONE", step);
     let mut frequency = [0; 5];
     let digits = decimal(ui.hz, &mut frequency);
     let end = ink(frame, 2, 9, digits, false, 2);
@@ -748,8 +783,8 @@ fn usb(frame: &mut Framebuffer, ui: &Ui) {
         let (title, subtitle, icon) = usb_labels(ui);
         serviced_card(
             frame,
-            b"USB",
-            (ui.usb.index, UsbMode::ALL.len()),
+            ui,
+            (b"USB", (ui.usb.index, UsbMode::ALL.len())),
             (title, subtitle),
             icon,
             (None, ui.nav_card_step(), ""),
@@ -760,7 +795,7 @@ fn usb(frame: &mut Framebuffer, ui: &Ui) {
 
     let mode = ui.usb.mode;
     if let Some(error) = ui.usb.dac_error {
-        usb_dac_error(frame, error);
+        usb_dac_error(frame, ui, error);
         return;
     }
     if mode == UsbMode::Dac
@@ -796,10 +831,10 @@ fn usb(frame: &mut Framebuffer, ui: &Ui) {
             (label, b"HOLD TO EXIT", b"")
         }
     };
-    notice(frame, title, main, action, Icon::Usb, badge);
+    notice(frame, ui, (title, badge), main, action, Icon::Usb);
 }
 
-fn usb_dac_error(frame: &mut Framebuffer, error: super::UsbDacError) {
+fn usb_dac_error(frame: &mut Framebuffer, ui: &Ui, error: super::UsbDacError) {
     // render() clears the frame before dispatch, including old meters and volume hints.
     ink(frame, 2, 0, b"USB DAC", true, 1);
     let mut label = *b"ERROR  E000";
@@ -810,11 +845,16 @@ fn usb_dac_error(frame: &mut Framebuffer, error: super::UsbDacError) {
     } else {
         &label[..5]
     };
-    let badge_x = WIDTH - measure(badge, true) - 6;
-    frame.fill(37, 2, badge_x - 41, 1, true);
+    let right = if ui.battery.is_some() {
+        ui.header_right(frame)
+    } else {
+        WIDTH
+    };
+    let badge_x = right - measure(badge, true) - 6;
+    frame.fill(37, 2, badge_x.saturating_sub(41), 1, true);
     ink(frame, badge_x + 3, 1, badge, true, 1);
     for y in 0..7 {
-        for x in badge_x..WIDTH {
+        for x in badge_x..right {
             frame.set(x, y, !frame.pixel(x, y));
         }
     }
@@ -870,14 +910,18 @@ fn usb_dac(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
     ink(frame, 2, 0, b"USB DAC", true, 1);
     service();
     let (label, width): (&[u8], usize) = if ui.usb.meters.is_some() {
-        (b"48 KHZ / 16 BIT", 16)
+        if ui.battery.is_some() {
+            (b"48KHZ/16BIT", 16)
+        } else {
+            (b"48 KHZ / 16 BIT", 16)
+        }
     } else if ui.usb.status == UsbStatus::Waiting {
         (b"WAITING", 50)
     } else {
         (b"CONNECTED", 40)
     };
-    frame.fill(39, 2, width, 1, true);
-    let mut x = RIGHT - measure(label, true);
+    let mut x = ui.header_right(frame) - measure(label, true);
+    frame.fill(39, 2, width.min(x.saturating_sub(42)), 1, true);
     for part in label.chunks(4) {
         x = ink(frame, x, 0, part, true, 1);
         service();
@@ -954,6 +998,7 @@ pub(super) fn music(frame: &mut Framebuffer, ui: &Ui, name: &str) {
         Some(Transport::Failed) => b"AUDIO ERROR",
     };
     if m.directory.len() == 0 {
+        ui.header_right(frame);
         header(frame, title);
         let message: &[u8] = match m.directory {
             Directory::Missing => b"NO LIBRARY",
@@ -975,7 +1020,7 @@ pub(super) fn music(frame: &mut Framebuffer, ui: &Ui, name: &str) {
     let (mut total_buffer, mut current_buffer) = ([0; 6], [0; 6]);
     let total = decimal((m.directory.len() - skip) as u32, &mut total_buffer);
     let current = decimal((m.index + 1 - skip) as u32, &mut current_buffer);
-    let x = RIGHT - text_width(total, 1);
+    let x = ui.header_right(frame) - text_width(total, 1);
     let current_x = x - 7 - text_width(current, 1);
     let title: &[u8] = if MARGIN + text_width(title, 1) >= current_x {
         match m.now {
@@ -1061,7 +1106,7 @@ impl Ui {
         frame.bytes[..7 * STRIDE].fill(0);
         let after = ink(frame, 2, 0, label, true, 1);
         let start = 47.max(after + 2);
-        let pitch = (128 - start) / 10;
+        let pitch = (self.header_right(frame) + 2 - start) / 10;
         for i in 0..10 {
             service();
             let filled = i < usize::from(step);
@@ -1159,7 +1204,14 @@ impl Ui {
             fold(status, &mut label)
         };
         service();
-        notice(frame, b"SD CARD", text, b"PLEASE WAIT", Icon::Sd, b"");
+        notice(
+            frame,
+            self,
+            (b"SD CARD", b""),
+            text,
+            b"PLEASE WAIT",
+            Icon::Sd,
+        );
         service();
         if self.wheel_preview != 0 {
             self.render_hold_preview(frame);
@@ -1368,7 +1420,7 @@ fn standalone_music(
     if browser.root && (matches!(directory, Directory::Loaded { .. }) || browser.source) {
         if browser.source {
             if ui.nano && browser.internal_enabled {
-                heading(frame, b"FILES", b"", None, None, None);
+                heading(frame, ui, b"FILES", b"");
                 for (index, label) in [b"SD CARD".as_slice(), b"INTERNAL STORAGE"]
                     .into_iter()
                     .enumerate()
@@ -1383,7 +1435,7 @@ fn standalone_music(
                 }
                 return;
             }
-            heading(frame, b"FOLDERS", b"", None, None, None);
+            heading(frame, ui, b"FOLDERS", b"");
             symbol(frame, 3, 12, Icon::Folder, 2);
             if measure(source, true) * 2 <= 94 {
                 ink(frame, 24, 9, source, true, 2);
@@ -1426,8 +1478,11 @@ fn standalone_music(
             };
             serviced_card(
                 frame,
-                b"LIBRARY",
-                (browser.root_index, super::LibraryView::card_count(ui.nano)),
+                ui,
+                (
+                    b"LIBRARY",
+                    (browser.root_index, super::LibraryView::card_count(ui.nano)),
+                ),
                 (title, subtitle),
                 icon,
                 (browser.progress, ui.nav_card_step(), song),
@@ -1455,9 +1510,9 @@ fn standalone_music(
             status => (card_message(status), b"", Icon::Sd),
         };
         if ui.nano && directory == Directory::Missing && browser.interrupted {
-            notice(frame, source, b"CARD REMOVED", hint, icon, b"STOPPED");
+            notice(frame, ui, (source, b"STOPPED"), b"CARD REMOVED", hint, icon);
         } else {
-            notice(frame, source, message, hint, icon, b"");
+            notice(frame, ui, (source, b""), message, hint, icon);
         }
     }
     service();
@@ -1673,8 +1728,8 @@ fn music_rows(
     } else {
         serviced_heading(
             frame,
-            parent,
-            counter,
+            ui,
+            (parent, counter),
             heading_marker,
             None,
             browser.progress,
@@ -1943,23 +1998,15 @@ fn music_label(
 }
 
 fn tone(frame: &mut Framebuffer, ui: &Ui) {
-    let step_label: &[u8] = if ui.coarse {
+    let right = ui.header_right(frame);
+    let step_label: &[u8] = if ui.coarse && ui.battery.is_some() {
+        b"STEP 100Hz"
+    } else if ui.coarse {
         b"STEP 100 Hz"
     } else {
         b"STEP 1 Hz"
     };
-    if ui.page == Page::Tool(Tool::Tone) && ui.live_tool != LiveTool::Idle {
-        frame.right_text(
-            0,
-            if ui.coarse {
-                b"WHEEL 100HZ"
-            } else {
-                b"WHEEL 1HZ"
-            },
-        );
-    } else {
-        frame.right_text(0, step_label);
-    }
+    frame.header_value(right, step_label);
     let mut buffer = [0; 5];
     let digits = decimal(ui.hz, &mut buffer);
     let end = frame.text(MARGIN, 10, digits, 2, true);
