@@ -275,7 +275,7 @@ fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano, internal_sd: bool, prob
     assert_eq!(owner(nano), 1);
     audio_retired(nano);
     check_reserved(nano, "return from USB DAC");
-    for event in [Event::Back, Event::Rotate(2), Event::Select] {
+    for event in [Event::Back, Event::Rotate(-2), Event::Select] {
         control_input(nano, &mut seq, event);
     }
     assert_eq!(owner(nano), 2);

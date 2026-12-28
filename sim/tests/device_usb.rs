@@ -165,7 +165,7 @@ fn nano_device_round_trip() {
         ("Open Screen Timeout", Event::Select),
         ("Back to Settings", Event::Back),
         ("Back to Home Settings", Event::Back),
-        ("Return to Player", Event::Rotate(1)),
+        ("Return to Player", Event::Rotate(-3)),
     ];
     for (stage, event) in actions {
         assert_eq!(ui.nano_input(event), None, "{stage}: requested playback");
