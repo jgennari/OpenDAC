@@ -32,13 +32,18 @@ fn screen(ui: &Ui) -> Vec<u8> {
 }
 
 #[test]
-fn wheel_up_enter_hold_back_returns_to_same_highlight() {
+fn wheel_stops_at_first_item_and_hold_back_restores_highlight() {
     let mut controls = Controls::default();
     let mut ui = Ui::default();
     let initial = screen(&ui);
     for (i, pins) in [0, 1, 3, 2, 0].into_iter().enumerate() {
         let input = Inputs::default().with_gpio2(pins << 14);
         controls.sample(i as u64 * 400, input, |e| ui.input(e));
+    }
+    assert_eq!(screen(&ui), initial);
+    for (i, pins) in [2, 3, 1, 0].into_iter().enumerate() {
+        let input = Inputs::default().with_gpio2(pins << 14);
+        controls.sample(1700 + i as u64 * 75, input, |e| ui.input(e));
     }
     let highlighted = screen(&ui);
     assert_ne!(initial, highlighted);
