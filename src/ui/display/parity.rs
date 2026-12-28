@@ -513,7 +513,7 @@ fn battery_transitions_keep_playback_and_settings_navigation_live() {
         ui.input(event);
     }
     assert_eq!(ui.page, Page::Home);
-    for event in [Rotate(-1), Select, Rotate(1), Select] {
+    for event in [Rotate(2), Select, Rotate(1), Select] {
         ui.input(event);
     }
     assert_eq!(ui.page, Page::EditSetting);
@@ -558,7 +558,7 @@ fn settings_service_audio_while_preserving_pixels() {
     ui.enable_usb();
     ui.set_battery(THREE_BARS);
     for event in [
-        Rotate(-1),
+        Rotate(3),
         Select,
         Select,
         Back,

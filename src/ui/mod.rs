@@ -635,7 +635,7 @@ impl Ui {
     fn settings_input(&mut self, event: Event) {
         match (self.page, event) {
             (Page::Settings, Event::Rotate(steps)) => {
-                self.setting = wrap_index(self.setting, steps, self.settings_len());
+                self.setting = offset_index(self.setting, steps, self.settings_len());
                 self.rebuild_accepted &= self.setting == REBUILD_LIBRARY;
             }
             (Page::Settings, Event::Select) if self.setting == REBUILD_LIBRARY => {
@@ -949,7 +949,7 @@ impl Ui {
             Page::Home => {
                 match event {
                     Event::Rotate(steps) => {
-                        self.home_index = wrap_index(self.home_index, steps, self.home_len());
+                        self.home_index = offset_index(self.home_index, steps, self.home_len());
                     }
                     Event::Back if self.show_now_playing() => (),
                     Event::Select | Event::Play if self.home_item() == HomeItem::Player => {
@@ -1015,7 +1015,7 @@ impl Ui {
     fn rotate(&mut self, detents: i32) {
         match self.page {
             Page::Tools => {
-                self.tools_index = wrap_index(self.tools_index, detents, Self::TOOLS_LEN)
+                self.tools_index = offset_index(self.tools_index, detents, Self::TOOLS_LEN)
             }
             Page::Home | Page::Settings | Page::EditSetting => unreachable!(),
             Page::Tool(Tool::Tone) | Page::TuneWave => {
@@ -1178,12 +1178,6 @@ impl Ui {
             self.render(frame);
         }
     }
-}
-
-fn wrap_index(index: usize, steps: i32, len: usize) -> usize {
-    // Only finite tool and settings menus wrap.
-    let next = index + steps.rem_euclid(len as i32) as usize;
-    if next >= len { next - len } else { next }
 }
 
 pub(crate) fn offset_index(index: usize, detents: i32, len: usize) -> usize {

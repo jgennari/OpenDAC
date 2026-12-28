@@ -11,7 +11,7 @@ pub(crate) fn sine_tone_card() -> Ui {
 pub(crate) fn timeout_editor() -> Ui {
     let mut ui = Ui::default();
     for event in [
-        Event::Rotate(-1),
+        Event::Rotate(2),
         Event::Select,
         Event::Select,
         Event::Rotate(1),

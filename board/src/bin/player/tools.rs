@@ -228,7 +228,7 @@ mod tests {
     fn off_disables_auto_power_off() {
         let mut t = Tools::default();
         for e in [
-            Event::Rotate(-1),
+            Event::Rotate(2),
             Event::Select,
             Event::Rotate(1),
             Event::Select,

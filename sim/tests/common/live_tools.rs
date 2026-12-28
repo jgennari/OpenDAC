@@ -197,14 +197,14 @@ fn lag_one(pcm: &[i16]) -> f64 {
 fn linked_live_tone_controls_and_volume_limit() {
     let mut p = Player::new();
     p.navigate(&[
-        Event::Rotate(-1),
+        Event::Rotate(3),
         Event::Select, // Settings
         Event::Rotate(3),
         Event::Select, // Volume limit
         Event::Rotate(-3),
         Event::Select, // 25%
         Event::Back,
-        Event::Rotate(1), // back to Player
+        Event::Rotate(-3), // back to Player
     ]);
     p.tools(0);
     let list = *p.nano.frame();

@@ -34,6 +34,8 @@ On the Nano, **Settings → Startup Volume** offers **Safe** (the last level up 
 
 Hold the wheel for **three seconds** to shut down. Release during the countdown to cancel. Eject shared drives first. USB power defers cutoff until unplugged. Wait five seconds, then hold the wheel for three seconds to power on. See [Nano shutdown](docs/development/059-power.md) for replay commands and hardware limits.
 
+On Home, Tools and Settings, the wheel and Previous/Next buttons stop at the first and last items.
+
 The screen defaults to **Always On**. The two timer lists highlight the cursor and check the saved value. Under [Settings](docs/development/059-settings.md), turn to preview, click to save or hold for Back to discard. **Auto Power Off** defaults to five minutes of inactivity on battery when paused or stopped. USB power, File or DAC mode, playback and active signal generation suspend it. USB modes remain on Home.
 
 The [battery badge](docs/development/059-badge.md) shows up to four bars on battery. An unknown reading shows a question mark. The bolt stays visible whenever USB is connected, even at full charge.

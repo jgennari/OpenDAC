@@ -499,8 +499,8 @@ mod tests {
                 sample(&mut ui, input, ms);
             }
         }
-        // From Home, two detents left to Settings.
-        for bits in [1, 3, 2, 0, 1, 3, 2, 0] {
+        // From Tools on Home, one detent right to Settings.
+        for bits in [2, 3, 1, 0] {
             sample(&mut ui, UP.with_gpio2(bits << 14), 1);
         }
         click(&mut ui, &mut sample);

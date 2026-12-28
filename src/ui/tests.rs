@@ -9,7 +9,7 @@ fn focus_tool(ui: &mut Ui, position: i32) {
 }
 
 fn focus_timeout(ui: &mut Ui) {
-    ui.input(Rotate(-1));
+    ui.input(Rotate(i32::MAX));
     ui.input(Select);
 }
 
@@ -26,7 +26,7 @@ fn usb_modes_change_on_select_and_back_restores_usb_control() {
     assert_eq!(ui.tool(), Tool::Music);
     assert_eq!(ui.usb_mode(), UsbMode::Control);
     assert_eq!(ui.take_usb_request(), None);
-    ui.nano_input(Rotate(-1));
+    ui.nano_input(Rotate(2));
     assert_eq!(ui.tool(), Tool::Screen);
     ui.enable_usb();
     ui.nano_input(Previous);
@@ -77,7 +77,7 @@ fn usb_modes_change_on_select_and_back_restores_usb_control() {
 fn usb_control_labels_fit_the_oled_card() {
     let mut ui = Ui::nano();
     ui.enable_usb();
-    ui.nano_input(Rotate(-2));
+    ui.nano_input(Rotate(2));
     assert_eq!(ui.tool(), Tool::Usb);
     ui.nano_input(Select);
 
@@ -95,14 +95,16 @@ fn home_starts_at_player_and_rocker_follows_the_shared_tool_order() {
 
     let mut simulator = Ui::default();
     for ui in [&mut nano, &mut simulator] {
+        assert_eq!(ui.nano_input(Previous), None);
         for item in [HomeItem::Player, HomeItem::Tools, HomeItem::Settings] {
             assert_eq!((ui.page, ui.home_item(), ui.hz()), (Page::Home, item, 440));
             assert_eq!(ui.nano_input(Next), None);
         }
-        assert_eq!(ui.home_item(), HomeItem::Player);
+        assert_eq!(ui.home_item(), HomeItem::Settings);
 
-        ui.nano_input(Next);
+        ui.nano_input(Previous);
         ui.nano_input(Select);
+        assert_eq!(ui.nano_input(Previous), None);
         for tool in [
             Tool::Tone,
             Tool::Notes,
@@ -115,9 +117,9 @@ fn home_starts_at_player_and_rocker_follows_the_shared_tool_order() {
             assert_eq!((ui.page, ui.tool(), ui.hz()), (Page::Tools, tool, 440));
             assert_eq!(ui.nano_input(Next), None);
         }
-        assert_eq!(ui.tool(), Tool::Tone);
-        assert_eq!(ui.nano_input(Previous), None);
         assert_eq!(ui.tool(), Tool::Bench);
+        assert_eq!(ui.nano_input(Previous), None);
+        assert_eq!(ui.tool(), Tool::Stereo);
     }
 }
 
@@ -232,28 +234,60 @@ fn first_nano_play_after_timeout_only_wakes_the_screen() {
 }
 
 #[test]
-fn menus_wrap_and_back_preserves_the_focused_tool() {
+fn settings_stop_at_both_ends_with_and_without_library() {
+    for library in [false, true] {
+        let mut ui = Ui::default();
+        if library {
+            ui.enable_music();
+        }
+        focus_timeout(&mut ui);
+        assert_eq!(ui.page, Page::Settings);
+        ui.nano_input(Previous);
+        assert_eq!(ui.setting, 0);
+        ui.input(Rotate(i32::MAX));
+        assert_eq!(ui.setting, ui.settings_len() - 1);
+        ui.nano_input(Next);
+        assert_eq!(ui.setting, ui.settings_len() - 1);
+        ui.input(Rotate(i32::MIN));
+        assert_eq!(ui.setting, 0);
+    }
+}
+
+#[test]
+fn menus_clamp_large_rotations_and_back_preserves_focus() {
     let mut ui = Ui::default();
-    ui.input(Rotate(-1));
+    ui.input(Rotate(1));
+    ui.input(Rotate(i32::MAX));
+    assert_eq!((ui.page, ui.home_item()), (Page::Home, HomeItem::Settings));
     ui.input(Select);
     assert_eq!(ui.page, Page::Settings);
     ui.input(Back);
     assert_eq!((ui.page, ui.home_item()), (Page::Home, HomeItem::Settings));
 
-    for event in [Rotate(-1), Select, Rotate(1), Select] {
-        ui.input(event);
-    }
+    ui.input(Rotate(-1));
+    ui.input(Rotate(i32::MIN));
+    assert_eq!((ui.page, ui.home_item()), (Page::Home, HomeItem::Player));
+    ui.input(Rotate(1));
+    ui.input(Select);
+    assert_eq!((ui.page, ui.tool()), (Page::Tools, Tool::Tone));
+    ui.input(Rotate(1));
+    ui.input(Rotate(i32::MAX));
+    assert_eq!(ui.tool(), Tool::Bench);
+    ui.input(Rotate(-1));
+    ui.input(Rotate(i32::MIN));
+    assert_eq!(ui.tool(), Tool::Tone);
+
+    ui.input(Rotate(1));
+    ui.input(Select);
     assert_eq!(ui.page, Page::Tool(Tool::Notes));
     ui.input(Back);
     assert_eq!((ui.page, ui.tool()), (Page::Tools, Tool::Notes));
+    ui.input(Back);
+    assert_eq!((ui.page, ui.home_item()), (Page::Home, HomeItem::Tools));
+    ui.input(Select);
+    assert_eq!((ui.page, ui.tool()), (Page::Tools, Tool::Notes));
     ui.input(Select);
     assert_eq!(ui.page, Page::Tool(Tool::Notes));
-
-    ui.input(Back);
-    let len = Ui::TOOLS_LEN as i32;
-    let steps = i32::MAX - i32::MAX % len - 2;
-    ui.input(Rotate(steps));
-    assert_eq!(ui.tool(), Tool::Bench);
 }
 
 #[test]
@@ -741,7 +775,7 @@ fn bench_progress_keeps_the_screen_awake_until_completion_or_stop() {
     for event in [Back, Rotate(-1), Select] {
         ui.input(event);
     }
-    ui.input(Rotate(-1));
+    ui.input(Rotate(i32::MAX));
     ui.input(Play);
     assert_eq!(ui.take_play(), Some(Signal::BenchTest));
     ui.set_bench_elapsed(0);
@@ -1146,7 +1180,7 @@ fn settings_keep_auto_advance_and_stop_available() {
         Back,
         Back,
         Back,
-        Rotate(-1),
+        Rotate(i32::MAX),
         Select,
         Rotate(1),
         Select,
@@ -1261,6 +1295,7 @@ fn nano_navigation_cards_keep_short_home_labels_and_pan_large_titles_by_pixels()
         desktop.input(Rotate(1));
     }
 
+    ui.nano_input(Rotate(i32::MIN));
     focus_tool(&mut ui, 6);
     ui.render(&mut frame);
     let compact = frame.clone();
@@ -2098,7 +2133,9 @@ fn grouped_home_tools_and_finite_choices_have_local_dots() {
         assert_dots(&ui, 4, index);
         ui.nano_input(Next);
     }
-    assert_eq!(ui.home_item(), HomeItem::Player);
+    assert_eq!(ui.home_item(), HomeItem::Settings);
+    assert_dots(&ui, 4, 3);
+    ui.nano_input(Rotate(i32::MIN));
     ui.nano_input(Select);
     assert!(ui.music_open());
     for index in 0..3 {
@@ -2136,9 +2173,8 @@ fn grouped_home_tools_and_finite_choices_have_local_dots() {
         }
         ui.nano_input(Next);
     }
-    assert_eq!(ui.tool(), Tool::Tone);
-    ui.nano_input(Previous);
     assert_eq!(ui.tool(), Tool::Bench);
+    assert_dots(&ui, 7, 6);
     ui.nano_input(Back);
     assert_eq!(ui.home_item(), HomeItem::Tools);
     ui.nano_input(Select);
@@ -2293,7 +2329,7 @@ fn auto_advance_off_stops_at_natural_eof_from_playback_and_browser() {
             Back,
             Back,
             Back,
-            Rotate(-1),
+            Rotate(i32::MAX),
             Select,
             Rotate(2),
             Select,
@@ -2303,7 +2339,7 @@ fn auto_advance_off_stops_at_natural_eof_from_playback_and_browser() {
             ui.input(event);
         }
         assert!(ui.auto_advance_off);
-        for event in [Back, Rotate(1), Select, Select, Select] {
+        for event in [Back, Rotate(i32::MIN), Select, Select, Select] {
             ui.input(event);
         }
         assert_eq!(
@@ -2338,7 +2374,7 @@ fn player_volume_limit_clamps_turns_and_discards_gain_above_the_cap() {
         Back,
         Back,
         Back,
-        Rotate(-1),
+        Rotate(i32::MAX),
         Select,
         Rotate(3), // Volume limit
         Select,
@@ -2349,7 +2385,7 @@ fn player_volume_limit_clamps_turns_and_discards_gain_above_the_cap() {
     }
     assert_eq!(ui.volume_limit(), 25);
     assert_eq!(ui.music_volume(), 25);
-    for event in [Back, Rotate(1), Select, Select, Select] {
+    for event in [Back, Rotate(i32::MIN), Select, Select, Select] {
         ui.input(event);
     }
     assert_eq!(
@@ -2370,7 +2406,7 @@ fn player_volume_limit_clamps_turns_and_discards_gain_above_the_cap() {
         Back,
         Back,
         Back,
-        Rotate(-1),
+        Rotate(i32::MAX),
         Select,
         Select,
         Rotate(i32::MAX),
@@ -2847,9 +2883,8 @@ fn nano_internal_source_is_opt_in_and_switches_from_missing_sd() {
 #[test]
 fn timer_choice_lists_distinguish_saved_value_from_cursor() {
     let mut ui = Ui::nano();
-    for e in [Rotate(-1), Select, Select] {
-        ui.input(e);
-    }
+    focus_timeout(&mut ui);
+    ui.input(Select);
     let mut f = Framebuffer::default();
     ui.render(&mut f);
     assert!(f.pixel(100, 9) && !f.pixel(5, 12)); // checked and focused
@@ -2883,7 +2918,7 @@ fn nano_settings_stage_cards_editors_and_scrolling_rebuild_title() {
     assert_eq!(ui.page, Page::EditSetting);
     assert!(ui.stage_navigation());
     ui.input(Back);
-    ui.input(Rotate(-1));
+    ui.input(Rotate(REBUILD_LIBRARY as i32));
     assert_eq!(ui.setting, REBUILD_LIBRARY);
     assert!(ui.stage_navigation());
 
@@ -2913,7 +2948,7 @@ fn settings_rebuild_library_queues_once_and_acknowledges_click() {
     for mut ui in [Ui::nano(), Ui::default()] {
         ui.enable_music();
         focus_timeout(&mut ui);
-        ui.input(Rotate(-1));
+        ui.input(Rotate(REBUILD_LIBRARY as i32));
         assert_eq!(ui.setting, REBUILD_LIBRARY);
         assert_eq!(ui.nav_scroll_changed("", 2), ui.nano);
         assert!(!ui.take_rebuild_library());
@@ -2932,8 +2967,8 @@ fn settings_rebuild_library_queues_once_and_acknowledges_click() {
         ui.render_during_playback(&mut serviced, &mut || {});
         assert_eq!(serviced, accepted);
 
-        ui.input(Rotate(1));
         ui.input(Rotate(-1));
+        ui.input(Rotate(1));
         ui.render(&mut serviced);
         assert_eq!(serviced, prompt);
         ui.input(Select);

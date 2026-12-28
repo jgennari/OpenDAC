@@ -193,7 +193,7 @@ fn usb_hold(mode: UsbMode, detents: i32) {
         nano.mount(vec![("ALBUM/TRACK.WAV".into(), wav())]).unwrap();
     }
     advance(&mut nano, 350);
-    let browse = [Event::Rotate(-2), Event::Select, Event::Rotate(detents)];
+    let browse = [Event::Rotate(2), Event::Select, Event::Rotate(detents)];
     navigate(&mut nano, &browse);
     let selector = *nano.frame();
     nano.input(Event::Select);
@@ -236,7 +236,7 @@ fn cancel_wheel_shutdown_from_usb_file_waiting() {
 fn cancel_wheel_shutdown_from_screen_timeout_editor() {
     let mut nano = player();
     advance(&mut nano, 350);
-    let browse = [Event::Rotate(-1), Event::Select];
+    let browse = [Event::Rotate(3), Event::Select];
     navigate(&mut nano, &browse);
     let settings = *nano.frame();
     navigate(&mut nano, &[Event::Select]);

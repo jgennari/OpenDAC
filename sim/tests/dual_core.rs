@@ -652,7 +652,7 @@ fn linked_browsing_stays_open_then_sleep_and_wake_pause() {
     let mut nano = Nano::load(&player_elf()).unwrap();
     run_instructions(&mut nano, 8_000_000);
     for event in [
-        Event::Rotate(-1), // Settings
+        Event::Rotate(3), // Settings
         Event::Select,
         Event::Select,    // Edit Screen Timeout
         Event::Rotate(1), // 15 seconds
@@ -662,7 +662,7 @@ fn linked_browsing_stays_open_then_sleep_and_wake_pause() {
         nano.input(event);
         run_instructions(&mut nano, 4_000_000);
     }
-    nano.input(Event::Rotate(1)); // Player
+    nano.input(Event::Rotate(-3)); // Player
     run_instructions(&mut nano, 4_000_000);
 
     let (wav, _) = wav_fixture(48_000 * 26, 48_000);

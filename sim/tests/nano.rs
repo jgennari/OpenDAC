@@ -173,7 +173,7 @@ fn linked_usb_dac_pcm_and_panel() {
     ui.enable_music();
     ui.enable_usb();
     for (seq, event) in [
-        Event::Rotate(-2),
+        Event::Rotate(2),
         Event::Select,
         Event::Rotate(1),
         Event::Select,

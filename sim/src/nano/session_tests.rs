@@ -180,9 +180,9 @@ fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano, internal_sd: bool, prob
     }
     nano.attach_emmc(image);
     nano.file_utmi();
-    // Navigate from Music through Screen to the USB menu.
+    // Navigate from Music directly to the USB menu.
     for event in [
-        Event::Rotate(-2),
+        Event::Rotate(2),
         Event::Select,
         Event::Rotate(2),
         Event::Select,
@@ -366,7 +366,7 @@ fn linked_failed_retirement_keeps_the_music_overlay() {
         Event::Back,
         Event::Back,
         Event::Back,
-        Event::Rotate(-2),
+        Event::Rotate(2),
         Event::Select,
         Event::Rotate(2),
         Event::Select,

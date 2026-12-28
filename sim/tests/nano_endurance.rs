@@ -2035,7 +2035,7 @@ fn settings_and_home_keep_music_running_until_explicit_return() {
     ui.enable_music();
     ui.enable_usb();
     for event in [
-        Event::Rotate(-1),
+        Event::Rotate(3),
         Event::Select,
         Event::Rotate(1),
         Event::Select,
@@ -2289,7 +2289,7 @@ fn emmc_settings_survive_cold_boot() {
         panic!("shutdown did not quiesce");
     }
     fn edit(n: &mut Nano, delta: i32) {
-        for event in [Rotate(-1), Select, Rotate(4), Select, Rotate(delta), Select] {
+        for event in [Rotate(3), Select, Rotate(4), Select, Rotate(delta), Select] {
             settle(n, event, "startup volume");
         }
     }
@@ -2304,13 +2304,13 @@ fn emmc_settings_survive_cold_boot() {
     let mut n = cold_boot(n.take_emmc().unwrap());
     edit(&mut n, -1);
     settle(&mut n, Back, "Home");
-    settle(&mut n, Rotate(1), "Player");
+    settle(&mut n, Rotate(-3), "Player");
     play(&mut n, 18);
     settle(&mut n, Rotate(-1), "raise to 19%");
     let mut n = cold_boot(shutdown(&mut n));
     edit(&mut n, -1);
     settle(&mut n, Back, "Home");
-    settle(&mut n, Rotate(1), "Player");
+    settle(&mut n, Rotate(-3), "Player");
     play(&mut n, 19);
     let mut n = cold_boot(shutdown(&mut n));
     play(&mut n, 15);

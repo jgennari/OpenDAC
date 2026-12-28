@@ -23,3 +23,7 @@ NANO_RX="$(./scripts/player.sh path)" cargo test --offline --locked --release -p
 ```
 
 To repeat on a qualified device, play a track in Files, hold the wheel to browse, and turn through a folder page boundary. Repeat after pausing from Now Playing. Physical display latency and audio continuity still need hardware measurements.
+
+## Menu boundaries
+
+Run `cargo test -p opendac --lib ui::` to check Home, Tools and Settings on the host. The tests cover wheel turns past both ends, Previous and Next at the edges, and returning to the focused tool with Back. They exercise both Settings layouts, with and without the music library.

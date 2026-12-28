@@ -9,7 +9,7 @@ mkdir -p docs/simulator/screens
 "$sim" --snapshot "$image" docs/simulator/emulator.png 1 select 4 select 1
 "$sim" --oled "$image" docs/simulator/screens/home.png
 "$sim" --oled "$image" docs/simulator/screens/tools.png 1 select 3
-"$sim" --oled "$image" docs/simulator/screens/settings.png -1 select
+"$sim" --oled "$image" docs/simulator/screens/settings.png 3 select
 "$sim" --oled "$image" docs/simulator/screens/pitch.png 1 select 1 select
 "$sim" --oled "$image" docs/simulator/screens/wave.png 1 select 2 select 1
 "$sim" --oled "$image" docs/simulator/screens/noise.png 1 select 3 select 1
