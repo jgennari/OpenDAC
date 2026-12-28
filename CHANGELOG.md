@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## v0.5.14
+
+### Menu navigation and readability
+
+- Home, Tools and Settings now stop at the first and last items when you turn the wheel or press Previous or Next.
+- The battery icon stays visible while you browse the library, use a signal tool, edit settings or open USB screens.
+- Long Settings titles show more letters before scrolling. The Auto Power Off editor now shows its full heading.
+- In **Player → Files**, SD Card and Internal Storage use the same rounded highlight as Artists and Albums.
+
+No migration is needed. The public player download is for emulator use only.
+
 ## v0.5.13
 
 ### Gapless playback and smoother menus

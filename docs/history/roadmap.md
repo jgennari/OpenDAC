@@ -4,6 +4,14 @@
 
 These checklists describe each release at the time it shipped. Build limits and procedures may have changed since then.
 
+## v0.5.14 — Menu navigation and readability
+
+- [x] Verify [rounded Files highlights](../development/oled-navigation.md#files-storage-selector) for both storage choices in host tests.
+- [x] Check [Settings titles and scrolling](../development/059-settings.md) in host framebuffer tests.
+- [x] Verify [battery icon pixels](../development/059-badge.md) across menus and editors in host tests.
+- [x] Check [Home, Tools and Settings boundaries](../development/oled-navigation.md#menu-boundaries) with wheel and rocker input in host tests.
+- [x] Confirm the [menu changes on one Nano](../development/oled-navigation.md#nano-menu-checks) through USB Control.
+
 ## v0.5.13 — Gapless playback, USB restart, Settings and faster file transfers
 
 ### Implemented

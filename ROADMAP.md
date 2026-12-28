@@ -26,14 +26,6 @@
 - [x] Verify [gapless FLAC, WAV and MP3 transitions](docs/verification/gapless.md) at matching output rates in Virtual Nano.
 - [ ] Verify gapless transitions on HW 1.0.0 with a digital capture across track boundaries.
 
-- [x] Verify [rounded Files highlights](docs/development/oled-navigation.md#files-storage-selector) for both storage choices in host tests.
-
-- [x] Check [Settings titles and scrolling](docs/development/059-settings.md) in host framebuffer tests.
-
-- [x] Verify [battery icon pixels](docs/development/059-badge.md) across menus and editors in host tests.
-
-- [x] Check [Home, Tools and Settings boundaries](docs/development/oled-navigation.md#menu-boundaries) with wheel and rocker input in host tests.
-
 - [x] Verify [OLED navigation while playing and paused](docs/development/oled-navigation.md) in Virtual Nano. Both FLAC wheel steps took at most 145 ms with zero reported underruns.
 
 - [ ] Measure decoder and SD latency, minimum audio reserve, both stacks and Stop latency.
@@ -139,6 +131,7 @@ Keep production builds independent of [stock fixtures](docs/history/stock-option
 
 | Area | Evidence and scope |
 | --- | --- |
+| Menus v0.5.14 | [Host tests and Nano OLED captures](docs/development/oled-navigation.md#nano-menu-checks) verified menu boundaries, battery visibility, Settings labels and both storage highlights. |
 | Player v0.5.13 | [Virtual Nano gapless transitions](docs/verification/gapless.md) passed. [Four-bit SD transfers and digital playback](docs/development/usb-width.md) passed on one Nano and card. Analog output remains unverified. |
 | Settings v0.5.12 | [Virtual Nano cold boots](docs/development/0512-settings.md) verified Fixed, Last Used and Safe. The offline backup passed in-memory updates. |
 | Library v0.5.11 | [Host cache tests and Nano measurements](docs/development/0511-library.md) cover incremental verification, cached browsing and manual rebuild. |

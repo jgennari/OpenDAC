@@ -31,3 +31,9 @@ Run `cargo test -p opendac --lib ui::` to check Home, Tools and Settings on the 
 ## Files storage selector
 
 The SD Card and Internal Storage rows use the same nine-pixel highlight as Artists and Albums. The host tests in `cargo test -p opendac --lib ui::` check both selections, including the four clear corner pixels.
+
+## Nano menu checks
+
+On December 28, 2026, USB Control captured OLED frames on one HW 1.0.0 Nano with the audio jack empty. On `5c914ca`, turning past either end of Home, Tools or Settings left the highlight in place. The USB power icon stayed visible in Library, the sine editor and Settings. Rebuild Library showed more letters before scrolling, and the Auto Power Off heading fit beside the icon.
+
+On `3b4c825`, both Files choices had a nine-pixel highlight with four clear corners. The USB power icon stayed visible. Full primary readback matched the candidate and the stock secondary was unchanged. The 48 kHz sine test paused, resumed and stopped with zero reported underflows. The final Home frame matched the boot frame. These checks used digital reports. Physical button input, SD playback and analog output were outside this run.
