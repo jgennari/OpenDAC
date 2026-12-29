@@ -389,6 +389,10 @@ fn linked_player_profile_reports_live_and_retired_metrics() {
 fn linked_player_profile_counts_a_pcm_deadline_miss() {
     let elf = player_elf();
     let mut nano = boot_and_select_track(&elf, "HIGH.flac", HIGH96_FLAC.to_vec());
+    let row = *nano.frame();
+    let idle = nano.playback_probe();
+    nano.clear_codec_events();
+    nano.set_host_muted(false);
     nano.input(Event::Play);
     let mut live = None;
     let mut saw_pcm = false;
@@ -406,10 +410,18 @@ fn linked_player_profile_counts_a_pcm_deadline_miss() {
     assert_eq!((live[1], live[4], live[6]), (96_000, 0, 0), "{live:?}");
     assert_eq!(read_player_profile(&mut nano, 64)[3], 0);
 
+    assert!(
+        nano.codec_unmuted(),
+        "codec never unmuted before starvation"
+    );
+    nano.drain_wire();
+    let wire_base = nano.wire_words();
+    let hold_start = nano.cycles();
+
     // Keep wire and DMA time advancing while the foreground cannot refill PCM.
     nano.hold_playback_foreground(60_000);
     for _ in 0..2 {
-        run_instructions(&mut nano, 1_000_000);
+        nano.run(1_000_000).unwrap();
     }
     let timing = nano.finish_rollover_replay();
     assert_eq!(timing.foreground_stalls, 1, "{timing:?}");
@@ -423,10 +435,112 @@ fn linked_player_profile_counts_a_pcm_deadline_miss() {
         "{fault:?}"
     );
     assert!((1..fault[3]).contains(&fault[2]), "{fault:?}");
-    let profile = read_player_profile(&mut nano, 66);
+    assert_eq!(read_player_profile(&mut nano, 66)[3], 1);
+
+    // Allow the codec's guarded silent shutdown to finish before asserting
+    // that all owners and clocks have retired.
+    let mut seq = 67;
+    let terminal = loop {
+        nano.run(1_000_000).unwrap();
+        let status = nano.device_ntv1(seq).unwrap();
+        seq += 1;
+        if matches!(status[0], 4..=6) {
+            break status;
+        }
+        assert!(
+            seq < 127,
+            "starvation cleanup did not terminate: {status:?}"
+        );
+    };
+    assert_eq!(
+        &terminal[..5],
+        &[5, 96_000, fault[2], HIGH_FRAMES as u32, 24]
+    );
+    assert_eq!(
+        (terminal[6], terminal[9], terminal[12]),
+        (1, 0, 10),
+        "{terminal:?}"
+    );
+    replay::assert_retired(&mut nano, idle.route);
+    assert!(!nano.codec_unmuted(), "codec unmuted after failure");
+
+    let wire = nano.drain_wire();
+    assert_eq!(wire.len() as u64, nano.wire_words() - wire_base);
+    let events = nano.codec_events();
+    let mute = events
+        .iter()
+        .find(|event| (event.register, event.value) == (0x090003, 0xcf))
+        .expect("missing emergency mute");
+    assert!((hold_start..hold_start + 80_000 * 48).contains(&mute.cycles));
+    let mute_slot = usize::try_from(mute.wire_words - wire_base).unwrap();
+    assert!(!wire[mute_slot..].is_empty(), "missing clocked shutdown");
+    assert!(
+        wire[mute_slot..].iter().all(|&word| word == 0),
+        "stale PCM after mute"
+    );
+    replay::assert_shutdown(events, &wire, wire_base, false);
+    let host_frames = mute.host_frames;
+    let captured_frames: usize = nano
+        .drain_host()
+        .iter()
+        .map(|chunk| chunk.pcm.len() / 2)
+        .sum();
+    assert_ne!(host_frames, 0, "host audio was never admitted");
+    assert_eq!(
+        captured_frames as u64, host_frames,
+        "audio escaped after fault mute"
+    );
+
+    let profile = read_player_profile(&mut nano, seq);
     assert_eq!(profile[3], 1, "{profile:?}");
-    run_instructions(&mut nano, 1_000_000);
-    assert_eq!(read_player_profile(&mut nano, 67), profile);
+    let retired = nano.playback_probe();
+    // Back clears the failed transport and returns to the selected library row.
+    assert_eq!(
+        nano.device_command(seq + 1, Command::Input(Event::Back))
+            .unwrap(),
+        Reply::Ack
+    );
+    for _ in 0..10 {
+        assert!(run_instructions(&mut nano, 1_000_000).is_empty());
+    }
+    assert!(
+        *nano.frame() == row,
+        "Back did not restore the selected row"
+    );
+    assert_eq!(nano.device_ntv1(seq + 2).unwrap(), terminal);
+    assert_eq!(read_player_profile(&mut nano, seq + 3), profile);
+    assert!(nano.drain_wire().is_empty() && nano.drain_host().is_empty());
+    let stopped = nano.playback_probe();
+    assert_eq!(stopped.dma_arms, retired.dma_arms);
+    assert_eq!(stopped.dma_starts, retired.dma_starts);
+
+    nano.input(Event::Play);
+    let mut restart = Vec::new();
+    let mut restart_live = None;
+    seq += 4;
+    for _ in 0..60 {
+        restart.extend(run_instructions(&mut nano, 1_000_000));
+        let status = nano.device_ntv1(seq).unwrap();
+        seq += 1;
+        if status[0] == 2 && status[2] > 0 {
+            restart_live = Some(read_player_profile(&mut nano, seq));
+            break;
+        }
+    }
+    let restart_live = restart_live.expect("same-boot restart never reached live playback");
+    assert_eq!(restart_live[3], 0, "{restart_live:?}");
+    restart.extend(play_collect(&mut nano, 120));
+    verify_exact_wire(&restart, &high_expected(), "restart after starvation");
+    verify_eof(
+        &mut nano,
+        row,
+        96_000,
+        HIGH_FRAMES,
+        "restart after starvation",
+    );
+    replay::assert_retired(&mut nano, idle.route);
+    assert_eq!(nano.playback_probe().dma_starts, retired.dma_starts + 1);
+    assert_eq!(read_player_profile(&mut nano, seq + 1)[3], 0);
 }
 
 #[test]
