@@ -1035,7 +1035,16 @@ fn qualify_duration_requires_one_decimal_argument_in_range() {
             Ok(std::time::Duration::from_secs(seconds))
         );
     }
-    for invalid in ["", "0", "3601", "+1", "-1", "1.5", "abc", "99999999999999999999"] {
+    for invalid in [
+        "",
+        "0",
+        "3601",
+        "+1",
+        "-1",
+        "1.5",
+        "abc",
+        "99999999999999999999",
+    ] {
         assert!(qualify_duration(Some(OsStr::new(invalid)), false).is_err());
     }
     assert!(qualify_duration(None, false).is_err());
