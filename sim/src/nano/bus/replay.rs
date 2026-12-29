@@ -1,6 +1,7 @@
 //! Opt-in timing observations and foreground stalls for linked player tests.
 
 use super::CYCLES_PER_US;
+use crate::nano::Nano;
 
 const FULL_ARM_WORDS: usize = 3 * 480 * 2;
 
@@ -27,6 +28,7 @@ pub struct DmaRollover {
 pub(in crate::nano) struct Replay {
     pub timing: ReplayTiming,
     stall_until: u64,
+    one_shot: bool,
     held_foreground: bool,
     arm_words: usize,
     rollover: Option<DmaRollover>,
@@ -66,7 +68,7 @@ impl Replay {
                 fifo_sample: None,
                 acceptance: 0,
             });
-            if self.arm_words == FULL_ARM_WORDS {
+            if !self.one_shot && self.arm_words == FULL_ARM_WORDS {
                 self.stall_until = now + 600 * CYCLES_PER_US;
                 self.held_foreground = false;
             }
@@ -92,5 +94,21 @@ impl Replay {
         {
             rollover.fifo_sample = Some((now, fifo));
         }
+    }
+}
+
+impl Nano {
+    /// Start a timed test hold of Core A foreground while DMA, IRQs and
+    /// Core B keep running. Read the observations with `finish_rollover_replay`.
+    pub fn hold_playback_foreground(&mut self, duration_us: u32) {
+        assert!(
+            self.board.replay.is_none(),
+            "playback replay already active"
+        );
+        self.board.replay = Some(Replay {
+            stall_until: self.cycles() + u64::from(duration_us) * CYCLES_PER_US,
+            one_shot: true,
+            ..Replay::default()
+        });
     }
 }

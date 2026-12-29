@@ -386,6 +386,51 @@ fn linked_player_profile_reports_live_and_retired_metrics() {
 
 #[test]
 #[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
+fn linked_player_profile_counts_a_pcm_deadline_miss() {
+    let elf = player_elf();
+    let mut nano = boot_and_select_track(&elf, "HIGH.flac", HIGH96_FLAC.to_vec());
+    nano.input(Event::Play);
+    let mut live = None;
+    let mut saw_pcm = false;
+    for seq in 2..64 {
+        saw_pcm |= run_instructions(&mut nano, 100_000)
+            .iter()
+            .any(|&word| word != 0);
+        let status = nano.device_ntv1(seq).unwrap();
+        if saw_pcm && status[0] == 2 && (1..status[3]).contains(&status[2]) {
+            live = Some(status);
+            break;
+        }
+    }
+    let live = live.expect("never reached active PCM");
+    assert_eq!((live[1], live[4], live[6]), (96_000, 0, 0), "{live:?}");
+    assert_eq!(read_player_profile(&mut nano, 64)[3], 0);
+
+    // Keep wire and DMA time advancing while the foreground cannot refill PCM.
+    nano.hold_playback_foreground(60_000);
+    for _ in 0..2 {
+        run_instructions(&mut nano, 1_000_000);
+    }
+    let timing = nano.finish_rollover_replay();
+    assert_eq!(timing.foreground_stalls, 1, "{timing:?}");
+    assert!(timing.underrun, "modeled TX FIFO never ran dry: {timing:?}");
+
+    let fault = nano.device_ntv1(65).unwrap();
+    // NTV1 independently records output fault 24 and the IRQ's Starved detail.
+    assert_eq!(
+        (fault[4], fault[6], fault[12] & 0xff),
+        (24, 1, 10),
+        "{fault:?}"
+    );
+    assert!((1..fault[3]).contains(&fault[2]), "{fault:?}");
+    let profile = read_player_profile(&mut nano, 66);
+    assert_eq!(profile[3], 1, "{profile:?}");
+    run_instructions(&mut nano, 1_000_000);
+    assert_eq!(read_player_profile(&mut nano, 67), profile);
+}
+
+#[test]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_player_profile_excludes_a_dma_bus_fault() {
     let elf = player_elf();
     let mut nano = boot_and_select_track(&elf, "HIGH.flac", HIGH96_FLAC.to_vec());
