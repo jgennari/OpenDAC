@@ -14,7 +14,8 @@
 
 ### Next hardware check
 
-- [ ] Run [player diagnostics](docs/verification/player-qualification.md) on a verified PRF1 image. Validate timing and deadline counters against independent measurements.
+- [x] Capture [physical PRF1 diagnostics](docs/verification/v0515-nano.md) at 44.1 and 96 kHz on HW 1.0.0.
+- [ ] Validate timing and deadline counters against independent measurements, including a known missed deadline.
 
 - [ ] Verify [eMMC settings](docs/development/0512-settings.md) on backed-up HW 1.0.0 across idle saves, shutdown, USB File and cold boots with no SD card. Check interrupted writes separately.
 
@@ -133,7 +134,7 @@ Keep production builds independent of [stock fixtures](docs/history/stock-option
 
 | Area | Evidence and scope |
 | --- | --- |
-| Diagnostics v0.5.15 | [Physical USB capture](docs/verification/player-qualification.md#physical-capture-on-december-29) observed 44.1 kHz playback and Stop on older firmware. [Control latency](docs/development/0515-controls.md) and [PRF1 counters](docs/development/0515-metrics.md) were tested in Virtual Nano. |
+| Diagnostics v0.5.15 | [Physical Nano tests](docs/verification/v0515-nano.md) covered FLAC, automatic advance, exact 96 kHz EOF, mixed rates, wake and a live tone. [Control latency](docs/development/0515-controls.md) remains simulator-only. |
 | Menus v0.5.14 | [Host tests and Nano OLED captures](docs/development/oled-navigation.md#nano-menu-checks) verified menu boundaries, battery visibility, Settings labels and both storage highlights. |
 | Player v0.5.13 | [Virtual Nano gapless transitions](docs/verification/gapless.md) passed. [Four-bit SD transfers and digital playback](docs/development/usb-width.md) passed on one Nano and card. Analog output remains unverified. |
 | Settings v0.5.12 | [Virtual Nano cold boots](docs/development/0512-settings.md) verified Fixed, Last Used and Safe. The offline backup passed in-memory updates. |
