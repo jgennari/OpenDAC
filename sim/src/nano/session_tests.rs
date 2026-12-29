@@ -336,6 +336,41 @@ fn linked_music_usb_file_internal_sd() {
 
 #[test]
 #[ignore = "requires a freshly linked player ELF"]
+fn linked_usb_file_internal_write_failure_preserves_removable_io() {
+    let data = std::fs::read(opendac_xtask::player::test_image()).unwrap();
+    let mut nano = Nano::load(&data).unwrap();
+    *nano.board.usb() = usb::Controller::new(true);
+    mount(
+        &mut nano,
+        "ALBUM/TRACK.flac",
+        include_bytes!("testdata/replay-96000-24.flac"),
+    );
+    let first_sector = 471_104 + 16_384;
+    let image = EmmcImage::formatted_internal_sd().with_data_crc_error(24, first_sector + 1, 64);
+    nano.attach_emmc(image);
+    nano.device_enumerate().unwrap();
+    nano.file_utmi();
+    let mut seq = 1;
+    for event in [
+        Event::Rotate(2),
+        Event::Select,
+        Event::Rotate(2),
+        Event::Select,
+    ] {
+        control_input(&mut nano, &mut seq, event);
+    }
+    nano.run(18_000_000).unwrap();
+    assert_eq!(owner(&mut nano), 4);
+    nano.replay_file_internal_write_failure();
+    let image = nano.take_emmc().unwrap();
+    assert_eq!(image.read_sector(first_sector), Some([0x41; 512]));
+    for offset in 2..9 {
+        assert_eq!(image.read_sector(first_sector + offset), Some([0; 512]));
+    }
+}
+
+#[test]
+#[ignore = "requires a freshly linked player ELF"]
 fn linked_failed_retirement_keeps_the_music_overlay() {
     let data = std::fs::read(opendac_xtask::player::test_image()).unwrap();
     let mut nano = Nano::load(&data).unwrap();
