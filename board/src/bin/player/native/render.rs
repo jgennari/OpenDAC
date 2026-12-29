@@ -205,6 +205,28 @@ impl Render {
         eof && !pending
     }
 
+    fn record_pcm_service(
+        &self,
+        eof: bool,
+        result: Result<(), u8>,
+        profile: &mut [u16; 2],
+    ) -> Result<(), u8> {
+        let [reserve, misses] = profile;
+        if !eof {
+            const _: () = assert!(RESERVE_FRAMES + BLOCK_FRAMES < u16::MAX as usize);
+            let frames = (RESERVE_FRAMES - self.reserve.free() + self.filled) as u16;
+            *reserve = (*reserve).min(frames);
+        }
+        if *misses == u16::MAX {
+            *misses = 0;
+        }
+        #[cfg(target_arch = "arm")]
+        if result.is_err() && (self.underflows() != 0 || self.error == Error::Deadline as u32 + 1) {
+            *misses = 1;
+        }
+        result
+    }
+
     pub(super) fn has_pcm(&self) -> bool {
         self.filled != 0 || self.reserve.free() != RESERVE_FRAMES
     }
@@ -257,7 +279,12 @@ impl Render {
     }
 
     #[inline(never)]
-    pub(super) fn service_pcm(&mut self, eof: bool, paused: bool) -> Result<bool, u8> {
+    pub(super) fn service_pcm(
+        &mut self,
+        eof: bool,
+        paused: bool,
+        profile: &mut [u16; 2],
+    ) -> Result<bool, u8> {
         if paused && !self.source_drained {
             self.buffered = false;
             self.heard_pcm = false;
@@ -295,7 +322,8 @@ impl Render {
             if final_block && self.filled == 0 {
                 self.source_drained |= irq.producer.finish();
             }
-            self.irq_tick()?;
+            let result = self.irq_tick();
+            self.record_pcm_service(eof, result, profile)?;
             return Ok(self.source_drained && self.irq_snapshot.eof_drained);
         }
         let exhausted = eof && self.filled < BLOCK_FRAMES && count == 0;
@@ -330,7 +358,8 @@ impl Render {
         if self.source_drained || !self.heard_pcm {
             self.silence()?;
         } else {
-            self.tick()?;
+            let result = self.tick();
+            self.record_pcm_service(eof, result, profile)?;
         }
         // The DMAC advances a block before its residual FIFO words have
         // been serialized. Close only after a following service boundary

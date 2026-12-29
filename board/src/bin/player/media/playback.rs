@@ -244,6 +244,7 @@ fn poll_native_input(native: &mut Player, disk: &mut Volume, track: &mut Track) 
     #[expect(unsafe_code)]
     let fat = unsafe { &mut *fat };
     let budget = native.input_budget();
+    disk.device().playback_sd_peak.set(0);
     let start = ticks();
     // Drain the SD FIFO and publish worker input without re-entering
     // UI and USB dispatch per poll. Bound both work and wall time.
@@ -263,6 +264,7 @@ fn poll_native_input(native: &mut Player, disk: &mut Volume, track: &mut Track) 
             break;
         }
     }
+    native.note_sd_peak(disk.device().playback_sd_peak.replace(u32::MAX));
 }
 
 fn native_file(
@@ -350,6 +352,12 @@ impl Slot {
         self.media
             .as_mut()
             .map_or([0; 2], |m| m.native.take_peaks())
+    }
+
+    pub fn native_profile(&self) -> [u32; 4] {
+        self.media
+            .as_ref()
+            .map_or([u32::MAX; 4], |m| m.native.profile())
     }
 
     pub fn native_status(&self) -> [u32; 14] {

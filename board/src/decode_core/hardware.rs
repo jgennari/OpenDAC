@@ -228,6 +228,13 @@ pub use arm::{HardwareWorker, StartError, prepare_local_rx, start};
 ))]
 pub use arm::{CompressedPlan, PreparedRx, start_compressed};
 
+#[cfg(all(
+    target_arch = "arm",
+    target_os = "none",
+    feature = "audio-engine-output-irq"
+))]
+pub(crate) use arm::decode_ticks;
+
 #[cfg(all(target_arch = "arm", target_os = "none"))]
 #[allow(unsafe_code)]
 mod arm {
@@ -251,6 +258,11 @@ mod arm {
         DecodePoll, Decoder, Fault, Status, Stereo,
         mp3::{CoreMp3, OutputPolicy},
     };
+
+    #[cfg(feature = "audio-engine-output-irq")]
+    pub(crate) fn decode_ticks() -> u32 {
+        unsafe { read_volatile(crate::registers::SYSTICK_VAL as *const u32) }
+    }
 
     const CPU_ID: u32 = 0x5001_00fc;
     const STACK_GUARD: u32 = 0x4361_6c42;
@@ -425,6 +437,11 @@ mod arm {
     }
 
     impl HardwareWorker {
+        #[cfg(feature = "audio-engine-output-irq")]
+        pub fn peak_decode_ticks(&self) -> u32 {
+            self.client.shared.peak_decode_ticks.load(Ordering::Relaxed)
+        }
+
         pub fn client(&mut self) -> &mut Client<'static> {
             &mut self.client
         }
@@ -765,6 +782,18 @@ mod arm {
                 }
             }
         };
+        #[cfg(feature = "audio-engine-output-irq")]
+        {
+            use crate::registers::{SYSTICK_CTRL, SYSTICK_LOAD, SYSTICK_VAL};
+            // CAL has its own SysTick. Use the confirmed 192 MHz core clock
+            // with no timer exception and leave Core A's timebase alone.
+            unsafe {
+                write_volatile(SYSTICK_CTRL as *mut u32, 0);
+                write_volatile(SYSTICK_LOAD as *mut u32, 0xff_ffff);
+                write_volatile(SYSTICK_VAL as *mut u32, 0);
+                write_volatile(SYSTICK_CTRL as *mut u32, 5);
+            }
+        }
         loop {
             let status = worker.poll(&mut decoder);
             if status.is_terminal() {

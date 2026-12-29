@@ -42,6 +42,19 @@ impl DeviceMenu {
                 }
                 return reply;
             }
+            if request[..2] == [1, 0x21] && request[4..].iter().all(|&b| b == 0) {
+                let mut reply = *request;
+                reply[1] = 0xa1;
+                reply[4..8].copy_from_slice(b"PRF1");
+                for (word, value) in reply[8..]
+                    .chunks_exact_mut(4)
+                    .zip(self.menu.tools.slot.native_profile())
+                {
+                    word.copy_from_slice(&value.to_le_bytes());
+                }
+                return reply;
+            }
+
             if self.shutdown.requested() {
                 // Preserve read-only status and frame pages. No UI events, reset,
                 // gain/route changes or other operations are committed here.

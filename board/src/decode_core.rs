@@ -1,6 +1,13 @@
 //! Core A owns file I/O and audio transport. Core B owns the decoder and its
 //! scratch. This polled shared-RAM mailbox transfers bytes and validated PCM.
 
+#[cfg(all(
+    target_arch = "arm",
+    target_os = "none",
+    feature = "audio-engine-output-irq"
+))]
+use core::sync::atomic::AtomicU32;
+
 use core::{
     cell::UnsafeCell,
     sync::atomic::{AtomicBool, AtomicU8, Ordering},
@@ -111,6 +118,12 @@ pub struct Mailbox {
     stop: AtomicBool,
     status: AtomicU8,
     input_state: AtomicU8,
+    #[cfg(all(
+        target_arch = "arm",
+        target_os = "none",
+        feature = "audio-engine-output-irq"
+    ))]
+    peak_decode_ticks: AtomicU32,
     input: UnsafeCell<Input>,
     pcm: [PcmSlot; PCM_SLOTS],
 }
@@ -127,6 +140,12 @@ impl Mailbox {
             stop: AtomicBool::new(false),
             status: AtomicU8::new(Status::Starting as u8),
             input_state: AtomicU8::new(INPUT_FREE),
+            #[cfg(all(
+                target_arch = "arm",
+                target_os = "none",
+                feature = "audio-engine-output-irq"
+            ))]
+            peak_decode_ticks: AtomicU32::new(0),
             input: UnsafeCell::new(Input {
                 request: ReadRequest { offset: 0, len: 0 },
                 bytes: [0; INPUT_BYTES],
@@ -141,6 +160,14 @@ impl Mailbox {
         *self.stop.get_mut() = false;
         *self.status.get_mut() = Status::Starting as u8;
         *self.input_state.get_mut() = INPUT_FREE;
+        #[cfg(all(
+            target_arch = "arm",
+            target_os = "none",
+            feature = "audio-engine-output-irq"
+        ))]
+        {
+            *self.peak_decode_ticks.get_mut() = 0;
+        }
         for slot in &mut self.pcm {
             *slot.ready.get_mut() = false;
         }
@@ -287,7 +314,26 @@ impl Worker<'_> {
         // SAFETY: this producer owns a free slot until it publishes it. The
         // client cannot access free slots, even while an input read is pending.
         let data = unsafe { &mut *slot.data.get() };
+        #[cfg(all(
+            target_arch = "arm",
+            target_os = "none",
+            feature = "audio-engine-output-irq"
+        ))]
+        let start = hardware::decode_ticks();
         let result = decoder.poll(|offset, dst| self.read(offset, dst), &mut data.samples);
+        #[cfg(all(
+            target_arch = "arm",
+            target_os = "none",
+            feature = "audio-engine-output-irq"
+        ))]
+        {
+            // Zero marks an unsampled worker. CAL alone updates the peak.
+            let sample = (start.wrapping_sub(hardware::decode_ticks()) & 0xff_ffff) + 1;
+            let peak = &self.shared.peak_decode_ticks;
+            if sample > peak.load(Ordering::Relaxed) {
+                peak.store(sample, Ordering::Relaxed);
+            }
+        }
         match result {
             Ok(DecodePoll::Pending) => {}
             Ok(DecodePoll::Pcm(len)) if (1..=PCM_FRAMES).contains(&len) => {

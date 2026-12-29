@@ -333,6 +333,85 @@ fn verify_silent_fault(mut nano: Nano, fault: u32, detail: Option<u32>, context:
     assert!(!nano.codec_unmuted(), "{context}: codec unmuted");
 }
 
+fn read_player_profile(nano: &mut Nano, seq: u16) -> [u32; 4] {
+    let mut request = [0; 64];
+    request[..2].copy_from_slice(&[1, 0x21]);
+    request[2..4].copy_from_slice(&seq.to_le_bytes());
+    let reply = nano.device_exchange(&request).unwrap();
+    assert_eq!(&reply[..4], &[1, 0xa1, request[2], request[3]]);
+    assert_eq!(&reply[4..8], b"PRF1");
+    assert_eq!(&reply[24..], &[0; 40]);
+    std::array::from_fn(|i| u32::from_le_bytes(reply[8 + i * 4..12 + i * 4].try_into().unwrap()))
+}
+
+#[test]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
+fn linked_player_profile_reports_live_and_retired_metrics() {
+    let elf = player_elf();
+    let mut nano = boot_and_select_track(&elf, "HIGH.flac", HIGH96_FLAC.to_vec());
+    assert_eq!(read_player_profile(&mut nano, 2), [u32::MAX; 4]);
+
+    let mut bad = [0; 64];
+    bad[..5].copy_from_slice(&[1, 0x21, 3, 0, 1]);
+    assert_eq!(nano.device_exchange(&bad).unwrap()[1], 0xff);
+
+    let row = *nano.frame();
+    nano.input(Event::Play);
+    let mut live = None;
+    for seq in (4..64).step_by(2) {
+        run_instructions(&mut nano, 1_000_000);
+        let status = nano.device_ntv1(seq).unwrap();
+        if status[0] == 2 && status[2] > 0 {
+            live = Some(read_player_profile(&mut nano, seq + 1));
+            break;
+        }
+    }
+    let live = live.expect("never sampled active playback");
+    assert!((1..87_382).contains(&live[0]), "{live:?}");
+    assert!((1..349_526).contains(&live[1]), "{live:?}");
+    assert!(live[2] < 100_000, "{live:?}");
+    assert_eq!(live[3], 0, "{live:?}");
+
+    play_collect(&mut nano, 120);
+    verify_eof(&mut nano, row, 96_000, HIGH_FRAMES, "PRF1 test");
+    let retired = read_player_profile(&mut nano, 65);
+    assert!(
+        retired[0] >= live[0] && retired[1] >= live[1],
+        "{live:?} -> {retired:?}"
+    );
+    assert!(retired[2] <= live[2], "{live:?} -> {retired:?}");
+    assert_eq!(retired[3], 0, "{retired:?}");
+    assert_eq!(read_player_profile(&mut nano, 66), retired);
+}
+
+#[test]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
+fn linked_player_profile_excludes_a_dma_bus_fault() {
+    let elf = player_elf();
+    let mut nano = boot_and_select_track(&elf, "HIGH.flac", HIGH96_FLAC.to_vec());
+    nano.input(Event::Play);
+    let mut started = false;
+    for seq in 2..64 {
+        run_instructions(&mut nano, 1_000_000);
+        let status = nano.device_ntv1(seq).unwrap();
+        started |= status[0] == 2 && status[2] > 0;
+        if started {
+            break;
+        }
+    }
+    assert!(started, "never reached active PCM");
+    nano.inject_stuck_dma();
+    for _ in 0..20 {
+        run_instructions(&mut nano, 1_000_000);
+    }
+    let status = nano.device_ntv1(64).unwrap();
+    assert_eq!((status[0], status[4]), (6, 24), "{status:?}");
+    // The model reports Error::Dma, distinct from the deadline fault.
+    assert_eq!(status[12] & 0xff, 4, "{status:?}");
+    assert_eq!(read_player_profile(&mut nano, 65)[3], 0);
+    assert_eq!(read_player_profile(&mut nano, 66)[3], 0);
+}
+
 #[test]
 #[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_core_b_startup_fault_and_missing_ack_retire_silently() {
@@ -622,6 +701,11 @@ fn linked_wav_48k_matches_synthesized_pcm() {
         "48 kHz WAV PCM16",
     );
     verify_exact_wire(&wire, &expected, "48 kHz WAV PCM16");
+    let profile = read_player_profile(&mut nano, 3);
+    assert_eq!(profile[0], u32::MAX, "WAV PCM bypasses Core B");
+    assert!((1..349_526).contains(&profile[1]), "{profile:?}");
+    assert!(profile[2] < 120_000, "{profile:?}");
+    assert_eq!(profile[3], 0, "{profile:?}");
 }
 
 #[test]

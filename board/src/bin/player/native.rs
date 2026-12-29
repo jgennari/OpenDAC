@@ -80,13 +80,13 @@ const _: () = assert!(
 type Dma = Playback<'static, Mmio, fn() -> u32>;
 type Clocks = playback::Controller<playback::Mmio>;
 
-const OPENING: u32 = 1;
-const PLAYING: u32 = 2;
-const CLOSING: u32 = 3;
-const FINISHED: u32 = 4;
-const FAILED: u32 = 5;
-const QUARANTINE: u32 = 6;
-const STORAGE: u32 = 7;
+const OPENING: u8 = 1;
+const PLAYING: u8 = 2;
+const CLOSING: u8 = 3;
+const FINISHED: u8 = 4;
+const FAILED: u8 = 5;
+const QUARANTINE: u8 = 6;
+const STORAGE: u8 = 7;
 const SHUTDOWN_TIMED: u32 = 1 << 31;
 
 const GRF_INTER: u32 = GRF_INTER_CON;
@@ -177,7 +177,23 @@ pub struct Player {
     generation: u32,
 
     wav_eof: bool,
-    stats: [u32; 14],
+    rate_hz: u32,
+    frames: u32,
+    track_frames: u32,
+    submissions: u32,
+    underflows: u32,
+    irq_timing: u32,
+    peak_source_us: u32,
+    source_polls: u32,
+    dma_detail: u32,
+    output_detail: u32,
+    phase: u8,
+    fault_code: u8,
+    worker_status: u8,
+    cleanup_fault: u8,
+    peak_decode_ticks: u32,
+    peak_sd_ticks: u32,
+    output_profile: [u16; 2],
 
     stopping: bool,
     output_stopped: bool,
@@ -210,7 +226,23 @@ impl Player {
             generation: 0,
 
             wav_eof: false,
-            stats: [0; 14],
+            rate_hz: 0,
+            frames: 0,
+            track_frames: 0,
+            submissions: 0,
+            underflows: 0,
+            irq_timing: 0,
+            peak_source_us: 0,
+            source_polls: 0,
+            dma_detail: 0,
+            output_detail: 0,
+            phase: 0,
+            fault_code: 0,
+            worker_status: 0,
+            cleanup_fault: 0,
+            peak_decode_ticks: 0,
+            peak_sd_ticks: 0,
+            output_profile: [u16::MAX; 2],
 
             stopping: false,
             output_stopped: false,
@@ -225,12 +257,70 @@ impl Player {
     }
 
     pub fn status(&self) -> [u32; 14] {
-        self.stats
+        [
+            u32::from(self.phase),
+            self.rate_hz,
+            self.frames,
+            self.track_frames,
+            u32::from(self.fault_code),
+            self.submissions,
+            self.underflows,
+            self.irq_timing,
+            u32::from(self.worker_status),
+            u32::from(self.cleanup_fault),
+            self.peak_source_us,
+            self.source_polls,
+            self.dma_detail,
+            self.output_detail,
+        ]
+    }
+
+    pub(super) fn profile(&self) -> [u32; 4] {
+        fn micros(encoded: u32, mhz: u32) -> u32 {
+            encoded.checked_sub(1).map_or(u32::MAX, |ticks| ticks / mhz)
+        }
+
+        let decode = self.peak_decode_ticks.max(
+            self.worker
+                .as_ref()
+                .map_or(0, hardware::HardwareWorker::peak_decode_ticks),
+        );
+        let [frames, misses] = self.output_profile;
+        let reserve = if frames == u16::MAX {
+            u32::MAX
+        } else {
+            (u64::from(frames) * 1_000_000)
+                .checked_div(u64::from(self.rate_hz))
+                .map_or(u32::MAX, |us| us as u32)
+        };
+        [
+            micros(decode, 192),
+            micros(self.peak_sd_ticks, 48),
+            reserve,
+            if misses == u16::MAX {
+                u32::MAX
+            } else {
+                u32::from(misses)
+            },
+        ]
+    }
+
+    pub(super) fn note_sd_peak(&mut self, encoded_ticks: u32) {
+        self.peak_sd_ticks = self.peak_sd_ticks.max(encoded_ticks);
+    }
+
+    fn retire_worker(&mut self) -> Result<(), hardware::RetireError> {
+        if let Some(worker) = &mut self.worker {
+            worker.retire(settle)?;
+            self.peak_decode_ticks = self.peak_decode_ticks.max(worker.peak_decode_ticks());
+        }
+        self.worker = None;
+        Ok(())
     }
 
     pub fn busy(&self) -> bool {
         matches!(
-            self.stats[0],
+            self.phase,
             OPENING | PLAYING | CLOSING | QUARANTINE | STORAGE
         )
     }
@@ -270,8 +360,8 @@ impl Player {
         let result = unsafe { self.arm(scratch, plan, mode) };
         if let Err(code) = result {
             self.fault(code);
-            if self.stats[0] != QUARANTINE {
-                self.stats[0] = if self.clocks.is_some() {
+            if self.phase != QUARANTINE {
+                self.phase = if self.clocks.is_some() {
                     STORAGE
                 } else {
                     FAILED
@@ -302,13 +392,13 @@ impl Player {
                     96_000 => (Format::Hz96000, dma::Rate::Hz96000),
                     _ => return Err(2),
                 };
-                self.stats[1] = rate.hz();
-                self.stats[3] = frames;
+                self.rate_hz = rate.hz();
+                self.track_frames = frames;
                 (format, rate)
             }
             TrackPlan::Wav(range) => {
-                self.stats[1] = PcmSource::RATE_HZ;
-                self.stats[3] = range.frames;
+                self.rate_hz = PcmSource::RATE_HZ;
+                self.track_frames = range.frames;
                 (
                     opendac_board::codec::native::Format::Hz48000,
                     dma::Rate::Hz48000,
@@ -316,8 +406,8 @@ impl Player {
             }
             TrackPlan::Tool(signal) => {
                 tool = Some(Live::new(signal).ok_or(2u8)?);
-                self.stats[1] = opendac::SAMPLE_RATE;
-                self.stats[3] = signal.live_frames().unwrap_or(0);
+                self.rate_hz = opendac::SAMPLE_RATE;
+                self.track_frames = signal.live_frames().unwrap_or(0);
                 (
                     opendac_board::codec::native::Format::Hz48000,
                     dma::Rate::Hz48000,
@@ -339,7 +429,7 @@ impl Player {
         }
         let scratch = arena_scratch;
         if !timing::audio_idle() {
-            self.stats[0] = QUARANTINE;
+            self.phase = QUARANTINE;
             return Err(4);
         }
         if !timing::ready() {
@@ -358,9 +448,9 @@ impl Player {
             #[expect(unsafe_code)]
             let prepared = unsafe { hardware::prepare_local_rx(handoff) };
             Some(prepared.map_err(|fault| {
-                self.stats[13] = fault.code();
+                self.output_detail = fault.code();
                 if matches!(fault, hardware::StartFault::SramReadback(_)) {
-                    self.stats[0] = QUARANTINE;
+                    self.phase = QUARANTINE;
                 }
                 8u8
             })?)
@@ -370,7 +460,7 @@ impl Player {
         self.saved_ram_timing = (Mmio.read(GRF_INTER) & HIGHRAM_RESPONSE) as u16;
         if !ram_timing(HIGHRAM_RESPONSE) {
             if !ram_timing(self.saved_ram_timing.into()) {
-                self.stats[0] = QUARANTINE;
+                self.phase = QUARANTINE;
             }
             return Err(6);
         }
@@ -379,10 +469,10 @@ impl Player {
             .is_err()
         {
             if clocks.confirmed().is_none() {
-                self.stats[0] = QUARANTINE;
+                self.phase = QUARANTINE;
                 self.clocks = Some(clocks);
             } else if !ram_timing(self.saved_ram_timing.into()) {
-                self.stats[0] = QUARANTINE;
+                self.phase = QUARANTINE;
             }
             return Err(6);
         }
@@ -392,7 +482,7 @@ impl Player {
             Ok(route) => Some(route),
             Err(error) => {
                 if error == opendac_board::codec::native::ClockError::Restore {
-                    self.stats[0] = QUARANTINE;
+                    self.phase = QUARANTINE;
                 }
                 return Err(7);
             }
@@ -434,7 +524,7 @@ impl Player {
             }
         }
         .map_err(|error| {
-            self.stats[12] = error as u32 + 1;
+            self.dma_detail = error as u32 + 1;
             9u8
         })?;
         self.render = Some(render);
@@ -444,7 +534,7 @@ impl Player {
             self.fault(error);
             self.stopping = true;
         }
-        self.stats[0] = OPENING;
+        self.phase = OPENING;
         Ok(())
     }
 
@@ -461,12 +551,12 @@ impl Player {
             match start {
                 Ok(worker) => self.worker = Some(worker),
                 Err(mut error) => {
-                    self.stats[13] = error.fault.code();
+                    self.output_detail = error.fault.code();
                     if error.cleanup.is_err() && error.retry_retire(settle).is_err() {
                         // A handoff can fail with DMA still running. Close the
                         // output before quarantining the shared reservation.
                         if self.render.is_some() {
-                            self.stats[9] = 12;
+                            self.cleanup_fault = 12;
                         } else {
                             self.quarantine(12);
                         }
@@ -522,7 +612,7 @@ impl Player {
         };
         // Direct DMA needs foreground service near the end of each 10 ms
         // block. Leave at least half a block for CAL reset and startup.
-        if rate == self.stats[1]
+        if rate == self.rate_hz
             && rate <= 48_000
             && self
                 .render
@@ -535,17 +625,14 @@ impl Player {
             return;
         }
         self.chaining = false;
-        if rate != self.stats[1] || self.rx.is_none() {
+        if rate != self.rate_hz || self.rx.is_none() {
             return;
         }
-        if let Some(worker) = &mut self.worker
-            && worker.retire(settle).is_err()
-        {
+        if self.retire_worker().is_err() {
             self.fault(12);
             self.stopping = true;
             return;
         }
-        self.worker = None;
         self.source = None;
         self.wav = None;
         if let Err(code) = self.launch(plan) {
@@ -573,8 +660,8 @@ impl Player {
         }
         self.boundary = None;
         self.origin = end;
-        self.stats[2] = rendered.saturating_sub(end);
-        self.stats[3] = match plan {
+        self.frames = rendered.saturating_sub(end);
+        self.track_frames = match plan {
             TrackPlan::Compressed(_, frames) => frames,
             TrackPlan::Wav(range) => range.frames,
             TrackPlan::Tool(_) => unreachable!(),
@@ -584,7 +671,6 @@ impl Player {
 
     #[inline(never)]
     pub fn input(&mut self, read: impl FnOnce(u32, &mut [u8]) -> Result<usize, ()>) -> bool {
-        let stats = &mut self.stats;
         let source = self.source.as_mut().unwrap();
         let client = self.worker.as_mut().unwrap().client();
         client.poll_input(|offset, dst| source.deliver(offset, dst));
@@ -592,16 +678,16 @@ impl Player {
         let mut polled = false;
         if let Some(start) = source.poll(now, |offset, dst| {
             polled = true;
-            stats[11] = stats[11].saturating_add(1);
+            self.source_polls = self.source_polls.saturating_add(1);
             read(offset, dst)
         }) {
-            stats[10] = stats[10].max(now_us().wrapping_sub(start));
+            self.peak_source_us = self.peak_source_us.max(now_us().wrapping_sub(start));
         }
         polled
     }
 
     pub(super) fn input_budget(&self) -> u32 {
-        if self.stats[1] < 88_200 {
+        if self.rate_hz < 88_200 {
             // Leave room for the final sector copy and DMA rearm after the
             // last budget check on the foreground-serviced path.
             40 * 48
@@ -625,7 +711,7 @@ impl Player {
         let result = source.poll(
             stage,
             |offset, dst| {
-                self.stats[11] = self.stats[11].saturating_add(1);
+                self.source_polls = self.source_polls.saturating_add(1);
                 read(offset, dst)
             },
             |chunk| chunk.generation == generation && render.push_pcm(chunk.frames),
@@ -646,7 +732,7 @@ impl Player {
     }
 
     pub(super) fn can_browse(&self, paused: bool) -> bool {
-        self.stats[0] == PLAYING
+        self.phase == PLAYING
             && !self.stopping
             && (paused || self.render.as_ref().is_some_and(Render::browse_reserve))
     }
@@ -665,9 +751,9 @@ impl Player {
         playing: bool,
     ) -> [u8; 3] {
         if !matches!(mode, OutputMode::CodecIrq)
-            || self.stats[0] != PLAYING
+            || self.phase != PLAYING
             || self.stopping
-            || self.stats[4] != 0
+            || self.fault_code != 0
             || !playing
         {
             self.clear_bench();
@@ -687,7 +773,7 @@ impl Player {
     }
 
     pub fn service(&mut self, stop: bool, paused: bool, volume: u8) {
-        if !matches!(self.stats[0], OPENING | PLAYING | CLOSING) {
+        if !matches!(self.phase, OPENING | PLAYING | CLOSING) {
             return;
         }
         self.stopping |= stop;
@@ -696,23 +782,23 @@ impl Player {
             self.clear_bench();
         }
 
-        let result = match self.stats[0] {
+        let result = match self.phase {
             OPENING => self.open(),
             PLAYING => self.play(paused, volume),
             _ => self.close(),
         };
         if let Some(render) = self.render.as_mut() {
-            self.stats[2] = render.frames().saturating_sub(self.origin);
-            self.stats[5] = render.submissions;
-            self.stats[6] = render.underflows();
+            self.frames = render.frames().saturating_sub(self.origin);
+            self.submissions = render.submissions;
+            self.underflows = render.underflows();
 
             {
-                self.stats[7] = render.irq_timing();
+                self.irq_timing = render.irq_timing();
             }
             // Preserve the original DMA fault in the low byte on abort timeout.
-            self.stats[12] = render.error;
+            self.dma_detail = render.error;
             if result == Err(11) {
-                self.stats[12] |= render.halt_detail() << 8;
+                self.dma_detail |= render.halt_detail() << 8;
             }
         }
         if let Err(error) = result {
@@ -730,11 +816,11 @@ impl Player {
                 self.quarantine(mute_error);
                 return;
             }
-            if self.stats[0] == CLOSING {
+            if self.phase == CLOSING {
                 self.quarantine(error);
             } else {
                 self.stopping = true;
-                self.stats[0] = CLOSING;
+                self.phase = CLOSING;
             }
         }
     }
@@ -762,9 +848,9 @@ impl Player {
             }
             let elapsed = now_us().wrapping_sub(self.pacing_start);
             // Four complete blocks at the validated native stream rate.
-            let expected = 1_920_000_000 / self.stats[1];
+            let expected = 1_920_000_000 / self.rate_hz;
             if elapsed.abs_diff(expected) > 500 {
-                self.stats[13] = elapsed;
+                self.output_detail = elapsed;
                 return Err(25);
             }
             self.output
@@ -772,7 +858,7 @@ impl Player {
                 .unwrap()
                 .start(&mut || render.silence())?;
         }
-        self.stats[0] = if self.stopping { CLOSING } else { PLAYING };
+        self.phase = if self.stopping { CLOSING } else { PLAYING };
 
         Ok(())
     }
@@ -793,7 +879,7 @@ impl Player {
                 }
                 self.output.as_mut().unwrap().set_volume(
                     value,
-                    &mut self.stats[13],
+                    &mut self.output_detail,
                     &mut || render.silence(),
                 )?;
                 self.volume.applied(value, now_us());
@@ -811,7 +897,7 @@ impl Player {
                 let mut serviced_at = timing::ticks();
                 self.output.as_mut().unwrap().set_volume(
                     value,
-                    &mut self.stats[13],
+                    &mut self.output_detail,
                     &mut || {
                         let now = timing::ticks();
                         if timing::elapsed_ticks(serviced_at, now) >= 100 * 48 {
@@ -824,20 +910,20 @@ impl Player {
                 self.volume.applied(value, now_us());
             }
             if finished {
-                self.stats[0] = CLOSING;
+                self.phase = CLOSING;
             }
             return Ok(());
         }
         if self.stopping {
             if let Some((source, _)) = self.wav.as_mut() {
                 source.stop();
-                if self.stats[4] != 0 {
+                if self.fault_code != 0 {
                     return Err(26);
                 }
             } else if let Some(worker) = self.worker.as_mut() {
                 worker.client().request_stop();
             }
-            self.stats[0] = CLOSING;
+            self.phase = CLOSING;
             return Ok(());
         }
         let render = self.render.as_mut().unwrap();
@@ -848,12 +934,12 @@ impl Player {
         } else {
             let worker = self.worker.as_mut().unwrap();
             worker.check().map_err(|fault| {
-                self.stats[13] = worker_detail(fault);
+                self.output_detail = worker_detail(fault);
                 10u8
             })?;
             let client = worker.client();
             let status = client.status();
-            self.stats[8] = status as u32;
+            self.worker_status = status as u8;
             if status.is_terminal() && status != Status::End {
                 return Err(16 + status as u8);
             }
@@ -862,7 +948,7 @@ impl Player {
 
         let eof = self.track_end && !self.chaining && self.boundary.is_none();
         let percent = if paused { 0 } else { volume };
-        let high_rate = self.stats[1] >= 88_200;
+        let high_rate = self.rate_hz >= 88_200;
         if !self.digital_only
             && self.volume.muted()
             && render.has_pcm()
@@ -879,14 +965,14 @@ impl Player {
                 return Ok(());
             }
             let output = self.output.as_mut().unwrap();
-            let detail = &mut self.stats[13];
+            let detail = &mut self.output_detail;
             if !render.unmute(eof, |service| output.set_volume(value, detail, service))? {
                 return Ok(());
             }
             self.volume.applied(value, now_us());
         }
 
-        let mut finished = render.service_pcm(eof, paused)?;
+        let mut finished = render.service_pcm(eof, paused, &mut self.output_profile)?;
         if !finished
             && !self.digital_only
             && !self.volume.muted()
@@ -898,24 +984,25 @@ impl Player {
         {
             let mut serviced_at = timing::ticks();
             let mut client = self.worker.as_mut().map(|worker| worker.client());
-            self.output
-                .as_mut()
-                .unwrap()
-                .set_volume(value, &mut self.stats[13], &mut || {
+            self.output.as_mut().unwrap().set_volume(
+                value,
+                &mut self.output_detail,
+                &mut || {
                     let now = timing::ticks();
                     if timing::elapsed_ticks(serviced_at, now) >= 100 * 48 {
                         serviced_at = now;
                         if let Some(client) = client.as_deref_mut() {
                             render.receive(client, eof);
                         }
-                        finished |= render.service_pcm(eof, paused)?;
+                        finished |= render.service_pcm(eof, paused, &mut self.output_profile)?;
                     }
                     Ok(())
-                })?;
+                },
+            )?;
             self.volume.applied(value, now_us());
         }
         if finished {
-            self.stats[0] = CLOSING;
+            self.phase = CLOSING;
         }
         Ok(())
     }
@@ -930,8 +1017,8 @@ impl Player {
             let clocked = match render.silence() {
                 Ok(()) => true,
                 Err(code) => {
-                    if self.stats[4] == 0 {
-                        self.stats[4] = u32::from(code);
+                    if self.fault_code == 0 {
+                        self.fault_code = code;
                     }
                     false
                 }
@@ -977,27 +1064,24 @@ impl Player {
         {
             self.wav = None;
         }
-        self.stats[0] = STORAGE;
+        self.phase = STORAGE;
         Ok(())
     }
 
     /// Caller has disabled pending storage activity and must keep audio,
     /// storage and all other APLL clients quiescent through the transition.
     pub fn storage_idle(&mut self) {
-        if self.stats[0] != STORAGE {
+        if self.phase != STORAGE {
             return;
         }
-        if self.stats[9] == 12 {
+        if self.cleanup_fault == 12 {
             self.quarantine(12);
             return;
         }
-        if let Some(worker) = self.worker.as_mut()
-            && worker.retire(settle).is_err()
-        {
+        if self.retire_worker().is_err() {
             self.quarantine(12);
             return;
         }
-        self.worker = None;
         if let Some(route) = &self.route
             && route.restore(&mut Mmio).is_err()
         {
@@ -1017,9 +1101,9 @@ impl Player {
             return;
         }
         self.clocks = None;
-        self.stats[0] = if self.stats[4] == 0 {
+        self.phase = if self.fault_code == 0 {
             if self.shutdown_timed {
-                self.stats[13] |= SHUTDOWN_TIMED;
+                self.output_detail |= SHUTDOWN_TIMED;
             }
             FINISHED
         } else {
@@ -1029,7 +1113,7 @@ impl Player {
 
     /// Retain the hardware reservation if SD retirement cannot be verified.
     pub(super) fn storage_failed(&mut self) {
-        if self.stats[0] == STORAGE {
+        if self.phase == STORAGE {
             self.quarantine(15);
         }
     }
@@ -1037,8 +1121,8 @@ impl Player {
     fn fault(&mut self, error: u8) {
         #[cfg(feature = "bench-gain")]
         self.clear_bench();
-        if self.stats[4] == 0 {
-            self.stats[4] = u32::from(error);
+        if self.fault_code == 0 {
+            self.fault_code = error;
         }
     }
 
@@ -1046,8 +1130,8 @@ impl Player {
         if let Some(render) = self.render.as_mut() {
             render.disarm();
         }
-        self.stats[9] = u32::from(error);
-        self.stats[0] = QUARANTINE;
+        self.cleanup_fault = error;
+        self.phase = QUARANTINE;
     }
 }
 
