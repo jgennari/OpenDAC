@@ -837,6 +837,11 @@ impl super::Nano {
         cmd[15] = op;
         if op == 0x1b {
             cmd[19] = 2;
+        } else if op == 3 {
+            cmd[8] = 18;
+            cmd[12] = 128;
+            cmd[14] = 6;
+            cmd[19] = 18;
         } else {
             let blocks = if lun == 0 { 33u8 } else { 9 };
             cmd[8..12].copy_from_slice(&(u32::from(blocks) * 512).to_le_bytes());
@@ -854,11 +859,20 @@ impl super::Nano {
     }
 
     fn file_in(&mut self, mps: u32, len: u32) -> Vec<u8> {
-        self.usb_wait(|b| b.usb().ep1_tx.len() >= len as usize, "File IN")
-            .unwrap();
+        self.usb_wait(
+            |b| {
+                let usb = b.usb();
+                usb.reg(DIEPCTL1) & EPENA != 0 && usb.ep1_tx.len() >= len as usize
+            },
+            "File IN",
+        )
+        .unwrap();
         let usb = self.board.usb();
         assert_eq!(usb.reg(DIEPCTL1) & (EPENA | 0x7ff), EPENA | mps);
-        assert_eq!(usb.reg(DIEPCTL1 + 16), len | (len.div_ceil(mps) << 19));
+        assert_eq!(
+            usb.reg(DIEPCTL1 + 16),
+            len | (len.div_ceil(mps).max(1) << 19)
+        );
         usb.registers.insert(DIEPCTL1, usb.reg(DIEPCTL1) & !EPENA);
         usb.set_bits(DIEPINT1, XFRC);
         let mut data = std::mem::take(&mut usb.ep1_tx);
@@ -879,15 +893,59 @@ impl super::Nano {
             .collect()
     }
 
+    fn file_configure(&mut self, mps: u32) {
+        self.usb_reset().unwrap();
+        self.usb_control(0, 5, 7, 0, 0, None).unwrap();
+        let config = self.descriptor(2, 0, 32, false, 0).unwrap();
+        assert_eq!(&config[22..24], &(mps as u16).to_le_bytes());
+        self.usb_control(0, 9, 1, 0, 0, None).unwrap();
+    }
+
+    fn file_write_internal(&mut self, mps: u32, sectors: &[[u8; 512]; 9]) {
+        self.file_cbw(mps, 1, 0x2a);
+        for data in sectors {
+            self.usb_wait(|b| b.usb().reg(FILE_OUT) & EPENA != 0, "File WRITE")
+                .unwrap();
+            let usb = self.board.usb();
+            assert_eq!(usb.reg(FILE_OUT + 16), 512 | ((512 / mps) << 19));
+            usb.registers.insert(FILE_OUT, usb.reg(FILE_OUT) & !EPENA);
+            for packet in data.chunks(mps as usize) {
+                usb.rx.push_back((1, RX_OUT_DATA, packet.to_vec()));
+            }
+            usb.rx.push_back((1, RX_OUT_DONE, vec![]));
+        }
+    }
+
+    pub(super) fn replay_file_internal_write_failure(&mut self) {
+        let mps = 512;
+        self.file_configure(mps);
+        self.file_cbw(mps, 0, 0x28);
+        let removable = self.file_sectors(mps, 33);
+        assert_eq!(&removable[510..512], &[0x55, 0xaa]);
+        assert_eq!(self.file_in(mps, 13), b"USBStest\0\0\0\0\0");
+
+        let sectors = core::array::from_fn(|n| [0x41 + n as u8; 512]);
+        self.file_write_internal(mps, &sectors);
+        // The first CMD24 completed. The faulting sector and seven trailing
+        // sectors remain unconfirmed even though all nine arrived over USB.
+        assert_eq!(self.file_in(mps, 13), b"USBStest\0\x10\0\0\x01");
+        self.file_cbw(mps, 0, 0x28);
+        assert_eq!(self.file_sectors(mps, 33), removable);
+        assert_eq!(self.file_in(mps, 13), b"USBStest\0\0\0\0\0");
+        self.file_cbw(mps, 1, 0x28);
+        self.file_in(mps, 0);
+        assert_eq!(self.file_in(mps, 13), b"USBStest\0\x12\0\0\x01");
+        self.file_cbw(mps, 1, 3);
+        let sense = self.file_in(mps, 18);
+        assert_eq!((sense[2], sense[12]), (2, 0x3a));
+        assert_eq!(self.file_in(mps, 13), b"USBStest\0\0\0\0\0");
+    }
+
     pub(super) fn replay_file_transfers(&mut self, probe: u8) {
         let mut reference = None;
         for mps in [512u32, 64] {
             assert_eq!(self.usb_read(DCFG) & 3, 0);
-            self.usb_reset().unwrap();
-            self.usb_control(0, 5, 7, 0, 0, None).unwrap();
-            let config = self.descriptor(2, 0, 32, false, 0).unwrap();
-            assert_eq!(&config[22..24], &(mps as u16).to_le_bytes());
-            self.usb_control(0, 9, 1, 0, 0, None).unwrap();
+            self.file_configure(mps);
             self.file_cbw(mps, 0, 0x28);
             let data = self.file_sectors(mps, 33);
             assert_eq!(&data[510..512], &[0x55, 0xaa]);
@@ -902,18 +960,7 @@ impl super::Nano {
                 })
             });
             if probe == 0 {
-                self.file_cbw(mps, 1, 0x2a);
-                for data in &sectors {
-                    self.usb_wait(|b| b.usb().reg(FILE_OUT) & EPENA != 0, "File WRITE")
-                        .unwrap();
-                    let usb = self.board.usb();
-                    assert_eq!(usb.reg(FILE_OUT + 16), 512 | ((512 / mps) << 19));
-                    usb.registers.insert(FILE_OUT, usb.reg(FILE_OUT) & !EPENA);
-                    for packet in data.chunks(mps as usize) {
-                        usb.rx.push_back((1, RX_OUT_DATA, packet.to_vec()));
-                    }
-                    usb.rx.push_back((1, RX_OUT_DONE, vec![]));
-                }
+                self.file_write_internal(mps, &sectors);
                 assert_eq!(self.file_in(mps, 13), b"USBStest\0\0\0\0\0");
             }
             self.file_cbw(mps, 1, 0x28);

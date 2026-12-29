@@ -13,6 +13,7 @@ mod storage {
         start
     }
     std::thread_local! {
+        pub static FAIL_INTERNAL_LBA: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
         pub static SD_SECTORS: std::cell::Cell<u64> = const { std::cell::Cell::new(2) };
     }
     pub struct Storage([[[u8; 512]; 65]; 2]);
@@ -37,6 +38,11 @@ mod storage {
             (if lun == 0 { SD_SECTORS.get() } else { 2 }, true)
         }
         pub fn read(&mut self, lun: usize, lba: u64, out: &mut [[u8; 512]]) -> bool {
+            if lun == 1 && FAIL_INTERNAL_LBA.get() == Some(lba) {
+                FAIL_INTERNAL_LBA.set(None);
+                out[0][..256].fill(0xf1);
+                return false;
+            }
             out.copy_from_slice(&self.0[lun][lba as usize..][..out.len()]);
             true
         }
@@ -290,6 +296,51 @@ fn failed_write_drains_queued_out_packets_before_next_command() {
         let bytes = usb.finish(&mut file, 0, 0).concat();
         assert_eq!(&bytes[..512], &[if failed == 0 { 0 } else { 0x55 }; 512]);
         assert_eq!(&bytes[512..], &[0; 512]);
+    }
+}
+
+#[test]
+fn internal_read_failure_preserves_removable_io_and_lun_sense() {
+    for (high, sector_fifo) in [(false, false), (false, true), (true, true)] {
+        let mut usb = Usb {
+            running: true,
+            configured: true,
+            high,
+            sector_fifo,
+            ..Usb::default()
+        };
+        let mut banks = [[[0; 512]; FILE_BANK_SECTORS]; 2];
+        let mut file = File::new(&mut banks);
+        for (lun, value) in [(0, 0x53), (1, 0x19)] {
+            usb.send(&mut file, &cbw(lun, 0x2a, 1));
+            for packet in [value; 512].chunks(usb.bulk_mps()) {
+                usb.send(&mut file, packet);
+            }
+            usb.finish(&mut file, 0, 0);
+        }
+
+        storage::FAIL_INTERNAL_LBA.set(Some(1));
+        usb.send(&mut file, &cbw(1, 0x28, 2));
+        let mut data = usb.finish(&mut file, 1, 512);
+        assert_eq!(data.pop(), Some(vec![]), "missing IN short packet");
+        assert_eq!(data.concat(), [0x19; 512]);
+        assert_eq!(file.profile[2], [1, 1, 2]);
+
+        for (lun, key, asc) in [(0, 0, 0), (1, 3, 0x11), (1, 0, 0)] {
+            let mut sense = cbw(lun, 3, 0);
+            sense[8] = 18;
+            sense[12] = 128;
+            sense[14] = 6;
+            sense[19] = 18;
+            usb.send(&mut file, &sense);
+            let data = usb.finish(&mut file, 0, 0).concat();
+            assert_eq!(data.len(), 18);
+            assert_eq!((data[2], data[12]), (key, asc));
+            if lun == 0 {
+                usb.send(&mut file, &cbw(0, 0x28, 1));
+                assert_eq!(usb.finish(&mut file, 0, 0).concat(), [0x53; 512]);
+            }
+        }
     }
 }
 
