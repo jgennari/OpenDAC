@@ -2,11 +2,15 @@
 
 ## Unreleased
 
+## v0.5.15
+
 ### Nano player diagnostics
 
 - Run `./scripts/qualify.sh --device nano --suite player` from a source checkout to record a supervised USB Control session. Replay the saved trace offline and review sampled playback, faults and stack watermarks in private Markdown and JSON reports.
 - The player now reports decoder and SD timing, software audio reserve and terminal deadline misses when available. Older firmware can still be sampled without those counters.
 - Compare Pause, Resume, track switch and Stop timing with the linked Virtual Nano benchmark.
+
+On one Echo Nano HW 1.0.0, the player credited all 18,350,080 frames of a 96 kHz FLAC track. See the [digital bench report](https://github.com/jgennari/OpenDAC/blob/v0.5.15/docs/verification/v0515-nano.md) for test conditions and remaining hardware checks.
 
 No migration is needed. The public player download remains for emulator use only.
 

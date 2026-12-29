@@ -4,6 +4,12 @@
 
 These checklists describe each release at the time it shipped. Build limits and procedures may have changed since then.
 
+## v0.5.15 — Nano player diagnostics
+
+- [x] Record and [replay USB Control captures](../verification/player-qualification.md) with private JSON and Markdown reports.
+- [x] Benchmark [control latency](../development/0515-controls.md) in Virtual Nano.
+- [x] Observe [PRF1 counters and exact 96 kHz EOF](../verification/v0515-nano.md) on one physical Nano. Independent timing and electrical qualification remain open.
+
 ## v0.5.14 — Menu navigation and readability
 
 - [x] Verify [rounded Files highlights](../development/oled-navigation.md#files-storage-selector) for both storage choices in host tests.
