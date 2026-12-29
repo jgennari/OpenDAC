@@ -134,6 +134,28 @@ pub struct Mailbox {
 #[allow(unsafe_code)]
 unsafe impl Sync for Mailbox {}
 
+// Virtual Nano's linked_core_b_serves_requests_and_publishes_pcm acts as
+// the other endpoint of the target mailbox. Catch layout drift at build time.
+#[cfg(all(
+    target_arch = "arm",
+    target_os = "none",
+    feature = "audio-engine-output-irq"
+))]
+const _: () = {
+    use core::mem::offset_of;
+    assert!(offset_of!(Mailbox, pcm) == 0);
+    assert!(size_of::<PcmSlot>() == 0x408);
+    assert!(offset_of!(PcmSlot, ready) == 0x404);
+    assert!(offset_of!(Pcm, len) == 0x400);
+    assert!(offset_of!(Mailbox, input) == 0x814);
+    assert!(offset_of!(Input, bytes) == 0);
+    assert!(offset_of!(Input, request) == 1024);
+    assert!(offset_of!(Input, len) == 1032);
+    assert!(offset_of!(Mailbox, stop) == 0xc20);
+    assert!(offset_of!(Mailbox, status) == 0xc21);
+    assert!(offset_of!(Mailbox, input_state) == 0xc22);
+};
+
 impl Mailbox {
     pub const fn new() -> Self {
         Self {

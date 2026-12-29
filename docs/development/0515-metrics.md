@@ -42,3 +42,5 @@ and exclusion of an injected DMA bus fault from the deadline count. The
 linked memory check measured 4,640 bytes between low RX and the high page,
 with the 5,224-frame software PCM reserve and 32-byte scratch guard
 preserved.
+
+The linked Core B mailbox test services input directly after parking Core A. Target compile-time layout assertions guard the PCM, input and flag offsets used by that test.

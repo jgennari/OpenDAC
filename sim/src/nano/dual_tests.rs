@@ -736,11 +736,13 @@ fn linked_core_b_serves_requests_and_publishes_pcm() {
     nano.cpu.set_pc(park);
 
     let shared = 0x0100_3000u32;
-    let request_offset = shared + 0xc10;
-    let request_len = shared + 0xc14;
-    let input_len = shared + 0xc18;
-    let flags = shared + 0xc1c;
-    let input_bytes = shared + 0x810;
+    // The IRQ mailbox stores the decoder timing peak after the two PCM slots.
+    // Target-side assertions in decode_core.rs guard these offsets.
+    let input_bytes = shared + 0x814;
+    let request_offset = input_bytes + 1024;
+    let request_len = request_offset + 4;
+    let input_len = request_len + 4;
+    let flags = input_len + 4;
     let read_byte = |nano: &mut Nano, address: u32| nano.board.read(address, 1).unwrap() as u8;
     let write_byte = |nano: &mut Nano, address: u32, value: u8| {
         nano.board.write(address, 1, u32::from(value)).unwrap();
