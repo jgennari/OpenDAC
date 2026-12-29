@@ -40,7 +40,7 @@ jobs:
         with:
           node-version: '24'
       - name: Test release notes and audio diagnostics
-        run: node --test scripts/tests/release-notes.test.mjs scripts/tests/nano-smoke-audio.test.mjs
+        run: node --test scripts/qualify*.test.mjs scripts/tests/release-notes.test.mjs scripts/tests/nano-smoke-audio.test.mjs
       - name: Check Rust formatting
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt

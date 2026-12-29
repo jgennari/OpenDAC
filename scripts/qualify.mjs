@@ -10,7 +10,7 @@ const usage = `Usage:
 
 Capture duration is 1–3600 seconds. --out specifies a new directory.
 By default a fresh private run directory is created under target/qualification.
-The label is an operator note. Hardware identity comes from the trace analysis.`;
+The label is an operator note. Verify the installed firmware and unit separately.`;
 
 function parseArgs(args) {
   const options = new Map();

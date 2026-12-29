@@ -165,7 +165,7 @@ function readTrace(traceString, report) {
           continue;
         }
         if (opcode === 0x91 && end === 0 && !report.stacks) {
-          if (!idle(report.samples.at(-1).phase)) throw new Error("SD01 requires an idle or finished NTV1 sample");
+          if (!idle(report.samples.at(-1).phase) && report.samples.at(-1).phase !== 5) throw new Error("SD01 requires an idle or finished NTV1 sample");
           report.stacks = { elapsedMs, sequence: echoed, ...decode(opcode, data) };
           if (skipProfile) report.profileSequenceSkipped = true;
           continue;

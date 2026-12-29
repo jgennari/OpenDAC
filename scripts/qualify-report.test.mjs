@@ -185,3 +185,11 @@ test("rejects invalid text, time, headers, signatures, order and active stacks",
   const active = analyze(trace(capture([sample(2, 480), sample(2, 960)], [stacks()])));
   assert.match(active.failures[0], /requires an idle or finished/);
 });
+
+test("retain final stack evidence after a failed playback session", () => {
+  const result = analyze(trace(capture([sample(5, 0, { fault: 16 })], [stacks()])));
+  assert.equal(result.status, "fail");
+  assert.equal(result.traceComplete, true);
+  assert.equal(result.stacks.pspBytes, 4616);
+  assert.equal(result.after.health.flags, 3);
+});

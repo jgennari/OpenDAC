@@ -15,10 +15,11 @@ The observations cover simulated digital output for one WAV sequence and input p
 
 ## Reproduce
 
-With the existing linked v0.5.14 ELF in the parent checkout, run from the benchmark worktree root:
+Run from the repository root. To compare builds, set NANO_RX to a saved player ELF instead.
 
 ```sh
-NANO_RX="$(cd /Users/joey/Source/EchoLab && ./scripts/player.sh path)" \
+./scripts/player.sh build
+NANO_RX="$(./scripts/player.sh path)" \
   cargo test --offline --locked --release -p opendac-sim --test nano_endurance \
   player_control_latency -- --ignored --exact --nocapture
 ```
