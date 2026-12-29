@@ -14,9 +14,13 @@
 
 The [v0.5.15 bench run](docs/verification/v0515-nano.md) reached exact 96 kHz EOF on one Nano. The next step is to verify timing independently, then test storage recovery and sustained playback under load. See [completed checks](docs/history/roadmap.md#completed-checks-across-milestones).
 
+### Timing validation
+
+- [x] Reproduce [one missed deadline in Virtual Nano](docs/development/060-deadline.md). A 60 ms foreground stall drained the FIFO and registered one miss. A DMA bus error registered zero.
+- [ ] On HW 1.0.0, [validate timing and deadline counters independently](docs/verification/player-qualification.md#independent-timing-validation-for-v060), including a known missed deadline.
+
 ### Next hardware checks
 
-- [ ] Validate timing and deadline counters against independent measurements, including a known missed deadline.
 - [ ] Verify [eMMC settings](docs/development/0512-settings.md) on backed-up HW 1.0.0 across idle saves, shutdown, USB File and cold boots with no SD card. Check interrupted writes separately.
 - [ ] Check catalog RAM ownership under load, playback continuity and remount behavior on HW 1.0.0.
 - [ ] On HW 1.0.0, compare [digital readings and OLED transitions](docs/development/059-power.md#hardware-baseline) during browsing, playback and USB attach/detach.
