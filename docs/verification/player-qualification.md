@@ -28,3 +28,11 @@ The separate [linked memory replay](metrics.md) on the same local baseline measu
 For the raw HID format see [capture details](../development/0515-capture.md). Run the [control benchmark](../development/0515-controls.md) separately to time simulated Pause, Resume, track switch and Stop.
 
 See [report fields and pass criteria](../development/0515-report.md) for the decisions behind each status.
+
+## Physical capture on December 29
+
+The v0.5.15 host tool observed one HW 1.0.0 unit over USB Control with the jack confirmed empty. The installed image returned RX224 proof `8db6112e / 2d19c975 / b6443dc5`. This identifies the layout. The exact installed commit was not verified. No firmware was installed.
+
+A two-second idle run correctly returned incomplete. A 60-second supervised capture returned 450 NTV1 samples, including 120 in playing phase at 44.1 kHz. All 119 consecutive playing pairs advanced. The operator stopped at 699,840 credited frames, before EOF. Phase 4 reported zero first fault, DMA underflows, cleanup error and renderer detail. Health flags stayed at 3 with DAC ID `431310`, no crash record and running, unblocked power before and after. The final SD01 watermarks were MSP 0 and PSP 6,464 bytes. The zero is the device's reported value and does not establish unused stack space.
+
+The installed image rejected PRF1. Its NTV1 worst input service time of 3,324 µs covers source input work. Decoder time, individual SD read latency, ready audio and deadline misses were unavailable. This run verifies host capture and the older protocol only. Physical PRF1 verification, full-track continuity, wire captures and analog measurements remain open.
