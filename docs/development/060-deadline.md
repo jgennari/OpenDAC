@@ -28,5 +28,4 @@ NANO_RX="$(./scripts/player.sh path)" \
 All three profile tests passed with the supplied ELF. The existing linked
 rollover and restart test also passed. This covers modeled PCM starvation
 and retention across USB reads.
-The test does not qualify fault cleanup, timing margin
-on hardware, or physical digital or analog output.
+The [extended regression](060-recovery.md) also checks cleanup and restart. Timing margin and physical digital and analog output remain unmeasured.

@@ -31,14 +31,14 @@ The missing evidence is the first failing transaction and its order relative to 
 
 ## Commands
 
-Run from the feature worktree. The supplied ELF was used as-is. Its SHA-256 was `217904d214974e256f6055117710a1463893c1f771b5370da02d6451a3e9bd05`.
+Run from the repository root. The supplied ELF was used as-is. Its SHA-256 was `217904d214974e256f6055117710a1463893c1f771b5370da02d6451a3e9bd05`.
 
 ```sh
-cd /Users/joey/Source/EchoLab-060-file
+./scripts/player.sh build
 git log --oneline --ancestry-path 2976d76..aeb4e4a
 git diff 2976d76 aeb4e4a -- board/src/emmc.rs board/src/bin/player/usb
 cargo test --offline --locked -p opendac-board --features player --test usb_file
-NANO_RX=/Users/joey/Source/EchoLab/target/player/thumbv7m-none-eabi/release/player \
+NANO_RX="$(./scripts/player.sh path)" \
     cargo test --offline --locked --release -p opendac-sim --lib usb_file -- --ignored --nocapture
 ./scripts/check.sh
 git diff --check

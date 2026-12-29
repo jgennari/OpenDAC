@@ -30,12 +30,12 @@ restart while ownership remains unverified. These tests use the unchanged
 player ELF and cover simulator behavior. Physical output and timing margin
 remain unmeasured.
 
-Run from the recovery worktree with the supplied release ELF (SHA-256
+Run from the repository root with the supplied release ELF (SHA-256
 `217904d214974e256f6055117710a1463893c1f771b5370da02d6451a3e9bd05`).
 
 ```sh
-cd /Users/joey/Source/EchoLab-060-recovery
-export NANO_RX=/Users/joey/Source/EchoLab/target/player/thumbv7m-none-eabi/release/player
+./scripts/player.sh build
+export NANO_RX="$(./scripts/player.sh path)"
 cargo test --offline --locked --release -p opendac-sim --test dual_core linked_player_profile -- --ignored
 cargo test --offline --locked --release -p opendac-sim --test dual_core linked_irq_full_volume_restart_matches_ffmpeg -- --ignored
 cargo test --offline --locked --release -p opendac-sim --test audible linked_mode2_stuck_dma_quarantines_and_mutes -- --ignored

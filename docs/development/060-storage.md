@@ -26,11 +26,11 @@ credit, and zero playback faults, underruns and cleanup faults. The
 replacement browser row and idle peripheral state persisted without
 another DMA start or any signal from the original album queue.
 
-Run from the storage worktree using the existing player ELF.
+Run from the repository root using the existing player ELF.
 
 ```sh
-cd /Users/joey/Source/EchoLab-060-storage
-export NANO_RX=/Users/joey/Source/EchoLab/target/player/thumbv7m-none-eabi/release/player
+./scripts/player.sh build
+export NANO_RX="$(./scripts/player.sh path)"
 shasum -a 256 "$NANO_RX"
 cargo test --offline --locked --release -p opendac-sim --test nano_endurance \
   eject_during -- --ignored --nocapture

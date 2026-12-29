@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Added a Virtual Nano regression that verifies a missed audio deadline is counted once and distinguishes it from a DMA bus error.
+- Added a Virtual Nano regression that verifies a missed audio deadline is counted once and distinguishes it from a DMA bus error. Additional tests cover restart after starvation, SD removal during FLAC playback and isolation of USB File errors between volumes.
 
 ## v0.5.15
 
