@@ -34,3 +34,9 @@ The linked ELF had SHA-256 `47750dbbb663af3d953d3b85b118e5b6d872482b3fafe0efb7f0
 | Resume | 60.00 |
 | Track switch | 931.00 |
 | Stop | 880.00 |
+
+## Integrated v0.5.15 simulation
+
+The linked ELF with SHA-256 `d60f9eb3928f18bfd23f63d9a5f07123c1d37365d55fab531ffbdde2f59b2ce8` measured 50 ms for Pause, 60 ms for Resume, 940 ms for track switch and 880 ms for Stop. Track switch took 9 ms longer than the baseline in this workload. The other three observations matched. All four persisted through the 100 ms follow-up.
+
+The [memory replay](../verification/metrics.md) measured 4,640 bytes free in low RX, down 784 bytes from the local v0.5.14 baseline. The Core A peaks stayed at 112 bytes for MSP and 6,464 bytes for PSP. Physical measurements of the new firmware remain pending.
