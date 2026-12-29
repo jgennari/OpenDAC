@@ -29,6 +29,12 @@ Keep [README.md](README.md) current for developers. When adding a feature, expla
 
 Run targeted `cargo test` commands during development and `./scripts/check.sh` for the host suite. Documentation-only edits need link and diff checks, with no artifact rebuild.
 
+### Physical Nano diagnostics
+
+Follow the [player diagnostics guide](docs/verification/player-qualification.md) for supervised USB Control capture, offline replay and report interpretation. Confirm the audio jack is empty, close other HID clients and connect one Nano. From the repository root run `./scripts/qualify.sh --device nano --suite player --seconds 60`. Tell the operator when sampling starts. Have them play a track and stop before the window closes. Leave the Nano idle for the final stack query.
+
+Keep the printed report directory private. Record the installed firmware separately. A pass on older firmware can omit PRF1 timing counters. Treat missing measurements as unavailable and keep physical observations separate from simulator replay.
+
 ## Build and deploy
 
 Run from the repository root before handoff. Choose one build.
