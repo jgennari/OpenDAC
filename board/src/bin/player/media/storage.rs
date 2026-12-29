@@ -139,6 +139,9 @@ impl Source {
 pub(super) struct Disk {
     pub(super) card: &'static NativeCard,
     pub(super) browsing: core::cell::Cell<bool>,
+    // MAX disables profiling outside the playback input burst. Samples encode ticks + 1.
+    pub(super) playback_sd_peak: core::cell::Cell<u32>,
+    pub(super) playback_sd_start: core::cell::Cell<u32>,
 }
 
 impl Disk {
@@ -190,7 +193,19 @@ impl BlockDevice for Disk {
                     card.retire_read()?;
                     return Err(sd::StreamingError::Pending);
                 }
-                card.read_sector(lba, dst)
+                let peak = self.playback_sd_peak.get();
+                if peak == u32::MAX {
+                    return card.read_sector(lba, dst);
+                };
+                if card.pending_lba().is_none() {
+                    self.playback_sd_start.set(ticks());
+                }
+                let result = card.read_sector(lba, dst);
+                if result.is_ok() {
+                    let elapsed = self.playback_sd_start.get().wrapping_sub(ticks()) & 0xff_ffff;
+                    self.playback_sd_peak.set(peak.max(elapsed + 1));
+                }
+                result
             }
             None => Err(sd::StreamingError::Sd(sd::Error::Invalidated)),
         }

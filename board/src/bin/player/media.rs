@@ -551,6 +551,8 @@ impl Slot {
             Disk {
                 card: m.native_card,
                 browsing: core::cell::Cell::new(false),
+                playback_sd_peak: core::cell::Cell::new(u32::MAX),
+                playback_sd_start: core::cell::Cell::new(u32::MAX),
             },
             &mut m.volume,
         )
