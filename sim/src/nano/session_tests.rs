@@ -336,7 +336,7 @@ fn linked_music_usb_file_internal_sd() {
 
 #[test]
 #[ignore = "requires a freshly linked player ELF"]
-fn linked_usb_file_internal_write_failure_preserves_removable_io() {
+fn linked_music_usb_file_internal_write_failure_preserves_removable_io() {
     let data = std::fs::read(opendac_xtask::player::test_image()).unwrap();
     let mut nano = Nano::load(&data).unwrap();
     *nano.board.usb() = usb::Controller::new(true);
