@@ -963,8 +963,11 @@ fn main() {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1).peekable();
     let mode = args.next();
-    const DEVICE_COMMANDS: &str =
-        "--device-log | --device-loader | --device-health | --device-size | --device-dma";
+    const DEVICE_COMMANDS: &str = "--device-log | --device-loader | --device-health | --device-size | --device-dma | --device-qualify SECONDS";
+    if mode.as_deref().and_then(|mode| mode.to_str()) == Some("--device-qualify") {
+        let duration = qualify_duration(args.next().as_deref(), args.next().is_some())?;
+        return device::qualify(duration);
+    }
     if let Some(
         mode @ ("--device-log" | "--device-loader" | "--device-health" | "--device-size"
         | "--device-dma"),
@@ -1005,6 +1008,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         sd_paths,
     })?;
     Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn qualify_duration(
+    seconds: Option<&std::ffi::OsStr>,
+    has_extra: bool,
+) -> Result<std::time::Duration, &'static str> {
+    let seconds = seconds
+        .and_then(|value| value.to_str())
+        .filter(|value| value.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|seconds| !has_extra && (1..=3600).contains(seconds))
+        .ok_or("usage: opendac-sim --device-qualify SECONDS (1..3600)")?;
+    Ok(std::time::Duration::from_secs(seconds))
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn qualify_duration_requires_one_decimal_argument_in_range() {
+    use std::ffi::OsStr;
+
+    for seconds in [1, 3600] {
+        assert_eq!(
+            qualify_duration(Some(OsStr::new(&seconds.to_string())), false),
+            Ok(std::time::Duration::from_secs(seconds))
+        );
+    }
+    for invalid in ["", "0", "3601", "+1", "-1", "1.5", "abc", "99999999999999999999"] {
+        assert!(qualify_duration(Some(OsStr::new(invalid)), false).is_err());
+    }
+    assert!(qualify_duration(None, false).is_err());
+    assert!(qualify_duration(Some(OsStr::new("1")), true).is_err());
 }
 
 #[cfg(not(target_arch = "wasm32"))]
