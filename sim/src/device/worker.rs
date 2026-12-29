@@ -212,7 +212,7 @@ pub(super) fn device_available() -> bool {
     PRESENT.load(Ordering::Relaxed)
 }
 
-fn open() -> Result<HidDevice, &'static str> {
+pub(super) fn open() -> Result<HidDevice, &'static str> {
     let _guard = HID_MANAGER.lock().map_err(|_| "USB discovery stopped")?;
     let api = HidApi::new().map_err(|_| "Could not enumerate USB devices")?;
     let info = identify(&api)?;

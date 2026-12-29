@@ -17,6 +17,8 @@ mod display;
 pub(crate) use display::device_status;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod protocol;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+mod qualify;
 #[cfg(target_arch = "wasm32")]
 mod web;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -77,6 +79,17 @@ pub(crate) fn dma_snapshot() -> Result<(), Box<dyn std::error::Error>> {
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     Err("OpenDAC Nano DMA snapshots are available on macOS, Windows, and Linux".into())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn qualify(duration: std::time::Duration) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    return qualify::run(duration);
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        let _ = duration;
+        Err("OpenDAC Nano qualification capture is available on macOS, Windows, and Linux".into())
+    }
 }
 
 /// Native discovery is only polled by the interactive shell. On web this checks for a chooser.

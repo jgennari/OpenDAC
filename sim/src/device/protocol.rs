@@ -188,7 +188,7 @@ impl<T: Transport> Session<T> {
         Ok(DmaSnapshot { pages })
     }
 
-    fn exchange_report<R>(
+    pub(super) fn exchange_report<R>(
         &mut self,
         encode: impl FnOnce(u16) -> Report,
         decode: impl Fn(&Report, u16) -> Option<R>,
