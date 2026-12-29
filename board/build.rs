@@ -73,6 +73,7 @@ fn build_mp3(thumb: bool, hardware: bool) {
         // The upstream float literals describe compile-time Q-format tables.
         .flag_if_supported("-Wno-implicit-const-int-float-conversion")
         .opt_level_str("s");
+    let mut decoder_lto = false;
     if thumb {
         if ![
             "CXX_thumbv7m-none-eabi",
@@ -97,9 +98,11 @@ fn build_mp3(thumb: bool, hardware: bool) {
                 .flag("-Xclang")
                 .flag("ropi");
         }
-        // Darwin's ar/ranlib cannot index ARM ELF objects.
+        decoder_lto = hardware && decoder.get_compiler().is_like_clang();
+        // Clang LTO needs a bitcode-aware archiver. Darwin also needs an
+        // alternate archiver to index ARM ELF objects.
         let host = std::env::var("HOST").unwrap();
-        if host.ends_with("-apple-darwin")
+        if (decoder_lto || host.ends_with("-apple-darwin"))
             && ![
                 "AR_thumbv7m-none-eabi",
                 "AR_thumbv7m_none_eabi",
@@ -146,6 +149,13 @@ fn build_mp3(thumb: bool, hardware: bool) {
         build.opt_level(3);
         build
     });
+
+    if decoder_lto {
+        // Link the size-optimized decoder with cross-file visibility. Keep
+        // the O3 synthesis kernel separate for real-time throughput.
+        decoder.flag("-flto");
+        kernels.flag("-flto");
+    }
 
     let mut files = std::fs::read_dir(dir)
         .unwrap()

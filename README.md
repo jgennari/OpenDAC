@@ -118,6 +118,8 @@ Install the [cross-compiler and Rust target](docs/firmware/hardware-player-build
 
 Run `cargo test -p opendac --lib nano_internal_source` for the storage selector. Run `./scripts/player.sh check` for firmware verification and `./scripts/check.sh` for the host suite. See [internal storage evidence and limits](docs/development/internal-storage.md#controller-and-boundaries). Test its host bounds with `cargo test -p opendac-board emmc --lib`. Use `./scripts/build-dist.sh --verify` to build and test the full bundle. The same [player and memory layout](docs/development/player-recipe.md#player-memory) serve desktop and web. See the [Nano memory map](docs/firmware/memory-map.md) for storage, RAM and approximate feature sizes.
 
+The Clang firmware decoder build needs a bitcode-aware archiver. See the [MP3 decoder size and playback results](docs/development/0515-decoder-size.md).
+
 The player [shares identical RX code and constants](docs/development/player-recipe.md#identical-rx-folding); firmware must not depend on distinct function or constant addresses as identity.
 
 After `./scripts/player.sh build`, run `./scripts/player-metrics.sh "$(./scripts/player.sh path)"` to compare code, constants and estimated feature sizes with the previous release and replay playback in the simulator. Distribution builds save [the comparison](docs/verification/metrics.md) in `target/dist/firmware/player-size.json`. The [v0.5.7 memory investigation](docs/development/057-memory.md) covers the linked tests and RAM that still needs hardware qualification.
