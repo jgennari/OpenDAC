@@ -585,6 +585,200 @@ fn eject_during_play_and_reinsert() {
 
 #[test]
 #[ignore = "requires the existing linked Virtual Nano ELF and a release build"]
+fn eject_during_flac_play_and_reinsert() {
+    let refs = screens();
+    let mut nano = boot(&refs);
+    nano.device_enumerate().expect("enumerate Control HID");
+    let mut seq = 1;
+    let mut status = |nano: &mut Nano| {
+        let words = nano.device_ntv1(seq).expect("read Control HID NTV1");
+        seq += 1;
+        words
+    };
+    let active_before_halfway =
+        |words: [u32; 14]| words[0] == 2 && words[2] > 0 && words[2] < words[3] / 2;
+    nano.input(Event::Play);
+    let started = (0..44)
+        .find_map(|_| {
+            let pcm = step(&mut nano, "start FLAC on original card");
+            let words = status(&mut nano);
+            (signal(&pcm) > 100 && label(&nano, &refs.playing[0]) && active_before_halfway(words))
+                .then_some(words)
+        })
+        .expect("FLAC never reached audible playback before halfway");
+    assert_eq!((started[1], started[4], started[6]), (48_000, 0, 0));
+    let active = nano.playback_probe();
+    assert!(
+        active.tx && active.dma_channels != 0 && !active.cal_idle,
+        "{active:?}"
+    );
+    // Discard audio captured by the last USB exchange before removing the card.
+    nano.drain();
+    mount(&mut nano, vec![]);
+    let mut after_eject = 0;
+    let removed = (1..=44)
+        .find(|_| {
+            after_eject += signal(&step(&mut nano, "eject during active FLAC"));
+            exact(&nano, &refs.missing)
+        })
+        .expect("ejecting during FLAC playback did not show NO CARD");
+    assert!(
+        after_eject < 2_000,
+        "FLAC ejection did not promptly silence playback: {after_eject} signal frames"
+    );
+    for _ in 0..12 {
+        assert!(
+            step(&mut nano, "FLAC card absent")
+                .iter()
+                .all(|&sample| sample == 0)
+        );
+        assert!(exact(&nano, &refs.missing), "NO CARD did not stay visible");
+    }
+    let retired = status(&mut nano);
+    assert!(nano.drain().iter().all(|&sample| sample == 0));
+    assert_eq!(
+        (retired[0], retired[4], retired[6], retired[9]),
+        (5, 0xf1, 0, 0),
+        "expected removal with no underrun or cleanup fault: {retired:?}"
+    );
+    assert!(
+        (started[2]..started[3]).contains(&retired[2]),
+        "{retired:?}"
+    );
+    let assert_idle = |nano: &mut Nano, phase: &str| {
+        let probe = nano.playback_probe();
+        assert!(
+            !probe.tx && probe.dma_channels == 0 && probe.fifo_empty,
+            "{phase}: output still owns resources: {probe:?}"
+        );
+        assert!(
+            probe.sd_idle && probe.cal_idle && probe.stack_floors_intact,
+            "{phase}: SD or Core B did not retire cleanly: {probe:?}"
+        );
+        assert!(
+            !probe.codec_awake && !probe.headphone_rail && !nano.codec_unmuted(),
+            "{phase}: codec or headphone output still powered: {probe:?}"
+        );
+        probe.dma_starts
+    };
+    let idle_starts = assert_idle(&mut nano, "after eject");
+    eprintln!(
+        "FLAC NO CARD on step {removed} with {after_eject} signal frames after eject \
+         (excluding pre-eject USB traffic), live NTV1={started:?}, retired NTV1={retired:?}"
+    );
+
+    // A different catalog and FLAC source distinguish a fresh mount and
+    // decoder session from reuse of the old queue.
+    let root = list_frame("SD CARD", 0, ["FRESH", "", ""], [MusicRow::Folder; 3]);
+    let row = list_frame("FRESH", 0, ["NEW.flac", "", ""], [MusicRow::Track; 3]);
+    let silent_step = |nano: &mut Nano, phase: &str| {
+        assert!(
+            step(nano, phase).iter().all(|&sample| sample == 0),
+            "{phase}: unexpected audio before new Play request"
+        );
+        assert_eq!(nano.playback_probe().dma_starts, idle_starts, "{phase}");
+    };
+    mount(
+        &mut nano,
+        vec![(
+            "FRESH/NEW.flac".into(),
+            read("board/tests/fixtures/pulse.flac"),
+        )],
+    );
+    for _ in 0..12 {
+        silent_step(&mut nano, "reinsert FLAC card");
+    }
+    if exact(&nano, &refs.missing) {
+        nano.input(Event::Select);
+    }
+    let await_silent_page = |nano: &mut Nano, expected: &Framebuffer, phase: &str| {
+        assert!(
+            (0..40).any(|_| {
+                silent_step(nano, phase);
+                exact(nano, expected)
+            }),
+            "{phase}: expected catalog page"
+        );
+    };
+    await_silent_page(&mut nano, &root, "remount new SD root");
+    nano.input(Event::Select);
+    await_silent_page(&mut nano, &row, "open new FLAC folder");
+    for _ in 0..12 {
+        silent_step(&mut nano, "idle on replacement track");
+        assert!(exact(&nano, &row), "replacement track row changed");
+    }
+    assert_eq!(assert_idle(&mut nano, "before new Play"), idle_starts);
+    let remounted = status(&mut nano);
+    assert_eq!(remounted, retired, "remount changed retired NTV1");
+    assert!(nano.drain().iter().all(|&sample| sample == 0));
+    assert_eq!(nano.playback_probe().dma_starts, idle_starts);
+
+    nano.input(Event::Play);
+    let restarted = (0..44)
+        .find_map(|_| {
+            let pcm = step(&mut nano, "explicit Play on replacement card");
+            let words = status(&mut nano);
+            (signal(&pcm) > 100 && active_before_halfway(words)).then_some(words)
+        })
+        .expect("replacement FLAC never reached audible playback before halfway");
+    assert_eq!(restarted[1], started[1]);
+    assert_eq!(
+        restarted[3], 12_289,
+        "replacement FLAC length: {restarted:?}"
+    );
+    assert_ne!(restarted[3], started[3]);
+    let pcm = step(&mut nano, "replacement FLAC advances");
+    let advancing = status(&mut nano);
+    assert!(
+        signal(&pcm) > 100 && advancing[2] > restarted[2],
+        "{advancing:?}"
+    );
+    assert_eq!(
+        (advancing[0], advancing[4], advancing[6], advancing[9]),
+        (2, 0, 0, 0),
+        "{advancing:?}"
+    );
+    let active = nano.playback_probe();
+    assert!(
+        active.tx && !active.cal_idle && active.dma_starts > idle_starts,
+        "{active:?}"
+    );
+
+    // The replacement has no successor. Its natural EOF must leave the
+    // single-track browser idle without arming output for the old queue.
+    await_screen(&mut nano, &row, "replacement FLAC EOF");
+    let finished = status(&mut nano);
+    assert_eq!(
+        &finished[..5],
+        &[4, restarted[1], restarted[3], restarted[3], 0],
+        "{finished:?}"
+    );
+    assert_eq!((finished[6], finished[9]), (0, 0), "{finished:?}");
+    assert!(nano.drain().iter().all(|&sample| sample == 0));
+    let eof_starts = assert_idle(&mut nano, "replacement FLAC EOF");
+    for _ in 0..12 {
+        assert!(
+            step(&mut nano, "after replacement FLAC EOF")
+                .iter()
+                .all(|&sample| sample == 0)
+        );
+        assert!(
+            exact(&nano, &row),
+            "replacement track row changed after EOF"
+        );
+    }
+    assert_eq!(
+        assert_idle(&mut nano, "after replacement FLAC EOF"),
+        eof_starts
+    );
+    eprintln!(
+        "replacement FLAC NTV1 remounted={remounted:?}, restarted={restarted:?}, \
+         advancing={advancing:?}, EOF={finished:?}"
+    );
+}
+
+#[test]
+#[ignore = "requires the existing linked Virtual Nano ELF and a release build"]
 fn cross_folder_browse_during_playback_and_stop_restores_origin() {
     use Event::{Back, Play, Rotate, Select};
     let mut nano = Nano::load(&player_image()).unwrap();
