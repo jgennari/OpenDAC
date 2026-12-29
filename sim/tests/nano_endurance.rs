@@ -933,6 +933,95 @@ fn play_tap_pauses_and_resumes_then_play_hold_stops_from_library() {
 }
 
 #[test]
+#[ignore = "requires the linked Virtual Nano player ELF and a release build"]
+fn player_control_latency() {
+    const CYCLES_PER_MS: u64 = 48_000;
+    const SAMPLE: u32 = 24_000; // Nano::run budgets two model cycles per unit.
+    const TIMEOUT_MS: u64 = 1_000;
+    const DWELL_MS: u64 = 100;
+
+    fn track_signal(pcm: &[i16], loud_channel: usize) -> bool {
+        !pcm.is_empty()
+            && pcm.len().is_multiple_of(2)
+            && pcm.chunks_exact(2).all(|pair| {
+                let loud = i32::from(pair[loud_channel]);
+                let quiet = i32::from(pair[1 - loud_channel]);
+                loud.abs() > 32 && (loud + 2 * quiet).abs() <= 2
+            })
+    }
+
+    let mut nano = Nano::load(&player_image()).expect("load linked Virtual Nano ELF");
+    let names = ["A.WAV", "B.WAV", ""];
+    let first = wave_frames(192_000);
+    let mut second = first.clone();
+    // Distinguish the destination track on I²S even if the title updates early.
+    for frame in second[44..].chunks_exact_mut(4) {
+        frame.rotate_left(2);
+    }
+    mount(
+        &mut nano,
+        vec![(names[0].into(), first), (names[1].into(), second)],
+    );
+    nano.run(16 * STEP).expect("boot Virtual Nano");
+    settle(&mut nano, Event::Select, "open Player");
+    settle(&mut nano, Event::Select, "open Files");
+    await_screen(
+        &mut nano,
+        &list_frame("SD CARD", 0, names, [MusicRow::Track; 3]),
+        "load the control benchmark tracks",
+    );
+    nano.drain();
+
+    type Observation = fn(&mut Nano, &[i16]) -> bool;
+    let first_track: Observation = |_, pcm| track_signal(pcm, 0);
+    let paused: Observation = |nano, pcm| {
+        !pcm.is_empty() && pcm.iter().all(|&sample| sample == 0) && nano.playback_probe().tx
+    };
+    let second_track: Observation = |_, pcm| track_signal(pcm, 1);
+    let stopped: Observation = |nano, pcm| pcm.is_empty() && !nano.playback_probe().tx;
+
+    for (phase, event, reached) in [
+        ("Start", Event::Play, first_track),
+        ("Pause", Event::Play, paused),
+        ("Resume", Event::Play, first_track),
+        ("Track switch", Event::Next, second_track),
+        ("Stop", Event::Stop, stopped),
+    ] {
+        let start = nano.cycles();
+        nano.input(event);
+        let observed = loop {
+            nano.run(SAMPLE)
+                .unwrap_or_else(|error| panic!("{phase}: {error}"));
+            let pcm = nano.drain();
+            let elapsed = nano.cycles() - start;
+            assert!(
+                elapsed <= TIMEOUT_MS * CYCLES_PER_MS,
+                "{phase}: expected transition did not occur within {TIMEOUT_MS} ms"
+            );
+            if reached(&mut nano, &pcm) {
+                break elapsed;
+            }
+        };
+        if phase != "Start" {
+            eprintln!("{phase}: {:.2} ms", observed as f64 / CYCLES_PER_MS as f64);
+        }
+
+        // Verify that the observation persists. This also lets short gestures
+        // release and clears their modeled cooldown before the next enqueue.
+        let observed_at = nano.cycles();
+        while nano.cycles() - observed_at < DWELL_MS * CYCLES_PER_MS {
+            nano.run(SAMPLE)
+                .unwrap_or_else(|error| panic!("{phase}: {error}"));
+            let pcm = nano.drain();
+            assert!(
+                reached(&mut nano, &pcm),
+                "{phase}: transition did not persist"
+            );
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires the existing linked Virtual Nano ELF and a release build"]
 fn browse_full_catalog_during_playback() {
     use Event::{Back, Play, Rotate, Select};
