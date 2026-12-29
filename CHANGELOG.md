@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a Virtual Nano regression that verifies a missed audio deadline is counted once and distinguishes it from a DMA bus error.
+
 ## v0.5.15
 
 ### Nano player diagnostics

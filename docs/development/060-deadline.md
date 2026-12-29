@@ -20,13 +20,13 @@ control. The bus error produces DMA detail 4 and leaves the PRF1 missed
 count at zero on both reads.
 
 ```sh
-NANO_RX=/Users/joey/Source/EchoLab/target/player/thumbv7m-none-eabi/release/player \
+./scripts/player.sh build
+NANO_RX="$(./scripts/player.sh path)" \
   cargo test --offline --locked --release -p opendac-sim --test dual_core linked_player_profile -- --ignored
 ```
 
 All three profile tests passed with the supplied ELF. The existing linked
 rollover and restart test also passed. This covers modeled PCM starvation
 and retention across USB reads.
-The supplied ELF still reported the storage-cleanup phase after this fault
-during the test run. The test does not qualify fault cleanup, timing margin
+The test does not qualify fault cleanup, timing margin
 on hardware, or physical digital or analog output.
