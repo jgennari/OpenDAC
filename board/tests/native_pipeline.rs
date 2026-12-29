@@ -849,6 +849,7 @@ fn gracie_flac16_matches_independent_pcm_at_dma_boundary() {
     };
     let staged = Box::leak(Box::new([[0; 2]; BLOCK_FRAMES]));
     let reserve = Box::leak(Box::new([[0; 3]; RESERVE_FRAMES]));
+    let mut profile = [u16::MAX; 2];
     let mut render = render::Render::new(dma, staged, reserve);
     let size = compressed.len() as u32;
     let mut workspace = Box::new(Workspace::ZERO);
@@ -877,7 +878,7 @@ fn gracie_flac16_matches_independent_pcm_at_dma_boundary() {
         }
         let eof = client.status() == Status::End;
         let eof = render.receive(&mut client, eof);
-        if render.service_pcm(eof, false).unwrap() {
+        if render.service_pcm(eof, false, &mut profile).unwrap() {
             drained = true;
             break;
         }
@@ -943,6 +944,7 @@ fn wav_staging_survives_pause_and_drains_partial_dma_tail() {
     };
     let staged = Box::leak(Box::new([[0; 2]; BLOCK_FRAMES]));
     let reserve = Box::leak(Box::new([[0; 3]; RESERVE_FRAMES]));
+    let mut profile = [u16::MAX; 2];
     let mut render = render::Render::new(dma, staged, reserve);
     let mut source = PcmSource::new(range, 7);
     let mut stage = [0; 512];
@@ -1001,13 +1003,15 @@ fn wav_staging_survives_pause_and_drains_partial_dma_tail() {
                 continue;
             }
         }
-        if render.service_pcm(eof, paused).unwrap() {
+        if render.service_pcm(eof, paused, &mut profile).unwrap() {
             drained = true;
             break;
         }
         now.set((visit + 1) * SERVICE_US);
     }
     assert!(drained);
+    assert_eq!(profile[1], 0);
+    assert_ne!(profile[0], u16::MAX);
     assert!(settled_pause_frames.is_some_and(|n| n < frames as u32));
     assert_eq!(unmute_count, 2);
     assert_eq!(render.frames(), frames as u32);
@@ -1034,6 +1038,7 @@ fn short_eof_preserves_first_pcm_until_verified_unmute() {
     let clock: Box<dyn FnMut() -> u32> = Box::new(|| now.get());
     let playback =
         Playback::attach_model(io, clock, dma::Rate::Hz48000, buffers, ADDRESSES).unwrap();
+    let mut profile = [u16::MAX; 2];
     let mut render = render::Render::new(
         Dma {
             playback,
@@ -1068,7 +1073,7 @@ fn short_eof_preserves_first_pcm_until_verified_unmute() {
     assert!(render.direct().rendered.is_empty());
 
     for _ in 0..4000 {
-        if render.service_pcm(true, false).unwrap() {
+        if render.service_pcm(true, false, &mut profile).unwrap() {
             let expected = frames.map(|frame| frame.map(|sample| sample as u32));
             assert_eq!(render.direct().rendered, expected);
             assert_eq!(render.frames(), frames.len() as u32);

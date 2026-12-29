@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Nano player diagnostics
+
+- Run `./scripts/qualify.sh --device nano --suite player` from a source checkout to record a supervised USB Control session. Replay the saved trace offline and review sampled playback, faults and stack watermarks in private Markdown and JSON reports.
+- The player now reports decoder and SD timing, software audio reserve and terminal deadline misses when available. Older firmware can still be sampled without those counters.
+- Compare Pause, Resume, track switch and Stop timing with the linked Virtual Nano benchmark.
+
+No migration is needed. The public player download remains for emulator use only.
+
 ## v0.5.14
 
 ### Menu navigation and readability
