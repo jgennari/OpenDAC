@@ -1,6 +1,6 @@
 # v0.5.15 digital playback on Echo Nano HW 1.0.0
 
-December 29, 2026. One USB-powered Nano, one SD card, empty audio jack. The installed private candidate from clean commit `3823b6d` matched the full primary slot readback. The stock secondary matched its original backup. The device returned the RX224 proof, codec IRQ route 2 and DAC ID `43 13 10`.
+December 29, 2026. One USB-powered Nano, one SD card, empty audio jack. The installed private candidate predates the release size optimizations. It was built from clean commit `3823b6d` and matched the full primary slot readback. The stock secondary matched its original backup. The device returned the RX224 proof, codec IRQ route 2 and DAC ID `43 13 10`.
 
 The operator requested USB-driven playback. A single HID client sent controls on separate sequence numbers and logged the device replies with monotonic timestamps. The [qualification analyzer](../development/0515-report.md) processed those physical samples using offline replay. The standard [capture command](player-qualification.md) requires a person to operate the controls. Raw traces, control acknowledgments and slot readbacks remain private.
 

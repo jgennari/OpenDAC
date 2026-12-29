@@ -10,9 +10,9 @@
 - The player now reports decoder and SD timing, software audio reserve and terminal deadline misses when available. Older firmware can still be sampled without those counters.
 - Compare Pause, Resume, track switch and Stop timing with the linked Virtual Nano benchmark.
 
-On one Echo Nano HW 1.0.0, the player credited all 18,350,080 frames of a 96 kHz FLAC track. See the [digital bench report](https://github.com/jgennari/OpenDAC/blob/v0.5.15/docs/verification/v0515-nano.md) for test conditions and remaining hardware checks.
+On one Echo Nano HW 1.0.0, the pre-release build `3823b6d` credited all 18,350,080 frames of a 96 kHz FLAC track. See the [digital bench report](https://github.com/jgennari/OpenDAC/blob/v0.5.15/docs/verification/v0515-nano.md) for test conditions and remaining hardware checks.
 
-No migration is needed. The public player download remains for emulator use only.
+No migration is needed for emulator users. Custom firmware toolchains need a bitcode-aware archiver and a Clang version compatible with Rust’s linker for MP3 link-time optimization. The public player download remains for emulator use only.
 
 ## v0.5.14
 
@@ -23,7 +23,7 @@ No migration is needed. The public player download remains for emulator use only
 - Long Settings titles show more letters before scrolling. The Auto Power Off editor now shows its full heading.
 - In **Player → Files**, SD Card and Internal Storage use the same rounded highlight as Artists and Albums.
 
-No migration is needed. The public player download is for emulator use only.
+No migration is needed for emulator users. Custom firmware toolchains need a bitcode-aware archiver and a Clang version compatible with Rust’s linker for MP3 link-time optimization. The public player download is for emulator use only.
 
 ## v0.5.13
 
