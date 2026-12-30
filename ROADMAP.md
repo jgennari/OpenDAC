@@ -12,9 +12,10 @@
 
 ## v0.7.0 — USB modes & cross-platform emulator parity
 
-- [ ] Verify [USB DAC](docs/firmware/usb-modes.md) startup, packet pacing, drift and queue bounds on a physical Mac. Keep the PCM sink separate pending cross-host checks.
-- [ ] Measure sustained SD transfers and delayed internal media detection in USB File on macOS.
-- [ ] Test sustained desktop callback playback on macOS, Windows and Linux. Compare timing with Nano digital counters.
+- [x] Measure [USB DAC startup, average packet pacing, drift correction and queue bounds](docs/verification/v070-matrix.md#first-dac-endurance-attempt) on a physical Mac. Keep the PCM sink separate pending cross-host checks.
+- [ ] Complete a [timed DAC run](docs/development/070-hostdac.md) with Control returning within two minutes of the prompt. Both host captures timed out awaiting return.
+- [x] Measure [sustained SD transfers and delayed internal detection](docs/verification/v070-matrix.md#usb-file-repeat) on macOS. Verify file integrity and automatic cleanup.
+- [x] Test [desktop callback playback](docs/verification/v070-matrix.md#desktop-verification-on-2026-12-30) on macOS, Windows and Linux and [compare timing with Nano counters](docs/verification/v070-matrix.md#timing-comparison-and-dac-repeat).
 
 ## v0.8.0 — Large-card library & physical controls
 
