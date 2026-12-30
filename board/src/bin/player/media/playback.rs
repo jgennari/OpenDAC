@@ -505,10 +505,21 @@ impl Slot {
         }
     }
 
-    pub fn native_tool_audio(&mut self, ui: &Ui, signal: opendac::signal::Signal, stop: bool) {
+    pub fn native_tool_audio(
+        &mut self,
+        ui: &Ui,
+        signal: opendac::signal::Signal,
+        stop: bool,
+        capture: &mut dyn FnMut(),
+    ) {
         let m = self.media.as_mut().unwrap();
-        m.native
-            .service_tool(signal, stop, ui.live_tool_paused(), ui.music_volume());
+        m.native.service_tool(
+            signal,
+            stop,
+            ui.live_tool_paused(),
+            ui.music_volume(),
+            capture,
+        );
         m.native.storage_idle();
     }
 

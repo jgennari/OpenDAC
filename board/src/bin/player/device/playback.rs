@@ -2,6 +2,52 @@ use super::*;
 use opendac::signal::Signal;
 use opendac_board::controls::POLL_INTERVAL_US;
 
+// Keep GPIO reads short inside the generator and replay changes in order
+// once the audio service releases its borrow of Tools.
+#[derive(Default)]
+pub(super) struct WheelCapture {
+    samples: [u8; 32],
+    len: usize,
+    overflow: bool,
+}
+
+impl WheelCapture {
+    pub(super) fn sample(&mut self) {
+        let pins = Menu::pins();
+        let sample = ((pins >> 14) & 3) as u8 | (u8::from(pins & WHEEL_PIN != 0) << 2);
+        if self.len != 0 && self.samples[self.len - 1] == sample {
+            return;
+        }
+        if self.len == self.samples.len() {
+            self.overflow = true;
+            self.len = 0;
+        }
+        self.samples[self.len] = sample;
+        self.len += 1;
+    }
+
+    fn deliver(&mut self, menu: &mut Menu) {
+        let levels = |sample: u8, power_armed: bool| {
+            Inputs {
+                wheel: power_armed && sample & 4 != 0,
+                ..Inputs::default()
+            }
+            .with_gpio2(u32::from(sample) << 14)
+        };
+        for &sample in &self.samples[..self.len] {
+            let input = levels(sample, menu.power.armed);
+            if core::mem::take(&mut self.overflow) {
+                menu.controls.rebase_turn(input);
+            } else if let Some(event) = menu.controls.sample_turn(input) {
+                menu.hold.cancel();
+                menu.tools.input(event, menu.now_us);
+                menu.dirty = true;
+            }
+        }
+        self.len = 0;
+    }
+}
+
 impl DeviceMenu {
     #[inline(never)]
     pub(super) fn run_native(&mut self) {
@@ -34,17 +80,24 @@ impl DeviceMenu {
         // Publish the detected format immediately, before the first paced refresh.
         self.menu.dirty = true;
         let mut panel: Option<Refresh> = None;
+        // Keep music on its existing foreground budget for SD and panel work.
+        let control_interval = if tool.is_some() {
+            POLL_INTERVAL_US
+        } else {
+            1_000
+        };
         let mut next_controls = 0;
         let mut next_refresh = 0;
         let mut next_panel_byte = 0;
         let mut shown_preview = 0;
         let mut last_tick = self.menu.now_us;
+        let mut capture = WheelCapture::default();
 
         while self.menu.tools.slot.native_busy() {
             let t = &mut self.menu.tools;
             let stop = t.stop || self.loader_at_us.is_some();
             if tool.is_some() {
-                t.native_audio(stop);
+                t.native_audio(stop, &mut || capture.sample());
             } else {
                 self.menu.dirty |= t.slot.native_service(&mut t.ui, stop);
             }
@@ -58,6 +111,7 @@ impl DeviceMenu {
                 break;
             }
             self.menu.advance_clock();
+            capture.deliver(&mut self.menu);
             self.poll_usb();
             if self.power_stopping() {
                 self.menu.cancel_adc();
@@ -69,8 +123,8 @@ impl DeviceMenu {
             let now = self.menu.now_us;
             let controls_due = now >= next_controls;
             if controls_due {
-                next_controls = now + POLL_INTERVAL_US;
-                self.poll_native_controls(now, &mut last_tick);
+                next_controls = now + control_interval;
+                self.poll_native_controls(now, &mut last_tick, &mut capture);
                 self.request_pending_power();
                 if self.power_stopping() {
                     continue;
@@ -87,7 +141,7 @@ impl DeviceMenu {
                     continue;
                 }
                 next_panel_byte = now + if transfer.staged() { 0 } else { 125 };
-                if self.step_native_panel(transfer) {
+                if self.step_native_panel(transfer, &mut capture) {
                     panel = None;
                 }
             } else if preview != 0 {
@@ -116,7 +170,7 @@ impl DeviceMenu {
                         self.menu.dirty |= t.ui.set_music_peaks(t.slot.native_peaks());
                     }
                 }
-                panel = self.render_native_frame(tool, interrupted);
+                panel = self.render_native_frame(tool, interrupted, &mut capture);
             }
         }
         self.menu.cancel_adc();
@@ -159,22 +213,23 @@ impl DeviceMenu {
         self.menu.advance_clock();
     }
 
-    fn poll_native_controls(&mut self, now: u64, last_tick: &mut u64) {
+    fn poll_native_controls(&mut self, now: u64, last_tick: &mut u64, capture: &mut WheelCapture) {
         // Capture the pins at the scheduled poll before SD or codec work
         // can delay sampling. Service audio before advancing the marquee.
         let pins = Menu::pins();
-        self.native_audio();
+        self.native_audio(capture);
         let elapsed = ((now - *last_tick) / 1000) as u32;
         *last_tick += u64::from(elapsed) * 1000;
         self.menu.dirty |= self.menu.tools.advance_ms(elapsed);
 
         self.menu.poll_keys(pins, false);
+        capture.deliver(&mut self.menu);
 
         self.menu.poll_adc(pins);
-        self.native_audio();
+        self.native_audio(capture);
     }
 
-    fn step_native_panel(&mut self, transfer: &mut Refresh) -> bool {
+    fn step_native_panel(&mut self, transfer: &mut Refresh, capture: &mut WheelCapture) -> bool {
         // Burst for hidden-bank navigation and sleep. Keep periodic playback
         // updates at one byte per pass with audio service every other bit.
         let navigation = transfer.staged();
@@ -183,6 +238,7 @@ impl DeviceMenu {
             stop: self.menu.tools.stop || self.loader_at_us.is_some(),
             tools: &mut self.menu.tools,
             low_writes: 0,
+            capture,
         };
         // Amortize SD, USB and input polling over a short burst. NativePanel
         // still services audio within the burst, including the bank flip.
@@ -198,7 +254,12 @@ impl DeviceMenu {
         transfer.complete() || !self.oled_healthy
     }
 
-    fn render_native_frame(&mut self, tool: Option<Signal>, interrupted: bool) -> Option<Refresh> {
+    fn render_native_frame(
+        &mut self,
+        tool: Option<Signal>,
+        interrupted: bool,
+        capture: &mut WheelCapture,
+    ) -> Option<Refresh> {
         let t = &mut self.menu.tools;
         let status = t.slot.native_status();
         let changed = if let Some(signal) = tool {
@@ -221,7 +282,7 @@ impl DeviceMenu {
                     &mut self.frame,
                     stage,
                     bars,
-                    &mut || t.native_audio(false),
+                    &mut || t.native_audio(false, &mut || capture.sample()),
                 );
             } else if tool.is_some() {
                 t.render(&mut self.frame);
@@ -253,8 +314,10 @@ impl DeviceMenu {
         None
     }
 
-    fn native_audio(&mut self) {
+    fn native_audio(&mut self, capture: &mut WheelCapture) {
         let t = &mut self.menu.tools;
-        t.native_audio(t.stop || self.loader_at_us.is_some());
+        t.native_audio(t.stop || self.loader_at_us.is_some(), &mut || {
+            capture.sample()
+        });
     }
 }
