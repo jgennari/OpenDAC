@@ -23,7 +23,7 @@ The CLI creates one randomly named file exclusively at the SD root and checks fo
 ## Host support and results
 
 - Linux uses `lsblk` with JSON and mountpoint support plus sysfs USB and SCSI ancestry. It accepts native whole-disk or partition mounts. Desktop automount or a preconfigured automounter is required.
-- macOS uses `ioreg`, `diskutil` and `plutil` to associate mounted I/O Registry media with the two SCSI LUNs. The OS must expose the media under the Nano USB device.
+- macOS uses `ioreg`, `diskutil` and `plutil` to associate mounted I/O Registry media with the two SCSI LUNs. Discovery requires the mounted volume’s `DeviceIdentifier` from `diskutil info -plist` to match the I/O Registry BSD name. It supports both an SD partition and a filesystem mounted directly on the internal whole disk (superfloppy). The OS must expose the media under the Nano USB device.
 - Windows uses Windows PowerShell, CIM and the PnP device tree. It supports USBSTOR volumes mounted as drive letters. Use a report filesystem that supports Windows ACLs.
 
 Reports are written to a fresh directory under `target/qualification/` by default. Supply `--out DIR` for a new directory with an existing parent on the repository filesystem. Keep the JSON and Markdown reports private. They contain mount identifiers, paths, OS version, the firmware and run labels, timing, throughput, hashes and failure details. The report directory and files use owner-only permissions on POSIX and a current-user ACL on Windows.
@@ -39,4 +39,4 @@ node scripts/qualify-usb-file.mjs --help
 git diff --check
 ```
 
-The targeted tests use mocked host discovery and temporary files. Native discovery and physical throughput remain to be verified on hardware. See the [dual-volume bench history](060-file.md) for earlier physical observations.
+The targeted tests use mocked host discovery and temporary files. The macOS fixture covers the SD partition `disk4s1`, whole-disk internal storage `disk5`, and a mounted response with a mismatched identifier. Native discovery and physical throughput remain to be verified on hardware. See the [dual-volume bench history](060-file.md) for earlier physical observations.

@@ -231,7 +231,7 @@ export async function discover(host = platform(), run = command, usbParent = lin
     const volumes = await Promise.all(macMedia(registry).map(async (media) => {
       const plist = await run('/usr/sbin/diskutil', ['info', '-plist', media.id]);
       const info = JSON.parse(await run('/usr/bin/plutil', ['-convert', 'json', '-o', '-', '-'], plist));
-      if (!info.MountPoint || info.DiskIdentifier !== media.id) return null;
+      if (!info.MountPoint || info.DeviceIdentifier !== media.id) return null;
       return { ...media, disk: info.ParentWholeDisk ?? media.id, mount: info.MountPoint,
         label: info.VolumeName ?? '', uuid: info.VolumeUUID ?? info.DiskUUID ?? null };
     }));

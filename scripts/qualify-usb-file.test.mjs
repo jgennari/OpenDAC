@@ -62,7 +62,9 @@ test('Linux discovery joins partitions to USB LUN ancestry and ignores mapped de
   assert.doesNotThrow(() => requireWriteIdentity({ sd: mounts[0], internal: mounts[1] }));
 });
 
-test('macOS discovery joins IORegistry USB ancestry with diskutil mount information', async () => {
+test('macOS discovery joins IORegistry USB ancestry with diskutil mount information', async (t) => {
+  const macSd = { ...sd, disk: 'disk4', id: 'disk4s1' };
+  const macInternal = { ...internal, disk: 'disk5', id: 'disk5' };
   const registry = `+-o Echo Nano File@01100000  <class IOUSBHostDevice, id 0x1>
   | "idVendor" = 4617
   | "idProduct" = 1
@@ -70,35 +72,41 @@ test('macOS discovery joins IORegistry USB ancestry with diskutil mount informat
   +-o IOSCSIPeripheralDeviceNub@0  <class IOSCSIPeripheralDeviceNub, id 0x2>
   | | "Protocol Characteristics" = {"SCSI Logical Unit Number"=0}
   | +-o EchoLab Nano SD Reader Media  <class IOMedia, id 0x3>
-  |   | "BSD Name" = "disk2"
+  |   | "BSD Name" = "disk4"
   |   +-o Untitled 1  <class IOMedia, id 0x4>
-  |       "BSD Name" = "disk2s1"
+  |       "BSD Name" = "disk4s1"
   +-o IOSCSIPeripheralDeviceNub@1  <class IOSCSIPeripheralDeviceNub, id 0x5>
     | "Protocol Characteristics" = {"SCSI Logical Unit Number"=1}
     +-o EchoLab Internal Storage Media  <class IOMedia, id 0x6>
-      | "BSD Name" = "disk3"
-      +-o Untitled 1  <class IOMedia, id 0x7>
-          "BSD Name" = "disk3s1"
+        "BSD Name" = "disk5"
 +-o Other Reader@02100000  <class IOUSBHostDevice, id 0x8>
   | "idVendor" = 4618
   | "idProduct" = 1
   +-o EchoLab Nano SD Reader Media  <class IOMedia, id 0x9>
-      "BSD Name" = "disk4"
+      "BSD Name" = "disk6"
 `;
-  const runner = async (command, arguments_, input) => {
+  const runner = (sdIdentifier) => async (command, arguments_, input) => {
     if (command.endsWith('/ioreg')) return registry;
     if (command.endsWith('/plutil')) return input;
     assert.ok(command.endsWith('/diskutil'));
     const id = arguments_.at(-1);
-    assert.notEqual(id, 'disk4');
-    const volume = { disk2s1: sd, disk3s1: internal }[id];
-    return JSON.stringify({ DiskIdentifier: id, MountPoint: volume?.mount,
-      ParentWholeDisk: volume?.disk, VolumeName: volume?.label, VolumeUUID: volume?.uuid });
+    assert.notEqual(id, 'disk6');
+    const volume = { [macSd.id]: macSd, [macInternal.id]: macInternal }[id];
+    return JSON.stringify({ DeviceIdentifier: id === macSd.id ? sdIdentifier : id, MountPoint: volume?.mount,
+      ParentWholeDisk: id === macSd.id ? macSd.disk : undefined, VolumeName: volume?.label,
+      VolumeUUID: volume?.uuid });
   };
-  const mounts = await discover('darwin', runner);
-  assert.deepEqual(mounts.map(({ role, id, mount }) => [role, id, mount]),
-    [['sd', sd.id, sd.mount], ['internal', internal.id, internal.mount]]);
-  assert.doesNotThrow(() => requireWriteIdentity({ sd: mounts[0], internal: mounts[1] }));
+  await t.test('accepts both the SD partition and the internal whole-disk filesystem', async () => {
+    const mounts = await discover('darwin', runner(macSd.id));
+    assert.deepEqual(mounts.map(({ role, disk, id, mount }) => [role, disk, id, mount]),
+      [macSd, macInternal].map(({ role, disk, id, mount }) => [role, disk, id, mount]));
+    assert.doesNotThrow(() => requireWriteIdentity({ sd: mounts[0], internal: mounts[1] }));
+  });
+
+  await t.test('rejects a mounted volume with a mismatched DeviceIdentifier', async () => {
+    const mounts = await discover('darwin', runner('disk6s1'));
+    assert.deepEqual(mounts.map(({ id }) => id), [macInternal.id]);
+  });
 });
 
 test('Windows discovery accepts matching USBSTOR LUNs and exact inquiry products', async () => {
