@@ -15,4 +15,4 @@ node scripts/qualify-usb-file.mjs --help
 git diff --check
 ```
 
-The tests use temporary host files with injected stat results for the inode transition. They cover successful SHA-256 readback and cleanup, and rejection of same-content replacement files before readback and before cleanup. The pathname check and unlink are separate filesystem operations. Physical FSKit behavior and persistence after eject remain unverified for this fix.
+The tests use temporary host files with injected stat results for the inode transition. They cover successful SHA-256 readback and cleanup, and rejection of same-content replacement files before readback and before cleanup. The pathname check and unlink are separate filesystem operations. The [physical FSKit repeat](../verification/v070-matrix.md#usb-file-repeat) verified automatic cleanup. Persistence after eject remains unverified.

@@ -103,8 +103,27 @@ stream. Control did not return within the two-minute window following the
 stop prompt, so the capture is **incomplete**. The host clock alone cannot
 verify queue depth, packet rate, drift corrections or underruns on the Nano.
 
-Before the next DAC visit or reboot, return to Control and record
-`target/debug/opendac-sim --device-dac`. A late read is useful diagnostic
-evidence but cannot turn the timed-out report into a pass. For the repeat,
-arrange operator availability at the 30-minute mark and keep the stream
-running through the return to Control. Follow the [host procedure](../development/070-hostdac.md).
+A late DAC1 read at 2,971,252 ms uptime showed one route start and a normal
+stream end. The Nano accepted 1,929,835 packets containing 92,632,080 stereo
+frames. It supplied 92,631,240 frames to the output route, including 30 frames
+of prefill silence. The remaining 1,929.817 nominal seconds had no recorded
+underruns, invalid packets, overflows or faults. Queue depth ranged from
+69 to 208 of 256 frames. Drift compensation removed 657 frames and inserted
+none. This read preserves the digital evidence without changing the timed
+result. See the [host procedure](../development/070-hostdac.md).
+
+### USB File repeat
+
+With host probe `e6d8562` and the same installed firmware, the SD mount appeared
+10.776 s after the start prompt and internal storage at 32.872 s. The 22.096 s
+difference excludes operator reaction time but includes host discovery latency.
+The 16 MiB SD read averaged 4.09 MiB/s. The SD and internal fixture hashes
+matched. The internal fixture was only 20 bytes, so the combined report was
+**limited**. It establishes access and delayed detection, with no sustained
+internal transfer measurement.
+
+The SD write trial **passed**. Writing 32 MiB took 17.916 s including sync
+(1.79 MiB/s). The full readback hash matched. Automatic cleanup succeeded,
+the path was independently confirmed absent, and both disks ejected. The
+18 ms readback was consistent with a host cache hit. These measurements do
+not establish persistence after remount or raw USB bus throughput.
