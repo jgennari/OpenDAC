@@ -1,5 +1,8 @@
 //! Offline end-to-end check with the linked player. Never opens HID or an audio device.
-use opendac::ui::Event;
+use opendac::{
+    device_protocol::{self, Command, Reply, Report},
+    ui::Event,
+};
 use opendac_sim::nano::Nano;
 
 fn fingerprint(nano: &Nano) -> u32 {
@@ -128,15 +131,58 @@ fn linked_player_reports_irq_stacks_and_empty_legacy_pcm_counters() {
     assert_eq!(&pcm[8..], &[0; 56]);
 }
 
-fn usb_pcm(nano: &mut Nano, millis: u32, pcm: [i16; 2]) -> (u32, Vec<u32>) {
+const DAC_ENTRY: [Event; 4] = [
+    Event::Rotate(2),
+    Event::Select,
+    Event::Rotate(1),
+    Event::Select,
+];
+
+fn enter_usb_dac(nano: &mut Nano) {
+    for (seq, event) in DAC_ENTRY.into_iter().enumerate() {
+        assert_eq!(
+            nano.device_command(seq as u16, Command::Input(event))
+                .unwrap(),
+            Reply::Ack
+        );
+    }
+    advance(nano, 18);
+    nano.usb_enumerate_dac().unwrap();
+    advance(nano, 4);
+}
+
+fn dac_request(seq: u16) -> Report {
+    let mut request = [0; 64];
+    request[..2].copy_from_slice(&[1, 0x24]);
+    request[2..4].copy_from_slice(&seq.to_le_bytes());
+    request
+}
+
+fn dac_profile(nano: &mut Nano, seq: u16) -> [u32; 14] {
+    let reply = nano.device_exchange(&dac_request(seq)).unwrap();
+    assert_eq!(&reply[..2], &[1, 0xa4]);
+    assert_eq!(&reply[2..4], &seq.to_le_bytes());
+    assert_eq!(&reply[4..8], b"DAC1");
+    std::array::from_fn(|i| {
+        let offset = 8 + i * 4;
+        u32::from_le_bytes(reply[offset..offset + 4].try_into().unwrap())
+    })
+}
+
+fn usb_pcm_packet(pcm: [i16; 2]) -> [u8; 196] {
     let [left, right] = pcm.map(i16::to_le_bytes);
-    let mut packet = [0; 192];
+    let mut packet = [0; 196];
     for frame in packet.chunks_exact_mut(4) {
         frame.copy_from_slice(&[left[0], left[1], right[0], right[1]]);
     }
+    packet
+}
+
+fn usb_pcm(nano: &mut Nano, millis: u32, pcm: [i16; 2]) -> (u32, Vec<u32>) {
+    let packet = usb_pcm_packet(pcm);
     let mut received = 0;
     for _ in 0..millis {
-        received += u32::from(nano.usb_iso_out(&packet));
+        received += u32::from(nano.usb_iso_out(&packet[..192]));
         nano.run(24_000).unwrap();
     }
     (received, nano.drain_wire())
@@ -159,7 +205,7 @@ fn usb_slots(pcm: [i16; 2], volume: u8) -> [u32; 2] {
 #[ignore = "requires a freshly linked player ELF and a release build"]
 fn linked_usb_dac_pcm_and_panel() {
     use opendac::{
-        device_protocol::{Command, Reply, framebuffer},
+        device_protocol::framebuffer,
         ui::{Framebuffer, Ui, UsbMode, UsbStatus},
     };
 
@@ -172,25 +218,10 @@ fn linked_usb_dac_pcm_and_panel() {
     });
     ui.enable_music();
     ui.enable_usb();
-    for (seq, event) in [
-        Event::Rotate(2),
-        Event::Select,
-        Event::Rotate(1),
-        Event::Select,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        assert_eq!(
-            nano.device_command(seq as u16, Command::Input(event))
-                .unwrap(),
-            Reply::Ack
-        );
+    enter_usb_dac(&mut nano);
+    for event in DAC_ENTRY {
         ui.nano_input(event);
     }
-    advance(&mut nano, 18);
-    nano.usb_enumerate_dac().unwrap();
-    advance(&mut nano, 4);
     ui.set_usb_status(UsbMode::Dac, UsbStatus::Connected);
     let mut expected = Framebuffer::default();
     ui.render(&mut expected);
@@ -323,4 +354,116 @@ fn linked_usb_dac_pcm_and_panel() {
         nano.device_command(7, Command::Status).unwrap(),
         Reply::Status { .. }
     ));
+    let profile = dac_profile(&mut nano, 0x1235);
+    let [
+        starts,
+        packets,
+        frames,
+        invalid,
+        _,
+        queue_min,
+        queue_max,
+        _,
+        _,
+        underruns,
+        output,
+        prefill,
+        stop,
+        error,
+    ] = profile;
+    assert_eq!(starts, 4, "{profile:?}");
+    assert!(packets > 4 * 160, "{profile:?}");
+    assert_eq!(frames, packets * 48, "{profile:?}");
+    assert_eq!(invalid, 0, "{profile:?}");
+    assert_eq!(queue_min, 0, "{profile:?}");
+    assert!((144..=256).contains(&queue_max), "{profile:?}");
+    assert!(underruns >= 1, "{profile:?}");
+    assert!(
+        output >= 4 * 160 * 48 && (1..output).contains(&prefill),
+        "{profile:?}"
+    );
+    // The successful retry and exit replace the earlier timeout reason.
+    assert_eq!((stop, error), (1, 0), "{profile:?}");
+
+    let seq = 0x1236;
+    let mut malformed = dac_request(seq);
+    malformed[63] = 1;
+    let response = nano.device_exchange(&malformed).unwrap();
+    assert_eq!(device_protocol::reply(&response, seq), Some(Reply::Error));
+    assert_eq!(dac_profile(&mut nano, 0x1237), profile);
+}
+
+#[test]
+#[ignore = "requires a freshly linked player ELF and a release build"]
+fn linked_usb_dac_steady_telemetry() {
+    let mut nano = Nano::load(&player_image()).unwrap();
+    nano.device_enumerate().unwrap();
+    assert_eq!(dac_profile(&mut nano, 0x1234), [0; 14]);
+    enter_usb_dac(&mut nano);
+    nano.usb_control(1, 11, 1, 1, 0, None).unwrap();
+
+    assert!(nano.usb_iso_out(&[0; 5]));
+    nano.run(24_000).unwrap();
+    let input = [-24_000, 6_000];
+    const STARTUP_MS: u32 = 650;
+    let (startup_packets, _) = usb_pcm(&mut nano, STARTUP_MS, input);
+    assert!(nano.codec_unmuted());
+    // Run the USB source slightly faster than the fixed virtual I²S clock.
+    const STEADY_MS: u32 = 1_600;
+    const EXTRA_FRAME_INTERVAL: u32 = 8;
+    let packet = usb_pcm_packet(input);
+    for ms in 0..STEADY_MS {
+        let bytes = if ms % EXTRA_FRAME_INTERVAL == 0 {
+            196
+        } else {
+            192
+        };
+        assert!(nano.usb_iso_out(&packet[..bytes]), "USB OUT at {ms} ms");
+        nano.run(24_000).unwrap();
+    }
+    assert_eq!(nano.drain_wire().len() as u32, STEADY_MS * 48 * 2);
+
+    advance(&mut nano, 28);
+    assert!(!nano.playback_probe().tx);
+    nano.input(Event::Back);
+    advance(&mut nano, 28);
+    nano.device_enumerate().unwrap();
+    let profile = dac_profile(&mut nano, 0x5678);
+    let [
+        starts,
+        packets,
+        frames,
+        invalid,
+        overflows,
+        queue_min,
+        queue_max,
+        insertions,
+        removals,
+        underruns,
+        output,
+        prefill,
+        stop,
+        error,
+    ] = profile;
+    assert_eq!(starts, 1, "{profile:?}");
+    assert_eq!(packets, startup_packets + STEADY_MS, "{profile:?}");
+    assert_eq!(
+        frames,
+        packets * 48 + STEADY_MS / EXTRA_FRAME_INTERVAL,
+        "{profile:?}"
+    );
+    assert_eq!(invalid, 1, "{profile:?}");
+    assert_eq!(overflows, 0, "{profile:?}");
+    assert_eq!(queue_min, 0, "{profile:?}");
+    assert!((193..=256).contains(&queue_max), "{profile:?}");
+    assert_eq!(underruns, 1, "{profile:?}");
+    assert!(removals > insertions, "{profile:?}");
+    assert!(removals + insertions <= output / 256, "{profile:?}");
+    // Allow the 100 ms packet timeout and a few milliseconds of FIFO headroom.
+    assert!(
+        (STEADY_MS * 48..=(STARTUP_MS + STEADY_MS + 110) * 48).contains(&output),
+        "{profile:?}"
+    );
+    assert!((1..output).contains(&prefill), "{profile:?}");
+    assert_eq!((stop, error), (3, 90), "{profile:?}");
 }
