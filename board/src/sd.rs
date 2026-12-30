@@ -615,6 +615,11 @@ impl<R: Registers> OwnedCard<Controller<R>> {
         self.host.defer_abort_reset();
     }
 
+    /// Sample the sticky GPIO detect even after media I/O was invalidated.
+    pub fn removal_detected(&mut self) -> bool {
+        !self.host.present()
+    }
+
     pub fn start_removable(&mut self) -> Result<(), Error> {
         self.start_fast_io()?;
         self.enable_wide().map(|_| ())

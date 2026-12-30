@@ -95,6 +95,7 @@ impl<'a> File<'a> {
     }
 
     pub fn advance_mount(&mut self, elapsed_us: u64) {
+        self.storage.poll_retired_sd();
         if self.internal_pending && elapsed_us >= 24_000_000 && !self.ejected[0] {
             self.internal_pending = false;
         }

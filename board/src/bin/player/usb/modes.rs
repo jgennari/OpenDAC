@@ -352,7 +352,10 @@ impl DeviceMenu {
             {
                 break;
             }
-            let status = if file.blocks_exit(session) {
+            // DWC2 can retain B-session valid after the cable is removed.
+            let status = if file.blocks_exit(session)
+                && (!file.recovering_sd_loss() || Menu::usb_present())
+            {
                 UsbStatus::Sharing
             } else if !self.usb.operational() || !file.present() {
                 UsbStatus::Error

@@ -103,6 +103,17 @@ impl Storage {
         self.sd_removed
     }
 
+    pub fn poll_retired_sd(&mut self) {
+        // A media fault can retire the LUN before GPIO signals removal.
+        // Deferred retirement still owns the controller and its detect latch.
+        if self.sd_retired
+            && !self.sd_removed
+            && let Some(card) = &mut self.card
+        {
+            self.sd_removed = card.removal_detected();
+        }
+    }
+
     pub fn capacity(&mut self, lun: usize) -> (u64, bool) {
         if lun == 1 {
             return self
