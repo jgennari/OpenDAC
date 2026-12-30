@@ -688,9 +688,9 @@ impl Player {
 
     pub(super) fn input_budget(&self) -> u32 {
         if self.rate_hz < 88_200 {
-            // Leave room for the final sector copy and DMA rearm after the
-            // last budget check on the foreground-serviced path.
-            40 * 48
+            // WAV needs more SD bandwidth during staged OLED refreshes.
+            // Keep the shorter slice for lower-rate compressed playback.
+            if self.wav.is_some() { 80 * 48 } else { 40 * 48 }
         } else if self.source.as_ref().is_some_and(|s| s.urgent(now_us())) {
             320 * 48
         } else {
