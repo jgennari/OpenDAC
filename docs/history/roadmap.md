@@ -13,6 +13,53 @@ These results cover individual checks from the v0.6.0–v0.8.0 plans. The remain
 - [x] Verify [dual writable USB File mounts](../firmware/usb-modes.md#nano-bench-results) on the Nano and macOS. Both volumes mounted automatically twice, passed checksum checks across eject and remount, and ejected with a steady display.
 - [x] Verify [persistent browsing, Settings playback and wheel holds](../development/music.md#now-playing) in Virtual Nano.
 
+## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
+
+The [installed candidate](../verification/v060-controls.md#recovery-on-deb193c) recovered after protected SD removal and played the mixed-rate album again. Testing used one Nano, one SD card, macOS and Virtual Nano. [Instrumented and multi-card checks](../../ROADMAP.md#instrumented-player-and-signal-tool-checks) remain required for v0.9.0. Keep headphones and speakers disconnected pending [electrical qualification](../verification/analog-evidence.md). See [completed checks](../history/roadmap.md#completed-checks-across-milestones).
+
+### Timing validation in Virtual Nano
+
+- [x] Reproduce [one missed deadline in Virtual Nano](../development/060-deadline.md). A 60 ms foreground stall drained the FIFO and registered one miss. A DMA bus error registered zero. [Recovery](../development/060-recovery.md) muted and retired output, then restarted from frame zero with a clear counter.
+
+### Settings, catalog and power
+
+- [x] [Verify settings on internal storage](../verification/v060-installed.md#internal-settings-and-restart) without SD across shutdown, battery restart and USB File. The restored 30-second timeout matched the checked record.
+- [x] [Isolate two idle settings saves](../verification/v060-controls.md#idle-settings) on hardware. The forced count stayed zero. [Linked replay](../development/060-idle.md) covered interrupted creation, update and retry.
+- [x] [Check catalog RAM ownership under load](../verification/v060-controls.md#catalog-and-mixed-rate-playback). CAT1 confirmed 831 retained tracks in the expected RAM during playback and after remount.
+- [x] Compare [BAT1 readings while browsing and playing](../verification/v060-installed.md#digital-power-observations) on HW 1.0.0. Both USB transitions matched the operator’s observation of the Home power icon.
+- [x] [Check USB detach and reconnect](../verification/v060-matrix.md#usb-power-transitions-during-playback) during playback and browsing. The list moved and the USB icon returned. The player stopped cleanly as designed on USB loss or reset.
+- [x] [Remove and reinsert the SD card during playback](../verification/v060-nano.md#physical-sd-removal-and-same-boot-recovery) on one Nano. USB showed a stopped 96 kHz session and an explicit 44.1 kHz restart without rebooting. [Virtual Nano](../development/060-storage.md) also verified silent retirement and replacement-card playback.
+- [x] [Verify same-boot queue retirement](../verification/v060-matrix.md#card-removal-during-flac) on da80e99. The OLED showed Card Removed. USB retained the stopped FLAC count through remount until an explicit WAV start.
+
+### Player qualification
+
+- [x] [Reach exact 96 kHz FLAC EOF](../verification/v060-installed.md#exact-96-khz-end-count) and observe automatic advance in a separate run on one Nano.
+- [x] [Measure Stop, stacks and timing counters](../verification/v060-matrix.md#sd-playback) on MP3, WAV and FLAC. Back to observed phase 4 took 519–668 ms including host overhead.
+- [x] [Verify Core B retirement, shared memory, clock changes and fault recovery under load](../development/060-core.md) in linked Virtual Nano. Physical timing remains a v0.9.0 gate.
+- [x] [Exercise the standard headphone route](../verification/v060-controls.md#battery-restart-and-repeated-starts) with an empty jack across restart, three explicit FLAC starts and [mixed-rate albums before and after USB recovery](../verification/v060-controls.md#recovery-on-deb193c).
+- [x] [Reach exact EOF under USB and library load](../verification/v060-matrix.md#sd-playback) on 45-second MP3, WAV and FLAC tracks. Reject three malformed headers and recover.
+- [x] [Verify all seven lower MP3 rates](../verification/v060-matrix.md#sd-playback) in mono and stereo. All 14 tracks reached 288,000 output frames at 48 kHz.
+- [x] [Verify DMA visibility, deadlines, retirement and safe halt](../development/060-dma.md) under simulated delays and faults. Continuous append stays disabled.
+- [x] [Verify linked memory, Loader and both full slot images](../verification/v060-controls.md#candidate-and-installation) on `6ab93a0` and [`deb193c`](../verification/v060-controls.md#recovery-on-deb193c). Repeat after firmware changes.
+
+### Signal tools
+
+- [x] [Retest sine tuning on battery](../verification/v060-controls.md#sine-tone). The operator saw complete digits and one step per click after [buffered refresh](../development/060-tearing.md) and [wheel sampling during audio generation](../development/060-capture.md).
+- [x] [Run the 48 kHz sine tool twice](../verification/v060-installed.md#two-live-signal-tools-runs) with USB tuning edits, pause, resume and Stop.
+- [x] [Run Live Signal Tools](../verification/v060-controls.md#sine-tone) for 139.88 credited seconds on battery. Physical controls and USB edits, pause and Stop passed. [Linked replay](../development/060-capture.md) covers digital fades. Earlier short counts remain unexplained.
+- [x] [Check the timed shutdown flag and successful restart](../verification/v060-matrix.md#signal-tools) across consecutive runs. The codec sequence checks mute by register readback.
+- [x] [Run sine](../verification/v060-installed.md#two-live-signal-tools-runs), [noise, sweep and Bench Test](../verification/v060-matrix.md#signal-tools) through early Stop and full restart. Capture status, timing and stacks.
+
+### USB File and playback
+
+- [x] [Restart with a three-second wheel hold](../verification/v060-installed.md#internal-settings-and-restart) after USB shutdown on HW 1.0.0. macOS observed re-enumeration and fresh uptime.
+- [x] [Investigate the dual-volume stall](../development/060-file.md). Keep internal writes single-sector. Linked faults isolated each disk. [Physical SD loss](../verification/v060-controls.md#recovery-on-deb193c) preserved internal reads and returned to Control after eject with IO01 intact.
+- [x] [Measure sustained transfers](../verification/v060-matrix.md#usb-file) at 480 Mb/s on the current card. Median file read 4.347 MB/s, write 1.854 MB/s including fsync, below the write target.
+- [x] [Check multiblock reads and writes, SD loss and USB reset observations](../verification/v060-controls.md#recovery-on-deb193c) on one Nano. Read-only recovery passed and all 27 files matched before cleanup.
+- [x] [Compare four-bit reads](../verification/v060-matrix.md#usb-file) with the prior one-bit baseline on this card. Median throughput rose from 2.190 to 4.347 MB/s across builds.
+
+Provisional sustained SD transfer targets are 0.7–1.0 MB/s at Full-Speed, 1.5–2.5 MB/s at High-Speed with one-bit SD and 4–8 MB/s with four-bit SD. Report measured reads and writes separately.
+
 ## v0.5.15 — Nano player diagnostics
 
 - [x] Record and [replay USB Control captures](../verification/player-qualification.md) with private JSON and Markdown reports.

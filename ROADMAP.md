@@ -10,53 +10,6 @@
 2. **Verify** — Include evidence in `docs/` with the feature commit. Once the feature lands on `main`, mark verified results `- [x]` here and link to the evidence. Track simulator, digital hardware and measured analog checks separately. Leave unverified checks open.
 3. **Release** — Move open items to their next target or Unscheduled. Archive finished milestones [newest first](docs/history/roadmap.md). Update the [baseline](#verified-baseline) and [changelog](CHANGELOG.md).
 
-## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
-
-The [installed candidate](docs/verification/v060-installed.md) reached exact 96 kHz EOF on one Nano. Use one Nano, the current SD card, a Mac and Virtual Nano for this milestone. [Instrumented and multi-card checks](#instrumented-player-and-signal-tool-checks) remain required for v0.9.0. Keep headphones and speakers disconnected pending [electrical qualification](docs/verification/analog-evidence.md). See [completed checks](docs/history/roadmap.md#completed-checks-across-milestones).
-
-### Timing validation in Virtual Nano
-
-- [x] Reproduce [one missed deadline in Virtual Nano](docs/development/060-deadline.md). A 60 ms foreground stall drained the FIFO and registered one miss. A DMA bus error registered zero. [Recovery](docs/development/060-recovery.md) muted and retired output, then restarted from frame zero with a clear counter.
-
-### Next hardware checks
-
-- [x] [Verify settings on internal storage](docs/verification/v060-installed.md#internal-settings-and-restart) without SD across shutdown, battery restart and USB File. The restored 30-second timeout matched the checked record.
-- [x] [Isolate two idle settings saves](docs/verification/v060-controls.md#idle-settings) on hardware. The forced count stayed zero. [Linked replay](docs/development/060-idle.md) covered interrupted creation, update and retry.
-- [x] [Check catalog RAM ownership under load](docs/verification/v060-controls.md#catalog-and-mixed-rate-playback). CAT1 confirmed 831 retained tracks in the expected RAM during playback and after remount.
-- [x] Compare [BAT1 readings while browsing and playing](docs/verification/v060-installed.md#digital-power-observations) on HW 1.0.0. Both USB transitions matched the operator’s observation of the Home power icon.
-- [x] [Check USB detach and reconnect](docs/verification/v060-matrix.md#usb-power-transitions-during-playback) during playback and browsing. The list moved and the USB icon returned. The player stopped cleanly as designed on USB loss or reset.
-- [x] [Remove and reinsert the SD card during playback](docs/verification/v060-nano.md#physical-sd-removal-and-same-boot-recovery) on one Nano. USB showed a stopped 96 kHz session and an explicit 44.1 kHz restart without rebooting. [Virtual Nano](docs/development/060-storage.md) also verified silent retirement and replacement-card playback.
-- [x] [Verify same-boot queue retirement](docs/verification/v060-matrix.md#card-removal-during-flac) on da80e99. The OLED showed Card Removed. USB retained the stopped FLAC count through remount until an explicit WAV start.
-
-### Player qualification
-
-- [x] [Reach exact 96 kHz FLAC EOF](docs/verification/v060-installed.md#exact-96-khz-end-count) and observe automatic advance in a separate run on one Nano.
-- [x] [Measure Stop, stacks and timing counters](docs/verification/v060-matrix.md#sd-playback) on MP3, WAV and FLAC. Back to observed phase 4 took 519–668 ms including host overhead.
-- [x] [Verify Core B retirement, shared memory, clock changes and fault recovery under load](docs/development/060-core.md) in linked Virtual Nano. Physical timing remains a v0.9.0 gate.
-- [ ] Extend the [standard headphone route](docs/firmware/hardware-player-build.md#playback-and-qualification-modes) tests to USB reset, cold starts, full albums and repeated restarts. Repeat mixed-rate transitions under load.
-- [x] [Reach exact EOF under USB and library load](docs/verification/v060-matrix.md#sd-playback) on 45-second MP3, WAV and FLAC tracks. Reject three malformed headers and recover.
-- [x] [Verify all seven lower MP3 rates](docs/verification/v060-matrix.md#sd-playback) in mono and stereo. All 14 tracks reached 288,000 output frames at 48 kHz.
-- [x] [Verify DMA visibility, deadlines, retirement and safe halt](docs/development/060-dma.md) under simulated delays and faults. Continuous append stays disabled.
-- [x] [Verify linked memory, Loader and both full slot images](docs/verification/v060-controls.md#candidate-and-installation) on integrated build `6ab93a0`. Repeat after firmware changes.
-
-### Signal tools
-
-- [x] [Retest sine tuning on battery](docs/verification/v060-controls.md#sine-tone). The operator saw complete digits and one step per click after [buffered refresh](docs/development/060-tearing.md) and [wheel sampling during audio generation](docs/development/060-capture.md).
-- [x] [Run the 48 kHz sine tool twice](docs/verification/v060-installed.md#two-live-signal-tools-runs) with USB tuning edits, pause, resume and Stop.
-- [x] [Run Live Signal Tools](docs/verification/v060-controls.md#sine-tone) for 139.88 credited seconds on battery. Physical controls and USB edits, pause and Stop passed. [Linked replay](docs/development/060-capture.md) covers digital fades. Earlier short counts remain unexplained.
-- [x] [Check the timed shutdown flag and successful restart](docs/verification/v060-matrix.md#signal-tools) across consecutive runs. The codec sequence checks mute by register readback.
-- [x] [Run sine](docs/verification/v060-installed.md#two-live-signal-tools-runs), [noise, sweep and Bench Test](docs/verification/v060-matrix.md#signal-tools) through early Stop and full restart. Capture status, timing and stacks.
-
-### USB File and playback follow-up
-
-- [x] [Restart with a three-second wheel hold](docs/verification/v060-installed.md#internal-settings-and-restart) after USB shutdown on HW 1.0.0. macOS observed re-enumeration and fresh uptime.
-- [ ] Investigate the [dual-volume stall on aeb4e4a](docs/firmware/usb-modes.md#interrupted-file-session-on-aeb4e4a). Restoring 2976d76 allowed both FAT volumes to pass verification. Keep internal write batching disabled. [Cross-volume fault tests](docs/development/060-file.md) cover bounded errors. Check bounded error recovery on each volume and record available diagnostics before reset.
-- [x] [Measure sustained transfers](docs/verification/v060-matrix.md#usb-file) at 480 Mb/s on the current card. Median file read 4.347 MB/s, write 1.854 MB/s including fsync, below the write target.
-- [ ] Check CMD18/CMD25 completion, fault recovery, card removal and USB reset on hardware.
-- [x] [Compare four-bit reads](docs/verification/v060-matrix.md#usb-file) with the prior one-bit baseline on this card. Median throughput rose from 2.190 to 4.347 MB/s across builds.
-
-Provisional sustained SD transfer targets are 0.7–1.0 MB/s at Full-Speed, 1.5–2.5 MB/s at High-Speed with one-bit SD and 4–8 MB/s with four-bit SD. Report measured reads and writes separately.
-
 ## v0.7.0 — USB modes & cross-platform emulator parity
 
 - [ ] Verify [USB DAC](docs/firmware/usb-modes.md) startup, packet pacing, drift and queue bounds on real hosts before sharing the PCM sink.
@@ -150,6 +103,7 @@ Keep production builds independent of [stock fixtures](docs/history/stock-option
 
 | Area | Evidence and scope |
 | --- | --- |
+| Digital player v0.6.0 | [Nano controls and File recovery](docs/verification/v060-controls.md), [playback matrix](docs/verification/v060-matrix.md) and [linked fault tests](docs/development/060-core.md) passed within the [archived scope](docs/history/roadmap.md#v060--digital-player--signal-tool-qualification-on-hw-100). Electrical and multi-card checks remain open for v0.9.0. |
 | Diagnostics v0.5.15 | [Physical Nano tests](docs/verification/v0515-nano.md) covered FLAC, automatic advance, exact 96 kHz EOF, mixed rates, wake and a live tone. [Control latency](docs/development/0515-controls.md) remains simulator-only. |
 | Menus v0.5.14 | [Host tests and Nano OLED captures](docs/development/oled-navigation.md#nano-menu-checks) verified menu boundaries, battery visibility, Settings labels and both storage highlights. |
 | Player v0.5.13 | [Virtual Nano gapless transitions](docs/verification/gapless.md) passed. [Four-bit SD transfers and digital playback](docs/development/usb-width.md) passed on one Nano and card. Analog output remains unverified. |
