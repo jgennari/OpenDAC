@@ -2683,6 +2683,81 @@ fn emmc_settings_survive_cold_boot() {
 
 #[test]
 #[ignore = "requires the linked player"]
+fn emmc_settings_save_counts() {
+    use Event::{Rotate, Select};
+    use opendac::device_protocol::power::{Command, Stage};
+    use opendac_sim::nano::EmmcImage;
+
+    fn expect_counts(nano: &mut Nano, seq: u16, counts: [u32; 2]) {
+        let mut request = [0; 64];
+        request[..2].copy_from_slice(&[1, 0x22]);
+        request[2..4].copy_from_slice(&seq.to_le_bytes());
+        let mut expected = request;
+        expected[1] = 0xa2;
+        expected[4..8].copy_from_slice(b"CFG1");
+        expected[8..12].copy_from_slice(&counts[0].to_le_bytes());
+        expected[12..16].copy_from_slice(&counts[1].to_le_bytes());
+        assert_eq!(nano.device_exchange(&request).unwrap(), expected);
+    }
+
+    let image = player_image();
+    let boot = |storage| {
+        let mut nano = Nano::load(&image).unwrap();
+        nano.attach_emmc(storage);
+        nano.run(16_000_000).unwrap();
+        nano.device_enumerate().unwrap();
+        nano
+    };
+    let mut nano = boot(EmmcImage::formatted_internal_sd());
+    expect_counts(&mut nano, 0x1234, [0, 0]);
+    let mut malformed = [0; 64];
+    malformed[..4].copy_from_slice(&[1, 0x22, 0x35, 0x12]);
+    for byte in [4, 63] {
+        malformed[byte] = 1;
+        let reply = nano.device_exchange(&malformed).unwrap();
+        assert_eq!(reply[..4], [1, 0xff, 0x35, 0x12]);
+        malformed[byte] = 0;
+    }
+
+    for event in [Rotate(3), Select, Select, Rotate(2), Select] {
+        settle(&mut nano, event, "commit 30-second screen timeout");
+    }
+    expect_counts(&mut nano, 0x1236, [0, 0]);
+    nano.run(75_000_000).unwrap();
+    expect_counts(&mut nano, 0x1237, [1, 0]);
+    expect_counts(&mut nano, 0x1238, [1, 0]);
+
+    for event in [Select, Rotate(1), Select] {
+        settle(&mut nano, event, "commit 60-second screen timeout");
+    }
+    expect_counts(&mut nano, 0x1239, [1, 0]);
+    power_report(&mut nano, 1, Command::Shutdown);
+    assert!((2..60).any(|seq| {
+        step(&mut nano, "flush settings at shutdown");
+        power_report(&mut nano, seq, Command::Status) == [Stage::Quiesced as u8, 0]
+    }));
+    expect_counts(&mut nano, 0x123a, [1, 1]);
+    expect_counts(&mut nano, 0x123b, [1, 1]);
+
+    // First allocated data cluster of the formatted internal SD fixture.
+    const RECORD: u32 = 471_104 + 320 + 2 * 3936 + 1;
+    let storage = nano.take_emmc().unwrap();
+    let record = storage.read_sector(RECORD).unwrap();
+    assert_eq!(&record[..8], b"ODCFG001");
+    assert_eq!(record[11], 3);
+
+    let mut nano = boot(storage.with_short_transfer(24, RECORD, 64));
+    expect_counts(&mut nano, 0x123c, [0, 0]);
+    for event in [Rotate(3), Select, Select, Rotate(-1), Select] {
+        settle(&mut nano, event, "edit timeout before write fault");
+    }
+    nano.run(75_000_000).unwrap();
+    expect_counts(&mut nano, 0x123d, [0, 0]);
+    assert_eq!(nano.take_emmc().unwrap().read_sector(RECORD), Some(record));
+}
+
+#[test]
+#[ignore = "requires the linked player"]
 fn emmc_settings_interrupted_idle_writes() {
     use Event::{Rotate, Select};
     use opendac_sim::nano::EmmcImage;

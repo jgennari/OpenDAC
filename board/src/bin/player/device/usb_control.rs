@@ -55,6 +55,19 @@ impl DeviceMenu {
                 return reply;
             }
 
+            if request[..2] == [1, 0x22] && request[4..].iter().all(|&b| b == 0) {
+                let mut reply = *request;
+                reply[1] = 0xa2;
+                reply[4..8].copy_from_slice(b"CFG1");
+                for (word, value) in reply[8..16]
+                    .chunks_exact_mut(4)
+                    .zip(self.preferences.save_counts)
+                {
+                    word.copy_from_slice(&value.to_le_bytes());
+                }
+                return reply;
+            }
+
             if self.shutdown.requested() {
                 // Preserve read-only status and frame pages. No UI events, reset,
                 // gain/route changes or other operations are committed here.

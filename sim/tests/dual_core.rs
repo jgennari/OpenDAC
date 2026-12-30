@@ -362,6 +362,11 @@ fn linked_player_profile_reports_live_and_retired_metrics() {
         run_instructions(&mut nano, 1_000_000);
         let status = nano.device_ntv1(seq).unwrap();
         if status[0] == 2 && status[2] > 0 {
+            let mut settings_request = [0; 64];
+            settings_request[..4].copy_from_slice(&[1, 0x22, 0x34, 0x12]);
+            let settings_reply = nano.device_exchange(&settings_request).unwrap();
+            assert_eq!(&settings_reply[..8], b"\x01\xa2\x34\x12CFG1");
+            assert_eq!(&settings_reply[8..], &[0; 56]);
             live = Some(read_player_profile(&mut nano, seq + 1));
             break;
         }
