@@ -149,6 +149,20 @@ impl Sd {
         true
     }
 
+    #[cfg(test)]
+    pub(super) fn fault_during_read(&mut self) -> bool {
+        if !self.read_active() {
+            return false;
+        }
+        self.raw |= DATA_CRC;
+        true
+    }
+
+    #[cfg(test)]
+    pub(super) fn signal_removal(&mut self) {
+        self.volume = None;
+    }
+
     pub fn present(&self) -> bool {
         self.volume.is_some()
     }

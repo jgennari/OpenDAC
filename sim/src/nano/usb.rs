@@ -942,23 +942,39 @@ impl super::Nano {
     }
 
     #[cfg(test)]
-    pub(super) fn replay_file_sd_loss(&mut self) {
+    pub(super) fn file_sd_read_fault(&mut self, late_detect: bool) {
         let mps = 512;
         let ok = b"USBStest\0\0\0\0\0";
         self.file_configure(mps);
 
         self.file_cbw(mps, 0, 0x28);
         self.usb_wait(
-            |board| board.sd.remove_during_read(),
-            "SD removal in active data phase",
+            |board| {
+                if late_detect {
+                    board.sd.fault_during_read()
+                } else {
+                    board.sd.remove_during_read()
+                }
+            },
+            "SD fault in active data phase",
         )
         .unwrap();
         assert!(self.file_in(mps, 0).is_empty());
         assert_eq!(self.file_in(mps, 13), b"USBStest\0\x42\0\0\x01");
         self.file_cbw(mps, 0, 3);
         let sense = self.file_in(mps, 18);
-        assert_eq!((sense[2], sense[12]), (2, 0x3a));
+        assert_eq!(
+            (sense[2], sense[12]),
+            if late_detect { (3, 0x11) } else { (2, 0x3a) }
+        );
         assert_eq!(self.file_in(mps, 13), ok);
+    }
+
+    #[cfg(test)]
+    pub(super) fn replay_file_sd_loss(&mut self, late_detect: bool) {
+        let mps = 512;
+        let ok = b"USBStest\0\0\0\0\0";
+        self.file_sd_read_fault(late_detect);
 
         // The internal LUN has been offered but has yet to receive a read.
         self.run(20_000_000).unwrap();
@@ -981,7 +997,16 @@ impl super::Nano {
 
         self.file_cbw(mps, 1, 0x1b);
         assert_eq!(self.file_in(mps, 13), ok);
+        if late_detect {
+            // A retired card with GPIO still reporting inserted cannot authorize
+            // recovery, even after an acknowledged internal eject.
+            self.run(20_000_000).unwrap();
+        }
         self.file_cbw(mps, 0, 3);
+        if late_detect {
+            // No subsequent SD command is required to observe the edge.
+            self.board.sd.signal_removal();
+        }
         // Cross the grace period while a command is still awaiting IN.
         self.run(20_000_000).unwrap();
         assert_eq!(self.file_in(mps, 18).len(), 18);

@@ -40,6 +40,7 @@ mod storage {
             true
         }
         pub fn defer_sd_reset(&mut self) {}
+        pub fn poll_retired_sd(&mut self) {}
         pub fn sd_removed(&self) -> bool {
             self.sd_removed
         }

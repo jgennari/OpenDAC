@@ -436,9 +436,52 @@ fn linked_music_usb_file_internal_probes() {
 #[test]
 #[ignore = "requires a freshly linked player ELF"]
 fn linked_music_usb_file_physical_sd_loss_after_internal_eject() {
+    replay_linked_file_sd_loss(false);
+}
+
+#[test]
+#[ignore = "requires a freshly linked player ELF"]
+fn linked_music_usb_file_late_sd_detect_after_internal_eject() {
+    replay_linked_file_sd_loss(true);
+}
+
+#[test]
+#[ignore = "requires a freshly linked player ELF"]
+fn linked_music_usb_file_sd_loss_back_after_unplug() {
+    let mut nano = open_linked_file_loss_session();
+    nano.file_sd_read_fault(true);
+    nano.set_power_inputs(false, false);
+    nano.input(Event::Back);
+    nano.run(20_000_000).unwrap();
+    assert_eq!(owner(&mut nano), 4, "unplug without confirmed SD loss");
+
+    nano.set_power_inputs(true, false);
+    nano.board.sd.signal_removal();
+    nano.input(Event::Back);
+    nano.run(20_000_000).unwrap();
+    assert_eq!(owner(&mut nano), 4, "connected internal LUN still offered");
+
+    nano.set_power_inputs(false, false);
+    // The model keeps GOTGCTL B-session valid even as GRF loses USB present.
+    nano.run(4_000_000).unwrap();
+    assert_eq!(owner(&mut nano), 4, "unplug alone must wait for Back");
+    nano.input(Event::Back);
+    nano.run(20_000_000).unwrap();
+    verify_linked_file_loss_exit(&mut nano);
+}
+
+fn replay_linked_file_sd_loss(late_detect: bool) {
+    let mut nano = open_linked_file_loss_session();
+    nano.replay_file_sd_loss(late_detect);
+    nano.run(4_000_000).unwrap();
+    verify_linked_file_loss_exit(&mut nano);
+}
+
+fn open_linked_file_loss_session() -> Nano {
     let data = std::fs::read(opendac_xtask::player::test_image()).unwrap();
     let mut nano = Nano::load(&data).unwrap();
     *nano.board.usb() = usb::Controller::new(true);
+    nano.set_power_inputs(true, false);
     seed_reserved(&mut nano);
     mount(
         &mut nano,
@@ -470,11 +513,13 @@ fn linked_music_usb_file_physical_sd_loss_after_internal_eject() {
     nano.run(18_000_000).unwrap();
     assert_eq!(owner(&mut nano), 4);
     audio_retired(&mut nano);
-    nano.replay_file_sd_loss();
-    nano.run(4_000_000).unwrap();
+    nano
+}
+
+fn verify_linked_file_loss_exit(nano: &mut Nano) {
     nano.device_enumerate().unwrap();
-    assert_eq!(owner(&mut nano), 1);
-    sd_retired(&mut nano);
-    audio_retired(&mut nano);
-    check_reserved(&mut nano, "return after SD loss");
+    assert_eq!(owner(nano), 1);
+    sd_retired(nano);
+    audio_retired(nano);
+    check_reserved(nano, "return after SD loss");
 }
