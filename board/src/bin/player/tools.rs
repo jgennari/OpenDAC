@@ -120,6 +120,7 @@ impl Tools {
         self.ui.end_live_tool();
     }
 
+    #[inline(never)]
     pub fn cancel(&mut self) {
         self.stop = self.active;
         #[cfg(target_os = "none")]

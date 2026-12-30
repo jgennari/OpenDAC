@@ -1,5 +1,33 @@
 use super::*;
 
+use device_protocol::Report;
+
+// Keep the repeated diagnostic request checks and reply assembly shared.
+#[inline(never)]
+fn empty_request(request: &Report, command: u8) -> bool {
+    request[..2] == [1, command] && zero_tail(&request[4..])
+}
+
+#[inline(never)]
+fn zero_tail(bytes: &[u8]) -> bool {
+    bytes.iter().all(|&byte| byte == 0)
+}
+
+#[inline(never)]
+fn tagged_reply(request: &Report, tag: &[u8; 4]) -> Report {
+    let mut reply = *request;
+    reply[1] |= 0x80;
+    reply[4..8].copy_from_slice(tag);
+    reply
+}
+
+#[inline(never)]
+fn write_words(bytes: &mut [u8], words: &[u32]) {
+    for (chunk, word) in bytes.chunks_exact_mut(4).zip(words) {
+        chunk.copy_from_slice(&word.to_le_bytes());
+    }
+}
+
 impl DeviceMenu {
     fn check_usb_stop(&mut self) {
         const GOTGCTL: *const u32 = USB_BASE as usize as *const u32;
@@ -42,36 +70,20 @@ impl DeviceMenu {
                 }
                 return reply;
             }
-            if request[..2] == [1, 0x21] && request[4..].iter().all(|&b| b == 0) {
-                let mut reply = *request;
-                reply[1] = 0xa1;
-                reply[4..8].copy_from_slice(b"PRF1");
-                for (word, value) in reply[8..]
-                    .chunks_exact_mut(4)
-                    .zip(self.menu.tools.slot.native_profile())
-                {
-                    word.copy_from_slice(&value.to_le_bytes());
-                }
+            if empty_request(request, 0x21) {
+                let mut reply = tagged_reply(request, b"PRF1");
+                write_words(&mut reply[8..], &self.menu.tools.slot.native_profile());
                 return reply;
             }
 
-            if request[..2] == [1, 0x22] && request[4..].iter().all(|&b| b == 0) {
-                let mut reply = *request;
-                reply[1] = 0xa2;
-                reply[4..8].copy_from_slice(b"CFG1");
-                for (word, value) in reply[8..16]
-                    .chunks_exact_mut(4)
-                    .zip(self.preferences.save_counts)
-                {
-                    word.copy_from_slice(&value.to_le_bytes());
-                }
+            if empty_request(request, 0x22) {
+                let mut reply = tagged_reply(request, b"CFG1");
+                write_words(&mut reply[8..16], &self.preferences.save_counts);
                 return reply;
             }
 
-            if request[..2] == [1, 0x23] && request[4..].iter().all(|&b| b == 0) {
-                let mut reply = *request;
-                reply[1] = 0xa3;
-                reply[4..8].copy_from_slice(b"CAT1");
+            if empty_request(request, 0x23) {
+                let mut reply = tagged_reply(request, b"CAT1");
                 reply[8..12].copy_from_slice(&self.menu.tools.slot.catalog_qualification());
                 return reply;
             }
@@ -96,7 +108,7 @@ impl DeviceMenu {
                 return reply;
             }
             #[cfg(feature = "bench-gain")]
-            if request[..2] == [1, 0x19] && request[5..].iter().all(|&b| b == 0) {
+            if request[..2] == [1, 0x19] && zero_tail(&request[5..]) {
                 let t = &mut self.menu.tools;
                 let [target, applied, result] =
                     t.slot
@@ -119,57 +131,44 @@ impl DeviceMenu {
             if request[..2] == [1, 0x20]
                 && &request[4..8] == b"IRD1"
                 && matches!(request[8], 0 | 1 | 2 | 4 | 8 | 0x80)
-                && request[9..].iter().all(|&b| b == 0)
+                && zero_tail(&request[9..])
             {
                 self.next_read_probe = request[8];
                 let mut reply = *request;
                 reply[1] |= 0x80;
                 return reply;
             }
-            if request[..2] == [1, 0x1f] && request[4] < 3 && request[5..].iter().all(|&b| b == 0) {
-                let mut reply = *request;
-                reply[1] |= 0x80;
-                reply[4..8].copy_from_slice(b"IO01");
+            if request[..2] == [1, 0x1f] && request[4] < 3 && zero_tail(&request[5..]) {
+                let mut reply = tagged_reply(request, b"IO01");
                 reply[56] = self.file_internal_mhz;
                 reply[57] = request[4];
                 reply[58] = self.file_sd_width;
                 reply[60..].copy_from_slice(&self.file_resets.to_le_bytes());
-                for (word, value) in reply[8..]
-                    .chunks_exact_mut(4)
-                    .zip(self.file_profile[usize::from(request[4])].as_flattened())
-                {
-                    word.copy_from_slice(&value.to_le_bytes());
-                }
+                write_words(
+                    &mut reply[8..],
+                    self.file_profile[usize::from(request[4])].as_flattened(),
+                );
                 return reply;
             }
 
-            if request[..2] == [1, 0x1e] && request[4..].iter().all(|&b| b == 0) {
-                let mut reply = *request;
-                reply[1] |= 0x80;
-                reply[4..8].copy_from_slice(b"USB1");
+            if empty_request(request, 0x1e) {
+                let mut reply = tagged_reply(request, b"USB1");
                 usb::Usb::link_report(&mut reply);
                 return reply;
             }
 
-            if request[..2] == [1, 0x14] && request[4..].iter().all(|&b| b == 0) {
-                let mut reply = *request;
-                reply[1] |= 0x80;
-                let words = self.menu.tools.slot.native_status();
-                reply[4..8].copy_from_slice(b"NTV1");
-                for (word, value) in reply[8..].chunks_exact_mut(4).zip(words) {
-                    word.copy_from_slice(&value.to_le_bytes());
-                }
+            if empty_request(request, 0x14) {
+                let mut reply = tagged_reply(request, b"NTV1");
+                write_words(&mut reply[8..], &self.menu.tools.slot.native_status());
                 return reply;
             }
 
             if request[..2] == [1, 0x15]
                 && matches!(request[4], 0..=2 | 0xff)
-                && request[5..].iter().all(|&b| b == 0)
+                && zero_tail(&request[5..])
             {
                 let t = &mut self.menu.tools;
-                let mut reply = *request;
-                reply[1] = 0x95;
-                reply[4..8].copy_from_slice(b"NTC1");
+                let mut reply = tagged_reply(request, b"NTC1");
                 if request[4] != 0xff {
                     if t.active
                         || t.slot.running
@@ -187,25 +186,15 @@ impl DeviceMenu {
                 return reply;
             }
 
-            if request[..2] == [1, 19] && request[4..].iter().all(|&b| b == 0) {
-                let mut reply = *request;
-                reply[1] = 0x93;
-                reply[4..8].copy_from_slice(b"IDX1");
-                for (chunk, value) in reply[8..]
-                    .chunks_exact_mut(4)
-                    .zip(self.menu.tools.slot.index_progress())
-                {
-                    chunk.copy_from_slice(&value.to_le_bytes());
-                }
+            if empty_request(request, 19) {
+                let mut reply = tagged_reply(request, b"IDX1");
+                write_words(&mut reply[8..], &self.menu.tools.slot.index_progress());
                 return reply;
             }
 
-            if request[..2] == [1, 18] && request[4..].iter().all(|&b| b == 0) {
-                let mut reply = *request;
-                reply[1] = 0x92;
+            if empty_request(request, 18) {
                 // Keep the legacy report readable. Local playback counters use NTV1.
-                reply[4..8].copy_from_slice(b"PCM1");
-                return reply;
+                return tagged_reply(request, b"PCM1");
             }
 
             {
@@ -213,18 +202,13 @@ impl DeviceMenu {
                 let stack_only = request[4] == 1;
                 if request[..2] == [1, 17]
                     && (request[4] == 0 || stack_only)
-                    && request[5..].iter().all(|&b| b == 0)
+                    && zero_tail(&request[5..])
                     && !self.menu.tools.active
                     && !self.menu.tools.slot.running
                 {
                     let mut reply = media::status(request);
                     if !stack_only {
-                        for (chunk, v) in reply[44..60]
-                            .chunks_exact_mut(4)
-                            .zip(self.menu.tools.slot.metrics)
-                        {
-                            chunk.copy_from_slice(&v.to_le_bytes());
-                        }
+                        write_words(&mut reply[44..60], &self.menu.tools.slot.metrics);
                     }
                     return reply;
                 }

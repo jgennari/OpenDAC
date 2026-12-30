@@ -345,6 +345,7 @@ impl Usb {
         }
     }
 
+    #[inline(never)]
     fn reset_bus(&mut self) -> bool {
         update(DCFG, ADDRESS_MASK, 0);
         write(DIEPEMPMSK, 0);
@@ -449,6 +450,7 @@ impl Usb {
         false
     }
 
+    #[inline(never)]
     fn handle_setup(&mut self, setup: [u8; 8]) {
         // A new SETUP cancels any pending EP0 IN response. Clear stale
         // completion flags before arming a transfer for the new request.
