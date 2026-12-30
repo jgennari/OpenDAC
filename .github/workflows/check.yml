@@ -245,12 +245,15 @@ jobs:
         run: cargo test --offline --locked -p opendac-xtask --test packaging player_verification_and_staging -- --exact
       - name: Test emulator
         run: cargo test --offline --locked --release -p opendac-sim
-      - name: Verify real-time player audio through the native callback
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Test the desktop qualification CLI
+        run: node --test scripts/qualify-playback.test.mjs
+      - name: Qualify sustained playback through the simulated native callback
         env:
           NANO_RX: ${{ github.workspace }}/target/ci-player/player.bin
-        run: >
-          cargo test --offline --locked --release -p opendac-sim --bin opendac-sim
-          tests::native_running_audio_realtime -- --ignored --exact --nocapture
+        run: node scripts/qualify-playback.mjs --device desktop --suite playback
       - name: Boot and navigate using the packaged player RX
         run: cargo run --offline --locked --release -p opendac-sim -- --oled target/ci-player/player.bin target/ci-player/desktop.png select
       - name: Smoke-test and package emulator

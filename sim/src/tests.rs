@@ -791,20 +791,28 @@ fn focus_loss_mutes_a_running_firmware_session() {
 }
 
 #[test]
-#[ignore = "real-time qualification requires a linked player ELF and a release build"]
+#[ignore = "real-time qualification requires a linked player image and a release build"]
 fn native_running_audio_realtime() {
     use opendac::SAMPLE_RATE;
     use std::{f64::consts::TAU, thread};
-    const TONE_SECONDS: usize = 30;
     const RATE: usize = SAMPLE_RATE as usize;
-    const TONE_FRAMES: usize = RATE * TONE_SECONDS;
     const FREQUENCIES: [usize; 2] = [997, 1499];
 
+    let seconds = match std::env::var("OPENDAC_PLAYBACK_SECONDS") {
+        Ok(value) => value.parse::<usize>().expect("invalid playback seconds"),
+        Err(std::env::VarError::NotPresent) => 30,
+        Err(error) => panic!("invalid playback seconds: {error}"),
+    };
+    assert!(
+        (5..=120).contains(&seconds),
+        "playback seconds must be 5–120"
+    );
+    let tone_frames = RATE * seconds;
     let path = opendac_xtask::player::test_image();
     let firmware = std::fs::read(path).unwrap();
-    let mut wav = Vec::with_capacity(44 + TONE_FRAMES * 4);
+    let mut wav = Vec::with_capacity(44 + tone_frames * 4);
     wav.extend(b"RIFF");
-    wav.extend(&(36 + TONE_FRAMES as u32 * 4).to_le_bytes());
+    wav.extend(&(36 + tone_frames as u32 * 4).to_le_bytes());
     wav.extend(b"WAVEfmt ");
     wav.extend(&16u32.to_le_bytes());
     wav.extend(&[1, 0, 2, 0]);
@@ -812,10 +820,10 @@ fn native_running_audio_realtime() {
     wav.extend(&(SAMPLE_RATE * 4).to_le_bytes());
     wav.extend(&[4, 0, 16, 0]);
     wav.extend(b"data");
-    wav.extend(&(TONE_FRAMES as u32 * 4).to_le_bytes());
-    for i in 0..TONE_FRAMES {
+    wav.extend(&(tone_frames as u32 * 4).to_le_bytes());
+    for i in 0..tone_frames {
         for hz in FREQUENCIES {
-            let phase = TAU * (i * hz % RATE) as f64 / RATE as f64;
+            let phase = TAU * ((i % RATE) * hz % RATE) as f64 / RATE as f64;
             wav.extend(&((phase.sin() * 24_000.0) as i16).to_le_bytes());
         }
     }
@@ -827,30 +835,65 @@ fn native_running_audio_realtime() {
     let (running, callback) = firmware_ui::Running::with_virtual_audio(nano, now);
     input.firmware.running = Some(running);
     let mut callback_at = now;
-    let mut capture = Vec::new();
     let mut underruns = 0;
     let mut peak_queue = 0;
 
+    struct Block {
+        at: Instant,
+        pcm: [[i16; 2]; RATE / 100],
+        queued: usize,
+        oled_observed_at: Option<Instant>,
+    }
+
+    impl Block {
+        fn audible(&self) -> bool {
+            self.pcm.iter().any(|frame| *frame != [0; 2])
+        }
+    }
+
+    let screen = |input: &DesktopInput| input.firmware.running.as_ref().unwrap().frame.clone();
     let mut pump = |input: &mut DesktopInput, duration: Duration, gui: bool| {
-        capture.clear();
+        let mut blocks = Vec::new();
+        let before = gui.then(|| screen(input));
         let end = Instant::now() + duration;
         while Instant::now() < end {
             thread::sleep(callback_at.saturating_duration_since(Instant::now()));
-            let (block, queue, missed) = callback.render();
-            capture.extend(block);
+            let (pcm, queued, missed) = callback.render();
+            let at = Instant::now();
             underruns = missed;
-            peak_queue = peak_queue.max(queue);
+            peak_queue = peak_queue.max(queued);
             callback_at += Duration::from_millis(10);
             if gui {
                 input.tick(Instant::now());
                 assert_eq!(input.firmware.error(), None);
             }
+            blocks.push(Block {
+                at,
+                pcm,
+                queued,
+                oled_observed_at: before
+                    .as_ref()
+                    .filter(|frame| **frame != screen(input))
+                    .map(|_| Instant::now()),
+            });
         }
-        (std::mem::take(&mut capture), peak_queue, underruns)
+        (blocks, peak_queue, underruns)
     };
 
-    let screen = |input: &DesktopInput| input.firmware.running.as_ref().unwrap().frame.clone();
-    let audible = |frames: &[[i16; 2]]| frames.iter().any(|frame| *frame != [0; 2]);
+    let audible = |blocks: &[Block]| blocks.iter().any(Block::audible);
+    let first_audio = |blocks: &[Block], started: Instant| {
+        blocks
+            .iter()
+            .find(|block| block.audible())
+            .expect("no audible PCM after playback input")
+            .at
+            - started
+    };
+    let silence = |blocks: &[Block], started: Instant| {
+        let first_silent = blocks.iter().rposition(Block::audible).map_or(0, |i| i + 1);
+        blocks[first_silent].at - started
+    };
+    let ms = |time: Duration| time.as_secs_f64() * 1000.0;
     let boot_started = Instant::now();
     let blank = Framebuffer::default();
     while screen(&input) == blank && boot_started.elapsed() < Duration::from_secs(8) {
@@ -890,109 +933,161 @@ fn native_running_audio_realtime() {
         ));
     }
 
+    let started = Instant::now();
     input.dispatch(Event::Play);
     // Deliberately omit all GUI ticks for the entire first playback.
-    let (mut pcm, peak, missed) = pump(&mut input, Duration::from_secs(2), false);
-    let first_pcm = pcm.iter().position(|frame| *frame != [0; 2]);
-    assert!(
-        first_pcm.is_some_and(|frame| frame < RATE / 2),
-        "onset exceeded 500 ms: {:?}, peak {peak} frames, {missed} underruns",
-        first_pcm.map(|frame| Duration::from_secs_f64(frame as f64 / RATE as f64)),
-    );
+    let (mut blocks, _, _) = pump(&mut input, Duration::from_secs(2), false);
     let (rest, peak, missed) = pump(
         &mut input,
-        Duration::from_millis(TONE_SECONDS as u64 * 1000 - 1050),
+        Duration::from_millis(seconds as u64 * 1000 - 1050),
         false,
     );
-    pcm.extend(rest);
+    blocks.extend(rest);
     input.tick(Instant::now());
     assert_eq!(input.firmware.error(), None);
-    let start = pcm
-        .iter()
-        .position(|frame| *frame != [0; 2])
-        .expect("Play emitted no audio");
+
+    let onset = ms(first_audio(&blocks, started));
+    let pcm: Vec<_> = blocks.iter().flat_map(|block| block.pcm).collect();
+    let start = pcm.iter().position(|frame| *frame != [0; 2]).unwrap();
     let end = pcm.iter().rposition(|frame| *frame != [0; 2]).unwrap() + 1;
     let signal = &pcm[start..end];
     let duration = signal.len() as f64 / RATE as f64;
-    eprintln!(
-        "native 48 kHz: onset {:.3}s, audible {:.3}s, peak queue {} frames, {} underruns",
-        start as f64 / RATE as f64,
-        duration,
-        peak,
-        missed
-    );
-    assert_eq!(missed, 0, "the 48 kHz callback starved during playback");
-    assert!((RATE * 150 / 1000..=RATE * 235 / 1000).contains(&peak));
+    let frame_drift = signal.len() as i64 - tone_frames as i64;
+    let block_frames = RATE / 100;
+    let first = start / block_frames;
+    let last = (end - 1) / block_frames;
+    let wall_drift = ms(blocks[last].at - blocks[first].at) - (last - first) as f64 * 10.0;
     assert!(
-        signal.len().abs_diff(TONE_FRAMES) <= RATE / 100,
-        "truncated EOF or duration drift"
+        last >= first + 50,
+        "audio stopped before a steady queue could be measured"
     );
-    for (channel, hz) in FREQUENCIES.into_iter().enumerate() {
+    let steady = &blocks[first + 25..last - 24];
+    let queue_min = steady.iter().map(|block| block.queued).min().unwrap();
+    let frequencies = [0, 1].map(|channel| {
         let crossings = signal
             .windows(2)
             .filter(|pair| pair[0][channel] <= 0 && pair[1][channel] > 0)
             .count();
+        crossings as f64 / duration
+    });
+
+    let [left, right] = frequencies;
+    println!(
+        "\nOPENDAC_PLAYBACK_V1 seconds={seconds} rate_hz={RATE} onset_ms={onset:.3} \
+         onset_frame={start} audible_frames={} frame_drift={frame_drift} wall_drift_ms={wall_drift:.3} \
+         underruns={missed} queue_min_frames={queue_min} queue_peak_frames={peak} \
+         left_hz={left:.3} right_hz={right:.3}",
+        signal.len()
+    );
+    assert!(start < RATE / 2 && onset < 500.0, "onset exceeded 500 ms");
+    assert_eq!(missed, 0, "the 48 kHz callback starved");
+    assert!((RATE * 150 / 1000..=RATE * 235 / 1000).contains(&peak));
+    assert!(queue_min >= block_frames);
+    assert!(
+        frame_drift.unsigned_abs() <= RATE as u64 / 100,
+        "truncated EOF or duration drift"
+    );
+    assert!(wall_drift.abs() <= 100.0, "wall-clock callback drift");
+    for (channel, hz) in FREQUENCIES.into_iter().enumerate() {
         assert!(
-            (crossings as f64 / duration - hz as f64).abs() < 2.0,
-            "channel {channel}, {crossings} positive crossings"
+            (frequencies[channel] - hz as f64).abs() < 2.0,
+            "channel {channel} frequency"
         );
     }
 
+    let started = Instant::now();
     input.dispatch(Event::Play);
-    assert!(
-        audible(&pump(&mut input, Duration::from_millis(550), true).0),
-        "restart after EOF"
-    );
-    let before = screen(&input);
+    let restart = ms(first_audio(
+        &pump(&mut input, Duration::from_millis(550), true).0,
+        started,
+    ));
+    let started = Instant::now();
     input.dispatch(Event::Rotate(3));
-    // Unmodified hardware firmware sends OLED refreshes at burst = 1 (1 byte/ms,
-    // 556 bytes per full frame), so a wheel change can wait up to two refreshes
-    // (~1.1 s) when one is already in flight. Keep audio audible throughout.
-    let mut updated = false;
+    // A full OLED refresh takes ~556 ms. The wheel can wait for two refreshes.
+    let mut wheel = None;
     for _ in 0..12 {
-        assert!(audible(
-            &pump(&mut input, Duration::from_millis(100), true).0
-        ));
-        if screen(&input) != before {
-            updated = true;
+        let (rotating, _, _) = pump(&mut input, Duration::from_millis(100), true);
+        assert!(
+            audible(&rotating),
+            "rotation interrupted playback after restart ({restart:.3} ms)"
+        );
+        if let Some(observed) = rotating.iter().find_map(|block| block.oled_observed_at) {
+            wheel = Some(ms(observed - started));
             break;
         }
     }
-    assert!(updated, "wheel did not affect playback UI within 1200 ms");
+    let wheel = wheel.expect("wheel did not affect playback UI");
+    let started = Instant::now();
     input.dispatch(Event::Select);
     let (paused, _, _) = pump(&mut input, Duration::from_millis(450), true);
     assert!(
-        !audible(&paused[paused.len() - RATE / 10..]),
+        !audible(&paused[paused.len() - 10..]),
         "wheel click did not silence playback"
     );
+    let select_pause = ms(silence(&paused, started));
+
+    let started = Instant::now();
     input.dispatch(Event::Select);
-    assert!(
-        audible(&pump(&mut input, Duration::from_millis(550), true).0),
-        "wheel click did not resume playback"
-    );
+    let select_resume = ms(first_audio(
+        &pump(&mut input, Duration::from_millis(550), true).0,
+        started,
+    ));
+    let started = Instant::now();
     input.dispatch(Event::Play);
     let (paused, _, _) = pump(&mut input, Duration::from_millis(400), true);
     assert!(
-        !audible(&paused[paused.len() - RATE / 10..]),
+        !audible(&paused[paused.len() - 10..]),
         "Pause did not silence playback"
     );
+    let play_pause = ms(silence(&paused, started));
+
+    let started = Instant::now();
     input.dispatch(Event::Play);
-    assert!(
-        audible(&pump(&mut input, Duration::from_millis(400), true).0),
-        "resume after Pause"
-    );
-    let before = screen(&input);
+    let play_resume = ms(first_audio(
+        &pump(&mut input, Duration::from_millis(400), true).0,
+        started,
+    ));
+
+    let started = Instant::now();
     input.dispatch(Event::Back);
     let (browsing, _, _) = pump(&mut input, Duration::from_millis(1200), true);
+    let back = ms(browsing
+        .iter()
+        .find_map(|block| block.oled_observed_at)
+        .expect("wheel hold did not update OLED")
+        - started);
+    let started = Instant::now();
+    route(&mut input, started, WindowEvent::Focused(false));
+    let (muted, control_peak, total_missed) = pump(&mut input, Duration::from_millis(300), true);
+    assert!(!audible(&muted), "focus loss leaked queued PCM");
+    let focus_mute = ms(silence(&muted, started));
+    assert!(!input.firmware.running.as_ref().unwrap().audio_enabled());
+
+    println!(
+        "\nOPENDAC_PLAYBACK_CONTROLS_V1 total_underruns={total_missed} total_queue_peak_frames={control_peak} \
+         restart_ms={restart:.3} wheel_ms={wheel:.3} select_pause_ms={select_pause:.3} \
+         select_resume_ms={select_resume:.3} play_pause_ms={play_pause:.3} play_resume_ms={play_resume:.3} \
+         back_ms={back:.3} focus_mute_ms={focus_mute:.3}"
+    );
     assert!(
-        browsing.chunks(RATE / 10).all(audible),
+        browsing.chunks(10).all(audible),
         "wheel hold interrupted playback"
     );
-    assert_ne!(screen(&input), before, "wheel hold did not update OLED");
-    route(&mut input, Instant::now(), WindowEvent::Focused(false));
-    assert!(
-        !audible(&pump(&mut input, Duration::from_millis(300), true).0),
-        "focus loss leaked queued PCM"
-    );
-    assert!(!input.firmware.running.as_ref().unwrap().audio_enabled());
+    assert_eq!(total_missed, missed, "the callback starved during controls");
+    assert!(control_peak <= RATE * 235 / 1000);
+    for (name, measured, limit) in [
+        ("restart", restart, 550.0),
+        ("wheel", wheel, 1200.0),
+        ("select pause", select_pause, 350.0),
+        ("select resume", select_resume, 550.0),
+        ("play pause", play_pause, 300.0),
+        ("play resume", play_resume, 400.0),
+        ("back", back, 1200.0),
+        ("focus mute", focus_mute, 100.0),
+    ] {
+        assert!(
+            measured <= limit,
+            "{name}: {measured:.3} ms exceeded {limit} ms"
+        );
+    }
 }
