@@ -41,7 +41,7 @@ The installed image rejected PRF1. Its NTV1 worst input service time of 3,324 µ
 
 See the [PRF1 measurement definitions](../development/0515-metrics.md) before comparing runs. The final query describes the most recent native session, which may cover multiple gapless tracks. Use one session per capture. The minimum covers sampled software PCM only. A zero miss count does not establish positive timing margin at the DAC.
 
-## Independent timing validation for v0.6.0
+## Independent timing validation for v0.9.0
 
 The [96 kHz hardware run](v0515-nano.md) recorded a 10.37 ms maximum SD read and a 9 ms minimum software reserve. These extrema have no common timestamp. Subtracting them cannot tell us how much audio remained when the longest read finished.
 

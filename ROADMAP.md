@@ -12,54 +12,47 @@
 
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
 
-The [installed candidate](docs/verification/v060-installed.md) reached exact 96 kHz EOF on one Nano. Independent timing, additional media and sustained playback under load remain open. See [completed checks](docs/history/roadmap.md#completed-checks-across-milestones).
+The [installed candidate](docs/verification/v060-installed.md) reached exact 96 kHz EOF on one Nano. Use one Nano, the current SD card, a Mac and Virtual Nano for this milestone. [Instrumented and multi-card checks](#instrumented-player-and-signal-tool-checks) remain required for v0.9.0. Keep headphones and speakers disconnected pending [electrical qualification](docs/verification/analog-evidence.md). See [completed checks](docs/history/roadmap.md#completed-checks-across-milestones).
 
-### Timing validation
+### Timing validation in Virtual Nano
 
 - [x] Reproduce [one missed deadline in Virtual Nano](docs/development/060-deadline.md). A 60 ms foreground stall drained the FIFO and registered one miss. A DMA bus error registered zero. [Recovery](docs/development/060-recovery.md) muted and retired output, then restarted from frame zero with a clear counter.
-- [ ] On HW 1.0.0, [validate timing and deadline counters independently](docs/verification/player-qualification.md#independent-timing-validation-for-v060), including a known missed deadline.
 
 ### Next hardware checks
 
 - [x] [Verify settings on internal storage](docs/verification/v060-installed.md#internal-settings-and-restart) without SD across shutdown, battery restart and USB File. The restored 30-second timeout matched the checked record.
-- [ ] Isolate the [idle save](docs/development/0512-settings.md) from shutdown flushes and check interrupted writes separately on backed-up hardware.
+- [ ] Isolate the [idle save](docs/development/0512-settings.md) from shutdown flushes on backed-up hardware. Exercise interrupted writes in the simulator.
 - [ ] Check catalog RAM ownership under load, playback continuity and remount behavior on HW 1.0.0.
 - [x] Compare [BAT1 readings while browsing and playing](docs/verification/v060-installed.md#digital-power-observations) on HW 1.0.0. Both USB transitions matched the operator’s observation of the Home power icon.
 - [ ] Repeat USB attach and detach during active playback and browsing, checking OLED transitions and continuity.
 - [x] [Remove and reinsert the SD card during playback](docs/verification/v060-nano.md#physical-sd-removal-and-same-boot-recovery) on one Nano. USB showed a stopped 96 kHz session and an explicit 44.1 kHz restart without rebooting. [Virtual Nano](docs/development/060-storage.md) also verified silent retirement and replacement-card playback.
-- [ ] Independently verify hardware mute and queue retirement during removal on the integrated candidate. Keep headphones and speakers disconnected pending [electrical qualification](docs/verification/analog-evidence.md).
+- [ ] Verify queue retirement and explicit restart without rebooting after removal on the integrated candidate using USB status and the OLED.
 
 ### Player qualification
 
 - [x] [Reach exact 96 kHz FLAC EOF](docs/verification/v060-installed.md#exact-96-khz-end-count) and observe automatic advance in a separate run on one Nano.
-- [ ] Verify gapless transitions on HW 1.0.0 with a digital capture across track boundaries.
-- [ ] Measure physical Stop latency and peak stack usage under load. [USB Back to observed stop](docs/verification/v060-nano.md#usb-stop-and-repeated-starts) took 486–592 ms including host overhead. Repeat [decoder, SD and reserve measurements](docs/development/0515-metrics.md) across additional cards and codecs.
+- [ ] Record USB Stop response, stack watermarks and [decoder, SD and reserve counters](docs/development/0515-metrics.md) under load across codecs on the current card. [Earlier USB observations](docs/verification/v060-nano.md#usb-stop-and-repeated-starts) include host overhead.
 - [ ] Verify Core B retirement, shared memory ownership, clock changes and fault recovery under load. [Memory budget](docs/history/player-budget.md)
-- [ ] Verify probe points, ground and voltage domain before connecting probes. Independently capture LRCK, BCLK and stereo data during repeated 88.2/96 kHz plays. Require correct frame order, positive timing margin and zero underruns. [Acceptance criteria](docs/firmware/audio-engine.md#ownership-and-acceptance)
 - [ ] Extend the [standard headphone route](docs/firmware/hardware-player-build.md#playback-and-qualification-modes) tests to USB reset, cold starts, full albums and repeated restarts. Repeat mixed-rate transitions under load.
-- [ ] Verify sustained MP3, WAV and FLAC through exact EOF under SD, browsing and USB load. Include corrupt media and additional cards.
+- [ ] Verify sustained MP3, WAV and FLAC through exact EOF under SD, browsing and USB load. Include corrupt files on the current card.
 - [ ] Verify lower-rate [MP3 conversion](docs/firmware/hardware-player-build.md#playback-and-qualification-modes) across the supported rates and channels.
-- [ ] Prove the SoC and DAC clocks before extending native output.
-- [ ] Qualify autonomous DMA before enabling continuous append. Prove visibility, publication deadlines, exact retirement and safe halt under delays and faults.
+- [ ] Test DMA visibility, publication deadlines, exact retirement and safe halt under simulated delays and faults. Keep continuous append disabled pending hardware qualification.
 - [x] [Verify linked memory, Loader and both slot identities](docs/verification/v060-installed.md#build-and-install) on integrated build `da80e99`. Repeat after firmware changes.
 
 ### Signal tools
 
 - [x] [Run the 48 kHz sine tool twice](docs/verification/v060-installed.md#two-live-signal-tools-runs) with USB tuning edits, pause, resume and Stop.
 - [ ] Qualify [Live Signal Tools](docs/firmware/live-tools.md) on HW 1.0.0. Verify sustained battery playback, physical input, remote edits, fades, pause and Stop under load.
-- [ ] Check silence, automatic remute and restart across consecutive runs. [Earlier streaming tests](docs/firmware/stream.md)
-- [ ] Compare both channels against the simulator for tones, noise, sweeps and the full [Bench Test](docs/development/bench.md). Verify early Stop and record timing, memory and power limits.
+- [ ] Check reported mute state and restart across consecutive runs. [Earlier streaming tests](docs/firmware/stream.md)
+- [ ] Run tones, noise, sweeps and the full [Bench Test](docs/development/bench.md). Check early Stop, digital status, timing counters and memory use.
 
 ### USB File and playback follow-up
 
 - [x] [Restart with a three-second wheel hold](docs/verification/v060-installed.md#internal-settings-and-restart) after USB shutdown on HW 1.0.0. macOS observed re-enumeration and fresh uptime.
-- [ ] Characterize pulls, repeatable reset and error recovery across additional cards under four-bit write load.
-- [ ] Isolate the [dual-volume stall on aeb4e4a](docs/firmware/usb-modes.md#interrupted-file-session-on-aeb4e4a). Restoring 2976d76 allowed both FAT volumes to pass verification. Keep internal write batching disabled. [Cross-volume fault tests](docs/development/060-file.md) cover bounded errors. Capture command progress at the first reset.
-- [ ] Time three fresh mounts on the same candidate at 12 Mb/s and compare against the baseline.
-- [ ] Confirm 12 Mb/s Full-Speed fallback on hardware with the corrected threshold.
-- [ ] Measure sustained reads and writes at both USB speeds on multiple cards. Compare with the [single-card results](docs/development/usb-width.md).
+- [ ] Investigate the [dual-volume stall on aeb4e4a](docs/firmware/usb-modes.md#interrupted-file-session-on-aeb4e4a). Restoring 2976d76 allowed both FAT volumes to pass verification. Keep internal write batching disabled. [Cross-volume fault tests](docs/development/060-file.md) cover bounded errors. Check bounded error recovery on each volume and record available diagnostics before reset.
+- [ ] Measure sustained reads and writes on the current card at the negotiated speed. Compare with the [single-card results](docs/development/usb-width.md).
 - [ ] Check CMD18/CMD25 completion, fault recovery, card removal and USB reset on hardware.
-- [ ] Benchmark sustained four-bit SD reads against the one-bit path on multiple cards.
+- [ ] Compare four-bit and one-bit SD read throughput on the current card.
 
 Provisional sustained SD transfer targets are 0.7–1.0 MB/s at Full-Speed, 1.5–2.5 MB/s at High-Speed with one-bit SD and 4–8 MB/s with four-bit SD. Report measured reads and writes separately.
 
@@ -85,7 +78,30 @@ Provisional sustained SD transfer targets are 0.7–1.0 MB/s at Full-Speed, 1.5�
 
 ## v0.9.0 — Electrical & power qualification (RC)
 
-Complete the outstanding hardware checks through v0.8.0 before running final analog and battery qualification.
+Complete the following checks before release-candidate sign-off. The digital observations from v0.6.0 provide a baseline for independent measurements.
+
+### Instrumented player and signal-tool checks
+
+- [ ] Verify probe points, ground and voltage domain before connecting probes. Independently capture LRCK, BCLK and stereo data during repeated 88.2/96 kHz plays. Require correct frame order, positive timing margin and zero underruns. [Acceptance criteria](docs/firmware/audio-engine.md#ownership-and-acceptance)
+- [ ] On HW 1.0.0, [validate timing and deadline counters independently](docs/verification/player-qualification.md#independent-timing-validation-for-v090), including a known missed deadline.
+- [ ] Verify gapless transitions on HW 1.0.0 with a digital capture across track boundaries.
+- [ ] Prove the SoC and DAC clocks before extending native output.
+- [ ] Measure physical Stop latency and verify mute and queue retirement on SD removal against captured output.
+- [ ] Qualify autonomous DMA on hardware before enabling continuous append. Verify visibility, publication deadlines, exact retirement and safe halt under delays and faults.
+- [ ] Capture both channels for tones, noise, sweeps and the full [Bench Test](docs/development/bench.md). Compare with the simulator, verify fades, silence and automatic remute across restarts, and measure power limits.
+
+### Storage and USB fixtures
+
+- [ ] Check [interrupted settings writes](docs/development/0512-fat.md) with controlled power interruption and backed-up storage.
+- [ ] Repeat sustained MP3, WAV and FLAC playback through exact EOF under browsing, SD and USB load on additional cards. Compare decoder, SD, reserve and stack measurements across cards.
+- [ ] Capture the first failing storage command and USB reset on a shared timeline to resolve any remaining [dual-volume stall](docs/development/060-file.md).
+- [ ] Characterize pulls, repeatable reset and error recovery across additional cards under four-bit write load.
+- [ ] Time three fresh mounts on the same candidate at 12 Mb/s and compare against the baseline.
+- [ ] Confirm 12 Mb/s Full-Speed fallback on hardware with the corrected threshold.
+- [ ] Measure sustained reads and writes at both USB speeds on multiple cards. Compare with the [single-card results](docs/development/usb-width.md).
+- [ ] Benchmark sustained four-bit SD reads against the one-bit path on multiple cards.
+
+### Electrical and battery checks
 
 - [ ] Confirm charging and full indications against independent current measurements on hardware.
 - [ ] Validate the percentage estimate against measured discharge on hardware.
