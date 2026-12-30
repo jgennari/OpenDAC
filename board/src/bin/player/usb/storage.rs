@@ -2,12 +2,15 @@ pub(super) use crate::media::ticks;
 use crate::media::{Bus, internal::Internal};
 use opendac_board::{
     fat::BlockDevice,
-    sd::{Controller, Limits, OwnedCard},
+    sd::{Controller, Error, Limits, OwnedCard},
 };
 
 pub(super) struct Storage {
     internal: Option<Internal>,
     card: Option<OwnedCard<Controller<Bus>>>,
+    sd_removed: bool,
+    sd_retired: bool,
+    sd_reset_deferred: bool,
     retirement_failed: bool,
     pub diagnostics: Option<opendac_board::emmc::Diagnostics>,
 }
@@ -45,6 +48,9 @@ impl Storage {
         Self {
             internal: Internal::open_file(),
             card,
+            sd_removed: false,
+            sd_retired: false,
+            sd_reset_deferred: false,
             retirement_failed,
             diagnostics: None,
         }
@@ -58,10 +64,23 @@ impl Storage {
         self.internal.as_mut().map_or(0, Internal::clock_mhz)
     }
     pub fn present(&self) -> bool {
-        self.card.is_some() || self.internal.is_some()
+        !self.sd_retired && self.card.is_some() || self.internal.is_some()
+    }
+
+    pub fn defer_sd_reset(&mut self) {
+        if self.internal.is_some()
+            && let Some(card) = &mut self.card
+        {
+            card.defer_abort_reset();
+            self.sd_reset_deferred = true;
+        }
     }
 
     pub fn release(&mut self) -> bool {
+        if self.sd_reset_deferred {
+            self.retire(1);
+            self.sd_reset_deferred = false;
+        }
         self.retire(0);
         self.retire(1);
         !self.retirement_failed
@@ -73,9 +92,15 @@ impl Storage {
                 self.retirement_failed |= !device.release();
                 self.diagnostics = device.diagnostics();
             }
+        } else if self.sd_reset_deferred {
+            self.sd_retired = true;
         } else if let Some(card) = self.card.take() {
             self.retirement_failed |= card.finish_removable().is_err();
         }
+    }
+
+    pub fn sd_removed(&self) -> bool {
+        self.sd_removed
     }
 
     pub fn capacity(&mut self, lun: usize) -> (u64, bool) {
@@ -85,11 +110,11 @@ impl Storage {
                 .as_ref()
                 .map_or((0, false), |device| (device.sectors(), true));
         }
-        if self
-            .card
-            .as_mut()
-            .is_some_and(|card| card.check_media().is_err())
-        {
+        if self.sd_retired {
+            return (0, false);
+        }
+        if let Some(Err(error)) = self.card.as_mut().map(BlockDevice::check_media) {
+            self.sd_removed |= error == Error::Removed;
             self.retire(lun);
         }
         self.card
@@ -104,11 +129,14 @@ impl Storage {
                 .as_mut()
                 .is_some_and(|device| device.read_batch(lba, data));
         }
-        lun == 0
-            && self
-                .card
-                .as_mut()
-                .is_some_and(|card| card.read_batch(lba, data).is_ok())
+        let Some(card) = &mut self.card else {
+            return false;
+        };
+        let result = card.read_batch(lba, data);
+        if let Err(error) = result {
+            self.sd_removed |= error == Error::Removed;
+        }
+        result.is_ok()
     }
 
     pub fn write(&mut self, lun: usize, lba: u64, data: &[[u8; 512]]) -> bool {

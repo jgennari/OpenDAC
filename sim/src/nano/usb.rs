@@ -941,6 +941,53 @@ impl super::Nano {
         assert_eq!(self.file_in(mps, 13), b"USBStest\0\0\0\0\0");
     }
 
+    #[cfg(test)]
+    pub(super) fn replay_file_sd_loss(&mut self) {
+        let mps = 512;
+        let ok = b"USBStest\0\0\0\0\0";
+        self.file_configure(mps);
+
+        self.file_cbw(mps, 0, 0x28);
+        self.usb_wait(
+            |board| board.sd.remove_during_read(),
+            "SD removal in active data phase",
+        )
+        .unwrap();
+        assert!(self.file_in(mps, 0).is_empty());
+        assert_eq!(self.file_in(mps, 13), b"USBStest\0\x42\0\0\x01");
+        self.file_cbw(mps, 0, 3);
+        let sense = self.file_in(mps, 18);
+        assert_eq!((sense[2], sense[12]), (2, 0x3a));
+        assert_eq!(self.file_in(mps, 13), ok);
+
+        // The internal LUN has been offered but has yet to receive a read.
+        self.run(20_000_000).unwrap();
+        self.file_cbw(mps, 1, 0x28);
+        assert_eq!(self.file_sectors(mps, 9), vec![0x52; 9 * 512]);
+        assert_eq!(self.file_in(mps, 13), ok);
+
+        // Abort the first internal eject before the host consumes the CSW.
+        self.file_cbw(mps, 1, 0x1b);
+        self.usb_wait(|b| b.usb().ep1_tx.len() == 16, "eject CSW queued")
+            .unwrap();
+        self.usb_control(0x21, 0xff, 0, 0, 0, None).unwrap();
+        for ep in [0x81, 1] {
+            self.usb_control(0x02, 1, 0, ep, 0, None).unwrap();
+        }
+        self.run(20_000_000).unwrap();
+        self.file_cbw(mps, 1, 0x28);
+        assert_eq!(self.file_sectors(mps, 9), vec![0x52; 9 * 512]);
+        assert_eq!(self.file_in(mps, 13), ok);
+
+        self.file_cbw(mps, 1, 0x1b);
+        assert_eq!(self.file_in(mps, 13), ok);
+        self.file_cbw(mps, 0, 3);
+        // Cross the grace period while a command is still awaiting IN.
+        self.run(20_000_000).unwrap();
+        assert_eq!(self.file_in(mps, 18).len(), 18);
+        assert_eq!(self.file_in(mps, 13), ok);
+    }
+
     pub(super) fn replay_file_transfers(&mut self, probe: u8) {
         let mut reference = None;
         for mps in [512u32, 64] {

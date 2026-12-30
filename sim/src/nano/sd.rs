@@ -140,6 +140,15 @@ impl Sd {
                 .is_some_and(|transfer| transfer.read < transfer.data.words())
     }
 
+    #[cfg(test)]
+    pub(super) fn remove_during_read(&mut self) -> bool {
+        if !self.read_active() {
+            return false;
+        }
+        self.volume = None;
+        true
+    }
+
     pub fn present(&self) -> bool {
         self.volume.is_some()
     }

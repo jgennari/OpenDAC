@@ -432,3 +432,49 @@ fn linked_music_usb_file_internal_probes() {
         music_usb_file_usb_dac_music_handoff(&mut nano, true, probe);
     }
 }
+
+#[test]
+#[ignore = "requires a freshly linked player ELF"]
+fn linked_music_usb_file_physical_sd_loss_after_internal_eject() {
+    let data = std::fs::read(opendac_xtask::player::test_image()).unwrap();
+    let mut nano = Nano::load(&data).unwrap();
+    *nano.board.usb() = usb::Controller::new(true);
+    seed_reserved(&mut nano);
+    mount(
+        &mut nano,
+        "ALBUM/TRACK.flac",
+        include_bytes!("testdata/replay-96000-24.flac"),
+    );
+    let mut image = EmmcImage::formatted_internal_sd();
+    for offset in 0..9 {
+        image.store(471_104 + 16_384 + offset, [0x52; 512]);
+    }
+    nano.attach_emmc(image);
+    nano.device_enumerate().unwrap();
+    let mut request = [0; 64];
+    request[..8].copy_from_slice(b"\x01\x20\x43\x10IRD1");
+    request[8] = 0x80;
+    let reply = nano.device_exchange(&request).unwrap();
+    assert_eq!(reply[1], 0xa0);
+    assert_eq!(&reply[4..9], &request[4..9]);
+    nano.file_utmi();
+    let mut seq = 1;
+    for event in [
+        Event::Rotate(2),
+        Event::Select,
+        Event::Rotate(2),
+        Event::Select,
+    ] {
+        control_input(&mut nano, &mut seq, event);
+    }
+    nano.run(18_000_000).unwrap();
+    assert_eq!(owner(&mut nano), 4);
+    audio_retired(&mut nano);
+    nano.replay_file_sd_loss();
+    nano.run(4_000_000).unwrap();
+    nano.device_enumerate().unwrap();
+    assert_eq!(owner(&mut nano), 1);
+    sd_retired(&mut nano);
+    audio_retired(&mut nano);
+    check_reserved(&mut nano, "return after SD loss");
+}

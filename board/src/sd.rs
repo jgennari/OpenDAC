@@ -608,6 +608,13 @@ impl<R: Registers> OwnedCard<Controller<R>> {
 
 #[cfg(feature = "audio-engine-output-irq")]
 impl<R: Registers> OwnedCard<Controller<R>> {
+    /// Keep the shared SD reset deasserted while SDMMC1 is in use.
+    /// Invalidation still blocks card I/O. The caller must finish the
+    /// removable session after releasing the SDMMC1 owner.
+    pub fn defer_abort_reset(&mut self) {
+        self.host.defer_abort_reset();
+    }
+
     pub fn start_removable(&mut self) -> Result<(), Error> {
         self.start_fast_io()?;
         self.enable_wide().map(|_| ())
