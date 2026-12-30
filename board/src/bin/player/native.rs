@@ -765,14 +765,31 @@ impl Player {
         self.volume.bench_request(code, percent, now_us())
     }
 
-    pub(super) fn service_tool(&mut self, desired: Signal, stop: bool, paused: bool, volume: u8) {
+    pub(super) fn service_tool(
+        &mut self,
+        desired: Signal,
+        stop: bool,
+        paused: bool,
+        volume: u8,
+        capture: &mut dyn FnMut(),
+    ) {
         if let Some((_, current)) = &mut self.tool {
             *current = desired;
         }
-        self.service(stop, paused, volume);
+        self.service_capturing(stop, paused, volume, capture);
     }
 
     pub fn service(&mut self, stop: bool, paused: bool, volume: u8) {
+        self.service_capturing(stop, paused, volume, &mut || {});
+    }
+
+    fn service_capturing(
+        &mut self,
+        stop: bool,
+        paused: bool,
+        volume: u8,
+        capture: &mut dyn FnMut(),
+    ) {
         if !matches!(self.phase, OPENING | PLAYING | CLOSING) {
             return;
         }
@@ -784,7 +801,7 @@ impl Player {
 
         let result = match self.phase {
             OPENING => self.open(),
-            PLAYING => self.play(paused, volume),
+            PLAYING => self.play(paused, volume, capture),
             _ => self.close(),
         };
         if let Some(render) = self.render.as_mut() {
@@ -863,7 +880,7 @@ impl Player {
         Ok(())
     }
 
-    fn play(&mut self, paused: bool, volume: u8) -> Result<(), u8> {
+    fn play(&mut self, paused: bool, volume: u8, capture: &mut dyn FnMut()) -> Result<(), u8> {
         if let Some((generator, desired)) = &mut self.tool {
             let render = self.render.as_mut().unwrap();
             if !self.digital_only
@@ -884,7 +901,8 @@ impl Player {
                 )?;
                 self.volume.applied(value, now_us());
             }
-            let mut service = || render.service_tool(generator, *desired, paused, self.stopping);
+            let mut service =
+                || render.service_tool(generator, *desired, paused, self.stopping, capture);
             let mut finished = service()?;
             if !finished
                 && !self.digital_only

@@ -140,6 +140,7 @@ fn frequency(pcm: &[i16], channel: usize) -> f64 {
     rising as f64 * f64::from(SAMPLE_RATE) / (pcm.len() / 2) as f64
 }
 
+#[track_caller]
 fn assert_frequency(pcm: &[i16], hz: f64) {
     assert!(audible(pcm));
     let actual = frequency(pcm, 0);
@@ -195,6 +196,14 @@ fn lag_one(pcm: &[i16]) -> f64 {
 #[test]
 #[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_gpio_detents_in_menu_and_live_sine() {
+    for offset in [
+        0, 12_000, 24_000, 36_000, 48_000, 60_000, 84_000, 120_000, 180_000,
+    ] {
+        gpio_detents_at_offset(offset);
+    }
+}
+
+fn gpio_detents_at_offset(offset: u32) {
     let mut p = Player::new();
     p.tools(0);
     p.navigate(&[Event::Select, Event::Select]); // Open the tone editor and choose 100 Hz steps.
@@ -227,8 +236,10 @@ fn linked_gpio_detents_in_menu_and_live_sine() {
     p.start();
     assert_frequency(&p.window(), 440.0);
 
-    // Shift the first turn 2.5 ms relative to the 100 ms PCM observation window.
-    assert!(audible(&p.advance(60_000)));
+    // Sweep the first turn across the live audio block.
+    if offset != 0 {
+        assert!(audible(&p.advance(offset)));
+    }
 
     // Check each step so a missed forward and reverse turn cannot cancel.
     for (phases, expected) in [
@@ -241,6 +252,7 @@ fn linked_gpio_detents_in_menu_and_live_sine() {
         detent(&mut p, phases);
         let transition = p.window_since(before);
         assert!(transition.chunks_exact(480).all(audible));
+        eprintln!("checking offset {offset}, phases {phases:?}");
         assert_frequency(&p.window(), expected);
     }
 

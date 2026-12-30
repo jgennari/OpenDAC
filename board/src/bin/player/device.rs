@@ -409,6 +409,7 @@ struct NativePanel<'a> {
     tools: &'a mut super::tools::Tools,
     stop: bool,
     low_writes: u8,
+    capture: &'a mut playback::WheelCapture,
 }
 
 impl Registers for NativePanel<'_> {
@@ -424,7 +425,8 @@ impl Registers for NativePanel<'_> {
             self.low_writes += 1;
             if self.low_writes == self.service_interval {
                 self.low_writes = 0;
-                self.tools.native_audio(self.stop);
+                self.tools
+                    .native_audio(self.stop, &mut || self.capture.sample());
             }
         }
     }

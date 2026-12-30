@@ -40,6 +40,19 @@ impl Live {
         stop: bool,
         out: &mut [[u32; 2]; FADE_FRAMES as usize],
     ) -> (usize, bool) {
+        self.render_serviced(desired, paused, stop, out, &mut || {})
+    }
+
+    /// Service foreground work every 32 frames without splitting the block
+    /// or restarting the gain and retuning envelopes.
+    pub fn render_serviced(
+        &mut self,
+        desired: Signal,
+        paused: bool,
+        stop: bool,
+        out: &mut [[u32; 2]; FADE_FRAMES as usize],
+        service: &mut dyn FnMut(),
+    ) -> (usize, bool) {
         if self.remaining == 0 || (stop && self.gain == 0) {
             return (0, true);
         }
@@ -74,6 +87,9 @@ impl Live {
             count = count.min(self.gain);
         }
         for (index, frame) in out[..count as usize].iter_mut().enumerate() {
+            if index != 0 && index % 32 == 0 {
+                service();
+            }
             let [mut left, mut right] = self.generator.next_frame(total);
             if let Some(previous) = &mut previous {
                 let [l, r] = previous.next_frame(total);

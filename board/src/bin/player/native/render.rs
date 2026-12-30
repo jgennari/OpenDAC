@@ -374,12 +374,16 @@ impl Render {
         desired: opendac::signal::Signal,
         paused: bool,
         stop: bool,
+        capture: &mut dyn FnMut(),
     ) -> Result<bool, u8> {
         let Transport::Irq(irq) = &mut self.dma else {
             unreachable!()
         };
+        // Panel and codec transfers also reach this path between refills.
+        capture();
         if irq.producer.available() {
-            let (count, eof) = generator.render(desired, paused, stop, self.staged);
+            let (count, eof) =
+                generator.render_serviced(desired, paused, stop, self.staged, capture);
             irq.producer.refill_live(self.staged, count, eof);
             self.source_drained = eof;
         }

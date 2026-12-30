@@ -132,10 +132,10 @@ impl Tools {
     }
 
     #[cfg(target_os = "none")]
-    pub fn native_audio(&mut self, stop: bool) {
+    pub fn native_audio(&mut self, stop: bool, capture: &mut dyn FnMut()) {
         if self.active {
             self.slot
-                .native_tool_audio(&self.ui, self.pending.unwrap(), stop);
+                .native_tool_audio(&self.ui, self.pending.unwrap(), stop, capture);
         } else {
             self.slot.native_audio(&self.ui, stop);
         }

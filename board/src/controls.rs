@@ -122,15 +122,29 @@ impl Controls {
         self.encoder.steps = 0;
     }
 
-    /// Call on each capture and timer expiry. Deliver simultaneous events in order.
-    pub fn sample(&mut self, now_us: u64, input: Inputs, mut emit: impl FnMut(Event)) {
+    /// Sample quadrature independently of the button timers.
+    pub fn sample_turn(&mut self, input: Inputs) -> Option<Event> {
         let turn = self.encoder.turn(input.a, input.b);
         if !self.wheel.down && !input.wheel {
             self.dragged = false;
         }
-        if let Some(event) = turn {
-            emit(event);
+        if turn.is_some() {
             self.dragged |= self.wheel.down || input.wheel;
+        }
+        turn
+    }
+
+    /// Rebase after capture overflow, whose lost phases have unknown direction.
+    pub fn rebase_turn(&mut self, input: Inputs) {
+        self.encoder.last = None;
+        self.discard_partial_turn();
+        self.encoder.turn(input.a, input.b);
+    }
+
+    /// Call on each capture and timer expiry. Deliver simultaneous events in order.
+    pub fn sample(&mut self, now_us: u64, input: Inputs, mut emit: impl FnMut(Event)) {
+        if let Some(event) = self.sample_turn(input) {
+            emit(event);
         }
 
         if let Some(at) = self.wheel.edge(now_us, input.wheel) {
