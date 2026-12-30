@@ -21,7 +21,7 @@ The [installed candidate](docs/verification/v060-installed.md) reached exact 96 
 ### Next hardware checks
 
 - [x] [Verify settings on internal storage](docs/verification/v060-installed.md#internal-settings-and-restart) without SD across shutdown, battery restart and USB File. The restored 30-second timeout matched the checked record.
-- [ ] Isolate the [idle save](docs/development/0512-settings.md) from shutdown flushes on backed-up hardware. Exercise interrupted writes in the simulator.
+- [ ] Isolate the [idle save](docs/development/0512-settings.md) from shutdown flushes on backed-up hardware. The [linked simulator](docs/development/060-idle.md) passed interrupted creation, update and retry checks.
 - [ ] Check catalog RAM ownership under load, playback continuity and remount behavior on HW 1.0.0.
 - [x] Compare [BAT1 readings while browsing and playing](docs/verification/v060-installed.md#digital-power-observations) on HW 1.0.0. Both USB transitions matched the operator’s observation of the Home power icon.
 - [ ] Repeat USB attach and detach during active playback and browsing, checking OLED transitions and continuity.
@@ -31,28 +31,29 @@ The [installed candidate](docs/verification/v060-installed.md) reached exact 96 
 ### Player qualification
 
 - [x] [Reach exact 96 kHz FLAC EOF](docs/verification/v060-installed.md#exact-96-khz-end-count) and observe automatic advance in a separate run on one Nano.
-- [ ] Record USB Stop response, stack watermarks and [decoder, SD and reserve counters](docs/development/0515-metrics.md) under load across codecs on the current card. [Earlier USB observations](docs/verification/v060-nano.md#usb-stop-and-repeated-starts) include host overhead.
-- [ ] Verify Core B retirement, shared memory ownership, clock changes and fault recovery under load. [Memory budget](docs/history/player-budget.md)
+- [x] [Measure Stop, stacks and timing counters](docs/verification/v060-matrix.md#sd-playback) on MP3, WAV and FLAC. Back to observed phase 4 took 519–668 ms including host overhead.
+- [x] [Verify Core B retirement, shared memory, clock changes and fault recovery under load](docs/development/060-core.md) in linked Virtual Nano. Physical timing remains a v0.9.0 gate.
 - [ ] Extend the [standard headphone route](docs/firmware/hardware-player-build.md#playback-and-qualification-modes) tests to USB reset, cold starts, full albums and repeated restarts. Repeat mixed-rate transitions under load.
-- [ ] Verify sustained MP3, WAV and FLAC through exact EOF under SD, browsing and USB load. Include corrupt files on the current card.
-- [ ] Verify lower-rate [MP3 conversion](docs/firmware/hardware-player-build.md#playback-and-qualification-modes) across the supported rates and channels.
-- [ ] Test DMA visibility, publication deadlines, exact retirement and safe halt under simulated delays and faults. Keep continuous append disabled pending hardware qualification.
+- [x] [Reach exact EOF under USB and library load](docs/verification/v060-matrix.md#sd-playback) on 45-second MP3, WAV and FLAC tracks. Reject three malformed headers and recover.
+- [x] [Verify all seven lower MP3 rates](docs/verification/v060-matrix.md#sd-playback) in mono and stereo. All 14 tracks reached 288,000 output frames at 48 kHz.
+- [x] [Verify DMA visibility, deadlines, retirement and safe halt](docs/development/060-dma.md) under simulated delays and faults. Continuous append stays disabled.
 - [x] [Verify linked memory, Loader and both slot identities](docs/verification/v060-installed.md#build-and-install) on integrated build `da80e99`. Repeat after firmware changes.
 
 ### Signal tools
 
+- [ ] Resolve visible sine-frequency tearing and intermittent two-detent steps reported on battery. Compare the [menu refresh path](docs/panel-bus.md) and retest on the physical panel.
 - [x] [Run the 48 kHz sine tool twice](docs/verification/v060-installed.md#two-live-signal-tools-runs) with USB tuning edits, pause, resume and Stop.
 - [ ] Qualify [Live Signal Tools](docs/firmware/live-tools.md) on HW 1.0.0. Verify sustained battery playback, physical input, remote edits, fades, pause and Stop under load.
-- [ ] Check reported mute state and restart across consecutive runs. [Earlier streaming tests](docs/firmware/stream.md)
-- [ ] Run tones, noise, sweeps and the full [Bench Test](docs/development/bench.md). Check early Stop, digital status, timing counters and memory use.
+- [x] [Check the timed shutdown flag and successful restart](docs/verification/v060-matrix.md#signal-tools) across consecutive runs. The codec sequence checks mute by register readback.
+- [x] [Run sine](docs/verification/v060-installed.md#two-live-signal-tools-runs), [noise, sweep and Bench Test](docs/verification/v060-matrix.md#signal-tools) through early Stop and full restart. Capture status, timing and stacks.
 
 ### USB File and playback follow-up
 
 - [x] [Restart with a three-second wheel hold](docs/verification/v060-installed.md#internal-settings-and-restart) after USB shutdown on HW 1.0.0. macOS observed re-enumeration and fresh uptime.
 - [ ] Investigate the [dual-volume stall on aeb4e4a](docs/firmware/usb-modes.md#interrupted-file-session-on-aeb4e4a). Restoring 2976d76 allowed both FAT volumes to pass verification. Keep internal write batching disabled. [Cross-volume fault tests](docs/development/060-file.md) cover bounded errors. Check bounded error recovery on each volume and record available diagnostics before reset.
-- [ ] Measure sustained reads and writes on the current card at the negotiated speed. Compare with the [single-card results](docs/development/usb-width.md).
+- [x] [Measure sustained transfers](docs/verification/v060-matrix.md#usb-file) at 480 Mb/s on the current card. Median file read 4.347 MB/s, write 1.854 MB/s including fsync, below the write target.
 - [ ] Check CMD18/CMD25 completion, fault recovery, card removal and USB reset on hardware.
-- [ ] Compare four-bit and one-bit SD read throughput on the current card.
+- [x] [Compare four-bit reads](docs/verification/v060-matrix.md#usb-file) with the prior one-bit baseline on this card. Median throughput rose from 2.190 to 4.347 MB/s across builds.
 
 Provisional sustained SD transfer targets are 0.7–1.0 MB/s at Full-Speed, 1.5–2.5 MB/s at High-Speed with one-bit SD and 4–8 MB/s with four-bit SD. Report measured reads and writes separately.
 
