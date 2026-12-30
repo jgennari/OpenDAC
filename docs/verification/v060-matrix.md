@@ -45,3 +45,13 @@ With Auto Advance restored, the four-file album played three times with status p
 ## Catalog navigation
 
 With 44.1 kHz MP3 playing, USB Select switched to browsing. The host navigated from Files to Artists, turned ten steps forward and back, then repeated the exercise in Albums. The host sampled NTV1 before each action and after reading the OLED. All eleven paired observations advanced, from 344,640 frames before the first action to 808,320 after returning to Now Playing. Back stopped at 811,200 frames with no reported fault, underflow or cleanup error. The card had been remounted after both File sessions. Direct catalog RAM contents and clock routing are checked in the [linked simulator](../development/060-core.md). The physical USB observations cannot detect all possible writes to shared RAM.
+
+## USB power transitions during playback
+
+The operator unplugged USB while browsing during playback, moved the list with the wheel and saw the USB icon return on reconnect. The host saw the device disappear for about 13 seconds. BAT1 counted two edges and retained a detached ADC sample of 876, then reported 886 connected. The earlier browsing and playing samples were 1,003 and 965. The last pre-disconnect sample was a running 44.1 kHz MP3. On return the 48 kHz WAV had stopped at 99,840 frames with no fault. Auto Advance was enabled. These snapshots cannot locate the track change relative to unplug. The [Control handler](../../board/src/bin/player/device/usb_control.rs) requests Stop on session loss or bus reset. Playback did not continue across the test.
+
+In a second run the operator started Sine Tone on battery, changed frequency, paused and resumed. USB was absent for about 63 seconds. On return BAT1 counted four cumulative edges, the last detached reading was 882 and the connected reading was 886. The stopped 48 kHz session had credited 1,529,280 frames (31.86 seconds), with no fault. The operator saw tearing during frequency changes and intermittent two-click steps. Repeat on updated firmware for sustained playback and physical controls.
+
+## Card removal during FLAC
+
+USB Control showed 44.1 kHz FLAC progressing to 3,486,240 of 8,572,005 frames. On removal the operator and the OLED mirror both showed Card Removed. Phase 5 retained 3,710,400 frames and first fault 20 (16 plus the [worker SourceFault code](../../board/src/decode_core.rs)). The [status report](../../board/src/bin/player/media/playback.rs) preserves a native error before falling back to the card-removal code 0xf1 recorded in the earlier trial. Underflows, cleanup errors, renderer detail and deadline misses were zero. Decoder and SD peaks were 346 and 8,979 µs, minimum reserve 100,136 µs. The terminal count stayed unchanged across subsequent idle queries.

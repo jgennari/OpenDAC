@@ -24,7 +24,7 @@ The [installed candidate](docs/verification/v060-installed.md) reached exact 96 
 - [ ] Isolate the [idle save](docs/development/0512-settings.md) from shutdown flushes on backed-up hardware. The [linked simulator](docs/development/060-idle.md) passed interrupted creation, update and retry checks.
 - [ ] Check catalog RAM ownership under load, playback continuity and remount behavior on HW 1.0.0.
 - [x] Compare [BAT1 readings while browsing and playing](docs/verification/v060-installed.md#digital-power-observations) on HW 1.0.0. Both USB transitions matched the operator’s observation of the Home power icon.
-- [ ] Repeat USB attach and detach during active playback and browsing, checking OLED transitions and continuity.
+- [x] [Check USB detach and reconnect](docs/verification/v060-matrix.md#usb-power-transitions-during-playback) during playback and browsing. The list moved and the USB icon returned. The player stopped cleanly as designed on USB loss or reset.
 - [x] [Remove and reinsert the SD card during playback](docs/verification/v060-nano.md#physical-sd-removal-and-same-boot-recovery) on one Nano. USB showed a stopped 96 kHz session and an explicit 44.1 kHz restart without rebooting. [Virtual Nano](docs/development/060-storage.md) also verified silent retirement and replacement-card playback.
 - [ ] Verify queue retirement and explicit restart without rebooting after removal on the integrated candidate using USB status and the OLED.
 
