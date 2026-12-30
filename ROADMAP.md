@@ -21,7 +21,7 @@ The [installed candidate](docs/verification/v060-installed.md) reached exact 96 
 ### Next hardware checks
 
 - [x] [Verify settings on internal storage](docs/verification/v060-installed.md#internal-settings-and-restart) without SD across shutdown, battery restart and USB File. The restored 30-second timeout matched the checked record.
-- [ ] Isolate the [idle save](docs/development/0512-settings.md) from shutdown flushes on backed-up hardware. The [linked simulator](docs/development/060-idle.md) passed interrupted creation, update and retry checks.
+- [x] [Isolate two idle settings saves](docs/verification/v060-controls.md#idle-settings) on hardware. The forced count stayed zero. [Linked replay](docs/development/060-idle.md) covered interrupted creation, update and retry.
 - [ ] Check catalog RAM ownership under load, playback continuity and remount behavior on HW 1.0.0.
 - [x] Compare [BAT1 readings while browsing and playing](docs/verification/v060-installed.md#digital-power-observations) on HW 1.0.0. Both USB transitions matched the operator’s observation of the Home power icon.
 - [x] [Check USB detach and reconnect](docs/verification/v060-matrix.md#usb-power-transitions-during-playback) during playback and browsing. The list moved and the USB icon returned. The player stopped cleanly as designed on USB loss or reset.
@@ -37,11 +37,11 @@ The [installed candidate](docs/verification/v060-installed.md) reached exact 96 
 - [x] [Reach exact EOF under USB and library load](docs/verification/v060-matrix.md#sd-playback) on 45-second MP3, WAV and FLAC tracks. Reject three malformed headers and recover.
 - [x] [Verify all seven lower MP3 rates](docs/verification/v060-matrix.md#sd-playback) in mono and stereo. All 14 tracks reached 288,000 output frames at 48 kHz.
 - [x] [Verify DMA visibility, deadlines, retirement and safe halt](docs/development/060-dma.md) under simulated delays and faults. Continuous append stays disabled.
-- [x] [Verify linked memory, Loader and both slot identities](docs/verification/v060-installed.md#build-and-install) on integrated build `da80e99`. Repeat after firmware changes.
+- [x] [Verify linked memory, Loader and both full slot images](docs/verification/v060-controls.md#candidate-and-installation) on integrated build `6ab93a0`. Repeat after firmware changes.
 
 ### Signal tools
 
-- [ ] Resolve visible sine-frequency tearing and intermittent two-detent steps reported on battery. Compare the [menu refresh path](docs/panel-bus.md) and retest on the physical panel.
+- [x] [Retest sine tuning on battery](docs/verification/v060-controls.md#sine-tone). The operator saw complete digits and one step per click after [buffered refresh](docs/development/060-tearing.md) and [wheel sampling during audio generation](docs/development/060-capture.md).
 - [x] [Run the 48 kHz sine tool twice](docs/verification/v060-installed.md#two-live-signal-tools-runs) with USB tuning edits, pause, resume and Stop.
 - [ ] Qualify [Live Signal Tools](docs/firmware/live-tools.md) on HW 1.0.0. Verify sustained battery playback, physical input, remote edits, fades, pause and Stop under load.
 - [x] [Check the timed shutdown flag and successful restart](docs/verification/v060-matrix.md#signal-tools) across consecutive runs. The codec sequence checks mute by register readback.
