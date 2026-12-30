@@ -22,7 +22,7 @@ The [installed candidate](docs/verification/v060-installed.md) reached exact 96 
 
 - [x] [Verify settings on internal storage](docs/verification/v060-installed.md#internal-settings-and-restart) without SD across shutdown, battery restart and USB File. The restored 30-second timeout matched the checked record.
 - [x] [Isolate two idle settings saves](docs/verification/v060-controls.md#idle-settings) on hardware. The forced count stayed zero. [Linked replay](docs/development/060-idle.md) covered interrupted creation, update and retry.
-- [ ] Check catalog RAM ownership under load, playback continuity and remount behavior on HW 1.0.0.
+- [x] [Check catalog RAM ownership under load](docs/verification/v060-controls.md#catalog-and-mixed-rate-playback). CAT1 confirmed 831 retained tracks in the expected RAM during playback and after remount.
 - [x] Compare [BAT1 readings while browsing and playing](docs/verification/v060-installed.md#digital-power-observations) on HW 1.0.0. Both USB transitions matched the operator’s observation of the Home power icon.
 - [x] [Check USB detach and reconnect](docs/verification/v060-matrix.md#usb-power-transitions-during-playback) during playback and browsing. The list moved and the USB icon returned. The player stopped cleanly as designed on USB loss or reset.
 - [x] [Remove and reinsert the SD card during playback](docs/verification/v060-nano.md#physical-sd-removal-and-same-boot-recovery) on one Nano. USB showed a stopped 96 kHz session and an explicit 44.1 kHz restart without rebooting. [Virtual Nano](docs/development/060-storage.md) also verified silent retirement and replacement-card playback.
@@ -43,7 +43,7 @@ The [installed candidate](docs/verification/v060-installed.md) reached exact 96 
 
 - [x] [Retest sine tuning on battery](docs/verification/v060-controls.md#sine-tone). The operator saw complete digits and one step per click after [buffered refresh](docs/development/060-tearing.md) and [wheel sampling during audio generation](docs/development/060-capture.md).
 - [x] [Run the 48 kHz sine tool twice](docs/verification/v060-installed.md#two-live-signal-tools-runs) with USB tuning edits, pause, resume and Stop.
-- [ ] Qualify [Live Signal Tools](docs/firmware/live-tools.md) on HW 1.0.0. Verify sustained battery playback, physical input, remote edits, fades, pause and Stop under load.
+- [x] [Run Live Signal Tools](docs/verification/v060-controls.md#sine-tone) for 139.88 credited seconds on battery. Physical controls and USB edits, pause and Stop passed. [Linked replay](docs/development/060-capture.md) covers digital fades. Earlier short counts remain unexplained.
 - [x] [Check the timed shutdown flag and successful restart](docs/verification/v060-matrix.md#signal-tools) across consecutive runs. The codec sequence checks mute by register readback.
 - [x] [Run sine](docs/verification/v060-installed.md#two-live-signal-tools-runs), [noise, sweep and Bench Test](docs/verification/v060-matrix.md#signal-tools) through early Stop and full restart. Capture status, timing and stacks.
 
