@@ -428,6 +428,12 @@ impl Board {
         budget.min(self.audio.until_slot())
     }
 
+    pub(super) fn catalog_ram(&self) -> &[u8] {
+        use opendac::nano_layout::{CATALOG_BASE, CATALOG_BYTES};
+        let start = (CATALOG_BASE - RAM_BASE) as usize;
+        &self.ram[start..start + CATALOG_BYTES as usize]
+    }
+
     pub(super) fn playback_probe(&mut self, cpu: &opendac_thumb::Cpu) -> super::PlaybackProbe {
         self.flush_cycles();
         let nvic_closed = [0xe000_e100, 0xe000_e200, 0xe000_e300]

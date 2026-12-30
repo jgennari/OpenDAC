@@ -523,6 +523,11 @@ impl Nano {
         self.board.playback_probe(&self.cpu)
     }
 
+    /// Inspect the modeled SYSRAM0 catalog reservation without advancing the guest.
+    pub fn catalog_ram(&self) -> &[u8] {
+        self.board.catalog_ram()
+    }
+
     pub fn cycles(&self) -> u64 {
         self.board.cycles()
     }
