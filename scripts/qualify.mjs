@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, open, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +8,11 @@ const usage = `Usage:
   scripts/qualify.sh --device nano --suite player [--seconds 30] [--out DIR] [--label LABEL]
   scripts/qualify.sh --replay FILE --suite player [--out DIR] [--label LABEL]
 
-Capture duration is 1–3600 seconds. --out specifies a new directory.
+  scripts/qualify.sh --device nano --suite usb-dac [options]
+  scripts/qualify.sh --device nano --suite usb-file [options]
+  scripts/qualify.sh --device desktop --suite playback [options]
+
+Player capture duration is 1–3600 seconds. --out specifies a new directory.
 By default a fresh private run directory is created under target/qualification.
 The label is an operator note. Verify the installed firmware and unit separately.`;
 
@@ -148,6 +152,17 @@ async function main(args) {
   if (args.length === 1 && ['--help', '-h'].includes(args[0])) {
     console.log(usage);
     return 0;
+  }
+
+  // Each additional suite validates its complete argument list, including
+  // device, duplicated flags and replay support, before accessing hardware.
+  const index = args.indexOf('--suite');
+  const suite = index < 0 ? undefined : args[index + 1];
+  if (['usb-dac', 'usb-file', 'playback'].includes(suite)) {
+    const script = join(root, 'scripts', 'qualify-' + suite + '.mjs');
+    const child = spawnSync(process.execPath, [script, ...args], { stdio: 'inherit' });
+    if (child.error) console.error('qualify:', child.error.message);
+    return child.status ?? 1;
   }
 
   let options;

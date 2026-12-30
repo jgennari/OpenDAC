@@ -168,3 +168,19 @@ test('cargo spawn failure leaves an empty trace and an incomplete report', async
   assert.equal(report.status, 'incomplete');
   assert.match(report.acquisitionError, /spawn cargo ENOENT/);
 });
+
+test('dispatch preserves suite arguments, working directory and failure status', async (t) => {
+  const { root, run } = await fixture(t);
+  for (const suite of ['usb-dac', 'usb-file', 'playback']) {
+    const dir = join(root, 'scripts');
+    await writeFile(join(dir, 'qualify-' + suite + '.mjs'), `
+      console.log(JSON.stringify([process.cwd(), ...process.argv.slice(2)]));
+      process.exitCode = 7;
+    `);
+    const args = ['--device', suite === 'playback' ? 'desktop' : 'nano',
+      '--suite', suite, '--label', 'a label', '--out', '../reports'];
+    const result = run(args);
+    assert.equal(result.status, 7, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), [dir, ...args]);
+  }
+});
