@@ -212,6 +212,82 @@ test('cleanup refuses a replacement file at the temporary pathname', async (t) =
   assert.equal(await fs.readFile(result.file, 'utf8'), 'replacement');
 });
 
+test('write trial uses the live exclusive handle across an injected FAT inode change', async (t) => {
+  for (const replacementAt of [null, 'readback', 'cleanup']) {
+    await t.test(replacementAt ? `rejects replacement before ${replacementAt}` : 'reads back and removes the original',
+      async (t) => {
+        const path = await temporary(t);
+        const mount = { path, stamp: await fs.stat(path, { bigint: true }) };
+        const result = {};
+        let originalInode;
+        let synced = false;
+        let writerClosed = false;
+        const writerStats = [];
+        function withInjectedInode(stat) {
+          if (stat.ino === originalInode) stat.ino = synced ? 2n : 1n;
+          else stat.ino = 3n;
+          return stat;
+        }
+        const io = {
+          ...fs,
+          async open(name, flags, mode) {
+            const handle = await fs.open(name, flags, mode);
+            if (flags === 'wx') originalInode = (await handle.stat({ bigint: true })).ino;
+            return {
+              async stat(options) {
+                const stat = withInjectedInode(await handle.stat(options));
+                if (flags === 'wx') writerStats.push([stat.ino, stat.size]);
+                return stat;
+              },
+              async sync() {
+                await handle.sync();
+                synced = true;
+              },
+              write: handle.write.bind(handle),
+              read: handle.read.bind(handle),
+              async close() {
+                await handle.close();
+                if (flags === 'wx') writerClosed = true;
+              },
+            };
+          },
+          async lstat(name, options) {
+            return withInjectedInode(await fs.lstat(name, options));
+          },
+          async unlink(name) {
+            assert.equal(writerClosed, false);
+            await fs.unlink(name);
+          },
+        };
+        let rechecks = 0;
+        const moved = join(path, 'original.bin');
+        const bytes = 1024;
+        const trial = writeTrial(mount, bytes, result, async () => {
+          const phase = [null, 'readback', 'cleanup'][rechecks++];
+          if (replacementAt && phase === replacementAt) {
+            await fs.rename(result.file, moved);
+            await fs.copyFile(moved, result.file);
+          }
+        }, undefined, io);
+        if (replacementAt) {
+          await assert.rejects(trial, replacementAt === 'readback'
+            ? /pathname no longer identifies/ : /could not safely verify removal/);
+          assert.equal(result.cleanup, 'unverified');
+          assert.match(result.cleanupError, /pathname no longer identifies/);
+          assert.deepEqual(await fs.readFile(result.file), await fs.readFile(moved));
+          assert.equal(result.integrity, replacementAt === 'cleanup' ? 'matched' : undefined);
+        } else {
+          await trial;
+          assert.equal(result.integrity, 'matched');
+          assert.equal(result.cleanup, 'removed');
+          assert.deepEqual(await fs.readdir(path), []);
+        }
+        assert.deepEqual(writerStats, [[1n, 0n], [2n, BigInt(bytes)], [2n, BigInt(bytes)]]);
+        assert.equal(writerClosed, true);
+      });
+  }
+});
+
 test('a timed-out run creates both private reports with the captured provenance', async (t) => {
   const out = join(await temporary(t), 'report');
   const { report } = await qualify({ ...options, out, seconds: 1 }, {

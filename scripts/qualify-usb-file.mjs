@@ -391,33 +391,37 @@ export async function measureRead(file, limit, signal) {
     evidence: offset < limit ? 'short-fixture' : 'requested-length' };
 }
 
-async function checkOwned(path, owned) {
-  const named = await fs.lstat(path, { bigint: true });
-  if (!named.isFile() || !sameFile(owned, named) || relative(path, await fs.realpath(path))) {
+async function checkOwned(file, path, mount, expectedSize, io) {
+  const owned = await file.stat({ bigint: true });
+  if (!owned.isFile() || owned.ino === 0n || owned.dev !== mount.stamp.dev ||
+      (expectedSize !== undefined && owned.size !== expectedSize)) {
+    throw problem('failed', 'temporary SD file handle has the wrong identity or length');
+  }
+  const named = await io.lstat(path, { bigint: true });
+  if (!named.isFile() || !sameFile(owned, named) || named.size !== owned.size ||
+      relative(path, await io.realpath(path))) {
     throw problem('failed', 'test file pathname no longer identifies the file created by this run');
   }
+  return owned;
 }
 
-export async function writeTrial(mount, bytes, result, revalidate, signal) {
-  const space = await fs.statfs(mount.path, { bigint: true });
+export async function writeTrial(mount, bytes, result, revalidate, signal, io = fs) {
+  const space = await io.statfs(mount.path, { bigint: true });
   if (space.bavail * space.bsize < BigInt(bytes + 16 * MiB)) {
     throw problem('blocked', 'SD has insufficient space for the requested trial and 16 MiB reserve');
   }
   await revalidate();
   checkSignal(signal);
   const path = join(mount.path, `opendac-usb-file-${randomBytes(16).toString('hex')}.tmp`);
-  const file = await fs.open(path, 'wx', 0o600);
+  const file = await io.open(path, 'wx', 0o600);
   result.file = path;
   result.cleanup = 'pending';
-  let owned;
+  let expectedSize = 0n;
   let failure;
   let reader;
   try {
-    owned = await file.stat({ bigint: true });
-    if (!owned.isFile() || owned.ino === 0n || owned.dev !== mount.stamp.dev) {
-      throw problem('failed', 'cannot establish ownership of the temporary SD file');
-    }
-    await checkOwned(path, owned);
+    await checkOwned(file, path, mount, expectedSize, io);
+    expectedSize = undefined; // A failed write can leave a partial file for cleanup.
     const buffer = Buffer.allocUnsafe(Math.min(MiB, bytes));
     const hash = createHash('sha256');
     let offset = 0;
@@ -435,6 +439,7 @@ export async function writeTrial(mount, bytes, result, revalidate, signal) {
       }
       offset += length;
     }
+    expectedSize = BigInt(bytes);
     const writeMs = performance.now() - start;
     const syncStart = performance.now();
     await file.sync();
@@ -442,11 +447,12 @@ export async function writeTrial(mount, bytes, result, revalidate, signal) {
     result.write = { ...measurement(bytes, performance.now() - start), writeMs, fsyncMs };
     result.expectedSha256 = hash.digest('hex');
     await revalidate();
-    await checkOwned(path, owned);
-    reader = await fs.open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) |
+    // FAT can assign a new inode when the first clusters are allocated.
+    const owned = await checkOwned(file, path, mount, expectedSize, io);
+    reader = await io.open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) |
       (constants.O_NONBLOCK ?? 0));
     const opened = await reader.stat({ bigint: true });
-    if (!opened.isFile() || !sameFile(owned, opened) || opened.size !== BigInt(bytes)) {
+    if (!opened.isFile() || !sameFile(owned, opened) || opened.size !== expectedSize) {
       throw problem('failed', 'SD readback file has the wrong identity or length');
     }
     result.readback = await measureRead(reader, bytes, signal);
@@ -456,20 +462,21 @@ export async function writeTrial(mount, bytes, result, revalidate, signal) {
     failure = error;
   } finally {
     try {
-      try {
-        await reader?.close();
-      } finally {
-        await file.close();
-      }
+      await reader?.close();
       await revalidate();
-      if (!owned?.ino || owned.dev !== mount.stamp.dev) throw new Error('file identity unavailable');
-      await checkOwned(path, owned);
-      await fs.unlink(path);
+      await checkOwned(file, path, mount, expectedSize, io);
+      await io.unlink(path);
       result.cleanup = 'removed';
     } catch (error) {
       result.cleanup = 'unverified';
       result.cleanupError = error.message;
       failure ??= problem('failed', 'could not safely verify removal of the temporary SD file');
+    } finally {
+      try {
+        await file.close();
+      } catch (error) {
+        failure ??= error;
+      }
     }
   }
   if (failure) throw failure;
