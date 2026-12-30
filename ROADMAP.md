@@ -12,7 +12,7 @@
 
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
 
-The [v0.5.15 bench run](docs/verification/v0515-nano.md) reached exact 96 kHz EOF on one Nano. The next step is to verify timing independently, then test storage recovery and sustained playback under load. See [completed checks](docs/history/roadmap.md#completed-checks-across-milestones).
+The [installed candidate](docs/verification/v060-installed.md) reached exact 96 kHz EOF on one Nano. Independent timing, additional media and sustained playback under load remain open. See [completed checks](docs/history/roadmap.md#completed-checks-across-milestones).
 
 ### Timing validation
 
@@ -31,6 +31,7 @@ The [v0.5.15 bench run](docs/verification/v0515-nano.md) reached exact 96 kHz EO
 
 ### Player qualification
 
+- [x] [Reach exact 96 kHz FLAC EOF](docs/verification/v060-installed.md#exact-96-khz-end-count) and observe automatic advance in a separate run on one Nano.
 - [ ] Verify gapless transitions on HW 1.0.0 with a digital capture across track boundaries.
 - [ ] Measure physical Stop latency and peak stack usage under load. [USB Back to observed stop](docs/verification/v060-nano.md#usb-stop-and-repeated-starts) took 486–592 ms including host overhead. Repeat [decoder, SD and reserve measurements](docs/development/0515-metrics.md) across additional cards and codecs.
 - [ ] Verify Core B retirement, shared memory ownership, clock changes and fault recovery under load. [Memory budget](docs/history/player-budget.md)
@@ -44,6 +45,7 @@ The [v0.5.15 bench run](docs/verification/v0515-nano.md) reached exact 96 kHz EO
 
 ### Signal tools
 
+- [x] [Run the 48 kHz sine tool twice](docs/verification/v060-installed.md#two-live-signal-tools-runs) with USB tuning edits, pause, resume and Stop.
 - [ ] Qualify [Live Signal Tools](docs/firmware/live-tools.md) on HW 1.0.0. Verify sustained battery playback, physical input, remote edits, fades, pause and Stop under load.
 - [ ] Check silence, automatic remute and restart across consecutive runs. [Earlier streaming tests](docs/firmware/stream.md)
 - [ ] Compare both channels against the simulator for tones, noise, sweeps and the full [Bench Test](docs/development/bench.md). Verify early Stop and record timing, memory and power limits.
