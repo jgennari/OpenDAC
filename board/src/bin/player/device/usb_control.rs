@@ -28,6 +28,13 @@ fn write_words(bytes: &mut [u8], words: &[u32]) {
     }
 }
 
+#[inline(never)]
+fn word_reply(request: &Report, tag: &[u8; 4], words: &[u32]) -> Report {
+    let mut reply = tagged_reply(request, tag);
+    write_words(&mut reply[8..], words);
+    reply
+}
+
 impl DeviceMenu {
     fn check_usb_stop(&mut self) {
         const GOTGCTL: *const u32 = USB_BASE as usize as *const u32;
@@ -70,22 +77,17 @@ impl DeviceMenu {
                 }
                 return reply;
             }
-            if empty_request(request, 0x21) {
-                let mut reply = tagged_reply(request, b"PRF1");
-                write_words(&mut reply[8..], &self.menu.tools.slot.native_profile());
-                return reply;
-            }
-
-            if empty_request(request, 0x22) {
-                let mut reply = tagged_reply(request, b"CFG1");
-                write_words(&mut reply[8..16], &self.preferences.save_counts);
-                return reply;
-            }
-
-            if empty_request(request, 0x23) {
-                let mut reply = tagged_reply(request, b"CAT1");
-                reply[8..12].copy_from_slice(&self.menu.tools.slot.catalog_qualification());
-                return reply;
+            if request[0] == 1 && (0x21..=0x24).contains(&request[1]) && zero_tail(&request[4..]) {
+                return match request[1] {
+                    0x21 => word_reply(request, b"PRF1", &self.menu.tools.slot.native_profile()),
+                    0x22 => word_reply(request, b"CFG1", &self.preferences.save_counts),
+                    0x23 => {
+                        let mut reply = tagged_reply(request, b"CAT1");
+                        reply[8..12].copy_from_slice(&self.menu.tools.slot.catalog_qualification());
+                        reply
+                    }
+                    _ => word_reply(request, b"DAC1", &self.dac_profile),
+                };
             }
 
             if self.shutdown.requested() {
@@ -158,9 +160,7 @@ impl DeviceMenu {
             }
 
             if empty_request(request, 0x14) {
-                let mut reply = tagged_reply(request, b"NTV1");
-                write_words(&mut reply[8..], &self.menu.tools.slot.native_status());
-                return reply;
+                return word_reply(request, b"NTV1", &self.menu.tools.slot.native_status());
             }
 
             if request[..2] == [1, 0x15]
@@ -187,9 +187,7 @@ impl DeviceMenu {
             }
 
             if empty_request(request, 19) {
-                let mut reply = tagged_reply(request, b"IDX1");
-                write_words(&mut reply[8..], &self.menu.tools.slot.index_progress());
-                return reply;
+                return word_reply(request, b"IDX1", &self.menu.tools.slot.index_progress());
             }
 
             if empty_request(request, 18) {

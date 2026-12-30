@@ -4,7 +4,7 @@ mod audio;
 mod file;
 #[path = "storage.rs"]
 mod storage;
-pub use audio::Audio;
+pub use audio::{Audio, ERROR, Profile as DacProfile, STARTS, STOP};
 pub use file::File;
 
 use super::*;

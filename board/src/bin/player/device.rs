@@ -463,6 +463,7 @@ struct DeviceMenu {
     file_internal_mhz: u8,
     file_sd_width: u8,
     file_profile: [[[u32; 3]; 4]; 3],
+    dac_profile: usb::DacProfile,
     frame: Framebuffer,
     revision: u32,
     oled_healthy: bool,
@@ -541,6 +542,7 @@ fn initialize() -> DeviceMenu {
         file_internal_mhz: 0,
         file_sd_width: 0,
         file_profile: [[[0; 3]; 4]; 3],
+        dac_profile: Default::default(),
 
         frame: Framebuffer::default(),
         revision: 1,
