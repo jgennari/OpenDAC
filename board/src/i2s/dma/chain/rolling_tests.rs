@@ -317,3 +317,121 @@ fn low_reserve_publishes_complete_blocks_before_the_next_irq() {
         f.halt_clocked_tail();
     }
 }
+
+#[test]
+fn staged_successor_cannot_be_reached_before_publication() {
+    for publish in [false, true] {
+        let mut f = Fixture::start();
+        f.bank();
+        f.bank();
+        f.producer.permit_silence(false);
+        assert!(f.complete(16, 0));
+        assert!(f.complete(16, 0));
+        assert_eq!(f.producer.snapshot().retired, 1440);
+
+        // Bank 0 is private again. Its old three-block list must not
+        // become reachable while the replacement is only partly built.
+        let first = [[0x1357_0000, 0x2468_0000]; BLOCK_FRAMES];
+        let last = [[0xaaaa_0000, 0x5555_0000]; BLOCK_FRAMES];
+        assert_eq!(f.producer.refill(&first, false), BLOCK_FRAMES);
+        let arms = f.producer.snapshot().arms;
+        assert_eq!(f.io.read(LLP), descriptor_address::<Mmio>(BASE, 1, 0));
+        assert_eq!(f.producer.shared().ready[0].load(Acquire), FREE);
+        if publish {
+            assert_eq!(
+                f.producer.refill_with_reserve(&last, false, 0),
+                BLOCK_FRAMES
+            );
+            assert_eq!(
+                f.producer.shared().ready[0].load(Acquire),
+                READY | (2 * BLOCK_FRAMES) as u32
+            );
+            let bank = f.producer.shared().banks[0].get();
+            unsafe {
+                let bank = &*bank;
+                assert_eq!(bank.pcm[..2], [first, last]);
+                assert_eq!(
+                    bank.descriptors[0].next,
+                    descriptor_address::<Mmio>(BASE, 0, 1)
+                );
+                assert_eq!(bank.descriptors[1].next, 0);
+                assert_eq!(bank.descriptors[1].count, (2 * BLOCK_FRAMES) as u32);
+            }
+        }
+
+        assert_eq!(f.complete(16, 0), publish);
+        let snapshot = f.producer.snapshot();
+        if publish {
+            assert_eq!(f.io.read(LLP), descriptor_address::<Mmio>(BASE, 0, 0));
+            assert_eq!(snapshot.arms, arms + 1);
+            assert_eq!(snapshot.retired, 2880);
+            assert_eq!(snapshot.fault, 0);
+            assert_eq!(f.producer.refill(&PCM, true), BLOCK_FRAMES);
+            assert!(f.complete(16, 0));
+            assert_eq!(f.producer.snapshot().retired, 3840);
+        } else {
+            assert_eq!(f.io.read(LLP), 0);
+            assert_eq!(f.io.read(CH_EN), 0);
+            assert_eq!(snapshot.arms, arms);
+            assert_eq!(snapshot.retired, 1440);
+            assert_eq!(snapshot.fault, Fault::Starved as u32);
+            assert_eq!(f.producer.refill_with_reserve(&last, false, 0), 0);
+        }
+        assert!(unsafe { f.producer.halt(false) });
+        assert!(f.producer.guards_ok());
+    }
+}
+
+#[test]
+fn rearm_deadline_overrun_withholds_credit_and_requires_safe_halt() {
+    for elapsed in [REARM_TICKS, REARM_TICKS + 1] {
+        let mut f = Fixture::start();
+        f.bank();
+        f.bank();
+        f.producer.permit_silence(false);
+        assert!(f.complete(16, 0));
+        let arms = f.producer.snapshot().arms;
+        f.complete_without_irq(16, 0);
+
+        // The 24-bit downcounter wraps during this IRQ. Both schedules
+        // reach channel enable, but only the one in budget returns credit.
+        let ticks = Cell::new(1u32);
+        let in_budget = elapsed == REARM_TICKS;
+        assert_eq!(
+            unsafe {
+                Storage::interrupt_at(f.producer.storage, BASE, || {
+                    ticks.replace(1u32.wrapping_sub(elapsed) & TICK_MASK)
+                })
+            },
+            in_budget
+        );
+        assert_eq!(f.io.read(CH_EN), BIT);
+        assert_eq!(f.io.read(LLP), descriptor_address::<Mmio>(BASE, 1, 0));
+        let snapshot = f.producer.snapshot();
+        if in_budget {
+            assert_eq!(snapshot.arms, arms + 1);
+            assert_eq!(snapshot.retired, 1440);
+            assert_eq!(snapshot.peak_ticks, REARM_TICKS);
+            assert!(f.producer.available());
+        } else {
+            assert_eq!(snapshot.arms, arms);
+            assert_eq!(snapshot.retired, 0);
+            assert_eq!(snapshot.fault, Error::Deadline as u32 + 1);
+            assert!(!f.producer.available());
+            f.io.stall_on_suspend.set(true);
+            assert!(!unsafe { f.producer.halt(false) });
+            assert_eq!(f.io.read(CH_EN), BIT);
+            assert_eq!(f.io.read(DMACR) & REQUEST, REQUEST);
+            assert_eq!(f.io.read(XFER), 1);
+            f.io.stall_on_suspend.set(false);
+        }
+        assert!(unsafe { f.producer.halt(false) });
+        assert_eq!(
+            f.io.read(CH_EN) | (f.io.read(DMACR) & REQUEST) | f.io.read(XFER),
+            0
+        );
+        assert_eq!(f.producer.snapshot().retired, snapshot.retired);
+        assert_eq!(f.producer.snapshot().fault, snapshot.fault);
+        assert!(f.producer.guards_ok());
+    }
+}
