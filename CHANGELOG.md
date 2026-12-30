@@ -13,7 +13,7 @@
 - USB Control now reports catalog RAM ownership and separate counts for idle and forced settings saves.
 - Generate quiet test tracks with the [SD fixture generator](https://github.com/jgennari/OpenDAC/blob/v0.6.0/docs/development/060-fixtures.md) using Node.js and FFmpeg. Virtual Nano tests cover delayed card detection, interrupted settings writes, DMA faults, missed audio deadlines and recovery.
 
-See the [hardware results and limits](https://github.com/jgennari/OpenDAC/blob/v0.6.0/docs/verification/v060-controls.md). No migration is needed. The public player download remains for emulator use only. Electrical and multi-card qualification are still pending.
+The [Nano results](https://github.com/jgennari/OpenDAC/blob/v0.6.0/docs/verification/v060-controls.md) cover private bench builds. The final [USB code size reduction](https://github.com/jgennari/OpenDAC/blob/v0.6.0/docs/development/060-sizecode.md) was checked in Virtual Nano. No migration is needed. The public player download remains for emulator use only. Electrical and multi-card qualification are still pending.
 
 ## v0.5.15
 
