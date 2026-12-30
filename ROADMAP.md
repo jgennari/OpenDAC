@@ -21,9 +21,11 @@ The [v0.5.15 bench run](docs/verification/v0515-nano.md) reached exact 96 kHz EO
 
 ### Next hardware checks
 
-- [ ] Verify [eMMC settings](docs/development/0512-settings.md) on backed-up HW 1.0.0 across idle saves, shutdown, USB File and cold boots with no SD card. Check interrupted writes separately.
+- [x] [Verify settings on internal storage](docs/verification/v060-installed.md#internal-settings-and-restart) without SD across shutdown, battery restart and USB File. The restored 30-second timeout matched the checked record.
+- [ ] Isolate the [idle save](docs/development/0512-settings.md) from shutdown flushes and check interrupted writes separately on backed-up hardware.
 - [ ] Check catalog RAM ownership under load, playback continuity and remount behavior on HW 1.0.0.
-- [ ] On HW 1.0.0, compare [digital readings and OLED transitions](docs/development/059-power.md#hardware-baseline) during browsing, playback and USB attach/detach.
+- [x] Compare [BAT1 readings while browsing and playing](docs/verification/v060-installed.md#digital-power-observations) on HW 1.0.0. Both USB transitions matched the operator’s observation of the Home power icon.
+- [ ] Repeat USB attach and detach during active playback and browsing, checking OLED transitions and continuity.
 - [x] [Remove and reinsert the SD card during playback](docs/verification/v060-nano.md#physical-sd-removal-and-same-boot-recovery) on one Nano. USB showed a stopped 96 kHz session and an explicit 44.1 kHz restart without rebooting. [Virtual Nano](docs/development/060-storage.md) also verified silent retirement and replacement-card playback.
 - [ ] Independently verify hardware mute and queue retirement during removal on the integrated candidate. Keep headphones and speakers disconnected pending [electrical qualification](docs/verification/analog-evidence.md).
 
@@ -38,7 +40,7 @@ The [v0.5.15 bench run](docs/verification/v0515-nano.md) reached exact 96 kHz EO
 - [ ] Verify lower-rate [MP3 conversion](docs/firmware/hardware-player-build.md#playback-and-qualification-modes) across the supported rates and channels.
 - [ ] Prove the SoC and DAC clocks before extending native output.
 - [ ] Qualify autonomous DMA before enabling continuous append. Prove visibility, publication deadlines, exact retirement and safe halt under delays and faults.
-- [ ] Repeat linked memory, Loader and candidate identity checks after integration. [Finite chains and IRQ handoff](docs/firmware/audio-engine.md#remaining-qualification)
+- [x] [Verify linked memory, Loader and both slot identities](docs/verification/v060-installed.md#build-and-install) on integrated build `da80e99`. Repeat after firmware changes.
 
 ### Signal tools
 
@@ -48,7 +50,7 @@ The [v0.5.15 bench run](docs/verification/v0515-nano.md) reached exact 96 kHz EO
 
 ### USB File and playback follow-up
 
-- [ ] Verify the [three-second USB restart](docs/firmware/power.md) on HW 1.0.0 after shutdown. Confirm re-enumeration.
+- [x] [Restart with a three-second wheel hold](docs/verification/v060-installed.md#internal-settings-and-restart) after USB shutdown on HW 1.0.0. macOS observed re-enumeration and fresh uptime.
 - [ ] Characterize pulls, repeatable reset and error recovery across additional cards under four-bit write load.
 - [ ] Isolate the [dual-volume stall on aeb4e4a](docs/firmware/usb-modes.md#interrupted-file-session-on-aeb4e4a). Restoring 2976d76 allowed both FAT volumes to pass verification. Keep internal write batching disabled. [Cross-volume fault tests](docs/development/060-file.md) cover bounded errors. Capture command progress at the first reset.
 - [ ] Time three fresh mounts on the same candidate at 12 Mb/s and compare against the baseline.
