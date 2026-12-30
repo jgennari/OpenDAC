@@ -1,12 +1,12 @@
 # SD bench fixtures for v0.6.0
 
-Run from the repository root with Python 3.8 or later and FFmpeg with
+Run from the repository root with Node.js 22 or later and FFmpeg with
 `libmp3lame`. The verification command also needs FFprobe.
 
 ```sh
 mkdir -p target
-./scripts/bench-fixtures.py target/060-fixtures
-python3 scripts/tests/bench-fixtures.test.py target/060-fixtures
+node scripts/bench-fixtures.mjs target/060-fixtures
+node scripts/tests/bench-fixtures.test.mjs target/060-fixtures
 ```
 
 Choose a fresh destination under an existing parent. The generator refuses
@@ -70,7 +70,7 @@ the start and encoder padding minus 529 at the end. Otherwise it uses
 zero trim at both ends. Converted output counts round up after multiplying
 by the output rate and dividing by the source rate.
 
-The Python test independently probes the format and channels, decodes
+The Node.js test independently probes the format and channels, decodes
 every valid file to check exact frame counts and peak levels, checks
 rejection of the incomplete headers, and checks that a second run
 refuses the destination. The repository's [linked Virtual Nano tests](../../sim/README.md)
