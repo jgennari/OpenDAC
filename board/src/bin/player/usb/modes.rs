@@ -1,10 +1,18 @@
 use super::*;
 use opendac::nano_layout::{FileBanks, USB_BYTES};
+use usb::{ERROR, STARTS, STOP};
 
 use crate::session::SessionMode;
 use opendac::ui::{UsbDacCause, UsbDacError, UsbStatus};
 
 const PACKET_TIMEOUT: u8 = 90;
+
+// DAC1 stop reasons. Zero means that no route attempt has ended.
+const DAC_EXIT: u32 = 1;
+const DAC_STREAM_ENDED: u32 = 2;
+const DAC_TIMEOUT: u32 = 3;
+const DAC_ROUTE_FAULT: u32 = 4;
+const DAC_UNAVAILABLE: u32 = 5;
 
 #[expect(unsafe_code)]
 unsafe extern "C" {
@@ -137,6 +145,9 @@ impl DeviceMenu {
             &mut *ptr
         };
         let mut failed = !self.menu.tools.ready || !self.usb.operational();
+        if failed {
+            audio.profile[STOP] = DAC_UNAVAILABLE;
+        }
         let mut verified = true;
         let mut previous = UsbStatus::Waiting;
         let mut timed_out = false;
@@ -178,6 +189,7 @@ impl DeviceMenu {
                 update_panel(self, false);
             }
             if !failed && self.usb_selected(mode) && self.usb.streaming() && audio.prefilled() {
+                audio.profile[STARTS] = audio.profile[STARTS].wrapping_add(1);
                 // Do not send packets collected before the rail settled.
                 audio.clear();
                 audio.set_volume(self.menu.tools.ui.music_volume());
@@ -190,10 +202,11 @@ impl DeviceMenu {
                 let mut packet = audio.packets();
                 let mut packet_polls = 0;
                 let mut stalls = 0;
+                let feed = |audio: &mut usb::Audio| dac_control::feed_music(|| audio.sample());
                 let (power_fault, _) = dac_control::play_music(&mut [0; 11], |active| {
                     self.menu.advance_clock();
                     if active {
-                        match dac_control::feed_music(|| audio.sample()) {
+                        match feed(audio) {
                             Ok(words) => {
                                 stalls = if words >= 31 { stalls + 1 } else { 0 };
                                 if stalls >= 20_000 {
@@ -254,7 +267,7 @@ impl DeviceMenu {
                             self,
                             Some(&mut |usb| {
                                 if fault == 0 {
-                                    match dac_control::feed_music(|| audio.sample()) {
+                                    match feed(audio) {
                                         Ok(_) => usb.poll_audio(audio),
                                         Err(error) => fault = error,
                                     }
@@ -279,23 +292,35 @@ impl DeviceMenu {
                 failed = !verified || fault != 0;
                 self.menu.tools.ready &= !failed;
                 timed_out &= !failed;
+                audio.profile[STOP] = if failed {
+                    DAC_ROUTE_FAULT
+                } else if timed_out {
+                    DAC_TIMEOUT
+                } else if self.usb_selected(mode) {
+                    DAC_STREAM_ENDED
+                } else {
+                    DAC_EXIT
+                };
+                let code = [
+                    power_fault,
+                    fault,
+                    if timed_out { PACKET_TIMEOUT } else { 0 },
+                ]
+                .into_iter()
+                .find(|&value| value != 0);
+                audio.profile[ERROR] = u32::from(code.unwrap_or(0));
                 if failed || timed_out {
                     previous = UsbStatus::Error;
                     self.menu.tools.ui.set_usb_dac_error(UsbDacError {
                         cause: None,
-                        code: [
-                            power_fault,
-                            fault,
-                            if timed_out { PACKET_TIMEOUT } else { 0 },
-                        ]
-                        .into_iter()
-                        .find(|&value| value != 0),
+                        code,
                         retry: timed_out,
                     });
                     self.menu.dirty = true;
                 }
             }
         }
+        audio.finish(&mut self.dac_profile);
         verified
     }
 

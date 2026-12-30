@@ -61,11 +61,13 @@ pub(super) fn run_rail(
     })
 }
 
+#[inline(never)]
 fn pad_levels() -> u32 {
     (read(PAD1) & HOLD_LOW) | (read(PADS) & TEST)
 }
 
-fn with_wake<T>(rail: bool, experiment: impl FnOnce() -> Result<T, u8>) -> Result<T, u8> {
+#[inline(never)]
+fn claim_wake() -> Result<(), u8> {
     check_bus()?;
     // Never open a gated bank, change a mux, or take over an output.
     let gate = read(CRU_BASE + 0xa4) & (1 << 5);
@@ -82,48 +84,47 @@ fn with_wake<T>(rail: bool, experiment: impl FnOnce() -> Result<T, u8>) -> Resul
     update(DIR1, HOLD_LOW, true);
     update(DIRECTION, TEST, true);
     settle(400);
+    Ok(())
+}
+
+#[inline(never)]
+fn raise_wake() -> bool {
     let directions = (read(DIR1) & HOLD_LOW) | (read(DIRECTION) & TEST);
+    if directions != (HOLD_LOW | TEST) || pad_levels() != 0 {
+        return false;
+    }
+    update(LATCH, TEST, true);
+    settle(4096);
+    pad_levels() == TEST
+}
 
-    let mut wake_high = false;
-    let status = (|| {
-        if directions != (HOLD_LOW | TEST) || pad_levels() != 0 {
-            return Err(8);
-        }
-
-        update(LATCH, TEST, true);
-        settle(4096);
-        if pad_levels() != TEST {
-            return Err(8);
-        }
-
-        wake_high = true;
-        experiment()
-    })();
+fn with_wake<T>(rail: bool, experiment: impl FnOnce() -> Result<T, u8>) -> Result<T, u8> {
+    claim_wake()?;
+    let wake_high = raise_wake();
+    let status = if wake_high { experiment() } else { Err(8) };
 
     if rail {
         update(GPIO1_BASE, HOLD_LOW, false);
         settle(RAIL_SETTLE);
         let levels = pad_levels();
         let ordered = levels & HOLD_LOW == 0 && (!wake_high || levels & TEST != 0);
-        let status = restore(status);
+        let direction_restored = restore();
         let restored = pad_levels() | (read(GPIO1_BASE) & HOLD_LOW);
-        if !ordered || restored != 0 {
+        if !ordered || !direction_restored || restored != 0 {
             return Err(9);
         }
-        return status;
+    } else if !restore() {
+        return Err(9);
     }
-    restore(status)
+    status
 }
 
-fn restore<T>(status: Result<T, u8>) -> Result<T, u8> {
+#[inline(never)]
+fn restore() -> bool {
     // All paths after claiming the pins converge here, including bus faults.
     update(LATCH, TEST, false);
     settle(400);
     update(DIRECTION, TEST, false);
     update(DIR1, HOLD_LOW, false);
-    let restored = ((read(LATCH) | read(DIRECTION)) & TEST) | (read(DIR1) & HOLD_LOW);
-    if restored != 0 {
-        return Err(9);
-    }
-    status
+    ((read(LATCH) | read(DIRECTION)) & TEST) | (read(DIR1) & HOLD_LOW) == 0
 }

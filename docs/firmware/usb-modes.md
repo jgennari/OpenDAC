@@ -14,13 +14,15 @@ Turn the wheel while connected or streaming to adjust the shared player volume. 
 
 Loader recovery is still available through the USB Control command and the Nano's physical Loader entry. The alternate modes use USB class requests and must be exited before sending the Loader request. See [Loader return and recovery](usb-loader-return.md).
 
+After leaving DAC, run `target/debug/opendac-sim --device-dac` in USB Control to read [DAC1](../development/070-dac.md). Record it before restarting or entering DAC again. For a [timed run](../development/070-hostdac.md), start the qualifier in Control before selecting DAC. At the return prompt, tap Play and release while the host is still streaming. Control must return within two minutes.
+
 USB Control can report this boot's successful idle and forced settings saves. See the [CFG1 report layout and verification](../development/060-idleproof.md).
 
 ![USB menu, mode choices, hardware status examples and local previews](../simulator/screens/usb-modes.png)
 
 ## Verification
 
-The host tests cover descriptor lengths, PCM queue behavior and SCSI command parsing. The [linked ARM replay](../development/055-audio.md) checks gain changes and uninterrupted digital output during OLED redraws. It exercises USB Control to USB DAC re-enumeration, UAC alternate settings, stereo USB PCM in the I²S slots, codec remute and the guest's return to USB Control. The model substitutes for the Nano PHY, codec and SD hardware. Physical host enumeration, audio timing and host OS interoperability remain unverified.
+The host tests cover descriptor lengths, PCM queue behavior and SCSI command parsing. The [linked ARM replay](../development/055-audio.md) checks gain changes and uninterrupted digital output during OLED redraws. It exercises USB Control to USB DAC re-enumeration, UAC alternate settings, stereo USB PCM in the I²S slots, codec remute and the guest's return to USB Control. The model substitutes for the Nano PHY, codec and SD hardware. One Mac enumerated the physical DAC and scheduled 48 kHz audio. [Host observations](../verification/v070-matrix.md) do not establish continuous output from the Nano. Windows and Linux physical USB checks remain open.
 
 ```sh
 cargo test --offline --locked -p opendac-board \

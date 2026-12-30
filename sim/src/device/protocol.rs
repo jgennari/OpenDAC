@@ -108,6 +108,22 @@ impl DmaSnapshot {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct DacSnapshot {
+    uptime_ms: u32,
+    counters: [u32; 14],
+}
+
+impl DacSnapshot {
+    pub(super) fn json(&self) -> String {
+        // The DAC1 payload words stay in wire order for the host qualifier.
+        format!(
+            r#"{{"tag":"DAC1","uptimeMs":{},"counters":{:?}}}"#,
+            self.uptime_ms, self.counters
+        )
+    }
+}
+
 pub(super) struct Session<T> {
     transport: T,
     next_sequence: u16,
@@ -186,6 +202,33 @@ impl<T: Transport> Session<T> {
             )?;
         }
         Ok(DmaSnapshot { pages })
+    }
+
+    pub(super) fn dac_snapshot(&mut self) -> Result<DacSnapshot, &'static str> {
+        let uptime_ms = self.diagnostics()?.uptime_ms;
+        let counters = self.exchange_report(
+            |seq| {
+                let mut report = [0; REPORT_LEN];
+                let [lo, hi] = seq.to_le_bytes();
+                report[..4].copy_from_slice(&[1, 0x24, lo, hi]);
+                report
+            },
+            |report, seq| {
+                let [lo, hi] = seq.to_le_bytes();
+                if report[..4] != [1, 0xa4, lo, hi] || &report[4..8] != b"DAC1" {
+                    return None;
+                }
+                let mut counters = [0; 14];
+                for (counter, bytes) in counters.iter_mut().zip(report[8..].chunks_exact(4)) {
+                    *counter = u32::from_le_bytes(bytes.try_into().unwrap());
+                }
+                Some(counters)
+            },
+        )?;
+        Ok(DacSnapshot {
+            uptime_ms,
+            counters,
+        })
     }
 
     pub(super) fn exchange_report<R>(

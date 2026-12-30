@@ -417,3 +417,64 @@ fn does_not_replay_an_input_when_reading_the_acknowledgement_fails() {
     assert_eq!(device.requests.borrow().len(), 1);
     assert_eq!(session.next_sequence(), 2);
 }
+
+fn dac_reply() -> Report {
+    let mut response = [0; REPORT_LEN];
+    response[..8].copy_from_slice(b"\x01\xa4\x35\x12DAC1");
+    for (index, bytes) in response[8..].chunks_exact_mut(4).enumerate() {
+        bytes.copy_from_slice(&(0x8000_0000 + index as u32).to_le_bytes());
+    }
+    response
+}
+
+#[test]
+fn dac_snapshot_verifies_control_and_reads_the_fourteen_words_in_wire_order() {
+    let diag = diagnostic::response(
+        &diagnostic::request(0x1234),
+        Diagnostics {
+            uptime_ms: 900,
+            ..Diagnostics::default()
+        },
+    )
+    .unwrap()
+    .0;
+    let device = Fake {
+        dma_responses: Some([diag, dac_reply(), [0; REPORT_LEN]]),
+        ..Fake::default()
+    };
+    let data = Session::new(&device, 0x1234).dac_snapshot().unwrap();
+    assert_eq!(data.uptime_ms, 900);
+    assert_eq!(
+        data.counters,
+        std::array::from_fn(|i| 0x8000_0000 + i as u32)
+    );
+    let mut expected = [0; REPORT_LEN];
+    expected[..4].copy_from_slice(&[1, 0x24, 0x35, 0x12]);
+    assert_eq!(
+        *device.requests.borrow(),
+        [diagnostic::request(0x1234), expected]
+    );
+}
+
+#[test]
+fn dac_snapshot_rejects_bad_control_or_dac_headers_without_resending() {
+    let diag = diagnostic::response(&diagnostic::request(0x1234), Diagnostics::default())
+        .unwrap()
+        .0;
+    for bad_byte in [0, 1, 2, 3, 4] {
+        let mut bad = dac_reply();
+        bad[bad_byte] ^= 1;
+        let device = Fake {
+            dma_responses: Some([diag, bad, [0; REPORT_LEN]]),
+            ..Fake::default()
+        };
+        assert!(Session::new(&device, 0x1234).dac_snapshot().is_err());
+        assert_eq!(device.requests.borrow().len(), 2);
+    }
+    let device = Fake {
+        fixed_response: Some(dac_reply()),
+        ..Fake::default()
+    };
+    assert!(Session::new(&device, 0x1234).dac_snapshot().is_err());
+    assert_eq!(*device.requests.borrow(), [diagnostic::request(0x1234)]);
+}
