@@ -1,13 +1,19 @@
 # OpenDAC changelog
 
-## Unreleased
+## v0.6.0
 
-- Live Sine Tone, Notes and waveform tuning now draw multi-page frequency changes offscreen before switching the OLED to the new frame. Live tools sample the wheel during audio generation to catch short turns.
-- USB Control reports catalog RAM ownership and separates idle settings saves from forced saves.
-- The read-only USB File probe can return to Control after SD removal once the host has ejected internal storage and completed outstanding transfers.
+### Live tuning and playback
 
-- Generate quiet SD test tracks for playback qualification. The fixture set covers lower-rate MP3, WAV, FLAC, malformed files and a mixed-rate album.
-- Added a Virtual Nano regression that verifies a missed audio deadline is counted once and distinguishes it from a DMA bus error. Additional tests cover restart after starvation, SD removal during FLAC playback and isolation of USB File errors between volumes.
+- Live Sine Tone, Notes and waveform tuning now switch multi-page frequency changes onto the OLED in one update. The player samples the wheel during signal generation to catch short turns.
+- On one Echo Nano HW 1.0.0, the operator confirmed smooth sine tuning with one step per click. Digital checks covered battery playback, mixed-rate albums, exact 96 kHz FLAC completion and restart after SD removal.
+
+### Storage and diagnostics
+
+- The read-only USB File probe can return to Control after SD removal once the host ejects internal storage and pending transfers finish. Writable File sessions still require normal eject. Internal writes remain single-sector.
+- USB Control now reports catalog RAM ownership and separate counts for idle and forced settings saves.
+- Generate quiet test tracks with the [SD fixture generator](https://github.com/jgennari/OpenDAC/blob/v0.6.0/docs/development/060-fixtures.md) using Node.js and FFmpeg. Virtual Nano tests cover delayed card detection, interrupted settings writes, DMA faults, missed audio deadlines and recovery.
+
+See the [hardware results and limits](https://github.com/jgennari/OpenDAC/blob/v0.6.0/docs/verification/v060-controls.md). No migration is needed. The public player download remains for emulator use only. Electrical and multi-card qualification are still pending.
 
 ## v0.5.15
 
