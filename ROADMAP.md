@@ -12,9 +12,9 @@
 
 ## v0.7.0 — USB modes & cross-platform emulator parity
 
-- [ ] Verify [USB DAC](docs/firmware/usb-modes.md) startup, packet pacing, drift and queue bounds on real hosts before sharing the PCM sink.
-- [ ] Measure sustained transfers and check delayed internal media detection on Windows and Linux.
-- [ ] Test sustained desktop playback on Windows and Linux and compare timing with measured Nano output.
+- [ ] Verify [USB DAC](docs/firmware/usb-modes.md) startup, packet pacing, drift and queue bounds on a physical Mac. Keep the PCM sink separate pending cross-host checks.
+- [ ] Measure sustained SD transfers and delayed internal media detection in USB File on macOS.
+- [ ] Test sustained desktop callback playback on macOS, Windows and Linux. Compare timing with Nano digital counters.
 
 ## v0.8.0 — Large-card library & physical controls
 
@@ -46,6 +46,8 @@ Complete the following checks before release-candidate sign-off. The digital obs
 
 ### Storage and USB fixtures
 
+- [ ] Repeat physical USB DAC startup, pacing, drift and queue checks on Windows and Linux before sharing the PCM sink.
+- [ ] Measure sustained USB File transfers and delayed internal media detection on Windows and Linux.
 - [ ] Check [interrupted settings writes](docs/development/0512-fat.md) with controlled power interruption and backed-up storage.
 - [ ] Repeat sustained MP3, WAV and FLAC playback through exact EOF under browsing, SD and USB load on additional cards. Compare decoder, SD, reserve and stack measurements across cards.
 - [ ] Capture the first failing storage command and USB reset on a shared timeline to resolve any remaining [dual-volume stall](docs/development/060-file.md).
