@@ -26,7 +26,7 @@ The [installed candidate](docs/verification/v060-installed.md) reached exact 96 
 - [x] Compare [BAT1 readings while browsing and playing](docs/verification/v060-installed.md#digital-power-observations) on HW 1.0.0. Both USB transitions matched the operator’s observation of the Home power icon.
 - [x] [Check USB detach and reconnect](docs/verification/v060-matrix.md#usb-power-transitions-during-playback) during playback and browsing. The list moved and the USB icon returned. The player stopped cleanly as designed on USB loss or reset.
 - [x] [Remove and reinsert the SD card during playback](docs/verification/v060-nano.md#physical-sd-removal-and-same-boot-recovery) on one Nano. USB showed a stopped 96 kHz session and an explicit 44.1 kHz restart without rebooting. [Virtual Nano](docs/development/060-storage.md) also verified silent retirement and replacement-card playback.
-- [ ] Verify queue retirement and explicit restart without rebooting after removal on the integrated candidate using USB status and the OLED.
+- [x] [Verify same-boot queue retirement](docs/verification/v060-matrix.md#card-removal-during-flac) on da80e99. The OLED showed Card Removed. USB retained the stopped FLAC count through remount until an explicit WAV start.
 
 ### Player qualification
 
