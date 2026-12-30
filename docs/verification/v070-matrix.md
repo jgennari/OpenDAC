@@ -49,3 +49,62 @@ Both the Linux and macOS player builds with DAC1 passed the two linked
 [DAC telemetry tests](../development/070-replay.md) and all 26 existing
 Nano endurance tests on the Mac. The timeout case deliberately starves the
 stream. It does not qualify continuous physical playback.
+
+## Desktop verification on 2026-12-30
+
+The [three-platform run](https://github.com/jgennari/OpenDAC/actions/runs/52750326567)
+used the same player source as the installed private build `a9a4d7d`. The only
+changes through `e6d8562` were to the host File probe, its tests and docs.
+The macOS job was retried after the hosted runner did not acquire it.
+
+| Runner | First signal (ms) | Play pause (ms) | Callback drift (ms) | Queue peak (frames) | Underruns |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Linux x86-64 | 189.992 | 269.980 | +0.003 | 10,948 | 0 |
+| Windows x86-64 | 259.963 | 270.041 | +0.105 | 10,948 | 0 |
+| macOS arm64 | 184.544 | 260.148 | +14.347 | 10,901 | 0 |
+| Local macOS arm64 verification | 179.252 | 254.457 | +18.592 | 10,901 | 0 |
+
+All four 30-second intervals had 1,439,999 frames between the first and last
+nonzero samples of the 1,440,000-frame fixture. Drift compares the first and
+last callback times with the expected callback interval. These results cover
+the [simulated native callback](../development/070-desktop.md).
+
+Earlier local runs under load recorded 23 and 40 underruns. Requesting higher
+worker priority gave inconsistent results and was discarded. The unchanged
+worker passed as load eased. An earlier macOS CI run measured 303.926 ms for
+Play pause, above the 300 ms limit. The retry measured 237.920 ms. These
+passes do not guarantee latency under contention.
+
+## Physical Nano on macOS
+
+The 18 local checks passed on `a9a4d7d`. Both browser passes captured WAV and
+FLAC with zero output underruns, missing frames or queue gaps. All 23 local
+artifacts matched the manifest. Loader C262 and the 983,040-sector geometry
+matched before changing the primary. Both 11 MiB preimages matched the expected
+rollback and stock images. Full readback matched the private candidate and the
+unchanged stock secondary. After two Loader resets, Home reported flags 3
+and all fourteen DAC1 counters were zero.
+
+The interval between the first observations of SD and internal storage
+was 21.922 s on `deb193c` and 21.868 s on `a9a4d7d`. Both 16 MiB SD prefixes
+and the 20-byte internal configuration matched the expected SHA-256 hashes.
+The candidate read SD at 4.08 MiB/s. Its first 32 MiB write took 17.77 s
+including sync. The ownership check stopped the trial after sync. A separate
+read verified the exact temporary file against the generated hash before
+removal. The very fast readback was consistent with caching. Both disks
+were ejected. See the [FAT ownership fix](../development/070-fatinode.md).
+
+### First DAC endurance attempt
+
+The Mac selected the unique Echo Nano DAC HAL device, scheduled the first
+buffer after 71.72 ms and rendered 92,640,000 frames over 1,930.004 s of
+scheduled host output. The interface remained in DAC mode for the entire
+stream. Control did not return within the two-minute window following the
+stop prompt, so the capture is **incomplete**. The host clock alone cannot
+verify queue depth, packet rate, drift corrections or underruns on the Nano.
+
+Before the next DAC visit or reboot, return to Control and record
+`target/debug/opendac-sim --device-dac`. A late read is useful diagnostic
+evidence but cannot turn the timed-out report into a pass. For the repeat,
+arrange operator availability at the 30-minute mark and keep the stream
+running through the return to Control. Follow the [host procedure](../development/070-hostdac.md).

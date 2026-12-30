@@ -31,4 +31,4 @@ Each invocation writes one JSON object to standard output. Exit status is 0 on s
 
 During streaming, `frames_requested` and `frames_rendered` count stereo frames. `render_callbacks` counts callbacks that supplied tone frames. `elapsed_ms` covers the start call through stop and cleanup, while `scheduled_output_ms` spans the first through last tone frame on the HAL host clock. `first_output_after_start_ms` is present when HAL reports a first output timestamp on or after the start call. An error may include partial counts and timings, plus an `os_status` or `cleanup_os_status` when applicable.
 
-These diagnostics measure host rendering and scheduling. USB packet contents, firmware reception and analog output require separate measurements. The implementation was compiled and exercised offline. Discovery and playback on an actual Nano remain to be verified.
+These diagnostics measure host rendering and scheduling. USB packet contents, firmware reception and analog output require separate measurements. The implementation was compiled and exercised offline. See [physical host results](../verification/v070-matrix.md).

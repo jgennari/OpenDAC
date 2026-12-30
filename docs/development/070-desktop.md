@@ -72,4 +72,4 @@ underruns and a zero-frame steady queue minimum. Qualification failed and
 the control measurements were unavailable. A separate default-duration run
 failed during initial OLED navigation. The unchanged test also failed its
 existing onset check against the same image. These runs establish the
-failure path and leave sustained playback qualification open.
+failure path. See [subsequent passing runs and limitations](../verification/v070-matrix.md).

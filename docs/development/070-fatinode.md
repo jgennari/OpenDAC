@@ -1,6 +1,6 @@
 # v0.7.0 FAT32 write-trial ownership
 
-In a physical macOS FSKit run, exclusive ownership passed for the empty FAT32 file. The pathname check failed after the 32 MiB write and fsync because the inode had changed. The file's SHA-256 was independently verified and the file was removed.
+In a physical macOS FSKit run, exclusive ownership passed for the empty FAT32 file. The pathname check failed after the 32 MiB write and fsync with an identity mismatch consistent with an inode change. The file's SHA-256 was independently verified and the file was removed.
 
 The write trial now checks the original descriptor after fsync for a regular file on the expected mount, a nonzero inode, and the exact requested size. The pathname and the separately opened readback handle must agree with that descriptor. Cleanup revalidates the mount and compares a fresh descriptor stat with the pathname before unlinking while the original descriptor is still open. When a write fails partway through, cleanup still checks the live descriptor against the pathname and can remove the owned partial file.
 
