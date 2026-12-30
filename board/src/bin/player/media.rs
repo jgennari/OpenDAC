@@ -157,7 +157,20 @@ pub struct Slot {
     rebuild: bool,
     preloading: bool,
 }
+#[expect(unsafe_code)]
+unsafe extern "C" {
+    static mut __catalog_start:
+        core::mem::MaybeUninit<[u32; opendac_board::library::CatalogStorage::WORDS]>;
+}
+
 impl Slot {
+    pub fn catalog_qualification(&self) -> [u8; 4] {
+        let Some(m) = self.media.as_ref().filter(|m| m.volume.is_some()) else {
+            return [0; 4];
+        };
+        m.player.mount.qualification(&raw const __catalog_start)
+    }
+
     /// USB control reads the last published state without advancing the filesystem.
     pub fn index_progress(&self) -> [u32; 5] {
         let Some(m) = self.media.as_ref().filter(|m| m.volume.is_some()) else {
@@ -474,11 +487,6 @@ impl Slot {
                 (&raw mut (*player).request).write(None);
                 (&raw mut (*player).metadata).write(false);
                 // Linker-owned, exclusive for the lifetime of the single Media.
-                unsafe extern "C" {
-                    static mut __catalog_start: core::mem::MaybeUninit<
-                        [u32; opendac_board::library::CatalogStorage::WORDS],
-                    >;
-                }
                 let arena = &raw mut __catalog_start;
                 (&raw mut (*player).mount)
                     .write(opendac_board::library::CatalogStorage::attach(&mut *arena));

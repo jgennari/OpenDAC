@@ -1221,6 +1221,28 @@ fn browse_full_catalog_during_playback() {
     use Event::{Back, Play, Rotate, Select};
     let image = player_image();
     let mut nano = Nano::load(&image).unwrap();
+    let cat_request = |seq: u16| {
+        let mut request = [0; 64];
+        request[..2].copy_from_slice(&[1, 0x23]);
+        request[2..4].copy_from_slice(&seq.to_le_bytes());
+        request
+    };
+    let check_cat = |nano: &mut Nano, seq, owned, complete, tracks: u16| {
+        let request = cat_request(seq);
+        let reply = nano.device_exchange(&request).expect("CAT1 USB exchange");
+        let mut expected = request;
+        expected[1] = 0xa3;
+        expected[4..8].copy_from_slice(b"CAT1");
+        expected[8] = owned;
+        expected[9] = complete;
+        expected[10..12].copy_from_slice(&tracks.to_le_bytes());
+        assert_eq!(reply, expected);
+    };
+    nano.device_enumerate().expect("enumerate Control HID");
+    check_cat(&mut nano, 0x1234, 0, 0, 0);
+    let mut malformed = cat_request(0x1235);
+    malformed[63] = 1;
+    assert_eq!(nano.device_exchange(&malformed).unwrap()[1], 0xff);
     let tagged_wave = |frames, artist: &str| {
         assert_eq!(artist.len(), 8);
         let mut wav = wave_frames(frames);
@@ -1361,6 +1383,11 @@ fn browse_full_catalog_during_playback() {
     let live = nano.playback_probe();
     assert!(live.tx && live.dma_channels != 0, "{live:?}");
 
+    check_cat(&mut nano, 0x1236, 1, 1, 32);
+    let pcm = nano.drain();
+    assert!(!pcm.is_empty(), "no audio during CAT1 exchange");
+    assert_eq!(wave_polarities(&pcm).iter().sum::<usize>(), pcm.len() / 2);
+
     mount(&mut nano, vec![]);
     let missing = screens().missing;
     await_screen(&mut nano, &missing, "eject indexed card");
@@ -1371,6 +1398,7 @@ fn browse_full_catalog_during_playback() {
         "{retired:?}"
     );
     assert_eq!(retired.dma_starts, live.dma_starts);
+    check_cat(&mut nano, 0x1237, 0, 0, 0);
 
     mount(
         &mut nano,
@@ -1417,6 +1445,7 @@ fn browse_full_catalog_during_playback() {
             "missing {tag} in remounted catalog RAM"
         );
     }
+    check_cat(&mut nano, 0x1238, 1, 1, 3);
     assert_eq!(nano.playback_probe().dma_starts, retired.dma_starts);
     eprintln!(
         "catalog: {} bytes, 32 live artist tags, {navigation_frames} valid WAV frames during navigation, \
