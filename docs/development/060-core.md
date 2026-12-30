@@ -66,10 +66,11 @@ settling and jitter, physical SD timing, and analog output unmeasured.
 
 ## Reproduce
 
-Set `NANO_RX` to the supplied release ELF and run from the feature worktree.
+Build the linked player and run from the repository root.
 
 ```sh
-export NANO_RX
+./scripts/player.sh build
+export NANO_RX="$(./scripts/player.sh path)"
 shasum -a 256 "$NANO_RX"
 cargo run --offline --locked --release -p opendac-xtask -- verify-memory "$NANO_RX" --profile player
 cargo test --offline --locked --release -p opendac-sim \
