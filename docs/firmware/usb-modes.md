@@ -1,6 +1,6 @@
 # Nano USB modes
 
-The player firmware (`virtual` and `hardware`) offers **USB** on Home. Use the wheel to highlight a mode, then click to select it. Hold the wheel for Back or press and release Play to return to USB Control. Each change briefly disconnects the device so the host can enumerate the selected interface. USB Control is the boot default.
+The player firmware (`virtual` and `hardware`) offers **USB** on Home. Use the wheel to highlight a mode, then click to select it. In USB DAC, hold the wheel for Back or press and release Play to return to USB Control. In USB File, eject both volumes on the host and wait for automatic return. If the display says Ejected, hold the wheel for Back. File ignores Play and blocks Back while the host owns the media. Each change briefly disconnects the device so the host can enumerate the selected interface. USB Control is the boot default.
 
 | Mode | Host interface | What the Nano does |
 | --- | --- | --- |
