@@ -5,6 +5,7 @@
 ### Live tuning and playback
 
 - Live Sine Tone, Notes and waveform tuning now switch multi-page frequency changes onto the OLED in one update. The player samples the wheel during signal generation to catch short turns.
+- Fixed a WAV playback interruption while navigating Settings in Virtual Nano. The player gives SD reads more time between display updates below 88.2 kHz.
 - On one Echo Nano HW 1.0.0, the operator confirmed smooth sine tuning with one step per click. Digital checks covered battery playback, mixed-rate albums, exact 96 kHz FLAC completion and restart after SD removal.
 
 ### Storage and diagnostics
@@ -13,7 +14,7 @@
 - USB Control now reports catalog RAM ownership and separate counts for idle and forced settings saves.
 - Generate quiet test tracks with the [SD fixture generator](https://github.com/jgennari/OpenDAC/blob/v0.6.0/docs/development/060-fixtures.md) using Node.js and FFmpeg. Virtual Nano tests cover delayed card detection, interrupted settings writes, DMA faults, missed audio deadlines and recovery.
 
-The [Nano results](https://github.com/jgennari/OpenDAC/blob/v0.6.0/docs/verification/v060-controls.md) cover private bench builds. The final [USB code size reduction](https://github.com/jgennari/OpenDAC/blob/v0.6.0/docs/development/060-sizecode.md) was checked in Virtual Nano. No migration is needed. The public player download remains for emulator use only. Electrical and multi-card qualification are still pending.
+The [Nano results](https://github.com/jgennari/OpenDAC/blob/v0.6.0/docs/verification/v060-controls.md) cover private bench builds. The final [WAV timing change](https://github.com/jgennari/OpenDAC/blob/v0.6.0/docs/development/060-settingsaudio.md) and [USB code size reduction](https://github.com/jgennari/OpenDAC/blob/v0.6.0/docs/development/060-sizecode.md) were checked in Virtual Nano. No migration is needed. The public player download remains for emulator use only. Electrical and multi-card qualification are still pending.
 
 ## v0.5.15
 
