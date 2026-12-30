@@ -14,6 +14,8 @@ Turn the wheel while connected or streaming to adjust the shared player volume. 
 
 Loader recovery is still available through the USB Control command and the Nano's physical Loader entry. The alternate modes use USB class requests and must be exited before sending the Loader request. See [Loader return and recovery](usb-loader-return.md).
 
+USB Control can report this boot's successful idle and forced settings saves. See the [CFG1 report layout and verification](../development/060-idleproof.md).
+
 ![USB menu, mode choices, hardware status examples and local previews](../simulator/screens/usb-modes.png)
 
 ## Verification

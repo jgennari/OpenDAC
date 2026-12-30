@@ -8,6 +8,7 @@ pub(crate) struct Preferences {
     saved: [u8; 8],
     observed: [u8; 8],
     due: u64,
+    pub(crate) save_counts: [u32; 2],
 }
 
 impl Preferences {
@@ -49,14 +50,13 @@ impl Preferences {
         }
         // A full or unavailable volume must not stall each foreground poll.
         self.due = now + 60_000_000;
-        if let Some(volume) = slot.media.as_mut().and_then(|m| m.volume.as_mut())
+        let written = if let Some(volume) = slot.media.as_mut().and_then(|m| m.volume.as_mut())
             && volume.device().internal()
         {
             volume.invalidate_cache();
-            if let Some(Source::Internal(device)) = volume.device().card.borrow_mut().as_mut()
-                && save(device, bytes)
-            {
-                self.saved = bytes;
+            match volume.device().card.borrow_mut().as_mut() {
+                Some(Source::Internal(device)) => save(device, bytes),
+                _ => false,
             }
         } else if let Some(mut device) = Internal::open() {
             let written = save(&mut device, bytes);
@@ -64,9 +64,14 @@ impl Preferences {
                 slot.session.release(false);
                 return false;
             }
-            if written {
-                self.saved = bytes;
-            }
+            written
+        } else {
+            false
+        };
+        if written {
+            self.saved = bytes;
+            let count = &mut self.save_counts[usize::from(flush)];
+            *count = count.saturating_add(1);
         }
         true
     }
