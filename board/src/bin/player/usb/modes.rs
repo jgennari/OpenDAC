@@ -346,7 +346,10 @@ impl DeviceMenu {
             // Keep the grace period running, then exit between commands.
             if !session || !file.safe_exit() {
                 last_owned = self.menu.now_us;
-            } else if self.menu.now_us.wrapping_sub(last_owned) >= 750_000 && file.auto_return() {
+            } else if self.menu.now_us.wrapping_sub(last_owned) >= 750_000
+                && file.auto_return()
+                && (!file.recovering_sd_loss() || self.usb.file_bus_idle())
+            {
                 break;
             }
             let status = if file.blocks_exit(session) {

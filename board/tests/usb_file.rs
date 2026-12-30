@@ -16,10 +16,19 @@ mod storage {
         pub static FAIL_INTERNAL_LBA: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
         pub static SD_SECTORS: std::cell::Cell<u64> = const { std::cell::Cell::new(2) };
     }
-    pub struct Storage([[[u8; 512]; 65]; 2]);
+    std::thread_local! {
+        pub static SD_FAULT: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    }
+    pub struct Storage {
+        disks: [[[u8; 512]; 65]; 2],
+        sd_removed: bool,
+    }
     impl Storage {
         pub fn new() -> Self {
-            Self([[[0; 512]; 65]; 2])
+            Self {
+                disks: [[[0; 512]; 65]; 2],
+                sd_removed: false,
+            }
         }
         pub fn sd_width(&self) -> u8 {
             4
@@ -30,40 +39,71 @@ mod storage {
         pub fn present(&self) -> bool {
             true
         }
+        pub fn defer_sd_reset(&mut self) {}
+        pub fn sd_removed(&self) -> bool {
+            self.sd_removed
+        }
         pub fn retire(&mut self, _: usize) {}
         pub fn release(&mut self) -> bool {
             true
         }
         pub fn capacity(&mut self, lun: usize) -> (u64, bool) {
-            (if lun == 0 { SD_SECTORS.get() } else { 2 }, true)
+            (
+                if lun == 0 {
+                    if self.sd_removed { 0 } else { SD_SECTORS.get() }
+                } else {
+                    2
+                },
+                true,
+            )
         }
         pub fn read(&mut self, lun: usize, lba: u64, out: &mut [[u8; 512]]) -> bool {
+            if lun == 0
+                && lba == 32
+                && let Some(removed) = SD_FAULT.take()
+            {
+                self.sd_removed = removed;
+                out[0][..256].fill(0xf1);
+                return false;
+            }
             if lun == 1 && FAIL_INTERNAL_LBA.get() == Some(lba) {
                 FAIL_INTERNAL_LBA.set(None);
                 out[0][..256].fill(0xf1);
                 return false;
             }
-            out.copy_from_slice(&self.0[lun][lba as usize..][..out.len()]);
+            out.copy_from_slice(&self.disks[lun][lba as usize..][..out.len()]);
             true
         }
         pub fn write(&mut self, lun: usize, lba: u64, data: &[[u8; 512]]) -> bool {
             if data.contains(&[0xf1; 512]) {
                 return false;
             }
-            self.0[lun][lba as usize..][..data.len()].copy_from_slice(data);
+            self.disks[lun][lba as usize..][..data.len()].copy_from_slice(data);
             true
         }
     }
 }
 const DIEPCTL1: usize = 0;
+const DIEPINT1: usize = 3;
+const GINTSTS: usize = 4;
+const TRANSFER_DONE: u32 = 1;
+const BUS_RESET: u32 = 2;
+const RX_READY: u32 = 4;
 const BULK_OUT: usize = 1;
 const GRSTCTL: usize = 2;
 const EP_ENABLE: u32 = 1;
 const FLUSH_TX: u32 = 2;
 const STALL: u32 = 4;
 const BULK: u32 = 8;
-fn read(_: usize) -> u32 {
-    0
+std::thread_local! {
+    static INTERRUPTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+fn read(register: usize) -> u32 {
+    match register {
+        DIEPINT1 => TRANSFER_DONE,
+        GINTSTS => INTERRUPTS.get(),
+        _ => 0,
+    }
 }
 fn write(_: usize, _: u32) {}
 fn stop_in(_: usize) -> bool {
@@ -76,6 +116,8 @@ struct Alternate {
     bulk_done: bool,
     bulk_reset: bool,
     halt_out: bool,
+    halt_in: bool,
+    stopping_out: bool,
 }
 #[derive(Default)]
 struct Usb {
@@ -92,6 +134,9 @@ struct Usb {
     arms: Vec<usize>,
 }
 impl Usb {
+    fn control_pending(&self) -> bool {
+        false
+    }
     fn session(&self) -> bool {
         true
     }
@@ -561,5 +606,78 @@ fn dual_read_probe_protects_both_disks() {
         usb.finish(&mut file, 1, 512);
         assert_eq!(file.profile[1], [0; 3]);
         assert_eq!(file.profile[3], [0; 3]);
+    }
+}
+
+#[test]
+fn removal_during_read_recovers_only_in_dual_read_only_probe_after_internal_eject() {
+    for (probe, removed, accessed_internal) in [
+        (0x80, true, false),
+        (0x80, true, true),
+        (0x80, false, true),
+        (0, true, true),
+        (8, true, true),
+    ] {
+        storage::SD_SECTORS.set(33);
+        storage::SD_FAULT.set(Some(removed));
+        let mut usb = Usb {
+            running: true,
+            configured: true,
+            high: true,
+            ..Usb::default()
+        };
+        let mut banks = [[[0; 512]; FILE_BANK_SECTORS]; 2];
+        let mut file = File::new(&mut banks);
+        file.read_probe = probe;
+        file.begin_mount();
+        assert!(!file.auto_return());
+        usb.send(&mut file, &cbw(0, 0x28, 33));
+        let mut data = usb.finish(&mut file, 1, 512);
+        assert_eq!(data.pop(), Some(vec![]));
+        assert_eq!(data.concat(), [0; 32 * 512]);
+        let mut sense = cbw(0, 3, 0);
+        sense[8] = 18;
+        sense[12] = 128;
+        sense[19] = 18;
+        usb.send(&mut file, &sense);
+        let data = usb.finish(&mut file, 0, 0).concat();
+        let recover = probe == 0x80 && removed;
+        assert_eq!(
+            (data[2], data[12]),
+            if recover { (2, 0x3a) } else { (3, 0x11) }
+        );
+
+        if accessed_internal {
+            usb.send(&mut file, &cbw(1, 0x28, 2));
+            assert_eq!(usb.finish(&mut file, 0, 0).concat(), [0; 1024]);
+        }
+        assert!(file.blocks_exit(true));
+        assert!(!file.auto_return());
+
+        let mut eject = cbw(1, 0x1b, 0);
+        eject[19] = 2;
+        usb.send(&mut file, &eject);
+        usb.poll_file(&mut file);
+        assert!(!file.auto_return());
+        usb.alternate.bulk_reset = true;
+        assert!(!usb.file_bus_idle());
+        usb.poll_file(&mut file);
+        usb.sent.clear();
+        assert!(!file.auto_return());
+
+        usb.send(&mut file, &eject);
+        usb.finish(&mut file, 0, 0);
+        assert_eq!(file.auto_return(), recover);
+        usb.send(&mut file, &sense);
+        assert!(!file.auto_return());
+        usb.finish(&mut file, 0, 0);
+        assert_eq!(file.auto_return(), recover);
+
+        for flags in [BUS_RESET, RX_READY] {
+            INTERRUPTS.set(flags);
+            assert!(!usb.file_bus_idle());
+        }
+        INTERRUPTS.set(0);
+        assert!(usb.file_bus_idle());
     }
 }

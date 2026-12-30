@@ -2,7 +2,7 @@
 mod bot;
 
 use super::*;
-use bot::{Action, Command, MEDIUM_ERROR, Sense};
+use bot::{Action, Command, MEDIUM_ERROR, NO_MEDIUM, Sense};
 use opendac::nano_layout::{FILE_BANK_SECTORS, FileBanks};
 use storage::Storage;
 
@@ -86,6 +86,9 @@ impl<'a> File<'a> {
     // Leave the removable LUN visible and report an empty reader until
     // the large card has had one activation window on the wire.
     pub fn begin_mount(&mut self) {
+        if self.read_probe == 0x80 {
+            self.storage.defer_sd_reset();
+        }
         let sd = self.storage.capacity(0).0;
         self.offered = [sd != 0, self.storage.capacity(1).0 != 0];
         self.internal_pending = sd > 64 * 1024 * 1024 * 2 && self.offered[1];
@@ -113,13 +116,21 @@ impl<'a> File<'a> {
         self.accessed.contains(&true)
     }
 
-    /// Keep the host in control until all accessed LUNs are ejected and
-    /// acknowledged, or the physical session is gone.
+    /// During SD-loss recovery, only the drained automatic handoff may exit
+    /// a live session. The UI cannot bypass that check.
     pub fn blocks_exit(&self, session: bool) -> bool {
-        session && self.host_owned() && !self.safe_exit()
+        session && (self.recovering_sd_loss() || self.host_owned() && !self.safe_exit())
+    }
+
+    pub fn recovering_sd_loss(&self) -> bool {
+        self.read_probe == 0x80 && self.offered[0] && self.accessed[0] && self.storage.sd_removed()
     }
 
     pub fn safe_exit(&self) -> bool {
+        if self.recovering_sd_loss() {
+            return (!self.offered[1] && !self.accessed[1] || self.ejected[1])
+                && !self.eject_in_flight;
+        }
         self.host_owned()
             && (0..2).all(|i| !self.accessed[i] || self.ejected[i])
             // TEST UNIT READY and REQUEST SENSE continue after eject.
@@ -131,8 +142,8 @@ impl<'a> File<'a> {
     // completed eject for every offered medium, even before its first read.
     pub fn auto_return(&self) -> bool {
         self.safe_exit()
-            && !self.internal_pending
-            && (0..2).all(|i| !self.offered[i] || self.ejected[i])
+            && (self.recovering_sd_loss()
+                || !self.internal_pending && (0..2).all(|i| !self.offered[i] || self.ejected[i]))
             && matches!(self.state, State::Command)
             && self.pending.is_none()
     }
@@ -366,7 +377,11 @@ impl<'a> File<'a> {
                     };
                 } else {
                     self.storage.retire(self.lun);
-                    self.sense[self.lun] = MEDIUM_ERROR;
+                    self.sense[self.lun] = if self.lun == 0 && self.recovering_sd_loss() {
+                        NO_MEDIUM
+                    } else {
+                        MEDIUM_ERROR
+                    };
                     self.status = 1;
                     self.state = self.end_data();
                 }
@@ -403,6 +418,12 @@ impl<'a> File<'a> {
             }
             State::StatusInFlight if read(DIEPCTL1) & EP_ENABLE == 0 => {
                 // A reset before CSW completion must leave the disk owned.
+                if self.read_probe == 0x80
+                    && (self.eject_in_flight || self.recovering_sd_loss())
+                    && read(DIEPINT1) & TRANSFER_DONE == 0
+                {
+                    return;
+                }
                 if core::mem::take(&mut self.eject_in_flight) {
                     self.ejected[self.lun] = true;
                 }
@@ -418,6 +439,17 @@ impl<'a> File<'a> {
 }
 
 impl Usb {
+    pub fn file_bus_idle(&self) -> bool {
+        self.configured
+            && !self.alternate.bulk_done
+            && !self.alternate.bulk_reset
+            && !self.alternate.stopping_out
+            && !self.alternate.halt_in
+            && !self.alternate.halt_out
+            && !self.control_pending()
+            && read(GINTSTS) & (BUS_RESET | RX_READY) == 0
+    }
+
     pub fn poll_file(&mut self, file: &mut File<'_>) {
         let epoch = self.alternate.epoch;
         self.poll_alternate(|packet| file.packet(packet));

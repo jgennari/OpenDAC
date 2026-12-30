@@ -132,6 +132,8 @@ pub struct Controller<R> {
     retirement_failed: bool,
     #[cfg(feature = "audio-engine-output-irq")]
     fast_stream: bool,
+    #[cfg(feature = "audio-engine-output-irq")]
+    defer_abort_reset: bool,
 }
 
 impl<R: Registers> Controller<R> {
@@ -150,6 +152,8 @@ impl<R: Registers> Controller<R> {
             retirement_failed: false,
             #[cfg(feature = "audio-engine-output-irq")]
             fast_stream: false,
+            #[cfg(feature = "audio-engine-output-irq")]
+            defer_abort_reset: false,
         }
     }
 
@@ -260,6 +264,11 @@ impl<R: Registers> Controller<R> {
     #[cfg(any(feature = "audio-engine-output-irq", test))]
     pub fn require_checked_retirement(&mut self) {
         self.checked_retirement = true;
+    }
+
+    #[cfg(feature = "audio-engine-output-irq")]
+    pub(super) fn defer_abort_reset(&mut self) {
+        self.defer_abort_reset = true;
     }
 
     #[cfg(feature = "audio-engine-output-irq")]
@@ -636,6 +645,10 @@ impl<R: Registers> Host for Controller<R> {
     }
 
     fn abort(&mut self) {
+        #[cfg(feature = "audio-engine-output-irq")]
+        if self.defer_abort_reset {
+            return;
+        }
         #[cfg(any(feature = "audio-engine-output-irq", test))]
         if self.checked_retirement {
             let _ = self.power_off_checked();
