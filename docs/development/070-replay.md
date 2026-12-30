@@ -1,10 +1,11 @@
 # Virtual Nano USB DAC telemetry
 
 From the repository root, point `NANO_RX` at a linked Nano player ELF with
-[DAC1 support](070-dac.md). For sibling development worktrees, run:
+[DAC1 support](070-dac.md). Build and test the current checkout with
 
 ```sh
-NANO_RX="$PWD/../EchoLab-070-dac/target/player/thumbv7m-none-eabi/release/player" \
+./scripts/player.sh build
+NANO_RX="$(./scripts/player.sh path)" \
   cargo test --release -p opendac-sim --test nano linked_usb_dac -- --ignored
 ```
 

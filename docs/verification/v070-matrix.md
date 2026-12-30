@@ -9,7 +9,7 @@ Exclude device identifiers, filenames and mount paths from published results.
 
 | Suite | Run on each host | Record |
 | --- | --- | --- |
-| `--device nano --suite usb-dac` | Enter DAC from Control, select the Echo Nano output, stream stereo PCM16 at 48 kHz, stop and return to Control | Start attempts, prefill, packet and frame counts, queue range, drift corrections, underruns, stop reason |
+| `--device nano --suite usb-dac` | Enter DAC from Control, select the Echo Nano output, stream stereo PCM16 at 48 kHz, return to Control while streaming, then stop host playback | Start attempts, prefill, packet and frame counts, queue range, drift corrections, underruns, stop reason |
 | `--device nano --suite usb-file` | Start in Control, enter File, wait for SD and internal volumes, read known fixtures, eject both and wait for Control | Time to each mount, bytes, elapsed time, checksums, host caching, eject outcome |
 | `--device desktop --suite playback` | Run the linked player through the native callback on macOS, Windows and Linux | Player hash, onset, duration, clock drift, queue peak, underruns, control response |
 

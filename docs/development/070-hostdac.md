@@ -25,7 +25,7 @@ node --test scripts/qualify-usb-dac.test.mjs
 cargo test --offline --locked -p opendac-sim --bin opendac-sim dac_snapshot
 ```
 
-Exit status `0` means pass. Status `1` means fail, incomplete or a report error. Status `2` means invalid CLI arguments. The DAC1 response format is documented in the firmware branch's `docs/development/070-dac.md`.
+Exit status `0` means pass. Status `1` means fail, incomplete or a report error. Status `2` means invalid CLI arguments. The DAC1 response format is documented in the [firmware report layout](070-dac.md).
 
 ## Digital acceptance and limits
 
