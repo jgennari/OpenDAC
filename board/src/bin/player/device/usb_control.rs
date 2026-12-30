@@ -68,6 +68,14 @@ impl DeviceMenu {
                 return reply;
             }
 
+            if request[..2] == [1, 0x23] && request[4..].iter().all(|&b| b == 0) {
+                let mut reply = *request;
+                reply[1] = 0xa3;
+                reply[4..8].copy_from_slice(b"CAT1");
+                reply[8..12].copy_from_slice(&self.menu.tools.slot.catalog_qualification());
+                return reply;
+            }
+
             if self.shutdown.requested() {
                 // Preserve read-only status and frame pages. No UI events, reset,
                 // gain/route changes or other operations are committed here.

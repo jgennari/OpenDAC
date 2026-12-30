@@ -53,6 +53,24 @@ impl Storage {
         }
     }
 
+    #[cfg(target_os = "none")]
+    pub fn qualification(
+        &self,
+        start: *const core::mem::MaybeUninit<[u32; Self::WORDS]>,
+    ) -> [u8; 4] {
+        let Some(m) = self.0.as_deref() else {
+            return [0; 4];
+        };
+        let owned = core::ptr::eq(core::ptr::from_ref(m), start.cast());
+        let [low, high] = (m.catalog.len() as u16).to_le_bytes();
+        [
+            u8::from(owned),
+            u8::from(m.walk.progress.complete),
+            low,
+            high,
+        ]
+    }
+
     pub(super) fn reset(&mut self) {
         if let Some(m) = self.0.as_deref_mut() {
             m.catalog.reset();
