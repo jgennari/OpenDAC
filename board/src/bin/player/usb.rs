@@ -16,7 +16,7 @@ use control::Request;
 mod personality;
 use opendac::device_protocol::{REPORT_LEN, Report};
 
-pub use personality::{Audio, File};
+pub use personality::{Audio, DacProfile, ERROR, File, STARTS, STOP};
 
 const USB: usize = USB_BASE as usize;
 const CRU: usize = CRU_BASE as usize;
