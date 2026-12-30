@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Generate quiet SD test tracks for playback qualification. The fixture set covers lower-rate MP3, WAV, FLAC, malformed files and a mixed-rate album.
+
 - Added a Virtual Nano regression that verifies a missed audio deadline is counted once and distinguishes it from a DMA bus error. Additional tests cover restart after starvation, SD removal during FLAC playback and isolation of USB File errors between volumes.
 
 ## v0.5.15
