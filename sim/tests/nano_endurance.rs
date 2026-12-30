@@ -1642,6 +1642,86 @@ fn rocker_moves_one_folder_per_tap_across_pages() {
     expect_folder(&mut nano, &["Music"], 0, 0, "SD CARD", 1);
 }
 
+#[test]
+#[ignore = "requires the linked player ELF and a release build"]
+fn live_sine_frequency_refresh() {
+    use Event::{Play, Rotate, Select};
+    const CYCLES_PER_MS: u64 = 48_000;
+    const CYCLES_PER_FRAME: u64 = 1_000; // 48 kHz I²S
+    const SAMPLE: u32 = 6_000; // Approximately 0.25 ms of board time.
+    const DEADLINE: u64 = 220 * CYCLES_PER_MS;
+
+    let mut nano = Nano::load(&player_image()).unwrap();
+    nano.run(16_000_000).unwrap();
+    let mut ui = Ui::nano();
+    ui.enable_music();
+    ui.enable_usb();
+    ui.set_battery(BOOT_BATTERY);
+    for event in [Rotate(1), Select] {
+        settle(&mut nano, event, "open Tools");
+        assert_eq!(ui.nano_input(event), None);
+    }
+    nano.input(Play);
+    assert_eq!(
+        ui.nano_input(Play),
+        Some(opendac::signal::Signal::Sine(440))
+    );
+    ui.begin_live_tool();
+    let mut old = Framebuffer::default();
+    ui.render(&mut old);
+    await_screen(&mut nano, &old, "live 440 Hz");
+    assert!(
+        (0..30).any(|_| {
+            let pcm = step(&mut nano, "start live sine");
+            nano.codec_unmuted() && signal(&pcm) > 0
+        }),
+        "sine did not start"
+    );
+
+    // Each virtual wheel detent must publish its own complete number. Reverse
+    // direction on the second edit to exercise switching back to the first bank.
+    for (detent, hz) in [(1, 441), (-1, 440)] {
+        let event = Rotate(detent);
+        assert_eq!(
+            ui.live_tool_input(event),
+            Some(opendac::signal::Signal::Sine(hz))
+        );
+        let mut new = Framebuffer::default();
+        ui.render(&mut new);
+        assert!(new.changed_pages(&old).count_ones() > 1);
+        assert!(exact(&nano, &old));
+        let start = nano.cycles();
+        nano.input(event);
+        let mut pcm = Vec::new();
+        loop {
+            nano.run(SAMPLE).unwrap();
+            pcm.extend(nano.drain());
+            let elapsed = nano.cycles() - start;
+            assert!(elapsed <= DEADLINE, "{hz} Hz: OLED update timed out");
+            if exact(&nano, &new) {
+                let frames = pcm.len() as u64 / 2;
+                assert!(
+                    pcm.len().is_multiple_of(2)
+                        && (elapsed / CYCLES_PER_FRAME..=elapsed.div_ceil(CYCLES_PER_FRAME))
+                            .contains(&frames)
+                        && pcm.chunks_exact(480).all(|chunk| signal(chunk) > 0),
+                    "{hz} Hz: I²S gap in {frames} frames over {elapsed} cycles"
+                );
+                eprintln!(
+                    "{hz} Hz: {:.2} ms, {frames} stereo frames",
+                    elapsed as f64 / CYCLES_PER_MS as f64
+                );
+                break;
+            }
+            assert!(
+                exact(&nano, &old),
+                "{hz} Hz: mixed OLED frame at {elapsed} cycles"
+            );
+        }
+        old = new;
+    }
+}
+
 // With flac on PATH, run from the repository root against an existing linked player ELF:
 // NANO_RX=/absolute/path/to/player cargo test --offline --locked --release -p opendac-sim --test nano_endurance flac_navigation_latency -- --ignored --exact --nocapture
 #[test]

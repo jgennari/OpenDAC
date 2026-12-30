@@ -185,7 +185,7 @@ impl DeviceMenu {
         };
         // Amortize SD, USB and input polling over a short burst. NativePanel
         // still services audio within the burst, including the bank flip.
-        for _ in 0..if navigation { 2 } else { 1 } {
+        for _ in 0..if navigation { 3 } else { 1 } {
             self.oled_healthy = transfer.step(&mut pins, &self.frame);
             if !self.oled_healthy || transfer.complete() {
                 break;
@@ -242,7 +242,9 @@ impl DeviceMenu {
             return (self.oled_healthy && pages != 0).then(|| {
                 Refresh::display(
                     pages,
-                    t.ui.asleep() || t.ui.stage_navigation(),
+                    t.ui.asleep()
+                        || t.ui.stage_navigation()
+                        || tool.is_some() && t.ui.stage_live_frequency(),
                     self.panel_bank,
                 )
             });

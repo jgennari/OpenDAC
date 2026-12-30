@@ -554,6 +554,14 @@ impl Ui {
             && !self.music_now_playing()
     }
 
+    /// Live frequency glyphs can span multiple OLED pages.
+    pub fn stage_live_frequency(&self) -> bool {
+        matches!(
+            self.page,
+            Page::Tool(Tool::Tone | Tool::Notes) | Page::TuneWave
+        )
+    }
+
     pub fn music_list_visible(&self) -> bool {
         !self.asleep && self.music.directory.len() != 0 && self.music_list_open()
     }
