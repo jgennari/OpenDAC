@@ -2598,3 +2598,106 @@ fn emmc_settings_survive_cold_boot() {
     let mut n = cold_boot(shutdown(&mut n));
     play(&mut n, 15);
 }
+
+#[test]
+#[ignore = "requires the linked player"]
+fn emmc_settings_interrupted_idle_writes() {
+    use Event::{Rotate, Select};
+    use opendac_sim::nano::EmmcImage;
+
+    // Physical LBAs on the clean formatted_internal_sd fixture. Cluster 2
+    // is the root and cluster 3 is the first free cluster.
+    const FAT: u32 = 471_104 + 320;
+    const FAT_MIRROR: u32 = FAT + 3936;
+    const ROOT: u32 = FAT_MIRROR + 3936;
+    const RECORD: u32 = ROOT + 1;
+    const IDLE_SAVE: u32 = 75_000_000; // 3.125 seconds at 48 MHz
+    const TIMEOUT_EDITOR: [Event; 3] = [Rotate(3), Select, Select];
+
+    let image = player_image();
+    let cold_boot = |storage| {
+        let mut nano = Nano::load(&image).unwrap();
+        nano.attach_emmc(storage);
+        nano.run(16_000_000).unwrap();
+        nano
+    };
+    fn open_timeout(nano: &mut Nano, expected_index: u8) {
+        let mut ui = Ui::nano();
+        ui.enable_music();
+        ui.enable_usb();
+        let mut settings = ui.settings_bytes();
+        settings[3] = expected_index;
+        assert!(ui.restore_settings(settings));
+        for event in TIMEOUT_EDITOR {
+            settle(nano, event, "open screen timeout");
+            ui.input(event);
+        }
+        let mut expected = Framebuffer::default();
+        ui.render(&mut expected);
+        assert!(
+            matches_screen(nano, &expected, 7..32, 128),
+            "expected screen timeout option {expected_index}"
+        );
+    }
+
+    fn commit_timeout(nano: &mut Nano, delta: i32, idle: u32) {
+        settle(nano, Rotate(delta), "choose screen timeout");
+        settle(nano, Select, "commit screen timeout");
+        nano.run(idle).unwrap();
+        assert_eq!(nano.sd_reads(), 0);
+    }
+
+    fn record(storage: &EmmcImage, timeout_index: u8) -> [u8; 512] {
+        let sector = storage.read_sector(RECORD).unwrap();
+        assert_eq!(&sector[..8], b"ODCFG001");
+        assert_eq!(sector[11], timeout_index);
+        sector
+    }
+
+    // Fail the final root publication after data and both FAT writes.
+    let blank = EmmcImage::formatted_internal_sd();
+    let mut nano = cold_boot(blank.with_data_timeout(24, ROOT, 64));
+    open_timeout(&mut nano, 0);
+    commit_timeout(&mut nano, 2, IDLE_SAVE);
+    let interrupted = nano.take_emmc().unwrap();
+    record(&interrupted, 2);
+    for lba in [FAT, FAT_MIRROR] {
+        let fat = interrupted.read_sector(lba).unwrap();
+        assert_eq!(fat[12..16], 0x0fff_ffff_u32.to_le_bytes());
+    }
+    assert_eq!(interrupted.read_sector(ROOT), Some([0; 512]));
+    let mut nano = cold_boot(interrupted);
+    open_timeout(&mut nano, 0);
+
+    // Establish a published 30-second setting on clean media by waiting idle.
+    let mut nano = cold_boot(EmmcImage::formatted_internal_sd());
+    open_timeout(&mut nano, 0);
+    commit_timeout(&mut nano, 2, IDLE_SAVE);
+    let saved = nano.take_emmc().unwrap();
+    let old_record = record(&saved, 2);
+    let root = saved.read_sector(ROOT).unwrap();
+    assert_eq!(&root[..12], b"OPENDAC CFG\x22");
+    assert_eq!(root[26..32], [3, 0, 20, 0, 0, 0]);
+
+    // Interrupt the in-place update halfway through CMD24's FIFO transfer.
+    let mut nano = cold_boot(saved.with_short_transfer(24, RECORD, 64));
+    open_timeout(&mut nano, 2);
+    commit_timeout(&mut nano, 1, IDLE_SAVE);
+    let interrupted = nano.take_emmc().unwrap();
+    assert_eq!(interrupted.read_sector(RECORD), Some(old_record));
+    assert_eq!(interrupted.read_sector(ROOT), Some(root));
+    let mut nano = cold_boot(interrupted);
+    open_timeout(&mut nano, 2);
+
+    // Repeat the fault and leave this instance idle through the one-minute
+    // retry interval. The one-shot fault is gone by the time of the retry.
+    let saved = nano.take_emmc().unwrap();
+    let mut nano = cold_boot(saved.with_short_transfer(24, RECORD, 64));
+    open_timeout(&mut nano, 2);
+    commit_timeout(&mut nano, 1, IDLE_SAVE + 60 * 24_000_000);
+    let retried = nano.take_emmc().unwrap();
+    record(&retried, 3);
+    assert_eq!(retried.read_sector(ROOT), Some(root));
+    let mut nano = cold_boot(retried);
+    open_timeout(&mut nano, 3);
+}
