@@ -1,5 +1,6 @@
 use super::*;
 use opendac::signal::Signal;
+use opendac_board::controls::POLL_INTERVAL_US;
 
 impl DeviceMenu {
     #[inline(never)]
@@ -68,7 +69,7 @@ impl DeviceMenu {
             let now = self.menu.now_us;
             let controls_due = now >= next_controls;
             if controls_due {
-                next_controls = now + 1000;
+                next_controls = now + POLL_INTERVAL_US;
                 self.poll_native_controls(now, &mut last_tick);
                 self.request_pending_power();
                 if self.power_stopping() {

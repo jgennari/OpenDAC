@@ -50,6 +50,11 @@ impl Input {
             | [0, 1 << 15, 3 << 14, 1 << 14][self.phase]
     }
 
+    pub(super) fn set_wheel_phase(&mut self, phase: usize) {
+        assert!(phase < 4);
+        self.phase = phase;
+    }
+
     pub(super) fn adc(&self) -> u16 {
         self.hold.as_ref().map_or(RELEASED, |hold| hold.adc)
     }

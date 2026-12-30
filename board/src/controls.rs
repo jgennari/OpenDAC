@@ -2,6 +2,9 @@
 
 use opendac::ui::Event;
 
+/// Target interval for polling when GPIO edges are not captured.
+pub const POLL_INTERVAL_US: u64 = 400;
+
 const DEBOUNCE_US: u64 = 10_000;
 const HOLD_US: u64 = 550_000;
 const PREVIEW_US: u64 = 220_000;
@@ -200,7 +203,7 @@ impl Controls {
     /// Earliest absolute timer alarm after sampling at `now_us`, including the
     /// caller's earliest UI/audio deadline. None permits waiting for edges alone.
     pub fn next_alarm_us(&self, now_us: u64, wake: Wake, other_us: Option<u64>) -> Option<u64> {
-        let poll = matches!(wake, Wake::Poll).then(|| now_us.saturating_add(400));
+        let poll = matches!(wake, Wake::Poll).then(|| now_us.saturating_add(POLL_INTERVAL_US));
         self.keys
             .iter()
             .filter_map(Button::deadline)
