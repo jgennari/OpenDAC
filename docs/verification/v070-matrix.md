@@ -127,3 +127,29 @@ The SD write trial **passed**. Writing 32 MiB took 17.916 s including sync
 the path was independently confirmed absent, and both disks ejected. The
 18 ms readback was consistent with a host cache hit. These measurements do
 not establish persistence after remount or raw USB bus throughput.
+
+### Timing comparison and DAC repeat
+
+At the nominal 48 kHz output rate the first visit averaged 1,000.009
+accepted packets per output second. The host rendered 92,640,000 frames.
+The Nano accepted 7,920 fewer frames than the host rendered. That difference
+is equivalent to 165 ms and includes startup and shutdown boundaries. It
+cannot identify individual dropped packets or time to audible output.
+The Nano corrected about 7.1 frames per million output frames by removal.
+The 30-frame prefill silence counts only time on the active output route.
+
+The desktop runs above used local WAV playback with a simulated callback.
+First signal took 179–260 ms including guest startup. The physical Mac
+scheduled its first DAC buffer at 71.72 ms. Host scheduling precedes USB
+and DAC processing, so these measurements cannot establish a difference in
+audible latency. The desktop callback and the Nano both recorded zero
+underruns in the reported intervals. The Nano queue peaked at 4.33 ms of
+PCM versus roughly 228 ms in the desktop queue. The two paths have
+different buffering requirements.
+
+The second run verified the retained snapshot at 3,077,352 ms uptime
+before the mode switch. The Mac scheduled its first buffer at 72.71 ms and
+rendered all 92,640,000 frames over 1,930.005 s. Control remained absent
+through the return deadline. This timed capture is also **incomplete**.
+Keep the return check open. For a supervised repeat, set an operator timer
+at stream start so the physical button is available after 30 minutes.
