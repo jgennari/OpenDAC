@@ -23,7 +23,8 @@ unverified by this regression.
 Run from the repository root with an existing linked player ELF.
 
 ```sh
-export NANO_RX=/Users/joey/Source/EchoLab/target/player/thumbv7m-none-eabi/release/player
+./scripts/player.sh build
+export NANO_RX="$(./scripts/player.sh path)"
 cargo test --offline --locked --release -p opendac-sim --test nano_endurance \
   emmc_settings_interrupted_idle_writes -- --ignored --exact --nocapture
 ```
