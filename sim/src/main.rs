@@ -963,10 +963,18 @@ fn main() {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1).peekable();
     let mode = args.next();
-    const DEVICE_COMMANDS: &str = "--device-log | --device-loader | --device-health | --device-size | --device-dma | --device-qualify SECONDS";
+    const DEVICE_COMMANDS: &str = "--device-log | --device-loader | --device-health | --device-size | --device-dma | --device-dac [--presence] | --device-qualify SECONDS";
     if mode.as_deref().and_then(|mode| mode.to_str()) == Some("--device-qualify") {
         let duration = qualify_duration(args.next().as_deref(), args.next().is_some())?;
         return device::qualify(duration);
+    }
+    if mode.as_deref().and_then(|mode| mode.to_str()) == Some("--device-dac") {
+        let presence_only = match args.next() {
+            None => false,
+            Some(arg) if arg == "--presence" && args.peek().is_none() => true,
+            _ => return Err("usage: opendac-sim --device-dac [--presence]".into()),
+        };
+        return device::dac_snapshot(presence_only);
     }
     if let Some(
         mode @ ("--device-log" | "--device-loader" | "--device-health" | "--device-size"

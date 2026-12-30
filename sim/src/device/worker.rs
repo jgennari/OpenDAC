@@ -1,6 +1,6 @@
 use super::Status;
 use super::display::{INPUT_CAPACITY, INPUT_MAX_AGE, POLL_INTERVAL, READING};
-use super::protocol::{DmaSnapshot, Health, Session, SizeReport, Transport};
+use super::protocol::{DacSnapshot, DmaSnapshot, Health, Session, SizeReport, Transport};
 use hidapi::{DeviceInfo, HidApi, HidDevice};
 use opendac::device_protocol::{REPORT_LEN, Report};
 use opendac::ui::{Event, Framebuffer};
@@ -83,6 +83,20 @@ pub(super) fn size() -> Result<SizeReport, &'static str> {
 
 pub(super) fn dma_snapshot() -> Result<DmaSnapshot, &'static str> {
     Session::new(open()?, 1).dma_snapshot()
+}
+
+pub(super) fn dac_snapshot() -> Result<DacSnapshot, &'static str> {
+    Session::new(open()?, 1).dac_snapshot()
+}
+
+pub(super) fn control_present() -> Result<bool, &'static str> {
+    let _guard = HID_MANAGER.lock().map_err(|_| "USB discovery stopped")?;
+    let api = HidApi::new().map_err(|_| "Could not enumerate USB devices")?;
+    match identify(&api) {
+        Ok(_) => Ok(true),
+        Err(WAITING) => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 pub(super) fn health() -> Result<Health, &'static str> {

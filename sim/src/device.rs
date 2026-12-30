@@ -82,6 +82,27 @@ pub(crate) fn dma_snapshot() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn dac_snapshot(presence_only: bool) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    {
+        use std::io::Write;
+
+        let json = if presence_only {
+            format!(r#"{{"present":{}}}"#, worker::control_present()?)
+        } else {
+            worker::dac_snapshot()?.json()
+        };
+        writeln!(std::io::stdout().lock(), "{json}")?;
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        let _ = presence_only;
+        Err("OpenDAC Nano DAC snapshots are available on macOS, Windows, and Linux".into())
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn qualify(duration: std::time::Duration) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     return qualify::run(duration);
