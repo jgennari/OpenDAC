@@ -3,7 +3,8 @@
 ## Unreleased
 
 - Live Sine Tone, Notes and waveform tuning now draw multi-page frequency changes offscreen before switching the OLED to the new frame. Live tools sample the wheel during audio generation to catch short turns.
-- USB Control reports successful idle and forced settings saves separately.
+- USB Control reports catalog RAM ownership and separates idle settings saves from forced saves.
+- The read-only USB File probe can return to Control after SD removal once the host has ejected internal storage and completed outstanding transfers.
 
 - Generate quiet SD test tracks for playback qualification. The fixture set covers lower-rate MP3, WAV, FLAC, malformed files and a mixed-rate album.
 - Added a Virtual Nano regression that verifies a missed audio deadline is counted once and distinguishes it from a DMA bus error. Additional tests cover restart after starvation, SD removal during FLAC playback and isolation of USB File errors between volumes.

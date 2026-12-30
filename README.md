@@ -144,6 +144,8 @@ Run `./scripts/qualify.sh --device nano --suite player` to record a supervised p
 
 To test frequency changes on the linked player, run the [OLED replay](docs/development/060-tearing.md) and [physical wheel input simulation](docs/development/060-capture.md). The first checks complete frames during retuning. The second drives the encoder pins at nine offsets during audio generation. To distinguish idle settings saves from forced writes, query the [CFG1 counters](docs/development/060-idleproof.md) before opening USB File or shutting down.
 
+Use [CAT1](docs/development/060-catproof.md) to check catalog RAM ownership during playback. For the [read-only File removal check](docs/development/060-fileloss.md), confirm both media and both volumes are read-only before removing a backed-up card.
+
 Generate local SD test files with the [fixture generator](docs/development/060-fixtures.md). See the [physical codec and USB results](docs/verification/v060-matrix.md), [linked core and catalog checks](docs/development/060-core.md) and [DMA simulations](docs/development/060-dma.md) for reproduction steps and hardware limits.
 
 [Bench procedure](docs/verification/nano-bench.md) · [USB modes](docs/firmware/usb-modes.md) · [Recovery](docs/recovery.md)
