@@ -1221,20 +1221,33 @@ fn browse_full_catalog_during_playback() {
     use Event::{Back, Play, Rotate, Select};
     let image = player_image();
     let mut nano = Nano::load(&image).unwrap();
+    let tagged_wave = |frames, artist: &str| {
+        assert_eq!(artist.len(), 8);
+        let mut wav = wave_frames(frames);
+        let info = format!("LIST\x14\0\0\0INFOIART\x08\0\0\0{artist}");
+        wav.splice(36..36, info.bytes());
+        let size = (wav.len() - 8) as u32;
+        wav[4..8].copy_from_slice(&size.to_le_bytes());
+        wav
+    };
+    let in_catalog = |nano: &Nano, tag: &str| {
+        nano.catalog_ram()
+            .windows(tag.len())
+            .any(|bytes| bytes == tag.as_bytes())
+    };
     // Sorted, distinct tags exercise a full window without collapsing groups.
     // Only the first song needs to outlast the navigation sequence.
     mount(
         &mut nano,
         (0..32)
             .map(|i| {
-                (format!("SONG{i:02}.WAV"), {
-                    let mut wav = wave_frames(if i == 0 { 960_000 } else { 7200 });
-                    let info = format!("LIST\x14\0\0\0INFOIART\x08\0\0\0Artist{i:02}");
-                    wav.splice(36..36, info.bytes());
-                    let size = (wav.len() - 8) as u32;
-                    wav[4..8].copy_from_slice(&size.to_le_bytes());
-                    wav
-                })
+                (
+                    format!("SONG{i:02}.WAV"),
+                    tagged_wave(
+                        if i == 0 { 960_000 } else { 7200 },
+                        &format!("Artist{i:02}"),
+                    ),
+                )
             })
             .collect(),
     );
@@ -1281,17 +1294,16 @@ fn browse_full_catalog_during_playback() {
     for _ in 0..5 {
         step(&mut nano, "play");
     }
-    let browse = |nano: &mut Nano, event| {
+    let mut navigation_frames = 0;
+    let mut browse = |nano: &mut Nano, event| {
         nano.input(event);
         // Allow the rocker to release and the OLED to finish updating.
         for _ in 0..15 {
             let pcm = step(nano, "browse");
             // One million guest instructions at 24 MHz spans 2,000 stereo frames.
-            assert_eq!(
-                wave_polarities(&pcm).iter().sum::<usize>(),
-                2000,
-                "lost audio after {event:?}"
-            );
+            let frames = wave_polarities(&pcm).iter().sum::<usize>();
+            assert_eq!(frames, 2000, "lost audio after {event:?}");
+            navigation_frames += frames;
         }
     };
     for event in [Back, Back, Rotate(1), Select] {
@@ -1340,6 +1352,76 @@ fn browse_full_catalog_during_playback() {
         &folder(Some(Some(0))),
         "return to active file",
         true,
+    );
+
+    for i in 0..32 {
+        let tag = format!("Artist{i:02}");
+        assert!(in_catalog(&nano, &tag), "missing {tag} in live catalog RAM");
+    }
+    let live = nano.playback_probe();
+    assert!(live.tx && live.dma_channels != 0, "{live:?}");
+
+    mount(&mut nano, vec![]);
+    let missing = screens().missing;
+    await_screen(&mut nano, &missing, "eject indexed card");
+    quiet(&mut nano, &missing, "indexed card absent");
+    let retired = nano.playback_probe();
+    assert!(
+        !retired.tx && retired.dma_channels == 0 && retired.sd_idle && retired.cal_idle,
+        "{retired:?}"
+    );
+    assert_eq!(retired.dma_starts, live.dma_starts);
+
+    mount(
+        &mut nano,
+        (0..3)
+            .map(|i| {
+                (
+                    format!("NEW{i}.WAV"),
+                    tagged_wave(7200, &format!("Fresh0{i}x")),
+                )
+            })
+            .collect(),
+    );
+    for _ in 0..12 {
+        assert_eq!(signal(&step(&mut nano, "insert replacement card")), 0);
+    }
+    if exact(&nano, &missing) {
+        nano.input(Select);
+    }
+    let new_files = list_frame(
+        "SD CARD",
+        0,
+        ["NEW0.WAV", "NEW1.WAV", "NEW2.WAV"],
+        [MusicRow::Track; 3],
+    );
+    expect_page(&mut nano, &new_files, "replacement SD root", false);
+    for event in [Back, Rotate(1), Select] {
+        settle(&mut nano, event, "open replacement Artists");
+    }
+    let new_artists = list_frame(
+        "Artists",
+        0,
+        ["Fresh00x", "Fresh01x", "Fresh02x"],
+        [MusicRow::Artist; 3],
+    );
+    expect_page(&mut nano, &new_artists, "replacement Artists", false);
+    quiet(
+        &mut nano,
+        &new_artists,
+        "replacement catalog stays published",
+    );
+    for tag in ["Fresh00x", "Fresh01x", "Fresh02x"] {
+        assert!(
+            in_catalog(&nano, tag),
+            "missing {tag} in remounted catalog RAM"
+        );
+    }
+    assert_eq!(nano.playback_probe().dma_starts, retired.dma_starts);
+    eprintln!(
+        "catalog: {} bytes, 32 live artist tags, {navigation_frames} valid WAV frames during navigation, \
+         3 replacement artist tags, zero additional DMA starts after eject",
+        nano.catalog_ram().len(),
     );
 }
 

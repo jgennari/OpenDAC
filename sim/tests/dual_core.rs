@@ -473,6 +473,12 @@ fn linked_player_profile_counts_a_pcm_deadline_miss() {
         .expect("missing emergency mute");
     assert!((hold_start..hold_start + 80_000 * 48).contains(&mute.cycles));
     let mute_slot = usize::try_from(mute.wire_words - wire_base).unwrap();
+    eprintln!(
+        "starvation: emergency mute {} modeled cycles after hold, \
+         {} clocked slots after mute, NTV1 {terminal:?}",
+        mute.cycles - hold_start,
+        wire.len() - mute_slot,
+    );
     assert!(!wire[mute_slot..].is_empty(), "missing clocked shutdown");
     assert!(
         wire[mute_slot..].iter().all(|&word| word == 0),
@@ -1597,12 +1603,47 @@ fn linked_gapless_rate_change_restarts() {
         ],
         5,
     );
+    let idle = nano.playback_probe();
+    nano.set_host_muted(false);
     nano.input(Event::Play);
     let mut wire = vec![];
+    let mut rates = Vec::new();
+    let mut routes = [None; 2];
     for _ in 0..240 {
         wire.extend(run_instructions(&mut nano, 1_000_000));
+        for chunk in nano.drain_host() {
+            if rates.last() != Some(&chunk.rate_hz) {
+                rates.push(chunk.rate_hz);
+            }
+        }
+        let probe = nano.playback_probe();
+        if probe.tx && probe.dma_channels != 0 {
+            let transport = probe.dma_starts - idle.dma_starts;
+            assert!((1..=2).contains(&transport), "{probe:?}");
+            routes[transport as usize - 1].get_or_insert(probe.route);
+        }
     }
-    assert_eq!(nano.playback_probe().dma_starts, 2);
+    assert_eq!(rates, [48_000, 44_100]);
+    let [Some(wav_route), Some(mp3_route)] = routes else {
+        panic!("missing live transport: {routes:x?}");
+    };
+    assert_ne!(
+        wav_route[..3],
+        mp3_route[..3],
+        "clock routing did not change"
+    );
+    assert_eq!(nano.playback_probe().dma_starts, idle.dma_starts + 2);
+    let status = nano.device_ntv1(2).unwrap();
+    assert_eq!(
+        &status[..5],
+        &[4, 44_100, MP3_FRAMES as u32, MP3_FRAMES as u32, 0]
+    );
+    assert_eq!((status[6], status[9]), (0, 0), "{status:?}");
+    replay::assert_retired(&mut nano, idle.route);
+    eprintln!(
+        "WAV→MP3: host rates {rates:?}, routes {wav_route:x?} → {mp3_route:x?} → idle {:x?}, NTV1 {status:?}",
+        idle.route
+    );
     let at = source_begin(&wire, &expected) + expected.len();
     verify_exact_wire(&wire[..at + 960], &expected, "WAV before rate change");
     verify_mp3_wire(
