@@ -668,6 +668,10 @@ impl Board {
         self.input.enqueue(event);
     }
 
+    pub(super) fn set_wheel_phase(&mut self, phase: usize) {
+        self.input.set_wheel_phase(phase);
+    }
+
     /// The last complete panel refresh, in upright 128×32 OLED page order.
     pub fn frame(&self) -> &[u8; 512] {
         &self.panel.frame

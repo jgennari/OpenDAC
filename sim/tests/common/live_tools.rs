@@ -194,6 +194,65 @@ fn lag_one(pcm: &[i16]) -> f64 {
 
 #[test]
 #[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
+fn linked_gpio_detents_in_menu_and_live_sine() {
+    let mut p = Player::new();
+    p.tools(0);
+    p.navigate(&[Event::Select, Event::Select]); // Open the tone editor and choose 100 Hz steps.
+    p.nano.set_power_inputs(false, false);
+    p.advance(SETTLE);
+    let initial = *p.nano.frame();
+
+    // Drive the same two-edge turn in both loops. The 800 us intermediate
+    // phase expires with elapsed time, even when the guest never reads it.
+    let detent = |p: &mut Player, phases: [usize; 2]| {
+        p.nano.set_wheel_phase(phases[0]);
+        p.nano.run(19_200).unwrap(); // 800 us at 48 MHz, two cycles per budget unit.
+        p.nano.set_wheel_phase(phases[1]);
+    };
+    detent(&mut p, [1, 2]);
+    assert!(p.advance(SETTLE).is_empty());
+    assert_ne!(
+        *p.nano.frame(),
+        initial,
+        "idle editor lost the forward detent"
+    );
+    detent(&mut p, [1, 0]);
+    assert!(p.advance(SETTLE).is_empty());
+    assert_eq!(
+        *p.nano.frame(),
+        initial,
+        "idle editor lost the reverse detent"
+    );
+
+    p.start();
+    assert_frequency(&p.window(), 440.0);
+
+    // Shift the first turn 2.5 ms relative to the 100 ms PCM observation window.
+    assert!(audible(&p.advance(60_000)));
+
+    // Check each step so a missed forward and reverse turn cannot cancel.
+    for (phases, expected) in [
+        ([1, 2], 540.0),
+        ([3, 0], 640.0),
+        ([3, 2], 540.0),
+        ([1, 0], 440.0),
+    ] {
+        let before = p.nano.cycles();
+        detent(&mut p, phases);
+        let transition = p.window_since(before);
+        assert!(transition.chunks_exact(480).all(audible));
+        assert_frequency(&p.window(), expected);
+    }
+
+    p.nano.input(Event::Back);
+    assert!(audible(&p.advance(SETTLE)));
+    await_silence(&mut p.nano, "physical Back");
+    codec_shutdown_events(&p.nano);
+    assert!(p.advance(SETTLE).is_empty());
+}
+
+#[test]
+#[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_live_tone_controls_and_volume_limit() {
     let mut p = Player::new();
     p.navigate(&[

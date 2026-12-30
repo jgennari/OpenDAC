@@ -417,6 +417,11 @@ impl Nano {
         self.board.input(event);
     }
 
+    /// Drive raw quadrature levels (00, 01, 11, 10) without queuing a gesture.
+    pub fn set_wheel_phase(&mut self, phase: usize) {
+        self.board.set_wheel_phase(phase);
+    }
+
     pub fn frame(&self) -> &[u8; 512] {
         self.board.frame()
     }
