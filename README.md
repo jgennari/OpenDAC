@@ -134,6 +134,14 @@ Full verification runs the [Chromium playback checks](docs/development/055-brows
 
 [Web development](sim/web/README.md) · [Build map](docs/build-map.md) · [Connected Device](sim/README.md#connected-device) · [Documentation](docs/README.md)
 
+## Host qualification
+
+Use Node.js 24 and run `./scripts/qualify.sh --help` from the checkout. The [host test matrix](docs/verification/v070-matrix.md) separates desktop callback timing, physical USB results and electrical measurements.
+
+- After building the player, run `NANO_RX="$(./scripts/player.sh path)" ./scripts/qualify.sh --device desktop --suite playback` for the [desktop callback test](docs/development/070-desktop.md).
+- Build the simulator with `cargo build --offline --locked -p opendac-sim`. Follow the [USB DAC procedure](docs/development/070-hostdac.md) for `./scripts/qualify.sh --device nano --suite usb-dac` with a private [DAC1](docs/development/070-dac.md) build. The [macOS test streamer](docs/development/070-stream.md) targets a specific Nano. The [linked replay](docs/development/070-replay.md) needs no hardware.
+- For `./scripts/qualify.sh --device nano --suite usb-file`, supply both volume labels and existing read fixtures as shown in the [USB File procedure](docs/development/070-file.md). SD write testing is opt-in.
+
 ## On the Nano
 
 **Public `.bin` downloads are for the emulator only.** Physical firmware is experimental. Keep headphones and speakers disconnected during bench tests. USB Control shutdown retains the power latch. Recovery from arbitrary boot failures remains unverified.

@@ -35,3 +35,17 @@ counts with desktop frame counts over matching intervals. Distinguish
 host submission, firmware consumption and measured output. Independent
 wire timing and analog capture belong to v0.9.0. Keep the DAC output path
 separate until physical pacing and queue behavior have been verified.
+
+## Initial Mac observations
+
+On an Apple Silicon Mac, the private `deb193c` build switched from USB
+Control to Echo Nano DAC. The [streamer](../development/070-stream.md)
+identified one matching USB device and one matching HAL output. It submitted
+480,000 frames in 938 callbacks, with the first scheduled output 71.38 ms
+after start and 10,000.024 ms of scheduled audio. This build predates DAC1.
+The host observation cannot establish Nano reception or output continuity.
+
+Both the Linux and macOS player builds with DAC1 passed the two linked
+[DAC telemetry tests](../development/070-replay.md) and all 26 existing
+Nano endurance tests on the Mac. The timeout case deliberately starves the
+stream. It does not qualify continuous physical playback.
