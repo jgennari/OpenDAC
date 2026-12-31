@@ -10,14 +10,6 @@
 2. **Verify** — Include evidence in `docs/` with the feature commit. Once the feature lands on `main`, mark verified results `- [x]` here and link to the evidence. Track simulator, digital hardware and measured analog checks separately. Leave unverified checks open.
 3. **Release** — Move open items to their next target or Unscheduled. Archive finished milestones [newest first](docs/history/roadmap.md). Update the [baseline](#verified-baseline) and [changelog](CHANGELOG.md).
 
-## v0.7.0 — USB modes & cross-platform emulator parity
-
-- [x] Measure [USB DAC startup, average packet pacing, drift correction and queue bounds](docs/verification/v070-matrix.md#first-dac-endurance-attempt) on a physical Mac. Keep the PCM sink separate pending cross-host checks.
-- [x] Verify [30-minute Mac DAC endurance](docs/verification/v070-matrix.md#timing-comparison-and-dac-repeat) from two retained snapshots with zero underruns or overflows. Both timed reports missed the Control deadline.
-- [x] Verify [Play exit during active streaming](docs/verification/v070-matrix.md#active-dac-exit-on-macos) on the fixed Nano. Control returned in 40.542 s including operator time, with zero overflows or underruns.
-- [x] Measure [sustained SD transfers and delayed internal detection](docs/verification/v070-matrix.md#usb-file-repeat) on macOS. Verify file integrity and automatic cleanup.
-- [x] Test [desktop callback playback](docs/verification/v070-matrix.md#desktop-verification-on-2026-12-30) on macOS, Windows and Linux and [compare timing with Nano counters](docs/verification/v070-matrix.md#timing-comparison-and-dac-repeat).
-
 ## v0.8.0 — Large-card library & physical controls
 
 ### Library and controls
@@ -107,6 +99,7 @@ Keep production builds independent of [stock fixtures](docs/history/stock-option
 
 | Area | Evidence and scope |
 | --- | --- |
+| USB and desktop v0.7.0 | [Mac USB and three-platform desktop checks](docs/verification/v070-matrix.md) covered SD file integrity, two DAC endurance runs and a separate active exit on revised firmware. Physical Windows and Linux USB checks remain open for v0.9.0. |
 | Digital player v0.6.0 | [Nano controls and File recovery](docs/verification/v060-controls.md), [playback matrix](docs/verification/v060-matrix.md) and [linked fault tests](docs/development/060-core.md) passed within the [archived scope](docs/history/roadmap.md#v060--digital-player--signal-tool-qualification-on-hw-100). Electrical and multi-card checks remain open for v0.9.0. |
 | Diagnostics v0.5.15 | [Physical Nano tests](docs/verification/v0515-nano.md) covered FLAC, automatic advance, exact 96 kHz EOF, mixed rates, wake and a live tone. [Control latency](docs/development/0515-controls.md) remains simulator-only. |
 | Menus v0.5.14 | [Host tests and Nano OLED captures](docs/development/oled-navigation.md#nano-menu-checks) verified menu boundaries, battery visibility, Settings labels and both storage highlights. |

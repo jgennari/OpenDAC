@@ -13,6 +13,14 @@ These results cover individual checks from the v0.6.0–v0.8.0 plans. The remain
 - [x] Verify [dual writable USB File mounts](../firmware/usb-modes.md#nano-bench-results) on the Nano and macOS. Both volumes mounted automatically twice, passed checksum checks across eject and remount, and ejected with a steady display.
 - [x] Verify [persistent browsing, Settings playback and wheel holds](../development/music.md#now-playing) in Virtual Nano.
 
+## v0.7.0 — USB modes & cross-platform emulator parity
+
+- [x] Measure [USB DAC startup, average packet pacing, drift correction and queue bounds](../verification/v070-matrix.md#first-dac-endurance-attempt) on a physical Mac. Keep the PCM sink separate pending cross-host checks.
+- [x] Verify [30-minute Mac DAC endurance](../verification/v070-matrix.md#timing-comparison-and-dac-repeat) from two retained snapshots with zero underruns or overflows. Both timed reports missed the Control deadline.
+- [x] Verify [Play exit during active streaming](../verification/v070-matrix.md#active-dac-exit-on-macos) on the fixed Nano. Control returned in 40.542 s including operator time, with zero overflows or underruns.
+- [x] Measure [sustained SD transfers and delayed internal detection](../verification/v070-matrix.md#usb-file-repeat) on macOS. Verify file integrity and automatic cleanup.
+- [x] Test [desktop callback playback](../verification/v070-matrix.md#desktop-verification-on-2026-12-30) on macOS, Windows and Linux and [compare timing with Nano counters](../verification/v070-matrix.md#timing-comparison-and-dac-repeat).
+
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
 
 The [installed candidate](../verification/v060-controls.md#recovery-on-deb193c) recovered after protected SD removal and played the mixed-rate album again. Testing used one Nano, one SD card, macOS and Virtual Nano. [Instrumented and multi-card checks](../../ROADMAP.md#instrumented-player-and-signal-tool-checks) remain required for v0.9.0. Keep headphones and speakers disconnected pending [electrical qualification](../verification/analog-evidence.md). See [completed checks](../history/roadmap.md#completed-checks-across-milestones).
