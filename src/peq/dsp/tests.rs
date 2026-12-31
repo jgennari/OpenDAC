@@ -225,6 +225,72 @@ fn stereo_impulse_and_pcm_match_independent_double_precision() {
 }
 
 #[test]
+fn bass_reduction_full_scale_reversal_clip_telemetry() {
+    const RATE: u32 = 44_100;
+    const INITIAL: [i32; 2] = [i32::MAX, i32::MIN];
+    const REVERSED: [i32; 2] = [i32::MIN, i32::MAX];
+    let mut profile = crate::peq::builtin(2); // Bass Reduction
+    profile.bands[1] = Band {
+        enabled: true,
+        gain: -5,
+        ..Band::NEUTRAL
+    };
+    let prepared = Prepared::new(&profile, RATE).unwrap();
+    let auto = -(prepared.headroom().required_tenths as i16);
+    let min = f64::from(i32::MIN);
+    let max = f64::from(i32::MAX);
+
+    for (label, preamp, should_clip) in [
+        ("Unity", 0, true),
+        ("Auto", auto, true),
+        ("Manual", -32, false),
+    ] {
+        let mut engine = Engine::new();
+        engine.reset(&prepared.with_preamp(preamp).unwrap());
+        let mut references = INITIAL.map(|_| Reference::new(&Profile { preamp, ..profile }, RATE));
+
+        // Hold both polarities long enough for the fade and filter histories to settle.
+        let mut pcm = [INITIAL; 4096];
+        engine.process(&mut pcm);
+        assert!(engine.settled());
+        assert_eq!(engine.take_clips(), Clips::default(), "{label} warmup");
+        for _ in &pcm {
+            for (reference, input) in references.iter_mut().zip(INITIAL) {
+                reference.process(f64::from(input));
+            }
+        }
+
+        pcm.fill(REVERSED);
+        engine.process(&mut pcm);
+        let clips = engine.take_clips();
+
+        let mut reference_clips = 0;
+        let mut reference_peak: f64 = 0.0;
+        let mut output_peak: f64 = 0.0;
+        let mut max_error: f64 = 0.0;
+        for frame in pcm {
+            for ((reference, input), output) in references.iter_mut().zip(REVERSED).zip(frame) {
+                let expected = reference.process(f64::from(input));
+                reference_clips += u32::from(expected < min || expected > max);
+                reference_peak = reference_peak.max(expected.abs());
+                output_peak = output_peak.max(f64::from(output).abs());
+                max_error = max_error.max((f64::from(output) - expected.clamp(min, max)).abs());
+            }
+        }
+        std::eprintln!(
+            "{label} ({:.1} dB): {clips:?}, output peak {:.9} FS, unclipped reference peak {:.9} FS, max error {max_error:.1} LSBs",
+            f64::from(preamp) / 10.0,
+            output_peak / PCM_SCALE,
+            reference_peak / PCM_SCALE
+        );
+        assert_eq!(clips.internal, 0, "{label}");
+        assert_eq!(clips.output > 0, should_clip, "{label}");
+        assert_eq!(clips.output, reference_clips, "{label}");
+        assert!(max_error / PCM_SCALE < 1e-4, "{label}: {max_error} LSBs");
+    }
+}
+
+#[test]
 fn bypass_ramps_latest_revision_and_clip_telemetry() {
     let mut engine = Engine::new();
     let pcm = [[i32::MAX, i32::MIN], [1, -1], [0, 0]];
