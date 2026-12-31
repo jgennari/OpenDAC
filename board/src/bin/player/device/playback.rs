@@ -50,6 +50,26 @@ impl WheelCapture {
 
 impl DeviceMenu {
     #[inline(never)]
+    pub(super) fn service_peq(&mut self) -> bool {
+        let t = &mut self.menu.tools;
+        let update = self
+            .peq
+            .service(&mut t.slot, t.ui.equalizer(), self.menu.now_us);
+        self.menu.dirty |= update.dirty;
+        // Keep the engine-only integration independent of the preset store.
+        if let Some(peq::Preference {
+            id,
+            profile,
+            enabled,
+            policy,
+        }) = update.preference
+        {
+            let _ = (id, profile, enabled, policy);
+        }
+        update.suspend
+    }
+
+    #[inline(never)]
     pub(super) fn run_native(&mut self) {
         if self.power_stopping() || self.loader_at_us.is_some() || !self.menu.tools.ready {
             return;
@@ -94,6 +114,15 @@ impl DeviceMenu {
         let mut capture = WheelCapture::default();
 
         while self.menu.tools.slot.native_busy() {
+            // This runs before the first native service, while the route is
+            // muted, and between subsequent render iterations.
+            if tool.is_none()
+                && !self.menu.tools.stop
+                && self.loader_at_us.is_none()
+                && self.service_peq()
+            {
+                self.menu.tools.stop = true;
+            }
             let t = &mut self.menu.tools;
             let stop = t.stop || self.loader_at_us.is_some();
             if tool.is_some() {
@@ -208,6 +237,15 @@ impl DeviceMenu {
             t.slot.native_finish(&mut t.ui, self.menu.now_us);
         }
         t.slot.release_native();
+        // Observe rate zero before the next start, even at the same rate.
+        // A quarantined renderer must retain its existing ownership.
+        if tool.is_none()
+            && !self.power_stopping()
+            && self.loader_at_us.is_none()
+            && !self.menu.tools.slot.native_quarantined()
+        {
+            self.service_peq();
+        }
         self.menu.controls.discard_partial_turn();
         self.menu.dirty = true;
         self.menu.advance_clock();

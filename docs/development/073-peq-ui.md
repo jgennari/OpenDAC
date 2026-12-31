@@ -45,3 +45,18 @@ shows skipped when PEQ has been requested.
 Run `CARGO_BUILD_JOBS=2 cargo test -p opendac --lib ui::` for the OLED and
 navigation tests. The UI worktree has no physical Nano checks. Use the
 integrated board build for simulator, timing, flash-size and analog evidence.
+
+## Device loop
+
+The foreground coordinator runs while idle and between local playback audio
+service iterations. The first iteration primes retained attenuation while the
+new route is muted. A failed prime requests native stop through the normal
+retirement path. The device observes rate zero after retirement so that even a
+same-rate restart primes a fresh renderer. Signal tools use their existing
+unfiltered route. USB streaming and file sharing run outside the coordinator.
+The DAC header renders the skipped badge from the UI preference.
+
+Use `CARGO_BUILD_JOBS=2 cargo test -p opendac-board --test peq_control` to check
+priming, retirement, retained trim and graph generation on the host. Use
+`CARGO_BUILD_JOBS=2 ./scripts/player.sh build` to link the Nano player and CAL
+module.

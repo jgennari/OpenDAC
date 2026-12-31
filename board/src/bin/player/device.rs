@@ -452,6 +452,7 @@ impl Registers for Menu {
 
 struct DeviceMenu {
     preferences: crate::media::preferences::Preferences,
+    peq: peq::PeqControl,
     shutdown: shutdown::Shutdown,
     proof: size::Proof,
 
@@ -477,6 +478,8 @@ struct DeviceMenu {
 
 #[path = "device/battery.rs"]
 mod battery;
+#[path = "device/peq.rs"]
+mod peq;
 #[path = "device/playback.rs"]
 mod playback;
 #[path = "device/session.rs"]
@@ -586,6 +589,7 @@ unsafe fn initialize() -> &'static mut DeviceMenu {
     let dev = unsafe {
         initialize_fields!(dev, DeviceMenu {
             preferences: write Default::default(),
+            peq: write Default::default(),
             shutdown: write Default::default(),
             proof: write proof,
             menu: with start,
@@ -633,6 +637,9 @@ impl DeviceMenu {
             // mount or prefill. Bound the delay even on USB disconnect.
             self.menu.dirty |= t.slot.poll(&mut t.ui, self.menu.now_us, t.ready);
 
+            if self.usb.is_control() && self.menu.tools.ui.usb_mode() == UsbMode::Control {
+                self.service_peq();
+            }
             self.run_native();
 
             *media_deadline = self.menu.now_us + 3000;
@@ -648,6 +655,9 @@ extern "C" fn run() -> bool {
     if dev.proof.passed() {
         let t = &mut dev.menu.tools;
         dev.preferences.boot(&mut t.slot, &mut t.ui);
+        let eq = t.ui.equalizer();
+        eq.restore(None, false, Default::default());
+        eq.set_live_preview(true);
     }
     dev.menu.render(&mut dev.frame);
     update_panel(dev, true);
