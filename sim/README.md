@@ -42,6 +42,8 @@ Run `./scripts/build-dist.sh` from the repository root to refresh all local arti
 
 Run `./scripts/player.sh build` to link the unified player ELF, then `./scripts/player.sh check` to verify it and refresh the local desktop release. Set `OPENDAC_REFRESH_SIM=0` for the check to skip the desktop refresh. See the [build map](../docs/build-map.md) for the firmware distribution. The emulator runs the exact same unmodified 192 KiB IRQ player binary used on physical hardware.
 
+For split-player development, import the Core A ELF with the embedded CAL companion. See the [split ELF test procedure](../docs/development/split-sim.md).
+
 ## Controls
 
 For a tone in player firmware v0.3.2 or later, open **Tools → Sine Tone** from Home. Set the system output volume low. Press Next for 1 kHz, then press **Space** to start the tone. Turn the wheel to retune it, press **Space** to pause or resume, and press **Esc** to stop.

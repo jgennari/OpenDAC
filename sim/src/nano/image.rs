@@ -1,29 +1,43 @@
 //! Decode the Nano firmware image formats used by the emulator.
 
 use opendac::nano_layout::{
-    RX_BASE as BASE, RX_BYTES, SLOT_BYTES as SLOT, SLOT_CODE_OFFSET as CODE,
-    SLOT_HEADER_BYTES as HEADER, SLOT_LABEL, STACK_TOP as STACK, VECTORS_BYTES, compatibility,
+    CATALOG_BASE, CATALOG_BYTES, RX_BASE as BASE, RX_BYTES, SLOT_BYTES as SLOT,
+    SLOT_CODE_OFFSET as CODE, SLOT_HEADER_BYTES as HEADER, SLOT_LABEL, STACK_TOP as STACK,
+    VECTORS_BYTES, compatibility,
 };
 
 const VECTORS: usize = VECTORS_BYTES as usize;
 const MAX_RX: usize = RX_BYTES as usize;
 const ELF_MAGIC: &[u8] = b"\x7fELF";
+const SHDR: usize = 40;
 
-/// Return the borrowed RX payload linked at 0x03050000. Accepts a canonical
-/// Nano slot, a single-load ARM ELF32 executable, or bare RX bytes.
-/// Validation is structural. Callers must select firmware they trust.
-pub fn rx(data: &[u8]) -> Result<&[u8], String> {
+pub(super) const CAL_RETENTION_BASE: u32 = CATALOG_BASE + CATALOG_BYTES;
+
+pub(super) struct Image<'a> {
+    pub rx: &'a [u8],
+    pub cal: Option<CalModule<'a>>,
+}
+
+pub(super) struct CalModule<'a> {
+    pub size: usize,
+    pub bytes: Option<&'a [u8]>,
+}
+
+/// Decode a Nano slot, single-load ARM ELF32 executable, or bare RX bytes.
+pub(super) fn decode(data: &[u8]) -> Result<Image<'_>, String> {
     if data.starts_with(ELF_MAGIC) {
-        elf(data)
-    } else if data.len() == SLOT
+        return elf(data);
+    }
+    let rx = if data.len() == SLOT
         || data.get(0x10..0x18) == Some(b"Rockchip")
         || data.get(0x1f8..HEADER) == Some(b"RKnanoFW")
     {
-        candidate(data)
+        candidate(data)?
     } else {
         vectors(data, MAX_RX)?;
-        Ok(data)
-    }
+        data
+    };
+    Ok(Image { rx, cal: None })
 }
 
 fn checked_slice(data: &[u8], start: usize, len: usize) -> Result<&[u8], String> {
@@ -127,10 +141,9 @@ fn candidate(data: &[u8]) -> Result<&[u8], String> {
     Ok(payload)
 }
 
-fn elf(data: &[u8]) -> Result<&[u8], String> {
+fn elf(data: &[u8]) -> Result<Image<'_>, String> {
     const ELF_HEADER: usize = 52;
     const PHDR: usize = 32;
-    const SHDR: usize = 40;
     let header = checked_slice(data, 0, ELF_HEADER)?;
     if header[4..7] != [1, 1, 1] // ELF32, little-endian, current identifier
         || half(header, 16)? != 2 // ET_EXEC
@@ -187,12 +200,16 @@ fn elf(data: &[u8]) -> Result<&[u8], String> {
     let shnum = half(header, 48)? as usize;
     let shstr = half(header, 50)? as usize;
     if shoff == 0 && shnum == 0 && shstr == 0 {
-        return Ok(payload);
+        return Ok(Image {
+            rx: payload,
+            cal: None,
+        });
     }
     if shoff < ELF_HEADER || shnum == 0 || shstr >= shnum || half(header, 46)? as usize != SHDR {
         return Err("invalid ELF section table".into());
     }
-    for sh in checked_slice(data, shoff, shnum * SHDR)?.chunks_exact(SHDR) {
+    let sections = checked_slice(data, shoff, shnum * SHDR)?;
+    for sh in sections.chunks_exact(SHDR) {
         let kind = word(sh, 4)?;
         let flags = word(sh, 8)?;
         let size = word(sh, 20)? as usize;
@@ -216,12 +233,135 @@ fn elf(data: &[u8]) -> Result<&[u8], String> {
             checked_slice(payload, relative, size)?;
         }
     }
-    Ok(payload)
+    Ok(Image {
+        rx: payload,
+        cal: cal_module(data, sections, shstr)?,
+    })
+}
+
+fn section_data<'a>(data: &'a [u8], sh: &[u8]) -> Result<&'a [u8], String> {
+    checked_slice(data, word(sh, 16)? as usize, word(sh, 20)? as usize)
+}
+
+fn string_at(table: &[u8], offset: u32) -> Result<&[u8], String> {
+    let tail = table
+        .get(offset as usize..)
+        .ok_or("invalid ELF string offset")?;
+    let end = tail
+        .iter()
+        .position(|&byte| byte == 0)
+        .ok_or("unterminated ELF string")?;
+    Ok(&tail[..end])
+}
+
+fn cal_module<'a>(
+    data: &'a [u8],
+    sections: &[u8],
+    shstr: usize,
+) -> Result<Option<CalModule<'a>>, String> {
+    const SYMBOL: usize = 16;
+    let headers = sections.chunks_exact(SHDR);
+    let mut bytes = None;
+    if shstr != 0 {
+        let sh = headers.clone().nth(shstr).unwrap();
+        if word(sh, 4)? != 3 {
+            return Err("invalid ELF section names".into());
+        }
+        let names = section_data(data, sh)?;
+        for sh in headers.clone().skip(1) {
+            if string_at(names, word(sh, 0)?)? != b".cal_module" {
+                continue;
+            }
+            if bytes.is_some() || word(sh, 4)? != 1 || word(sh, 8)? & 2 != 0 {
+                return Err("expected one nonallocated .cal_module PROGBITS section".into());
+            }
+            bytes = Some(section_data(data, sh)?);
+        }
+    }
+
+    let mut bounds = [None; 5];
+    let names: [&[u8]; 5] = [
+        b"__cal_module_load",
+        b"__cal_module_bytes",
+        b"__cal_rx_source",
+        b"__cal_rx_limit",
+        b"__cal_checksum",
+    ];
+    for sh in headers.clone().filter(|sh| word(sh, 4) == Ok(2)) {
+        let table = section_data(data, sh)?;
+        if word(sh, 36)? as usize != SYMBOL || !table.len().is_multiple_of(SYMBOL) {
+            return Err("invalid ELF symbol table".into());
+        }
+        let strings = headers
+            .clone()
+            .nth(word(sh, 24)? as usize)
+            .ok_or("missing ELF symbol strings")?;
+        if word(strings, 4)? != 3 {
+            return Err("invalid ELF symbol strings".into());
+        }
+        let strings = section_data(data, strings)?;
+        for symbol in table.chunks_exact(SYMBOL) {
+            if half(symbol, 14)? == 0 {
+                continue;
+            }
+            let name = string_at(strings, word(symbol, 0)?)?;
+            if let Some(index) = names.iter().position(|&key| key == name) {
+                let value = word(symbol, 4)?;
+                if bounds[index]
+                    .replace(value)
+                    .is_some_and(|previous| previous != value)
+                {
+                    return Err("conflicting split CAL symbols".into());
+                }
+            }
+        }
+    }
+
+    if bytes.is_none() && bounds[0].is_none() && bounds[1].is_none() {
+        return Ok(None);
+    }
+    let [
+        Some(load),
+        Some(size),
+        Some(source),
+        Some(limit),
+        Some(checksum),
+    ] = bounds
+    else {
+        return Err("missing split CAL metadata".into());
+    };
+    if load != CATALOG_BASE
+        || size == 0
+        || size % 4 != 0
+        || size > CATALOG_BYTES
+        || source != CAL_RETENTION_BASE
+        || source.checked_add(size) != Some(limit)
+        || limit > BASE
+    {
+        return Err("invalid split CAL load or retention bounds".into());
+    }
+    let size = size as usize;
+    if let Some(bytes) = bytes {
+        if bytes.len() != size {
+            return Err("split CAL module size disagrees with ELF symbols".into());
+        }
+        let hash = bytes.chunks_exact(4).fold(0x811c_9dc5_u32, |hash, bytes| {
+            (hash ^ u32::from_le_bytes(bytes.try_into().unwrap())).wrapping_mul(0x0100_0193)
+        });
+        if hash != checksum {
+            return Err("split CAL module checksum mismatch".into());
+        }
+    }
+    Ok(Some(CalModule { size, bytes }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rx(data: &[u8]) -> Result<&[u8], String> {
+        decode(data).map(|image| image.rx)
+    }
 
     fn put(data: &mut [u8], offset: usize, value: u32) {
         data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
@@ -255,6 +395,123 @@ mod tests {
         }
         data.extend(bare());
         data
+    }
+
+    const COMPANION: [u8; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
+
+    fn split_executable() -> (Vec<u8>, usize, usize, usize) {
+        let mut elf = executable();
+        let module_offset = elf.len();
+        elf.extend(COMPANION);
+        let section_names = b"\0.shstrtab\0.cal_module\0.strtab\0.symtab\0";
+        let string_offset = elf.len();
+        elf.extend(section_names);
+        let symbol_names_offset = elf.len();
+        let mut symbols = vec![0; 16];
+        let mut strings = vec![0];
+        for (name, value) in [
+            ("__cal_module_load", CATALOG_BASE),
+            ("__cal_module_bytes", COMPANION.len() as u32),
+            ("__cal_rx_source", CAL_RETENTION_BASE),
+            (
+                "__cal_rx_limit",
+                CAL_RETENTION_BASE + COMPANION.len() as u32,
+            ),
+            ("__cal_checksum", 0xa3b2_5cab),
+        ] {
+            let mut symbol = [0; 16];
+            put(&mut symbol, 0, strings.len() as u32);
+            put(&mut symbol, 4, value);
+            symbol[12] = 0x10; // STB_GLOBAL
+            symbol[14..16].copy_from_slice(&0xfff1_u16.to_le_bytes()); // SHN_ABS
+            symbols.extend(symbol);
+            strings.extend(name.as_bytes());
+            strings.push(0);
+        }
+        elf.extend(&strings);
+        let symbol_offset = elf.len();
+        elf.extend(&symbols);
+
+        let section_offset = elf.len();
+        put(&mut elf, 32, section_offset as u32);
+        put(&mut elf, 46, 5 << 16 | SHDR as u32);
+        elf[50] = 1;
+        elf.resize(section_offset + SHDR, 0);
+        for (name, kind, offset, size, link, entsize) in [
+            (1, 3, string_offset, section_names.len(), 0, 0),
+            (11, 1, module_offset, COMPANION.len(), 0, 0),
+            (23, 3, symbol_names_offset, strings.len(), 0, 0),
+            (31, 2, symbol_offset, symbols.len(), 3, 16),
+        ] {
+            let mut sh = [0; SHDR];
+            for (at, value) in [
+                (0, name),
+                (4, kind),
+                (16, offset as u32),
+                (20, size as u32),
+                (24, link),
+                (36, entsize),
+            ] {
+                put(&mut sh, at, value);
+            }
+            elf.extend(sh);
+        }
+        (elf, module_offset, section_offset + 2 * SHDR, symbol_offset)
+    }
+
+    #[test]
+    fn split_elf_preloads_only_catalog_before_reset() {
+        use crate::nano::{Nano, validate};
+        let (elf, _, _, _) = split_executable();
+        validate(&elf).unwrap();
+        assert_eq!(rx(&elf).unwrap(), bare());
+        let mut nano = Nano::load(&elf).unwrap();
+        assert_eq!(nano.cycles(), 0);
+        assert_eq!(&nano.catalog_ram()[..COMPANION.len()], &COMPANION);
+        let (load, retention, execution) = nano.cal_module_ram().unwrap();
+        assert_eq!(load, &COMPANION);
+        assert_eq!(retention, &[0; COMPANION.len()]);
+        assert_eq!(execution, &[0; COMPANION.len()]);
+        assert!(
+            Nano::load(&executable())
+                .unwrap()
+                .cal_module_ram()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn split_elf_with_missing_companion_has_empty_handoff() {
+        let (mut elf, _, section, _) = split_executable();
+        put(&mut elf, section, 0); // The companion section is no longer named.
+        let mut nano = crate::nano::Nano::load(&elf).unwrap();
+        assert_eq!(nano.cal_module_ram().unwrap().0, &[0; COMPANION.len()]);
+    }
+
+    #[test]
+    fn rejects_malformed_split_elf() {
+        let (elf, module, section, symbols) = split_executable();
+        for (index, offset, value) in [
+            ("allocated module", section + 8, 2),
+            ("wrong kind", section + 4, 8),
+            ("size mismatch", section + 20, 4),
+            ("unaligned length", symbols + 2 * 16 + 4, 7),
+            ("wrong load address", symbols + 16 + 4, CATALOG_BASE + 4),
+            (
+                "wrong retention start",
+                symbols + 3 * 16 + 4,
+                CAL_RETENTION_BASE + 4,
+            ),
+            ("wrong retention end", symbols + 4 * 16 + 4, BASE + 4),
+            ("invalid checksum", symbols + 5 * 16 + 4, 0),
+        ] {
+            let mut invalid = elf.clone();
+            put(&mut invalid, offset, value);
+            assert!(decode(&invalid).is_err(), "{index}");
+        }
+        let mut damaged = elf;
+        damaged[module] ^= 1;
+        assert!(decode(&damaged).is_err());
     }
 
     fn slot(profile: &[u8]) -> Vec<u8> {

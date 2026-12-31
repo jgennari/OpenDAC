@@ -21,7 +21,7 @@ pub use stack::StackWatermarks;
 
 /// Check a local firmware file before adding it to a version picker.
 pub fn validate(data: &[u8]) -> Result<(), String> {
-    image::rx(data).map(|_| ())
+    image::decode(data).map(|_| ())
 }
 
 /// Verify a virtual card before a firmware version has been selected.
@@ -49,6 +49,9 @@ pub struct PlaybackProbe {
     pub stack_floors_intact: bool,
 }
 
+#[doc(hidden)]
+pub type CalModuleRam<'a> = (&'a mut [u8], &'a mut [u8], &'a mut [u8]);
+
 pub struct Nano {
     cpu: Cpu,
     stack: Option<StackWatermarks>,
@@ -67,8 +70,12 @@ pub struct Nano {
 impl Nano {
     /// Boot at the reset vector in the exact loadable segment of the selected image.
     pub fn load(data: &[u8]) -> Result<Self, String> {
-        let rx = image::rx(data)?;
-        let mut words = rx.chunks_exact(4);
+        let image = image::decode(data)?;
+        let mut board = bus::Board::new(image.rx);
+        if let Some(cal) = image.cal {
+            board.load_cal_module(cal);
+        }
+        let mut words = image.rx.chunks_exact(4);
         let mut vector = || {
             words
                 .next()
@@ -87,8 +94,14 @@ impl Nano {
             cal_track_steps: 0,
             cal_track_snapshot: None,
             cycle_budget: 0,
-            board: bus::Board::new(rx),
+            board,
         })
+    }
+
+    /// Access the split CAL handoff, retained source and execution RAM for replay.
+    #[doc(hidden)]
+    pub fn cal_module_ram(&mut self) -> Option<CalModuleRam<'_>> {
+        self.board.cal_module_ram()
     }
 
     /// Enable Core A stack measurement on a freshly loaded Nano, before running it.

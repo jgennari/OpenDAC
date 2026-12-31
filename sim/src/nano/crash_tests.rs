@@ -36,11 +36,14 @@ fn read_crash(nano: &mut Nano) -> Option<[u32; wire::WORDS]> {
 
 fn warm_boot(data: &[u8], faulted: &mut Nano) -> Nano {
     let mut nano = Nano::load(data).unwrap();
+    // Preserve the new Loader copy over the old catalog contents.
+    let cal_load_end = layout::CATALOG_BASE + nano.board.cal_module_size() as u32;
     // Model the same SRAM contents through the player handoff, with fresh CPU
     // and peripheral state. The simulator does not emulate a hardware reset.
     for range in [
         layout::STACK_TOP..layout::STACK_TOP + layout::SCRATCH_BYTES,
-        layout::CRASH_BASE..layout::RX_BASE,
+        layout::CRASH_BASE..layout::CATALOG_BASE,
+        cal_load_end..layout::RX_BASE,
     ] {
         for address in range.step_by(4) {
             let word = faulted.board.read(address, 4).unwrap();
@@ -252,10 +255,17 @@ impl Bus for CalPanicBus<'_> {
 #[test]
 #[ignore = "requires a freshly linked player ELF"]
 fn linked_crash_cal_panic_notifies_core_a_without_touching_core_a_state() {
-    let data = std::fs::read(opendac_xtask::player::test_image()).unwrap();
+    let path = opendac_xtask::player::test_image();
+    let data = std::fs::read(&path).unwrap();
     let elf = Elf::parse(&data).unwrap();
-    let delta = layout::RX_BASE - layout::CAL_RX_BASE;
-    let panic = (panic_address(&elf) & !1) - delta;
+    let source = elf.symbols_named("__cal_rx_source")[0].value;
+    let delta = source - layout::CAL_RX_BASE;
+    let panic = if elf.section_by_name(".cal_module").is_some() {
+        let cal = std::fs::read(path.with_file_name("cal.elf")).expect("read sibling cal.elf");
+        panic_address(&Elf::parse(&cal).unwrap()) & !1
+    } else {
+        (panic_address(&elf) & !1) - delta
+    };
     let park = (elf.symbols_named("opendac_decode_core_fault_park")[0].value & !1) - delta;
     let mut nano = playing(&data);
     let latch = layout::HIGHRAM0_START + LATCH;

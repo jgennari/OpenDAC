@@ -286,24 +286,24 @@ fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano, internal_sd: bool, prob
     check_reserved(nano, "playback after USB and card replacement");
 }
 
-fn reserved_words() -> impl Iterator<Item = u32> {
+fn reserved_words(cal_module_size: usize) -> impl Iterator<Item = u32> {
     use opendac::nano_layout::{
         CATALOG_BASE, CATALOG_BYTES, CODEC_BASE, CODEC_END, CRASH_BASE, PAGE, RX_BASE,
     };
     (CRASH_BASE + PAGE..CODEC_BASE)
         .step_by(4)
         .chain((CODEC_END..CATALOG_BASE).step_by(4))
-        .chain((CATALOG_BASE + CATALOG_BYTES..RX_BASE).step_by(4))
+        .chain((CATALOG_BASE + CATALOG_BYTES + cal_module_size as u32..RX_BASE).step_by(4))
 }
 
 pub(super) fn seed_reserved(nano: &mut Nano) {
-    for address in reserved_words() {
+    for address in reserved_words(nano.board.cal_module_size()) {
         nano.board.write(address, 4, !address).unwrap();
     }
 }
 
 pub(super) fn check_reserved(nano: &mut Nano, stage: &str) {
-    for address in reserved_words() {
+    for address in reserved_words(nano.board.cal_module_size()) {
         assert_eq!(
             nano.board.read(address, 4).unwrap(),
             !address,

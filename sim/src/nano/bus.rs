@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use opendac::nano_layout::{
-    HIGHRAM0_END, HIGHRAM0_START as HIGH_BASE, HIGHRAM1_END, RX_BASE as IMAGE_BASE, SYSRAM0_START,
-    SYSRAM1_END as IMAGE_END,
+    CAL_RX_BASE, CATALOG_BASE, CATALOG_BYTES, HIGHRAM0_END, HIGHRAM0_START as HIGH_BASE,
+    HIGHRAM1_END, RX_BASE as IMAGE_BASE, SYSRAM0_START, SYSRAM1_END as IMAGE_END,
 };
 use opendac::ui::Event;
 
@@ -161,6 +161,7 @@ pub struct Board {
     high: Vec<u8>,
     core: Core,
     ram: Vec<u8>,
+    cal_module_size: Option<usize>,
     registers: BTreeMap<u32, u32>,
     panel: Panel,
     input: Input,
@@ -211,6 +212,7 @@ impl Board {
             high: vec![0; HIGH_BYTES],
             core: Core::A,
             ram: vec![0; RAM_BYTES],
+            cal_module_size: None,
             registers: BTreeMap::from([
                 (OLED_MUX, 0x000f),
                 (POWER_HOLD_MUX, 0),
@@ -428,8 +430,33 @@ impl Board {
         budget.min(self.audio.until_slot())
     }
 
+    pub(super) fn load_cal_module(&mut self, module: super::image::CalModule<'_>) {
+        self.cal_module_size = Some(module.size);
+        if let Some(bytes) = module.bytes {
+            let start = (CATALOG_BASE - RAM_BASE) as usize;
+            self.ram[start..start + module.size].copy_from_slice(bytes);
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn cal_module_size(&self) -> usize {
+        self.cal_module_size.unwrap_or_default()
+    }
+
+    pub(super) fn cal_module_ram(&mut self) -> Option<super::CalModuleRam<'_>> {
+        let size = self.cal_module_size?;
+        let load = (CATALOG_BASE - RAM_BASE) as usize;
+        let retained = (super::image::CAL_RETENTION_BASE - RAM_BASE) as usize;
+        let run = (CAL_RX_BASE - HIGH_BASE) as usize;
+        let (before, retention) = self.ram.split_at_mut(retained);
+        Some((
+            &mut before[load..load + size],
+            &mut retention[..size],
+            &mut self.high[run..run + size],
+        ))
+    }
+
     pub(super) fn catalog_ram(&self) -> &[u8] {
-        use opendac::nano_layout::{CATALOG_BASE, CATALOG_BYTES};
         let start = (CATALOG_BASE - RAM_BASE) as usize;
         &self.ram[start..start + CATALOG_BYTES as usize]
     }

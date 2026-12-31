@@ -590,6 +590,20 @@ fn linked_core_b_startup_fault_and_missing_ack_retire_silently() {
     let image = player_elf();
     let elf = Elf::parse(&image).unwrap();
     let reset = elf.symbols_named("opendac_decode_core_reset")[0].value & !1;
+    let file = read_fixture("board/tests/fixtures/pulse.flac");
+    if elf.section_by_name(".cal_module").is_some() {
+        // Firmware checks altered startup instructions before releasing CAL.
+        let source = elf.symbols_named("__cal_rx_source")[0].value;
+        let offset = (reset - source) as usize;
+        for instruction in [0xde00_u16, 0xbf30] {
+            let mut nano = Nano::load(&image).unwrap();
+            nano.cal_module_ram().unwrap().0[offset..offset + 2]
+                .copy_from_slice(&instruction.to_le_bytes());
+            let nano = select_track(nano, "PULSE.flac", file.clone());
+            verify_silent_fault(nano, 8, None, "CAL reset shim checksum");
+        }
+        return;
+    }
     let segment = elf
         .segments
         .iter()
@@ -599,7 +613,6 @@ fn linked_core_b_startup_fault_and_missing_ack_retire_silently() {
         })
         .expect("Core B reset shim must be in Core A's image");
     let offset = (segment.offset + reset - segment.vaddr) as usize;
-    let file = read_fixture("board/tests/fixtures/pulse.flac");
     for (instruction, detail, context) in [
         (0xde00_u16, 14, "CAL reset instruction fault"), // UDF
         (0xbf30, 15, "CAL reset without acknowledgement"), // WFI
@@ -1656,4 +1669,203 @@ fn linked_gapless_rate_change_restarts() {
         &mp3_reference("mp3-pulse", 2, 44_100),
         "MP3 after rate change",
     );
+}
+
+#[test]
+#[ignore = "requires the split player ELF"]
+fn linked_separate_cal_module_layout() {
+    use opendac_xtask::elf::{Elf, PT_LOAD};
+    use opendac_xtask::sha256;
+
+    let image = player_elf();
+    let elf = Elf::parse(&image).unwrap();
+    if elf.symbols_named("__cal_module_load").is_empty() {
+        return;
+    }
+    let section = elf
+        .section_by_name(".cal_module")
+        .expect("missing companion section");
+    let module = elf.section_slice(section).unwrap();
+    assert_eq!(section.flags & 2, 0);
+    let loads: Vec<_> = elf.segments.iter().filter(|s| s.kind == PT_LOAD).collect();
+    let [segment] = loads.as_slice() else {
+        panic!("expected one player load segment");
+    };
+    let rx = elf.segment_data(segment).unwrap();
+    assert_eq!(
+        (segment.vaddr, segment.paddr, segment.memsz),
+        (0x0305_0000, 0x0305_0000, 229_376)
+    );
+    assert_eq!(rx.len(), 229_376);
+    assert!(elf.section_by_name(".cal_payload").is_none());
+    assert!(!rx.windows(module.len()).any(|bytes| bytes == module));
+    let proof = elf.section_by_name(".high_page").unwrap();
+    assert_eq!((proof.addr, proof.size), (0x0308_7000, 4096));
+    let exidx = elf.section_by_name(".ARM.exidx").unwrap();
+    let low_end = exidx.addr + exidx.size;
+    let low_bytes = low_end - segment.vaddr;
+    let gap = proof.addr - low_end;
+    assert!(
+        rx[low_bytes as usize..(proof.addr - segment.vaddr) as usize]
+            .iter()
+            .all(|&byte| byte == 0)
+    );
+    use opendac::nano_layout::{CAL_RX_BASE, CATALOG_BASE, CATALOG_BYTES};
+    let symbol = |name| elf.symbols_named(name)[0].value;
+    let source = CATALOG_BASE + CATALOG_BYTES;
+    let size = module.len() as u32;
+    for (name, address) in [
+        ("__cal_module_load", CATALOG_BASE),
+        ("__cal_module_bytes", size),
+        ("__cal_rx_source", source),
+        ("__cal_rx_limit", source + size),
+        ("__cal_rx_base", CAL_RX_BASE),
+        ("__cal_rx_end", CAL_RX_BASE + size),
+    ] {
+        assert_eq!(symbol(name), address, "{name}");
+    }
+    for name in [
+        "opendac_decode_core_reset",
+        "opendac_decode_core_fault",
+        "opendac_decode_core_fault_park",
+        "cal_payload_worker_entry",
+    ] {
+        let address = symbol(name);
+        assert_eq!(address & 1, 1, "{name}");
+        assert!((source..source + size).contains(&address), "{name}");
+    }
+    let mut nano = Nano::load(&image).unwrap();
+    assert_eq!(nano.cal_module_ram().unwrap().0, module);
+    println!(
+        "Core A low RX {low_bytes} B, pre-proof gap {gap} B, player load {} B, CAL {} B, player RX SHA-256 {}",
+        rx.len(),
+        module.len(),
+        sha256::digest(rx)
+    );
+}
+
+#[test]
+#[ignore = "requires the split player ELF"]
+fn linked_separate_cal_module_absent_retires_silently() {
+    let mut nano = Nano::load(&player_elf()).unwrap();
+    let Some((load, _, _)) = nano.cal_module_ram() else {
+        return;
+    };
+    load.fill(0);
+    let nano = select_track(
+        nano,
+        "PULSE.flac",
+        read_fixture("board/tests/fixtures/pulse.flac"),
+    );
+    verify_silent_fault(nano, 8, None, "missing separate CAL module");
+}
+
+#[test]
+#[ignore = "requires the split player ELF"]
+fn linked_separate_cal_module_damage() {
+    let elf = player_elf();
+    for sample in 0..3 {
+        let mut nano = Nano::load(&elf).unwrap();
+        let Some((load, _, _)) = nano.cal_module_ram() else {
+            return;
+        };
+        let index = [0, load.len() / 2, load.len() - 1][sample];
+        load[index] ^= 1;
+        let nano = select_track(
+            nano,
+            "PULSE.flac",
+            read_fixture("board/tests/fixtures/pulse.flac"),
+        );
+        verify_silent_fault(nano, 8, None, "damaged separate CAL module");
+    }
+}
+
+#[test]
+#[ignore = "requires the split player ELF"]
+fn linked_separate_cal_module_startup_and_restart() {
+    let elf = player_elf();
+    let mut fresh = Nano::load(&elf).unwrap();
+    let Some((load, _, _)) = fresh.cal_module_ram() else {
+        return;
+    };
+    let module = load.to_vec();
+    for (name, fixture, rate, frames) in [
+        ("PULSE.mp3", "mp3-pulse.mp3", 44_100, MP3_FRAMES),
+        ("PULSE.flac", "pulse.flac", 48_000, PULSE_WORDS / 2),
+    ] {
+        let mut nano = Nano::load(&elf).unwrap();
+        let (load, stage, run) = nano.cal_module_ram().unwrap();
+        assert_eq!(load, module);
+        assert!(run.iter().all(|&byte| byte == 0));
+        stage.fill(0x5a); // Model dirty RAM left by Loader.
+
+        // Reset copies the module before the card is even present.
+        assert!(run_instructions(&mut nano, 100_000).is_empty());
+        let (load, stage, run) = nano.cal_module_ram().unwrap();
+        assert_eq!(stage, module);
+        assert!(run.iter().all(|&byte| byte == 0));
+
+        // Discard the entire Loader copy before handing this region to the catalog.
+        load.fill(0xa5);
+        let mut nano = select_track(
+            nano,
+            name,
+            read_fixture(&format!("board/tests/fixtures/{fixture}")),
+        );
+        assert!(
+            nano.catalog_ram()[..module.len()]
+                .iter()
+                .any(|&byte| byte != 0xa5)
+        );
+        let stage_matches = nano.cal_module_ram().unwrap().1 == module;
+        assert!(stage_matches, "{name}: staging changed during mount");
+        let track_frame = *nano.frame();
+        for pass in 0..3 {
+            nano.device_command(90 + pass, Command::Input(Event::Play))
+                .unwrap();
+            if pass == 1 {
+                assert!(
+                    (0..240).any(|_| {
+                        run_instructions(&mut nano, 100_000)
+                            .iter()
+                            .any(|&word| word != 0)
+                    }),
+                    "{name}: restart produced no signal"
+                );
+                nano.device_command(70, Command::Input(Event::Back))
+                    .unwrap();
+                for _ in 0..30 {
+                    run_instructions(&mut nano, 1_000_000);
+                }
+                assert_eq!(*nano.frame(), track_frame);
+                let status = nano.device_ntv1(71).unwrap();
+                assert_eq!(
+                    (status[0], status[4], status[9]),
+                    (4, 0, 0),
+                    "{name}: {status:?}"
+                );
+                assert!(
+                    status[2] > 0 && status[2] < frames as u32,
+                    "{name}: {status:?}"
+                );
+            } else {
+                let wire = play_collect(&mut nano, 120);
+                verify_eof(&mut nano, track_frame, rate, frames, name);
+                if rate == 44_100 {
+                    verify_mp3_wire(&wire, &mp3_reference("mp3-pulse", 2, 44_100), name);
+                } else {
+                    verify_exact_wire(&wire, &flac_reference("pulse"), name);
+                }
+            }
+
+            assert!(nano.playback_probe().cal_idle);
+            let (_, stage, run) = nano.cal_module_ram().unwrap();
+            assert_eq!(stage, module);
+            assert_eq!(run, module);
+            // Require the next playback to stage again, even with retained SRAM.
+            if pass < 2 {
+                run.fill(0);
+            }
+        }
+    }
 }
