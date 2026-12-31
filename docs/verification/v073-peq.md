@@ -17,14 +17,21 @@ on CAL.
 Minimum ready audio from PRF1 during the linked ten-section FLAC cases
 was as follows. These figures describe the tested fixtures.
 
-| Rate | Minimum ready audio |
-| --- | ---: |
-| 44.1 kHz | 71,111 µs |
-| 48 kHz | 65,333 µs |
-| 88.2 kHz | 35,555 µs |
-| 96 kHz | 32,666 µs |
+| Rate | Off, 16-bit FLAC | Ten sections, 16-bit FLAC |
+| --- | ---: | ---: |
+| 44.1 kHz | 110,294 µs | 71,111 µs |
+| 48 kHz | 101,333 µs | 65,333 µs |
+| 88.2 kHz | 55,147 µs | 35,555 µs |
+| 96 kHz | 50,666 µs | 32,666 µs |
 
-At 48 kHz WAV reached 52,000 µs and MP3 reached 49,458 µs. The 96 kHz
+For paired runs against one ELF, set `NANO_RX` to its absolute path and run
+`NANO_PEQ_OFF_MATRIX=1 cargo test --release -p opendac-sim --test peq_matrix -- --ignored --nocapture`.
+The streaming 96 kHz 24-bit stress case reached 38,000 µs Off and
+32,666 µs Wet. Bypass matched every FLAC and WAV word. Both MP3 streams
+matched their pinned decoder checksums and remained within three PCM16
+steps of FFmpeg.
+
+At 48 kHz WAV reached 46,666 µs Off and 52,000 µs Wet. Converted MP3 reached 49,458 µs in both modes. The 96 kHz
 SD case read 915 sectors before switching to 44.1 kHz. Peak DSP time
 allocated to a 480-frame block was 108,210 of 240,000 equivalent ticks
 at 96 kHz. See the [renderer limits](../development/073-peq-renderer.md).
@@ -72,3 +79,22 @@ The jack was empty throughout. UI observations came from the USB mirror.
 Repeat with a healthy OLED, populated card scans and high-rate sources.
 Physical save interruption and loaded analog response, levels and switching
 transients remain unverified. Keep raw captures and install artifacts private.
+
+
+## Controlled transient test
+
+The host test `bass_reduction_full_scale_reversal_clip_telemetry` settles
+opposite full-scale samples on the two channels, then reverses polarity.
+The 44.1 kHz profile combines Bass Reduction with a −0.5 dB, Q 1 peak at
+1 kHz. Output clip counts matched the independent double-precision
+reference. No internal rails were hit.
+
+| Trim | Reference peak relative to full scale | Clipped samples |
+| --- | ---: | ---: |
+| 0 dB | 1.355819 | 76 |
+| Auto −1.1 dB | 1.194543 | 42 |
+| Manual −3.2 dB | 0.937998 | 0 |
+
+Auto adds a 1 dB margin to the estimated frequency response. Transients
+can exceed it. This controlled example demonstrates a mechanism for
+clipping with cuts. It does not reconstruct the source of the 139 events.
