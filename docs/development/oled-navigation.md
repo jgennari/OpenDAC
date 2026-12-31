@@ -1,6 +1,6 @@
 # OLED navigation during playback
 
-For hidden-bank menu transitions the player takes two OLED steps per foreground pass. Periodic meter updates retain the original single step and more frequent audio checks. During navigation it checks audio every 14 low-clock GPIO writes (about seven bits), including during the final bank switch. This leaves the bus edge delays and ACK checks intact. A failed transfer stops the burst immediately. The next pass services storage, USB and due controls. Pause keeps the transport running on silence and uses the same path.
+Hidden-bank transitions send up to six OLED bytes per foreground pass. When playback has fewer than two spare PCM blocks, an in-progress hidden-bank transfer sends one byte before yielding to audio and storage. The player waits for reserve before rendering a new navigation frame. Fresh input can replace an unfinished hidden-bank update while the previous frame remains visible. It samples the wheel at each staged byte boundary and services audio inside each burst. Periodic meter updates retain the single-byte cadence with more frequent audio service. The display switches banks only after the final page has been sent. The bus edge delays and ACK checks are unchanged.
 
 Settings cards and value editors use the same hidden OLED bank as Home when multiple pages change. Single-page updates stay on the visible bank. Settings transitions and scrolling still need verification during playback and on the physical display.
 
@@ -10,8 +10,8 @@ On the 44.1 kHz FLAC fixture, elapsed simulated milliseconds from input enqueue 
 
 | Transport | Wheel across page | Wheel within page | Rocker including 45 ms hold |
 | --- | ---: | ---: | ---: |
-| Playing | 144.50 | 143.50 | 216.25 |
-| Paused | 139.25 | 134.50 | 205.00 |
+| Playing | 146.50 | 142.00 | 211.75 |
+| Paused | 140.50 | 133.75 | 202.50 |
 
 For comparison, v0.5.11 took 209.75 and 208.50 ms for the two playing wheel steps, and 203.50 and 195.25 ms when paused. The earlier paused probe matched the list rows. The regression test also checks the paused header. It allows 180 ms per wheel step and another 45 ms for the rocker hold. It rejects partial transitions, sampled audio gaps, nonzero paused samples, faults and underruns.
 

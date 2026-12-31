@@ -7,6 +7,8 @@ pub(super) struct Tools {
     pub ui: Ui,
     #[cfg(target_os = "none")]
     pub slot: super::media::Slot,
+    #[cfg(target_os = "none")]
+    pub input_revision: u32,
     pub ready: bool,
     pub pending: Option<Signal>,
     pub active: bool,
@@ -23,6 +25,8 @@ impl Default for Tools {
             ui,
             #[cfg(target_os = "none")]
             slot: Default::default(),
+            #[cfg(target_os = "none")]
+            input_revision: 0,
             ready: false,
             pending: None,
             active: false,
@@ -67,6 +71,10 @@ impl Tools {
         let Some(event) = self.ui.wheel_input(event) else {
             return;
         };
+        #[cfg(target_os = "none")]
+        if event != Event::Rotate(0) {
+            self.input_revision = self.input_revision.wrapping_add(1);
+        }
         if self.active || self.pending.is_some() {
             #[cfg(target_os = "none")]
             if !self.stop {

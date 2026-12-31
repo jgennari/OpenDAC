@@ -1803,7 +1803,11 @@ impl CatalogScan {
         };
         #[cfg(not(feature = "player"))]
         let offset = 0;
-        let n = match volume.poll_file(file, offset, stage) {
+        #[cfg(feature = "player")]
+        let step = volume.poll_tag_sector(file, offset, stage);
+        #[cfg(not(feature = "player"))]
+        let step = volume.poll_file(file, offset, stage);
+        let n = match step {
             Ok(FileStep::Pending) => return Ok(None),
             Ok(FileStep::Read(n)) => n,
             Err(e @ fat::Error::Device(_)) => return Err(e),

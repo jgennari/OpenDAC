@@ -100,6 +100,8 @@ impl DeviceMenu {
         // Publish the detected format immediately, before the first paced refresh.
         self.menu.dirty = true;
         let mut panel: Option<Refresh> = None;
+        let mut panel_base = Framebuffer::default();
+        let mut panel_input = None;
         // Keep music on its existing foreground budget for SD and panel work.
         let control_interval = if tool.is_some() {
             POLL_INTERVAL_US
@@ -161,16 +163,27 @@ impl DeviceMenu {
                     self.menu.dirty |= t.slot.peq_service(&mut t.ui, now, rate);
                 }
             }
+            let input = self.menu.tools.input_revision;
+            if panel_input.is_some_and(|revision| input != revision)
+                && let Some(transfer) = &mut panel
+                && transfer.staged()
+            {
+                // A superseded hidden frame has never reached the display.
+                self.oled_healthy &= transfer.finish(&mut PanelPins);
+                panel = None;
+                self.frame.clone_from(&panel_base);
+            }
             // Hold feedback is a single OLED page. Keep it responsive even
             // when high-rate playback rarely fills two spare PCM blocks.
             let preview = self.menu.tools.ui.hold_preview_step();
-            if preview == 0
-                && tool.is_none()
-                && !self.menu.tools.slot.native_can_refresh(&self.menu.tools.ui)
-            {
+            let refresh_reserve =
+                tool.is_some() || self.menu.tools.slot.native_can_refresh(&self.menu.tools.ui);
+            let short_step = preview == 0 && !refresh_reserve;
+            if short_step && !panel.as_ref().is_some_and(Refresh::staged) {
                 continue;
             }
-            if tool.is_none()
+            if !short_step
+                && tool.is_none()
                 && now >= next_peq
                 && !self.menu.tools.stop
                 && self.loader_at_us.is_none()
@@ -191,7 +204,7 @@ impl DeviceMenu {
                     continue;
                 }
                 let staged = transfer.staged() || preview != 0;
-                if self.step_native_panel(transfer, &mut capture) {
+                if self.step_native_panel(transfer, short_step, &mut capture) {
                     panel = None;
                 }
                 // Reserve time for source polling after the byte transfer
@@ -234,7 +247,10 @@ impl DeviceMenu {
                         self.menu.dirty |= t.ui.set_music_peaks(t.slot.native_peaks());
                     }
                 }
-                panel = self.render_native_frame(tool, interrupted, &mut capture);
+                // A preview can have left part of the visible page on the
+                // wire. Finish the full repair before superseding it.
+                panel_input = (!interrupted).then_some(input);
+                panel = self.render_native_frame(tool, interrupted, &mut capture, &mut panel_base);
             }
         }
         self.menu.cancel_adc();
@@ -321,21 +337,37 @@ impl DeviceMenu {
         self.native_audio(capture);
     }
 
-    fn step_native_panel(&mut self, transfer: &mut Refresh, capture: &mut WheelCapture) -> bool {
-        // Burst for hidden-bank navigation and sleep. Keep periodic playback
-        // updates at one byte per pass with audio service every other bit.
-        let navigation = transfer.staged() || self.menu.tools.ui.hold_preview_step() != 0;
+    fn step_native_panel(
+        &mut self,
+        transfer: &mut Refresh,
+        short_step: bool,
+        capture: &mut WheelCapture,
+    ) -> bool {
+        let staged = transfer.staged();
+        let preview = self.menu.tools.ui.hold_preview_step() != 0;
+        // The hidden bank holds an immutable frame. Make bounded progress
+        // even with low PCM reserve, yielding after one byte to refill it.
+        let (bytes, service_interval) = if staged && !short_step {
+            (6, 72)
+        } else if preview {
+            (3, 14)
+        } else {
+            (1, 4)
+        };
         let mut pins = NativePanel {
-            service_interval: if navigation { 14 } else { 4 },
+            service_interval,
             stop: self.menu.tools.stop || self.loader_at_us.is_some(),
             tools: &mut self.menu.tools,
             low_writes: 0,
             capture,
         };
-        // Amortize SD, USB and input polling over a short burst. NativePanel
-        // still services audio within the burst, including the bank flip.
-        for _ in 0..if navigation { 3 } else { 1 } {
+        // Amortize storage and USB polling over the burst. Sample the wheel
+        // at byte boundaries independently of the audio callback cadence.
+        for _ in 0..bytes {
             self.oled_healthy = transfer.step(&mut pins, &self.frame);
+            if staged {
+                pins.capture.sample();
+            }
             if !self.oled_healthy || transfer.complete() {
                 break;
             }
@@ -351,6 +383,7 @@ impl DeviceMenu {
         tool: Option<Signal>,
         interrupted: bool,
         capture: &mut WheelCapture,
+        previous: &mut Framebuffer,
     ) -> Option<Refresh> {
         let t = &mut self.menu.tools;
         let status = t.slot.native_status();
@@ -368,7 +401,7 @@ impl DeviceMenu {
         };
         if (interrupted || changed || self.menu.dirty) && !self.menu.skip_panel() {
             let t = &mut self.menu.tools;
-            let previous = self.frame.clone();
+            previous.clone_from(&self.frame);
             if let Some((stage, bars)) = self.menu.preview {
                 opendac::ui::display::draw_wheel_hold_serviced(
                     &mut self.frame,
@@ -391,7 +424,7 @@ impl DeviceMenu {
             let pages = if interrupted {
                 15
             } else {
-                self.frame.changed_pages(&previous)
+                self.frame.changed_pages(previous)
             };
             return (self.oled_healthy && pages != 0).then(|| {
                 Refresh::display(

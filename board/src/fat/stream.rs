@@ -132,6 +132,8 @@ impl<D: BlockDevice> OwnedFat32<D> {
             dst,
             #[cfg(feature = "player")]
             None,
+            #[cfg(feature = "player")]
+            false,
         )
     }
 
@@ -143,7 +145,19 @@ impl<D: BlockDevice> OwnedFat32<D> {
         dst: &mut [u8],
         cache: &mut FatLinkCache,
     ) -> Result<FileStep, Error<D::Error>> {
-        self.poll_file_using(cursor, offset, dst, Some(cache))
+        self.poll_file_using(cursor, offset, dst, Some(cache), false)
+    }
+
+    /// Read a tag sector into caller storage without evicting the shared
+    /// sector cache. The indexer alternates between FAT, directory and tags.
+    #[cfg(feature = "player")]
+    pub(crate) fn poll_tag_sector(
+        &mut self,
+        cursor: &mut FileCursor,
+        offset: u64,
+        dst: &mut [u8; 512],
+    ) -> Result<FileStep, Error<D::Error>> {
+        self.poll_file_using(cursor, offset, dst, None, true)
     }
 
     // Keep one copy of the cursor state machine in the player image.
@@ -154,6 +168,7 @@ impl<D: BlockDevice> OwnedFat32<D> {
         offset: u64,
         dst: &mut [u8],
         #[cfg(feature = "player")] mut links: Option<&mut FatLinkCache>,
+        #[cfg(feature = "player")] tag_sector: bool,
     ) -> Result<FileStep, Error<D::Error>> {
         #[cfg(not(feature = "player"))]
         let next_link = Self::next;
@@ -206,6 +221,17 @@ impl<D: BlockDevice> OwnedFat32<D> {
         }
 
         let lba = self.layout.lba(cursor.cluster, sector % spc)?;
+        #[cfg(feature = "player")]
+        if tag_sector
+            && offset.is_multiple_of(512)
+            && self.cached != Some(lba)
+            && let Ok(sector) = <&mut [u8; 512]>::try_from(&mut *dst)
+        {
+            read(&mut self.disk, lba, sector)?;
+            return Ok(FileStep::Read(
+                (cursor.byte_len() - offset).min(512) as usize
+            ));
+        }
         let data = self.load_sector(lba)?;
         let start = offset as usize % 512;
         let count = dst
