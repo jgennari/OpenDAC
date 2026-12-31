@@ -11,6 +11,8 @@ mod bot;
 mod control;
 #[path = "../src/bin/player/usb/descriptors.rs"]
 mod descriptors;
+#[path = "../src/bin/player/usb/tx.rs"]
+mod tx;
 
 #[test]
 fn file_configuration_and_other_speed_match_the_negotiated_link() {

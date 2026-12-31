@@ -466,9 +466,7 @@ impl Usb {
             file.received = 0;
             file.state = State::Command;
             if reset && stop_in(DIEPCTL1) {
-                let fifo = u32::from(self.dedicated_fifos);
-                write(GRSTCTL, FLUSH_TX | (fifo << 6));
-                wait(GRSTCTL, FLUSH_TX, 0, 128);
+                flush_tx(u32::from(self.dedicated_fifos));
             }
         }
         if self.running {

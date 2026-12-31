@@ -368,9 +368,7 @@ impl Usb {
         if input {
             self.alternate.halt_in = halt;
             if stop_in(ep) {
-                let fifo = u32::from(self.dedicated_fifos);
-                write(GRSTCTL, FLUSH_TX | (fifo << 6));
-                wait(GRSTCTL, FLUSH_TX, 0, 128);
+                flush_tx(u32::from(self.dedicated_fifos));
             }
             write(DIEPINT1, u32::MAX);
         } else {
@@ -406,14 +404,7 @@ impl Usb {
         if data.len() > limit || self.alternate.halt_in || read(DIEPCTL1) & EP_ENABLE != 0 {
             return false;
         }
-        let available = read(if self.dedicated_fifos {
-            DTXFSTS0 + 0x20
-        } else {
-            GNPTXSTS
-        });
-        if (available & 0xffff) < data.len().div_ceil(4) as u32
-            || (!self.dedicated_fifos && available & 0xff0000 == 0)
-        {
+        if !self.tx_ready(1, data.len()) {
             return false;
         }
         write(DIEPINT1, TRANSFER_DONE);
@@ -422,16 +413,7 @@ impl Usb {
             descriptors::bulk_transfer_size(data.len(), self.bulk_mps()),
         );
         write(DIEPCTL1, self.bulk_in_ctl() | EP_ENABLE | CLEAR_NAK);
-        let fifo = FIFO0 + 0x1000;
-        let (words, tail) = data.as_chunks::<4>();
-        for word in words {
-            write(fifo, u32::from_le_bytes(*word));
-        }
-        if !tail.is_empty() {
-            let mut word = [0; 4];
-            word[..tail.len()].copy_from_slice(tail);
-            write(fifo, u32::from_le_bytes(word));
-        }
+        write_tx(1, data);
         true
     }
 }

@@ -91,13 +91,13 @@ const TRANSFER_DONE: u32 = 1;
 const BUS_RESET: u32 = 2;
 const RX_READY: u32 = 4;
 const BULK_OUT: usize = 1;
-const GRSTCTL: usize = 2;
 const EP_ENABLE: u32 = 1;
-const FLUSH_TX: u32 = 2;
 const STALL: u32 = 4;
 const BULK: u32 = 8;
 std::thread_local! {
     static INTERRUPTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static IN_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static FLUSHED_FIFO: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
 fn read(register: usize) -> u32 {
     match register {
@@ -106,11 +106,14 @@ fn read(register: usize) -> u32 {
         _ => 0,
     }
 }
-fn write(_: usize, _: u32) {}
-fn stop_in(_: usize) -> bool {
-    false
+fn stop_in(endpoint: usize) -> bool {
+    assert_eq!(endpoint, DIEPCTL1);
+    IN_ACTIVE.take()
 }
-fn wait(_: usize, _: u32, _: u32, _: usize) {}
+fn flush_tx(fifo: u32) -> bool {
+    FLUSHED_FIFO.set(Some(fifo));
+    true
+}
 #[derive(Default)]
 struct Alternate {
     epoch: u32,
@@ -314,6 +317,30 @@ fn reset_short_packet_and_wrong_cbw_size_cannot_publish_partial_sector() {
         usb.set_bulk_halt(false, false);
         usb.send(&mut file, &cbw(0, 0x28, 1));
         assert_eq!(usb.finish(&mut file, 0, 0).concat(), [0; 512]);
+    }
+}
+
+#[test]
+fn bot_reset_flushes_the_active_bulk_in_fifo() {
+    for dedicated_fifos in [false, true] {
+        for active in [false, true] {
+            let mut usb = Usb {
+                running: true,
+                configured: true,
+                dedicated_fifos,
+                ..Usb::default()
+            };
+            let mut sector = [[[0; 512]; FILE_BANK_SECTORS]; 2];
+            let mut file = File::new(&mut sector);
+            IN_ACTIVE.set(active);
+            usb.alternate.bulk_reset = true;
+            usb.poll_file(&mut file);
+            assert!(!IN_ACTIVE.get());
+            assert_eq!(
+                FLUSHED_FIFO.take(),
+                active.then_some(u32::from(dedicated_fifos))
+            );
+        }
     }
 }
 

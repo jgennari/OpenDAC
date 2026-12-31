@@ -14,6 +14,8 @@ use control::Request;
 
 #[path = "usb/personality.rs"]
 mod personality;
+#[path = "usb/tx.rs"]
+mod tx;
 use opendac::device_protocol::{REPORT_LEN, Report};
 
 pub use personality::{Audio, DacProfile, ERROR, File, STARTS, STOP};
@@ -361,8 +363,8 @@ impl Usb {
         for endpoint in [DOEPCTL0, DOEPCTL0 + 0x20, DOEPCTL0 + 0x40, DOEPCTL0 + 0x60] {
             update(endpoint, 0, SET_NAK);
         }
-        write(GRSTCTL, FLUSH_TX | (0x10 << 6)); // All Tx FIFOs
-        if !wait(GRSTCTL, FLUSH_TX, 0, 128) {
+        // Flush all Tx FIFOs.
+        if !flush_tx(0x10) {
             return false;
         }
         write(GRSTCTL, FLUSH_RX);
@@ -456,12 +458,9 @@ impl Usb {
         // completion flags before arming a transfer for the new request.
         let interrupted = matches!(self.phase, Phase::DataIn | Phase::DataInTerminator)
             && read(DIEPINT0) & TRANSFER_DONE == 0;
-        if stop_in(DIEPCTL0) || interrupted {
-            write(GRSTCTL, FLUSH_TX);
-            if !wait(GRSTCTL, FLUSH_TX, 0, 128) {
-                self.disconnect();
-                return;
-            }
+        if (stop_in(DIEPCTL0) || interrupted) && !flush_tx(0) {
+            self.disconnect();
+            return;
         }
         write(DIEPINT0, u32::MAX);
         write(DIEPCTL0, SET_NAK);
@@ -554,25 +553,24 @@ impl Usb {
     }
 
     fn start_in(&self, data: &[u8]) -> bool {
-        let available = read(if self.dedicated_fifos {
-            DTXFSTS0
-        } else {
-            GNPTXSTS
-        });
-        if (available & 0xffff) < data.len().div_ceil(4) as u32
-            || (!self.dedicated_fifos && available & 0xff0000 == 0)
-        {
+        if !self.tx_ready(0, data.len()) {
             return false;
         }
 
         write(DIEPTSIZ0, ONE_PACKET | data.len() as u32);
         write(DIEPCTL0, EP_ENABLE | CLEAR_NAK);
-        for chunk in data.chunks(4) {
-            let mut word = [0; 4];
-            word[..chunk.len()].copy_from_slice(chunk);
-            write(FIFO0, u32::from_le_bytes(word));
-        }
+        write_tx(0, data);
         true
+    }
+
+    #[inline(never)]
+    fn tx_ready(&self, endpoint: usize, bytes: usize) -> bool {
+        let available = read(if self.dedicated_fifos {
+            DTXFSTS0 + endpoint * 0x20
+        } else {
+            GNPTXSTS
+        });
+        tx::has_space(available, self.dedicated_fifos, bytes)
     }
 
     fn advance_after_rx(&mut self) {
@@ -622,6 +620,18 @@ fn stop_in(endpoint: usize) -> bool {
     update(endpoint, 0, EP_DISABLE | SET_NAK);
     wait(endpoint + 8, EP_DISABLED, EP_DISABLED, 128);
     true
+}
+
+#[inline(never)]
+fn write_tx(endpoint: usize, data: &[u8]) {
+    let fifo = FIFO0 + endpoint * 0x1000;
+    tx::write_words(data, |word| write(fifo, word));
+}
+
+#[inline(never)]
+fn flush_tx(fifo: u32) -> bool {
+    write(GRSTCTL, FLUSH_TX | (fifo << 6));
+    wait(GRSTCTL, FLUSH_TX, 0, 128)
 }
 
 fn wait(offset: usize, mask: u32, wanted: u32, limit: u32) -> bool {
