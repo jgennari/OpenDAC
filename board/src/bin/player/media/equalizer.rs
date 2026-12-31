@@ -25,7 +25,7 @@ use opendac::{
     ui::{
         Ui,
         peq::{
-            Equalizer, Id, Policy, Preset, Row, Rows, Source, StorageOp, StorageRequest,
+            Equalizer, Id, Policy, Preset, Row, Source, StorageOp, StorageRequest,
             StorageResult,
         },
     },
@@ -44,9 +44,8 @@ use opendac_board::{
 
 #[path = "equalizer/rows.rs"]
 mod rows;
-use rows::{ImportRow, PAGE, Window, flag, viewport};
+use rows::{BOTH, ImportRow, Pages, flag, viewport};
 
-const BOTH: u8 = 3;
 const RATE: u32 = 48_000;
 
 #[derive(Clone, Copy)]
@@ -87,10 +86,7 @@ pub(super) struct Library {
     pending: bool,
     restart_pending: bool,
     job: Option<Job>,
-    scans: u8,
-    window: Window,
-    building: Window,
-    after: Option<ImportRow>,
+    pages: Pages,
     users: [Option<store::Preset>; store::CAPACITY],
     request: Option<StorageRequest>,
     request_at: u64,
@@ -142,8 +138,7 @@ impl Library {
                 aux_card: &*card, aux_volume: core::ptr::NonNull::new_unchecked(volume),
                 worker: Discovery::new(),
                 aux_source: None, parked_internal: false,
-                generation: 1, pending: false, restart_pending: false, job: None, scans: BOTH,
-                window: Window::EMPTY, building: Window::EMPTY, after: None,
+                generation: 1, pending: false, restart_pending: false, job: None, pages: Pages::EMPTY,
                 users: [None; store::CAPACITY],
                 request: None, request_at: 0, boot: None, read: None, last_import: None,
                 selected_import: None, confirmed: Selection::default(),
@@ -159,9 +154,7 @@ impl Library {
     }
 
     fn restart(&mut self) {
-        self.building = Window::EMPTY;
-        self.after = None;
-        self.scans = BOTH;
+        self.pages.reset();
         if matches!(self.job, Some(Job::Scan)) {
             if self.pending {
                 self.restart_pending = true;
@@ -196,7 +189,7 @@ impl Library {
             .or_else(|| {
                 [Medium::Internal, Medium::Sd]
                     .into_iter()
-                    .find(|&src| self.scans & flag(src) != 0)
+                    .find(|&src| self.pages.scans & flag(src) != 0)
             })
     }
 
@@ -244,42 +237,7 @@ impl Library {
                     }),
                 )
             }
-            Source::Imported => {
-                let window = if self.window.count == 0 && self.after.is_none() && self.scans != 0 {
-                    &self.building
-                } else {
-                    &self.window
-                };
-                let rows = viewport(
-                    request,
-                    window.first,
-                    window.count,
-                    window.rejected,
-                    self.scans != 0,
-                    window.len,
-                    |i| window.rows.get(i)?.as_ref().map(|entry| entry.row),
-                );
-                let need_page = rows.index != 0
-                    && rows.index >= window.first.saturating_add(window.len as u16)
-                    && self.scans == 0;
-                if need_page {
-                    self.after = self.window.rows[PAGE - 2];
-                    self.building = Window {
-                        first: self.window.first.saturating_add((PAGE - 1) as u16),
-                        ..Window::EMPTY
-                    };
-                    self.scans = BOTH;
-                } else if rows.index != 0 && rows.index < window.first && self.scans == 0 {
-                    self.restart();
-                }
-                eq.set_rows(
-                    request,
-                    Rows {
-                        scanning: self.scans != 0,
-                        ..rows
-                    },
-                )
-            }
+            Source::Imported => eq.set_rows(request, self.pages.list(request)),
         }
     }
 
@@ -290,13 +248,9 @@ impl Library {
     }
 
     fn choose(&self, id: Id) -> Option<Choice> {
-        let Id::Imported(id) = id else { return None };
-        self.window
-            .rows
-            .iter()
-            .chain(self.building.rows.iter())
-            .flatten()
-            .find(|entry| entry.row.id == Id::Imported(id))
+        let Id::Imported(imported) = id else { return None };
+        self.pages
+            .find(id)
             .and_then(|entry| {
                 entry.original().ok().map(|original| Choice {
                     reference: reference(original),
@@ -304,13 +258,18 @@ impl Library {
                     row: entry.row,
                 })
             })
-            .or_else(|| self.last_import.filter(|choice| choice.reference.id == id))
+            .or_else(|| {
+                self.last_import
+                    .filter(|choice| choice.reference.id == imported)
+            })
             .or_else(|| {
                 self.users
                     .iter()
                     .flatten()
                     .filter_map(|saved| saved.original)
-                    .find(|original| original.medium != store::Medium::BuiltIn && original.id == id)
+                    .find(|original| {
+                        original.medium != store::Medium::BuiltIn && original.id == imported
+                    })
                     .map(placeholder)
             })
     }
@@ -382,13 +341,7 @@ impl Library {
                 self.reply(eq, StorageResult::Preset(built_in(index)))
             }
             StorageOp::Read(id @ Id::Imported(_)) => {
-                if let Some(entry) = self
-                    .window
-                    .rows
-                    .iter()
-                    .chain(self.building.rows.iter())
-                    .flatten()
-                    .find(|entry| entry.row.id == id)
+                if let Some(entry) = self.pages.find(id)
                     && let Err(reason) = entry.data
                 {
                     return self.reply(eq, rejected(reason));
@@ -403,13 +356,6 @@ impl Library {
                 false
             }
             _ => false,
-        }
-    }
-
-    fn scan_done(&mut self, source: Medium) {
-        self.scans &= !flag(source);
-        if self.scans == 0 {
-            self.window = self.building;
         }
     }
 
@@ -444,7 +390,7 @@ impl Library {
 
     fn unavailable(&mut self, eq: &mut Equalizer, source: Medium) -> bool {
         self.cancel();
-        self.scan_done(source);
+        self.pages.done(source);
         if self
             .read
             .or_else(|| self.boot.map(|boot| boot.choice))
@@ -483,7 +429,7 @@ impl Library {
                     ),
                     None => (Job::Find(choice.reference), self.worker.scan(mount, volume)),
                 },
-                None if self.scans & flag(source) != 0 => {
+                None if self.pages.scans & flag(source) != 0 => {
                     (Job::Scan, self.worker.scan(mount, volume))
                 }
                 None => return (false, false),
@@ -536,7 +482,7 @@ impl Library {
                         self.cancel();
                     }
                 } else {
-                    self.building.add(row, self.after);
+                    self.pages.add(row);
                 }
                 (false, false)
             }
@@ -546,7 +492,7 @@ impl Library {
                 if import {
                     (self.import_done(eq, None, error(b"SOURCE CHANGED")), false)
                 } else {
-                    self.scan_done(source);
+                    self.pages.done(source);
                     (false, false)
                 }
             }
@@ -558,7 +504,7 @@ impl Library {
                 if import {
                     (self.import_done(eq, None, discovery_error(failure)), failed)
                 } else {
-                    self.scan_done(source);
+                    self.pages.done(source);
                     (false, failed)
                 }
             }
@@ -730,7 +676,6 @@ impl Slot {
                 lib.cancel();
             }
         }
-        let mut dirty = lib.storage_request(ui.equalizer(), now_us);
         let connected = inserted();
         let primary = self
             .media
@@ -743,13 +688,24 @@ impl Slot {
                     Medium::Sd
                 }
             });
-        if lib.media_inserted != connected {
+        // Only the playing SD volume can advance discovery during playback.
+        // Idle refresh starts at the head because Internal changes the sort order.
+        let scope = if !idle && primary == Some(Medium::Sd) {
+            flag(Medium::Sd)
+        } else if idle && !ui.music_open() {
+            BOTH
+        } else {
+            lib.pages.scope
+        };
+        if lib.media_inserted != connected || lib.pages.scope != scope {
             lib.media_inserted = connected;
+            lib.pages.scope = scope;
             lib.restart();
         }
+        let mut dirty = lib.storage_request(ui.equalizer(), now_us);
         let source = if ui.music_open() && lib.job.is_none() {
             primary
-                .filter(|source| lib.scans & flag(*source) != 0)
+                .filter(|source| lib.pages.scans & flag(*source) != 0)
                 .or_else(|| lib.wanted())
         } else {
             lib.wanted()
