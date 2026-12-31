@@ -1454,6 +1454,55 @@ mod tests {
     }
 
     #[test]
+    fn peq_discovery_skips_appledouble_sidecars() {
+        const SIDECAR_ALIAS: &[u8; 11] = b"_QP73T~1TXT";
+        const DOT_PRESET: &str = ".Studio.TxT";
+        const DOT_ALIAS: &[u8; 11] = b"STUDIO~1TXT";
+        const SHORT_PRESET: &[u8; 11] = b"_STUDIO TXT";
+
+        let mut disk = eq_disk(17);
+        let first = disk.data(EQ);
+        disk.block(first).fill(0);
+        disk.block(first)[..32].copy_from_slice(&lfn_slots("._QP73T00.TXT", SIDECAR_ALIAS)[0]);
+        disk.slot(EQ, 1, SIDECAR_ALIAS, 0x26, 0, 0);
+        // The FAT reader already rejects a literal dot in the short basename.
+        disk.slot(EQ, 2, b"._QP73T0TXT", 0x20, 0, 0);
+        disk.block(first)[96..128].copy_from_slice(&lfn_slots(DOT_PRESET, DOT_ALIAS)[0]);
+        let size = SETTINGS.len() as u32;
+        disk.slot(EQ, 4, DOT_ALIAS, 0x26, PRESET_TAIL, size);
+        disk.slot(EQ, 5, SHORT_PRESET, 0x20, PRESET_TAIL, size);
+
+        let mut fs = OwnedFat32::mount(disk).unwrap();
+        let mount = peq::Mount {
+            source: peq::Source::Internal,
+            generation: 1,
+        };
+        let mut job = peq::Discovery::new();
+        let mut bytes = [0; peq::MAX_BYTES];
+        let expected = [
+            peq::Name::Long(DOT_PRESET),
+            peq::Name::Short(ShortName(*SHORT_PRESET)),
+        ];
+        let mut expected = expected.into_iter();
+        job.scan(mount, &mut fs).unwrap();
+        for _ in 0..60 {
+            match peq_step(&mut job, mount, &mut fs, &mut bytes).unwrap() {
+                peq::Step::Pending => {}
+                peq::Step::Row(row) => {
+                    assert_eq!(Some(job.name()), expected.next());
+                    assert!(row.result.is_ok());
+                }
+                peq::Step::Done => {
+                    assert_eq!(expected.next(), None);
+                    return;
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        panic!("discovery did not finish");
+    }
+
+    #[test]
     fn peq_discovery_rejects_bad_chain_oversize_and_bad_text_then_continues() {
         let mut disk = eq_disk(17);
         let index = EQ_NAME.encode_utf16().count().div_ceil(13) - 1;

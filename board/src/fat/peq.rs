@@ -100,11 +100,17 @@ impl Name<'_> {
 
     fn is_text(self) -> bool {
         match self {
-            Self::Long(name) => name
-                .as_bytes()
-                .get(name.len().saturating_sub(4)..)
-                .is_some_and(|suffix| suffix.eq_ignore_ascii_case(b".txt")),
-            Self::Short(name) => &name.as_bytes()[8..] == b"TXT",
+            Self::Long(name) => {
+                let bytes = name.as_bytes();
+                !bytes.starts_with(b"._")
+                    && bytes
+                        .get(bytes.len().saturating_sub(4)..)
+                        .is_some_and(|suffix| suffix.eq_ignore_ascii_case(b".txt"))
+            }
+            Self::Short(name) => {
+                let bytes = name.as_bytes();
+                !bytes.starts_with(b"._") && &bytes[8..] == b"TXT"
+            }
         }
     }
 
