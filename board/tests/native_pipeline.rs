@@ -946,6 +946,8 @@ fn wav_staging_survives_pause_and_drains_partial_dma_tail() {
     let reserve = Box::leak(Box::new([[0; 3]; RESERVE_FRAMES]));
     let mut profile = [u16::MAX; 2];
     let mut render = render::Render::new(dma, staged, reserve);
+    assert!(!render.refresh_reserve());
+    let mut refresh_admitted = false;
     let mut source = PcmSource::new(range, 7);
     let mut stage = [0; 512];
     let mut eof = false;
@@ -981,6 +983,7 @@ fn wav_staging_survives_pause_and_drains_partial_dma_tail() {
                 .unwrap()
                 == PcmStep::End;
         }
+        refresh_admitted |= render.refresh_reserve();
         if paused && pause.unwrap() - tick <= 20_000 {
             let sent = render.frames();
             assert_eq!(*settled_pause_frames.get_or_insert(sent), sent);
@@ -1009,6 +1012,8 @@ fn wav_staging_survives_pause_and_drains_partial_dma_tail() {
         }
         now.set((visit + 1) * SERVICE_US);
     }
+    assert!(refresh_admitted);
+    assert!(!render.refresh_reserve());
     assert!(drained);
     assert_eq!(profile[1], 0);
     assert_ne!(profile[0], u16::MAX);
