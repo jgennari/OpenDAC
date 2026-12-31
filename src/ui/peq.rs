@@ -1247,11 +1247,9 @@ impl Equalizer {
     pub(super) fn input(&mut self, event: Event) -> bool {
         if self.storage.is_some() && self.screen != Screen::Error || self.apply_revision.is_some() {
             if event == Event::Back && self.storage.is_some() {
-                let writing = self.write_pending();
                 self.storage = None;
                 self.inflight = false;
                 self.restore_read = false;
-                return writing;
             }
             return false;
         }
@@ -1333,7 +1331,7 @@ mod tests {
         let retry = eq.take_storage_request().unwrap();
         assert_ne!(retry.token, first.token);
         assert_eq!(retry.op, first.op);
-        assert!(eq.input(Event::Back));
+        assert!(!eq.input(Event::Back));
         assert!(!eq.write_pending());
         assert!(!eq.storage_result(retry.token, StorageResult::Done));
         assert_eq!(eq.draft.preamp, -37);
