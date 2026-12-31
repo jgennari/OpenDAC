@@ -251,6 +251,7 @@ const PLAYBACK_EPOCH: u32 = 0x7f00_0000;
 const PLAYBACK_ACTIVE: u32 = 0x8000_0000;
 
 #[cfg(any(test, target_arch = "arm"))]
+#[cfg_attr(feature = "split-player", allow(dead_code))]
 #[derive(Default)]
 struct Supply {
     anchor: u32,
@@ -266,7 +267,7 @@ impl Supply {
         const WINDOW: u16 = 4096;
         // Allow DMA's 480-frame reporting granularity and occasional input
         // stalls. Require a loss of two blocks over at least two windows.
-        const LOSS: u16 = 960;
+        const LOSS: u16 = 2 * crate::i2s::dma::BLOCK_FRAMES as u16;
 
         if self.anchor == 0 || (self.anchor ^ playback) & !RETIRED_MASK != 0 {
             self.anchor = 0;
