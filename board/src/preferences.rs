@@ -12,6 +12,23 @@ const EOC: u32 = 0x0fff_fff8;
 const NAME: &[u8; 11] = b"OPENDAC CFG";
 const MAGIC: &[u8; 8] = b"ODCFG001";
 const SIZE: u32 = 20;
+const CFG: File = File {
+    name: *NAME,
+    size: SIZE,
+    tagged: false,
+};
+
+pub mod peq;
+
+#[derive(Clone, Copy)]
+struct File {
+    name: [u8; 11],
+    size: u32,
+    tagged: bool,
+}
+
+// A valid FAT creation timestamp identifying files created by the PEQ store.
+const PEQ_TAG: [u8; 4] = [0, 0, 33, 88];
 
 type Sector = [u8; 512];
 
@@ -26,7 +43,7 @@ pub trait Storage {
 pub fn load(device: &mut impl Storage) -> Option<[u8; 8]> {
     let mut sector = [0; 512];
     let mut volume = Volume::open(device, &mut sector)?;
-    let cluster = volume.root(None)?.file?;
+    let cluster = volume.root(CFG, None)?.file?;
     volume.record(cluster)
 }
 
@@ -37,48 +54,18 @@ pub fn save(device: &mut impl Storage, bytes: [u8; 8]) -> bool {
 fn save_record(device: &mut impl Storage, bytes: [u8; 8]) -> Option<()> {
     let mut sector = [0; 512];
     let mut volume = Volume::open(device, &mut sector)?;
-    let root = volume.root(None)?;
+    let root = volume.root(CFG, None)?;
     if let Some(cluster) = root.file {
         if volume.record(cluster)? == bytes {
             return Some(());
         }
         return volume.write_record(cluster, bytes);
     }
-    let slot = root.vacant?;
-    let cluster = volume.free()?;
-    volume.root(Some(cluster))?;
-
-    // Make the free-space counters unknown before changing allocation.
-    if volume.fsinfo {
-        volume.invalidate_info(1)?;
-        volume.invalidate_info(7)?;
-    }
-    volume.write_record(cluster, bytes)?;
-    let (lba, offset) = fat_entry(cluster);
-    for sector in [lba, lba + FAT_SIZE] {
-        volume.read(sector)?;
-        let old = dword(volume.sector, offset);
-        if old & MASK != 0 {
-            return None;
-        }
-        put32(volume.sector, offset, old | MASK);
-        volume.write(sector)?;
-    }
-
-    // Publish last. A stopped create can leak a cluster but never publishes
-    // an entry whose data or FAT writes have yet to complete.
-    volume.read(slot.lba)?;
-    if slot.append && slot.offset < 480 {
-        volume.sector[slot.offset + 32] = 0;
-    }
-    let entry = &mut volume.sector[slot.offset..slot.offset + 32];
-    entry.fill(0);
-    entry[..11].copy_from_slice(NAME);
-    entry[11] = 0x22; // hidden and archive
-    entry[20..22].copy_from_slice(&((cluster >> 16) as u16).to_le_bytes());
-    entry[26..28].copy_from_slice(&(cluster as u16).to_le_bytes());
-    put32(entry, 28, SIZE);
-    volume.write(slot.lba)
+    let cluster = volume.free()??;
+    volume.create(CFG, root, cluster, |volume, cluster| {
+        volume.write_record(cluster, bytes)
+    })?;
+    Some(())
 }
 
 #[derive(Clone, Copy)]
@@ -98,6 +85,7 @@ struct Volume<'a, D> {
     sector: &'a mut Sector,
     fsinfo: bool,
     dirty: bool,
+    read_failed: bool,
 }
 
 impl<'a, D: Storage> Volume<'a, D> {
@@ -124,6 +112,7 @@ impl<'a, D: Storage> Volume<'a, D> {
             sector,
             fsinfo: info == 1,
             dirty: false,
+            read_failed: false,
         };
         for lba in [RESERVED, RESERVED + FAT_SIZE] {
             volume.read(lba)?;
@@ -140,7 +129,9 @@ impl<'a, D: Storage> Volume<'a, D> {
     }
 
     fn read(&mut self, lba: u32) -> Option<()> {
-        self.device.read_sector(lba, self.sector).then_some(())
+        let ok = self.device.read_sector(lba, self.sector);
+        self.read_failed |= !ok;
+        ok.then_some(())
     }
 
     fn write(&mut self, lba: u32) -> Option<()> {
@@ -158,7 +149,7 @@ impl<'a, D: Storage> Volume<'a, D> {
         (dword(self.sector, offset) & MASK == first).then_some(first)
     }
 
-    fn root(&mut self, reject_alias: Option<u32>) -> Option<Root> {
+    fn root(&mut self, file: File, reject_alias: Option<u32>) -> Option<Root> {
         let mut root = Root {
             file: None,
             vacant: None,
@@ -190,18 +181,19 @@ impl<'a, D: Storage> Volume<'a, D> {
                         continue;
                     }
                     if entry[11] == 0x0f {
-                        if shadows_name(entry) {
+                        if shadows_name(entry, &file.name) {
                             return None;
                         }
                         lfn = true;
                         continue;
                     }
                     let start = u32::from(word(entry, 20)) << 16 | u32::from(word(entry, 26));
-                    if entry[..11].eq_ignore_ascii_case(NAME) {
+                    if entry[..11].eq_ignore_ascii_case(&file.name) {
                         if root.file.is_some()
                             || lfn
                             || entry[11] & !0x26 != 0
-                            || dword(entry, 28) != SIZE
+                            || dword(entry, 28) != file.size
+                            || (file.tagged && entry[14..18] != PEQ_TAG)
                         {
                             return None;
                         }
@@ -221,7 +213,65 @@ impl<'a, D: Storage> Volume<'a, D> {
         None
     }
 
-    fn free(&mut self) -> Option<u32> {
+    fn create(
+        &mut self,
+        file: File,
+        root: Root,
+        cluster: u32,
+        write_data: impl FnOnce(&mut Self, u32) -> Option<()>,
+    ) -> Option<u32> {
+        let slot = root.vacant?;
+        self.root(file, Some(cluster))?;
+
+        // Make the free-space counters unknown before changing allocation.
+        if self.fsinfo {
+            self.invalidate_info(1, file.tagged)?;
+            self.invalidate_info(7, file.tagged)?;
+        }
+        write_data(self, cluster)?;
+        let (lba, offset) = fat_entry(cluster);
+        for sector in [lba, lba + FAT_SIZE] {
+            self.read(sector)?;
+            let old = dword(self.sector, offset);
+            if old & MASK != 0 {
+                return None;
+            }
+            put32(self.sector, offset, old | MASK);
+            self.write_metadata(sector, file.tagged)?;
+        }
+
+        // Publish last. A stopped create can leak an allocation.
+        self.read(slot.lba)?;
+        if slot.append && slot.offset < 480 {
+            self.sector[slot.offset + 32] = 0;
+        }
+        let entry = &mut self.sector[slot.offset..slot.offset + 32];
+        entry.fill(0);
+        entry[..11].copy_from_slice(&file.name);
+        entry[11] = 0x22;
+        if file.tagged {
+            entry[14..18].copy_from_slice(&PEQ_TAG);
+        }
+        entry[20..22].copy_from_slice(&((cluster >> 16) as u16).to_le_bytes());
+        entry[26..28].copy_from_slice(&(cluster as u16).to_le_bytes());
+        put32(entry, 28, file.size);
+        self.write_metadata(slot.lba, file.tagged)?;
+        Some(cluster)
+    }
+
+    fn write_metadata(&mut self, lba: u32, verify: bool) -> Option<()> {
+        let expected = verify.then(|| sector_hash(self.sector));
+        self.write(lba)?;
+        if let Some(expected) = expected {
+            self.read(lba)?;
+            if sector_hash(self.sector) != expected {
+                return None;
+            }
+        }
+        Some(())
+    }
+
+    fn free(&mut self) -> Option<Option<u32>> {
         // Music often occupies the first few MiB. Sample across the FAT,
         // including its last page, without scanning the whole partition.
         for sample in 0..64 {
@@ -242,7 +292,7 @@ impl<'a, D: Storage> Volume<'a, D> {
                 if matches!(self.sector[0], 0 | 0xff)
                     && self.sector.iter().all(|&b| b == self.sector[0])
                 {
-                    return Some(cluster);
+                    return Some(Some(cluster));
                 }
                 continue;
             }
@@ -253,11 +303,11 @@ impl<'a, D: Storage> Volume<'a, D> {
                     if cluster >= END {
                         break;
                     }
-                    return (self.link(cluster)? == 0).then_some(cluster);
+                    return (self.link(cluster)? == 0).then_some(Some(cluster));
                 }
             }
         }
-        None
+        Some(None)
     }
 
     fn record(&mut self, cluster: u32) -> Option<[u8; 8]> {
@@ -265,7 +315,7 @@ impl<'a, D: Storage> Volume<'a, D> {
             return None;
         }
         // Catch another root entry pointing directly at the same data.
-        self.root(Some(cluster))?;
+        self.root(CFG, Some(cluster))?;
         self.read(data_lba(cluster))?;
         if &self.sector[..8] != MAGIC || dword(self.sector, 16) != checksum(self.sector) {
             return None;
@@ -282,7 +332,7 @@ impl<'a, D: Storage> Volume<'a, D> {
         self.write(data_lba(cluster))
     }
 
-    fn invalidate_info(&mut self, lba: u32) -> Option<()> {
+    fn invalidate_info(&mut self, lba: u32, verify: bool) -> Option<()> {
         self.read(lba)?;
         if dword(self.sector, 0) == 0x4161_5252
             && dword(self.sector, 484) == 0x6141_7272
@@ -290,21 +340,38 @@ impl<'a, D: Storage> Volume<'a, D> {
             && (dword(self.sector, 488) != u32::MAX || dword(self.sector, 492) != u32::MAX)
         {
             self.sector[488..496].fill(0xff);
-            self.write(lba)?;
+            self.write_metadata(lba, verify)?;
         }
         Some(())
     }
 }
 
-fn shadows_name(entry: &[u8]) -> bool {
-    // This name fits in a single VFAT slot, including its terminator.
+fn shadows_name(entry: &[u8], name: &[u8; 11]) -> bool {
+    let stem = name[..8].iter().position(|&byte| byte == b' ').unwrap_or(8);
     entry[0] == 0x41
-        && [1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28]
+        && [1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30]
             .into_iter()
-            .zip(b"OPENDAC.CFG\0")
-            .all(|(offset, &byte)| {
+            .zip(
+                name[..stem]
+                    .iter()
+                    .copied()
+                    .chain([b'.'])
+                    .chain(name[8..].iter().copied())
+                    .chain([0]),
+            )
+            .all(|(offset, byte)| {
                 entry[offset + 1] == 0 && entry[offset].eq_ignore_ascii_case(&byte)
             })
+}
+
+fn sector_hash(data: &Sector) -> u32 {
+    hash(&data[..])
+}
+
+fn hash(data: &[u8]) -> u32 {
+    data.iter().fold(0x811c_9dc5, |hash, byte| {
+        (hash ^ u32::from(*byte)).wrapping_mul(0x0100_0193)
+    })
 }
 
 fn fat_entry(cluster: u32) -> (u32, usize) {
@@ -328,9 +395,7 @@ fn put32(data: &mut [u8], offset: usize, value: u32) {
 }
 
 fn checksum(data: &Sector) -> u32 {
-    data[..16].iter().fold(0x811c_9dc5, |hash, byte| {
-        (hash ^ u32::from(*byte)).wrapping_mul(0x0100_0193)
-    })
+    hash(&data[..16])
 }
 
 #[cfg(test)]
@@ -340,20 +405,22 @@ mod tests {
     use super::*;
 
     #[derive(Clone)]
-    struct Disk {
+    pub(super) struct Disk {
         sectors: BTreeMap<u32, Sector>,
-        writes: Vec<u32>,
-        fail_write: usize,
-        fail_read: Option<u32>,
+        pub(super) writes: Vec<u32>,
+        pub(super) fail_write: usize,
+        pub(super) fail_read: Option<u32>,
+        pub(super) short_write: Option<(usize, usize)>,
     }
 
     impl Disk {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             let mut disk = Self {
                 sectors: BTreeMap::new(),
                 writes: Vec::new(),
                 fail_write: usize::MAX,
                 fail_read: None,
+                short_write: None,
             };
             let boot = disk.at(0);
             boot[510..].copy_from_slice(&[0x55, 0xaa]);
@@ -383,11 +450,11 @@ mod tests {
             disk
         }
 
-        fn at(&mut self, lba: u32) -> &mut Sector {
+        pub(super) fn at(&mut self, lba: u32) -> &mut Sector {
             self.sectors.entry(lba).or_insert([0; 512])
         }
 
-        fn set_link(&mut self, cluster: u32, value: u32) {
+        pub(super) fn set_link(&mut self, cluster: u32, value: u32) {
             let (lba, offset) = fat_entry(cluster);
             put32(self.at(lba), offset, value);
             put32(self.at(lba + FAT_SIZE), offset, value);
@@ -420,8 +487,12 @@ mod tests {
             if self.writes.len() == self.fail_write {
                 return false;
             }
+            let length = self
+                .short_write
+                .filter(|(index, _)| *index == self.writes.len())
+                .map_or(512, |(_, length)| length);
             self.writes.push(lba);
-            self.at(lba).copy_from_slice(data);
+            self.at(lba)[..length].copy_from_slice(&data[..length]);
             true
         }
     }
@@ -623,3 +694,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod peq_tests;
