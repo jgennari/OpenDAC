@@ -80,6 +80,9 @@ Complete the v0.9.0 release-candidate gates above before promoting the hardware 
 
 ### Cache performance and RAM ownership
 
+- [x] Verify [96 KiB of additional payload and 48 KiB of relocated code](docs/development/cap-hardware.md) on a USB-powered dev Nano.
+- [x] Verify [40,652 usable Core A bytes with the guarded split decoder](docs/development/cap-core.md#guarded-staging-experiment) in simulation.
+- [ ] Verify the packaged decoder pair on hardware through battery boot, catalog reuse, MP3 and FLAC playback and Loader recovery.
 - [ ] Check the [20 KiB reservation, catalog boundaries and 48 KiB Loader region](docs/firmware/memory-map.md#core-a-working-memory) across cold boot, Loader return and recovery. Keep unqualified ranges out of the budget.
 - [ ] Measure cache misses and SD reads on HW 1.0.0 for Files, Artists and Albums. Include Back after paging through a child folder.
 - [ ] Compare first and repeat visits while idle and during FLAC playback. Record time to the first usable row, missed inputs, stale results and audio underruns.

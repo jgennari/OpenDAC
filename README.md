@@ -132,7 +132,7 @@ In [USB DAC](docs/firmware/usb-modes.md), turn the wheel to adjust the shared pl
 
 Full verification runs the [Chromium playback checks](docs/development/055-browser.md) twice against the same staged player. Compare FLAC production speed and minimum queue reserve in both logs.
 
-The [offline NandBoot2 catalog preload experiment](docs/development/cap-loader.md) includes the replay command, required local fixtures and handoff results.
+The [offline NandBoot2 catalog preload experiment](docs/development/cap-loader.md) includes the replay command, required local fixtures and handoff results. The [dev Nano capacity test](docs/development/cap-hardware.md) covers the physical two-module boot and the limits of the split decoder prototype.
 
 [Web development](sim/web/README.md) · [Build map](docs/build-map.md) · [Connected Device](sim/README.md#connected-device) · [Documentation](docs/README.md)
 

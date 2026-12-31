@@ -55,8 +55,7 @@ mirror offset and module 1's new copy request.
 | Catalog payload, 98,304 bytes | `080c97ce148b517406e0143d4961361bf548f31af9f0895ec047a6aa5b42959e` |
 
 The replay supplies modeled sector reads and stops before the first player
-instruction. The evidence covers RAM at handoff. Catalog survival after Reset,
-physical boot, and installed-loader behavior remain unverified.
+instruction. The evidence covers RAM at handoff. See the [separate physical probe](cap-hardware.md) for evidence after Reset on one Nano.
 
 ## Actual split decoder replay
 
@@ -68,6 +67,6 @@ This case pins the decoder and accepts the measured unguarded and guarded player
 `0x03024000`, checked against the decoder input, and reached `0x0305044c`
 with 528 total sectors, SP `0x03004000` and VTOR `0x03050000`. The player
 retained its 224 KiB segment. The separate simulator test picks up at Reset.
-This leaves 40,732 bytes above the reserve, a 36,688-byte improvement over
+The unguarded build leaves 40,732 bytes above the reserve, a 36,688-byte improvement over
 the optimized unified build. Neither run qualifies the split image for
 installation. The ordinary verifier still rejects the experimental format.
