@@ -12,13 +12,15 @@
 
 ## v0.7.3 — Ten-band parametric EQ for local playback
 
-Follow the [PEQ implementation and test plan](docs/development/073-peq.md). Start with EQ off. Keep music playing through edits and preserve the listener’s volume limit.
+See the [PEQ plan](docs/development/073-peq.md) and [build, simulator and Nano results](docs/verification/v073-peq.md). Start with EQ off. Keep music playing through edits and preserve the listener’s volume limit.
 
-- [ ] Fit ten stereo filters in the paired build on both release toolchains. Publish memory and refill margins by playback rate.
-- [ ] Match reference PCM and response curves for Peak, Low Shelf and High Shelf. Verify transparent bypass, preamp, Auto headroom and safe dry/wet transitions.
-- [ ] Load built-ins and validated internal or SD profiles. Recover the last saved user copy after interrupted writes without activating a substitute.
-- [ ] In Virtual Nano, open Home → Sound, apply a preset, edit slots 01–10 by list or graph, compare, undo and save. Verify Player and USB status against the engine.
-- [ ] On Nano, capture uninterrupted digital playback with all ten bands active during edits and card scans. Record deadlines, underflows and stack use.
+- [x] Fit ten stereo filters in the paired build on both release toolchains. Publish memory and refill margins by playback rate.
+- [x] Match reference PCM and response curves for Peak, Low Shelf and High Shelf. Verify transparent bypass, preamp, Auto headroom and safe dry/wet transitions.
+- [x] Load built-ins and validated internal or SD profiles. Recover the last saved user copy after interrupted writes without activating a substitute.
+- [x] In Virtual Nano, apply a preset, open all ten inspectors by list and graph, edit, compare, undo and save. Check Player and USB status.
+- [ ] Extend Virtual Nano gain-edit assertions from slot 01 to slots 02–10.
+- [x] On Nano, verify ten-band SD playback at 44.1 kHz through edits and empty EQ rescans. Record deadlines, underflows and stack use.
+- [ ] Repeat qualification with a healthy OLED, populated scans and high-rate audio. Check transient clipping with cut-only filters.
 - [ ] Measure analog response, levels and switching transients on a bench load, including bypass, faults, rate changes and restart.
 
 ## v0.8.0 — Large-card library & physical controls

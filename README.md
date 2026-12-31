@@ -22,7 +22,7 @@ Browse folders under **Player → Files** or find music by artist and album. On 
 |:---:|:---:|:---:|
 | Now Playing | Volume | Browsing during playback |
 
-With **Auto Advance** enabled, adjacent tracks in the captured queue play gaplessly when their output rates match. This includes transitions between FLAC, 48 kHz stereo PCM16 WAV and MP3. Lower-rate MP3s converted to 48 kHz can join a 48 kHz queue. Accurate MP3 trimming depends on encoder delay and padding metadata. A rate change restarts the output. Build with `./scripts/player.sh build` and run the [Virtual Nano gapless tests](sim/README.md#gapless-firmware-regression). Physical playback remains unverified.
+With **Auto Advance** enabled, adjacent tracks in the captured queue play gaplessly when their output rates match. This includes transitions between FLAC, 48 kHz stereo PCM16 WAV and MP3. Lower-rate MP3s converted to 48 kHz can join a 48 kHz queue. Accurate MP3 trimming depends on encoder delay and padding metadata. A rate change restarts the output. Build with `./scripts/player.sh build` and run the [Virtual Nano gapless tests](sim/README.md#gapless-firmware-regression). The [Nano digital check](docs/verification/v073-peq.md) covered a same-rate 44.1 kHz FLAC transition.
 
 On a USB-powered Nano, release the wheel after shutdown, then press and hold it again for three seconds to restart. Removing USB cancels the hold. This experimental gesture is pending simulator and hardware verification. Build with `./scripts/player.sh build` and check the timing logic with `cargo test -p opendac-board --test cutoff`. See [shutdown behavior](docs/firmware/power.md).
 
@@ -81,6 +81,8 @@ Run `./scripts/check.sh` and [open a pull request](https://github.com/jgennari/O
 Open **Home → Sound → Presets → Built In** and select a profile. EQ starts off on a fresh player. Scrolling leaves the sound unchanged. Choose **Enable + Apply** to hear the preset. On the overview, press Previous for the dry comparison and Next to return to the filtered sound. Edit individual bands in **Edit Bands**.
 
 To try the design’s six-band example, copy [STUDIO01.txt](docs/development/STUDIO01.txt) to the `/EQ` folder on Internal or SD and open Presets. It uses −5.9 dB of preamp trim for the 48 kHz reference curve. Slots 07–10 remain available. The [renderer notes](docs/development/073-peq-renderer.md) explain the timing limit and SKIP indicator. Signal tools bypass EQ.
+
+If **CLIP** appears, lower the preamp. Even cuts can produce transient overloads. The player can retain attenuation when you disable EQ. See the [digital tests and remaining bench checks](docs/verification/v073-peq.md).
 
 ## Build and test
 
