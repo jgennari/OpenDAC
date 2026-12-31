@@ -26,6 +26,7 @@ pub enum PeqMode {
     Error,
 }
 
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PeqStatus {
     pub rate: u32,
@@ -45,6 +46,8 @@ pub struct PeqRequest {
     safe_trim: i32,
     bank: [i32; 62],
 }
+
+const _: () = assert!(size_of::<PeqRequest>() == 268);
 
 impl PeqRequest {
     /// Preamp values are in tenths of a decibel. Only the controller can
@@ -128,6 +131,7 @@ impl PeqRequest {
     }
 }
 
+#[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct PcmInfo {
     pub settled: PeqStatus,
@@ -141,6 +145,7 @@ pub struct PcmInfo {
 }
 
 /// Stored separately from the codec ABI and legacy PCM mailbox layout.
+#[repr(C)]
 pub(super) struct Control {
     command_ready: AtomicBool,
     command: UnsafeCell<core::mem::MaybeUninit<PeqRequest>>,
@@ -590,7 +595,7 @@ mod tests {
         let info = renderer.process(&control, &mut outgoing, || 0).unwrap();
         assert_eq!(info.settled.revision, 1);
         assert!(info.transitioning);
-        let ceiling = i64::from(INPUT[0]) * i64::from(request.safe_trim) >> 29;
+        let ceiling = (i64::from(INPUT[0]) * i64::from(request.safe_trim)) >> 29;
         assert!(
             outgoing
                 .iter()

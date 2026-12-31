@@ -147,13 +147,18 @@ impl Engine {
     /// Drop previous histories and telemetry at a track or rate boundary.
     /// The next input starts from silence when the configuration is active.
     pub fn reset(&mut self, prepared: &Prepared) {
-        *self = Self::new();
         self.active = *prepared;
         self.target = *prepared;
+        self.delay = [[Delay::ZERO; 2]; 10];
+        self.envelope = if prepared.count != 0 || prepared.trim != UNITY {
+            0
+        } else {
+            FADE_FRAMES
+        };
         self.trim = prepared.trim;
-        if prepared.count != 0 || prepared.trim != UNITY {
-            self.envelope = 0;
-        }
+        self.trim_step = 0;
+        self.trim_remaining = 0;
+        self.clips = Clips::default();
     }
 
     /// True once the latest target is installed and all ramps have settled.
