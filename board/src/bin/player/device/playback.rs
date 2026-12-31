@@ -162,9 +162,13 @@ impl DeviceMenu {
                     self.menu.dirty |= t.slot.peq_service(&mut t.ui, now, rate);
                 }
             }
-            // Let storage replenish PCM before spending time on the OLED
-            // or PEQ design. Keep controls and stop requests responsive.
-            if tool.is_none() && !self.menu.tools.slot.native_can_refresh(&self.menu.tools.ui) {
+            // Hold feedback is a single OLED page. Keep it responsive even
+            // when high-rate playback rarely fills two spare PCM blocks.
+            let preview = self.menu.tools.ui.hold_preview_step();
+            if preview == 0
+                && tool.is_none()
+                && !self.menu.tools.slot.native_can_refresh(&self.menu.tools.ui)
+            {
                 continue;
             }
             if tool.is_none()
@@ -178,7 +182,6 @@ impl DeviceMenu {
                     self.menu.tools.stop = true;
                 }
             }
-            let preview = self.menu.tools.ui.hold_preview_step();
             if (preview == 0) != (shown_preview == 0)
                 && let Some(mut transfer) = panel.take()
             {
@@ -188,7 +191,7 @@ impl DeviceMenu {
                 if now < next_panel_byte {
                     continue;
                 }
-                let staged = transfer.staged();
+                let staged = transfer.staged() || preview != 0;
                 if self.step_native_panel(transfer, &mut capture) {
                     panel = None;
                 }
@@ -303,7 +306,7 @@ impl DeviceMenu {
     fn step_native_panel(&mut self, transfer: &mut Refresh, capture: &mut WheelCapture) -> bool {
         // Burst for hidden-bank navigation and sleep. Keep periodic playback
         // updates at one byte per pass with audio service every other bit.
-        let navigation = transfer.staged();
+        let navigation = transfer.staged() || self.menu.tools.ui.hold_preview_step() != 0;
         let mut pins = NativePanel {
             service_interval: if navigation { 14 } else { 4 },
             stop: self.menu.tools.stop || self.loader_at_us.is_some(),
