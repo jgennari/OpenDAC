@@ -6,7 +6,7 @@ OpenDAC is Rust firmware for the **FiiO SNOWSKY Echo Nano**. The Nano uses a [Ro
 
 **[Try OpenDAC](https://opendac.io/) · [Download the emulator](https://github.com/jgennari/OpenDAC/releases/latest) · [Fork the repo](https://github.com/jgennari/OpenDAC/fork) · [Contribute](#contribute) · [Build and test](#build-and-test)**
 
-[Player screens](#player-screens) · [Hardware interface guide](docs/simulator/interface.md) · [Design study comparisons](docs/development/052-review.md#frame-comparisons)
+[Player screens](#player-screens) · [Local playback EQ](#local-playback-eq) · [Hardware interface guide](docs/simulator/interface.md) · [Design study comparisons](docs/development/052-review.md#frame-comparisons)
 
 [Firmware roadmap](ROADMAP.md) · [Live Signal Tools](docs/firmware/live-tools.md) · [Explore the signals](docs/development/audio.md) · [See the hardware results](#on-the-nano)
 
@@ -44,6 +44,24 @@ On battery, 21 consecutive fresh low readings request [shutdown](docs/developmen
 
 Build and replay with `./scripts/build-dist.sh --verify`. Run `cargo test --offline --locked -p opendac battery` for focused host checks. See the [OLED comparisons](docs/development/058-ui.md), [shared ADC replay](docs/development/058-adc.md) and [read-only hardware test](docs/development/058-telemetry.md).
 
+## Local playback EQ
+
+The ten-band EQ supports local playback at 44.1, 48, 88.2 and 96 kHz. It processes FLAC, native and resampled MP3, and 48 kHz stereo PCM16 WAV. USB DAC and signal tools bypass EQ. If playback cannot sustain all ten filters, **SKIP** indicates that filtering stopped and the player retained safety attenuation.
+
+| ![Sound selected on Home with EQ off](docs/simulator/screens/v073/sound.png) | ![Bass Boost highlighted in Built In](docs/simulator/screens/v073/presets.png) | ![Studio 01 enabled with −5.9 dB preamp](docs/simulator/screens/v073/overview.png) |
+|:---:|:---:|:---:|
+| Sound | Built-in presets | EQ overview |
+
+| ![First three peak filters at 65, 330 and 1250 Hz](docs/simulator/screens/v073/bands.png) | ![Band gain set to +5.0 dB](docs/simulator/screens/v073/gain.png) | ![Response curve with a band selected](docs/simulator/screens/v073/response.png) |
+|:---:|:---:|:---:|
+| Edit bands | Gain | Frequency response |
+
+Open **Home → Sound → Presets → Built In** and select a profile. EQ starts off on a fresh player. Scrolling leaves the sound unchanged. Choose **Enable + Apply** to hear the preset. On the overview, press Previous for the dry comparison and Next to return to the filtered sound. Select a numbered band from the list or response graph. Turn the wheel to preview a value, click to set it or hold to undo. Save the draft to keep it after leaving Sound.
+
+To try the design’s six-band example, copy [STUDIO01.txt](docs/development/STUDIO01.txt) to the `/EQ` folder on Internal or SD and open Presets. It uses −5.9 dB of preamp trim for the 48 kHz reference curve. Slots 07–10 remain available. The [renderer notes](docs/development/073-peq-renderer.md) explain the timing limit and SKIP indicator. Discovery skips macOS AppleDouble sidecars whose names start with `._`.
+
+If **CLIP** appears, lower the preamp. Even cuts can produce transient overloads. The player can retain attenuation when you disable EQ. See the [digital tests and remaining bench checks](docs/verification/v073-peq.md).
+
 ## Signal tools
 
 Tune a sine wave, pick a note, compare waveforms, or check your stereo channels. Noise plays in two-second bursts. Music and tools share the volume limit in Settings.
@@ -56,7 +74,7 @@ Tune a sine wave, pick a note, compare waveforms, or check your stereo channels.
 |:---:|:---:|:---:|
 | Noise | Stereo Check | Settings |
 
-All 12 screens come from the 128 × 32 OLED framebuffer in Virtual Nano running v0.5.3.
+These screenshots come from the 128 × 32 OLED framebuffer in Virtual Nano.
 
 For faster menu redraws during playback and pause, the firmware now sends short OLED bursts. See [navigation timings and the linked firmware test](docs/development/oled-navigation.md).
 
@@ -75,16 +93,6 @@ To send a change upstream, [fork OpenDAC](https://github.com/jgennari/OpenDAC/fo
 Include tests and documentation with your change. Leave `ROADMAP.md` out of your pull request. Maintainers [update the roadmap](ROADMAP.md#how-to-update-this-roadmap) directly on `main` after merging.
 
 Run `./scripts/check.sh` and [open a pull request](https://github.com/jgennari/OpenDAC/compare) against `jgennari/OpenDAC` on `main`. Describe what changed and how you tested it. For UI changes, include before and after screenshots.
-
-## Local playback EQ
-
-The ten-band EQ supports local playback at 44.1, 48, 88.2 and 96 kHz. It processes FLAC, native and resampled MP3, and 48 kHz stereo PCM16 WAV. USB DAC and signal tools bypass EQ. If playback cannot sustain all ten filters, **SKIP** indicates that filtering stopped and the player retained safety attenuation.
-
-Open **Home → Sound → Presets → Built In** and select a profile. EQ starts off on a fresh player. Scrolling leaves the sound unchanged. Choose **Enable + Apply** to hear the preset. On the overview, press Previous for the dry comparison and Next to return to the filtered sound. Select a numbered band from the list or response graph. Turn the wheel to preview a value, click to set it or hold to undo. Save the draft to keep it after leaving Sound.
-
-To try the design’s six-band example, copy [STUDIO01.txt](docs/development/STUDIO01.txt) to the `/EQ` folder on Internal or SD and open Presets. It uses −5.9 dB of preamp trim for the 48 kHz reference curve. Slots 07–10 remain available. The [renderer notes](docs/development/073-peq-renderer.md) explain the timing limit and SKIP indicator. Discovery skips macOS AppleDouble sidecars whose names start with `._`.
-
-If **CLIP** appears, lower the preamp. Even cuts can produce transient overloads. The player can retain attenuation when you disable EQ. See the [digital tests and remaining bench checks](docs/verification/v073-peq.md).
 
 ## Build and test
 
