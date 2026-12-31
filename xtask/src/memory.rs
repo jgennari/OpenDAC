@@ -741,9 +741,10 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
                     checked_value(&elf, "__core_a_extension_used_end")? - extension.start,
                 ));
                 local_report.push(format!(
-                    "Companion {} B, {} CAL bytes retained in place, sha256={}",
+                    "Companion {} B, {} CAL bytes retained in place, {} retained bytes free, sha256={}",
                     bytes.len(),
                     source.size(),
+                    extension.start - source.end,
                     digest(bytes)
                 ));
             }
