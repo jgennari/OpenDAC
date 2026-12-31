@@ -76,9 +76,9 @@ underruns. The steady window matched all expected stereo I²S slots.
 
 The macOS build with Apple Clang 21.0.0 passed the offline memory check.
 Low RX free space went from 4,772 B to 4,768 B, leaving 20 B above the
-4,748 B macOS requirement. The [Ubuntu baseline](070-dac.md#verification)
-has 4,120 B free against a 4,096 B minimum. The new ELF was built on
-macOS. Verification used linked digital replays without a physical Nano.
+4,748 B macOS requirement. The Ubuntu build went
+from [4,120 B](070-dac.md#verification) to 4,116 B free against a 4,096 B
+minimum. Both builds have 20 B of margin.
 
 All 6 linked `nano` tests and all 7 linked `audible` tests passed. The
 19 board USB personality tests and 7 host DAC qualifier tests also passed.

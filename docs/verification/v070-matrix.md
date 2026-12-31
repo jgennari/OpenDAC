@@ -163,3 +163,19 @@ output second. Queue depth stayed between 91 and 208 frames. Drift
 compensation removed 689 frames and inserted none. Both visits exceed
 30 minutes of nominal steady output. Neither timed report establishes
 a prompt return to Control during active streaming.
+
+### Active DAC exit on macOS
+
+The first supervised exit on `a9a4d7d` returned Control 115.341 s after the
+prompt, including operator time. The host was still streaming. DAC1 reported
+one start, a normal exit and zero underruns, but 50 queue overflows. The
+[linked replay](../development/070-exit.md) reproduced 43 overflows and
+213 packets after mute. On `ac5e157` it recorded zero of each.
+
+The first local verification of `ac5e157` saw two browser FLAC underruns.
+An unchanged retry passed all 18 checks, including two WAV and two FLAC
+captures with zero underruns, missing frames or queue gaps. All 23 artifact
+checksums matched. Loader identity, geometry, backups and both full slot
+images were verified before the primary write. Full readbacks matched the
+new candidate and unchanged stock secondary. Home reported flags 3 with
+all DAC1 counters clear.

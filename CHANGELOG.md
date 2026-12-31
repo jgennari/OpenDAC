@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed a USB DAC queue overflow when you press Play to exit while the computer is still streaming.
 - USB Control now reports packet counts, queue depth, drift corrections and underruns from the most recent USB DAC session.
 - The qualification CLI adds USB DAC, dual-volume USB File and desktop playback checks. File writes require an explicit SD trial size. The desktop suite records callback timing and control response on macOS, Windows and Linux.
 - A macOS test tool sends a quiet stereo signal directly to the selected Echo Nano DAC without changing the system output.
