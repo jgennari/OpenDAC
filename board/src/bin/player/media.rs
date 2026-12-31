@@ -167,6 +167,7 @@ unsafe extern "C" {
     static __cal_rx_limit: u32;
     static __cal_rx_base: u32;
     static __cal_rx_end: u32;
+    fn recheck_companion(restore_failed: bool);
 }
 
 struct ArenaProbe;
@@ -214,7 +215,7 @@ impl Slot {
         {
             // Reset gives this Slot the only reservation. Probe before creating
             // either owner, then keep the result across mounts and USB overlays.
-            self.arena = Some(highram::prove(
+            let result = highram::prove(
                 &mut ArenaProbe,
                 highram::Bounds {
                     start: (&raw mut __catalog_start) as u32,
@@ -224,7 +225,14 @@ impl Slot {
                     cal_base: (&raw const __cal_rx_base) as u32,
                     cal_end: (&raw const __cal_rx_end) as u32,
                 },
-            ));
+            );
+            // SAFETY: this resident entry checks the sealed companion before
+            // any extension call and enters Loader if restoration failed.
+            #[expect(unsafe_code)]
+            unsafe {
+                recheck_companion(result == Err(highram::Failure::Restore));
+            }
+            self.arena = Some(result);
         }
         self.arena == Some(Ok(()))
     }

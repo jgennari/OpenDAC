@@ -90,6 +90,51 @@ impl Points {
         }
         Ok(())
     }
+
+    #[cfg(test)]
+    pub(super) fn verify_probe_recheck(self, raw: &[u8], memory: &Memory) {
+        let elf = Elf::parse(raw).unwrap();
+        let recheck = elf.symbols_named("recheck_companion")[0].value;
+        assert!(recheck & 1 == 1 && PLAYER.contains(&(recheck & !1)));
+
+        for (damage, restore_failed) in [
+            (None, false),
+            (Some(COMPANION.start), false),
+            (Some(CORE_A_EXTENSION_BASE), false),
+            (None, true),
+        ] {
+            let mut bus = ResetBus {
+                memory: memory.clone(),
+                recovery: Vec::new(),
+                entry: None,
+            };
+            if let Some(address) = damage {
+                bus.memory.region(address, 1).unwrap()[0] ^= 1;
+            }
+            // Model the call after the probe with interrupts initially enabled.
+            // The resident approved point serves as the return sentinel.
+            let mut cpu = Cpu::new(opendac::nano_layout::PROCESS_STACK_TOP, recheck);
+            cpu.write_register(0, u32::from(restore_failed));
+            cpu.write_register(14, self.approved | 1);
+            for _ in 0..200_000 {
+                if [self.approved, self.idle].contains(&cpu.pc()) {
+                    break;
+                }
+                cpu.step(&mut bus).unwrap();
+            }
+            if damage.is_some() || restore_failed {
+                assert_eq!(
+                    cpu.pc(),
+                    self.idle,
+                    "{damage:?}, restore_failed={restore_failed}"
+                );
+                assert_eq!(bus.recovery, RECOVERY);
+            } else {
+                assert_eq!(cpu.pc(), self.approved);
+                assert!(bus.recovery.is_empty());
+            }
+        }
+    }
 }
 
 struct ResetBus {

@@ -203,3 +203,15 @@ fn refuses_failed_marker_or_restore_readback() {
         assert_eq!(model.stores, 2);
     }
 }
+
+#[test]
+fn failed_alias_restore_leaves_companion_word_corrupt() {
+    let companion = 0x0303_2000;
+    let mut model = Model {
+        alias: Some((START, companion)),
+        drop_store: Some(2),
+        ..Model::default()
+    };
+    assert_eq!(prove(&mut model, bounds()), Err(Failure::Restore));
+    assert_eq!(model.memory[&companion], !Model::initial(companion));
+}

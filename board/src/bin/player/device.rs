@@ -859,7 +859,19 @@ mod image_symbols {
         msr control, r1
         isb
         .if {split_player}
-        /* Check the entire companion before entering the foreground. */
+        movs r0, #0
+        bl recheck_companion
+        .global companion_validated
+        .thumb_func
+    companion_validated:
+        bl companion_entry
+        b idle
+
+        /* Resident entry shared by Reset and the high-RAM probe. */
+        .global recheck_companion
+        .thumb_func
+    recheck_companion:
+        cbnz r0, .Lcompanion_rejected
         ldr r0, =__cal_module_load
         ldr r1, =__companion_end
         ldr r2, =0x811c9dc5
@@ -871,17 +883,16 @@ mod image_symbols {
         blo 5b
         ldr r0, __companion_checksum
         cmp r2, r0
-        bne companion_rejected
+        bne .Lcompanion_rejected
         dsb
         isb
-        .global companion_validated
-        .thumb_func
-    companion_validated:
-        bl companion_entry
-        b idle
+        bx lr
+
         .global companion_rejected
         .thumb_func
     companion_rejected:
+    .Lcompanion_rejected:
+        cpsid i
         ldr r0, ={remap}
         ldr r1, =0x01000000
         str r1, [r0]

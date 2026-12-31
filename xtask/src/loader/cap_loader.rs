@@ -176,8 +176,7 @@ fn linked_reset_checks_entire_companion_before_foreground() {
         .copy_from_slice(&companion);
     let entry = nano::vectors(&rx, nano::PLAYER_PROFILE).unwrap();
     let cpu = Cpu::new(nano::SP, entry & !1);
-    reset::Points::parse(&raw)
-        .unwrap()
-        .verify(&cpu, &memory)
-        .unwrap();
+    let points = reset::Points::parse(&raw).unwrap();
+    points.verify(&cpu, &memory).unwrap();
+    points.verify_probe_recheck(&raw, &memory);
 }
