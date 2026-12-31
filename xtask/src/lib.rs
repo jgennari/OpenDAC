@@ -25,6 +25,7 @@ pub mod recovery;
 pub mod replay;
 pub mod scope_wavs;
 pub mod sha256;
+pub mod split;
 pub mod stage_release;
 pub mod util;
 pub mod zip;

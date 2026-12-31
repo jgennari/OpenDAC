@@ -1,54 +1,13 @@
 //! Test-only experiment. Builds a two-module slot in memory and never exports it.
 
-use std::ops::Range;
-
-use opendac::nano_layout::{CATALOG_BASE, CATALOG_BYTES, CODEC_PAGE_END, RX_END};
+use opendac::nano_layout::CATALOG_BASE;
 
 use super::*;
 
 const PAYLOAD_BYTES: usize = 96 * 1024;
 const PAYLOAD_END: u32 = CATALOG_BASE + PAYLOAD_BYTES as u32;
-const CATALOG: Range<u32> = CATALOG_BASE..CATALOG_BASE + CATALOG_BYTES;
-const PLAYER: Range<u32> = nano::BASE..RX_END;
 
-const _: () = {
-    assert!(CODEC_PAGE_END <= CATALOG_BASE);
-    assert!(PAYLOAD_END <= CATALOG.end && CATALOG.end <= LOADER_BASE);
-    assert!(LOADER_BASE + LOADER_SIZE as u32 <= PLAYER.start);
-};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum AccessKind {
-    Read,
-    Write,
-    Sector(usize),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Access {
-    address: u32,
-    size: u32,
-    kind: AccessKind,
-}
-
-impl Access {
-    fn overlaps(self, range: Range<u32>) -> bool {
-        self.address < range.end && self.address.saturating_add(self.size) > range.start
-    }
-}
-
-impl Memory {
-    pub(super) fn record_access(&mut self, address: u32, size: u32, kind: AccessKind) {
-        let access = Access {
-            address,
-            size,
-            kind,
-        };
-        if access.overlaps(CATALOG) || access.overlaps(PLAYER) {
-            self.accesses.push(access);
-        }
-    }
-}
+const _: () = assert!(PAYLOAD_END <= CATALOG.end);
 
 fn put_word(bytes: &mut [u8], offset: usize, word: u32) {
     bytes[offset..offset + 4].copy_from_slice(&word.to_le_bytes());
@@ -73,14 +32,6 @@ fn add_catalog_module(slot: &mut [u8], source: usize, old_mirror: usize, payload
     put_word(slot, module + 4, CATALOG_BASE);
     put_word(slot, module + 8, payload.len() as u32);
     mirror
-}
-
-fn accesses(memory: &Memory, range: Range<u32>) -> impl Iterator<Item = Access> + '_ {
-    memory
-        .accesses
-        .iter()
-        .copied()
-        .filter(move |access| access.overlaps(range.clone()))
 }
 
 #[test]
@@ -145,8 +96,8 @@ fn catalog_preload_saved_loader_references() {
     for path in paths {
         let name = path.file_name().unwrap().to_string_lossy();
         let raw = private_file(&path, RAW_SIZE).unwrap_or_else(|_| panic!("cannot read {name}"));
-        let baseline = execute(&raw, &slot).unwrap();
-        let mut loaded = execute(&raw, &experiment).unwrap();
+        let baseline = execute_traced(&raw, &slot).unwrap();
+        let mut loaded = execute_traced(&raw, &experiment).unwrap();
         assert_eq!(loaded.cpu.pc(), HANDOFF);
         assert_eq!(loaded.cpu.register(13), nano::SP);
         assert_eq!(loaded.cpu.register(14), reset);
@@ -187,4 +138,17 @@ fn catalog_preload_saved_loader_references() {
             writes.len()
         );
     }
+}
+
+#[test]
+#[ignore = "requires both saved private NandBoot2 files and the linked split ELF"]
+fn exact_split_saved_loader_references() {
+    let elf = std::env::var_os("OPENDAC_LOADER_TEST_ELF").expect("set OPENDAC_LOADER_TEST_ELF");
+    let elf = util::read_bounded(Path::new(&elf), 32 << 20).unwrap();
+    let candidate = nano::pack_elf(&elf, nano::PLAYER_PROFILE).unwrap();
+    verify_split(&util::root_dir(), &elf, &candidate).unwrap();
+
+    let mut altered = candidate;
+    altered[nano::SLOT - 1] ^= 1;
+    assert!(verify_split(&util::root_dir(), &elf, &altered).is_err());
 }

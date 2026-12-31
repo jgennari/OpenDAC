@@ -146,6 +146,10 @@ pub fn package_rx(
 pub fn package(version: &str, elf: &Path, dist: &Path, root: &Path) -> Result<PathBuf, String> {
     let raw = read_bounded(elf, 32 << 20)?;
     let rx = elf_rx(&raw, PLAYER_PROFILE)?;
+    crate::nano::require(
+        crate::split::module(&raw)?.is_none(),
+        "raw player export would omit the split decoder",
+    )?;
     let output = Command::new("git")
         .args(["rev-parse", "HEAD"])
         .current_dir(root)

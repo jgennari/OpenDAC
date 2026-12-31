@@ -371,6 +371,7 @@ fn low_rx_free_bytes(low_end: u64, high_start: u64, profile: &str) -> Result<u64
 
 pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, u64), String> {
     let rx_bytes = elf_rx(raw, profile)?;
+    let decoder = crate::split::module(raw)?;
     let elf = Elf::parse(raw)?;
     require(
         elf.section_by_name(".symtab")
@@ -606,9 +607,11 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
                 checked_value(&elf, "__cal_rx_limit")?,
             )?;
             require(
-                source.start == rx.start
-                    && source.end == high.start
-                    && source.size() == local.size(),
+                source.size() == local.size()
+                    && match decoder {
+                        Some(bytes) => standard_irq && source.size() == bytes.len() as u64,
+                        None => source.start == rx.start && source.end == high.start,
+                    },
                 "invalid CAL RX mirror source",
             )?;
             let aligned = (local.start as i64 - source.start as i64).rem_euclid(PAGE as i64) == 0;
@@ -622,7 +625,7 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
             if standard_irq {
                 require(
                     local.start == CAL_RX_START
-                        && local.end == CAL_RX_START + (high.start - rx.start)
+                        && local.end == CAL_RX_START + source.size()
                         && local.end <= HIGHRAM1_END - PAGE,
                     "hardware IRQ CAL RX mirror must leave its final guard page",
                 )?;
@@ -638,6 +641,14 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
                 &local,
             ])?;
             local_report = vec![source.to_string(), local.to_string()];
+            if let Some(bytes) = decoder {
+                local_report.push(format!(
+                    "Separate CAL module {} bytes, {} retained bytes free, sha256={}",
+                    bytes.len(),
+                    rx.start - source.end,
+                    digest(bytes)
+                ));
+            }
         }
         native_report.push(worker.to_string());
         native_report.extend(local_report);

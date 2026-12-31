@@ -111,26 +111,55 @@ fn header(end: usize, label: &str) -> ([u8; TABLE], u32) {
 
 pub fn pack(rx: &[u8], profile: &str) -> Result<Vec<u8>, String> {
     require(profile == PLAYER_PROFILE, "unknown writable profile")?;
-    canonical_slot(rx, profile, layout::SLOT_LABEL)
+    canonical_slot(rx, profile, layout::SLOT_LABEL, None)
 }
 
-fn canonical_slot(rx: &[u8], profile: &str, label: &str) -> Result<Vec<u8>, String> {
+/// Pack a player ELF, including its bound companion when present.
+pub fn pack_elf(raw: &[u8], profile: &str) -> Result<Vec<u8>, String> {
+    let rx = elf_rx(raw, profile)?;
+    match crate::split::module(raw)? {
+        Some(module) => pack_split(&rx, module, profile),
+        None => pack(&rx, profile),
+    }
+}
+
+pub(crate) const SECTOR_BYTES: usize = TABLE;
+pub(crate) const SPLIT_DESTINATION: u32 = layout::CATALOG_BASE;
+
+fn pack_split(rx: &[u8], companion: &[u8], profile: &str) -> Result<Vec<u8>, String> {
+    require(
+        profile == PLAYER_PROFILE
+            && !companion.is_empty()
+            && companion.len() <= layout::CATALOG_BYTES as usize,
+        "invalid split player profile or companion size",
+    )?;
+    canonical_slot(rx, profile, layout::SLOT_LABEL, Some(companion))
+}
+
+fn canonical_slot(
+    rx: &[u8],
+    profile: &str,
+    label: &str,
+    companion: Option<&[u8]>,
+) -> Result<Vec<u8>, String> {
     vectors(rx, profile)?;
     if let Some(limit) = player_rx_limit(profile) {
         require(rx.len() == limit, "incorrect player RX size")?;
     }
     let mut slot = vec![0u8; SLOT];
-    let end = (CODE + rx.len() + 3) & !3;
+    let rx_end = (CODE + rx.len() + 3) & !3;
+    let companion_size = companion.map_or(0, |data| data.len().next_multiple_of(SECTOR_BYTES));
+    let end = rx_end + companion_size;
     let (h, mirror) = header(end, label);
     slot[..TABLE].copy_from_slice(&h);
     slot[mirror as usize..mirror as usize + TABLE].copy_from_slice(&h);
     put_u32(&mut slot, TABLE, BASE);
-    put_u32(&mut slot, TABLE + 4, 1);
+    put_u32(&mut slot, TABLE + 4, 1 + u32::from(companion.is_some()));
     let module = [
         BASE + CODE as u32 - TABLE as u32,
         BASE,
         rx.len() as u32,
-        BASE + end as u32 - TABLE as u32,
+        BASE + rx_end as u32 - TABLE as u32,
         BASE,
         0,
         SP,
@@ -140,6 +169,13 @@ fn canonical_slot(rx: &[u8], profile: &str, label: &str) -> Result<Vec<u8>, Stri
         put_u32(&mut slot, TABLE + 8 + index * 4, *value);
     }
     slot[CODE..CODE + rx.len()].copy_from_slice(rx);
+    if let Some(companion) = companion {
+        let entry = TABLE + 8 + 32;
+        put_u32(&mut slot, entry, BASE + (rx_end - TABLE) as u32);
+        put_u32(&mut slot, entry + 4, SPLIT_DESTINATION);
+        put_u32(&mut slot, entry + 8, companion_size as u32);
+        slot[rx_end..rx_end + companion.len()].copy_from_slice(companion);
+    }
     Ok(slot)
 }
 
@@ -218,7 +254,7 @@ pub fn unpack(slot: &[u8], profile: &str) -> Result<Vec<u8>, String> {
         &historical_label
     };
     require(
-        canonical_slot(&rx, profile, expected_label)? == slot,
+        canonical_slot(&rx, profile, expected_label, None)? == slot,
         &format!("noncanonical {profile} slot"),
     )?;
     Ok(rx)
@@ -361,9 +397,100 @@ impl<'a> Elf<'a> {
 use crate::elf::Section;
 
 pub fn verify(slot: &[u8], raw: &[u8], profile: &str) -> Result<Vec<u8>, String> {
+    if let Some(companion) = crate::split::module(raw)? {
+        let rx = elf_rx(raw, profile)?;
+        verify_split_slot(slot, &rx, companion, profile)?;
+        return Ok(rx);
+    }
     let rx = unpack(slot, profile)?;
     require(rx == elf_rx(raw, profile)?, "RX differs from ELF")?;
     Ok(rx)
+}
+
+fn verify_split_slot(
+    slot: &[u8],
+    rx: &[u8],
+    companion: &[u8],
+    profile: &str,
+) -> Result<(), String> {
+    require(slot.len() == SLOT, "wrong slot size")?;
+    // The canonical comparison covers even bytes the saved Loader ignores,
+    // including unused descriptors, padding, and bytes beyond the mirror.
+    require(
+        pack_split(rx, companion, profile)? == slot,
+        "noncanonical split player slot or payload differs from ELF",
+    )
+}
+
+#[cfg(test)]
+mod split_slot_tests {
+    use super::*;
+
+    #[test]
+    fn split_slot_uses_canonical_descriptors_and_rejects_mutations() {
+        let mut rx = vec![0; layout::RX_BYTES as usize];
+        put_u32(&mut rx, 0, SP);
+        for index in (1..256).filter(|i| !matches!(i, 7 | 8 | 9 | 10 | 13)) {
+            put_u32(&mut rx, index * 4, BASE + VECTORS_SIZE as u32 + 1);
+        }
+
+        // Test both a companion shorter than the old mirror span and one
+        // whose payload overwrites the old mirror.
+        for size in [4, 39_380] {
+            let companion = vec![0xa5; size];
+            let unified = pack(&rx, PLAYER_PROFILE).unwrap();
+            let mut slot = pack_split(&rx, &companion, PLAYER_PROFILE).unwrap();
+            let source = CODE + rx.len();
+            let padded = size.next_multiple_of(SECTOR_BYTES);
+            let end = source + padded;
+            let mirror = end.next_multiple_of(0x4000);
+            let module = TABLE + 8 + 32;
+            assert_eq!(word(&slot, 0x70).unwrap() as usize, end - TABLE);
+            assert_eq!(word(&slot, TABLE + 4).unwrap(), 2);
+            assert_eq!(slot[TABLE + 8..module], unified[TABLE + 8..module]);
+            assert_eq!(word(&slot, module).unwrap(), BASE + (source - TABLE) as u32);
+            assert_eq!(word(&slot, module + 4).unwrap(), SPLIT_DESTINATION);
+            assert_eq!(word(&slot, module + 8).unwrap() as usize, padded);
+            assert_eq!(&slot[source..source + size], companion.as_slice());
+            assert!(slot[source + size..mirror].iter().all(|&b| b == 0));
+            assert_eq!(slot[..TABLE], slot[mirror..mirror + TABLE]);
+            assert!(unpack(&slot, PLAYER_PROFILE).is_err());
+            assert!(verify_split_slot(&unified, &rx, &companion, PLAYER_PROFILE).is_err());
+            verify_split_slot(&slot, &rx, &companion, PLAYER_PROFILE).unwrap();
+
+            for offset in [
+                0x70,
+                0x1F4,
+                TABLE,
+                TABLE + 4,
+                TABLE + 0x18,
+                module,
+                module + 4,
+                module + 8,
+                module + 12,
+                module + 20,
+                module + 24,
+                module + 28,
+                CODE - 1,
+                CODE,
+                source,
+                source + size,
+                end,
+                mirror + TABLE - 1,
+                SLOT - 1,
+            ] {
+                slot[offset] ^= 1;
+                assert!(
+                    verify_split_slot(&slot, &rx, &companion, PLAYER_PROFILE).is_err(),
+                    "accepted mutation at {offset:#x}",
+                );
+                slot[offset] ^= 1;
+            }
+        }
+        assert!(pack_split(&rx, &[], PLAYER_PROFILE).is_err());
+        let too_large = vec![0; layout::CATALOG_BYTES as usize + 1];
+        assert!(pack_split(&rx, &too_large, PLAYER_PROFILE).is_err());
+    }
 }
 
 pub fn reference(slot: &[u8]) -> Result<String, String> {
@@ -544,9 +671,9 @@ fn run_cli(args: &[String]) -> Result<(), CliError> {
             }
             let raw = read_bounded(Path::new(elf_path), 32 << 20).map_err(CliError::rejected)?;
             let rx = elf_rx(&raw, &profile).map_err(CliError::rejected)?;
-            let slot = pack(&rx, &profile).map_err(CliError::rejected)?;
+            let slot = pack_elf(&raw, &profile).map_err(CliError::rejected)?;
             require(
-                unpack(&slot, &profile).map_err(CliError::rejected)? == rx,
+                verify(&slot, &raw, &profile).map_err(CliError::rejected)? == rx,
                 "round trip failed",
             )
             .map_err(CliError::rejected)?;

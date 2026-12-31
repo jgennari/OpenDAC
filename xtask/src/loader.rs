@@ -2,8 +2,10 @@
 
 use std::fs;
 use std::io::ErrorKind;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use opendac::nano_layout::{CATALOG_BYTES, CODEC_PAGE_END, RX_END};
 use opendac_thumb::{Bus, Cpu};
 
 use crate::{nano, sha256, util};
@@ -14,7 +16,7 @@ mod cap_loader;
 const USAGE: &str = "usage: opendac-xtask verify-loader --elf PATH [--data DIR]";
 const RAW_HASH: &str = "54ae844a83e21a02008d040801001f02177127efd8c2fc18b05b8ef5c6f76366";
 const RAW_SIZE: usize = 18432;
-const SECTOR: usize = 512;
+const SECTOR: usize = nano::SECTOR_BYTES;
 const RAM_BASE: u32 = 0x0300_0000;
 const STACK: u32 = 0x0309_0000;
 const LOADER_BASE: u32 = 0x0304_a000;
@@ -29,15 +31,65 @@ const LOG: u32 = 0x0304_de80;
 const SYSTEM: u32 = 0xe000_e000;
 const VTOR: u32 = 0xe000_ed08;
 
+const CATALOG: Range<u32> = nano::SPLIT_DESTINATION..nano::SPLIT_DESTINATION + CATALOG_BYTES;
+const PLAYER: Range<u32> = nano::BASE..RX_END;
+
+const _: () = {
+    assert!(CODEC_PAGE_END <= CATALOG.start);
+    assert!(CATALOG.end <= LOADER_BASE);
+    assert!(LOADER_BASE + LOADER_SIZE as u32 <= PLAYER.start);
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AccessKind {
+    Read,
+    Write,
+    Sector(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Access {
+    address: u32,
+    size: u32,
+    kind: AccessKind,
+}
+
+impl Access {
+    fn overlaps(self, range: Range<u32>) -> bool {
+        self.address < range.end && self.address.saturating_add(self.size) > range.start
+    }
+}
+
+fn accesses(memory: &Memory, range: Range<u32>) -> impl Iterator<Item = Access> + '_ {
+    memory
+        .accesses
+        .iter()
+        .flatten()
+        .copied()
+        .filter(move |access| access.overlaps(range.clone()))
+}
+
 struct Memory {
     ram: Vec<u8>,
     system: [u8; 4096],
     lowest_guard_access: u32,
-    #[cfg(test)]
-    accesses: Vec<cap_loader::Access>,
+    accesses: Option<Vec<Access>>,
 }
 
 impl Memory {
+    fn record_access(&mut self, address: u32, size: u32, kind: AccessKind) {
+        if let Some(trace) = &mut self.accesses {
+            let access = Access {
+                address,
+                size,
+                kind,
+            };
+            if access.overlaps(CATALOG) || access.overlaps(PLAYER) {
+                trace.push(access);
+            }
+        }
+    }
+
     fn region(&mut self, address: u32, size: usize) -> Result<&mut [u8], String> {
         let (base, data) = if address >= SYSTEM {
             (SYSTEM, self.system.as_mut_slice())
@@ -67,8 +119,7 @@ impl Bus for Memory {
     }
 
     fn read(&mut self, address: u32, size: u32) -> Result<u32, String> {
-        #[cfg(test)]
-        self.record_access(address, size, cap_loader::AccessKind::Read);
+        self.record_access(address, size, AccessKind::Read);
         // Loader reads the initial SP and reset vector during handoff.
         if (nano::BASE + 8..STACK).contains(&address) {
             self.lowest_guard_access = self.lowest_guard_access.min(address);
@@ -79,8 +130,7 @@ impl Bus for Memory {
     }
 
     fn write(&mut self, address: u32, size: u32, value: u32) -> Result<(), String> {
-        #[cfg(test)]
-        self.record_access(address, size, cap_loader::AccessKind::Write);
+        self.record_access(address, size, AccessKind::Write);
         if (nano::BASE..STACK).contains(&address) {
             self.lowest_guard_access = self.lowest_guard_access.min(address);
         }
@@ -105,6 +155,14 @@ fn check_raw(raw: &[u8]) -> Result<(), String> {
 }
 
 fn execute(raw: &[u8], slot: &[u8]) -> Result<Execution, String> {
+    execute_with_trace(raw, slot, false)
+}
+
+fn execute_traced(raw: &[u8], slot: &[u8]) -> Result<Execution, String> {
+    execute_with_trace(raw, slot, true)
+}
+
+fn execute_with_trace(raw: &[u8], slot: &[u8], trace: bool) -> Result<Execution, String> {
     check_raw(raw)?;
     nano::require(slot.len() == nano::SLOT, "wrong slot size")?;
 
@@ -112,8 +170,7 @@ fn execute(raw: &[u8], slot: &[u8]) -> Result<Execution, String> {
         ram: vec![0; (STACK - RAM_BASE) as usize],
         system: [0; 4096],
         lowest_guard_access: STACK,
-        #[cfg(test)]
-        accesses: Vec::new(),
+        accesses: trace.then(Vec::new),
     };
     memory
         .region(LOADER_BASE, LOADER_SIZE)?
@@ -141,11 +198,10 @@ fn execute(raw: &[u8], slot: &[u8]) -> Result<Execution, String> {
                         cpu.register(2) == 1 && sector < slot.len() / SECTOR,
                         "unexpected sector request",
                     )?;
-                    #[cfg(test)]
                     memory.record_access(
                         cpu.register(3),
                         SECTOR as u32,
-                        cap_loader::AccessKind::Sector(sector),
+                        AccessKind::Sector(sector),
                     );
                     memory
                         .region(cpu.register(3), SECTOR)?
@@ -172,25 +228,7 @@ fn handoff(
     reset: u32,
     expected_vtor: u32,
 ) -> Result<String, String> {
-    nano::require(run.cpu.pc() == HANDOFF, "did not reach handoff")?;
-    let sp = run.cpu.register(13);
-    let lr = run.cpu.register(14);
-    let vtor = run.memory.read(VTOR, 4)?;
-    nano::require(
-        run.memory.region(nano::BASE, rx.len())? == rx,
-        "loaded RX mismatch",
-    )?;
-    nano::require(
-        (sp, lr) == (nano::SP, reset),
-        &format!("wrong handoff VTOR={vtor:#010x} SP={sp:#010x} LR={lr:#010x}"),
-    )?;
-    nano::require(vtor == expected_vtor, &format!("wrong VTOR {vtor:#010x}"))?;
-    run.cpu.step(&mut run.memory)?;
-    let pc = run.cpu.pc();
-    nano::require(
-        pc == (reset & !1) && run.cpu.register(13) == nano::SP,
-        "wrong PC or SP",
-    )?;
+    let (pc, sp, vtor) = check_handoff(&mut run, rx, reset, expected_vtor)?;
     nano::require(run.reads.len() == 9, "unexpected descriptor loop")?;
     if vtor == nano::BASE {
         nano::require(
@@ -217,6 +255,34 @@ fn handoff(
         rx.len(),
         run.sectors,
     ))
+}
+
+fn check_handoff(
+    run: &mut Execution,
+    rx: &[u8],
+    reset: u32,
+    expected_vtor: u32,
+) -> Result<(u32, u32, u32), String> {
+    nano::require(run.cpu.pc() == HANDOFF, "did not reach handoff")?;
+    let sp = run.cpu.register(13);
+    let lr = run.cpu.register(14);
+    let vtor = run.memory.read(VTOR, 4)?;
+    nano::require(
+        run.memory.region(nano::BASE, rx.len())? == rx,
+        "loaded RX mismatch",
+    )?;
+    nano::require(
+        (sp, lr) == (nano::SP, reset),
+        &format!("wrong handoff VTOR={vtor:#010x} SP={sp:#010x} LR={lr:#010x}"),
+    )?;
+    nano::require(vtor == expected_vtor, &format!("wrong VTOR {vtor:#010x}"))?;
+    run.cpu.step(&mut run.memory)?;
+    let pc = run.cpu.pc();
+    nano::require(
+        pc == (reset & !1) && run.cpu.register(13) == nano::SP,
+        "wrong PC or SP",
+    )?;
+    Ok((pc, sp, vtor))
 }
 
 enum Failure {
@@ -272,6 +338,112 @@ fn references(data: &Path) -> Result<Vec<PathBuf>, Failure> {
     Ok(refs)
 }
 
+/// Verify and replay the exact candidate supplied by the caller, through the
+/// final Loader branch and before the first player instruction.
+pub fn verify_split(root: &Path, elf: &[u8], candidate: &[u8]) -> Result<(), String> {
+    let companion = crate::split::module(elf)?.ok_or("expected split player ELF")?;
+    let rx = nano::verify(candidate, elf, nano::PLAYER_PROFILE)?;
+    let reset = nano::vectors(&rx, nano::PLAYER_PROFILE)?;
+    let unified = nano::pack(&rx, nano::PLAYER_PROFILE)?;
+    let data = match std::env::var_os("OPENDAC_LOADER_TEST_DATA") {
+        Some(path) => {
+            let path = PathBuf::from(path);
+            nano::require(
+                !path.as_os_str().is_empty(),
+                "empty Loader fixture directory",
+            )?;
+            path
+        }
+        None => {
+            let data = root.join("target");
+            let pointer =
+                private_file(&data.join("usb/backup-path"), 4096).map_err(Failure::message)?;
+            let pointer = std::str::from_utf8(&pointer)
+                .map_err(|error| format!("invalid backup-path: {error}"))?;
+            let backup = Path::new(pointer.trim());
+            nano::require(
+                backup.is_absolute(),
+                "expected an absolute backup directory",
+            )?;
+            let installed =
+                private_file(&backup.join("slot-0.bin"), nano::SLOT).map_err(Failure::message)?;
+            nano::reference(&installed)?;
+            data
+        }
+    };
+    let paths = references(&data).map_err(Failure::message)?;
+    nano::require(paths.len() == 2, "expected both saved Loader fixtures")?;
+    for path in paths {
+        let raw = private_file(&path, RAW_SIZE).map_err(Failure::message)?;
+        replay_split(&raw, candidate, &unified, &rx, companion, reset)?;
+        println!(
+            "PASS: split Loader handoff, {} player bytes and {} decoder bytes, Reset {reset:#010x}",
+            rx.len(),
+            companion.len()
+        );
+    }
+    Ok(())
+}
+
+fn replay_split(
+    raw: &[u8],
+    candidate: &[u8],
+    unified: &[u8],
+    rx: &[u8],
+    companion: &[u8],
+    reset: u32,
+) -> Result<(), String> {
+    let baseline = execute_traced(raw, unified)?;
+    let mut loaded = execute_traced(raw, candidate)?;
+    let source = nano::CODE + rx.len();
+    let padded = companion.len().next_multiple_of(SECTOR);
+    let mirror = (source + padded).next_multiple_of(0x4000);
+    let destination = CATALOG.start;
+
+    nano::require(
+        baseline.reads.len() == 9 && baseline.reads[5].1 == 0,
+        "unexpected baseline descriptor loop",
+    )?;
+    let mut expected_reads = baseline.reads.clone();
+    expected_reads[1].0 = mirror as u32;
+    expected_reads[5] = (source as u32, padded as u32, destination);
+    nano::require(
+        loaded.reads == expected_reads && loaded.sectors == baseline.sectors + padded / SECTOR,
+        "unexpected split Loader reads",
+    )?;
+    nano::require(
+        accesses(&baseline.memory, CATALOG).next().is_none()
+            && accesses(&loaded.memory, PLAYER).eq(accesses(&baseline.memory, PLAYER)),
+        "Loader changed player access trace or baseline touched companion RAM",
+    )?;
+    let expected_writes = (0..padded / SECTOR).map(|index| Access {
+        address: destination + (index * SECTOR) as u32,
+        size: SECTOR as u32,
+        kind: AccessKind::Sector(source / SECTOR + index),
+    });
+    nano::require(
+        accesses(&loaded.memory, CATALOG).eq(expected_writes),
+        "unexpected Loader access in companion reservation",
+    )?;
+    let ram = loaded.memory.region(destination, padded)?;
+    nano::require(
+        ram[..companion.len()] == *companion
+            && ram[companion.len()..].iter().all(|&byte| byte == 0),
+        "loaded companion bytes or sector padding differ",
+    )?;
+    check_handoff(&mut loaded, rx, reset, nano::BASE)?;
+    handoff(baseline, rx, reset, nano::BASE)?;
+    Ok(())
+}
+
+impl Failure {
+    fn message(self) -> String {
+        match self {
+            Self::Unavailable(message) | Self::Rejected(message) => message,
+        }
+    }
+}
+
 fn negative_checks(raw: &[u8], slot: &mut [u8], mirror: u32) -> Result<(), String> {
     const DATA_DESTINATION: usize = nano::TABLE + 0x18;
     let destination = &mut slot[DATA_DESTINATION..DATA_DESTINATION + 4];
@@ -310,6 +482,10 @@ fn verify(elf: &Path, data: &Path) -> Result<(), Failure> {
     nano::require(metadata.is_file(), "expected a regular ELF file")?;
     let elf = util::read_bounded(elf, 32 << 20)?;
     let rx = nano::elf_rx(&elf, profile)?;
+    nano::require(
+        crate::split::module(&elf)?.is_none(),
+        "use player bench-check --split for a split player",
+    )?;
     let mut slot = nano::pack(&rx, profile)?;
     let rx = nano::verify(&slot, &elf, profile)?;
     let reset = nano::vectors(&rx, profile)?;

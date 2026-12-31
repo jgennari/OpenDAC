@@ -1,6 +1,6 @@
 //! Verify and publish the private player ELF and its flashable slot image.
 
-use crate::nano::{PLAYER_PROFILE, SLOT, elf_rx, pack, reference, require, verify};
+use crate::nano::{PLAYER_PROFILE, SLOT, pack_elf, reference, require, verify};
 use crate::sha256::digest;
 use crate::util::{absolute_lexical, read_bounded, root_dir, unique_temp_dir};
 use std::fs;
@@ -92,8 +92,7 @@ pub fn package(elf: &Path, output_dir: &Path, root: &Path) -> Result<PathBuf, St
     println!("{}", reference(&reference_slot)?);
 
     let raw = read_bounded(elf, 32 << 20)?;
-    let rx = elf_rx(&raw, profile)?;
-    let slot = pack(&rx, profile)?;
+    let slot = pack_elf(&raw, profile)?;
     let rx = verify(&slot, &raw, profile)?;
     require(has_device_descriptors(&rx), "missing USB control identity")?;
 
