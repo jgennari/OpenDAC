@@ -745,7 +745,7 @@ impl Player {
         if self.rate_hz < 88_200 {
             // WAV needs more SD bandwidth during staged OLED refreshes.
             // Keep the shorter slice for lower-rate compressed playback.
-            if self.wav { 80 * 48 } else { 40 * 48 }
+            if self.wav { 200 * 48 } else { 40 * 48 }
         } else if self.source.as_ref().is_some_and(|s| s.urgent(now_us())) {
             1000 * 48
         } else {
