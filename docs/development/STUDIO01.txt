@@ -1,0 +1,8 @@
+# Studio 01, six Peak filters with the 48 kHz Auto trim
+Preamp: -5.9 dB
+Filter 1: ON PK Fc 65 Hz Gain +5.0 dB Q 0.77
+Filter 2: ON PK Fc 330 Hz Gain -4.0 dB Q 1.10
+Filter 3: ON PK Fc 1250 Hz Gain +3.5 dB Q 1.40
+Filter 4: ON PK Fc 3200 Hz Gain -5.0 dB Q 2.00
+Filter 5: ON PK Fc 6500 Hz Gain +4.0 dB Q 2.00
+Filter 6: ON PK Fc 11000 Hz Gain -3.0 dB Q 2.00

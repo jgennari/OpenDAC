@@ -81,6 +81,20 @@ fn edge_profile() -> Profile {
 }
 
 #[test]
+fn studio_import_matches_reference_with_auto_trim() {
+    use crate::peq::import::{Import, parse};
+    let file = include_bytes!("../../../docs/development/STUDIO01.txt");
+    let expected = Profile {
+        preamp: -59,
+        ..studio()
+    };
+    assert_eq!(
+        parse("STUDIO01.txt", file, 48_000),
+        Ok(Import::Ready(expected))
+    );
+}
+
+#[test]
 fn studio_response_headroom_and_trim() {
     let profile = studio();
     let prepared = Prepared::new(&profile, 48_000).unwrap();

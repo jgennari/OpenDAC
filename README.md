@@ -76,6 +76,12 @@ Include tests and documentation with your change. Leave `ROADMAP.md` out of your
 
 Run `./scripts/check.sh` and [open a pull request](https://github.com/jgennari/OpenDAC/compare) against `jgennari/OpenDAC` on `main`. Describe what changed and how you tested it. For UI changes, include before and after screenshots.
 
+## Local playback EQ
+
+Open **Home → Sound → Presets → Built In** and select a profile. EQ starts off on a fresh player. Scrolling leaves the sound unchanged. Choose **Enable + Apply** to hear the preset. On the overview, press Previous for the dry comparison and Next to return to the filtered sound. Edit individual bands in **Edit Bands**.
+
+To try the design’s six-band example, copy [STUDIO01.txt](docs/development/STUDIO01.txt) to the `/EQ` folder on Internal or SD and open Presets. It uses −5.9 dB of preamp trim for the 48 kHz reference curve. Slots 07–10 remain available. The [renderer notes](docs/development/073-peq-renderer.md) explain the timing limit and SKIP indicator. Signal tools bypass EQ.
+
 ## Build and test
 
 For the shared parametric EQ library, see the [profiles, text import syntax and test command](docs/development/peq-profiles.md). Run `./scripts/measure-peq-thumb.sh` to check the Cortex-M3 filter against the portable implementation and measure it in the Thumb interpreter. See the [probe setup and results](docs/development/073-peq-dsp.md#isolated-thumb-feasibility).
