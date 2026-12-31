@@ -10,9 +10,9 @@
 2. **Verify** — Include evidence in `docs/` with the feature commit. Once the feature lands on `main`, mark verified results `- [x]` here and link to the evidence. Track simulator, digital hardware and measured analog checks separately. Leave unverified checks open.
 3. **Release** — Move open items to their next target or Unscheduled. Archive finished milestones [newest first](docs/history/roadmap.md). Update the [baseline](#verified-baseline) and [changelog](CHANGELOG.md).
 
-## v0.7.2 — Ten-band parametric EQ for local playback
+## v0.7.3 — Ten-band parametric EQ for local playback
 
-Follow the [PEQ implementation and test plan](docs/development/072-peq.md). Start with EQ off. Keep music playing through edits and preserve the listener’s volume limit.
+Follow the [PEQ implementation and test plan](docs/development/073-peq.md). Start with EQ off. Keep music playing through edits and preserve the listener’s volume limit.
 
 - [ ] Fit ten stereo filters in the paired build on both release toolchains. Publish memory and refill margins by playback rate.
 - [ ] Match reference PCM and response curves for Peak, Low Shelf and High Shelf. Verify transparent bypass, preamp, Auto headroom and safe dry/wet transitions.
