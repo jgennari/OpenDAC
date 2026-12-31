@@ -433,6 +433,7 @@ impl DeviceMenu {
                 Refresh::display(
                     pages,
                     t.ui.asleep()
+                        || previous.is_blank()
                         || t.ui.stage_navigation()
                         || tool.is_some() && t.ui.stage_live_frequency(),
                     self.panel_bank,

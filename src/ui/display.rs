@@ -38,6 +38,11 @@ impl Default for Framebuffer {
 }
 
 impl Framebuffer {
+    /// True when the preceding display update cleared every pixel.
+    pub fn is_blank(&self) -> bool {
+        self.bytes.iter().all(|&byte| byte == 0)
+    }
+
     /// Bit zero represents the top eight rows of the upright panel.
     pub fn changed_pages(&self, previous: &Self) -> u8 {
         let mut changed = 0;
