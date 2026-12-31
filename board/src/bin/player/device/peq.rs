@@ -295,17 +295,16 @@ impl PeqControl {
         state.clip = state.signal == SignalState::On && now_us < self.clip_until;
         state.risk &= state.signal == SignalState::On;
         update.dirty |= eq.set_engine(state);
-        if let Some(request) = &mut self.wanted {
-            if let Some(id) = request.preference.take()
-                && state.signal != SignalState::Error
-            {
-                update.preference = Some(Preference {
-                    id,
-                    profile: request.profile,
-                    enabled: request.enabled,
-                    policy: request.policy,
-                });
-            }
+        if let Some(request) = &mut self.wanted
+            && let Some(id) = request.preference.take()
+            && state.signal != SignalState::Error
+        {
+            update.preference = Some(Preference {
+                id,
+                profile: request.profile,
+                enabled: request.enabled,
+                policy: request.policy,
+            });
         }
     }
 }
@@ -423,6 +422,10 @@ fn ceil_tenths(db: f64) -> i16 {
 const COLUMN_RATIO: f64 = 1.057_767_560_283_175_8;
 const HALF_COLUMN_RATIO: f64 = 1.028_478_274_093_904_2;
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "the player has no heap and reuses this slot for either state"
+)]
 enum CurveBank {
     Pending,
     Designing(Preparation),
