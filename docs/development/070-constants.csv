@@ -1,0 +1,413 @@
+Address,Bytes,Group,Referencing symbols or pointer table
+0x3080f4c,1,USB,player::usb::Usb::handle_setup
+0x3080f4d,12,Library and tags,opendac_board::fat::cache::_$LT$impl$u20$opendac_board..fat..OwnedFat32$LT$D$GT$$GT$::cache_file
+0x3080f59,12,Storage,opendac_board::preferences::Volume$LT$D$GT$::root
+0x3080f65,3,Alignment,padding
+0x3080f68,12,Audio,player::native::Player::launch
+0x3080f74,11,Storage,opendac_board::preferences::Volume$LT$D$GT$::root / opendac_board::preferences::save
+0x3080f7f,10,Storage,opendac_board::preferences::Volume$LT$D$GT$::open
+0x3080f89,3,Alignment,padding
+0x3080f8c,8,UI and labels,opendac::ui::music::_$LT$impl$u20$opendac..ui..Ui$GT$::music_input
+0x3080f94,8,UI and labels,opendac::ui::Ui::input / opendac::ui::music::_$LT$impl$u20$opendac..ui..Ui$GT$::music_input / player::device::Menu::poll_keys::_$u7b$$u7b$closure$u7d$$u7d$ / player::tools::Tools::input
+0x3080f9c,8,Storage,_$LT$opendac_board..sd..controller..Controller$LT$R$GT$$u20$as$u20$opendac_board..sd..Host$GT$::poll_idle / _$LT$opendac_board..sd..controller..Controller$LT$R$GT$$u20$as$u20$opendac_board..sd..Host$GT$::start / opendac_board::sd::OwnedCard$LT$opendac_board..sd..controller..Controller$LT$R$GT$$GT$::start_fast_io / opendac_board::sd::controller::Controller$LT$R$GT$::power_off_checked / opendac_board::sd::controller::Controller$LT$R$GT$::width_ctype
+0x3080fa4,8,Indirect labels,table
+0x3080fac,8,UI and labels,opendac::ui::Ui::input / player::tools::Tools::input
+0x3080fb4,8,UI and labels,opendac::ui::Ui::render
+0x3080fbc,8,UI and labels,player::device::Menu::poll_keys::_$u7b$$u7b$closure$u7d$$u7d$
+0x3080fc4,8,Storage,_$LT$opendac_board..sd..controller..Controller$LT$R$GT$$u20$as$u20$opendac_board..sd..Host$GT$::poll_response / _$LT$opendac_board..sd..controller..Controller$LT$R$GT$$u20$as$u20$opendac_board..sd..Host$GT$::start
+0x3080fcc,8,Indirect labels,table
+0x3080fd4,8,Indirect labels,table
+0x3080fdc,8,Storage,_$LT$opendac_board..sd..controller..Controller$LT$R$GT$$u20$as$u20$opendac_board..sd..Host$GT$::start
+0x3080fe4,8,Indirect labels,table
+0x3080fec,8,UI and labels,opendac::ui::music::_$LT$impl$u20$opendac..ui..Ui$GT$::music_input
+0x3080ff4,8,UI and labels,opendac::ui::music::_$LT$impl$u20$opendac..ui..Ui$GT$::music_input / player::tools::Tools::input
+0x3080ffc,8,UI and labels,_$LT$opendac_board..sd..controller..Controller$LT$R$GT$$u20$as$u20$opendac_board..sd..Host$GT$::start / opendac::ui::Ui::wake_for_input / player::tools::Tools::input
+0x3081004,8,Library and tags,player::media::Slot::retaining
+0x308100c,8,UI and labels,opendac::ui::Ui::wake_for_input
+0x3081014,8,UI and labels,opendac::ui::display::home_labels / opendac::ui::display::settings
+0x308101c,8,UI and labels,opendac::ui::Ui::input
+0x3081024,8,UI and labels,opendac::ui::Ui::render / table
+0x308102c,8,UI and labels,opendac::ui::display::visible_music_label
+0x3081034,8,UI and labels,opendac::ui::music::_$LT$impl$u20$opendac..ui..Ui$GT$::music_input
+0x308103c,8,UI and labels,opendac::ui::Ui::render
+0x3081044,8,Storage,_$LT$opendac_board..sd..controller..Controller$LT$R$GT$$u20$as$u20$opendac_board..sd..Host$GT$::poll_response / _$LT$opendac_board..sd..controller..Controller$LT$R$GT$$u20$as$u20$opendac_board..sd..Host$GT$::start
+0x308104c,16,Storage,opendac_board::sd::OwnedCard$LT$H$GT$::init_owned
+0x308105c,16,UI and labels,opendac::ui::Ui::render
+0x308106c,16,USB,player::device::usb_modes::_$LT$impl$u20$player..device..DeviceMenu$GT$::usb_file
+0x308107c,16,Library and tags,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows / opendac::ui::display::library_labels
+0x308108c,16,UI and labels,opendac::ui::display::wheel_hold::draw_wheel_hold_serviced
+0x308109c,16,MP3,pvmp3_framedecoder
+0x30810bc,16,Tools,player::tools::Tools::advance_ms
+0x30810cc,16,UI and labels,opendac::ui::Ui::options
+0x30810dc,16,Audio,player::native::Player::start / player::native_output::Output::route
+0x30810fc,16,Storage,opendac_board::sd::OwnedCard$LT$H$GT$::init_owned
+0x308110c,16,USB,player::usb::Usb::handle_setup
+0x308111c,16,UI and labels,opendac::ui::display::settings_labels
+0x308112c,16,Audio,opendac_board::i2s::dma::Rate::block_us / player::native::Player::start
+0x308113c,16,Library and tags,opendac_board::fat::OwnedFat32$LT$D$GT$::poll_dir
+0x308114c,11,Library and tags,opendac_board::fat::OwnedFat32$LT$D$GT$::parent_cluster
+0x3081157,1,Alignment,padding
+0x3081158,44,Library and tags,opendac_board::fat::cache::_$LT$impl$u20$opendac_board..fat..OwnedFat32$LT$D$GT$$GT$::cache_file
+0x3081184,11,Library and tags,opendac_board::fat::cache::_$LT$impl$u20$opendac_board..fat..OwnedFat32$LT$D$GT$$GT$::cache_file
+0x308118f,1,USB,player::usb::Usb::handle_setup
+0x3081190,32,USB,player::usb::Usb::handle_setup
+0x3081210,32,USB,player::usb::Usb::handle_setup
+0x3081230,32,Audio,opendac_board::i2s::dma::chain::rolling::Producer$LT$R$GT$::guards_ok
+0x3081270,32,USB,player::usb::Usb::handle_setup
+0x3081290,32,Audio,player::native::Player::launch / player::native::Player::start
+0x30812d0,32,USB,player::usb::Usb::handle_setup
+0x3081310,120,Audio,player::dac_control::id::rx::prepare_receiver / player::native_output::Output::prepare
+0x3081388,20,Audio,opendac_board::library::player::folders::ram::_$LT$impl$u20$opendac_board..library..player..folders..Folders$GT$::check_cached_start / player::device::render_panel / player::media::Slot::poll / player::media::Slot::scan / player::native::Player::service / player::tools::Tools::render
+0x308139c,2,UI and labels,player::device::shutdown::_$LT$impl$u20$player..device..DeviceMenu$GT$::blank_panel
+0x308139e,48,Audio,player::dac_control::probe_ready
+0x30813ce,2,Alignment,padding
+0x30813d0,20,Audio,player::crash::capture / player::native_output::Output::prepare / player::native_output::Output::release / player::native_output::Output::stop / player::native_output::emergency_mute::_$u7b$$u7b$closure$u7d$$u7d$
+0x30813e4,20,Audio,player::native_output::Output::set_volume / player::native_output::emergency_mute::_$u7b$$u7b$closure$u7d$$u7d$
+0x30813f8,20,Audio,player::native_output::Output::mute_fault
+0x308140c,10,USB,player::usb::Usb::handle_setup
+0x3081416,18,USB,player::usb::Usb::handle_setup
+0x3081428,18,USB,player::usb::Usb::handle_setup
+0x308143a,100,USB,player::usb::Usb::handle_setup
+0x308149e,30,USB,player::usb::Usb::handle_setup
+0x30814bc,28,USB,player::usb::Usb::handle_setup
+0x30814d8,2,USB,player::usb::Usb::handle_setup
+0x30814da,2,Alignment,padding
+0x30814dc,36,USB,player::device::usb_modes::_$LT$impl$u20$player..device..DeviceMenu$GT$::usb_file
+0x3081500,12,USB,player::device::usb_modes::_$LT$impl$u20$player..device..DeviceMenu$GT$::usb_file
+0x308150c,18,USB,player::usb::Usb::handle_setup
+0x308151e,34,USB,player::usb::Usb::handle_setup
+0x3081540,4,USB,player::usb::Usb::handle_setup
+0x3081544,4,USB,player::device::usb_control::_$LT$impl$u20$player..device..DeviceMenu$GT$::poll_usb::_$u7b$$u7b$closure$u7d$$u7d$
+0x3081548,4,UI and labels,opendac::ui::display::active_tone
+0x308154c,4,UI and labels,opendac::ui::display::music_clocks
+0x3081550,4,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_hold_preview_serviced
+0x3081554,4,USB,player::device::usb_control::_$LT$impl$u20$player..device..DeviceMenu$GT$::poll_usb::_$u7b$$u7b$closure$u7d$$u7d$
+0x3081558,4,UI and labels,opendac::ui::Ui::render / table
+0x308155c,4,Indirect labels,table
+0x3081560,4,Indirect labels,table
+0x3081564,4,USB,player::device::usb_control::_$LT$impl$u20$player..device..DeviceMenu$GT$::poll_usb::_$u7b$$u7b$closure$u7d$$u7d$
+0x3081568,4,UI and labels,opendac::ui::Ui::render
+0x308156c,4,Library and tags,opendac_board::library::player::flac_entry / table
+0x3081570,4,Indirect labels,table
+0x3081574,4,UI and labels,opendac::ui::Ui::render
+0x3081578,4,UI and labels,opendac::ui::display::list_label
+0x3081580,4,Indirect labels,table
+0x3081584,4,UI and labels,opendac::ui::Ui::render / opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_hold_preview_serviced / opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows
+0x3081588,4,USB,player::device::usb_control::_$LT$impl$u20$player..device..DeviceMenu$GT$::poll_usb::_$u7b$$u7b$closure$u7d$$u7d$
+0x308158c,4,UI and labels,opendac::ui::display::footer
+0x3081590,4,USB,player::device::usb_control::_$LT$impl$u20$player..device..DeviceMenu$GT$::poll_usb::_$u7b$$u7b$closure$u7d$$u7d$
+0x3081594,4,Indirect labels,table
+0x3081598,4,UI and labels,opendac::ui::display::wheel_hold::draw_wheel_hold_serviced
+0x308159c,4,USB,player::device::usb_control::_$LT$impl$u20$player..device..DeviceMenu$GT$::poll_usb::_$u7b$$u7b$closure$u7d$$u7d$
+0x30815a0,4,UI and labels,opendac::ui::music::LibraryView::card
+0x30815a4,4,UI and labels,opendac::ui::Ui::render / opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_hold_preview_serviced
+0x30815a8,4,Indirect labels,table
+0x30815ac,4,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows
+0x30815b0,4,UI and labels,opendac::ui::display::wheel_hold::draw_wheel_hold_serviced
+0x30815b4,4,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows
+0x30815b8,4,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_hold_preview_serviced
+0x30815bc,4,USB,player::device::usb_control::_$LT$impl$u20$player..device..DeviceMenu$GT$::poll_usb::_$u7b$$u7b$closure$u7d$$u7d$
+0x30815c0,4,USB,player::device::usb_control::_$LT$impl$u20$player..device..DeviceMenu$GT$::poll_usb::_$u7b$$u7b$closure$u7d$$u7d$
+0x30815c4,4,USB,player::device::usb_control::_$LT$impl$u20$player..device..DeviceMenu$GT$::poll_usb::_$u7b$$u7b$closure$u7d$$u7d$
+0x30815c8,4,MP3,opendac_board::mp3::Header::stream_info
+0x30815cc,4,MP3,opendac_board::mp3::Header::stream_info
+0x30815d0,4,USB,player::device::usb_control::_$LT$impl$u20$player..device..DeviceMenu$GT$::poll_usb::_$u7b$$u7b$closure$u7d$$u7d$
+0x30815d4,4,UI and labels,opendac::ui::display::list_label
+0x30815d8,4,UI and labels,opendac::ui::Ui::render / opendac::ui::display::live_volume
+0x30815dc,4,UI and labels,opendac::ui::display::settings
+0x30815e0,26,USB,player::usb::Usb::handle_setup
+0x30815fa,9,USB,player::usb::Usb::handle_setup
+0x3081603,21,USB,player::usb::Usb::handle_setup
+0x3081618,12,Startup and protocol,player::size::Proof::passed
+0x3081624,164,Media initializer,player::media::Slot::ensure_media
+0x30816c8,20,Audio,player::media::playback::native_browse
+0x30816dc,20,Audio,player::device::playback::_$LT$impl$u20$player..device..DeviceMenu$GT$::run_native
+0x30816f0,20,UI and labels,player::device::render_panel
+0x3081704,20,Audio,opendac_board::panel_bus::Bus$LT$R$GT$::drive_low / player::device::playback::_$LT$impl$u20$player..device..DeviceMenu$GT$::native_audio / player::device::playback::_$LT$impl$u20$player..device..DeviceMenu$GT$::render_native_frame::_$u7b$$u7b$closure$u7d$$u7d$ / player::device::playback::_$LT$impl$u20$player..device..DeviceMenu$GT$::run_native
+0x3081718,20,Audio,player::device::playback::_$LT$impl$u20$player..device..DeviceMenu$GT$::run_native
+0x308172c,20,UI and labels,player::device::render_panel
+0x3081740,20,Audio,player::native_output::Output::mute_fault
+0x3081754,20,Audio,player::native::Player::service_capturing / player::native_output::Output::start
+0x3081768,20,Audio,player::native::Player::service_capturing
+0x308177c,20,Audio,player::native::Player::service_capturing
+0x3081790,20,Audio,player::native_output::Output::stop
+0x30817a4,20,Audio,player::native::Player::service_capturing
+0x30817b8,24,Battery,player::device::battery::_$LT$impl$u20$player..device..Menu$GT$::poll_adc
+0x30817d0,256,UTF-8 width,.Lanon.b99065c5259043a02cb07e1db9dd9ffa.150
+0x30818d0,512,Meter,opendac::ui::music::meter_peak
+0x3081bd0,14,UI and labels,player::device::usb_control::_$LT$impl$u20$player..device..DeviceMenu$GT$::poll_usb::_$u7b$$u7b$closure$u7d$$u7d$
+0x3081bde,2,Alignment,padding
+0x3081be0,352,Notes,opendac::ui::Ui::render / opendac::ui::Ui::select / opendac::ui::Ui::signal / opendac::ui::nearest_note
+0x3081d40,7,UI and labels,table
+0x3081d47,9,UI and labels,table
+0x3081d50,6,UI and labels,table
+0x3081d56,6,UI and labels,opendac::ui::Ui::render / opendac::ui::display::tool_labels / table
+0x3081d5c,6,UI and labels,table
+0x3081d62,2,Alignment,padding
+0x3081d64,32,UI and labels,table
+0x3081d84,14,UI and labels,table
+0x3081d92,3,UI and labels,table
+0x3081d95,5,UI and labels,table
+0x3081d9a,5,UI and labels,table
+0x3081d9f,5,UI and labels,table
+0x3081da4,6,UI and labels,table
+0x3081daa,6,UI and labels,table
+0x3081db0,48,UI and labels,table
+0x3081de0,12,UI and labels,table
+0x3081dec,2,UI and labels,table
+0x3081dee,2,Alignment,padding
+0x3081df0,16,UI and labels,table
+0x3081e00,9,UI and labels,table
+0x3081e09,3,UI and labels,table
+0x3081e0c,3,UI and labels,table
+0x3081e0f,3,UI and labels,table
+0x3081e12,2,Alignment,padding
+0x3081e14,32,UI and labels,table
+0x3081e34,14,UI and labels,table
+0x3081e42,9,UI and labels,table
+0x3081e4b,5,UI and labels,table
+0x3081e50,24,UI and labels,table
+0x3081e68,12,UI and labels,table
+0x3081e74,96,UI and labels,opendac::ui::Ui::input / opendac::ui::display::settings / opendac::ui::display::settings_labels
+0x3081ed4,9,UI and labels,opendac::ui::Ui::tool
+0x3081edd,3,Alignment,padding
+0x3081ee0,40,UI and labels,opendac::ui::Ui::preset
+0x3081f08,6,UI and labels,table
+0x3081f0e,3,UI and labels,table
+0x3081f11,3,Alignment,padding
+0x3081f14,48,UI and labels,table
+0x3081f44,5,UI and labels,table
+0x3081f49,5,UI and labels,table
+0x3081f4e,2,Alignment,padding
+0x3081f50,36,UI and labels,table
+0x3081f74,6,UI and labels,table
+0x3081f7a,3,UI and labels,table
+0x3081f7d,3,Alignment,padding
+0x3081f80,24,UI and labels,table
+0x3081f98,5,UI and labels,table
+0x3081f9d,3,Alignment,padding
+0x3081fa0,48,UI and labels,table
+0x3081fd0,3,UI and labels,opendac::ui::Ui::input / opendac::ui::display::usb_labels / opendac::ui::music::LibraryView::card
+0x3081fd3,7,UI and labels,opendac::ui::Ui::render / opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows / table
+0x3081fda,9,UI and labels,opendac::ui::Ui::render / table
+0x3081fe3,10,UI and labels,table
+0x3081fed,5,UI and labels,table
+0x3081ff2,5,UI and labels,table
+0x3081ff7,12,UI and labels,table
+0x3082003,10,UI and labels,opendac::ui::Ui::render / table
+0x308200d,14,UI and labels,table
+0x308201b,3,UI and labels,opendac::ui::Ui::render / opendac::ui::display::home_labels / table
+0x308201e,7,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows / opendac::ui::music::LibraryView::label
+0x3082025,5,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows / opendac::ui::music::LibraryView::label
+0x308202a,7,UI and labels,opendac::ui::music::LibraryView::label
+0x3082031,6,UI and labels,opendac::ui::music::LibraryView::label
+0x3082037,1,Alignment,padding
+0x3082038,6,UI and labels,player::media::Slot::retaining
+0x308203e,5,UI and labels,opendac::ui::display::list_label
+0x3082043,1,UI and labels,opendac::ui::display::music_rows
+0x3082044,7,UI and labels,table
+0x308204b,12,UI and labels,table
+0x3082057,7,UI and labels,opendac::ui::Ui::render / opendac::ui::display::usb_dac / table
+0x308205e,14,UI and labels,table
+0x308206c,13,UI and labels,table
+0x3082079,1,Alignment,padding
+0x308207a,30,UI and labels,opendac::ui::display::wheel_hold::draw_wheel_hold_serviced
+0x3082098,30,UI and labels,opendac::ui::display::wheel_hold::draw_wheel_hold_serviced
+0x30820b6,6,UI and labels,opendac::ui::display::wheel_hold::draw_wheel_hold_serviced
+0x30820bc,17,UI and labels,table
+0x30820cd,12,UI and labels,table
+0x30820d9,15,UI and labels,table
+0x30820e8,7,UI and labels,opendac::ui::display::home_serviced
+0x30820ef,7,UI and labels,opendac::ui::display::library_labels / opendac::ui::display::live_status
+0x30820f6,14,UI and labels,opendac::ui::Ui::render / opendac::ui::display::footer
+0x3082104,2,UI and labels,opendac::ui::Ui::render / opendac::ui::display::active_tone
+0x3082106,6,UI and labels,opendac::ui::display::home_labels
+0x308210c,5,UI and labels,opendac::ui::Ui::render / opendac::ui::display::home_labels
+0x3082111,12,UI and labels,opendac::ui::display::home_labels
+0x308211d,12,UI and labels,opendac::ui::display::home_labels
+0x3082129,11,UI and labels,opendac::ui::display::home_labels
+0x3082134,6,UI and labels,opendac::ui::display::library_labels / opendac::ui::display::live_status
+0x308213a,11,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows
+0x3082145,11,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows
+0x3082150,20,UI and labels,table
+0x3082164,20,UI and labels,table
+0x3082178,20,UI and labels,table
+0x308218c,20,UI and labels,table
+0x30821a0,20,UI and labels,table
+0x30821b4,22,UI and labels,opendac::ui::Ui::render / table
+0x30821ca,7,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows
+0x30821d1,11,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows
+0x30821dc,14,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows
+0x30821ea,19,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows
+0x30821fd,20,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows
+0x3082211,12,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows
+0x308221d,5,UI and labels,opendac::ui::display::music_clocks
+0x3082222,7,UI and labels,opendac::ui::display::music_clocks
+0x3082229,7,UI and labels,opendac::ui::display::music_clocks
+0x3082230,3,UI and labels,opendac::ui::display::music_clocks
+0x3082233,6,UI and labels,opendac::ui::display::music_clocks
+0x3082239,3,UI and labels,opendac::ui::display::music_clocks
+0x308223c,1,UI and labels,opendac::ui::display::music_marquee / opendac::ui::display::study::card_body / opendac::ui::display::study::compact
+0x308223d,3,Alignment,padding
+0x3082240,11,UI and labels,opendac::ui::Ui::render
+0x308224b,1,Alignment,padding
+0x308224c,56,UI and labels,opendac::ui::Ui::render
+0x3082284,17,UI and labels,opendac::ui::Ui::render
+0x3082295,18,UI and labels,opendac::ui::Ui::render
+0x30822a7,15,UI and labels,opendac::ui::Ui::render
+0x30822b6,15,UI and labels,opendac::ui::Ui::render
+0x30822c5,11,UI and labels,opendac::ui::Ui::render / player::media::Slot::retaining
+0x30822d0,12,UI and labels,opendac::ui::Ui::render / opendac::ui::display::usb_dac
+0x30822dc,12,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows / opendac::ui::display::library_labels
+0x30822e8,10,UI and labels,opendac::ui::display::library_labels
+0x30822f2,14,UI and labels,opendac::ui::display::home_labels
+0x3082300,10,UI and labels,opendac::ui::Ui::render / opendac::ui::display::home_labels
+0x308230a,12,UI and labels,opendac::ui::display::settings_labels
+0x3082316,15,UI and labels,opendac::ui::display::settings_labels
+0x3082325,10,UI and labels,opendac::ui::Ui::render / opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows
+0x308232f,19,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows
+0x3082342,17,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows
+0x3082353,17,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows
+0x3082364,11,UI and labels,opendac::ui::Ui::render / opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows
+0x308236f,14,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows
+0x308237d,12,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows
+0x3082389,11,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows
+0x3082394,13,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows
+0x30823a1,7,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows
+0x30823a8,12,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows
+0x30823b4,1,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows
+0x30823b5,6,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_hold_preview_serviced
+0x30823bb,11,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_hold_preview_serviced
+0x30823c6,7,UI and labels,opendac::ui::Ui::render
+0x30823cd,13,UI and labels,opendac::ui::Ui::render
+0x30823da,17,UI and labels,opendac::ui::Ui::render
+0x30823eb,9,UI and labels,opendac::ui::Ui::render
+0x30823f4,11,UI and labels,opendac::ui::Ui::render
+0x30823ff,14,UI and labels,opendac::ui::Ui::render
+0x308240d,6,UI and labels,opendac::ui::Ui::render
+0x3082413,11,UI and labels,opendac::ui::Ui::render
+0x308241e,7,UI and labels,opendac::ui::Ui::render / opendac::ui::display::usb_dac
+0x3082425,9,UI and labels,opendac::ui::Ui::render / opendac::ui::display::usb_dac
+0x308242e,9,UI and labels,opendac::ui::Ui::render
+0x3082437,5,UI and labels,opendac::ui::display::Framebuffer::text
+0x308243c,295,Fonts,opendac::ui::display::Framebuffer::text
+0x3082563,5,Fonts,opendac::ui::display::Framebuffer::text
+0x3082568,9,UI and labels,opendac::ui::Ui::render
+0x3082571,11,UI and labels,opendac::ui::Ui::render
+0x308257c,10,UI and labels,opendac::ui::Ui::render
+0x3082586,10,UI and labels,opendac::ui::Ui::render
+0x3082590,10,UI and labels,opendac::ui::Ui::render
+0x308259a,10,UI and labels,opendac::ui::Ui::render
+0x30825a4,6,UI and labels,opendac::ui::Ui::render
+0x30825aa,5,UI and labels,opendac::ui::Ui::render
+0x30825af,24,UI and labels,opendac::ui::Ui::render / opendac::ui::display::tool_labels
+0x30825c7,9,UI and labels,opendac::ui::Ui::render
+0x30825d0,2,UI and labels,opendac::ui::display::study::card_body / player::tools::Tools::advance_ms
+0x30825d2,20,Fonts,opendac::ui::display::study::letter
+0x30825e6,30,Fonts,opendac::ui::display::study::letter
+0x3082604,310,Fonts,opendac::ui::display::study::letter
+0x308273a,248,Fonts,opendac::ui::display::study::letter
+0x3082832,91,Fonts,opendac::ui::display::study::symbol
+0x308288d,3,Alignment,padding
+0x3082890,68,Fonts,opendac::ui::display::study::symbol
+0x30828d4,5,UI and labels,opendac::ui::Ui::render
+0x30828d9,6,UI and labels,opendac::ui::Ui::render
+0x30828df,10,UI and labels,opendac::ui::Ui::render
+0x30828e9,10,UI and labels,opendac::ui::Ui::render
+0x30828f3,10,UI and labels,opendac::ui::Ui::render
+0x30828fd,9,UI and labels,opendac::ui::Ui::render
+0x3082906,14,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows
+0x3082914,11,UI and labels,opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows
+0x308291f,1,UI and labels,opendac::ui::display::battery::badge
+0x3082920,5,UI and labels,opendac::ui::Ui::render
+0x3082925,10,UI and labels,opendac::ui::Ui::render
+0x308292f,5,UI and labels,opendac::ui::Ui::render
+0x3082934,5,UI and labels,opendac::ui::Ui::render
+0x3082939,1,Alignment,padding
+0x308293a,6,UI and labels,player::media::Slot::retaining
+0x3082940,10,UI and labels,player::media::Slot::retaining
+0x308294a,15,UI and labels,opendac::ui::display::usb_dac
+0x3082959,11,UI and labels,opendac::ui::display::usb_dac
+0x3082964,2,UI and labels,opendac::ui::display::usb_dac
+0x3082966,17,UI and labels,opendac::ui::display::usb_dac
+0x3082977,9,UI and labels,opendac::ui::Ui::render
+0x3082980,11,UI and labels,opendac::ui::Ui::render
+0x308298b,2,UI and labels,opendac::ui::Ui::render
+0x308298d,11,UI and labels,table
+0x3082998,11,UI and labels,table
+0x30829a3,12,UI and labels,opendac::ui::Ui::render
+0x30829af,7,UI and labels,table
+0x30829b6,7,UI and labels,table
+0x30829bd,9,UI and labels,table
+0x30829c6,9,UI and labels,table
+0x30829cf,1,Alignment,padding
+0x30829d0,168,UI and labels,opendac::ui::Ui::render
+0x3082a78,280,Tools,opendac::signal::Generator::next_frame / opendac::signal::Generator::start_stage
+0x3082d92,2,Alignment,padding
+0x3082d94,10,Battery,player::device::battery::_$LT$impl$u20$player..device..Menu$GT$::poll_adc
+0x3082d9e,2,Alignment,padding
+0x3082da0,10,Battery,opendac::battery::Gauge::animation_level / player::device::battery::_$LT$impl$u20$player..device..Menu$GT$::poll_adc
+0x3082daa,2,Alignment,padding
+0x3082dac,12,Audio,player::native::Player::launch / player::native::Player::start
+0x3082db8,12,Startup and protocol,opendac_board::core_start::Handoff::validate
+0x3082dc4,11,Library and tags,opendac_board::library::player::folders::Folders::read_back
+0x3082dcf,1,Alignment,padding
+0x3082dd0,11,Audio,opendac_board::library::player::compact::Compact::entry / player::media::Slot::poll / player::media::playback::_$LT$impl$u20$player..media..Slot$GT$::native_service
+0x3082ddb,3,MP3,opendac_board::mp3::audio_start
+0x3082dde,24,MP3,opendac_board::mp3::index::IndexScan::read_sector
+0x3082df6,2,Alignment,padding
+0x3082df8,56,MP3,opendac_board::mp3::Header::parse
+0x3082e30,56,MP3,opendac_board::mp3::Header::parse
+0x3082e68,48,Storage,opendac_board::emmc::Emmc$LT$R$GT$::open_mode
+0x3082e98,512,FLAC checksum,opendac_board::flac::Bits::checksum
+0x3083098,5,Indirect labels,table
+0x308309d,6,Indirect labels,table
+0x30830a3,5,Indirect labels,table
+0x30830a8,11,Indirect labels,table
+0x30830b3,11,Indirect labels,table
+0x30830be,10,Indirect labels,table
+0x30830c8,48,Library and tags,opendac_board::flac::index::IndexScan::read_sector
+0x30830f8,80,FLAC,opendac_board::flac::DecoderCore::decode_step
+0x3083148,13,Library and tags,opendac_board::library::player::compact::Compact::insert_serviced / opendac_board::library::player::folders::CatalogScan::poll
+0x3083155,14,Library and tags,opendac_board::library::player::compact::Compact::insert_serviced / opendac_board::library::player::folders::CatalogScan::parse / opendac_board::library::player::folders::CatalogScan::poll / opendac_board::library::player::folders::ram::fill
+0x3083163,13,Library and tags,opendac_board::library::player::compact::Compact::insert_serviced / opendac_board::library::player::folders::CatalogScan::parse / opendac_board::library::player::folders::CatalogScan::poll / opendac_board::library::player::folders::ram::fill
+0x30836a0,7,Library and tags,player::media::render_music
+0x30836a7,6,Library and tags,player::media::render_music
+0x30836ad,5,Library and tags,player::media::render_music
+0x30836b2,2,Alignment,padding
+0x3083c18,7,Library and tags,opendac_board::library::player::folders::Folders::status_row
+0x3083c1f,7,Library and tags,opendac::ui::Ui::render / opendac::ui::display::_$LT$impl$u20$opendac..ui..Ui$GT$::render_music_rows / opendac::ui::display::library_labels / player::media::render_music
+0x3083c26,5,Indirect labels,table
+0x3083c2b,5,Indirect labels,table
+0x3083c30,3,Library and tags,opendac_board::library::player::mp3_entry / table
+0x3083c33,6,Indirect labels,table
+0x3083c39,7,Indirect labels,table
+0x3083c40,48,Library and tags,opendac_board::library::player::folders::fallback::Path::fill
+0x3083c70,3,Library and tags,opendac_board::library::player::folders::fallback::Path::fill
+0x3083c73,2,Indirect labels,table
+0x3083c75,3,Alignment,padding
+0x3083c78,24,Library and tags,opendac_board::library::player::folders::fallback::disc
+0x3083c90,68,Storage,opendac_board::sd::Command::word
+0x3083cd4,12,Startup and protocol,player::device::initialize
+0x3083ce0,6,USB,player::device::usb_modes::_$LT$impl$u20$player..device..DeviceMenu$GT$::usb_file
+0x3083ce6,2,Alignment,padding
+0x3083ce8,40,Audio,player::native::Player::play::_$u7b$$u7b$closure$u7d$$u7d$ / player::native::Player::start
+0x3083d10,40,Audio,player::native::Player::play::_$u7b$$u7b$closure$u7d$$u7d$
+0x3083d38,40,Audio,player::native::Player::start
+0x3083d60,6,Startup and protocol,opendac::device_protocol::serve
+0x3083d66,2,Alignment,padding
+0x3083d68,16,UI and labels,opendac::ui::Ui::options
+0x3083d78,48,UI and labels,opendac::ui::Ui::render
+0x3083da8,48,UI and labels,opendac::ui::Ui::render
+0x3083dd8,12,UI and labels,opendac::ui::Ui::render
+0x3083de4,40,UI and labels,opendac::ui::Tool::title
+0x3083e0c,40,UI and labels,opendac::ui::Tool::title
+0x3083e34,12,UI and labels,opendac::ui::display::usb_labels
+0x3083e40,12,UI and labels,opendac::ui::display::usb_labels
+0x3083e4c,12,UI and labels,opendac::ui::display::usb_labels
+0x3083e58,12,UI and labels,opendac::ui::display::usb_labels
+0x3083e64,16,UI and labels,opendac::ui::display::wheel_hold::draw_wheel_hold_serviced
+0x3083e74,16,MP3,pvmp3_framedecoder
+0x3083f76,2,Alignment,padding
+0x30856b7,1,Alignment,padding
+0x30856fa,2,Alignment,padding
