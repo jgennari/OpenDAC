@@ -640,10 +640,10 @@ impl Slot {
             Ok((selection, preset, store.selection_preamp()))
         });
         let (selection, mut preset, preamp) = loaded.unwrap_or_default();
-        if let (Some(preset), Some(preamp)) = (&mut preset, preamp) {
-            if preset.row.valid {
-                preset.profile.preamp = preamp;
-            }
+        if let (Some(preset), Some(preamp)) = (&mut preset, preamp)
+            && preset.row.valid
+        {
+            preset.profile.preamp = preamp;
         }
         lib.confirmed = selection;
         eq.restore(preset, selection.enabled, policy(selection.policy));
@@ -709,7 +709,7 @@ impl Slot {
         if !(self.session.owns(SessionMode::Control) || self.session.owns(SessionMode::Music)) {
             return false;
         }
-        let Some(mut lib) = self.peq.take() else {
+        let Some(lib) = self.peq.take() else {
             if self.arena.is_some_and(|proof| proof.is_err()) {
                 let eq = ui.equalizer();
                 if let Some(request) = eq.take_storage_request() {
@@ -792,13 +792,13 @@ impl Slot {
                     .request
                     .is_some_and(|request| !matches!(request.op, StorageOp::Read(Id::Imported(_))))
             {
-                if self.peq_release_aux(&mut lib) {
-                    dirty |= self.peq_store_step(&mut lib, ui.equalizer(), now_us);
+                if self.peq_release_aux(lib) {
+                    dirty |= self.peq_store_step(lib, ui.equalizer(), now_us);
                 } else {
                     dirty |= lib.reply(ui.equalizer(), error(b"STORAGE RETIRE FAILED"));
                 }
             } else if lib.reload_users {
-                if self.peq_release_aux(&mut lib) {
+                if self.peq_release_aux(lib) {
                     let _ = super::peq_store::with_store(self, |store| {
                         lib.refresh_users(store);
                         Ok(())
@@ -807,7 +807,7 @@ impl Slot {
                 lib.reload_users = false;
             } else if let Some(source) = source {
                 if primary == Some(source) {
-                    if self.peq_release_aux(&mut lib)
+                    if self.peq_release_aux(lib)
                         && let Some(volume) = self.media.as_mut().and_then(|m| m.volume.as_mut())
                     {
                         dirty |= lib
@@ -816,8 +816,8 @@ impl Slot {
                     }
                 } else if !ui.music_open() {
                     if lib.aux_source != Some(source)
-                        && self.peq_release_aux(&mut lib)
-                        && !self.peq_open_aux(&mut lib, source, primary)
+                        && self.peq_release_aux(lib)
+                        && !self.peq_open_aux(lib, source, primary)
                     {
                         dirty |= lib.unavailable(ui.equalizer(), source);
                     }
@@ -829,11 +829,11 @@ impl Slot {
                             lib.poll_on(ui.equalizer(), source, volume, rate_or_default(rate));
                         dirty |= changed;
                         if failed || lib.wanted() != Some(source) {
-                            self.peq_release_aux(&mut lib);
+                            self.peq_release_aux(lib);
                         }
                     }
                 } else {
-                    self.peq_release_aux(&mut lib);
+                    self.peq_release_aux(lib);
                 }
             }
         }
@@ -1065,10 +1065,10 @@ impl Slot {
     /// Retire the independent idle volume before clocks, USB, or primary
     /// media ownership change. Keep the main Files cursor and catalog.
     pub(crate) fn peq_quiesce(&mut self) -> bool {
-        let Some(mut lib) = self.peq.take() else {
+        let Some(lib) = self.peq.take() else {
             return !self.session.blocked();
         };
-        let released = self.peq_release_aux(&mut lib);
+        let released = self.peq_release_aux(lib);
         self.peq = Some(lib);
         released
     }
