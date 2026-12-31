@@ -346,11 +346,6 @@ fn plan(
     } else if required.is_some_and(|required| required > 240) && request.policy == Policy::Auto {
         reason = b"HEADROOM LIMIT";
         (PeqMode::Skip, SignalState::Skip)
-    } else if rate >= 88_200 && sections != 0 {
-        // Match the current native route gate. Native also checks its
-        // measured block budget independently at supported rates.
-        reason = b"RATE UNAVAILABLE";
-        (PeqMode::Skip, SignalState::Skip)
     } else {
         (PeqMode::Wet, SignalState::On)
     };
@@ -535,7 +530,7 @@ mod tests {
     }
 
     #[test]
-    fn retained_trim_survives_disable_dry_and_rate_skip() {
+    fn retained_trim_survives_disable_and_dry_and_admits_high_rate_wet() {
         let mut wanted = request(builtin(1));
         let bank = Prepared::new(&wanted.profile, 48_000).unwrap();
         wanted.dry = true;
@@ -545,11 +540,11 @@ mod tests {
             (PeqMode::Dry, -80, -30)
         );
         wanted.dry = false;
-        let (skip, _) = plan(wanted, Some(&bank), 96_000, -80, -30);
-        assert_eq!(
-            (skip.mode, skip.state.trim, skip.safety),
-            (PeqMode::Skip, -80, -80)
-        );
+        let fast_bank = Prepared::new(&wanted.profile, 96_000).unwrap();
+        let (wet, _) = plan(wanted, Some(&fast_bank), 96_000, -80, -30);
+        assert_eq!(wet.mode, PeqMode::Wet);
+        assert!(wet.state.trim <= -80);
+        assert!(wet.safety <= -80);
         wanted.enabled = false;
         let (off, _) = plan(wanted, Some(&bank), 48_000, -80, -30);
         assert_eq!((off.mode, off.state.trim), (PeqMode::Off, -80));

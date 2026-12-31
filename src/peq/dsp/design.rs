@@ -68,6 +68,71 @@ impl Prepared {
         })
     }
 
+    /// Fixed-width render payload for a peer core. Word 0 packs the section
+    /// count and input shift, word 1 holds Q29 trim, and each section holds
+    /// three feedforward values, two feedback values and its Q format.
+    pub fn render_words(&self) -> [i32; 62] {
+        let mut words = [0; 62];
+        words[0] = i32::from(self.count) | (i32::from(self.shift) << 8);
+        words[1] = self.trim;
+        for (coeff, out) in self.coeff.iter().zip(words[2..].as_chunks_mut::<6>().0) {
+            let [b0, b1, b2] = coeff.b;
+            let [f1, f2] = coeff.feedback;
+            *out = [b0, b1, b2, f1, f2, coeff.bits as i32];
+        }
+        words
+    }
+
+    /// Rebuild only the render data. The peer must use a bank produced by
+    /// the trusted coefficient designer, at the negotiated output rate.
+    pub fn from_render_words(words: &[i32; 62]) -> Option<Self> {
+        let count = words[0] as u8;
+        let shift = (words[0] >> 8) as u8;
+        if words[0] >> 16 != 0
+            || count > 10
+            || u32::from(shift) > TRIM_BITS
+            || words[1] <= 0
+            || (count == 0 && shift != 0)
+            || (count != 0 && shift < 3)
+        {
+            return None;
+        }
+        let mut prepared = Self::BYPASS;
+        prepared.count = count;
+        prepared.shift = shift;
+        prepared.trim = words[1];
+        for (coeff, &[b0, b1, b2, f1, f2, bits]) in prepared.coeff[..usize::from(count)]
+            .iter_mut()
+            .zip(words[2..].as_chunks::<6>().0)
+        {
+            if !(28..=COEFF_BITS as i32).contains(&bits) {
+                return None;
+            }
+            *coeff = Coefficients {
+                b: [b0, b1, b2],
+                feedback: [f1, f2],
+                bits: bits as u32,
+            };
+        }
+        Some(prepared)
+    }
+
+    /// Construct a trim-only safety bank from a validated Q29 attenuation.
+    pub fn from_safety_trim(trim: i32) -> Option<Self> {
+        (1..=UNITY).contains(&trim).then_some(Self {
+            trim,
+            ..Self::BYPASS
+        })
+    }
+
+    pub const fn render_trim(&self) -> i32 {
+        self.trim
+    }
+
+    pub const fn render_sections(&self) -> u8 {
+        self.count
+    }
+
     pub fn headroom(&self) -> Headroom {
         Headroom {
             peak_db: self.peak_db,

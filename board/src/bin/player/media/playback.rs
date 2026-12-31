@@ -249,12 +249,7 @@ fn poll_native_input(native: &mut Player, disk: &mut Volume, track: &mut Track) 
     // Drain the SD FIFO and publish worker input without re-entering
     // UI and USB dispatch per poll. Bound both work and wall time.
     for _ in 0..32 {
-        if matches!(track.native, Some(TrackPlan::Wav(_))) {
-            if !native.wav_input(|offset, dst| native_file(disk, &mut track.file, offset, dst, fat))
-            {
-                break;
-            }
-        } else if !native.input(|offset, dst| {
+        if !native.input(|offset, dst| {
             native_file(disk, &mut track.file, offset.into(), dst, fat)
                 .map(|count| count.unwrap_or(0))
         }) {

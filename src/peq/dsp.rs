@@ -136,6 +136,14 @@ impl Engine {
         }
     }
 
+    /// Apply the safety ceiling to the outgoing bank during a filter change.
+    pub fn configure_with_ceiling(&mut self, prepared: &Prepared, safety: &Prepared) {
+        self.configure(prepared);
+        if !self.same_filters() {
+            self.trim = self.trim.min(safety.trim);
+        }
+    }
+
     /// Drop previous histories and telemetry at a track or rate boundary.
     /// The next input starts from silence when the configuration is active.
     pub fn reset(&mut self, prepared: &Prepared) {

@@ -26,6 +26,11 @@ pub const VECTORS: Range<u32> = VECTOR_BASE..VECTOR_BASE + 0x1000;
 pub const STACK: Range<u32> = VECTORS.end..VECTORS.end + 0x2000;
 pub const SHARED: Range<u32> = STACK.end..STACK.end + 0x1000;
 pub const WORKSPACE: Range<u32> = SHARED.end..SHARED.end + 37 * 1024;
+#[cfg(feature = "audio-engine-output-irq")]
+const DSP: Range<u32> = WORKSPACE.end..WORKSPACE.end + 2048;
+#[cfg(feature = "audio-engine-output-irq")]
+pub const RESERVATION: Range<u32> = VECTORS.start..DSP.end;
+#[cfg(not(feature = "audio-engine-output-irq"))]
 pub const RESERVATION: Range<u32> = VECTORS.start..WORKSPACE.end;
 
 const _: () = {
@@ -231,7 +236,7 @@ pub use arm::{HardwareWorker, StartError, prepare_local_rx, start};
     target_os = "none",
     feature = "audio-engine-output-irq"
 ))]
-pub use arm::{CompressedPlan, PreparedRx, start_compressed};
+pub use arm::{CompressedPlan, PreparedRx, start_compressed, start_local};
 
 #[cfg(all(
     target_arch = "arm",
@@ -276,6 +281,22 @@ mod arm {
     #[cfg(all(feature = "audio-engine-output-irq", not(feature = "split-player")))]
     const MP3_ARENA: *mut crate::mp3::Workspace = WORKSPACE.start as *mut crate::mp3::Workspace;
 
+    #[cfg(feature = "audio-engine-output-irq")]
+    const PEQ_CONTROL: *mut super::super::peq::Control = DSP.start as *mut _;
+    #[cfg(feature = "audio-engine-output-irq")]
+    const PEQ_RATE: *mut u32 = (DSP.end - 4) as *mut _;
+    #[cfg(all(feature = "audio-engine-output-irq", not(feature = "split-player")))]
+    const PEQ_RENDER: *mut super::super::peq::Renderer = (DSP.start + 512) as *mut _;
+
+    #[cfg(feature = "audio-engine-output-irq")]
+    const _: () = {
+        use super::super::peq::{Control, Renderer};
+        assert!(size_of::<Control>() <= 512);
+        assert!(size_of::<Renderer>() <= 1532);
+        assert!(DSP.start.is_multiple_of(align_of::<Control>() as u32));
+        assert!((DSP.start + 512).is_multiple_of(align_of::<Renderer>() as u32));
+    };
+
     #[cfg(not(feature = "audio-engine-output-irq"))]
     type Codec = StreamInfo;
 
@@ -283,6 +304,10 @@ mod arm {
     #[derive(Clone, Copy)]
     enum Codec {
         Flac(StreamInfo),
+        Wav {
+            #[cfg_attr(feature = "split-player", allow(dead_code))]
+            offset: u32,
+        },
         Mp3 {
             #[cfg_attr(
                 feature = "split-player",
@@ -307,6 +332,20 @@ mod arm {
             validate_flac(info, size)?;
             Ok(Self {
                 codec: Codec::Flac(info),
+                size,
+            })
+        }
+
+        pub fn wav(range: crate::wav::PcmRange) -> Result<Self, StartFault> {
+            let offset = u32::try_from(range.offset).map_err(|_| StartFault::Format)?;
+            let size = range
+                .frames
+                .checked_mul(4)
+                .and_then(|len| offset.checked_add(len))
+                .filter(|&end| end > offset)
+                .ok_or(StartFault::Format)?;
+            Ok(Self {
+                codec: Codec::Wav { offset },
                 size,
             })
         }
@@ -341,6 +380,7 @@ mod arm {
             use opendac::ui::MusicFormat;
             match self.codec {
                 Codec::Flac(info) => info.music_format(),
+                Codec::Wav { .. } => MusicFormat::WavPcm16Stereo48k,
                 Codec::Mp3 { .. } => MusicFormat::Mp3,
             }
         }
@@ -348,6 +388,7 @@ mod arm {
         pub const fn output_hz(self) -> u32 {
             match self.codec {
                 Codec::Flac(info) => info.rate,
+                Codec::Wav { .. } => 48_000,
                 Codec::Mp3 {
                     source_hz,
                     policy: OutputPolicy::Native,
@@ -378,7 +419,7 @@ mod arm {
     #[cfg(any(feature = "cal-worker", feature = "split-player"))]
     core::arch::global_asm!(
         ".global __cal_abi_version",
-        ".set __cal_abi_version, 1",
+        ".set __cal_abi_version, 2",
         ".global __cal_context_size",
         ".set __cal_context_size, {context_size}",
         ".global __cal_context_align",
@@ -637,7 +678,7 @@ mod arm {
         #[cfg(not(feature = "audio-engine-output-irq"))]
         {
             validate_flac(info, size).map_err(refused)?;
-            unsafe { launch(info, size, &rx, settle) }
+            unsafe { launch(info, size, 0, &rx, settle) }
         }
     }
 
@@ -652,7 +693,20 @@ mod arm {
         rx: &PreparedRx,
         settle: impl FnMut(),
     ) -> Result<HardwareWorker, StartError> {
-        unsafe { launch(plan.codec, plan.size, rx, settle) }
+        unsafe { launch(plan.codec, plan.size, 0, rx, settle) }
+    }
+
+    /// Start a local playback worker gated on its first PEQ command.
+    ///
+    /// # Safety
+    /// See the ownership, clock and retirement requirements on [`start`].
+    #[cfg(feature = "audio-engine-output-irq")]
+    pub unsafe fn start_local(
+        plan: CompressedPlan,
+        rx: &PreparedRx,
+        settle: impl FnMut(),
+    ) -> Result<HardwareWorker, StartError> {
+        unsafe { launch(plan.codec, plan.size, plan.output_hz(), rx, settle) }
     }
 
     fn validate_flac(info: StreamInfo, size: u32) -> Result<(), StartFault> {
@@ -678,6 +732,7 @@ mod arm {
     unsafe fn launch(
         codec: Codec,
         size: u32,
+        peq_rate: u32,
         _rx: &PreparedRx,
         settle: impl FnMut(),
     ) -> Result<HardwareWorker, StartError> {
@@ -692,7 +747,7 @@ mod arm {
         let result = (|| {
             ungate(&mut io, original_gate).map_err(StartFault::Hardware)?;
             // The verified reset gives Core A exclusive access to CAL SRAM.
-            let client = unsafe { stage(codec, size)? };
+            let client = unsafe { stage(codec, size, peq_rate)? };
             reservation.staged = true;
             #[cfg(feature = "split-player")]
             verify_local_rx(&mut io)?;
@@ -750,7 +805,11 @@ mod arm {
         fn opendac_decode_core_fault() -> !;
     }
 
-    unsafe fn stage(codec: Codec, size: u32) -> Result<Client<'static>, StartFault> {
+    unsafe fn stage(
+        codec: Codec,
+        size: u32,
+        _peq_rate: u32,
+    ) -> Result<Client<'static>, StartFault> {
         let mut vectors = Vectors {
             reset: opendac_decode_core_reset as *const () as u32,
             fault: opendac_decode_core_fault as *const () as u32,
@@ -800,6 +859,16 @@ mod arm {
             // temporary on the Core A stack.
             write_bytes(MAILBOX, 0, 1);
             let (client, worker) = (&mut *MAILBOX).split(size);
+            #[cfg(feature = "audio-engine-output-irq")]
+            let client = {
+                let mut client = client;
+                PEQ_CONTROL.write(super::super::peq::Control::new());
+                PEQ_RATE.write(_peq_rate);
+                if _peq_rate != 0 {
+                    client.peq = Some(&*PEQ_CONTROL);
+                }
+                client
+            };
             CONTEXT.write(Context {
                 worker,
                 codec,
@@ -829,6 +898,9 @@ mod arm {
             Codec::Flac(info) => {
                 CompressedDecoder::Flac(NativeFlac::new(info, size, unsafe { &mut *ARENA }))
             }
+            Codec::Wav { offset } => {
+                CompressedDecoder::Wav(super::super::wav::Wav::new(offset, size))
+            }
             Codec::Mp3 {
                 audio_offset,
                 source_hz,
@@ -857,7 +929,16 @@ mod arm {
                 write_volatile(SYSTICK_CTRL as *mut u32, 5);
             }
         }
+        #[cfg(feature = "audio-engine-output-irq")]
+        let (rate, control, renderer) = unsafe {
+            let rate = PEQ_RATE.read();
+            PEQ_RENDER.write(super::super::peq::Renderer::new(rate));
+            (rate, &*PEQ_CONTROL, &mut *PEQ_RENDER)
+        };
         loop {
+            #[cfg(feature = "audio-engine-output-irq")]
+            let status = worker.poll_peq(&mut decoder, control, renderer, rate != 0, decode_ticks);
+            #[cfg(not(feature = "audio-engine-output-irq"))]
             let status = worker.poll(&mut decoder);
             if status.is_terminal() {
                 park();
@@ -869,6 +950,7 @@ mod arm {
     enum CompressedDecoder<'a> {
         Flac(NativeFlac<'a>),
         Mp3(CoreMp3<'a>),
+        Wav(super::super::wav::Wav),
     }
 
     #[cfg(all(feature = "audio-engine-output-irq", not(feature = "split-player")))]
@@ -881,6 +963,7 @@ mod arm {
             match self {
                 Self::Flac(decoder) => decoder.poll(read, pcm),
                 Self::Mp3(decoder) => decoder.poll(read, pcm),
+                Self::Wav(decoder) => decoder.poll(read, pcm),
             }
         }
     }

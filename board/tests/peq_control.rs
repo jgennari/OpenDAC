@@ -6,6 +6,7 @@ mod native;
 
 mod media {
     use crate::native::{Peq, PeqRequest, PeqStatus};
+    use opendac_board::decode_core::peq::PcmInfo;
 
     pub struct Slot {
         peq: Peq,
@@ -28,12 +29,24 @@ mod media {
         }
 
         pub fn retire_block(&mut self, total_frames: u32) {
-            let mut pcm = [[0; 2]; 480];
-            for (index, slice) in pcm.chunks_mut(8).enumerate() {
-                self.peq.process(slice, index == 0);
+            let mut submitted = None;
+            self.peq.dispatch_with(|request| {
+                submitted = Some(request.requested_status());
+                true
+            });
+            if let Some(settled) = submitted {
+                self.peq.receive(
+                    PcmInfo {
+                        settled,
+                        ..PcmInfo::default()
+                    },
+                    total_frames,
+                    480,
+                );
             }
+            self.peq.stage(480, true);
             self.peq.complete();
-            self.peq.accept(pcm.len());
+            self.peq.accept(480);
             self.peq.publish();
             self.peq.retire(total_frames);
         }

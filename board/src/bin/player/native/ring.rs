@@ -19,6 +19,7 @@ fn unpack([left, right, low]: PackedFrame) -> [u32; 2] {
 
 pub(super) struct Ring<'a, const N: usize> {
     data: &'a mut [PackedFrame; N],
+    #[cfg(not(target_arch = "arm"))]
     peaks: [u16; 2],
     head: usize,
     len: usize,
@@ -28,6 +29,7 @@ impl<'a, const N: usize> Ring<'a, N> {
     pub(super) fn new(data: &'a mut [PackedFrame; N]) -> Self {
         Self {
             data,
+            #[cfg(not(target_arch = "arm"))]
             peaks: [0; 2],
             head: 0,
             len: 0,
@@ -58,6 +60,7 @@ impl<'a, const N: usize> Ring<'a, N> {
         true
     }
 
+    #[cfg(not(target_arch = "arm"))]
     pub(super) fn take_peaks(&mut self) -> [u16; 2] {
         core::mem::take(&mut self.peaks)
     }
@@ -71,14 +74,20 @@ impl<'a, const N: usize> Ring<'a, N> {
         if self.head == N {
             self.head = 0;
         }
+        #[cfg(not(target_arch = "arm"))]
         let [mut left, mut right] = self.peaks;
         for (dst, &frame) in out.iter_mut().zip(&self.data[head..][..count]) {
-            // High words give signed 16-bit levels before codec attenuation.
-            left = left.max((frame[0] as i16).unsigned_abs());
-            right = right.max((frame[1] as i16).unsigned_abs());
+            #[cfg(not(target_arch = "arm"))]
+            {
+                left = left.max((frame[0] as i16).unsigned_abs());
+                right = right.max((frame[1] as i16).unsigned_abs());
+            }
             *dst = unpack(frame);
         }
-        self.peaks = [left, right];
+        #[cfg(not(target_arch = "arm"))]
+        {
+            self.peaks = [left, right];
+        }
         count
     }
 }

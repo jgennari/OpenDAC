@@ -4,7 +4,7 @@ use super::native_output::{EMERGENCY_MUTE_FAILED, Output};
 use opendac_board::registers::GRF_INTER_CON;
 
 use opendac::signal::{Live, Signal};
-use opendac_board::wav::{PcmRange, PcmSource, PcmStep};
+use opendac_board::wav::{PcmRange, PcmSource};
 use opendac_board::{
     clocks::playback::{self, Boundary, Rate},
     codec::native::ClockRestore,
@@ -211,12 +211,9 @@ pub struct Player {
     render: Renderer,
     source: Option<source::Source>,
 
-    wav: Option<(PcmSource, &'static mut [u8; 512])>,
+    wav: bool,
     tool: Option<(&'static mut Live, Signal)>,
 
-    generation: u32,
-
-    wav_eof: bool,
     rate_hz: u32,
     frames: u32,
     track_frames: u32,
@@ -260,12 +257,9 @@ impl Player {
             render: Renderer::Idle,
             source: None,
 
-            wav: None,
+            wav: false,
             tool: None,
 
-            generation: 0,
-
-            wav_eof: false,
             rate_hz: 0,
             frames: 0,
             track_frames: 0,
@@ -408,13 +402,9 @@ impl Player {
             return Err(1);
         }
 
-        let generation = self.generation.wrapping_add(1);
         *self = Self::new();
         self.chaining = chaining;
 
-        {
-            self.generation = generation;
-        }
         self.digital_only = !mode.headphones();
 
         // SAFETY: start requires exclusive ownership through retirement.
@@ -503,9 +493,9 @@ impl Player {
         let clock_io = unsafe { playback::Mmio::new() };
         let mut clocks = playback::Controller::from_idle(clock_io).map_err(|_| 5u8)?;
 
-        let compressed = matches!(plan, TrackPlan::Compressed(..));
+        let local = !matches!(plan, TrackPlan::Tool(_));
 
-        let rx = if compressed || self.chaining {
+        let rx = if local {
             // SAFETY: the handoff was validated and the caller reserves Core B RAM.
             #[expect(unsafe_code)]
             let prepared = unsafe { hardware::prepare_local_rx(handoff) };
@@ -607,30 +597,33 @@ impl Player {
     }
 
     fn launch(&mut self, plan: TrackPlan) -> Result<(), u8> {
-        if let TrackPlan::Compressed(plan, _) = plan {
-            let start = {
-                let rx = self.rx.as_ref().ok_or(8u8)?;
-                // SAFETY: rx owns the staged worker image and reserved memory.
-                #[expect(unsafe_code)]
-                unsafe {
-                    hardware::start_compressed(plan, rx, settle)
-                }
-            };
-            match start {
-                Ok(worker) => self.worker = Some(worker),
-                Err(mut error) => {
-                    self.output_detail = error.fault.code();
-                    if error.cleanup.is_err() && error.retry_retire(settle).is_err() {
-                        // A handoff can fail with DMA still running. Close the
-                        // output before quarantining the shared reservation.
-                        if self.render.as_ref().is_some() {
-                            self.cleanup_fault = 12;
-                        } else {
-                            self.quarantine(12);
-                        }
+        let local = match plan {
+            TrackPlan::Compressed(plan, _) => plan,
+            TrackPlan::Wav(range) => hardware::CompressedPlan::wav(range).map_err(|_| 2u8)?,
+            TrackPlan::Tool(_) => return Ok(()),
+        };
+        let start = {
+            let rx = self.rx.as_ref().ok_or(8u8)?;
+            // SAFETY: rx owns the staged worker image and reserved memory.
+            #[expect(unsafe_code)]
+            unsafe {
+                hardware::start_local(local, rx, settle)
+            }
+        };
+        match start {
+            Ok(worker) => self.worker = Some(worker),
+            Err(mut error) => {
+                self.output_detail = error.fault.code();
+                if error.cleanup.is_err() && error.retry_retire(settle).is_err() {
+                    // A handoff can fail with DMA still running. Close the
+                    // output before quarantining the shared reservation.
+                    if self.render.as_ref().is_some() {
+                        self.cleanup_fault = 12;
+                    } else {
+                        self.quarantine(12);
                     }
-                    return Err(8);
                 }
+                return Err(8);
             }
         }
 
@@ -639,6 +632,7 @@ impl Player {
 
     fn install_source(&mut self, plan: TrackPlan, tool: Option<Live>) {
         let arena = timing::arena();
+        self.wav = matches!(plan, TrackPlan::Wav(_));
         match plan {
             TrackPlan::Compressed(plan, _) => {
                 // SAFETY: only the compressed source borrows this input field.
@@ -648,10 +642,11 @@ impl Player {
             }
 
             TrackPlan::Wav(range) => {
-                // SAFETY: WAV alone owns this part of the unused compressed read-ahead arena.
+                // SAFETY: the PCM worker has exclusive use of this input ring.
                 #[expect(unsafe_code)]
-                let stage = unsafe { (&mut (*arena).input)[..512].first_chunk_mut().unwrap() };
-                self.wav = Some((PcmSource::new(range, self.generation), stage));
+                let input = unsafe { &mut (*arena).input };
+                let end = range.offset as u32 + range.frames * 4;
+                self.source = Some(source::Source::new(input, end));
             }
             TrackPlan::Tool(signal) => {
                 // SAFETY: only the tool owns the input field. LIVE_OFFSET locates
@@ -692,9 +687,6 @@ impl Player {
         {
             return;
         }
-        if !self.render.as_ref().unwrap().peq.can_chain() {
-            return;
-        }
         self.chaining = false;
         if rate != self.rate_hz || self.rx.is_none() {
             return;
@@ -705,7 +697,7 @@ impl Player {
             return;
         }
         self.source = None;
-        self.wav = None;
+        self.wav = false;
         if let Err(code) = self.launch(plan) {
             self.fault(code);
             self.stopping = true;
@@ -713,10 +705,8 @@ impl Player {
         }
         let render = self.render.as_mut().unwrap();
         self.boundary = Some(render.accepted);
-        render.peq.boundary(render.accepted);
-        self.generation = self.generation.wrapping_add(1);
+        render.peq.restart();
         self.install_source(plan, None);
-        self.wav_eof = false;
         self.track_end = false;
         self.probing = false;
     }
@@ -763,44 +753,11 @@ impl Player {
         if self.rate_hz < 88_200 {
             // WAV needs more SD bandwidth during staged OLED refreshes.
             // Keep the shorter slice for lower-rate compressed playback.
-            if self.wav.is_some() { 80 * 48 } else { 40 * 48 }
+            if self.wav { 80 * 48 } else { 40 * 48 }
         } else if self.source.as_ref().is_some_and(|s| s.urgent(now_us())) {
             320 * 48
         } else {
             192 * 48
-        }
-    }
-
-    pub(super) fn wav_input(
-        &mut self,
-        read: impl FnOnce(u64, &mut [u8]) -> Result<Option<usize>, ()>,
-    ) -> bool {
-        if self.stopping || self.wav_eof {
-            return false;
-        }
-        let generation = self.generation;
-        let render = self.render.as_mut().unwrap();
-        let (source, stage) = self.wav.as_mut().unwrap();
-        let result = source.poll(
-            stage,
-            |offset, dst| {
-                self.source_polls = self.source_polls.saturating_add(1);
-                read(offset, dst)
-            },
-            |chunk| chunk.generation == generation && render.push_pcm(chunk.frames),
-        );
-        match result {
-            Ok(PcmStep::Progress | PcmStep::Pending) => true,
-            Ok(PcmStep::End) => {
-                self.wav_eof = true;
-                false
-            }
-            Ok(PcmStep::Backpressure | PcmStep::Stopped) => false,
-            Ok(PcmStep::Faulted) | Err(_) => {
-                self.fault(26);
-                self.stopping = true;
-                false
-            }
         }
     }
 
@@ -1006,12 +963,7 @@ impl Player {
             return Ok(());
         }
         if self.stopping {
-            if let Some((source, _)) = self.wav.as_mut() {
-                source.stop();
-                if self.fault_code != 0 {
-                    return Err(26);
-                }
-            } else if let Some(worker) = self.worker.as_mut() {
+            if let Some(worker) = self.worker.as_mut() {
                 worker.client().request_stop();
             }
             self.phase = CLOSING;
@@ -1020,9 +972,7 @@ impl Player {
         let render = self.render.as_mut().unwrap();
         // CAL can still fault after publishing End. Monitor it until reset,
         // including while the renderer drains the final buffered frames.
-        self.track_end = if self.wav.is_some() {
-            self.wav_eof
-        } else {
+        self.track_end = {
             let worker = self.worker.as_mut().unwrap();
             worker.check().map_err(|fault| {
                 self.output_detail = worker_detail(fault);
@@ -1033,6 +983,9 @@ impl Player {
             self.worker_status = status as u8;
             if status.is_terminal() && status != Status::End {
                 return Err(16 + status as u8);
+            }
+            if !status.is_terminal() {
+                render.peq.dispatch(client);
             }
             render.receive(client, status == Status::End)
         };
@@ -1154,7 +1107,7 @@ impl Player {
         self.tool = None;
 
         {
-            self.wav = None;
+            self.wav = false;
         }
         self.phase = STORAGE;
         Ok(())

@@ -20,6 +20,13 @@ pub mod flac;
 pub mod hardware;
 #[cfg(feature = "player")]
 pub mod mp3;
+#[cfg(feature = "audio-engine-output-irq")]
+pub mod peq;
+#[cfg(all(
+    feature = "audio-engine-output-irq",
+    any(test, all(target_arch = "arm", not(feature = "split-player")))
+))]
+mod wav;
 
 /// Signed stereo PCM, left-justified in each channel.
 pub type Stereo = [i32; 2];
@@ -197,6 +204,8 @@ impl Mailbox {
             Client {
                 shared: self,
                 next_pcm: 0,
+                #[cfg(feature = "audio-engine-output-irq")]
+                peq: None,
             },
             Worker {
                 shared: self,
@@ -230,6 +239,8 @@ impl Default for Mailbox {
 pub struct Client<'a> {
     shared: &'a Mailbox,
     next_pcm: usize,
+    #[cfg(feature = "audio-engine-output-irq")]
+    peq: Option<&'a peq::Control>,
 }
 
 impl Client<'_> {
@@ -270,11 +281,33 @@ impl Client<'_> {
         true
     }
 
+    #[cfg(feature = "audio-engine-output-irq")]
+    pub fn submit_peq(&mut self, request: &peq::PeqRequest) -> bool {
+        self.peq.is_some_and(|control| control.submit(request))
+    }
+
+    #[cfg(feature = "audio-engine-output-irq")]
+    pub fn poll_pcm_peq(&mut self, accept: impl FnOnce(&[Stereo], peq::PcmInfo) -> bool) -> bool {
+        let control = self.peq;
+        self.poll_pcm_slot(|slot, pcm| {
+            // SAFETY: poll_pcm_slot acquired the corresponding PCM ready flag.
+            #[expect(unsafe_code)]
+            let info = control.map_or_else(peq::PcmInfo::default, |control| unsafe {
+                control.info(slot)
+            });
+            accept(pcm, info)
+        })
+    }
+
     /// Borrow the oldest ready PCM block for one callback. Return true from
     /// the callback to release it, or false to leave it queued. Copy to a
     /// separate transport-owned block before releasing it to the decoder.
-    #[allow(unsafe_code)]
     pub fn poll_pcm(&mut self, accept: impl FnOnce(&[Stereo]) -> bool) -> bool {
+        self.poll_pcm_slot(|_, pcm| accept(pcm))
+    }
+
+    #[allow(unsafe_code)]
+    fn poll_pcm_slot(&mut self, accept: impl FnOnce(usize, &[Stereo]) -> bool) -> bool {
         if self.shared.stop.load(Ordering::Relaxed) {
             return false;
         }
@@ -285,7 +318,7 @@ impl Client<'_> {
         // SAFETY: only this consumer releases a ready slot, after the borrow
         // ends. The producer acquires that release before writing again.
         let data = unsafe { &*slot.data.get() };
-        if !accept(&data.samples[..data.len]) {
+        if !accept(self.next_pcm, &data.samples[..data.len]) {
             return false;
         }
         slot.ready.store(false, Ordering::Release);
@@ -306,8 +339,47 @@ impl Worker<'_> {
     /// Run one bounded worker poll. Stop is checked even with a full PCM ring
     /// or an outstanding input request. Terminal publication is the worker's
     /// last mailbox access, and EOF may still have queued PCM to drain.
-    #[allow(unsafe_code)]
     pub fn poll(&mut self, decoder: &mut impl Decoder) -> Status {
+        self.poll_inner(decoder, true, |_, _| Ok(()))
+    }
+
+    #[cfg(all(
+        feature = "audio-engine-output-irq",
+        any(test, all(target_arch = "arm", not(feature = "split-player")))
+    ))]
+    fn poll_peq(
+        &mut self,
+        decoder: &mut impl Decoder,
+        control: &peq::Control,
+        renderer: &mut peq::Renderer,
+        local: bool,
+        ticks: impl Fn() -> u32,
+    ) -> Status {
+        self.poll_inner(
+            decoder,
+            !local || renderer.can_decode(control),
+            |slot, pcm| {
+                if !local {
+                    return Ok(());
+                }
+                let info = renderer.process(control, pcm, ticks)?;
+                // SAFETY: poll_inner owns the free slot through publication.
+                #[expect(unsafe_code)]
+                unsafe {
+                    control.publish(slot, info)
+                };
+                Ok(())
+            },
+        )
+    }
+
+    #[allow(unsafe_code)]
+    fn poll_inner(
+        &mut self,
+        decoder: &mut impl Decoder,
+        enabled: bool,
+        process: impl FnOnce(usize, &mut [Stereo]) -> Result<(), Fault>,
+    ) -> Status {
         if let Some(status) = self.terminal {
             return status;
         }
@@ -318,6 +390,9 @@ impl Worker<'_> {
             self.shared
                 .status
                 .store(Status::Running as u8, Ordering::Release);
+        }
+        if !enabled {
+            return Status::Running;
         }
         match self.shared.input_state.load(Ordering::Acquire) {
             INPUT_REQUEST => {
@@ -359,6 +434,9 @@ impl Worker<'_> {
         match result {
             Ok(DecodePoll::Pending) => {}
             Ok(DecodePoll::Pcm(len)) if (1..=PCM_FRAMES).contains(&len) => {
+                if process(self.next_pcm, &mut data.samples[..len]).is_err() {
+                    return self.finish(Status::ProtocolFault);
+                }
                 data.len = len;
                 slot.ready.store(true, Ordering::Release);
                 self.next_pcm = (self.next_pcm + 1) % PCM_SLOTS;

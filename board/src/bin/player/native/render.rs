@@ -43,6 +43,8 @@ pub(super) struct Render {
     pub(super) accepted: u32,
     completed: u32,
     heard_pcm: bool,
+    #[cfg(target_arch = "arm")]
+    source_peaks: [u16; 2],
     last_pcm_end: u64,
     source_drained: bool,
     #[cfg(target_arch = "arm")]
@@ -99,6 +101,8 @@ impl Render {
             accepted: 0,
             completed: 0,
             heard_pcm: false,
+            #[cfg(target_arch = "arm")]
+            source_peaks: [0; 2],
             last_pcm_end: 0,
             source_drained: false,
             #[cfg(target_arch = "arm")]
@@ -193,6 +197,9 @@ impl Render {
 
     #[cfg(target_arch = "arm")]
     pub(super) fn take_peaks(&mut self) -> [u16; 2] {
+        #[cfg(target_arch = "arm")]
+        return core::mem::take(&mut self.source_peaks);
+        #[cfg(not(target_arch = "arm"))]
         self.reserve.take_peaks()
     }
 
@@ -216,19 +223,27 @@ impl Render {
 
     pub(super) fn receive(&mut self, client: &mut Client<'_>, eof: bool) -> bool {
         let mut pending = false;
-        let _accepted = client.poll_pcm(|pcm| {
+        let mut offer = |pcm: &[[i32; 2]], info: opendac_board::decode_core::peq::PcmInfo| {
             pending = true;
-            self.push_pcm(pcm)
-        });
+            if !self.push_pcm(pcm) {
+                return false;
+            }
+            #[cfg(target_arch = "arm")]
+            for (peak, measured) in self.source_peaks.iter_mut().zip(info.peaks) {
+                *peak = (*peak).max(measured);
+            }
+            self.peq.receive(info, self.accepted, pcm.len());
+            true
+        };
+        #[cfg(target_arch = "arm")]
+        let linked = matches!(self.dma, Transport::Irq(_));
+        let accepted = client.poll_pcm_peq(&mut offer);
         // End may be visible while either mailbox slot still holds PCM.
         #[cfg(target_arch = "arm")]
-        if matches!(self.dma, Transport::Irq(_)) {
-            // Drain the second ready slot while the IRQ owns DMA rearm.
-            if _accepted {
-                client.poll_pcm(|pcm| self.push_pcm(pcm));
-            }
-            return eof && !pending;
+        if linked && accepted {
+            client.poll_pcm_peq(&mut offer);
         }
+        let _ = accepted;
         eof && !pending
     }
 
@@ -343,14 +358,11 @@ impl Render {
             Transport::Irq(_) => PCM_FRAMES,
         };
         let old_filled = self.filled;
-        let limit = self
-            .peq
-            .limit(old_filled == 0, limit.min(BLOCK_FRAMES - old_filled));
+        let limit = limit.min(BLOCK_FRAMES - old_filled);
         let count = self.reserve.pop(&mut self.staged[old_filled..][..limit]);
         self.filled += count;
         if count != 0 {
-            self.peq
-                .process(&mut self.staged[old_filled..self.filled], old_filled == 0);
+            self.peq.stage(count, old_filled == 0);
         }
         #[cfg(target_arch = "arm")]
         if let Transport::Irq(irq) = &mut self.dma {
