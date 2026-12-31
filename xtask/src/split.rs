@@ -143,7 +143,7 @@ fn companion(elf: &Elf<'_>) -> Result<Option<Companion>, String> {
     )?;
     bounds(section.size)?;
     let bytes = elf.section_slice(section)?;
-    abi(&elf)?;
+    abi(elf)?;
     for (name, expected) in [
         ("__cal_module_bytes", section.size),
         ("__cal_checksum", checksum(bytes)),
@@ -155,14 +155,14 @@ fn companion(elf: &Elf<'_>) -> Result<Option<Companion>, String> {
         ("__cal_rx_end", CAL_RX_BASE + section.size),
     ] {
         require(
-            value(&elf, name)? == expected,
+            value(elf, name)? == expected,
             &format!("decoder mismatch at {name}"),
         )?;
     }
     for (_, name, alias) in ENTRIES {
-        let offset = value(&elf, name)?;
+        let offset = value(elf, name)?;
         require(
-            offset % 2 == 1 && offset < section.size && value(&elf, alias)? == RETAINED + offset,
+            offset % 2 == 1 && offset < section.size && value(elf, alias)? == RETAINED + offset,
             "invalid decoder entry",
         )?;
     }
