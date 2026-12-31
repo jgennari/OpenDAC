@@ -118,7 +118,7 @@ Install the [cross-compiler and Rust target](docs/firmware/hardware-player-build
 
 Run `cargo test -p opendac --lib nano_internal_source` for the storage selector. Run `./scripts/player.sh check` for firmware verification and `./scripts/check.sh` for the host suite. See [internal storage evidence and limits](docs/development/internal-storage.md#controller-and-boundaries). Test its host bounds with `cargo test -p opendac-board emmc --lib`. Use `./scripts/build-dist.sh --verify` to build and test the full bundle. The same [player and memory layout](docs/development/player-recipe.md#player-memory) serve desktop and web. See the [Nano memory map](docs/firmware/memory-map.md) for storage, RAM and approximate feature sizes.
 
-The Clang firmware decoder build needs a bitcode-aware archiver. See the [MP3 decoder size and playback results](docs/development/0515-decoder-size.md).
+To match Linux CI on Apple silicon macOS or Ubuntu x86-64, use Rust 1.96.0 and `./scripts/with-mp3-toolchain.sh ./scripts/player.sh build`. The [pinned compiler](docs/development/opt-mp3.md) downloads 1.5–1.9 GB on first use. Run `./scripts/with-mp3-toolchain.sh ./scripts/build-dist.sh --verify` for the verified bundle. See [size measurements and cross-host checks](docs/development/opt-player.md). Direct builds use the local compiler and need a bitcode-aware archiver. See the [MP3 decoder size and playback results](docs/development/0515-decoder-size.md).
 
 The player [shares identical RX code and constants](docs/development/player-recipe.md#identical-rx-folding); firmware must not depend on distinct function or constant addresses as identity.
 

@@ -12,6 +12,10 @@
 
 ## v0.8.0 — Large-card library & physical controls
 
+### Firmware size
+
+- [x] Recover 4,024 bytes above the unchanged reserve and verify [identical pinned player bytes](docs/development/opt-player.md) on local macOS arm64 and Ubuntu amd64.
+
 ### Library and controls
 
 - [ ] Compare v0.5.0 and v0.5.1 with a first-time listener. Record wrong turns, time to first audio, recognition of the active song and version suffix, and asleep pause behavior. [Simulator comparison](docs/verification/interface-v051.md)
