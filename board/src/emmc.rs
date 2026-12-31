@@ -267,7 +267,7 @@ impl<R: Registers> Emmc<R> {
 
     // Local reset only. Neither this nor ordinary release asserts the
     // shared reset. Failure requires preserving both controller owners.
-    pub fn abandon(&mut self) -> bool {
+    fn abandon(&mut self) -> bool {
         self.active = false;
         self.regs.write32(BASE + 0x24, 0);
         self.regs.write32(CTRL, 7);
@@ -1581,6 +1581,37 @@ mod tests {
                 assert!(!dev.write(start, &data[0]));
             }
             assert_eq!(dev.regs.data_commands, 1);
+        }
+    }
+
+    #[test]
+    fn independent_open_never_drives_the_shared_sd_reset() {
+        struct Chip {
+            in_reset: bool,
+        }
+
+        impl Registers for Chip {
+            fn read32(&mut self, address: u32) -> u32 {
+                match address {
+                    a if a == CRU + 0xc4 => u32::from(self.in_reset) << 1,
+                    STATUS => 0, // Internal controller absent.
+                    _ => panic!("unexpected read {address:#x}"),
+                }
+            }
+
+            fn write32(&mut self, address: u32, value: u32) {
+                assert_eq!((address, value), (CRU + 0x98, 1 << 28));
+                assert!(!self.in_reset);
+            }
+
+            fn now_us(&mut self) -> u32 {
+                unreachable!()
+            }
+        }
+
+        for in_reset in [false, true] {
+            let chip = Chip { in_reset };
+            assert!(matches!(Emmc::open_independent(chip), Err(true)));
         }
     }
 

@@ -125,7 +125,7 @@ pub(super) fn with_playback_store<R>(
             let result = Store::open(&mut io, &mut sector)
                 .and_then(|mut store| operation(&mut store))
                 .map_err(AccessError::Store);
-            (result, io.internal.retire_independent())
+            (result, io.internal.release())
         }
         Err(retired) => (Err(AccessError::Store(Error::Storage)), retired),
     };

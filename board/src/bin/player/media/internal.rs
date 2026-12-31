@@ -111,8 +111,4 @@ impl<'a> Internal<PlaybackBus<'a>> {
             healthy: true,
         })
     }
-
-    pub(super) fn retire_independent(&mut self) -> bool {
-        self.release() || self.device.abandon()
-    }
 }

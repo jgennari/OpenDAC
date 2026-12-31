@@ -80,6 +80,8 @@ Run `./scripts/check.sh` and [open a pull request](https://github.com/jgennari/O
 
 For the shared parametric EQ library, see the [profiles, text import syntax and test command](docs/development/peq-profiles.md). Run `./scripts/measure-peq-thumb.sh` to check the Cortex-M3 filter against the portable implementation and measure it in the Thumb interpreter. See the [probe setup and results](docs/development/073-peq-dsp.md#isolated-thumb-feasibility).
 
+See [Nano PEQ storage during playback](docs/development/073-peq-library.md) for preset save behavior, storage limits and the linked listener test.
+
 See [display timeout verification](docs/development/059-timeout.md#linked-virtual-nano-check) for the linked Virtual Nano playback and wheel wake test.
 
 ### Native desktop
