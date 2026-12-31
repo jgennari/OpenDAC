@@ -438,20 +438,27 @@ fn optional_real_player_images() {
     if elf.is_file() {
         let raw = fs::read(&elf).unwrap();
         let rx = elf_rx(&raw, &profile).unwrap();
-        let slot = if PROFILES.contains(&profile.as_str()) {
+        let split = opendac_xtask::split::module(&raw).unwrap().is_some();
+        let slot = if split {
+            assert!(verify(&pack(&rx, &profile).unwrap(), &raw, &profile).is_err());
+            pack_elf(&raw, &profile).unwrap()
+        } else if PROFILES.contains(&profile.as_str()) {
             pack(&rx, &profile).unwrap()
         } else {
             saved_slot(&rx, &profile)
         };
-        assert_eq!(unpack(&slot, &profile).unwrap(), raw_rx(&raw, &profile));
+        if !split {
+            assert_eq!(unpack(&slot, &profile).unwrap(), raw_rx(&raw, &profile));
+        }
         assert_eq!(verify(&slot, &raw, &profile).unwrap(), rx);
         let mut damaged = slot.clone();
         damaged[CODE + rx.len() - 1] ^= 1;
-        assert!(
-            verify(&damaged, &raw, &profile)
-                .unwrap_err()
-                .contains("RX differs")
-        );
+        let error = verify(&damaged, &raw, &profile).unwrap_err();
+        assert!(error.contains(if split {
+            "payload differs"
+        } else {
+            "RX differs"
+        }));
         check_marker_rejection(&raw);
         for other in [PLAYER_PROFILE, compatibility::EARLY_HARDWARE_PROFILE] {
             if other == profile {
