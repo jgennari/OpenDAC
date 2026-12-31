@@ -98,7 +98,7 @@ fn catalog_preload_saved_loader_references() {
 
     // Xorshift32, with one little-endian word emitted per iteration.
     let mut state = 0x9e37_79b9u32;
-    let payload: Vec<u8> = (0..PAYLOAD_BYTES / 4)
+    let mut payload: Vec<u8> = (0..PAYLOAD_BYTES / 4)
         .flat_map(|_| {
             state ^= state << 13;
             state ^= state >> 17;
@@ -106,6 +106,20 @@ fn catalog_preload_saved_loader_references() {
             state.to_le_bytes()
         })
         .collect();
+    if let Some(path) = std::env::var_os("OPENDAC_LOADER_TEST_CAL") {
+        let cal = util::read_bounded(Path::new(&path), PAYLOAD_BYTES).unwrap();
+        assert_eq!(cal.len(), 39_380);
+        assert_eq!(
+            sha256::digest(&cal),
+            "01f97b11535125e3eb405ab09cadfd7ea13986eb9ba900e639c1432ef4865336"
+        );
+        assert_eq!(
+            sha256::digest(&rx),
+            "6af919212b38cecf402305c73cb71ae5fcc3249d09a4d840c00266b4491fdcfd"
+        );
+        payload = cal;
+        payload.resize(payload.len().next_multiple_of(SECTOR), 0);
+    }
     let source = nano::CODE + rx.len();
     let mut experiment = slot.clone();
     let mirror = add_catalog_module(&mut experiment, source, old_mirror as usize, &payload);
@@ -138,20 +152,20 @@ fn catalog_preload_saved_loader_references() {
         assert_eq!(loaded.memory.read(VTOR, 4).unwrap(), nano::BASE);
         assert_eq!(loaded.memory.region(nano::BASE, rx.len()).unwrap(), rx);
         assert_eq!(
-            loaded.memory.region(CATALOG_BASE, PAYLOAD_BYTES).unwrap(),
+            loaded.memory.region(CATALOG_BASE, payload.len()).unwrap(),
             payload
         );
 
         let mut expected_reads = baseline.reads.clone();
         assert_eq!(expected_reads[5].1, 0);
-        expected_reads[5] = (source as u32, PAYLOAD_BYTES as u32, CATALOG_BASE);
+        expected_reads[5] = (source as u32, payload.len() as u32, CATALOG_BASE);
         expected_reads[1].0 = mirror as u32;
         assert_eq!(loaded.reads, expected_reads);
-        assert_eq!(loaded.sectors, baseline.sectors + PAYLOAD_BYTES / SECTOR);
+        assert_eq!(loaded.sectors, baseline.sectors + payload.len() / SECTOR);
 
         assert!(accesses(&baseline.memory, CATALOG).next().is_none());
         assert!(accesses(&loaded.memory, PLAYER).eq(accesses(&baseline.memory, PLAYER)));
-        let expected_catalog_writes = (0..PAYLOAD_BYTES / SECTOR).map(|index| Access {
+        let expected_catalog_writes = (0..payload.len() / SECTOR).map(|index| Access {
             address: CATALOG_BASE + (index * SECTOR) as u32,
             size: SECTOR as u32,
             kind: AccessKind::Sector(source / SECTOR + index),

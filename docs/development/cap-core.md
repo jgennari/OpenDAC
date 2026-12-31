@@ -203,7 +203,7 @@ the compiler variables at the locally installed Clang and llvm-ar 22.1.2.
 # Run from the cap/core worktree root. Choose a fresh scratch path.
 scratch="$PWD/target/cap-core/repro"
 cal="$PWD/target/cap-core/cal.bin"
-llvm=/Users/joey/Source/EchoLab/target/toolchains/LLVM-22.1.2-macOS-ARM64/bin
+llvm="$PWD/target/toolchains/LLVM-22.1.2-macOS-ARM64/bin"
 mkdir "$scratch"
 git archive 6a82decb7cd45a95ad181ff3732c9d7fd4b18ac0 | tar -xf - -C "$scratch"
 git apply --directory=target/cap-core/repro docs/development/cap-core-separate-module.patch
@@ -211,7 +211,10 @@ cd "$scratch"
 export RUSTUP_TOOLCHAIN=1.96.0 OPENDAC_PIN_PLAYER=1 CARGO_NET_OFFLINE=true
 export CXX_thumbv7m_none_eabi="$llvm/clang++" AR_thumbv7m_none_eabi="$llvm/llvm-ar"
 ./scripts/player.sh build
-NANO_RX="$PWD/target/player/thumbv7m-none-eabi/release/player"   NANO_CAL_MODULE="$cal"   cargo test --offline --locked --release -p opendac-sim --test dual_core   -- --ignored linked_separate_cal_module --nocapture
+export NANO_RX="$PWD/target/player/thumbv7m-none-eabi/release/player"
+export NANO_CAL_MODULE="$cal"
+cargo test --offline --locked --release -p opendac-sim --test dual_core \
+  -- --ignored linked_separate_cal_module --nocapture
 ```
 
 The offline result starts at handoff. Separate Loader delivery and 48 KiB
