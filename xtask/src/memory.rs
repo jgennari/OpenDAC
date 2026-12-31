@@ -606,6 +606,12 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
             worker.start == HIGHRAM0_START && worker.end <= HIGHRAM0_END,
             "native worker reservation outside HIGHRAM0",
         )?;
+        if elf.has_symbol("__cal_abi_version") && checked_value(&elf, "__cal_abi_version")? >= 2 {
+            require(
+                worker.end == 0x0100_dc00,
+                "native PEQ worker reservation must end at 0x0100dc00",
+            )?;
+        }
         disjoint(&[
             stack_guard,
             stack,

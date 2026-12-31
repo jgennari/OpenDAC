@@ -19,7 +19,7 @@ The [bench recovery record](../recovery.md) reports 983,040 sectors, or **480 Mi
 | --- | ---: | --- |
 | SYSRAM0 | 320 KiB | Core A stacks, scratch, audio and filesystem buffers |
 | SYSRAM1 | 256 KiB | 224 KiB player image and 32 KiB loader margin |
-| HIGHRAM0 | 128 KiB | Core B reserves 53 KiB for vectors (4), stack (8), shared messages and context (4), and decoder workspace (37) |
+| HIGHRAM0 | 128 KiB | Core B reserves 55 KiB for vectors (4), stack (8), shared messages and context (4), decoder workspace (37), and PEQ state and control (2) |
 | HIGHRAM1 | 256 KiB | Core B decoder execution copy and 128 KiB Core A mount catalog |
 | PMUSRAM | 64 KiB | Separate low-power bank, outside the player budget |
 

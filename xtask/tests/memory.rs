@@ -451,6 +451,17 @@ fn optional_linked_elf_qualifies() {
             )));
             if elf.has_symbol("__cal_abi_version") && value("__cal_abi_version") == 2 {
                 assert!(report.contains("Native CAL worker reservation: [0x01000000, 0x0100dc00)"));
+                // ELF32 symbol st_value follows its 4-byte string-table index.
+                let worker_end = elf.symbols_named("__native_worker_end")[0].entry_offset + 4;
+                for invalid_end in [0x0100_d400u32, 0x0100_e000] {
+                    let mut wrong = raw.clone();
+                    wrong[worker_end..worker_end + 4].copy_from_slice(&invalid_end.to_le_bytes());
+                    assert!(
+                        qualify(&wrong, &profile)
+                            .unwrap_err()
+                            .contains("native PEQ worker reservation")
+                    );
+                }
             }
         } else {
             assert!(report.contains("Native PCM reserve: [0x0301798c, 0x0301f3fc)"));
