@@ -1,0 +1,41 @@
+diff --git a/board/src/decode_core/hardware.rs b/board/src/decode_core/hardware.rs
+--- a/board/src/decode_core/hardware.rs
++++ b/board/src/decode_core/hardware.rs
+@@ -570,6 +570,15 @@
+                     return Err(StartFault::SramReadback(address));
+                 }
+             }
++        }
++        // Reject stale or damaged staged code, including a retained mirror.
++        // Word-wise FNV-1a detects accidents. This is not authentication.
++        let mut hash = 0x811c_9dc5u32;
++        for address in (base..end).step_by(4) {
++            hash = (hash ^ read(address)).wrapping_mul(0x0100_0193);
++        }
++        if hash != 0x33d80fe9 {
++            return Err(StartFault::SramOccupied(base));
+         }
+         if aliases.map(read) != guards {
+             return Err(StartFault::SramReadback(base));
+diff --git a/sim/tests/dual_core.rs b/sim/tests/dual_core.rs
+--- a/sim/tests/dual_core.rs
++++ b/sim/tests/dual_core.rs
+@@ -1813,3 +1813,18 @@
+         }
+     }
+ }
++
++#[test]
++#[ignore = "requires the separate-module scratch ELF and CAL binary"]
++fn linked_separate_cal_module_damage() {
++    let elf = player_elf();
++    let mut module = separate_cal_module();
++    for at in [0, module.len() / 2, module.len() - 1] {
++        let mut nano = Nano::load(&elf).unwrap();
++        module[at] ^= 1;
++        nano.preload_cal_module(&module);
++        module[at] ^= 1;
++        let nano = select_track(nano, "PULSE.flac", read_fixture("board/tests/fixtures/pulse.flac"));
++        verify_silent_fault(nano, 8, None, "damaged decoder");
++    }
++}

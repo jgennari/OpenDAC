@@ -63,7 +63,7 @@ physical boot, and installed-loader behavior remain unverified.
 For the [separate decoder experiment](cap-core.md#separate-module-handoff-in-the-simulator)
 use the same test command with `OPENDAC_LOADER_TEST_ELF` set to the split
 Core A ELF and `OPENDAC_LOADER_TEST_CAL` set to the separate decoder binary.
-This opt-in case pins both RX digests. It pads the 39,380-byte decoder with
+This case pins the decoder and accepts the measured unguarded and guarded player digests. It pads the 39,380-byte decoder with
 44 zero bytes to 77 sectors. Both saved fixtures loaded all bytes into
 `0x03024000`, checked against the decoder input, and reached `0x0305044c`
 with 528 total sectors, SP `0x03004000` and VTOR `0x03050000`. The player

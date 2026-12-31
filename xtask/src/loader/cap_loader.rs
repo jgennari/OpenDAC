@@ -113,10 +113,11 @@ fn catalog_preload_saved_loader_references() {
             sha256::digest(&cal),
             "01f97b11535125e3eb405ab09cadfd7ea13986eb9ba900e639c1432ef4865336"
         );
-        assert_eq!(
-            sha256::digest(&rx),
+        assert!(matches!(
+            sha256::digest(&rx).as_str(),
             "6af919212b38cecf402305c73cb71ae5fcc3249d09a4d840c00266b4491fdcfd"
-        );
+                | "97e669c72cdab134aee7950bede24abd716f0000ef21cc3500819a75a8bfc3f0"
+        ));
         payload = cal;
         payload.resize(payload.len().next_multiple_of(SECTOR), 0);
     }

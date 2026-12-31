@@ -220,3 +220,23 @@ cargo test --offline --locked --release -p opendac-sim --test dual_core \
 The offline result starts at handoff. Separate Loader delivery and 48 KiB
 retention are separate experiments. Physical boot and playback remain
 unqualified.
+
+## Guarded staging experiment
+
+Apply [the guard patch](cap-core-guard.patch) after the separate-module
+patch, before building in the scratch tree, and repeat the same tests.
+Before releasing Core B, Core A checks the words at the final execution
+address against a fixed checksum of this decoder build. The check includes
+the retained-mirror path. This detects accidental damage and provides no
+authentication. A production build would generate the expected value and
+entry points from the companion ELF and verify the pair during packaging.
+
+Both [saved Loader replays](cap-loader.md#actual-split-decoder-replay)
+accepted the guarded pair and all four simulator tests passed. Missing
+code and single-bit changes to bytes 0, 19,690 and 39,379 retired with
+zero source frames, muted output and idle Core B and SD. The valid pair
+passed the same MP3 and FLAC reference and restart cases. The added check
+cost 80 bytes. Core A used 180,532 bytes below the proof with 44,748 bytes
+free, leaving **40,652 bytes** after the 4,096-byte reserve. This recovers
+36,608 bytes versus the pinned unified build. Guarded RX SHA-256
+`97e669c72cdab134aee7950bede24abd716f0000ef21cc3500819a75a8bfc3f0`.
