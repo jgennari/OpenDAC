@@ -147,6 +147,7 @@ fn linked_damaged_oled_boot_rejects_audio_and_keeps_controls() {
         "OLED traffic continued after the address was not acknowledged"
     );
 
+    // The failed RX proof skips PEQ boot, so Tools is one detent from Player.
     // Controls still navigate to Tools -> Sine Tone, while Play is refused.
     nano.clear_codec_events();
     nano.drain_wire();

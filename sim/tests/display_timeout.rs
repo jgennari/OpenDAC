@@ -99,7 +99,8 @@ fn display_timeout_and_wheel_wake_preserve_playback_and_library_cursor() {
         Select, // Files, with FIRST.WAV highlighted
     ] {
         nano.input(event);
-        advance(&mut nano, 250, false);
+        // Let the simulated Back hold and release finish before the next input.
+        advance(&mut nano, if event == Back { 650 } else { 250 }, false);
     }
     nano.input(Play);
     advance(&mut nano, 750, false);
