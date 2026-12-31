@@ -112,7 +112,18 @@ impl Render {
         }
     }
 
-    pub(super) fn direct(&self) -> &Dma {
+    #[cfg(target_arch = "arm")]
+    pub(super) fn can_chain(&self) -> bool {
+        match &self.dma {
+            // Leave half a 10 ms block for CAL reset and startup when the
+            // foreground must also rearm DMA.
+            Transport::Direct(dma) => dma.block_age_us(super::now_us()) < 5000,
+            // The IRQ keeps rearming queued audio through the worker handoff.
+            Transport::Irq(_) => true,
+        }
+    }
+
+    fn direct(&self) -> &Dma {
         match &self.dma {
             Transport::Direct(dma) => dma,
             #[cfg(target_arch = "arm")]

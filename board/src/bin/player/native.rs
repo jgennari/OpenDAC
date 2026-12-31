@@ -677,18 +677,7 @@ impl Player {
             TrackPlan::Wav(_) => PcmSource::RATE_HZ,
             TrackPlan::Tool(_) => unreachable!(),
         };
-        // Direct DMA needs foreground service near the end of each 10 ms
-        // block. Leave at least half a block for CAL reset and startup.
-        if rate == self.rate_hz
-            && rate <= 48_000
-            && self
-                .render
-                .as_ref()
-                .unwrap()
-                .direct()
-                .block_age_us(now_us())
-                >= 5000
-        {
+        if rate == self.rate_hz && rate <= 48_000 && !self.render.as_ref().unwrap().can_chain() {
             return;
         }
         self.chaining = false;
