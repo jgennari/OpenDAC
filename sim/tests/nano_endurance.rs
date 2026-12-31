@@ -964,6 +964,20 @@ fn cross_folder_browse_during_playback_and_stop_restores_origin() {
         "browsing did not return to the original Now Playing track"
     );
 
+    // Control HID Select still browses, and Back from Now Playing stops.
+    device_input(&mut nano, 1, Select);
+    assert!(
+        (0..30).any(|_| {
+            check_audio(&mut nano, "HID Select to list");
+            active_browser(&nano, &album1_playing)
+        }),
+        "HID Select did not return to the active track list"
+    );
+    nano.input(Select);
+    assert!((0..30).any(|_| {
+        check_audio(&mut nano, "reopen Now Playing after HID Select");
+        label(&nano, &now)
+    }));
     let wire = wire.into_inner();
     // The fixture reverses polarity every 120 frames. Check across drains.
     assert!(wire.len() > 480);
@@ -975,22 +989,6 @@ fn cross_folder_browse_during_playback_and_stop_restores_origin() {
         );
     }
 
-    // Control HID Select still browses, and Back from Now Playing stops.
-    device_input(&mut nano, 1, Select);
-    assert!(
-        (0..30).any(|_| {
-            let pcm = step(&mut nano, "HID Select to list");
-            assert!(signal(&pcm) > 0, "HID Select interrupted playback");
-            active_browser(&nano, &album1_playing)
-        }),
-        "HID Select did not return to the active track list"
-    );
-    nano.input(Select);
-    assert!((0..30).any(|_| {
-        let pcm = step(&mut nano, "reopen Now Playing after HID Select");
-        assert_eq!(wave_polarities(&pcm).iter().sum::<usize>(), 2000);
-        label(&nano, &now)
-    }));
     device_input(&mut nano, 2, Back);
     let mut audible_after_back = 0;
     for _ in 0..36 {
