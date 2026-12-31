@@ -2,6 +2,8 @@
 //! A paired ELF requires the simulator's paired-image loader.
 //!
 //! CARGO_BUILD_JOBS=1 cargo test --release -p opendac-sim --test peq_matrix -- --ignored --test-threads=1
+//! For the matching EQ-off runs, set NANO_PEQ_OFF_MATRIX=1 and pass
+//! `linked_peq_off_baseline --ignored --exact --nocapture` after `--`.
 
 use opendac::{
     device_protocol::{Command, Reply},
@@ -229,6 +231,7 @@ fn seed(elf: &[u8]) -> EmmcImage {
 }
 
 struct Track {
+    fixture: &'static str,
     name: &'static str,
     bytes: Vec<u8>,
     rate: u32,
@@ -312,6 +315,11 @@ fn flac(rate: u32, bits: u8) -> Track {
         dry.extend(std::iter::repeat_n(samples, FRAMES));
     }
     Track {
+        fixture: if bits == 16 {
+            "FLAC PCM16"
+        } else {
+            "FLAC PCM24"
+        },
         name: "01.FLAC",
         bytes,
         rate,
@@ -324,6 +332,7 @@ fn streaming_flac_96() -> Track {
         .chunks_exact(4)
         .map(|word| i32::from_le_bytes(word.try_into().unwrap()));
     Track {
+        fixture: "streaming FLAC PCM24",
         name: "01.FLAC",
         bytes: include_bytes!("../src/nano/testdata/restart-96000-24.flac").to_vec(),
         rate: RATE_96,
@@ -335,6 +344,7 @@ fn wav() -> Track {
     let rate = 48_000;
     let (bytes, words) = wav_fixture(48_017, rate);
     Track {
+        fixture: "WAV PCM16",
         name: "01.WAV",
         bytes,
         rate,
@@ -361,6 +371,7 @@ fn mp3(native: bool) -> Track {
         )
     };
     Track {
+        fixture,
         name: "02.MP3",
         bytes: bytes.to_vec(),
         rate,
@@ -372,17 +383,32 @@ fn mp3(native: bool) -> Track {
     }
 }
 
-fn assert_peq(track: &Track, peq: [u32; 14], prf: [u32; 4]) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EqMode {
+    Wet,
+    Off,
+}
+
+impl EqMode {
+    fn retired_flags(self) -> u32 {
+        match self {
+            Self::Wet => (10 << 16) | 1,
+            Self::Off => 0,
+        }
+    }
+}
+
+fn assert_peq(track: &Track, mode: EqMode, peq: [u32; 14], prf: [u32; 4]) {
     eprintln!(
-        "{} at {} Hz: PEQ1 {peq:?}, PRF1 {prf:?}",
-        track.name, track.rate
+        "{mode:?} {} at {} Hz: PEQ1 {peq:?}, PRF1 {prf:?}",
+        track.fixture, track.rate
     );
     assert_eq!(peq[0], track.rate);
     assert!(
         peq[3] != 0 && peq[1] == peq[2] && peq[2] == peq[3],
         "{peq:?}"
     );
-    assert_eq!(peq[4] & 0x000f_ffff, (10 << 16) | 1, "{peq:?}");
+    assert_eq!(peq[4] & 0x000f_ffff, mode.retired_flags(), "{peq:?}");
     assert!(peq[5] > 0 && peq[6] >= peq[5] && peq[7] > 0, "{peq:?}");
     assert_eq!(&peq[11..13], &[0, 0], "{peq:?}");
     assert_eq!((peq[13] >> 16) & 0xff, 0, "{peq:?}");
@@ -406,7 +432,7 @@ fn rms_difference(a: &[[i32; 2]], b: &[[i32; 2]]) -> f64 {
     (sum / (a.len() * 2) as f64).sqrt()
 }
 
-fn check_wire<'a>(wire: &'a [u32], track: &Track) -> &'a [u32] {
+fn check_wire<'a>(wire: &'a [u32], track: &Track, mode: EqMode) -> &'a [u32] {
     let start = wire
         .iter()
         .position(|&word| word != 0)
@@ -415,6 +441,10 @@ fn check_wire<'a>(wire: &'a [u32], track: &Track) -> &'a [u32] {
     let end = start + track.dry.len() * 2;
     assert!(wire.len() >= end, "{}: short wire capture", track.name);
     let pcm = stereo(wire[start..end].iter().map(|&word| word as i32));
+    if mode == EqMode::Off {
+        check_dry_pcm(track, &pcm);
+        return &wire[end..];
+    }
     let wet = track.wet_reference();
     // Skip the ramp and initial coefficient preparation. Compare a long
     // steady section before the EOF drain, where the filter is DMA-retired.
@@ -435,7 +465,56 @@ fn check_wire<'a>(wire: &'a [u32], track: &Track) -> &'a [u32] {
     &wire[end..]
 }
 
-fn run_tracks(elf: &[u8], disk: EmmcImage, tracks: &[Track], stress: bool) -> EmmcImage {
+fn check_dry_pcm(track: &Track, pcm: &[[i32; 2]]) {
+    assert_ne!(track.dry[0], [0, 0], "{}: ambiguous start", track.fixture);
+    // The linked fixed-point MP3 decoder can round differently from FFmpeg.
+    // Keep the independent per-slot FFmpeg bound and pin the exact EQ-off
+    // I²S words for the native and resampled decoder fixtures.
+    let mp3_checksum = match track.fixture {
+        "mp3-pulse" => Some(0x2803_3485_5fcc_52a4),
+        "mp3-32000" => Some(0xee52_74b7_8e62_f421),
+        _ => None,
+    };
+    for (slot, (&actual, &expected)) in pcm
+        .iter()
+        .flatten()
+        .zip(track.dry.iter().flatten())
+        .enumerate()
+    {
+        if mp3_checksum.is_some() {
+            assert_eq!(actual & 0xffff, 0, "{}: slot {slot}", track.fixture);
+            assert!(
+                ((actual >> 16) - (expected >> 16)).abs() <= 3,
+                "{}: slot {slot}, {actual} vs {expected}",
+                track.fixture
+            );
+        } else {
+            assert_eq!(
+                actual, expected,
+                "{} at {} Hz: slot {slot}",
+                track.fixture, track.rate
+            );
+        }
+    }
+    if let Some(expected) = mp3_checksum {
+        let checksum = pcm
+            .iter()
+            .flatten()
+            .flat_map(|word| word.to_le_bytes())
+            .fold(0xcbf29ce484222325u64, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+            });
+        assert_eq!(checksum, expected, "{}: MP3 wire checksum", track.fixture);
+    }
+}
+
+fn run_tracks(
+    elf: &[u8],
+    disk: EmmcImage,
+    tracks: &[Track],
+    stress: bool,
+    mode: EqMode,
+) -> EmmcImage {
     let mut media: Vec<_> = tracks
         .iter()
         .map(|track| (track.name.into(), track.bytes.clone()))
@@ -482,7 +561,11 @@ fn run_tracks(elf: &[u8], disk: EmmcImage, tracks: &[Track], stress: bool) -> Em
                 .unwrap();
             if live[index].is_none() {
                 let peq = player.report::<14>(0x25, b"PEQ1", 0);
-                if peq[0] == tracks[index].rate && peq[4] & 0x000f_ffff == (10 << 16) | 1 {
+                if peq[0] == tracks[index].rate
+                    && peq[4] & 0x000f_ffff == mode.retired_flags()
+                    && (mode == EqMode::Wet
+                        || (peq[3] != 0 && peq[1] == peq[3] && peq[2] == peq[3]))
+                {
                     let prf = player.report::<4>(0x21, b"PRF1", 0);
                     live[index] = Some((peq, prf));
                 }
@@ -524,12 +607,12 @@ fn run_tracks(elf: &[u8], disk: EmmcImage, tracks: &[Track], stress: bool) -> Em
 
     let peq = player.report::<14>(0x25, b"PEQ1", 0);
     let prf = player.report::<4>(0x21, b"PRF1", 0);
-    assert_peq(last, peq, prf);
+    assert_peq(last, mode, peq, prf);
     if tracks.len() > 1 {
         for (track, sample) in tracks.iter().zip(live) {
             let (peq, prf) =
-                sample.expect("missing live DMA-retired wet revision across rate change");
-            assert_peq(track, peq, prf);
+                sample.expect("missing live DMA-retired PEQ report across rate change");
+            assert_peq(track, mode, peq, prf);
         }
     }
     let probe = player.nano.playback_probe();
@@ -542,7 +625,7 @@ fn run_tracks(elf: &[u8], disk: EmmcImage, tracks: &[Track], stress: bool) -> Em
 
     let mut tail = wire.as_slice();
     for track in tracks {
-        tail = check_wire(tail, track);
+        tail = check_wire(tail, track, mode);
     }
     assert!(
         tail.len() >= 960 && tail.iter().all(|&word| word == 0),
@@ -552,24 +635,45 @@ fn run_tracks(elf: &[u8], disk: EmmcImage, tracks: &[Track], stress: bool) -> Em
     player.nano.take_emmc().unwrap()
 }
 
+fn run_stress_matrix(elf: &[u8], disk: EmmcImage, mode: EqMode) {
+    let disk = run_tracks(elf, disk, &[streaming_flac_96(), mp3(true)], true, mode);
+    run_tracks(elf, disk, &[flac(RATE_96, 16)], false, mode);
+}
+
+fn run_format_matrix(elf: &[u8], mut disk: EmmcImage, mode: EqMode) {
+    for rate in [44_100, 48_000, 88_200] {
+        for bits in [16, 24] {
+            disk = run_tracks(elf, disk, &[flac(rate, bits)], false, mode);
+        }
+    }
+    disk = run_tracks(elf, disk, &[wav()], false, mode);
+    run_tracks(elf, disk, &[mp3(false)], false, mode);
+}
+
 #[test]
 #[ignore = "requires the linked PEQ-enabled release player ELF"]
 fn linked_peq_96khz_endurance_and_rate_transition() {
     let elf = firmware();
-    let disk = run_tracks(&elf, seed(&elf), &[streaming_flac_96(), mp3(true)], true);
-    run_tracks(&elf, disk, &[flac(RATE_96, 16)], false);
+    run_stress_matrix(&elf, seed(&elf), EqMode::Wet);
 }
 
 #[test]
 #[ignore = "requires the linked PEQ-enabled release player ELF"]
 fn linked_peq_other_flac_rates_and_pcm_formats() {
     let elf = firmware();
-    let mut disk = seed(&elf);
-    for rate in [44_100, 48_000, 88_200] {
-        for bits in [16, 24] {
-            disk = run_tracks(&elf, disk, &[flac(rate, bits)], false);
-        }
+    run_format_matrix(&elf, seed(&elf), EqMode::Wet);
+}
+
+#[test]
+#[ignore = "requires NANO_PEQ_OFF_MATRIX=1 and the linked release player ELF"]
+fn linked_peq_off_baseline() {
+    if std::env::var_os("NANO_PEQ_OFF_MATRIX").as_deref() != Some(std::ffi::OsStr::new("1")) {
+        eprintln!("Set NANO_PEQ_OFF_MATRIX=1 to run the EQ-off baseline");
+        return;
     }
-    disk = run_tracks(&elf, disk, &[wav()], false);
-    run_tracks(&elf, disk, &[mp3(false)], false);
+    let elf = firmware();
+    // Fresh preferences start with EQ disabled. The same media, stress
+    // candidates, playback controls and capture paths are used in both modes.
+    run_stress_matrix(&elf, EmmcImage::formatted(), EqMode::Off);
+    run_format_matrix(&elf, EmmcImage::formatted(), EqMode::Off);
 }
