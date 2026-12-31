@@ -17,6 +17,7 @@ fn tone(frame: usize, period: usize) -> i16 {
 
 fn boot(image: &[u8], storage: EmmcImage) -> Nano {
     let mut nano = Nano::load(image).expect("load linked Virtual Nano ELF");
+    nano.enable_stack_measurement();
     nano.attach_emmc(storage);
     // Reuse the standard native 48 kHz stereo WAV header.
     let mut wav = wave_frames(30 * 48_000);
@@ -133,18 +134,49 @@ fn assert_bypass(pcm: &[i16], phase: &str) {
     );
 }
 
+// Compare retains the wet bank's trim. For these two low shelves the
+// high-frequency reference is within 0.01 dB of that trim. Recover its
+// tenth-dB setting independently and check every dry sample against the
+// original PCM with only that scalar applied.
+fn assert_dry(pcm: &[i16], wet: &[i16], phase: &str) {
+    let trim = (channel_gains(wet)[1] * 10.0).round() / 10.0;
+    assert!((-0.1..=0.0).contains(&trim), "{phase}: {trim} dB");
+    if trim == 0.0 {
+        return assert_bypass(pcm, phase);
+    }
+    let scale = 10.0_f64.powf(trim / 20.0);
+    let matches = |i: usize, pair: &[i16]| {
+        [LEFT_PERIOD, RIGHT_PERIOD]
+            .into_iter()
+            .zip(pair)
+            .all(|(period, &sample)| {
+                (f64::from(sample) - f64::from(tone(i, period)) * scale).abs() <= 1.01
+            })
+    };
+    let aligned = (0..LEFT_PERIOD).any(|offset| {
+        pcm.chunks_exact(2)
+            .enumerate()
+            .all(|(i, pair)| matches(i + offset, pair))
+    });
+    assert!(aligned, "{phase}: expected dry PCM with {trim} dB trim");
+}
+
 fn assert_shelf(pcm: &[i16], expected_db: f64, phase: &str) {
+    let db = channel_gains(pcm);
+    assert!(
+        (db[0] - expected_db).abs() < 0.6 && db[1].abs() < 0.2,
+        "{phase}: expected gains [{expected_db}, 0] dB, got {db:?}"
+    );
+}
+
+fn channel_gains(pcm: &[i16]) -> [f64; 2] {
     let mut power = [0.0; 2];
     for frame in pcm.chunks_exact(2).take(LEFT_PERIOD * 2) {
         for (sum, &sample) in power.iter_mut().zip(frame) {
             *sum += f64::from(sample).powi(2);
         }
     }
-    let db = power.map(|sum| 10.0 * (sum / (LEVEL * LEVEL * LEFT_PERIOD as f64)).log10());
-    assert!(
-        (db[0] - expected_db).abs() < 0.6 && db[1].abs() < 0.2,
-        "{phase}: expected gains [{expected_db}, 0] dB, got {db:?}"
-    );
+    power.map(|sum| 10.0 * (sum / (LEVEL * LEVEL * LEFT_PERIOD as f64)).log10())
 }
 
 // Golden 5-row text regions from the Nano OLED layout. Ignore unrelated
@@ -337,18 +369,19 @@ fn peq_listener_flow_during_playback() {
     gesture(&mut nano, Rotate(1), "highlight Enable + Apply");
     require_text(&nano, "ENABLE + APPLY", 2, 17, 1, true);
     gesture(&mut nano, Select, "enable Bass Reduction");
-    assert_shelf(
-        &capture(&mut nano, "apply Bass Reduction"),
-        -4.0,
-        "wet preset",
-    );
+    let wet = capture(&mut nano, "apply Bass Reduction");
+    assert_shelf(&wet, -4.0, "wet preset");
     gesture(&mut nano, Back, "return to preset sources");
     gesture(&mut nano, Back, "return to overview");
     require_text(&nano, "BASS REDUCTION", 2, 0, 1, false);
     chip(&nano, "ON");
 
     gesture(&mut nano, Previous, "audition dry");
-    assert_bypass(&capture(&mut nano, "dry comparison"), "dry comparison");
+    assert_dry(
+        &capture(&mut nano, "dry comparison"),
+        &wet,
+        "dry comparison",
+    );
     chip(&nano, "DRY");
     gesture(&mut nano, Next, "restore wet");
     assert_shelf(
@@ -405,11 +438,13 @@ fn peq_listener_flow_during_playback() {
     }
     require_text(&nano, "USER 01", 2, 0, 1, false);
     chip(&nano, "ON");
-    assert_shelf(&capture(&mut nano, "saved Gain"), -12.0, "saved profile");
+    let saved = capture(&mut nano, "saved Gain");
+    assert_shelf(&saved, -12.0, "saved profile");
 
     gesture(&mut nano, Previous, "compare saved profile");
-    assert_bypass(
+    assert_dry(
         &capture(&mut nano, "saved profile dry"),
+        &saved,
         "saved profile dry",
     );
     gesture(&mut nano, Back, "leave EQ from a saved state");
