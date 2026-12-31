@@ -4,7 +4,7 @@
 
 use core::{
     cell::UnsafeCell,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU32, Ordering},
 };
 
 #[cfg(any(test, target_arch = "arm"))]
@@ -150,6 +150,7 @@ pub(super) struct Control {
     command_ready: AtomicBool,
     command: UnsafeCell<core::mem::MaybeUninit<PeqRequest>>,
     info: [UnsafeCell<PcmInfo>; PCM_SLOTS],
+    playback: AtomicU32,
 }
 
 // SAFETY: one Client writes commands, CAL reads them, and the atomic flag
@@ -185,6 +186,19 @@ impl Control {
             command_ready: AtomicBool::new(false),
             command: UnsafeCell::new(core::mem::MaybeUninit::uninit()),
             info: [const { UnsafeCell::new(EMPTY) }; PCM_SLOTS],
+            playback: AtomicU32::new(0),
+        }
+    }
+
+    pub(super) fn set_playback(&self, retired: u32, active: bool) {
+        let previous = self.playback.load(Ordering::Relaxed);
+        let mut epoch = previous & PLAYBACK_EPOCH;
+        if active && previous & PLAYBACK_ACTIVE == 0 {
+            epoch = epoch.wrapping_add(1 << 24) & PLAYBACK_EPOCH;
+        }
+        let next = epoch | (retired & RETIRED_MASK) | (u32::from(active) << 31);
+        if next != previous {
+            self.playback.store(next, Ordering::Relaxed);
         }
     }
 
@@ -230,6 +244,66 @@ impl Control {
     }
 }
 
+// One atomic snapshot pairs the wrapping DMA count with its playback epoch.
+// The epoch changes on resume even if CAL published no PCM while paused.
+const RETIRED_MASK: u32 = 0x00ff_ffff;
+const PLAYBACK_EPOCH: u32 = 0x7f00_0000;
+const PLAYBACK_ACTIVE: u32 = 0x8000_0000;
+
+#[cfg(any(test, target_arch = "arm"))]
+#[derive(Default)]
+struct Supply {
+    anchor: u32,
+    frames: u16,
+    deficit: u16,
+    windows: u8,
+    skipped: bool,
+}
+
+#[cfg(any(test, all(target_arch = "arm", not(feature = "split-player"))))]
+impl Supply {
+    fn observe(&mut self, playback: u32, frames: usize, boundary: impl FnOnce() -> bool) -> bool {
+        const WINDOW: u16 = 4096;
+        // Allow DMA's 480-frame reporting granularity and occasional input
+        // stalls. Require a loss of two blocks over at least two windows.
+        const LOSS: u16 = 960;
+
+        if self.anchor == 0 || (self.anchor ^ playback) & !RETIRED_MASK != 0 {
+            self.anchor = 0;
+            self.frames = 0;
+            self.deficit = 0;
+            self.windows = 0;
+            if playback & PLAYBACK_ACTIVE == 0 {
+                return false;
+            }
+        }
+
+        self.frames += frames as u16;
+        if (self.anchor != 0 && self.frames < WINDOW) || !boundary() {
+            return false;
+        }
+
+        let mut losing = false;
+        if self.anchor != 0 {
+            let retired = playback.wrapping_sub(self.anchor) & RETIRED_MASK;
+            losing = retired > u32::from(self.frames);
+            // Compare like phases of the producer burst. Time spent decoding,
+            // filtering and waiting for reads all depletes the same PCM pool.
+            self.deficit = (u32::from(self.deficit) + retired)
+                .saturating_sub(u32::from(self.frames))
+                .min(u32::from(u16::MAX)) as u16;
+            self.windows = if self.deficit == 0 {
+                0
+            } else {
+                self.windows.saturating_add(u8::from(losing))
+            };
+        }
+        self.anchor = playback;
+        self.frames = 0;
+        losing && self.windows >= 2 && self.deficit >= LOSS
+    }
+}
+
 #[cfg(any(test, target_arch = "arm"))]
 #[cfg_attr(feature = "split-player", allow(dead_code))]
 pub(super) struct Renderer {
@@ -240,6 +314,7 @@ pub(super) struct Renderer {
     settled: PeqStatus,
     fallback: Option<PeqMode>,
     over_budget: bool,
+    supply: Supply,
 }
 
 #[cfg(any(test, all(target_arch = "arm", not(feature = "split-player"))))]
@@ -253,6 +328,7 @@ impl Renderer {
             settled: PeqStatus::default(),
             fallback: None,
             over_budget: false,
+            supply: Supply::default(),
         }
     }
 
@@ -285,7 +361,10 @@ impl Renderer {
             ..PeqStatus::default()
         };
         self.safety = safety;
-        if self.over_budget && sections != 0 {
+        if sections != 10 || self.applied.mode != PeqMode::Wet {
+            self.supply.anchor = 0;
+        }
+        if (self.over_budget && sections != 0) || (self.supply.skipped && sections == 10) {
             self.fallback.get_or_insert(PeqMode::Skip);
         } else if fresh || recovering {
             self.engine.reset(&bank);
@@ -293,6 +372,25 @@ impl Renderer {
             self.engine.configure_with_ceiling(&bank, &safety);
         }
         Ok(())
+    }
+
+    pub(super) fn account_pcm(
+        &mut self,
+        control: &Control,
+        frames: usize,
+        boundary: impl FnOnce() -> bool,
+    ) {
+        if matches!(self.rate, 88_200 | 96_000)
+            && self.applied.sections == 10
+            && self.applied.mode == PeqMode::Wet
+            && self.fallback.is_none()
+            && self
+                .supply
+                .observe(control.playback.load(Ordering::Relaxed), frames, boundary)
+        {
+            self.supply.skipped = true;
+            self.fallback = Some(PeqMode::Skip);
+        }
     }
 
     pub(super) fn process(
@@ -313,7 +411,23 @@ impl Renderer {
             peaks[0] = peaks[0].max(((left >> 16) as i16).unsigned_abs());
             peaks[1] = peaks[1].max(((right >> 16) as i16).unsigned_abs());
         }
-        self.engine.process(pcm);
+        let transitioning = if self.supply.skipped && self.applied.mode == PeqMode::Skip {
+            // This fallback happens midstream. Apply the static safety gain
+            // immediately so we neither run more wet samples nor fade up
+            // from silence as Engine::reset does at track startup.
+            const UNITY: i32 = Prepared::BYPASS.render_trim();
+            let trim = self.safety.render_trim();
+            if trim != UNITY {
+                for sample in pcm.iter_mut().flatten() {
+                    let scaled = i64::from(*sample) * i64::from(trim) + i64::from(UNITY / 2);
+                    *sample = (scaled >> UNITY.ilog2()) as i32;
+                }
+            }
+            false
+        } else {
+            self.engine.process(pcm);
+            !self.engine.settled()
+        };
         let clips = self.engine.take_clips();
         let elapsed = start.wrapping_sub(ticks()) & 0xff_ffff;
         // Reserve a quarter of CAL time for decoding and mailbox service.
@@ -325,7 +439,6 @@ impl Renderer {
             self.over_budget = true;
             self.fallback = Some(PeqMode::Skip);
         }
-        let transitioning = !self.engine.settled();
         if clips.internal != 0 {
             pcm.fill([0; 2]);
             self.fallback = Some(PeqMode::Error);
@@ -470,6 +583,147 @@ mod tests {
                 }
                 true
             }));
+        }
+    }
+
+    const BURST_FRAMES: usize = 4096;
+
+    #[derive(Default)]
+    struct BurstySignal {
+        remaining: usize,
+    }
+
+    impl Decoder for BurstySignal {
+        fn poll(
+            &mut self,
+            mut read: impl FnMut(u32, &mut [u8]) -> Result<usize, Fault>,
+            pcm: &mut [Stereo],
+        ) -> Result<DecodePoll, Fault> {
+            if self.remaining == 0 {
+                if read(0, &mut [0])? == 0 {
+                    return Ok(DecodePoll::Pending);
+                }
+                self.remaining = BURST_FRAMES;
+            }
+            pcm.fill(INPUT);
+            self.remaining -= pcm.len();
+            Ok(DecodePoll::Pcm(pcm.len()))
+        }
+
+        fn at_pcm_boundary(&self) -> bool {
+            self.remaining == 0
+        }
+    }
+
+    #[test]
+    fn sustained_total_deficit_switches_to_trimmed_skip_before_reserve_is_gone() {
+        for rate in [48_000, 88_200, 96_000] {
+            let (request, _) = wet(rate);
+            let mut mailbox = Mailbox::new();
+            let control = Control::new();
+            let (mut client, mut worker) = mailbox.split(1);
+            client.peq = Some(&control);
+            let mut renderer = Renderer::new(rate);
+            let mut signal = BurstySignal::default();
+            let tick = Cell::new(0u32);
+            // Under the DSP-only threshold at every rate. Retirement injected
+            // during the input wait brings total demand above production.
+            let ticks = || {
+                let now = tick.get();
+                tick.set(now.wrapping_sub(125_000));
+                now
+            };
+            assert!(client.submit_peq(&request));
+            let mut retired: u32 = 0x00ff_f000;
+            let mut reserve = 0i32;
+            let mut reference = Engine::new();
+            reference.reset(&Prepared::BYPASS.with_preamp(-90).unwrap());
+            // Warm the reference through the startup ramp. A running guard
+            // must switch directly to the settled safety gain.
+            reference.process(&mut [INPUT; BURST_FRAMES]);
+
+            for (burst, demand) in [0, 0, 4800, 4800, 4800].into_iter().enumerate() {
+                let active = burst >= 2;
+                client.set_peq_playback(retired, active);
+                worker.poll_peq(&mut signal, &control, &mut renderer, true, ticks);
+                assert!(!client.poll_pcm(|_| true));
+                // Also take a worker poll while the input request is still open.
+                retired += demand;
+                reserve -= demand as i32;
+                client.set_peq_playback(retired, active);
+                worker.poll_peq(&mut signal, &control, &mut renderer, true, ticks);
+                assert!(client.poll_input(|_, _| Ok::<_, ()>(1)));
+
+                for chunk in 1..=BURST_FRAMES / PCM_FRAMES {
+                    if burst == 1 && chunk * PCM_FRAMES == BURST_FRAMES {
+                        // Enable accounting after the playback reserve is primed.
+                        client.set_peq_playback(retired, true);
+                    }
+                    worker.poll_peq(&mut signal, &control, &mut renderer, true, ticks);
+                    assert!(client.poll_pcm_peq(|pcm, info| {
+                        let skipped = burst == 4 && rate >= 88_200;
+                        if skipped {
+                            let mut expected = [INPUT; PCM_FRAMES];
+                            reference.process(&mut expected);
+                            assert_eq!(pcm, expected);
+                            assert_eq!(info.fallback.mode, PeqMode::Skip);
+                            assert_eq!(info.settled, info.fallback);
+                            assert_eq!(info.fallback.revision, 1);
+                            assert_eq!(info.fallback.sections, 0);
+                            assert_eq!(info.rails, 0);
+                        } else {
+                            assert_eq!(info.fallback, PeqStatus::default());
+                            assert_ne!(pcm, [INPUT; PCM_FRAMES]);
+                        }
+                        true
+                    }));
+                    reserve += PCM_FRAMES as i32;
+                }
+                assert!(reserve > 0);
+            }
+
+            if rate >= 88_200 {
+                assert!(client.submit_peq(&PeqRequest {
+                    revision: 2,
+                    ..request
+                }));
+                worker.poll_peq(&mut signal, &control, &mut renderer, true, ticks);
+                assert!(client.poll_input(|_, _| Ok::<_, ()>(1)));
+                worker.poll_peq(&mut signal, &control, &mut renderer, true, ticks);
+                assert!(client.poll_pcm_peq(|pcm, info| {
+                    let mut expected = [INPUT; PCM_FRAMES];
+                    reference.process(&mut expected);
+                    assert_eq!(pcm, expected);
+                    assert_eq!(info.fallback.mode, PeqMode::Skip);
+                    assert_eq!(info.fallback.revision, 2);
+                    assert_eq!(info.fallback.sections, 0);
+                    true
+                }));
+            }
+        }
+    }
+
+    #[test]
+    fn startup_pause_and_recovering_production_do_not_trigger_skip() {
+        let mut supply = Supply::default();
+        let mut retired = 100_000;
+        for demand in [5760, 5760, 5760] {
+            retired += demand;
+            assert!(!supply.observe(retired, BURST_FRAMES, || true));
+        }
+
+        let playback = |retired, epoch: u32| PLAYBACK_ACTIVE | epoch << 24 | retired;
+        assert!(!supply.observe(playback(retired, 1), BURST_FRAMES, || true));
+        for demand in [3840, 4320, 3840, 4800, 3360, 5760, 4096] {
+            retired += demand;
+            assert!(!supply.observe(playback(retired, 1), BURST_FRAMES, || true));
+        }
+        // Playback resumed while CAL was backpressured. Old deficits cannot
+        // carry across the epoch even when no inactive sample was observed.
+        assert!(!supply.observe(playback(retired, 2), BURST_FRAMES, || true));
+        for _ in 0..2 {
+            retired += 4320;
+            assert!(!supply.observe(playback(retired, 2), BURST_FRAMES, || true));
         }
     }
 

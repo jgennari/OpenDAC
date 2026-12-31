@@ -62,6 +62,17 @@ pub trait Decoder {
         read: impl FnMut(u32, &mut [u8]) -> Result<usize, Fault>,
         pcm: &mut [Stereo],
     ) -> Result<DecodePoll, Fault>;
+
+    /// Called after producing PCM. Burst decoders report true only when
+    /// their decoded frame is drained, so timing windows end at the same
+    /// point in the decode cycle.
+    #[cfg(all(
+        feature = "audio-engine-output-irq",
+        any(test, all(target_arch = "arm", not(feature = "split-player")))
+    ))]
+    fn at_pcm_boundary(&self) -> bool {
+        true
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -286,6 +297,15 @@ impl Client<'_> {
         self.peq.is_some_and(|control| control.submit(request))
     }
 
+    /// Publish actual PCM retired by DMA. Mark startup, pause and drain
+    /// inactive. The caller enables accounting after priming the reserve.
+    #[cfg(feature = "audio-engine-output-irq")]
+    pub fn set_peq_playback(&mut self, retired: u32, active: bool) {
+        if let Some(control) = self.peq {
+            control.set_playback(retired, active);
+        }
+    }
+
     #[cfg(feature = "audio-engine-output-irq")]
     pub fn poll_pcm_peq(&mut self, accept: impl FnOnce(&[Stereo], peq::PcmInfo) -> bool) -> bool {
         let control = self.peq;
@@ -340,7 +360,7 @@ impl Worker<'_> {
     /// or an outstanding input request. Terminal publication is the worker's
     /// last mailbox access, and EOF may still have queued PCM to drain.
     pub fn poll(&mut self, decoder: &mut impl Decoder) -> Status {
-        self.poll_inner(decoder, true, |_, _| Ok(()))
+        self.poll_inner(decoder, true, |_, _, _| Ok(()))
     }
 
     #[cfg(all(
@@ -358,11 +378,12 @@ impl Worker<'_> {
         self.poll_inner(
             decoder,
             !local || renderer.can_decode(control),
-            |slot, pcm| {
+            |decoder, slot, pcm| {
                 if !local {
                     return Ok(());
                 }
                 let info = renderer.process(control, pcm, ticks)?;
+                renderer.account_pcm(control, pcm.len(), || decoder.at_pcm_boundary());
                 // SAFETY: poll_inner owns the free slot through publication.
                 #[expect(unsafe_code)]
                 unsafe {
@@ -374,11 +395,11 @@ impl Worker<'_> {
     }
 
     #[allow(unsafe_code)]
-    fn poll_inner(
+    fn poll_inner<D: Decoder>(
         &mut self,
-        decoder: &mut impl Decoder,
+        decoder: &mut D,
         enabled: bool,
-        process: impl FnOnce(usize, &mut [Stereo]) -> Result<(), Fault>,
+        process: impl FnOnce(&D, usize, &mut [Stereo]) -> Result<(), Fault>,
     ) -> Status {
         if let Some(status) = self.terminal {
             return status;
@@ -434,7 +455,7 @@ impl Worker<'_> {
         match result {
             Ok(DecodePoll::Pending) => {}
             Ok(DecodePoll::Pcm(len)) if (1..=PCM_FRAMES).contains(&len) => {
-                if process(self.next_pcm, &mut data.samples[..len]).is_err() {
+                if process(decoder, self.next_pcm, &mut data.samples[..len]).is_err() {
                     return self.finish(Status::ProtocolFault);
                 }
                 data.len = len;

@@ -1020,6 +1020,13 @@ mod arm {
                 Self::Wav(decoder) => decoder.poll(read, pcm),
             }
         }
+
+        fn at_pcm_boundary(&self) -> bool {
+            match self {
+                Self::Flac(decoder) => decoder.at_pcm_boundary(),
+                _ => true,
+            }
+        }
     }
 }
 

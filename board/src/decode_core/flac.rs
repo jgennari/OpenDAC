@@ -69,4 +69,12 @@ impl Decoder for NativeFlac<'_> {
         }
         Ok(DecodePoll::Pcm(self.decoder.output_i2s32(self.work, pcm)))
     }
+
+    #[cfg(all(
+        feature = "audio-engine-output-irq",
+        any(test, all(target_arch = "arm", not(feature = "split-player")))
+    ))]
+    fn at_pcm_boundary(&self) -> bool {
+        self.decoder.needs_frame()
+    }
 }
