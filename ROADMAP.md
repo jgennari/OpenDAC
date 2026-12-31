@@ -13,7 +13,8 @@
 ## v0.7.0 — USB modes & cross-platform emulator parity
 
 - [x] Measure [USB DAC startup, average packet pacing, drift correction and queue bounds](docs/verification/v070-matrix.md#first-dac-endurance-attempt) on a physical Mac. Keep the PCM sink separate pending cross-host checks.
-- [ ] Complete a [timed DAC run](docs/development/070-hostdac.md) with Control returning within two minutes of the prompt. Both host captures timed out awaiting return.
+- [x] Verify [30-minute Mac DAC endurance](docs/verification/v070-matrix.md#timing-comparison-and-dac-repeat) from two retained snapshots with zero underruns or overflows. Both timed reports missed the Control deadline.
+- [ ] Repeat [Play exit during active streaming](docs/verification/v070-matrix.md#active-dac-exit-on-macos) on the fixed Nano. Require Control within two minutes of the prompt and zero overflows or underruns.
 - [x] Measure [sustained SD transfers and delayed internal detection](docs/verification/v070-matrix.md#usb-file-repeat) on macOS. Verify file integrity and automatic cleanup.
 - [x] Test [desktop callback playback](docs/verification/v070-matrix.md#desktop-verification-on-2026-12-30) on macOS, Windows and Linux and [compare timing with Nano counters](docs/verification/v070-matrix.md#timing-comparison-and-dac-repeat).
 

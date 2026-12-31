@@ -178,4 +178,5 @@ captures with zero underruns, missing frames or queue gaps. All 23 artifact
 checksums matched. Loader identity, geometry, backups and both full slot
 images were verified before the primary write. Full readbacks matched the
 new candidate and unchanged stock secondary. Home reported flags 3 with
-all DAC1 counters clear.
+all DAC1 counters clear. All ten [CI jobs](https://github.com/jgennari/OpenDAC/actions/runs/52878116587)
+passed after retrying the macOS job for hosted runner availability.
