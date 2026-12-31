@@ -1007,6 +1007,11 @@ impl Player {
                 return Err(16 + status as u8);
             }
             if !status.is_terminal() {
+                #[cfg(target_arch = "arm")]
+                if high_rate {
+                    let retired = render.frames();
+                    client.set_peq_playback(retired, !paused && retired != 0);
+                }
                 render.peq.dispatch(client);
                 // Audio-only callbacks also run during control and panel work.
                 // They can feed CAL from the ring without touching SD.
