@@ -285,6 +285,10 @@ mod arm {
     const PEQ_CONTROL: *mut super::super::peq::Control = DSP.start as *mut _;
     #[cfg(feature = "audio-engine-output-irq")]
     const PEQ_RATE: *mut u32 = (DSP.end - 4) as *mut _;
+    #[cfg(feature = "audio-engine-output-irq")]
+    const PEQ_GUARD: *mut u32 = (DSP.end - 8) as *mut _;
+    #[cfg(feature = "audio-engine-output-irq")]
+    const DSP_GUARD: u32 = 0x5065_7142;
     #[cfg(all(feature = "audio-engine-output-irq", not(feature = "split-player")))]
     const PEQ_RENDER: *mut super::super::peq::Renderer = (DSP.start + 512) as *mut _;
 
@@ -292,7 +296,7 @@ mod arm {
     const _: () = {
         use super::super::peq::{Control, Renderer};
         assert!(size_of::<Control>() <= 512);
-        assert!(size_of::<Renderer>() <= 1532);
+        assert!(size_of::<Renderer>() <= 1528);
         assert!(DSP.start.is_multiple_of(align_of::<Control>() as u32));
         assert!((DSP.start + 512).is_multiple_of(align_of::<Renderer>() as u32));
     };
@@ -863,7 +867,8 @@ mod arm {
             let client = {
                 let mut client = client;
                 PEQ_CONTROL.write(super::super::peq::Control::new());
-                PEQ_RATE.write(_peq_rate);
+                write_volatile(PEQ_GUARD, DSP_GUARD);
+                write_volatile(PEQ_RATE, _peq_rate);
                 if _peq_rate != 0 {
                     client.peq = Some(&*PEQ_CONTROL);
                 }
@@ -875,6 +880,18 @@ mod arm {
                 size,
             });
             synchronize_before_release();
+            #[cfg(feature = "audio-engine-output-irq")]
+            {
+                if read_volatile(PEQ_GUARD) != DSP_GUARD {
+                    return Err(StartFault::SramReadback(PEQ_GUARD as u32));
+                }
+                if read_volatile(PEQ_RATE) != _peq_rate {
+                    return Err(StartFault::SramReadback(PEQ_RATE as u32));
+                }
+                if read_volatile(STACK.start as *const u32) != STACK_GUARD {
+                    return Err(StartFault::SramReadback(STACK.start));
+                }
+            }
             Ok(client)
         }
     }
@@ -931,7 +948,7 @@ mod arm {
         }
         #[cfg(feature = "audio-engine-output-irq")]
         let (rate, control, renderer) = unsafe {
-            let rate = PEQ_RATE.read();
+            let rate = read_volatile(PEQ_RATE);
             PEQ_RENDER.write(super::super::peq::Renderer::new(rate));
             (rate, &*PEQ_CONTROL, &mut *PEQ_RENDER)
         };

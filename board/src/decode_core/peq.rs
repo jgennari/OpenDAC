@@ -131,6 +131,7 @@ impl PeqRequest {
 #[derive(Clone, Copy, Default)]
 pub struct PcmInfo {
     pub settled: PeqStatus,
+    pub fallback: PeqStatus,
     pub transitioning: bool,
     pub clips: u32,
     pub rails: u32,
@@ -156,6 +157,13 @@ impl Control {
     pub(super) const fn new() -> Self {
         const EMPTY: PcmInfo = PcmInfo {
             settled: PeqStatus {
+                rate: 0,
+                clips: 0,
+                revision: 0,
+                mode: PeqMode::Off,
+                sections: 0,
+            },
+            fallback: PeqStatus {
                 rate: 0,
                 clips: 0,
                 revision: 0,
@@ -324,8 +332,17 @@ impl Renderer {
         } else if !transitioning {
             self.settled = self.applied;
         }
+        let fallback = match self.fallback.unwrap_or(self.applied.mode) {
+            mode @ (PeqMode::Skip | PeqMode::Error) => PeqStatus {
+                mode,
+                sections: 0,
+                ..self.applied
+            },
+            _ => PeqStatus::default(),
+        };
         Ok(PcmInfo {
             settled: self.settled,
+            fallback,
             transitioning,
             clips: clips.output,
             rails: clips.internal,
@@ -337,6 +354,8 @@ impl Renderer {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
+
     use core::cell::Cell;
 
     use opendac::peq::{builtin, dsp::Prepared};
@@ -492,6 +511,91 @@ mod tests {
             }
         }
         panic!("WAV worker did not reach EOF");
+    }
+
+    #[test]
+    fn converted_mp3_is_filtered_in_48k_frame_order() {
+        use self::std::{boxed::Box, vec::Vec};
+        use crate::decode_core::mp3::{CoreMp3, OutputPolicy};
+        use crate::mp3::{Workspace, audio_start};
+
+        let file = include_bytes!("../../tests/fixtures/mp3-mono.mp3");
+        let size = file.len() as u32;
+        let offset = audio_start(&file[..512], size).unwrap();
+        let run = |request: Option<&PeqRequest>| {
+            let mut arena = Box::new(Workspace::EMPTY);
+            let mut decoder =
+                CoreMp3::new(offset, size, 22_050, OutputPolicy::Convert48k, &mut arena).unwrap();
+            let mut mailbox = Mailbox::new();
+            let control = Control::new();
+            let (mut client, mut worker) = mailbox.split(size);
+            client.peq = Some(&control);
+            let mut renderer = Renderer::new(decoder.output_hz());
+            if let Some(request) = request {
+                assert!(client.submit_peq(request));
+            }
+            let mut pcm = Vec::new();
+            for _ in 0..20_000 {
+                let status = worker.poll_peq(
+                    &mut decoder,
+                    &control,
+                    &mut renderer,
+                    request.is_some(),
+                    || 0,
+                );
+                client.poll_input(|start, dst| {
+                    let len = dst.len().min(31);
+                    dst[..len].copy_from_slice(&file[start as usize..][..len]);
+                    Ok::<_, ()>(len)
+                });
+                client.poll_pcm(|chunk| {
+                    pcm.extend_from_slice(chunk);
+                    true
+                });
+                if status.is_terminal() {
+                    assert_eq!(status, Status::End);
+                    return pcm;
+                }
+            }
+            panic!("converted MP3 did not reach EOF");
+        };
+        let mut expected = run(None);
+        assert_eq!(expected.len(), 10_032);
+        let (request, bank) = wet(48_000);
+        let mut reference = Engine::new();
+        reference.reset(&bank);
+        reference.process(&mut expected);
+        assert_eq!(run(Some(&request)), expected);
+    }
+
+    #[test]
+    fn startup_and_wet_change_never_pass_the_untrimmed_input() {
+        let rate = 48_000;
+        let control = Control::new();
+        let mut renderer = Renderer::new(rate);
+        let prime =
+            PeqRequest::from_prepared(&Prepared::BYPASS, rate, 1, PeqMode::Dry, 0, -120, -120)
+                .unwrap();
+        let mut first = [INPUT; 256];
+        assert!(control.submit(&prime));
+        renderer.process(&control, &mut first, || 0).unwrap();
+        assert!(first[0][0] < first[255][0]);
+        assert!(first[255][0] < INPUT[0]);
+
+        let (mut request, _) = wet(rate);
+        request.revision = 2;
+        request.safe_trim = Prepared::BYPASS.with_preamp(-180).unwrap().render_trim();
+        assert!(control.submit(&request));
+        let mut outgoing = [INPUT; 128];
+        let info = renderer.process(&control, &mut outgoing, || 0).unwrap();
+        assert_eq!(info.settled.revision, 1);
+        assert!(info.transitioning);
+        let ceiling = i64::from(INPUT[0]) * i64::from(request.safe_trim) >> 29;
+        assert!(
+            outgoing
+                .iter()
+                .all(|frame| i64::from(frame[0]) <= ceiling + 1)
+        );
     }
 
     #[test]

@@ -404,6 +404,10 @@ fn non_elf_exits_with_failure() {
     let _ = fs::remove_dir_all(&root);
 }
 
+fn grouped(count: u32) -> String {
+    format!("{},{:03}", count / 1000, count % 1000)
+}
+
 #[test]
 fn optional_linked_elf_qualifies() {
     let root = opendac_xtask::util::root_dir();
@@ -426,11 +430,29 @@ fn optional_linked_elf_qualifies() {
 
         let elf = opendac_xtask::elf::Elf::parse(&raw).unwrap();
         if elf.has_symbol("__native_peq_size") {
-            assert!(report.contains(concat!(
-                "Native PCM reserve: [0x03018258, 0x0301f3fe) (29,094 B), ",
-                "4,849 stereo PCM24 frames at 6 B/frame",
+            let value = |name| elf.symbols_named(name)[0].value;
+            let dma = value("__native_dma_size");
+            let peq = value("__native_peq_size");
+            let input = value("__native_input_size");
+            let start = value("__flac_frame") + dma;
+            let available = value("__flac_fat") - input - start;
+            let frames = available / 6;
+            let bytes = frames * 6;
+            let end = start + bytes;
+            let padding = available - bytes;
+            assert!(peq != 0 && peq < dma);
+            assert!(frames >= 4_800);
+            assert!(report.contains(&format!("Native PCM reserve: [{start:#010x}, {end:#010x})")));
+            assert!(report.contains(&format!(
+                "{} stereo PCM24 frames at 6 B/frame",
+                grouped(frames),
             )));
-            assert!(report.contains("Native compressed input to FAT link cache gap 2 B"));
+            assert!(report.contains(&format!(
+                "Native compressed input to FAT link cache gap {padding} B"
+            )));
+            if elf.has_symbol("__cal_abi_version") && value("__cal_abi_version") == 2 {
+                assert!(report.contains("Native CAL worker reservation: [0x01000000, 0x0100dc00)"));
+            }
         } else {
             assert!(report.contains("Native PCM reserve: [0x0301798c, 0x0301f3fc)"));
             assert!(report.contains("5,224 stereo PCM24 frames at 6 B/frame"));

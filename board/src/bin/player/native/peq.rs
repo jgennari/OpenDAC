@@ -18,6 +18,7 @@ pub(crate) struct Peq {
     dispatched: Option<PeqRequest>,
     seed: bool,
     source: PeqStatus,
+    fallback: PeqStatus,
     source_credits: [Credit; 4],
     source_count: usize,
     processed: u32,
@@ -69,6 +70,7 @@ impl Peq {
             dispatched: None,
             seed: false,
             source: OFF,
+            fallback: OFF,
             source_credits: [EMPTY; 4],
             source_count: 0,
             processed: 0,
@@ -144,14 +146,14 @@ impl Peq {
     }
 
     #[cfg(target_arch = "arm")]
-    pub(super) fn dispatch(&mut self, client: &mut Client<'_>) {
+    pub(crate) fn dispatch(&mut self, client: &mut Client<'_>) {
         self.dispatch_with(|request| client.submit_peq(request));
     }
 
     pub(super) fn dispatch_with(&mut self, submit: impl FnOnce(&PeqRequest) -> bool) {
         if self.seed {
             let sent = self.dispatched.as_ref().unwrap();
-            let seed = sent.for_restart(self.source);
+            let seed = sent.for_restart(self.fallback);
             self.seed = !submit(&seed);
             return;
         }
@@ -173,6 +175,7 @@ impl Peq {
     /// Capture metadata only after accepting PCM into reserve. The end
     /// boundary is conservative when the envelope settles mid-mailbox slot.
     pub(super) fn receive(&mut self, info: PcmInfo, end: u32, len: usize) {
+        self.fallback = info.fallback;
         self.clips = self.clips.saturating_add(info.clips);
         self.rails = self.rails.saturating_add(info.rails);
         self.transitioning = info.transitioning

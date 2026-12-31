@@ -875,6 +875,11 @@ impl Player {
     fn open(&mut self) -> Result<(), u8> {
         let render = self.render.as_mut().unwrap();
         render.silence()?;
+        if !self.stopping
+            && let Some(worker) = self.worker.as_mut()
+        {
+            render.peq.dispatch(worker.client());
+        }
         if !timing::tx_running() {
             return Ok(());
         }

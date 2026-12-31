@@ -222,6 +222,8 @@ impl Render {
     }
 
     pub(super) fn receive(&mut self, client: &mut Client<'_>, eof: bool) -> bool {
+        #[cfg(target_arch = "arm")]
+        let linked = matches!(self.dma, Transport::Irq(_));
         let mut pending = false;
         let mut offer = |pcm: &[[i32; 2]], info: opendac_board::decode_core::peq::PcmInfo| {
             pending = true;
@@ -235,8 +237,6 @@ impl Render {
             self.peq.receive(info, self.accepted, pcm.len());
             true
         };
-        #[cfg(target_arch = "arm")]
-        let linked = matches!(self.dma, Transport::Irq(_));
         let accepted = client.poll_pcm_peq(&mut offer);
         // End may be visible while either mailbox slot still holds PCM.
         #[cfg(target_arch = "arm")]

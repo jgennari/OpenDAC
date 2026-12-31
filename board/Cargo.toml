@@ -17,6 +17,11 @@ name = "player"
 path = "src/bin/player.rs"
 required-features = ["player"]
 
+[[test]]
+name = "peq_control"
+path = "tests/peq_control.rs"
+required-features = ["audio-engine-output-irq"]
+
 [features]
 player = []
 audio-engine-output-irq = ["player"]

@@ -1,49 +1,55 @@
 # Local playback PEQ renderer
 
-The native renderer applies the shared fixed-point engine after PCM unpacking.
-WAV and CAL-decoded music use the same staging path. Only new source frames go
-through DSP. DMA backpressure retains staged samples and retries the copy
-without applying filters twice. Generated silence and signal tools bypass this
-path. Source peaks remain pre-EQ.
+CAL renders validated, left-justified stereo PCM once, before publishing its
+mailbox slot. FLAC, native MP3, MP3 converted to 48 kHz, and 48 kHz stereo PCM16
+WAV use this boundary. WAV uses the same bounded read protocol as the compressed
+formats, with SD and FAT still owned by Core A. The reserve packs the rendered
+PCM to 24 bits. Core A owns staging, DMA submission, pause and codec gain.
+A rejected mailbox offer retains identical samples and metadata for retry.
+Silence and signal tools bypass PEQ. Source peaks are measured before PEQ and
+reported when a mailbox slot enters the reserve.
 
-The controller prepares banks outside DMA service and passes
-`PeqRequest::from_prepared` to `Slot::native_set_peq`. Pass the output rate, a
-unique nonzero revision, and the count of enabled, nonzero-gain sections used
-to prepare the bank. Effective preamp and safety preamp use tenths of a decibel.
-The controller owns approval of any level increase and submits retained
-attenuation when a stream starts while it prepares the new rate. The renderer
-coalesces edits at block starts, resets filter history at the accepted
-source-frame boundary for gapless tracks, and keeps startup, pause, unmute and
-codec gain under the existing playback control.
+`Slot::native_set_peq` accepts a prepared bank, output rate and unique nonzero
+revision. The controller approves level increases and queues retained trim
+when a track opens. CAL acknowledges readiness while the route is muted and
+waits for its first command before reading audio. An active startup bank fades
+in from silence, while neutral bypass preserves all source bits. Coefficient
+edits fade out under the stricter trim before switching banks. Core A
+coalesces edits while a settled revision is still crossing into DMA staging.
 
-Wait for `Slot::native_peq_status` to report the requested revision. Its
-acknowledgement follows DMA retirement of a block whose target has settled.
-The I²S FIFO can still hold the tail of a retired block. Clip counts reflect
-output saturation measured by the engine. Internal rails are tracked
-separately. A rail causes the affected slice and rest of the block to go
-silent. The next block starts from retained safety trim and reports ERR.
+CAL publishes the settled revision with the PCM slot. Core A tracks its end
+frame through the reserve, including a DMA block that straddles a track
+boundary. A same-rate successor starts with fresh filter histories and the
+last admitted bank or retained fallback. The old track's queued PCM keeps its
+original samples and metadata. Wait for `Slot::native_peq_status` to report the
+requested revision after DMA retirement. The I²S FIFO can still hold the tail
+of a retired block. Clip counts measure output saturation. An internal rail
+silences the affected mailbox slot and the next slot starts on retained trim
+with ERR.
 
 ## Timing and arena limits
 
-At 44.1 and 48 kHz the renderer permits a complete cascade and bounds each
-processing slice to eight stereo frames with up to four sections or four
-frames with more sections. A measured DSP block exceeding half its nominal
-audio time triggers retained trim and SKIP at the next block boundary. The
-threshold is held until the session ends. At 88.2 and 96 kHz the renderer
-accepts trim-only processing and routes requests for a cascade to retained
-trim and SKIP. The scheduling limits are experimental. Hardware timing and
-analog output qualification remain open.
+The ten-band kernel is admitted at 44.1, 48, 88.2 and 96 kHz. CAL's local
+192 MHz SysTick measures each DSP offer. A cascade that exceeds three quarters
+of its PCM production window for a block of at least 32 frames triggers
+retained trim and SKIP at the next mailbox boundary. The budget also covers
+CAL configuration and source peak work. The check excludes the decoder, and
+PRF1 still reports the peak decoder poll separately. The fast Cortex-M3
+kernel measured 803 modeled cycles per stereo frame in the isolated ten-band
+benchmark. That benchmark excludes decoder bursts, Core A and shared SRAM
+contention. Mixed-format Virtual Nano playback and physical timing have
+separate qualification requirements.
 
-The engine and request state occupy part of the codec arena's PCM reserve.
-The DMA storage, staging, timer and compressed read-ahead retain their
-sizes. The offline memory gate verifies the aligned allocation against the
-actual Thumb symbols and requires at least 4,800 packed stereo frames before
-staging, DMA banks and compressed input. The retired diagnostic snapshot
-reuses the inactive renderer slot so USB can reuse the codec arena after
-release. The isolated paired build measured 2,248 bytes of PEQ state and
-four bytes of alignment padding, leaving 4,849 packed stereo reserve frames.
-Core A had 38,128 bytes from low RX to the high page and the CAL RX image used
-39,256 bytes. The build preceded controller integration.
+The ABI 2 context retains its original mailbox offsets. The 2 KiB PEQ
+reservation at `0x0100d400..0x0100dc00` follows the decoder workspace in
+HIGHRAM0. It contains the fixed-width command cell, per-slot metadata, and CAL's
+engine and state. A single atomic flag transfers command ownership, and the
+existing PCM-ready flags transfer slot metadata with the samples. The
+reservation is initialized while CAL is held in reset. Compile-time checks
+separate the vectors, unchanged 8 KiB stack, mailbox, decoder workspace and DSP.
+Startup reads back the DSP tail and stack floor guard before releasing CAL.
+The linked Core A memory check derives the staging and reserve sizes from the
+ELF and requires at least 4,800 packed frames before DMA and compressed input.
 
 ## Diagnostic words
 
@@ -55,7 +61,7 @@ separate versioned diagnostic report. PRF1 keeps its existing layout.
 | 0 | Output rate in Hz |
 | 1–3 | Settled revision in the most recently completed staging block, latest DMA-published revision, latest DMA-retired revision |
 | 4 | Retired mode in bits 0–7, ramp in progress at bit 8, retired section count in bits 16–19, minimum published unretired source frames in bits 20–31 (`4095` if unavailable) |
-| 5–7 | Peak DSP slice, accumulated DSP processing per block, and complete renderer service, in 48 MHz SysTick cycles |
+| 5–7 | Peak CAL DSP mailbox slice, CAL DSP time allocated across 480-frame playout blocks, and peak Core A renderer service, all in 48 MHz-equivalent cycles |
 | 8 | Peak direct DMA poll gap in µs |
 | 9 | Peak block start-to-publication in µs, including the time an early linked block waits in a private bank |
 | 10 | Peak from first rejected publication attempt to DMA block acceptance in µs |
@@ -67,10 +73,19 @@ excludes EOF drain. Mode values are Off 0, Wet 1, Dry 2, Skip 3, Error 4. A
 failed DMA cleanup keeps the live snapshot accessible. Confirmed cleanup
 retains the report while releasing the live status.
 
-Run `CARGO_BUILD_JOBS=2 cargo test --locked -p opendac-board --features
-audio-engine-output-irq --test native_pipeline --test native_source` for host
-coverage. It includes exact bypass wire fixtures, short final blocks,
-pause/resume, revision coalescing, high-rate safe trim and a history reset
-inside a gapless block. Run `./scripts/player.sh build` to check the paired
-Thumb images and verify arena layout. These checks do not measure physical
-playback timing.
+Targeted host verification:
+
+```sh
+CARGO_BUILD_JOBS=2 cargo test --locked -p opendac-board --features audio-engine-output-irq --lib decode_core
+CARGO_BUILD_JOBS=2 cargo test --locked -p opendac-board --features audio-engine-output-irq --test native_pipeline --test peq_control
+```
+
+The tests cover ten-band results against the shared Engine at all native
+rates, injected CAL timing fallback, gate and Stop, history reset, neutral WAV
+with fragmented reads, converted MP3 and revisions following DMA retirement.
+The linked memory test also checks the absolute HIGHRAM0 reservation and
+independently derives PCM reserve bounds from the linked symbols. Use the
+paired firmware build and Virtual Nano for linked system coverage. Measure
+CAL stack high-water, sustained 88.2/96 kHz playback under concurrent control
+and storage activity, and analog output on the device before claiming
+hardware qualification.
