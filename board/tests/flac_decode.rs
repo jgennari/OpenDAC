@@ -612,6 +612,76 @@ fn native_rate_preserves_all_source_bits_and_frames() {
 }
 
 #[test]
+fn native_fixed_one_preserves_pcm_and_checks_both_depth_limits() {
+    for (depth, mode) in [(16, 1), (24, 1), (24, 8)] {
+        let limit = 1i32 << (depth - 1);
+        let side_limit = if mode == 8 { 2 * limit } else { limit };
+        let source: Vec<_> = (0..512)
+            .map(|i| {
+                let delta = 7 * (i % 2);
+                let left = limit - 1 - delta;
+                let other = if mode == 8 {
+                    side_limit - 1 - delta
+                } else {
+                    -side_limit + delta
+                };
+                [left, if mode == 8 { left - other } else { other }]
+            })
+            .collect();
+        let mut header = high_rate(96_000, depth, &source, 512);
+        header.truncate(42);
+        for invalid_channel in [None, Some(0), Some(1)] {
+            let mut data = header.clone();
+            append_stereo_frame(&mut data, 0, 11, mode, |put| {
+                for ch in 0..2 {
+                    let positive = ch == 0 || mode == 8;
+                    let limit = if ch == 0 { limit } else { side_limit };
+                    let warmup = if positive { limit - 1 } else { -limit };
+                    put(18, 8); // Fixed order one.
+                    put(warmup as u32, depth + usize::from(ch == 1 && mode == 8));
+                    put(0b01_0001, 6); // Rice2, two partitions.
+                    put(4, 5);
+                    for i in 1..256 {
+                        let mut residual = if (i % 2 == 0) == positive { 7 } else { -7 };
+                        if invalid_channel == Some(ch) && i == 200 {
+                            residual += if positive { 1 } else { -1 };
+                        }
+                        let folded = ((residual << 1) ^ (residual >> 31)) as u32;
+                        put(1, (folded >> 4) as usize + 1);
+                        put(folded, 4);
+                    }
+                    put(31, 5); // Escape partition.
+                    put(4, 5);
+                    for i in 256..512 {
+                        let residual = if (i % 2 == 0) == positive { 7 } else { -7 };
+                        put(residual as u32, 4);
+                    }
+                }
+            });
+            for fragment in [1, 79, 512] {
+                let mut pos = 0;
+                let info = StreamInfo::parse(&data).unwrap();
+                let result = decode_into(&data, fragment, Decoder::new_native(info), |d, work| {
+                    let mut slots = [[0; 2]; 17];
+                    let n = d.output_i2s32(work, &mut slots);
+                    for (actual, expected) in slots[..n].iter().zip(&source[pos..pos + n]) {
+                        assert_eq!(*actual, expected.map(|sample| sample << (32 - depth)));
+                    }
+                    pos += n;
+                });
+                if invalid_channel.is_some() {
+                    assert_eq!(result, Err(Invalid));
+                    assert_eq!(pos, 0);
+                } else {
+                    assert_eq!(result, Ok(()));
+                    assert_eq!(pos, source.len());
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn native_slots_restore_wasted_bits_and_stereo_at_full_depth() {
     for (mode, channels, wasted, expected) in [
         (8, [8_388_607, 16_777_215], [0, 0], [8_388_607, -8_388_608]),

@@ -61,6 +61,7 @@ struct Predictor {
     raw: u32,
     zeros: u32,
     wide: bool,
+    fixed_one: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -382,7 +383,6 @@ impl DecoderCore {
                         if next != self.i {
                             self.i = next;
                         } else {
-                            bits.rewind_prefetch();
                             let slow_end = (self.i + PREDICT_SAMPLES).min(self.predictor.end);
                             while self.i < slow_end && bits.input.at < stop_at && bits.lookahead() {
                                 if !self.predictor.sample(&mut bits, pcm, self.i, self.depth)? {
@@ -390,8 +390,8 @@ impl DecoderCore {
                                 }
                                 self.i += 1;
                             }
+                            bits.rewind_prefetch();
                         }
-                        bits.rewind_prefetch();
                     }
                 }
                 if self.i == self.block {
@@ -968,7 +968,9 @@ impl Predictor {
         stop_at: usize,
         depth: u32,
     ) -> Result<usize> {
-        let history_len = if self.order > 12 {
+        let history_len = if self.fixed_one {
+            1
+        } else if self.order > 12 {
             self.order
         } else if self.order > 8 {
             12
@@ -1029,23 +1031,44 @@ impl Predictor {
             cache <<= width;
             available -= width;
         }
-        input.at = read_end - bytes.len();
-        input.available = available;
-        input.cache = if available == 0 {
+        // Leave unread whole bytes in the buffer, outside the CRC span.
+        input.at = read_end - bytes.len() - (available / 8) as usize;
+        input.available = available % 8;
+        input.cache = if input.available == 0 {
             0
         } else {
-            cache >> (32 - available)
+            cache >> (32 - input.available)
         };
         // Separating Rice expansion and reconstruction lets Thumb keep
         // the reservoir and the predictor history in registers in turn.
         let run = &mut pcm[start - history_len..i];
         match history_len {
+            1 => Self::reconstruct_fixed_one(run, depth)?,
             4 => self.reconstruct::<4>(run, depth)?,
             8 => self.reconstruct::<8>(run, depth)?,
             12 => self.reconstruct::<12>(run, depth)?,
             _ => self.reconstruct::<0>(run, depth)?,
         }
         Ok(i)
+    }
+
+    #[inline(never)]
+    fn reconstruct_fixed_one(run: &mut [i32], depth: u32) -> Result<()> {
+        let (&mut warmup, residuals) = run.split_first_mut().ok_or(Invalid)?;
+        let limit = 1i32 << (depth - 1);
+        let span = (2 * limit) as u32;
+        let mut previous = warmup;
+        for residual in residuals {
+            let sample = previous.wrapping_add(*residual);
+            // A sum overflowing i32 can only wrap to near the opposite
+            // i32 endpoint, outside the encoded depth (at most 25 bits).
+            if sample.wrapping_add(limit) as u32 >= span {
+                return Err(Invalid);
+            }
+            *residual = sample;
+            previous = sample;
+        }
+        Ok(())
     }
 
     #[inline(never)]
@@ -1131,6 +1154,7 @@ impl Predictor {
             .sum::<u32>()
             > (i32::MAX as u32 >> (depth - 1));
         self.order = order;
+        self.fixed_one = kind == 9;
         self.per = per;
         self.shift = shift;
         self.rice_bits = method + 4;
