@@ -1,9 +1,9 @@
 //! Foreground bridge from the shared Equalizer to native local playback.
 //!
 //! Call service in the idle menu, after native_start and before its first
-//! native_service, and between render iterations. Observe it once at stop
-//! (rate zero), including before another same-rate track starts. The first
-//! service at a new rate queues retained trim before incremental design.
+//! native_service until priming finishes, and between render iterations.
+//! Observe it once at stop (rate zero), including before another same-rate
+//! track starts. Prime the new renderer with its rate-specific bank and trim.
 //! Rate zero also covers signal tools, which are outside the PEQ path.
 //! Native revisions are unique across UI edits and renderer restarts. Native
 //! reports retirement after ramps settle. UI Apply Once supplies a fixed
@@ -21,6 +21,7 @@ use opendac::ui::peq::{
 
 const IDLE_RATE: u32 = 48_000;
 const CLIP_HOLD_US: u64 = 1_200_000;
+const DESIGN_BATCH: usize = 32;
 
 pub(super) struct Preference {
     pub id: Id,
@@ -32,7 +33,7 @@ pub(super) struct Preference {
 #[derive(Default)]
 pub(super) struct Update {
     pub dirty: bool,
-    /// Stop native output if the opening renderer cannot accept retained trim.
+    /// Stop native output if the opening renderer cannot accept its first bank.
     pub suspend: bool,
     pub preference: Option<Preference>,
 }
@@ -91,22 +92,6 @@ impl PeqControl {
             self.reset_request();
             self.needs_prime = self.rate != 0;
         }
-        if self.needs_prime {
-            let trim = self.trim.min(self.ceiling).min(0);
-            let mode = if self.wanted.is_some_and(|request| request.enabled) {
-                PeqMode::Skip
-            } else {
-                PeqMode::Off
-            };
-            // This priming revision is never published as the UI edit.
-            self.needs_prime = self
-                .queue(slot, &Prepared::BYPASS, mode, 0, trim, trim)
-                .is_none();
-            if self.needs_prime && trim < 0 {
-                update.suspend = true;
-                return update;
-            }
-        }
         if let Some(request) = eq.take_engine_request() {
             if self
                 .wanted
@@ -118,6 +103,26 @@ impl PeqControl {
             self.submitted = None;
             self.clips = 0;
             self.clip_until = 0;
+        }
+        if self.needs_prime {
+            // CAL installs its first command without a ramp. Keep it free of
+            // interim banks while preparing the first revision.
+            if self.wanted.is_none_or(|request| !request.enabled) {
+                let trim = self.trim.min(self.ceiling).min(0);
+                self.needs_prime = self
+                    .queue(slot, &Prepared::BYPASS, PeqMode::Off, 0, trim, trim)
+                    .is_none();
+                update.suspend = self.needs_prime;
+            } else {
+                for _ in 0..DESIGN_BATCH {
+                    if !self.advance_engine(slot) {
+                        self.needs_prime = self.submitted.is_none();
+                        update.suspend = self.needs_prime;
+                        break;
+                    }
+                }
+            }
+            return update;
         }
         if visible && let Some(request) = eq.take_curve_request() {
             self.curve = Curve::new(request, &self.bank);
@@ -132,7 +137,7 @@ impl PeqControl {
                 visible && self.curve.is_some() && (self.curve_turn || self.submitted.is_some());
             self.curve_turn = !self.curve_turn;
             if idle || !draw {
-                for _ in 0..if idle { 32 } else { 1 } {
+                for _ in 0..if idle { DESIGN_BATCH } else { 1 } {
                     if !self.advance_engine(slot) {
                         break;
                     }
@@ -157,6 +162,10 @@ impl PeqControl {
         }
         self.publish(eq, status, now_us, &mut update);
         update
+    }
+
+    pub(super) fn priming(&self) -> bool {
+        self.needs_prime
     }
 
     fn reset_request(&mut self) {
@@ -611,7 +620,7 @@ mod tests {
     }
 
     #[test]
-    fn track_start_primes_trim_before_retirement_and_rebuilds_at_new_rate() {
+    fn first_wet_revision_retains_trim_and_persists_after_retirement() {
         let mut control = PeqControl::default();
         let mut eq = Equalizer::default();
         let mut wanted = request(builtin(1));
@@ -622,28 +631,26 @@ mod tests {
         control.ceiling = -30;
 
         let mut slot = Slot::at_rate(44_100);
-        let update = control.service(&mut slot, &mut eq, 0, true);
-        assert!(update.preference.is_none());
-        assert_eq!(slot.native_peq_status().revision, 0);
-        slot.retire_block(480);
-        let primed = slot.native_peq_status();
-        assert_ne!(primed.revision, 0);
-        assert_eq!(primed.mode, PeqMode::Skip);
-
-        for step in 1..2_000 {
+        for step in 0..100 {
             let update = control.service(&mut slot, &mut eq, step * 250, true);
+            assert!(!update.suspend);
             assert!(update.preference.is_none());
-            if control.submitted.is_some() {
+            if !control.priming() {
                 break;
             }
+            assert!(slot.dispatch().is_none());
         }
-        assert_eq!(slot.native_peq_status(), primed);
-        slot.retire_block(960);
-        slot.retire_block(1_440);
+        assert!(!control.priming());
+        let (revision, plan) = control.submitted.unwrap();
+        assert!(plan.state.trim <= -80);
+        assert!(plan.safety <= -80);
+        assert!(control.ceiling <= -30);
+        assert_eq!(slot.native_peq_status().revision, 0);
+
+        slot.retire_block(480);
         let status = slot.native_peq_status();
-        assert_ne!(status.revision, primed.revision);
-        assert_eq!(status.mode, PeqMode::Wet);
-        let update = control.service(&mut slot, &mut eq, 500_000, true);
+        assert_eq!((status.revision, status.mode), (revision, PeqMode::Wet));
+        let update = control.service(&mut slot, &mut eq, 25_000, true);
         let preference = update.preference.unwrap();
         assert_eq!(preference.id, Id::BuiltIn(1));
         assert_eq!(preference.profile, wanted.profile);
@@ -651,17 +658,10 @@ mod tests {
         assert!(preference.enabled);
         assert!(
             control
-                .service(&mut slot, &mut eq, 500_250, true)
+                .service(&mut slot, &mut eq, 25_250, true)
                 .preference
                 .is_none()
         );
-
-        let mut idle = Slot::at_rate(0);
-        control.service(&mut idle, &mut eq, 500_500, true);
-        let mut fast = Slot::at_rate(96_000);
-        control.service(&mut fast, &mut eq, 500_750, true);
-        fast.retire_block(480);
-        assert_eq!(fast.native_peq_status().mode, PeqMode::Skip);
     }
 
     #[test]
@@ -674,9 +674,9 @@ mod tests {
         control.service(&mut slot, &mut eq, 0, false);
         assert!(control.curve.is_none());
         control.service(&mut slot, &mut eq, 250, true);
-        assert!(control.curve.is_some());
+        let column = control.curve.as_ref().unwrap().column;
         control.service(&mut slot, &mut eq, 500, false);
-        assert_eq!(control.curve.as_ref().unwrap().column, 0);
+        assert_eq!(control.curve.as_ref().unwrap().column, column);
     }
 
     #[test]

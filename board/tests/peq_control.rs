@@ -28,13 +28,17 @@ mod media {
             !self.reject && self.peq.queue(request)
         }
 
-        pub fn retire_block(&mut self, total_frames: u32) {
+        pub fn dispatch(&mut self) -> Option<PeqStatus> {
             let mut submitted = None;
             self.peq.dispatch_with(|request| {
                 submitted = Some(request.requested_status());
                 true
             });
-            if let Some(settled) = submitted {
+            submitted
+        }
+
+        pub fn retire_block(&mut self, total_frames: u32) {
+            if let Some(settled) = self.dispatch() {
                 self.peq.receive(
                     PcmInfo {
                         settled,
@@ -79,4 +83,73 @@ fn a_same_rate_restart_primes_the_new_renderer_after_idle_service() {
     let second_revision = second.native_peq_status().revision;
     assert_ne!(second_revision, 0);
     assert_ne!(second_revision, first_revision);
+}
+
+#[test]
+fn restored_preset_opens_wet_at_96khz_and_after_a_rate_change() {
+    use native::PeqMode;
+    use opendac::peq::{Band, Kind, Profile};
+    use opendac::ui::peq::{Equalizer, Id, Policy, Preset, Row};
+
+    let mut eq = Equalizer::default();
+    let bands = [40, 90, 180, 310, 550, 900, 1800, 3600, 7200, 14_000].map(|hz| Band {
+        enabled: true,
+        kind: Kind::Peak,
+        hz,
+        gain: -45,
+        q: 100,
+    });
+    eq.restore(
+        Some(Preset {
+            row: Row {
+                id: Id::User(0),
+                name: [0; 32],
+                volume: [0; 4],
+                valid: true,
+            },
+            profile: Profile { preamp: -60, bands },
+            original: None,
+            missing_preamp: false,
+            filters: 10,
+            path: [0; 64],
+        }),
+        true,
+        Policy::Manual,
+    );
+    let mut control = peq::PeqControl::default();
+
+    let mut previous_revision = 0;
+    for rate in [96_000, 44_100, 48_000, 48_000] {
+        let mut slot = media::Slot::at_rate(rate);
+        // Preparation must make progress even before the regular work deadline.
+        for _ in 0..100 {
+            let update = control.service(&mut slot, &mut eq, 0, false);
+            assert!(!update.suspend);
+            assert!(update.preference.is_none());
+            if !control.priming() {
+                break;
+            }
+            assert!(slot.dispatch().is_none());
+        }
+        assert!(!control.priming());
+
+        // The track may end in its first block, before another service call.
+        slot.retire_block(480);
+        let status = slot.native_peq_status();
+        assert_ne!(status.revision, 0);
+        assert_ne!(status.revision, previous_revision);
+        previous_revision = status.revision;
+        assert_eq!(
+            (status.rate, status.mode, status.sections),
+            (rate, PeqMode::Wet, 10)
+        );
+        assert!(
+            control
+                .service(&mut slot, &mut eq, 250, false)
+                .preference
+                .is_none()
+        );
+        let mut idle = media::Slot::at_rate(0);
+        control.service(&mut idle, &mut eq, 500, false);
+    }
 }

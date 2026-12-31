@@ -106,17 +106,16 @@ impl DeviceMenu {
         } else {
             1_000
         };
-        // Prime retained trim before the opening renderer can unmute.
-        if tool.is_none() && self.service_peq() {
-            self.menu.tools.stop = true;
+        let mut last_tick = self.menu.now_us;
+        let mut capture = WheelCapture::default();
+        if tool.is_none() {
+            self.prime_native_peq(&mut capture);
         }
         let mut next_peq = self.menu.now_us + 250;
         let mut next_controls = 0;
         let mut next_refresh = 0;
         let mut next_panel_byte = 0;
         let mut shown_preview = 0;
-        let mut last_tick = self.menu.now_us;
-        let mut capture = WheelCapture::default();
 
         while self.menu.tools.slot.native_busy() {
             let t = &mut self.menu.tools;
@@ -285,6 +284,25 @@ impl DeviceMenu {
         self.menu.controls.discard_partial_turn();
         self.menu.dirty = true;
         self.menu.advance_clock();
+    }
+
+    #[inline(never)]
+    fn prime_native_peq(&mut self, capture: &mut WheelCapture) {
+        // Native service can dispatch the first CAL command and start DMA.
+        // Finish preparing that command while the renderer is still fresh.
+        loop {
+            if self.service_peq() {
+                self.menu.tools.stop = true;
+                break;
+            }
+            if !self.peq.priming() {
+                break;
+            }
+            // Input handlers can service native audio while sorting the
+            // library. Capture wheel changes now and deliver them afterward.
+            self.menu.advance_clock();
+            capture.sample();
+        }
     }
 
     fn poll_native_controls(&mut self, now: u64, last_tick: &mut u64, capture: &mut WheelCapture) {
