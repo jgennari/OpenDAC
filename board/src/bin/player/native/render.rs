@@ -218,7 +218,25 @@ impl Render {
         self.completed
     }
 
+    pub(super) fn peq_playback(&self, active: bool) -> (u32, bool, u32) {
+        // Both counters span the render session, including worker handoffs.
+        let retired = self.completed;
+        (
+            retired,
+            active && self.buffered && self.heard_pcm,
+            self.accepted.saturating_sub(retired),
+        )
+    }
+
+    #[cfg(target_arch = "arm")]
+    #[inline(never)]
+    pub(super) fn publish_peq_playback(&self, client: &mut Client<'_>, active: bool) {
+        let (retired, active, queued) = self.peq_playback(active);
+        client.set_peq_playback(retired, active, queued);
+    }
+
     pub(super) fn silence(&mut self) -> Result<(), u8> {
+        self.heard_pcm = false;
         #[cfg(target_arch = "arm")]
         if let Transport::Irq(irq) = &mut self.dma {
             irq.producer.permit_silence(true);
@@ -357,7 +375,6 @@ impl Render {
     ) -> Result<bool, u8> {
         if paused && !self.source_drained {
             self.buffered = false;
-            self.heard_pcm = false;
             return self.silence().map(|_| false);
         }
         if !self.buffer(eof) {
@@ -420,6 +437,7 @@ impl Render {
             }
             let result = self.irq_tick();
             self.record_pcm_service(eof, result, profile)?;
+            self.heard_pcm = !self.irq_snapshot.idle_retired;
             return Ok(self.source_drained && self.irq_snapshot.eof_drained);
         }
         let exhausted = eof && self.filled < BLOCK_FRAMES && count == 0;

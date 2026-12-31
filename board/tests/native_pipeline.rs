@@ -908,6 +908,90 @@ fn gracie_flac16_matches_independent_pcm_at_dma_boundary() {
 
 #[cfg(feature = "audio-engine-output-irq")]
 #[test]
+fn peq_playback_feedback_tracks_dma_retirement_across_worker_handoff() {
+    let now = Box::leak(Box::new(Cell::new(0)));
+    let io = Box::leak(Box::new(RegistersModel::new(
+        now,
+        Box::leak(Box::new(Cell::new(false))),
+        Box::leak(Box::new(Cell::new(false))),
+        96_000,
+    )));
+    let _restore = Format::Hz96000.configure_i2s(io).unwrap();
+    let buffers = Box::leak(Box::new([[[0; 2]; BLOCK_FRAMES]; 2]));
+    let clock: Box<dyn FnMut() -> u32> = Box::new(|| now.get());
+    let playback =
+        Playback::attach_model(io, clock, dma::Rate::Hz96000, buffers, ADDRESSES).unwrap();
+    let mut render = render::Render::new(
+        Dma {
+            playback,
+            rendered: Vec::new(),
+        },
+        Box::leak(Box::new([[0; 2]; BLOCK_FRAMES])),
+        Box::leak(Box::new([[0; 3]; RESERVE_FRAMES])),
+    );
+    let mut profile = [u16::MAX; 2];
+    let mut service = |render: &mut render::Render, eof, paused| {
+        let done = render.service_pcm(eof, paused, &mut profile).unwrap();
+        now.set(now.get() + SERVICE_US);
+        done
+    };
+    let block = BLOCK_FRAMES as u32;
+    let primed = RESERVE_FRAMES as u32;
+
+    assert!(render.push_pcm(&[[0x100; 2]; BLOCK_FRAMES]));
+    service(&mut render, false, false);
+    assert_eq!(render.peq_playback(true), (0, false, block));
+    assert!(render.push_pcm(&vec![[0x100; 2]; RESERVE_FRAMES - BLOCK_FRAMES]));
+    for _ in 0..1000 {
+        if render.peq_playback(true).0 == block {
+            break;
+        }
+        service(&mut render, false, false);
+    }
+    assert_eq!(render.peq_playback(true), (block, true, primed - block));
+
+    // A worker handoff restarts PEQ history while DMA keeps playing.
+    render.peq.restart();
+    assert_eq!(render.peq_playback(true), (block, true, primed - block));
+    assert!(render.push_pcm(&[[0x200; 2]; 17]));
+    let accepted = primed + 17;
+    for _ in 0..200 {
+        if render.peq_playback(true).0 == 2 * block {
+            break;
+        }
+        service(&mut render, false, false);
+    }
+    assert_eq!(
+        render.peq_playback(true),
+        (2 * block, true, accepted - 2 * block)
+    );
+
+    service(&mut render, false, true);
+    assert_eq!(
+        render.peq_playback(true),
+        (2 * block, false, accepted - 2 * block)
+    );
+    service(&mut render, false, false);
+    assert_eq!(
+        render.peq_playback(true),
+        (2 * block, false, accepted - 2 * block)
+    );
+
+    for _ in 0..4000 {
+        let done = service(&mut render, true, false);
+        let (retired, active, queued) = render.peq_playback(false);
+        assert!(!active);
+        assert_eq!(retired + queued, accepted);
+        if done {
+            assert_eq!((retired, queued), (accepted, 0));
+            return;
+        }
+    }
+    panic!("modeled DMA did not retire the final PCM");
+}
+
+#[cfg(feature = "audio-engine-output-irq")]
+#[test]
 fn wav_staging_survives_pause_and_drains_partial_dma_tail() {
     use opendac_board::wav::{PcmRange, PcmSource, PcmStep};
 

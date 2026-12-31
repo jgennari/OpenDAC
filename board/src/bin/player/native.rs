@@ -850,7 +850,18 @@ impl Player {
             PLAYING => self.play(paused, volume, capture),
             _ => self.close(),
         };
+        let draining = self.draining();
         if let Some(render) = self.render.as_mut() {
+            if self.rate_hz >= 88_200
+                && let Some(worker) = self.worker.as_mut()
+            {
+                let active = result.is_ok()
+                    && self.phase == PLAYING
+                    && !self.stopping
+                    && !paused
+                    && !draining;
+                render.publish_peq_playback(worker.client(), active);
+            }
             self.frames = render.frames().saturating_sub(self.origin);
             self.submissions = render.submissions;
             self.underflows = render.underflows();
@@ -931,6 +942,10 @@ impl Player {
         Ok(())
     }
 
+    fn draining(&self) -> bool {
+        self.track_end && !self.chaining && self.boundary.is_none()
+    }
+
     fn play(&mut self, paused: bool, volume: u8, capture: &mut dyn FnMut()) -> Result<(), u8> {
         if let Some((generator, desired)) = &mut self.tool {
             let render = self.render.as_mut().unwrap();
@@ -991,10 +1006,10 @@ impl Player {
             return Ok(());
         }
         let high_rate = self.rate_hz >= 88_200;
-        let render = self.render.as_mut().unwrap();
         // CAL can still fault after publishing End. Monitor it until reset,
         // including while the renderer drains the final buffered frames.
         self.track_end = {
+            let render = self.render.as_mut().unwrap();
             let worker = self.worker.as_mut().unwrap();
             worker.check().map_err(|fault| {
                 self.output_detail = worker_detail(fault);
@@ -1007,15 +1022,6 @@ impl Player {
                 return Err(16 + status as u8);
             }
             if !status.is_terminal() {
-                #[cfg(target_arch = "arm")]
-                if high_rate {
-                    let retired = render.frames();
-                    client.set_peq_playback(
-                        retired,
-                        !paused && retired != 0,
-                        render.accepted.saturating_sub(retired),
-                    );
-                }
                 render.peq.dispatch(client);
                 // Audio-only callbacks also run during control and panel work.
                 // They can feed CAL from the ring without touching SD.
@@ -1026,7 +1032,9 @@ impl Player {
             render.receive(client, status == Status::End)
         };
 
-        let eof = self.track_end && !self.chaining && self.boundary.is_none();
+        // A gapless successor shares the same DMA retirement timeline.
+        let eof = self.draining();
+        let render = self.render.as_mut().unwrap();
         let percent = if paused { 0 } else { volume };
         if !self.digital_only
             && self.volume.muted()
@@ -1062,7 +1070,7 @@ impl Player {
                 || self.volume.ramp_due(now_us(), render.browse_reserve()))
         {
             let mut serviced_at = timing::ticks();
-            let mut client = self.worker.as_mut().map(|worker| worker.client());
+            let client = self.worker.as_mut().unwrap().client();
             let source = &mut self.source;
             self.output.as_mut().unwrap().set_volume(
                 value,
@@ -1071,13 +1079,18 @@ impl Player {
                     let now = timing::ticks();
                     if timing::elapsed_ticks(serviced_at, now) >= 100 * 48 {
                         serviced_at = now;
-                        if let Some(client) = client.as_deref_mut() {
-                            if high_rate && let Some(source) = source {
-                                source.publish(client);
-                            }
-                            render.receive(client, eof);
+                        if high_rate && let Some(source) = source {
+                            source.publish(client);
                         }
-                        finished |= render.service_pcm(eof, paused, &mut self.output_profile)?;
+                        render.receive(client, eof);
+                        let result = render.service_pcm(eof, paused, &mut self.output_profile);
+                        if high_rate {
+                            render.publish_peq_playback(
+                                client,
+                                result == Ok(false) && !eof && !paused,
+                            );
+                        }
+                        finished |= result?;
                     }
                     Ok(())
                 },
