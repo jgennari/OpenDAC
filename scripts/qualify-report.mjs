@@ -1,6 +1,7 @@
 const PHASES = ["idle", "opening", "playing", "closing", "finished", "failed",
   "quarantined", "retiring"];
 const ROUTES = ["direct codec", "digital-only", "codec IRQ"];
+const PEQ_MODES = ["Off", "Wet", "Dry", "Skip", "Error"];
 const POWER_STAGES = ["running", "silencing audio", "finishing storage",
   "blanking display", "quiesced"];
 const WORKER_STATES = ["starting", "running", "end", "stopped",
@@ -23,7 +24,8 @@ const MANUAL_CHECKS = [
 const START = [0x84, 0x9a, 0x9c, 0x95];
 const END = [0x84, 0x9a, 0x9c];
 const SIGNATURES = new Map([
-  [0x9c, "PWR1"], [0x95, "NTC1"], [0x94, "NTV1"], [0xa1, "PRF1"], [0x91, "SD01"],
+  [0x9c, "PWR1"], [0x95, "NTC1"], [0x94, "NTV1"], [0xa1, "PRF1"],
+  [0xa5, "PEQ1"], [0x91, "SD01"],
 ]);
 const UINT32_MAX = 0xffffffff;
 const wordList = (data, offset, length) =>
@@ -93,6 +95,33 @@ function decodeTelemetry(data) {
   };
 }
 
+function decodePeq(data) {
+  const [rateHz, stagedRevision, publishedRevision, retiredRevision, status, peakSliceTicks,
+    peakBlockTicks, peakServiceTicks, peakPollGapUs, peakPublishUs, peakBlockedUs,
+    outputClips, internalRails, service] = wordList(data, 8, 14);
+  if (!rateHz && zeroFrom(data, 8)) return null;
+
+  const mode = status & 0xff;
+  const retiredSections = (status >>> 16) & 0xf;
+  if (!rateHz || mode >= PEQ_MODES.length || (status & 0xfe00) || retiredSections > 10 ||
+      (retiredSections > 0 && (mode !== 1 || retiredRevision === 0))) {
+    throw new Error("invalid PEQ1 payload");
+  }
+
+  const minPublished = status >>> 20;
+  const minRingAndStaging = service & 0xffff;
+  return {
+    rateHz, stagedRevision, publishedRevision, retiredRevision,
+    mode, modeName: PEQ_MODES[mode], transitioning: Boolean(status & 0x100), retiredSections,
+    minPublishedFrames: minPublished === 0xfff ? null : minPublished,
+    peakSliceTicks, peakBlockTicks, peakServiceTicks, peakPollGapUs, peakPublishUs, peakBlockedUs,
+    outputClips, internalRails,
+    minRingAndStagingFrames: minRingAndStaging === 0xffff ? null : minRingAndStaging,
+    deadlineMissFlag: Boolean(service & 0x10000),
+    underflows: (service >>> 17) & 0x7f, unavailablePublications: service >>> 24,
+  };
+}
+
 function decode(opcode, data) {
   const signature = SIGNATURES.get(opcode);
   if (signature && data.toString("latin1", 4, 8) !== signature) {
@@ -117,6 +146,7 @@ function decode(opcode, data) {
         wordList(data, 8, 4).map(profileValue);
       return { worstDecoderUs, worstSdReadUs, minReadyAudioUs, missedDeadlines };
     }
+    case 0xa5: return decodePeq(data);
     case 0x91:
       return { mspBytes: data.readUInt32LE(56), pspBytes: data.readUInt32LE(60) };
   }
@@ -130,6 +160,7 @@ function readTrace(traceString, report) {
   let elapsed = 0;
   let sequence = 1;
   let afterSamples = false;
+  let sawPeq = false;
   for (const [index, line] of lines.entries()) {
     try {
       const match = /^([0-9]+) ([0-9a-fA-F]{128})$/.exec(line);
@@ -143,7 +174,7 @@ function readTrace(traceString, report) {
       const opcode = data[1];
       const echoed = data.readUInt16LE(2);
       const atOptionalPosition = begin === START.length && !afterSamples && report.samples.length > 0;
-      const skipProfile = atOptionalPosition && (opcode === 0x91 || opcode === 0x84)
+      const skipProfile = atOptionalPosition && (opcode === 0xa5 || opcode === 0xff || opcode === 0x91 || opcode === 0x84)
         && echoed === ((sequence + 1) & 0xffff);
       if (skipProfile) sequence = (sequence + 1) & 0xffff;
       if (echoed !== sequence) throw new Error(`expected sequence ${sequence}, got ${echoed}`);
@@ -160,14 +191,26 @@ function readTrace(traceString, report) {
       } else {
         if (!report.samples.length) throw new Error("expected at least one NTV1 sample");
         afterSamples = true;
-        if (opcode === 0xa1 && end === 0 && !report.metrics && !report.stacks) {
+        if (skipProfile) report.profileSequenceSkipped = true;
+        if (opcode === 0xa1 && end === 0 && !report.metrics && !sawPeq && !report.stacks) {
           report.metrics = { elapsedMs, sequence: echoed, ...decode(opcode, data) };
+          continue;
+        }
+        if ((opcode === 0xa5 || opcode === 0xff) && end === 0 && !sawPeq && !report.stacks) {
+          sawPeq = true;
+          if (opcode === 0xff) {
+            if (!zeroFrom(data, 4)) throw new Error("invalid unsupported PEQ1 reply");
+            report.peqAvailability = "unsupported";
+          } else {
+            const peq = decode(opcode, data);
+            report.peqAvailability = peq ? "available" : "no session";
+            if (peq) report.peq = { elapsedMs, sequence: echoed, ...peq };
+          }
           continue;
         }
         if (opcode === 0x91 && end === 0 && !report.stacks) {
           if (!idle(report.samples.at(-1).phase) && report.samples.at(-1).phase !== 5) throw new Error("SD01 requires an idle or finished NTV1 sample");
           report.stacks = { elapsedMs, sequence: echoed, ...decode(opcode, data) };
-          if (skipProfile) report.profileSequenceSkipped = true;
           continue;
         }
         if (opcode !== END[end]) {
@@ -176,7 +219,6 @@ function readTrace(traceString, report) {
         }
         end++;
         endpoint = report.after;
-        if (skipProfile) report.profileSequenceSkipped = true;
       }
 
       const value = { elapsedMs, sequence: echoed, ...decode(opcode, data) };
@@ -259,7 +301,7 @@ function checkPlayback(report) {
 }
 
 /** Analyze a UTF-8 trace already decoded to text. Report values are JSON-safe. */
-export function analyze(traceString) {
+export function analyze(traceString, expectedPeqSections = null) {
   const report = {
     status: "incomplete",
     traceComplete: false,
@@ -273,12 +315,25 @@ export function analyze(traceString) {
     playback: { advancingPairs: 0, flatIntervals: [], finalSample: null },
     metrics: null,
     profileSequenceSkipped: false,
+    peq: null,
+    peqAvailability: "not captured",
+    expectedPeqSections,
     stacks: null,
     manualChecks: [...MANUAL_CHECKS],
   };
   readTrace(traceString, report);
   checkEndpoints(report);
   checkPlayback(report);
+  if (expectedPeqSections !== null) {
+    const { peq, playback } = report;
+    if (!peq || peq.rateHz !== playback.finalSample?.rateHz) {
+      report.incomplete.push("Missing PEQ1 evidence at the final playback rate.");
+    } else if (peq.mode !== 1 || peq.retiredSections !== expectedPeqSections) {
+      report.failures.push(
+        `Expected ${expectedPeqSections} retired Wet PEQ sections. Observed ${peq.modeName} with ${peq.retiredSections}.`,
+      );
+    }
+  }
   report.status = report.failures.length ? "fail" : report.incomplete.length ? "incomplete" : "pass";
   return report;
 }
@@ -310,7 +365,7 @@ function endpointMarkdown({ health, crash, power }) {
 }
 
 export function markdown(report) {
-  const { status, before, after, route, metrics, stacks, playback } = report;
+  const { status, before, after, route, metrics, peq, stacks, playback } = report;
   const lines = [
     "# Host qualification report", "",
     `**Observed digital checks — ${status}**`, "",
@@ -367,6 +422,21 @@ export function markdown(report) {
     lines.push(report.profileSequenceSkipped
       ? "- PRF1 — unavailable (one skipped request)."
       : "- PRF1 — unavailable.");
+  }
+  if (peq) {
+    lines.push(
+      `- PEQ1 — retired ${peq.modeName}, ${peq.retiredSections} active sections at ${peq.rateHz} Hz. Ramp ${peq.transitioning ? "in progress" : "settled"}.`,
+      `- PEQ revisions — staged ${peq.stagedRevision}, published ${peq.publishedRevision}, retired ${peq.retiredRevision}.`,
+      `- PEQ timing — peaks of ${peq.peakSliceTicks} DSP slice, ${peq.peakBlockTicks} DSP block, ${peq.peakServiceTicks} renderer service (48 MHz ticks).`,
+      `- PEQ publication — peak poll gap ${peq.peakPollGapUs} µs, publish delay ${peq.peakPublishUs} µs, blocked time ${peq.peakBlockedUs} µs.`,
+      `- PEQ reserve — minimum published ${available(peq.minPublishedFrames, " frames")}, minimum ring plus staging ${available(peq.minRingAndStagingFrames, " frames")}.`,
+      `- PEQ events — ${peq.outputClips} output clips, ${peq.internalRails} internal rails, ${peq.deadlineMissFlag ? "set" : "clear"} deadline miss flag, ${peq.underflows} underflows, ${peq.unavailablePublications} unavailable publications.`,
+    );
+  } else {
+    lines.push(`- PEQ1 — unavailable (${report.peqAvailability}).`);
+  }
+  if (report.expectedPeqSections !== null) {
+    lines.push(`- Required retired Wet PEQ sections — ${report.expectedPeqSections}.`);
   }
   lines.push(stacks ? `- SD01 stack watermarks — MSP ${stacks.mspBytes} B, PSP ${stacks.pspBytes} B.`
     : "- SD01 stack watermarks — unavailable.",

@@ -193,3 +193,26 @@ test("retain final stack evidence after a failed playback session", () => {
   assert.equal(result.stacks.pspBytes, 4616);
   assert.equal(result.after.health.flags, 3);
 });
+
+test("validates PEQ1 framing, payload and position after the last NTV1", () => {
+  const wet = reportBytes(0xa5, "PEQ1", [48000, 3, 2, 1, 0xfffa0001]);
+  const unsupported = reportBytes(0xff);
+  const malformedError = reportBytes(0xff, "PEQ1");
+  const dryWithSections = reportBytes(0xa5, "PEQ1", [48000, 1, 1, 1, 0xa0002]);
+  const badSignature = reportBytes(0xa5, "PEQ2");
+  for (const optional of [[wet, wet], [wet, profile()], [stacks(), wet], [malformedError],
+    [dryWithSections], [badSignature]]) {
+    assert.equal(analyze(trace(capture(undefined, optional))).status, "fail");
+  }
+
+  const old = analyze(trace(capture(undefined, [profile(), unsupported, stacks()])));
+  assert.equal(old.status, "pass");
+  assert.equal(old.peqAvailability, "unsupported");
+  assert.equal(old.peq, null);
+  assert.match(markdown(old), /PEQ1 — unavailable \(unsupported\)/);
+
+  const mismatchedRate = analyze(trace(capture(undefined, [
+    reportBytes(0xa5, "PEQ1", [44100, 3, 2, 1, 0xfffa0001]),
+  ])), 10);
+  assert.equal(mismatchedRate.status, "incomplete");
+});

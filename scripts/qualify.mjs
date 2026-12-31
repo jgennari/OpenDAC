@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const usage = `Usage:
-  scripts/qualify.sh --device nano --suite player [--seconds 30] [--out DIR] [--label LABEL]
-  scripts/qualify.sh --replay FILE --suite player [--out DIR] [--label LABEL]
+  scripts/qualify.sh --device nano --suite player [--seconds 30] [--out DIR] [--label LABEL] [--expect-peq-sections N]
+  scripts/qualify.sh --replay FILE --suite player [--out DIR] [--label LABEL] [--expect-peq-sections N]
 
   scripts/qualify.sh --device nano --suite usb-dac [options]
   scripts/qualify.sh --device nano --suite usb-file [options]
@@ -21,7 +21,7 @@ function parseArgs(args) {
   for (let index = 0; index < args.length; index += 2) {
     const name = args[index];
     const value = args[index + 1];
-    if (!['--device', '--suite', '--seconds', '--out', '--label', '--replay'].includes(name)) {
+    if (!['--device', '--suite', '--seconds', '--out', '--label', '--replay', '--expect-peq-sections'].includes(name)) {
       throw new Error(`unknown option ${name}`);
     }
     if (options.has(name)) throw new Error(`duplicate option ${name}`);
@@ -43,7 +43,14 @@ function parseArgs(args) {
     throw new Error('--seconds must be an integer from 1 to 3600');
   }
 
-  return { device, replay, suite, seconds, out: options.get('--out'), label: options.get('--label') };
+  const expectedSections = options.get('--expect-peq-sections');
+  if (expectedSections !== undefined && !/^(?:[1-9]|10)$/.test(expectedSections)) {
+    throw new Error('--expect-peq-sections must be an integer from 1 to 10');
+  }
+  return {
+    device, replay, suite, seconds, out: options.get('--out'), label: options.get('--label'),
+    expectedPeqSections: expectedSections === undefined ? null : Number(expectedSections),
+  };
 }
 
 async function outputDirectory(out, mode) {
@@ -99,6 +106,7 @@ async function qualify(options) {
     mode,
     suite: options.suite,
     operatorLabel: options.label ?? null,
+    ...(options.expectedPeqSections === null ? {} : { expectedPeqSections: options.expectedPeqSections }),
     ...(options.replay
       ? { replayFile: resolve(options.replay) }
       : { requestedDevice: options.device, requestedSeconds: options.seconds }),
@@ -124,7 +132,7 @@ async function qualify(options) {
   let details = '';
   try {
     const { analyze, markdown } = await import('./qualify-report.mjs');
-    const result = analyze(await readFile(trace, 'utf8'));
+    const result = analyze(await readFile(trace, 'utf8'), options.expectedPeqSections);
     if (!['pass', 'fail', 'incomplete'].includes(result?.status)) {
       throw new Error('qualification analyzer returned an invalid status');
     }

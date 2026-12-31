@@ -1,20 +1,22 @@
 # Host qualification report
 
-`scripts/qualify-report.mjs` exports `analyze(traceString)` for a JSON-safe report
+`scripts/qualify-report.mjs` exports `analyze(traceString, expectedPeqSections)` for a JSON-safe report
 and `markdown(report)` for a readable bench record. The caller supplies UTF-8
 text with one `<elapsed_ms> <128 hex characters>` record per line. Elapsed time
 uses nondecreasing whole milliseconds. Use raw 64-byte HID replies with the
 version and sequence header, starting at sequence 1.
 
 Capture health, crash, power and route first, followed by one or more NTV1
-samples. Capture optional PRF1 timing and idle SD01 stack watermarks in that
-order, then repeat health, crash and power. A single missing sequence in the
+samples. The optional slots are PRF1 timing, PEQ1 timing and status, then
+idle SD01 stack watermarks. Repeat health, crash and power to close. A single missing sequence in the
 optional PRF1 slot is allowed for firmware that does not implement the request.
 PRF1 uses opcode `0x21` with zero payload. The `0xa1` reply has `PRF1` at bytes
 4–7 and four little-endian u32 values starting at byte 8. They are worst decoder
 time in µs, worst SD read time in µs, minimum ready audio in µs and missed
 deadlines. `UINT32_MAX` means unavailable and becomes JSON `null`. A reported
-zero is preserved.
+zero is preserved. PEQ1 is optional unless the caller supplies an expected
+section count. The check uses the retired Wet mode and section count at the
+final playback rate. [PEQ1 field definitions](0515-capture.md#peq1-wire-layout)
 
 A pass covers the sampled digital checks. It requires both endpoint sets,
 advancing device uptime, comparable playing samples with frame progress and a

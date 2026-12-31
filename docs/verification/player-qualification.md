@@ -14,6 +14,22 @@ Start with a track selected. When sampling begins, start playback, let frames ad
 
 Keep the printed directory private. It contains `trace.raw`, `report.json` and `report.md`. Use `--out` with a new directory to choose another destination. Inspect the report and stderr on any nonzero exit. A failed or interrupted capture can leave partial evidence.
 
+## Verify active PEQ sections
+
+Add `--expect-peq-sections 10` to capture or replay to require ten retired
+Wet sections at the final playback rate. Use one playback session per run.
+Leave the intended setting active long enough for its PCM to retire before
+stopping. The final PEQ1 reply reports the latest DMA-retired mode, section
+count and revision. It also records the latest staged and published
+revisions, the ramp flag, renderer peaks, reserve and event counters.
+The final snapshot establishes the cascade at that retirement point.
+Checking continuous PEQ activity or transitions requires multiple
+observations. [PEQ1 wire layout](../development/0515-capture.md#peq1-wire-layout)
+
+Older firmware can still pass the general player suite. A run that requires
+a section count is incomplete when PEQ1 evidence is unavailable and fails
+when the retired mode or count differs from the requirement.
+
 ## Reproduce offline
 
 ```sh

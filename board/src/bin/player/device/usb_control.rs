@@ -77,7 +77,7 @@ impl DeviceMenu {
                 }
                 return reply;
             }
-            if request[0] == 1 && (0x21..=0x24).contains(&request[1]) && zero_tail(&request[4..]) {
+            if request[0] == 1 && (0x21..=0x25).contains(&request[1]) && zero_tail(&request[4..]) {
                 return match request[1] {
                     0x21 => word_reply(request, b"PRF1", &self.menu.tools.slot.native_profile()),
                     0x22 => word_reply(request, b"CFG1", &self.preferences.save_counts),
@@ -86,7 +86,8 @@ impl DeviceMenu {
                         reply[8..12].copy_from_slice(&self.menu.tools.slot.catalog_qualification());
                         reply
                     }
-                    _ => word_reply(request, b"DAC1", &self.dac_profile),
+                    0x24 => word_reply(request, b"DAC1", &self.dac_profile),
+                    _ => word_reply(request, b"PEQ1", &self.menu.tools.slot.native_peq_profile()),
                 };
             }
 
