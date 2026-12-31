@@ -422,12 +422,20 @@ fn optional_linked_elf_qualifies() {
         assert!(report.contains("Player listing cache: [0x03007000, 0x03007fe0) (4,064 B)"));
         assert!(report.contains("CAL diagnostic marker: [0x03007fe0, 0x03008000) (32 B)"));
         assert!(report.contains("Core A Thread PSP: [0x03008000, 0x0300a000) (8,192 B)"));
-        assert!(report.contains("Native PCM reserve: [0x0301798c, 0x0301f3fc)"));
-        assert!(report.contains("5,224 stereo PCM24 frames at 6 B/frame"));
-        assert!(report.contains("Native compressed input to FAT link cache gap 4 B"));
         assert!(report.contains("Hardware pending"));
 
         let elf = opendac_xtask::elf::Elf::parse(&raw).unwrap();
+        if elf.has_symbol("__native_peq_size") {
+            assert!(report.contains(concat!(
+                "Native PCM reserve: [0x03018258, 0x0301f3fe) (29,094 B), ",
+                "4,849 stereo PCM24 frames at 6 B/frame",
+            )));
+            assert!(report.contains("Native compressed input to FAT link cache gap 2 B"));
+        } else {
+            assert!(report.contains("Native PCM reserve: [0x0301798c, 0x0301f3fc)"));
+            assert!(report.contains("5,224 stereo PCM24 frames at 6 B/frame"));
+            assert!(report.contains("Native compressed input to FAT link cache gap 4 B"));
+        }
         let start = elf.symbols_named("__reserved_ram_start");
         let end = elf.symbols_named("__reserved_ram_end");
         let reserved = "Reserved RAM: [0x0300b000, 0x03010000) (20,480 B)";

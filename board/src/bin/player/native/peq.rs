@@ -41,16 +41,6 @@ pub struct PeqRequest {
 }
 
 impl PeqRequest {
-    const OFF: Self = Self {
-        rate: 0,
-        revision: 0,
-        mode: PeqMode::Off,
-        sections: 0,
-        prepared: Prepared::BYPASS,
-        safe: Prepared::BYPASS,
-        neutral: true,
-    };
-
     /// Use the bank produced by incremental preparation for this rate and
     /// the number of enabled nonzero-gain sections in the prepared profile.
     /// Preamp values are in tenths of a decibel. The controller must approve
@@ -125,6 +115,8 @@ struct Credit {
     status: PeqStatus,
 }
 
+const CREDIT_SLOTS: usize = 6;
+
 pub(crate) struct Peq {
     engine: Engine,
     next: Option<PeqRequest>,
@@ -139,7 +131,7 @@ pub(crate) struct Peq {
     queued: PeqStatus,
     published: PeqStatus,
     retired: PeqStatus,
-    credits: [Credit; 6],
+    credits: [Credit; CREDIT_SLOTS],
     credit_count: usize,
     accepted: u32,
     published_end: u32,
@@ -164,64 +156,92 @@ pub(crate) struct Peq {
 }
 
 impl Peq {
-    pub(super) const fn new() -> Self {
-        const OFF: PeqStatus = PeqStatus {
-            rate: 0,
-            clips: 0,
-            revision: 0,
-            mode: PeqMode::Off,
-            sections: 0,
-        };
-        Self {
-            engine: Engine::new(),
-            next: None,
-            applied: PeqRequest::OFF,
-            processed: 0,
-            boundary: None,
-            block_ticks: 0,
-            block_start: 0,
-            bank_start: None,
-            blocked_at: None,
-            ready: OFF,
-            queued: OFF,
-            published: OFF,
-            retired: OFF,
-            credits: [Credit {
-                end: 0,
-                status: OFF,
-            }; 6],
-            credit_count: 0,
-            accepted: 0,
-            published_end: 0,
-            min_published: u16::MAX,
-            peak_slice: 0,
-            peak_block: 0,
-            peak_service: 0,
-            peak_poll_gap: 0,
-            peak_publish_us: 0,
-            peak_blocked_us: 0,
-            clips: 0,
-            rails: 0,
-            unavailable: 0,
-            rate: 0,
-            last_poll_us: None,
-            #[cfg(target_arch = "arm")]
-            linked_blocks: 0,
-            reset: true,
-            slice_sections: 0,
-            working: false,
-            fault: false,
+    #[cfg(not(target_arch = "arm"))]
+    pub(super) fn new() -> Self {
+        let mut storage = core::mem::MaybeUninit::uninit();
+        Self::init(&mut storage);
+        // SAFETY: init wrote every field.
+        #[expect(unsafe_code)]
+        unsafe {
+            storage.assume_init()
         }
     }
 
-    #[cfg(target_arch = "arm")]
+    #[inline(never)]
     pub(crate) fn init(storage: &mut core::mem::MaybeUninit<Self>) -> &mut Self {
-        static INITIAL: Peq = Peq::new();
-        // SAFETY: codec arena storage is disjoint, aligned and uniquely
-        // borrowed. Copy directly from RX so a whole PEQ never lives on PSP.
+        static ENGINE: Engine = Engine::new();
+        let peq = storage.as_mut_ptr();
+        // SAFETY: storage is aligned, uniquely borrowed and disjoint from
+        // ENGINE. All fields are initialized by raw writes before borrowing.
         #[expect(unsafe_code)]
         unsafe {
-            core::ptr::copy_nonoverlapping(&INITIAL, storage.as_mut_ptr(), 1);
+            macro_rules! write_fields {
+                ($ptr:ident, $ty:ident, [$($initialized:ident),*], {
+                    $($(#[$attr:meta])* $field:ident = $value:expr),+ $(,)?
+                }) => {
+                    // Keep the field list exhaustive if either type changes.
+                    let _ = |$ty {
+                        $($initialized: _,)*
+                        $($(#[$attr])* $field: _,)+
+                    }| {};
+                    $($(#[$attr])* core::ptr::addr_of_mut!((*$ptr).$field).write($value);)+
+                };
+            }
+
+            // Copy directly from RX to avoid an Engine-sized stack temporary.
+            core::ptr::copy_nonoverlapping(&ENGINE, core::ptr::addr_of_mut!((*peq).engine), 1);
+            let applied = core::ptr::addr_of_mut!((*peq).applied);
+            write_fields!(applied, PeqRequest, [], {
+                rate = 0,
+                revision = 0,
+                mode = PeqMode::Off,
+                sections = 0,
+                prepared = Prepared::BYPASS,
+                safe = Prepared::BYPASS,
+                neutral = true,
+            });
+
+            let credits = core::ptr::addr_of_mut!((*peq).credits).cast::<Credit>();
+            for index in 0..CREDIT_SLOTS {
+                credits.add(index).write(Credit::default());
+            }
+
+            // Write small fields separately. None only needs its discriminant.
+            let off = PeqStatus::default();
+            write_fields!(peq, Peq, [engine, applied, credits], {
+                next = None,
+                processed = 0,
+                boundary = None,
+                block_ticks = 0,
+                block_start = 0,
+                bank_start = None,
+                blocked_at = None,
+                ready = off,
+                queued = off,
+                published = off,
+                retired = off,
+                credit_count = 0,
+                accepted = 0,
+                published_end = 0,
+                min_published = u16::MAX,
+                peak_slice = 0,
+                peak_block = 0,
+                peak_service = 0,
+                peak_poll_gap = 0,
+                peak_publish_us = 0,
+                peak_blocked_us = 0,
+                clips = 0,
+                rails = 0,
+                unavailable = 0,
+                rate = 0,
+                last_poll_us = None,
+                reset = true,
+                slice_sections = 0,
+                working = false,
+                fault = false,
+                #[cfg(target_arch = "arm")]
+                linked_blocks = 0,
+            });
             storage.assume_init_mut()
         }
     }
