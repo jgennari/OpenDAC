@@ -2,25 +2,25 @@
 
 use super::{DecodePoll, Decoder, Fault, PCM_FRAMES, Stereo};
 
-pub(super) struct Wav {
+pub(super) struct Wav<'a> {
     next: u32,
     end: u32,
     filled: usize,
-    bytes: [u8; PCM_FRAMES * 4],
+    bytes: &'a mut [u8; PCM_FRAMES * 4],
 }
 
-impl Wav {
-    pub(super) fn new(start: u32, end: u32) -> Self {
+impl<'a> Wav<'a> {
+    pub(super) fn new(start: u32, end: u32, bytes: &'a mut [u8; PCM_FRAMES * 4]) -> Self {
         Self {
             next: start,
             end,
             filled: 0,
-            bytes: [0; PCM_FRAMES * 4],
+            bytes,
         }
     }
 }
 
-impl Decoder for Wav {
+impl Decoder for Wav<'_> {
     fn poll(
         &mut self,
         mut read: impl FnMut(u32, &mut [u8]) -> Result<usize, Fault>,

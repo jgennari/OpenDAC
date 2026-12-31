@@ -482,7 +482,8 @@ mod tests {
         let end = OFFSET + FRAMES as u32 * 4;
         let (mut client, mut worker) = mailbox.split(end);
         client.peq = Some(&control);
-        let mut wav = Wav::new(OFFSET, end);
+        let mut staging = [0; PCM_FRAMES * 4];
+        let mut wav = Wav::new(OFFSET, end, &mut staging);
         let mut renderer = Renderer::new(48_000);
         let request =
             PeqRequest::from_prepared(&Prepared::BYPASS, 48_000, 1, PeqMode::Off, 0, 0, 0).unwrap();

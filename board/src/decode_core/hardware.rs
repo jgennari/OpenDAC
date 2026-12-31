@@ -916,7 +916,10 @@ mod arm {
                 CompressedDecoder::Flac(NativeFlac::new(info, size, unsafe { &mut *ARENA }))
             }
             Codec::Wav { offset } => {
-                CompressedDecoder::Wav(super::super::wav::Wav::new(offset, size))
+                // WAV exclusively borrows the first sector of the decoder
+                // workspace and leaves the private stack for call frames.
+                let bytes = unsafe { &mut *ARENA.cast::<[u8; super::super::PCM_FRAMES * 4]>() };
+                CompressedDecoder::Wav(super::super::wav::Wav::new(offset, size, bytes))
             }
             Codec::Mp3 {
                 audio_offset,
@@ -967,7 +970,7 @@ mod arm {
     enum CompressedDecoder<'a> {
         Flac(NativeFlac<'a>),
         Mp3(CoreMp3<'a>),
-        Wav(super::super::wav::Wav),
+        Wav(super::super::wav::Wav<'a>),
     }
 
     #[cfg(all(feature = "audio-engine-output-irq", not(feature = "split-player")))]
