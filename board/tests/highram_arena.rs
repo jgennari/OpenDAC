@@ -181,6 +181,18 @@ fn rejects_and_restores_aliases_including_cal_and_upper_guard() {
 }
 
 #[test]
+fn rejects_low_address_alias_inside_peq_tail() {
+    let last_page = END - 4096;
+    let neighbor = last_page + 128;
+    let mut model = Model {
+        alias: Some((last_page, neighbor)),
+        ..Model::default()
+    };
+    assert_eq!(prove(&mut model, bounds()), Err(Failure::Readback));
+    assert_eq!(model.memory[&neighbor], Model::initial(neighbor));
+}
+
+#[test]
 fn refuses_failed_marker_or_restore_readback() {
     for (store, failure) in [(1, Failure::Readback), (2, Failure::Restore)] {
         let mut model = Model {

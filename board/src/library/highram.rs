@@ -77,9 +77,11 @@ pub fn prove(io: &mut impl Probe, bounds: Bounds) -> Result<(), Failure> {
             check_word(io, address, page_witnesses(lane))?;
         }
     }
-    // Walk the low word-address bits within a page. A collapsed bit must
-    // change one of these neighbors when word zero is toggled.
-    check_word(io, START, (2..12).map(|bit| START + (1 << bit)))?;
+    // Walk the low word-address bits in each page, including the PEQ tail.
+    // A collapsed bit changes a neighbor when word zero is toggled.
+    for base in (START..END).step_by(PAGE as usize) {
+        check_word(io, base, (2..12).map(|bit| base + (1 << bit)))?;
+    }
     idle(io)
 }
 
