@@ -72,6 +72,12 @@ impl Recipe {
 
     fn compiler(&self) -> Command {
         let mut command = self.cargo();
+        if env::var_os("OPENDAC_PIN_PLAYER").is_some() {
+            command.env(
+                "RUSTC_WORKSPACE_WRAPPER",
+                self.root.join("scripts/player-rustc.sh"),
+            );
+        }
         let features = if let Some(name) = self.variant {
             format!("{FEATURES},{name}")
         } else {

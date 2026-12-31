@@ -29,7 +29,11 @@ root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 store="$root/target/toolchains"
 release="LLVM-$version-$platform"
 prefix="$store/$release"
-if [ ! -x "$prefix/bin/clang++" ] || [ ! -x "$prefix/bin/llvm-ar" ]; then
+complete_toolchain() {
+    [ -x "$prefix/bin/clang++" ] && [ -x "$prefix/bin/llvm-ar" ] &&
+        [ -r "$prefix/lib/clang/$major/include/stdint.h" ]
+}
+if ! complete_toolchain; then
     if ! command -v xz >/dev/null 2>&1; then
         echo "Install xz before provisioning the pinned MP3 toolchain." >&2
         exit 1
@@ -56,7 +60,7 @@ if [ ! -x "$prefix/bin/clang++" ] || [ ! -x "$prefix/bin/llvm-ar" ]; then
     "$stage/$release/bin/clang++" --version >&2
     "$stage/$release/bin/llvm-ar" --version >&2
     mv -n "$stage/$release" "$store/"
-    if [ ! -x "$prefix/bin/clang++" ] || [ ! -x "$prefix/bin/llvm-ar" ]; then
+    if ! complete_toolchain; then
         echo "Incomplete MP3 toolchain at $prefix. Remove it and retry." >&2
         exit 1
     fi
@@ -67,5 +71,5 @@ fi
 # The underscore keys survive shell wrappers. Remove cc's higher priority
 # hyphenated keys so an inherited override cannot bypass the pin.
 exec env -u CXX_thumbv7m-none-eabi -u AR_thumbv7m-none-eabi \
-    CXX_thumbv7m_none_eabi="$prefix/bin/clang++" \
+    OPENDAC_PIN_PLAYER=1 CXX_thumbv7m_none_eabi="$prefix/bin/clang++" \
     AR_thumbv7m_none_eabi="$prefix/bin/llvm-ar" "$@"

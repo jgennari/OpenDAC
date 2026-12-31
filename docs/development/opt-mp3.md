@@ -62,7 +62,7 @@ the baseline RX SHA-256
 The pinned build gained 32 B over the native macOS baseline and passed
 `verify-memory` with 704 B above the 4,096 B reserve. The decoder keeps its
 size-optimized C++ LTO and separate `-O3` polyphase synthesis object.
-Cross-host RX identity requires comparing the pinned Linux build with the
+This isolated experiment did not compare a pinned Linux build with the
 macOS hash above.
 
 The six host decoder tests and eleven linked MP3 simulator tests passed.
@@ -77,3 +77,20 @@ OPENDAC_TEST_MP3_FFMPEG=ffmpeg cargo test --offline --locked -p opendac-board \
 NANO_RX="$elf" cargo test --offline --locked --release -p opendac-sim \
   --test dual_core -- --ignored linked_direct_mp3 linked_mp3_rate_ linked_gapless_auto_advance_at_48k
 ```
+
+## Integrated player reproducibility
+
+The earlier baseline hashes above predate Rust metadata normalization.
+With the integrated size changes, pinning Clang alone produced equal
+section sizes but different function ordering. Cargo's host-specific
+crate metadata affected the Rust symbol names. The pinned player recipe
+uses [a Rust compiler wrapper](../../scripts/player-rustc.sh) to set
+a common disambiguator for the three Thumb workspace crates only.
+Cargo still controls cache filenames. The pinned recipe takes over
+`RUSTC_WORKSPACE_WRAPPER` for the firmware compile. Host build scripts,
+the simulator and ordinary native builds keep their own settings.
+
+Run `node --test scripts/player-rustc.test.mjs` to check argument handling.
+Compare the raw image hashes with the procedure above. ELF files can still
+differ in non-loaded symbol and string tables. When upgrading Cargo, check
+the metadata argument form and repeat the two-host comparison.
