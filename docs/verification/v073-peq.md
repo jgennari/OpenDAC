@@ -145,3 +145,28 @@ Flat was saved with EQ disabled. The session retained −6 dB safety trim.
 Cleanup verified all seven temporary files byte for byte and removed
 the fixtures, their AppleDouble metadata and both new directories.
 No analog measurement was attempted.
+
+## Post-service guard feedback at `a17e0cb`
+
+This revision supersedes the build measurements above for development.
+The physical results still refer to the earlier images. Core A now
+[reports DMA retirement](../development/073-peq-renderer.md#timing-and-arena-limits)
+after service, including codec volume callbacks. The host regression
+`peq_playback_feedback_tracks_dma_retirement_across_worker_handoff`
+covers startup, cumulative frames, pause, rebuffer and drain.
+
+Both toolchains left 4,124 bytes before the high page, 28 bytes above the
+minimum. The Linux Virtual Nano streaming FLAC24 case at 96 kHz had
+34,000 µs minimum ready audio with ten active sections and 38,000 µs
+with EQ off. Both reported zero missed deadlines. All three linked
+gapless tests passed.
+
+The linked Stop test now checks GPIO hold duration and both USB replies.
+At the one-second check it permits a follow-up only for closing phase 3,
+requiring phase 4 by 1.10 s from wheel enqueue in that case. Diagnostic
+runs first observed completion at 1.091 s on the previous image and
+1.090 s on the updated image.
+
+The host suite passed. Desktop Play-to-pause measured 306.141 ms against
+300 ms on the first full attempt after the test change. The unchanged
+rerun measured 277.366 ms with zero underruns and passed all 18 checks.
