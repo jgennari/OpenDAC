@@ -5,6 +5,9 @@ use opendac::ui::{Directory, Event, Framebuffer, MusicFormat, MusicList, MusicRo
 use opendac_sim::nano::Nano;
 use std::path::{Path, PathBuf};
 
+#[path = "nano_endurance/peq.rs"]
+mod peq;
+
 // The default Virtual Nano conversion is 800 counts, in the third band.
 const BOOT_BATTERY: opendac::battery::Battery = opendac::battery::Battery {
     supply: opendac::battery::Supply::Battery,
