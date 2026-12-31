@@ -285,7 +285,7 @@ fn flac(rate: u32, bits: u8) -> Track {
     let stream_info = (u64::from(rate) << 44)
         | (1 << 41)
         | (u64::from(bits - 1) << 36)
-        | u64::from(BLOCKS) * FRAMES as u64;
+        | (u64::from(BLOCKS) * FRAMES as u64);
     bytes.extend(stream_info.to_be_bytes());
     bytes.extend([0; 16]);
     let mut dry = Vec::new();
