@@ -758,6 +758,11 @@ mod mp3;
 #[path = "media/internal.rs"]
 pub(crate) mod internal;
 
+// The foreground scheduler integrates the adapter with the PEQ UI.
+#[allow(dead_code)]
+#[path = "media/peq_store.rs"]
+pub(crate) mod peq_store;
+
 #[path = "media/preferences.rs"]
 pub(crate) mod preferences;
 #[path = "media/storage.rs"]
