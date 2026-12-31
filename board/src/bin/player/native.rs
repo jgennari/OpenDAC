@@ -24,7 +24,8 @@ mod source;
 
 #[path = "native/timing.rs"]
 mod timing;
-use render::Render;
+use render::{Peq, Render};
+pub use render::{PeqMode, PeqRequest, PeqStatus};
 
 #[path = "native/volume.rs"]
 mod volume;
@@ -47,12 +48,15 @@ pub struct Scratch {
     staged: Staging,
     timer: timing::Timer,
     io: Mmio,
+    peq: core::mem::MaybeUninit<Peq>,
 }
 
 // FlacArena validates this complete prefix through __flac_fat before start.
 const FAT_OFFSET: usize = (37 + 32) * 1024;
 const RESERVE_FRAMES: usize = (FAT_OFFSET - size_of::<Scratch>() - source::BYTES) / 6;
 type Reserve = [ring::PackedFrame; RESERVE_FRAMES];
+// Retain ten 480-frame blocks in reserve, independent of staged and DMA PCM.
+const _: () = assert!(RESERVE_FRAMES >= 4_800);
 
 #[repr(C)]
 struct Arena {
@@ -71,6 +75,8 @@ const _: () = assert!(
     (opendac::nano_layout::CODEC_BASE as usize).is_multiple_of(LIVE_ALIGN)
         && LIVE_OFFSET + size_of::<Live>() <= source::BYTES
         && core::mem::offset_of!(Scratch, buffers) == 0
+        && align_of::<Peq>() == 8
+        && core::mem::offset_of!(Scratch, peq) + size_of::<Peq>() == size_of::<Scratch>()
         && core::mem::offset_of!(Arena, scratch) == 0
         && core::mem::offset_of!(Arena, reserve) == size_of::<Scratch>()
         && INPUT_OFFSET == size_of::<Scratch>() + size_of::<Reserve>()
@@ -155,6 +161,40 @@ impl OutputMode {
     }
 }
 
+// Reuse the inactive renderer slot for the diagnostic report so live state
+// fits the existing player scratch partition and the codec arena can be reused.
+enum Renderer {
+    Idle,
+    Active(Render),
+    Retired([u32; 14]),
+}
+
+impl Renderer {
+    fn as_mut(&mut self) -> Option<&mut Render> {
+        if let Self::Active(render) = self {
+            Some(render)
+        } else {
+            None
+        }
+    }
+
+    fn as_ref(&self) -> Option<&Render> {
+        if let Self::Active(render) = self {
+            Some(render)
+        } else {
+            None
+        }
+    }
+
+    fn take(&mut self) -> Option<Render> {
+        if let Self::Active(render) = core::mem::replace(self, Self::Idle) {
+            Some(render)
+        } else {
+            None
+        }
+    }
+}
+
 pub struct Player {
     clocks: Option<Clocks>,
     saved_ram_timing: u16,
@@ -168,7 +208,7 @@ pub struct Player {
     boundary: Option<u32>,
     worker: Option<hardware::HardwareWorker>,
     output: Option<Output>,
-    render: Option<Render>,
+    render: Renderer,
     source: Option<source::Source>,
 
     wav: Option<(PcmSource, &'static mut [u8; 512])>,
@@ -217,7 +257,7 @@ impl Player {
             boundary: None,
             worker: None,
             output: None,
-            render: None,
+            render: Renderer::Idle,
             source: None,
 
             wav: None,
@@ -305,6 +345,28 @@ impl Player {
         ]
     }
 
+    pub(super) fn set_peq(&mut self, request: PeqRequest) -> bool {
+        matches!(self.phase, OPENING | PLAYING)
+            && self
+                .render
+                .as_mut()
+                .is_some_and(|render| render.peq.queue(request))
+    }
+
+    pub(super) fn peq_status(&self) -> PeqStatus {
+        self.render
+            .as_ref()
+            .map_or_else(PeqStatus::default, |render| render.peq.status())
+    }
+
+    pub(super) fn peq_profile(&self) -> [u32; 14] {
+        match &self.render {
+            Renderer::Idle => [0; 14],
+            Renderer::Active(render) => render.peq.report(self.output_profile, render.underflows()),
+            Renderer::Retired(report) => *report,
+        }
+    }
+
     pub(super) fn note_sd_peak(&mut self, encoded_ticks: u32) {
         self.peak_sd_ticks = self.peak_sd_ticks.max(encoded_ticks);
     }
@@ -326,7 +388,7 @@ impl Player {
     }
 
     pub(super) fn audio_released(&self) -> bool {
-        self.render.is_none() && self.output.is_none()
+        self.render.as_ref().is_none() && self.output.is_none()
     }
 
     /// # Safety
@@ -504,13 +566,19 @@ impl Player {
                 && matches!(plan, TrackPlan::Compressed(..))
                 && dma_rate.hz() >= 88_200;
 
+        // SAFETY: the PEQ field is disjoint from DMA buffers and staging.
+        #[expect(unsafe_code)]
+        let peq = unsafe { Peq::init(&mut (*scratch).peq) };
+        if !matches!(plan, TrackPlan::Tool(_)) {
+            peq.rate = self.rate_hz;
+        }
         let render = if linked {
             // SAFETY: linked DMA owns the storage union. The renderer borrows
             // staging and reserve separately from the IRQ context.
             #[expect(unsafe_code)]
             unsafe {
                 irq::Stream::attach(&mut (*scratch).io, dma_rate).map(|stream| {
-                    Render::new_linked(stream, &mut (*scratch).staged, &mut (*arena).reserve)
+                    Render::new_linked(stream, &mut (*scratch).staged, &mut (*arena).reserve, peq)
                 })
             }
         } else {
@@ -520,14 +588,14 @@ impl Player {
             unsafe {
                 let buffers = &mut *(*scratch).buffers.direct;
                 Playback::attach(&mut (*scratch).io, now_us as fn() -> u32, dma_rate, buffers)
-                    .map(|dma| Render::new(dma, &mut (*scratch).staged, &mut (*arena).reserve))
+                    .map(|dma| Render::new(dma, &mut (*scratch).staged, &mut (*arena).reserve, peq))
             }
         }
         .map_err(|error| {
             self.dma_detail = error as u32 + 1;
             9u8
         })?;
-        self.render = Some(render);
+        self.render = Renderer::Active(render);
         self.install_source(plan, tool);
         self.output = Some(Output::new(format, digital_only));
         if let Err(error) = self.output.as_mut().unwrap().prepare() {
@@ -555,7 +623,7 @@ impl Player {
                     if error.cleanup.is_err() && error.retry_retire(settle).is_err() {
                         // A handoff can fail with DMA still running. Close the
                         // output before quarantining the shared reservation.
-                        if self.render.is_some() {
+                        if self.render.as_ref().is_some() {
                             self.cleanup_fault = 12;
                         } else {
                             self.quarantine(12);
@@ -624,6 +692,9 @@ impl Player {
         {
             return;
         }
+        if !self.render.as_ref().unwrap().peq.can_chain() {
+            return;
+        }
         self.chaining = false;
         if rate != self.rate_hz || self.rx.is_none() {
             return;
@@ -640,7 +711,9 @@ impl Player {
             self.stopping = true;
             return;
         }
-        self.boundary = Some(self.render.as_ref().unwrap().accepted);
+        let render = self.render.as_mut().unwrap();
+        self.boundary = Some(render.accepted);
+        render.peq.boundary(render.accepted);
         self.generation = self.generation.wrapping_add(1);
         self.install_source(plan, None);
         self.wav_eof = false;
@@ -1074,8 +1147,9 @@ impl Player {
             output.release()?;
             self.shutdown_timed = timed;
         }
+        self.render =
+            Renderer::Retired(render.peq.report(self.output_profile, render.underflows()));
         self.output = None;
-        self.render = None;
         self.source = None;
         self.tool = None;
 
@@ -1204,11 +1278,13 @@ mod image_symbols {
     );
 
     core::arch::global_asm!(
-        ".global __native_irq_scratch_size, __native_irq_storage_size",
+        ".global __native_irq_scratch_size, __native_irq_storage_size, __native_peq_size",
         ".set __native_irq_scratch_size, {scratch}",
         ".set __native_irq_storage_size, {storage}",
+        ".set __native_peq_size, {peq}",
         scratch = const size_of::<Scratch>(),
         storage = const size_of::<irq::Storage>(),
+        peq = const size_of::<Peq>(),
     );
 }
 

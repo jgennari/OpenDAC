@@ -283,6 +283,18 @@ pub fn native_arena_layout(
     input_bytes: Option<u64>,
     irq_storage: Option<u64>,
 ) -> Result<(Span, Span, u64, u64), String> {
+    native_arena_layout_with_peq(frame, ring, fat, dma_bytes, input_bytes, irq_storage, None)
+}
+
+fn native_arena_layout_with_peq(
+    frame: &Span,
+    ring: &Span,
+    fat: &Span,
+    dma_bytes: u64,
+    input_bytes: Option<u64>,
+    irq_storage: Option<u64>,
+    peq_bytes: Option<u64>,
+) -> Result<(Span, Span, u64, u64), String> {
     match irq_storage {
         None => require(
             dma_bytes == NATIVE_DMA_BYTES,
@@ -294,8 +306,20 @@ pub fn native_arena_layout(
                 payload <= storage && storage <= payload + 256 && storage % 4 == 0,
                 "unexpected rolling DMA storage size",
             )?;
+            let base = storage + NATIVE_DMA_BYTES - 2 * 3840;
+            let expected = if let Some(peq) = peq_bytes {
+                require(
+                    peq != 0 && peq % 8 == 0 && input_bytes == Some(PACKED_NATIVE_INPUT_BYTES),
+                    "unexpected local PEQ size or input layout",
+                )?;
+                base.next_multiple_of(8)
+                    .checked_add(peq)
+                    .ok_or("local PEQ size overflow")?
+            } else {
+                base
+            };
             require(
-                dma_bytes == storage + NATIVE_DMA_BYTES - 2 * 3840,
+                dma_bytes == expected,
                 "unexpected rolling DMA, staging and timer size",
             )?;
         }
@@ -306,7 +330,11 @@ pub fn native_arena_layout(
     )?;
     let input_bytes = input_bytes.unwrap_or(0);
     let native_dma = Span::new(
-        "Native DMA, staging and timer",
+        if peq_bytes.is_some() {
+            "Native DMA, staging, timer and PEQ"
+        } else {
+            "Native DMA, staging and timer"
+        },
         frame.start,
         frame.start + dma_bytes,
     )?;
@@ -329,6 +357,12 @@ pub fn native_arena_layout(
         8
     };
     let frames = available / frame_bytes;
+    if peq_bytes.is_some() {
+        require(
+            frames >= 4_800,
+            "local PEQ leaves fewer than 4800 PCM frames",
+        )?;
+    }
     let padding = available % frame_bytes;
     let reserve = Span::new(
         "Native PCM reserve",
@@ -567,13 +601,22 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
         } else {
             None
         };
-        let (native_dma, reserve, frames, padding) = native_arena_layout(
+        let peq_bytes = elf
+            .has_symbol("__native_peq_size")
+            .then(|| checked_value(&elf, "__native_peq_size"))
+            .transpose()?;
+        require(
+            peq_bytes.is_none() || irq_storage.is_some(),
+            "local PEQ requires rolling scratch layout",
+        )?;
+        let (native_dma, reserve, frames, padding) = native_arena_layout_with_peq(
             frame,
             ring,
             fat,
             checked_value(&elf, "__native_dma_size")?,
             input_bytes,
             irq_storage,
+            peq_bytes,
         )?;
         let input_report = if let Some(input_bytes) = input_bytes {
             let input_span = Span::new(

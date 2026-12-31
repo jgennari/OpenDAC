@@ -360,6 +360,26 @@ impl Slot {
             .map_or([u32::MAX; 4], |m| m.native.profile())
     }
 
+    pub fn native_set_peq(&mut self, request: crate::native::PeqRequest) -> bool {
+        self.media
+            .as_mut()
+            .is_some_and(|media| media.native.set_peq(request))
+    }
+
+    pub fn native_peq_status(&self) -> crate::native::PeqStatus {
+        self.media
+            .as_ref()
+            .map_or_else(crate::native::PeqStatus::default, |media| {
+                media.native.peq_status()
+            })
+    }
+
+    pub fn native_peq_profile(&self) -> [u32; 14] {
+        self.media
+            .as_ref()
+            .map_or([0; 14], |media| media.native.peq_profile())
+    }
+
     pub fn native_status(&self) -> [u32; 14] {
         let mut status = self.media.as_ref().map_or([0; 14], |m| m.native.status());
         if status[4] == 0 && self.native_fault != 0 {

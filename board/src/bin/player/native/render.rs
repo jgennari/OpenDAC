@@ -10,6 +10,12 @@ use opendac_board::{
     native_pipeline::Staging,
 };
 
+#[path = "peq.rs"]
+mod peq;
+pub(crate) use peq::Peq;
+#[cfg(target_arch = "arm")]
+pub use peq::{PeqMode, PeqRequest, PeqStatus};
+
 #[derive(Clone, Copy)]
 struct Marker {
     end: u64,
@@ -39,6 +45,10 @@ pub(super) struct Render {
     heard_pcm: bool,
     last_pcm_end: u64,
     source_drained: bool,
+    #[cfg(target_arch = "arm")]
+    pub(super) peq: &'static mut Peq,
+    #[cfg(not(target_arch = "arm"))]
+    pub(super) peq: Peq,
 }
 
 impl Render {
@@ -46,9 +56,16 @@ impl Render {
         mut dma: Dma,
         staged: &'static mut Staging,
         reserve: &'static mut Reserve,
+        #[cfg(target_arch = "arm")] peq: &'static mut Peq,
     ) -> Self {
         dma.start();
-        Self::init(Transport::Direct(dma), staged, reserve)
+        Self::init(
+            Transport::Direct(dma),
+            staged,
+            reserve,
+            #[cfg(target_arch = "arm")]
+            peq,
+        )
     }
 
     #[cfg(target_arch = "arm")]
@@ -56,11 +73,17 @@ impl Render {
         irq: super::irq::Stream,
         staged: &'static mut Staging,
         reserve: &'static mut Reserve,
+        #[cfg(target_arch = "arm")] peq: &'static mut Peq,
     ) -> Self {
-        Self::init(Transport::Irq(irq), staged, reserve)
+        Self::init(Transport::Irq(irq), staged, reserve, peq)
     }
 
-    fn init(dma: Transport, staged: &'static mut Staging, reserve: &'static mut Reserve) -> Self {
+    fn init(
+        dma: Transport,
+        staged: &'static mut Staging,
+        reserve: &'static mut Reserve,
+        #[cfg(target_arch = "arm")] peq: &'static mut Peq,
+    ) -> Self {
         Self {
             dma,
             #[cfg(target_arch = "arm")]
@@ -78,6 +101,10 @@ impl Render {
             heard_pcm: false,
             last_pcm_end: 0,
             source_drained: false,
+            #[cfg(target_arch = "arm")]
+            peq,
+            #[cfg(not(target_arch = "arm"))]
+            peq: Peq::new(),
         }
     }
 
@@ -206,7 +233,7 @@ impl Render {
     }
 
     fn record_pcm_service(
-        &self,
+        &mut self,
         eof: bool,
         result: Result<(), u8>,
         profile: &mut [u16; 2],
@@ -216,6 +243,7 @@ impl Render {
             const _: () = assert!(RESERVE_FRAMES + BLOCK_FRAMES < u16::MAX as usize);
             let frames = (RESERVE_FRAMES - self.reserve.free() + self.filled) as u16;
             *reserve = (*reserve).min(frames);
+            self.peq.sample_published(self.completed);
         }
         if *misses == u16::MAX {
             *misses = 0;
@@ -285,6 +313,18 @@ impl Render {
         paused: bool,
         profile: &mut [u16; 2],
     ) -> Result<bool, u8> {
+        let start = peq::ticks();
+        let result = self.service_pcm_inner(eof, paused, profile);
+        self.peq.peak_service = self.peq.peak_service.max(peq::elapsed_ticks(start));
+        result
+    }
+
+    fn service_pcm_inner(
+        &mut self,
+        eof: bool,
+        paused: bool,
+        profile: &mut [u16; 2],
+    ) -> Result<bool, u8> {
         if paused && !self.source_drained {
             self.buffered = false;
             self.heard_pcm = false;
@@ -302,25 +342,54 @@ impl Render {
             #[cfg(target_arch = "arm")]
             Transport::Irq(_) => PCM_FRAMES,
         };
-        let count = self
-            .reserve
-            .pop(&mut self.staged[self.filled..][..limit.min(BLOCK_FRAMES - self.filled)]);
+        let old_filled = self.filled;
+        let limit = self
+            .peq
+            .limit(old_filled == 0, limit.min(BLOCK_FRAMES - old_filled));
+        let count = self.reserve.pop(&mut self.staged[old_filled..][..limit]);
         self.filled += count;
+        if count != 0 {
+            self.peq
+                .process(&mut self.staged[old_filled..self.filled], old_filled == 0);
+        }
         #[cfg(target_arch = "arm")]
         if let Transport::Irq(irq) = &mut self.dma {
             irq.producer.permit_silence(false);
             let remaining = RESERVE_FRAMES - self.reserve.free();
             let final_block = eof && remaining == 0;
+            if !irq.producer.available() {
+                self.peq.unavailable = self.peq.unavailable.saturating_add(1);
+            }
             if self.filled != 0 && (self.filled == BLOCK_FRAMES || final_block) {
+                self.peq.complete();
+                // Free credits against the current IRQ snapshot. A bank may
+                // retire and regain producer credit between foreground polls.
+                self.peq.retire(irq.producer.snapshot().retired);
                 let count = irq.producer.refill_with_reserve(
                     &self.staged[..self.filled],
                     final_block,
                     remaining,
                 );
-                self.filled -= count;
+                if count != 0 {
+                    self.peq.accept(count);
+                    self.peq.linked_blocks += 1;
+                    // Match rolling::Producer::refill_with_reserve's bank
+                    // handoff. A private block is not yet visible to DMA.
+                    if final_block || self.peq.linked_blocks == 3 || remaining < BLOCK_FRAMES {
+                        self.peq.publish();
+                        self.peq.linked_blocks = 0;
+                    }
+                    self.filled = 0;
+                } else {
+                    self.peq.blocked();
+                }
             }
             if final_block && self.filled == 0 {
                 self.source_drained |= irq.producer.finish();
+                if self.source_drained && self.peq.linked_blocks != 0 {
+                    self.peq.publish();
+                    self.peq.linked_blocks = 0;
+                }
             }
             let result = self.irq_tick();
             self.record_pcm_service(eof, result, profile)?;
@@ -328,6 +397,7 @@ impl Render {
         }
         let exhausted = eof && self.filled < BLOCK_FRAMES && count == 0;
         if self.filled == BLOCK_FRAMES || (exhausted && self.filled != 0) {
+            self.peq.complete();
             let staged = &self.staged[..self.filled];
             #[cfg(not(target_arch = "arm"))]
             let Transport::Direct(dma) = &mut self.dma;
@@ -340,6 +410,8 @@ impl Render {
                 staged.len()
             });
             if count != 0 {
+                self.peq.accept(count);
+                self.peq.publish();
                 self.filled = 0;
                 self.enqueued += count as u64;
                 let marker = Some(Marker {
@@ -352,6 +424,9 @@ impl Render {
                     self.real[1] = marker;
                 }
                 self.heard_pcm = true;
+            } else {
+                self.peq.blocked();
+                self.peq.unavailable = self.peq.unavailable.saturating_add(1);
             }
         }
         self.source_drained |= exhausted && self.filled == 0;
@@ -409,6 +484,7 @@ impl Render {
             Ok(snapshot) => {
                 self.irq_snapshot = snapshot;
                 self.completed = snapshot.retired;
+                self.peq.retire(self.completed);
                 self.submissions = snapshot.arms;
                 Ok(())
             }
@@ -420,6 +496,10 @@ impl Render {
     }
 
     fn tick(&mut self) -> Result<(), u8> {
+        let now = peq::now_us();
+        if let Some(last) = self.peq.last_poll_us.replace(now) {
+            self.peq.peak_poll_gap = self.peq.peak_poll_gap.max(now.wrapping_sub(last));
+        }
         let result = self.direct_mut().service_latched();
         let completed = self.wire_frames();
         let mut last = None;
@@ -430,6 +510,7 @@ impl Render {
             last = Some(marker.end);
         }
         if let Some(end) = last {
+            self.peq.retire(self.completed);
             self.last_pcm_end = end;
         }
         match result {
