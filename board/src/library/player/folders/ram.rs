@@ -47,8 +47,14 @@ impl Storage {
         unsafe {
             (&raw mut (*ptr).catalog).write_bytes(0, 1);
             (&raw mut (*ptr).state).write(State::EMPTY);
-            (&raw mut (*ptr).walk).write(CatalogScan::EMPTY);
-            (&raw mut (*ptr).work).write(DirectoryWork::EMPTY);
+            CatalogScan::init_empty(&raw mut (*ptr).walk);
+            let work = &raw mut (*ptr).work;
+            let _ = |DirectoryWork {
+                         owner: _,
+                         cursor: _,
+                     }| {};
+            (&raw mut (*work).owner).write(DirectoryOwner::Idle);
+            (&raw mut (*work).cursor).write(None);
             (*ptr).catalog.reset();
         }
     }

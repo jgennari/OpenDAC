@@ -490,7 +490,7 @@ impl Slot {
                 let arena = &raw mut __catalog_start;
                 (&raw mut (*player).mount)
                     .write(opendac_board::library::CatalogStorage::attach(&mut *arena));
-                (&raw mut (*player).scan).write(opendac_board::library::CatalogScan::EMPTY);
+                opendac_board::library::CatalogScan::init_empty(&raw mut (*player).scan);
                 (&raw mut (*player).index).write(opendac_board::library::Compact::EMPTY);
                 (&raw mut (*player).edge).write(Folders::EMPTY_EDGE);
                 &mut *ptr

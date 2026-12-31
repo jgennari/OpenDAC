@@ -1702,8 +1702,34 @@ pub struct CatalogScan {
     progress: IndexProgress,
 }
 
+// Keep the empty value and its in-place initializer in sync. Writing the
+// individual expressions also avoids addressing fields of a linked template.
+macro_rules! empty_catalog_scan {
+    ($($(#[$attr:meta])* $field:ident: $value:expr),+ $(,)?) => {
+        pub const EMPTY: Self = Self {
+            $($(#[$attr])* $field: $value),+
+        };
+
+        /// Write the empty scan directly into its storage.
+        ///
+        /// # Safety
+        ///
+        /// `dst` must be aligned and point to exclusive, writable storage for
+        /// one `CatalogScan`. Any previous value must already have been dropped.
+        #[expect(unsafe_code)]
+        #[inline(never)]
+        pub unsafe fn init_empty(dst: *mut Self) {
+            // SAFETY: the caller provides valid storage. Raw field access
+            // never borrows the uninitialized scan.
+            unsafe {
+                $($(#[$attr])* (&raw mut (*dst).$field).write($value);)+
+            }
+        }
+    };
+}
+
 impl CatalogScan {
-    pub const EMPTY: Self = Self {
+    empty_catalog_scan! {
         groups: Groups::EMPTY,
         origin_groups: Groups::EMPTY,
         cutoff: GroupCutoff { album: 0, end: 0 },
@@ -1731,7 +1757,7 @@ impl CatalogScan {
             full: false,
             skipped: 0,
         },
-    };
+    }
 
     fn rescan_groups(&self) -> bool {
         self.groups.active && self.groups.depth() < 2
