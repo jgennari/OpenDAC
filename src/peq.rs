@@ -1,5 +1,6 @@
 //! Shared, fixed-point parametric EQ profiles.
 
+pub mod dsp;
 pub mod import;
 
 use core::ops::RangeInclusive;
