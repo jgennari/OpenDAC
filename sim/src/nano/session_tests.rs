@@ -45,6 +45,20 @@ fn open_album(nano: &mut Nano, seq: &mut u16) {
     control_input(nano, seq, Event::Select);
 }
 
+// Sound adds a Home entry between Player and Tools on the linked Nano player.
+const HOME_PLAYER_TO_USB: i32 = 3;
+
+fn select_usb_file_from_home(nano: &mut Nano, seq: &mut u16) {
+    for event in [
+        Event::Rotate(HOME_PLAYER_TO_USB),
+        Event::Select,
+        Event::Rotate(2),
+        Event::Select,
+    ] {
+        control_input(nano, seq, event);
+    }
+}
+
 fn expect_track(nano: &mut Nano, parent: &str, title: &str) {
     let mut ui = Ui::nano();
     ui.set_battery(opendac::battery::Battery {
@@ -180,15 +194,8 @@ fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano, internal_sd: bool, prob
     }
     nano.attach_emmc(image);
     nano.file_utmi();
-    // Navigate from Music directly to the USB menu.
-    for event in [
-        Event::Rotate(2),
-        Event::Select,
-        Event::Rotate(2),
-        Event::Select,
-    ] {
-        control_input(nano, &mut seq, event);
-    }
+    // Enter USB File from the Player selection on Home.
+    select_usb_file_from_home(nano, &mut seq);
     nano.run(18_000_000).unwrap();
     assert_eq!(owner(nano), 4);
     assert_eq!(nano.board.read(CRU_BASE + 0xc4, 4).unwrap() & 2, 0);
@@ -275,7 +282,11 @@ fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano, internal_sd: bool, prob
     assert_eq!(owner(nano), 1);
     audio_retired(nano);
     check_reserved(nano, "return from USB DAC");
-    for event in [Event::Back, Event::Rotate(-2), Event::Select] {
+    for event in [
+        Event::Back,
+        Event::Rotate(-HOME_PLAYER_TO_USB),
+        Event::Select,
+    ] {
         control_input(nano, &mut seq, event);
     }
     assert_eq!(owner(nano), 2);
@@ -400,14 +411,7 @@ fn linked_music_usb_file_internal_write_failure_preserves_removable_io() {
     nano.device_enumerate().unwrap();
     nano.file_utmi();
     let mut seq = 1;
-    for event in [
-        Event::Rotate(2),
-        Event::Select,
-        Event::Rotate(2),
-        Event::Select,
-    ] {
-        control_input(&mut nano, &mut seq, event);
-    }
+    select_usb_file_from_home(&mut nano, &mut seq);
     nano.run(18_000_000).unwrap();
     assert_eq!(owner(&mut nano), 4);
     nano.replay_file_internal_write_failure();
@@ -515,14 +519,12 @@ fn linked_music_usb_file_sd_loss_back_after_unplug() {
     nano.run(4_000_000).unwrap();
     assert_eq!(owner(&mut nano), 4, "unplug alone must wait for Back");
     nano.input(Event::Back);
-    nano.run(20_000_000).unwrap();
     verify_linked_file_loss_exit(&mut nano);
 }
 
 fn replay_linked_file_sd_loss(late_detect: bool) {
     let mut nano = open_linked_file_loss_session();
     nano.replay_file_sd_loss(late_detect);
-    nano.run(4_000_000).unwrap();
     verify_linked_file_loss_exit(&mut nano);
 }
 
@@ -551,14 +553,7 @@ fn open_linked_file_loss_session() -> Nano {
     assert_eq!(&reply[4..9], &request[4..9]);
     nano.file_utmi();
     let mut seq = 1;
-    for event in [
-        Event::Rotate(2),
-        Event::Select,
-        Event::Rotate(2),
-        Event::Select,
-    ] {
-        control_input(&mut nano, &mut seq, event);
-    }
+    select_usb_file_from_home(&mut nano, &mut seq);
     nano.run(18_000_000).unwrap();
     assert_eq!(owner(&mut nano), 4);
     audio_retired(&mut nano);
@@ -566,9 +561,18 @@ fn open_linked_file_loss_session() -> Nano {
 }
 
 fn verify_linked_file_loss_exit(nano: &mut Nano) {
-    nano.device_enumerate().unwrap();
+    // Sample retirement at the handoff. The Control-side EQ rescan can
+    // deassert the shared SD reset while opening Internal storage.
+    for _ in 0..20_000 {
+        if owner(nano) == 1 {
+            break;
+        }
+        nano.run(1_000).unwrap();
+    }
     assert_eq!(owner(nano), 1);
     sd_retired(nano);
+    nano.device_enumerate().unwrap();
+    assert_eq!(owner(nano), 1);
     audio_retired(nano);
     check_reserved(nano, "return after SD loss");
 }
