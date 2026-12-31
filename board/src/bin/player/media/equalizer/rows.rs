@@ -68,20 +68,18 @@ impl Window {
     }
 }
 
-pub(super) fn viewport<const N: usize>(
+pub(super) fn viewport(
     request: ListRequest,
     first: u16,
     count: u16,
     rejected: u16,
     scanning: bool,
-    rows: [Option<Row>; N],
+    len: usize,
+    row: impl Fn(usize) -> Option<Row>,
 ) -> Rows {
     let index = request
         .anchor
-        .and_then(|id| {
-            rows.iter()
-                .position(|row| row.is_some_and(|row| row.id == id))
-        })
+        .and_then(|id| (0..len).find(|&i| row(i).is_some_and(|row| row.id == id)))
         .map_or(request.index.min(count), |i| first.saturating_add(i as u16));
     let top = index.saturating_sub(1).min(count.saturating_sub(2));
     Rows {
@@ -93,9 +91,7 @@ pub(super) fn viewport<const N: usize>(
         rows: core::array::from_fn(|i| {
             (top.saturating_add(i as u16))
                 .checked_sub(first)
-                .and_then(|j| rows.get(j as usize))
-                .copied()
-                .flatten()
+                .and_then(|j| row(j as usize))
         }),
     }
 }

@@ -122,6 +122,7 @@ const _: () = {
 impl Library {
     // A distinct subrange from Folders::mount. Initialize each large field
     // directly after proof, with a single owner for the player's lifetime.
+    #[inline(never)]
     #[expect(unsafe_code)]
     unsafe fn attach(base: *mut u8) -> &'static mut Self {
         unsafe {
@@ -132,13 +133,14 @@ impl Library {
             let p = base.add(ARENA_OFFSET).cast::<Self>();
             macro_rules! init {
                 ($($field:ident: $value:expr),+ $(,)?) => {
-                    let _ = |Self { $($field: _,)+ }| {};
+                    let _ = |Self { bytes: _, $($field: _,)+ }| {};
                     $((&raw mut (*p).$field).write($value);)+
                 };
             }
+            (&raw mut (*p).bytes).write_bytes(0, 1);
             init!(
                 aux_card: &*card, aux_volume: core::ptr::NonNull::new_unchecked(volume),
-                worker: Discovery::new(), bytes: [0; peq::MAX_BYTES],
+                worker: Discovery::new(),
                 aux_source: None, parked_internal: false,
                 generation: 1, pending: false, restart_pending: false, job: None, scans: BOTH,
                 window: Window::EMPTY, building: Window::EMPTY, after: None,
@@ -215,6 +217,8 @@ impl Library {
         }
     }
 
+    // Keep list rendering's scratch out of the storage and discovery calls.
+    #[inline(never)]
     fn list(&mut self, eq: &mut Equalizer) -> bool {
         let Some(request) = eq.list_request() else {
             return false;
@@ -222,8 +226,8 @@ impl Library {
         match request.source {
             Source::BuiltIn => false,
             Source::User => {
-                let mut rows = self.users.map(|saved| saved.map(|saved| user(saved).row));
-                rows.sort_unstable_by(|a, b| match (a, b) {
+                let mut users = self.users.each_ref().map(Option::as_ref);
+                users.sort_unstable_by(|a, b| match (a, b) {
                     (Some(a), Some(b)) => a
                         .name
                         .iter()
@@ -231,8 +235,14 @@ impl Library {
                         .cmp(b.name.iter().map(u8::to_ascii_lowercase)),
                     _ => b.is_some().cmp(&a.is_some()),
                 });
-                let count = rows.iter().flatten().count() as u16;
-                eq.set_rows(request, viewport(request, 1, count, 0, false, rows))
+                let count = users.iter().flatten().count();
+                eq.set_rows(
+                    request,
+                    viewport(request, 1, count as u16, 0, false, count, |i| {
+                        let user = users.get(i)?.as_ref()?;
+                        Some(user_row(user))
+                    }),
+                )
             }
             Source::Imported => {
                 let window = if self.window.count == 0 && self.after.is_none() && self.scans != 0 {
@@ -246,7 +256,8 @@ impl Library {
                     window.count,
                     window.rejected,
                     self.scans != 0,
-                    window.rows.map(|entry| entry.map(|entry| entry.row)),
+                    window.len,
+                    |i| window.rows.get(i)?.as_ref().map(|entry| entry.row),
                 );
                 let need_page = rows.index != 0
                     && rows.index >= window.first.saturating_add(window.len as u16)
@@ -444,6 +455,7 @@ impl Library {
         false
     }
 
+    #[inline(never)]
     fn poll_on(
         &mut self,
         eq: &mut Equalizer,
@@ -538,35 +550,7 @@ impl Library {
                     (false, false)
                 }
             }
-            Ok(Step::Imported(import)) => {
-                let Some(Job::Read(choice)) = self.job else {
-                    return (false, false);
-                };
-                self.cancel();
-                self.last_import = Some(choice);
-                let (profile, missing_preamp) = match import {
-                    Import::Ready(profile) => (profile, false),
-                    Import::MissingPreamp(bands) => (Profile { bands, preamp: 0 }, true),
-                };
-                let mut path = [0; 64];
-                path[..4].copy_from_slice(b"/EQ/");
-                path[4..36].copy_from_slice(&choice.row.name);
-                (
-                    self.import_done(
-                        eq,
-                        Some(Preset {
-                            row: choice.row,
-                            profile,
-                            original: None,
-                            missing_preamp,
-                            filters: profile.bands.iter().filter(|band| band.enabled).count() as u8,
-                            path,
-                        }),
-                        error(b"SOURCE MISSING"),
-                    ),
-                    false,
-                )
-            }
+            Ok(Step::Imported(import)) => (self.complete_import(eq, import), false),
             Err(failure) => {
                 let failed = matches!(failure, Failure::Fat(fat::Error::Device(_)));
                 let import = !matches!(self.job, Some(Job::Scan));
@@ -579,6 +563,35 @@ impl Library {
                 }
             }
         }
+    }
+
+    // Build the editor preset after the FAT step has returned.
+    #[inline(never)]
+    fn complete_import(&mut self, eq: &mut Equalizer, import: Import) -> bool {
+        let Some(Job::Read(choice)) = self.job else {
+            return false;
+        };
+        self.cancel();
+        self.last_import = Some(choice);
+        let (profile, missing_preamp) = match import {
+            Import::Ready(profile) => (profile, false),
+            Import::MissingPreamp(bands) => (Profile { bands, preamp: 0 }, true),
+        };
+        let mut path = [0; 64];
+        path[..4].copy_from_slice(b"/EQ/");
+        path[4..36].copy_from_slice(&choice.row.name);
+        self.import_done(
+            eq,
+            Some(Preset {
+                row: choice.row,
+                profile,
+                original: None,
+                missing_preamp,
+                filters: profile.bands.iter().filter(|band| band.enabled).count() as u8,
+                path,
+            }),
+            error(b"SOURCE MISSING"),
+        )
     }
 }
 
@@ -891,6 +904,7 @@ fn mutating(op: StorageOp) -> bool {
 }
 
 impl Library {
+    #[inline(never)]
     fn mutate<D: opendac_board::preferences::Storage>(
         &self,
         request: StorageRequest,
@@ -1175,6 +1189,7 @@ fn user_id(id: Id) -> Result<u32, Error> {
     }
 }
 
+#[inline(never)]
 fn unused_name<D: opendac_board::preferences::Storage>(
     store: &mut Store<'_, D>,
 ) -> Result<[u8; 32], Error> {
@@ -1263,16 +1278,16 @@ fn user(user: store::Preset) -> Preset {
         store::Medium::BuiltIn => Id::BuiltIn(original.id as u8),
         _ => Id::Imported(original.id),
     });
-    preset(
-        Row {
-            id: Id::User(user.id),
-            name: user.name,
-            volume: [0; 4],
-            valid: true,
-        },
-        user.profile,
-        original,
-    )
+    preset(user_row(&user), user.profile, original)
+}
+
+fn user_row(user: &store::Preset) -> Row {
+    Row {
+        id: Id::User(user.id),
+        name: user.name,
+        volume: [0; 4],
+        valid: true,
+    }
 }
 
 fn placeholder(reference: store::Original) -> Choice {

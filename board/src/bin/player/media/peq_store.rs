@@ -31,8 +31,7 @@ pub(crate) fn with_store<R>(
         let Some(Source::Internal(device)) = card.as_mut() else {
             return Err(AccessError::Busy);
         };
-        let mut sector = [0; 512];
-        return Store::open(device, &mut sector)
+        return Store::open(device, &mut slot.storage_scratch)
             .and_then(|mut store| operation(&mut store))
             .map_err(AccessError::Store);
     }
@@ -40,8 +39,7 @@ pub(crate) fn with_store<R>(
         return Err(AccessError::Busy);
     }
     let mut device = Internal::open().ok_or(AccessError::Store(Error::Storage))?;
-    let mut sector = [0; 512];
-    let result = Store::open(&mut device, &mut sector)
+    let result = Store::open(&mut device, &mut slot.storage_scratch)
         .and_then(|mut store| operation(&mut store))
         .map_err(AccessError::Store);
     if !device.release() {
@@ -121,8 +119,7 @@ pub(super) fn with_playback_store<R>(
                 admit: &admit,
                 verify: None,
             };
-            let mut sector = [0; 512];
-            let result = Store::open(&mut io, &mut sector)
+            let result = Store::open(&mut io, &mut slot.storage_scratch)
                 .and_then(|mut store| operation(&mut store))
                 .map_err(AccessError::Store);
             (result, io.internal.release())

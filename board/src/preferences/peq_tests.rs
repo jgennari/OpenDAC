@@ -1,5 +1,5 @@
-use super::peq::{Error, Medium, Original, Policy, Selected, Selection, Store};
-use super::{DATA, EOC, FAT_SIZE, RESERVED, Sector, fat_entry, put32, tests::Disk};
+use super::peq::{Error, Medium, Original, Policy, Scratch, Selected, Selection, Store};
+use super::{DATA, EOC, FAT_SIZE, RESERVED, fat_entry, put32, tests::Disk};
 use opendac::peq::{Profile, builtin};
 
 const ORIGINAL: Original = Original {
@@ -17,14 +17,14 @@ fn name(text: &[u8]) -> [u8; 32] {
     name
 }
 
-fn open<'a>(disk: &'a mut Disk, scratch: &'a mut Sector) -> Store<'a, Disk> {
+fn open<'a>(disk: &'a mut Disk, scratch: &'a mut Scratch) -> Store<'a, Disk> {
     Store::open(disk, scratch).unwrap()
 }
 
 #[test]
 fn round_trips_presets_and_selection_with_stock_settings() {
     let mut disk = Disk::new();
-    let mut scratch = [0; 512];
+    let mut scratch = Scratch::default();
     assert!(super::save(&mut disk, *b"settings"));
     let mut store = open(&mut disk, &mut scratch);
     let mut profile = builtin(6);
@@ -77,7 +77,7 @@ fn round_trips_presets_and_selection_with_stock_settings() {
 #[test]
 fn every_stopped_write_preserves_the_previous_commit_and_allows_retry() {
     let mut disk = Disk::new();
-    let mut scratch = [0; 512];
+    let mut scratch = Scratch::default();
     let saved = open(&mut disk, &mut scratch)
         .save(
             None,
@@ -123,7 +123,7 @@ fn every_stopped_write_preserves_the_previous_commit_and_allows_retry() {
 #[test]
 fn acknowledged_short_writes_fail_independent_readback() {
     let mut disk = Disk::new();
-    let mut scratch = [0; 512];
+    let mut scratch = Scratch::default();
     let saved = open(&mut disk, &mut scratch)
         .save(
             None,
@@ -153,7 +153,7 @@ fn acknowledged_short_writes_fail_independent_readback() {
 #[test]
 fn deleting_requires_disable_and_slot_reuse_gets_a_new_id() {
     let mut disk = Disk::new();
-    let mut scratch = [0; 512];
+    let mut scratch = Scratch::default();
     let mut store = open(&mut disk, &mut scratch);
     let saved = store
         .save(
@@ -189,7 +189,7 @@ fn deleting_requires_disable_and_slot_reuse_gets_a_new_id() {
 #[test]
 fn full_fat_allows_updates_to_provisioned_pairs() {
     let mut disk = Disk::new();
-    let mut scratch = [0; 512];
+    let mut scratch = Scratch::default();
     let mut store = open(&mut disk, &mut scratch);
     let saved = store
         .save(None, None, name(b"First"), Profile::FLAT, None)
@@ -212,7 +212,7 @@ fn full_fat_allows_updates_to_provisioned_pairs() {
 #[test]
 fn rejects_foreign_names_and_recovers_when_inactive_metadata_is_damaged() {
     let mut disk = Disk::new();
-    let mut scratch = [0; 512];
+    let mut scratch = Scratch::default();
     let entry = &mut disk.at(DATA)[32..64];
     entry[..11].copy_from_slice(b"ODPEQ00ABIN");
     entry[11] = 0x22;
@@ -240,7 +240,7 @@ fn rejects_foreign_names_and_recovers_when_inactive_metadata_is_damaged() {
 #[test]
 fn selection_restores_only_the_confirmed_preamp() {
     let mut disk = Disk::new();
-    let mut scratch = [0; 512];
+    let mut scratch = Scratch::default();
     let selection = Selection {
         source: Selected::Imported(ORIGINAL),
         enabled: true,

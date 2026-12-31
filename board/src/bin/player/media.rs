@@ -142,6 +142,7 @@ pub struct Slot {
     pub(super) reading: opendac::ui::ReadFeedback,
     media: Option<&'static mut Media>,
     peq: Option<&'static mut equalizer::Library>,
+    storage_scratch: opendac_board::preferences::peq::Scratch,
     arena: Option<Result<(), highram::Failure>>,
     due: Option<u64>,
     pub metrics: [u32; 4],

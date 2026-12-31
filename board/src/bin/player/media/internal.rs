@@ -105,6 +105,7 @@ impl<R: Registers> opendac_board::preferences::Storage for Internal<R> {
 }
 
 impl<'a> Internal<PlaybackBus<'a>> {
+    #[inline(never)]
     pub(super) fn open_independent(bus: PlaybackBus<'a>) -> Result<Self, bool> {
         Ok(Self {
             device: Emmc::open_independent(bus)?,

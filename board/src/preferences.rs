@@ -41,19 +41,25 @@ pub trait Storage {
 }
 
 pub fn load(device: &mut impl Storage) -> Option<[u8; 8]> {
-    let mut sector = [0; 512];
-    let mut volume = Volume::open(device, &mut sector)?;
+    load_with_scratch(device, &mut [0; 512])
+}
+
+pub fn load_with_scratch(device: &mut impl Storage, sector: &mut Sector) -> Option<[u8; 8]> {
+    let mut volume = Volume::open(device, sector)?;
     let cluster = volume.root(CFG, None)?.file?;
     volume.record(cluster)
 }
 
 pub fn save(device: &mut impl Storage, bytes: [u8; 8]) -> bool {
-    save_record(device, bytes).is_some()
+    save_with_scratch(device, bytes, &mut [0; 512])
 }
 
-fn save_record(device: &mut impl Storage, bytes: [u8; 8]) -> Option<()> {
-    let mut sector = [0; 512];
-    let mut volume = Volume::open(device, &mut sector)?;
+pub fn save_with_scratch(device: &mut impl Storage, bytes: [u8; 8], sector: &mut Sector) -> bool {
+    save_record(device, bytes, sector).is_some()
+}
+
+fn save_record(device: &mut impl Storage, bytes: [u8; 8], sector: &mut Sector) -> Option<()> {
+    let mut volume = Volume::open(device, sector)?;
     let root = volume.root(CFG, None)?;
     if let Some(cluster) = root.file {
         if volume.record(cluster)? == bytes {

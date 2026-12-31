@@ -77,16 +77,38 @@ struct Manifest {
     preamp: Option<i16>,
 }
 
+/// Distinct sectors for FAT traversal/readback and an immutable pending record.
+pub struct Scratch {
+    io: Sector,
+    record: Sector,
+}
+
+impl Default for Scratch {
+    fn default() -> Self {
+        Self {
+            io: [0; 512],
+            record: [0; 512],
+        }
+    }
+}
+
+impl Scratch {
+    pub fn sector(&mut self) -> &mut Sector {
+        &mut self.io
+    }
+}
+
 /// A short-lived exclusive session. Reopen after any failed mutating operation.
 pub struct Store<'a, D> {
     volume: Volume<'a, D>,
     manifest: Manifest,
+    record: &'a mut Sector,
     copy: bool,
 }
 
 impl<'a, D: Storage> Store<'a, D> {
-    pub fn open(device: &'a mut D, scratch: &'a mut [u8; 512]) -> Result<Self, Error> {
-        let mut volume = Volume::open(device, scratch).ok_or(Error::Storage)?;
+    pub fn open(device: &'a mut D, scratch: &'a mut Scratch) -> Result<Self, Error> {
+        let mut volume = Volume::open(device, &mut scratch.io).ok_or(Error::Storage)?;
         let (a, a_present) = read_manifest(&mut volume, false)?;
         let (b, b_present) = read_manifest(&mut volume, true)?;
         let (manifest, copy) = match (a, b) {
@@ -100,6 +122,7 @@ impl<'a, D: Storage> Store<'a, D> {
         Ok(Self {
             volume,
             manifest,
+            record: &mut scratch.record,
             copy,
         })
     }
@@ -208,9 +231,9 @@ impl<'a, D: Storage> Store<'a, D> {
             profile,
         };
         let copy = self.manifest.refs[slot] & 1 == 0;
-        let mut bytes = [0; 512];
-        wire::encode_preset(&mut bytes, generation, preset);
-        write(&mut self.volume, slot + 1, copy, &bytes)?;
+        self.record.fill(0);
+        wire::encode_preset(self.record, generation, preset);
+        write(&mut self.volume, slot + 1, copy, self.record)?;
         let mut next = Manifest {
             generation,
             ..self.manifest
@@ -258,10 +281,10 @@ impl<'a, D: Storage> Store<'a, D> {
     }
 
     fn commit(&mut self, manifest: Manifest) -> Result<(), Error> {
-        let mut bytes = [0; 512];
-        wire::encode_manifest(&mut bytes, &manifest);
+        self.record.fill(0);
+        wire::encode_manifest(self.record, &manifest);
         let copy = !self.copy;
-        write(&mut self.volume, 0, copy, &bytes)?;
+        write(&mut self.volume, 0, copy, self.record)?;
         self.manifest = manifest;
         self.copy = copy;
         Ok(())

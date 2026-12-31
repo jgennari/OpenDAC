@@ -1,6 +1,6 @@
 //! Serialized on the foreground loop, outside audio and USB storage sessions.
 use super::{Slot, Ui, internal::Internal, storage::Source};
-use opendac_board::preferences::{load, save};
+use opendac_board::preferences::{load_with_scratch, save_with_scratch};
 
 #[derive(Default)]
 pub(crate) struct Preferences {
@@ -19,7 +19,7 @@ impl Preferences {
         }
         ui.enable_internal_storage();
         if let Some(mut device) = Internal::open() {
-            let record = load(&mut device);
+            let record = load_with_scratch(&mut device, slot.storage_scratch.sector());
             if !device.release() {
                 slot.session.release(false);
                 return;
@@ -58,11 +58,13 @@ impl Preferences {
         {
             volume.invalidate_cache();
             match volume.device().card.borrow_mut().as_mut() {
-                Some(Source::Internal(device)) => save(device, bytes),
+                Some(Source::Internal(device)) => {
+                    save_with_scratch(device, bytes, slot.storage_scratch.sector())
+                }
                 _ => false,
             }
         } else if let Some(mut device) = Internal::open() {
-            let written = save(&mut device, bytes);
+            let written = save_with_scratch(&mut device, bytes, slot.storage_scratch.sector());
             if !device.release() {
                 slot.session.release(false);
                 return false;
