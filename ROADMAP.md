@@ -10,6 +10,17 @@
 2. **Verify** — Include evidence in `docs/` with the feature commit. Once the feature lands on `main`, mark verified results `- [x]` here and link to the evidence. Track simulator, digital hardware and measured analog checks separately. Leave unverified checks open.
 3. **Release** — Move open items to their next target or Unscheduled. Archive finished milestones [newest first](docs/history/roadmap.md). Update the [baseline](#verified-baseline) and [changelog](CHANGELOG.md).
 
+## v0.7.2 — Ten-band parametric EQ for local playback
+
+Follow the [PEQ implementation and test plan](docs/development/072-peq.md). Start with EQ off. Keep music playing through edits and preserve the listener’s volume limit.
+
+- [ ] Fit ten stereo filters in the paired build on both release toolchains. Publish memory and refill margins by playback rate.
+- [ ] Match reference PCM and response curves for Peak, Low Shelf and High Shelf. Verify transparent bypass, preamp, Auto headroom and safe dry/wet transitions.
+- [ ] Load built-ins and validated internal or SD profiles. Recover the last saved user copy after interrupted writes without activating a substitute.
+- [ ] In Virtual Nano, open Home → Sound, apply a preset, edit slots 01–10 by list or graph, compare, undo and save. Verify Player and USB status against the engine.
+- [ ] On Nano, capture uninterrupted digital playback with all ten bands active during edits and card scans. Record deadlines, underflows and stack use.
+- [ ] Measure analog response, levels and switching transients on a bench load, including bypass, faults, rate changes and restart.
+
 ## v0.8.0 — Large-card library & physical controls
 
 ### Library and controls
