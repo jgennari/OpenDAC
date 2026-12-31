@@ -25,8 +25,7 @@ use opendac::{
     ui::{
         Ui,
         peq::{
-            Equalizer, Id, Policy, Preset, Row, Source, StorageOp, StorageRequest,
-            StorageResult,
+            Equalizer, Id, Policy, Preset, Row, Source, StorageOp, StorageRequest, StorageResult,
         },
     },
 };
@@ -248,7 +247,9 @@ impl Library {
     }
 
     fn choose(&self, id: Id) -> Option<Choice> {
-        let Id::Imported(imported) = id else { return None };
+        let Id::Imported(imported) = id else {
+            return None;
+        };
         self.pages
             .find(id)
             .and_then(|entry| {
@@ -690,7 +691,7 @@ impl Slot {
             });
         // Only the playing SD volume can advance discovery during playback.
         // Idle refresh starts at the head because Internal changes the sort order.
-        let scope = if !idle && primary == Some(Medium::Sd) {
+        let scope = if !idle && primary == Some(Medium::Sd) && ui.equalizer_open() {
             flag(Medium::Sd)
         } else if idle && !ui.music_open() {
             BOTH
