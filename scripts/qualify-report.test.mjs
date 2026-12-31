@@ -166,6 +166,18 @@ test("checks health, crash and power independently at both endpoints", () => {
   assert.ok(result.failures.some(item => item.includes("health flags changed")));
 });
 
+test("reports the optional retired CAL stack watermark", () => {
+  const reply = stacks();
+  reply.write("CAL1", 44, "ascii");
+  reply.writeUInt32LE(3940, 48);
+  const result = analyze(trace(capture(undefined, [profile(), reply])));
+  assert.equal(result.stacks.calBytes, 3940);
+  assert.match(markdown(result), /PSP 4616 B, CAL 3940 B/);
+
+  reply.writeUInt32LE(8196, 48);
+  assert.match(analyze(trace(capture(undefined, [profile(), reply]))).failures[0], /invalid CAL stack watermark/);
+});
+
 test("rejects invalid text, time, headers, signatures, order and active stacks", () => {
   const clean = trace(capture());
   for (const invalid of [clean.replace("0 ", "-1 "), clean.replace("0 ", "0.1 "),

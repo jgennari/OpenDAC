@@ -229,6 +229,7 @@ pub struct Player {
     worker_status: u8,
     cleanup_fault: u8,
     peak_decode_ticks: u32,
+    peak_cal_stack: u16,
     peak_sd_ticks: u32,
     output_profile: [u16; 2],
 
@@ -275,6 +276,7 @@ impl Player {
             worker_status: 0,
             cleanup_fault: 0,
             peak_decode_ticks: 0,
+            peak_cal_stack: 0,
             peak_sd_ticks: 0,
             output_profile: [u16::MAX; 2],
 
@@ -365,10 +367,15 @@ impl Player {
         self.peak_sd_ticks = self.peak_sd_ticks.max(encoded_ticks);
     }
 
+    pub(super) fn cal_stack_watermark(&self) -> u16 {
+        self.peak_cal_stack
+    }
+
     fn retire_worker(&mut self) -> Result<(), hardware::RetireError> {
         if let Some(worker) = &mut self.worker {
             worker.retire(settle)?;
             self.peak_decode_ticks = self.peak_decode_ticks.max(worker.peak_decode_ticks());
+            self.peak_cal_stack = self.peak_cal_stack.max(worker.stack_watermark());
         }
         self.worker = None;
         Ok(())

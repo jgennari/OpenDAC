@@ -206,7 +206,13 @@ impl DeviceMenu {
                     && !self.menu.tools.slot.running
                 {
                     let mut reply = media::status(request);
-                    if !stack_only {
+                    if stack_only {
+                        let cal = self.menu.tools.slot.native_cal_stack_watermark();
+                        if cal != 0 {
+                            reply[44..48].copy_from_slice(b"CAL1");
+                            reply[48..52].copy_from_slice(&u32::from(cal).to_le_bytes());
+                        }
+                    } else {
                         write_words(&mut reply[44..60], &self.menu.tools.slot.metrics);
                     }
                     return reply;

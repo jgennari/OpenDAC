@@ -21,6 +21,12 @@ const CAL_MASK: u32 = CAL << 16;
 const CAL_STATUS: u32 = 0x5001_00e4;
 const CAL_FAULT: u32 = 0xc;
 const START_POLLS: usize = 2_000;
+const STACK_GUARD: u32 = 0x4361_6c42;
+const STACK_FILL: u32 = 0x7e5a_93c1;
+#[cfg(feature = "audio-engine-output-irq")]
+const PEQ_GUARD: u32 = DSP.end - 8;
+#[cfg(feature = "audio-engine-output-irq")]
+const DSP_GUARD: u32 = 0x5065_7142;
 
 pub const VECTORS: Range<u32> = VECTOR_BASE..VECTOR_BASE + 0x1000;
 pub const STACK: Range<u32> = VECTORS.end..VECTORS.end + 0x2000;
@@ -82,6 +88,7 @@ pub enum RetireError {
     Reset(u32),
     Gate(u32),
     StackGuard(u32),
+    DspGuard(u32),
 }
 
 /// Reuse the probe's guarded power, reset and memory-path validation, then
@@ -214,6 +221,30 @@ fn restore(io: &mut impl CalIo, original_gate: u32) -> Result<(), RetireError> {
     Ok(())
 }
 
+/// Only sample when reset is verified and CAL cannot modify the stack.
+fn retired_memory(io: &mut impl ReadRegisters) -> Result<u16, RetireError> {
+    let reset = io.read_register(RESET);
+    if reset & CAL == 0 {
+        return Err(RetireError::Reset(reset));
+    }
+    let floor = io.read_register(STACK.start);
+    if floor != STACK_GUARD {
+        return Err(RetireError::StackGuard(floor));
+    }
+    #[cfg(feature = "audio-engine-output-irq")]
+    {
+        let guard = io.read_register(PEQ_GUARD);
+        if guard != DSP_GUARD {
+            return Err(RetireError::DspGuard(guard));
+        }
+    }
+    let mut bottom = STACK.start + 4;
+    while bottom < STACK.end && io.read_register(bottom) == STACK_FILL ^ bottom {
+        bottom += 4;
+    }
+    Ok((STACK.end - bottom) as u16)
+}
+
 fn wait_ready(
     io: &mut impl CalIo,
     mut status: impl FnMut() -> super::Status,
@@ -273,7 +304,6 @@ mod arm {
 
     #[cfg(not(feature = "split-player"))]
     const CPU_ID: u32 = 0x5001_00fc;
-    const STACK_GUARD: u32 = 0x4361_6c42;
     const MAILBOX: *mut Mailbox = SHARED.start as *mut Mailbox;
     const CONTEXT_ADDR: u32 = SHARED.start + size_of::<Mailbox>() as u32;
     const CONTEXT: *mut Context = CONTEXT_ADDR as *mut Context;
@@ -285,10 +315,6 @@ mod arm {
     const PEQ_CONTROL: *mut super::super::peq::Control = DSP.start as *mut _;
     #[cfg(feature = "audio-engine-output-irq")]
     const PEQ_RATE: *mut u32 = (DSP.end - 4) as *mut _;
-    #[cfg(feature = "audio-engine-output-irq")]
-    const PEQ_GUARD: *mut u32 = (DSP.end - 8) as *mut _;
-    #[cfg(feature = "audio-engine-output-irq")]
-    const DSP_GUARD: u32 = 0x5065_7142;
     #[cfg(all(feature = "audio-engine-output-irq", not(feature = "split-player")))]
     const PEQ_RENDER: *mut super::super::peq::Renderer = (DSP.start + 512) as *mut _;
 
@@ -489,6 +515,7 @@ mod arm {
         original_gate: u32,
         staged: bool,
         retired: bool,
+        stack_watermark: u16,
         core_a: PhantomData<*mut ()>,
     }
 
@@ -534,6 +561,12 @@ mod arm {
         pub fn retire(&mut self, settle: impl FnMut()) -> Result<(), RetireError> {
             self.reservation.retire(&mut Mmio(settle))
         }
+
+        /// Stack bytes overwritten during the retired run. A zero value
+        /// means the worker did not retire with a measured watermark.
+        pub fn stack_watermark(&self) -> u16 {
+            self.reservation.stack_watermark
+        }
     }
 
     impl Reservation {
@@ -547,10 +580,7 @@ mod arm {
             }
             restore(io, self.original_gate)?;
             if self.staged {
-                let guard = unsafe { read_volatile(STACK.start as *const u32) };
-                if guard != STACK_GUARD {
-                    return Err(RetireError::StackGuard(guard));
-                }
+                self.stack_watermark = retired_memory(io)?;
             }
             self.retired = true;
             Ok(())
@@ -746,6 +776,7 @@ mod arm {
             original_gate,
             staged: false,
             retired: false,
+            stack_watermark: 0,
             core_a: PhantomData,
         };
         let result = (|| {
@@ -838,6 +869,9 @@ mod arm {
         // on Core A's stack.
         let word_count = size_of::<BootImage>() / size_of::<u32>();
         unsafe {
+            for address in (STACK.start + 4..STACK.end).step_by(4) {
+                write_volatile(address as *mut u32, STACK_FILL ^ address);
+            }
             write_volatile(STACK.start as *mut u32, STACK_GUARD);
             for index in 0..word_count {
                 write_volatile((VECTOR_BASE as *mut u32).add(index), vectors.word(index));
@@ -867,7 +901,7 @@ mod arm {
             let client = {
                 let mut client = client;
                 PEQ_CONTROL.write(super::super::peq::Control::new());
-                write_volatile(PEQ_GUARD, DSP_GUARD);
+                write_volatile(PEQ_GUARD as *mut u32, DSP_GUARD);
                 write_volatile(PEQ_RATE, _peq_rate);
                 if _peq_rate != 0 {
                     client.peq = Some(&*PEQ_CONTROL);
@@ -882,8 +916,8 @@ mod arm {
             synchronize_before_release();
             #[cfg(feature = "audio-engine-output-irq")]
             {
-                if read_volatile(PEQ_GUARD) != DSP_GUARD {
-                    return Err(StartFault::SramReadback(PEQ_GUARD as u32));
+                if read_volatile(PEQ_GUARD as *const u32) != DSP_GUARD {
+                    return Err(StartFault::SramReadback(PEQ_GUARD));
                 }
                 if read_volatile(PEQ_RATE) != _peq_rate {
                     return Err(StartFault::SramReadback(PEQ_RATE as u32));
@@ -1160,6 +1194,31 @@ mod tests {
                 assert_eq!(io.writes, [(RESET, CAL_MASK), (RESET, CAL_MASK | CAL)]);
             }
         }
+    }
+
+    #[test]
+    fn verifies_guards_and_measures_stack_after_cal_reset() {
+        let mut io = Model::playback(CAL);
+        io.registers.insert(STACK.start, STACK_GUARD);
+        for address in (STACK.start + 4..STACK.end).step_by(4) {
+            io.registers.insert(address, STACK_FILL ^ address);
+        }
+        #[cfg(feature = "audio-engine-output-irq")]
+        io.registers.insert(PEQ_GUARD, DSP_GUARD);
+        ungate(&mut io, CAL).unwrap();
+        release(&mut io).unwrap();
+        assert_eq!(retired_memory(&mut io), Err(RetireError::Reset(1 << 7)));
+        io.registers.insert(STACK.end - 1240, 0);
+        restore(&mut io, CAL).unwrap();
+        assert_eq!(retired_memory(&mut io), Ok(1240));
+        #[cfg(feature = "audio-engine-output-irq")]
+        {
+            io.registers.insert(PEQ_GUARD, 0);
+            assert_eq!(retired_memory(&mut io), Err(RetireError::DspGuard(0)));
+            io.registers.insert(PEQ_GUARD, DSP_GUARD);
+        }
+        io.registers.insert(STACK.start, 0);
+        assert_eq!(retired_memory(&mut io), Err(RetireError::StackGuard(0)));
     }
 
     #[test]

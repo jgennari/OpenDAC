@@ -48,6 +48,11 @@ existing PCM-ready flags transfer slot metadata with the samples. The
 reservation is initialized while CAL is held in reset. Compile-time checks
 separate the vectors, unchanged 8 KiB stack, mailbox, decoder workspace and DSP.
 Startup reads back the DSP tail and stack floor guard before releasing CAL.
+Retirement checks both guards again after verified reset and scans the
+painted stack. For a successful local session, stack-only SD01 replies
+include a CAL1 marker at bytes 44–47 and the maximum measured stack use
+in bytes at 48–51. Gapless playback keeps the largest measured value across
+its workers. MSP and PSP fields retain their existing offsets.
 The linked Core A memory check derives the staging and reserve sizes from the
 ELF and requires at least 4,800 packed frames before DMA and compressed input.
 
@@ -85,7 +90,6 @@ rates, injected CAL timing fallback, gate and Stop, history reset, neutral WAV
 with fragmented reads, converted MP3 and revisions following DMA retirement.
 The linked memory test also checks the absolute HIGHRAM0 reservation and
 independently derives PCM reserve bounds from the linked symbols. Use the
-paired firmware build and Virtual Nano for linked system coverage. Measure
-CAL stack high-water, sustained 88.2/96 kHz playback under concurrent control
+paired firmware build and Virtual Nano for linked system coverage. Record the CAL stack watermark and measure sustained 88.2/96 kHz playback under concurrent control
 and storage activity, and analog output on the device before claiming
 hardware qualification.

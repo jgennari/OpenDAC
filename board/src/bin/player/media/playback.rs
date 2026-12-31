@@ -385,6 +385,12 @@ impl Slot {
             .map_or([0; 2], |m| m.native.take_peaks())
     }
 
+    pub fn native_cal_stack_watermark(&self) -> u16 {
+        self.media
+            .as_ref()
+            .map_or(0, |m| m.native.cal_stack_watermark())
+    }
+
     pub fn native_profile(&self) -> [u32; 4] {
         self.media
             .as_ref()

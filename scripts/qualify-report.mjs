@@ -147,8 +147,17 @@ function decode(opcode, data) {
       return { worstDecoderUs, worstSdReadUs, minReadyAudioUs, missedDeadlines };
     }
     case 0xa5: return decodePeq(data);
-    case 0x91:
-      return { mspBytes: data.readUInt32LE(56), pspBytes: data.readUInt32LE(60) };
+    case 0x91: {
+      const stacks = { mspBytes: data.readUInt32LE(56), pspBytes: data.readUInt32LE(60) };
+      if (data.toString("ascii", 44, 48) === "CAL1") {
+        const calBytes = data.readUInt32LE(48);
+        if (calBytes === 0 || calBytes > 8192 || calBytes % 4 !== 0) {
+          throw new Error("invalid CAL stack watermark");
+        }
+        stacks.calBytes = calBytes;
+      }
+      return stacks;
+    }
   }
 }
 
@@ -438,8 +447,12 @@ export function markdown(report) {
   if (report.expectedPeqSections !== null) {
     lines.push(`- Required retired Wet PEQ sections — ${report.expectedPeqSections}.`);
   }
-  lines.push(stacks ? `- SD01 stack watermarks — MSP ${stacks.mspBytes} B, PSP ${stacks.pspBytes} B.`
-    : "- SD01 stack watermarks — unavailable.",
-    "", "## Manual checks", "", ...report.manualChecks.map(item => `- [ ] ${item}`), "");
+  if (stacks) {
+    const cal = stacks.calBytes === undefined ? "" : `, CAL ${stacks.calBytes} B`;
+    lines.push(`- SD01 stack watermarks — MSP ${stacks.mspBytes} B, PSP ${stacks.pspBytes} B${cal}.`);
+  } else {
+    lines.push("- SD01 stack watermarks — unavailable.");
+  }
+  lines.push("", "## Manual checks", "", ...report.manualChecks.map(item => `- [ ] ${item}`), "");
   return lines.join("\n");
 }
