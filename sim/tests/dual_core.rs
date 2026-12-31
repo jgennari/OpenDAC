@@ -1075,24 +1075,57 @@ fn linked_irq_pause_back_and_same_boot_restart() {
         assert_eq!(nano.frame()[x] & 0x7f, 0x1f);
         assert_eq!(nano.frame()[x + 4] & 0x7f, 0);
     }
-    while nano.cycles() - back_start < 48_000 * 575 {
+    // The simulator applies queued inputs when the guest samples GPIO.
+    let wheel_since_us = nano
+        .wheel_since_us()
+        .expect("wheel press never reached GPIO");
+    assert!(wheel_since_us >= back_start / 48);
+    while nano.cycles() / 48 - wheel_since_us < 575_000 {
         back_wire.extend(run_instructions(&mut nano, 250_000));
     }
     nano.input(Event::WheelRelease);
     back_wire.extend(run_instructions(&mut nano, 1_000_000));
+    assert!(
+        nano.wheel_since_us().is_none(),
+        "wheel release never reached GPIO"
+    );
     assert_eq!(
         nano.device_ntv1(94).unwrap()[0],
         2,
         "wheel hold stopped playback"
     );
+    while nano.frame()[126] & 0x80 == 0 && nano.cycles() - back_start < 48_000_000 {
+        back_wire.extend(run_instructions(&mut nano, 100_000));
+    }
+    assert_eq!(
+        nano.frame()[126] & 0x80,
+        0x80,
+        "wheel hold did not publish the selected browser row"
+    );
     // Return from the list to the queue and issue the legacy transport command.
     for (seq, event) in [(95, Event::Play), (96, Event::Back)] {
-        nano.device_command(seq, Command::Input(event)).unwrap();
+        assert_eq!(
+            nano.device_command(seq, Command::Input(event)).unwrap(),
+            Reply::Ack,
+            "USB {event:?} was not acknowledged"
+        );
     }
     while nano.cycles() - back_start < 48_000_000 {
         back_wire.extend(run_instructions(&mut nano, 1_000_000));
     }
-    let status = nano.device_ntv1(100).unwrap();
+    let mut status = nano.device_ntv1(100).unwrap();
+    if status[0] == 3 {
+        // Let a stop already in the closing phase finish. Leave room for the
+        // final USB exchange within the 1.10 s deadline from back_start.
+        while nano.cycles() - back_start < 48_000 * 1_095 {
+            back_wire.extend(run_instructions(&mut nano, 10_000));
+        }
+        status = nano.device_ntv1(109).unwrap();
+        assert!(
+            nano.cycles() - back_start <= 48_000 * 1_100,
+            "USB Stop final status exceeded 1.10 s: {status:?}"
+        );
+    }
     back_wire.extend(nano.drain_wire());
     assert_eq!(status[0], 4, "USB Stop failed to retire: {status:?}");
     assert_eq!(status[1], 96_000);
