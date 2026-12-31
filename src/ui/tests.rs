@@ -1647,6 +1647,69 @@ fn now_playing_marquee_preserves_transport_and_resets_on_auto_advance() {
 }
 
 #[test]
+fn now_playing_peq_badge_tracks_engine_signals_in_a_fixed_slot() {
+    use peq::{EngineState, Policy, SignalState};
+
+    let mut ui = standalone_folder();
+    ui.equalizer().restore(None, true, Policy::Manual);
+    let request = ui.equalizer().take_engine_request().unwrap();
+    assert!(request.enabled);
+    ui.input(Play);
+    assert_eq!(ui.take_music(), Some(MusicCommand::Start(1)));
+    assert!(ui.music_now_playing());
+    assert!(ui.set_music_peaks([32768, 8192]));
+    assert!(ui.set_music_progress(1_000, 4_000));
+    ui.set_music_format(MusicFormat::Flac16);
+
+    let rows = ["Track.flac", "Soloist", "", ""];
+    let mut baseline = Framebuffer::default();
+    ui.render_music_rows_serviced(&mut baseline, rows, || {});
+
+    let mut secondary = Framebuffer::default();
+    study_ink(&mut secondary, 13, 10, b"SOLOIST", true, 1);
+    for y in 9..16 {
+        for x in 0..90 {
+            assert_eq!(baseline.pixel(x, y), secondary.pixel(x, y), "pixel {x},{y}");
+        }
+    }
+    assert!(baseline.pixel(91, 9) && baseline.pixel(91, 13));
+    assert!(baseline.pixel(34, 17));
+
+    let mut frame = Framebuffer::default();
+    for (signal, glyph) in [
+        (
+            SignalState::On,
+            [0b10101, 0b11101, 0b10111, 0b11101, 0b10101],
+        ),
+        (
+            SignalState::Dry,
+            [0b11110, 0b10001, 0b10001, 0b10001, 0b11110],
+        ),
+        (
+            SignalState::Skip,
+            [0b00001, 0b00010, 0b00100, 0b01000, 0b10000],
+        ),
+        (SignalState::Error, [0b00100, 0b00100, 0b00100, 0, 0b00100]),
+        (SignalState::Off, [0; 5]),
+    ] {
+        assert!(ui.equalizer().set_engine(EngineState {
+            revision: request.revision,
+            rate: 48_000,
+            signal,
+            ..EngineState::default()
+        }));
+        ui.render_music_rows_serviced(&mut frame, rows, || {});
+        let mut expected = baseline.clone();
+        for (row, bits) in glyph.into_iter().enumerate() {
+            for column in 0..5 {
+                expected.set(3 + column, 9 + row, bits & (0b10000 >> column) != 0);
+            }
+        }
+        assert_eq!(frame, expected, "{signal:?}");
+    }
+}
+
+#[test]
 fn now_playing_volume_replaces_only_secondary_until_timeout() {
     use super::MusicFormat;
 
@@ -2747,6 +2810,88 @@ fn usb_dac() -> Ui {
     assert_eq!(ui.take_usb_request(), Some(UsbMode::Dac));
     ui.set_usb_status(UsbMode::Dac, UsbStatus::Connected);
     ui
+}
+
+#[test]
+fn usb_dac_peq_enabled_shows_skip_without_changing_status_meters_or_exit() {
+    use peq::{EngineState, Policy, SignalState};
+
+    let [mut disabled, mut enabled] = [false, true].map(|enabled| {
+        let mut ui = Ui::nano();
+        ui.enable_usb();
+        ui.equalizer().restore(None, enabled, Policy::Manual);
+        let request = ui.equalizer().take_engine_request().unwrap();
+        assert_eq!(request.enabled, enabled);
+        assert!(ui.equalizer().set_engine(EngineState {
+            revision: request.revision,
+            rate: 48_000,
+            signal: if enabled {
+                SignalState::On
+            } else {
+                SignalState::Off
+            },
+            ..EngineState::default()
+        }));
+        for event in [Rotate(3), Select, Rotate(1), Select] {
+            ui.nano_input(event);
+        }
+        assert_eq!(ui.take_usb_request(), Some(UsbMode::Dac));
+        ui
+    });
+
+    let mut normal = Framebuffer::default();
+    let mut frame = Framebuffer::default();
+    for (status, label) in [
+        (UsbStatus::Waiting, &b"WAITING"[..]),
+        (UsbStatus::Connected, b"CONNECTED"),
+        (UsbStatus::Active, b"48 KHZ / 16 BIT"),
+    ] {
+        for ui in [&mut disabled, &mut enabled] {
+            ui.set_usb_status(UsbMode::Dac, status);
+            if status == UsbStatus::Active {
+                assert!(ui.set_usb_dac_peaks(Some([32768, 8192])));
+            }
+        }
+        disabled.render(&mut normal);
+        enabled.render(&mut frame);
+        let mut header = Framebuffer::default();
+        let label_x = 126 - study_width(label, true);
+        study_ink(&mut header, label_x, 0, label, true, 1);
+        for y in 0..5 {
+            for x in label_x..128 {
+                assert_eq!(
+                    normal.pixel(x, y),
+                    header.pixel(x, y),
+                    "{status:?} pixel {x},{y}"
+                );
+            }
+        }
+        if status == UsbStatus::Active {
+            assert!(normal.pixel(11, 9) && normal.pixel(11, 17));
+            assert!(normal.pixel(100, 9) && !normal.pixel(100, 17));
+        }
+        let mut expected = normal.clone();
+        // The standard header rule gives way to the five-pixel skip slash.
+        for y in 0..5 {
+            for x in 43..50 {
+                assert_eq!(normal.pixel(x, y), y == 2, "{status:?} pixel {x},{y}");
+                expected.set(x, y, x == 48 - y);
+            }
+        }
+        assert_eq!(frame, expected, "{status:?}");
+    }
+
+    for ui in [&mut disabled, &mut enabled] {
+        for event in [WheelPress, WheelHold, WheelRelease] {
+            ui.nano_input(event);
+        }
+        assert_eq!(ui.usb_mode(), UsbMode::Control);
+        assert_eq!(ui.take_usb_request(), None);
+        assert!(!ui.set_usb_dac_peaks(Some([32768; 2])));
+    }
+    disabled.render(&mut normal);
+    enabled.render(&mut frame);
+    assert_eq!(frame, normal);
 }
 
 #[test]
