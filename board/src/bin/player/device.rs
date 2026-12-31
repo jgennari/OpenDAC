@@ -641,6 +641,16 @@ impl DeviceMenu {
                 self.service_peq();
             }
             self.run_native();
+            if self.usb.is_control()
+                && self.menu.tools.ui.usb_mode() == UsbMode::Control
+                && !self.power_stopping()
+                && self.loader_at_us.is_none()
+                && self.menu.tools.pending.is_none()
+                && !self.menu.tools.slot.native_quarantined()
+            {
+                let t = &mut self.menu.tools;
+                self.menu.dirty |= t.slot.peq_service(&mut t.ui, self.menu.now_us, 0);
+            }
 
             *media_deadline = self.menu.now_us + 3000;
         }
@@ -655,9 +665,8 @@ extern "C" fn run() -> bool {
     if dev.proof.passed() {
         let t = &mut dev.menu.tools;
         dev.preferences.boot(&mut t.slot, &mut t.ui);
-        let eq = t.ui.equalizer();
-        eq.restore(None, false, Default::default());
-        eq.set_live_preview(true);
+        t.slot.peq_boot(&mut t.ui);
+        t.ui.equalizer().set_live_preview(true);
     }
     dev.menu.render(&mut dev.frame);
     update_panel(dev, true);

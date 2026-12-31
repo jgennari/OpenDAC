@@ -126,6 +126,9 @@ impl DeviceMenu {
         self.menu.controls.discard_partial_turn();
         self.menu.tools.ui.set_usb_mode(UsbMode::Control);
         if verified && disconnected {
+            if mode == UsbMode::File {
+                self.menu.tools.slot.peq_rescan();
+            }
             self.show_control_status();
         } else {
             self.usb_status(UsbMode::Control, UsbStatus::Error);

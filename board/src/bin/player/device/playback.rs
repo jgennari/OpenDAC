@@ -56,7 +56,6 @@ impl DeviceMenu {
             .peq
             .service(&mut t.slot, t.ui.equalizer(), self.menu.now_us);
         self.menu.dirty |= update.dirty;
-        // Keep the engine-only integration independent of the preset store.
         if let Some(peq::Preference {
             id,
             profile,
@@ -64,7 +63,7 @@ impl DeviceMenu {
             policy,
         }) = update.preference
         {
-            let _ = (id, profile, enabled, policy);
+            t.slot.peq_preference(id, profile, enabled, policy);
         }
         update.suspend
     }
@@ -157,6 +156,13 @@ impl DeviceMenu {
                 self.request_pending_power();
                 if self.power_stopping() {
                     continue;
+                }
+                let t = &mut self.menu.tools;
+                if tool.is_none() && !t.stop && self.loader_at_us.is_none() && t.slot.native_busy()
+                {
+                    // The slot arbitrates SD discovery in native_service.
+                    let rate = t.slot.native_peq_status().rate;
+                    self.menu.dirty |= t.slot.peq_service(&mut t.ui, now, rate);
                 }
             }
             let preview = self.menu.tools.ui.hold_preview_step();

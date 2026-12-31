@@ -60,3 +60,10 @@ Use `CARGO_BUILD_JOBS=2 cargo test -p opendac-board --test peq_control` to check
 priming, retirement, retained trim and graph generation on the host. Use
 `CARGO_BUILD_JOBS=2 ./scripts/player.sh build` to link the Nano player and CAL
 module.
+
+The device restores the preset selection after the RAM proof and forwards
+acknowledged preferences to the preset store. It services library requests
+from the idle Control loop and at the local playback input cadence. Native
+media owns playback-sector arbitration and retires auxiliary storage before
+audio start or media close. Returning from verified USB File retirement
+invalidates the import scan.
