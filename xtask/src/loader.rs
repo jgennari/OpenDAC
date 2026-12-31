@@ -8,6 +8,9 @@ use opendac_thumb::{Bus, Cpu};
 
 use crate::{nano, sha256, util};
 
+#[cfg(test)]
+mod cap_loader;
+
 const USAGE: &str = "usage: opendac-xtask verify-loader --elf PATH [--data DIR]";
 const RAW_HASH: &str = "54ae844a83e21a02008d040801001f02177127efd8c2fc18b05b8ef5c6f76366";
 const RAW_SIZE: usize = 18432;
@@ -30,6 +33,8 @@ struct Memory {
     ram: Vec<u8>,
     system: [u8; 4096],
     lowest_guard_access: u32,
+    #[cfg(test)]
+    accesses: Vec<cap_loader::Access>,
 }
 
 impl Memory {
@@ -62,6 +67,8 @@ impl Bus for Memory {
     }
 
     fn read(&mut self, address: u32, size: u32) -> Result<u32, String> {
+        #[cfg(test)]
+        self.record_access(address, size, cap_loader::AccessKind::Read);
         // Loader reads the initial SP and reset vector during handoff.
         if (nano::BASE + 8..STACK).contains(&address) {
             self.lowest_guard_access = self.lowest_guard_access.min(address);
@@ -72,6 +79,8 @@ impl Bus for Memory {
     }
 
     fn write(&mut self, address: u32, size: u32, value: u32) -> Result<(), String> {
+        #[cfg(test)]
+        self.record_access(address, size, cap_loader::AccessKind::Write);
         if (nano::BASE..STACK).contains(&address) {
             self.lowest_guard_access = self.lowest_guard_access.min(address);
         }
@@ -103,6 +112,8 @@ fn execute(raw: &[u8], slot: &[u8]) -> Result<Execution, String> {
         ram: vec![0; (STACK - RAM_BASE) as usize],
         system: [0; 4096],
         lowest_guard_access: STACK,
+        #[cfg(test)]
+        accesses: Vec::new(),
     };
     memory
         .region(LOADER_BASE, LOADER_SIZE)?
@@ -130,6 +141,12 @@ fn execute(raw: &[u8], slot: &[u8]) -> Result<Execution, String> {
                         cpu.register(2) == 1 && sector < slot.len() / SECTOR,
                         "unexpected sector request",
                     )?;
+                    #[cfg(test)]
+                    memory.record_access(
+                        cpu.register(3),
+                        SECTOR as u32,
+                        cap_loader::AccessKind::Sector(sector),
+                    );
                     memory
                         .region(cpu.register(3), SECTOR)?
                         .copy_from_slice(&slot[sector * SECTOR..(sector + 1) * SECTOR]);

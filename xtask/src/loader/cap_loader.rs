@@ -1,0 +1,175 @@
+//! Test-only experiment. Builds a two-module slot in memory and never exports it.
+
+use std::ops::Range;
+
+use opendac::nano_layout::{CATALOG_BASE, CATALOG_BYTES, CODEC_PAGE_END, RX_END};
+
+use super::*;
+
+const PAYLOAD_BYTES: usize = 96 * 1024;
+const PAYLOAD_END: u32 = CATALOG_BASE + PAYLOAD_BYTES as u32;
+const CATALOG: Range<u32> = CATALOG_BASE..CATALOG_BASE + CATALOG_BYTES;
+const PLAYER: Range<u32> = nano::BASE..RX_END;
+
+const _: () = {
+    assert!(CODEC_PAGE_END <= CATALOG_BASE);
+    assert!(PAYLOAD_END <= CATALOG.end && CATALOG.end <= LOADER_BASE);
+    assert!(LOADER_BASE + LOADER_SIZE as u32 <= PLAYER.start);
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AccessKind {
+    Read,
+    Write,
+    Sector(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Access {
+    address: u32,
+    size: u32,
+    kind: AccessKind,
+}
+
+impl Access {
+    fn overlaps(self, range: Range<u32>) -> bool {
+        self.address < range.end && self.address.saturating_add(self.size) > range.start
+    }
+}
+
+impl Memory {
+    pub(super) fn record_access(&mut self, address: u32, size: u32, kind: AccessKind) {
+        let access = Access {
+            address,
+            size,
+            kind,
+        };
+        if access.overlaps(CATALOG) || access.overlaps(PLAYER) {
+            self.accesses.push(access);
+        }
+    }
+}
+
+fn put_word(bytes: &mut [u8], offset: usize, word: u32) {
+    bytes[offset..offset + 4].copy_from_slice(&word.to_le_bytes());
+}
+
+fn add_catalog_module(slot: &mut [u8], source: usize, old_mirror: usize, payload: &[u8]) -> usize {
+    let end = source + payload.len();
+    let mirror = end.next_multiple_of(0x4000);
+    assert!(source.is_multiple_of(SECTOR));
+    assert!(source <= old_mirror && old_mirror + nano::TABLE <= end);
+    assert!(mirror + nano::TABLE <= slot.len());
+
+    // The single-module mirror is inside the appended source span.
+    slot[source..end].copy_from_slice(payload);
+    put_word(slot, 0x70, (end - nano::TABLE) as u32);
+    put_word(slot, 0x1f4, mirror as u32);
+    slot.copy_within(..nano::TABLE, mirror);
+
+    put_word(slot, nano::TABLE + 4, 2);
+    let module = nano::TABLE + 8 + 32;
+    put_word(slot, module, nano::BASE + (source - nano::TABLE) as u32);
+    put_word(slot, module + 4, CATALOG_BASE);
+    put_word(slot, module + 8, payload.len() as u32);
+    mirror
+}
+
+fn accesses(memory: &Memory, range: Range<u32>) -> impl Iterator<Item = Access> + '_ {
+    memory
+        .accesses
+        .iter()
+        .copied()
+        .filter(move |access| access.overlaps(range.clone()))
+}
+
+#[test]
+#[ignore = "requires both saved private NandBoot2 files and a linked native ELF"]
+fn catalog_preload_saved_loader_references() {
+    let elf = std::env::var("OPENDAC_LOADER_TEST_ELF").expect("set OPENDAC_LOADER_TEST_ELF");
+    let data = std::env::var("OPENDAC_LOADER_TEST_DATA").expect("set OPENDAC_LOADER_TEST_DATA");
+    let elf = util::read_bounded(Path::new(&elf), 32 << 20).unwrap();
+    let profile = nano::PLAYER_PROFILE;
+    let rx = nano::elf_rx(&elf, profile).unwrap();
+    let reset = nano::vectors(&rx, profile).unwrap();
+    let slot = nano::pack(&rx, profile).unwrap();
+    nano::verify(&slot, &elf, profile).unwrap();
+    let (_, old_mirror) = nano::layout(&slot, 1).unwrap();
+
+    // Xorshift32, with one little-endian word emitted per iteration.
+    let mut state = 0x9e37_79b9u32;
+    let payload: Vec<u8> = (0..PAYLOAD_BYTES / 4)
+        .flat_map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state.to_le_bytes()
+        })
+        .collect();
+    let source = nano::CODE + rx.len();
+    let mut experiment = slot.clone();
+    let mirror = add_catalog_module(&mut experiment, source, old_mirror as usize, &payload);
+    assert_eq!(
+        nano::layout(&experiment, 2).unwrap(),
+        (rx.clone(), mirror as u32)
+    );
+    assert_eq!(
+        experiment[nano::TABLE + 8..nano::TABLE + 40],
+        slot[nano::TABLE + 8..nano::TABLE + 40]
+    );
+    assert!(nano::verify(&experiment, &elf, profile).is_err());
+    println!(
+        "RX SHA-256={} catalog SHA-256={} source={source:#08x} mirror={mirror:#08x}",
+        sha256::digest(&rx),
+        sha256::digest(&payload)
+    );
+
+    let paths =
+        references(Path::new(&data)).unwrap_or_else(|_| panic!("no saved references in {data}"));
+    assert_eq!(paths.len(), 2, "expected the two saved fixtures");
+    for path in paths {
+        let name = path.file_name().unwrap().to_string_lossy();
+        let raw = private_file(&path, RAW_SIZE).unwrap_or_else(|_| panic!("cannot read {name}"));
+        let baseline = execute(&raw, &slot).unwrap();
+        let mut loaded = execute(&raw, &experiment).unwrap();
+        assert_eq!(loaded.cpu.pc(), HANDOFF);
+        assert_eq!(loaded.cpu.register(13), nano::SP);
+        assert_eq!(loaded.cpu.register(14), reset);
+        assert_eq!(loaded.memory.read(VTOR, 4).unwrap(), nano::BASE);
+        assert_eq!(loaded.memory.region(nano::BASE, rx.len()).unwrap(), rx);
+        assert_eq!(
+            loaded.memory.region(CATALOG_BASE, PAYLOAD_BYTES).unwrap(),
+            payload
+        );
+
+        let mut expected_reads = baseline.reads.clone();
+        assert_eq!(expected_reads[5].1, 0);
+        expected_reads[5] = (source as u32, PAYLOAD_BYTES as u32, CATALOG_BASE);
+        expected_reads[1].0 = mirror as u32;
+        assert_eq!(loaded.reads, expected_reads);
+        assert_eq!(loaded.sectors, baseline.sectors + PAYLOAD_BYTES / SECTOR);
+
+        assert!(accesses(&baseline.memory, CATALOG).next().is_none());
+        assert!(accesses(&loaded.memory, PLAYER).eq(accesses(&baseline.memory, PLAYER)));
+        let expected_catalog_writes = (0..PAYLOAD_BYTES / SECTOR).map(|index| Access {
+            address: CATALOG_BASE + (index * SECTOR) as u32,
+            size: SECTOR as u32,
+            kind: AccessKind::Sector(source / SECTOR + index),
+        });
+        let writes = accesses(&loaded.memory, CATALOG).collect::<Vec<_>>();
+        assert_eq!(writes, expected_catalog_writes.collect::<Vec<_>>());
+        let baseline_summary = handoff(baseline, &rx, reset, nano::BASE).unwrap();
+        loaded.cpu.step(&mut loaded.memory).unwrap();
+        let pc = loaded.cpu.pc();
+        let sp = loaded.cpu.register(13);
+        assert_eq!((pc, sp), (reset & !1, nano::SP));
+        println!("{name} baseline {baseline_summary}");
+        println!(
+            "{name} preload PC={pc:#010x} SP={sp:#010x} VTOR={:#010x} sectors={} reads={:?} catalog sector writes={}",
+            nano::BASE,
+            loaded.sectors,
+            loaded.reads,
+            writes.len()
+        );
+    }
+}
