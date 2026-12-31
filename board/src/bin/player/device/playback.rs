@@ -356,7 +356,7 @@ impl DeviceMenu {
             (4, 72)
         } else if staged {
             (16, 72)
-        } else if preview {
+        } else if preview || self.menu.tools.ui.music_now_playing() {
             (3, 14)
         } else {
             (1, 4)
