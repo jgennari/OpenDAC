@@ -28,16 +28,17 @@ pub(super) fn decode(data: &[u8]) -> Result<Image<'_>, String> {
     if data.starts_with(ELF_MAGIC) {
         return elf(data);
     }
-    let rx = if data.len() == SLOT
+    if data.len() == SLOT
         || data.get(0x10..0x18) == Some(b"Rockchip")
         || data.get(0x1f8..HEADER) == Some(b"RKnanoFW")
     {
-        candidate(data)?
-    } else {
-        vectors(data, MAX_RX)?;
-        data
-    };
-    Ok(Image { rx, cal: None })
+        return candidate(data);
+    }
+    vectors(data, MAX_RX)?;
+    Ok(Image {
+        rx: data,
+        cal: None,
+    })
 }
 
 fn checked_slice(data: &[u8], start: usize, len: usize) -> Result<&[u8], String> {
@@ -79,7 +80,9 @@ fn vectors(payload: &[u8], limit: usize) -> Result<u32, String> {
     word(payload, 4)
 }
 
-fn candidate(data: &[u8]) -> Result<&[u8], String> {
+fn candidate(data: &[u8]) -> Result<Image<'_>, String> {
+    const CAL_ENTRY: usize = HEADER + 8 + 32;
+
     if data.len() != SLOT {
         return Err("invalid Nano slot size".into());
     }
@@ -101,10 +104,24 @@ fn candidate(data: &[u8]) -> Result<&[u8], String> {
     let payload = checked_slice(data, CODE, size)?;
     vectors(payload, limit)?;
 
+    let rx_end = (CODE + size).next_multiple_of(4);
+    let count = word(data, HEADER + 4)?;
+    let cal_size = match count {
+        1 => 0,
+        2 if player_slot => {
+            let size = word(data, CAL_ENTRY + 8)? as usize;
+            if size == 0 || size > CATALOG_BYTES as usize || !size.is_multiple_of(HEADER) {
+                return Err("invalid split Nano slot companion size".into());
+            }
+            size
+        }
+        _ => return Err("unsupported Nano slot module count".into()),
+    };
+
     // Match the canonical slot encoding from xtask::nano, including its zero
     // padding and unused descriptors read by the Nano bootloader.
-    let end = (CODE + size + 3) & !3;
-    let mirror = (end + 0x3fff) & !0x3fff;
+    let end = rx_end + cal_size;
+    let mirror = end.next_multiple_of(0x4000);
     let mut prefix = [0; CODE];
     prefix[..4].copy_from_slice(&[0, 0x20, 1, 1]);
     prefix[0x10..0x18].copy_from_slice(b"Rockchip");
@@ -121,24 +138,44 @@ fn candidate(data: &[u8]) -> Result<&[u8], String> {
         (0x19c, 1),
         (0x1f4, mirror as u32),
         (0x200, BASE),
-        (0x204, 1),
+        (0x204, count),
         (0x208, BASE + (CODE - HEADER) as u32),
         (0x20c, BASE),
         (0x210, size as u32),
-        (0x214, BASE + (end - HEADER) as u32),
+        (0x214, BASE + (rx_end - HEADER) as u32),
         (0x218, BASE),
         (0x220, STACK),
     ] {
         prefix[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
     }
+    if cal_size != 0 {
+        for (index, value) in [
+            BASE + (rx_end - HEADER) as u32,
+            CATALOG_BASE,
+            cal_size as u32,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let offset = CAL_ENTRY + index * 4;
+            prefix[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+    }
     if data[..CODE] != prefix
         || data[mirror..mirror + HEADER] != prefix[..HEADER]
-        || data[CODE + size..mirror].iter().any(|&byte| byte != 0)
+        || data[CODE + size..rx_end].iter().any(|&byte| byte != 0)
+        || data[end..mirror].iter().any(|&byte| byte != 0)
         || data[mirror + HEADER..].iter().any(|&byte| byte != 0)
     {
         return Err("noncanonical Nano slot layout".into());
     }
-    Ok(payload)
+    // The descriptor records the Loader's padded copy size. Only the matching
+    // ELF can identify the unpadded length and verify the payload and its tail.
+    let cal = (cal_size != 0).then(|| CalModule {
+        size: cal_size,
+        bytes: Some(&data[rx_end..end]),
+    });
+    Ok(Image { rx: payload, cal })
 }
 
 fn elf(data: &[u8]) -> Result<Image<'_>, String> {
@@ -550,6 +587,116 @@ mod tests {
         data.copy_within(..HEADER, mirror);
         data[0x400..0x806].copy_from_slice(&bare());
         data
+    }
+
+    const SPLIT_SOURCE: usize = 0x038400;
+
+    fn split_slot(companion: &[u8]) -> (Vec<u8>, usize, usize) {
+        let mut data = slot_with_size(SLOT_LABEL.as_bytes(), MAX_RX);
+        let old_mirror = word(&data, 0x1f4).unwrap() as usize;
+        data[old_mirror..old_mirror + HEADER].fill(0);
+        let padded = companion.len().div_ceil(512) * 512;
+        let end = SPLIT_SOURCE + padded;
+        let mirror = end.div_ceil(0x4000) * 0x4000;
+        for (offset, value) in [
+            (0x70, (end - 0x200) as u32),
+            (0x1f4, mirror as u32),
+            (0x204, 2),
+            (0x228, BASE + 0x038200),
+            (0x22c, CATALOG_BASE),
+            (0x230, padded as u32),
+        ] {
+            put(&mut data, offset, value);
+        }
+        data[SPLIT_SOURCE..SPLIT_SOURCE + companion.len()].copy_from_slice(companion);
+        data.copy_within(..HEADER, mirror);
+        (data, end, mirror)
+    }
+
+    #[test]
+    fn split_slot_borrows_padded_companion_across_mirror_boundaries() {
+        for size in [4, 0x3c00, 39_380, CATALOG_BYTES as usize] {
+            let companion = vec![0xa5; size];
+            let (data, end, _) = split_slot(&companion);
+            let image = decode(&data).unwrap();
+            assert_eq!(image.rx.len(), MAX_RX);
+            assert_eq!(image.rx.as_ptr(), data[CODE..].as_ptr());
+            let cal = image.cal.unwrap();
+            let bytes = cal.bytes.unwrap();
+            assert_eq!(cal.size, end - SPLIT_SOURCE);
+            assert_eq!(bytes.len(), cal.size);
+            assert_eq!(bytes.as_ptr(), data[SPLIT_SOURCE..].as_ptr());
+            assert_eq!(&bytes[..size], companion);
+            assert!(bytes[size..].iter().all(|&byte| byte == 0));
+        }
+    }
+
+    #[test]
+    fn split_slot_preloads_catalog_before_reset() {
+        let (data, _, _) = split_slot(&COMPANION);
+        crate::nano::validate(&data).unwrap();
+        let mut nano = crate::nano::Nano::load(&data).unwrap();
+        assert_eq!(nano.cycles(), 0);
+        let (load, retention, execution) = nano.cal_module_ram().unwrap();
+        assert_eq!(load.len(), 512);
+        assert_eq!(load[..COMPANION.len()], COMPANION);
+        assert!(load[COMPANION.len()..].iter().all(|&byte| byte == 0));
+        assert_eq!(retention, &[0; 512]);
+        assert_eq!(execution, &[0; 512]);
+    }
+
+    #[test]
+    fn rejects_malformed_split_slots() {
+        let (mut data, end, mirror) = split_slot(&COMPANION);
+        assert!(decode(&data[..SLOT - 1]).is_err());
+        data.push(0);
+        assert!(decode(&data).is_err());
+        data.pop();
+        for offset in [
+            0x204,
+            0x208,
+            0x20c,
+            0x214,
+            0x218,
+            0x21c,
+            0x220,
+            0x224,
+            0x228,
+            0x22c,
+            0x234,
+            0x238,
+            0x23c,
+            0x240,
+            0x244,
+            CODE - 1,
+            CODE,
+            end,
+            mirror + HEADER - 1,
+            SLOT - 1,
+        ] {
+            data[offset] ^= 1;
+            assert!(decode(&data).is_err(), "offset {offset:#x}");
+            data[offset] ^= 1;
+        }
+        for (offset, value) in [(0x70, u32::MAX), (0x1f4, u32::MAX)] {
+            let original = word(&data, offset).unwrap();
+            put(&mut data, offset, value);
+            data.copy_within(..HEADER, mirror);
+            assert!(decode(&data).is_err(), "header field {offset:#x}");
+            put(&mut data, offset, original);
+            data.copy_within(..HEADER, mirror);
+        }
+        for size in [0, 511, CATALOG_BYTES + 512, u32::MAX] {
+            put(&mut data, 0x230, size);
+            assert!(decode(&data).is_err(), "companion size {size}");
+        }
+
+        let mut historical = slot(b"EchoLab menu");
+        put(&mut historical, 0x204, 2);
+        assert!(decode(&historical).is_err());
+
+        let (oversized, _, _) = split_slot(&vec![0xa5; CATALOG_BYTES as usize + 1]);
+        assert!(decode(&oversized).is_err());
     }
 
     #[test]
