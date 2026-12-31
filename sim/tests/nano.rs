@@ -395,6 +395,60 @@ fn linked_usb_dac_pcm_and_panel() {
 
 #[test]
 #[ignore = "requires a freshly linked player ELF and a release build"]
+fn linked_usb_dac_play_exit_while_streaming() {
+    let mut nano = Nano::load(&player_image()).unwrap();
+    nano.device_enumerate().unwrap();
+    enter_usb_dac(&mut nano);
+    nano.usb_control(1, 11, 1, 1, 0, None).unwrap();
+
+    let input = [-24_000, 6_000];
+    let (startup_packets, _) = usb_pcm(&mut nano, 650, input);
+    assert!(nano.codec_unmuted());
+    let wire = streaming_window(&mut nano, input);
+    let mut ui = opendac::ui::Ui::nano();
+    ui.enable_music();
+    let expected = usb_slots(input, ui.music_volume());
+    assert!(wire.chunks_exact(2).all(|pair| pair == expected));
+
+    // A short side Play press drives GPIO. Keep the USB alternate selected
+    // and offer a packet every frame through mute and Control return.
+    nano.input(Event::Play);
+    let packet = usb_pcm_packet(input);
+    let mut before_mute = 0;
+    let mut after_mute = 0;
+    for _ in 0..1_200 {
+        let delivered = u32::from(nano.usb_iso_out(&packet[..192]));
+        if nano.codec_unmuted() {
+            before_mute += delivered;
+        } else {
+            after_mute += delivered;
+        }
+        nano.run(24_000).unwrap();
+    }
+    assert!(before_mute > 0, "exit did not overlap streaming");
+    assert!(!nano.codec_unmuted());
+    assert!(!nano.playback_probe().tx);
+    nano.device_enumerate().unwrap();
+
+    let profile = dac_profile(&mut nano, 0x3456);
+    eprintln!("Play exit DAC1 {profile:?}, delivered before/after mute {before_mute}/{after_mute}");
+    assert_eq!(
+        (profile[0], profile[3], profile[12], profile[13]),
+        (1, 0, 1, 0)
+    );
+    assert_eq!(profile[2], profile[1] * 48);
+    assert_eq!(profile[4], 0, "{profile:?}");
+    // The last OUT can already be armed when Play is observed. It must
+    // never reach the queue after mute.
+    let delivered_before_mute = startup_packets + 160 + before_mute;
+    assert!(
+        (delivered_before_mute - 1..=delivered_before_mute).contains(&profile[1]),
+        "{profile:?}, delivered {delivered_before_mute} before mute and {after_mute} after"
+    );
+}
+
+#[test]
+#[ignore = "requires a freshly linked player ELF and a release build"]
 fn linked_usb_dac_steady_telemetry() {
     let mut nano = Nano::load(&player_image()).unwrap();
     nano.device_enumerate().unwrap();
