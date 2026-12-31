@@ -33,11 +33,11 @@ fn packet(opcode: u8, seq: u16, payload: &[u8]) -> Report {
     report
 }
 
-fn full_capture(active: bool, supported: bool) {
+fn full_capture(active: bool, prf_supported: bool, peq_supported: bool) {
     let phase = if active { 2 } else { 4 };
     let mut native = packet(0x94, 6, b"NTV1");
     native[8..12].copy_from_slice(&u32::to_le_bytes(phase));
-    let mut stacks = packet(0x91, 8, b"SD01");
+    let mut stacks = packet(0x91, 9, b"SD01");
     stacks[56..].copy_from_slice(&[112, 0, 0, 0, 8, 18, 0, 0]);
     let mut metrics = packet(0xa1, 7, b"PRF1");
     for (bytes, value) in metrics[8..24]
@@ -46,6 +46,10 @@ fn full_capture(active: bool, supported: bool) {
     {
         bytes.copy_from_slice(&value.to_le_bytes());
     }
+    let mut peq = packet(0xa5, 8, b"PEQ1");
+    peq[8..12].copy_from_slice(&48_000u32.to_le_bytes());
+    peq[12..24].copy_from_slice(&[3, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0]);
+    peq[24..28].copy_from_slice(&0xfffa_0001u32.to_le_bytes());
     let mut replies = vec![
         packet(0x84, 1, &[10]),
         packet(0x9a, 2, &[]),
@@ -53,10 +57,15 @@ fn full_capture(active: bool, supported: bool) {
         packet(0x95, 4, b"NTC1\x02"),
         packet(0x94, 5, b"NTV1\x02"),
         native,
-        if supported {
+        if prf_supported {
             metrics
         } else {
             packet(0xff, 7, &[])
+        },
+        if peq_supported {
+            peq
+        } else {
+            packet(0xff, 8, &[])
         },
     ];
     let mut requests = vec![
@@ -67,12 +76,13 @@ fn full_capture(active: bool, supported: bool) {
         packet(0x14, 5, &[]),
         packet(0x14, 6, &[]),
         packet(0x21, 7, &[]),
+        packet(0x25, 8, &[]),
     ];
     if !active {
-        requests.push(packet(0x11, 8, &[1]));
+        requests.push(packet(0x11, 9, &[1]));
         replies.push(stacks);
     }
-    let seq = if active { 8 } else { 9 };
+    let seq = if active { 9 } else { 10 };
     requests.extend([
         packet(0x04, seq, &[]),
         packet(0x1a, seq + 1, &[]),
@@ -116,7 +126,7 @@ fn full_capture(active: bool, supported: bool) {
             std::array::from_fn(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap())
         })
         .collect();
-    if !supported {
+    if !prf_supported {
         replies.remove(6);
     }
     assert_eq!(actual, replies);
@@ -124,13 +134,14 @@ fn full_capture(active: bool, supported: bool) {
 
 #[test]
 fn qualify_preserves_full_trace_and_uses_read_only_selectors() {
-    full_capture(false, true);
+    full_capture(false, true, true);
 }
 
 #[test]
 fn qualify_allows_only_the_prf1_sequence_gap_and_skips_stacks_while_playing() {
-    full_capture(true, false);
-    full_capture(false, false);
+    full_capture(true, false, false);
+    full_capture(false, false, false);
+    full_capture(false, true, false);
 }
 
 #[test]
@@ -200,5 +211,21 @@ fn qualify_rejects_bad_prf1_replies_and_propagates_prf1_usb_failure() {
         assert_eq!(std::str::from_utf8(&trace).unwrap().lines().count(), 5);
         assert_eq!(fake.requests.borrow().len(), 6);
         assert!(fake.replies.borrow().is_empty());
+    }
+}
+
+#[test]
+fn qualify_peq_query_rejects_malformed_and_stale_replies() {
+    assert_eq!(
+        Query::Peq.decode(&packet(0xff, 9, &[]), 9),
+        Some(Some(packet(0xff, 9, &[]))),
+    );
+    for response in [
+        packet(0xff, 9, &[1]),
+        packet(0xff, 8, &[]),
+        packet(0xa5, 8, b"PEQ1"),
+        packet(0xa5, 9, b"PEQ2"),
+    ] {
+        assert!(Query::Peq.decode(&response, 9).is_none());
     }
 }

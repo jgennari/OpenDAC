@@ -56,6 +56,7 @@ enum Query {
     Route = 0x15,
     Native = 0x14,
     Metrics = 0x21,
+    Peq = 0x25,
     Stacks = 0x11,
 }
 
@@ -80,10 +81,13 @@ impl Query {
     }
 
     fn decode(self, report: &Report, seq: u16) -> Option<Option<Report>> {
-        if matches!(self, Self::Metrics)
-            && device_protocol::reply(report, seq) == Some(device_protocol::Reply::Error)
-        {
-            return Some(None);
+        if device_protocol::reply(report, seq) == Some(device_protocol::Reply::Error) {
+            match self {
+                Self::Metrics => return Some(None),
+                // Keep the explicit rejection so old PRF1 sequence gaps stay unambiguous.
+                Self::Peq => return Some(Some(*report)),
+                _ => {}
+            }
         }
         let [lo, hi] = seq.to_le_bytes();
         if report[..4] != [1, self as u8 | 0x80, lo, hi] {
@@ -105,6 +109,7 @@ impl Query {
             }
             Self::Native => signature == b"NTV1",
             Self::Metrics => signature == b"PRF1" && zero_padding(24),
+            Self::Peq => signature == b"PEQ1",
             Self::Stacks => signature == b"SD01",
         };
         valid.then_some(Some(*report))
@@ -152,6 +157,7 @@ fn capture<Wait: FnMut() -> bool>(
         }
     };
     Query::Metrics.record(session, output, started)?;
+    Query::Peq.record(session, output, started)?;
     let phase = u32::from_le_bytes(final_sample[8..12].try_into().unwrap());
     // Idle and terminal success/failure phases permit an idle-only stack query.
     if matches!(phase, 0 | 4 | 5) {
