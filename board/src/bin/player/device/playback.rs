@@ -163,6 +163,10 @@ impl DeviceMenu {
                     self.menu.dirty |= t.slot.peq_service(&mut t.ui, now, rate);
                 }
             }
+            // Finish the finite DMA drain before beginning another OLED transfer.
+            if self.menu.tools.slot.native_status()[0] == 3 {
+                continue;
+            }
             let input = self.menu.tools.input_revision;
             if panel_input.is_some_and(|revision| input != revision)
                 && let Some(transfer) = &mut panel
