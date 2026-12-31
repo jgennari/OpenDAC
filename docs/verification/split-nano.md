@@ -70,3 +70,20 @@ backups and the installation preimages byte for byte. The v0.2.7
 primary returned to Live with the original proof, DAC ID and idle status.
 This verifies a responsive application return to Loader. Early boot
 failure recovery remains untested.
+
+## v0.7.1 split-only installation
+
+The local macOS distribution at `2810ff0` passed all 18 checks, including
+both saved Loader replays and two browser launches. All 24 artifact
+checksums matched. The 268,616-byte ODP1 download and the private slot
+each reproduced the MP3 and FLAC reference samples in Virtual Nano.
+The linked sustained FLAC replay matched 10,243,548 frames. The host
+suite passed after a test-only fix at `77cde43` to exercise paired slots.
+
+The private candidate matched the earlier playback trial byte for byte.
+On the same development unit the Loader verified both full slots before
+and after installing the primary. The stock secondary was unchanged.
+After USB reset the player returned the split startup proof and DAC ID
+with idle status and no crash record. The OLED fault remained. The split
+player was left installed. This run did not repeat physical playback,
+demonstrate a battery cold boot or measure analog output.

@@ -100,7 +100,7 @@ Keep production builds independent of [stock fixtures](docs/history/stock-option
 
 | Area | Evidence and scope |
 | --- | --- |
-| Firmware v0.7.1 | [Unified size and reproducibility](docs/development/opt-player.md) and [split decoder playback](docs/verification/split-nano.md) verified. Cold boot and analog output remain open. |
+| Firmware v0.7.1 | [Split-only player](docs/verification/split-nano.md#v071-split-only-installation) verified locally and installed on the dev Nano. Cold boot and analog output remain open. |
 | USB and desktop v0.7.0 | [Mac USB and three-platform desktop checks](docs/verification/v070-matrix.md) covered SD file integrity, two DAC endurance runs and a separate active exit on revised firmware. Physical Windows and Linux USB checks remain open for v0.9.0. |
 | Digital player v0.6.0 | [Nano controls and File recovery](docs/verification/v060-controls.md), [playback matrix](docs/verification/v060-matrix.md) and [linked fault tests](docs/development/060-core.md) passed within the [archived scope](docs/history/roadmap.md#v060--digital-player--signal-tool-qualification-on-hw-100). Electrical and multi-card checks remain open for v0.9.0. |
 | Diagnostics v0.5.15 | [Physical Nano tests](docs/verification/v0515-nano.md) covered FLAC, automatic advance, exact 96 kHz EOF, mixed rates, wake and a live tone. [Control latency](docs/development/0515-controls.md) remains simulator-only. |
