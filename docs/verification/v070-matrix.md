@@ -153,3 +153,13 @@ rendered all 92,640,000 frames over 1,930.005 s. Control remained absent
 through the return deadline. This timed capture is also **incomplete**.
 Keep the return check open. For a supervised repeat, set an operator timer
 at stream start so the physical button is available after 30 minutes.
+
+The second late DAC1 read at 45,791,916 ms uptime showed one start, normal
+stream end and zero errors, invalid packets, queue overflows or underruns.
+The Nano accepted 1,929,737 packets and 92,627,376 stereo frames. Of
+92,626,461 output frames, 30 were prefill silence. That leaves 1,929.717
+nominal steady seconds. The average was 1,000.010 packets per nominal
+output second. Queue depth stayed between 91 and 208 frames. Drift
+compensation removed 689 frames and inserted none. Both visits exceed
+30 minutes of nominal steady output. Neither timed report establishes
+a prompt return to Control during active streaming.
