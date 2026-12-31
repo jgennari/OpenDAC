@@ -123,7 +123,7 @@ impl Render {
         }
     }
 
-    fn direct(&self) -> &Dma {
+    pub(super) fn direct(&self) -> &Dma {
         match &self.dma {
             Transport::Direct(dma) => dma,
             #[cfg(target_arch = "arm")]
