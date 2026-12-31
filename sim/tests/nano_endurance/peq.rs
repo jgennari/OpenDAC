@@ -16,11 +16,15 @@ fn tone(frame: usize, period: usize) -> i16 {
 }
 
 fn boot(image: &[u8], storage: EmmcImage) -> Nano {
+    boot_with_track_length(image, storage, 30)
+}
+
+fn boot_with_track_length(image: &[u8], storage: EmmcImage, seconds: usize) -> Nano {
     let mut nano = Nano::load(image).expect("load linked Virtual Nano ELF");
     nano.enable_stack_measurement();
     nano.attach_emmc(storage);
     // Reuse the standard native 48 kHz stereo WAV header.
-    let mut wav = wave_frames(30 * 48_000);
+    let mut wav = wave_frames(seconds * 48_000);
     for (i, frame) in wav[44..].chunks_exact_mut(4).enumerate() {
         frame[..2].copy_from_slice(&tone(i, LEFT_PERIOD).to_le_bytes());
         frame[2..].copy_from_slice(&tone(i, RIGHT_PERIOD).to_le_bytes());
@@ -296,6 +300,50 @@ fn text_pixels(label: &str) -> (usize, [u128; 5]) {
                 0x39e404604a10f2,
             ],
         ),
+        "01" => (8, [0x62, 0x96, 0x92, 0x92, 0x67]),
+        "02" => (9, [0xce, 0x121, 0x126, 0x128, 0xcf]),
+        "03" => (9, [0xce, 0x121, 0x126, 0x121, 0xce]),
+        "04" => (9, [0xc9, 0x129, 0x12f, 0x121, 0xc1]),
+        "05" => (9, [0xcf, 0x128, 0x12e, 0x121, 0xce]),
+        "06" => (9, [0xc6, 0x128, 0x12e, 0x129, 0xc6]),
+        "07" => (9, [0xcf, 0x121, 0x122, 0x122, 0xc4]),
+        "08" => (9, [0xc6, 0x129, 0x126, 0x129, 0xc6]),
+        "09" => (9, [0xc6, 0x129, 0x127, 0x121, 0xc6]),
+        "10" => (8, [0x46, 0xc9, 0x49, 0x49, 0xe6]),
+        "RESPONSE" => (
+            39,
+            [
+                0x73cee324ef,
+                0x4a1094b508,
+                0x738ce4acce,
+                0x520284a428,
+                0x4bdc8325cf,
+            ],
+        ),
+        "GRAPH" => (24, [0x7719c9, 0x84a529, 0xb725cf, 0x953d09, 0x74a509]),
+        "PEAK" => (19, [0x73cc9, 0x4a12a, 0x7392c, 0x421ea, 0x43d29]),
+        "LOW SHELF" => (
+            44,
+            [
+                0x8322074bd0f,
+                0x84a2084a108,
+                0x84aa067b90e,
+                0x84aa014a108,
+                0xf3140e4bde8,
+            ],
+        ),
+        "120" => (13, [0x9c6, 0x1829, 0x8c9, 0x909, 0x1de6]),
+        "1000" => (18, [0x118c6, 0x32529, 0x12529, 0x12529, 0x398c6]),
+        "FREQUENCY" => (
+            43,
+            [
+                0x7b9e64bd275,
+                0x425094a1a85,
+                0x739c94b9682,
+                0x4290b4a1282,
+                0x425e733d272,
+            ],
+        ),
         _ => panic!("missing OLED fixture for {label}"),
     }
 }
@@ -329,6 +377,48 @@ fn gain(nano: &Nano, label: &str) {
     require_text(nano, label, 64 - text_pixels(label).0, 11, 2, true);
 }
 
+fn open_bass_reduction(nano: &mut Nano) -> Vec<i16> {
+    use Event::{Back, Rotate, Select};
+
+    gesture(nano, Back, "browse from Now Playing");
+    for phase in ["Files", "Library", "Home"] {
+        gesture(nano, Back, phase);
+    }
+    gesture(nano, Rotate(1), "Sound after Player");
+    require_text(nano, "SOUND", 24, 9, 2, false);
+    require_text(nano, "EQ OFF", 24, 24, 1, false);
+
+    gesture(nano, Select, "open Sound");
+    for _ in 0..40 {
+        if shows(nano, "PRESETS", 2, 25, 1, true) {
+            break;
+        }
+        live_step(nano, "first-entry hint");
+    }
+    require_text(nano, "PRESETS", 2, 25, 1, true);
+    chip(nano, "OFF");
+    gesture(nano, Select, "open preset sources");
+    require_text(nano, "BUILT IN", 2, 9, 1, true);
+    gesture(nano, Select, "open Built In");
+    gesture(nano, Rotate(1), "highlight Bass Boost");
+    gesture(nano, Rotate(1), "highlight Bass Reduction");
+    assert_bypass(&capture(nano, "scroll presets"), "preset scroll");
+    gesture(nano, Select, "request Bass Reduction");
+    require_text(nano, "APPLY PROFILE?", 2, 0, 1, false);
+    chip(nano, "OFF");
+    assert_bypass(&capture(nano, "before confirmation"), "pending apply");
+    gesture(nano, Rotate(1), "highlight Enable + Apply");
+    require_text(nano, "ENABLE + APPLY", 2, 17, 1, true);
+    gesture(nano, Select, "enable Bass Reduction");
+    let wet = capture(nano, "apply Bass Reduction");
+    assert_shelf(&wet, -4.0, "wet preset");
+    gesture(nano, Back, "return to preset sources");
+    gesture(nano, Back, "return to overview");
+    require_text(nano, "BASS REDUCTION", 2, 0, 1, false);
+    chip(nano, "ON");
+    wet
+}
+
 #[test]
 #[ignore = "requires the linked PEQ-enabled Virtual Nano player ELF"]
 fn peq_listener_flow_during_playback() {
@@ -339,42 +429,7 @@ fn peq_listener_flow_during_playback() {
     start(&mut nano);
     assert_bypass(&capture(&mut nano, "untouched WAV"), "EQ off");
 
-    gesture(&mut nano, Back, "browse from Now Playing");
-    for phase in ["Files", "Library", "Home"] {
-        gesture(&mut nano, Back, phase);
-    }
-    gesture(&mut nano, Rotate(1), "Sound after Player");
-    require_text(&nano, "SOUND", 24, 9, 2, false);
-    require_text(&nano, "EQ OFF", 24, 24, 1, false);
-
-    gesture(&mut nano, Select, "open Sound");
-    for _ in 0..40 {
-        if shows(&nano, "PRESETS", 2, 25, 1, true) {
-            break;
-        }
-        live_step(&mut nano, "first-entry hint");
-    }
-    require_text(&nano, "PRESETS", 2, 25, 1, true);
-    chip(&nano, "OFF");
-    gesture(&mut nano, Select, "open preset sources");
-    require_text(&nano, "BUILT IN", 2, 9, 1, true);
-    gesture(&mut nano, Select, "open Built In");
-    gesture(&mut nano, Rotate(1), "highlight Bass Boost");
-    gesture(&mut nano, Rotate(1), "highlight Bass Reduction");
-    assert_bypass(&capture(&mut nano, "scroll presets"), "preset scroll");
-    gesture(&mut nano, Select, "request Bass Reduction");
-    require_text(&nano, "APPLY PROFILE?", 2, 0, 1, false);
-    chip(&nano, "OFF");
-    assert_bypass(&capture(&mut nano, "before confirmation"), "pending apply");
-    gesture(&mut nano, Rotate(1), "highlight Enable + Apply");
-    require_text(&nano, "ENABLE + APPLY", 2, 17, 1, true);
-    gesture(&mut nano, Select, "enable Bass Reduction");
-    let wet = capture(&mut nano, "apply Bass Reduction");
-    assert_shelf(&wet, -4.0, "wet preset");
-    gesture(&mut nano, Back, "return to preset sources");
-    gesture(&mut nano, Back, "return to overview");
-    require_text(&nano, "BASS REDUCTION", 2, 0, 1, false);
-    chip(&nano, "ON");
+    let wet = open_bass_reduction(&mut nano);
 
     gesture(&mut nano, Previous, "audition dry");
     assert_dry(
@@ -460,4 +515,120 @@ fn peq_listener_flow_during_playback() {
     let mut nano = boot(&image, storage);
     start(&mut nano);
     assert_shelf(&capture(&mut nano, "cold boot"), -12.0, "persisted profile");
+}
+
+const SLOT_LABELS: [&str; 10] = ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10"];
+
+fn require_band_row(nano: &Nano, slot: usize, y: usize, inverse: bool, first_gain: &str) {
+    let (kind, hz, gain) = if slot == 0 {
+        ("LOW SHELF", "120", first_gain)
+    } else {
+        ("PEAK", "1000", "OFF")
+    };
+    require_text(nano, SLOT_LABELS[slot], 2, y, 1, inverse);
+    require_text(nano, kind, 20, y, 1, inverse);
+    require_text(nano, hz, 71, y, 1, inverse);
+    require_text(nano, gain, 125 - text_pixels(gain).0, y, 1, inverse);
+}
+
+fn require_selected_list_band(nano: &Nano, selected: usize, first_gain: &str) {
+    require_text(nano, "EDIT BANDS", 2, 0, 1, false);
+    let first = selected.saturating_sub(1).min(7);
+    for (row, slot) in (first..first + 3).enumerate() {
+        require_band_row(nano, slot, 9 + row * 8, slot == selected, first_gain);
+    }
+}
+
+fn require_disabled_marker(nano: &Nano) {
+    // A 1 kHz marker is centered at (72, 16) on the expanded 20 Hz–20 kHz plot.
+    for (row, expected) in [0b11111, 0b10001, 0b10001, 0b10001, 0b11111]
+        .into_iter()
+        .enumerate()
+    {
+        let y = 14 + row;
+        for col in 0..5 {
+            let x = 70 + col;
+            let pixel = nano.frame()[128 * (y / 8) + x] >> (y % 8) & 1;
+            assert_eq!(
+                pixel,
+                expected >> (4 - col) & 1,
+                "disabled marker pixel ({x}, {y})"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires the linked PEQ-enabled Virtual Nano player ELF"]
+fn peq_listener_selects_all_bands_from_list_and_graph() {
+    use Event::{Back, Rotate, Select};
+
+    // Checking the return path for every slot needs more than the standard 30-second track.
+    let mut nano = boot_with_track_length(&player_image(), EmmcImage::formatted(), 60);
+    start(&mut nano);
+    open_bass_reduction(&mut nano);
+
+    gesture(&mut nano, Rotate(1), "highlight Edit");
+    gesture(&mut nano, Select, "open band list");
+    let mut inspectors = [[0; 512]; SLOT_LABELS.len()];
+    for (slot, inspector) in inspectors.iter_mut().enumerate() {
+        if slot != 0 {
+            gesture(&mut nano, Rotate(1), "advance one list slot");
+        }
+        require_selected_list_band(&nano, slot, "-4.0");
+        gesture(&mut nano, Select, "open inspector from list");
+        require_text(&nano, SLOT_LABELS[slot], 2, 0, 1, false);
+        require_text(&nano, "FREQUENCY", 2, 9, 1, true);
+        *inspector = *nano.frame();
+        gesture(&mut nano, Back, "hold back to the same list slot");
+        require_selected_list_band(&nano, slot, "-4.0");
+    }
+
+    gesture(&mut nano, Back, "return to overview");
+    gesture(&mut nano, Rotate(2), "highlight Graph");
+    require_text(&nano, "GRAPH", 2, 25, 1, true);
+    gesture(&mut nano, Select, "open graph on the last list slot");
+
+    // Slots 02–10 are all disabled at 1 kHz, so their hollow markers
+    // share a column. Each detent must still select a different slot.
+    for (slot, inspector) in inspectors.iter().enumerate().rev() {
+        if slot != 9 {
+            gesture(&mut nano, Rotate(-1), "retreat one graph slot");
+        }
+        require_text(&nano, "RESPONSE", 2, 0, 1, false);
+        require_band_row(&nano, slot, 27, false, "-4.0");
+        if slot != 0 {
+            require_disabled_marker(&nano);
+        }
+        gesture(&mut nano, Select, "open inspector from graph");
+        assert!(
+            nano.frame() == inspector,
+            "graph and list opened different inspectors for slot {}",
+            SLOT_LABELS[slot]
+        );
+        gesture(&mut nano, Back, "hold back to the same graph slot");
+        require_text(&nano, "RESPONSE", 2, 0, 1, false);
+        require_band_row(&nano, slot, 27, false, "-4.0");
+    }
+
+    gesture(&mut nano, Select, "inspect slot 01 from graph");
+    gesture(&mut nano, Rotate(1), "highlight Gain");
+    gesture(&mut nano, Select, "edit Gain from graph");
+    gain(&nano, "-4.0");
+    gesture(&mut nano, Rotate(-100), "lower gain to -12 dB");
+    gain(&nano, "-12.0");
+    gesture(&mut nano, Back, "undo Gain with a wheel hold");
+    require_text(&nano, "01", 2, 0, 1, false);
+    require_text(&nano, "GAIN", 2, 17, 1, true);
+    gesture(&mut nano, Select, "reopen Gain after undo");
+    gain(&nano, "-4.0");
+    gesture(&mut nano, Rotate(-100), "lower gain again");
+    gesture(&mut nano, Select, "commit Gain from graph");
+    gesture(&mut nano, Back, "return to graph on slot 01");
+    require_text(&nano, "RESPONSE", 2, 0, 1, false);
+    require_band_row(&nano, 0, 27, false, "-12.0");
+    gesture(&mut nano, Back, "return to overview");
+    gesture(&mut nano, Rotate(-2), "highlight Edit");
+    gesture(&mut nano, Select, "reopen list after graph edit");
+    require_selected_list_band(&nano, 0, "-12.0");
 }
