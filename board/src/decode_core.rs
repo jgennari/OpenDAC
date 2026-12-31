@@ -305,9 +305,9 @@ impl Client<'_> {
     /// Publish actual PCM retired by DMA. Mark startup, pause and drain
     /// inactive. The caller enables accounting after priming the reserve.
     #[cfg(feature = "audio-engine-output-irq")]
-    pub fn set_peq_playback(&mut self, retired: u32, active: bool) {
+    pub fn set_peq_playback(&mut self, retired: u32, active: bool, queued: u32) {
         if let Some(control) = self.peq {
-            control.set_playback(retired, active);
+            control.set_playback(retired, active, queued);
         }
     }
 

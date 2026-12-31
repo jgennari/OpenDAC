@@ -747,9 +747,9 @@ impl Player {
             // Keep the shorter slice for lower-rate compressed playback.
             if self.wav { 80 * 48 } else { 40 * 48 }
         } else if self.source.as_ref().is_some_and(|s| s.urgent(now_us())) {
-            320 * 48
+            1000 * 48
         } else {
-            192 * 48
+            512 * 48
         }
     }
 
@@ -1010,7 +1010,11 @@ impl Player {
                 #[cfg(target_arch = "arm")]
                 if high_rate {
                     let retired = render.frames();
-                    client.set_peq_playback(retired, !paused && retired != 0);
+                    client.set_peq_playback(
+                        retired,
+                        !paused && retired != 0,
+                        render.accepted.saturating_sub(retired),
+                    );
                 }
                 render.peq.dispatch(client);
                 // Audio-only callbacks also run during control and panel work.

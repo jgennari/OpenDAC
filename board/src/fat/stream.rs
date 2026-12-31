@@ -145,7 +145,7 @@ impl<D: BlockDevice> OwnedFat32<D> {
         dst: &mut [u8],
         cache: &mut FatLinkCache,
     ) -> Result<FileStep, Error<D::Error>> {
-        self.poll_file_using(cursor, offset, dst, Some(cache), false)
+        self.poll_file_using(cursor, offset, dst, Some(cache), true)
     }
 
     /// Read a tag sector into caller storage without evicting the shared
@@ -168,7 +168,7 @@ impl<D: BlockDevice> OwnedFat32<D> {
         offset: u64,
         dst: &mut [u8],
         #[cfg(feature = "player")] mut links: Option<&mut FatLinkCache>,
-        #[cfg(feature = "player")] tag_sector: bool,
+        #[cfg(feature = "player")] direct_sector: bool,
     ) -> Result<FileStep, Error<D::Error>> {
         #[cfg(not(feature = "player"))]
         let next_link = Self::next;
@@ -222,7 +222,7 @@ impl<D: BlockDevice> OwnedFat32<D> {
 
         let lba = self.layout.lba(cursor.cluster, sector % spc)?;
         #[cfg(feature = "player")]
-        if tag_sector
+        if direct_sector
             && offset.is_multiple_of(512)
             && self.cached != Some(lba)
             && let Ok(sector) = <&mut [u8; 512]>::try_from(&mut *dst)

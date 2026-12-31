@@ -190,13 +190,17 @@ impl Control {
         }
     }
 
-    pub(super) fn set_playback(&self, retired: u32, active: bool) {
+    pub(super) fn set_playback(&self, retired: u32, active: bool, queued: u32) {
         let previous = self.playback.load(Ordering::Relaxed);
         let mut epoch = previous & PLAYBACK_EPOCH;
         if active && previous & PLAYBACK_ACTIVE == 0 {
             epoch = epoch.wrapping_add(1 << 24) & PLAYBACK_EPOCH;
         }
-        let next = epoch | (retired & RETIRED_MASK) | (u32::from(active) << 31);
+        // A full decode burst and three DMA blocks can absorb scheduling
+        // jitter without dropping the requested cascade.
+        let safe = queued >= 4096 + 3 * crate::i2s::dma::BLOCK_FRAMES as u32;
+        let next =
+            epoch | (u32::from(safe) << 30) | (retired & RETIRED_MASK) | (u32::from(active) << 31);
         if next != previous {
             self.playback.store(next, Ordering::Relaxed);
         }
@@ -247,7 +251,9 @@ impl Control {
 // One atomic snapshot pairs the wrapping DMA count with its playback epoch.
 // The epoch changes on resume even if CAL published no PCM while paused.
 const RETIRED_MASK: u32 = 0x00ff_ffff;
-const PLAYBACK_EPOCH: u32 = 0x7f00_0000;
+const PLAYBACK_EPOCH: u32 = 0x3f00_0000;
+#[cfg(any(test, all(target_arch = "arm", not(feature = "split-player"))))]
+const SUPPLY_SAFE: u32 = 1 << 30;
 const PLAYBACK_ACTIVE: u32 = 0x8000_0000;
 
 #[cfg(any(test, target_arch = "arm"))]
@@ -269,7 +275,7 @@ impl Supply {
         // stalls. Require a loss of two blocks over at least two windows.
         const LOSS: u16 = 2 * crate::i2s::dma::BLOCK_FRAMES as u16;
 
-        if self.anchor == 0 || (self.anchor ^ playback) & !RETIRED_MASK != 0 {
+        if self.anchor == 0 || (self.anchor ^ playback) & (PLAYBACK_ACTIVE | PLAYBACK_EPOCH) != 0 {
             self.anchor = 0;
             self.frames = 0;
             self.deficit = 0;
@@ -301,7 +307,7 @@ impl Supply {
         }
         self.anchor = playback;
         self.frames = 0;
-        losing && self.windows >= 2 && self.deficit >= LOSS
+        losing && self.windows >= 2 && self.deficit >= LOSS && playback & SUPPLY_SAFE == 0
     }
 }
 
@@ -645,20 +651,20 @@ mod tests {
 
             for (burst, demand) in [0, 0, 4800, 4800, 4800].into_iter().enumerate() {
                 let active = burst >= 2;
-                client.set_peq_playback(retired, active);
+                client.set_peq_playback(retired, active, reserve as u32);
                 worker.poll_peq(&mut signal, &control, &mut renderer, true, ticks);
                 assert!(!client.poll_pcm(|_| true));
                 // Also take a worker poll while the input request is still open.
                 retired += demand;
                 reserve -= demand as i32;
-                client.set_peq_playback(retired, active);
+                client.set_peq_playback(retired, active, reserve as u32);
                 worker.poll_peq(&mut signal, &control, &mut renderer, true, ticks);
                 assert!(client.poll_input(|_, _| Ok::<_, ()>(1)));
 
                 for chunk in 1..=BURST_FRAMES / PCM_FRAMES {
                     if burst == 1 && chunk * PCM_FRAMES == BURST_FRAMES {
                         // Enable accounting after the playback reserve is primed.
-                        client.set_peq_playback(retired, true);
+                        client.set_peq_playback(retired, true, reserve as u32);
                     }
                     worker.poll_peq(&mut signal, &control, &mut renderer, true, ticks);
                     assert!(client.poll_pcm_peq(|pcm, info| {
@@ -702,6 +708,17 @@ mod tests {
                 }));
             }
         }
+    }
+
+    #[test]
+    fn full_reserve_survives_dma_jitter_at_a_burst_boundary() {
+        let mut supply = Supply::default();
+        let mut playback = PLAYBACK_ACTIVE | SUPPLY_SAFE;
+        for _ in 0..3 {
+            assert!(!supply.observe(playback, BURST_FRAMES, || true));
+            playback += 4800;
+        }
+        assert!(supply.observe(playback & !SUPPLY_SAFE, BURST_FRAMES, || true));
     }
 
     #[test]

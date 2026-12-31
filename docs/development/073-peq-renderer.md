@@ -43,9 +43,16 @@ separate qualification requirements.
 At 88.2 and 96 kHz the ten-section path also compares PCM production with
 DMA retirement across full decode bursts. A cumulative loss of two DMA
 blocks over at least two losing windows switches the stream to retained
-trim and SKIP. Startup and pause do not count toward this deficit. This
+trim and SKIP only if queued audio has fallen below 5,536 frames (one
+4,096-frame burst plus three DMA blocks). Startup and pause do not count toward this deficit. This
 guard measures supply including input waits. It cannot recover samples
 after an underrun.
+
+Core A reads aligned playback sectors directly into the compressed ring.
+At high rates it polls for up to 512 µs per foreground slice, or 1 ms
+when the ring needs urgent service. CAL requests up to 1,024 bytes of
+sequential FLAC data after metadata and can decode buffered samples
+while the next request is outstanding.
 
 Run the linked SD stress, rate transition and wire-reference tests with
 `NANO_RX="$(./scripts/player.sh path)" cargo test --offline --locked --release -p opendac-sim --test peq_matrix -- --ignored --nocapture`.
