@@ -1,0 +1,47 @@
+# Nano equalizer integration
+
+The Nano UI exposes its board boundary through `Ui::equalizer()`. Call
+`Equalizer::restore` during startup to supply the saved selection and expose
+the Sound Home card after Player. Keep an invalid row and disable the saved
+preference for a missing or changed source. The library shortcut remains an
+optional caller through `Ui::open_equalizer`. The USB DAC keeps its controls and
+shows skipped when PEQ has been requested.
+
+- Consume `take_engine_request` after input and asynchronous UI results. It
+  coalesces edits by revision. Publish `set_engine` after application at a block
+  boundary. Supply the effective trim, attenuation requirement, risk, and actual
+  clip telemetry. A preference ID authorizes persistence after acknowledgment.
+  When toggling a preference, use the last saved profile for that ID. Draft
+  changes and compare are transient.
+- For requests with `allow_increase == false`, retain stronger safety attenuation.
+  Keep the previous state on a rejected replacement and suspend output if a
+  fault prevents safe retention. For unmatched compare use the lower of wet trim
+  and zero, retaining any stronger attenuation. Enable in-field audition through
+  `set_live_preview` once those engine constraints are available. The preview
+  can be cancelled with a new revision of the previous profile.
+- Consume `take_curve_request` off the playback callback. Supply 124 response
+  samples before preamp, in dB tenths. Frequency at column `x` is
+  `20 * 10^((x - 2) / 41)` Hz. Supply the marker columns with
+  `2 + round(41 * log10(hz / 20))`. Report only completed samples for the
+  corresponding revision. The UI drops superseded results and draws a dotted
+  zero while data for a new output rate is pending.
+- For `list_request`, resolve a stable anchor before choosing a window. `Rows`
+  uses indices in the UI menu, so physical rows in Imported or My Presets
+  begin at index 1. Return the three-row window around the resolved index,
+  with the nearest full window at either end. Labels are zero-terminated
+  or fully occupied byte arrays. Supply a short volume tag and a filename
+  suffix that distinguishes collisions. Keep storage metadata and validation
+  outside the OLED rendering path.
+- Service `take_storage_request` asynchronously. Return matching tokens,
+  `Preset` for reads, saves and renames, and `Done` for rescan and delete.
+  For save with a blank name assign the next free User number. Report an
+  error with a short reason and optional line number. The UI retains the
+  draft and the failed operation for retry. Transitions to a new saved
+  selection require verified writes.
+- Tick and render through the existing UI methods. Engine, curve and storage
+  reporting methods return whether the presentation needs a redraw. Pending
+  scans and focused filenames also use elapsed UI time.
+
+Run `CARGO_BUILD_JOBS=2 cargo test -p opendac --lib ui::` for the OLED and
+navigation tests. The UI worktree has no physical Nano checks. Use the
+integrated board build for simulator, timing, flash-size and analog evidence.

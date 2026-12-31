@@ -1,3 +1,4 @@
+mod peq;
 use super::{Directory, NOTES, Page, Tool, Transport, Ui, nearest_note};
 use super::{HomeItem, LiveTool, SETTINGS, UsbDacCause, UsbMode, UsbStatus};
 use crate::signal::Signal;
@@ -408,6 +409,7 @@ pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
     let tool = ui.tool();
     match ui.page {
         Page::Home => home(frame, ui),
+        Page::Equalizer => peq::render(frame, ui, &mut || {}),
         Page::Tools => tool_card(frame, ui),
         Page::Settings | Page::EditSetting => settings(frame, ui, &mut || {}),
         Page::Tool(Tool::Usb) | Page::UsbStatus => usb(frame, ui),
@@ -561,9 +563,18 @@ fn home_serviced(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
     );
 }
 
-fn home_labels(ui: &Ui) -> (&'static [u8], &'static [u8], Icon) {
+fn home_labels(ui: &Ui) -> (&'static [u8], &[u8], Icon) {
     match ui.home_item() {
         HomeItem::Player => (b"PLAYER", player_subtitle(ui), Icon::Note),
+        HomeItem::Sound => (
+            b"SOUND",
+            if ui.peq.enabled {
+                peq::trimmed(&ui.peq.active.name)
+            } else {
+                b"EQ OFF"
+            },
+            Icon::Sliders,
+        ),
         HomeItem::Tools => (b"TOOLS", b"TEST SIGNALS", Icon::Wave),
         HomeItem::Usb => (b"USB", b"CONNECT HOST", Icon::Usb),
         HomeItem::Settings => (b"SETTINGS", b"PREFERENCES", Icon::Sliders),
@@ -916,6 +927,10 @@ fn usb_dac(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
     };
     let mut x = ui.header_right(frame) - measure(label, true);
     frame.fill(39, 2, width.min(x.saturating_sub(42)), 1, true);
+    if ui.peq.enabled {
+        frame.fill(43, 0, 7, 5, false);
+        peq::badge(frame, 43, 0, super::peq::SignalState::Skip);
+    }
     for part in label.chunks(4) {
         x = ink(frame, x, 0, part, true, 1);
         service();
@@ -1556,6 +1571,7 @@ fn now_playing(
     } else if ui.volume_ms != 0 {
         listening_volume(frame, ui, service);
     } else {
+        peq::badge(frame, 2, 9, ui.peq.engine.signal);
         let meters = playing && browser.meters != [0, 0];
         let mut by = [0; 64];
         caption(
@@ -1642,6 +1658,9 @@ impl Ui {
         if self.usb_dac_open() && self.usb.meters.is_some() {
             frame.bytes.fill(0);
             usb_dac(frame, self, service);
+        } else if self.page == Page::Equalizer {
+            frame.bytes.fill(0);
+            peq::render(frame, self, service);
         } else if self.page == Page::Home {
             frame.bytes.fill(0);
             home_serviced(frame, self, service);

@@ -3,6 +3,7 @@
 pub mod display;
 pub mod hold;
 mod music;
+pub mod peq;
 pub use music::{Directory, LibraryCommand, LibraryView, MusicCommand, MusicFormat, Transport};
 
 use crate::battery::{Battery, Supply};
@@ -100,6 +101,7 @@ impl Tool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Page {
     Home,
+    Equalizer,
     Tool(Tool),
     TuneWave,
     UsbStatus,
@@ -118,6 +120,7 @@ enum LiveTool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HomeItem {
     Player,
+    Sound,
     Tools,
     Usb,
     Settings,
@@ -213,6 +216,8 @@ const STEREO: &[Choice] = &[
 /// The current screen, selected signal and pending playback and WAV requests.
 pub struct Ui {
     music: music::Music,
+    peq: peq::Equalizer,
+    peq_return: Page,
     nano: bool,
     page: Page,
     home_index: usize,
@@ -282,6 +287,8 @@ impl Default for Ui {
     fn default() -> Self {
         Self {
             music: music::Music::default(),
+            peq: peq::Equalizer::default(),
+            peq_return: Page::Home,
             nano: false,
             page: Page::Home,
             home_index: 0,
@@ -329,6 +336,22 @@ impl Ui {
             nano: true,
             ..Self::default()
         }
+    }
+
+    /// Board-facing equalizer requests and reports.
+    pub fn equalizer(&mut self) -> &mut peq::Equalizer {
+        &mut self.peq
+    }
+
+    /// Open PEQ over a local caller. Signal tools and USB keep their own controls.
+    pub fn open_equalizer(&mut self) -> bool {
+        if !self.peq.available || !matches!(self.page, Page::Home | Page::Tool(Tool::Music)) {
+            return false;
+        }
+        self.peq_return = self.page;
+        self.page = Page::Equalizer;
+        self.peq.enter();
+        true
     }
 
     /// Apply a Nano control input and return the signal requested by Play.
@@ -437,6 +460,7 @@ impl Ui {
         if matches!(
             self.page,
             Page::Home
+                | Page::Equalizer
                 | Page::Settings
                 | Page::EditSetting
                 | Page::Tool(Tool::Usb)
@@ -467,12 +491,13 @@ impl Ui {
         match self.page {
             Page::Home => match self.home_item() {
                 HomeItem::Player => Tool::Music,
+                HomeItem::Sound => Tool::Screen,
                 HomeItem::Tools => Tool::Tone,
                 HomeItem::Usb => Tool::Usb,
                 HomeItem::Settings => Tool::Screen,
             },
             Page::Tools => Tool::ALL[self.tools_index + 1],
-            Page::Settings | Page::EditSetting => Tool::Screen,
+            Page::Equalizer | Page::Settings | Page::EditSetting => Tool::Screen,
             Page::Tool(tool) => tool,
             Page::TuneWave => Tool::Waveform,
             Page::UsbStatus => Tool::Usb,
@@ -480,12 +505,18 @@ impl Ui {
     }
 
     fn home_len(&self) -> usize {
-        3 + usize::from(self.usb.enabled)
+        3 + usize::from(self.usb.enabled) + usize::from(self.peq.available)
     }
 
     fn home_item(&self) -> HomeItem {
-        match self.home_index {
-            0 => HomeItem::Player,
+        if self.peq.available && self.home_index == 1 {
+            return HomeItem::Sound;
+        }
+        match self
+            .home_index
+            .saturating_sub(usize::from(self.peq.available))
+        {
+            _ if self.home_index == 0 => HomeItem::Player,
             1 => HomeItem::Tools,
             2 if self.usb.enabled => HomeItem::Usb,
             _ => HomeItem::Settings,
@@ -939,6 +970,14 @@ impl Ui {
         }
 
         match self.page {
+            Page::Equalizer => {
+                if event == Event::Play {
+                    self.equalizer_play();
+                } else if self.peq.input(event) {
+                    self.page = self.peq_return;
+                }
+                return;
+            }
             Page::Home => {
                 match event {
                     Event::Rotate(steps) => {
@@ -948,9 +987,12 @@ impl Ui {
                     Event::Select | Event::Play if self.home_item() == HomeItem::Player => {
                         self.music_input(event);
                     }
+                    Event::Select if self.home_item() == HomeItem::Sound => {
+                        self.open_equalizer();
+                    }
                     Event::Select => {
                         self.page = match self.home_item() {
-                            HomeItem::Player => unreachable!(),
+                            HomeItem::Player | HomeItem::Sound => unreachable!(),
                             HomeItem::Tools => Page::Tools,
                             HomeItem::Usb => Page::Tool(Tool::Usb),
                             HomeItem::Settings => Page::Settings,
@@ -1010,7 +1052,7 @@ impl Ui {
             Page::Tools => {
                 self.tools_index = offset_index(self.tools_index, detents, Self::TOOLS_LEN)
             }
-            Page::Home | Page::Settings | Page::EditSetting => unreachable!(),
+            Page::Home | Page::Equalizer | Page::Settings | Page::EditSetting => unreachable!(),
             Page::Tool(Tool::Tone) | Page::TuneWave => {
                 let hz = i64::from(self.hz) + i64::from(detents) * i64::from(self.tone_step());
                 self.set_hz(hz.clamp(i64::from(MIN_HZ), i64::from(MAX_HZ)) as u32);
@@ -1088,8 +1130,11 @@ impl Ui {
         }
         let timeout = TIMEOUTS[self.timeout_index];
         let mut next = u32::MAX;
+        if self.page == Page::Equalizer {
+            next = self.peq.next_change_ms();
+        }
         if timeout != 0 && !self.bench_running() {
-            next = timeout.saturating_sub(self.idle_ms);
+            next = next.min(timeout.saturating_sub(self.idle_ms));
         }
         if self.feedback.is_some() {
             next = next.min(self.feedback_ms);
@@ -1104,6 +1149,9 @@ impl Ui {
 
     /// Advance the inactivity and export feedback timers.
     pub fn tick(&mut self, elapsed_ms: u32) {
+        if self.page == Page::Equalizer {
+            self.peq.tick(elapsed_ms);
+        }
         let timeout = TIMEOUTS[self.timeout_index];
         if timeout != 0 && !self.bench_running() {
             self.idle_ms = self.idle_ms.saturating_add(elapsed_ms);

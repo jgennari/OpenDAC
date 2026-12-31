@@ -122,6 +122,15 @@ impl Ui {
         }
     }
 
+    pub(super) fn equalizer_play(&mut self) {
+        if let Some(mut browser) = self.music.standalone.take() {
+            if browser.queue.is_some() {
+                browser.now_input(&mut self.music, Event::Play);
+            }
+            self.music.standalone = Some(browser);
+        }
+    }
+
     /// The playback session, including while browsing in standalone mode.
     pub fn transport(&self) -> Option<Transport> {
         self.music.now
@@ -526,7 +535,11 @@ impl Ui {
     pub fn music_playback_open(&self) -> bool {
         matches!(
             self.page,
-            Page::Home | Page::Tool(Tool::Music) | Page::Settings | Page::EditSetting
+            Page::Home
+                | Page::Equalizer
+                | Page::Tool(Tool::Music)
+                | Page::Settings
+                | Page::EditSetting
         )
     }
 
@@ -549,7 +562,11 @@ impl Ui {
         !self.asleep
             && matches!(
                 self.page,
-                Page::Home | Page::Settings | Page::EditSetting | Page::Tool(Tool::Music)
+                Page::Home
+                    | Page::Equalizer
+                    | Page::Settings
+                    | Page::EditSetting
+                    | Page::Tool(Tool::Music)
             )
             && !self.music_now_playing()
     }
