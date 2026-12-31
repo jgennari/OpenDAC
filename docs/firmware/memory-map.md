@@ -1,6 +1,6 @@
 # Echo Nano memory map
 
-The **224 KiB player** leaves **34,512 bytes for growth** in the measured Apple Silicon build after protecting the 4,096-byte minimum. The image and Core B mirror each use 32 KiB more SRAM. Writable capacity stays unchanged. The chip has 1 MiB of SRAM across five banks. One KiB is 1,024 bytes.
+The **224 KiB player** leaves **4,044 bytes for growth** in the [pinned build at 6a82dec](../development/opt-player.md) after protecting the 4,096-byte minimum. The image and Core B mirror each use 32 KiB more SRAM. Writable capacity stays unchanged. The chip has 1 MiB of SRAM across five banks. One KiB is 1,024 bytes.
 
 The [physical trial](../development/rx224.md) verified startup, decoding, playback and Loader return on one unloaded HW 1.0.0 Nano. Battery cold boot and recovery from an actual early crash remain open.
 
@@ -11,7 +11,7 @@ The [physical trial](../development/rx224.md) verified startup, decoding, playba
 3. During playback the player reads chunks of a song from microSD into a circular buffer. The decoder turns compressed audio into PCM samples. Small PCM buffers feed the audio output while the next samples are prepared.
 4. Flash and microSD retain their contents when power is removed. The player rebuilds its working state in SRAM at startup.
 
-The [bench recovery record](../recovery.md) reports 983,040 sectors, or **480 MiB visible to the loader** assuming 512-byte sectors. Two 11 MiB application slots were read back. Each slot is a container with headers and padding. The 192 KiB player occupies about 1.7% of one slot. The remaining 458 MiB outside those slots is unaccounted for here. Raw flash capacity and free space are unconfirmed.
+The [bench recovery record](../recovery.md) reports 983,040 sectors, or **480 MiB visible to the loader** assuming 512-byte sectors. Two 11 MiB application slots were read back. Each slot is a container with headers and padding. The 224 KiB player occupies about 2.0% of one slot. The remaining 458 MiB outside those slots is unaccounted for here. Raw flash capacity and free space are unconfirmed.
 
 ## Where the 1 MiB goes
 
@@ -38,11 +38,13 @@ Bank sizes follow [RKNanoD TRM, Table 12-1](https://rockchip.fr/Rockchip%20RKNan
 | `0x03010000` | 37 | First part of the native playback arena |
 | `0x03019400` | 32 | Remaining native playback arena, including source input |
 | `0x03021400` | 2 | FAT filesystem buffers |
-| `0x03021c00` | 185 | Outside the allocations above, availability unconfirmed |
+| `0x03021c00` | 9 | Codec page tail and separation before the catalog |
+| `0x03024000` | 128 | [Mount catalog](../development/0510-memory.md) |
+| `0x03044000` | 48 | Contains the relocated Loader during boot. Unallocated by the standard player after handoff |
 
 Count shared space once. After the boot test clears scratch, card and media state occupy its base. The last 4 KiB accommodates listing data and a 32-byte diagnostic marker. The IRQ player puts DMA buffers in the combined 69 KiB playback arena. USB File and USB DAC share a 32 KiB overlay at its start after retirement. Core B shares its own 37 KiB decoder workspace between FLAC and MP3. See the [buffer lifetimes and handoff tests](../development/057-lifetimes.md).
 
-The [20 KiB reservation and 185 KiB gap](../development/057-memory.md#sysram0-ownership) retained their test patterns at simulator checkpoints. Neither is available for allocation until ownership is established on hardware. The [Core B experiment](../development/057-coreb.md) shortened the copy by 5,360 bytes on the sprint baseline but failed the layout verifier. The current layout moves the entire low image instead.
+The [20 KiB reservation and 185 KiB gap](../development/057-memory.md#sysram0-ownership) retained their test patterns at simulator checkpoints. That measurement predates the catalog. The 185 KiB now comprises the 9, 128 and 48 KiB rows above. The [saved Loader replay](../development/cap-loader.md) tested a second module in the catalog reservation before the application took ownership. The [Core B experiment](../development/057-coreb.md) shortened the copy by 5,360 bytes on the sprint baseline but failed the layout verifier. The current layout moves the entire low image instead.
 
 ## Executable ranges
 
@@ -58,15 +60,15 @@ The [Loader replay](firmware-size.md) observed a read at `0x030880d0`, just 208 
 
 ## What fits in the player image
 
-Local RX SHA-256 is `e2b6a3166fff391ba85243199cf51e646011da8af22c0ee1e790590c040a986f`. Toolchains can change these figures. Check the CI size report before budgeting a feature.
+Local RX SHA-256 is `45597a3ae11f3e97d89888879d71cd507f0fd02815e4c4e5d50107c2e0eb1c99`. Toolchains can change these figures. Check the CI size report before budgeting a feature.
 
 | Linked contents | Bytes |
 | --- | ---: |
 | Interrupt vectors | 1,024 |
-| Instructions (`.text`) | 162,206 |
-| Constants and lookup tables (`.rodata`) | 23,424 |
+| Instructions (`.text`) | 198,246 |
+| Constants and lookup tables (`.rodata`) | 17,852 |
 | ARM exception index and alignment | 18 |
-| Gap before the fixed startup page | **38,608** |
+| Gap before the fixed startup page | **8,140** |
 | Startup proof (`.high_page`) | 4,096 |
 | **Total** | **229,376** |
 
@@ -76,20 +78,20 @@ The [size report](../verification/metrics.md) assigns linked bytes by symbol. In
 
 | Feature | Local code (B) | Constants (B) |
 | --- | ---: | ---: |
-| MP3 | 22,288 | 9,858 |
-| Other or unattributed | 27,156 | 13,052 |
-| Playback and codec output | 35,796 | 0 |
+| Other or unattributed | 38,506 | 8,579 |
+| Library and queue | 29,270 | 0 |
+| USB | 18,212 | 0 |
+| SD and FAT | 15,248 | 0 |
+| MP3 | 21,616 | 8,759 |
+| Display and UI | 24,506 | 0 |
+| Playback and codec output | 36,764 | 0 |
+| Core B worker | 2,018 | 0 |
+| Signal tools | 5,906 | 514 |
 | FLAC | 6,200 | 0 |
-| Core B worker | 1,892 | 0 |
-| Library and queue | 19,978 | 0 |
-| SD and FAT | 9,438 | 0 |
-| Display and UI | 21,638 | 0 |
-| USB | 11,998 | 0 |
-| Signal tools | 5,822 | 514 |
 
 ### Refresh the snapshot
 
-Run `./scripts/build-dist.sh --verify` from the repository root. Match the clean commit, verification status and checksums in the [distribution manifest](../build-map.md#local-build-output) to `target/dist/firmware/player-size.json`. For GitHub, download the matching workflow's `player-elf` artifact and run the same analyzer on the extracted ELF.
+Run `./scripts/with-mp3-toolchain.sh ./scripts/build-dist.sh --verify` from the repository root. Match the clean commit, verification status and checksums in the [distribution manifest](../build-map.md#local-build-output) to `target/dist/firmware/player-size.json`. For GitHub, download the matching workflow's `player-elf` artifact and run the same analyzer on the extracted ELF.
 
 ```sh
 cargo run --offline --locked --quiet -p opendac-xtask -- player-size /path/to/player --report ci-size.json

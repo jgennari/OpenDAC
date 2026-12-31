@@ -80,7 +80,7 @@ Complete the v0.9.0 release-candidate gates above before promoting the hardware 
 
 ### Cache performance and RAM ownership
 
-- [ ] Establish physical ownership of the [20 KiB reservation and 185 KiB SYSRAM0 gap](docs/development/057-memory.md) separately across cold boot, Loader return and recovery. Keep both out of the budget.
+- [ ] Check the [20 KiB reservation, catalog boundaries and 48 KiB Loader region](docs/firmware/memory-map.md#core-a-working-memory) across cold boot, Loader return and recovery. Keep unqualified ranges out of the budget.
 - [ ] Measure cache misses and SD reads on HW 1.0.0 for Files, Artists and Albums. Include Back after paging through a child folder.
 - [ ] Compare first and repeat visits while idle and during FLAC playback. Record time to the first usable row, missed inputs, stale results and audio underruns.
 - [ ] Verify a true battery cold start and fault recovery on hardware. [Standby, Loader resets and simulated crashes](docs/development/053-qualification.md) cover different conditions.
