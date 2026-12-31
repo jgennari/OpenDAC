@@ -50,8 +50,7 @@ With the [private reference files](split-slot.md), run
 `target/player/package-split/` and replay the exact candidate with both
 saved Loaders. This command performs no device I/O. Keep the package
 private. The [hardware probe](cap-hardware.md) tested a fixed function
-on USB power. The decoder still needs physical playback, cold boot and
-recovery qualification.
+on USB power. The [split hardware run](../verification/split-nano.md) reached both codec frame counts. OLED standby blocked normal shutdown. Cold boot and early failure recovery remain open.
 
 ## Player memory
 
