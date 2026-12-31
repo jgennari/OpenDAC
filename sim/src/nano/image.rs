@@ -270,12 +270,11 @@ fn elf(data: &[u8]) -> Result<Image<'_>, String> {
         *dest = Some((offset, segment));
     }
     let (offset, payload) = load.ok_or("missing ELF RX load")?;
-    if let Some((ext_offset, ext)) = extension {
-        if payload.len() != MAX_RX
-            || (offset < ext_offset + ext.len() && ext_offset < offset + payload.len())
-        {
-            return Err("invalid paired ELF RX loads".into());
-        }
+    if let Some((ext_offset, ext)) = extension
+        && (payload.len() != MAX_RX
+            || (offset < ext_offset + ext.len() && ext_offset < offset + payload.len()))
+    {
+        return Err("invalid paired ELF RX loads".into());
     }
     let reset = vectors(payload, MAX_RX)?;
     if word(header, 24)? != reset {
