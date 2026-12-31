@@ -6,8 +6,8 @@ Core B payload still has to arrive at boot. Packing it into the current
 single-load player consumes **2,664 bytes more** than the pinned image and
 leaves **1,380 bytes above the 4 KiB reserve**. The strongest result is
 **185,900 fewer bytes staged in HIGHRAM1**. A separate transport for the
-payload would expose the Core A savings to the slot budget, but this
-experiment establishes no such transport.
+payload exposes the Core A savings in the [simulated handoff](#separate-module-handoff-in-the-simulator).
+That experiment starts with the module already in RAM at the Loader handoff.
 
 ## Linked measurements
 
@@ -146,3 +146,74 @@ launch without relaxing the proof page or Loader guard. The remaining
 HIGHRAM1 span is unqualified for other uses. Changing its ownership or
 the probe location requires warm-reset, SRAM alias, timing and physical
 playback qualification. This experiment used no physical device.
+
+## Separate module handoff in the simulator
+
+Virtual Nano loads the Core A ELF and places the existing **39,380-byte**
+`cal.bin` at `0x03024000..0x0302d9d4` before the first Reset instruction.
+This injects the module at the boundary where the
+[saved Loader replay](../cleanup-loader.md) stops. Core A's Reset shim
+copies it to `0x03044000..0x0304d9d4` before entering Rust and before the
+mount catalog can claim the original range. The copy overwrites part of
+the retired Loader's modeled address range. During playback startup,
+Core A's existing staging and readback copy from `0x03044000` to
+`0x01028000..0x010319d4` and publish the translated CAL entry points.
+
+| Linked measurement | Separate module |
+| --- | ---: |
+| Core A link text | 170,946 B |
+| Core A link read-only data | 8,464 B |
+| Core A extent through exception index, ending at `0x0307c0e4` | 180,452 B |
+| Gap before proof at `0x03087000` | 44,828 B |
+| Gap above the 4 KiB reserve | 40,732 B |
+| Core A load segment, including proof and padding | 229,376 B |
+| CAL module delivered separately | 39,380 B |
+
+Removing the packed section recovers **39,352 bytes** before the proof
+page compared with the packed split. The low RX extent grows by 28 bytes
+after adding the Reset copy and changing vector validation to use the
+staging range. The player still loads one 224 KiB segment and the new
+gap is zero padding. The layout test checks the load and run addresses,
+the module digest and the proof page, and searches the whole ELF for the
+original module bytes. It finds neither a `.cal_payload` section nor the
+complete module.
+
+The playback test fills the staging range with dirty data before Reset,
+then checks the relocated bytes before mounting a card. It overwrites the
+entire Loader copy before mounting and checks that the catalog writes to
+that region. MP3 at 44.1 kHz and FLAC at 48 kHz each play to EOF, restart
+and stop before EOF, then restart and play to EOF again. The test checks
+the complete plays against the pinned PCM references and clears CAL's
+execution range between runs to require restaging. A separate FLAC run
+with no preload retires silently with zero source frames credited.
+
+The tested player is saved locally as `target/cap-core/final.elf`. Its
+file SHA-256 is `2fdecb1b23f36d274c4f2c6575e2d68ca863b4b6be37fb7e0c6d52890d4cd887`
+and its RX SHA-256 is `6af919212b38cecf402305c73cb71ae5fcc3249d09a4d840c00266b4491fdcfd`.
+The CAL module SHA-256 is
+`01f97b11535125e3eb405ab09cadfd7ea13986eb9ba900e639c1432ef4865336`.
+
+The [scratch patch](cap-core-separate-module.patch) includes the Core A
+split, the Reset copy and the dedicated simulator tests. Apply it to a
+fresh archive of the pinned baseline. Use the existing private
+`target/cap-core/cal.bin` or recreate it with steps 1 and 2 above. Point
+the compiler variables at the locally installed Clang and llvm-ar 22.1.2.
+
+```sh
+# Run from the cap/core worktree root. Choose a fresh scratch path.
+scratch="$PWD/target/cap-core/repro"
+cal="$PWD/target/cap-core/cal.bin"
+llvm=/Users/joey/Source/EchoLab/target/toolchains/LLVM-22.1.2-macOS-ARM64/bin
+mkdir "$scratch"
+git archive 6a82decb7cd45a95ad181ff3732c9d7fd4b18ac0 | tar -xf - -C "$scratch"
+git apply --directory=target/cap-core/repro docs/development/cap-core-separate-module.patch
+cd "$scratch"
+export RUSTUP_TOOLCHAIN=1.96.0 OPENDAC_PIN_PLAYER=1 CARGO_NET_OFFLINE=true
+export CXX_thumbv7m_none_eabi="$llvm/clang++" AR_thumbv7m_none_eabi="$llvm/llvm-ar"
+./scripts/player.sh build
+NANO_RX="$PWD/target/player/thumbv7m-none-eabi/release/player"   NANO_CAL_MODULE="$cal"   cargo test --offline --locked --release -p opendac-sim --test dual_core   -- --ignored linked_separate_cal_module --nocapture
+```
+
+The offline result starts at handoff. Separate Loader delivery and 48 KiB
+retention are separate experiments. Physical boot and playback remain
+unqualified.

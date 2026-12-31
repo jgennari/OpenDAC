@@ -1,0 +1,455 @@
+diff --git a/board/player.ld b/board/player.ld
+--- a/board/player.ld
++++ b/board/player.ld
+@@ -23,14 +23,19 @@
+     .rodata : { *(.rodata .rodata.*) } > IMAGE :image
+     .ARM.exidx : { *(.ARM.exidx*) } > IMAGE :image
+
+-    /* CAL stages a duplicate of low RX at a fixed delta. Its PC-relative
+-       calls, literals and tables keep their original layout. No extra load. */
+-    __cal_rx_source = ORIGIN(IMAGE);
+-    __cal_rx_limit = ORIGIN(IMAGE) + LENGTH(IMAGE) - LAYOUT_PAGE;
++    /* Separate module. These addresses allocate no player ELF section. */
++    __cal_module_bytes = 39380;
++    __cal_module_load = __catalog_start;
++    __cal_rx_source = __catalog_end;
++    __cal_rx_limit = __cal_rx_source + __cal_module_bytes;
++    ASSERT(__cal_module_load == 0x03024000 && __cal_rx_source == 0x03044000
++        && (__cal_module_bytes & 3) == 0
++        && __cal_module_load + __cal_module_bytes <= __catalog_end
++        && __cal_rx_limit <= ORIGIN(IMAGE), "bad separate CAL module bounds")
+     __cal_rx_base = ORIGIN(CAL_RX);
+     __cal_rx_end = __cal_rx_base + (__cal_rx_limit - __cal_rx_source);
+     ASSERT(__cal_rx_end < ORIGIN(CAL_RX) + LENGTH(CAL_RX), "CAL RX copy exceeds HIGHRAM1")
+-    ASSERT((__cal_rx_base - __cal_rx_source) % LAYOUT_PAGE == 0, "CAL RX copy changes alignment")
++
+
+     /* The startup proof occupies the final page. */
+     .high_page ORIGIN(IMAGE) + LENGTH(IMAGE) - LAYOUT_PAGE : {
+@@ -108,3 +113,8 @@
+     .bss (NOLOAD) : { *(.bss .bss.* COMMON) } > STACK :NONE
+     ASSERT(SIZEOF(.data) + SIZEOF(.bss) == 0, "mutable statics require startup support")
+ }
++
++cal_payload_worker_entry = __cal_rx_source + 8517;
++opendac_decode_core_reset = __cal_rx_source + 1;
++opendac_decode_core_fault = __cal_rx_source + 19;
++opendac_decode_core_fault_park = __cal_rx_source + 31;
+diff --git a/board/src/bin/player/crash.rs b/board/src/bin/player/crash.rs
+--- a/board/src/bin/player/crash.rs
++++ b/board/src/bin/player/crash.rs
+@@ -30,12 +30,6 @@
+ player_crash_entry:
+     cpsid i
+     cpsid f
+-    // The CAL mirror keeps the PC-relative branch to its own fault vector.
+-    // Identify the core before loading or switching to Core A's stack.
+-    ldr r12, ={cpu_id}
+-    ldr.w r12, [r12]
+-    cmp.w r12, #0
+-    bne.w opendac_decode_core_fault
+     mrs r0, msp
+     mrs r1, psp
+     // An NMI interrupting the emergency stack must not overwrite the record.
+@@ -62,7 +56,6 @@
+     .size player_crash_park, . - player_crash_park
+     "#,
+         capture = sym super::capture,
+-        cpu_id = const opendac_board::registers::GRF_BASE + 0xfc,
+     );
+ }
+
+diff --git a/board/src/bin/player/device.rs b/board/src/bin/player/device.rs
+--- a/board/src/bin/player/device.rs
++++ b/board/src/bin/player/device.rs
+@@ -793,6 +793,16 @@
+         movs r1, #2
+         msr control, r1
+         isb
++
++        /* Relocate the independently loaded module before the catalog can claim SYSRAM0. */
++        ldr r0, =__cal_module_load
++        ldr r1, =__cal_rx_source
++        ldr r2, =__cal_rx_limit
++    5:  ldr r3, [r0], #4
++        str r3, [r1], #4
++        cmp r1, r2
++        blo 5b
++        dsb
+         bl {run}
+
+
+diff --git a/board/src/decode_core/boot.rs b/board/src/decode_core/boot.rs
+--- a/board/src/decode_core/boot.rs
++++ b/board/src/decode_core/boot.rs
+@@ -58,35 +58,35 @@
+     core::arch::global_asm!(
+         ".section .text.decode_core_reset, \"ax\"",
+         ".thumb",
+-        ".global opendac_decode_core_reset",
++        ".global opendac_unused_core_reset",
+         ".thumb_func",
+-        "opendac_decode_core_reset:",
++        "opendac_unused_core_reset:",
+         "cpsid i",
+         "dmb sy",
+         "movs r0, #0",
+         "ldr.w r1, [r0, #1024]",
+         "ldr.w r0, [r0, #1028]",
+         "bx r1",
+-        ".global opendac_decode_core_fault",
++        ".global opendac_unused_core_fault",
+         ".thumb_func",
+-        "opendac_decode_core_fault:",
++        "opendac_unused_core_fault:",
+         "cpsid i",
+         // CAL's zero alias maps the vector page in HIGHRAM0. Use no stack.
+         "movs r0, #0",
+         "movs r1, #1",
+         "str r1, [r0, #{fault_latch}]",
+         "dsb sy",
+-        ".global opendac_decode_core_fault_park",
++        ".global opendac_unused_core_fault_park",
+         ".thumb_func",
+-        "opendac_decode_core_fault_park:",
++        "opendac_unused_core_fault_park:",
+         "1: wfi",
+         "b 1b",
+         fault_latch = const FAULT_LATCH_OFFSET,
+     );
+
+     unsafe extern "C" {
+-        fn opendac_decode_core_reset() -> !;
+-        fn opendac_decode_core_fault() -> !;
++        fn opendac_unused_core_reset() -> !;
++        fn opendac_unused_core_fault() -> !;
+     }
+
+     /// Build a reset image for a real reset-vector fetch on Core B. The entry
+@@ -98,8 +98,8 @@
+     ) -> Result<BootImage, InvalidBootImage> {
+         BootImage::new(
+             stack_top,
+-            opendac_decode_core_reset as *const () as u32,
+-            opendac_decode_core_fault as *const () as u32,
++            opendac_unused_core_reset as *const () as u32,
++            opendac_unused_core_fault as *const () as u32,
+             entry as *const () as u32,
+             context,
+         )
+diff --git a/board/src/decode_core/hardware.rs b/board/src/decode_core/hardware.rs
+--- a/board/src/decode_core/hardware.rs
++++ b/board/src/decode_core/hardware.rs
+@@ -1,7 +1,7 @@
+ //! NanoD CAL worker for FLAC and, with audio-engine, MPEG Layer III.
+ //!
+-//! The loader image supplies code and constants in SYSRAM1. Core A mirrors
+-//! low RX to HIGHRAM1 before releasing CAL.
++//! Reset retains the separate module above the SYSRAM0 catalog. Core A
++//! stages that module in HIGHRAM1 before releasing CAL.
+ //! HIGHRAM0 contains the reset image, CAL stack and writable worker state.
+
+ use core::ops::Range;
+@@ -107,12 +107,11 @@
+ }
+
+ impl Vectors {
+-    fn validate(&self) -> Result<(), StartFault> {
+-        let rx = crate::memory::SYSRAM1;
++    fn validate(&self, source: Range<u32>) -> Result<(), StartFault> {
+         if !SHARED.contains(&self.context)
+             || [self.reset, self.fault, self.entry]
+                 .into_iter()
+-                .any(|pc| pc & 1 == 0 || !rx.contains(&(pc & !1)))
++                .any(|pc| pc & 1 == 0 || !source.contains(&(pc & !1)))
+         {
+             return Err(StartFault::Handoff(Refusal::InvalidImage));
+         }
+@@ -584,9 +583,8 @@
+     ///
+     /// Core A must exclusively own CAL, the shared fabric configuration and
+     /// RESERVATION and the HIGHRAM1 RX mirror. Both cores need coherent
+-    /// normal memory there. Low SYSRAM1 RX must contain the worker, its
+-    /// callees and its read-only data and support execution at a fixed delta.
+-    /// Preserve the original RX for absolute references. Keep
++    /// normal memory there. SYSRAM0 staging must contain the complete module,
++    /// linked for the HIGHRAM1 execution address. Keep
+     /// the admitted clocks and power/fabric configuration until CAL retires.
+     /// The settle callback must wait at least 5 µs without accessing these
+     /// resources. Drop the previous client before reinitializing or
+@@ -690,6 +688,7 @@
+         static __cal_rx_source: u32;
+         static __cal_rx_limit: u32;
+         static mut __cal_rx_base: u32;
++        fn cal_payload_worker_entry() -> !;
+         fn opendac_decode_core_reset() -> !;
+         fn opendac_decode_core_fault() -> !;
+     }
+@@ -698,18 +697,15 @@
+         let mut vectors = Vectors {
+             reset: opendac_decode_core_reset as *const () as u32,
+             fault: opendac_decode_core_fault as *const () as u32,
+-            entry: worker_entry as *const () as u32,
++            entry: cal_payload_worker_entry as *const () as u32,
+             context: CONTEXT_ADDR,
+         };
+-        vectors.validate()?;
+         let source = &raw const __cal_rx_source as u32;
+         let limit = &raw const __cal_rx_limit as u32;
+         let destination = &raw mut __cal_rx_base as u32;
++        vectors.validate(source..limit)?;
+         let delta = source - destination;
+         for pc in [&mut vectors.reset, &mut vectors.fault, &mut vectors.entry] {
+-            if !(source..limit).contains(pc) {
+-                return Err(StartFault::Handoff(Refusal::InvalidImage));
+-            }
+             *pc -= delta;
+         }
+         let word_count = size_of::<BootImage>() / size_of::<u32>();
+@@ -927,15 +923,15 @@
+     }
+
+     #[test]
+-    fn vectors_match_boot_image_and_point_into_sysram1() {
+-        let rx = crate::memory::SYSRAM1;
++    fn vectors_match_boot_image_and_point_into_module() {
++        let rx = 0x0304_4000..0x0304_d9d4;
+         let vectors = Vectors {
+             reset: rx.start | 1,
+             fault: rx.end - 1,
+             entry: rx.start + 3,
+             context: SHARED.start,
+         };
+-        vectors.validate().unwrap();
++        vectors.validate(rx.clone()).unwrap();
+         let image = BootImage::new(
+             STACK.end,
+             vectors.reset,
+@@ -959,7 +955,7 @@
+                 ..vectors
+             };
+             assert_eq!(
+-                invalid.validate(),
++                invalid.validate(rx.clone()),
+                 Err(StartFault::Handoff(Refusal::InvalidImage))
+             );
+         }
+diff --git a/sim/src/nano/bus.rs b/sim/src/nano/bus.rs
+--- a/sim/src/nano/bus.rs
++++ b/sim/src/nano/bus.rs
+@@ -428,6 +428,20 @@
+         budget.min(self.audio.until_slot())
+     }
+
++    pub(super) fn cal_module_ram(&mut self) -> (&mut [u8], &mut [u8], &mut [u8]) {
++        use opendac::nano_layout::{CAL_RX_BASE, CATALOG_BASE, CATALOG_BYTES};
++        const BYTES: usize = 39_380;
++        let load = (CATALOG_BASE - RAM_BASE) as usize;
++        let stage = load + CATALOG_BYTES as usize;
++        let run = (CAL_RX_BASE - HIGH_BASE) as usize;
++        let (before_stage, staging) = self.ram.split_at_mut(stage);
++        (
++            &mut before_stage[load..load + BYTES],
++            &mut staging[..BYTES],
++            &mut self.high[run..run + BYTES],
++        )
++    }
++
+     pub(super) fn catalog_ram(&self) -> &[u8] {
+         use opendac::nano_layout::{CATALOG_BASE, CATALOG_BYTES};
+         let start = (CATALOG_BASE - RAM_BASE) as usize;
+diff --git a/sim/src/nano/mod.rs b/sim/src/nano/mod.rs
+--- a/sim/src/nano/mod.rs
++++ b/sim/src/nano/mod.rs
+@@ -89,6 +89,17 @@
+             cycle_budget: 0,
+             board: bus::Board::new(rx),
+         })
++    }
++
++    /// Supply the separate Loader module at the handoff, before executing Reset.
++    pub fn preload_cal_module(&mut self, module: &[u8]) {
++        assert_eq!(self.cycles(), 0);
++        self.cal_module_ram().0.copy_from_slice(module);
++    }
++
++    /// Scratch replay access to the module's load, staging and execution ranges.
++    pub fn cal_module_ram(&mut self) -> (&mut [u8], &mut [u8], &mut [u8]) {
++        self.board.cal_module_ram()
+     }
+
+     /// Enable Core A stack measurement on a freshly loaded Nano, before running it.
+diff --git a/sim/tests/dual_core.rs b/sim/tests/dual_core.rs
+--- a/sim/tests/dual_core.rs
++++ b/sim/tests/dual_core.rs
+@@ -1657,3 +1657,159 @@
+         "MP3 after rate change",
+     );
+ }
++
++fn separate_cal_module() -> Vec<u8> {
++    std::fs::read(std::env::var_os("NANO_CAL_MODULE").expect("set NANO_CAL_MODULE")).unwrap()
++}
++
++#[test]
++#[ignore = "requires the separate-module scratch ELF and CAL binary"]
++fn linked_separate_cal_module_layout() {
++    use opendac_xtask::elf::{Elf, PT_LOAD};
++    use opendac_xtask::sha256;
++
++    let image = player_elf();
++    let module = separate_cal_module();
++    let elf = Elf::parse(&image).unwrap();
++    let loads: Vec<_> = elf.segments.iter().filter(|s| s.kind == PT_LOAD).collect();
++    let [segment] = loads.as_slice() else {
++        panic!("expected one player load segment");
++    };
++    let rx = elf.segment_data(segment).unwrap();
++    assert_eq!(
++        (segment.vaddr, segment.paddr, segment.memsz),
++        (0x0305_0000, 0x0305_0000, 229_376)
++    );
++    assert_eq!(rx.len(), 229_376);
++    assert_eq!(module.len(), 39_380);
++    assert_eq!(
++        sha256::digest(&module),
++        "01f97b11535125e3eb405ab09cadfd7ea13986eb9ba900e639c1432ef4865336"
++    );
++    assert!(elf.section_by_name(".cal_payload").is_none());
++    assert!(!image.windows(module.len()).any(|bytes| bytes == module));
++    let proof = elf.section_by_name(".high_page").unwrap();
++    assert_eq!((proof.addr, proof.size), (0x0308_7000, 4096));
++    let exidx = elf.section_by_name(".ARM.exidx").unwrap();
++    let low_end = exidx.addr + exidx.size;
++    let low_bytes = low_end - segment.vaddr;
++    let gap = proof.addr - low_end;
++    assert!(
++        rx[low_bytes as usize..(proof.addr - segment.vaddr) as usize]
++            .iter()
++            .all(|&byte| byte == 0)
++    );
++    for (name, address) in [
++        ("__cal_module_load", 0x0302_4000),
++        ("__cal_rx_source", 0x0304_4000),
++        ("__cal_rx_limit", 0x0304_d9d4),
++        ("__cal_rx_base", 0x0102_8000),
++        ("__cal_rx_end", 0x0103_19d4),
++    ] {
++        assert_eq!(elf.symbols_named(name)[0].value, address, "{name}");
++    }
++    println!(
++        "Core A low RX {low_bytes} B, pre-proof gap {gap} B, player load {} B, CAL {} B, player RX SHA-256 {}",
++        rx.len(),
++        module.len(),
++        sha256::digest(rx)
++    );
++}
++
++#[test]
++#[ignore = "requires the separate-module scratch ELF"]
++fn linked_separate_cal_module_absent_retires_silently() {
++    let nano = boot_and_select_track(
++        &player_elf(),
++        "PULSE.flac",
++        read_fixture("board/tests/fixtures/pulse.flac"),
++    );
++    verify_silent_fault(nano, 8, None, "missing separate CAL module");
++}
++
++#[test]
++#[ignore = "requires the separate-module scratch ELF and CAL binary"]
++fn linked_separate_cal_module_startup_and_restart() {
++    let elf = player_elf();
++    let module = separate_cal_module();
++    for (name, fixture, rate, frames) in [
++        ("PULSE.mp3", "mp3-pulse.mp3", 44_100, MP3_FRAMES),
++        ("PULSE.flac", "pulse.flac", 48_000, PULSE_WORDS / 2),
++    ] {
++        let mut nano = Nano::load(&elf).unwrap();
++        nano.preload_cal_module(&module);
++        let (load, stage, run) = nano.cal_module_ram();
++        assert_eq!(load, module);
++        assert!(run.iter().all(|&byte| byte == 0));
++        stage.fill(0x5a); // Model dirty RAM left by Loader.
++
++        // Reset copies the module before the card is even present.
++        assert!(run_instructions(&mut nano, 100_000).is_empty());
++        let (load, stage, run) = nano.cal_module_ram();
++        assert_eq!(stage, module);
++        assert!(run.iter().all(|&byte| byte == 0));
++
++        // Discard the entire Loader copy before handing this region to the catalog.
++        load.fill(0xa5);
++        let mut nano = select_track(
++            nano,
++            name,
++            read_fixture(&format!("board/tests/fixtures/{fixture}")),
++        );
++        assert!(
++            nano.catalog_ram()[..module.len()]
++                .iter()
++                .any(|&byte| byte != 0xa5)
++        );
++        let stage_matches = nano.cal_module_ram().1 == module;
++        assert!(stage_matches, "{name}: staging changed during mount");
++        let track_frame = *nano.frame();
++        for pass in 0..3 {
++            nano.device_command(90 + pass, Command::Input(Event::Play))
++                .unwrap();
++            if pass == 1 {
++                assert!(
++                    (0..240).any(|_| {
++                        run_instructions(&mut nano, 100_000)
++                            .iter()
++                            .any(|&word| word != 0)
++                    }),
++                    "{name}: restart produced no signal"
++                );
++                nano.device_command(70, Command::Input(Event::Back))
++                    .unwrap();
++                for _ in 0..30 {
++                    run_instructions(&mut nano, 1_000_000);
++                }
++                assert_eq!(*nano.frame(), track_frame);
++                let status = nano.device_ntv1(71).unwrap();
++                assert_eq!(
++                    (status[0], status[4], status[9]),
++                    (4, 0, 0),
++                    "{name}: {status:?}"
++                );
++                assert!(
++                    status[2] > 0 && status[2] < frames as u32,
++                    "{name}: {status:?}"
++                );
++            } else {
++                let wire = play_collect(&mut nano, 120);
++                verify_eof(&mut nano, track_frame, rate, frames, name);
++                if rate == 44_100 {
++                    verify_mp3_wire(&wire, &mp3_reference("mp3-pulse", 2, 44_100), name);
++                } else {
++                    verify_exact_wire(&wire, &flac_reference("pulse"), name);
++                }
++            }
++
++            assert!(nano.playback_probe().cal_idle);
++            let (_, stage, run) = nano.cal_module_ram();
++            assert_eq!(stage, module);
++            assert_eq!(run, module);
++            // Require the next playback to stage again, even with retained SRAM.
++            if pass < 2 {
++                run.fill(0);
++            }
++        }
++    }
++}
+diff --git a/xtask/src/player.rs b/xtask/src/player.rs
+--- a/xtask/src/player.rs
++++ b/xtask/src/player.rs
+@@ -118,6 +118,7 @@
+                 // Firmware dispatches by function/data contents, never by unique
+                 // addresses. Fold identical RX sections without extra calls.
+                 "link-arg=--icf=all",
++                "-C", "link-arg=--emit-relocs",
+                 "-C",
+                 "link-arg=--ignore-data-address-equality",
+             ]);
