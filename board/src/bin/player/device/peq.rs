@@ -77,7 +77,13 @@ pub(super) struct PeqControl {
 }
 
 impl PeqControl {
-    pub(super) fn service(&mut self, slot: &mut Slot, eq: &mut Equalizer, now_us: u64) -> Update {
+    pub(super) fn service(
+        &mut self,
+        slot: &mut Slot,
+        eq: &mut Equalizer,
+        now_us: u64,
+        visible: bool,
+    ) -> Update {
         let mut update = Update::default();
         let status = slot.native_peq_status();
         if self.rate != status.rate {
@@ -113,7 +119,7 @@ impl PeqControl {
             self.clips = 0;
             self.clip_until = 0;
         }
-        if let Some(request) = eq.take_curve_request() {
+        if visible && let Some(request) = eq.take_curve_request() {
             self.curve = Curve::new(request, &self.bank);
         }
 
@@ -122,7 +128,8 @@ impl PeqControl {
         if now_us >= self.next_work || self.rate == 0 {
             self.next_work = now_us.saturating_add(250);
             let idle = self.rate == 0;
-            let draw = self.curve.is_some() && (self.curve_turn || self.submitted.is_some());
+            let draw =
+                visible && self.curve.is_some() && (self.curve_turn || self.submitted.is_some());
             self.curve_turn = !self.curve_turn;
             if idle || !draw {
                 for _ in 0..if idle { 32 } else { 1 } {
@@ -131,7 +138,7 @@ impl PeqControl {
                     }
                 }
             }
-            if idle || draw {
+            if visible && (idle || draw) {
                 for _ in 0..if idle { 16 } else { 1 } {
                     let Some(curve) = self.curve.as_mut() else {
                         break;
@@ -592,13 +599,13 @@ mod tests {
         slot.reject = true;
         assert!(
             control
-                .service(&mut slot, &mut Equalizer::default(), 0)
+                .service(&mut slot, &mut Equalizer::default(), 0, true)
                 .suspend
         );
         slot.reject = false;
         assert!(
             !control
-                .service(&mut slot, &mut Equalizer::default(), 250)
+                .service(&mut slot, &mut Equalizer::default(), 250, true)
                 .suspend
         );
     }
@@ -615,7 +622,7 @@ mod tests {
         control.ceiling = -30;
 
         let mut slot = Slot::at_rate(44_100);
-        let update = control.service(&mut slot, &mut eq, 0);
+        let update = control.service(&mut slot, &mut eq, 0, true);
         assert!(update.preference.is_none());
         assert_eq!(slot.native_peq_status().revision, 0);
         slot.retire_block(480);
@@ -624,7 +631,7 @@ mod tests {
         assert_eq!(primed.mode, PeqMode::Skip);
 
         for step in 1..2_000 {
-            let update = control.service(&mut slot, &mut eq, step * 250);
+            let update = control.service(&mut slot, &mut eq, step * 250, true);
             assert!(update.preference.is_none());
             if control.submitted.is_some() {
                 break;
@@ -636,7 +643,7 @@ mod tests {
         let status = slot.native_peq_status();
         assert_ne!(status.revision, primed.revision);
         assert_eq!(status.mode, PeqMode::Wet);
-        let update = control.service(&mut slot, &mut eq, 500_000);
+        let update = control.service(&mut slot, &mut eq, 500_000, true);
         let preference = update.preference.unwrap();
         assert_eq!(preference.id, Id::BuiltIn(1));
         assert_eq!(preference.profile, wanted.profile);
@@ -644,17 +651,32 @@ mod tests {
         assert!(preference.enabled);
         assert!(
             control
-                .service(&mut slot, &mut eq, 500_250)
+                .service(&mut slot, &mut eq, 500_250, true)
                 .preference
                 .is_none()
         );
 
         let mut idle = Slot::at_rate(0);
-        control.service(&mut idle, &mut eq, 500_500);
+        control.service(&mut idle, &mut eq, 500_500, true);
         let mut fast = Slot::at_rate(96_000);
-        control.service(&mut fast, &mut eq, 500_750);
+        control.service(&mut fast, &mut eq, 500_750, true);
         fast.retire_block(480);
         assert_eq!(fast.native_peq_status().mode, PeqMode::Skip);
+    }
+
+    #[test]
+    fn playback_defers_curve_work_until_the_editor_is_visible() {
+        let mut eq = Equalizer::default();
+        eq.restore(None, false, Policy::Manual);
+        let mut slot = Slot::at_rate(48_000);
+        let mut control = PeqControl::default();
+
+        control.service(&mut slot, &mut eq, 0, false);
+        assert!(control.curve.is_none());
+        control.service(&mut slot, &mut eq, 250, true);
+        assert!(control.curve.is_some());
+        control.service(&mut slot, &mut eq, 500, false);
+        assert_eq!(control.curve.as_ref().unwrap().column, 0);
     }
 
     #[test]

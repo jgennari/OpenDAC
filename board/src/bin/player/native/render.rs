@@ -321,6 +321,10 @@ impl Render {
         self.reserve.free() <= RESERVE_FRAMES / 2
     }
 
+    pub(super) fn refresh_reserve(&self) -> bool {
+        RESERVE_FRAMES - self.reserve.free() >= 2 * BLOCK_FRAMES
+    }
+
     #[inline(never)]
     pub(super) fn service_pcm(
         &mut self,

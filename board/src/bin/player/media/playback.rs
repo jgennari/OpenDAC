@@ -722,6 +722,13 @@ impl Slot {
         }
     }
 
+    pub fn native_can_refresh(&self, ui: &Ui) -> bool {
+        self.media.as_ref().is_none_or(|m| {
+            m.native
+                .can_refresh(ui.transport() == Some(Transport::Paused))
+        })
+    }
+
     // A page layout can outlast the SD FIFO. Finish servicing the pending
     // sector before borrowing the foreground for a new frame.
     pub fn native_read_pending(&self) -> bool {

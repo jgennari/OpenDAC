@@ -781,6 +781,13 @@ impl Player {
             && (paused || self.track_frames.saturating_sub(self.frames) >= self.rate_hz)
     }
 
+    pub(super) fn can_refresh(&self, paused: bool) -> bool {
+        self.phase != PLAYING
+            || self.track_end
+            || paused
+            || self.render.as_ref().is_some_and(Render::refresh_reserve)
+    }
+
     #[cfg(feature = "bench-gain")]
     pub(super) fn clear_bench(&mut self) {
         self.volume.clear_bench();

@@ -52,9 +52,10 @@ impl DeviceMenu {
     #[inline(never)]
     pub(super) fn service_peq(&mut self) -> bool {
         let t = &mut self.menu.tools;
+        let visible = t.ui.equalizer_visible();
         let update = self
             .peq
-            .service(&mut t.slot, t.ui.equalizer(), self.menu.now_us);
+            .service(&mut t.slot, t.ui.equalizer(), self.menu.now_us, visible);
         self.menu.dirty |= update.dirty;
         if let Some(peq::Preference {
             id,
@@ -105,6 +106,11 @@ impl DeviceMenu {
         } else {
             1_000
         };
+        // Prime retained trim before the opening renderer can unmute.
+        if tool.is_none() && self.service_peq() {
+            self.menu.tools.stop = true;
+        }
+        let mut next_peq = self.menu.now_us + 250;
         let mut next_controls = 0;
         let mut next_refresh = 0;
         let mut next_panel_byte = 0;
@@ -113,15 +119,6 @@ impl DeviceMenu {
         let mut capture = WheelCapture::default();
 
         while self.menu.tools.slot.native_busy() {
-            // This runs before the first native service, while the route is
-            // muted, and between subsequent render iterations.
-            if tool.is_none()
-                && !self.menu.tools.stop
-                && self.loader_at_us.is_none()
-                && self.service_peq()
-            {
-                self.menu.tools.stop = true;
-            }
             let t = &mut self.menu.tools;
             let stop = t.stop || self.loader_at_us.is_some();
             if tool.is_some() {
@@ -165,6 +162,22 @@ impl DeviceMenu {
                     self.menu.dirty |= t.slot.peq_service(&mut t.ui, now, rate);
                 }
             }
+            // Let storage replenish PCM before spending time on the OLED
+            // or PEQ design. Keep controls and stop requests responsive.
+            if tool.is_none() && !self.menu.tools.slot.native_can_refresh(&self.menu.tools.ui) {
+                continue;
+            }
+            if tool.is_none()
+                && now >= next_peq
+                && !self.menu.tools.stop
+                && self.loader_at_us.is_none()
+                && !self.menu.tools.slot.native_read_pending()
+            {
+                next_peq = now + 250;
+                if self.service_peq() {
+                    self.menu.tools.stop = true;
+                }
+            }
             let preview = self.menu.tools.ui.hold_preview_step();
             if (preview == 0) != (shown_preview == 0)
                 && let Some(mut transfer) = panel.take()
@@ -175,14 +188,28 @@ impl DeviceMenu {
                 if now < next_panel_byte {
                     continue;
                 }
-                next_panel_byte = now + if transfer.staged() { 0 } else { 125 };
+                let staged = transfer.staged();
                 if self.step_native_panel(transfer, &mut capture) {
                     panel = None;
                 }
+                // Reserve time for source polling after the byte transfer
+                // and its audio callbacks, even when the byte ran long.
+                self.menu.advance_clock();
+                next_panel_byte = self.menu.now_us + if staged { 0 } else { 125 };
             } else if preview != 0 {
                 if preview != shown_preview {
-                    self.menu.tools.slot.reading.remember_preview(&self.frame);
-                    self.menu.tools.ui.render_hold_preview(&mut self.frame);
+                    self.native_audio(&mut capture);
+                    let t = &mut self.menu.tools;
+                    t.slot.reading.remember_preview(&self.frame);
+                    let stop = t.stop || self.loader_at_us.is_some();
+                    t.ui.render_hold_preview_serviced(&mut self.frame, &mut || {
+                        if let Some(signal) = tool {
+                            t.slot
+                                .native_tool_audio(&t.ui, signal, stop, &mut || capture.sample());
+                        } else {
+                            t.slot.native_audio(&t.ui, stop);
+                        }
+                    });
                     self.revision = self.revision.wrapping_add(1);
                     panel = self
                         .oled_healthy

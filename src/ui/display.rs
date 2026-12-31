@@ -1085,8 +1085,9 @@ impl Ui {
         self.render_hold_preview_serviced(frame, &mut || {});
     }
 
+    /// Draw the hold preview while allowing foreground audio to refill.
     #[inline(never)]
-    fn render_hold_preview_serviced(&self, frame: &mut Framebuffer, service: &mut dyn FnMut()) {
+    pub fn render_hold_preview_serviced(&self, frame: &mut Framebuffer, service: &mut dyn FnMut()) {
         let step = self.hold_preview_step();
         if step == 0 {
             return;
