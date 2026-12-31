@@ -126,7 +126,13 @@ impl<D: BlockDevice> OwnedFat32<D> {
         offset: u64,
         dst: &mut [u8],
     ) -> Result<FileStep, Error<D::Error>> {
-        self.poll_file_using(cursor, offset, dst, Self::next)
+        self.poll_file_using(
+            cursor,
+            offset,
+            dst,
+            #[cfg(feature = "player")]
+            None,
+        )
     }
 
     #[cfg(feature = "player")]
@@ -137,18 +143,28 @@ impl<D: BlockDevice> OwnedFat32<D> {
         dst: &mut [u8],
         cache: &mut FatLinkCache,
     ) -> Result<FileStep, Error<D::Error>> {
-        self.poll_file_using(cursor, offset, dst, |volume, cluster| {
-            cache.next(volume, cluster)
-        })
+        self.poll_file_using(cursor, offset, dst, Some(cache))
     }
 
+    // Keep one copy of the cursor state machine in the player image.
+    #[cfg_attr(feature = "player", inline(never))]
     fn poll_file_using(
         &mut self,
         cursor: &mut FileCursor,
         offset: u64,
         dst: &mut [u8],
-        mut next_link: impl FnMut(&mut Self, u32) -> Result<Option<u32>, Error<D::Error>>,
+        #[cfg(feature = "player")] mut links: Option<&mut FatLinkCache>,
     ) -> Result<FileStep, Error<D::Error>> {
+        #[cfg(not(feature = "player"))]
+        let next_link = Self::next;
+        #[cfg(feature = "player")]
+        let mut next_link = |volume: &mut Self, cluster| {
+            if let Some(cache) = links.as_deref_mut() {
+                return cache.next(volume, cluster);
+            }
+            volume.next(cluster)
+        };
+
         self.check_media()?;
         if dst.is_empty() || offset >= cursor.byte_len() {
             return Ok(FileStep::Read(0));

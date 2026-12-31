@@ -114,14 +114,9 @@ impl Catalog {
         }
         // Reject ambiguous group representatives (cross-linked FAT entries).
         let cluster = file.entry().first_cluster();
-        let mut bucket = (cluster.wrapping_mul(0x9e37_79b9) >> 21) as usize;
-        while self.keys[bucket] != 0 {
-            service();
-            if self.cluster(self.keys[bucket] - 1) == cluster {
-                return false;
-            }
-            bucket = (bucket + 1) % self.keys.len();
-        }
+        let Err(bucket) = self.probe(cluster, Some(service)) else {
+            return false;
+        };
         let saved = (self.used, self.artists_len, self.albums_len);
         let title = if opendac::ui::readable_music_label(tags.title)
             || !opendac::ui::readable_music_label(filename)
@@ -251,6 +246,27 @@ impl Catalog {
     fn cluster(&self, id: u16) -> u32 {
         self.records[usize::from(id)].file.entry().first_cluster()
     }
+    /// Return the matching record index or the vacant bucket for insertion.
+    #[inline(never)]
+    fn probe(&self, cluster: u32, mut service: Option<&mut dyn FnMut()>) -> Result<usize, usize> {
+        let mut bucket = Self::first_bucket(cluster);
+        while self.keys[bucket] != 0 {
+            if let Some(service) = &mut service {
+                service();
+            }
+            let i = self.keys[bucket] - 1;
+            if self.cluster(i) == cluster {
+                return Ok(usize::from(i));
+            }
+            bucket = (bucket + 1) % self.keys.len();
+        }
+        Err(bucket)
+    }
+
+    fn first_bucket(cluster: u32) -> usize {
+        (cluster.wrapping_mul(0x9e37_79b9) >> 21) as usize
+    }
+
     fn label(&self, start: u16) -> &str {
         let pos = usize::from(start);
         let len = u16::from_le_bytes([self.text[pos], self.text[pos + 1]]) as usize;

@@ -9,16 +9,9 @@ impl Catalog {
         first: u32,
         size: u32,
     ) -> Option<(usize, u32)> {
-        let mut bucket = (first.wrapping_mul(0x9e37_79b9) >> 21) as usize;
-        while self.keys[bucket] != 0 {
-            let i = usize::from(self.keys[bucket] - 1);
-            let r = self.records[i];
-            if self.cluster(i as u16) == first {
-                return (r.file.entry().size == size).then_some((i, r.stamp));
-            }
-            bucket = (bucket + 1) % self.keys.len();
-        }
-        None
+        let i = self.probe(first, None).ok()?;
+        let r = &self.records[i];
+        (r.file.entry().size == size).then_some((i, r.stamp))
     }
 
     /// Keep only verified records. Reuse the hash buckets as the old-to-new
@@ -83,7 +76,7 @@ impl Catalog {
         self.pack_labels();
         self.keys.fill(0);
         for i in 0..n {
-            let mut bucket = (self.cluster(i as u16).wrapping_mul(0x9e37_79b9) >> 21) as usize;
+            let mut bucket = Self::first_bucket(self.cluster(i as u16));
             while self.keys[bucket] != 0 {
                 bucket = (bucket + 1) % self.keys.len();
             }

@@ -315,13 +315,9 @@ impl Catalog {
             if !(2..0x0fff_fff0).contains(&cluster) {
                 return false;
             }
-            let mut bucket = (cluster.wrapping_mul(0x9e37_79b9) >> 21) as usize;
-            while self.keys[bucket] != 0 {
-                if self.cluster(self.keys[bucket] - 1) == cluster {
-                    return false;
-                }
-                bucket = (bucket + 1) % self.keys.len();
-            }
+            let Err(bucket) = self.probe(cluster, None) else {
+                return false;
+            };
             self.keys[bucket] = i + 1;
         }
         if artists != self.artists_len || albums != self.albums_len || pos != usize::from(self.used)
