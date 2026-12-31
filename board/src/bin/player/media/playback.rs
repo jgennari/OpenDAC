@@ -412,6 +412,9 @@ impl Slot {
         {
             return false;
         }
+        if !self.peq_quiesce() {
+            return false;
+        }
         let Some(m) = self.media.as_mut() else {
             return false;
         };
@@ -471,6 +474,9 @@ impl Slot {
     }
 
     pub fn native_tool_start(&mut self, signal: opendac::signal::Signal) -> Result<bool, u8> {
+        if !self.peq_quiesce() {
+            return Err(0xf2);
+        }
         let m = Self::ensure_media(&mut self.media);
         self.native_fault = 0;
         let result = (|| {
@@ -578,6 +584,13 @@ impl Slot {
             && m.native.status()[0] == 2
             && let (Some(disk), Some(track)) = (&mut m.volume, &mut m.track)
         {
+            if let Some(peq) = self.peq.as_mut().filter(|peq| peq.playback_pending()) {
+                let (dirty, failed) = peq.playback_poll(ui, disk, m.native.can_browse(paused));
+                if failed {
+                    self.native_fault = 0xf2;
+                }
+                return dirty;
+            }
             if disk.device().browsing.get() {
                 let (dirty, failed) =
                     native_browse(disk, &mut m.player, ui, &mut m.stage, &mut m.native, paused);
@@ -603,6 +616,15 @@ impl Slot {
                 return false;
             }
             poll_native_input(&mut m.native, disk, track);
+            if (!ui.music_open() || ui.music_now_playing())
+                && let Some(peq) = self.peq.as_mut()
+            {
+                let (dirty, failed) = peq.playback_poll(ui, disk, m.native.can_browse(paused));
+                if failed {
+                    self.native_fault = 0xf2;
+                }
+                return dirty;
+            }
             // An outstanding browser sector was handled above. Keep the
             // decoder fed while the player owns the display.
             if ui.music_now_playing() {
@@ -621,6 +643,7 @@ impl Slot {
     }
 
     pub fn native_finish(&mut self, ui: &mut Ui, now: u64) {
+        self.peq_mount_changed();
         let m = self.media.as_mut().unwrap();
         if self.native_fault == 0xf1 {
             self.running = false;

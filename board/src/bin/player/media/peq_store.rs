@@ -3,7 +3,7 @@
 //! The caller queues confirmed requests, owns the foreground scheduler and
 //! waits for a Control session before invoking this synchronous adapter.
 
-use super::{SessionMode, Slot, internal::Internal};
+use super::{SessionMode, Slot, internal::Internal, storage::Source};
 use opendac::peq::{Profile, builtin};
 use opendac_board::preferences::peq::{Error, Selected, Selection, Store};
 
@@ -19,7 +19,27 @@ pub(crate) fn with_store<R>(
     slot: &mut Slot,
     operation: impl FnOnce(&mut Store<'_, Internal>) -> Result<R, Error>,
 ) -> Result<R, AccessError> {
-    if !slot.session.owns(SessionMode::Control) {
+    if slot.native_busy() || !slot.audio_released() {
+        return Err(AccessError::Busy);
+    }
+    if !slot.peq_quiesce() {
+        return Err(AccessError::Retire);
+    }
+    if slot.session.owns(SessionMode::Music)
+        && let Some(volume) = slot.media.as_mut().and_then(|media| media.volume.as_mut())
+        && volume.device().internal()
+    {
+        volume.invalidate_cache();
+        let mut card = volume.device().card.borrow_mut();
+        let Some(Source::Internal(device)) = card.as_mut() else {
+            return Err(AccessError::Busy);
+        };
+        let mut sector = [0; 512];
+        return Store::open(device, &mut sector)
+            .and_then(|mut store| operation(&mut store))
+            .map_err(AccessError::Store);
+    }
+    if !(slot.session.owns(SessionMode::Control) || slot.session.owns(SessionMode::Music)) {
         return Err(AccessError::Busy);
     }
     let mut device = Internal::open().ok_or(AccessError::Store(Error::Storage))?;

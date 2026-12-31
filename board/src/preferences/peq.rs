@@ -22,6 +22,7 @@ pub enum Error {
 pub enum Medium {
     Internal,
     Sd,
+    BuiltIn,
 }
 
 /// Persistent import reference. The discovery layer supplies the fingerprints
@@ -73,6 +74,7 @@ struct Manifest {
     generation: u32,
     refs: [u32; CAPACITY],
     selection: Selection,
+    preamp: Option<i16>,
 }
 
 /// A short-lived exclusive session. Reopen after any failed mutating operation.
@@ -134,19 +136,35 @@ impl<'a, D: Storage> Store<'a, D> {
         Err(Error::Missing)
     }
 
+    pub fn selection_preamp(&self) -> Option<i16> {
+        self.manifest.preamp
+    }
+
     pub fn select(&mut self, selection: Selection) -> Result<(), Error> {
+        self.select_with_preamp(selection, None)
+    }
+
+    pub fn select_with_preamp(
+        &mut self,
+        selection: Selection,
+        preamp: Option<i16>,
+    ) -> Result<(), Error> {
+        if preamp.is_some_and(|value| !(-240..=120).contains(&value)) {
+            return Err(Error::Invalid);
+        }
         if !valid_selection(selection) {
             return Err(Error::Invalid);
         }
         if let Selected::User(id) = selection.source {
             self.find(id)?;
         }
-        if selection == self.manifest.selection {
+        if selection == self.manifest.selection && preamp == self.manifest.preamp {
             return Ok(());
         }
         let next = Manifest {
             generation: self.next()?,
             selection,
+            preamp,
             ..self.manifest
         };
         self.commit(next)
@@ -199,6 +217,7 @@ impl<'a, D: Storage> Store<'a, D> {
         };
         next.refs[slot] = generation << 1 | u32::from(copy);
         if let Some((enabled, policy)) = activate {
+            next.preamp = None;
             next.selection = Selection {
                 source: Selected::User(preset.id),
                 enabled,
@@ -226,7 +245,8 @@ impl<'a, D: Storage> Store<'a, D> {
         };
         next.refs[slot] = 0;
         if active {
-            next.selection.source = Selected::None;
+            next.selection = Selection::default();
+            next.preamp = None;
         }
         self.commit(next)
     }
@@ -267,7 +287,7 @@ fn valid_selection(selection: Selection) -> bool {
     match selection.source {
         Selected::None => !selection.enabled,
         Selected::BuiltIn(index) => usize::from(index) < NAMES.len(),
-        Selected::Imported(_) => true,
+        Selected::Imported(original) => original.medium != Medium::BuiltIn,
         Selected::User(id) => id != 0,
     }
 }

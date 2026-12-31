@@ -236,3 +236,47 @@ fn rejects_foreign_names_and_recovers_when_inactive_metadata_is_damaged() {
     assert_eq!(store.preset(saved.id).unwrap().name, name(b"Second"));
     assert_eq!(store.rename(saved.id, name(b"Third")), Err(Error::Corrupt));
 }
+
+#[test]
+fn selection_restores_only_the_confirmed_preamp() {
+    let mut disk = Disk::new();
+    let mut scratch = [0; 512];
+    let selection = Selection {
+        source: Selected::Imported(ORIGINAL),
+        enabled: true,
+        policy: Policy::Once,
+    };
+    let mut store = open(&mut disk, &mut scratch);
+    store.select(selection).unwrap();
+    assert_eq!(open(&mut disk, &mut scratch).selection_preamp(), None);
+    let mut store = open(&mut disk, &mut scratch);
+    assert_eq!(
+        store.select_with_preamp(selection, Some(121)),
+        Err(Error::Invalid)
+    );
+    store.select_with_preamp(selection, Some(-240)).unwrap();
+
+    let mut store = open(&mut disk, &mut scratch);
+    assert_eq!(store.selection(), selection);
+    assert_eq!(store.selection_preamp(), Some(-240));
+    let builtin = Original {
+        medium: Medium::BuiltIn,
+        id: 2,
+        volume: 0,
+        path: 0,
+        length: 0,
+        content: 0,
+    };
+    let user = store
+        .save(
+            None,
+            Some(builtin),
+            name(b"Fork"),
+            Profile::FLAT,
+            Some((true, Policy::Manual)),
+        )
+        .unwrap();
+    let mut store = open(&mut disk, &mut scratch);
+    assert_eq!(store.preset(user.id).unwrap().original, Some(builtin));
+    assert_eq!(store.selection_preamp(), None);
+}

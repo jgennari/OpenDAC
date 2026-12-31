@@ -343,6 +343,10 @@ impl Ui {
         &mut self.peq
     }
 
+    pub fn equalizer_open(&self) -> bool {
+        self.page == Page::Equalizer
+    }
+
     /// Open PEQ over a local caller. Signal tools and USB keep their own controls.
     pub fn open_equalizer(&mut self) -> bool {
         if !self.peq.available || !matches!(self.page, Page::Home | Page::Tool(Tool::Music)) {

@@ -17,6 +17,7 @@ fn encode_original(out: &mut [u8], original: Original) {
     out[0] = match original.medium {
         Medium::Internal => 1,
         Medium::Sd => 2,
+        Medium::BuiltIn => 3,
     };
     for (offset, value) in [
         original.id,
@@ -37,16 +38,27 @@ fn original(data: &[u8]) -> Option<Option<Original>> {
         0 => return Some(None),
         1 => Medium::Internal,
         2 => Medium::Sd,
+        3 => Medium::BuiltIn,
         _ => return None,
     };
-    Some(Some(Original {
+    let original = Original {
         medium,
         id: dword(data, 1),
         volume: dword(data, 5),
         path: dword(data, 9),
         length: dword(data, 13),
         content: dword(data, 17),
-    }))
+    };
+    if medium == Medium::BuiltIn
+        && (original.id as usize >= NAMES.len()
+            || original.volume != 0
+            || original.path != 0
+            || original.length != 0
+            || original.content != 0)
+    {
+        return None;
+    }
+    Some(Some(original))
 }
 
 pub(super) fn encode_manifest(out: &mut Sector, manifest: &Manifest) {
@@ -76,6 +88,10 @@ pub(super) fn encode_manifest(out: &mut Sector, manifest: &Manifest) {
     };
     for (slot, reference) in manifest.refs.iter().enumerate() {
         put32(out, 36 + slot * 4, *reference);
+    }
+    if let Some(preamp) = manifest.preamp {
+        out[100] = 1;
+        out[101..103].copy_from_slice(&preamp.to_le_bytes());
     }
     seal(out);
 }
@@ -115,10 +131,18 @@ pub(super) fn manifest(data: &Sector) -> Option<Manifest> {
             _ => return None,
         },
     };
+    let preamp = match data[100] {
+        0 => None,
+        1 => Some(word(data, 101) as i16)
+            .filter(|value| (-240..=120).contains(value))
+            .map(Some)?,
+        _ => return None,
+    };
     valid_selection(selection).then_some(Manifest {
         generation,
         refs,
         selection,
+        preamp,
     })
 }
 

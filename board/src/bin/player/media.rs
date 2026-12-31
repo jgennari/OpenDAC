@@ -141,6 +141,7 @@ pub struct Slot {
     pub(super) session: Session,
     pub(super) reading: opendac::ui::ReadFeedback,
     media: Option<&'static mut Media>,
+    peq: Option<&'static mut equalizer::Library>,
     due: Option<u64>,
     pub metrics: [u32; 4],
     pub running: bool,
@@ -340,6 +341,10 @@ impl Slot {
         {
             return false;
         }
+        if !self.peq_quiesce() {
+            return false;
+        }
+        self.peq_mount_changed();
         self.due = None;
         self.native_remount = false;
         if let Some(m) = self.media.as_mut() {
@@ -488,8 +493,9 @@ impl Slot {
                 (&raw mut (*player).metadata).write(false);
                 // Linker-owned, exclusive for the lifetime of the single Media.
                 let arena = &raw mut __catalog_start;
-                (&raw mut (*player).mount)
-                    .write(opendac_board::library::CatalogStorage::attach(&mut *arena));
+                (&raw mut (*player).mount).write(opendac_board::library::CatalogStorage::attach(
+                    &mut *arena.cast(),
+                ));
                 opendac_board::library::CatalogScan::init_empty(&raw mut (*player).scan);
                 (&raw mut (*player).index).write(opendac_board::library::Compact::EMPTY);
                 (&raw mut (*player).edge).write(Folders::EMPTY_EDGE);
@@ -586,12 +592,21 @@ impl Slot {
             );
         }
 
+        self.peq_mount_changed();
         Ok(())
     }
     #[inline(never)]
     pub fn poll(&mut self, ui: &mut Ui, now: u64, audio_ready: bool) -> bool {
         if !self.session.owns(SessionMode::Music) && !self.session.owns(SessionMode::Control) {
             return false;
+        }
+        if self.peq.as_ref().is_some_and(|peq| peq.auxiliary_open()) {
+            if !ui.music_open() && self.due.is_none() {
+                return false;
+            }
+            if !self.peq_quiesce() {
+                return true;
+            }
         }
         self.rebuild |= ui.take_rebuild_library();
         // Home is already interactive, USB enumeration has had a chance to
@@ -762,6 +777,9 @@ pub(crate) mod internal;
 #[allow(dead_code)]
 #[path = "media/peq_store.rs"]
 pub(crate) mod peq_store;
+
+#[path = "media/equalizer.rs"]
+pub(crate) mod equalizer;
 
 #[path = "media/preferences.rs"]
 pub(crate) mod preferences;

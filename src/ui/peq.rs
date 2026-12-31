@@ -537,6 +537,11 @@ impl Equalizer {
         self.storage
     }
 
+    /// The board uses the token to discard a read canceled while it waited for storage.
+    pub fn storage_pending(&self, token: u32) -> bool {
+        self.inflight && self.storage.is_some_and(|request| request.token == token)
+    }
+
     fn store(&mut self, op: StorageOp) {
         self.token = self.token.wrapping_add(1);
         self.storage = Some(StorageRequest {
@@ -1226,6 +1231,15 @@ impl Equalizer {
 
     pub(super) fn input(&mut self, event: Event) -> bool {
         if self.storage.is_some() && self.screen != Screen::Error || self.apply_revision.is_some() {
+            if event == Event::Back
+                && self
+                    .storage
+                    .is_some_and(|request| matches!(request.op, StorageOp::Read(_)))
+            {
+                self.storage = None;
+                self.inflight = false;
+                self.restore_read = false;
+            }
             return false;
         }
         let gap = self.idle;
@@ -1267,6 +1281,20 @@ impl Equalizer {
 mod tests {
     use super::*;
     use crate::ui::{Framebuffer, Ui};
+
+    #[test]
+    fn back_cancels_a_waiting_read_and_ignores_its_late_result() {
+        let mut eq = Equalizer::default();
+        eq.enter();
+        eq.store(StorageOp::Read(Id::Imported(8)));
+        let read = eq.take_storage_request().unwrap();
+        assert!(eq.storage_pending(read.token));
+
+        assert!(!eq.input(Event::Back));
+        assert!(!eq.storage_pending(read.token));
+        assert!(!eq.storage_result(read.token, StorageResult::Done));
+        assert!(!eq.busy());
+    }
 
     #[test]
     fn nano_sound_returns_to_same_home_card() {

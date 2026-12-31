@@ -19,16 +19,18 @@ struct Mount {
 }
 
 const _: () = {
-    assert!(core::mem::size_of::<Mount>() <= opendac::nano_layout::CATALOG_BYTES as usize);
+    assert!(core::mem::size_of::<Mount>() <= Storage::WORK_BYTES);
     assert!(core::mem::align_of::<Mount>() <= 32);
 };
 
 impl Storage {
+    // Tail of the linker-owned catalog arena is reserved for the foreground PEQ worker.
+    pub const WORK_BYTES: usize = opendac::nano_layout::CATALOG_BYTES as usize - 8960;
     pub const WORDS: usize = opendac::nano_layout::CATALOG_BYTES as usize / 4;
     pub(super) const EMPTY: Self = Self(None);
 
     #[cfg(target_os = "none")]
-    pub fn attach(arena: &'static mut core::mem::MaybeUninit<[u32; Self::WORDS]>) -> Self {
+    pub fn attach(arena: &'static mut core::mem::MaybeUninit<[u32; Self::WORK_BYTES / 4]>) -> Self {
         let ptr = arena.as_mut_ptr().cast::<Mount>();
         assert!(ptr.is_aligned());
         // SAFETY: caller supplied exclusively borrowed, aligned storage. Initialize

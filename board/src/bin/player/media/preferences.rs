@@ -50,6 +50,9 @@ impl Preferences {
         }
         // A full or unavailable volume must not stall each foreground poll.
         self.due = now + 60_000_000;
+        if !slot.peq_quiesce() {
+            return false;
+        }
         let written = if let Some(volume) = slot.media.as_mut().and_then(|m| m.volume.as_mut())
             && volume.device().internal()
         {
