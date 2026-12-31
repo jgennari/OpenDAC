@@ -2781,6 +2781,16 @@ fn emmc_settings_survive_cold_boot() {
         }
     }
 
+    fn return_to_player(n: &mut Nano) {
+        // Back holds the physical wheel for 575 ms followed by a 25 ms
+        // release. Finish the gesture before rotating away from Settings.
+        n.input(Back);
+        for _ in 0..24 {
+            step(n, "release wheel at Home");
+        }
+        settle(n, Rotate(-4), "Player");
+    }
+
     let mut n = cold_boot(EmmcImage::formatted());
     edit(&mut n, 2);
     for event in [Rotate(1), Select, Rotate(3), Select] {
@@ -2790,14 +2800,12 @@ fn emmc_settings_survive_cold_boot() {
     n.run(100_000_000).unwrap();
     let mut n = cold_boot(n.take_emmc().unwrap());
     edit(&mut n, -1);
-    settle(&mut n, Back, "Home");
-    settle(&mut n, Rotate(-4), "Player");
+    return_to_player(&mut n);
     play(&mut n, 18);
     settle(&mut n, Rotate(-1), "raise to 19%");
     let mut n = cold_boot(shutdown(&mut n));
     edit(&mut n, -1);
-    settle(&mut n, Back, "Home");
-    settle(&mut n, Rotate(-4), "Player");
+    return_to_player(&mut n);
     play(&mut n, 19);
     let mut n = cold_boot(shutdown(&mut n));
     play(&mut n, 15);
