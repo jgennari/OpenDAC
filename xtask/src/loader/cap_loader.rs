@@ -156,100 +156,28 @@ fn exact_split_saved_loader_references() {
 #[test]
 #[ignore = "requires OPENDAC_LOADER_TEST_ELF pointing to the sealed split ELF"]
 fn linked_reset_checks_entire_companion_before_foreground() {
-    use crate::elf::Elf;
-    use opendac::nano_layout::{COMPANION_BYTES, CORE_A_EXTENSION_BASE, CRASH_BASE};
-
-    struct ResetBus {
-        memory: Memory,
-        recovery: Vec<(u32, u32)>,
-    }
-
-    impl Bus for ResetBus {
-        fn fetch16(&mut self, address: u32) -> Result<u16, String> {
-            nano::require(PLAYER.contains(&address), "Reset fetch outside resident RX")?;
-            Ok(self.memory.read(address, 2)? as u16)
-        }
-
-        fn read(&mut self, address: u32, size: u32) -> Result<u32, String> {
-            self.memory.read(address, size)
-        }
-
-        fn write(&mut self, address: u32, size: u32, value: u32) -> Result<(), String> {
-            match address {
-                0x5001_00c4 | 0x5002_004c | 0xe000_ed0c => {
-                    assert_eq!(size, 4);
-                    self.recovery.push((address, value));
-                    Ok(())
-                }
-                VTOR if value == 0 => {
-                    self.recovery.push((address, value));
-                    self.memory.write(address, size, value)
-                }
-                VTOR | CRASH_BASE => self.memory.write(address, size, value),
-                _ if (0x0300_3000..0x0300_b000).contains(&address) => {
-                    self.memory.write(address, size, value)
-                }
-                _ => Err(format!("unexpected Reset write at {address:#010x}")),
-            }
-        }
-    }
-
-    let elf_path =
-        std::env::var_os("OPENDAC_LOADER_TEST_ELF").expect("set OPENDAC_LOADER_TEST_ELF");
-    let raw = util::read_bounded(Path::new(&elf_path), 32 << 20).unwrap();
+    let path = std::env::var_os("OPENDAC_LOADER_TEST_ELF").expect("set OPENDAC_LOADER_TEST_ELF");
+    let raw = util::read_bounded(Path::new(&path), 32 << 20).unwrap();
     let rx = nano::elf_rx(&raw, nano::PLAYER_PROFILE).unwrap();
     let companion = crate::split::module(&raw).unwrap().unwrap();
-    let elf = Elf::parse(&raw).unwrap();
-    let symbol = |name| elf.symbols_named(name)[0].value & !1;
-    let approved = symbol("companion_validated");
-    let idle = symbol("idle");
-
-    for damage in [
-        None,
-        Some(0),
-        Some((CORE_A_EXTENSION_BASE - COMPANION_BASE - 1) as usize),
-        Some((CORE_A_EXTENSION_BASE - COMPANION_BASE) as usize),
-        Some(COMPANION_BYTES as usize - 1),
-    ] {
-        let mut bus = ResetBus {
-            memory: Memory {
-                ram: vec![0; (STACK - RAM_BASE) as usize],
-                system: [0; 4096],
-                lowest_guard_access: STACK,
-                accesses: None,
-            },
-            recovery: Vec::new(),
-        };
-        bus.memory
-            .region(nano::BASE, rx.len())
-            .unwrap()
-            .copy_from_slice(&rx);
-        let module = bus.memory.region(COMPANION_BASE, companion.len()).unwrap();
-        module.copy_from_slice(&companion);
-        if let Some(at) = damage {
-            module[at] ^= 1;
-        }
-        let mut cpu = Cpu::new(nano::SP, elf.e_entry & !1);
-        for _ in 0..200_000 {
-            if [approved, idle].contains(&cpu.pc()) {
-                break;
-            }
-            cpu.step(&mut bus).unwrap();
-        }
-        if damage.is_some() {
-            assert_eq!(cpu.pc(), idle, "damaged companion reached the foreground");
-            assert_eq!(
-                bus.recovery,
-                [
-                    (0x5001_00c4, 1 << 24),
-                    (VTOR, 0),
-                    (0x5002_004c, 0xffff_18af),
-                    (0xe000_ed0c, 0x05fa_0004),
-                ]
-            );
-        } else {
-            assert_eq!(cpu.pc(), approved);
-            assert!(bus.recovery.is_empty());
-        }
-    }
+    let mut memory = Memory {
+        ram: vec![0; (STACK - RAM_BASE) as usize],
+        system: [0; 4096],
+        lowest_guard_access: STACK,
+        accesses: None,
+    };
+    memory
+        .region(nano::BASE, rx.len())
+        .unwrap()
+        .copy_from_slice(&rx);
+    memory
+        .region(COMPANION_BASE, companion.len())
+        .unwrap()
+        .copy_from_slice(&companion);
+    let entry = nano::vectors(&rx, nano::PLAYER_PROFILE).unwrap();
+    let cpu = Cpu::new(nano::SP, entry & !1);
+    reset::Points::parse(&raw)
+        .unwrap()
+        .verify(&cpu, &memory)
+        .unwrap();
 }

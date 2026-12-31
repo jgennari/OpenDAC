@@ -877,11 +877,7 @@ mod image_symbols {
         .global companion_validated
         .thumb_func
     companion_validated:
-        .endif
-        bl {run}
-
-
-        .if {split_player}
+        bl companion_entry
         b idle
         .global companion_rejected
         .thumb_func
@@ -907,12 +903,21 @@ mod image_symbols {
         .global __companion_checksum
     __companion_checksum:
         .word 0
+        .else
+        bl {run}
         .endif
         .global idle
         .thumb_func
     idle:
     0:  b 0b
 
+        .if {split_player}
+        .section .text.companion_entry, "ax"
+        .global companion_entry
+        .thumb_func
+    companion_entry:
+        b.w {run}
+        .endif
         "#,
         crash_session_offset = const opendac::nano_layout::CRASH_SESSION_OFFSET,
         vtor = const SCB_VTOR,

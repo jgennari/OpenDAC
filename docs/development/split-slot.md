@@ -35,8 +35,10 @@ saved `ref/NANO_*.img.raw` files to use them directly.
 Replay compares the exact candidate with the same RX packaged as a
 unified slot. It checks the read requests, each companion sector's
 destination, loaded resident and companion bytes, and accesses to the player and companion ranges. It verifies
-VTOR, SP and the reset pointer, then stops after the Loader branches to
-Reset. This is a modeled handoff. Physical boot, playback and analog
+VTOR, SP and the reset pointer. The verifier continues through resident Reset
+and the first extension instruction, then injects damage into the loaded CAL,
+padding and extension bytes to check the stock Loader request. This is an offline
+model. Physical boot, playback and analog
 output still require separate verification. [Loader experiment and measured offsets](cap-loader.md)
 
 Run the format regression test with:

@@ -17,6 +17,7 @@ SECTIONS {
     /* The first match owns the input section. Leave startup, fault, IRQ,
        USB transport and Loader control in the resident image. */
     .core_a_extension : {
+        KEEP(*(.text.companion_entry))
         *(.text._ZN7opendac2ui7display* .text._ZN7opendac2ui3peq*)
         *(.text._ZN13opendac_board7library6player5mount*)
         *(.text._ZN6player6device3peq*)

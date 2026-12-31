@@ -12,6 +12,7 @@ use crate::{nano, sha256, util};
 
 #[cfg(test)]
 mod cap_loader;
+mod reset;
 
 const USAGE: &str = "usage: opendac-xtask verify-loader --elf PATH [--data DIR]";
 const RAW_HASH: &str = "54ae844a83e21a02008d040801001f02177127efd8c2fc18b05b8ef5c6f76366";
@@ -69,6 +70,7 @@ fn accesses(memory: &Memory, range: Range<u32>) -> impl Iterator<Item = Access> 
         .filter(move |access| access.overlaps(range.clone()))
 }
 
+#[derive(Clone)]
 struct Memory {
     ram: Vec<u8>,
     system: [u8; 4096],
@@ -339,11 +341,12 @@ fn references(data: &Path) -> Result<Vec<PathBuf>, Failure> {
 }
 
 /// Verify and replay the exact candidate supplied by the caller, through the
-/// final Loader branch and before the first player instruction.
+/// final Loader branch and resident Reset checks.
 pub fn verify_split(root: &Path, elf: &[u8], candidate: &[u8]) -> Result<(), String> {
     let companion = crate::split::module(elf)?.ok_or("expected split player ELF")?;
     let rx = nano::verify(candidate, elf, nano::PLAYER_PROFILE)?;
     let reset = nano::vectors(&rx, nano::PLAYER_PROFILE)?;
+    let reset_points = reset::Points::parse(elf)?;
     let unified = nano::pack(&rx, nano::PLAYER_PROFILE)?;
     let data = match std::env::var_os("OPENDAC_LOADER_TEST_DATA") {
         Some(path) => {
@@ -375,9 +378,17 @@ pub fn verify_split(root: &Path, elf: &[u8], candidate: &[u8]) -> Result<(), Str
     nano::require(paths.len() == 2, "expected both saved Loader fixtures")?;
     for path in paths {
         let raw = private_file(&path, RAW_SIZE).map_err(Failure::message)?;
-        replay_split(&raw, candidate, &unified, &rx, &companion, reset)?;
+        replay_split(
+            &raw,
+            candidate,
+            &unified,
+            &rx,
+            &companion,
+            reset,
+            reset_points,
+        )?;
         println!(
-            "PASS: split Loader handoff, {} player bytes and {} companion bytes, Reset {reset:#010x}",
+            "PASS: split Loader handoff and Reset checks, {} player bytes and {} companion bytes, Reset {reset:#010x}",
             rx.len(),
             companion.len()
         );
@@ -392,6 +403,7 @@ fn replay_split(
     rx: &[u8],
     companion: &[u8],
     reset: u32,
+    reset_points: reset::Points,
 ) -> Result<(), String> {
     let baseline = execute_traced(raw, unified)?;
     let mut loaded = execute_traced(raw, candidate)?;
@@ -432,6 +444,7 @@ fn replay_split(
         "loaded companion bytes or sector padding differ",
     )?;
     check_handoff(&mut loaded, rx, reset, nano::BASE)?;
+    reset_points.verify(&loaded.cpu, &loaded.memory)?;
     handoff(baseline, rx, reset, nano::BASE)?;
     Ok(())
 }
@@ -491,6 +504,7 @@ fn verify(elf: &Path, data: &Path) -> Result<(), Failure> {
     };
     let rx = nano::verify(&slot, &elf, profile)?;
     let reset = nano::vectors(&rx, profile)?;
+    let reset_points = reset::Points::parse(&elf)?;
     let baseline = nano::pack(&rx, profile)?;
     let mirror = (nano::CODE + rx.len() + companion.len().next_multiple_of(SECTOR))
         .next_multiple_of(0x4000) as u32;
@@ -525,7 +539,7 @@ fn verify(elf: &Path, data: &Path) -> Result<(), Failure> {
                     nano::SP
                 )?
             );
-            replay_split(&raw, &slot, &baseline, &rx, &companion, reset)?;
+            replay_split(&raw, &slot, &baseline, &rx, &companion, reset, reset_points)?;
             println!(
                 "{} {profile} split handoff, {} companion bytes",
                 path.display(),
