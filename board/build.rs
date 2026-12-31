@@ -32,6 +32,16 @@ fn main() {
                 layout::PLAYER_DIAGNOSTIC_MARKER_BYTES,
             ),
             ("LAYOUT_CAL_RX_BASE", layout::CAL_RX_BASE),
+            ("LAYOUT_COMPANION_BASE", layout::COMPANION_BASE),
+            ("LAYOUT_COMPANION_END", layout::COMPANION_END),
+            (
+                "LAYOUT_CORE_A_EXTENSION_BASE",
+                layout::CORE_A_EXTENSION_BASE,
+            ),
+            (
+                "LAYOUT_CORE_A_EXTENSION_BYTES",
+                layout::CORE_A_EXTENSION_BYTES,
+            ),
             ("LAYOUT_HIGHRAM1_END", layout::HIGHRAM1_END),
             ("LAYOUT_SYSRAM1_END", layout::SYSRAM1_END),
             ("LAYOUT_SYSRAM1_GUARD_BYTES", layout::SYSRAM1_GUARD_BYTES),

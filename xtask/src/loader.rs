@@ -5,7 +5,7 @@ use std::io::ErrorKind;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use opendac::nano_layout::{CATALOG_BYTES, CODEC_PAGE_END, RX_END};
+use opendac::nano_layout::{CODEC_PAGE_END, COMPANION_BYTES, RX_END};
 use opendac_thumb::{Bus, Cpu};
 
 use crate::{nano, sha256, util};
@@ -31,12 +31,12 @@ const LOG: u32 = 0x0304_de80;
 const SYSTEM: u32 = 0xe000_e000;
 const VTOR: u32 = 0xe000_ed08;
 
-const CATALOG: Range<u32> = nano::SPLIT_DESTINATION..nano::SPLIT_DESTINATION + CATALOG_BYTES;
+const COMPANION: Range<u32> = nano::SPLIT_DESTINATION..nano::SPLIT_DESTINATION + COMPANION_BYTES;
 const PLAYER: Range<u32> = nano::BASE..RX_END;
 
 const _: () = {
-    assert!(CODEC_PAGE_END <= CATALOG.start);
-    assert!(CATALOG.end <= LOADER_BASE);
+    assert!(CODEC_PAGE_END <= COMPANION.start);
+    assert!(COMPANION.end <= LOADER_BASE);
     assert!(LOADER_BASE + LOADER_SIZE as u32 <= PLAYER.start);
 };
 
@@ -84,7 +84,7 @@ impl Memory {
                 size,
                 kind,
             };
-            if access.overlaps(CATALOG) || access.overlaps(PLAYER) {
+            if access.overlaps(COMPANION) || access.overlaps(PLAYER) {
                 trace.push(access);
             }
         }
@@ -375,9 +375,9 @@ pub fn verify_split(root: &Path, elf: &[u8], candidate: &[u8]) -> Result<(), Str
     nano::require(paths.len() == 2, "expected both saved Loader fixtures")?;
     for path in paths {
         let raw = private_file(&path, RAW_SIZE).map_err(Failure::message)?;
-        replay_split(&raw, candidate, &unified, &rx, companion, reset)?;
+        replay_split(&raw, candidate, &unified, &rx, &companion, reset)?;
         println!(
-            "PASS: split Loader handoff, {} player bytes and {} decoder bytes, Reset {reset:#010x}",
+            "PASS: split Loader handoff, {} player bytes and {} companion bytes, Reset {reset:#010x}",
             rx.len(),
             companion.len()
         );
@@ -398,7 +398,7 @@ fn replay_split(
     let source = nano::CODE + rx.len();
     let padded = companion.len().next_multiple_of(SECTOR);
     let mirror = (source + padded).next_multiple_of(0x4000);
-    let destination = CATALOG.start;
+    let destination = COMPANION.start;
 
     nano::require(
         baseline.reads.len() == 9 && baseline.reads[5].1 == 0,
@@ -412,7 +412,7 @@ fn replay_split(
         "unexpected split Loader reads",
     )?;
     nano::require(
-        accesses(&baseline.memory, CATALOG).next().is_none()
+        accesses(&baseline.memory, COMPANION).next().is_none()
             && accesses(&loaded.memory, PLAYER).eq(accesses(&baseline.memory, PLAYER)),
         "Loader changed player access trace or baseline touched companion RAM",
     )?;
@@ -422,7 +422,7 @@ fn replay_split(
         kind: AccessKind::Sector(source / SECTOR + index),
     });
     nano::require(
-        accesses(&loaded.memory, CATALOG).eq(expected_writes),
+        accesses(&loaded.memory, COMPANION).eq(expected_writes),
         "unexpected Loader access in companion reservation",
     )?;
     let ram = loaded.memory.region(destination, padded)?;
@@ -525,9 +525,9 @@ fn verify(elf: &Path, data: &Path) -> Result<(), Failure> {
                     nano::SP
                 )?
             );
-            replay_split(&raw, &slot, &baseline, &rx, companion, reset)?;
+            replay_split(&raw, &slot, &baseline, &rx, &companion, reset)?;
             println!(
-                "{} {profile} split handoff, {} decoder bytes",
+                "{} {profile} split handoff, {} companion bytes",
                 path.display(),
                 companion.len()
             );

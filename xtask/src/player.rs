@@ -148,7 +148,12 @@ impl Recipe {
             .arg(format!("link-arg=-T{}", path.display()));
         run(&mut compiler)?;
         let elf = linked_elf(&dir);
-        worker.verify(&read_bounded(&elf, 32 << 20)?)?;
+        let mut player = read_bounded(&elf, 32 << 20)?;
+        crate::split::seal(&mut player)?;
+        worker.verify(&player)?;
+        let sealed = elf.with_extension("sealed");
+        std::fs::write(&sealed, player).map_err(|e| e.to_string())?;
+        std::fs::rename(&sealed, &elf).map_err(|e| e.to_string())?;
         std::fs::write(elf.with_file_name("cal.elf"), raw).map_err(|e| e.to_string())?;
         self.verify_memory(&elf)
     }

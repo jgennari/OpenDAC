@@ -222,12 +222,8 @@ pub fn runtime_layout(
     )?;
     let catalog = span_from_symbols(symbols, "Mount catalog", CATALOG_SYMBOLS)?;
     require(
-        (catalog.start, catalog.end)
-            == (
-                layout::CATALOG_BASE as u64,
-                layout::CAL_RETAINED_BASE as u64,
-            )
-            && catalog.start >= codec_guard.end + 8 * KIB,
+        (catalog.start, catalog.end) == (layout::CATALOG_BASE as u64, layout::CATALOG_END as u64)
+            && catalog.end + PAGE <= HIGHRAM1_END,
         "unexpected mount catalog bounds or gaps",
     )?;
     let reserved = span_from_symbols(symbols, "Reserved RAM", RESERVED_RAM_SYMBOLS)?;
@@ -453,12 +449,18 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
         .iter()
         .filter(|segment| segment.kind == crate::elf::PT_LOAD)
         .collect();
-    require(loads.len() == 1, "expected one PT_LOAD")?;
-    let load = loads[0];
+    let extension = crate::split::extension(&elf)?;
+    let load = loads
+        .into_iter()
+        .find(|load| load.vaddr == BASE)
+        .ok_or("missing resident RX segment")?;
     let mut allocated: Vec<Span> = Vec::new();
     let mut names = HashSet::new();
     for section in &elf.sections {
-        if section.flags & SHF_ALLOC != 0 && section.size != 0 {
+        if section.flags & SHF_ALLOC != 0
+            && section.size != 0
+            && !extension.is_some_and(|(ext, _)| std::ptr::eq(ext, section))
+        {
             let start = section.addr as u64;
             let span = Span::new(section.name.clone(), start, start + section.size as u64)?;
             let offset_matches =
@@ -680,11 +682,12 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
             )?;
             require(
                 source.size() == local.size()
-                    && match decoder {
-                        Some(bytes) => {
+                    && match &decoder {
+                        Some(_) => {
                             standard_irq
-                                && source.start == catalog.end
-                                && source.size() == bytes.len() as u64
+                                && source.start == layout::CAL_RETAINED_BASE as u64
+                                && source.size() == checked_value(&elf, "__cal_module_bytes")?
+                                && source.end <= layout::CORE_A_EXTENSION_BASE as u64
                         }
                         None => source.start == rx.start && source.end == high.start,
                     },
@@ -717,12 +720,30 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
                 &local,
             ])?;
             local_report = vec![source.to_string(), local.to_string()];
-            if let Some(bytes) = decoder {
-                disjoint(&[&source, catalog, foreground, &rx])?;
+            if let Some(bytes) = &decoder {
+                let extension = Span::new(
+                    "Core A RX extension",
+                    layout::CORE_A_EXTENSION_BASE as u64,
+                    layout::COMPANION_END as u64,
+                )?;
+                disjoint(&[
+                    &source,
+                    &extension,
+                    codec_guard,
+                    catalog,
+                    foreground,
+                    &rx,
+                    &local,
+                ])?;
                 local_report.push(format!(
-                    "Separate CAL module {} bytes, {} retained bytes free, sha256={}",
+                    "{} ({} B used)",
+                    extension,
+                    checked_value(&elf, "__core_a_extension_used_end")? - extension.start,
+                ));
+                local_report.push(format!(
+                    "Companion {} B, {} CAL bytes retained in place, sha256={}",
                     bytes.len(),
-                    foreground.start - source.end,
+                    source.size(),
                     digest(bytes)
                 ));
             }

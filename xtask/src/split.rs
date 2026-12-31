@@ -1,11 +1,12 @@
-//! Pair a separately linked CAL decoder with its Core A player. Only the
-//! worker's RX bytes travel in the non-allocated player ELF section.
+//! Bind the CAL worker and Core A extension into the Loader companion.
 use crate::elf::{
-    EM_ARM, ET_EXEC, Elf, PT_LOAD, SHF_ALLOC, SHF_WRITE, SHN_ABS, SHN_UNDEF, SHT_NOBITS,
+    EM_ARM, ET_EXEC, Elf, PT_LOAD, SHF_ALLOC, SHF_WRITE, SHN_ABS, SHN_UNDEF, SHT_NOBITS, Section,
+    Segment,
 };
 use crate::nano::require;
 use opendac::nano_layout::{
-    CAL_RETAINED_BASE as RETAINED, CAL_RETAINED_BYTES as CAPACITY, CAL_RX_BASE, CATALOG_BASE,
+    CAL_RETAINED_BASE as RETAINED, CAL_RETAINED_BYTES as CAPACITY, CAL_RX_BASE, COMPANION_BASE,
+    COMPANION_BYTES, COMPANION_END, CORE_A_EXTENSION_BASE, CORE_A_EXTENSION_BYTES, RX_BASE,
 };
 use std::fmt::Write;
 
@@ -54,7 +55,7 @@ fn abi(elf: &Elf<'_>) -> Result<Vec<u32>, String> {
         require(v != 0 && elf.symbols_named(name)[0].shndx == SHN_ABS, name)?;
         fields.push(v);
     }
-    require(fields[0] == 1, "unsupported decoder ABI")?;
+    require(fields[0] == 2, "unsupported decoder ABI")?;
     Ok(fields)
 }
 
@@ -75,20 +76,60 @@ fn bounds(size: u32) -> Result<(), String> {
     )
 }
 
-/// Validate the split format independently of a local worker build.
-pub fn module(raw: &[u8]) -> Result<Option<&[u8]>, String> {
-    let elf = Elf::parse(raw)?;
+pub(crate) fn extension<'a>(
+    elf: &'a Elf<'_>,
+) -> Result<Option<(&'a Section, &'a Segment)>, String> {
+    let mut sections = elf
+        .sections
+        .iter()
+        .filter(|s| s.name == ".core_a_extension");
+    let Some(section) = sections.next() else {
+        return Ok(None);
+    };
+    let mut loads = elf
+        .segments
+        .iter()
+        .filter(|s| s.kind == PT_LOAD && s.vaddr == CORE_A_EXTENSION_BASE);
+    let load = loads
+        .next()
+        .ok_or("missing Core A extension load segment")?;
+    require(
+        sections.next().is_none()
+            && loads.next().is_none()
+            && section.kind == 1
+            && section.flags == 6
+            && section.addr == CORE_A_EXTENSION_BASE
+            && section.size == CORE_A_EXTENSION_BYTES
+            && load.paddr == section.addr
+            && load.flags == 5
+            && load.filesz == section.size
+            && load.memsz == section.size
+            && load.offset == section.offset,
+        "invalid Core A RX extension",
+    )?;
+    Ok(Some((section, load)))
+}
+
+struct Companion {
+    bytes: Vec<u8>,
+    checksum_at: usize,
+}
+
+fn companion(elf: &Elf<'_>) -> Result<Option<Companion>, String> {
+    let extension = extension(elf)?;
     let mut sections = elf.sections.iter().filter(|s| s.name == ".cal_module");
     let Some(section) = sections.next() else {
         require(
-            ![
-                "__cal_module_bytes",
-                "__cal_module_load",
-                "__cal_checksum",
-                "__cal_worker_offset",
-            ]
-            .iter()
-            .any(|name| elf.has_symbol(name)),
+            extension.is_none()
+                && ![
+                    "__companion_checksum",
+                    "__cal_module_bytes",
+                    "__cal_module_load",
+                    "__cal_checksum",
+                    "__cal_worker_offset",
+                ]
+                .iter()
+                .any(|name| elf.has_symbol(name)),
             "missing decoder section",
         )?;
         return Ok(None);
@@ -106,7 +147,8 @@ pub fn module(raw: &[u8]) -> Result<Option<&[u8]>, String> {
     for (name, expected) in [
         ("__cal_module_bytes", section.size),
         ("__cal_checksum", checksum(bytes)),
-        ("__cal_module_load", CATALOG_BASE),
+        ("__cal_module_load", COMPANION_BASE),
+        ("__companion_end", COMPANION_END),
         ("__cal_rx_source", RETAINED),
         ("__cal_rx_limit", RETAINED + section.size),
         ("__cal_rx_base", CAL_RX_BASE),
@@ -124,7 +166,68 @@ pub fn module(raw: &[u8]) -> Result<Option<&[u8]>, String> {
             "invalid decoder entry",
         )?;
     }
-    Ok(Some(bytes))
+    let (extension, _) = extension.ok_or("missing companion Core A extension")?;
+    let text = elf
+        .section_by_name(".text")
+        .ok_or("missing resident .text")?;
+    elf.section_slice(text)?;
+    let checksum_addr = value(elf, "__companion_checksum")?;
+    let checksum_offset = checksum_addr
+        .checked_sub(text.addr)
+        .ok_or("checksum below resident text")?;
+    require(
+        text.addr >= RX_BASE
+            && checksum_addr.is_multiple_of(4)
+            && checksum_offset
+                .checked_add(4)
+                .is_some_and(|end| end <= text.size),
+        "companion checksum outside resident text",
+    )?;
+    let used = value(elf, "__core_a_extension_used_end")?
+        .checked_sub(extension.addr)
+        .ok_or("invalid Core A extension use")? as usize;
+    let ext_bytes = elf.section_slice(extension)?;
+    require(
+        used > 0
+            && ext_bytes
+                .get(used..)
+                .is_some_and(|tail| tail.iter().all(|&b| b == 0)),
+        "invalid Core A extension padding",
+    )?;
+    let mut payload = Vec::with_capacity(COMPANION_BYTES as usize);
+    payload.extend_from_slice(bytes);
+    payload.resize(CAPACITY as usize, 0);
+    payload.extend_from_slice(ext_bytes);
+    Ok(Some(Companion {
+        bytes: payload,
+        checksum_at: text.offset as usize + checksum_offset as usize,
+    }))
+}
+
+/// Fill the resident checksum word after the final link determines extension bytes.
+pub(crate) fn seal(raw: &mut [u8]) -> Result<(), String> {
+    crate::nano::elf_rx(raw, crate::nano::PLAYER_PROFILE)?;
+    let companion = companion(&Elf::parse(raw)?)?.ok_or("missing companion")?;
+    let word = &mut raw[companion.checksum_at..][..4];
+    let expected = checksum(&companion.bytes).to_le_bytes();
+    require(
+        word == [0; 4] || word == expected,
+        "unexpected unsealed companion checksum",
+    )?;
+    word.copy_from_slice(&expected);
+    Ok(())
+}
+
+/// Assemble and verify the exact bytes delivered as Loader module 1.
+pub fn module(raw: &[u8]) -> Result<Option<Vec<u8>>, String> {
+    let Some(companion) = companion(&Elf::parse(raw)?)? else {
+        return Ok(None);
+    };
+    require(
+        raw[companion.checksum_at..][..4] == checksum(&companion.bytes).to_le_bytes(),
+        "companion checksum differs from linked payload",
+    )?;
+    Ok(Some(companion.bytes))
 }
 
 pub struct Worker<'a> {
@@ -203,7 +306,8 @@ impl<'a> Worker<'a> {
 
     pub fn verify(&self, player: &[u8]) -> Result<(), String> {
         require(
-            module(player)? == Some(self.bytes),
+            module(player)?.is_some_and(|payload| payload.starts_with(self.bytes))
+                && value(&Elf::parse(player)?, "__cal_module_bytes")? as usize == self.bytes.len(),
             "decoder payload differs from worker ELF",
         )?;
         let elf = Elf::parse(player)?;
@@ -219,8 +323,8 @@ impl<'a> Worker<'a> {
 pub fn player_bin(raw: &[u8]) -> Result<Vec<u8>, String> {
     let rx = crate::nano::elf_rx(raw, crate::nano::PLAYER_PROFILE)?;
     let cal = module(raw)?.ok_or("missing split decoder")?;
-    let header = opendac::player_image::header(&rx, cal)?;
-    Ok([header.as_slice(), &rx, cal].concat())
+    let header = opendac::player_image::header(&rx, &cal)?;
+    Ok([header.as_slice(), &rx, &cal].concat())
 }
 
 #[cfg(test)]
@@ -228,7 +332,7 @@ mod tests {
     use super::*;
     #[test]
     fn retained_region_limits() {
-        assert_eq!((RETAINED, CAPACITY), (0x0304_4000, 40 * 1024));
+        assert_eq!((RETAINED, CAPACITY), (0x0302_4000, 56 * 1024));
         for len in [0, 1, CAPACITY - 1, CAPACITY + 4, u32::MAX] {
             assert!(bounds(len).is_err());
         }
@@ -279,6 +383,21 @@ mod tests {
         let candidate = crate::nano::pack_elf(&raw, crate::nano::PLAYER_PROFILE).unwrap();
         crate::nano::verify(&candidate, &raw, crate::nano::PLAYER_PROFILE).unwrap();
         let bin = player_bin(&raw).unwrap();
-        assert_eq!(opendac::player_image::decode(&bin).unwrap().1, worker.bytes);
+        let (_, companion) = opendac::player_image::decode(&bin).unwrap();
+        assert_eq!(companion.len(), COMPANION_BYTES as usize);
+        assert_eq!(&companion[..worker.bytes.len()], worker.bytes);
+        assert!(
+            companion[worker.bytes.len()..CAPACITY as usize]
+                .iter()
+                .all(|&b| b == 0)
+        );
+
+        let ext = elf.section_by_name(".core_a_extension").unwrap();
+        let seal = super::companion(&elf).unwrap().unwrap();
+        for at in [ext.header_offset, ext.offset as usize, seal.checksum_at] {
+            let mut bad = raw.clone();
+            bad[at] ^= 1;
+            assert!(worker.verify(&bad).is_err());
+        }
     }
 }

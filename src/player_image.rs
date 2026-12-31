@@ -1,12 +1,13 @@
-//! ODP1 emulator container. Fixed Core A RX followed by the bound CAL worker.
+//! ODP1 emulator container. Fixed Core A RX followed by the companion module.
 //! The release manifest authenticates neither component. Its SHA-256 covers
 //! the entire file. The word checksums detect accidental local damage.
-use crate::nano_layout::{CATALOG_BASE, CATALOG_BYTES, RX_BASE, RX_BYTES};
+use crate::nano_layout::{COMPANION_BYTES, RX_BYTES};
 
 pub const MAGIC: &[u8; 4] = b"ODP1";
 const HEADER: usize = 16;
 const START: usize = HEADER + RX_BYTES as usize;
-pub const MAX_BYTES: usize = START + (RX_BASE - CATALOG_BASE - CATALOG_BYTES) as usize;
+const LEGACY_CAL_MAX: usize = 48 * 1024;
+pub const MAX_BYTES: usize = START + COMPANION_BYTES as usize;
 
 fn check(bytes: &[u8]) -> u32 {
     bytes.chunks_exact(4).fold(0x811c9dc5u32, |acc, w| {
@@ -16,7 +17,7 @@ fn check(bytes: &[u8]) -> u32 {
 
 pub fn header(rx: &[u8], cal: &[u8]) -> Result<[u8; HEADER], &'static str> {
     if rx.len() != RX_BYTES as usize
-        || !(8..=MAX_BYTES - START).contains(&cal.len())
+        || !((8..=LEGACY_CAL_MAX).contains(&cal.len()) || cal.len() == COMPANION_BYTES as usize)
         || !cal.len().is_multiple_of(4)
     {
         return Err("Incorrect player size");
@@ -57,6 +58,17 @@ mod tests {
         for n in [0, HEADER, START, START + 4, START + 12, START + 15] {
             assert!(decode(&file[..n]).is_err());
         }
-        assert!(header(&rx, &std::vec![0;MAX_BYTES-START+4]).is_err());
+        for size in [LEGACY_CAL_MAX, COMPANION_BYTES as usize] {
+            let companion = std::vec![0x32; size];
+            let file = [header(&rx, &companion).unwrap().as_slice(), &rx, &companion].concat();
+            assert_eq!(decode(&file).unwrap().1, companion);
+        }
+        for size in [
+            LEGACY_CAL_MAX + 4,
+            COMPANION_BYTES as usize - 4,
+            MAX_BYTES - START + 4,
+        ] {
+            assert!(header(&rx, &std::vec![0; size]).is_err());
+        }
     }
 }

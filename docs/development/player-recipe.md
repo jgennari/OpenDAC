@@ -37,16 +37,16 @@ The recipe links [Core B](split-board.md) first and reads its RX bytes,
 Thumb entry offsets and ABI symbols directly from that ELF. It generates
 a linker script named by the payload digest. The second link binds those
 bytes to Core A in a nonallocated section. The recipe checks both ELFs
-for a common ABI version, context and codec sizes and alignments. Always
+for CAL ABI 2 and matching context and codec sizes and alignments. The final link places selected UI and library text in the Core A extension. The recipe fills a resident checksum word from the complete linked companion bytes. Always
 build both from the same checkout and toolchain. The layout checks alone
 cannot establish compatibility across Rust versions.
 
 Open the ELF printed by `path` in the updated desktop emulator. Keep the
 sibling `cal.elf` for Core B (CAL) symbols used by the panic audit and
-replay. The simulator preloads the decoder before Reset. Distribution
-packaging writes the 16-byte ODP1 header, 224 KiB of Core A RX and up to
-40 KiB of Core B decoder payload to the public `.bin`. The updated emulator
-also accepts supported historical images with decoder payloads up to 48 KiB.
+replay. The simulator preloads the companion before Reset. Distribution packaging writes
+the 16-byte ODP1 header, 224 KiB of resident RX and the 96 KiB companion to the
+public `.bin`. The updated emulator also accepts supported historical images
+with decoder payloads up to 48 KiB.
 Pass `--elf` to `opendac-xtask package-player` when packaging an ELF
 from a custom directory. [ELF loading](split-sim.md) · [Release packaging](../releases.md#tagged-player-and-website)
 
@@ -60,9 +60,9 @@ Cold boot and early failure recovery remain open.
 
 ## Player memory
 
-The 8 KiB foreground arena occupies `0x0304e000..0x03050000`. Reset retains
-CAL below it before Core A initializes `DeviceMenu` in place. The relocated
-Loader may use this RAM before handoff. The arena has linker bounds and a
+The 8 KiB foreground arena occupies `0x0304e000..0x03050000`. Core A initializes
+`DeviceMenu` in place after Reset checks the companion in its Loader delivery window.
+The relocated Loader may use the foreground arena before handoff. The arena has linker bounds and a
 linked Thumb usage symbol. The memory report shows bytes used and free for
 the arena and remaining bytes for retained CAL. The arena adds no segment
 or mutable static. The 8 KiB process stack and its guard still apply.

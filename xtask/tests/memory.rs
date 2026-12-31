@@ -21,8 +21,8 @@ fn symbols() -> BTreeMap<String, u64> {
         ("__crash_stack_top", 0x0300_b000),
         ("__reserved_ram_start", 0x0300_b000),
         ("__reserved_ram_end", 0x0301_0000),
-        ("__catalog_start", 0x0302_4000),
-        ("__catalog_end", 0x0304_4000),
+        ("__catalog_start", 0x0103_f000),
+        ("__catalog_end", 0x0105_f000),
         ("__foreground_start", 0x0304_e000),
         ("__foreground_end", 0x0305_0000),
         ("__foreground_used", 2048),
@@ -84,7 +84,7 @@ fn foreground_arena_rejects_invalid_bounds_and_usage() {
         (
             "__foreground_start",
             0x0304_3fe0,
-            "Mount catalog overlaps Foreground arena",
+            "unexpected foreground arena bounds",
         ),
         (
             "__foreground_end",
@@ -213,10 +213,9 @@ fn catalog_bounds_and_guards() {
     let catalog = span(&spans, "Mount catalog");
     assert_eq!(
         (catalog.start, catalog.end, catalog.size()),
-        (0x0302_4000, 0x0304_4000, 128 * KIB)
+        (0x0103_f000, 0x0105_f000, 128 * KIB)
     );
-    assert_eq!(catalog.start - span(&spans, "Codec page tail").end, 8 * KIB);
-    assert_eq!(0x0305_0000 - catalog.end, 48 * KIB);
+    assert_eq!(0x0106_0000 - catalog.end, 4 * KIB);
     for (name, value) in [
         ("__catalog_start", 0x0302_3000),
         ("__catalog_start", 0x0302_5000),

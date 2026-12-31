@@ -859,19 +859,55 @@ mod image_symbols {
         msr control, r1
         isb
         .if {split_player}
-        /* Retain the Loader's module before the catalog claims its load area. */
+        /* Check the entire companion before entering the foreground. */
         ldr r0, =__cal_module_load
-        ldr r1, =__cal_rx_source
-        ldr r2, =__cal_rx_limit
-    5:  ldr r3, [r0], #4
-        str r3, [r1], #4
-        cmp r1, r2
+        ldr r1, =__companion_end
+        ldr r2, =0x811c9dc5
+        ldr r3, =0x01000193
+    5:  ldr r12, [r0], #4
+        eor.w r2, r2, r12
+        mul r2, r2, r3
+        cmp r0, r1
         blo 5b
+        ldr r0, __companion_checksum
+        cmp r2, r0
+        bne companion_rejected
         dsb
+        isb
+        .global companion_validated
+        .thumb_func
+    companion_validated:
         .endif
         bl {run}
 
 
+        .if {split_player}
+        b idle
+        .global companion_rejected
+        .thumb_func
+    companion_rejected:
+        ldr r0, ={remap}
+        ldr r1, =0x01000000
+        str r1, [r0]
+        ldr r0, ={vtor}
+        movs r1, #0
+        str r1, [r0]
+        ldr r0, ={loader_request}
+        ldr r1, =0xffff18af
+        str r1, [r0]
+        dsb
+        isb
+        ldr r0, ={aircr}
+        ldr r1, =0x05fa0004
+        str r1, [r0]
+        dsb
+        b idle
+
+        .balign 4
+        .global __companion_checksum
+    __companion_checksum:
+        .word 0
+        .endif
         .global idle
         .thumb_func
     idle:
@@ -880,6 +916,9 @@ mod image_symbols {
         "#,
         crash_session_offset = const opendac::nano_layout::CRASH_SESSION_OFFSET,
         vtor = const SCB_VTOR,
+        remap = const GRF_INTER_CON,
+        loader_request = const PMU_BASE + 0x4c,
+        aircr = const SCB_AIRCR,
         stack_fill = const opendac::nano_layout::STACK_FILL,
         process_stack_bytes = const opendac::nano_layout::PROCESS_STACK_BYTES,
         run = sym run,

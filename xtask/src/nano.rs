@@ -118,19 +118,19 @@ pub fn pack(rx: &[u8], profile: &str) -> Result<Vec<u8>, String> {
 pub fn pack_elf(raw: &[u8], profile: &str) -> Result<Vec<u8>, String> {
     let rx = elf_rx(raw, profile)?;
     match crate::split::module(raw)? {
-        Some(module) => pack_split(&rx, module, profile),
+        Some(module) => pack_split(&rx, &module, profile),
         None => Err("missing split decoder".into()),
     }
 }
 
 pub(crate) const SECTOR_BYTES: usize = TABLE;
-pub(crate) const SPLIT_DESTINATION: u32 = layout::CATALOG_BASE;
+pub(crate) const SPLIT_DESTINATION: u32 = layout::COMPANION_BASE;
 
 fn pack_split(rx: &[u8], companion: &[u8], profile: &str) -> Result<Vec<u8>, String> {
     require(
         profile == PLAYER_PROFILE
             && !companion.is_empty()
-            && companion.len() <= layout::CATALOG_BYTES as usize,
+            && companion.len() <= layout::COMPANION_BYTES as usize,
         "invalid split player profile or companion size",
     )?;
     canonical_slot(rx, profile, layout::SLOT_LABEL, Some(companion))
@@ -294,8 +294,15 @@ pub fn elf_rx(raw: &[u8], profile: &str) -> Result<Vec<u8>, String> {
         .iter()
         .filter(|segment| segment.kind == crate::elf::PT_LOAD)
         .collect();
-    require(loads.len() == 1, "expected one PT_LOAD")?;
-    let segment = loads[0];
+    let extension = crate::split::extension(&elf)?;
+    require(
+        loads.len() == 1 + usize::from(extension.is_some()),
+        "unexpected PT_LOAD count",
+    )?;
+    let segment = loads
+        .into_iter()
+        .find(|load| load.vaddr == BASE)
+        .ok_or("missing resident RX segment")?;
     require(
         segment.flags == 5 && segment.paddr == BASE && segment.vaddr == BASE,
         "expected RX at 0x03050000",
@@ -316,7 +323,8 @@ pub fn elf_rx(raw: &[u8], profile: &str) -> Result<Vec<u8>, String> {
             require(
                 section.flags & SHF_WRITE == 0
                     && section.kind != SHT_NOBITS
-                    && segment.section_in_segment(section),
+                    && (segment.section_in_segment(section)
+                        || extension.is_some_and(|(ext, _)| std::ptr::eq(ext, section))),
                 "unexpected allocated section",
             )?;
         }
@@ -399,7 +407,7 @@ use crate::elf::Section;
 pub fn verify(slot: &[u8], raw: &[u8], profile: &str) -> Result<Vec<u8>, String> {
     if let Some(companion) = crate::split::module(raw)? {
         let rx = elf_rx(raw, profile)?;
-        verify_split_slot(slot, &rx, companion, profile)?;
+        verify_split_slot(slot, &rx, &companion, profile)?;
         return Ok(rx);
     }
     let rx = unpack(slot, profile)?;
@@ -676,7 +684,7 @@ mod split_slot_tests {
 
         // Test both a companion shorter than the old mirror span and one
         // whose payload overwrites the old mirror.
-        for size in [4, 39_380] {
+        for size in [4, 39_380, layout::COMPANION_BYTES as usize] {
             let companion = vec![0xa5; size];
             let unified = pack(&rx, PLAYER_PROFILE).unwrap();
             let mut slot = pack_split(&rx, &companion, PLAYER_PROFILE).unwrap();
@@ -728,7 +736,7 @@ mod split_slot_tests {
             }
         }
         assert!(pack_split(&rx, &[], PLAYER_PROFILE).is_err());
-        let too_large = vec![0; layout::CATALOG_BYTES as usize + 1];
+        let too_large = vec![0; layout::COMPANION_BYTES as usize + 1];
         assert!(pack_split(&rx, &too_large, PLAYER_PROFILE).is_err());
     }
 }

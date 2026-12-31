@@ -1,16 +1,18 @@
 # Private split player slot
 
 The split player ELF carries the decoder as a bound, non-allocated
-`.cal_module` section. `nano::pack_elf(raw_elf, profile)` validates the ELF
-and uses that section to produce a private `.candidate`. The hardware
+`.cal_module` section. The player build seals a resident checksum over the
+complete companion after linking. `nano::pack_elf(raw_elf, profile)` validates
+the ELF and companion to produce a private `.candidate`. The hardware
 packager writes the ELF and matching candidate together. Keep both in the
 private packaging directory.
 
 Module 0 retains the unified player's 224 KiB RX segment at `0x03050000`.
 Its empty data descriptor still points to the player vectors, which the
 Loader uses at handoff. Module 1 copies the companion from directly after
-player RX at slot offset `0x038400` to `0x03024000`. The copy size rounds
-up to a 512-byte sector with zeros. The other module 1 descriptors are
+player RX at slot offset `0x038400` to `0x03024000`. The copy is exactly 96 KiB. CAL is zero-padded to 56 KiB and the second
+40 KiB contains the linked `.core_a_extension` segment, zero-padded to its
+limit. Resident Reset checks these bytes before entering the foreground. The other module 1 descriptors are
 zero. The section spans both payloads and the header mirror begins at the
 next 16 KiB boundary at or after the end of the section.
 
@@ -32,8 +34,7 @@ saved `ref/NANO_*.img.raw` files to use them directly.
 
 Replay compares the exact candidate with the same RX packaged as a
 unified slot. It checks the read requests, each companion sector's
-destination, loaded RX and decoder bytes, the zero tail of the last
-sector, and accesses to the player and companion ranges. It verifies
+destination, loaded resident and companion bytes, and accesses to the player and companion ranges. It verifies
 VTOR, SP and the reset pointer, then stops after the Loader branches to
 Reset. This is a modeled handoff. Physical boot, playback and analog
 output still require separate verification. [Loader experiment and measured offsets](cap-loader.md)

@@ -109,6 +109,7 @@ jobs:
           echo "PLAYER_ELF=$elf" >> "$GITHUB_ENV"
           echo "CAL_ELF=$(dirname "$elf")/cal.elf" >> "$GITHUB_ENV"
           NANO_RX="$elf" cargo test --offline --locked -p opendac-xtask --lib linked_pair_rejects_mutations -- --ignored
+          OPENDAC_LOADER_TEST_ELF="$elf" cargo test --offline --locked -p opendac-xtask --lib linked_reset_checks_entire_companion_before_foreground -- --ignored
       - name: Audit, qualify, and package the linked player
         run: |
           node scripts/audit-player-panics.mjs --split "$PLAYER_ELF" "$CAL_ELF"

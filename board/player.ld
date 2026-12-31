@@ -1,17 +1,28 @@
-/* Synthetic handoff. Only the RX image is loaded. */
+/* Resident player and the independently loaded Core A extension. */
 ENTRY(Reset)
 NATIVE_PLAYER = DEFINED(PLAYER_RX_KIB);
 MEMORY {
     /* Private runtime code bank. No load segment or other application data. */
-    CAL_RX (rx) : ORIGIN = LAYOUT_CAL_RX_BASE, LENGTH = LAYOUT_HIGHRAM1_END - LAYOUT_CAL_RX_BASE
+    CAL_RX (rx) : ORIGIN = LAYOUT_CAL_RX_BASE, LENGTH = LAYOUT_CATALOG_BASE - LAYOUT_CAL_RX_BASE
+    EXTENSION (rx) : ORIGIN = LAYOUT_CORE_A_EXTENSION_BASE, LENGTH = LAYOUT_CORE_A_EXTENSION_BYTES
     STACK (rw) : ORIGIN = LAYOUT_STACK_FLOOR, LENGTH = LAYOUT_STACK_TOP - LAYOUT_STACK_FLOOR
     IMAGE (rx) : ORIGIN = LAYOUT_RX_BASE, LENGTH = LAYOUT_RX_BYTES
 }
 PHDRS {
+    extension PT_LOAD FLAGS(5);
     image PT_LOAD FLAGS(5);
 }
 SECTIONS {
     __stack_floor = ORIGIN(STACK);
+    /* The first match owns the input section. Leave startup, fault, IRQ,
+       USB transport and Loader control in the resident image. */
+    .core_a_extension : {
+        *(.text._ZN7opendac2ui7display* .text._ZN7opendac2ui3peq*)
+        *(.text._ZN13opendac_board7library6player5mount*)
+        *(.text._ZN6player6device3peq*)
+        __core_a_extension_used_end = ABSOLUTE(.);
+        . = ORIGIN(EXTENSION) + LENGTH(EXTENSION);
+    } > EXTENSION :extension =0
     .vectors : {
         __vectors = .;
         LONG(ORIGIN(STACK) + LENGTH(STACK))
@@ -19,19 +30,19 @@ SECTIONS {
         KEEP(*(.exceptions))
     } > IMAGE :image
     ASSERT(SIZEOF(.vectors) == LAYOUT_VECTORS_BYTES && (__vectors & (LAYOUT_VECTORS_BYTES - 1)) == 0, "invalid vector table")
-    .text : { *(.text .text.*) } > IMAGE :image
+    .text : { KEEP(*(.text.startup)) *(.text .text.*) } > IMAGE :image
     .rodata : { *(.rodata .rodata.*) } > IMAGE :image
     .ARM.exidx : { *(.ARM.exidx*) } > IMAGE :image
 
     /* CAL stages a duplicate of low RX at a fixed delta. Its PC-relative
        calls, literals and tables keep their original layout. No extra load. */
-    /* Split builds retain the separately loaded module above the catalog. */
-    __cal_rx_source = DEFINED(SPLIT_PLAYER) ? __catalog_end : ORIGIN(IMAGE);
+    /* The separately loaded CAL bytes stay in the first companion slot. */
+    __cal_rx_source = DEFINED(SPLIT_PLAYER) ? LAYOUT_COMPANION_BASE : ORIGIN(IMAGE);
     __cal_rx_limit = DEFINED(SPLIT_PLAYER) ? __cal_rx_source + __cal_module_bytes
         : ORIGIN(IMAGE) + LENGTH(IMAGE) - LAYOUT_PAGE;
     __cal_rx_base = ORIGIN(CAL_RX);
     __cal_rx_end = __cal_rx_base + (__cal_rx_limit - __cal_rx_source);
-    ASSERT(__cal_rx_end < ORIGIN(CAL_RX) + LENGTH(CAL_RX), "CAL RX copy exceeds HIGHRAM1")
+    ASSERT(__cal_rx_end <= ORIGIN(CAL_RX) + LENGTH(CAL_RX), "CAL RX copy exceeds HIGHRAM1")
     ASSERT(DEFINED(SPLIT_PLAYER) || (__cal_rx_base - __cal_rx_source) % LAYOUT_PAGE == 0, "CAL RX copy changes alignment")
 
     /* The startup proof occupies the final page. */
@@ -85,21 +96,18 @@ SECTIONS {
         && __crash_stack_top <= __flac_frame
         && (__crash_base & (LAYOUT_PAGE - 1)) == 0, "bad crash workspace")
 
-    /* Mount catalog in SYSRAM0. Bounds only; no loaded section. */
+    /* Mount catalog in HIGHRAM1. Bounds only; no loaded section. */
     __catalog_start = LAYOUT_CATALOG_BASE;
     __catalog_end = __catalog_start + LAYOUT_CATALOG_BYTES;
-    ASSERT(__catalog_start == 0x03024000
-        && __catalog_end == 0x03044000
-        && LAYOUT_CATALOG_BYTES == 128 * 1024
+    ASSERT(__catalog_start == ORIGIN(CAL_RX) + LENGTH(CAL_RX)
         && (__catalog_start & (LAYOUT_PAGE - 1)) == 0
-        && __catalog_start >= __flac_end + LAYOUT_PAGE
-        && __catalog_end <= ORIGIN(IMAGE), "bad catalog bounds")
+        && __catalog_end <= LAYOUT_HIGHRAM1_END - LAYOUT_PAGE, "bad catalog bounds")
 
     /* The foreground owns this Loader RAM after handoff. Bounds only. */
     __foreground_start = LAYOUT_FOREGROUND_START;
     __foreground_end = LAYOUT_FOREGROUND_END;
     ASSERT(((__foreground_start | __foreground_end) & 31) == 0
-        && __foreground_start >= __catalog_end
+        && __foreground_start >= LAYOUT_COMPANION_END
         && __foreground_end - __foreground_start == 8 * 1024
         && __foreground_end == ORIGIN(IMAGE), "bad foreground arena bounds")
 
