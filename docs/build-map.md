@@ -5,7 +5,7 @@ OpenDAC builds a single split Cortex-M3 IRQ player layout using `audio-engine-ou
 | RX payload | Size | Purpose |
 | --- | --- | --- |
 | Core A | 224 KiB (229,376 B) | Player, including the final 4 KiB boot proof page |
-| Core B | Up to 48 KiB (49,152 B) | Separately linked MP3 and FLAC decoder |
+| Core B | Up to 40 KiB (40,960 B) | Separately linked MP3 and FLAC decoder |
 
 The public `opendac-player-TAG.bin` keeps its filename and carries a 16-byte ODP1 header followed by Core A RX and the Core B payload. It requires an updated desktop or web emulator. Physical Echo Nano HW 1.0.0 bench work uses a private two-module slot candidate. [Release procedure](releases.md) · [Bench deployment](deploy.md)
 

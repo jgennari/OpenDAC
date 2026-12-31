@@ -39,6 +39,13 @@ pub type FileBanks = [[[u8; 512]; FILE_BANK_SECTORS]; 2];
 pub const USB_BYTES: u32 = core::mem::size_of::<FileBanks>() as u32;
 pub const CATALOG_BASE: u32 = 0x0302_4000;
 pub const CATALOG_BYTES: u32 = 128 * KIB;
+pub const CAL_RETAINED_BASE: u32 = CATALOG_BASE + CATALOG_BYTES;
+// Loader RAM becomes foreground storage only after Reset takes ownership.
+pub const FOREGROUND_BYTES: u32 = 8 * KIB;
+pub const FOREGROUND_END: u32 = RX_BASE;
+pub const FOREGROUND_START: u32 = FOREGROUND_END - FOREGROUND_BYTES;
+pub const FOREGROUND_ALIGN: u32 = 32;
+pub const CAL_RETAINED_BYTES: u32 = FOREGROUND_START - CAL_RETAINED_BASE;
 pub const HIGHRAM0_START: u32 = 0x0100_0000;
 pub const HIGHRAM0_END: u32 = 0x0102_0000;
 pub const CAL_RX_BASE: u32 = 0x0102_8000;
@@ -61,5 +68,7 @@ const _: () = {
     assert!(RX_END + SYSRAM1_GUARD_BYTES <= SYSRAM1_END);
     assert!(CAL_RX_END <= HIGHRAM1_END - PAGE);
     assert!(CODEC_PAGE_END < CATALOG_BASE);
-    assert!(CATALOG_BASE + CATALOG_BYTES < RX_BASE);
+    assert!(CAL_RETAINED_BYTES == 40 * KIB);
+    assert!(FOREGROUND_START.is_multiple_of(FOREGROUND_ALIGN));
+    assert!(FOREGROUND_END.is_multiple_of(FOREGROUND_ALIGN));
 };

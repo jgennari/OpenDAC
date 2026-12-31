@@ -117,7 +117,6 @@ impl StartupKey {
     }
 }
 
-#[derive(Default)]
 struct Menu {
     tools: tools::Tools,
     controls: Controls,
@@ -503,11 +502,47 @@ impl Registers for DeviceMenu {
     }
 }
 
-fn start() -> Menu {
-    let mut menu = Menu {
-        controls: Controls::two_edges_per_detent(),
-        ..Menu::default()
-    };
+// Require one initializer per field before any reference to the value is made.
+macro_rules! initialize_fields {
+    ($ptr:ident, $ty:ident { $($field:ident: $init:tt $value:expr),+ $(,)? }) => {{
+        let _ = |$ty { $($field: _),+ }| {};
+        $(initialize_fields!(@$init (&raw mut (*$ptr).$field), $value);)+
+    }};
+    (@write $ptr:expr, $value:expr) => { $ptr.write($value) };
+    (@with $ptr:expr, $init:expr) => { $init($ptr) };
+}
+
+#[expect(unsafe_code)]
+unsafe fn start(menu: *mut Menu) {
+    // SAFETY: the caller owns uninitialized Menu storage in the foreground arena.
+    unsafe {
+        initialize_fields!(menu, Menu {
+            tools: write tools::Tools::default(),
+            controls: write Controls::two_edges_per_detent(),
+            last: write 0,
+            remainder: write 0,
+            now_us: write 0,
+            sub_ms_us: write 0,
+            next_tx_input_us: write 0,
+            power: write StartupKey::default(),
+            hold: write Hold::default(),
+            preview: write None,
+            power_due: write false,
+            play: write StartupKey::default(),
+            ladder: write Ladder::default(),
+            next_rocker_us: write 0,
+            next_battery_us: write 0,
+            battery: write battery::Monitor::default(),
+            battery_sample: write None,
+            adc_channel: write None,
+            adc_phase_at: write 0,
+            adc_retried: write false,
+            rocker_failures: write 0,
+            dirty: write false,
+            panel_asleep: write false,
+            low_writes: write 0,
+        });
+    }
     // SAFETY: Cortex-M3 SysTick, privileged entry with interrupts masked.
     // Free-running core clock, no exception. Start at zero.
     #[expect(unsafe_code)]
@@ -519,56 +554,63 @@ fn start() -> Menu {
     }
 
     sar::setup();
-    menu.poll();
-    menu
+    // SAFETY: all fields were initialized above.
+    unsafe { (*menu).poll() };
 }
 
+const FOREGROUND_USED: usize = core::mem::size_of::<DeviceMenu>();
+const _: () = {
+    use opendac::nano_layout::{FOREGROUND_ALIGN, FOREGROUND_BYTES};
+    assert!(FOREGROUND_USED <= FOREGROUND_BYTES as usize);
+    assert!(core::mem::align_of::<DeviceMenu>() <= FOREGROUND_ALIGN as usize);
+};
+
+#[expect(unsafe_code)]
+unsafe extern "C" {
+    static mut __foreground_start:
+        [core::mem::MaybeUninit<u8>; opendac::nano_layout::FOREGROUND_BYTES as usize];
+}
+
+/// Called exactly once by Reset after Loader handoff and CAL retention.
 #[inline(never)]
-fn initialize() -> DeviceMenu {
+#[expect(unsafe_code)]
+unsafe fn initialize() -> &'static mut DeviceMenu {
     let (ready, dac_id) = dac_control::probe_ready();
-
     let proof = size::run();
-
     let ready = ready && proof.passed();
-    let dev = DeviceMenu {
-        preferences: Default::default(),
-        shutdown: Default::default(),
-        proof,
 
-        menu: start(),
-        usb: usb::Usb::new(),
-        next_read_probe: 0,
-        file_resets: 0,
-        file_internal_mhz: 0,
-        file_sd_width: 0,
-        file_profile: [[[0; 3]; 4]; 3],
-        dac_profile: Default::default(),
-
-        frame: Framebuffer::default(),
-        revision: 1,
-        oled_healthy: false,
-        panel_bank: false,
-        inputs: 0,
-        loader_at_us: None,
-
-        usb_switch_at_us: None,
-
-        dac_id,
+    let dev = (&raw mut __foreground_start).cast::<DeviceMenu>();
+    // SAFETY: the linker reserves aligned space and Reset grants exclusive
+    // ownership to this call. Neither CAL nor interrupts use the arena.
+    // Initialize every field before creating a reference.
+    let dev = unsafe {
+        initialize_fields!(dev, DeviceMenu {
+            preferences: write Default::default(),
+            shutdown: write Default::default(),
+            proof: write proof,
+            menu: with start,
+            usb: write usb::Usb::new(),
+            next_read_probe: write 0,
+            file_resets: write 0,
+            file_internal_mhz: write 0,
+            file_sd_width: write 0,
+            file_profile: write [[[0; 3]; 4]; 3],
+            dac_profile: write Default::default(),
+            frame: write Framebuffer::default(),
+            revision: write 1,
+            oled_healthy: write false,
+            panel_bank: write false,
+            inputs: write 0,
+            loader_at_us: write None,
+            usb_switch_at_us: write None,
+            dac_id: write dac_id,
+        });
+        &mut *dev
     };
-
-    let mut dev = dev;
     dev.menu.tools.slot.session.publish();
-    // The USB mirror keeps the UI orientation. Rotate only the panel copy.
-
-    {
-        dev.menu.tools.ready = ready;
-    }
-
-    {
-        dev.menu.tools.ui.enable_usb();
-        dev.show_control_status();
-    }
-
+    dev.menu.tools.ready = ready;
+    dev.menu.tools.ui.enable_usb();
+    dev.show_control_status();
     dev
 }
 
@@ -599,14 +641,16 @@ impl DeviceMenu {
 }
 
 extern "C" fn run() -> bool {
-    let mut dev = initialize();
+    // SAFETY: Reset is the only caller and this loop keeps exclusive ownership.
+    #[expect(unsafe_code)]
+    let dev = unsafe { initialize() };
 
     if dev.proof.passed() {
         let t = &mut dev.menu.tools;
         dev.preferences.boot(&mut t.slot, &mut t.ui);
     }
     dev.menu.render(&mut dev.frame);
-    update_panel(&mut dev, true);
+    update_panel(dev, true);
 
     let mut media_deadline = 0;
     loop {
@@ -624,7 +668,7 @@ extern "C" fn run() -> bool {
 
         if dev.menu.tools.slot.native_quarantined() {
             if dev.menu.dirty {
-                update_panel(&mut dev, false);
+                update_panel(dev, false);
             }
             continue;
         }
@@ -647,7 +691,7 @@ extern "C" fn run() -> bool {
             reset_to_rom(true);
         }
         if dev.menu.dirty {
-            update_panel(&mut dev, false);
+            update_panel(dev, false);
         }
     }
 }
@@ -758,6 +802,8 @@ mod image_symbols {
         .endr
 
         .section .text.startup, "ax"
+        .global __foreground_used
+        .set __foreground_used, {foreground_used}
         .global ENGINE_IRQ
         .set ENGINE_IRQ, 1
         .thumb
@@ -818,6 +864,7 @@ mod image_symbols {
         stack_fill = const opendac::nano_layout::STACK_FILL,
         process_stack_bytes = const opendac::nano_layout::PROCESS_STACK_BYTES,
         run = sym run,
+        foreground_used = const FOREGROUND_USED,
         split_player = const cfg!(feature = "split-player") as u8,
     );
 }

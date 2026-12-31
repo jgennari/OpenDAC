@@ -286,24 +286,45 @@ fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano, internal_sd: bool, prob
     check_reserved(nano, "playback after USB and card replacement");
 }
 
-fn reserved_words(cal_module_size: usize) -> impl Iterator<Item = u32> {
+fn reserved_words(nano: &Nano) -> impl Iterator<Item = u32> + use<> {
     use opendac::nano_layout::{
-        CATALOG_BASE, CATALOG_BYTES, CODEC_BASE, CODEC_END, CRASH_BASE, PAGE, RX_BASE,
+        CAL_RETAINED_BASE, CATALOG_BASE, CODEC_BASE, CODEC_END, CRASH_BASE, FOREGROUND_START, PAGE,
+        RX_BASE,
+    };
+    let cal_end = CAL_RETAINED_BASE + nano.board.cal_module_size() as u32;
+    let gap_end = if nano.foreground_used.is_some() {
+        FOREGROUND_START
+    } else {
+        RX_BASE
     };
     (CRASH_BASE + PAGE..CODEC_BASE)
         .step_by(4)
         .chain((CODEC_END..CATALOG_BASE).step_by(4))
-        .chain((CATALOG_BASE + CATALOG_BYTES + cal_module_size as u32..RX_BASE).step_by(4))
+        .chain((cal_end..gap_end).step_by(4))
 }
 
 pub(super) fn seed_reserved(nano: &mut Nano) {
-    for address in reserved_words(nano.board.cal_module_size()) {
+    for address in reserved_words(nano) {
         nano.board.write(address, 4, !address).unwrap();
+    }
+    poison_foreground(nano);
+}
+
+pub(super) fn poison_foreground(nano: &mut Nano) {
+    use opendac::nano_layout::{FOREGROUND_END, FOREGROUND_START};
+    if nano.foreground_used.is_some() {
+        for address in (FOREGROUND_START..FOREGROUND_END).step_by(4) {
+            nano.board.write(address, 4, !address).unwrap();
+        }
     }
 }
 
 pub(super) fn check_reserved(nano: &mut Nano, stage: &str) {
-    for address in reserved_words(nano.board.cal_module_size()) {
+    use opendac::nano_layout::{FOREGROUND_END, FOREGROUND_START};
+    let unused = nano.foreground_used.map_or(FOREGROUND_END, |used| {
+        FOREGROUND_START + used.next_multiple_of(4)
+    });
+    for address in reserved_words(nano).chain((unused..FOREGROUND_END).step_by(4)) {
         assert_eq!(
             nano.board.read(address, 4).unwrap(),
             !address,
@@ -320,7 +341,14 @@ fn linked_music_usb_file_usb_dac_music_handoff() {
         let mut nano = Nano::load(&data).unwrap();
         *nano.board.usb() = usb::Controller::new(dedicated);
         seed_reserved(&mut nano);
+        nano.enable_stack_measurement();
         music_usb_file_usb_dac_music_handoff(&mut nano, false, 0);
+        let peaks = nano.stack_watermarks().unwrap();
+        println!("dedicated USB buffers {dedicated}: {peaks:?}");
+        use opendac_xtask::metrics::{MIN_STACK_FREE_BYTES, MSP_BYTES, PSP_BYTES};
+        assert!((1..=MSP_BYTES - MIN_STACK_FREE_BYTES).contains(&peaks.msp_peak_bytes));
+        assert!((1..=PSP_BYTES - MIN_STACK_FREE_BYTES).contains(&peaks.psp_peak_bytes));
+        assert!(nano.playback_probe().stack_floors_intact);
     }
 }
 

@@ -108,7 +108,7 @@ cargo run --locked -p opendac-sim -- --firmware player.bin --sd "$HOME/Music"
 
 ### Firmware
 
-The player builds only in the [split layout](docs/development/player-recipe.md#split-decoder). Core A has 224 KiB of RX space and Core B carries a separately linked MP3 and FLAC decoder of up to 48 KiB. The public `opendac-player-TAG.bin` keeps its filename and contains a 16-byte ODP1 header followed by Core A RX and the Core B payload. For historical player slots, use the corresponding release tools. See the [build map](docs/build-map.md).
+The player builds only in the [split layout](docs/development/player-recipe.md#split-decoder). Core A has 224 KiB of RX space and Core B carries a separately linked MP3 and FLAC decoder of up to 40 KiB. Core A uses a separate 8 KiB [foreground arena](docs/development/player-recipe.md#player-memory) after Loader handoff. The public `opendac-player-TAG.bin` keeps its filename and contains a 16-byte ODP1 header followed by Core A RX and the Core B payload. For historical player slots, use the corresponding release tools. See the [build map](docs/build-map.md).
 
 Install the [cross-compiler and Rust target](docs/firmware/hardware-player-build.md), then build the player and print its path.
 

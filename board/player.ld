@@ -95,6 +95,14 @@ SECTIONS {
         && __catalog_start >= __flac_end + LAYOUT_PAGE
         && __catalog_end <= ORIGIN(IMAGE), "bad catalog bounds")
 
+    /* The foreground owns this Loader RAM after handoff. Bounds only. */
+    __foreground_start = LAYOUT_FOREGROUND_START;
+    __foreground_end = LAYOUT_FOREGROUND_END;
+    ASSERT(((__foreground_start | __foreground_end) & 31) == 0
+        && __foreground_start >= __catalog_end
+        && __foreground_end - __foreground_start == 8 * 1024
+        && __foreground_end == ORIGIN(IMAGE), "bad foreground arena bounds")
+
     /* Bounds only. No linker section or runtime owner. */
     __reserved_ram_start = 0x0300b000;
     __reserved_ram_end = 0x03010000;

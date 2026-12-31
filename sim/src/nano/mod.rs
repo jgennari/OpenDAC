@@ -54,6 +54,8 @@ pub type CalModuleRam<'a> = (&'a mut [u8], &'a mut [u8], &'a mut [u8]);
 
 pub struct Nano {
     cpu: Cpu,
+    #[cfg(test)]
+    foreground_used: Option<u32>,
     stack: Option<StackWatermarks>,
     cal: Option<Cpu>,
     cal_halted: bool,
@@ -84,6 +86,8 @@ impl Nano {
         };
         Ok(Self {
             cpu: Cpu::new(vector()?, vector()?),
+            #[cfg(test)]
+            foreground_used: image.foreground_used,
             stack: None,
             cal: None,
             cal_halted: false,

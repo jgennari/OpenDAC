@@ -4,11 +4,11 @@ use crate::elf::{
     EM_ARM, ET_EXEC, Elf, PT_LOAD, SHF_ALLOC, SHF_WRITE, SHN_ABS, SHN_UNDEF, SHT_NOBITS,
 };
 use crate::nano::require;
-use opendac::nano_layout::{CAL_RX_BASE, CATALOG_BASE, CATALOG_BYTES, RX_BASE};
+use opendac::nano_layout::{
+    CAL_RETAINED_BASE as RETAINED, CAL_RETAINED_BYTES as CAPACITY, CAL_RX_BASE, CATALOG_BASE,
+};
 use std::fmt::Write;
 
-const RETAINED: u32 = CATALOG_BASE + CATALOG_BYTES;
-const CAPACITY: u32 = RX_BASE - RETAINED;
 const ABI: [&str; 5] = [
     "__cal_abi_version",
     "__cal_context_size",
@@ -228,7 +228,7 @@ mod tests {
     use super::*;
     #[test]
     fn retained_region_limits() {
-        assert_eq!(CAPACITY, 48 * 1024);
+        assert_eq!((RETAINED, CAPACITY), (0x0304_4000, 40 * 1024));
         for len in [0, 1, CAPACITY - 1, CAPACITY + 4, u32::MAX] {
             assert!(bounds(len).is_err());
         }

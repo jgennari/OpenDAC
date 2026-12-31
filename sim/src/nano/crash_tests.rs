@@ -77,6 +77,8 @@ fn linked_crash_frame_warm_read_and_clear() {
     nano.run(15_000).unwrap();
     assert_eq!(nano.cpu.pc(), park);
 
+    // Reuse dirty foreground SRAM as well as the warm crash record.
+    super::session_tests::poison_foreground(&mut nano);
     let mut resumed = warm_boot(&data, &mut nano);
     let words = read_crash(&mut resumed).unwrap();
     assert_eq!(
@@ -315,6 +317,7 @@ fn linked_crash_cal_panic_notifies_core_a_without_touching_core_a_state() {
     assert_eq!(stopped.dma_channels, 0);
     assert!(!nano.codec_unmuted());
     assert_eq!(nano.board.read(layout::CRASH_BASE, 4).unwrap(), marker);
+    super::session_tests::check_reserved(&mut nano, "CAL fault and retirement");
     let status = nano.device_ntv1(15).unwrap();
     assert_eq!(status[4], 10, "worker fault");
     assert_eq!(status[13], 0x3000_0001, "software fault latch");

@@ -45,8 +45,8 @@ Open the ELF printed by `path` in the updated desktop emulator. Keep the
 sibling `cal.elf` for Core B (CAL) symbols used by the panic audit and
 replay. The simulator preloads the decoder before Reset. Distribution
 packaging writes the 16-byte ODP1 header, 224 KiB of Core A RX and up to
-48 KiB of Core B decoder payload to the public `.bin`. Use the updated
-emulator to open it. Supported historical raw images still import.
+40 KiB of Core B decoder payload to the public `.bin`. The updated emulator
+also accepts supported historical images with decoder payloads up to 48 KiB.
 Pass `--elf` to `opendac-xtask package-player` when packaging an ELF
 from a custom directory. [ELF loading](split-sim.md) · [Release packaging](../releases.md#tagged-player-and-website)
 
@@ -59,6 +59,24 @@ reached both codec frame counts. OLED standby blocked normal shutdown.
 Cold boot and early failure recovery remain open.
 
 ## Player memory
+
+The 8 KiB foreground arena occupies `0x0304e000..0x03050000`. Reset retains
+CAL below it before Core A initializes `DeviceMenu` in place. The relocated
+Loader may use this RAM before handoff. The arena has linker bounds and a
+linked Thumb usage symbol. The memory report shows bytes used and free for
+the arena and remaining bytes for retained CAL. The arena adds no segment
+or mutable static. The 8 KiB process stack and its guard still apply.
+
+The linked handoff tests start with nonzero foreground memory and check
+the remaining gap and unused arena tail through USB File, USB DAC, remount,
+playback restart, crash recovery and CAL fault retirement. The arena-only
+builds used 1,920 B of foreground state and left 6,272 B free. With Rust 1.96.0,
+the pinned macOS toolchain linked 39,224 B of CAL with 1,736 B free, and Ubuntu
+24.04 x86-64 with Clang 18 linked 39,920 B of CAL with 1,040 B free. Linked
+USB round trips on both simulated USB buffer layouts and the IRQ
+pause-and-restart metrics workload peaked at 112 B on MSP and 4,624 B on PSP.
+Repeat stack and timing measurements with integrated PEQ. Physical ownership
+remains open.
 
 v0.5.4 uses one paged catalog and [three cached listings](052-cache.md). [Group paging](054-groups.md) reuses track hint storage. FLAC and [MP3](054-id3.md) share one scanner slot. Remounting clears the listings. Build with `./scripts/player.sh build` after upgrading. The old RAM observation, pattern and mount index options have been removed. The private bench gain option changes audio policy only.
 

@@ -15,6 +15,8 @@ fn main() {
         for (name, value) in [
             ("LAYOUT_RX_BASE", layout::RX_BASE),
             ("LAYOUT_RX_BYTES", layout::RX_BYTES),
+            ("LAYOUT_FOREGROUND_START", layout::FOREGROUND_START),
+            ("LAYOUT_FOREGROUND_END", layout::FOREGROUND_END),
             ("LAYOUT_PAGE", layout::PAGE),
             ("LAYOUT_VECTORS_BYTES", layout::VECTORS_BYTES),
             ("LAYOUT_STACK_FLOOR", layout::STACK_FLOOR),

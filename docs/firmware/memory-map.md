@@ -1,6 +1,6 @@
 # Echo Nano memory map
 
-The [split build](../development/split-board.md) leaves **40,652 bytes for growth** in the 224 KiB Core A image after protecting the 4,096-byte minimum. The decoder uses 39,224 of 49,152 bytes, leaving 9,928 bytes. The chip has 1 MiB of SRAM across five banks. One KiB is 1,024 bytes.
+The [split build](../development/split-board.md) leaves **40,652 bytes for growth** in the 224 KiB Core A image after protecting the 4,096-byte minimum. That historical build used a 39,224-byte decoder. Current links cap the decoder at 40 KiB to make room for the foreground arena. The chip has 1 MiB of SRAM across five banks. One KiB is 1,024 bytes.
 
 The [physical trial](../development/rx224.md) verified startup, decoding, playback and Loader return on one unloaded HW 1.0.0 Nano. Battery cold boot and recovery from an actual early crash remain open.
 
@@ -20,7 +20,7 @@ The [bench recovery record](../recovery.md) reports 983,040 sectors, or **480 Mi
 | SYSRAM0 | 320 KiB | Core A stacks, scratch, audio and filesystem buffers |
 | SYSRAM1 | 256 KiB | 224 KiB player image and 32 KiB loader margin |
 | HIGHRAM0 | 128 KiB | Core B reserves 53 KiB for vectors (4), stack (8), shared messages and context (4), and decoder workspace (37) |
-| HIGHRAM1 | 256 KiB | Core B's decoder starts 32 KiB into the bank and uses up to 48 KiB |
+| HIGHRAM1 | 256 KiB | Core B's decoder starts 32 KiB into the bank and uses up to 40 KiB |
 | PMUSRAM | 64 KiB | Separate low-power bank, outside the player budget |
 
 Bank sizes follow [RKNanoD TRM, Table 12-1](https://rockchip.fr/Rockchip%20RKNanoD%20TRM%20V1.0.pdf#page=261). See the [layout constants](../../src/nano_layout/mod.rs), [linker script](../../board/player.ld) and [Core B reservations](../../board/src/decode_core/hardware.rs). Gaps require ownership, power and clock checks before reuse.
@@ -32,7 +32,7 @@ Bank sizes follow [RKNanoD TRM, Table 12-1](https://rockchip.fr/Rockchip%20RKNan
 | `0x03000000` | 12 | Below the player stack, ownership unconfirmed |
 | `0x03003000` | 4 | Startup and interrupt stack |
 | `0x03004000` | 16 | Scratch, temporary space reused after startup |
-| `0x03008000` | 8 | Application stack for calls, local variables and player state |
+| `0x03008000` | 8 | Application stack for calls and local variables |
 | `0x0300a000` | 4 | Crash record and emergency stack |
 | `0x0300b000` | 20 | Explicitly reserved, [physical ownership unresolved](../development/player-recipe.md#player-memory) |
 | `0x03010000` | 37 | First part of the native playback arena |
@@ -40,11 +40,16 @@ Bank sizes follow [RKNanoD TRM, Table 12-1](https://rockchip.fr/Rockchip%20RKNan
 | `0x03021400` | 2 | FAT filesystem buffers |
 | `0x03021c00` | 9 | Codec page tail and separation before the catalog |
 | `0x03024000` | 128 | [Mount catalog](../development/0510-memory.md) |
-| `0x03044000` | 48 | Contains the relocated Loader during boot. Retains the decoder after handoff |
+| `0x03044000` | 40 | Retained decoder after handoff |
+| `0x0304e000` | 8 | Core A foreground state after handoff |
+
+The relocated Loader overlaps the retained decoder and foreground regions
+during boot. Reset copies CAL into its retained region before initializing
+foreground state.
 
 Count shared space once. After the boot test clears scratch, card and media state occupy its base. The last 4 KiB accommodates listing data and a 32-byte diagnostic marker. The IRQ player puts DMA buffers in the combined 69 KiB playback arena. USB File and USB DAC share a 32 KiB overlay at its start after retirement. Core B shares its own 37 KiB decoder workspace between FLAC and MP3. See the [buffer lifetimes and handoff tests](../development/057-lifetimes.md).
 
-The [20 KiB reservation and 185 KiB gap](../development/057-memory.md#sysram0-ownership) retained their test patterns at simulator checkpoints. That measurement predates the catalog. The 185 KiB now comprises the 9, 128 and 48 KiB rows above. The [saved Loader replay](../development/cap-loader.md) tested a second module in the catalog reservation before the application took ownership. The [Core B experiment](../development/057-coreb.md) shortened the copy by 5,360 bytes on the sprint baseline but failed the layout verifier. The split player copies only the decoder.
+The [20 KiB reservation and 185 KiB gap](../development/057-memory.md#sysram0-ownership) retained their test patterns at simulator checkpoints. That measurement predates the catalog. The 185 KiB now comprises the 9, 128, 40 and 8 KiB rows above. The [saved Loader replay](../development/cap-loader.md) tested a second module in the catalog reservation before the application took ownership. The [Core B experiment](../development/057-coreb.md) shortened the copy by 5,360 bytes on the sprint baseline but failed the layout verifier. The split player copies only the decoder.
 
 ## Executable ranges
 

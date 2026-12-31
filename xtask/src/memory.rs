@@ -14,6 +14,8 @@ pub const PAGE: u64 = layout::PAGE as u64;
 pub const SCRATCH_BYTES: u64 = layout::SCRATCH_BYTES as u64;
 const PLAYER_CACHE_SYMBOLS: [&str; 2] = ["__player_cache_start", "__player_cache_end"];
 const RESERVED_RAM_SYMBOLS: [&str; 2] = ["__reserved_ram_start", "__reserved_ram_end"];
+const FOREGROUND_SYMBOLS: [&str; 2] = ["__foreground_start", "__foreground_end"];
+const FOREGROUND_USED: &str = "__foreground_used";
 const CATALOG_SYMBOLS: [&str; 2] = ["__catalog_start", "__catalog_end"];
 const CRASH_SYMBOLS: [&str; 2] = ["__crash_base", "__crash_stack_top"];
 const PSP_SYMBOLS: [&str; 2] = ["__engine_psp_floor", "__engine_psp_top"];
@@ -223,15 +225,15 @@ pub fn runtime_layout(
         (catalog.start, catalog.end)
             == (
                 layout::CATALOG_BASE as u64,
-                (layout::CATALOG_BASE + layout::CATALOG_BYTES) as u64,
+                layout::CAL_RETAINED_BASE as u64,
             )
-            && catalog.start >= codec_guard.end + 8 * KIB
-            && catalog.end + 48 * KIB <= rx.start,
+            && catalog.start >= codec_guard.end + 8 * KIB,
         "unexpected mount catalog bounds or gaps",
     )?;
     let reserved = span_from_symbols(symbols, "Reserved RAM", RESERVED_RAM_SYMBOLS)?;
     let crash = span_from_symbols(symbols, "Crash workspace", CRASH_SYMBOLS)?;
     let psp = span_from_symbols(symbols, "Core A Thread PSP", PSP_SYMBOLS)?;
+    let foreground = span_from_symbols(symbols, "Foreground arena", FOREGROUND_SYMBOLS)?;
     disjoint(&[
         &scratch,
         &psp,
@@ -240,8 +242,22 @@ pub fn runtime_layout(
         &arena,
         &codec_guard,
         &catalog,
+        &foreground,
         rx,
     ])?;
+    require(
+        (foreground.start, foreground.end)
+            == (
+                layout::FOREGROUND_START as u64,
+                layout::FOREGROUND_END as u64,
+            )
+            && foreground.end == rx.start,
+        "unexpected foreground arena bounds",
+    )?;
+    require(
+        (1..=foreground.size()).contains(&symbol(symbols, FOREGROUND_USED)?),
+        "invalid foreground arena usage",
+    )?;
     disjoint(&[&reserved, &usb])?;
     require(
         (psp.start, psp.end)
@@ -271,7 +287,17 @@ pub fn runtime_layout(
         crash,
         reserved,
     ];
-    spans.extend([dma, arena, frame, ring, fat, usb, codec_guard, catalog]);
+    spans.extend([
+        dma,
+        arena,
+        frame,
+        ring,
+        fat,
+        usb,
+        codec_guard,
+        catalog,
+        foreground,
+    ]);
     Ok(spans)
 }
 
@@ -491,6 +517,8 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
         .chain(CATALOG_SYMBOLS)
         .chain(CRASH_SYMBOLS)
         .chain(PSP_SYMBOLS)
+        .chain(FOREGROUND_SYMBOLS)
+        .chain([FOREGROUND_USED])
     {
         symbols.insert(name.to_string(), checked_value(&elf, name)?);
     }
@@ -510,6 +538,7 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
         usb,
         codec_guard,
         catalog,
+        foreground,
     ] = spans.as_slice()
     else {
         return Err("internal span count mismatch".to_string());
@@ -652,7 +681,11 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
             require(
                 source.size() == local.size()
                     && match decoder {
-                        Some(bytes) => standard_irq && source.size() == bytes.len() as u64,
+                        Some(bytes) => {
+                            standard_irq
+                                && source.start == catalog.end
+                                && source.size() == bytes.len() as u64
+                        }
                         None => source.start == rx.start && source.end == high.start,
                     },
                 "invalid CAL RX mirror source",
@@ -685,10 +718,11 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
             ])?;
             local_report = vec![source.to_string(), local.to_string()];
             if let Some(bytes) = decoder {
+                disjoint(&[&source, catalog, foreground, &rx])?;
                 local_report.push(format!(
                     "Separate CAL module {} bytes, {} retained bytes free, sha256={}",
                     bytes.len(),
-                    rx.start - source.end,
+                    foreground.start - source.end,
                     digest(bytes)
                 ));
             }
@@ -732,6 +766,12 @@ pub fn qualify_with_headroom(raw: &[u8], profile: &str) -> Result<(Vec<String>, 
     for span in &spans {
         report.push(span.to_string());
     }
+    let used = symbol(&symbols, FOREGROUND_USED)?;
+    report.push(format!(
+        "Foreground arena {} B used, {} B free",
+        commas(used),
+        commas(foreground.size() - used)
+    ));
     report.extend(stack_report);
     report.extend(native_report);
     report.extend([

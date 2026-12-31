@@ -30,6 +30,10 @@ retained, Core A checks the full execution copy and refuses to start CAL on
 a mismatch. The checksum detects accidental corruption. CAL panics write
 the fault latch and park.
 
+For arena-owning builds, the retained module must end at or before
+`0x0304e000`, a 40 KiB cap. The following 8 KiB belong to foreground state
+after handoff. [Player memory](player-recipe.md#player-memory)
+
 See the [split decoder experiments](cap-core.md) for simulator replay and
 handoff context. Verify the paired ELF layout and replay with a module preload.
 

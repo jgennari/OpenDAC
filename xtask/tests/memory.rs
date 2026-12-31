@@ -23,6 +23,9 @@ fn symbols() -> BTreeMap<String, u64> {
         ("__reserved_ram_end", 0x0301_0000),
         ("__catalog_start", 0x0302_4000),
         ("__catalog_end", 0x0304_4000),
+        ("__foreground_start", 0x0304_e000),
+        ("__foreground_end", 0x0305_0000),
+        ("__foreground_used", 2048),
         ("__flac_frame", 0x0301_0000),
         ("__flac_ring", 0x0301_9400),
         ("__flac_fat", 0x0302_1400),
@@ -63,6 +66,61 @@ fn adjacent_regions_and_intentional_overlays() {
     assert_eq!(marker.size(), 32);
     assert!(span(&spans, "FLAC/MP3 workspace").contains(span(&spans, "USB DAC/File workspace")));
     assert!(span(&spans, "Scratch").contains(span(&spans, "Inactive diagnostic PCM pool")));
+}
+
+#[test]
+fn foreground_arena_is_exactly_eight_kib_before_rx() {
+    let spans = check_layout(&symbols()).unwrap();
+    let arena = span(&spans, "Foreground arena");
+    assert_eq!(
+        (arena.start, arena.end, arena.size()),
+        (0x0304_e000, 0x0305_0000, 8192)
+    );
+}
+
+#[test]
+fn foreground_arena_rejects_invalid_bounds_and_usage() {
+    for (name, value, expected) in [
+        (
+            "__foreground_start",
+            0x0304_3fe0,
+            "Mount catalog overlaps Foreground arena",
+        ),
+        (
+            "__foreground_end",
+            0x0305_0020,
+            "Foreground arena overlaps RX image",
+        ),
+        (
+            "__foreground_start",
+            0x0304_e004,
+            "unexpected foreground arena bounds",
+        ),
+        (
+            "__foreground_end",
+            0x0304_e000,
+            "invalid Foreground arena range",
+        ),
+        ("__foreground_used", 0, "invalid foreground arena usage"),
+        ("__foreground_used", 8193, "invalid foreground arena usage"),
+    ] {
+        let mut changed = symbols();
+        changed.insert(name.to_string(), value);
+        let error = check_layout(&changed).unwrap_err();
+        assert!(error.contains(expected), "{name}: {error}");
+    }
+    for name in [
+        "__foreground_start",
+        "__foreground_end",
+        "__foreground_used",
+    ] {
+        let mut changed = symbols();
+        changed.remove(name);
+        assert_eq!(
+            check_layout(&changed).unwrap_err(),
+            format!("missing linker symbol {name}")
+        );
+    }
 }
 
 #[test]
@@ -358,6 +416,9 @@ fn optional_linked_elf_qualifies() {
         let raw = fs::read(&elf).unwrap();
         let report = qualify(&raw, &profile).unwrap().join("\n");
         assert!(report.contains("No writable loaded or allocated sections"));
+        assert!(report.contains("Foreground arena: [0x0304e000, 0x03050000) (8,192 B)"));
+        assert!(report.contains("Foreground arena "));
+        assert!(report.contains("retained bytes free"));
         assert!(report.contains("Player listing cache: [0x03007000, 0x03007fe0) (4,064 B)"));
         assert!(report.contains("CAL diagnostic marker: [0x03007fe0, 0x03008000) (32 B)"));
         assert!(report.contains("Core A Thread PSP: [0x03008000, 0x0300a000) (8,192 B)"));

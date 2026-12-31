@@ -1,9 +1,9 @@
 //! Decode the Nano firmware image formats used by the emulator.
 
 use opendac::nano_layout::{
-    CATALOG_BASE, CATALOG_BYTES, RX_BASE as BASE, RX_BYTES, SLOT_BYTES as SLOT,
-    SLOT_CODE_OFFSET as CODE, SLOT_HEADER_BYTES as HEADER, SLOT_LABEL, STACK_TOP as STACK,
-    VECTORS_BYTES, compatibility,
+    CAL_RETAINED_BASE, CATALOG_BASE, CATALOG_BYTES, FOREGROUND_BYTES, FOREGROUND_END,
+    FOREGROUND_START, RX_BASE as BASE, RX_BYTES, SLOT_BYTES as SLOT, SLOT_CODE_OFFSET as CODE,
+    SLOT_HEADER_BYTES as HEADER, SLOT_LABEL, STACK_TOP as STACK, VECTORS_BYTES, compatibility,
 };
 
 const VECTORS: usize = VECTORS_BYTES as usize;
@@ -11,11 +11,13 @@ const MAX_RX: usize = RX_BYTES as usize;
 const ELF_MAGIC: &[u8] = b"\x7fELF";
 const SHDR: usize = 40;
 
-pub(super) const CAL_RETENTION_BASE: u32 = CATALOG_BASE + CATALOG_BYTES;
+pub(super) const CAL_RETENTION_BASE: u32 = CAL_RETAINED_BASE;
 
 pub(super) struct Image<'a> {
     pub rx: &'a [u8],
     pub cal: Option<CalModule<'a>>,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub foreground_used: Option<u32>,
 }
 
 pub(super) struct CalModule<'a> {
@@ -30,6 +32,7 @@ pub(super) fn decode(data: &[u8]) -> Result<Image<'_>, String> {
         vectors(rx, MAX_RX)?;
         return Ok(Image {
             rx,
+            foreground_used: None,
             cal: Some(CalModule {
                 size: cal.len(),
                 bytes: Some(cal),
@@ -49,6 +52,7 @@ pub(super) fn decode(data: &[u8]) -> Result<Image<'_>, String> {
     Ok(Image {
         rx: data,
         cal: None,
+        foreground_used: None,
     })
 }
 
@@ -189,7 +193,11 @@ fn candidate(data: &[u8]) -> Result<Image<'_>, String> {
         size: cal_size,
         bytes: Some(&data[rx_end..end]),
     });
-    Ok(Image { rx: payload, cal })
+    Ok(Image {
+        rx: payload,
+        cal,
+        foreground_used: None,
+    })
 }
 
 fn elf(data: &[u8]) -> Result<Image<'_>, String> {
@@ -254,6 +262,7 @@ fn elf(data: &[u8]) -> Result<Image<'_>, String> {
         return Ok(Image {
             rx: payload,
             cal: None,
+            foreground_used: None,
         });
     }
     if shoff < ELF_HEADER || shnum == 0 || shstr >= shnum || half(header, 46)? as usize != SHDR {
@@ -284,10 +293,7 @@ fn elf(data: &[u8]) -> Result<Image<'_>, String> {
             checked_slice(payload, relative, size)?;
         }
     }
-    Ok(Image {
-        rx: payload,
-        cal: cal_module(data, sections, shstr)?,
-    })
+    elf_metadata(data, payload, sections, shstr)
 }
 
 fn section_data<'a>(data: &'a [u8], sh: &[u8]) -> Result<&'a [u8], String> {
@@ -305,11 +311,12 @@ fn string_at(table: &[u8], offset: u32) -> Result<&[u8], String> {
     Ok(&tail[..end])
 }
 
-fn cal_module<'a>(
+fn elf_metadata<'a>(
     data: &'a [u8],
+    rx: &'a [u8],
     sections: &[u8],
     shstr: usize,
-) -> Result<Option<CalModule<'a>>, String> {
+) -> Result<Image<'a>, String> {
     const SYMBOL: usize = 16;
     let headers = sections.chunks_exact(SHDR);
     let mut bytes = None;
@@ -330,13 +337,16 @@ fn cal_module<'a>(
         }
     }
 
-    let mut bounds = [None; 5];
-    let names: [&[u8]; 5] = [
+    let mut bounds = [None; 8];
+    let names: [&[u8]; 8] = [
         b"__cal_module_load",
         b"__cal_module_bytes",
         b"__cal_rx_source",
         b"__cal_rx_limit",
         b"__cal_checksum",
+        b"__foreground_start",
+        b"__foreground_end",
+        b"__foreground_used",
     ];
     for sh in headers.clone().filter(|sh| word(sh, 4) == Ok(2)) {
         let table = section_data(data, sh)?;
@@ -368,18 +378,32 @@ fn cal_module<'a>(
         }
     }
 
-    if bytes.is_none() && bounds[0].is_none() && bounds[1].is_none() {
-        return Ok(None);
+    let [load, size, source, limit, checksum, start, end, used] = bounds;
+    let foreground_used = match (start, end, used) {
+        (None, None, None) => None,
+        (Some(FOREGROUND_START), Some(FOREGROUND_END), Some(used))
+            if (1..=FOREGROUND_BYTES).contains(&used) =>
+        {
+            Some(used)
+        }
+        _ => return Err("invalid ELF foreground arena bounds or usage".into()),
+    };
+    if bytes.is_none() && load.is_none() && size.is_none() {
+        return Ok(Image {
+            rx,
+            cal: None,
+            foreground_used,
+        });
     }
-    let [
-        Some(load),
-        Some(size),
-        Some(source),
-        Some(limit),
-        Some(checksum),
-    ] = bounds
+    let (Some(load), Some(size), Some(source), Some(limit), Some(checksum)) =
+        (load, size, source, limit, checksum)
     else {
         return Err("missing split CAL metadata".into());
+    };
+    let retention_end = if foreground_used.is_some() {
+        FOREGROUND_START
+    } else {
+        BASE
     };
     if load != CATALOG_BASE
         || size == 0
@@ -387,7 +411,7 @@ fn cal_module<'a>(
         || size > CATALOG_BYTES
         || source != CAL_RETENTION_BASE
         || source.checked_add(size) != Some(limit)
-        || limit > BASE
+        || limit > retention_end
     {
         return Err("invalid split CAL load or retention bounds".into());
     }
@@ -403,7 +427,11 @@ fn cal_module<'a>(
             return Err("split CAL module checksum mismatch".into());
         }
     }
-    Ok(Some(CalModule { size, bytes }))
+    Ok(Image {
+        rx,
+        cal: Some(CalModule { size, bytes }),
+        foreground_used,
+    })
 }
 
 #[cfg(test)]
@@ -450,7 +478,7 @@ mod tests {
 
     const COMPANION: [u8; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
 
-    fn split_executable() -> (Vec<u8>, usize, usize, usize) {
+    fn split_executable_with_arena(arena: &[(&str, u32)]) -> (Vec<u8>, usize, usize, usize) {
         let mut elf = executable();
         let module_offset = elf.len();
         elf.extend(COMPANION);
@@ -469,7 +497,10 @@ mod tests {
                 CAL_RETENTION_BASE + COMPANION.len() as u32,
             ),
             ("__cal_checksum", 0xa3b2_5cab),
-        ] {
+        ]
+        .into_iter()
+        .chain(arena.iter().copied())
+        {
             let mut symbol = [0; 16];
             put(&mut symbol, 0, strings.len() as u32);
             put(&mut symbol, 4, value);
@@ -508,6 +539,36 @@ mod tests {
             elf.extend(sh);
         }
         (elf, module_offset, section_offset + 2 * SHDR, symbol_offset)
+    }
+
+    fn split_executable() -> (Vec<u8>, usize, usize, usize) {
+        split_executable_with_arena(&[])
+    }
+
+    #[test]
+    fn linked_arena_constrains_cal_while_legacy_elf_keeps_full_capacity() {
+        let arena = [
+            ("__foreground_start", FOREGROUND_START),
+            ("__foreground_end", FOREGROUND_END),
+            ("__foreground_used", 2048),
+        ];
+        let (elf, _, _, _) = split_executable_with_arena(&arena);
+        assert_eq!(decode(&elf).unwrap().foreground_used, Some(2048));
+        let (elf, _, _, _) = split_executable_with_arena(&arena[..2]);
+        assert!(decode(&elf).err().unwrap().contains("foreground arena"));
+
+        for (arena, limit, fits) in [
+            (&arena[..], FOREGROUND_START, true),
+            (&arena[..], FOREGROUND_START + 4, false),
+            (&arena[..0], BASE, true),
+        ] {
+            let (mut elf, _, section, symbols) = split_executable_with_arena(arena);
+            // Symbols-only ELF: the external Loader provides the companion.
+            put(&mut elf, section, 0);
+            put(&mut elf, symbols + 2 * 16 + 4, limit - CAL_RETENTION_BASE);
+            put(&mut elf, symbols + 4 * 16 + 4, limit);
+            assert_eq!(decode(&elf).is_ok(), fits);
+        }
     }
 
     #[test]

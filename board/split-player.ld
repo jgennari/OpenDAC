@@ -3,7 +3,7 @@ __cal_module_load = __catalog_start;
 ASSERT(__cal_module_load == 0x03024000 && __cal_rx_source == 0x03044000
     && __cal_module_bytes >= 8 && (__cal_module_bytes & 3) == 0
     && __cal_module_bytes <= __catalog_end - __cal_module_load
-    && __cal_module_bytes <= ORIGIN(IMAGE) - __cal_rx_source, "bad separate CAL module bounds")
+    && __cal_rx_limit <= __foreground_start, "bad separate CAL module bounds")
 
 cal_payload_worker_entry = __cal_rx_source + __cal_worker_offset;
 opendac_decode_core_reset = __cal_rx_source + __cal_reset_offset;
