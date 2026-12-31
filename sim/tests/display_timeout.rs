@@ -88,13 +88,13 @@ fn display_timeout_and_wheel_wake_preserve_playback_and_library_cursor() {
     nano.device_enumerate().unwrap();
 
     for event in [
-        Rotate(3), // Settings
+        Rotate(4), // Settings
         Select,
         Select,    // Screen Timeout
         Rotate(1), // 15 seconds
         Select,
         Back,
-        Rotate(-3), // Player
+        Rotate(-4), // Player
         Select,
         Select, // Files, with FIRST.WAV highlighted
     ] {
@@ -175,7 +175,7 @@ fn idle_shutdown_restarts_after_input_and_releases_hold() {
     advance(&mut nano, 350, false);
     nano.device_enumerate().unwrap();
     // Default Always On, Auto Power Off changed from five minutes to one.
-    for e in [Rotate(3), Select, Rotate(1), Select, Rotate(-2), Select] {
+    for e in [Rotate(4), Select, Rotate(1), Select, Rotate(-2), Select] {
         nano.input(e);
         advance(&mut nano, 250, false);
     }

@@ -1688,8 +1688,9 @@ fn live_sine_frequency_refresh() {
     let mut ui = Ui::nano();
     ui.enable_music();
     ui.enable_usb();
+    ui.equalizer().restore(None, false, Default::default());
     ui.set_battery(BOOT_BATTERY);
-    for event in [Rotate(1), Select] {
+    for event in [Rotate(2), Select] {
         settle(&mut nano, event, "open Tools");
         assert_eq!(ui.nano_input(event), None);
     }
@@ -2511,8 +2512,9 @@ fn settings_and_home_keep_music_running_until_explicit_return() {
     ui.set_battery(BOOT_BATTERY);
     ui.enable_music();
     ui.enable_usb();
+    ui.equalizer().restore(None, false, Default::default());
     for event in [
-        Event::Rotate(3),
+        Event::Rotate(4),
         Event::Select,
         Event::Rotate(1),
         Event::Select,
@@ -2579,6 +2581,7 @@ fn battery_supply_and_timeout() {
     let mut ui = Ui::nano();
     ui.enable_music();
     ui.enable_usb();
+    ui.equalizer().restore(None, false, Default::default());
     let mut check = |nano: &mut Nano, battery, label| {
         ui.set_battery(battery);
         let mut frame = Framebuffer::default();
@@ -2766,7 +2769,7 @@ fn emmc_settings_survive_cold_boot() {
         panic!("shutdown did not quiesce");
     }
     fn edit(n: &mut Nano, delta: i32) {
-        for event in [Rotate(3), Select, Rotate(4), Select, Rotate(delta), Select] {
+        for event in [Rotate(4), Select, Rotate(4), Select, Rotate(delta), Select] {
             settle(n, event, "startup volume");
         }
     }
@@ -2781,13 +2784,13 @@ fn emmc_settings_survive_cold_boot() {
     let mut n = cold_boot(n.take_emmc().unwrap());
     edit(&mut n, -1);
     settle(&mut n, Back, "Home");
-    settle(&mut n, Rotate(-3), "Player");
+    settle(&mut n, Rotate(-4), "Player");
     play(&mut n, 18);
     settle(&mut n, Rotate(-1), "raise to 19%");
     let mut n = cold_boot(shutdown(&mut n));
     edit(&mut n, -1);
     settle(&mut n, Back, "Home");
-    settle(&mut n, Rotate(-3), "Player");
+    settle(&mut n, Rotate(-4), "Player");
     play(&mut n, 19);
     let mut n = cold_boot(shutdown(&mut n));
     play(&mut n, 15);
@@ -2831,7 +2834,7 @@ fn emmc_settings_save_counts() {
         malformed[byte] = 0;
     }
 
-    for event in [Rotate(3), Select, Select, Rotate(2), Select] {
+    for event in [Rotate(4), Select, Select, Rotate(2), Select] {
         settle(&mut nano, event, "commit 30-second screen timeout");
     }
     expect_counts(&mut nano, 0x1236, [0, 0]);
@@ -2860,7 +2863,7 @@ fn emmc_settings_save_counts() {
 
     let mut nano = boot(storage.with_short_transfer(24, RECORD, 64));
     expect_counts(&mut nano, 0x123c, [0, 0]);
-    for event in [Rotate(3), Select, Select, Rotate(-1), Select] {
+    for event in [Rotate(4), Select, Select, Rotate(-1), Select] {
         settle(&mut nano, event, "edit timeout before write fault");
     }
     nano.run(75_000_000).unwrap();
@@ -2881,7 +2884,7 @@ fn emmc_settings_interrupted_idle_writes() {
     const ROOT: u32 = FAT_MIRROR + 3936;
     const RECORD: u32 = ROOT + 1;
     const IDLE_SAVE: u32 = 75_000_000; // 3.125 seconds at 48 MHz
-    const TIMEOUT_EDITOR: [Event; 3] = [Rotate(3), Select, Select];
+    const TIMEOUT_EDITOR: [Event; 3] = [Rotate(4), Select, Select];
 
     let image = player_image();
     let cold_boot = |storage| {
@@ -2894,6 +2897,7 @@ fn emmc_settings_interrupted_idle_writes() {
         let mut ui = Ui::nano();
         ui.enable_music();
         ui.enable_usb();
+        ui.equalizer().restore(None, false, Default::default());
         let mut settings = ui.settings_bytes();
         settings[3] = expected_index;
         assert!(ui.restore_settings(settings));

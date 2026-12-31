@@ -17,6 +17,8 @@ const [major, minor, patch] = release?.slice(1).split('.').map(Number) ?? [];
 // Local distribution builds use v0.0.0. Imported files have no reliable version label.
 const checkLiveTools = release === 'v0.0.0' || major > 0 || minor > 3
     || (minor === 3 && patch >= 2) || process.env.NANO_SMOKE_LIVE_TOOLS === '1';
+const hasSoundMenu = release === 'v0.0.0' || major > 0 || minor > 7
+    || (minor === 7 && patch >= 3);
 const timeout = 35_000;
 const mount = '/opendac/';
 const captureModule = '__nano-smoke-capture.js';
@@ -31,6 +33,11 @@ const types = {
     '.wasm': 'application/wasm',
     '.woff2': 'font/woff2',
 };
+
+async function homeReference(name) {
+    const bytes = await readFile(new URL(`../src/ui/display/reference/${name}.mono`, import.meta.url));
+    return [...bytes].map((byte) => byte.toString(2).padStart(8, '0')).join('');
+}
 
 async function serveBuild(root) {
     root = await realpath(root);
@@ -273,6 +280,9 @@ async function smoke(page, url, errors, fixtures) {
         console.log(`PASS: Imported ${images.length} compiled firmware files without booting`);
     }
 
+    const legacyHome = await homeReference('battery-home');
+    const soundHome = await homeReference('battery-home-sound');
+    const expectedHomes = release ? [hasSoundMenu ? soundHome : legacyHome] : [legacyHome, soundHome];
     const traces = new Set();
     let primaryHome;
     for (const [index, image] of images.entries()) {
@@ -287,11 +297,8 @@ async function smoke(page, url, errors, fixtures) {
             failures.push(`Expected active firmware index ${index}, received ${activeIndex}`);
         }
         // Boot may expose the splash or a partial page for two samples.
-        const expectedHome = index === 0 ? [...await readFile(new URL(
-            '../src/ui/display/reference/battery-home.mono', import.meta.url,
-        ))].map((byte) => byte.toString(2).padStart(8, '0')).join('') : null;
         const home = await stableOled(`firmware ${index} home OLED`,
-            (frame) => !expectedHome || frame === expectedHome);
+            (frame) => index !== 0 || expectedHomes.includes(frame));
         await canvas.scrollIntoViewIfNeeded();
         assert.ok(await readOled(page, canvas), 'The OLED must also be visible in the composited page');
         if (index === 0) {
@@ -304,8 +311,14 @@ async function smoke(page, url, errors, fixtures) {
         }
         await canvas.focus();
         await page.keyboard.press('ArrowDown');
-        const rotated = await stableOled(`firmware ${index} wheel navigation`,
+        let rotated = await stableOled(`firmware ${index} wheel navigation`,
             (frame) => differentOled(home, frame));
+        if (home === soundHome) {
+            const sound = rotated;
+            await page.keyboard.press('ArrowDown');
+            rotated = await stableOled(`firmware ${index} Tools card`,
+                (frame) => differentOled(sound, frame) && differentOled(home, frame));
+        }
         await select();
         // A partially transferred Tools list can persist for two samples.
         // Keep a longer reference before comparing the exact pixels on re-entry.

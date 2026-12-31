@@ -142,6 +142,7 @@ fn nano_device_round_trip() {
     });
     ui.enable_music();
     ui.enable_usb();
+    ui.equalizer().restore(None, false, Default::default());
     let mut snapshot = bench.capture("Home", None);
     let starting_frame = snapshot.frame.clone();
     let rocker_fault = [false, true]
@@ -154,7 +155,7 @@ fn nano_device_round_trip() {
     let actions = [
         ("Open Library", Event::Select),
         ("Back to Player", Event::Back),
-        ("Home Tools", Event::Rotate(1)),
+        ("Home Tools", Event::Rotate(2)),
         ("Open Tools", Event::Select),
         ("Open Sine Tone", Event::Select),
         ("Increase tone frequency", Event::Rotate(1)),
@@ -165,7 +166,7 @@ fn nano_device_round_trip() {
         ("Open Screen Timeout", Event::Select),
         ("Back to Settings", Event::Back),
         ("Back to Home Settings", Event::Back),
-        ("Return to Player", Event::Rotate(-3)),
+        ("Return to Player", Event::Rotate(-4)),
     ];
     for (stage, event) in actions {
         assert_eq!(ui.nano_input(event), None, "{stage}: requested playback");

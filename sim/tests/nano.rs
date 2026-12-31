@@ -28,9 +28,9 @@ fn player_image() -> Vec<u8> {
 #[ignore = "requires scripts/player.sh virtual build and a release build for speed"]
 fn linked_player() {
     let mut nano = Nano::load(&player_image()).unwrap();
-    // Compare the linked OLED with the independent 128 × 32 study output.
+    // The study frame includes five Home indicators for the Sound menu.
     let home = advance(&mut nano, 24);
-    let reference = include_bytes!("../../src/ui/display/reference/battery-home.mono");
+    let reference = include_bytes!("../../src/ui/display/reference/battery-home-sound.mono");
     let frame = opendac::device_protocol::framebuffer(nano.frame());
     for y in 0..32 {
         for x in 0..128 {
@@ -41,7 +41,7 @@ fn linked_player() {
             );
         }
     }
-    nano.input(Event::Rotate(1));
+    nano.input(Event::Rotate(2));
     let tools = advance(&mut nano, 5);
     assert_ne!(home, tools);
     nano.input(Event::Select);
@@ -132,7 +132,7 @@ fn linked_player_reports_irq_stacks_and_empty_legacy_pcm_counters() {
 }
 
 const DAC_ENTRY: [Event; 4] = [
-    Event::Rotate(2),
+    Event::Rotate(3),
     Event::Select,
     Event::Rotate(1),
     Event::Select,
@@ -218,6 +218,7 @@ fn linked_usb_dac_pcm_and_panel() {
     });
     ui.enable_music();
     ui.enable_usb();
+    ui.equalizer().restore(None, false, Default::default());
     enter_usb_dac(&mut nano);
     for event in DAC_ENTRY {
         ui.nano_input(event);

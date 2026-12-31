@@ -193,7 +193,7 @@ fn usb_hold(mode: UsbMode, detents: i32) {
         nano.mount(vec![("ALBUM/TRACK.WAV".into(), wav())]).unwrap();
     }
     advance(&mut nano, 350);
-    let browse = [Event::Rotate(2), Event::Select, Event::Rotate(detents)];
+    let browse = [Event::Rotate(3), Event::Select, Event::Rotate(detents)];
     navigate(&mut nano, &browse);
     let selector = *nano.frame();
     nano.input(Event::Select);
@@ -206,6 +206,7 @@ fn usb_hold(mode: UsbMode, detents: i32) {
     });
     ui.enable_music();
     ui.enable_usb();
+    ui.equalizer().restore(None, false, Default::default());
     for event in browse.into_iter().chain([Event::Select]) {
         ui.nano_input(event);
     }
@@ -236,7 +237,7 @@ fn cancel_wheel_shutdown_from_usb_file_waiting() {
 fn cancel_wheel_shutdown_from_screen_timeout_editor() {
     let mut nano = player();
     advance(&mut nano, 350);
-    let browse = [Event::Rotate(3), Event::Select];
+    let browse = [Event::Rotate(4), Event::Select];
     navigate(&mut nano, &browse);
     let settings = *nano.frame();
     navigate(&mut nano, &[Event::Select]);
@@ -248,6 +249,7 @@ fn cancel_wheel_shutdown_from_screen_timeout_editor() {
     });
     ui.enable_music();
     ui.enable_usb();
+    ui.equalizer().restore(None, false, Default::default());
     for event in browse.into_iter().chain([Event::Select]) {
         ui.nano_input(event);
     }

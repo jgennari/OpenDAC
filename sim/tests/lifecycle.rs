@@ -249,7 +249,7 @@ fn linked_tools_timed_stop_restart_and_fault_lockout() {
     let elf = player_elf();
     let mut nano = boot(&elf);
     let mut seq = 0x51;
-    for event in [Event::Rotate(1), Event::Select, Event::Select] {
+    for event in [Event::Rotate(2), Event::Select, Event::Select] {
         device_input(&mut nano, seq, event);
         seq += 1;
         nano.run(500_000).unwrap();
