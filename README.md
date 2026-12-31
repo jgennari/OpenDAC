@@ -78,6 +78,8 @@ Run `./scripts/check.sh` and [open a pull request](https://github.com/jgennari/O
 
 ## Build and test
 
+For the shared parametric EQ library, see the [profiles, text import syntax and test command](docs/development/peq-profiles.md).
+
 See [display timeout verification](docs/development/059-timeout.md#linked-virtual-nano-check) for the linked Virtual Nano playback and wheel wake test.
 
 ### Native desktop

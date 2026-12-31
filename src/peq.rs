@@ -1,5 +1,14 @@
 //! Shared, fixed-point parametric EQ profiles.
 
+pub mod import;
+
+use core::ops::RangeInclusive;
+
+const HZ: RangeInclusive<i32> = 20..=20_000;
+const GAIN: RangeInclusive<i32> = -120..=120;
+const Q: RangeInclusive<i32> = 10..=1000;
+const PREAMP: RangeInclusive<i32> = -240..=120;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Kind {
     Peak,
@@ -43,16 +52,20 @@ impl Profile {
 
     /// Check stored values and strict Nyquist at the output rate, including disabled slots.
     pub fn valid(&self, rate: u32) -> bool {
-        (-240..=120).contains(&self.preamp) && self.bands.iter().all(|band| band.valid(rate))
+        PREAMP.contains(&i32::from(self.preamp)) && self.bands.iter().all(|band| band.valid(rate))
     }
 }
 
 impl Band {
     fn valid(&self, rate: u32) -> bool {
-        (20..=20_000).contains(&self.hz)
-            && u32::from(self.hz) * 2 < rate
-            && (-120..=120).contains(&self.gain)
-            && (10..=1000).contains(&self.q)
+        HZ.contains(&i32::from(self.hz))
+            && self.below_nyquist(rate)
+            && GAIN.contains(&i32::from(self.gain))
+            && Q.contains(&i32::from(self.q))
+    }
+
+    fn below_nyquist(&self, rate: u32) -> bool {
+        u32::from(self.hz) * 2 < rate
     }
 }
 
