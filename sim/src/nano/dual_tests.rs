@@ -733,13 +733,22 @@ fn linked_core_b_serves_requests_and_publishes_pcm() {
     }
     assert_eq!(peek_high(&mut nano, CAL_RX_BASE - 4), 0x5a5a_a5a5);
     assert_eq!(peek_high(&mut nano, run_end), 0x5a5a_a5a5);
-    // Milestone 1 has no DMA transport yet. Park Core A after the launch so
-    // the test can service the calculation core's mailbox directly.
+    // CAL waits for the startup PEQ bank before reading any input. Allow
+    // the foreground to submit it, then intercept the first metadata read.
+    let shared = 0x0100_3000u32;
+    let input_state = shared + 0xc22;
+    for _ in 0..1_000_000 {
+        if nano.board.read(input_state, 1).unwrap() == 1 {
+            break;
+        }
+        nano.run(32).unwrap();
+    }
+    assert_eq!(nano.board.read(input_state, 1).unwrap(), 1);
+    // Park Core A to service CAL directly through the mailbox.
     let park = 0x0301_0000u32;
     nano.board.write(park, 2, 0xe7fe).unwrap();
     nano.cpu.set_pc(park);
 
-    let shared = 0x0100_3000u32;
     // The IRQ mailbox stores the decoder timing peak after the two PCM slots.
     // Target-side assertions in decode_core.rs guard these offsets.
     let input_bytes = shared + 0x814;
@@ -756,7 +765,7 @@ fn linked_core_b_serves_requests_and_publishes_pcm() {
     let mut frames = Vec::new();
     let mut requests = 0u32;
     let mut finished = false;
-    for _ in 0..200_000 {
+    for _ in 0..2_000 {
         nano.run(20_000).unwrap();
         nano.drain();
         for slot in 0..2u32 {
