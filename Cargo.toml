@@ -6,8 +6,11 @@ edition = "2024"
 [dependencies]
 libm = { version = "0.2.16", default-features = false }
 
+[target.thumbv7m-none-eabi.dependencies]
+opendac-peq-kernel = { path = "peq-kernel" }
+
 [workspace]
-members = ["sim", "board", "xtask", "thumb"]
+members = ["sim", "board", "xtask", "thumb", "peq-kernel"]
 resolver = "3"
 default-members = [".", "sim"]
 

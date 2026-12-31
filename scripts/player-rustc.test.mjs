@@ -10,7 +10,7 @@ function invoke(args) {
 }
 
 test("pinned player keeps Cargo filenames and scopes metadata to Thumb workspace crates", () => {
-  for (const crate of ["player", "opendac", "opendac_board", "build_script_build"]) {
+  for (const crate of ["player", "opendac", "opendac_board", "opendac_peq_kernel", "build_script_build"]) {
     for (const target of [thumb, []]) {
       const args = ["--crate-name", crate, ...target, "-C", "metadata=host",
         "-C", "extra-filename=-abcdef", "--out-dir", "path with spaces"];

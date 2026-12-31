@@ -13,6 +13,7 @@ mod tests;
 const COEFF_BITS: u32 = 30;
 const TRIM_BITS: u32 = 29;
 const UNITY: i32 = 1 << TRIM_BITS;
+#[cfg(not(peq_thumbv7m))]
 const STAGE_LIMIT: i32 = (1 << 29) - 1;
 const FADE_FRAMES: u16 = 256;
 
@@ -32,22 +33,29 @@ impl Coefficients {
 }
 
 #[derive(Clone, Copy)]
-struct Delay {
-    first: i64,
-    second: i64,
-}
+struct Delay([i64; 2]);
 
 impl Delay {
-    const ZERO: Self = Self {
-        first: 0,
-        second: 0,
-    };
+    const ZERO: Self = Self([0; 2]);
 
+    #[cfg(peq_thumbv7m)]
+    fn block<const CHANNEL: usize>(&mut self, coeff: &Coefficients, pcm: &mut [[i32; 2]]) -> u32 {
+        let [b0, b1, b2] = coeff.b;
+        let [f1, f2] = coeff.feedback;
+        opendac_peq_kernel::block(
+            &mut self.0,
+            &[b0, b1, b2, f1, f2],
+            coeff.bits,
+            pcm,
+            CHANNEL == 1,
+        )
+    }
+
+    #[cfg(not(peq_thumbv7m))]
     #[inline(always)]
     fn block<const CHANNEL: usize>(&mut self, coeff: &Coefficients, pcm: &mut [[i32; 2]]) -> u32 {
         let mut hits = 0;
-        let mut first = self.first;
-        let mut second = self.second;
+        let [mut first, mut second] = self.0;
         let [b0, b1, b2] = coeff.b;
         let [f1, f2] = coeff.feedback;
         let bits = coeff.bits;
@@ -71,8 +79,7 @@ impl Delay {
             first = i64::from(b1) * input + i64::from(f1) * output + second + fraction;
             second = i64::from(b2) * input + i64::from(f2) * output;
         }
-        self.first = first;
-        self.second = second;
+        self.0 = [first, second];
         hits
     }
 }

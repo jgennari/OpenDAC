@@ -16,7 +16,7 @@ for ((i=1; i<$#; i++)); do
 done
 if [[ $target == thumbv7m-none-eabi ]]; then
     case "$crate" in
-        opendac|opendac_board|player)
+        opendac|opendac_board|opendac_peq_kernel|player)
             if [[ -z $metadata ]]; then
                 echo "Missing Cargo metadata for $crate. Check the pinned Rust version." >&2
                 exit 1

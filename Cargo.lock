@@ -1142,6 +1142,7 @@ name = "opendac"
 version = "0.1.0"
 dependencies = [
  "libm",
+ "opendac-peq-kernel",
 ]
 
 [[package]]
@@ -1151,6 +1152,10 @@ dependencies = [
  "cc",
  "opendac",
 ]
+
+[[package]]
+name = "opendac-peq-kernel"
+version = "0.1.0"
 
 [[package]]
 name = "opendac-sim"

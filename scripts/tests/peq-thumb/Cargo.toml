@@ -1,0 +1,20 @@
+[package]
+name = "peq-measure"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+opendac = { path = "../../.." }
+
+[target.thumbv7m-none-eabi.dependencies]
+opendac-peq-kernel = { path = "../../../peq-kernel" }
+
+[target.'cfg(not(target_os = "none"))'.dependencies]
+opendac-thumb = { path = "../../../thumb" }
+
+[profile.release]
+opt-level = "s"
+panic = "abort"

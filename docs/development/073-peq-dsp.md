@@ -66,28 +66,46 @@ measured PCM clips, coalescing and block partition invariance.
 
 ## Isolated Thumb feasibility
 
-The measurements use an isolated `thumbv7m-none-eabi` Rust 1.96.0 build with
-`opt-level = "s"` and panic abort. A bare entry point prepares ten +3.5 dB,
-Q 10 peaks at 20 Hz through 10,240 Hz in octave steps and processes 256
-stereo frames twice at 96 kHz, first on fade-in and then at steady state.
-The OpenDAC Thumb interpreter counts cycles and instructions between memory
-markers. These counts cover the kernel and soft-float preparation without
-decode, I/O contention, interrupts or board timing. At the Nano system
-core's 48 MHz clock, a 256-frame block at 96 kHz allows 128,000 total cycles.
+The `thumbv7m-none-eabi` engine dispatches each channel block to a
+28-, 29- or 30-bit Cortex-M3 kernel. The inner loop holds the five coefficients
+and both 64-bit delays in registers and uses `SMLAL` for full signed products.
+It folds the rounding bias into the first delay for the duration of the call.
+The low bits of the biased accumulator then supply the error feedback for the
+next sample. The saturation path clears the error feedback and counts each
+clamped sample. The wrapper exposes a safe slice API and the original Rust
+block runs on other targets.
 
-| Operation | Modeled cycles | Instructions |
-| --- | ---: | ---: |
-| 256 frames, fade-in | 602,505 | 370,228 |
-| 256 frames, settled | 600,203 | 368,693 |
-| Worst observed preparation poll | 31,169 | 19,717 |
-| One combined response point | 31,492 | 20,013 |
+Run the isolated probe from the repository root with Rust 1.96.0, the
+`thumbv7m-none-eabi` target and `llvm-tools-preview` installed. Cargo must
+have its dependencies cached for the offline build.
 
-The isolated binary used 20,132 bytes of Thumb text and 1,360 bytes of
-read-only data, including the probe and soft-float runtime.
+```sh
+./scripts/measure-peq-thumb.sh
+```
 
-The isolated kernel exceeds the 96 kHz Core A budget by about 4.7 times
-before decode or transport. The preparation example took 1,444 polls.
-Scheduling must account for per-poll and graph costs as well as total
-preparation latency. Audio qualification requires a different execution
-budget or a faster kernel. No integrated player, hardware deadline or
-analog claim follows from this experiment.
+The probe uses `opt-level = "s"` and panic abort. It prepares ten +3.5 dB,
+Q 10 peaks at 20 Hz through 10,240 Hz in octave steps and processes two
+256-frame blocks at 96 kHz. The interpreter counts cycles and instructions
+between memory markers surrounding each `Engine::process` call. The host
+compares every output sample and both clip counts with the portable engine.
+Section checks on the interpreted target compare every sample, both final
+delay words, and the clip count against a direct Rust reference. They cover
+both channels, all three shifts, rail and rounding boundaries, empty and
+partitioned blocks, and deterministic random input and states.
+
+| Block | Prior Rust modeled cycles/frame | Thumb modeled cycles/frame | Thumb instructions/block |
+| --- | ---: | ---: | ---: |
+| Fade-in | 2,353.54 | 811.91 | 121,468 |
+| Settled | 2,344.54 | 802.93 | 119,935 |
+
+The Thumb path takes 205,549 modeled cycles for the settled block, down from
+600,203. The counts include input scaling, the ten filters and final PCM gain.
+They exclude preparation, decode, transport, interrupts and board timing. At
+96 kHz, the Nano's 48 MHz Core A budget is 500 cycles per frame before other
+work. These are isolated interpreter results. CAL integration and hardware
+timing remain unverified.
+
+In the original isolated probe, preparation took 1,444 polls. The worst
+observed poll took 31,169 modeled cycles and one combined response point
+took 31,492. Scheduling must account for per-poll and graph costs as well as
+total preparation latency.
