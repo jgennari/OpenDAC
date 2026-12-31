@@ -346,9 +346,11 @@ impl DeviceMenu {
         let staged = transfer.staged();
         let preview = self.menu.tools.ui.hold_preview_step() != 0;
         // The hidden bank holds an immutable frame. Make bounded progress
-        // even with low PCM reserve, yielding after one byte to refill it.
-        let (bytes, service_interval) = if staged && !short_step {
-            (6, 72)
+        // even with low PCM reserve, yielding sooner to refill it.
+        let (bytes, service_interval) = if staged && short_step {
+            (4, 72)
+        } else if staged {
+            (16, 72)
         } else if preview {
             (3, 14)
         } else {
