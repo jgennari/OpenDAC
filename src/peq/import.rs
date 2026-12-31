@@ -101,33 +101,37 @@ fn parse_line(
     preamp: &mut Option<i16>,
     profile: &mut Profile,
 ) -> Result<(), Reason> {
-    let line = core::str::from_utf8(bytes).map_err(|_| Reason::Encoding)?;
-    let line = line.split('#').next().unwrap_or("").trim_ascii();
-    if line.is_empty() {
+    core::str::from_utf8(bytes).map_err(|_| Reason::Encoding)?;
+    let line = bytes.split(|&byte| byte == b'#').next().unwrap_or_default();
+    if line.trim_ascii().is_empty() {
         return Ok(());
     }
-    let (command, args) = line.split_once(':').ok_or(Reason::Syntax)?;
-    let mut command = command.split_ascii_whitespace();
-    let mut args = args.split_ascii_whitespace();
+    let colon = line
+        .iter()
+        .position(|&byte| byte == b':')
+        .ok_or(Reason::Syntax)?;
+    let (command, args) = line.split_at(colon);
+    let mut command = Tokens(command);
+    let mut args = Tokens(&args[1..]);
 
     match command.next() {
-        Some("Preamp") => {
+        Some(b"Preamp") => {
             if preamp.is_some() {
                 return Err(Reason::DuplicatePreamp);
             }
-            end(&mut command)?;
+            command.end()?;
             let value = number(&mut args, Field::Preamp)?;
-            expect(&mut args, "dB")?;
-            end(&mut args)?;
+            args.expect(b"dB")?;
+            args.end()?;
             *preamp = Some(value as i16);
         }
-        Some("Filter") => {
+        Some(b"Filter") => {
             let number = match command.next() {
                 Some(token) => slot_number(token)?,
                 None => *last_slot + 1,
             };
             *slot = Some(number);
-            end(&mut command)?;
+            command.end()?;
             if number > profile.bands.len() {
                 return Err(Reason::TooManySlots);
             }
@@ -145,38 +149,54 @@ fn parse_line(
     Ok(())
 }
 
-type Tokens<'a> = core::str::SplitAsciiWhitespace<'a>;
+struct Tokens<'a>(&'a [u8]);
 
-fn expect(tokens: &mut Tokens<'_>, expected: &str) -> Result<(), Reason> {
-    if tokens
-        .next()
-        .is_some_and(|token| token.eq_ignore_ascii_case(expected))
-    {
-        Ok(())
-    } else {
-        Err(Reason::Syntax)
+impl<'a> Tokens<'a> {
+    fn next(&mut self) -> Option<&'a [u8]> {
+        let start = self.0.trim_ascii_start();
+        if start.is_empty() {
+            return None;
+        }
+        let end = start
+            .iter()
+            .position(u8::is_ascii_whitespace)
+            .unwrap_or(start.len());
+        let (token, rest) = start.split_at(end);
+        self.0 = rest;
+        Some(token)
     }
-}
 
-fn end(tokens: &mut Tokens<'_>) -> Result<(), Reason> {
-    if tokens.next().is_some() {
-        Err(Reason::Syntax)
-    } else {
-        Ok(())
+    fn expect(&mut self, expected: &[u8]) -> Result<(), Reason> {
+        if self
+            .next()
+            .is_some_and(|token| token.eq_ignore_ascii_case(expected))
+        {
+            Ok(())
+        } else {
+            Err(Reason::Syntax)
+        }
+    }
+
+    fn end(&self) -> Result<(), Reason> {
+        if self.0.trim_ascii_start().is_empty() {
+            Ok(())
+        } else {
+            Err(Reason::Syntax)
+        }
     }
 }
 
 fn parse_band(args: &mut Tokens<'_>, rate: u32) -> Result<Band, Reason> {
     let enabled = match args.next() {
-        Some("ON") => true,
-        Some("OFF") => false,
+        Some(b"ON") => true,
+        Some(b"OFF") => false,
         _ => return Err(Reason::Syntax),
     };
     let kind = match args.next() {
-        Some("PK" | "PEQ") => Kind::Peak,
-        Some("LSC") => Kind::LowShelf,
-        Some("HSC") => Kind::HighShelf,
-        Some("LS" | "HS" | "LSQ" | "HSQ") => return Err(Reason::AmbiguousShelf),
+        Some(b"PK" | b"PEQ") => Kind::Peak,
+        Some(b"LSC") => Kind::LowShelf,
+        Some(b"HSC") => Kind::HighShelf,
+        Some(b"LS" | b"HS" | b"LSQ" | b"HSQ") => return Err(Reason::AmbiguousShelf),
         _ => return Err(Reason::UnsupportedKind),
     };
     let convention = if kind == Kind::Peak {
@@ -184,21 +204,21 @@ fn parse_band(args: &mut Tokens<'_>, rate: u32) -> Result<Band, Reason> {
     } else {
         Reason::AmbiguousShelf
     };
-    expect(args, "Fc").map_err(|_| convention)?;
+    args.expect(b"Fc").map_err(|_| convention)?;
     let hz = number(args, Field::Frequency)? as u16;
     if u32::from(hz) * 2 >= rate {
         return Err(Reason::Nyquist);
     }
-    expect(args, "Hz")?;
-    expect(args, "Gain")?;
+    args.expect(b"Hz")?;
+    args.expect(b"Gain")?;
     let gain = number(args, Field::Gain)? as i16;
-    expect(args, "dB")?;
-    expect(args, "Q").map_err(|_| convention)?;
-    if args.clone().next().is_none() {
+    args.expect(b"dB")?;
+    args.expect(b"Q").map_err(|_| convention)?;
+    if args.0.trim_ascii_start().is_empty() {
         return Err(convention);
     }
     let q = number(args, Field::Q)? as u16;
-    end(args)?;
+    args.end()?;
     Ok(Band {
         enabled,
         kind,
@@ -208,9 +228,9 @@ fn parse_band(args: &mut Tokens<'_>, rate: u32) -> Result<Band, Reason> {
     })
 }
 
-fn slot_number(token: &str) -> Result<usize, Reason> {
+fn slot_number(token: &[u8]) -> Result<usize, Reason> {
     let mut value = 0usize;
-    for byte in token.bytes() {
+    for &byte in token {
         if !byte.is_ascii_digit() {
             return Err(Reason::InvalidNumber(Field::Slot));
         }
@@ -237,39 +257,48 @@ fn number(tokens: &mut Tokens<'_>, field: Field) -> Result<i32, Reason> {
     Ok(value)
 }
 
-fn decimal(token: &str, places: usize, field: Field) -> Result<i32, Reason> {
+fn decimal(token: &[u8], places: usize, field: Field) -> Result<i32, Reason> {
     let invalid = Reason::InvalidNumber(field);
-    let negative = token.starts_with('-');
-    let digits = token.strip_prefix(['-', '+']).unwrap_or(token);
-    let (whole, fraction) = match digits.split_once('.') {
-        Some((whole, fraction)) if !fraction.is_empty() => (whole, fraction),
-        Some(_) => return Err(invalid),
-        None => (digits, ""),
+    let digits = match token {
+        [b'-' | b'+', rest @ ..] => rest,
+        _ => token,
     };
-    if whole.is_empty() {
+    let [b'0'..=b'9', ..] = digits else {
+        return Err(invalid);
+    };
+    if digits.last() == Some(&b'.') {
         return Err(invalid);
     }
 
     let mut value = 0i32;
+    let mut fraction = false;
+    let mut places_left = places;
     let mut excess = false;
-    for (index, byte) in whole.bytes().chain(fraction.bytes()).enumerate() {
-        if !byte.is_ascii_digit() {
-            return Err(invalid);
-        }
-        let digit = i32::from(byte - b'0');
-        if index < whole.len() + places {
-            value = value.saturating_mul(10).saturating_add(digit);
-        } else {
-            excess |= digit != 0;
+    for &byte in digits {
+        match byte {
+            b'.' if !fraction => fraction = true,
+            b'0'..=b'9' => {
+                let digit = i32::from(byte - b'0');
+                if fraction && places_left == 0 {
+                    excess |= digit != 0;
+                } else {
+                    // All supported magnitudes are at most 20,000 stored units.
+                    value = (value * 10 + digit).min(20_001);
+                    if fraction {
+                        places_left -= 1;
+                    }
+                }
+            }
+            _ => return Err(invalid),
         }
     }
     if excess {
         return Err(Reason::Precision(field));
     }
-    for _ in fraction.len()..places {
-        value = value.saturating_mul(10);
+    for _ in 0..places_left {
+        value *= 10;
     }
-    Ok(if negative { -value } else { value })
+    Ok(if token[0] == b'-' { -value } else { value })
 }
 
 #[cfg(test)]
@@ -412,6 +441,23 @@ mod tests {
                 expected,
                 "{line}"
             );
+        }
+    }
+
+    #[test]
+    fn exact_decimal_boundaries() {
+        for (token, places, expected) in [
+            (&b"-24.000"[..], 1, Ok(-240)),
+            (b"+12.000", 1, Ok(120)),
+            (b"00020.000", 0, Ok(20)),
+            (b"0.10", 2, Ok(10)),
+            (b"1.1", 2, Ok(110)),
+            (b"1.101", 2, Err(Reason::Precision(Field::Q))),
+            (b".1", 2, Err(Reason::InvalidNumber(Field::Q))),
+            (b"1.", 2, Err(Reason::InvalidNumber(Field::Q))),
+            (b"1..0", 2, Err(Reason::InvalidNumber(Field::Q))),
+        ] {
+            assert_eq!(decimal(token, places, Field::Q), expected);
         }
     }
 
