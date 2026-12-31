@@ -6,7 +6,8 @@ use crate::elf::{
 use crate::nano::require;
 use opendac::nano_layout::{
     CAL_RETAINED_BASE as RETAINED, CAL_RETAINED_BYTES as CAPACITY, CAL_RX_BASE, COMPANION_BASE,
-    COMPANION_BYTES, COMPANION_END, CORE_A_EXTENSION_BASE, CORE_A_EXTENSION_BYTES, RX_BASE,
+    COMPANION_BYTES, COMPANION_CHECKSUM_OFFSET, COMPANION_END, CORE_A_EXTENSION_BASE,
+    CORE_A_EXTENSION_BYTES, RX_BASE,
 };
 use std::fmt::Write;
 
@@ -167,22 +168,30 @@ fn companion(elf: &Elf<'_>) -> Result<Option<Companion>, String> {
         )?;
     }
     let (extension, _) = extension.ok_or("missing companion Core A extension")?;
-    let text = elf
-        .section_by_name(".text")
-        .ok_or("missing resident .text")?;
-    elf.section_slice(text)?;
-    let checksum_addr = value(elf, "__companion_checksum")?;
-    let checksum_offset = checksum_addr
-        .checked_sub(text.addr)
-        .ok_or("checksum below resident text")?;
+    let mut checksums = elf
+        .sections
+        .iter()
+        .filter(|s| s.name == ".companion_checksum");
+    let word = checksums
+        .next()
+        .ok_or("missing resident companion checksum")?;
+    let resident = elf
+        .segments
+        .iter()
+        .find(|s| s.kind == PT_LOAD && s.vaddr == RX_BASE)
+        .ok_or("missing resident RX segment")?;
     require(
-        text.addr >= RX_BASE
-            && checksum_addr.is_multiple_of(4)
-            && checksum_offset
-                .checked_add(4)
-                .is_some_and(|end| end <= text.size),
-        "companion checksum outside resident text",
+        checksums.next().is_none()
+            && word.flags == SHF_ALLOC
+            && word.kind == 1
+            && word.size == 4
+            && word.addr == RX_BASE + COMPANION_CHECKSUM_OFFSET
+            && word.offset.checked_sub(resident.offset) == Some(COMPANION_CHECKSUM_OFFSET)
+            && resident.section_in_segment(word)
+            && value(elf, "__companion_checksum")? == word.addr,
+        "invalid resident companion checksum placement",
     )?;
+    elf.section_slice(word)?;
     let used = value(elf, "__core_a_extension_used_end")?
         .checked_sub(extension.addr)
         .ok_or("invalid Core A extension use")? as usize;
@@ -200,7 +209,7 @@ fn companion(elf: &Elf<'_>) -> Result<Option<Companion>, String> {
     payload.extend_from_slice(ext_bytes);
     Ok(Some(Companion {
         bytes: payload,
-        checksum_at: text.offset as usize + checksum_offset as usize,
+        checksum_at: word.offset as usize,
     }))
 }
 
@@ -367,6 +376,7 @@ mod tests {
         }
         for name in ABI.into_iter().chain([
             "__cal_module_load",
+            "__companion_checksum",
             "__cal_rx_source",
             "__cal_rx_limit",
             "__cal_rx_base",
@@ -383,7 +393,8 @@ mod tests {
         let candidate = crate::nano::pack_elf(&raw, crate::nano::PLAYER_PROFILE).unwrap();
         crate::nano::verify(&candidate, &raw, crate::nano::PLAYER_PROFILE).unwrap();
         let bin = player_bin(&raw).unwrap();
-        let (_, companion) = opendac::player_image::decode(&bin).unwrap();
+        let (rx, companion) = opendac::player_image::decode(&bin).unwrap();
+        opendac::player_image::verify_companion(rx, companion).unwrap();
         assert_eq!(companion.len(), COMPANION_BYTES as usize);
         assert_eq!(&companion[..worker.bytes.len()], worker.bytes);
         assert!(

@@ -5,6 +5,8 @@ pub mod compatibility;
 pub const KIB: u32 = 1024;
 pub const PAGE: u32 = 4 * KIB;
 pub const VECTORS_BYTES: u32 = KIB;
+/// Byte offset of the little-endian companion checksum in module 0.
+pub const COMPANION_CHECKSUM_OFFSET: u32 = 0x400;
 pub const PROBE_LEAF_BYTES: u32 = 8;
 pub const SYSRAM0_START: u32 = 0x0300_0000;
 pub const RX_BASE: u32 = 0x0305_0000;
@@ -71,6 +73,7 @@ pub const fn proof_page(rx_bytes: u32) -> u32 {
 
 const _: () = {
     assert!(RX_BYTES == 224 * KIB);
+    assert!(COMPANION_CHECKSUM_OFFSET >= VECTORS_BYTES);
     assert!(RX_END + SYSRAM1_GUARD_BYTES <= SYSRAM1_END);
     assert!(CAL_RX_END <= HIGHRAM1_END - PAGE);
     assert!(CODEC_PAGE_END < COMPANION_BASE);

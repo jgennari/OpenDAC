@@ -2,7 +2,10 @@
 
 The split player ELF carries the decoder as a bound, non-allocated
 `.cal_module` section. The player build seals a resident checksum over the
-complete companion after linking. `nano::pack_elf(raw_elf, profile)` validates
+complete companion after linking. Module 0 stores the little-endian checksum
+word immediately after the vectors at offset `0x400` (address `0x03050400`).
+Use `player_image::verify_companion` to validate the two extracted payloads
+before running Reset in a simulator. `nano::pack_elf(raw_elf, profile)` validates
 the ELF and companion to produce a private `.candidate`. The hardware
 packager writes the ELF and matching candidate together. Keep both in the
 private packaging directory.

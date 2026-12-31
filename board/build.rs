@@ -19,6 +19,10 @@ fn main() {
             ("LAYOUT_FOREGROUND_END", layout::FOREGROUND_END),
             ("LAYOUT_PAGE", layout::PAGE),
             ("LAYOUT_VECTORS_BYTES", layout::VECTORS_BYTES),
+            (
+                "LAYOUT_COMPANION_CHECKSUM_OFFSET",
+                layout::COMPANION_CHECKSUM_OFFSET,
+            ),
             ("LAYOUT_STACK_FLOOR", layout::STACK_FLOOR),
             ("LAYOUT_STACK_TOP", layout::STACK_TOP),
             ("LAYOUT_SCRATCH_BYTES", layout::SCRATCH_BYTES),

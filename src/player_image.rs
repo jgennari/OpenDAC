@@ -1,7 +1,7 @@
 //! ODP1 emulator container. Fixed Core A RX followed by the companion module.
 //! The release manifest authenticates neither component. Its SHA-256 covers
 //! the entire file. The word checksums detect accidental local damage.
-use crate::nano_layout::{COMPANION_BYTES, RX_BYTES};
+use crate::nano_layout::{COMPANION_BYTES, COMPANION_CHECKSUM_OFFSET, RX_BYTES};
 
 pub const MAGIC: &[u8; 4] = b"ODP1";
 const HEADER: usize = 16;
@@ -13,6 +13,19 @@ fn check(bytes: &[u8]) -> u32 {
     bytes.chunks_exact(4).fold(0x811c9dc5u32, |acc, w| {
         (acc ^ u32::from_le_bytes(w.try_into().unwrap())).wrapping_mul(0x01000193)
     })
+}
+
+/// Check a 96 KiB split companion against its fixed seal in resident RX.
+/// Historical images use their own layout and should bypass this check.
+pub fn verify_companion(rx: &[u8], companion: &[u8]) -> Result<(), &'static str> {
+    if rx.len() != RX_BYTES as usize || companion.len() != COMPANION_BYTES as usize {
+        return Err("incorrect sealed player or companion size");
+    }
+    let offset = COMPANION_CHECKSUM_OFFSET as usize;
+    if rx[offset..offset + 4] != check(companion).to_le_bytes() {
+        return Err("resident companion checksum mismatch");
+    }
+    Ok(())
 }
 
 pub fn header(rx: &[u8], cal: &[u8]) -> Result<[u8; HEADER], &'static str> {
@@ -44,6 +57,23 @@ pub fn decode(data: &[u8]) -> Result<(&[u8], &[u8]), &'static str> {
 mod tests {
     extern crate std;
     use super::*;
+    #[test]
+    fn companion_seal_matches_resident_offset() {
+        let mut rx = std::vec![0; RX_BYTES as usize];
+        let mut companion = std::vec![0x5a; COMPANION_BYTES as usize];
+        let offset = COMPANION_CHECKSUM_OFFSET as usize;
+        assert_eq!(offset, 0x400);
+        rx[offset..offset + 4].copy_from_slice(&check(&companion).to_le_bytes());
+        assert_eq!(verify_companion(&rx, &companion), Ok(()));
+        let last = companion.len() - 1;
+        companion[last] ^= 1;
+        assert!(verify_companion(&rx, &companion).is_err());
+        companion[last] ^= 1;
+        rx[offset] ^= 1;
+        assert!(verify_companion(&rx, &companion).is_err());
+        assert!(verify_companion(&rx, &companion[..LEGACY_CAL_MAX]).is_err());
+    }
+
     #[test]
     fn complete_pair_required() {
         let rx = std::vec![0xab;RX_BYTES as usize];

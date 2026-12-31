@@ -34,6 +34,13 @@ SECTIONS {
         KEEP(*(.exceptions))
     } > IMAGE :image
     ASSERT(SIZEOF(.vectors) == LAYOUT_VECTORS_BYTES && (__vectors & (LAYOUT_VECTORS_BYTES - 1)) == 0, "invalid vector table")
+    .companion_checksum ORIGIN(IMAGE) + LAYOUT_COMPANION_CHECKSUM_OFFSET : {
+        KEEP(*(.companion_checksum))
+    } > IMAGE :image
+    ASSERT(SIZEOF(.companion_checksum) == 4
+        && __companion_checksum == ADDR(.companion_checksum)
+        && ADDR(.companion_checksum) >= ADDR(.vectors) + SIZEOF(.vectors),
+        "bad resident companion checksum placement")
     .text : { KEEP(*(.text.startup)) *(.text .text.*) } > IMAGE :image
     .rodata : { *(.rodata .rodata.*) } > IMAGE :image
     .ARM.exidx : { *(.ARM.exidx*) } > IMAGE :image

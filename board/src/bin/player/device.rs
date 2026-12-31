@@ -881,7 +881,8 @@ mod image_symbols {
         mul r2, r2, r3
         cmp r0, r1
         blo 5b
-        ldr r0, __companion_checksum
+        ldr r0, =__companion_checksum
+        ldr r0, [r0]
         cmp r2, r0
         bne .Lcompanion_rejected
         dsb
@@ -910,10 +911,6 @@ mod image_symbols {
         dsb
         b idle
 
-        .balign 4
-        .global __companion_checksum
-    __companion_checksum:
-        .word 0
         .else
         bl {run}
         .endif
@@ -928,6 +925,12 @@ mod image_symbols {
         .thumb_func
     companion_entry:
         b.w {run}
+
+        .section .companion_checksum, "a"
+        .balign 4
+        .global __companion_checksum
+    __companion_checksum:
+        .word 0
         .endif
         "#,
         crash_session_offset = const opendac::nano_layout::CRASH_SESSION_OFFSET,
