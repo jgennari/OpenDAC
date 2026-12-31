@@ -21,6 +21,38 @@ archiver used by Linux CI.
 
 Use `./scripts/player.sh path` to print the linked ELF location. `CARGO_TARGET_DIR` overrides the recipe's output directory, relative to the repository root if given as a relative path. Standalone simulator tests default to the standard player ELF and accept an explicit image through `NANO_RX`. Pass `--elf` to `opendac-xtask package-player` to package from a custom directory.
 
+## Split decoder
+
+Use Rust 1.96.0 and the same prerequisites as the unified build.
+
+```sh
+./scripts/with-mp3-toolchain.sh ./scripts/player.sh build --split
+./scripts/player.sh path --split
+./scripts/player.sh check --split
+```
+
+The recipe links [Core B](split-board.md) first and reads its RX bytes,
+Thumb entry offsets and ABI symbols directly from that ELF. It generates
+a linker script named by the payload digest. The second link binds those
+bytes to Core A in a nonallocated section. The recipe checks both ELFs
+for a common ABI version, context and codec sizes and alignments. Always
+build both from the same checkout and toolchain. The layout checks alone
+cannot establish compatibility across Rust versions.
+
+Open the printed ELF in [Virtual Nano](split-sim.md). Keep its sibling
+`cal.elf` for the panic audit. The simulator preloads the decoder before
+Reset. A raw RX export loses the decoder, so this variant skips the raw
+firmware picker cache and automatic desktop refresh. The distribution
+and public web player continue to use the unified build.
+
+With the [private reference files](split-slot.md), run
+`./scripts/player.sh bench-check --split` to package under
+`target/player/package-split/` and replay the exact candidate with both
+saved Loaders. This command performs no device I/O. Keep the package
+private. The [hardware probe](cap-hardware.md) tested a fixed function
+on USB power. The decoder still needs physical playback, cold boot and
+recovery qualification.
+
 ## Player memory
 
 v0.5.4 uses one paged catalog and [three cached listings](052-cache.md). [Group paging](054-groups.md) reuses track hint storage. FLAC and [MP3](054-id3.md) share one scanner slot. Remounting clears the listings. Build with `./scripts/player.sh build` after upgrading. The old RAM observation, pattern and mount index options have been removed. The private bench gain option changes audio policy only.

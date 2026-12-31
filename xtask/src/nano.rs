@@ -422,77 +422,6 @@ fn verify_split_slot(
     )
 }
 
-#[cfg(test)]
-mod split_slot_tests {
-    use super::*;
-
-    #[test]
-    fn split_slot_uses_canonical_descriptors_and_rejects_mutations() {
-        let mut rx = vec![0; layout::RX_BYTES as usize];
-        put_u32(&mut rx, 0, SP);
-        for index in (1..256).filter(|i| !matches!(i, 7 | 8 | 9 | 10 | 13)) {
-            put_u32(&mut rx, index * 4, BASE + VECTORS_SIZE as u32 + 1);
-        }
-
-        // Test both a companion shorter than the old mirror span and one
-        // whose payload overwrites the old mirror.
-        for size in [4, 39_380] {
-            let companion = vec![0xa5; size];
-            let unified = pack(&rx, PLAYER_PROFILE).unwrap();
-            let mut slot = pack_split(&rx, &companion, PLAYER_PROFILE).unwrap();
-            let source = CODE + rx.len();
-            let padded = size.next_multiple_of(SECTOR_BYTES);
-            let end = source + padded;
-            let mirror = end.next_multiple_of(0x4000);
-            let module = TABLE + 8 + 32;
-            assert_eq!(word(&slot, 0x70).unwrap() as usize, end - TABLE);
-            assert_eq!(word(&slot, TABLE + 4).unwrap(), 2);
-            assert_eq!(slot[TABLE + 8..module], unified[TABLE + 8..module]);
-            assert_eq!(word(&slot, module).unwrap(), BASE + (source - TABLE) as u32);
-            assert_eq!(word(&slot, module + 4).unwrap(), SPLIT_DESTINATION);
-            assert_eq!(word(&slot, module + 8).unwrap() as usize, padded);
-            assert_eq!(&slot[source..source + size], companion.as_slice());
-            assert!(slot[source + size..mirror].iter().all(|&b| b == 0));
-            assert_eq!(slot[..TABLE], slot[mirror..mirror + TABLE]);
-            assert!(unpack(&slot, PLAYER_PROFILE).is_err());
-            assert!(verify_split_slot(&unified, &rx, &companion, PLAYER_PROFILE).is_err());
-            verify_split_slot(&slot, &rx, &companion, PLAYER_PROFILE).unwrap();
-
-            for offset in [
-                0x70,
-                0x1F4,
-                TABLE,
-                TABLE + 4,
-                TABLE + 0x18,
-                module,
-                module + 4,
-                module + 8,
-                module + 12,
-                module + 20,
-                module + 24,
-                module + 28,
-                CODE - 1,
-                CODE,
-                source,
-                source + size,
-                end,
-                mirror + TABLE - 1,
-                SLOT - 1,
-            ] {
-                slot[offset] ^= 1;
-                assert!(
-                    verify_split_slot(&slot, &rx, &companion, PLAYER_PROFILE).is_err(),
-                    "accepted mutation at {offset:#x}",
-                );
-                slot[offset] ^= 1;
-            }
-        }
-        assert!(pack_split(&rx, &[], PLAYER_PROFILE).is_err());
-        let too_large = vec![0; layout::CATALOG_BYTES as usize + 1];
-        assert!(pack_split(&rx, &too_large, PLAYER_PROFILE).is_err());
-    }
-}
-
 pub fn reference(slot: &[u8]) -> Result<String, String> {
     require(digest(slot) == FACTORY, "unknown slot SHA-256")?;
     let (rx, mirror) = layout(slot, 91)?;
@@ -731,4 +660,75 @@ fn print_summary(profile: &str, rx: &[u8]) {
         rx.len(),
         digest(rx)
     );
+}
+
+#[cfg(test)]
+mod split_slot_tests {
+    use super::*;
+
+    #[test]
+    fn split_slot_uses_canonical_descriptors_and_rejects_mutations() {
+        let mut rx = vec![0; layout::RX_BYTES as usize];
+        put_u32(&mut rx, 0, SP);
+        for index in (1..256).filter(|i| !matches!(i, 7 | 8 | 9 | 10 | 13)) {
+            put_u32(&mut rx, index * 4, BASE + VECTORS_SIZE as u32 + 1);
+        }
+
+        // Test both a companion shorter than the old mirror span and one
+        // whose payload overwrites the old mirror.
+        for size in [4, 39_380] {
+            let companion = vec![0xa5; size];
+            let unified = pack(&rx, PLAYER_PROFILE).unwrap();
+            let mut slot = pack_split(&rx, &companion, PLAYER_PROFILE).unwrap();
+            let source = CODE + rx.len();
+            let padded = size.next_multiple_of(SECTOR_BYTES);
+            let end = source + padded;
+            let mirror = end.next_multiple_of(0x4000);
+            let module = TABLE + 8 + 32;
+            assert_eq!(word(&slot, 0x70).unwrap() as usize, end - TABLE);
+            assert_eq!(word(&slot, TABLE + 4).unwrap(), 2);
+            assert_eq!(slot[TABLE + 8..module], unified[TABLE + 8..module]);
+            assert_eq!(word(&slot, module).unwrap(), BASE + (source - TABLE) as u32);
+            assert_eq!(word(&slot, module + 4).unwrap(), SPLIT_DESTINATION);
+            assert_eq!(word(&slot, module + 8).unwrap() as usize, padded);
+            assert_eq!(&slot[source..source + size], companion.as_slice());
+            assert!(slot[source + size..mirror].iter().all(|&b| b == 0));
+            assert_eq!(slot[..TABLE], slot[mirror..mirror + TABLE]);
+            assert!(unpack(&slot, PLAYER_PROFILE).is_err());
+            assert!(verify_split_slot(&unified, &rx, &companion, PLAYER_PROFILE).is_err());
+            verify_split_slot(&slot, &rx, &companion, PLAYER_PROFILE).unwrap();
+
+            for offset in [
+                0x70,
+                0x1F4,
+                TABLE,
+                TABLE + 4,
+                TABLE + 0x18,
+                module,
+                module + 4,
+                module + 8,
+                module + 12,
+                module + 20,
+                module + 24,
+                module + 28,
+                CODE - 1,
+                CODE,
+                source,
+                source + size,
+                end,
+                mirror + TABLE - 1,
+                SLOT - 1,
+            ] {
+                slot[offset] ^= 1;
+                assert!(
+                    verify_split_slot(&slot, &rx, &companion, PLAYER_PROFILE).is_err(),
+                    "accepted mutation at {offset:#x}",
+                );
+                slot[offset] ^= 1;
+            }
+        }
+        assert!(pack_split(&rx, &[], PLAYER_PROFILE).is_err());
+        let too_large = vec![0; layout::CATALOG_BYTES as usize + 1];
+        assert!(pack_split(&rx, &too_large, PLAYER_PROFILE).is_err());
+    }
 }

@@ -53,13 +53,14 @@ function disassemble(program, file) {
   return functions;
 }
 
-function audit(program, file) {
+function audit(program, file, worker) {
   const functions = disassemble(program, file);
+  const decoder = worker ? disassemble(program, worker) : functions;
   const byName = (name) => [...functions].find(([, fn]) => name.test(fn.name));
   const fault = byName(/^fault$/);
   const entry = byName(/^player_crash_entry$/);
-  const calFault = byName(/^opendac_decode_core_fault$/);
-  const calPark = byName(/^opendac_decode_core_fault_park$/);
+  const calFault = [...decoder].find(([, fn]) => fn.name === 'opendac_decode_core_fault');
+  const calPark = [...decoder].find(([, fn]) => fn.name === 'opendac_decode_core_fault_park');
   if (!fault || !entry || !byName(/^player_crash_park$/) || !calFault || !calPark) {
     throw new Error('missing linked crash entry symbols');
   }
@@ -73,10 +74,19 @@ function audit(program, file) {
   const stackSwitch = entry[1].instructions.findIndex(([, insn]) => /^msr\s+msp,/.test(insn));
   const calBranch = entry[1].instructions.findIndex(([site, insn]) =>
     site === dispatch?.site && /^bne(?:\.[nw])?\s/.test(insn));
-  if (dispatch?.target !== calFault[0] || calBranch < 0 || stackSwitch <= calBranch) {
+  if (worker) {
+    if (stackSwitch < 0 || ![...decoder.values()].some((fn) =>
+      rustPanic.test(fn.name) && fn.edges.some((edge) => edge.target === calFault[0]))) {
+      throw new Error('expected separate Core A crash stack and CAL panic-to-fault branch');
+    }
+    for (const [address, fn] of decoder) {
+      if (functions.has(address)) throw new Error('overlapping decoder and player code');
+      functions.set(address, fn);
+    }
+  } else if (dispatch?.target !== calFault[0] || calBranch < 0 || stackSwitch <= calBranch) {
     throw new Error('crash entry must dispatch CAL before switching to the Core A stack');
   }
-  const symbols = [...functions.keys()];
+  const symbols = [...decoder.keys()];
   const [[, wait], [loopSite, loop]] = calPark[1].instructions;
   if (symbols[symbols.indexOf(calFault[0]) + 1] !== calPark[0]
       || calFault[1].edges.length || calFault[1].indirect
@@ -125,7 +135,12 @@ try {
   const files = process.argv.slice(2);
   if (!files.length) throw new Error('usage: node scripts/audit-player-panics.mjs PLAYER_ELF [PLAYER_ELF ...]');
   const program = findObjdump();
-  for (const file of files) audit(program, file);
+  if (files[0] === '--split') {
+    if (files.length !== 3) throw new Error('expected --split PLAYER_ELF CAL_ELF');
+    audit(program, files[1], files[2]);
+  } else {
+    for (const file of files) audit(program, file);
+  }
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

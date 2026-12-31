@@ -105,6 +105,17 @@ jobs:
           ./scripts/with-mp3-toolchain.sh ./scripts/player.sh build
           elf=$(./scripts/player.sh path)
           echo "PLAYER_ELF=$elf" >> "$GITHUB_ENV"
+      - name: Check the split decoder without publishing private artifacts
+        run: |
+          ./scripts/with-mp3-toolchain.sh ./scripts/player.sh build --split
+          NANO_RX=$(./scripts/player.sh path --split)
+          export NANO_RX
+          node scripts/audit-player-panics.mjs --split "$NANO_RX" "$(dirname "$NANO_RX")/cal.elf"
+          cargo test --offline --locked -p opendac-xtask --lib linked_pair_rejects_mutations -- --ignored
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libudev-dev pkg-config
+          cargo test --offline --locked --release -p opendac-sim --lib linked_crash_cal -- --ignored
+          cargo test --offline --locked --release -p opendac-sim --test dual_core linked_separate_cal_module -- --ignored
       - name: Audit, qualify, and package the linked player
         run: |
           node scripts/audit-player-panics.mjs "$PLAYER_ELF"
