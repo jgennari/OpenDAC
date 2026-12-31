@@ -63,6 +63,11 @@ pub trait Decoder {
         pcm: &mut [Stereo],
     ) -> Result<DecodePoll, Fault>;
 
+    /// Whether subsequent reads consume consecutive file bytes through EOF.
+    fn sequential_input(&self) -> bool {
+        false
+    }
+
     /// Called after producing PCM. Burst decoders report true only when
     /// their decoded frame is drained, so timing windows end at the same
     /// point in the decode cycle.
@@ -347,11 +352,26 @@ impl Client<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct PendingRead {
+    offset: u32,
+    // Zero while CAL can still make progress on buffered data.
+    demand: u16,
+    consumed: u16,
+}
+
+#[cfg(all(target_arch = "arm", target_os = "none"))]
+const _: () = {
+    // Keep the split-player Context footprint and alignment.
+    assert!(size_of::<Option<PendingRead>>() == size_of::<Option<ReadRequest>>());
+    assert!(align_of::<Option<PendingRead>>() == align_of::<Option<ReadRequest>>());
+};
+
 pub struct Worker<'a> {
     shared: &'a Mailbox,
     size: u32,
     next_pcm: usize,
-    pending: Option<ReadRequest>,
+    pending: Option<PendingRead>,
     terminal: Option<Status>,
 }
 
@@ -416,7 +436,7 @@ impl Worker<'_> {
             return Status::Running;
         }
         match self.shared.input_state.load(Ordering::Acquire) {
-            INPUT_REQUEST => {
+            INPUT_REQUEST if self.pending.is_some_and(|pending| pending.demand != 0) => {
                 return Status::Running;
             }
             INPUT_FAULT => {
@@ -438,7 +458,11 @@ impl Worker<'_> {
             feature = "audio-engine-output-irq"
         ))]
         let start = hardware::decode_ticks();
-        let result = decoder.poll(|offset, dst| self.read(offset, dst), &mut data.samples);
+        let sequential = decoder.sequential_input();
+        let result = decoder.poll(
+            |offset, dst| self.read(offset, dst, sequential),
+            &mut data.samples,
+        );
         #[cfg(all(
             target_arch = "arm",
             target_os = "none",
@@ -482,47 +506,71 @@ impl Worker<'_> {
     }
 
     #[allow(unsafe_code)]
-    fn read(&mut self, offset: u32, dst: &mut [u8]) -> Result<usize, Fault> {
+    fn request(&mut self, offset: u32, len: usize, demand: u16) {
+        // SAFETY: CAL owns the slot after acquiring READY or when no
+        // request is outstanding. The release hands it to Core A.
+        unsafe { (*self.shared.input.get()).request = ReadRequest { offset, len } };
+        self.pending = Some(PendingRead {
+            offset,
+            demand,
+            consumed: 0,
+        });
+        self.shared
+            .input_state
+            .store(INPUT_REQUEST, Ordering::Release);
+    }
+
+    #[allow(unsafe_code)]
+    fn read(&mut self, offset: u32, dst: &mut [u8], sequential: bool) -> Result<usize, Fault> {
         if dst.is_empty() {
             return Ok(0);
         }
-        let len = dst
-            .len()
-            .min(INPUT_BYTES)
-            .min(self.size.saturating_sub(offset) as usize);
+        let available = INPUT_BYTES.min(self.size.saturating_sub(offset) as usize);
+        let len = dst.len().min(available);
         if len == 0 {
             return Err(Fault::Source);
         }
-        let request = ReadRequest { offset, len };
-        match self.pending {
-            None => {
-                // SAFETY: no outstanding request means exclusive worker
-                // ownership until this release store publishes the request.
-                unsafe { (*self.shared.input.get()).request = request };
-                self.pending = Some(request);
-                self.shared
-                    .input_state
-                    .store(INPUT_REQUEST, Ordering::Release);
+        let Some(mut pending) = self.pending else {
+            self.request(offset, if sequential { available } else { len }, len as u16);
+            return Ok(0);
+        };
+        if offset != pending.offset + u32::from(pending.consumed)
+            || (pending.demand != 0 && len != usize::from(pending.demand))
+        {
+            return Err(Fault::Protocol);
+        }
+        match self.shared.input_state.load(Ordering::Acquire) {
+            INPUT_REQUEST => {
+                // An actual fill now depends on the speculative request.
+                pending.demand = len as u16;
+                self.pending = Some(pending);
                 Ok(0)
             }
-            Some(pending) if pending == request => {
-                match self.shared.input_state.load(Ordering::Acquire) {
-                    INPUT_REQUEST => Ok(0),
-                    INPUT_FAULT => Err(Fault::Source),
-                    INPUT_READY => {
-                        // SAFETY: READY hands ownership back to Core B. Core A
-                        // only accesses input storage in REQUEST state.
-                        let input = unsafe { &*self.shared.input.get() };
-                        dst[..input.len].copy_from_slice(&input.bytes[..input.len]);
-                        let len = input.len;
+            INPUT_FAULT => Err(Fault::Source),
+            INPUT_READY => {
+                // SAFETY: READY hands ownership back to CAL. Core A only
+                // accesses input storage again after the next REQUEST.
+                let input = unsafe { &*self.shared.input.get() };
+                let bytes = &input.bytes[usize::from(pending.consumed)..input.len];
+                let count = len.min(bytes.len());
+                dst[..count].copy_from_slice(&bytes[..count]);
+                if count < bytes.len() {
+                    pending.consumed += count as u16;
+                    pending.demand = 0;
+                    self.pending = Some(pending);
+                } else {
+                    let next = offset + count as u32;
+                    if sequential && next < self.size {
+                        let len = INPUT_BYTES.min((self.size - next) as usize);
+                        self.request(next, len, 0);
+                    } else {
                         self.pending = None;
                         self.shared.input_state.store(INPUT_FREE, Ordering::Relaxed);
-                        Ok(len)
                     }
-                    _ => Err(Fault::Protocol),
                 }
+                Ok(count)
             }
-            Some(_) => Err(Fault::Protocol),
+            _ => Err(Fault::Protocol),
         }
     }
 }

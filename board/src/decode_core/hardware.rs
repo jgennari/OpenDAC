@@ -1009,6 +1009,10 @@ mod arm {
 
     #[cfg(all(feature = "audio-engine-output-irq", not(feature = "split-player")))]
     impl Decoder for CompressedDecoder<'_> {
+        fn sequential_input(&self) -> bool {
+            matches!(self, Self::Flac(decoder) if decoder.sequential_input())
+        }
+
         fn poll(
             &mut self,
             read: impl FnMut(u32, &mut [u8]) -> Result<usize, Fault>,

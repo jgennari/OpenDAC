@@ -30,6 +30,10 @@ impl<'a> NativeFlac<'a> {
 }
 
 impl Decoder for NativeFlac<'_> {
+    fn sequential_input(&self) -> bool {
+        self.metadata_done
+    }
+
     fn poll(
         &mut self,
         mut read: impl FnMut(u32, &mut [u8]) -> Result<usize, Fault>,

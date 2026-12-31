@@ -221,27 +221,30 @@ fn run_flac(data: &[u8], mut accept: impl FnMut(&[Stereo]), fragment: usize) -> 
 #[test]
 fn native_flac_worker_handles_fragmented_metadata_and_validates_pcm() {
     let data = include_bytes!("../../tests/fixtures/stereo-44k1-24.flac");
-    let mut i = 0usize;
-    assert_eq!(
-        run_flac(
-            data,
-            |pcm| {
-                for &frame in pcm {
-                    assert_eq!(
-                        frame,
-                        [
-                            ((17001 - (i % 61) as i32 * 379) << 16) | (((i % 251) as i32) << 8),
-                            ((-19003 + (i % 29) as i32 * 557) << 16) | (((i % 251) as i32) << 8),
-                        ]
-                    );
-                    i += 1;
-                }
-            },
-            3
-        ),
-        Status::End
-    );
-    assert_eq!(i, 407);
+    for fragment in [3, INPUT_BYTES] {
+        let mut i = 0usize;
+        assert_eq!(
+            run_flac(
+                data,
+                |pcm| {
+                    for &frame in pcm {
+                        assert_eq!(
+                            frame,
+                            [
+                                ((17001 - (i % 61) as i32 * 379) << 16) | (((i % 251) as i32) << 8),
+                                ((-19003 + (i % 29) as i32 * 557) << 16)
+                                    | (((i % 251) as i32) << 8),
+                            ]
+                        );
+                        i += 1;
+                    }
+                },
+                fragment
+            ),
+            Status::End
+        );
+        assert_eq!(i, 407);
+    }
     let mut corrupt = data.to_vec();
     *corrupt.last_mut().unwrap() ^= 1;
     let mut count = 0;
@@ -250,6 +253,79 @@ fn native_flac_worker_handles_fragmented_metadata_and_validates_pcm() {
         Status::DecodeFault
     );
     assert!(count < 407);
+}
+
+#[test]
+fn native_flac_drains_pcm_while_the_next_mailbox_read_is_pending() {
+    let data = include_bytes!("../../tests/fixtures/stereo-44k1-24.flac");
+    let size = data.len() as u32;
+    let mut mailbox = Mailbox::new();
+    let (mut client, mut worker) = mailbox.split(size);
+    let mut workspace = Box::new(Workspace::ZERO);
+    let mut decoder = flac::NativeFlac::new(StreamInfo::parse(data).unwrap(), size, &mut workspace);
+    for header in [4, 42] {
+        worker.poll(&mut decoder);
+        assert!(client.poll_input(|offset, dst| {
+            assert_eq!((offset, dst.len()), (header, 4));
+            dst.copy_from_slice(&data[header as usize..][..4]);
+            Ok::<_, ()>(4)
+        }));
+        worker.poll(&mut decoder);
+    }
+
+    let first = 86;
+    let first_reply = 600; // First frame plus enough decoder lookahead.
+    worker.poll(&mut decoder);
+    assert!(client.poll_input(|offset, dst| {
+        assert_eq!((offset, dst.len()), (first, INPUT_BYTES));
+        dst[..first_reply].copy_from_slice(&data[first as usize..][..first_reply]);
+        Ok::<_, ()>(first_reply)
+    }));
+
+    let tail = first + first_reply as u32;
+    let mut count = 0;
+    let mut requested_tail = false;
+    for _ in 0..128 {
+        assert_eq!(worker.poll(&mut decoder), Status::Running);
+        assert!(!client.poll_input(|offset, dst| {
+            assert_eq!((offset, dst.len()), (tail, (size - tail) as usize));
+            requested_tail = true;
+            Ok::<_, ()>(0)
+        }));
+        client.poll_pcm(|pcm| {
+            if count == 0 {
+                assert!(requested_tail);
+            }
+            count += pcm.len();
+            true
+        });
+    }
+    // With the tail still pending, the first validated FLAC block reached Core A.
+    assert_eq!(count, 192);
+
+    // Core A may return fewer bytes than requested, including near EOF.
+    let mut next = tail;
+    for _ in 0..128 {
+        let status = worker.poll(&mut decoder);
+        client.poll_input(|offset, dst| {
+            assert_eq!((offset, dst.len()), (next, (size - next) as usize));
+            let len = dst.len().min(127);
+            dst[..len].copy_from_slice(&data[offset as usize..][..len]);
+            next += len as u32;
+            Ok::<_, ()>(len)
+        });
+        client.poll_pcm(|pcm| {
+            count += pcm.len();
+            true
+        });
+        if status.is_terminal() {
+            assert_eq!(status, Status::End);
+            assert_eq!(next, size);
+            assert_eq!(count, 407);
+            return;
+        }
+    }
+    panic!("decoder stopped making progress");
 }
 
 #[test]
