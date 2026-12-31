@@ -77,6 +77,8 @@ enum Mutation {
 }
 
 pub(super) struct Library {
+    aux_card: &'static NativeCard,
+    aux_volume: core::ptr::NonNull<Option<Volume>>,
     worker: Discovery,
     bytes: [u8; peq::MAX_BYTES],
     aux_source: Option<Medium>,
@@ -113,21 +115,19 @@ const _: () = {
 
     assert!(ARENA_OFFSET.is_multiple_of(align_of::<Library>()));
     assert!(align_of::<Library>() <= 32 && align_of::<NativeCard>() <= 32);
+    assert!(align_of::<Option<Volume>>() == align_of::<Volume>() && align_of::<Volume>() <= 32);
 };
 
 impl Library {
     // A distinct subrange from Folders::mount. Initialize each large field
     // directly after proof, with a single owner for the player's lifetime.
     #[expect(unsafe_code)]
-    fn attach() -> &'static mut Self {
+    unsafe fn attach(base: *mut u8) -> &'static mut Self {
         unsafe {
-            let base = (&raw mut super::__catalog_start).cast::<u8>();
-            base.add(AUX_OFFSET)
-                .cast::<NativeCard>()
-                .write(RefCell::new(None));
-            base.add(AUX_VOLUME_OFFSET)
-                .cast::<Option<Volume>>()
-                .write(None);
+            let card = base.add(AUX_OFFSET).cast::<NativeCard>();
+            let volume = base.add(AUX_VOLUME_OFFSET).cast::<Option<Volume>>();
+            card.write(RefCell::new(None));
+            volume.write(None);
             let p = base.add(ARENA_OFFSET).cast::<Self>();
             macro_rules! init {
                 ($($field:ident: $value:expr),+ $(,)?) => {
@@ -136,6 +136,7 @@ impl Library {
                 };
             }
             init!(
+                aux_card: &*card, aux_volume: core::ptr::NonNull::new_unchecked(volume),
                 worker: Discovery::new(), bytes: [0; peq::MAX_BYTES],
                 aux_source: None, parked_internal: false,
                 generation: 1, pending: false, restart_pending: false, job: None, scans: BOTH,
@@ -147,29 +148,6 @@ impl Library {
                 media_inserted: inserted(),
             );
             &mut *p
-        }
-    }
-
-    fn aux_card() -> &'static NativeCard {
-        // SAFETY: attach initializes this separate disjoint object exactly once.
-        #[expect(unsafe_code)]
-        unsafe {
-            &*(&raw const super::__catalog_start)
-                .cast::<u8>()
-                .add(AUX_OFFSET)
-                .cast()
-        }
-    }
-
-    #[expect(unsafe_code)]
-    unsafe fn aux_volume() -> &'static mut Option<Volume> {
-        // SAFETY: initialized at attach, disjoint from both Library and the
-        // card cell. A unique borrow of Library serializes all access.
-        unsafe {
-            &mut *(&raw mut super::__catalog_start)
-                .cast::<u8>()
-                .add(AUX_VOLUME_OFFSET)
-                .cast()
         }
     }
 
@@ -605,10 +583,13 @@ impl Library {
 impl Slot {
     #[inline(never)]
     pub(crate) fn peq_boot(&mut self, ui: &mut Ui) {
-        if self.peq.is_some() {
+        if self.peq.is_some() || !self.arena_ready() {
             return;
         }
-        let lib = Library::attach();
+        // SAFETY: the idle proof admitted the arena; this initializes the
+        // PEQ tail once, disjoint from the catalog prefix.
+        #[expect(unsafe_code)]
+        let lib = unsafe { Library::attach((&raw mut super::__catalog_start).cast()) };
         let eq = ui.equalizer();
         let loaded = super::peq_store::with_store(self, |store| {
             let selection = store.selection();
@@ -714,6 +695,12 @@ impl Slot {
             return false;
         }
         let Some(mut lib) = self.peq.take() else {
+            if self.arena.is_some_and(|proof| proof.is_err()) {
+                let eq = ui.equalizer();
+                if let Some(request) = eq.take_storage_request() {
+                    return eq.storage_result(request.token, error(b"EQ STORAGE UNAVAILABLE"));
+                }
+            }
             return false;
         };
         // The Music screen is free to start a track before background import
@@ -789,7 +776,7 @@ impl Slot {
                     }
                     // SAFETY: the sole auxiliary volume is borrowed for this poll.
                     #[expect(unsafe_code)]
-                    let aux = unsafe { Library::aux_volume() };
+                    let aux = unsafe { &mut *lib.aux_volume.as_ptr() };
                     if let Some(volume) = aux {
                         let (changed, failed) =
                             lib.poll_on(ui.equalizer(), source, volume, rate_or_default(rate));
@@ -901,7 +888,7 @@ impl Slot {
         if self.session.blocked() {
             return false;
         }
-        let card = Library::aux_card();
+        let card = lib.aux_card;
         match source {
             Medium::Internal => {
                 let Some(device) = Internal::open() else {
@@ -956,7 +943,7 @@ impl Slot {
         lib.aux_source = Some(source);
         // SAFETY: the prior auxiliary mount was released.
         #[expect(unsafe_code)]
-        let aux = unsafe { Library::aux_volume() };
+        let aux = unsafe { &mut *lib.aux_volume.as_ptr() };
         if Volume::mount_into(
             Disk {
                 card,
@@ -991,9 +978,9 @@ impl Slot {
             // SAFETY: there is no outstanding borrow across service calls.
             #[expect(unsafe_code)]
             unsafe {
-                *Library::aux_volume() = None
+                *lib.aux_volume.as_ptr() = None;
             };
-            let released = super::shutdown_card(Library::aux_card()).is_ok();
+            let released = super::shutdown_card(lib.aux_card).is_ok();
             if !released {
                 self.session.release(false);
             }

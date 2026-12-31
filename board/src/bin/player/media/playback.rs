@@ -416,6 +416,14 @@ impl Slot {
         let Some(plan) = m.track.as_ref().and_then(|t| t.native) else {
             return false;
         };
+        if matches!(
+            self.arena,
+            Some(Err(highram::Failure::Readback | highram::Failure::Restore))
+        ) {
+            m.track = None;
+            ui.music_status(Transport::Failed);
+            return false;
+        }
         self.native_fault = 0;
         match m.arena.poll() {
             Ok(true) => (),
@@ -465,6 +473,9 @@ impl Slot {
             m.track = None;
             ui.music_status(Transport::Failed);
         }
+        if m.native.status()[0] == 6 {
+            self.abandon_arena();
+        }
         self.running
     }
 
@@ -472,7 +483,8 @@ impl Slot {
         if !self.peq_quiesce() {
             return Err(0xf2);
         }
-        let m = Self::ensure_media(&mut self.media);
+        let catalog_ready = self.media.is_none() && self.arena_ready();
+        let m = Self::ensure_media(&mut self.media, catalog_ready);
         self.native_fault = 0;
         let result = (|| {
             // No storage operation may overlap the APLL transition.
@@ -514,6 +526,9 @@ impl Slot {
             }
         }
         self.running = m.native.busy();
+        if m.native.status()[0] == 6 {
+            self.abandon_arena();
+        }
         Ok(self.running)
     }
 
@@ -572,6 +587,9 @@ impl Slot {
                 m.native.storage_idle();
             } else {
                 m.native.storage_failed();
+            }
+            if m.native.status()[0] == 6 {
+                self.abandon_arena();
             }
             return false;
         }
@@ -638,6 +656,13 @@ impl Slot {
     }
 
     pub fn native_finish(&mut self, ui: &mut Ui, now: u64) {
+        if self.native_quarantined() {
+            self.abandon_arena();
+            self.running = false;
+            self.restore_after_stop = None;
+            ui.music_status(Transport::Failed);
+            return;
+        }
         self.peq_mount_changed();
         let m = self.media.as_mut().unwrap();
         if self.native_fault == 0xf1 {

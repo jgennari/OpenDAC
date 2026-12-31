@@ -8,7 +8,7 @@ use opendac_board::registers::{GPIO_EXT_PORT_OFFSET, GPIO0_BASE};
 use opendac::ui::{Directory, Event, Framebuffer, MusicList, MusicRow, Transport, Ui};
 use opendac_board::{
     fat::{self, OwnedFat32},
-    library::{Folders, Service},
+    library::{CatalogStorage, Folders, Service, highram},
     sd::{self, Controller, OwnedCard, Registers},
 };
 
@@ -142,6 +142,7 @@ pub struct Slot {
     pub(super) reading: opendac::ui::ReadFeedback,
     media: Option<&'static mut Media>,
     peq: Option<&'static mut equalizer::Library>,
+    arena: Option<Result<(), highram::Failure>>,
     due: Option<u64>,
     pub metrics: [u32; 4],
     pub running: bool,
@@ -160,12 +161,90 @@ pub struct Slot {
 }
 #[expect(unsafe_code)]
 unsafe extern "C" {
-    static mut __catalog_start:
-        core::mem::MaybeUninit<[u32; opendac_board::library::CatalogStorage::WORDS]>;
+    static mut __catalog_start: core::mem::MaybeUninit<[u32; CatalogStorage::WORDS]>;
+    static __catalog_end: u32;
+    static __cal_rx_source: u32;
+    static __cal_rx_limit: u32;
+    static __cal_rx_base: u32;
+    static __cal_rx_end: u32;
+}
+
+struct ArenaProbe;
+
+impl opendac_board::core_start::ReadRegisters for ArenaProbe {
+    #[expect(unsafe_code)]
+    fn read_register(&mut self, address: u32) -> u32 {
+        // SAFETY: the probe uses aligned CRU and gated PMU/GRF registers.
+        unsafe { (address as *const u32).read_volatile() }
+    }
+}
+
+impl highram::Probe for ArenaProbe {
+    fn quiescent(&mut self) -> bool {
+        super::native::audio_idle()
+    }
+
+    #[expect(unsafe_code)]
+    fn read_word(&mut self, address: u32) -> u32 {
+        // SAFETY: prove validates the fabric before reading its bounded witnesses.
+        unsafe { (address as *const u32).read_volatile() }
+    }
+
+    #[expect(unsafe_code)]
+    fn write_word(&mut self, address: u32, value: u32) {
+        // SAFETY: prove only writes arena words with CAL held reset and no owners.
+        unsafe { (address as *mut u32).write_volatile(value) }
+    }
+
+    #[expect(unsafe_code)]
+    fn synchronize(&mut self) {
+        // SAFETY: DSB orders the marker and restoration before their readback.
+        unsafe { core::arch::asm!("dsb sy", options(nostack, preserves_flags)) }
+    }
 }
 
 impl Slot {
+    #[inline(never)]
+    fn arena_ready(&mut self) -> bool {
+        const _: () = assert!(highram::END - highram::START == CatalogStorage::WORDS as u32 * 4);
+        if self.arena.is_none()
+            && (self.session.owns(SessionMode::Control)
+                || self.session.owns(SessionMode::SdRemount))
+            && !self.native_busy()
+        {
+            // Reset gives this Slot the only reservation. Probe before creating
+            // either owner, then keep the result across mounts and USB overlays.
+            self.arena = Some(highram::prove(
+                &mut ArenaProbe,
+                highram::Bounds {
+                    start: (&raw mut __catalog_start) as u32,
+                    end: (&raw const __catalog_end) as u32,
+                    cal_source: (&raw const __cal_rx_source) as u32,
+                    cal_limit: (&raw const __cal_rx_limit) as u32,
+                    cal_base: (&raw const __cal_rx_base) as u32,
+                    cal_end: (&raw const __cal_rx_end) as u32,
+                },
+            ));
+        }
+        self.arena == Some(Ok(()))
+    }
+
+    fn abandon_arena(&mut self) {
+        // A failed native retirement can leave clock or RAM timing unknown.
+        // Drop the references from SYSRAM without accessing their referents.
+        self.peq = None;
+        if let Some(m) = self.media.as_mut() {
+            m.player.mount = CatalogStorage::EMPTY;
+        }
+        self.arena = Some(Err(highram::Failure::Handoff(
+            opendac_board::core_start::Refusal::ClockProfile,
+        )));
+    }
+
     pub fn catalog_qualification(&self) -> [u8; 4] {
+        if self.native_quarantined() {
+            return Default::default();
+        }
         let Some(m) = self.media.as_ref().filter(|m| m.volume.is_some()) else {
             return [0; 4];
         };
@@ -174,6 +253,9 @@ impl Slot {
 
     /// USB control reads the last published state without advancing the filesystem.
     pub fn index_progress(&self) -> [u32; 5] {
+        if self.native_quarantined() {
+            return Default::default();
+        }
         let Some(m) = self.media.as_ref().filter(|m| m.volume.is_some()) else {
             return [0; 5];
         };
@@ -373,7 +455,10 @@ impl Slot {
     }
 
     #[inline(never)]
-    fn ensure_media<'a>(media: &'a mut Option<&'static mut Media>) -> &'a mut Media {
+    fn ensure_media<'a>(
+        media: &'a mut Option<&'static mut Media>,
+        catalog_ready: bool,
+    ) -> &'a mut Media {
         media.get_or_insert_with(|| {
             // SAFETY: player.ld provides aligned, writable scratch after the MSP.
             #[expect(unsafe_code)]
@@ -492,10 +577,12 @@ impl Slot {
                 (&raw mut (*player).request).write(None);
                 (&raw mut (*player).metadata).write(false);
                 // Linker-owned, exclusive for the lifetime of the single Media.
-                let arena = &raw mut __catalog_start;
-                (&raw mut (*player).mount).write(opendac_board::library::CatalogStorage::attach(
-                    &mut *arena.cast(),
-                ));
+                let catalog = if catalog_ready {
+                    CatalogStorage::attach(&mut *(&raw mut __catalog_start).cast())
+                } else {
+                    CatalogStorage::EMPTY
+                };
+                (&raw mut (*player).mount).write(catalog);
                 opendac_board::library::CatalogScan::init_empty(&raw mut (*player).scan);
                 (&raw mut (*player).index).write(opendac_board::library::Compact::EMPTY);
                 (&raw mut (*player).edge).write(Folders::EMPTY_EDGE);
@@ -515,7 +602,8 @@ impl Slot {
             return Err(sd::Error::Invalidated);
         }
         self.metrics = [1, 0, 0, 0];
-        let m = Self::ensure_media(&mut self.media);
+        let catalog_ready = self.media.is_none() && self.arena_ready();
+        let m = Self::ensure_media(&mut self.media, catalog_ready);
         if self.internal {
             let device = internal::Internal::probe(&mut self.metrics).ok_or(sd::Error::Removed)?;
             *m.native_card.borrow_mut() = Some(storage::Source::Internal(device));

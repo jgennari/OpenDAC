@@ -470,6 +470,7 @@ mod tests {
 }
 
 mod player;
+pub mod highram;
 pub use player::{
     Background, CatalogScan, CatalogView, Compact, DirectoryOwner, DirectoryWork, Folder,
     FolderPath, FolderPlace, Folders, INDEX_TEXT_BYTES, INDEX_TRACKS, IndexProgress, PAGE_ENTRIES,
