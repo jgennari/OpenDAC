@@ -2,6 +2,7 @@
 
 use opendac::nano_layout::compatibility::{DIAGNOSTIC_FLAC_RX96, DIAGNOSTIC_RX32, DIAGNOSTIC_RX64};
 use opendac::nano_layout::{self as layout, compatibility};
+use opendac_xtask::elf::{Elf, PT_LOAD};
 use opendac_xtask::nano::*;
 use std::fs;
 use std::process::{Command, Output};
@@ -437,6 +438,7 @@ fn optional_real_player_images() {
         std::env::var("PLAYER_MEMORY_TEST_PROFILE").unwrap_or_else(|_| PLAYER_PROFILE.to_string());
     if elf.is_file() {
         let raw = fs::read(&elf).unwrap();
+        let elf = Elf::parse(&raw).unwrap();
         let rx = elf_rx(&raw, &profile).unwrap();
         let split = opendac_xtask::split::module(&raw).unwrap().is_some();
         let slot = if split {
@@ -448,7 +450,15 @@ fn optional_real_player_images() {
             saved_slot(&rx, &profile)
         };
         if !split {
-            assert_eq!(unpack(&slot, &profile).unwrap(), raw_rx(&raw, &profile));
+            let resident = elf
+                .segments
+                .iter()
+                .find(|segment| segment.kind == PT_LOAD && segment.vaddr == BASE)
+                .expect("missing resident RX PT_LOAD");
+            assert_eq!(
+                unpack(&slot, &profile).unwrap(),
+                elf.segment_data(resident).unwrap()
+            );
         }
         assert_eq!(verify(&slot, &raw, &profile).unwrap(), rx);
         let mut damaged = slot.clone();
@@ -467,18 +477,17 @@ fn optional_real_player_images() {
                 assert!(elf_rx(&raw, other).is_err(), "accepted {other}");
             }
         }
-        let ph = first_load_offset(&raw);
-        for offset in [
-            16usize,
-            18,
-            24,
-            ph,
-            ph + 8,
-            ph + 12,
-            ph + 16,
-            ph + 20,
-            ph + 24,
-        ] {
+        // Exercise each PT_LOAD header regardless of its order in the ELF.
+        let load_fields = elf
+            .segments
+            .iter()
+            .enumerate()
+            .filter(|(_, segment)| segment.kind == PT_LOAD)
+            .flat_map(|(index, _)| {
+                let ph = elf.e_phoff as usize + index * elf.e_phentsize as usize;
+                [0, 8, 12, 16, 20, 24].map(|field| ph + field)
+            });
+        for offset in [16, 18, 24].into_iter().chain(load_fields) {
             let mut broken = raw.clone();
             broken[offset] ^= 1;
             assert!(elf_rx(&broken, &profile).is_err(), "offset {offset}");
@@ -545,24 +554,4 @@ fn check_marker_rejection(raw: &[u8]) {
                 .contains(&marker.name)
         );
     }
-}
-
-fn raw_rx(raw: &[u8], _profile: &str) -> Vec<u8> {
-    let ph = first_load_offset(raw);
-    let offset = word_at(raw, ph + 4) as usize;
-    let size = word_at(raw, ph + 16) as usize;
-    raw[offset..offset + size].to_vec()
-}
-
-fn first_load_offset(raw: &[u8]) -> usize {
-    let phoff = word_at(raw, 28) as usize;
-    let phentsize = u16::from_le_bytes([raw[42], raw[43]]) as usize;
-    let phnum = u16::from_le_bytes([raw[44], raw[45]]) as usize;
-    for index in 0..phnum {
-        let base = phoff + index * phentsize;
-        if word_at(raw, base) == 1 {
-            return base;
-        }
-    }
-    panic!("no PT_LOAD");
 }

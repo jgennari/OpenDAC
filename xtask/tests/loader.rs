@@ -4,6 +4,7 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
+use opendac::nano_layout::{COMPANION_BYTES, PROFILE};
 use opendac_xtask::util::unique_temp_dir;
 
 fn run(args: &[&str]) -> Output {
@@ -63,10 +64,10 @@ fn saved_loader_references() {
     for name in refs {
         count += 1;
         assert!(output.contains(&format!("{name} installed PC=0x03058940 SP=0x03004000 VTOR=0x03004000 RX=157412 sectors=341 lengths=[512, 512, 512, 157412, 7532, 5852, 128, 0, 0]")));
-        assert!(output.lines().any(|line| {
-            line.contains(&format!("{name} player PC="))
-                && line.ends_with("SP=0x03004000 VTOR=0x03050000 RX=229376 sectors=451 lengths=[512, 512, 512, 229376, 0, 0, 0, 0, 0]")
-        }));
+        // This result follows the resident and companion handoff checks and
+        // their comparison with the unified slot's read trace.
+        let split = format!("{name} {PROFILE} split handoff, {COMPANION_BYTES} companion bytes");
+        assert!(output.lines().any(|line| line.ends_with(&split)));
         assert!(output.contains(&format!(
             "{name} legacy destination, signature and mirror checks passed"
         )));

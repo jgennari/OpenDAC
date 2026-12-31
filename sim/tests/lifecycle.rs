@@ -1,7 +1,9 @@
 //! Linked Virtual Nano boot proof, damaged-OLED and Tools lifecycle checks.
 use opendac::device_protocol::{Command, FLAG_AUDIO_AVAILABLE, FLAG_OLED_HEALTHY, Reply, Report};
+use opendac::nano_layout::RX_BASE;
 use opendac::ui::Event;
 use opendac_sim::nano::Nano;
+use opendac_xtask::elf::{Elf, PT_LOAD};
 
 #[path = "common/live_tools.rs"]
 mod live_tools;
@@ -11,34 +13,21 @@ fn player_elf() -> Vec<u8> {
     std::fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
 }
 
-fn u16_at(data: &[u8], offset: usize) -> u16 {
-    u16::from_le_bytes(data[offset..offset + 2].try_into().unwrap())
-}
-
 fn u32_at(data: &[u8], offset: usize) -> u32 {
     u32::from_le_bytes(data[offset..offset + 4].try_into().unwrap())
 }
 
-/// Return the single file-backed RX load offset and length of the ARM ELF.
-fn load_segment(elf: &[u8]) -> (usize, usize) {
-    assert_eq!(&elf[..4], b"\x7fELF");
-    let phoff = u32_at(elf, 28) as usize;
-    let phentsize = u16_at(elf, 42) as usize;
-    let phnum = u16_at(elf, 44) as usize;
-    let mut found = None;
-    for index in 0..phnum {
-        let ph = &elf[phoff + index * phentsize..];
-        if u32_at(ph, 0) == 1 {
-            assert!(found.is_none(), "expected one PT_LOAD");
-            found = Some((u32_at(ph, 4) as usize, u32_at(ph, 16) as usize));
-        }
-    }
-    found.expect("missing PT_LOAD")
-}
-
-fn rx_payload(elf: &[u8]) -> Vec<u8> {
-    let (offset, size) = load_segment(elf);
-    elf[offset..offset + size].to_vec()
+/// Return the resident RX file range that contains the boot proof page.
+fn resident_rx_range(raw: &[u8]) -> std::ops::Range<usize> {
+    let elf = Elf::parse(raw).expect("parse player ELF");
+    let mut loads = elf
+        .segments
+        .iter()
+        .filter(|segment| segment.kind == PT_LOAD && segment.vaddr == RX_BASE);
+    let rx = loads.next().expect("missing resident RX PT_LOAD");
+    assert!(loads.next().is_none(), "duplicate resident RX PT_LOAD");
+    let offset = rx.offset as usize;
+    offset..offset + rx.filesz as usize
 }
 
 fn fnv_bytes(bytes: &[u8]) -> u32 {
@@ -78,10 +67,10 @@ fn proof(nano: &mut Nano, seq: u16) -> Report {
 }
 
 fn expected_proof(elf: &[u8]) -> (u32, u32, u32) {
-    let rx = rx_payload(elf);
+    let rx = &elf[resident_rx_range(elf)];
     let digest = fnv_bytes(&rx[rx.len() - 4096..]);
     assert_eq!(digest, 0x8db6_112e, "high page checksum");
-    let entry = 0x0305_0000 + rx.len() as u32 - 8;
+    let entry = RX_BASE + rx.len() as u32 - 8;
     let leaf = digest.swap_bytes() ^ entry;
     let ram = (0..4096u32).fold(0x811c_9dc5u32, |hash, word| {
         (hash ^ (leaf ^ word)).wrapping_mul(0x0100_0193)
@@ -131,9 +120,9 @@ fn linked_boot_proof_and_device_request_guards() {
 #[ignore = "requires a linked audio-engine-output-irq ELF and a release build"]
 fn linked_damaged_oled_boot_rejects_audio_and_keeps_controls() {
     let elf = player_elf();
-    let (offset, size) = load_segment(&elf);
+    let rx = resident_rx_range(&elf);
     let mut damaged = elf.clone();
-    damaged[offset + size - 1] ^= 1;
+    damaged[rx.end - 1] ^= 1;
     let mut raw = Nano::load(&damaged).unwrap();
     raw.set_oled_acknowledge(false);
     raw.device_enumerate().unwrap();
