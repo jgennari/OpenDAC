@@ -25,12 +25,14 @@ SECTIONS {
 
     /* CAL stages a duplicate of low RX at a fixed delta. Its PC-relative
        calls, literals and tables keep their original layout. No extra load. */
-    __cal_rx_source = ORIGIN(IMAGE);
-    __cal_rx_limit = ORIGIN(IMAGE) + LENGTH(IMAGE) - LAYOUT_PAGE;
+    /* Split builds retain the separately loaded module above the catalog. */
+    __cal_rx_source = DEFINED(SPLIT_PLAYER) ? __catalog_end : ORIGIN(IMAGE);
+    __cal_rx_limit = DEFINED(SPLIT_PLAYER) ? __cal_rx_source + __cal_module_bytes
+        : ORIGIN(IMAGE) + LENGTH(IMAGE) - LAYOUT_PAGE;
     __cal_rx_base = ORIGIN(CAL_RX);
     __cal_rx_end = __cal_rx_base + (__cal_rx_limit - __cal_rx_source);
     ASSERT(__cal_rx_end < ORIGIN(CAL_RX) + LENGTH(CAL_RX), "CAL RX copy exceeds HIGHRAM1")
-    ASSERT((__cal_rx_base - __cal_rx_source) % LAYOUT_PAGE == 0, "CAL RX copy changes alignment")
+    ASSERT(DEFINED(SPLIT_PLAYER) || (__cal_rx_base - __cal_rx_source) % LAYOUT_PAGE == 0, "CAL RX copy changes alignment")
 
     /* The startup proof occupies the final page. */
     .high_page ORIGIN(IMAGE) + LENGTH(IMAGE) - LAYOUT_PAGE : {

@@ -2,6 +2,8 @@
 //!
 //! The loader image supplies code and constants in SYSRAM1. Core A mirrors
 //! low RX to HIGHRAM1 before releasing CAL.
+//! With split-player, Reset retains the separately delivered module above
+//! the catalog and Core A stages it from there.
 //! HIGHRAM0 contains the reset image, CAL stack and writable worker state.
 
 use core::ops::Range;
@@ -108,7 +110,10 @@ struct Vectors {
 
 impl Vectors {
     fn validate(&self) -> Result<(), StartFault> {
+        #[cfg(not(feature = "split-player"))]
         let rx = crate::memory::SYSRAM1;
+        #[cfg(feature = "split-player")]
+        let rx = crate::memory::SYSRAM0;
         if !SHARED.contains(&self.context)
             || [self.reset, self.fault, self.entry]
                 .into_iter()
@@ -248,29 +253,27 @@ mod arm {
     use crate::flac::{StreamInfo, Workspace};
 
     use super::*;
-    use crate::decode_core::{
-        Client, Mailbox, Worker,
-        boot::{park, synchronize_before_release},
-        flac::NativeFlac,
-    };
     #[cfg(feature = "audio-engine-output-irq")]
-    use crate::decode_core::{
-        DecodePoll, Decoder, Fault, Status, Stereo,
-        mp3::{CoreMp3, OutputPolicy},
-    };
+    use crate::decode_core::mp3::OutputPolicy;
+    use crate::decode_core::{Client, Mailbox, Worker, boot::synchronize_before_release};
+    #[cfg(all(feature = "audio-engine-output-irq", not(feature = "split-player")))]
+    use crate::decode_core::{DecodePoll, Decoder, Fault, Status, Stereo, mp3::CoreMp3};
+    #[cfg(not(feature = "split-player"))]
+    use crate::decode_core::{boot::park, flac::NativeFlac};
 
     #[cfg(feature = "audio-engine-output-irq")]
     pub(crate) fn decode_ticks() -> u32 {
         unsafe { read_volatile(crate::registers::SYSTICK_VAL as *const u32) }
     }
 
+    #[cfg(not(feature = "split-player"))]
     const CPU_ID: u32 = 0x5001_00fc;
     const STACK_GUARD: u32 = 0x4361_6c42;
     const MAILBOX: *mut Mailbox = SHARED.start as *mut Mailbox;
     const CONTEXT_ADDR: u32 = SHARED.start + size_of::<Mailbox>() as u32;
     const CONTEXT: *mut Context = CONTEXT_ADDR as *mut Context;
     const ARENA: *mut Workspace = WORKSPACE.start as *mut Workspace;
-    #[cfg(feature = "audio-engine-output-irq")]
+    #[cfg(all(feature = "audio-engine-output-irq", not(feature = "split-player")))]
     const MP3_ARENA: *mut crate::mp3::Workspace = WORKSPACE.start as *mut crate::mp3::Workspace;
 
     #[cfg(not(feature = "audio-engine-output-irq"))]
@@ -281,6 +284,10 @@ mod arm {
     enum Codec {
         Flac(StreamInfo),
         Mp3 {
+            #[cfg_attr(
+                feature = "split-player",
+                expect(dead_code, reason = "read by the CAL ELF")
+            )]
             audio_offset: u32,
             source_hz: u32,
             policy: OutputPolicy,
@@ -358,11 +365,33 @@ mod arm {
         }
     }
 
+    #[cfg_attr(
+        feature = "split-player",
+        expect(dead_code, reason = "read by the CAL ELF")
+    )]
     struct Context {
         worker: Worker<'static>,
         codec: Codec,
         size: u32,
     }
+
+    #[cfg(any(feature = "cal-worker", feature = "split-player"))]
+    core::arch::global_asm!(
+        ".global __cal_abi_version",
+        ".set __cal_abi_version, 1",
+        ".global __cal_context_size",
+        ".set __cal_context_size, {context_size}",
+        ".global __cal_context_align",
+        ".set __cal_context_align, {context_align}",
+        ".global __cal_codec_size",
+        ".set __cal_codec_size, {codec_size}",
+        ".global __cal_codec_align",
+        ".set __cal_codec_align, {codec_align}",
+        context_size = const size_of::<Context>(),
+        context_align = const align_of::<Context>(),
+        codec_size = const size_of::<Codec>(),
+        codec_align = const align_of::<Codec>(),
+    );
 
     const _: () = {
         assert!(CONTEXT_ADDR.is_multiple_of(align_of::<Context>() as u32));
@@ -586,7 +615,8 @@ mod arm {
     /// RESERVATION and the HIGHRAM1 RX mirror. Both cores need coherent
     /// normal memory there. Low SYSRAM1 RX must contain the worker, its
     /// callees and its read-only data and support execution at a fixed delta.
-    /// Preserve the original RX for absolute references. Keep
+    /// Preserve the original RX for absolute references. In split mode, Reset
+    /// retains the module linked for HIGHRAM1 above the catalog instead. Keep
     /// the admitted clocks and power/fabric configuration until CAL retires.
     /// The settle callback must wait at least 5 µs without accessing these
     /// resources. Drop the previous client before reinitializing or
@@ -664,6 +694,8 @@ mod arm {
             // The verified reset gives Core A exclusive access to CAL SRAM.
             let client = unsafe { stage(codec, size)? };
             reservation.staged = true;
+            #[cfg(feature = "split-player")]
+            verify_local_rx(&mut io)?;
             release(&mut io).map_err(StartFault::Hardware)?;
             wait_ready(&mut io, || client.status())?;
             Ok(client)
@@ -684,12 +716,36 @@ mod arm {
         }
     }
 
-    // These shims are defined by boot.rs. Emit the same BootImage layout
-    // directly to HIGHRAM to avoid materializing it on Core A's 4 KiB stack.
+    #[cfg(feature = "split-player")]
+    fn verify_local_rx(io: &mut impl ReadRegisters) -> Result<(), StartFault> {
+        let base = &raw mut __cal_rx_base as u32;
+        let end = &raw const __cal_rx_end as u32;
+        let expected: u32;
+        // Load the absolute linker value as data, without treating it as
+        // an address. Every 32-bit value is a possible checksum.
+        unsafe {
+            core::arch::asm!("ldr {}, =__cal_checksum", out(reg) expected, options(nostack));
+        }
+        let mut hash = 0x811c_9dc5u32;
+        for address in (base..end).step_by(4) {
+            hash = (hash ^ io.read_register(address)).wrapping_mul(0x0100_0193);
+        }
+        if hash != expected || io.read_register(RESET) & CAL == 0 {
+            return Err(StartFault::SramOccupied(base));
+        }
+        Ok(())
+    }
+
+    // Split builds supply source aliases for the separate worker.
+    // Unified builds take the local shim and worker addresses.
     unsafe extern "C" {
         static __cal_rx_source: u32;
         static __cal_rx_limit: u32;
         static mut __cal_rx_base: u32;
+        #[cfg(feature = "split-player")]
+        static __cal_rx_end: u32;
+        #[cfg(feature = "split-player")]
+        fn cal_payload_worker_entry() -> !;
         fn opendac_decode_core_reset() -> !;
         fn opendac_decode_core_fault() -> !;
     }
@@ -698,7 +754,10 @@ mod arm {
         let mut vectors = Vectors {
             reset: opendac_decode_core_reset as *const () as u32,
             fault: opendac_decode_core_fault as *const () as u32,
+            #[cfg(not(feature = "split-player"))]
             entry: worker_entry as *const () as u32,
+            #[cfg(feature = "split-player")]
+            entry: cal_payload_worker_entry as *const () as u32,
             context: CONTEXT_ADDR,
         };
         vectors.validate()?;
@@ -712,6 +771,8 @@ mod arm {
             }
             *pc -= delta;
         }
+        // Write BootImage directly to HIGHRAM to avoid materializing it
+        // on Core A's stack.
         let word_count = size_of::<BootImage>() / size_of::<u32>();
         unsafe {
             write_volatile(STACK.start as *mut u32, STACK_GUARD);
@@ -749,6 +810,8 @@ mod arm {
         }
     }
 
+    #[cfg(not(feature = "split-player"))]
+    #[cfg_attr(feature = "cal-worker", unsafe(no_mangle))]
     unsafe extern "C" fn worker_entry(context: u32) -> ! {
         if context != CONTEXT_ADDR || unsafe { read_volatile(CPU_ID as *const u32) } != 1 {
             park();
@@ -802,13 +865,13 @@ mod arm {
         }
     }
 
-    #[cfg(feature = "audio-engine-output-irq")]
+    #[cfg(all(feature = "audio-engine-output-irq", not(feature = "split-player")))]
     enum CompressedDecoder<'a> {
         Flac(NativeFlac<'a>),
         Mp3(CoreMp3<'a>),
     }
 
-    #[cfg(feature = "audio-engine-output-irq")]
+    #[cfg(all(feature = "audio-engine-output-irq", not(feature = "split-player")))]
     impl Decoder for CompressedDecoder<'_> {
         fn poll(
             &mut self,
@@ -928,7 +991,10 @@ mod tests {
 
     #[test]
     fn vectors_match_boot_image_and_point_into_sysram1() {
+        #[cfg(not(feature = "split-player"))]
         let rx = crate::memory::SYSRAM1;
+        #[cfg(feature = "split-player")]
+        let rx = crate::memory::SYSRAM0;
         let vectors = Vectors {
             reset: rx.start | 1,
             fault: rx.end - 1,

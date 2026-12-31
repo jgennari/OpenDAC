@@ -793,6 +793,17 @@ mod image_symbols {
         movs r1, #2
         msr control, r1
         isb
+        .if {split_player}
+        /* Retain the Loader's module before the catalog claims its load area. */
+        ldr r0, =__cal_module_load
+        ldr r1, =__cal_rx_source
+        ldr r2, =__cal_rx_limit
+    5:  ldr r3, [r0], #4
+        str r3, [r1], #4
+        cmp r1, r2
+        blo 5b
+        dsb
+        .endif
         bl {run}
 
 
@@ -807,5 +818,6 @@ mod image_symbols {
         stack_fill = const opendac::nano_layout::STACK_FILL,
         process_stack_bytes = const opendac::nano_layout::PROCESS_STACK_BYTES,
         run = sym run,
+        split_player = const cfg!(feature = "split-player") as u8,
     );
 }

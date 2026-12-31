@@ -2,47 +2,96 @@
 #![cfg_attr(target_os = "none", no_main)]
 #![deny(unsafe_code)]
 
+#[cfg(all(target_os = "none", feature = "cal-worker", feature = "split-player"))]
+compile_error!("cal-worker and split-player are mutually exclusive.");
+
+#[cfg(all(target_os = "none", feature = "cal-worker"))]
+#[path = "player/cal.rs"]
+mod cal;
+
 #[cfg(all(target_os = "none", not(feature = "audio-engine-output-irq")))]
 compile_error!("Use scripts/player.sh build for firmware.");
 
-#[cfg(any(not(target_os = "none"), feature = "audio-engine-output-irq"))]
+#[cfg(any(
+    not(target_os = "none"),
+    all(feature = "audio-engine-output-irq", not(feature = "cal-worker"))
+))]
 use opendac::ui::Framebuffer;
 
-#[cfg(all(target_os = "none", feature = "audio-engine-output-irq"))]
+#[cfg(all(
+    target_os = "none",
+    feature = "audio-engine-output-irq",
+    not(feature = "cal-worker")
+))]
 #[path = "player/size.rs"]
 mod size;
 
-#[cfg(all(target_os = "none", feature = "audio-engine-output-irq"))]
+#[cfg(all(
+    target_os = "none",
+    feature = "audio-engine-output-irq",
+    not(feature = "cal-worker")
+))]
 #[path = "player/dac_control.rs"]
 mod dac_control;
 
-#[cfg(all(target_os = "none", feature = "audio-engine-output-irq"))]
+#[cfg(all(
+    target_os = "none",
+    feature = "audio-engine-output-irq",
+    not(feature = "cal-worker")
+))]
 #[path = "player/crash.rs"]
 mod crash;
 
-#[cfg(all(target_os = "none", feature = "audio-engine-output-irq"))]
+#[cfg(all(
+    target_os = "none",
+    feature = "audio-engine-output-irq",
+    not(feature = "cal-worker")
+))]
 #[path = "player/session.rs"]
 mod session;
 
-#[cfg(all(target_os = "none", feature = "audio-engine-output-irq"))]
+#[cfg(all(
+    target_os = "none",
+    feature = "audio-engine-output-irq",
+    not(feature = "cal-worker")
+))]
 #[path = "player/native.rs"]
 mod native;
-#[cfg(all(target_os = "none", feature = "audio-engine-output-irq"))]
+#[cfg(all(
+    target_os = "none",
+    feature = "audio-engine-output-irq",
+    not(feature = "cal-worker")
+))]
 #[path = "player/native_output.rs"]
 mod native_output;
 
-#[cfg(all(target_os = "none", feature = "audio-engine-output-irq"))]
+#[cfg(all(
+    target_os = "none",
+    feature = "audio-engine-output-irq",
+    not(feature = "cal-worker")
+))]
 #[path = "player/usb.rs"]
 mod usb;
 
-#[cfg(any(not(target_os = "none"), feature = "audio-engine-output-irq"))]
+#[cfg(any(
+    not(target_os = "none"),
+    all(feature = "audio-engine-output-irq", not(feature = "cal-worker"))
+))]
 #[path = "player/tools.rs"]
 mod tools;
 
-#[cfg(all(target_os = "none", feature = "audio-engine-output-irq"))]
+#[cfg(all(
+    target_os = "none",
+    feature = "audio-engine-output-irq",
+    not(feature = "cal-worker")
+))]
 #[path = "player/media.rs"]
 mod media;
-#[cfg(all(target_os = "none", feature = "audio-engine-output-irq"))]
+#[cfg(all(
+    target_os = "none",
+    feature = "audio-engine-output-irq",
+    not(feature = "cal-worker")
+))]
 #[path = "player/queue.rs"]
 mod queue;
 
@@ -82,7 +131,11 @@ fn print_frame(frame: Framebuffer) {
     println!();
 }
 
-#[cfg(all(target_os = "none", feature = "audio-engine-output-irq"))]
+#[cfg(all(
+    target_os = "none",
+    feature = "audio-engine-output-irq",
+    not(feature = "cal-worker")
+))]
 #[path = "player/device.rs"]
 mod device;
 

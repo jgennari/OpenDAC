@@ -53,8 +53,11 @@ impl BootImage {
 mod arm {
     #![allow(unsafe_code)]
 
-    use super::{BootImage, FAULT_LATCH_OFFSET, InvalidBootImage};
+    #[cfg(not(feature = "split-player"))]
+    use super::FAULT_LATCH_OFFSET;
+    use super::{BootImage, InvalidBootImage};
 
+    #[cfg(not(feature = "split-player"))]
     core::arch::global_asm!(
         ".section .text.decode_core_reset, \"ax\"",
         ".thumb",

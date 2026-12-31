@@ -2,6 +2,8 @@ use opendac::nano_layout as layout;
 
 fn main() {
     println!("cargo:rerun-if-changed=player.ld");
+    println!("cargo:rerun-if-changed=cal.ld");
+    println!("cargo:rerun-if-changed=split-player.ld");
     if std::env::var_os("CARGO_FEATURE_PLAYER").is_none() {
         return;
     }
@@ -52,7 +54,18 @@ fn main() {
             let kib = layout::RX_BYTES / layout::KIB;
             println!("cargo:rustc-link-arg-bin=player=--defsym=PLAYER_RX_KIB={kib}");
         }
+        if std::env::var_os("CARGO_FEATURE_CAL_WORKER").is_some() {
+            println!("cargo:rustc-link-arg-bin=player=-T{dir}/cal.ld");
+            return;
+        }
+        let split = std::env::var_os("CARGO_FEATURE_SPLIT_PLAYER").is_some();
+        if split {
+            println!("cargo:rustc-link-arg-bin=player=--defsym=SPLIT_PLAYER=1");
+        }
         println!("cargo:rustc-link-arg-bin=player=-T{dir}/player.ld");
+        if split {
+            println!("cargo:rustc-link-arg-bin=player=-T{dir}/split-player.ld");
+        }
         println!("cargo:rustc-link-arg-bin=player=--defsym=PLAYER_PROFILE=1");
     }
 }
