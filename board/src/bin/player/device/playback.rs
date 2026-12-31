@@ -356,7 +356,12 @@ impl DeviceMenu {
             (4, 72)
         } else if staged {
             (16, 72)
-        } else if preview || self.menu.tools.ui.music_now_playing() {
+        } else if !preview
+            && self.menu.tools.ui.music_now_playing()
+            && self.menu.tools.ui.music_scroll_step() > 0
+        {
+            (2, 8)
+        } else if preview {
             (3, 14)
         } else {
             (1, 4)
