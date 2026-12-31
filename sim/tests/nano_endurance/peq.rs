@@ -60,11 +60,27 @@ fn continuous(pcm: &[i16]) -> bool {
 }
 
 fn live_step(nano: &mut Nano, phase: &str) -> Vec<i16> {
+    let before = nano.cycles();
     let pcm = step(nano, phase);
-    assert!(
-        continuous(&pcm) && nano.codec_unmuted(),
-        "{phase}: interrupted playback"
-    );
+    let after = nano.cycles();
+    // At 48 kHz, one stereo frame takes 1,000 virtual core cycles.
+    // Either end of the step can fall between frame boundaries.
+    let elapsed = after - before;
+    let expected_frames = (elapsed / 1000)..=elapsed.div_ceil(1000);
+    let frames = (pcm.len() / 2) as u64;
+    let unmuted = nano.codec_unmuted();
+    if !continuous(&pcm) || !expected_frames.contains(&frames) || !unmuted {
+        let playback = nano.playback_probe();
+        let events = nano.codec_events();
+        let recent = &events[events.len().saturating_sub(4)..];
+        show_frame(nano);
+        panic!(
+            "{phase}: interrupted playback at cycle {after}: {} PCM samples, \
+             expected {expected_frames:?} stereo frames, codec unmuted: {unmuted}; \
+             playback: {playback:?}; recent codec writes: {recent:?}",
+            pcm.len(),
+        );
+    }
     pcm
 }
 
