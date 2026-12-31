@@ -20,6 +20,9 @@ SECTIONS {
         *(.text._ZN7opendac2ui7display* .text._ZN7opendac2ui3peq*)
         *(.text._ZN13opendac_board7library6player5mount*)
         *(.text._ZN6player6device3peq*)
+        *(.text._ZN6player5media9equalizer7Library7poll_on*
+          .text._ZN6player5media9equalizer*11peq_service*
+          .text._ZN6player5media9equalizer*14peq_store_step*)
         __core_a_extension_used_end = ABSOLUTE(.);
         . = ORIGIN(EXTENSION) + LENGTH(EXTENSION);
     } > EXTENSION :extension =0
