@@ -3,7 +3,8 @@
 Run [`scripts/player.sh`](../../scripts/player.sh) from the repository root. The wrapper runs
 the Rust recipe with Cargo offline and locked. Build prerequisites are the Rust
 `thumbv7m-none-eabi` target and a C++ cross-compiler with a compatible archiver
-for MP3.
+for MP3. Use the [pinned MP3 toolchain](opt-mp3.md) to match the compiler and
+archiver used by Linux CI.
 
 ```sh
 ./scripts/player.sh build

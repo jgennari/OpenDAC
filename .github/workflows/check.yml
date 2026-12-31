@@ -78,8 +78,6 @@ jobs:
           ./scripts/dac-size.sh
 
   player-firmware:
-    env:
-      AR_thumbv7m_none_eabi: llvm-ar
     needs: fast-lint
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -90,19 +88,21 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
+      - uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: target/toolchains/LLVM-*-Linux-X64/
+          key: mp3-llvm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/with-mp3-toolchain.sh') }}
       - name: Prepare the Cortex-M3 build
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang llvm
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy --component llvm-tools-preview --target thumbv7m-none-eabi
           cargo fetch --locked --target thumbv7m-none-eabi --target x86_64-unknown-linux-gnu
       - name: Lint the OpenDAC player
         run: |
-          cargo clippy --offline --locked --release --target thumbv7m-none-eabi \
+          ./scripts/with-mp3-toolchain.sh cargo clippy --offline --locked --release --target thumbv7m-none-eabi \
             -p opendac-board --bin player --features audio-engine-output-irq -- -D warnings
       - name: Build the unified Cortex-M3 IRQ player
         run: |
-          ./scripts/player.sh build
+          ./scripts/with-mp3-toolchain.sh ./scripts/player.sh build
           elf=$(./scripts/player.sh path)
           echo "PLAYER_ELF=$elf" >> "$GITHUB_ENV"
       - name: Audit, qualify, and package the linked player

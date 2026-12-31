@@ -75,15 +75,7 @@ fn build_mp3(thumb: bool, hardware: bool) {
         .opt_level_str("s");
     let mut decoder_lto = false;
     if thumb {
-        if ![
-            "CXX_thumbv7m-none-eabi",
-            "CXX_thumbv7m_none_eabi",
-            "TARGET_CXX",
-            "CXX",
-        ]
-        .iter()
-        .any(|key| std::env::var_os(key).is_some())
-        {
+        if !has_thumb_tool_override("CXX") {
             decoder.compiler("clang++");
         }
         decoder.flag("-mcpu=cortex-m3").flag("-mthumb");
@@ -102,16 +94,7 @@ fn build_mp3(thumb: bool, hardware: bool) {
         // Clang LTO needs a bitcode-aware archiver. Darwin also needs an
         // alternate archiver to index ARM ELF objects.
         let host = std::env::var("HOST").unwrap();
-        if (decoder_lto || host.ends_with("-apple-darwin"))
-            && ![
-                "AR_thumbv7m-none-eabi",
-                "AR_thumbv7m_none_eabi",
-                "TARGET_AR",
-                "AR",
-            ]
-            .iter()
-            .any(|key| std::env::var_os(key).is_some())
-        {
+        if (decoder_lto || host.ends_with("-apple-darwin")) && !has_thumb_tool_override("AR") {
             let output = std::process::Command::new(std::env::var_os("RUSTC").unwrap())
                 .args(["--print", "sysroot"])
                 .output()
@@ -204,4 +187,20 @@ fn build_mp3(thumb: bool, hardware: bool) {
     if let Some(synthesis) = synthesis {
         synthesis.compile("nano_mp3_synthesis");
     }
+}
+
+// Explicit cc builder tools skip cc's environment lookups. Record every
+// override so switching to or from the pinned wrapper rebuilds the archives.
+fn has_thumb_tool_override(tool: &str) -> bool {
+    let mut overridden = false;
+    for name in [
+        format!("{tool}_thumbv7m-none-eabi"),
+        format!("{tool}_thumbv7m_none_eabi"),
+        format!("TARGET_{tool}"),
+        tool.into(),
+    ] {
+        println!("cargo:rerun-if-env-changed={name}");
+        overridden |= std::env::var_os(name).is_some();
+    }
+    overridden
 }
