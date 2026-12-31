@@ -1324,10 +1324,17 @@ fn browse_full_catalog_during_playback() {
         nano.input(event);
         // Allow the rocker to release and the OLED to finish updating.
         for _ in 0..15 {
+            let before = nano.cycles();
             let pcm = step(nano, "browse");
-            // One million guest instructions at 24 MHz spans 2,000 stereo frames.
+            // A step ends on an instruction boundary. At 48 kHz a stereo
+            // frame occupies 1,000 cycles and may straddle a step boundary.
+            let cycles = nano.cycles() - before;
             let frames = wave_polarities(&pcm).iter().sum::<usize>();
-            assert_eq!(frames, 2000, "lost audio after {event:?}");
+            assert_eq!(frames * 2, pcm.len(), "invalid PCM after {event:?}");
+            assert!(
+                (cycles / 1000..=cycles.div_ceil(1000)).contains(&(frames as u64)),
+                "lost audio after {event:?}: {frames} frames over {cycles} cycles"
+            );
             navigation_frames += frames;
         }
     };

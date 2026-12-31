@@ -183,7 +183,7 @@ fn verify_eof(nano: &mut Nano, row: [u8; 512], rate: u32, frames: usize, name: &
     );
     assert_eq!(status[6], 0, "{name}: source underflow");
     assert_eq!(status[9], 0, "{name}: shutdown fault");
-    assert_eq!(status[7] != 0, rate >= 88_200, "{name}: IRQ telemetry");
+    assert_ne!(status[7], 0, "{name}: IRQ telemetry");
 }
 
 /// Decode the pinned FFmpeg output as native PCM, then apply the documented

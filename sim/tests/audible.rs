@@ -758,19 +758,14 @@ fn linked_mode2_44k1_direct_and_88k2_irq_rates() {
         verify_source_wire(&capture.wire, &expected_wire, &format!("{rate} Hz FLAC"));
         assert_eq!(status[3], frames as u32);
         assert_eq!((status[6], status[9]), (0, 0), "unclean retirement");
-        // The high-rate profile is the IRQ path, which reports IRQ timing
-        // telemetry; the 44.1 kHz profile uses direct DMA.
+        // All native player rates must report linked DMA timing.
         let events = nano.codec_events();
         assert!(
             events
                 .iter()
                 .any(|event| event.register == 0x090003 && event.value == 0xec)
         );
-        if rate == 88_200 {
-            assert_ne!(status[7], 0);
-        } else {
-            assert_eq!(status[7], 0);
-        }
+        assert_ne!(status[7], 0, "{rate} Hz IRQ timing");
         assert_eq!(nano.device_ntc1(seq, Some(1)).unwrap(), (2, 1));
     }
 }

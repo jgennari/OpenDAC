@@ -28,7 +28,7 @@ The `build`, `check`, `path` and `bench-check` commands use the split layout by 
 
 ## Playback and qualification modes
 
-The v0.2.6 native SD path admits stereo 16- or 24-bit FLAC at 44.1, 48, 88.2 or 96 kHz, stereo PCM16 WAV at 48 kHz, and MP3. MP3 at 44.1 or 48 kHz uses its source rate. MP3 at 8, 11.025, 12, 16, 22.05, 24 or 32 kHz converts to 48 kHz. Route 2 uses linked IRQ DMA for 88.2 and 96 kHz FLAC. Lower-rate FLAC, WAV and MP3 use direct DMA. The separate USB DAC mode accepts 48 kHz PCM16, and USB File supports card reads and writes. [USB modes](usb-modes.md)
+The v0.2.6 native SD path admits stereo 16- or 24-bit FLAC at 44.1, 48, 88.2 or 96 kHz, stereo PCM16 WAV at 48 kHz, and MP3. MP3 at 44.1 or 48 kHz uses its source rate. MP3 at 8, 11.025, 12, 16, 22.05, 24 or 32 kHz converts to 48 kHz. The PEQ player uses linked IRQ DMA for all local playback rates, including WAV and MP3. Interrupts rearm the output while the foreground handles storage, the display and coefficient preparation. The private bench build retains an explicit direct DMA mode. The separate USB DAC mode accepts 48 kHz PCM16, and USB File supports card reads and writes. [USB modes](usb-modes.md)
 
 Standard hardware boots idle in **USB Control** with codec IRQ selected (NTC1 route 2). The headphone stage stays down until Play. NTC1 supports queries and idle requests for route 2, and rejects routes 0 and 1. The private `bench-gain` build boots digital-only and retains bench route selection. [Native output on boot](../history/pinned-deploy.md#native-output-on-boot)
 

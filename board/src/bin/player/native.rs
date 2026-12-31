@@ -558,10 +558,7 @@ impl Player {
         };
         timing::rebase();
 
-        let linked = matches!(plan, TrackPlan::Tool(_))
-            || mode.allows_linked_dma()
-                && matches!(plan, TrackPlan::Compressed(..))
-                && dma_rate.hz() >= 88_200;
+        let linked = matches!(plan, TrackPlan::Tool(_)) || mode.allows_linked_dma();
 
         // SAFETY: the PEQ field is disjoint from DMA buffers and staging.
         #[expect(unsafe_code)]
