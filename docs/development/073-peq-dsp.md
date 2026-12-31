@@ -141,8 +141,9 @@ routine bodies from 140 to 454 bytes each.
 At 96 kHz the Nano's 48 MHz Core A budget is 500 cycles per frame before
 other work. The probe covers input scaling, the ten filters and final PCM
 gain. Preparation, decode, transport, interrupts and board timing are
-outside the measured region. Player integration and hardware timing remain
-unverified.
+outside the measured region. The integrated player renders on CAL.
+See the [linked and physical playback results](../verification/v073-peq.md)
+for end-to-end timing and remaining qualification work.
 
 For preparation timing, a temporary copy of the probe placed markers around
 each `Preparation::poll` and ran the same fixtures on both revisions. Totals

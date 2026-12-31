@@ -78,9 +78,11 @@ Run `./scripts/check.sh` and [open a pull request](https://github.com/jgennari/O
 
 ## Local playback EQ
 
-Open **Home → Sound → Presets → Built In** and select a profile. EQ starts off on a fresh player. Scrolling leaves the sound unchanged. Choose **Enable + Apply** to hear the preset. On the overview, press Previous for the dry comparison and Next to return to the filtered sound. Edit individual bands in **Edit Bands**.
+The ten-band EQ supports local playback at 44.1, 48, 88.2 and 96 kHz. It processes FLAC, native and resampled MP3, and 48 kHz stereo PCM16 WAV. USB DAC and signal tools bypass EQ. If playback cannot sustain all ten filters, **SKIP** indicates that filtering stopped and the player retained safety attenuation.
 
-To try the design’s six-band example, copy [STUDIO01.txt](docs/development/STUDIO01.txt) to the `/EQ` folder on Internal or SD and open Presets. It uses −5.9 dB of preamp trim for the 48 kHz reference curve. Slots 07–10 remain available. The [renderer notes](docs/development/073-peq-renderer.md) explain the timing limit and SKIP indicator. Signal tools bypass EQ. Discovery skips macOS AppleDouble sidecars whose names start with `._`.
+Open **Home → Sound → Presets → Built In** and select a profile. EQ starts off on a fresh player. Scrolling leaves the sound unchanged. Choose **Enable + Apply** to hear the preset. On the overview, press Previous for the dry comparison and Next to return to the filtered sound. Select a numbered band from the list or response graph. Turn the wheel to preview a value, click to set it or hold to undo. Save the draft to keep it after leaving Sound.
+
+To try the design’s six-band example, copy [STUDIO01.txt](docs/development/STUDIO01.txt) to the `/EQ` folder on Internal or SD and open Presets. It uses −5.9 dB of preamp trim for the 48 kHz reference curve. Slots 07–10 remain available. The [renderer notes](docs/development/073-peq-renderer.md) explain the timing limit and SKIP indicator. Discovery skips macOS AppleDouble sidecars whose names start with `._`.
 
 If **CLIP** appears, lower the preamp. Even cuts can produce transient overloads. The player can retain attenuation when you disable EQ. See the [digital tests and remaining bench checks](docs/verification/v073-peq.md).
 

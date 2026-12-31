@@ -43,8 +43,9 @@ shows skipped when PEQ has been requested.
   scans and focused filenames also use elapsed UI time.
 
 Run `CARGO_BUILD_JOBS=2 cargo test -p opendac --lib ui::` for the OLED and
-navigation tests. The UI worktree has no physical Nano checks. Use the
-integrated board build for simulator, timing, flash-size and analog evidence.
+navigation tests. The [integrated checks](../verification/v073-peq.md) cover
+Virtual Nano and digital playback on the device. The physical UI checks
+used the USB framebuffer mirror. OLED health and analog output remain open.
 
 ## Device loop
 
