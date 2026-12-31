@@ -220,13 +220,17 @@ impl DeviceMenu {
                             }
                         }
                     }
-                    self.usb.poll_audio(audio);
                     if self.menu.poll_tx_keys() {
                         let elapsed = ((self.menu.now_us - last_tick) / 1000) as u32;
                         last_tick += u64::from(elapsed) * 1000;
                         self.menu.dirty |= self.menu.tools.advance_ms(elapsed);
                         audio.set_volume(self.menu.tools.ui.music_volume());
                     }
+                    // The muted shutdown guard still calls us after Play exits DAC.
+                    if !self.usb_selected(mode) {
+                        return true;
+                    }
+                    self.usb.poll_audio(audio);
                     // Codec startup can exceed the packet timeout while
                     // the guarded route is still muted.
                     if !active || audio.packets() != packet {
@@ -237,7 +241,7 @@ impl DeviceMenu {
                         packet_polls += 1;
                     }
                     let now = self.menu.now_us;
-                    if !self.usb_selected(mode) || !self.usb.streaming() {
+                    if !self.usb.streaming() {
                         return true;
                     }
                     if now - idle_since >= 100_000 || packet_polls >= 100_000 {

@@ -153,3 +153,29 @@ rendered all 92,640,000 frames over 1,930.005 s. Control remained absent
 through the return deadline. This timed capture is also **incomplete**.
 Keep the return check open. For a supervised repeat, set an operator timer
 at stream start so the physical button is available after 30 minutes.
+
+The second late DAC1 read at 45,791,916 ms uptime showed one start, normal
+stream end and zero errors, invalid packets, queue overflows or underruns.
+The Nano accepted 1,929,737 packets and 92,627,376 stereo frames. Of
+92,626,461 output frames, 30 were prefill silence. That leaves 1,929.717
+nominal steady seconds. The average was 1,000.010 packets per nominal
+output second. Queue depth stayed between 91 and 208 frames. Drift
+compensation removed 689 frames and inserted none. Both visits exceed
+30 minutes of nominal steady output. Neither timed report establishes
+a prompt return to Control during active streaming.
+
+### Active DAC exit on macOS
+
+The first supervised exit on `a9a4d7d` returned Control 115.341 s after the
+prompt, including operator time. The host was still streaming. DAC1 reported
+one start, a normal exit and zero underruns, but 50 queue overflows. The
+[linked replay](../development/070-exit.md) reproduced 43 overflows and
+213 packets after mute. On `ac5e157` it recorded zero of each.
+
+The first local verification of `ac5e157` saw two browser FLAC underruns.
+An unchanged retry passed all 18 checks, including two WAV and two FLAC
+captures with zero underruns, missing frames or queue gaps. All 23 artifact
+checksums matched. Loader identity, geometry, backups and both full slot
+images were verified before the primary write. Full readbacks matched the
+new candidate and unchanged stock secondary. Home reported flags 3 with
+all DAC1 counters clear.
