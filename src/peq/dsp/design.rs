@@ -153,18 +153,12 @@ impl Prepared {
         if self.count == 0 {
             return Some(0.0);
         }
-        let mut prefix = 1.0;
-        Some(DB_PER_POWER_NEPER * libm::log(self.power(hz, &mut prefix)))
-    }
-
-    fn power(&self, hz: f64, prefix: &mut f64) -> f64 {
         let position = Position::new(hz, self.rate);
         let mut power = 1.0;
         for coeff in &self.coeff[..usize::from(self.count)] {
             power *= f64::from(position.power(coeff));
-            *prefix = prefix.max(power);
         }
-        power
+        Some(DB_PER_POWER_NEPER * libm::log(power))
     }
 }
 
@@ -173,7 +167,7 @@ pub fn band_response_db(band: &Band, rate: u32, hz: f64) -> Option<f64> {
     if !band.valid(rate) || !(0.0..=f64::from(rate) * 0.5).contains(&hz) {
         return None;
     }
-    let coeff = design(band, rate)?;
+    let (coeff, _) = design(band, rate)?;
     Some(DB_PER_POWER_NEPER * libm::log(f64::from(Position::new(hz, rate).power(&coeff))))
 }
 
@@ -184,9 +178,9 @@ fn nearest(value: f64) -> Option<i32> {
         .then_some(rounded as i32)
 }
 
-fn design(band: &Band, rate: u32) -> Option<Coefficients> {
+fn design(band: &Band, rate: u32) -> Option<(Coefficients, Seed)> {
     if band.gain == 0 {
-        return Some(Coefficients::IDENTITY);
+        return Some((Coefficients::IDENTITY, Seed::default()));
     }
 
     let root_a = libm::exp(f64::from(band.gain) * (LN_10 / 800.0));
@@ -230,6 +224,14 @@ fn design(band: &Band, rate: u32) -> Option<Coefficients> {
     (28..=COEFF_BITS)
         .rev()
         .find_map(|bits| quantize(b, denominator, bits))
+        .map(|coeff| {
+            let x = (1.0 - cosine.abs()) as f32;
+            let seed = Seed {
+                distance: x.copysign(cosine as f32),
+                width: (2.0 * sine * alpha) as f32,
+            };
+            (coeff, seed)
+        })
 }
 
 fn quantize(b: [f64; 3], denominator: [f64; 3], bits: u32) -> Option<Coefficients> {
@@ -306,20 +308,93 @@ impl Position {
     }
 
     fn power(&self, coeff: &Coefficients) -> f32 {
-        // Rotate by e^jw. Form the exact integer value at the nearest
-        // endpoint before rounding. A direct f32 polynomial near an edge
-        // loses precision through subtraction of large, nearly equal terms.
+        Curve::new(coeff, self.edge_sign).power(self.edge_distance, self.imaginary_squared)
+    }
+}
+
+/// Power in one half of the spectrum, using x = 1 - |cos(w)|. Keeping
+/// separate coordinates for the two halves preserves resolution at both edges.
+#[derive(Clone, Copy, Default)]
+struct Curve {
+    numerator: [f32; 3],
+    denominator: [f32; 3],
+}
+
+impl Curve {
+    fn terms(coeff: &Coefficients, sign: i64) -> ([i64; 3], [i64; 3]) {
+        // Rotate by e^jw and form the endpoint real term before rounding.
         let [b0, b1, b2] = coeff.b.map(i64::from);
         let [f1, f2] = coeff.feedback.map(i64::from);
         let scale = 1i64 << coeff.bits;
-        let b_outer = (b0 + b2) * self.edge_sign;
-        let a_outer = (scale - f2) * self.edge_sign;
-        let b_real = (b_outer + b1) as f32 - b_outer as f32 * self.edge_distance;
-        let a_real = (a_outer - f1) as f32 - a_outer as f32 * self.edge_distance;
-        let b_imag = (b0 - b2) as f32;
-        let a_imag = (scale + f2) as f32;
-        (b_real * b_real + b_imag * b_imag * self.imaginary_squared)
-            / (a_real * a_real + a_imag * a_imag * self.imaginary_squared)
+        let b_outer = (b0 + b2) * sign;
+        let a_outer = (scale - f2) * sign;
+        (
+            [b_outer + b1, b_outer, b0 - b2],
+            [a_outer - f1, a_outer, scale + f2],
+        )
+    }
+
+    fn new(coeff: &Coefficients, sign: i64) -> Self {
+        let (b, a) = Self::terms(coeff, sign);
+        let cache = |[edge, outer, imag]: [i64; 3]| {
+            let imag = imag as f32;
+            [edge as f32, outer as f32, imag * imag]
+        };
+        Self {
+            numerator: cache(b),
+            denominator: cache(a),
+        }
+    }
+
+    fn power(&self, x: f32, sine_squared: f32) -> f32 {
+        let magnitude = |[edge, outer, imag_squared]: [f32; 3]| {
+            let real = edge - outer * x;
+            real * real + imag_squared * sine_squared
+        };
+        magnitude(self.numerator) / magnitude(self.denominator)
+    }
+
+    fn extrema(coeff: &Coefficients, sign: i64) -> [f64; 2] {
+        let (b, a) = Self::terms(coeff, sign);
+        let quadratic = |[edge, outer, imag]: [i64; 3]| {
+            let [edge, outer, imag] = [edge, outer, imag].map(i128::from);
+            let imag_squared = imag * imag;
+            [
+                (edge * edge) as f64,
+                (2 * (imag_squared - edge * outer)) as f64,
+                (outer * outer - imag_squared) as f64,
+            ]
+        };
+        let [b0, b1, b2] = quadratic(b);
+        let [a0, a1, a2] = quadratic(a);
+        // The cubic terms in N'D - D'N cancel.
+        let c = b1 * a0 - b0 * a1;
+        let b = 2.0 * (b2 * a0 - b0 * a2);
+        let a = b2 * a1 - b1 * a2;
+        if a == 0.0 {
+            return [-c / b, f64::NAN];
+        }
+        let root = libm::sqrt(b * b - 4.0 * a * c);
+        // Choose the sign that avoids subtracting nearly equal magnitudes.
+        let q = -0.5 * (b + root.copysign(b));
+        [q / a, c / q]
+    }
+
+    fn isolated_peak(coeff: &Coefficients) -> f64 {
+        let mut peak: f64 = 0.0;
+        for sign in [1, -1] {
+            let (b, a) = Self::terms(coeff, sign);
+            for x in [0.0, 1.0].into_iter().chain(Self::extrema(coeff, sign)) {
+                if (0.0..=1.0).contains(&x) {
+                    let magnitude = |[edge, outer, imag]: [i64; 3]| {
+                        let real = edge as f64 - outer as f64 * x;
+                        real * real + (imag as f64) * (imag as f64) * x * (2.0 - x)
+                    };
+                    peak = peak.max(magnitude(b) / magnitude(a));
+                }
+            }
+        }
+        peak
     }
 }
 
@@ -331,11 +406,13 @@ pub enum PrepareError {
 }
 
 /// Resumable coefficient design and headroom estimation. One call to
-/// [`Self::poll`] designs at most one band or samples at most one frequency.
+/// [`Self::poll`] designs one band, builds one section of the sweep, or
+/// samples one cascade frequency. A single section has an analytic peak.
 pub struct Preparation {
     profile: Profile,
     prepared: Prepared,
     slot: usize,
+    seeds: [Seed; 10],
     sweep: Option<Sweep>,
 }
 
@@ -351,6 +428,7 @@ impl Preparation {
                 ..Prepared::BYPASS
             },
             slot: 0,
+            seeds: [Seed::default(); 10],
             sweep: None,
         })
     }
@@ -358,155 +436,213 @@ impl Preparation {
     /// Returns the complete configuration once all work has finished.
     /// Drop this value to cancel an obsolete revision.
     pub fn poll(&mut self) -> Result<Option<Prepared>, PrepareError> {
-        if self.slot < self.profile.bands.len() {
+        while self.slot < self.profile.bands.len() {
             let band = &self.profile.bands[self.slot];
             if band.enabled && band.gain != 0 {
-                let coeff = design(band, self.prepared.rate).ok_or(PrepareError::Coefficients)?;
-                self.prepared.coeff[usize::from(self.prepared.count)] = coeff;
+                let (coeff, seed) =
+                    design(band, self.prepared.rate).ok_or(PrepareError::Coefficients)?;
+                let index = usize::from(self.prepared.count);
+                self.prepared.coeff[index] = coeff;
+                self.seeds[index] = seed;
                 self.prepared.count += 1;
-            }
-            self.slot += 1;
-            return Ok(None);
-        }
-
-        if self.prepared.count != 0 {
-            let sweep = self
-                .sweep
-                .get_or_insert_with(|| Sweep::new(self.prepared.rate));
-            if sweep.poll(&self.prepared, &self.profile) {
+                self.slot += 1;
                 return Ok(None);
             }
-            self.prepared.peak_db = DB_PER_POWER_NEPER * libm::log(sweep.peak);
+            self.slot += 1;
+        }
+
+        let (peak, prefix) = match self.prepared.count {
+            0 => (1.0, 1.0),
+            1 => {
+                let peak = Curve::isolated_peak(&self.prepared.coeff[0]);
+                (peak, peak)
+            }
+            _ => {
+                let sweep = self.sweep.get_or_insert_with(Sweep::new);
+                if sweep.poll(&self.prepared, &self.seeds) {
+                    return Ok(None);
+                }
+                // Allow 0.0015 dB for finite sweep resolution.
+                (
+                    f64::from(sweep.peak) * 1.000_345_45,
+                    f64::from(sweep.prefix),
+                )
+            }
+        };
+        self.prepared.peak_db = DB_PER_POWER_NEPER * libm::log(peak);
+        if self.prepared.count != 0 {
             // Keep one extra bit above the largest measured prefix for
             // transients between the sampled sinusoidal peaks.
             self.prepared.shift = 3;
             let mut capacity = 1.0;
-            while sweep.prefix > capacity && self.prepared.shift < TRIM_BITS as u8 {
+            while prefix > capacity && self.prepared.shift < TRIM_BITS as u8 {
                 self.prepared.shift += 1;
                 capacity *= 4.0;
             }
         }
-        let prepared = self.prepared.with_preamp(self.profile.preamp);
-        Ok(prepared)
+        Ok(self.prepared.with_preamp(self.profile.preamp))
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct Seed {
+    distance: f32,
+    width: f32,
+}
+
+// Each edge half has 18 baseline points, plus at most seven per section.
 struct Sweep {
-    nyquist: f64,
-    ratio: f64,
-    edge: f64,
-    peak: f64,
-    prefix: f64,
-    grid: u8,
-    point: u16,
-    center: f64,
-    width: f64,
-    left: (f64, f64),
-    middle: (f64, f64),
+    sign: i64,
+    curves: [Curve; 10],
+    setup: usize,
+    points: [f32; 88],
+    len: usize,
+    point: usize,
+    peak: f32,
+    prefix: f32,
+    left: [f32; 2],
+    middle: [f32; 2],
     refine: Option<Refine>,
+    refine_prefix: bool,
 }
 
 impl Sweep {
-    fn new(rate: u32) -> Self {
-        let nyquist = f64::from(rate) * 0.5;
+    fn new() -> Self {
         Self {
-            nyquist,
-            ratio: libm::exp(libm::log(nyquist / 5.0) / 256.0),
-            edge: 5.0,
+            sign: 1,
+            curves: [Curve::default(); 10],
+            setup: 0,
+            points: [0.0; 88],
+            len: 0,
+            point: 0,
             peak: 0.0,
             prefix: 1.0,
-            grid: 0,
-            point: 0,
-            center: 0.0,
-            width: 0.0,
-            left: (0.0, 0.0),
-            middle: (0.0, 0.0),
+            left: [0.0; 2],
+            middle: [0.0; 2],
             refine: None,
+            refine_prefix: false,
         }
     }
 
-    fn sample(&mut self, prepared: &Prepared, hz: f64) -> f64 {
-        let power = prepared.power(hz, &mut self.prefix);
-        self.peak = self.peak.max(power);
-        power
+    fn insert(&mut self, x: f32) {
+        if !(0.0..=1.0).contains(&x) {
+            return;
+        }
+        let index = self.points[..self.len].partition_point(|&point| point < x);
+        // Coalesce the nominal and quantized centers when their separation
+        // is negligible even relative to the narrowest supported bandwidth.
+        let same = |point: f32| (point - x).abs() <= x * 0.000_01;
+        if (index < self.len && same(self.points[index]))
+            || (index > 0 && same(self.points[index - 1]))
+        {
+            return;
+        }
+        self.points.copy_within(index..self.len, index + 1);
+        self.points[index] = x;
+        self.len += 1;
     }
 
-    fn poll(&mut self, prepared: &Prepared, profile: &Profile) -> bool {
+    fn add_section(&mut self, seed: Seed, coeff: &Coefficients) {
+        if self.setup == 0 {
+            self.insert(0.0);
+            let mut x = 1.0;
+            for _ in 0..17 {
+                self.insert(x);
+                x *= 0.5;
+            }
+        }
+        self.curves[self.setup] = Curve::new(coeff, self.sign);
+        for root in Curve::extrema(coeff, self.sign) {
+            self.insert(root as f32);
+        }
+
+        // At a narrow section the nominal bandwidth in x is sin(w0)^2/Q.
+        // Include the center and both shoulders even when boosts and cuts
+        // move a cascade maximum away from the isolated extrema.
+        let x = seed.distance.abs();
+        let center = if seed.distance.is_sign_positive() == (self.sign == 1) {
+            x
+        } else {
+            2.0 - x
+        };
+        for offset in [-1.5, -0.35, 0.0, 0.35, 1.5] {
+            self.insert(center + offset * seed.width);
+        }
+    }
+
+    fn sample(&mut self, x: f32, count: usize) -> [f32; 2] {
+        let sine_squared = x * (2.0 - x);
+        let mut power: f32 = 1.0;
+        let mut prefix: f32 = 0.0;
+        for curve in &self.curves[..count] {
+            power *= curve.power(x, sine_squared);
+            prefix = prefix.max(power);
+        }
+        self.peak = self.peak.max(power);
+        self.prefix = self.prefix.max(prefix);
+        [power, prefix]
+    }
+
+    fn poll(&mut self, prepared: &Prepared, seeds: &[Seed; 10]) -> bool {
+        let count = usize::from(prepared.count);
+        if self.setup < count {
+            self.add_section(seeds[self.setup], &prepared.coeff[self.setup]);
+            self.setup += 1;
+            return true;
+        }
         if let Some(refine) = self.refine.take() {
-            let hz = refine.next();
-            let power = self.sample(prepared, hz);
-            self.refine = refine.update(power);
+            let power = self.sample(refine.next(), count);
+            self.refine = refine.update(power[usize::from(self.refine_prefix)]);
+            return true;
+        }
+        if self.point == self.len {
+            if self.sign == -1 {
+                return false;
+            }
+            self.sign = -1;
+            self.setup = 0;
+            self.len = 0;
+            self.point = 0;
             return true;
         }
 
-        let (hz, last) = match self.grid {
-            0 => (self.nyquist * f64::from(self.point) / 128.0, 128),
-            1 | 2 => {
-                let hz = self.edge.min(self.nyquist);
-                self.edge *= self.ratio;
-                (
-                    if self.grid == 1 {
-                        hz
-                    } else {
-                        self.nyquist - hz
-                    },
-                    256,
-                )
+        let power = self.sample(self.points[self.point], count);
+        if self.point >= 2 {
+            let bracketed = |i: usize| self.middle[i] > self.left[i] && self.middle[i] > power[i];
+            // Leave room for a poorly sampled narrow maximum to overtake
+            // the highest point already seen.
+            let full = bracketed(0) && self.middle[0] >= self.peak * 0.8;
+            let prefix = bracketed(1) && self.middle[1] >= self.prefix * 0.8;
+            if full || prefix {
+                self.refine = Some(Refine::new(
+                    self.points[self.point - 2],
+                    self.points[self.point],
+                ));
+                self.refine_prefix = !full;
             }
-            3..=12 => {
-                if self.point == 0 {
-                    let band = &profile.bands[usize::from(self.grid - 3)];
-                    if !band.enabled || band.gain == 0 {
-                        self.advance();
-                        return true;
-                    }
-                    self.center = f64::from(band.hz);
-                    let w = PI * self.center / self.nyquist;
-                    self.width =
-                        sine_half(w.min(PI - w)) * self.nyquist * 100.0 / (PI * f64::from(band.q));
-                }
-                let hz = self.center + (f64::from(self.point) - 12.0) * self.width * 0.25;
-                (hz.max(0.0).min(self.nyquist), 24)
-            }
-            _ => return false,
-        };
-
-        let power = self.sample(prepared, hz);
-        if self.point >= 2 && self.middle.1 > self.left.1 && self.middle.1 > power {
-            self.refine = Some(Refine::new(self.left.0.min(hz), self.left.0.max(hz)));
         }
         self.left = self.middle;
-        self.middle = (hz, power);
-        if self.point == last {
-            self.advance();
-        } else {
-            self.point += 1;
-        }
+        self.middle = power;
+        self.point += 1;
         true
-    }
-
-    fn advance(&mut self) {
-        self.grid += 1;
-        self.point = 0;
-        self.edge = 5.0;
     }
 }
 
 struct Refine {
-    left: f64,
-    right: f64,
-    low: f64,
-    high: f64,
-    low_power: f64,
-    high_power: f64,
+    left: f32,
+    right: f32,
+    low: f32,
+    high: f32,
+    low_power: f32,
+    high_power: f32,
     sample_low: bool,
     remaining: u8,
 }
 
 impl Refine {
-    const RATIO: f64 = 0.618_033_988_749_894_9;
+    const RATIO: f32 = 0.618_034;
 
-    fn new(left: f64, right: f64) -> Self {
+    fn new(left: f32, right: f32) -> Self {
         Self {
             left,
             right,
@@ -515,15 +651,15 @@ impl Refine {
             low_power: 0.0,
             high_power: 0.0,
             sample_low: true,
-            remaining: 18,
+            remaining: 11,
         }
     }
 
-    fn next(&self) -> f64 {
+    fn next(&self) -> f32 {
         if self.sample_low { self.low } else { self.high }
     }
 
-    fn update(mut self, power: f64) -> Option<Self> {
+    fn update(mut self, power: f32) -> Option<Self> {
         if self.sample_low {
             self.low_power = power;
         } else {
@@ -533,7 +669,7 @@ impl Refine {
         if self.remaining == 0 {
             return None;
         }
-        if self.remaining == 17 {
+        if self.remaining == 10 {
             self.sample_low = false;
         } else if self.low_power < self.high_power {
             self.left = self.low;

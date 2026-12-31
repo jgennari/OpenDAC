@@ -308,12 +308,147 @@ fn incremental_preparation_is_bounded_and_cancellable() {
     let (steps, prepared) = (0..4096)
         .find_map(|step| prep.poll().unwrap().map(|prepared| (step, prepared)))
         .unwrap();
-    assert!(steps > 600);
+    assert!(
+        (10..=200).contains(&steps),
+        "{steps} polls before completion"
+    );
     assert_eq!(Prepared::new(&studio(), 48_000), Some(prepared));
     assert!(matches!(
         Preparation::new(&profile, 40_000),
         Err(PrepareError::InvalidProfile)
     ));
+}
+
+fn prepare_counted(profile: &Profile, rate: u32) -> (Prepared, usize) {
+    let mut job = Preparation::new(profile, rate).unwrap();
+    for polls in 1..=2500 {
+        if let Some(prepared) = job.poll().unwrap() {
+            return (prepared, polls);
+        }
+    }
+    panic!("preparation did not finish within its poll bound")
+}
+
+#[test]
+fn isolated_cuts_use_the_quantized_section_extrema() {
+    let mut resonant = Profile::FLAT;
+    resonant.bands[9] = band(Kind::LowShelf, 20, -120, 1000);
+    for rate in RATES {
+        for profile in [crate::peq::builtin(2), crate::peq::builtin(4), resonant] {
+            let (prepared, polls) = prepare_counted(&profile, rate);
+            assert_eq!(polls, 2);
+            if profile == resonant {
+                assert!(prepared.headroom().peak_db > 0.5);
+            } else {
+                assert_eq!(prepared.headroom().required_tenths, 10);
+                assert_eq!(prepared.shift, 3);
+            }
+            check_dense_quantized_peak(&profile, rate, &prepared);
+        }
+    }
+}
+
+// Evaluate the quantized transfer function as an explicit complex dot
+// product in f64, independently of the sweep's half-spectrum coordinates.
+fn check_dense_quantized_peak(profile: &Profile, rate: u32, prepared: &Prepared) {
+    let mut peak: f64 = 0.0;
+    let mut prefix: f64 = 1.0;
+    let nyquist = f64::from(rate) * 0.5;
+    let mut sample = |hz: f64| {
+        let (sin, cos) = (PI * hz / nyquist).sin_cos();
+        let mut power = 1.0;
+        for section in &prepared.coeff[..usize::from(prepared.count)] {
+            let [b0, b1, b2] = section.b.map(f64::from);
+            let [a1, a2] = section.feedback.map(|a| -f64::from(a));
+            let a0 = f64::from(1 << section.bits);
+            let squared = |c0: f64, c1: f64, c2: f64| {
+                let real = (c0 + c2) * cos + c1;
+                let imag = (c0 - c2) * sin;
+                real * real + imag * imag
+            };
+            power *= squared(b0, b1, b2) / squared(a0, a1, a2);
+            prefix = prefix.max(power);
+        }
+        peak = peak.max(power);
+    };
+    for i in 0..=40_000 {
+        let t = f64::from(i) / 40_000.0;
+        let edge = (nyquist + 1.0).powf(t) - 1.0;
+        for hz in [nyquist * t, edge, nyquist - edge] {
+            sample(hz.clamp(0.0, nyquist));
+        }
+    }
+    // Densely sample the neighborhoods of individual sections as well.
+    for band in profile.bands.iter().filter(|band| band.enabled) {
+        let center = f64::from(band.hz);
+        for i in -2000..=2000 {
+            sample(center * (f64::from(i) / 2000.0).exp());
+        }
+    }
+    let dense_db = 10.0 * peak.log10();
+    let measured = prepared.headroom();
+    assert!(
+        (measured.peak_db - dense_db).abs() < 0.003,
+        "{rate} Hz {profile:?}: {measured:?} vs {dense_db:.6} dB"
+    );
+    assert!(f64::from(measured.required_tenths) / 10.0 >= dense_db + 1.0 - 0.000_01);
+    assert!(prefix <= 4_f64.powi(i32::from(prepared.shift) - 3) * 1.000_001);
+}
+
+#[test]
+fn preparation_sweep_resolves_near_dc_and_close_peaks() {
+    let mut close = Profile::FLAT;
+    for (index, (hz, gain, q)) in [
+        (20, 110, 1000),
+        (21, -90, 980),
+        (22, 105, 1000),
+        (23, -91, 1000),
+        (29, 70, 880),
+        (8600, -120, 1000),
+        (9000, 120, 1000),
+        (9530, 106, 990),
+        (9690, -120, 1000),
+        (10_103, 90, 700),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        close.bands[index] = band(Kind::Peak, hz, gain, q);
+    }
+    let mut treble = Profile::FLAT;
+    for (slot, (kind, hz, gain, q)) in treble.bands.iter_mut().zip([
+        (Kind::LowShelf, 9343, 18, 808),
+        (Kind::LowShelf, 20_000, 75, 934),
+        (Kind::LowShelf, 18_103, -69, 706),
+        (Kind::HighShelf, 19_594, 75, 983),
+        (Kind::HighShelf, 20_000, 106, 765),
+        (Kind::LowShelf, 9251, -84, 753),
+        (Kind::HighShelf, 15_859, 22, 768),
+        (Kind::LowShelf, 19_148, 19, 911),
+        (Kind::HighShelf, 20_000, 54, 798),
+        (Kind::Peak, 16_489, 107, 714),
+    ]) {
+        *slot = band(kind, hz, gain, q);
+    }
+    let (prepared, _) = prepare_counted(&treble, 44_100);
+    check_dense_quantized_peak(&treble, 44_100, &prepared);
+    let mut octaves = Profile::FLAT;
+    for (index, slot) in octaves.bands.iter_mut().enumerate() {
+        *slot = band(Kind::Peak, 20 << index, 35, 1000);
+    }
+    for rate in RATES {
+        for profile in [studio(), edge_profile(), close, octaves] {
+            let (prepared, polls) = prepare_counted(&profile, rate);
+            std::eprintln!(
+                "{rate} Hz: {polls} polls, {:.6} dB peak",
+                prepared.headroom().peak_db
+            );
+            // Three polls per active section, one edge transition and one
+            // completion are outside the frequency sample count.
+            assert!(polls - (3 * usize::from(prepared.count) + 2) <= 200);
+            check_dense_quantized_peak(&profile, rate, &prepared);
+        }
+    }
 }
 
 #[test]

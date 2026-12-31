@@ -12,8 +12,9 @@ This trades precision for transient capacity in profiles with large boosts.
 ## Preparation, rendering and graph queries
 
 - Start a revision with `Preparation::new(&profile, output_rate)`. Validate all
-  ten slots regardless of enable. Each `poll()` call designs at most one slot
-  or evaluates one frequency. Drop pending work when its revision is obsolete.
+  ten slots regardless of enable. Each `poll()` designs at most one section,
+  sets up one section for one sweep half, or evaluates one cascade frequency.
+  Drop pending work when its revision is obsolete.
   The last poll returns a complete `Prepared`. `Prepared::new` runs the same
   work synchronously and is suitable for tests and offline use.
 - Hand the completed revision to `Engine::configure` between PCM blocks.
@@ -28,11 +29,17 @@ This trades precision for transient capacity in profiles with large boosts.
   disabled slots. Shelf Q controls damping with the same
   `alpha = sin(w0)/(2*Q)` as Peak. Shelf gain reaches its specified asymptote
   independently of Q, which may introduce a resonant overshoot.
-- The headroom estimate samples the applied quantized cascade from DC through
-  Nyquist. Uniform, logarithmic edge and band-centered grids bracket local
-  maxima for golden-section refinement. The estimate adds 1 dB of reserve and
-  rounds the required attenuation up to the next tenth. The Studio 01
-  fixture produces approximately +4.868 dB and requires 5.9 dB attenuation.
+- A single active section finishes in two polls. Its quantized power is a
+  ratio of quadratics in each half of the spectrum. Checking the endpoints and
+  the stationary points captures the peak, including overshoot from resonant
+  shelf cuts. The 48 kHz Bass Reduction preset requires no sweep.
+- Multiple sections use a sorted grid of logarithmic edge points, band
+  shoulders and quantized section extrema. The sweep refines candidate maxima
+  of the cascade and its prefixes in the same coordinates as the power
+  calculation. It caches the section terms and evaluates each sample without
+  trigonometry. The cascade estimate includes a 0.0015 dB sweep allowance, and
+  the required attenuation adds 1 dB and rounds up to the next tenth. Studio
+  01 estimates approximately +4.869 dB and requires 5.9 dB attenuation.
 - Use `Prepared::BYPASS.with_preamp(approved_trim)` for a dry path retaining
   attenuation. Approval, Auto policy and SKIP belong to the caller. A
   sinusoidal sweep estimates gain and cannot bound every transient. Use
@@ -56,10 +63,18 @@ expressed relative to one full-scale PCM amplitude.
 
 | Rate | Maximum PCM error (FS) | Maximum response error | Maximum peak error |
 | --- | ---: | ---: | ---: |
-| 44.1 kHz | 0.00000707 | 0.010505 dB | 0.000051 dB |
-| 48 kHz | 0.00000691 | 0.018910 dB | 0.000047 dB |
-| 88.2 kHz | 0.00000629 | 0.162496 dB | 0.000098 dB |
-| 96 kHz | 0.00000641 | 0.099312 dB | 0.001318 dB |
+| 44.1 kHz | 0.00000707 | 0.010505 dB | 0.001548 dB |
+| 48 kHz | 0.00000691 | 0.018910 dB | 0.001531 dB |
+| 88.2 kHz | 0.00000629 | 0.162496 dB | 0.001488 dB |
+| 96 kHz | 0.00000641 | 0.099312 dB | 0.002818 dB |
+
+An independent double-precision sweep of the quantized coefficients checks the
+cascade peak, attenuation and prefix capacity. It includes clustered treble
+shelves and neighboring high-Q peaks and cuts near DC. Across the four rates,
+the Studio 01, mixed edge, close-peak and ten-octave fixtures take 91–230 total
+polls and at most 198 frequency samples. Each half has at most 88 grid points
+and each interior grid point can trigger up to 11 more samples. This bounds
+the work but leaves the multi-section peak a sampled estimate.
 
 Tests also cover shelf endpoint gains, exact bypass, channel isolation,
 measured PCM clips, coalescing and block partition invariance.
@@ -105,7 +120,15 @@ They exclude preparation, decode, transport, interrupts and board timing. At
 work. These are isolated interpreter results. CAL integration and hardware
 timing remain unverified.
 
-In the original isolated probe, preparation took 1,444 polls. The worst
-observed poll took 31,169 modeled cycles and one combined response point
-took 31,492. Scheduling must account for per-poll and graph costs as well as
-total preparation latency.
+For preparation timing, a temporary copy of the probe placed markers around
+each `Preparation::poll` and ran the same fixtures on both revisions. Totals
+sum the modeled cycles between poll markers. They exclude foreground
+scheduling, I/O and hardware timing.
+
+| Fixture | Prior polls | Current polls | Prior cycles | Current cycles | Worst current poll |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Bass Reduction, 48 kHz | 1,606 | 2 | 12,423,668 | 51,258 | 27,689 |
+| Ten octave-spaced peaks, 96 kHz | 1,444 | 230 | 38,462,254 | 3,319,776 | 32,157 |
+
+The worst prior poll for the ten-peak fixture was 31,169 modeled cycles.
+Scheduling must still budget for a poll of that order.
