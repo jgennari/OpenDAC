@@ -16,7 +16,11 @@ tail, bounded at compile time. The music catalog keeps all its records.
 During playback the SD volume can perform one cooperative discovery step
 after audio input service and PCM reserve admission. The decoder cannot
 claim an outstanding discovery sector until it completes or retires.
-Auxiliary-volume discovery waits for idle. When scanning SD with Files
+When Sound opens during SD playback, Imported shows the SD results.
+The current page stays selectable while the next page loads. Discovery
+on Internal waits until playback stops and the player browser closes.
+The combined list then rebuilds from the first page because Internal
+profiles can change the sort order. When scanning SD with Files
 mounted on Internal, the library parks the
 Internal controller before asserting the shared SD reset and reopens it
 after SD retirement. This preserves Files' FAT view and catalog cursor.

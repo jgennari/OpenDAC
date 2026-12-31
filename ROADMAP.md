@@ -18,9 +18,10 @@ See the [PEQ plan](docs/development/073-peq.md) and [build, simulator and Nano r
 - [x] Match reference PCM and response curves for Peak, Low Shelf and High Shelf. Verify transparent bypass, preamp, Auto headroom and safe dry/wet transitions.
 - [x] Load built-ins and validated internal or SD profiles. Recover the last saved user copy after interrupted writes without activating a substitute.
 - [x] In Virtual Nano, apply a preset, open all ten inspectors by list and graph, edit, compare, undo and save. Check Player and USB status.
-- [ ] Extend Virtual Nano gain-edit assertions from slot 01 to slots 02–10.
+- [x] Verify gain edits for all ten slots in Virtual Nano, including distinct values after reopening slots 02–10.
 - [x] On Nano, verify ten-band SD playback at 44.1 kHz through edits and empty EQ rescans. Record deadlines, underflows and stack use.
-- [ ] Repeat qualification with a healthy OLED, populated scans and high-rate audio. Check transient clipping with cut-only filters.
+- [x] On Nano, rescan populated SD pages, apply an import, edit, compare and undo at 96 kHz. Check cut-only clipping against a host reference.
+- [ ] Repeat player qualification with a healthy OLED. The current unit fails the display health check.
 - [ ] Measure analog response, levels and switching transients on a bench load, including bypass, faults, rate changes and restart.
 
 ## v0.8.0 — Large-card library & physical controls

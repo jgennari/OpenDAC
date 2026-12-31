@@ -1,16 +1,18 @@
 # Ten-band PEQ verification
 
-The private v0.7.3 test build at `53c3262` passed
+The private v0.7.3 test build at `8de70b8` passed
 `./scripts/build-dist.sh --verify --version v0.7.3` with all 18 checks
-and no skips. An earlier host real-time run had one underrun. The isolated
-retry and the complete rerun passed without changes. The Nano results below
+and no skips. One desktop run measured 301.829 ms for Play-to-pause against a
+300 ms limit. The full rerun on the same commit measured 241.433 ms
+and zero underruns. A previous build had one desktop underrun.
+The host suite passed separately with `./scripts/check.sh`. The Nano results below
 cover digital playback only.
 
 ## Build and Virtual Nano
 
-Both macOS and Linux links left 5,252 bytes before the high page against
+Both macOS and Linux links left 4,300 bytes before the high page against
 a 4,096-byte minimum. The CAL mirror used 45,160 bytes and the Core A
-extension used 37,092 of 40,960 bytes. The linked playback matrix reached
+extension used 37,140 of 40,960 bytes. The linked playback matrix reached
 112/4,096 bytes MSP, 7,200/8,192 bytes PSP and at most 3,824/8,192 bytes
 on CAL.
 
@@ -26,24 +28,24 @@ was as follows. These figures describe the tested fixtures.
 
 For paired runs against one ELF, set `NANO_RX` to its absolute path and run
 `NANO_PEQ_OFF_MATRIX=1 cargo test --release -p opendac-sim --test peq_matrix -- --ignored --nocapture`.
-The streaming 96 kHz 24-bit stress case reached 38,000 µs Off and
+The streaming 96 kHz 24-bit stress case reached 50,666 µs Off and
 32,666 µs Wet. Bypass matched every FLAC and WAV word. Both MP3 streams
 matched their pinned decoder checksums and remained within three PCM16
 steps of FFmpeg.
 
-At 48 kHz WAV reached 46,666 µs Off and 52,000 µs Wet. Converted MP3 reached 49,458 µs in both modes. The 96 kHz
-SD case read 915 sectors before switching to 44.1 kHz. Peak DSP time
+At 48 kHz WAV reached 46,666 µs Off and 52,000 µs Wet. Converted MP3 reached 57,458 µs Off and 49,458 µs Wet. The 96 kHz
+SD case read 913 sectors with ten sections and 823 Off before switching to 44.1 kHz. Peak DSP time
 allocated to a 480-frame block was 108,210 of 240,000 equivalent ticks
 at 96 kHz. See the [renderer limits](../development/073-peq-renderer.md).
 
 Host tests covered [PCM, response and trim](../development/073-peq-dsp.md),
 [imports](../development/peq-profiles.md) and interrupted
 [preset writes](../development/073-peq-storage.md). Linked tests exercised
-list and graph selection for all ten slots, dry comparison, undo, save and
+list and graph selection for all ten slots, distinct gain edits and readback, dry comparison, undo, save and
 restore, USB reports and same-rate gapless playback. The IRQ chain path now
 leaves the direct transport's block-age check to that transport.
 
-## Nano digital observations
+## Initial Nano digital observations at `53c3262`
 
 A single HW 1.0.0 Nano running v0.7.1 received the private verified
 primary image after both rollback images were checked. Full 11 MiB slot
@@ -76,7 +78,7 @@ The jack was empty throughout. UI observations came from the USB mirror.
   The crash record was empty. Drafts were discarded and Flat Off saved.
   The running session retained −3.3 dB safety trim.
 
-Repeat with a healthy OLED, populated card scans and high-rate sources.
+Repeat with a healthy OLED.
 Physical save interruption and loaded analog response, levels and switching
 transients remain unverified. Keep raw captures and install artifacts private.
 
@@ -98,3 +100,48 @@ reference. No internal rails were hit.
 Auto adds a 1 dB margin to the estimated frequency response. Transients
 can exceed it. This controlled example demonstrates a mechanism for
 clipping with cuts. It does not reconstruct the source of the 139 events.
+
+## Populated SD and 96 kHz playback
+
+The first build completed 17,280,000 stereo frames of generated FLAC16.
+It counted six macOS metadata files as invalid imports alongside the six
+profiles. Later pages stayed blank during playback until Internal could
+scan at idle. The follow-up build excludes AppleDouble files and
+publishes SD pages independently. A linked pause and restart test caught
+an unnecessary rescan at playback start. Moving that rescan to Sound entry
+restored the original test without changing its deadline.
+
+The verified `8de70b8` candidate replaced only the primary. Both full
+slot readbacks matched their intended images. The first reset returned
+to Loader and the second booted Live. In the USB mirror, Imported showed
+six profiles and zero bad rows. Each had ten Peak cuts of −2 dB at Q 1
+with −6 dB preamp. The stereo test tones used 397 and 683 Hz at 320
+counts peak per channel.
+
+During 96 kHz SD playback, three rescans and navigation between the first
+and last pages kept playback advancing. Applying the sixth profile
+retired revision 2. Editing slot 10 to −2.5 dB retired revision 4.
+Dry and Wet retired revisions 5 and 6. A graph preview changed slot 01
+to −2.4 dB and undo restored −2 dB at revision 8. Discarding the draft
+restored ten active sections at revision 9.
+
+The final 60-second capture included natural EOF at exactly 17,280,000
+of 17,280,000 frames and the idle stack query. PEQ1 reported settled Wet
+at 96 kHz with all ten sections. The digital checks showed no clips,
+internal rails, underflows, deadline misses, crash record or cleanup fault.
+The overall verdict remained **fail** because the OLED health bit was
+absent before and after playback. The DAC was available with ID 431310.
+
+| Measurement | Value |
+| --- | ---: |
+| Worst decoder / SD read | 153 / 3,274 µs |
+| Minimum ready audio | 30,000 µs |
+| Minimum published / ring plus staging | 1,440 / 2,880 frames |
+| Peak DSP slice / block | 44,465 / 155,246 ticks at 48 MHz |
+| Unavailable publication observations | 255 (saturated) |
+| MSP / PSP / CAL stack use | 112 / 7,200 / 3,320 B |
+
+Flat was saved with EQ disabled. The session retained −6 dB safety trim.
+Cleanup verified all seven temporary files byte for byte and removed
+the fixtures, their AppleDouble metadata and both new directories.
+No analog measurement was attempted.

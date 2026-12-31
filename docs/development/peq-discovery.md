@@ -2,8 +2,8 @@
 
 The player can ask the foreground reader to scan both Internal and SD
 independently of the current Files view. Each scan looks for one case-insensitive
-`/EQ/` directory and considers its direct `.txt` files. Names use the validated
-FAT long name or the short alias. A full name is available when the worker emits
+`/EQ/` directory and considers its direct `.txt` files. Discovery skips macOS metadata files with the `._` prefix.
+Names use the validated FAT long name or the short alias. A full name is available when the worker emits
 a row. The caller can retain a bounded window of rows keyed by location, count
 the accepted and rejected events, and restart a scan to fetch another window.
 Scan events follow directory order.
