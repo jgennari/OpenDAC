@@ -13,23 +13,25 @@ archiver used by Linux CI.
 ./scripts/player.sh path
 ```
 
-`build` links the unified 224 KiB Cortex-M3 IRQ player under `target/player/thumbv7m-none-eabi/release/player`. The Thumb recipe uses size optimization (`z`) for both Rust packages. The board library switch from level 2 freed 1,536 bytes before the proof page on the v0.5.2 baseline with rustc 1.96.0. The recipe uses one Rust code generation unit with LTO. Since v0.5.5 Clang disables loop unrolling across the Thumb MP3 decoder to leave space for the USB DAC screen. Since v0.5.15 the [firmware MP3 decoder](0515-decoder-size.md) uses Clang LTO and requires a bitcode-aware archiver such as llvm-ar. Polyphase synthesis retains O3 as a separate object. The 4 KiB minimum reserve remains in force. The exact same binary is used by the emulator (desktop and OpenDAC.io WebAssembly) and on Echo Nano HW 1.0.0.
+All four commands use the split player. `--split` is a compatibility alias. Add
+`--bench-gain` to select the private split build for unloaded scope gain
+sweeps. Use the same options for `build`, `path` and verification when
+working with that variant.
 
-`check` audits linked memory headroom and panic paths, checks the ELF against the verifier, retains the RX image in `target/firmware/`, runs board host tests, and executes linked simulator replays. It requires `flac` for the sustained replay and refreshes the desktop simulator after success unless `OPENDAC_REFRESH_SIM=0`.
-
-`bench-check` runs the offline memory and panic checks, linked replays, and private offline Loader replay when local fixtures are present. Add `--bench-gain` to `build`, `check` or `bench-check` to compile or verify the opt-in unloaded scope gain-sweep build. See [bench deployment](../deploy.md#optional-offline-hardware-qualification) for the local replay prerequisites. These checks cover linked layout, candidate identity and modeled behavior. Physical playback and analog measurements require separate qualification.
-
-Use `./scripts/player.sh path` to print the linked ELF location. `CARGO_TARGET_DIR` overrides the recipe's output directory, relative to the repository root if given as a relative path. Standalone simulator tests default to the standard player ELF and accept an explicit image through `NANO_RX`. Pass `--elf` to `opendac-xtask package-player` to package from a custom directory.
+`build` links both cores. `path` prints the Core A ELF path. `CARGO_TARGET_DIR`
+overrides the recipe's output directory, relative to the repository root
+when given as a relative path. `check` audits the linked layout and panic
+paths, runs board host tests and executes linked simulator replays. The
+sustained replay requires `flac`. Standalone simulator tests default to
+the standard player ELF and accept an explicit image through `NANO_RX`.
 
 ## Split decoder
 
-Use Rust 1.96.0 and the same prerequisites as the unified build.
-
-```sh
-./scripts/with-mp3-toolchain.sh ./scripts/player.sh build --split
-./scripts/player.sh path --split
-./scripts/player.sh check --split
-```
+Use Rust 1.96.0. The Thumb recipe uses Rust size optimization (`z`), one
+code generation unit and LTO. The [firmware MP3 decoder](0515-decoder-size.md)
+uses Clang LTO and needs a bitcode-aware archiver such as `llvm-ar`.
+Polyphase synthesis keeps O3 as a separate object. The 4 KiB minimum
+reserve remains in force.
 
 The recipe links [Core B](split-board.md) first and reads its RX bytes,
 Thumb entry offsets and ABI symbols directly from that ELF. It generates
@@ -39,18 +41,22 @@ for a common ABI version, context and codec sizes and alignments. Always
 build both from the same checkout and toolchain. The layout checks alone
 cannot establish compatibility across Rust versions.
 
-Open the printed ELF in [Virtual Nano](split-sim.md). Keep its sibling
-`cal.elf` for the panic audit. The simulator preloads the decoder before
-Reset. A raw RX export loses the decoder, so this variant skips the raw
-firmware picker cache and automatic desktop refresh. The distribution
-and public web player continue to use the unified build.
+Open the ELF printed by `path` in the updated desktop emulator. Keep the
+sibling `cal.elf` for Core B (CAL) symbols used by the panic audit and
+replay. The simulator preloads the decoder before Reset. Distribution
+packaging writes the 16-byte ODP1 header, 224 KiB of Core A RX and up to
+48 KiB of Core B decoder payload to the public `.bin`. Use the updated
+emulator to open it. Supported historical raw images still import.
+Pass `--elf` to `opendac-xtask package-player` when packaging an ELF
+from a custom directory. [ELF loading](split-sim.md) · [Release packaging](../releases.md#tagged-player-and-website)
 
 With the [private reference files](split-slot.md), run
-`./scripts/player.sh bench-check --split` to package under
-`target/player/package-split/` and replay the exact candidate with both
-saved Loaders. This command performs no device I/O. Keep the package
-private. The [hardware probe](cap-hardware.md) tested a fixed function
-on USB power. The [split hardware run](../verification/split-nano.md) reached both codec frame counts. OLED standby blocked normal shutdown. Cold boot and early failure recovery remain open.
+`./scripts/player.sh bench-check` to verify the exact split candidate and
+replay it with both saved Loaders. This command performs no device I/O.
+Keep the package private. The [hardware probe](cap-hardware.md) tested a
+fixed function on USB power. The [split hardware run](../verification/split-nano.md)
+reached both codec frame counts. OLED standby blocked normal shutdown.
+Cold boot and early failure recovery remain open.
 
 ## Player memory
 

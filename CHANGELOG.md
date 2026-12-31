@@ -6,16 +6,16 @@
 
 ### Player and emulator
 
-- Reduced firmware space used by library indexing, metadata handling and USB transfers. The unified player now has 4,044 bytes available above the existing reserve, up from 20 bytes in the v0.7.0 Linux release build.
-- Virtual Nano can load a paired player ELF with a separately linked MP3 and FLAC decoder. The public player download remains a single 224 KiB binary for the emulator only.
+- Reduced firmware space used by library indexing, metadata handling and USB transfers. The measured split build leaves 40,652 bytes available on Core A above the existing reserve.
+- Virtual Nano can load the split player ELF and the public emulator-only `opendac-player-TAG.bin`. The download keeps its filename and now contains a 16-byte ODP1 header, 224 KiB of Core A RX and up to 48 KiB of Core B decoder payload. Supported historical raw images still import.
 
 ### Developer tools
 
-- Pinned the MP3 compiler and stabilized firmware builds across macOS and Linux. The pinned builds produced identical player bytes on both hosts.
-- Added an opt-in split decoder build with `./scripts/player.sh build --split`. It leaves 40,652 bytes available on Core A. The build checks the shared layout, and the player checks the decoder before starting Core B.
+- Pinned the MP3 compiler and stabilized firmware builds across macOS and Linux. The pinned toolchain produced identical bytes on both hosts for the pre-split baseline.
+- Player `build`, `check`, `path` and `bench-check` now use the split layout by default. `--split` is a compatibility alias, and `--bench-gain` also builds split. The unified output has been retired. The build checks the shared layout and saves CAL symbols in the sibling `cal.elf`. The player checks the decoder before starting Core B.
 - On a development Nano, both codecs reached their expected frame counts before and after a forced battery restart. The damaged display blocked normal shutdown. Cold boot and analog output remain unverified.
 
-No migration is required. Use the paired ELF with this version of Virtual Nano when testing the split decoder.
+Update Virtual Nano before opening the v0.7.1 player download. Existing music libraries need no conversion.
 
 ## v0.7.0
 

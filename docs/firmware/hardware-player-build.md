@@ -1,6 +1,6 @@
 # Hardware IRQ player build
 
-The player binary uses the unified 224 KiB Cortex-M3 IRQ layout across both physical Echo Nano HW 1.0.0 and the emulator. [Build map](../build-map.md)
+The split Cortex-M3 IRQ player pairs 224 KiB of Core A RX with a separately linked Core B decoder of up to 48 KiB. Echo Nano HW 1.0.0 bench installs use a private two-module slot candidate. The updated emulator can load the linked ELF or the public ODP1 `.bin`. [Build map](../build-map.md)
 
 From the repository root, use Rust 1.96.0, the `thumbv7m-none-eabi` target, a C++ cross-compiler with a compatible archiver for MP3, and cached Cargo dependencies. Set `CARGO_TARGET_DIR` to choose a different output directory.
 
@@ -12,7 +12,7 @@ cargo fetch --locked --target thumbv7m-none-eabi
 ./scripts/player.sh path
 ```
 
-The default ELF is at `target/player/thumbv7m-none-eabi/release/player`. CI runs the Rust memory verifier and linked playback, restart and injected-fault replays against the linked hardware ELF. Local fixture preparation and some sustained checks use the `flac` and `ffmpeg` command-line tools. [Hardware CI job](../../.github/workflows/check.yml)
+Use `path` to locate the Core A ELF. Keep its sibling `cal.elf` for Core B (CAL) symbols. CI runs the Rust memory verifier and linked playback, restart and injected-fault replays against the split ELF. Local fixture preparation and some sustained checks use the `flac` and `ffmpeg` command-line tools. [Hardware CI job](../../.github/workflows/check.yml)
 
 For private bench packaging, the recipe uses `opendac-xtask package-hardware` and reads the installed-reference pointer from this checkout's `target/usb/backup-path`.
 
@@ -22,7 +22,9 @@ For private bench packaging, the recipe uses `opendac-xtask package-hardware` an
 ./scripts/player.sh bench-check
 ```
 
-The recipe saves `opendac-player.elf` and `opendac-player.candidate` under `target/dist/firmware/` (or `target/player/package-output-irq/` when packaging directly). The local check audits linked RAM and verifies the saved candidate against its ELF. The bench check adds the Rust Loader replay of the saved installed reference and ELF. Add `--bench-gain` to build or check the opt-in package in `package-bench-gain/`. Keep both reported SHA-256 values for deployment preflight. For a receipt on the standard route 2 build or to qualify an existing ELF, use the [offline hardware verifier](../deploy.md#optional-offline-hardware-qualification).
+The `build`, `check`, `path` and `bench-check` commands use the split layout by default. Existing scripts can pass `--split` as a compatibility alias. `--bench-gain` selects the private split gain-sweep build.
+
+`check` audits linked memory and runs linked firmware replays. `bench-check` packages the matching `opendac-player.elf` and `opendac-player.candidate`, verifies both payloads in the candidate against the ELF and replays the exact candidate with both saved Loaders. Keep the files together and record their SHA-256 values for deployment preflight. [Private slot format](../development/split-slot.md) · [Offline hardware qualification](../deploy.md#optional-offline-hardware-qualification)
 
 ## Playback and qualification modes
 
@@ -48,9 +50,9 @@ See the [earlier hardware player checks](../history/native-player-checks.md) for
 
 ## Core B RAM
 
-The standalone package has one 224 KiB RX load at `[0x03050000, 0x03088000)` in SYSRAM1, with the high proof page at `0x03087000`. Before boosting the APLL, Core A stages 220 KiB of low RX from `[0x03050000, 0x03087000)` into `[0x01028000, 0x0105f000)` while CAL is held in reset. The mirror leaves 4 KiB in its HIGHRAM1 reservation. The fixed, page-aligned offset preserves PC-relative code and data references. Absolute references can still use the original image. CAL vectors, stack, mailbox and writable decoder state use a separate HIGHRAM0 reservation. [RX limits and evidence](firmware-size.md#what-limits-rx-size)
+Core A loads 224 KiB of RX at `[0x03050000, 0x03088000)` in SYSRAM1, with the high proof page at `0x03087000`. The Loader stages the Core B module at `0x03024000`. Core A Reset copies it to the reserved range beginning at `0x03044000` before the catalog reuses the staging area.
 
-Warm resets can leave older bytes in the mirror. Admission checks the idle handoff and SRAM path, compares two scans for activity and confirms CAL reset. A two-word probe checks both mirror boundaries and the corresponding SYSRAM1 and HIGHRAM0 addresses, then verifies restoration. The player reuses an exact copy or replaces stable retained bytes and verifies the copy. These checks assume exclusive ownership after Loader handoff. Observed activity refuses startup with fault 8 and detail 16 before writes or the APLL change. A probe or copy failure reports startup detail 10 and quarantines the attempt.
+At playback startup, Core A stages the decoder for execution at `0x01028000` in HIGHRAM1 while CAL is held in reset. It checks the full execution copy before releasing CAL, including when it reuses a retained copy. The CAL vectors, stack, mailbox and writable decoder state use a separate HIGHRAM0 reservation. [Decoder layout and handoff](../development/split-board.md)
 
 The player enables the extra HIGHRAM response cycles before the boost and restores their inherited settings after CAL retirement and the idle clock transition. The copy can remain in SRAM for the next session.
 
@@ -78,7 +80,7 @@ The muted startup cadence guard compares DMA completions four blocks apart (1,92
 
 ### High-rate SD buffering
 
-The unified player uses an 8 KiB circular compressed read-ahead buffer and a 5,224-frame PCM reserve in the existing codec arena. The reserve stores both channels at 24-bit precision and restores the original 32-bit I²S words when staging DMA. At 96 kHz it holds 54.4 ms of PCM, up from 48.8 ms, before counting the staging block or published DMA banks. The compressed buffer can accept the next sector as soon as the decoder has freed enough space. Short FLAC metadata reads keep their seek behavior.
+The player uses an 8 KiB circular compressed read-ahead buffer and a 5,224-frame PCM reserve in the existing codec arena. The reserve stores both channels at 24-bit precision and restores the original 32-bit I²S words when staging DMA. At 96 kHz it holds 54.4 ms of PCM, up from 48.8 ms, before counting the staging block or published DMA banks. The compressed buffer can accept the next sector as soon as the decoder has freed enough space. Short FLAC metadata reads keep their seek behavior.
 
 The player grants high-rate FLAC up to 320 µs per foreground input visit when the compressed buffer falls below half full or an outstanding read has taken at least 750 µs. High-rate visits with more headroom use 192 µs. Below 88.2 kHz, compressed audio uses 40 µs and [WAV uses 80 µs](../development/060-settingsaudio.md) to keep up with SD reads during OLED updates. Each visit also has a 32-poll ceiling, checks time between bounded polls and returns early when the buffer cannot accept more input. The full ring is the prefetch target. Its occupancy responds to the difference between the card's delivery rate and the decoder's consumption. Both physical hardware and the emulator execute this identical logic.
 
@@ -107,6 +109,6 @@ Cleanup error `11` is a DMA abort timeout and leaves the player quarantined. Rea
 
 ### Local library build
 
-The v0.5.3 [player recipe](../development/player-recipe.md) uses Rust size optimization for both packages. The earlier v0.5.2 trial used level 2 for the board library after [browser FLAC dropouts](../development/053-index.md#browser-playback-follow-up). Compact ARM EABI routines share byte, word and doubleword entry points for disjoint copies and overlap-safe moves. Run `cargo test -p opendac-board --features audio-engine-output-irq --bin player move_bytes` to check alignments and byte tails. Thumb MP3 kernels use the size profile except for polyphase synthesis, which keeps level 3. Keep the 192 KiB range, high proof page and 4 KiB margin unchanged. Validate the exact linked image with the full distribution checks, including MP3 rates, high-rate restart and sustained FLAC.
+The [player recipe](../development/player-recipe.md) uses Rust size optimization for both packages. The earlier v0.5.2 trial used level 2 for the board library after [browser FLAC dropouts](../development/053-index.md#browser-playback-follow-up). Compact ARM EABI routines share byte, word and doubleword entry points for disjoint copies and overlap-safe moves. Run `cargo test -p opendac-board --features audio-engine-output-irq --bin player move_bytes` to check alignments and byte tails. Thumb MP3 kernels use the size profile except for polyphase synthesis, which keeps level 3. Preserve the split linker bounds, the Core A proof page and the 4 KiB reserve. Validate the exact linked image with the full distribution checks, including MP3 rates, high-rate restart and sustained FLAC.
 
 The standalone Thumb image supplies compact ARM EABI byte moves for overlapping ranges to leave space for directory traversal. Disjoint ranges use the existing copy routine. Run `cargo test -p opendac-board --features player --bin player overlapping_ranges` to compare both directions, alignment and tails against Rust slice moves. Replay the linked dual-core and endurance suites after changes to this code.

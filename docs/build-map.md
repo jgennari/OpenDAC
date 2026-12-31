@@ -1,18 +1,21 @@
 # OpenDAC build map
 
-OpenDAC builds one 224 KiB Cortex-M3 IRQ `player` binary with the shared `audio-engine-output-irq` engine. It reserves its final 4 KiB of executable and read-only (RX) memory for a boot proof, mirrors 220 KiB at `0x01028000` for Core B, and leaves a 32 KiB Loader margin. The exact same player binary runs in the emulator (desktop and OpenDAC.io WebAssembly) and on physical Echo Nano HW 1.0.0. This is the sole profile; there is no environment switch or old 192 KiB profile reader.
+OpenDAC builds a single split Cortex-M3 IRQ player layout using `audio-engine-output-irq`. The build links a separate Core B decoder and embeds its payload in the Core A ELF. Keep the sibling `cal.elf` for Core B (CAL) symbols. [Player recipe](development/player-recipe.md#split-decoder)
 
-| RX layout | Capacity | Where it goes |
+| RX payload | Size | Purpose |
 | --- | --- | --- |
-| `player` | 224 KiB (229,376 B) | Emulator and Echo Nano HW 1.0.0. The release workflow extracts `opendac-player-TAG.bin` (raw 224 KiB RX bytes) from the verified ELF. [Unified player build](firmware/player-build.md) |
+| Core A | 224 KiB (229,376 B) | Player, including the final 4 KiB boot proof page |
+| Core B | Up to 48 KiB (49,152 B) | Separately linked MP3 and FLAC decoder |
 
-Use `./scripts/player.sh build` to link the ELF and `./scripts/player.sh check` to run memory, panic, and linked simulator checks. The standard player boots idle on codec IRQ route 2. The opt-in `--bench-gain` image has a separate bench recipe. Physical deployment and release qualification have separate gates. See the [isolated RX192 evidence](firmware/firmware-size.md#isolated-rx192-irq-spike) and [bench deployment procedure](deploy.md). Packaging, image validation, memory audits and release staging are implemented by the workspace `opendac-xtask` crate.
+The public `opendac-player-TAG.bin` keeps its filename and carries a 16-byte ODP1 header followed by Core A RX and the Core B payload. It requires an updated desktop or web emulator. Physical Echo Nano HW 1.0.0 bench work uses a private two-module slot candidate. [Release procedure](releases.md) · [Bench deployment](deploy.md)
+
+Use `./scripts/player.sh build` to link, `path` to locate the ELF, `check` for memory, panic and linked simulator checks, and `bench-check` for private candidate and Loader checks. All four commands use the split layout. `--split` is a compatibility alias, and the opt-in `--bench-gain` image also uses the split layout. The standard player boots idle on codec IRQ route 2. Packaging, image validation, memory audits and release staging are implemented by `opendac-xtask`.
 
 The other release executables are OpenDAC's macOS ARM64, Windows x86-64 and Linux x86-64 desktop emulators and its browser WebAssembly build. Development check runs retain desktop packages and the static web artifact for 14 days. [Release procedure](releases.md)
 
 ## CI scheduling
 
-`fast-lint` checks Rust formatting before the other jobs start. `host` runs the shared Rust and board tests, the `opendac-xtask` tool tests and `./scripts/dac-size.sh`. `player-firmware` lints and builds the 192 KiB IRQ player and exports the ELF and raw RX bytes. `player-replay` and `player-endurance` run memory bounds verification, panic audits, and linked simulator replays in parallel. `simulator` runs a macOS/Windows/Linux matrix of clippy, release tests and packaging. `web` builds the WebAssembly emulator, checks third-party notices and runs the browser smoke test. On tags, `release-site` packages the player and assembles and smoke-tests the site. Runtime verification uses Rust firmware replays and host tests, with shell orchestration and Node browser smoke tests. [Checks](../.github/workflows/check.yml) · [Release workflow](../.github/workflows/release.yml)
+`fast-lint` checks Rust formatting before the other jobs start. `host` runs the shared Rust and board tests, the `opendac-xtask` tool tests and `./scripts/dac-size.sh`. `player-firmware` lints and builds the split IRQ player and retains the ELFs for verification. `player-replay` and `player-endurance` run memory bounds verification, panic audits, and linked simulator replays in parallel. `simulator` runs a macOS/Windows/Linux matrix of clippy, release tests and packaging. `web` builds the WebAssembly emulator, checks third-party notices and runs the browser smoke test. On tags, `release-site` packages the player and assembles and smoke-tests the site. Runtime verification uses Rust firmware replays and host tests, with shell orchestration and Node browser smoke tests. [Checks](../.github/workflows/check.yml) · [Release workflow](../.github/workflows/release.yml)
 
 ## Local build output
 
@@ -22,7 +25,7 @@ Run `./scripts/build-dist.sh` from the repository root to build every local arti
 target/dist/
   OpenDAC.app (macOS), OpenDAC (Linux), or OpenDAC.exe (Windows)
   firmware/
-    player.bin
+    player.bin                 # ODP1 emulator image
     player-size.json           # comparison with the previous release
     opendac-player.elf
     opendac-player.candidate   # with private local reference inputs
@@ -46,8 +49,8 @@ Moving the cross-folder replay to the linked player exposed a stack pointer 24 b
 
 ## Historical recipes
 
-Bench records preserve the retired build flags and procedures, including the standalone 96 KiB FLAC player and alternate native profiles. Use the v0.2.2 source for those recipes and the exact recorded commits and saved inputs for old bench runs. Use the unified player recipe above for new work. [v0.2.2 source tree](https://github.com/jgennari/OpenDAC/tree/v0.2.2)
+Bench records preserve the retired build flags and procedures, including the standalone 96 KiB FLAC player and alternate native profiles. Use the v0.2.2 source for those recipes and the exact recorded commits and saved inputs for old bench runs. Use the split player recipe for current builds. [v0.2.2 source tree](https://github.com/jgennari/OpenDAC/tree/v0.2.2)
 
 ## Saved recovery and firmware imports
 
-Saved historical candidates and ELF files remain valid inputs to existing recovery verification. The verified golden Live pair, pinned baseline player and saved slot readbacks are distinct records. Keep their exact contents and the local Loader inputs before cleaning build directories. Rebuilding a historical feature would not recreate the verified recovery inputs. The emulator can still import supported historical firmware binaries. [Bench checks and recovery](deploy.md) · [Load an image in Virtual Nano](simulator/virtual-nano.md) · [Hardware player build](firmware/hardware-player-build.md)
+Saved historical candidates and ELF files remain valid inputs to existing recovery verification. The verified golden Live pair, pinned baseline player and saved slot readbacks are distinct records. Keep their exact contents and the local Loader inputs before cleaning build directories. Rebuilding a historical feature would not recreate the verified recovery inputs. The emulator can still import supported historical raw firmware binaries. [Bench checks and recovery](deploy.md) · [Load an image in Virtual Nano](simulator/virtual-nano.md) · [Hardware player build](firmware/hardware-player-build.md)

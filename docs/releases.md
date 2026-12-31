@@ -1,6 +1,6 @@
 # OpenDAC releases
 
-The public release includes the three desktop emulator archives and the unified player archive. [Build map](build-map.md)
+The public release includes the three desktop emulator archives and the split player archive. [Build map](build-map.md)
 
 A push of a `vMAJOR.MINOR.PATCH` tag starts the [release workflow](../.github/workflows/release.yml). It runs the same two firmware checks, desktop jobs, and browser checks as branch and pull request CI. The reusable checks workflow builds each versioned desktop archive once. The release job downloads those exact artifacts and verifies the checksums before creating a GitHub Release for the existing tag. Protect version tags against changes and restrict who can create them.
 
@@ -11,7 +11,7 @@ Each download includes the release tag in its name.
 | `opendac-simulator-macos-arm64-TAG.zip` | `opendac-simulator-macos-arm64-TAG/OpenDAC.app` | Apple Silicon. Ad-hoc signed and without Apple notarization. |
 | `opendac-simulator-windows-x86_64-TAG.zip` | `opendac-simulator-windows-x86_64-TAG.exe` in the matching folder | Windows desktop and WASAPI for playback. No Authenticode signature. |
 | `opendac-simulator-linux-x86_64-TAG.tar.gz` | `opendac-simulator-linux-x86_64-TAG` in the matching folder | Built on Ubuntu 24.04. Use a compatible glibc, X11 or XWayland, and ALSA. Connected Device uses hidraw and needs permission for the device node. |
-| `opendac-player-TAG.zip` | `opendac-player-TAG.bin`, `latest.json`, README and notices | Open in desktop or web emulator. |
+| `opendac-player-TAG.zip` | `opendac-player-TAG.bin`, `latest.json`, README and notices | Requires an emulator with ODP1 support. |
 
 Each archive has a matching `.sha256` file. With both in the same directory, run `sha256sum -c NAME.sha256` on Linux or `shasum -a 256 -c NAME.sha256` on macOS. On Windows, compare `Get-FileHash NAME -Algorithm SHA256` against the hex digest in the sidecar.
 
@@ -35,11 +35,11 @@ Commit and push the changelog with the release changes. Verify that commit on Gi
 
 Create a stable version tag on the reviewed commit. For example, after the commit has reached GitHub, run `git tag -a v1.2.3 -m "OpenDAC v1.2.3" <commit>` and `git push origin refs/tags/v1.2.3`. Use a fresh version. Branches, tag deletions and prerelease tags do not deploy.
 
-The player packager extracts the 224 KiB RX segment from the verified player ELF used by the linked firmware replays. The `release-site` job checks the ZIP checksum, tag, commit, notices, payload hash and player capacity before adding the exact bytes to the web artifact. The reusable workflow exports the staged player's byte length alongside its hash and commit. Publication and deployment both check the binary length and numeric manifest size against that output, along with the hash, tag and commit. Site staging and browser smoke tests can run while other checks finish. Publication depends on the full checks workflow. OpenDAC.io automatically boots the bundled player at the stable `/firmware/player.bin` URL. Use the **Firmware** controls below the emulator to switch builds. [Player packager](../xtask/src/package_player.rs) · [Site staging command](../xtask/src/stage_release.rs)
+The player packager takes both payloads from the verified split ELF used by the linked firmware replays. The download keeps the `opendac-player-TAG.bin` filename. Its ODP1 container starts with a 16-byte header, followed by 224 KiB of Core A RX and the Core B decoder payload of up to 48 KiB. Use the updated desktop or web emulator for ODP1. Supported historical raw images still import. The `release-site` job checks the ZIP checksum, tag, commit, notices, payload hash and player capacity before adding the exact bytes to the web artifact. The reusable workflow exports the staged player's byte length alongside its hash and commit. Publication and deployment both check the binary length and numeric manifest size against that output, along with the hash, tag and commit. Site staging and browser smoke tests can run while other checks finish. Publication depends on the full checks workflow. OpenDAC.io automatically boots the bundled player at the stable `/firmware/player.bin` URL. Use the **Firmware** controls below the emulator to switch builds. [Player packager](../xtask/src/package_player.rs) · [Site staging command](../xtask/src/stage_release.rs)
 
 Run `./scripts/check-cleanup.sh` and `sh ./scripts/tests/check-cleanup.sh` locally to validate the guard against literal manifest size checks in workflow files.
 
-**Keep `opendac-player-TAG.bin` off physical hardware until v1.0.0 qualification.** The public release ships the raw 224 KiB `.bin` player image for emulator use only. Flashable 11 MiB `.candidate` slot images stay private pending electrical, battery/power, and crash-recovery qualification plus an assigned USB PID. Release packaging extracts the raw RX image from the unified `audio-engine-output-irq` player ELF. The player still contains the private bench USB ID. Obtain an assigned identity before shipping firmware for physical use. [USB identity](history/menu.md) · [Build map](build-map.md) · [Physical qualification gates](recovery.md#evidence-needed-to-revisit-the-decision)
+**Keep `opendac-player-TAG.bin` off physical hardware until v1.0.0 qualification.** The public ODP1 `.bin` is for emulator use only. Flashable 11 MiB `.candidate` slot images stay private pending electrical, battery/power, and crash-recovery qualification plus an assigned USB PID. The player still contains the private bench USB ID. Obtain an assigned identity before shipping firmware for physical use. [USB identity](history/menu.md) · [Build map](build-map.md) · [Physical qualification gates](recovery.md#evidence-needed-to-revisit-the-decision)
 
 ### Cloudflare deployment
 
@@ -75,7 +75,7 @@ cargo run --offline --locked --quiet -p opendac-xtask -- \
   package-player v0.1.0 --elf "$(./scripts/player.sh path)"
 ```
 
-The firmware emulator and packager use a POSIX shell on desktop hosts. The player packager reads the ELF under `target/player/thumbv7m-none-eabi/release/` and writes the archive to `target/dist/`. Pass `vMAJOR.MINOR.PATCH` for the artifact version. Compare each archive with the checksum from the same build. Direct packagers can leave older files in `target/dist/`; `scripts/build-dist.sh` replaces the whole directory cleanly.
+The firmware emulator and packager use a POSIX shell on desktop hosts. The player packager reads the split ELF printed by `player.sh path` and writes the archive to `target/dist/`. Keep the linked ELF’s sibling `cal.elf` for CAL symbols used by developer audits. Pass `vMAJOR.MINOR.PATCH` for the artifact version. Compare each archive with the checksum from the same build. Direct packagers can leave older files in `target/dist/`; `scripts/build-dist.sh` replaces the whole directory cleanly.
 
 ## Static web build and BrowserQA
 

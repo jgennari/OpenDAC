@@ -88,7 +88,7 @@ Install Rust 1.96.0 and the [platform dependencies](sim/README.md#native-desktop
 cargo run --locked -p opendac-sim
 ```
 
-Extract the player ZIP from [Releases](https://github.com/jgennari/OpenDAC/releases/latest), drop the `.bin` onto the window, then drop a music folder to mount it as a virtual SD card.
+Extract the player ZIP from [Releases](https://github.com/jgennari/OpenDAC/releases/latest), drop the `.bin` onto the window, then drop a music folder to mount it as a virtual SD card. Player downloads from v0.7.1 onward use the ODP1 container and require an updated emulator. Supported historical raw images still import.
 
 <details>
 <summary>Build a Finder app or open a music folder from the terminal</summary>
@@ -106,10 +106,7 @@ cargo run --locked -p opendac-sim -- --firmware player.bin --sd "$HOME/Music"
 
 ### Firmware
 
-The default release build is the 224 KiB RX player. It mirrors 220 KiB at
-`0x01028000` for Core B and leaves a 32 KiB margin for the Loader. Use matching firmware and emulator builds. For historical player slots, use the corresponding release tools. See the [build map](docs/build-map.md).
-
-For the [split decoder](docs/development/player-recipe.md#split-decoder), run `./scripts/with-mp3-toolchain.sh ./scripts/player.sh build --split` and `./scripts/player.sh check --split`. Load the resulting ELF in the desktop simulator. This opt-in build requires both modules and remains outside public downloads pending hardware qualification.
+The player builds only in the [split layout](docs/development/player-recipe.md#split-decoder). Core A has 224 KiB of RX space and Core B carries a separately linked MP3 and FLAC decoder of up to 48 KiB. The public `opendac-player-TAG.bin` keeps its filename and contains a 16-byte ODP1 header followed by Core A RX and the Core B payload. For historical player slots, use the corresponding release tools. See the [build map](docs/build-map.md).
 
 Install the [cross-compiler and Rust target](docs/firmware/hardware-player-build.md), then build the player and print its path.
 
@@ -117,6 +114,8 @@ Install the [cross-compiler and Rust target](docs/firmware/hardware-player-build
 ./scripts/player.sh build
 ./scripts/player.sh path
 ```
+
+Open the ELF printed by `path` in the updated desktop emulator. Keep its sibling `cal.elf` for Core B (CAL) symbols. The `build`, `check`, `path` and `bench-check` commands use the split layout by default. `--split` is a compatibility alias, and the private `--bench-gain` build also uses the split layout.
 
 Run `cargo test -p opendac --lib nano_internal_source` for the storage selector. Run `./scripts/player.sh check` for firmware verification and `./scripts/check.sh` for the host suite. See [internal storage evidence and limits](docs/development/internal-storage.md#controller-and-boundaries). Test its host bounds with `cargo test -p opendac-board emmc --lib`. Use `./scripts/build-dist.sh --verify` to build and test the full bundle. The same [player and memory layout](docs/development/player-recipe.md#player-memory) serve desktop and web. See the [Nano memory map](docs/firmware/memory-map.md) for storage, RAM and approximate feature sizes.
 
