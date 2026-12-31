@@ -40,6 +40,34 @@ fn read(bytes: &[u8], short_limit: usize) -> Result<WaveInfo, InfoError<Infallib
 }
 
 #[test]
+fn metadata_whitespace_matches_rust_for_every_unicode_scalar() {
+    for ch in (0..=0x10ffff).filter_map(char::from_u32) {
+        assert_eq!(is_white_space(ch), ch.is_whitespace(), "{ch:?}");
+    }
+
+    assert_eq!(
+        clean_text_tag("\u{0085}\u{3000}Café 🎵\u{00a0}"),
+        Some("Café 🎵")
+    );
+    assert_eq!(clean_text_tag("\u{0085}\u{3000}"), None);
+    assert_eq!(clean_text_tag("Café\u{0085}🎵"), None);
+    assert_eq!(
+        clean_text_tag("\u{200b}Café\u{feff}"),
+        Some("\u{200b}Café\u{feff}")
+    );
+}
+
+#[test]
+fn track_number_uses_only_the_prefix_before_an_ascii_slash() {
+    assert_eq!(track_number("7/１２/🎵"), Some(7));
+    assert_eq!(track_number("+7"), Some(7));
+    assert_eq!(track_number("0/"), Some(0));
+    for invalid in ["", "/3", "７/3", "7／3", "7 /3", "65536/3"] {
+        assert_eq!(track_number(invalid), None, "{invalid:?}");
+    }
+}
+
+#[test]
 fn info_after_pcm_is_resumable_with_one_read_per_step() {
     let bytes = wave(&[
         chunk(b"data", &[0; 512]),
@@ -50,7 +78,7 @@ fn info_after_pcm_is_resumable_with_one_read_per_step() {
             chunk(b"IPRD", b"Collection"),
             chunk(b"IAAR", b"Various Artists\0"),
             chunk(b"IDIS", b"2/3\0"),
-            chunk(b"ITRK", b"004 / 12"),
+            chunk(b"ITRK", "004\u{00a0}/\u{3000}12".as_bytes()),
             chunk(b"INAM", b"later"),
         ]),
     ]);

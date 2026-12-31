@@ -201,12 +201,12 @@ impl<const TRACKS: usize, const TEXT_BYTES: usize> Index<TRACKS, TEXT_BYTES> {
     }
 
     fn make_entry(&mut self, filename: &str, tags: Tags<'_>) -> Result<Entry, IndexError> {
-        let title = tags.title.trim();
+        let title = super::trim_text(tags.title);
         Ok(Entry {
             title: self.intern(if title.is_empty() { filename } else { title })?,
-            artist: self.intern(tags.artist.trim())?,
-            album: self.intern(tags.album.trim())?,
-            album_artist: self.intern(tags.album_artist.trim())?,
+            artist: self.intern(super::trim_text(tags.artist))?,
+            album: self.intern(super::trim_text(tags.album))?,
+            album_artist: self.intern(super::trim_text(tags.album_artist))?,
             disc: tags.disc.unwrap_or(0),
             track: tags.track.unwrap_or(0),
         })

@@ -96,10 +96,10 @@ fn positive_number(text: &str) -> Option<u16> {
         s.parse().ok().filter(|&n| n != 0)
     }
 
-    match text.split_once('/') {
-        Some((value, total)) => {
-            parse(total.trim())?;
-            parse(value.trim())
+    match text.bytes().position(|byte| byte == b'/') {
+        Some(slash) => {
+            parse(super::trim_text(text.get(slash + 1..)?))?;
+            parse(super::trim_text(text.get(..slash)?))
         }
         None => parse(text),
     }
