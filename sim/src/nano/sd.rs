@@ -94,7 +94,8 @@ pub struct Sd {
 }
 
 impl Sd {
-    /// Replace the media using slash-separated relative paths. Empty input ejects it.
+    /// Mount audio files and direct EQ/*.txt presets by slash-separated relative path.
+    /// Empty input ejects the card.
     /// A rejected mount leaves the previous card and controller state intact.
     pub fn mount(&mut self, files: Vec<(String, Vec<u8>)>) -> Result<(), String> {
         let volume = if files.is_empty() {
@@ -531,7 +532,14 @@ impl Volume {
                     "WAV" => b"WAV",
                     "MP3" => b"MP3",
                     "FLAC" => b"FLA",
-                    _ => return Err(format!("unsupported audio extension in {path:?}")),
+                    "TXT"
+                        if path.split_once('/').is_some_and(|(dir, file)| {
+                            dir.eq_ignore_ascii_case("EQ") && file == name
+                        }) =>
+                    {
+                        b"TXT"
+                    }
+                    _ => return Err(format!("unsupported virtual SD file {path:?}")),
                 };
                 if stem.is_empty() || dirs[parent].children.contains_key(&key) {
                     return Err(format!("empty or duplicate FAT filename {path:?}"));
@@ -1036,6 +1044,32 @@ mod tests {
             read_sector(&mut sd, root_lba + cluster(&root[32..64]) - 2)[0],
             0x33
         );
+    }
+
+    #[test]
+    fn direct_eq_text_files_are_readable_on_virtual_sd() {
+        let mut sd = Sd::default();
+        let text = b"Preamp: -6.0 dB\nFilter 1: ON PK Fc 90 Hz Gain -4.5 dB Q 1.0\n";
+        sd.mount(vec![("eQ/PRESET.tXt".into(), text.to_vec())])
+            .unwrap();
+        init(&mut sd);
+        let root_lba = FAT_START + dword(&read_sector(&mut sd, 0), 36);
+        let root = read_sector(&mut sd, root_lba);
+        let eq = root
+            .chunks_exact(32)
+            .find(|slot| &slot[..11] == b"EQ         ")
+            .unwrap();
+        let presets = read_sector(&mut sd, root_lba + cluster(eq) - ROOT_CLUSTER);
+        let preset = presets
+            .chunks_exact(32)
+            .find(|slot| &slot[..11] == b"PRESET  TXT")
+            .unwrap();
+        assert_eq!(dword(preset, 28), text.len() as u32);
+        let data = read_sector(&mut sd, root_lba + cluster(preset) - ROOT_CLUSTER);
+        assert_eq!(&data[..text.len()], text);
+        for path in ["PRESET.TXT", "OTHER/PRESET.TXT", "EQ/SUB/PRESET.TXT"] {
+            assert!(sd.mount(vec![(path.into(), Vec::new())]).is_err(), "{path}");
+        }
     }
 
     #[test]
