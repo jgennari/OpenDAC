@@ -1,6 +1,6 @@
 //! Retain each distinct linked player payload for the local emulator picker.
 
-use crate::nano::{PLAYER_PROFILE, elf_rx};
+use crate::nano::PLAYER_PROFILE;
 use crate::sha256::digest;
 use crate::util::{read_bounded, resolve_path, root_dir};
 use std::fs::{self, OpenOptions};
@@ -32,11 +32,7 @@ pub fn keep_rx(rx: &[u8], folder: &Path) -> Result<PathBuf, String> {
 
 pub fn keep(elf: &Path) -> Result<PathBuf, String> {
     let raw = read_bounded(elf, 32 << 20)?;
-    let rx = elf_rx(&raw, PLAYER_PROFILE)?;
-    crate::nano::require(
-        crate::split::module(&raw)?.is_none(),
-        "raw player export would omit the split decoder",
-    )?;
+    let rx = crate::split::player_bin(&raw)?;
     let root = resolve_path(&root_dir());
     let folder = match std::env::var_os("OPENDAC_FIRMWARE_DIR") {
         Some(value) => resolve_path(Path::new(&value)),

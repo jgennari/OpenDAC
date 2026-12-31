@@ -1,7 +1,6 @@
 //! Package the verified OpenDAC player build for Virtual Nano.
 
 use crate::json::quote;
-use crate::nano::{PLAYER_PROFILE, elf_rx, player_rx_limit, require};
 use crate::sha256::digest;
 use crate::util::{read_bounded, root_dir, unique_temp_dir};
 use crate::zip::{ZipEntry, write_zip};
@@ -18,7 +17,7 @@ drag {binary} onto the window or launch the emulator with --firmware {binary}.
 Under Firmware below the browser emulator, choose Import…, select {binary}, and
 click Run.
 
-This is the raw Cortex-M3 player binary for the emulator. Keep {binary} off
+This paired player requires Virtual Nano v0.7.1 or later. Keep {binary} off
 physical devices until v1.0.0 hardware qualification is complete. Flashing can
 leave a device unusable.
 
@@ -53,10 +52,7 @@ pub fn package_rx(
     dist: &Path,
     root: &Path,
 ) -> Result<PathBuf, String> {
-    require(
-        Some(rx.len()) == player_rx_limit(PLAYER_PROFILE),
-        "expected player RX size",
-    )?;
+    opendac::player_image::decode(rx)?;
     let metadata = format!(
         "{{\n  \"version\": {},\n  \"commit\": {},\n  \"sha256\": {},\n  \"size\": {}\n}}\n",
         quote(version),
@@ -135,7 +131,7 @@ pub fn package_rx(
     result?;
     cleanup.map_err(|error| error.to_string())?;
     println!(
-        "{} RX bytes={} sha256={}",
+        "{} paired bytes={} sha256={}",
         dist.join(&archive).display(),
         rx.len(),
         digest(rx)
@@ -145,11 +141,7 @@ pub fn package_rx(
 
 pub fn package(version: &str, elf: &Path, dist: &Path, root: &Path) -> Result<PathBuf, String> {
     let raw = read_bounded(elf, 32 << 20)?;
-    let rx = elf_rx(&raw, PLAYER_PROFILE)?;
-    crate::nano::require(
-        crate::split::module(&raw)?.is_none(),
-        "raw player export would omit the split decoder",
-    )?;
+    let rx = crate::split::player_bin(&raw)?;
     let output = Command::new("git")
         .args(["rev-parse", "HEAD"])
         .current_dir(root)

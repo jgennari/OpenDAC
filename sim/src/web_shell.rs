@@ -117,8 +117,8 @@ pub(super) fn show_sd_result(count: usize, result: Result<(), String>) {
 }
 
 #[wasm_bindgen]
-pub fn player_rx_bytes() -> u32 {
-    opendac::nano_layout::RX_BYTES
+pub fn player_max_bytes() -> u32 {
+    opendac::player_image::MAX_BYTES as u32
 }
 
 #[wasm_bindgen]

@@ -6,7 +6,7 @@ usage() {
     cat <<'USAGE'
 Usage: scripts/build-dist.sh [--verify] [--version vMAJOR.MINOR.PATCH]
 
-Build the local host simulator, unified OpenDAC player firmware (used by both
+Build the local host simulator, paired OpenDAC player firmware (used by both
 the emulator and physical Nano hardware), and web emulator with bundled player
 firmware into target/dist/.
 
@@ -246,6 +246,7 @@ build_player_elf() {
     CARGO_TARGET_DIR= ./scripts/player.sh build
     mkdir -p "$staging/firmware"
     cp "$player_elf" "$staged_elf"
+    cp "$(dirname "$player_elf")/cal.elf" "$staging/firmware/cal.elf"
 }
 
 package_player() {
@@ -315,9 +316,11 @@ build_simulator() {
 }
 
 verify_player_clippy() {
-    CARGO_TARGET_DIR="$root/target/player" \
-        cargo clippy --offline --locked --release --target thumbv7m-none-eabi \
-        -p opendac-board --bin player --features audio-engine-output-irq -- -D warnings
+    local role
+    for role in cal-worker split-player; do
+        CARGO_TARGET_DIR="$root/target/player" cargo clippy --offline --locked --release --target thumbv7m-none-eabi \
+            -p opendac-board --bin player --features "$role" -- -D warnings || return 1
+    done
 }
 
 verify_player_memory() {
@@ -438,7 +441,7 @@ verify_group() {
 verify_dist() {
     local group
     export CARGO_TARGET_DIR="$root/target"
-    run_check player-panic-audit node scripts/audit-player-panics.mjs "$staged_elf"
+    run_check player-panic-audit node scripts/audit-player-panics.mjs --split "$staged_elf" "$staging/firmware/cal.elf"
     start_job verify_group player verify_player
     start_job verify_group bench verify_bench
     start_job verify_group host-web verify_host_and_web

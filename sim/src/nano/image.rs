@@ -25,6 +25,17 @@ pub(super) struct CalModule<'a> {
 
 /// Decode a Nano slot, single-load ARM ELF32 executable, or bare RX bytes.
 pub(super) fn decode(data: &[u8]) -> Result<Image<'_>, String> {
+    if data.starts_with(opendac::player_image::MAGIC) {
+        let (rx, cal) = opendac::player_image::decode(data)?;
+        vectors(rx, MAX_RX)?;
+        return Ok(Image {
+            rx,
+            cal: Some(CalModule {
+                size: cal.len(),
+                bytes: Some(cal),
+            }),
+        });
+    }
     if data.starts_with(ELF_MAGIC) {
         return elf(data);
     }
@@ -110,7 +121,10 @@ fn candidate(data: &[u8]) -> Result<Image<'_>, String> {
         1 => 0,
         2 if player_slot => {
             let size = word(data, CAL_ENTRY + 8)? as usize;
-            if size == 0 || size > CATALOG_BYTES as usize || !size.is_multiple_of(HEADER) {
+            if size == 0
+                || size > (BASE - CAL_RETENTION_BASE) as usize
+                || !size.is_multiple_of(HEADER)
+            {
                 return Err("invalid split Nano slot companion size".into());
             }
             size
@@ -615,7 +629,7 @@ mod tests {
 
     #[test]
     fn split_slot_borrows_padded_companion_across_mirror_boundaries() {
-        for size in [4, 0x3c00, 39_380, CATALOG_BYTES as usize] {
+        for size in [4, 0x3c00, 39_380, (BASE - CAL_RETENTION_BASE) as usize] {
             let companion = vec![0xa5; size];
             let (data, end, _) = split_slot(&companion);
             let image = decode(&data).unwrap();
@@ -686,7 +700,7 @@ mod tests {
             put(&mut data, offset, original);
             data.copy_within(..HEADER, mirror);
         }
-        for size in [0, 511, CATALOG_BYTES + 512, u32::MAX] {
+        for size in [0, 511, BASE - CAL_RETENTION_BASE + 512, u32::MAX] {
             put(&mut data, 0x230, size);
             assert!(decode(&data).is_err(), "companion size {size}");
         }
@@ -695,7 +709,7 @@ mod tests {
         put(&mut historical, 0x204, 2);
         assert!(decode(&historical).is_err());
 
-        let (oversized, _, _) = split_slot(&vec![0xa5; CATALOG_BYTES as usize + 1]);
+        let (oversized, _, _) = split_slot(&vec![0xa5; (BASE - CAL_RETENTION_BASE) as usize + 1]);
         assert!(decode(&oversized).is_err());
     }
 

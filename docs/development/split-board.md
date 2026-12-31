@@ -1,8 +1,7 @@
 # Split decoder board builds
 
-The default `audio-engine-output-irq` player remains unified. The same
-`opendac-board` package and `player` binary can also build a paired CAL module
-and Core A player. Use the [player recipe's](player-recipe.md) Thumb target and
+The player recipe always builds a paired CAL module and Core A player
+from the `opendac-board` package. Use the [player recipe's](player-recipe.md) Thumb target and
 compiler settings for both links.
 
 1. Build with `audio-engine-output-irq,cal-worker`. The CAL ELF has one RX

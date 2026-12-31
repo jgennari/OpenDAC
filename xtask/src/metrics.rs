@@ -11,7 +11,7 @@ pub const PSP_BYTES: u32 = PROCESS_STACK_BYTES;
 #[derive(Debug, PartialEq, Eq)]
 pub struct PlayerMetrics {
     pub elf_sha256: String,
-    pub rx_sha256: String,
+    pub player_sha256: String,
     pub low_rx_free_bytes: u64,
     pub msp_peak_bytes: u32,
     pub psp_peak_bytes: u32,
@@ -23,7 +23,7 @@ impl PlayerMetrics {
         let (_, low_rx_free_bytes) = memory::qualify_with_headroom(elf, profile)?;
         let metrics = Self {
             elf_sha256: sha256::digest(elf),
-            rx_sha256: sha256::digest(&nano::elf_rx(elf, profile)?),
+            player_sha256: sha256::digest(&crate::split::player_bin(elf)?),
             low_rx_free_bytes,
             msp_peak_bytes: msp,
             psp_peak_bytes: psp,
@@ -58,7 +58,7 @@ impl PlayerMetrics {
         format!(
             "{WORKLOAD}\t{}\t{}\t{}\t{}\t{}\n",
             self.elf_sha256,
-            self.rx_sha256,
+            self.player_sha256,
             self.low_rx_free_bytes,
             self.msp_peak_bytes,
             self.psp_peak_bytes,
@@ -84,7 +84,7 @@ impl PlayerMetrics {
         }
         Ok(Self {
             elf_sha256: digest(elf)?,
-            rx_sha256: digest(rx)?,
+            player_sha256: digest(rx)?,
             low_rx_free_bytes: low_rx.parse().map_err(|_| "invalid low RX byte count")?,
             msp_peak_bytes: msp.parse().map_err(|_| "invalid MSP byte count")?,
             psp_peak_bytes: psp.parse().map_err(|_| "invalid PSP byte count")?,
@@ -100,7 +100,7 @@ mod tests {
     fn gates_stack_and_low_rx_margins() {
         let mut metrics = PlayerMetrics {
             elf_sha256: "a".repeat(64),
-            rx_sha256: "b".repeat(64),
+            player_sha256: "b".repeat(64),
             low_rx_free_bytes: 4,
             msp_peak_bytes: MSP_BYTES - MIN_STACK_FREE_BYTES,
             psp_peak_bytes: PSP_BYTES - MIN_STACK_FREE_BYTES,

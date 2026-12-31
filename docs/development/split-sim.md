@@ -1,5 +1,9 @@
 # Split player imports in Virtual Nano
 
+The release `.bin` contains a 16-byte ODP1 header, 224 KiB Core A image
+and up to 48 KiB of CAL code. The [reader](../../src/player_image.rs) checks
+the decoder length and both payload checksums before loading.
+
 Import the Core A ELF through the desktop firmware picker or pass it to
 `Nano::load`. The ELF keeps its single RX load at `0x03050000` and carries
 the Core B decoder in a nonallocated `.cal_module` section. Desktop

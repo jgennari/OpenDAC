@@ -480,16 +480,20 @@ fn verify(elf: &Path, data: &Path) -> Result<(), Failure> {
     let profile = nano::PLAYER_PROFILE;
     let metadata = fs::metadata(elf).map_err(|error| format!("{}: {error}", elf.display()))?;
     nano::require(metadata.is_file(), "expected a regular ELF file")?;
+    let candidate = elf.with_extension("candidate");
     let elf = util::read_bounded(elf, 32 << 20)?;
-    let rx = nano::elf_rx(&elf, profile)?;
-    nano::require(
-        crate::split::module(&elf)?.is_none(),
-        "use player bench-check --split for a split player",
-    )?;
-    let mut slot = nano::pack(&rx, profile)?;
+    let companion =
+        crate::split::module(&elf)?.ok_or_else(|| "expected split firmware".to_string())?;
+    let mut slot = if candidate.try_exists().map_err(|e| e.to_string())? {
+        util::read_bounded(&candidate, nano::SLOT)?
+    } else {
+        nano::pack_elf(&elf, profile)?
+    };
     let rx = nano::verify(&slot, &elf, profile)?;
     let reset = nano::vectors(&rx, profile)?;
-    let (_, mirror) = nano::layout(&slot, 1)?;
+    let baseline = nano::pack(&rx, profile)?;
+    let mirror = (nano::CODE + rx.len() + companion.len().next_multiple_of(SECTOR))
+        .next_multiple_of(0x4000) as u32;
 
     let raws = references(data)?
         .into_iter()
@@ -521,10 +525,11 @@ fn verify(elf: &Path, data: &Path) -> Result<(), Failure> {
                     nano::SP
                 )?
             );
+            replay_split(&raw, &slot, &baseline, &rx, companion, reset)?;
             println!(
-                "{} {profile} {}",
+                "{} {profile} split handoff, {} decoder bytes",
                 path.display(),
-                handoff(execute(&raw, &slot)?, &rx, reset, nano::BASE)?
+                companion.len()
             );
             negative_checks(&raw, &mut slot, mirror)?;
             println!(

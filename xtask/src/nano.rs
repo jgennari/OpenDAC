@@ -114,12 +114,12 @@ pub fn pack(rx: &[u8], profile: &str) -> Result<Vec<u8>, String> {
     canonical_slot(rx, profile, layout::SLOT_LABEL, None)
 }
 
-/// Pack a player ELF, including its bound companion when present.
+/// Pack a player ELF, requiring its bound companion.
 pub fn pack_elf(raw: &[u8], profile: &str) -> Result<Vec<u8>, String> {
     let rx = elf_rx(raw, profile)?;
     match crate::split::module(raw)? {
         Some(module) => pack_split(&rx, module, profile),
-        None => pack(&rx, profile),
+        None => Err("missing split decoder".into()),
     }
 }
 

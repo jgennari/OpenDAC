@@ -215,6 +215,14 @@ impl<'a> Worker<'a> {
     }
 }
 
+/// Produce the symbol-free emulator image from the verified pair.
+pub fn player_bin(raw: &[u8]) -> Result<Vec<u8>, String> {
+    let rx = crate::nano::elf_rx(raw, crate::nano::PLAYER_PROFILE)?;
+    let cal = module(raw)?.ok_or("missing split decoder")?;
+    let header = opendac::player_image::header(&rx, cal)?;
+    Ok([header.as_slice(), &rx, cal].concat())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -270,6 +278,7 @@ mod tests {
         }
         let candidate = crate::nano::pack_elf(&raw, crate::nano::PLAYER_PROFILE).unwrap();
         crate::nano::verify(&candidate, &raw, crate::nano::PLAYER_PROFILE).unwrap();
-        assert!(crate::keep_firmware::keep(&path).is_err());
+        let bin = player_bin(&raw).unwrap();
+        assert_eq!(opendac::player_image::decode(&bin).unwrap().1, worker.bytes);
     }
 }

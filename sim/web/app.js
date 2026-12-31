@@ -24,7 +24,7 @@ async function fetchFirmwareAsset(name) {
   return response;
 }
 
-async function readReleaseFirmware(expectedVersion, virtualRxBytes) {
+async function readReleaseFirmware(expectedVersion, maxBytes) {
   if (!/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(expectedVersion)) {
     throw new Error("The page has an invalid firmware version.");
   }
@@ -40,7 +40,7 @@ async function readReleaseFirmware(expectedVersion, virtualRxBytes) {
   }
   if (typeof release.commit !== "string" || !/^[0-9a-f]{40}$/.test(release.commit)
       || typeof release.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(release.sha256)
-      || release.size !== virtualRxBytes) {
+      || !Number.isSafeInteger(release.size) || release.size <= 0 || release.size > maxBytes) {
     throw new Error("The firmware manifest has an invalid commit, SHA-256 or size.");
   }
   const image = await fetchFirmwareAsset("player.bin");
@@ -51,6 +51,7 @@ async function readReleaseFirmware(expectedVersion, virtualRxBytes) {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   const sha256 = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
   if (sha256 !== release.sha256) throw new Error("Firmware SHA-256 mismatch.");
+  if (String.fromCharCode(...bytes.subarray(0, 4)) !== "ODP1") throw new Error("Missing paired firmware header.");
   return bytes;
 }
 
@@ -127,7 +128,7 @@ function configureFirmware(wasm) {
     await runCommand(async () => {
       status.textContent = "Loading latest firmware…";
       try {
-        const bytes = await readReleaseFirmware(expectedVersion, wasm.player_rx_bytes());
+        const bytes = await readReleaseFirmware(expectedVersion, wasm.player_max_bytes());
         const value = registerFirmware(expectedVersion, bytes);
         version.value = value;
         if (canvas.dataset.mode !== "device") {

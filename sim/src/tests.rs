@@ -117,11 +117,9 @@ fn desktop_release_player_import_rollback_restore() {
         assert_eq!(path.extension().and_then(|ext| ext.to_str()), Some("bin"));
         let bytes = std::fs::read(&path)
             .unwrap_or_else(|error| panic!("{variable} ({}): {error}", path.display()));
-        assert_eq!(
-            bytes.len(),
-            RX_BYTES as usize,
-            "{variable} must be a 224 KiB OpenDAC player"
-        );
+        if variable == "OPENDAC_DESKTOP_RELEASE_PLAYER" || bytes.len() != RX_BYTES as usize {
+            opendac::player_image::decode(&bytes).expect("expected paired player");
+        }
         (path, bytes)
     };
     let (release, release_bytes) = player("OPENDAC_DESKTOP_RELEASE_PLAYER");

@@ -1,7 +1,7 @@
 //! Assemble the public site from the tested web and player artifacts.
 
 use crate::json::{self, Value};
-use crate::nano::{PLAYER_PROFILE, player_rx_limit, require};
+use crate::nano::require;
 use crate::sha256::digest;
 use crate::util::root_dir;
 use crate::zip::{read_zip, write_zip};
@@ -114,8 +114,7 @@ fn verify_player(version: &str, commit: &str, dist: &Path) -> Result<VerifiedPla
     let rx = take(&binary_name);
     let manifest = take("latest.json");
     let notices = take("THIRD_PARTY_NOTICES.md");
-    let capacity = player_rx_limit(PLAYER_PROFILE).expect("player profile");
-    require(rx.len() == capacity, "Incorrect player size")?;
+    opendac::player_image::decode(&rx)?;
     require(
         manifest_matches(&manifest, version, commit, &rx),
         "Player bytes, tag or commit do not match the release manifest",

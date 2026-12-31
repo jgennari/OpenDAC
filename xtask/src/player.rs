@@ -70,7 +70,7 @@ impl Recipe {
         command
     }
 
-    fn compiler(&self, variant: Option<&str>) -> Command {
+    fn compiler(&self, role: &str) -> Command {
         let mut command = self.cargo();
         if env::var_os("OPENDAC_PIN_PLAYER").is_some() {
             command.env(
@@ -78,11 +78,10 @@ impl Recipe {
                 self.root.join("scripts/player-rustc.sh"),
             );
         }
-        let features = if let Some(name) = variant {
-            format!("{FEATURES},{name}")
-        } else {
-            FEATURES.into()
-        };
+        let mut features = format!("{FEATURES},{role}");
+        if self.variant == Some("bench-gain") {
+            features.push_str(",bench-gain");
+        }
         let mut flags = env::var_os("RUSTFLAGS").unwrap_or_default();
         if !flags.is_empty() {
             flags.push(" ");
@@ -125,13 +124,10 @@ impl Recipe {
     }
 
     fn build(&self) -> Result<(), Failure> {
-        if self.variant != Some("split") {
-            return run(&mut self.compiler(self.variant));
-        }
         let dir = self.build_dir();
         let worker_dir = dir.join("worker");
         run(self
-            .compiler(Some("cal-worker"))
+            .compiler("cal-worker")
             .env("CARGO_TARGET_DIR", &worker_dir))?;
         let raw = read_bounded(&linked_elf(&worker_dir), 32 << 20)?;
         let worker = crate::split::Worker::parse(&raw)?;
@@ -141,7 +137,7 @@ impl Recipe {
             crate::sha256::digest(script.as_bytes())
         ));
         std::fs::write(&path, script).map_err(|e| e.to_string())?;
-        let mut compiler = self.compiler(Some("split-player"));
+        let mut compiler = self.compiler("split-player");
         for (name, value) in worker.definitions() {
             compiler
                 .arg("-C")
@@ -159,12 +155,8 @@ impl Recipe {
 
     fn verify_memory(&self, elf: &Path) -> Result<(), Failure> {
         let raw = read_bounded(elf, 32 << 20)?;
-        if self.variant == Some("split") {
-            let worker = read_bounded(&elf.with_file_name("cal.elf"), 32 << 20)?;
-            crate::split::Worker::parse(&worker)?.verify(&raw)?;
-        } else if crate::split::module(&raw)?.is_some() {
-            return Err("split decoder requires --split".to_string().into());
-        }
+        let worker = read_bounded(&elf.with_file_name("cal.elf"), 32 << 20)?;
+        crate::split::Worker::parse(&worker)?.verify(&raw)?;
         let report = crate::memory::qualify(&raw, PLAYER_PROFILE)?;
         println!(
             "{}\n{}\nPASS: offline player memory layout",
@@ -193,15 +185,13 @@ impl Recipe {
         audit
             .current_dir(&self.root)
             .arg("scripts/audit-player-panics.mjs");
-        if self.variant == Some("split") {
-            audit
-                .arg("--split")
-                .arg(elf)
-                .arg(elf.with_file_name("cal.elf"));
-        } else {
+        audit
+            .arg("--split")
+            .arg(elf)
+            .arg(elf.with_file_name("cal.elf"));
+        if self.variant.is_none() {
             let saved = crate::keep_firmware::keep(elf)?;
             println!("Player: {}", crate::keep_firmware::display_path(&saved));
-            audit.arg(elf);
         }
         run(&mut audit)?;
 
@@ -275,7 +265,7 @@ impl Recipe {
                 ])
                 .args(args))?;
         }
-        if self.variant != Some("split")
+        if self.variant.is_none()
             && env::var_os("OPENDAC_REFRESH_SIM").as_deref() != Some("0".as_ref())
         {
             run(Command::new("sh")
@@ -289,19 +279,10 @@ impl Recipe {
         self.verify_memory(elf)?;
         package_hardware::package(elf, &self.package_dir(), &self.root)?;
         self.verify_candidate()?;
-        if self.variant == Some("split") {
-            let dir = self.package_dir();
-            let candidate = read_bounded(&dir.join(format!("{ARTIFACT_NAME}.candidate")), SLOT)?;
-            let raw = read_bounded(elf, 32 << 20)?;
-            return Ok(crate::loader::verify_split(&self.root, &raw, &candidate)?);
-        }
-        let package_elf = self.package_dir().join(format!("{ARTIFACT_NAME}.elf"));
-        run(Command::new("sh")
-            .current_dir(&self.root)
-            .arg("./scripts/bench-verify.sh")
-            .arg("loader")
-            .arg("--elf")
-            .arg(package_elf))
+        let dir = self.package_dir();
+        let candidate = read_bounded(&dir.join(format!("{ARTIFACT_NAME}.candidate")), SLOT)?;
+        let raw = read_bounded(elf, 32 << 20)?;
+        Ok(crate::loader::verify_split(&self.root, &raw, &candidate)?)
     }
 }
 
@@ -339,8 +320,7 @@ pub fn cli(args: &[String]) -> i32 {
             rest @ ..,
         ] => {
             let variant = match rest {
-                [] => None,
-                ["--split"] => Some("split"),
+                [] | ["--split"] => None,
                 ["--bench-gain"] => Some("bench-gain"),
                 _ => {
                     eprint!("{USAGE}");

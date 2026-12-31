@@ -44,7 +44,16 @@ fn player_verification_and_staging() {
     let dist = root.join("dist");
     let web = root.join("web");
     let public = root.join("site");
-    let rx = vec![0xaa; player_rx_limit(PLAYER_PROFILE).unwrap()];
+    let core = vec![0xaa; player_rx_limit(PLAYER_PROFILE).unwrap()];
+    let cal = [7; 16];
+    let rx = [
+        opendac::player_image::header(&core, &cal)
+            .unwrap()
+            .as_slice(),
+        &core,
+        &cal,
+    ]
+    .concat();
     package_rx(VERSION, &rx, COMMIT, &dist, &repo).unwrap();
     let archive = format!("{PLAYER}.zip");
     assert_checksum(&dist, &archive);
@@ -223,7 +232,16 @@ fn rejects_invalid_player_archives_before_extracting() {
     let dist = root.join("dist");
     let output = root.join("player.bin");
     let public = root.join("site");
-    let rx = vec![0xaa; player_rx_limit(PLAYER_PROFILE).unwrap()];
+    let core = vec![0xaa; player_rx_limit(PLAYER_PROFILE).unwrap()];
+    let cal = [7; 16];
+    let rx = [
+        opendac::player_image::header(&core, &cal)
+            .unwrap()
+            .as_slice(),
+        &core,
+        &cal,
+    ]
+    .concat();
     let archive = package_rx(VERSION, &rx, COMMIT, &dist, &repo).unwrap();
     let name = archive.file_name().unwrap().to_str().unwrap();
     let checksum_path = dist.join(format!("{name}.sha256"));
@@ -290,7 +308,7 @@ fn rejects_invalid_player_archives_before_extracting() {
     let mut wrong_hash = entries.clone();
     wrong_hash[0].data[0] ^= 1;
     write_player_fixture(&dist, name, &write_zip(&wrong_hash));
-    expect_error(VERSION, COMMIT, "release manifest");
+    expect_error(VERSION, COMMIT, "header or checksum");
     let mut wrong_manifest_size = entries;
     wrong_manifest_size[1].data = std::str::from_utf8(&wrong_manifest_size[1].data)
         .unwrap()
@@ -551,7 +569,7 @@ fn dist_manifest_requires_matching_linked_player_metrics() {
     };
     let report = PlayerMetrics {
         elf_sha256: digest(b"player ELF"),
-        rx_sha256: digest(b"player RX"),
+        player_sha256: digest(b"player RX"),
         low_rx_free_bytes: 36_024,
         msp_peak_bytes: 112,
         psp_peak_bytes: 3712,

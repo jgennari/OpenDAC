@@ -28,6 +28,7 @@ target/dist/
     player.bin                 # ODP1 emulator image
     player-size.json           # comparison with the previous release
     opendac-player.elf
+    cal.elf
     opendac-player.candidate   # with private local reference inputs
     opendac-player.replay.json # after successful private replay verification
   web/

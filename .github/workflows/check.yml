@@ -98,27 +98,20 @@ jobs:
           cargo fetch --locked --target thumbv7m-none-eabi --target x86_64-unknown-linux-gnu
       - name: Lint the OpenDAC player
         run: |
-          ./scripts/with-mp3-toolchain.sh cargo clippy --offline --locked --release --target thumbv7m-none-eabi \
-            -p opendac-board --bin player --features audio-engine-output-irq -- -D warnings
-      - name: Build the unified Cortex-M3 IRQ player
+          for role in cal-worker split-player; do
+            ./scripts/with-mp3-toolchain.sh cargo clippy --offline --locked --release --target thumbv7m-none-eabi \
+              -p opendac-board --bin player --features "$role" -- -D warnings
+          done
+      - name: Build the paired Cortex-M3 IRQ player
         run: |
           ./scripts/with-mp3-toolchain.sh ./scripts/player.sh build
           elf=$(./scripts/player.sh path)
           echo "PLAYER_ELF=$elf" >> "$GITHUB_ENV"
-      - name: Check the split decoder without publishing private artifacts
-        run: |
-          ./scripts/with-mp3-toolchain.sh ./scripts/player.sh build --split
-          NANO_RX=$(./scripts/player.sh path --split)
-          export NANO_RX
-          node scripts/audit-player-panics.mjs --split "$NANO_RX" "$(dirname "$NANO_RX")/cal.elf"
-          cargo test --offline --locked -p opendac-xtask --lib linked_pair_rejects_mutations -- --ignored
-          sudo apt-get update
-          sudo apt-get install -y libasound2-dev libudev-dev pkg-config
-          cargo test --offline --locked --release -p opendac-sim --lib linked_crash_cal -- --ignored
-          cargo test --offline --locked --release -p opendac-sim --test dual_core linked_separate_cal_module -- --ignored
+          echo "CAL_ELF=$(dirname "$elf")/cal.elf" >> "$GITHUB_ENV"
+          NANO_RX="$elf" cargo test --offline --locked -p opendac-xtask --lib linked_pair_rejects_mutations -- --ignored
       - name: Audit, qualify, and package the linked player
         run: |
-          node scripts/audit-player-panics.mjs "$PLAYER_ELF"
+          node scripts/audit-player-panics.mjs --split "$PLAYER_ELF" "$CAL_ELF"
           cargo run --offline --locked --quiet -p opendac-xtask -- verify-memory "$PLAYER_ELF"
           cargo run --offline --locked --quiet -p opendac-xtask -- package-player "$VERSION" \
             --elf "$PLAYER_ELF" --dist target/ci-player
@@ -133,7 +126,9 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: player-elf
-          path: ${{ env.PLAYER_ELF }}
+          path: |
+            ${{ env.PLAYER_ELF }}
+            ${{ env.CAL_ELF }}
           if-no-files-found: error
           retention-days: 14
 

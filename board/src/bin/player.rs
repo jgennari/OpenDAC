@@ -2,6 +2,12 @@
 #![cfg_attr(target_os = "none", no_main)]
 #![deny(unsafe_code)]
 
+#[cfg(all(
+    target_os = "none",
+    not(any(feature = "cal-worker", feature = "split-player"))
+))]
+compile_error!("Build both cores with scripts/player.sh build.");
+
 #[cfg(all(target_os = "none", feature = "cal-worker", feature = "split-player"))]
 compile_error!("cal-worker and split-player are mutually exclusive.");
 

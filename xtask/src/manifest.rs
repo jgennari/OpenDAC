@@ -255,7 +255,7 @@ fn metrics_node(dir: Option<&Path>, artifacts: &[Artifact]) -> Result<Node, Stri
     let report = PlayerMetrics::parse(&text).map_err(|error| format!("{profile}: {error}"))?;
     report.validate()?;
     for (artifact_path, expected) in [
-        ("firmware/player.bin", &report.rx_sha256),
+        ("firmware/player.bin", &report.player_sha256),
         ("firmware/opendac-player.elf", &report.elf_sha256),
     ] {
         if !artifacts
@@ -271,7 +271,7 @@ fn metrics_node(dir: Option<&Path>, artifacts: &[Artifact]) -> Result<Node, Stri
         profile.to_owned(),
         Node::Object(vec![
             ("elf_sha256".into(), Node::Str(report.elf_sha256)),
-            ("rx_sha256".into(), Node::Str(report.rx_sha256)),
+            ("player_sha256".into(), Node::Str(report.player_sha256)),
             (
                 "low_rx_free_bytes".into(),
                 Node::Int(report.low_rx_free_bytes),
