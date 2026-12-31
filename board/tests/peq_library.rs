@@ -76,7 +76,9 @@ fn viewport_resolves_stable_focus_and_includes_preceding_rows_at_end() {
         index: 1,
         anchor: Some(Id::Imported(7)),
     };
-    let rows = viewport(request, 4, 7, 0, false, entries);
+    let rows = viewport(request, 4, 7, 0, false, entries.len(), |i| {
+        entries.get(i).copied().flatten()
+    });
     assert_eq!((rows.index, rows.first), (7, 5));
     assert_eq!(
         rows.rows.map(|row| row.unwrap().id),
