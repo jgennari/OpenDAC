@@ -151,8 +151,7 @@ The second run verified the retained snapshot at 3,077,352 ms uptime
 before the mode switch. The Mac scheduled its first buffer at 72.71 ms and
 rendered all 92,640,000 frames over 1,930.005 s. Control remained absent
 through the return deadline. This timed capture is also **incomplete**.
-Keep the return check open. For a supervised repeat, set an operator timer
-at stream start so the physical button is available after 30 minutes.
+The [short exit check](#active-dac-exit-on-macos) tested the return separately.
 
 The second late DAC1 read at 45,791,916 ms uptime showed one start, normal
 stream end and zero errors, invalid packets, queue overflows or underruns.
@@ -180,3 +179,16 @@ images were verified before the primary write. Full readbacks matched the
 new candidate and unchanged stock secondary. Home reported flags 3 with
 all DAC1 counters clear. All ten [CI jobs](https://github.com/jgennari/OpenDAC/actions/runs/52878116587)
 passed after retrying the macOS job for hosted runner availability.
+
+The supervised exit on `ac5e157` **passed** on the same Mac. With the jack
+empty and the 48 kHz stream still active, the operator tapped Play and
+confirmed the USB menu returned. Control reappeared 40.542 s after the
+prompt, including operator time, within the 120 s limit. The Mac lost the
+DAC endpoint as expected. DAC1 showed one start, 56,109 accepted packets,
+56.103 nominal steady seconds, 93–171 frames queued and a normal exit.
+Invalid packets, queue overflows, underruns and firmware errors were all zero.
+
+The qualifier marked this short capture **incomplete** solely because it
+requires 1,800 steady seconds. The two endurance snapshots came from
+`a9a4d7d`. No single capture verifies both endurance and prompt exit on
+`ac5e157`. These checks cover digital behavior only.
