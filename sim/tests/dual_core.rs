@@ -6,10 +6,10 @@ use opendac::ui::Event;
 use opendac_sim::nano::Nano;
 use std::path::{Path, PathBuf};
 
-#[path = "common/replay.rs"]
-mod replay;
 #[path = "common/pcm_fixtures.rs"]
 mod pcm_fixtures;
+#[path = "common/replay.rs"]
+mod replay;
 use pcm_fixtures::{mp3_reference, wav_fixture};
 
 const HIGH_FRAMES: usize = 100_000;
@@ -63,6 +63,9 @@ fn select_track(nano: Nano, name: &str, data: Vec<u8>) -> Nano {
 }
 
 fn select_first_track(mut nano: Nano, media: Vec<(String, Vec<u8>)>, settle_slices: usize) -> Nano {
+    if nano.cycles() == 0 && nano.stack_watermarks().is_none() {
+        nano.enable_stack_measurement();
+    }
     nano.mount(media).unwrap();
     for _ in 0..16 {
         let wire = run_instructions(&mut nano, 1_000_000);
@@ -539,9 +542,9 @@ fn linked_core_b_startup_fault_and_missing_ack_retire_silently() {
         let offset = (reset - source) as usize;
         for instruction in [0xde00_u16, 0xbf30] {
             let mut nano = Nano::load(&image).unwrap();
-            cal_source_mut_after_reset(&mut nano)[offset..offset + 2]
+            nano = select_track(nano, "PULSE.flac", file.clone());
+            nano.cal_module_ram().unwrap().1[offset..offset + 2]
                 .copy_from_slice(&instruction.to_le_bytes());
-            let nano = select_track(nano, "PULSE.flac", file.clone());
             verify_silent_fault(nano, 8, None, "CAL reset shim checksum");
         }
         return;
@@ -827,7 +830,10 @@ fn linked_wav_48k_matches_synthesized_pcm() {
     );
     verify_exact_wire(&wire, &expected, "48 kHz WAV PCM16");
     let profile = read_player_profile(&mut nano, 3);
-    assert_eq!(profile[0], u32::MAX, "WAV PCM bypasses Core B");
+    assert!(
+        (1..87_382).contains(&profile[0]),
+        "missing WAV CAL timing: {profile:?}"
+    );
     assert!((1..349_526).contains(&profile[1]), "{profile:?}");
     assert!(profile[2] < 120_000, "{profile:?}");
     assert_eq!(profile[3], 0, "{profile:?}");
@@ -1738,12 +1744,12 @@ fn linked_separate_cal_module_absent_retires_silently() {
     if nano.cal_module_ram().is_none() {
         return;
     }
-    cal_source_mut_after_reset(&mut nano).fill(0);
-    let nano = select_track(
+    let mut nano = select_track(
         nano,
         "PULSE.flac",
         read_fixture("board/tests/fixtures/pulse.flac"),
     );
+    nano.cal_module_ram().unwrap().1.fill(0);
     verify_silent_fault(nano, 8, None, "missing separate CAL module");
 }
 
@@ -1756,28 +1762,18 @@ fn linked_separate_cal_module_damage() {
         if nano.cal_module_ram().is_none() {
             return;
         }
-        let source = cal_source_mut_after_reset(&mut nano);
-        let index = [0, source.len() / 2, source.len() - 1][sample];
-        source[index] ^= 1;
-        let nano = select_track(
+        let mut nano = select_track(
             nano,
             "PULSE.flac",
             read_fixture("board/tests/fixtures/pulse.flac"),
         );
+        // Inject into retained RAM after both Reset and the catalog probe
+        // have checked the companion, immediately before CAL launch.
+        let source = nano.cal_module_ram().unwrap().1;
+        let index = [0, source.len() / 2, source.len() - 1][sample];
+        source[index] ^= 1;
         verify_silent_fault(nano, 8, None, "damaged separate CAL module");
     }
-}
-
-// Legacy images verify the source copied by Reset at playback start.
-// For paired images let Reset finish its companion check before injecting
-// a retained-source fault, so these tests still reach playback recovery.
-fn cal_source_mut_after_reset(nano: &mut Nano) -> &mut [u8] {
-    let in_place = nano.cal_module_ram().unwrap().0.is_empty();
-    if in_place {
-        nano.run(300_000).unwrap();
-    }
-    let (handoff, retained, _) = nano.cal_module_ram().unwrap();
-    if in_place { retained } else { handoff }
 }
 
 #[test]
