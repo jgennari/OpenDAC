@@ -170,3 +170,33 @@ runs first observed completion at 1.091 s on the previous image and
 The host suite passed. Desktop Play-to-pause measured 306.141 ms against
 300 ms on the first full attempt after the test change. The unchanged
 rerun measured 277.366 ms with zero underruns and passed all 18 checks.
+
+### Linked guard integration
+
+The guard patch from `b33f8a0` is present as `a85d273`. Later changes
+include queued PCM in the feedback so that a full reserve tolerates DMA
+jitter. On the verified macOS ELF at `a17e0cb`, the 30 linked dual-core
+tests and all three PEQ matrix tests passed. The normal streaming FLAC24
+test retained ten Wet sections at 96 kHz with 32,666 µs minimum ready
+audio. The corresponding host run passed 23 decode-core tests and the
+retirement handoff test. One test requiring private originals was ignored.
+
+A separate temporary Virtual Nano probe used the
+[PEQ matrix](../../sim/tests/peq_matrix.rs) seed and its 98,305-frame
+96 kHz stereo FLAC24 fixture alone. It read NTV1 then PEQ1 after each
+500,000-instruction slice, draining the host and collecting I²S words.
+After the first Wet sample past 10,000 retired frames, the probe used
+`hold_playback_foreground(12_000)`, ran 400,000 instructions and ended
+the rollover replay before the same queries, eleven times. It then
+resumed normal slices until EOF.
+
+- Revision 1 changed from ten Wet sections to zero sections in Skip.
+  The first observed Skip was at 57,600 retired frames. The final 40,961
+  stereo frames matched a settled −6 dB trim-only engine on both channels
+  after discarding the low eight bits for the 24-bit reserve. All frames
+  retired with zero missed deadlines and underflows.
+- The guard cannot supply PCM while Core A is stalled. In separate
+  overload trials, 14 holds of 13 ms caused fault 24 with an underflow at
+  54,720 frames, and 12.5 ms holds caused an earlier underflow. These are
+  synthetic scheduling experiments, not physical Nano measurements or a
+  guaranteed stall tolerance.
