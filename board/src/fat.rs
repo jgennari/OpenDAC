@@ -8,6 +8,7 @@ mod cache;
 #[cfg(feature = "player")]
 pub use cache::CacheFile;
 mod long_name;
+pub mod peq;
 mod stream;
 
 #[cfg(feature = "player")]
@@ -104,6 +105,7 @@ struct Layout {
     sectors_per_cluster: u32,
     clusters: u32,
     root: u32,
+    serial: u32,
 }
 
 impl Layout {
@@ -151,6 +153,7 @@ impl Layout {
             sectors_per_cluster: spc,
             clusters,
             root: dword(b, 44),
+            serial: dword(b, 67),
         };
         layout.check(layout.root)?;
         Ok(layout)
@@ -1230,6 +1233,276 @@ mod tests {
             }
         }
         slots
+    }
+
+    const EQ: u32 = 143;
+    const EQ_TAIL: u32 = 141;
+    const PRESET: u32 = 150;
+    const PRESET_TAIL: u32 = 220;
+    const SETTINGS: &[u8] = b"Preamp: -3.0 dB\nFilter 1: ON PK Fc 65 Hz Gain 5.0 dB Q 0.77\n";
+    const EQ_NAME: &str = "Long headphone profile with a discriminating suffix 🎵 [A].txt";
+    const EQ_ALIAS: &[u8; 11] = b"PROFILE1TXT";
+
+    fn eq_disk(serial: u32) -> Disk {
+        let mut disk = Disk::new(0);
+        put32(disk.block(0), 67, serial);
+        disk.slot(131, 1, b"EQ         ", 16, EQ, 0);
+        disk.link(EQ, EQ_TAIL);
+        disk.link(EQ_TAIL, EOC);
+        disk.block(disk.data(EQ)).fill(0xe5);
+        let middle = disk.data(EQ) + 1;
+        disk.block(middle).fill(0xe5);
+        let slots = lfn_slots(EQ_NAME, EQ_ALIAS);
+        let count = usize::from(slots[0][0] & 31);
+        disk.block(middle)[480..].copy_from_slice(&slots[0]);
+        for (index, slot) in slots[1..count].iter().enumerate() {
+            disk.block(disk.data(EQ_TAIL))[index * 32..][..32].copy_from_slice(slot);
+        }
+        disk.slot(
+            EQ_TAIL,
+            count - 1,
+            EQ_ALIAS,
+            0x20,
+            PRESET,
+            1024 + SETTINGS.len() as u32,
+        );
+        disk.link(PRESET, PRESET_TAIL);
+        disk.link(PRESET_TAIL, EOC);
+        for sector in 0..2 {
+            for line in disk.block(disk.data(PRESET) + sector).chunks_exact_mut(2) {
+                line.copy_from_slice(b"#\n");
+            }
+        }
+        disk.block(disk.data(PRESET_TAIL))[..SETTINGS.len()].copy_from_slice(SETTINGS);
+        disk
+    }
+
+    fn peq_step(
+        job: &mut peq::Discovery,
+        mount: peq::Mount,
+        fs: &mut OwnedFat32<Disk>,
+        bytes: &mut [u8; peq::MAX_BYTES],
+    ) -> Result<peq::Step, peq::Failure<u64>> {
+        let before = fs.disk.reads;
+        let step = job.poll(mount, fs, bytes);
+        assert!(fs.disk.reads - before <= 1);
+        step
+    }
+
+    #[test]
+    fn peq_discovery_retries_fragmented_lfn_and_file_then_revalidates_selected_bytes() {
+        let mut disk = eq_disk(17);
+        let retry = disk.data(EQ_TAIL);
+        disk.fail = Some(retry);
+        let mut fs = OwnedFat32::mount(disk).unwrap();
+        let mount = peq::Mount {
+            source: peq::Source::Sd,
+            generation: 1,
+        };
+        let mut job = peq::Discovery::new();
+        let mut bytes = [0; peq::MAX_BYTES];
+        job.scan(mount, &mut fs).unwrap();
+        let mut found = None;
+        let mut complete = false;
+        let mut retries = 0;
+        for _ in 0..60 {
+            match peq_step(&mut job, mount, &mut fs, &mut bytes) {
+                Ok(peq::Step::Pending) => {}
+                Err(peq::Failure::Fat(Error::Device(lba))) if lba == retry => retries += 1,
+                Ok(peq::Step::Row(row)) => {
+                    assert_eq!(found, None);
+                    assert_eq!(job.name(), peq::Name::Long(EQ_NAME));
+                    found = Some(row.result.unwrap());
+                }
+                Ok(peq::Step::Done) => {
+                    complete = true;
+                    break;
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        assert!(complete);
+        assert_eq!(retries, 1);
+        let original = found.unwrap();
+        assert_eq!(original.location.serial, 17);
+        assert_eq!(&bytes[1024..original.bytes as usize], SETTINGS);
+
+        job.import(mount, &mut fs, original, 48_000).unwrap();
+        let result = (0..60).find_map(|_| match peq_step(&mut job, mount, &mut fs, &mut bytes) {
+            Ok(peq::Step::Pending) => None,
+            other => Some(other),
+        });
+        let Some(Ok(peq::Step::Imported(opendac::peq::import::Import::Ready(profile)))) = result
+        else {
+            panic!("{result:?}");
+        };
+        assert_eq!(profile.preamp, -30);
+        assert_eq!(profile.bands[0].hz, 65);
+
+        // Same path, same length and still syntactically valid.
+        fs.disk.block(fs.disk.data(PRESET_TAIL))[9] = b'4';
+        job.import(mount, &mut fs, original, 48_000).unwrap();
+        let result = (0..60).find_map(|_| match peq_step(&mut job, mount, &mut fs, &mut bytes) {
+            Ok(peq::Step::Pending) => None,
+            other => Some(other),
+        });
+        assert_eq!(result, Some(Err(peq::Failure::Changed)));
+
+        let mut other = OwnedFat32::mount(eq_disk(18)).unwrap();
+        let internal = peq::Mount {
+            source: peq::Source::Internal,
+            generation: 1,
+        };
+        assert_eq!(
+            job.import(internal, &mut other, original, 48_000),
+            Err(peq::Failure::Missing),
+        );
+        job.scan(internal, &mut other).unwrap();
+        let row = (0..60)
+            .find_map(
+                |_| match peq_step(&mut job, internal, &mut other, &mut bytes) {
+                    Ok(peq::Step::Pending) => None,
+                    Ok(peq::Step::Row(row)) => Some(row),
+                    unexpected => panic!("{unexpected:?}"),
+                },
+            )
+            .unwrap();
+        assert_eq!(row.location.source, peq::Source::Internal);
+        assert_eq!(row.location.path, original.location.path);
+        assert_eq!(row.result.unwrap().content, original.content);
+    }
+
+    #[test]
+    fn peq_import_rejects_a_second_match_before_reading_contents() {
+        let mut fs = OwnedFat32::mount(eq_disk(17)).unwrap();
+        let mount = peq::Mount {
+            source: peq::Source::Sd,
+            generation: 1,
+        };
+        let mut job = peq::Discovery::new();
+        let mut bytes = [0; peq::MAX_BYTES];
+        job.scan(mount, &mut fs).unwrap();
+        let original = (0..60)
+            .find_map(|_| match peq_step(&mut job, mount, &mut fs, &mut bytes) {
+                Ok(peq::Step::Pending) => None,
+                Ok(peq::Step::Row(row)) => Some(row.result.unwrap()),
+                other => panic!("{other:?}"),
+            })
+            .unwrap();
+
+        let alias = b"PROFILE2TXT";
+        let slots = lfn_slots(EQ_NAME, alias);
+        let count = usize::from(slots[0][0] & 31);
+        for (index, slot) in slots[..count].iter().enumerate() {
+            fs.disk.block(fs.disk.data(EQ_TAIL))[(count + index) * 32..][..32]
+                .copy_from_slice(slot);
+        }
+        fs.disk
+            .slot(EQ_TAIL, count * 2, alias, 0x20, PRESET, original.bytes);
+        fs.disk.fail = Some(fs.disk.data(PRESET));
+        job.import(mount, &mut fs, original, 48_000).unwrap();
+
+        let result = (0..60).find_map(|_| match peq_step(&mut job, mount, &mut fs, &mut bytes) {
+            Ok(peq::Step::Pending) => None,
+            other => Some(other),
+        });
+        assert_eq!(result, Some(Err(peq::Failure::AmbiguousPath)));
+        assert_eq!(fs.disk.fail, Some(fs.disk.data(PRESET)));
+    }
+
+    #[test]
+    fn peq_discovery_rejects_ambiguous_root_and_obsolete_mount() {
+        let mut disk = eq_disk(17);
+        // Case-insensitive long name shadows the short /EQ/ directory.
+        let alias = b"OTHER      ";
+        let lfn = lfn_slots("Eq", alias);
+        disk.block(disk.data(131))[64..96].copy_from_slice(&lfn[0]);
+        disk.slot(131, 3, alias, 16, 167, 0);
+        let mut fs = OwnedFat32::mount(disk).unwrap();
+        let mount = peq::Mount {
+            source: peq::Source::Sd,
+            generation: 1,
+        };
+        let mut job = peq::Discovery::new();
+        let mut bytes = [0; peq::MAX_BYTES];
+        job.scan(mount, &mut fs).unwrap();
+        let result = (0..60).find_map(|_| match peq_step(&mut job, mount, &mut fs, &mut bytes) {
+            Ok(peq::Step::Pending) => None,
+            other => Some(other),
+        });
+        assert_eq!(result, Some(Err(peq::Failure::AmbiguousPath)));
+
+        job.scan(mount, &mut fs).unwrap();
+        assert_eq!(
+            peq_step(
+                &mut job,
+                peq::Mount {
+                    generation: 2,
+                    ..mount
+                },
+                &mut fs,
+                &mut bytes
+            ),
+            Err(peq::Failure::StaleMount),
+        );
+        job.scan(mount, &mut fs).unwrap();
+        fs.disk.removed = true;
+        assert_eq!(
+            peq_step(&mut job, mount, &mut fs, &mut bytes),
+            Err(peq::Failure::Fat(Error::Device(u64::MAX))),
+        );
+    }
+
+    #[test]
+    fn peq_discovery_rejects_bad_chain_oversize_and_bad_text_then_continues() {
+        let mut disk = eq_disk(17);
+        let index = EQ_NAME.encode_utf16().count().div_ceil(13) - 1;
+        let first = disk.data(EQ_TAIL);
+        disk.slot(EQ_TAIL, index, EQ_ALIAS, 0x20, PRESET, 2049);
+        disk.slot(EQ_TAIL, index + 1, b"CHAIN   TXT", 0x20, PRESET, 12);
+        disk.slot(
+            EQ_TAIL,
+            index + 2,
+            b"TEXT    TXT",
+            0x20,
+            PRESET_TAIL,
+            SETTINGS.len() as u32,
+        );
+        disk.slot(EQ_TAIL, index + 3, b"EMPTY   TXT", 0x20, 0, 0);
+        disk.slot(EQ_TAIL, index + 4, b"FOLDER  TXT", 0x10, 167, 0);
+        disk.block(first)[(index + 5) * 32] = 0;
+        disk.block(disk.data(PRESET_TAIL))[0] = b'X';
+        let mut fs = OwnedFat32::mount(disk).unwrap();
+        let mount = peq::Mount {
+            source: peq::Source::Internal,
+            generation: 1,
+        };
+        let mut job = peq::Discovery::new();
+        let mut bytes = [0; peq::MAX_BYTES];
+        job.scan(mount, &mut fs).unwrap();
+        let mut rows = core::iter::from_fn(|| {
+            for _ in 0..60 {
+                match peq_step(&mut job, mount, &mut fs, &mut bytes).unwrap() {
+                    peq::Step::Pending => {}
+                    peq::Step::Row(row) => return Some(row.result),
+                    peq::Step::Done => return None,
+                    other => panic!("{other:?}"),
+                }
+            }
+            panic!("discovery did not finish");
+        });
+        assert_eq!(rows.next(), Some(Err(peq::Rejection::TooLarge)));
+        assert_eq!(rows.next(), Some(Err(peq::Rejection::Chain)));
+        assert_eq!(
+            rows.next(),
+            Some(Err(peq::Rejection::Text {
+                line: Some(1),
+                slot: None,
+                reason: opendac::peq::import::Reason::UnknownCommand,
+            })),
+        );
+        assert_eq!(rows.next(), Some(Err(peq::Rejection::Empty)));
+        assert_eq!(rows.next(), None);
     }
 
     #[test]

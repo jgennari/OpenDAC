@@ -776,3 +776,10 @@ mod playback;
 use playback::FlacArena;
 #[cfg(feature = "bench-gain")]
 use playback::native_stop;
+
+#[path = "media/discovery.rs"]
+#[allow(
+    dead_code,
+    reason = "scheduler integration consumes the foreground PEQ adapter"
+)]
+pub(crate) mod discovery;
