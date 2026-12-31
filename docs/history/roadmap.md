@@ -4,6 +4,13 @@
 
 These checklists describe each release at the time it shipped. Build limits and procedures may have changed since then.
 
+## v0.7.1 — Firmware size and split decoder
+
+- [x] Recover 4,024 bytes above the unified reserve with [matching pinned player bytes](../development/opt-player.md) on macOS and Linux.
+- [x] Verify [96 KiB of extra payload and 48 KiB of relocated code](../development/cap-hardware.md) on one Nano.
+- [x] Verify [40,652 usable Core A bytes](../development/split-board.md#integrated-measurements), paired Loader replay and simulated playback.
+- [x] Observe [physical MP3 and FLAC frame counts](../verification/split-nano.md) before and after a forced battery restart and verify rollback. OLED health failed.
+
 ## Completed checks across milestones
 
 These results cover individual checks from the v0.6.0–v0.8.0 plans. The remaining hardware and platform work stays on the [active roadmap](../../ROADMAP.md).

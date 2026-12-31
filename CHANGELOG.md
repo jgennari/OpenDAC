@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## v0.7.1
+
+### Player and emulator
+
+- Reduced firmware space used by library indexing, metadata handling and USB transfers. The unified player now has 4,044 bytes available above the existing reserve, up from 20 bytes in the v0.7.0 Linux release build.
+- Virtual Nano can load a paired player ELF with a separately linked MP3 and FLAC decoder. The public player download remains a single 224 KiB binary for the emulator only.
+
+### Developer tools
+
+- Pinned the MP3 compiler and stabilized firmware builds across macOS and Linux. The pinned builds produced identical player bytes on both hosts.
+- Added an opt-in split decoder build with `./scripts/player.sh build --split`. It leaves 40,652 bytes available on Core A. The build checks the shared layout, and the player checks the decoder before starting Core B.
+- On a development Nano, both codecs reached their expected frame counts before and after a forced battery restart. The damaged display blocked normal shutdown. Cold boot and analog output remain unverified.
+
+No migration is required. Use the paired ELF with this version of Virtual Nano when testing the split decoder.
+
 ## v0.7.0
 
 ### USB audio

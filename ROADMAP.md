@@ -12,10 +12,6 @@
 
 ## v0.8.0 — Large-card library & physical controls
 
-### Firmware size
-
-- [x] Recover 4,024 bytes above the unchanged reserve and verify [identical pinned player bytes](docs/development/opt-player.md) on local macOS arm64 and Ubuntu amd64.
-
 ### Library and controls
 
 - [ ] Compare v0.5.0 and v0.5.1 with a first-time listener. Record wrong turns, time to first audio, recognition of the active song and version suffix, and asleep pause behavior. [Simulator comparison](docs/verification/interface-v051.md)
@@ -80,10 +76,6 @@ Complete the v0.9.0 release-candidate gates above before promoting the hardware 
 
 ### Cache performance and RAM ownership
 
-- [x] Verify [96 KiB of additional payload and 48 KiB of relocated code](docs/development/cap-hardware.md) on a USB-powered dev Nano.
-- [x] Verify [40,652 usable Core A bytes with the guarded split decoder](docs/development/cap-core.md#guarded-staging-experiment) in simulation.
-- [x] Build and verify the [paired player and decoder](docs/development/split-board.md#integrated-measurements) with `--split`. Both saved Loaders delivered the pair and simulated FLAC matched 10,243,548 frames.
-- [x] Observe [split MP3 and FLAC playback](docs/verification/split-nano.md) through exact frame counts before and after a forced battery restart. Verify Live → Loader rollback.
 - [ ] Repeat split qualification with a healthy OLED. Verify battery cold boot, unplugged playback, catalog reuse and early failure recovery.
 - [ ] Check the [20 KiB reservation, catalog boundaries and 48 KiB Loader region](docs/firmware/memory-map.md#core-a-working-memory) across cold boot, Loader return and recovery. Keep unqualified ranges out of the budget.
 - [ ] Measure cache misses and SD reads on HW 1.0.0 for Files, Artists and Albums. Include Back after paging through a child folder.
@@ -108,6 +100,7 @@ Keep production builds independent of [stock fixtures](docs/history/stock-option
 
 | Area | Evidence and scope |
 | --- | --- |
+| Firmware v0.7.1 | [Unified size and reproducibility](docs/development/opt-player.md) and [split decoder playback](docs/verification/split-nano.md) verified. Cold boot and analog output remain open. |
 | USB and desktop v0.7.0 | [Mac USB and three-platform desktop checks](docs/verification/v070-matrix.md) covered SD file integrity, two DAC endurance runs and a separate active exit on revised firmware. Physical Windows and Linux USB checks remain open for v0.9.0. |
 | Digital player v0.6.0 | [Nano controls and File recovery](docs/verification/v060-controls.md), [playback matrix](docs/verification/v060-matrix.md) and [linked fault tests](docs/development/060-core.md) passed within the [archived scope](docs/history/roadmap.md#v060--digital-player--signal-tool-qualification-on-hw-100). Electrical and multi-card checks remain open for v0.9.0. |
 | Diagnostics v0.5.15 | [Physical Nano tests](docs/verification/v0515-nano.md) covered FLAC, automatic advance, exact 96 kHz EOF, mixed rates, wake and a live tone. [Control latency](docs/development/0515-controls.md) remains simulator-only. |
