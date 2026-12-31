@@ -1,4 +1,6 @@
 //! Core A read-ahead for the sequential compressed audio stream.
+use opendac_board::decode_core::Client;
+
 pub(super) const BYTES: usize = 8192;
 
 pub(super) struct Source {
@@ -55,11 +57,35 @@ impl Source {
         Ok(count)
     }
 
+    pub(super) fn publish(&mut self, client: &mut Client<'_>) -> bool {
+        client.poll_input(|offset, out| self.deliver(offset, out))
+    }
+
+    pub(super) fn pump(
+        &mut self,
+        client: &mut Client<'_>,
+        now: u32,
+        read: impl FnOnce(u32, &mut [u8]) -> Result<usize, ()>,
+    ) -> (bool, Option<u32>) {
+        // Give CAL buffered bytes before touching FAT/SD. If it was waiting
+        // for this read, publish the new bytes before yielding to foreground.
+        let published = self.publish(client);
+        let completed = self.poll(now, read);
+        let published = published || (completed.is_some() && self.publish(client));
+        (published, completed)
+    }
+
     pub(super) fn prefilled(&self) -> Result<bool, ()> {
         if self.fault {
             return Err(());
         }
         Ok(self.next == self.size || self.next - self.head >= (BYTES - 1024) as u32)
+    }
+
+    pub(super) fn discovery_reserve(&self) -> bool {
+        // The ring must already be in frame read-ahead mode. A metadata
+        // window can be exhausted even though its last sector has arrived.
+        self.limit == self.size && !self.pending && self.prefilled() == Ok(true)
     }
 
     pub(super) fn urgent(&self, now: u32) -> bool {

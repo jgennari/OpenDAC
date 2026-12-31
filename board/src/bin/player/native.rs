@@ -729,17 +729,16 @@ impl Player {
     pub fn input(&mut self, read: impl FnOnce(u32, &mut [u8]) -> Result<usize, ()>) -> bool {
         let source = self.source.as_mut().unwrap();
         let client = self.worker.as_mut().unwrap().client();
-        client.poll_input(|offset, dst| source.deliver(offset, dst));
-        let now = now_us();
         let mut polled = false;
-        if let Some(start) = source.poll(now, |offset, dst| {
+        let (published, completed) = source.pump(client, now_us(), |offset, dst| {
             polled = true;
             self.source_polls = self.source_polls.saturating_add(1);
             read(offset, dst)
-        }) {
+        });
+        if let Some(start) = completed {
             self.peak_source_us = self.peak_source_us.max(now_us().wrapping_sub(start));
         }
-        polled
+        published || polled
     }
 
     pub(super) fn input_budget(&self) -> u32 {
@@ -758,6 +757,16 @@ impl Player {
         self.phase == PLAYING
             && !self.stopping
             && (paused || self.render.as_ref().is_some_and(Render::browse_reserve))
+    }
+
+    pub(super) fn can_discover(&self, paused: bool) -> bool {
+        self.can_browse(paused)
+            && (paused
+                || self.rate_hz < 88_200
+                || self
+                    .source
+                    .as_ref()
+                    .is_some_and(source::Source::discovery_reserve))
     }
 
     pub(super) fn peq_write_reserve(&self, paused: bool) -> bool {
@@ -981,6 +990,7 @@ impl Player {
             self.phase = CLOSING;
             return Ok(());
         }
+        let high_rate = self.rate_hz >= 88_200;
         let render = self.render.as_mut().unwrap();
         // CAL can still fault after publishing End. Monitor it until reset,
         // including while the renderer drains the final buffered frames.
@@ -998,13 +1008,17 @@ impl Player {
             }
             if !status.is_terminal() {
                 render.peq.dispatch(client);
+                // Audio-only callbacks also run during control and panel work.
+                // They can feed CAL from the ring without touching SD.
+                if high_rate && let Some(source) = &mut self.source {
+                    source.publish(client);
+                }
             }
             render.receive(client, status == Status::End)
         };
 
         let eof = self.track_end && !self.chaining && self.boundary.is_none();
         let percent = if paused { 0 } else { volume };
-        let high_rate = self.rate_hz >= 88_200;
         if !self.digital_only
             && self.volume.muted()
             && render.has_pcm()
@@ -1040,6 +1054,7 @@ impl Player {
         {
             let mut serviced_at = timing::ticks();
             let mut client = self.worker.as_mut().map(|worker| worker.client());
+            let source = &mut self.source;
             self.output.as_mut().unwrap().set_volume(
                 value,
                 &mut self.output_detail,
@@ -1048,6 +1063,9 @@ impl Player {
                     if timing::elapsed_ticks(serviced_at, now) >= 100 * 48 {
                         serviced_at = now;
                         if let Some(client) = client.as_deref_mut() {
+                            if high_rate && let Some(source) = source {
+                                source.publish(client);
+                            }
                             render.receive(client, eof);
                         }
                         finished |= render.service_pcm(eof, paused, &mut self.output_profile)?;

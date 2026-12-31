@@ -246,8 +246,8 @@ fn poll_native_input(native: &mut Player, disk: &mut Volume, track: &mut Track) 
     let budget = native.input_budget();
     disk.device().playback_sd_peak.set(0);
     let start = ticks();
-    // Drain the SD FIFO and publish worker input without re-entering
-    // UI and USB dispatch per poll. Bound both work and wall time.
+    // Drain the SD FIFO and publish CAL input in the same slice, including
+    // when only the mailbox makes progress. Bound the slice for controls and USB.
     for _ in 0..32 {
         if !native.input(|offset, dst| {
             native_file(disk, &mut track.file, offset.into(), dst, fat)
@@ -321,7 +321,7 @@ fn native_browse(
     paused: bool,
 ) -> (bool, bool) {
     let volume = ui.music_volume();
-    let eligible = ui.music_open() && !ui.music_now_playing() && native.can_browse(paused);
+    let eligible = ui.music_open() && !ui.music_now_playing() && native.can_discover(paused);
     let pending = || {
         disk.device()
             .card
@@ -640,7 +640,7 @@ impl Slot {
             && let (Some(disk), Some(track)) = (&mut m.volume, &mut m.track)
         {
             if let Some(peq) = self.peq.as_mut().filter(|peq| peq.playback_pending()) {
-                let (dirty, failed) = peq.playback_poll(ui, disk, m.native.can_browse(paused));
+                let (dirty, failed) = peq.playback_poll(ui, disk, m.native.can_discover(paused));
                 if failed {
                     self.native_fault = 0xf2;
                 }
@@ -674,7 +674,7 @@ impl Slot {
             if (!ui.music_open() || ui.music_now_playing())
                 && let Some(peq) = self.peq.as_mut()
             {
-                let (dirty, failed) = peq.playback_poll(ui, disk, m.native.can_browse(paused));
+                let (dirty, failed) = peq.playback_poll(ui, disk, m.native.can_discover(paused));
                 if failed {
                     self.native_fault = 0xf2;
                 }

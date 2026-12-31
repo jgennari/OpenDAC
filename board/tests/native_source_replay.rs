@@ -99,9 +99,7 @@ fn run(data: &[u8], rate: u64, latency: u64, ahead: bool) -> Run {
         );
         match &mut reader {
             Some(reader) => {
-                client.poll_input(|at, out| reader.deliver(at, out));
-                reader.poll(now as u32, |at, out| disk.read(at, out, now));
-                client.poll_input(|at, out| reader.deliver(at, out));
+                reader.pump(&mut client, now as u32, |at, out| disk.read(at, out, now));
             }
             None => {
                 client.poll_input(|at, out| disk.read(at, out, now));

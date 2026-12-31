@@ -3,6 +3,7 @@
 #[path = "../src/bin/player/native/source.rs"]
 mod source;
 
+use opendac_board::decode_core::{DecodePoll, Decoder, Fault, Mailbox, Status, Stereo};
 use source::{BYTES, Source};
 
 fn reader(size: u32) -> Source {
@@ -210,4 +211,122 @@ fn metadata_jump_retires_pending_io_and_read_error_surfaces() {
     );
     assert_eq!(source.deliver(9000, &mut header), Err(()));
     assert_eq!(source.prefilled(), Err(()));
+}
+
+struct ReadBlock {
+    offset: u32,
+    value: u8,
+}
+
+impl Decoder for ReadBlock {
+    fn poll(
+        &mut self,
+        mut read: impl FnMut(u32, &mut [u8]) -> Result<usize, Fault>,
+        _pcm: &mut [Stereo],
+    ) -> Result<DecodePoll, Fault> {
+        let mut data = [0; 512];
+        match read(self.offset, &mut data)? {
+            0 => Ok(DecodePoll::Pending),
+            512 => {
+                assert_eq!(data, [self.value; 512]);
+                Ok(DecodePoll::End)
+            }
+            size => panic!("unexpected read size {size}"),
+        }
+    }
+}
+
+#[test]
+fn completed_sector_reaches_cal_in_the_same_input_pass() {
+    let size = 12_000;
+    let mut source = reader(size);
+    let mut mailbox = Mailbox::new();
+    let (mut client, mut worker) = mailbox.split(size);
+    let mut decoder = ReadBlock {
+        offset: 512,
+        value: 0x5a,
+    };
+
+    assert_eq!(worker.poll(&mut decoder), Status::Running);
+    assert_eq!(
+        source.pump(&mut client, 5, |at, dst| {
+            assert_eq!((at, dst.len()), (512, 512));
+            Ok(0)
+        }),
+        (false, None)
+    );
+    assert_eq!(worker.poll(&mut decoder), Status::Running);
+    assert_eq!(
+        source.pump(&mut client, 105, |at, dst| {
+            assert_eq!((at, dst.len()), (512, 512));
+            dst.fill(0x5a);
+            Ok(512)
+        }),
+        (true, Some(5))
+    );
+    assert_eq!(worker.poll(&mut decoder), Status::End);
+}
+
+#[test]
+fn buffered_input_reaches_cal_even_when_sd_has_a_pending_read() {
+    let size = 12_000;
+    let mut source = reader(size);
+    assert_eq!(source.deliver(0, &mut [0; 512]), Ok(0));
+    assert_eq!(
+        source.poll(1, |_, dst| {
+            dst.fill(0xab);
+            Ok(512)
+        }),
+        Some(1)
+    );
+    assert_eq!(source.poll(2, |_, _| Ok(0)), None);
+    let mut mailbox = Mailbox::new();
+    let (mut client, mut worker) = mailbox.split(size);
+    let mut decoder = ReadBlock {
+        offset: 0,
+        value: 0xab,
+    };
+
+    assert_eq!(worker.poll(&mut decoder), Status::Running);
+    assert!(source.publish(&mut client));
+    assert_eq!(worker.poll(&mut decoder), Status::End);
+    assert_eq!(
+        source.poll(3, |at, _| {
+            assert_eq!(at, 512);
+            Ok(512)
+        }),
+        Some(2)
+    );
+}
+
+#[test]
+fn discovery_requires_frame_headroom_and_a_clear_read_slot() {
+    let mut source = reader(16_384);
+    assert_eq!(source.deliver(0, &mut [0; 4]), Ok(0));
+    source.poll(1, |_, dst| Ok(dst.len()));
+    assert!(!source.discovery_reserve());
+
+    let mut block = [0; 512];
+    assert_eq!(source.deliver(512, &mut block), Ok(0));
+    for expected in [false, true] {
+        for _ in 0..7 {
+            source.poll(2, |_, dst| Ok(dst.len()));
+        }
+        assert_eq!(source.discovery_reserve(), expected);
+    }
+    source.poll(3, |_, _| Ok(0));
+    assert!(!source.discovery_reserve());
+    source.poll(4, |_, dst| Ok(dst.len()));
+    assert!(source.discovery_reserve());
+
+    assert_eq!(source.deliver(512, &mut block), Ok(512));
+    assert_eq!(source.deliver(1024, &mut block), Ok(512));
+    assert!(!source.discovery_reserve());
+
+    let mut tail = reader(512);
+    assert_eq!(tail.deliver(0, &mut block), Ok(0));
+    tail.poll(5, |_, dst| Ok(dst.len()));
+    assert!(tail.discovery_reserve());
+    assert_eq!(tail.deliver(0, &mut block), Ok(512));
+    assert!(tail.discovery_reserve());
 }
