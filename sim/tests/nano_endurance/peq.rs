@@ -262,6 +262,16 @@ fn text_pixels(label: &str) -> (usize, [u128; 5]) {
                 0xe9748201ce,
             ],
         ),
+        "+0.0" => (17, [0x606, 0x8909, 0x1c909, 0x8909, 0x646]),
+        "-0.1" => (16, [0x302, 0x486, 0xe482, 0x482, 0x327]),
+        "-0.2" => (17, [0x60e, 0x901, 0x1c906, 0x908, 0x64f]),
+        "-0.3" => (17, [0x60e, 0x901, 0x1c906, 0x901, 0x64e]),
+        "-0.4" => (17, [0x609, 0x909, 0x1c90f, 0x901, 0x641]),
+        "-0.5" => (17, [0x60f, 0x908, 0x1c90e, 0x901, 0x64e]),
+        "-0.6" => (17, [0x606, 0x908, 0x1c90e, 0x909, 0x646]),
+        "-0.7" => (17, [0x60f, 0x901, 0x1c902, 0x902, 0x644]),
+        "-0.8" => (17, [0x606, 0x909, 0x1c906, 0x909, 0x646]),
+        "-0.9" => (17, [0x606, 0x909, 0x1c907, 0x901, 0x646]),
         "-4.0" => (17, [0x906, 0x909, 0x1cf09, 0x109, 0x146]),
         "-12.0" => (21, [0x4e06, 0xc109, 0x1c4609, 0x4809, 0xef46]),
         "GAIN" => (18, [0x1cce9, 0x2124d, 0x2d24b, 0x25e49, 0x1d2e9]),
@@ -558,13 +568,21 @@ fn require_disabled_marker(nano: &Nano) {
     }
 }
 
+fn open_list_slot_gain(nano: &mut Nano, slot: &str) {
+    gesture(nano, Event::Select, "open inspector from list");
+    require_text(nano, slot, 2, 0, 1, false);
+    gesture(nano, Event::Rotate(1), "highlight Gain");
+    require_text(nano, "GAIN", 2, 17, 1, true);
+    gesture(nano, Event::Select, "open Gain");
+}
+
 #[test]
 #[ignore = "requires the linked PEQ-enabled Virtual Nano player ELF"]
 fn peq_listener_selects_all_bands_from_list_and_graph() {
     use Event::{Back, Rotate, Select};
 
-    // Checking the return path for every slot needs more than the standard 30-second track.
-    let mut nano = boot_with_track_length(&player_image(), EmmcImage::formatted(), 60);
+    // Keep the track playing through the list and graph checks and all gain edits.
+    let mut nano = boot_with_track_length(&player_image(), EmmcImage::formatted(), 120);
     start(&mut nano);
     open_bass_reduction(&mut nano);
 
@@ -631,4 +649,38 @@ fn peq_listener_selects_all_bands_from_list_and_graph() {
     gesture(&mut nano, Rotate(-2), "highlight Edit");
     gesture(&mut nano, Select, "reopen list after graph edit");
     require_selected_list_band(&nano, 0, "-12.0");
+
+    // Give each disabled band a distinct draft gain.
+    let edited_gains = [
+        "-0.1", "-0.2", "-0.3", "-0.4", "-0.5", "-0.6", "-0.7", "-0.8", "-0.9",
+    ];
+    let edits = SLOT_LABELS[1..].iter().zip(edited_gains).enumerate();
+    for (index, (slot, edited)) in edits.clone() {
+        gesture(&mut nano, Rotate(1), "advance to the next band to edit");
+        open_list_slot_gain(&mut nano, slot);
+        gain(&nano, "+0.0");
+        for _ in 0..=index {
+            // Allow 275 ms at 48 MHz so wheel acceleration stays at 0.1 dB per detent.
+            let next_detent = nano.cycles() + 13_200_000;
+            nano.input(Rotate(-1));
+            while nano.cycles() < next_detent {
+                live_step(&mut nano, "lower Gain by one tenth");
+            }
+        }
+        gain(&nano, edited);
+        gesture(&mut nano, Select, "commit Gain");
+        gesture(&mut nano, Back, "return to the band list");
+        require_selected_list_band(&nano, index + 1, "-12.0");
+    }
+
+    // Reopen after all edits so a shared or overwritten draft gain cannot pass.
+    for (index, (slot, edited)) in edits.rev() {
+        if index + 1 != edited_gains.len() {
+            gesture(&mut nano, Rotate(-1), "retreat to the previous edited band");
+        }
+        open_list_slot_gain(&mut nano, slot);
+        gain(&nano, edited);
+        gesture(&mut nano, Select, "close Gain without changing it");
+        gesture(&mut nano, Back, "return to the band list");
+    }
 }
