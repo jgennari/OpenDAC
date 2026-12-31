@@ -237,13 +237,13 @@ impl FlacArena {
     }
 }
 
-fn poll_native_input(native: &mut Player, disk: &mut Volume, track: &mut Track) {
+fn poll_native_input(native: &mut Player, disk: &mut Volume, track: &mut Track, cap: u32) {
     let fat = (&raw mut __flac_fat).cast::<fat::FatLinkCache>();
     // SAFETY: exclusive native file polling owns this cache after
     // initialization by native_start.
     #[expect(unsafe_code)]
     let fat = unsafe { &mut *fat };
-    let budget = native.input_budget();
+    let budget = native.input_budget().min(cap);
     disk.device().playback_sd_peak.set(0);
     let start = ticks();
     // Drain the SD FIFO and publish CAL input in the same slice, including
@@ -292,7 +292,8 @@ impl super::Media {
             && !self.native.track_end
             && let (Some(disk), Some(track)) = (&mut self.volume, &mut self.track)
         {
-            poll_native_input(&mut self.native, disk, track);
+            // Return to the eMMC command before its next FIFO deadline.
+            poll_native_input(&mut self.native, disk, track, 80 * 48);
         }
         !self.native.track_end
     }
@@ -670,7 +671,7 @@ impl Slot {
                 }
                 return false;
             }
-            poll_native_input(&mut m.native, disk, track);
+            poll_native_input(&mut m.native, disk, track, u32::MAX);
             if (!ui.music_open() || ui.music_now_playing())
                 && let Some(peq) = self.peq.as_mut()
             {

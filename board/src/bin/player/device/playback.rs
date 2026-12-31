@@ -203,7 +203,8 @@ impl DeviceMenu {
                 if now < next_panel_byte {
                     continue;
                 }
-                let staged = transfer.staged() || preview != 0;
+                let staged =
+                    transfer.staged() || preview != 0 || self.menu.tools.ui.equalizer_visible();
                 if self.step_native_panel(transfer, short_step, &mut capture) {
                     panel = None;
                 }
@@ -343,7 +344,7 @@ impl DeviceMenu {
         short_step: bool,
         capture: &mut WheelCapture,
     ) -> bool {
-        let staged = transfer.staged();
+        let staged = transfer.staged() || self.menu.tools.ui.equalizer_visible();
         let preview = self.menu.tools.ui.hold_preview_step() != 0;
         // The hidden bank holds an immutable frame. Make bounded progress
         // even with low PCM reserve, yielding sooner to refill it.
