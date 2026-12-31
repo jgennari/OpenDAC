@@ -40,6 +40,13 @@ ten-band benchmark. That benchmark excludes decoder bursts, Core A and shared SR
 contention. Mixed-format Virtual Nano playback and physical timing have
 separate qualification requirements.
 
+Core A publishes the latest DMA retirement count after foreground service
+and during codec volume callbacks at high rates. The count comes from
+the IRQ snapshot and stays continuous across same-rate track handoffs.
+Queued PCM is the accepted count minus retired frames. The guard observes
+only primed, running PCM. Startup, pause, rebuffering, final drain and stop
+are inactive. A new decoder on the same renderer keeps the DMA timeline.
+
 At 88.2 and 96 kHz the ten-section path also compares PCM production with
 DMA retirement across full decode bursts. A cumulative loss of two DMA
 blocks over at least two losing windows switches the stream to retained
