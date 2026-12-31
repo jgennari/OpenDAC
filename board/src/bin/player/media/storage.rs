@@ -90,6 +90,46 @@ impl Registers for Bus {
     }
 }
 
+/// Keep the transaction on the foreground stack, with bounded playback
+/// service through every eMMC wait. Only the timer path invokes playback.
+/// FIFO words and controller register transitions are never reentrant.
+pub(super) struct PlaybackBus<'a> {
+    bus: Bus,
+    pump: &'a mut dyn FnMut(),
+    serviced: u32,
+}
+
+impl<'a> PlaybackBus<'a> {
+    pub(super) fn new(pump: &'a mut dyn FnMut()) -> Self {
+        Self {
+            bus: Bus::new(),
+            pump,
+            serviced: 0,
+        }
+    }
+}
+
+impl Registers for PlaybackBus<'_> {
+    fn read32(&mut self, address: u32) -> u32 {
+        self.bus.read32(address)
+    }
+
+    fn write32(&mut self, address: u32, value: u32) {
+        self.bus.write32(address, value);
+    }
+
+    fn now_us(&mut self) -> u32 {
+        let now = self.bus.now_us();
+        if now.wrapping_sub(self.serviced) >= 40 {
+            (self.pump)();
+            self.serviced = self.bus.now_us();
+            self.serviced
+        } else {
+            now
+        }
+    }
+}
+
 pub(crate) fn ticks() -> u32 {
     // SAFETY: player's free-running 24-bit SysTick current value.
     #[expect(unsafe_code)]

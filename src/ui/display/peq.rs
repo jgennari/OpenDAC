@@ -236,6 +236,12 @@ pub(super) fn render(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()
     frame.fill(0, 6, 128, 1, true);
     service();
 
+    if eq.screen != Screen::Error && eq.write_pending() {
+        ink(frame, 2, 9, b"SAVING TO INTERNAL", true, 1);
+        ink(frame, 2, 25, b"BACK TO CANCEL", true, 1);
+        return;
+    }
+
     match eq.screen {
         Screen::Overview => {
             response(frame, eq, false, service);
@@ -247,6 +253,7 @@ pub(super) fn render(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()
                 {
                     eq.engine.reason
                 }
+                _ if eq.preference_failed => b"SETTINGS UNSAVED",
                 0 if eq.enabled => b"DISABLE",
                 0 => b"ENABLE",
                 8 => eq.warning().unwrap_or(b"HEADROOM"),

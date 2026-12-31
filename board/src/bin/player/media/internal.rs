@@ -1,13 +1,13 @@
 //! Local FAT and USB share this checked partition view, never a raw device.
-use super::Bus;
+use super::{Bus, storage::PlaybackBus};
 use opendac_board::{
     emmc::{Emmc, USER_END, USER_START},
     fat::BlockDevice,
-    sd,
+    sd::{self, Registers},
 };
 
-pub(crate) struct Internal {
-    device: Emmc<Bus>,
+pub(crate) struct Internal<R = Bus> {
+    device: Emmc<R>,
     healthy: bool,
 }
 
@@ -51,6 +51,9 @@ impl Internal {
             healthy: true,
         })
     }
+}
+
+impl<R: Registers> Internal<R> {
     pub(crate) fn release(&mut self) -> bool {
         self.healthy = false;
         self.device.release()
@@ -73,7 +76,7 @@ impl Internal {
     }
 }
 
-impl BlockDevice for Internal {
+impl<R: Registers> BlockDevice for Internal<R> {
     type Error = sd::Error;
     fn sectors(&self) -> u64 {
         u64::from(USER_END - USER_START)
@@ -92,11 +95,24 @@ impl BlockDevice for Internal {
     }
 }
 
-impl opendac_board::preferences::Storage for Internal {
+impl<R: Registers> opendac_board::preferences::Storage for Internal<R> {
     fn read_sector(&mut self, lba: u32, data: &mut [u8; 512]) -> bool {
         BlockDevice::read_sector(self, lba.into(), data).is_ok()
     }
     fn write_sector(&mut self, lba: u32, data: &[u8; 512]) -> bool {
         self.write(lba.into(), data)
+    }
+}
+
+impl<'a> Internal<PlaybackBus<'a>> {
+    pub(super) fn open_independent(bus: PlaybackBus<'a>) -> Result<Self, bool> {
+        Ok(Self {
+            device: Emmc::open_independent(bus)?,
+            healthy: true,
+        })
+    }
+
+    pub(super) fn retire_independent(&mut self) -> bool {
+        self.release() || self.device.abandon()
     }
 }

@@ -93,6 +93,7 @@ pub(super) struct Library {
     after: Option<ImportRow>,
     users: [Option<store::Preset>; store::CAPACITY],
     request: Option<StorageRequest>,
+    request_at: u64,
     boot: Option<Restore>,
     read: Option<Choice>,
     last_import: Option<Choice>,
@@ -142,7 +143,7 @@ impl Library {
                 generation: 1, pending: false, restart_pending: false, job: None, scans: BOTH,
                 window: Window::EMPTY, building: Window::EMPTY, after: None,
                 users: [None; store::CAPACITY],
-                request: None, boot: None, read: None, last_import: None,
+                request: None, request_at: 0, boot: None, read: None, last_import: None,
                 selected_import: None, confirmed: Selection::default(),
                 preference: None, preference_error: false, reload_users: false, retry_at: 0,
                 media_inserted: inserted(),
@@ -321,7 +322,7 @@ impl Library {
         }
     }
 
-    fn storage_request(&mut self, eq: &mut Equalizer) -> bool {
+    fn storage_request(&mut self, eq: &mut Equalizer, now_us: u64) -> bool {
         if let Some(request) = self.request {
             if eq.storage_pending(request.token) {
                 return false;
@@ -346,6 +347,7 @@ impl Library {
             self.cancel();
         }
         self.request = Some(request);
+        self.request_at = now_us;
         match request.op {
             StorageOp::Rescan => {
                 self.restart();
@@ -715,7 +717,7 @@ impl Slot {
                 lib.cancel();
             }
         }
-        let mut dirty = lib.storage_request(ui.equalizer());
+        let mut dirty = lib.storage_request(ui.equalizer(), now_us);
         let connected = inserted();
         let primary = self
             .media
@@ -739,7 +741,39 @@ impl Slot {
         } else {
             lib.wanted()
         };
-        if idle {
+        if !idle {
+            if let Some(choice) = lib.read
+                && (primary != medium(choice.reference.medium)
+                    || primary != Some(Medium::Sd)
+                    || now_us.saturating_sub(lib.request_at) >= 2_000_000)
+            {
+                if lib.pending {
+                    lib.restart_pending = true;
+                } else {
+                    lib.cancel();
+                }
+                dirty |= lib.import_done(ui.equalizer(), None, error(b"STOP AND RETRY READ"));
+            }
+            if let Some(request) = lib.request.filter(|request| mutating(request.op)) {
+                let result = if primary == Some(Medium::Sd)
+                    && (!matches!(request.op, StorageOp::Delete(_)) || lib.preference.is_none())
+                    && lib.aux_source.is_none()
+                    && !lib.pending
+                {
+                    super::peq_store::with_playback_store(self, ui, |store| {
+                        lib.mutate(request, store)
+                    })
+                } else {
+                    Err(super::peq_store::AccessError::Busy)
+                };
+                if result.as_ref().err() != Some(&super::peq_store::AccessError::Busy)
+                    || primary != Some(Medium::Sd)
+                    || now_us.saturating_sub(lib.request_at) >= 350_000
+                {
+                    dirty |= lib.mutation_result(ui.equalizer(), result);
+                }
+            }
+        } else {
             if lib.preference.is_some() && now_us >= lib.retry_at
                 || lib
                     .request
@@ -793,6 +827,8 @@ impl Slot {
         dirty |= lib.list(ui.equalizer());
         self.peq = Some(lib);
         dirty
+            | ui.equalizer()
+                .set_preference_failed(self.peq_preference_failed())
     }
 
     fn peq_store_step(&mut self, lib: &mut Library, eq: &mut Equalizer, now_us: u64) -> bool {
@@ -818,7 +854,49 @@ impl Slot {
         let Some(request) = lib.request else {
             return false;
         };
-        let result = super::peq_store::with_store(self, |store| match request.op {
+        let result = super::peq_store::with_store(self, |store| lib.mutate(request, store));
+        lib.mutation_result(eq, result)
+    }
+
+    // The power owner calls this after audio retirement, before closing the
+    // last Internal-capable session. A failed confirmed write blocks cutoff.
+    pub(crate) fn peq_finish_storage(&mut self, ui: &mut Ui, now_us: u64) -> bool {
+        let Some(lib) = self.peq.take() else {
+            return true;
+        };
+        let eq = ui.equalizer();
+        lib.storage_request(eq, now_us);
+        let ready = if self.peq_release_aux(lib) {
+            if lib.preference.is_some() {
+                lib.retry_at = 0;
+                self.peq_store_step(lib, eq, now_us);
+            }
+            if lib.preference.is_none() && lib.request.is_some_and(|request| mutating(request.op)) {
+                self.peq_store_step(lib, eq, now_us);
+            }
+            lib.preference.is_none() && !eq.write_pending()
+        } else {
+            false
+        };
+        self.peq = Some(lib);
+        ready
+    }
+}
+
+fn mutating(op: StorageOp) -> bool {
+    matches!(
+        op,
+        StorageOp::Save { .. } | StorageOp::Rename { .. } | StorageOp::Delete(_)
+    )
+}
+
+impl Library {
+    fn mutate<D: opendac_board::preferences::Storage>(
+        &self,
+        request: StorageRequest,
+        store: &mut Store<'_, D>,
+    ) -> Result<Mutation, Error> {
+        match request.op {
             StorageOp::Save {
                 id,
                 original,
@@ -827,7 +905,7 @@ impl Slot {
             } => {
                 let id = id.map(user_id).transpose()?;
                 let original = original
-                    .map(|id| lib.original(id).ok_or(Error::Missing))
+                    .map(|id| self.original(id).ok_or(Error::Missing))
                     .transpose()?;
                 if name[0] == 0 {
                     name = unused_name(store)?;
@@ -837,7 +915,7 @@ impl Slot {
                     original,
                     name,
                     profile,
-                    Some((lib.confirmed.enabled, lib.confirmed.policy)),
+                    Some((self.confirmed.enabled, self.confirmed.policy)),
                 )?;
                 Ok(Mutation::Saved(saved, store.selection()))
             }
@@ -850,26 +928,33 @@ impl Slot {
                 Ok(Mutation::Deleted(id, store.selection()))
             }
             _ => Err(Error::Invalid),
-        });
+        }
+    }
+
+    fn mutation_result(
+        &mut self,
+        eq: &mut Equalizer,
+        result: Result<Mutation, super::peq_store::AccessError>,
+    ) -> bool {
         let response = match result {
             Ok(Mutation::Saved(saved, selection)) => {
-                lib.confirmed = selection;
-                lib.preference = None;
-                lib.preference_error = false;
-                lib.cache_user(saved);
+                self.confirmed = selection;
+                self.preference = None;
+                self.preference_error = false;
+                self.cache_user(saved);
                 StorageResult::Preset(user(saved))
             }
             Ok(Mutation::Renamed(saved)) => {
-                lib.cache_user(saved);
+                self.cache_user(saved);
                 StorageResult::Preset(user(saved))
             }
             Ok(Mutation::Deleted(id, selection)) => {
-                if lib.confirmed.source == Selected::User(id) {
-                    lib.confirmed = selection;
-                    lib.preference = None;
-                    lib.preference_error = false;
+                if self.confirmed.source == Selected::User(id) {
+                    self.confirmed = selection;
+                    self.preference = None;
+                    self.preference_error = false;
                 }
-                if let Some(slot) = lib
+                if let Some(slot) = self
                     .users
                     .iter_mut()
                     .find(|slot| slot.is_some_and(|p| p.id == id))
@@ -880,9 +965,11 @@ impl Slot {
             }
             Err(error) => store_error(error),
         };
-        lib.reply(eq, response)
+        self.reply(eq, response)
     }
+}
 
+impl Slot {
     #[inline(never)]
     fn peq_open_aux(&mut self, lib: &mut Library, source: Medium, primary: Option<Medium>) -> bool {
         if self.session.blocked() {
@@ -1272,7 +1359,7 @@ fn error(reason: &'static [u8]) -> StorageResult {
 
 fn store_error(failure: super::peq_store::AccessError) -> StorageResult {
     error(match failure {
-        super::peq_store::AccessError::Busy => b"STORAGE BUSY",
+        super::peq_store::AccessError::Busy => b"STOP AND RETRY SAVE",
         super::peq_store::AccessError::Retire => b"STORAGE RETIRE FAILED",
         super::peq_store::AccessError::Store(error) => match error {
             Error::Storage => b"INTERNAL I/O FAILED",

@@ -262,6 +262,42 @@ fn poll_native_input(native: &mut Player, disk: &mut Volume, track: &mut Track) 
     native.note_sd_peak(disk.device().playback_sd_peak.replace(u32::MAX));
 }
 
+impl super::Media {
+    pub(super) fn peq_write_admitted(&self, ui: &Ui) -> bool {
+        let paused = ui.transport() == Some(Transport::Paused);
+        self.native.can_browse(paused)
+            && !native_stop(ui, self.player.request)
+            && !self.native.track_end
+            && self.native.peq_write_reserve(paused)
+            && same_insertion()
+            && self
+                .volume
+                .as_ref()
+                .is_some_and(|disk| !disk.device().internal() && !disk.device().browsing.get())
+            && self.track.is_some()
+    }
+
+    // The outer loop owns stop handling, successor handoff, USB and
+    // retirement. During an Internal transfer we only service the current
+    // track and its renderer. In particular, this cannot reset SDMMC0.
+    pub(super) fn peq_write_pump(&mut self, paused: bool, volume: u8) -> bool {
+        if !same_insertion() || self.native.status()[0] != 2 {
+            return false;
+        }
+        self.native.service(false, paused, volume);
+        if self.native.status()[0] != 2 {
+            return false;
+        }
+        if !paused
+            && !self.native.track_end
+            && let (Some(disk), Some(track)) = (&mut self.volume, &mut self.track)
+        {
+            poll_native_input(&mut self.native, disk, track);
+        }
+        !self.native.track_end
+    }
+}
+
 fn native_file(
     disk: &mut Volume,
     file: &mut FileCursor,
@@ -583,7 +619,7 @@ impl Slot {
         m.native.service(stop, paused, volume);
         if m.native.status()[0] == 7 {
             // The mount's detect latch stays armed until the following mount.
-            if shutdown_card_after_unmount(m) {
+            if !self.session.blocked() && shutdown_card_after_unmount(m) {
                 m.native.storage_idle();
             } else {
                 m.native.storage_failed();

@@ -1,7 +1,4 @@
-//! Idle foreground adapter for the Internal PEQ store.
-//!
-//! The caller queues confirmed requests, owns the foreground scheduler and
-//! waits for a Control session before invoking this synchronous adapter.
+//! Checked Internal PEQ access in idle and SD playback sessions.
 
 use super::{SessionMode, Slot, internal::Internal, storage::Source};
 use opendac::peq::{Profile, builtin};
@@ -66,4 +63,76 @@ pub(crate) fn restore(
         Selected::None | Selected::Imported(_) => Ok(None),
     };
     (selection, profile)
+}
+
+pub(super) struct PlaybackStore<'a> {
+    internal: Internal<super::storage::PlaybackBus<'a>>,
+    admit: &'a core::cell::Cell<bool>,
+    verify: Option<u32>,
+}
+
+impl opendac_board::preferences::Storage for PlaybackStore<'_> {
+    fn read_sector(&mut self, lba: u32, sector: &mut [u8; 512]) -> bool {
+        let verify = self.verify.take() == Some(lba);
+        (verify || self.admit.get()) && self.internal.read_sector(lba, sector)
+    }
+
+    fn write_sector(&mut self, lba: u32, sector: &[u8; 512]) -> bool {
+        let written = self.admit.get() && self.internal.write_sector(lba, sector);
+        self.verify = written.then_some(lba);
+        written
+    }
+}
+
+#[inline(never)]
+pub(super) fn with_playback_store<R>(
+    slot: &mut Slot,
+    ui: &opendac::ui::Ui,
+    operation: impl FnOnce(&mut Store<'_, PlaybackStore<'_>>) -> Result<R, Error>,
+) -> Result<R, AccessError> {
+    use super::storage::{PlaybackBus, ticks};
+    use opendac::ui::Transport;
+
+    if !slot.session.owns(SessionMode::Music) || slot.native_fault != 0 {
+        return Err(AccessError::Busy);
+    }
+    let Some(media) = slot
+        .media
+        .as_mut()
+        .filter(|media| media.peq_write_admitted(ui))
+    else {
+        return Err(AccessError::Busy);
+    };
+    let paused = ui.transport() == Some(Transport::Paused);
+    let volume = ui.music_volume();
+    let start = ticks();
+    let admit = core::cell::Cell::new(true);
+    let mut pump = || {
+        let ready = media.peq_write_pump(paused, volume);
+        // Latch once the issue window expires, even if the timer wraps
+        // during an eMMC operation. Continue pumping until retirement.
+        admit.set(admit.get() && ready && start.wrapping_sub(ticks()) & 0xffffff < 150_000 * 48);
+    };
+
+    let (result, retired) = match Internal::open_independent(PlaybackBus::new(&mut pump)) {
+        Ok(internal) => {
+            let mut io = PlaybackStore {
+                internal,
+                admit: &admit,
+                verify: None,
+            };
+            let mut sector = [0; 512];
+            let result = Store::open(&mut io, &mut sector)
+                .and_then(|mut store| operation(&mut store))
+                .map_err(AccessError::Store);
+            (result, io.internal.retire_independent())
+        }
+        Err(retired) => (Err(AccessError::Store(Error::Storage)), retired),
+    };
+    if !retired {
+        slot.native_fault = 0xf2;
+        slot.session.release(false);
+        return Err(AccessError::Retire);
+    }
+    result
 }

@@ -103,7 +103,9 @@ impl DeviceMenu {
                     }
                 }
                 State::Stopping(_, Step::FinishStorage) => {
-                    self.shutdown.blocked = !self.request_quiescence();
+                    let t = &mut self.menu.tools;
+                    self.shutdown.blocked = !t.slot.peq_finish_storage(&mut t.ui, self.menu.now_us)
+                        || !self.request_quiescence();
                     if !self.shutdown.blocked {
                         self.shutdown.policy.complete(Step::FinishStorage);
                     }

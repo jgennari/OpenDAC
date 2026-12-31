@@ -221,10 +221,24 @@ impl<R: Registers> Emmc<R> {
     }
 
     fn open_mode(mut regs: R, metrics: &mut [u32; 4], file: bool) -> Option<Self> {
-        *metrics = [0x100, 0, 0, 0];
         regs.write32(CRU + 0xc4, 0x0002_0000);
+        Self::open_checked(regs, metrics, file).ok()
+    }
+
+    /// SDMMC0 already owns the shared reset. Touch only SDMMC1's clock,
+    /// pins and local controller registers until this session is retired.
+    /// An error carries whether controller retirement was verified.
+    pub fn open_independent(mut regs: R) -> Result<Self, bool> {
+        if regs.read32(CRU + 0xc4) & 2 != 0 {
+            return Err(true);
+        }
+        Self::open_checked(regs, &mut [0; 4], false)
+    }
+
+    fn open_checked(mut regs: R, metrics: &mut [u32; 4], file: bool) -> Result<Self, bool> {
+        *metrics = [0x100, 0, 0, 0];
         if !Self::present(&mut regs) {
-            return None;
+            return Err(true);
         }
         regs.write32(CRU + 0x84, 1 << 25);
         regs.write32(CRU + 0x30, 0x9f00_8000);
@@ -246,13 +260,22 @@ impl<R: Registers> Emmc<R> {
         if this.identify(metrics, file).is_none() {
             metrics[2] = this.regs.read32(RINTSTS);
             metrics[3] = this.regs.read32(STATUS);
-            this.regs.write32(BASE + 0x24, 0);
-            this.regs.write32(CTRL, 7);
-            this.clear(CTRL, 7)?;
-            this.regs.write32(CRU + 0x84, 0x0200_0200);
-            return None;
+            return Err(this.abandon());
         }
-        Some(this)
+        Ok(this)
+    }
+
+    // Local reset only. Neither this nor ordinary release asserts the
+    // shared reset. Failure requires preserving both controller owners.
+    pub fn abandon(&mut self) -> bool {
+        self.active = false;
+        self.regs.write32(BASE + 0x24, 0);
+        self.regs.write32(CTRL, 7);
+        if self.clear(CTRL, 7).is_none() {
+            return false;
+        }
+        self.regs.write32(CRU + 0x84, 0x0200_0200);
+        self.regs.read32(CRU + 0x84) & 0x200 != 0
     }
 
     fn identify(&mut self, metrics: &mut [u32; 4], file: bool) -> Option<()> {

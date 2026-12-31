@@ -767,6 +767,13 @@ impl Player {
             && (paused || self.render.as_ref().is_some_and(Render::browse_reserve))
     }
 
+    pub(super) fn peq_write_reserve(&self, paused: bool) -> bool {
+        // Leave enough source before a handoff for the transaction's issue
+        // window plus one in-flight eMMC command/programming timeout.
+        self.boundary.is_none()
+            && (paused || self.track_frames.saturating_sub(self.frames) >= self.rate_hz)
+    }
+
     #[cfg(feature = "bench-gain")]
     pub(super) fn clear_bench(&mut self) {
         self.volume.clear_bench();

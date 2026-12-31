@@ -255,6 +255,7 @@ pub struct Equalizer {
     pub(super) error_line: u16,
     pub(super) storage: Option<StorageRequest>,
     inflight: bool,
+    pub(super) preference_failed: bool,
     token: u32,
     pub(super) idle: u16,
     pub(super) hint: u16,
@@ -316,6 +317,7 @@ impl Default for Equalizer {
             error_line: 0,
             storage: None,
             inflight: false,
+            preference_failed: false,
             token: 0,
             idle: 0,
             hint: 0,
@@ -540,6 +542,19 @@ impl Equalizer {
     /// The board uses the token to discard a read canceled while it waited for storage.
     pub fn storage_pending(&self, token: u32) -> bool {
         self.inflight && self.storage.is_some_and(|request| request.token == token)
+    }
+
+    pub fn write_pending(&self) -> bool {
+        self.storage.is_some_and(|request| {
+            matches!(
+                request.op,
+                StorageOp::Save { .. } | StorageOp::Rename { .. } | StorageOp::Delete(_)
+            )
+        })
+    }
+
+    pub fn set_preference_failed(&mut self, failed: bool) -> bool {
+        core::mem::replace(&mut self.preference_failed, failed) != failed
     }
 
     fn store(&mut self, op: StorageOp) {
@@ -1231,14 +1246,12 @@ impl Equalizer {
 
     pub(super) fn input(&mut self, event: Event) -> bool {
         if self.storage.is_some() && self.screen != Screen::Error || self.apply_revision.is_some() {
-            if event == Event::Back
-                && self
-                    .storage
-                    .is_some_and(|request| matches!(request.op, StorageOp::Read(_)))
-            {
+            if event == Event::Back && self.storage.is_some() {
+                let writing = self.write_pending();
                 self.storage = None;
                 self.inflight = false;
                 self.restore_read = false;
+                return writing;
             }
             return false;
         }
@@ -1294,6 +1307,37 @@ mod tests {
         assert!(!eq.storage_pending(read.token));
         assert!(!eq.storage_result(read.token, StorageResult::Done));
         assert!(!eq.busy());
+    }
+
+    #[test]
+    fn failed_or_canceled_save_retains_the_draft() {
+        let mut eq = Equalizer::default();
+        eq.enter();
+        eq.draft.preamp = -37;
+        eq.store(StorageOp::Save {
+            id: None,
+            original: None,
+            name: [0; 32],
+            profile: eq.draft,
+        });
+        let first = eq.take_storage_request().unwrap();
+        assert!(eq.write_pending());
+        assert!(eq.storage_result(
+            first.token,
+            StorageResult::Error {
+                reason: b"STOP AND RETRY SAVE",
+                line: 0,
+            }
+        ));
+        eq.input(Event::Select);
+        let retry = eq.take_storage_request().unwrap();
+        assert_ne!(retry.token, first.token);
+        assert_eq!(retry.op, first.op);
+        assert!(eq.input(Event::Back));
+        assert!(!eq.write_pending());
+        assert!(!eq.storage_result(retry.token, StorageResult::Done));
+        assert_eq!(eq.draft.preamp, -37);
+        assert!(eq.dirty());
     }
 
     #[test]
