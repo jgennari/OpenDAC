@@ -99,26 +99,50 @@ have its dependencies cached for the offline build.
 ```
 
 The probe uses `opt-level = "s"` and panic abort. It prepares ten +3.5 dB,
-Q 10 peaks at 20 Hz through 10,240 Hz in octave steps and processes two
-256-frame blocks at 96 kHz. The interpreter counts cycles and instructions
-between memory markers surrounding each `Engine::process` call. The host
-compares every output sample and both clip counts with the portable engine.
-Section checks on the interpreted target compare every sample, both final
-delay words, and the clip count against a direct Rust reference. They cover
-both channels, all three shifts, rail and rounding boundaries, empty and
-partitioned blocks, and deterministic random input and states.
+Q 10 peaks at 20 Hz through 10,240 Hz in octave steps at 96 kHz. It processes
+two 256-frame blocks per gain, using 0 dB and −6 dB output trim. The first
+block fades in and the second is settled. The interpreter counts cycles and
+instructions between markers around each `Engine::process` call.
 
-| Block | Prior Rust modeled cycles/frame | Thumb modeled cycles/frame | Thumb instructions/block |
+The host compares every sample and both clip counts with the portable engine.
+Section checks compare PCM, both final delay words and clip counts against a
+direct Rust reference across both channels, all three coefficient precisions,
+rail and rounding boundaries, all four block-length residues, empty blocks and
+deterministic random input and states. A separate settled-output reference
+checks signed PCM saturation and rounding, including zero output shift and
+maximum positive Q29 trim.
+
+The Thumb kernel handles four consecutive samples per loop. A high-word test
+accepts an inner interval and defers the exact symmetric rail checks for
+values outside it. The settled output pass hoists gain selection out of the
+sample loop. At unity it restores the PCM with a checked left shift. For other
+gains it keeps the rounded product and uses a signed narrowing check to detect
+clipping. Both cases retain the saturating clip counters.
+
+The table uses CAL modeled cycles per stereo frame. Both gain settings had
+the same fade-in count. Each run used the same probe and Rust 1.96.0 on
+`aarch64-apple-darwin`. To reproduce the comparison in a disposable checkout,
+keep the current probe and select the baseline or current versions of
+`peq-kernel/src/block.s` and `src/peq/dsp.rs` for each row. The baseline
+versions are from commit `bdb7975717c5b85c355bed8067dc179f63aed11e`.
+
+| Version | Fade-in | Settled at 0 dB | Settled at −6 dB |
 | --- | ---: | ---: | ---: |
-| Fade-in | 2,353.54 | 811.91 | 121,468 |
-| Settled | 2,344.54 | 802.93 | 119,935 |
+| Baseline Thumb | 811.90 | 802.92 | 802.92 |
+| Updated kernel only | 707.76 | 698.78 | 698.78 |
+| Updated output only | 761.77 | 686.73 | 722.76 |
+| Updated kernel and output | 657.63 | 582.59 | 618.62 |
+| Combined reduction | 19.0% | 27.4% | 23.0% |
 
-The Thumb path takes 205,549 modeled cycles for the settled block, down from
-600,203. The counts include input scaling, the ten filters and final PCM gain.
-They exclude preparation, decode, transport, interrupts and board timing. At
-96 kHz, the Nano's 48 MHz Core A budget is 500 cycles per frame before other
-work. These are isolated interpreter results. CAL integration and hardware
-timing remain unverified.
+The original portable Rust render took 2,344.54 modeled cycles per settled
+frame in the unity fixture. The four-sample unroll grows the three assembly
+routine bodies from 140 to 454 bytes each.
+
+At 96 kHz the Nano's 48 MHz Core A budget is 500 cycles per frame before
+other work. The probe covers input scaling, the ten filters and final PCM
+gain. Preparation, decode, transport, interrupts and board timing are
+outside the measured region. Player integration and hardware timing remain
+unverified.
 
 For preparation timing, a temporary copy of the probe placed markers around
 each `Preparation::poll` and ran the same fixtures on both revisions. Totals

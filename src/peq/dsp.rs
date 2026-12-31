@@ -219,6 +219,13 @@ impl Engine {
             }
         }
 
+        if !fading_out && self.envelope == FADE_FRAMES && self.trim_remaining == 0 {
+            self.render_steady(pcm, shift);
+            return;
+        }
+
+        let output_shift = TRIM_BITS - u32::from(shift);
+        let rounding = (1u32 << output_shift) >> 1;
         for [left, right] in pcm {
             if fading_out {
                 self.envelope -= 1;
@@ -237,8 +244,29 @@ impl Engine {
             } else {
                 ((i64::from(self.trim) * i64::from(self.envelope)) >> 8) as i32
             };
-            *left = self.output(*left, shift, gain);
-            *right = self.output(*right, shift, gain);
+            *left = self.output(*left, output_shift, rounding, gain);
+            *right = self.output(*right, output_shift, rounding, gain);
+        }
+    }
+
+    fn render_steady(&mut self, pcm: &mut [[i32; 2]], shift: u8) {
+        if self.trim == UNITY {
+            // Unity trim cancels the Q29 division exactly. A shift that
+            // loses a non-sign bit is equivalent to output saturation.
+            for sample in pcm.as_flattened_mut() {
+                let restored = *sample << shift;
+                *sample = if restored >> shift == *sample {
+                    restored
+                } else {
+                    self.clip_output(*sample >> 31)
+                };
+            }
+        } else {
+            let output_shift = TRIM_BITS - u32::from(shift);
+            let rounding = (1u32 << output_shift) >> 1;
+            for sample in pcm.as_flattened_mut() {
+                *sample = self.output(*sample, output_shift, rounding, self.trim);
+            }
         }
     }
 
@@ -255,15 +283,20 @@ impl Engine {
     }
 
     #[inline(always)]
-    fn output(&mut self, sample: i32, shift: u8, gain: i32) -> i32 {
-        let shift = TRIM_BITS - u32::from(shift);
-        let rounding = (1i64 << shift) >> 1;
-        let restored = (i64::from(sample) * i64::from(gain) + rounding) >> shift;
-        let pcm = restored.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-        if restored != i64::from(pcm) {
-            self.clips.output = self.clips.output.saturating_add(1);
+    fn output(&mut self, sample: i32, shift: u32, rounding: u32, gain: i32) -> i32 {
+        let restored = (i64::from(sample) * i64::from(gain) + i64::from(rounding)) >> shift;
+        let pcm = restored as i32;
+        if restored == i64::from(pcm) {
+            pcm
+        } else {
+            self.clip_output((restored >> 63) as i32)
         }
-        pcm
+    }
+
+    #[inline(always)]
+    fn clip_output(&mut self, sign: i32) -> i32 {
+        self.clips.output = self.clips.output.saturating_add(1);
+        i32::MAX ^ sign
     }
 }
 

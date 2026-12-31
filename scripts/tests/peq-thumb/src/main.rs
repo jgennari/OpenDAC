@@ -27,15 +27,17 @@ fn workload(mut marker: impl FnMut(u32), mut capture: impl FnMut(&[[i32; 2]], Cl
             break prepared;
         }
     };
-    let mut engine = Engine::new();
-    engine.reset(&prepared);
-    let mut pcm = [[1 << 24, -(1 << 24)]; FRAMES];
-    for start in [5, 7] {
-        black_box(&mut pcm);
-        marker(start);
-        engine.process(&mut pcm);
-        marker(start + 1);
-        capture(&pcm, engine.take_clips());
+    for (gain, markers) in [(0, [5, 7]), (-60, [11, 13])] {
+        let mut engine = Engine::new();
+        engine.reset(&prepared.with_preamp(gain).unwrap());
+        let mut pcm = [[1 << 24, -(1 << 24)]; FRAMES];
+        for start in markers {
+            black_box(&mut pcm);
+            marker(start);
+            engine.process(&mut pcm);
+            marker(start + 1);
+            capture(&pcm, engine.take_clips());
+        }
     }
 }
 
@@ -67,6 +69,7 @@ mod target {
             },
         );
         verify_sections();
+        verify_settled_output();
         report(0, 10);
         loop {}
     }
@@ -103,7 +106,7 @@ mod target {
         let mut actual_hits = 0;
         // Include an empty block and partitions that repeatedly save/restore
         // the unbiased state. Check every sample including the other channel.
-        for range in [0..0, 0..1, 1..5, 5..32] {
+        for range in [0..0, 0..1, 1..3, 3..6, 6..10, 10..32] {
             actual_hits += opendac_peq_kernel::block(
                 &mut actual_delay,
                 &coeff,
@@ -115,6 +118,65 @@ mod target {
         assert_eq!(actual_hits, expected_hits);
         assert_eq!(actual, expected);
         assert_eq!(actual_delay, expected_delay);
+    }
+
+    fn verify_settled_output() {
+        let rail = (1 << 29) - 1;
+        for shift in [0, 3, 4, 8, 28, 29] {
+            for trim in [1, 1 << 28, 1 << 29, (1 << 29) + 1, i32::MAX] {
+                let mut words = opendac::peq::dsp::Prepared::BYPASS.render_words();
+                if shift != 0 {
+                    words[0] = 1 | (shift << 8); // One identity section with stage scaling.
+                }
+                words[1] = trim;
+                let prepared = opendac::peq::dsp::Prepared::from_render_words(&words).unwrap();
+                let mut engine = Engine::new();
+                engine.reset(&prepared);
+                engine.process(&mut [[0; 2]; FRAMES]);
+                assert!(engine.settled());
+                let limit = i64::from(i32::MAX) << (29 - shift);
+                let near_clip = ((limit / i64::from(trim)) << shift)
+                    .clamp(i64::from(i32::MIN), i64::from(i32::MAX))
+                    as i32;
+                let input = [
+                    [i32::MIN, i32::MAX],
+                    [i32::MIN + 1, i32::MAX - 1],
+                    [-near_clip, near_clip],
+                    [
+                        (-near_clip).saturating_sub(1 << shift),
+                        near_clip.saturating_add(1 << shift),
+                    ],
+                    [
+                        (-near_clip).saturating_add(1 << shift),
+                        near_clip.saturating_sub(1 << shift),
+                    ],
+                    [-1, 1],
+                    [0, 0],
+                ];
+                let mut expected = input;
+                let mut clips = Clips::default();
+                for sample in expected.as_flattened_mut() {
+                    let scaled = if shift != 0 {
+                        let input = *sample >> shift;
+                        let bounded = input.clamp(-rail, rail);
+                        clips.internal += u32::from(input != bounded);
+                        bounded
+                    } else {
+                        *sample
+                    };
+                    let output_shift = 29 - shift;
+                    let value = (i64::from(scaled) * i64::from(trim)
+                        + ((1i64 << output_shift) >> 1))
+                        >> output_shift;
+                    *sample = value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+                    clips.output += u32::from(value != i64::from(*sample));
+                }
+                let mut actual = input;
+                engine.process(&mut actual);
+                assert_eq!(actual, expected);
+                assert_eq!(engine.take_clips(), clips);
+            }
+        }
     }
 
     fn verify_sections() {
@@ -210,15 +272,17 @@ fn main() {
             continue;
         }
         match ram.marker {
-            5 | 7 => start = (cycles, instructions),
-            6 | 8 => {
+            5 | 7 | 11 | 13 => start = (cycles, instructions),
+            6 | 8 | 12 | 14 => {
                 let delta = (cycles - start.0, instructions - start.1);
                 println!(
                     "{}: {} modeled cycles, {} instructions, {:.2} cycles/stereo frame",
-                    if ram.marker == 6 {
-                        "Fade-in"
-                    } else {
-                        "Settled"
+                    match ram.marker {
+                        6 => "Unity fade-in",
+                        8 => "Unity settled",
+                        12 => "Non-unity fade-in",
+                        14 => "Non-unity settled",
+                        _ => unreachable!(),
                     },
                     delta.0,
                     delta.1,
@@ -239,13 +303,13 @@ fn main() {
         ram.capture, expected,
         "Thumb and portable render output differ"
     );
-    assert_eq!(measurements.len(), 2);
+    assert_eq!(measurements.len(), 4);
     assert!(
         measurements
             .iter()
             .all(|&cycles| cycles < 1000 * FRAMES as u64)
     );
     println!(
-        "Exact PCM and clip counts across both render blocks, plus section rail, state and partition checks"
+        "Exact PCM and clip counts across all render blocks, plus settled output, section rail, state and partition checks"
     );
 }
