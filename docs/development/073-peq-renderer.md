@@ -35,10 +35,22 @@ of its PCM production window for a block of at least 32 frames triggers
 retained trim and SKIP at the next mailbox boundary. The budget also covers
 CAL configuration and source peak work. The check excludes the decoder, and
 PRF1 still reports the peak decoder poll separately. The fast Cortex-M3
-kernel measured 803 modeled cycles per stereo frame in the isolated ten-band
-benchmark. That benchmark excludes decoder bursts, Core A and shared SRAM
+kernel measured 619 modeled cycles per stereo frame at −6 dB in the isolated
+ten-band benchmark. That benchmark excludes decoder bursts, Core A and shared SRAM
 contention. Mixed-format Virtual Nano playback and physical timing have
 separate qualification requirements.
+
+At 88.2 and 96 kHz the ten-section path also compares PCM production with
+DMA retirement across full decode bursts. A cumulative loss of two DMA
+blocks over at least two losing windows switches the stream to retained
+trim and SKIP. Startup and pause do not count toward this deficit. This
+guard measures supply including input waits. It cannot recover samples
+after an underrun.
+
+Run the linked SD stress, rate transition and wire-reference tests with
+`NANO_RX="$(./scripts/player.sh path)" cargo test --offline --locked --release -p opendac-sim --test peq_matrix -- --ignored --nocapture`.
+The distribution verifier runs the same matrix and the playback editor
+tests against the staged ELF.
 
 The ABI 2 context retains its original mailbox offsets. The 2 KiB PEQ
 reservation at `0x0100d400..0x0100dc00` follows the decoder workspace in

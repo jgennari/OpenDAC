@@ -351,7 +351,7 @@ verify_player() {
         cargo test --offline --locked --release -p opendac-sim --lib -- --ignored linked_crash linked_music_usb_file linked_failed_retirement
         cargo test --offline --locked --release -p opendac-sim --bin opendac-sim firmware_ui::wheel -- --ignored
         cargo test --offline --locked --release -p opendac-sim \
-            --test dual_core --test audible --test nano --test nano_endurance --test lifecycle --test standby --test display_timeout -- \
+            --test dual_core --test audible --test nano --test nano_endurance --test peq_matrix --test lifecycle --test standby --test display_timeout -- \
             --ignored
         cargo test --offline --locked --release -p opendac-sim --lib \
             nano::dual_tests::linked_core_b_serves_requests_and_publishes_pcm -- --ignored --exact
