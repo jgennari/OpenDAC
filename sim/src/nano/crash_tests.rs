@@ -36,14 +36,24 @@ fn read_crash(nano: &mut Nano) -> Option<[u32; wire::WORDS]> {
 
 fn warm_boot(data: &[u8], faulted: &mut Nano) -> Nano {
     let mut nano = Nano::load(data).unwrap();
-    // Preserve the new Loader copy over the old catalog contents.
-    let cal_load_end = layout::CATALOG_BASE + nano.board.cal_module_size() as u32;
+    // Preserve the freshly delivered Loader companion.
+    let (delivery_start, delivery_end) = if nano.board.has_extension() {
+        (super::image::COMPANION_BASE, super::image::COMPANION_END)
+    } else {
+        let start = super::image::LEGACY_CATALOG_BASE;
+        (start, start + nano.board.cal_module_size() as u32)
+    };
     // Model the same SRAM contents through the player handoff, with fresh CPU
     // and peripheral state. The simulator does not emulate a hardware reset.
     for range in [
         layout::STACK_TOP..layout::STACK_TOP + layout::SCRATCH_BYTES,
-        layout::CRASH_BASE..layout::CATALOG_BASE,
-        cal_load_end..layout::RX_BASE,
+        layout::CRASH_BASE..delivery_start,
+        delivery_end..layout::RX_BASE,
+        if nano.board.has_extension() {
+            layout::CAL_RX_BASE..layout::HIGHRAM1_END
+        } else {
+            0..0
+        },
     ] {
         for address in range.step_by(4) {
             let word = faulted.board.read(address, 4).unwrap();
@@ -236,9 +246,14 @@ struct CalPanicBus<'a>(&'a mut bus::Board);
 
 impl Bus for CalPanicBus<'_> {
     fn read(&mut self, address: u32, size: u32) -> Result<u32, String> {
+        let cal_end = if self.0.has_extension() {
+            super::image::HIGH_CATALOG_BASE
+        } else {
+            layout::HIGHRAM1_END
+        };
         assert!(
             CAL_STACK.contains(&address)
-                || (layout::CAL_RX_BASE..layout::HIGHRAM1_END).contains(&address)
+                || (layout::CAL_RX_BASE..cal_end).contains(&address)
                 || address == 0x5001_00fc,
             "CAL panic read outside private memory or CPU ID: {address:#010x}"
         );

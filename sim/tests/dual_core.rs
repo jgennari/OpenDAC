@@ -597,7 +597,7 @@ fn linked_core_b_startup_fault_and_missing_ack_retire_silently() {
         let offset = (reset - source) as usize;
         for instruction in [0xde00_u16, 0xbf30] {
             let mut nano = Nano::load(&image).unwrap();
-            nano.cal_module_ram().unwrap().0[offset..offset + 2]
+            cal_source_mut_after_reset(&mut nano)[offset..offset + 2]
                 .copy_from_slice(&instruction.to_le_bytes());
             let nano = select_track(nano, "PULSE.flac", file.clone());
             verify_silent_fault(nano, 8, None, "CAL reset shim checksum");
@@ -1687,10 +1687,10 @@ fn linked_separate_cal_module_layout() {
         .expect("missing companion section");
     let module = elf.section_slice(section).unwrap();
     assert_eq!(section.flags & 2, 0);
-    let loads: Vec<_> = elf.segments.iter().filter(|s| s.kind == PT_LOAD).collect();
-    let [segment] = loads.as_slice() else {
-        panic!("expected one player load segment");
-    };
+    let loads = elf.segments.iter().filter(|s| s.kind == PT_LOAD);
+    let segment = loads.clone().find(|s| s.vaddr == 0x0305_0000).unwrap();
+    let extension = elf.section_by_name(".core_a_extension");
+    assert_eq!(loads.count(), 1 + usize::from(extension.is_some()));
     let rx = elf.segment_data(segment).unwrap();
     assert_eq!(
         (segment.vaddr, segment.paddr, segment.memsz),
@@ -1710,12 +1710,49 @@ fn linked_separate_cal_module_layout() {
             .iter()
             .all(|&byte| byte == 0)
     );
-    use opendac::nano_layout::{CAL_RX_BASE, CATALOG_BASE, CATALOG_BYTES};
+    use opendac::nano_layout::{CAL_RX_BASE, CATALOG_BYTES};
     let symbol = |name| elf.symbols_named(name)[0].value;
-    let source = CATALOG_BASE + CATALOG_BYTES;
+    let load = 0x0302_4000;
     let size = module.len() as u32;
+    let source = if let Some(extension) = extension {
+        let start = 0x0303_2000;
+        let bytes = 40 * 1024;
+        assert_eq!(
+            (extension.addr, extension.size, extension.flags),
+            (start, bytes, 6)
+        );
+        let extension_load = elf
+            .segments
+            .iter()
+            .find(|s| s.kind == PT_LOAD && s.vaddr == start)
+            .unwrap();
+        assert_eq!(
+            (
+                extension_load.paddr,
+                extension_load.memsz,
+                extension_load.filesz,
+                extension_load.flags
+            ),
+            (start, bytes, bytes, 5),
+        );
+        let ext = elf.segment_data(extension_load).unwrap();
+        let used = (symbol("__core_a_extension_used_end") - start) as usize;
+        assert!(used > 0 && ext[used..].iter().all(|&byte| byte == 0));
+        let catalog = symbol("__catalog_start");
+        assert_eq!(
+            (catalog, symbol("__catalog_end")),
+            (0x0103_f000, 0x0105_f000)
+        );
+        assert!(CAL_RX_BASE + size <= catalog);
+        assert!(load + size <= start);
+        assert_eq!(symbol("__companion_end"), start + bytes);
+        assert_eq!(symbol("__foreground_start"), 0x0304_e000);
+        load
+    } else {
+        load + CATALOG_BYTES
+    };
     for (name, address) in [
-        ("__cal_module_load", CATALOG_BASE),
+        ("__cal_module_load", load),
         ("__cal_module_bytes", size),
         ("__cal_rx_source", source),
         ("__cal_rx_limit", source + size),
@@ -1735,7 +1772,15 @@ fn linked_separate_cal_module_layout() {
         assert!((source..source + size).contains(&address), "{name}");
     }
     let mut nano = Nano::load(&image).unwrap();
-    assert_eq!(nano.cal_module_ram().unwrap().0, module);
+    let (handoff, retained, execution) = nano.cal_module_ram().unwrap();
+    assert!(execution.iter().all(|&byte| byte == 0));
+    if extension.is_some() {
+        assert!(handoff.is_empty());
+        assert_eq!(retained, module);
+        assert!(nano.catalog_ram().iter().all(|&byte| byte == 0));
+    } else {
+        assert_eq!(handoff, module);
+    }
     println!(
         "Core A low RX {low_bytes} B, pre-proof gap {gap} B, player load {} B, CAL {} B, player RX SHA-256 {}",
         rx.len(),
@@ -1748,10 +1793,10 @@ fn linked_separate_cal_module_layout() {
 #[ignore = "requires the split player ELF"]
 fn linked_separate_cal_module_absent_retires_silently() {
     let mut nano = Nano::load(&player_elf()).unwrap();
-    let Some((load, _, _)) = nano.cal_module_ram() else {
+    if nano.cal_module_ram().is_none() {
         return;
-    };
-    load.fill(0);
+    }
+    cal_source_mut_after_reset(&mut nano).fill(0);
     let nano = select_track(
         nano,
         "PULSE.flac",
@@ -1766,11 +1811,12 @@ fn linked_separate_cal_module_damage() {
     let elf = player_elf();
     for sample in 0..3 {
         let mut nano = Nano::load(&elf).unwrap();
-        let Some((load, _, _)) = nano.cal_module_ram() else {
+        if nano.cal_module_ram().is_none() {
             return;
-        };
-        let index = [0, load.len() / 2, load.len() - 1][sample];
-        load[index] ^= 1;
+        }
+        let source = cal_source_mut_after_reset(&mut nano);
+        let index = [0, source.len() / 2, source.len() - 1][sample];
+        source[index] ^= 1;
         let nano = select_track(
             nano,
             "PULSE.flac",
@@ -1780,42 +1826,63 @@ fn linked_separate_cal_module_damage() {
     }
 }
 
+// Legacy images verify the source copied by Reset at playback start.
+// For paired images let Reset finish its companion check before injecting
+// a retained-source fault, so these tests still reach playback recovery.
+fn cal_source_mut_after_reset(nano: &mut Nano) -> &mut [u8] {
+    let in_place = nano.cal_module_ram().unwrap().0.is_empty();
+    if in_place {
+        nano.run(300_000).unwrap();
+    }
+    let (handoff, retained, _) = nano.cal_module_ram().unwrap();
+    if in_place { retained } else { handoff }
+}
+
 #[test]
 #[ignore = "requires the split player ELF"]
 fn linked_separate_cal_module_startup_and_restart() {
     let elf = player_elf();
     let mut fresh = Nano::load(&elf).unwrap();
-    let Some((load, _, _)) = fresh.cal_module_ram() else {
+    let Some((load, retained, _)) = fresh.cal_module_ram() else {
         return;
     };
-    let module = load.to_vec();
+    let in_place = load.is_empty();
+    let module = if in_place { retained } else { load }.to_vec();
     for (name, fixture, rate, frames) in [
         ("PULSE.mp3", "mp3-pulse.mp3", 44_100, MP3_FRAMES),
         ("PULSE.flac", "pulse.flac", 48_000, PULSE_WORDS / 2),
     ] {
         let mut nano = Nano::load(&elf).unwrap();
         let (load, stage, run) = nano.cal_module_ram().unwrap();
-        assert_eq!(load, module);
+        if in_place {
+            assert!(load.is_empty());
+            assert_eq!(stage, module);
+        } else {
+            assert_eq!(load, module);
+            stage.fill(0x5a); // Model dirty RAM left by Loader.
+        }
         assert!(run.iter().all(|&byte| byte == 0));
-        stage.fill(0x5a); // Model dirty RAM left by Loader.
 
-        // Reset copies the module before the card is even present.
-        assert!(run_instructions(&mut nano, 100_000).is_empty());
+        // Complete Reset before mounting the card.
+        assert!(run_instructions(&mut nano, 300_000).is_empty());
         let (load, stage, run) = nano.cal_module_ram().unwrap();
         assert_eq!(stage, module);
         assert!(run.iter().all(|&byte| byte == 0));
 
-        // Discard the entire Loader copy before handing this region to the catalog.
-        load.fill(0xa5);
+        if !in_place {
+            // Discard the Loader copy before the legacy catalog takes ownership.
+            load.fill(0xa5);
+        }
         let mut nano = select_track(
             nano,
             name,
             read_fixture(&format!("board/tests/fixtures/{fixture}")),
         );
+        let catalog_fill = if in_place { 0 } else { 0xa5 };
         assert!(
             nano.catalog_ram()[..module.len()]
                 .iter()
-                .any(|&byte| byte != 0xa5)
+                .any(|&byte| byte != catalog_fill)
         );
         let stage_matches = nano.cal_module_ram().unwrap().1 == module;
         assert!(stage_matches, "{name}: staging changed during mount");

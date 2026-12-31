@@ -3,11 +3,14 @@
 use std::collections::BTreeMap;
 
 use opendac::nano_layout::{
-    CAL_RX_BASE, CATALOG_BASE, CATALOG_BYTES, HIGHRAM0_END, HIGHRAM0_START as HIGH_BASE,
-    HIGHRAM1_END, RX_BASE as IMAGE_BASE, SYSRAM0_START, SYSRAM1_END as IMAGE_END,
+    CAL_RX_BASE, CATALOG_BYTES, HIGHRAM0_END, HIGHRAM0_START as HIGH_BASE, HIGHRAM1_END,
+    RX_BASE as IMAGE_BASE, SYSRAM0_START, SYSRAM1_END as IMAGE_END,
 };
 use opendac::ui::Event;
 
+use super::image::{
+    COMPANION_BASE, EXTENSION_BASE, HIGH_CATALOG_BASE, LEGACY_CATALOG_BASE, LEGACY_RETENTION_BASE,
+};
 use super::{Bus, audio::Audio, dma::Dmac, emmc, sd::Sd, usb::Controller as UsbController};
 
 mod input;
@@ -162,6 +165,7 @@ pub struct Board {
     core: Core,
     ram: Vec<u8>,
     cal_module_size: Option<usize>,
+    has_extension: bool,
     registers: BTreeMap<u32, u32>,
     panel: Panel,
     input: Input,
@@ -213,6 +217,7 @@ impl Board {
             core: Core::A,
             ram: vec![0; RAM_BYTES],
             cal_module_size: None,
+            has_extension: false,
             registers: BTreeMap::from([
                 (OLED_MUX, 0x000f),
                 (POWER_HOLD_MUX, 0),
@@ -430,12 +435,28 @@ impl Board {
         budget.min(self.audio.until_slot())
     }
 
+    pub(super) fn load_extension(&mut self, bytes: &[u8]) {
+        self.has_extension = true;
+        let start = (EXTENSION_BASE - RAM_BASE) as usize;
+        self.ram[start..start + bytes.len()].copy_from_slice(bytes);
+    }
+
     pub(super) fn load_cal_module(&mut self, module: super::image::CalModule<'_>) {
         self.cal_module_size = Some(module.size);
         if let Some(bytes) = module.bytes {
-            let start = (CATALOG_BASE - RAM_BASE) as usize;
+            let start = if self.has_extension {
+                COMPANION_BASE
+            } else {
+                LEGACY_CATALOG_BASE
+            };
+            let start = (start - RAM_BASE) as usize;
             self.ram[start..start + module.size].copy_from_slice(bytes);
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_extension(&self) -> bool {
+        self.has_extension
     }
 
     #[cfg(test)]
@@ -445,20 +466,27 @@ impl Board {
 
     pub(super) fn cal_module_ram(&mut self) -> Option<super::CalModuleRam<'_>> {
         let size = self.cal_module_size?;
-        let load = (CATALOG_BASE - RAM_BASE) as usize;
-        let retained = (super::image::CAL_RETENTION_BASE - RAM_BASE) as usize;
         let run = (CAL_RX_BASE - HIGH_BASE) as usize;
-        let (before, retention) = self.ram.split_at_mut(retained);
-        Some((
-            &mut before[load..load + size],
-            &mut retention[..size],
-            &mut self.high[run..run + size],
-        ))
+        let (load, retained) = if self.has_extension {
+            let start = (COMPANION_BASE - RAM_BASE) as usize;
+            let (empty, retained) = self.ram[start..start + size].split_at_mut(0);
+            (empty, retained)
+        } else {
+            let load = (LEGACY_CATALOG_BASE - RAM_BASE) as usize;
+            let retained = (LEGACY_RETENTION_BASE - RAM_BASE) as usize;
+            let (before, retention) = self.ram.split_at_mut(retained);
+            (&mut before[load..load + size], &mut retention[..size])
+        };
+        Some((load, retained, &mut self.high[run..run + size]))
     }
 
     pub(super) fn catalog_ram(&self) -> &[u8] {
-        let start = (CATALOG_BASE - RAM_BASE) as usize;
-        &self.ram[start..start + CATALOG_BYTES as usize]
+        let (ram, start) = if self.has_extension {
+            (&self.high, HIGH_CATALOG_BASE - HIGH_BASE)
+        } else {
+            (&self.ram, LEGACY_CATALOG_BASE - RAM_BASE)
+        };
+        &ram[start as usize..(start + CATALOG_BYTES) as usize]
     }
 
     pub(super) fn playback_probe(&mut self, cpu: &opendac_thumb::Cpu) -> super::PlaybackProbe {
@@ -981,7 +1009,12 @@ fn overlaps(address: u32, bytes: u32, reserved: u32, reserved_bytes: u32) -> boo
 impl Bus for Board {
     fn cal_data(&mut self) -> Option<&mut [u8]> {
         if self.core == Core::B && !self.cal_watch_tracking && self.exclusives == [None, None] {
-            Some(&mut self.high)
+            let end = if self.has_extension {
+                (HIGH_CATALOG_BASE - HIGH_BASE) as usize
+            } else {
+                HIGH_BYTES
+            };
+            Some(&mut self.high[..end])
         } else {
             None
         }
@@ -1128,7 +1161,7 @@ impl Bus for Board {
         match self.core {
             Core::A => {
                 let (current, reload) = self.timer.state()?;
-                (current > self.pending_cycles).then_some((current - self.pending_cycles, reload))
+                (current > self.pending_cycles).then(|| (current - self.pending_cycles, reload))
             }
             Core::B => self.cal_timer.state(),
         }
@@ -1151,6 +1184,20 @@ fn gcd(mut a: u64, mut b: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn systick_snapshot_excludes_a_pending_wrap() {
+        let mut board = Board::new(&[]);
+        board.timer.write(0xe000_e014, 9);
+        board.timer.write(0xe000_e010, 1);
+        board.timer.tick(7);
+        board.pending_cycles = 2;
+        assert_eq!(board.systick_state(), Some((1, 9)));
+        board.pending_cycles = 3;
+        assert_eq!(board.systick_state(), None);
+        board.pending_cycles = 4;
+        assert_eq!(board.systick_state(), None);
+    }
 
     #[test]
     fn power_hold_output_uses_inherited_gpio_and_watchdog_state() {

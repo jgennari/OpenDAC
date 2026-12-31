@@ -287,11 +287,30 @@ fn music_usb_file_usb_dac_music_handoff(nano: &mut Nano, internal_sd: bool, prob
 }
 
 fn reserved_words(nano: &Nano) -> impl Iterator<Item = u32> + use<> {
-    use opendac::nano_layout::{
-        CAL_RETAINED_BASE, CATALOG_BASE, CODEC_BASE, CODEC_END, CRASH_BASE, FOREGROUND_START, PAGE,
-        RX_BASE,
+    use super::image::{
+        COMPANION_BASE, COMPANION_END, HIGH_CATALOG_BASE, LEGACY_CATALOG_BASE,
+        LEGACY_RETENTION_BASE,
     };
-    let cal_end = CAL_RETAINED_BASE + nano.board.cal_module_size() as u32;
+    use opendac::nano_layout::{
+        CAL_RX_BASE, CATALOG_BYTES, CODEC_BASE, CODEC_END, CRASH_BASE, FOREGROUND_START,
+        HIGHRAM1_END, PAGE, RX_BASE,
+    };
+    let size = nano.board.cal_module_size() as u32;
+    let (handoff, delivery_end, cal_tail, catalog_tail) = if nano.board.has_extension() {
+        (
+            COMPANION_BASE,
+            COMPANION_END,
+            CAL_RX_BASE + size..HIGH_CATALOG_BASE,
+            HIGH_CATALOG_BASE + CATALOG_BYTES..HIGHRAM1_END,
+        )
+    } else {
+        (
+            LEGACY_CATALOG_BASE,
+            LEGACY_RETENTION_BASE + size,
+            0..0,
+            0..0,
+        )
+    };
     let gap_end = if nano.foreground_used.is_some() {
         FOREGROUND_START
     } else {
@@ -299,8 +318,10 @@ fn reserved_words(nano: &Nano) -> impl Iterator<Item = u32> + use<> {
     };
     (CRASH_BASE + PAGE..CODEC_BASE)
         .step_by(4)
-        .chain((CODEC_END..CATALOG_BASE).step_by(4))
-        .chain((cal_end..gap_end).step_by(4))
+        .chain((CODEC_END..handoff).step_by(4))
+        .chain((delivery_end..gap_end).step_by(4))
+        .chain(cal_tail.step_by(4))
+        .chain(catalog_tail.step_by(4))
 }
 
 pub(super) fn seed_reserved(nano: &mut Nano) {

@@ -74,6 +74,9 @@ impl Nano {
     pub fn load(data: &[u8]) -> Result<Self, String> {
         let image = image::decode(data)?;
         let mut board = bus::Board::new(image.rx);
+        if let Some(extension) = image.extension {
+            board.load_extension(extension);
+        }
         if let Some(cal) = image.cal {
             board.load_cal_module(cal);
         }
@@ -103,6 +106,7 @@ impl Nano {
     }
 
     /// Access the split CAL handoff, retained source and execution RAM for replay.
+    /// The handoff slice is empty when the Loader delivers CAL into its retained slot.
     #[doc(hidden)]
     pub fn cal_module_ram(&mut self) -> Option<CalModuleRam<'_>> {
         self.board.cal_module_ram()
@@ -545,7 +549,7 @@ impl Nano {
         self.board.playback_probe(&self.cpu)
     }
 
-    /// Inspect the modeled SYSRAM0 catalog reservation without advancing the guest.
+    /// Inspect the modeled catalog reservation without advancing the guest.
     pub fn catalog_ram(&self) -> &[u8] {
         self.board.catalog_ram()
     }

@@ -42,7 +42,16 @@ Run `./scripts/build-dist.sh` from the repository root to refresh all local arti
 
 Run `./scripts/player.sh build` to link the split player and decoder, then `./scripts/player.sh check` to verify it and refresh the local desktop release. Set `OPENDAC_REFRESH_SIM=0` for the check to skip the desktop refresh. See the [build map](../docs/build-map.md) for the firmware distribution. The emulator loads both hardware payloads from one ODP1 player download.
 
-For split-player development, import the Core A ELF with the embedded CAL companion. See the [split ELF test procedure](../docs/development/split-sim.md).
+For split-player development, import the sealed Core A ELF with its embedded CAL companion. The paired ELF, ODP1 download and matching private candidate all deliver CAL to SYSRAM0 at `0x03024000` and the Core A extension at `0x03032000`. The CAL execution mirror ends before the catalog in HIGHRAM1 at `0x0103f000`. Earlier images keep the SYSRAM0 catalog and their CAL copy at Reset. The importer checks the paired ELF binding, ODP1 checksums and candidate slot structure. Resident Reset checks the delivered companion before booting the player.
+
+Run the paired-image and memory ownership checks from the repository root. Point `NANO_RX` at the sealed player ELF.
+
+```sh
+CARGO_BUILD_JOBS=2 NANO_RX=/absolute/path/to/player cargo test --locked --release   -p opendac-sim --lib linked_paired_image_formats_and_corruption -- --ignored
+CARGO_BUILD_JOBS=2 NANO_RX=/absolute/path/to/player cargo test --locked --release   -p opendac-sim --test dual_core linked_separate_cal_module -- --ignored
+```
+
+See the [split ELF test procedure](../docs/development/split-sim.md) for additional playback checks.
 
 ## Controls
 
